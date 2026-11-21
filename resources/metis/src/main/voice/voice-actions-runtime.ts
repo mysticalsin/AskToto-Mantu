@@ -359,7 +359,7 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
  */
 export function createCommandMicAvailability(deps: {
   requireAuth(): boolean
-  getSettings(): { enterpriseLive?: Parameters<typeof resolveEnterpriseLiveProfile>[0]; asrEngine: string }
+  getSettings(): { enterpriseLive?: Parameters<typeof resolveEnterpriseLiveProfile>[0]; asrEngine: string; recordingConsent?: boolean }
   modelReady(): Promise<boolean>
 }): { availability(): CommandMicAvailabilityResult; refreshPresence(): Promise<boolean> } {
   const presence = createParakeetPresence(deps.modelReady)
@@ -369,6 +369,7 @@ export function createCommandMicAvailability(deps: {
     refreshPresence: presence.refresh,
     availability() {
       const settings = deps.getSettings()
+      if (settings.recordingConsent !== true) return { ok: false, reason: 'unauthorized' }
       return commandSpeechAvailability({
         authenticated: deps.requireAuth(),
         localSpeechAllowed: assertCloudOnlyAllowsEngine(

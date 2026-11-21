@@ -5,6 +5,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+import { OnboardingProfileConfirm } from '../components/OnboardingProfileConfirm'
 import { SignInWall } from '../components/SignInWall'
 import { mountComponent, textOf, type El } from '../test-helpers/hook-runtime'
 import { ALLOW_TEMP_SSO_SKIP } from '@shared/temporary-sso-skip'
@@ -53,6 +54,17 @@ describe('t825u Set me up', () => {
   })
 })
 
+describe('the confirm field receives the Graph title', () => {
+  it('fills the job title when it arrives after the first paint', async () => {
+    const step = mountComponent(OnboardingProfileConfirm, { name: 'Ada Example', title: '', onSave: () => undefined })
+    await step.settle()
+    step.update({ title: 'VP & Head' })
+    await step.settle()
+    const title = step.one((el) => el.type === 'input' && el.props['aria-label'] === 'Job title', 'title')
+    expect(title.props.value).toBe('VP & Head')
+  })
+})
+
 describe('t825u close', () => {
   it('labels the close control and keeps a signed-out person on the wall when skip is off', async () => {
     const experience = src('src/renderer/src/components/OnboardingExperience.tsx')
@@ -72,6 +84,7 @@ describe('t825u close', () => {
     const admitted = mountComponent(SignInWall, {
       status: { configured: true, signedIn: false, enforced: true, domain: 'example.com', orgLock: false },
       onSignIn: async () => ({ ok: false, configured: true }),
+      allowSkip: true,
       onSkip: skipped
     } as never)
     const named = admitted.one((el) => el.type === 'input' && el.props['aria-label'] === 'Name', 'name')

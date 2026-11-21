@@ -27,6 +27,8 @@ describe('signed-in people always confirm the SSO name and title', () => {
     expect(v2).not.toMatch(/onClose: \(\) => void finish\(\{ recordingConsent: false/)
     const confirm = readFileSync(join(__dirname, '../components/OnboardingProfileConfirm.tsx'), 'utf8')
     expect(confirm).toMatch(/displayName\.trim\(\) \|\| name/)
+    expect(experience).toMatch(/ALLOW_TEMP_SSO_SKIP \? <OnboardingClose bindEscape=\{false\}/)
+    expect(experience).toMatch(/onDone=\{async \(\{ mode, recordingConsent, destination \}\) => \{/)
     expect(confirm).not.toMatch(/onboardingDone/)
   })
 })

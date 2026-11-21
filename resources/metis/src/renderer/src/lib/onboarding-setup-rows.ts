@@ -91,7 +91,7 @@ export function asrAssetsRowStatus(
 
 /** Onboarding never names the speech engine. A status line that does is replaced. */
 const SPEECH_ENGINE_NAME =
-  /\bparakeet\b|\bwhisper\b|apple speech|\bnemo\b|\btdt\b|\bdeepgram\b|nova-3|\bsoniox\b|\bsherpa\b/i
+  /\bparakeet\b|\bwhisper\b|apple speech|\bnemo\b|\btdt\b|\bdeepgram\b|nova-3|\bsoniox\b|\bsherpa\b|\basr\.[a-z0-9.-]+/i
 
 export function onboardingSpeechLine(state: string, detail: string): string {
   if (!SPEECH_ENGINE_NAME.test(detail)) return detail

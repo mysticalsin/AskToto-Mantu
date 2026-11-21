@@ -39,6 +39,7 @@ export { licenseErrorMessage } from './OnboardingLicenseScene'
 import { HeroWelcome, OnboardingHeroVideo, prefersReducedMotion } from './OnboardingWelcomeScene'
 import { prefetchOnboardingDemoChunks } from '../lib/onboarding-demo-prefetch'
 import { OnboardingDemoScene } from './OnboardingDemoScene'
+import { ALLOW_TEMP_SSO_SKIP } from '@shared/temporary-sso-skip'
 import { OnboardingClose } from './OnboardingClose'
 import { OnboardingSetMeUp } from './OnboardingSetMeUp'
 import { finishGuidedSetup } from '../lib/onboarding-set-me-up'
@@ -1079,7 +1080,7 @@ export function OnboardingExperience({
         onPointerDown={music.start}
       >
         {shouldMountKineticGrid(scene) && <KineticGrid />}
-        <OnboardingClose onClose={() => void onDone({ recordingConsent: false, destination: 'answer' })} />
+        {ALLOW_TEMP_SSO_SKIP ? <OnboardingClose bindEscape={false} onClose={() => void onDone({ recordingConsent: false, destination: 'answer' })} /> : null}
         <button
           type="button"
           className="onboard-mute no-drag focus-ring"
@@ -1508,17 +1509,6 @@ export function OnboardingV2({
   signedIn?: boolean
 }): JSX.Element {
   const [confirmed, setConfirmed] = useState(false)
-  const finish: OnboardingExperienceProps['onDone'] = async ({ mode, recordingConsent, destination }) => {
-    lockOnboardingAudio()
-    haltAllOnboardingAudio()
-    await persistOnboardingCompletion({
-      settingsPatch: { ...(mode ? { mode } : {}), recordingConsent, onboardingDone: true, onboardingDoneAt: Date.now() },
-      patch,
-      onCompleted: onDone
-    })
-    void window.toto.onboardingInterview?.setupEnded().catch(() => undefined)
-    window.toto.onboardingExit(destination)
-  }
   const profileStep = signedInProfileStep({
     confirmed,
     setConfirmed,
@@ -1535,7 +1525,17 @@ export function OnboardingV2({
       recoverEncryptedProfile={recoverEncryptedProfile}
       onOpenAiSettings={onOpenAiSettings}
       authReady={authReady}
-      onDone={finish}
+      onDone={async ({ mode, recordingConsent, destination }) => {
+        lockOnboardingAudio()
+        haltAllOnboardingAudio()
+        await persistOnboardingCompletion({
+          settingsPatch: { ...(mode ? { mode } : {}), recordingConsent, onboardingDone: true, onboardingDoneAt: Date.now() },
+          patch,
+          onCompleted: onDone
+        })
+        void window.toto.onboardingInterview?.setupEnded().catch(() => undefined)
+        window.toto.onboardingExit(destination)
+      }}
     />
   )
 }

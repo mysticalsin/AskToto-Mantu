@@ -1,33 +1,33 @@
-# Loop 8 inspector notes
+# Loop 9 notes
 
-Code commit: `f8431c4dc54ed521e8efa433741bc7d06bfae3cc`
+Base: `4004f8483d7cfb3e5c61f20874f064fee247458d`. Sentinel AGREED that loop at 0.78. `ALLOW_TEMP_SSO_SKIP` stays true. Sweep B SSO-1 and the release blocker still fail on purpose. Merge order is coach, then onboarding, then PIM. App.tsx edits stay additive for the rebase onto coach (`sweep-a-ux-a11y.red.test.ts` was not edited).
 
-`ALLOW_TEMP_SSO_SKIP` stays true. The release blocker, sweep B SSO-1, and sweep D-2 stay red on purpose.
+## Inspector on loop 7, checked against 4004f848
 
-## Inspector delta on loop 6
+- HIGH job title reaches the confirm field, the step is not skipped because a name is saved, the same account does not lose a typed title, and an error does not clear it. fixed-in-sha pending-loop9. A later title fills the field. A different account is the F-2 case below.
+- HIGH erasure clears company, resume, job description, notes, the Microsoft session display name, and name and role. fixed-in-sha pending-loop9. The test uses `createProductionDataRights` and the real settings store. A name-only clear fails that test.
+- MED with skip off, welcome and confirm show no Close. Welcome Escape does not finish onboarding. Cmd-W and Ctrl-W follow Close. fixed-in-sha pending-loop9.
+- LOW no double escape of `VP & Head`. already-closed-with-evidence on 4004f848 for raw storage, and fixed-in-sha pending-loop9 keeps the raw store while the prompt escapes once.
 
-- HIGH confirm step hidden after a named sign-in. fixed-in-sha `f8431c4dc54ed521e8efa433741bc7d06bfae3cc`. `signedInProfileStep` no longer returns null when the session name is already stored. The form stays up until the person confirms, with the SSO name and title filled in.
-- MED close on the empty-name step marked onboarding done and dropped the typed name. fixed-in-sha `f8431c4dc54ed521e8efa433741bc7d06bfae3cc`. Close saves the draft (an empty field does not wipe a stored name or title) and continues the tour. It does not call `finish` and does not set `onboardingDone`.
-- MED SignInWall "Close onboarding" did nothing unless the reset sheet was open. fixed-in-sha `f8431c4dc54ed521e8efa433741bc7d06bfae3cc`. When skip is allowed, close hides the window. When `allowSkip` is false, the control is not rendered. Escape and the close control never call skip.
-- LOW `npm run check:skips` exits 1. already-closed-with-evidence. This head measured 53 skips on linux against the declared baseline of 52 (48 plus 4 because `pwsh` is missing). The extra skip is `storage/dataless.test.ts` (a win32 PowerShell query). It is outside this pack. The inspector's extra 10 right-edge layout skips are not in this run's skip list and are not in the diff. This pack adds no `it.skip`. The baseline was not raised.
+## Devin on 809bc6dd
 
-## Sentinel items still open on 03a2c6e8
+- `temporary-sso-skip.ts` skip flag is on. already-closed-with-evidence. It stays the documented merge blocker. SSO-1 still fails.
+- SignInWall `addEventListener` during cancel. already-closed-with-evidence on 4004f848. The listener attaches only while the reset sheet is open and only when `addEventListener` exists. `SignInWall.cancel` passes.
+- App.tsx `appSignInBlocked` undefined on the wall gate. fixed-in-sha pending-loop9. A missing function fails closed instead of throwing. The MQA-066 settings exception stays.
+- `db2d700d` shipped `onboarding-model-name.test.ts` already green. already-closed-with-evidence. It is a characterization of the scrub, not a release-blocker. The red commits that must fail are the release blocker and SSO-1, and both still fail.
 
-- M-1 recording consent only lived in the listen toggle. fixed-in-sha `f8431c4dc54ed521e8efa433741bc7d06bfae3cc`. `startListen` refuses an explicit `recordingConsent === false` before capture, so new meeting, resume, and the toggle share it. Main refuses a start unless `recordingConsent === true` (`no-recording-consent`) before `setListeningActive`.
-- L-1 a failed Graph read cleared a typed job title. fixed-in-sha `f8431c4dc54ed521e8efa433741bc7d06bfae3cc`. A title is filled only when the stored role is empty. An existing role is never replaced with empty.
-- I-3 and I-4 the cap used UTF-16 and stored escaped text. fixed-in-sha `f8431c4dc54ed521e8efa433741bc7d06bfae3cc`. Stored text is raw, capped by Unicode code points, and the escaped form stays within 128. `escapeProfileText` is the render helper.
-- I-6 the job-title token call could hang. fixed-in-sha `f8431c4dc54ed521e8efa433741bc7d06bfae3cc`. That call times out and leaves the title empty without clearing an existing role. Sign-in still completes. No new scope and no `/me` path on `graph-read.ts`.
+## Sentinel F items
 
-## Inspector loop 5 findings
+- F-1 prompt escaping of `< > & "`. fixed-in-sha pending-loop9 in `personas.ts`. The stored title stays raw. React escapes the inputs.
+- F-2 a different account does not keep the previous role. fixed-in-sha pending-loop9. The new title is used, or the role is cleared when that read fails, and the confirm step still shows.
+- F-3 existing seats default `recordingConsent` to false. Known limit, not a code change. Release note: an existing seat stays without recording consent until the person grants it in Settings.
+- F-4 command mic and cloud speech check consent in main. fixed-in-sha pending-loop9. The command mic returns unauthorized without consent. Cloud speech capture sets `recordingAllowed` from `recordingConsent === true`.
+- F-5 Close is not rendered when `allowSkip` is undefined. fixed-in-sha pending-loop9.
+- F-6 Settings from the tray and the hotkey opens while signed out. fixed-in-sha pending-loop9. `sendHotkey('settings')` is the only action that skips `requireAuth`. Ask, capture, and listening stay blocked.
+- F-7 App.tsx indentation. fixed-in-sha pending-loop9. The listen gate matches the surrounding indent. Biome is configured with `semicolons: asNeeded`, and formatting the whole file would rewrite it, so that rewrite was not applied. The coach rebase should stay additive.
 
-- SignInWall Escape skipped Microsoft sign-in, and the window listener broke `SignInWall.cancel`. fixed-in-sha `f8431c4dc54ed521e8efa433741bc7d06bfae3cc`. Escape only closes the reset sheet, and only after that sheet is open. It does not hide the window and does not call skip. The cancel tests mount a window without `addEventListener`; the listener is not attached then.
-- A missing auth state opened ask, capture, settings and toggle-listen. fixed-in-sha `f8431c4dc54ed521e8efa433741bc7d06bfae3cc`. `appSignInBlocked` already returns true when auth is null. The hotkey handler now returns before those actions when auth status is missing, including settings. `sendHotkey` calls `requireAuth()` and returns before it reveals or sends. `index.ts` stays at 9702 lines.
-- Any test could unlock the failed-skip guard. fixed-in-sha `f8431c4dc54ed521e8efa433741bc7d06bfae3cc`. The wall refreshes only when skip returns `ok: true`. A missing result stays on the wall.
-- Red proofs `app-audit-fixes.contract.test.ts`, the recap drain cases, `onboarding-quality-bar.test.ts`, `onboarding-tour-stay.test.ts`, and `Settings.contract.test.ts`. fixed-in-sha `f8431c4dc54ed521e8efa433741bc7d06bfae3cc`. The Azure gate comment and the reveal anchor are back, the About footer is `Métis {appPackage.version} · Mantu` again, and the drain host can run the real meeting boundary. Those tests were not edited.
-- The wall title was a div, and the wall ignored light theme. fixed-in-sha `f8431c4dc54ed521e8efa433741bc7d06bfae3cc`. The title is an `h1`. Under `prefers-color-scheme: light` the sign-in stage uses the light palette.
+## Preview-v7
 
-## Preview-v5 welcome copy
-
-- "Parakeet downloads from huggingface.co" on the woman welcome. already-closed-with-evidence. `OnboardingWelcomeScene.tsx` on this head has no speech-engine sentence. The welcome tagline is "Your on-device meeting copilot." `defaultSpeechDisclosure()` returns "The speech model downloads and runs on this device." and is not rendered on that screen.
-- Render scan for Parakeet, huggingface, NVIDIA, and Whisper. fixed-in-sha `f8431c4dc54ed521e8efa433741bc7d06bfae3cc` in `onboarding-engine-name.render.test.tsx`. A required download is rewritten on the generic step as "speech model".
-- `fetchPriority` warning. fixed-in-sha `f8431c4dc54ed521e8efa433741bc7d06bfae3cc`. The poster no longer sets that prop. React 18.3.1 in this tree does not recognize it and warned to use `fetchpriority`.
+- Ready and Replay halt, and the signed-out skip path, failed when onboarding was read alone because `onDone={async ({ mode, recordingConsent, destination })` was gone. fixed-in-sha pending-loop9. That callback is inline again, and `haltAllOnboardingAudio()` still runs before `onboardingDone`.
+- Welcome image `fetchPriority`. fixed-in-sha pending-loop9.
+- Welcome does not name or identify the speech model, including a rendered component id. already-closed-with-evidence for the woman screen copy, and fixed-in-sha pending-loop9 so an `asr.*` id in a status line is scrubbed to the generic speech-model wording.

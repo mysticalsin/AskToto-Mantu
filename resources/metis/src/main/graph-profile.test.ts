@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { applySignedInProfile, escapeProfileText, GRAPH_PROFILE_URL, plainProfileText, readGraphJobTitle } from './graph-profile'
+import { applySignedInProfile, clearRememberedAccount, escapeProfileText, GRAPH_PROFILE_URL, plainProfileText, readGraphJobTitle } from './graph-profile'
 
 const profile = { name: '', role: '', company: '', resume: '', jobDescription: '', notes: '' }
 
@@ -89,6 +89,50 @@ describe('Graph job title read', () => {
     expect(html).toContain('<')
     expect(escapeProfileText(html).length).toBeLessThanOrEqual(128)
     expect([...plainProfileText('😀'.repeat(200))].length).toBeLessThanOrEqual(128)
+  })
+
+  it('stores VP & Head raw so the UI is not double-escaped', async () => {
+    clearRememberedAccount()
+    const fetchImpl = vi.fn(async () => jsonResponse(200, { jobTitle: 'VP & Head' }))
+    const saved = await applySignedInProfile({ profile }, 'Ada', {
+      accountEmail: 'ada@example.com',
+      getToken: async () => 'secret-token',
+      fetchImpl: fetchImpl as typeof fetch
+    })
+    expect(saved.profile.role).toBe('VP & Head')
+    expect(escapeProfileText(saved.profile.role)).toBe('VP &amp; Head')
+  })
+
+  it('keeps a typed title when the same account signs in again', async () => {
+    clearRememberedAccount()
+    const fetchImpl = vi.fn(async () => jsonResponse(200, { jobTitle: 'Other' }))
+    const saved = await applySignedInProfile({ profile: { ...profile, role: 'Typed title' } }, 'Ada', {
+      accountEmail: 'ada@example.com',
+      previousAccountEmail: 'ada@example.com',
+      getToken: async () => 'secret-token',
+      fetchImpl: fetchImpl as typeof fetch
+    })
+    expect(saved.profile.role).toBe('Typed title')
+  })
+
+  it('replaces the title when a different account signs in, and an error clears the old one', async () => {
+    clearRememberedAccount()
+    const filled = await applySignedInProfile({ profile: { ...profile, role: 'Old title' } }, 'Bea', {
+      accountEmail: 'bea@example.com',
+      previousAccountEmail: 'ada@example.com',
+      getToken: async () => 'secret-token',
+      fetchImpl: (async () => jsonResponse(200, { jobTitle: 'New title' })) as typeof fetch
+    })
+    expect(filled.profile.role).toBe('New title')
+    const failed = await applySignedInProfile({ profile: { ...profile, role: 'Old title' } }, 'Cara', {
+      accountEmail: 'cara@example.com',
+      previousAccountEmail: 'bea@example.com',
+      getToken: async () => {
+        throw new Error('down')
+      }
+    })
+    expect(failed.microsoftAuth).toBe('signedIn')
+    expect(failed.profile.role).toBe('')
   })
 
   it('a hanging token read leaves the title empty and sign-in still completes', async () => {

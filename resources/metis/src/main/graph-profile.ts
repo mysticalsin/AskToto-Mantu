@@ -79,7 +79,21 @@ type ProfileFields = {
   notes: string
 }
 
-/** Sign-in still completes when the Graph read fails. An existing title is kept. */
+let rememberedAccount = ''
+
+/** A different Microsoft account on this device must not inherit the previous title. */
+export function rememberSignedInAccount(email: string | undefined): string {
+  const next = (email || '').trim().toLowerCase()
+  const previous = rememberedAccount
+  if (next) rememberedAccount = next
+  return previous
+}
+
+export function clearRememberedAccount(): void {
+  rememberedAccount = ''
+}
+
+/** Sign-in still completes when the Graph read fails. The same account keeps a typed title. */
 export async function applySignedInProfile<T extends { profile: ProfileFields }>(
   current: T,
   sessionName: string | undefined,
@@ -87,11 +101,16 @@ export async function applySignedInProfile<T extends { profile: ProfileFields }>
     getToken?: () => Promise<string | null>
     fetchImpl?: typeof fetch
     timeoutMs?: number
+    accountEmail?: string
+    previousAccountEmail?: string
   }
 ): Promise<{ microsoftAuth: 'signedIn'; profile: ProfileFields }> {
   const timeoutMs = deps?.timeoutMs ?? GRAPH_PROFILE_TIMEOUT_MS
-  let role = current.profile.role
-  if (!current.profile.role.trim()) {
+  const nextAccount = (deps?.accountEmail || '').trim().toLowerCase()
+  const previous = (deps?.previousAccountEmail ?? rememberedAccount).trim().toLowerCase()
+  const switched = Boolean(previous && nextAccount && previous !== nextAccount)
+  let role = switched ? '' : current.profile.role
+  if (!role.trim()) {
     try {
       const readTitle = deps?.getToken ?? (() => defaultToken(timeoutMs))
       const token = await withTimeout(readTitle(), timeoutMs, null)
@@ -100,9 +119,10 @@ export async function applySignedInProfile<T extends { profile: ProfileFields }>
         if (read.jobTitle) role = read.jobTitle
       }
     } catch {
-      role = current.profile.role
+      role = switched ? '' : current.profile.role
     }
   }
+  if (nextAccount) rememberedAccount = nextAccount
   return {
     microsoftAuth: 'signedIn',
     profile: {

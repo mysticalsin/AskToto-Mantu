@@ -26,6 +26,8 @@ import { memoryAccess } from '../memory-partition/memory-access'
 import { purgeOperatorQueue } from '../operator-queue'
 import { getMeetingParticipantService } from '../features/meeting-participant/runtime'
 import { deleteAllMeetings } from '../recall'
+import { clearSessionDisplayName } from '../auth'
+import { clearRememberedAccount } from '../graph-profile'
 import { getSettings, setSettings } from '../store'
 import { taskBrowserRuntime } from '../task-browser/task-browser-runtime'
 import { resolveMeetingsFolder } from '../transcripts'
@@ -160,13 +162,16 @@ export function createProductionDataRights(parts: ProductionDataRightsParts): {
       return { failed: receipt.failed }
     },
     clearSettingsProfile() {
-      const profile = getSettings().profile
-      setSettings({ profile: { ...profile, name: '', role: '' } })
+      setSettings({ profile: { name: '', role: '', company: '', resume: '', jobDescription: '', notes: '' } })
+      clearRememberedAccount()
+      clearSessionDisplayName()
       return true
     },
     settingsProfilePresent() {
       const profile = getSettings().profile
-      return profile.name.trim().length > 0 || profile.role.trim().length > 0
+      return [profile.name, profile.role, profile.company, profile.resume, profile.jobDescription, profile.notes].some(
+        (value) => value.trim().length > 0
+      )
     }
   }
   const exportDeps: Omit<DataExportDeps, 'now'> = {

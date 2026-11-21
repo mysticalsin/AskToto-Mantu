@@ -63,7 +63,7 @@ describe('Sign in wall Skip for now', () => {
       onSkip
     } as never)
     expect(wall.text()).not.toContain(SKIP)
-    wall.one((el) => el.type === 'button' && el.props['aria-label'] === 'Close onboarding', 'close').props.onClick()
+    expect(wall.all().some((el) => el.props['aria-label'] === 'Close onboarding')).toBe(false)
     expect(onSkip).not.toHaveBeenCalled()
   })
 

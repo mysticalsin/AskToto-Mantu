@@ -113,6 +113,7 @@ export function startSpeechDesktopBootstrap(options: SpeechDesktopBootstrapOptio
 
   runtime = createSpeechDesktopRuntime({
     ...options,
+    recordingAllowed: () => latest?.settings.recordingConsent === true,
     prepareAuthority: async () => {
       await refresh('ipc-authority-boundary')
       if (!disposed && state.readState().metadataReady && options.requireAuth()) await options.refreshVerifiedPolicy()

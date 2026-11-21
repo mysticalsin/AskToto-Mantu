@@ -2171,8 +2171,8 @@ export function App(): JSX.Element {
       }
       if (settings?.recordingConsent === false) { setOperatorGateNotice('Grant recording consent in Settings before listening or recording.'); return }
       const source = settings?.audioSource ?? 'both'
-  if (!cloudConsentFlow.authorizeSettingsStart(settings, rescueExisting, acceptedCloudConsent, afterStart)) return
-  if (listen.listening && stopInProgress(meetingSessionRef.current)) {
+      if (!cloudConsentFlow.authorizeSettingsStart(settings, rescueExisting, acceptedCloudConsent, afterStart)) return
+      if (listen.listening && stopInProgress(meetingSessionRef.current)) {
         if (newMeetingWaitRef.current) return
         newMeetingWaitRef.current = true
         const saves = drainAction(meetingSessionRef.current) !== 'none' // a reset or quit hand-off saves from its own callback
@@ -3880,7 +3880,7 @@ export function App(): JSX.Element {
   }
 
   // Azure AD gate — blocks all use when SSO is configured OR enforced
-  const signInRequired = appSignInBlocked(DEMO != null, auth.status, settings?.microsoftAuth)
+  const signInRequired = typeof appSignInBlocked === 'function' ? appSignInBlocked(DEMO != null, auth.status, settings?.microsoftAuth) : DEMO == null
   const signInGate = (status: NonNullable<typeof auth.status>): JSX.Element => {
     // MQA-066: keep the Settings escape reachable when an organization has enforcement enabled but has
     // not supplied its Entra IDs. Main permits only the three bootstrap fields in this state.

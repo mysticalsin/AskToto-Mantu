@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { PublicSettings } from '@shared/ipc'
+import { ALLOW_TEMP_SSO_SKIP } from '@shared/temporary-sso-skip'
 import { ssoProfileDraft } from '../lib/onboarding-profile-confirm'
 import { OnboardingClose } from './OnboardingClose'
 
@@ -17,6 +18,10 @@ export function OnboardingProfileConfirm({
 }): JSX.Element {
   const [displayName, setDisplayName] = useState(name)
   const [jobTitle, setJobTitle] = useState(title)
+  const [titleEdited, setTitleEdited] = useState(false)
+  useEffect(() => {
+    if (!titleEdited) setJobTitle(title)
+  }, [title, titleEdited])
   return (
     <form
       className="onboard-profile-confirm relative flex w-full max-w-[420px] flex-col items-stretch gap-4 text-left"
@@ -47,7 +52,10 @@ export function OnboardingProfileConfirm({
         <input
           aria-label="Job title"
           value={jobTitle}
-          onChange={(event) => setJobTitle(event.target.value)}
+          onChange={(event) => {
+            setTitleEdited(true)
+            setJobTitle(event.target.value)
+          }}
           className="rounded-[12px] border border-white/15 bg-transparent px-3 py-2 text-[14px]"
         />
       </label>
@@ -75,7 +83,7 @@ export function signedInProfileStep(input: {
       <OnboardingProfileConfirm
         name={draft.name}
         title={draft.role}
-        onClose={() => input.setConfirmed(true)}
+        onClose={ALLOW_TEMP_SSO_SKIP ? () => input.setConfirmed(true) : undefined}
         onSave={(name, title) => {
           const kept = input.settings.profile ?? { name: '', role: '', company: '', resume: '', jobDescription: '', notes: '' }
           const profile = { ...kept, name: name.trim() || kept.name, role: title.trim() || kept.role }

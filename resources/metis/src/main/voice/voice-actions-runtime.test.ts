@@ -490,10 +490,10 @@ describe('window binding', () => {
 })
 
 describe('createCommandMicAvailability (the engine-decoupled availability main shares)', () => {
-  const make = (settings: { asrEngine: string; enterpriseLive?: object }, ready = true) =>
+  const make = (settings: { asrEngine: string; enterpriseLive?: object; recordingConsent?: boolean }, ready = true) =>
     createCommandMicAvailability({
       requireAuth: () => true,
-      getSettings: () => settings as never,
+      getSettings: () => ({ recordingConsent: true, ...settings }) as never,
       modelReady: async () => ready
     })
 
@@ -512,6 +512,13 @@ describe('createCommandMicAvailability (the engine-decoupled availability main s
 
   it('the Parakeet engine is available as before', () => {
     expect(make({ asrEngine: 'parakeet' }).availability()).toEqual({ ok: true })
+  })
+
+  it('refuses the command mic when recording consent is not granted', () => {
+    expect(make({ asrEngine: 'parakeet', recordingConsent: false }).availability()).toEqual({
+      ok: false,
+      reason: 'unauthorized'
+    })
   })
 
   it('a managed cloud-only profile blocks local speech whatever the engine', async () => {

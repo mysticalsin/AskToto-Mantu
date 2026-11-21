@@ -51,6 +51,7 @@ export function OnboardingHeroVideo({ videoRef }: { videoRef: Ref<HTMLVideoEleme
         src={ONBOARDING_HERO_POSTER_SRC}
         alt=""
         decoding="sync"
+        fetchPriority="high"
       />
       {allowVideo && !prefersReducedMotion() && !videoFailed && (
         <video

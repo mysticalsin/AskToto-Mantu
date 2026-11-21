@@ -12,10 +12,14 @@ import {
 import { ANSWER_FIRST_RAIL } from '@shared/answer-first'
 import { lockedSkillsAppendix } from './mode-skills'
 
+function escapePromptText(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+}
+
 function profileBlock(p: Profile): string {
   const parts: string[] = []
   if (p.name) parts.push(`Name: ${p.name}`)
-  if (p.role) parts.push(`Target role: ${p.role}`)
+  if (p.role) parts.push(`Target role: ${escapePromptText(p.role)}`)
   if (p.company) parts.push(`Company: ${p.company}`)
   if (p.jobDescription) parts.push(`Job description:\n${p.jobDescription}`)
   if (p.resume) parts.push(`Background / resume:\n${p.resume}`)

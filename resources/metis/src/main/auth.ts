@@ -419,17 +419,17 @@ function clearSession(): void {
   }
 }
 
-/**
- * Probe the persisted refresh token against the server for the re-validation sweep. Distinguishes a
- * genuine server-side revocation from a benign/transient failure so we only sign the user out when the
- * token is ACTUALLY rejected:
- *  - 'valid'   — the refresh token still works (forceRefresh hits the server)
- *  - 'revoked' — the server explicitly rejected it (interaction required / invalid_grant) → sign out
- *  - 'unknown' — inconclusive (offline, transient, no cached account) → KEEP the session
- *
- * This is the fix for the silent-sign-out bug: getGraphToken() collapses every failure (offline,
- * empty cache, network blip) to null, so re-validating off it would log out users who just lost wifi.
- */
+export function clearSessionDisplayName(): void {
+  loadSession()
+  if (!session?.name) return
+  session = { ...session, name: '' }
+  try {
+    const json = JSON.stringify(session)
+    const blob = useFileBackend() ? encryptSecret(json) : safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(json) : null
+    if (blob) writeSecretFileAtomically(sessionPath(), blob)
+  } catch { /* memory copy is already blank */ }
+}
+
 async function probeRefreshToken(): Promise<'valid' | 'revoked' | 'unknown'> {
   const cfg = readConfig()
   if (!cfg) return 'unknown'
