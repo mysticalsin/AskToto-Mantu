@@ -1655,7 +1655,7 @@ export function App(): JSX.Element {
   }, [suggest.run, settings?.screenAsk, settings?.visionAvailable, requireProvider])
 
   const submit = useCallback(() => {
-    if (!requireProvider()) return
+    if (auth.status?.signedIn === false ? (setCollapsed(false), setView('answer'), ask.fail('Sign in with your Mantu account to use Métis.'), true) : !requireProvider()) return
     const typed = input.trim()
     const caveman = applyCaveman(typed, settings?.askCaveman ?? DEFAULT_ASK_CAVEMAN)
     if (caveman.changed) void patch({ askCaveman: caveman.next })
@@ -1732,8 +1732,7 @@ export function App(): JSX.Element {
     settings?.askCaveman,
     askScreen,
     assist,
-    requireProvider,
-    patch
+    requireProvider, auth.status, ask.fail, patch
   ])
 
   const factCheck = useCallback(() => {

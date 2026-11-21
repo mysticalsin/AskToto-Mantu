@@ -38,6 +38,7 @@ import {
 const DEVTOOLS_ENABLED = devToolsEnabled()
 import { pathToFileURL } from 'node:url'
 import { createHash, randomUUID } from 'node:crypto'
+import { authStatusForSender } from './auth-status-gate'
 import { bindReadinessThenNavigate } from './renderer-readiness'
 import { bindAct1DomProbe } from './act1-dom-probe'
 import {
@@ -6512,10 +6513,7 @@ function registerIpc(): void {
   })
 
   // --- Auth ---
-  ipcMain.handle(IPC.authStatus, (e) => {
-    assertMainWindow(e)
-    return authStatus()
-  })
+  ipcMain.handle(IPC.authStatus, (e) => authStatusForSender(!!win && !win.isDestroyed() && e.sender === win.webContents, () => (assertMainWindow(e), authStatus())))
   ipcMain.handle(IPC.authSignIn, async (e) => {
     assertMainWindow(e)
     const status = await authSignIn()

@@ -136,15 +136,17 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
       const mine = epoch
       timer = setTimeout(() => {
         timer = null
-        if (mine !== epoch) return
-        remembered = text
-        void bridge.draftSet(id, text).then((result) => {
+        void (async () => {
+          if (mine !== epoch || (deps.signedIn && !(await deps.signedIn()))) return
+          remembered = text
+          const result = await bridge.draftSet(id, text)
           if (mine === epoch) refused(result)
-        })
+        })()
       }, debounceMs)
     },
 
     async record(assistantId, runId, question, answer) {
+      if (deps.signedIn && !(await deps.signedIn())) return
       // The thread of the assistant the request was SENT under: a mode switch since then must not re-home the answer.
       const id = assistantId === activeAssistant ? activeId : (threads.get(assistantId) ?? null)
       if (id === null || !deps.memoryEnabled() || question === '' || answer === '') return
@@ -166,6 +168,7 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
     },
 
     async newThread(assistantId) {
+      if (deps.signedIn && !(await deps.signedIn())) return
       cancelSave()
       epoch += 1
       remembered = ''
