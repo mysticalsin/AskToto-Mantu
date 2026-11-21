@@ -7,7 +7,7 @@
  * renderer checks against the lines it sent. It writes no cue wording.
  */
 import { CLI_PROVIDER_IDS } from '@shared/ask-routing'
-import { routeCapability, policyCapabilityFor } from '@shared/capability-router'
+import { routeCapability } from '@shared/capability-router'
 import {
   COACH_DIGEST_MAX_CHARS,
   COACH_WINDOW_MAX_CHARS,
@@ -20,6 +20,7 @@ import type { ChecklistItem } from '@shared/live-coach/types'
 import type { ModelPolicyDocument } from '@shared/model-policy'
 import type { ProviderId } from '@shared/providers'
 import { isLocalOnlyOrg } from '../../ask-route'
+import type { BackgroundCandidate } from '../../llm/background-route'
 import {
   IMPORT_RECAP_TIER,
   pickImportRecapCandidates,
@@ -106,7 +107,7 @@ export function coachCandidates(candidates: readonly ProviderId[]): ProviderId[]
  * organisation, no policy model) or nothing is connected. The company app ships no on-device model, so `local` is never
  * listed: the analyze call and the readiness answer both come from here and cannot disagree.
  */
-function coachRoute(deps: CoachCallDeps): { candidates: ProviderId[] } {
+function coachRoute(deps: CoachCallDeps): { candidates: BackgroundCandidate[] } {
   const settings = deps.getSettings()
   const orgAllowed = deps.getAllowedProviders()
   const decision = routeCapability({
@@ -123,7 +124,7 @@ function coachRoute(deps: CoachCallDeps): { candidates: ProviderId[] } {
     cliReady: CLI_PROVIDER_IDS.some((id) => settings.cliConnected[id] === true)
   })
   if (decision.kind === 'unavailable') return { candidates: [] }
-  return { candidates: coachCandidates(pickImportRecapCandidates(settings, deps).filter((id) => id !== 'local')) }
+  return { candidates: orderedCoachCandidates(pickImportRecapCandidates(settings, deps)) }
 }
 
 /** True when the coach's model call could be sent somewhere the router and the organisation allow. */
@@ -131,7 +132,12 @@ export function coachModelReady(deps: CoachCallDeps): boolean {
   return coachRoute(deps).candidates.length > 0
 }
 
-const NO_PROVIDER_COPY = 'No AI provider is ready for the live coach. Nothing was sent.'
+/** The company route, command line tools first, with the on-device model left out. */
+function orderedCoachCandidates(candidates: readonly BackgroundCandidate[]): BackgroundCandidate[] {
+  const cloud = candidates.filter((candidate) => candidate.provider !== 'local')
+  const order = new Map(coachCandidates(cloud.map((candidate) => candidate.provider)).map((id, index) => [id, index]))
+  return [...cloud].sort((a, b) => (order.get(a.provider) ?? 0) - (order.get(b.provider) ?? 0))
+}
 
 /** Builds the `analyze` function the IPC calls. Never throws: every failure is a typed result. */
 export function createCoachAnalyzeFn(
@@ -153,10 +159,8 @@ export function createCoachAnalyzeFn(
           system: coachSystemPrompt(request.open, notes !== ''),
           transcript: notes ? `${notesBlock(notes)}${transcript}` : transcript,
           idleMs: DEADLINE_MS,
-          policyCapability: policyCapabilityFor('suggest') ?? 'askChat',
           candidates,
           label: 'Live coach',
-          noneMessage: NO_PROVIDER_COPY,
           signal
         },
         deps

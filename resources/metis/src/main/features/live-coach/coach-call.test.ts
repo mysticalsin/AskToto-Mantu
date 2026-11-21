@@ -1,9 +1,19 @@
 import { describe, expect, it, vi } from 'vitest'
+
+// These cases run the company route with no profile store. The stored-profile guard is covered in on-device-fail-closed.
+vi.mock('../../on-device-intent', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../on-device-intent')>()),
+  onDeviceSendRefusal: () => null,
+  onDeviceAskRefusal: () => null,
+  onDeviceOnlyRequested: () => false
+}))
+
 import { COACH_DIGEST_MAX_CHARS, type CoachAnalyzeRequest } from '@shared/live-coach/analysis'
 import { DEFAULT_SETTINGS, type Settings } from '@shared/ipc'
 import type { ModelPolicyDocument } from '@shared/model-policy'
 import { CODEX_BASE_MODEL, PROVIDERS, type ProviderId } from '@shared/providers'
 import { pickImportRecapCandidates } from '../../import-recap'
+import type { BackgroundCandidate } from '../../llm/background-route'
 import {
   type CoachCallDeps,
   coachCandidates,
@@ -43,11 +53,18 @@ const REPLY = JSON.stringify({
   captures: [{ kind: 'pain', text: 'Reporting', quote: 'the weekly reporting eats two days', by: null }]
 })
 
+const TRANSPORT = { url: 'https://operator.example.test', secret: 'synthetic-secret' }
+
+function candidate(provider: ProviderId): BackgroundCandidate {
+  return { provider, kind: 'operator', model: 'synthetic', tier: 'base' }
+}
+
 function build(
   reply: string,
   partial: Partial<Settings> = {},
   allowed: string[] | null = null,
-  failFor: string[] = []
+  failFor: string[] = [],
+  funded: string[] = ['anthropic']
 ) {
   const createStream = vi.fn((opts: StreamOpts) => {
     if (failFor.includes(opts.providerId)) throw new Error('provider down')
@@ -60,6 +77,8 @@ function build(
     getApiKey: () => 'k',
     getAllowedProviders: () => allowed,
     providerBaseUrl: () => '',
+    operatorFundedProviders: () => funded,
+    operatorAskTransport: () => TRANSPORT,
     redactSecrets: (t) => t.replace(/sk-[a-z0-9]+/g, '[redacted]'),
     createStream: createStream as never,
     getPolicy: () => null
@@ -238,10 +257,10 @@ describe('createCoachAnalyzeFn', () => {
       expect(asked(t)[0]).toBe('claude-cli')
     })
 
-    it('falls through to the company assistant provider when the tool fails', async () => {
+    it('falls through to the operator-funded provider when the tool fails', async () => {
       const t = build(REPLY, connected, null, ['claude-cli'])
       await expect(t.analyze(request, signal)).resolves.toMatchObject({ kind: 'ok' })
-      expect(asked(t).slice(0, 2)).toEqual(['claude-cli', 'dust'])
+      expect(asked(t).slice(0, 2)).toEqual(['claude-cli', 'anthropic'])
     })
 
     it.each([
@@ -261,10 +280,10 @@ describe('createCoachAnalyzeFn', () => {
       expect(call.model).not.toBe('')
     })
 
-    it('starts with the company assistant provider when no tool is connected', async () => {
+    it('starts with the operator-funded provider when no tool is connected', async () => {
       const t = build(REPLY, company)
       await t.analyze(request, signal)
-      expect(asked(t)[0]).toBe('dust')
+      expect(asked(t)[0]).toBe('anthropic')
     })
   })
 
@@ -278,13 +297,15 @@ describe('createCoachAnalyzeFn', () => {
       createStream: (() => {
         throw new Error('network')
       }) as never,
+      operatorFundedProviders: () => ['anthropic'],
+      operatorAskTransport: () => TRANSPORT,
       getPolicy: () => null
     })
     await expect(analyze(request, signal)).resolves.toEqual({ kind: 'failed' })
   })
 
   it('never offers the on-device model, even when the provider pick lists it', async () => {
-    vi.mocked(pickImportRecapCandidates).mockReturnValueOnce(['local', 'dust'] as ProviderId[])
+    vi.mocked(pickImportRecapCandidates).mockReturnValueOnce([candidate('local'), candidate('dust')])
     const t = build(REPLY, { dustWorkspaceId: 'workspace' })
     await t.analyze(request, signal)
     const asked = t.createStream.mock.calls.map((c) => (c[0] as StreamOpts).providerId)
@@ -292,7 +313,7 @@ describe('createCoachAnalyzeFn', () => {
   })
 
   it('is unavailable when the provider pick lists only the on-device model', async () => {
-    vi.mocked(pickImportRecapCandidates).mockReturnValueOnce(['local'] as ProviderId[])
+    vi.mocked(pickImportRecapCandidates).mockReturnValueOnce([candidate('local')])
     const t = build(REPLY)
     await expect(t.analyze(request, signal)).resolves.toEqual({ kind: 'unavailable' })
     expect(t.createStream).not.toHaveBeenCalled()
@@ -308,6 +329,8 @@ describe('coachModelReady', () => {
     providerBaseUrl: () => '',
     redactSecrets: (t) => t,
     createStream: (() => ({ abort: () => {} })) as never,
+    operatorFundedProviders: () => [],
+    operatorAskTransport: () => null,
     getPolicy: () => null,
     ...over
   })
@@ -328,8 +351,8 @@ describe('coachModelReady', () => {
     expect(coachModelReady(funded)).toBe(true)
   })
 
-  it('is true with a stored key for the active provider', () => {
-    expect(coachModelReady(deps({}, { getApiKey: () => 'k' }))).toBe(true)
+  it('stays false when the only credential is a personal key', () => {
+    expect(coachModelReady(deps({}, { getApiKey: () => 'k' }))).toBe(false)
   })
 
   it('is false when nothing is connected and nothing is funded', () => {
@@ -337,7 +360,7 @@ describe('coachModelReady', () => {
   })
 
   it('is false when only the on-device model is available', () => {
-    vi.mocked(pickImportRecapCandidates).mockReturnValueOnce(['local'] as ProviderId[])
+    vi.mocked(pickImportRecapCandidates).mockReturnValueOnce([candidate('local')])
     expect(coachModelReady(deps({}, { getApiKey: () => 'k' }))).toBe(false)
   })
 
