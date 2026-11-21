@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Check, Pencil, X } from 'lucide-react'
+import { Check, X } from 'lucide-react'
 import type { BrainRead, Confidence, EntityKind, MeetingExtraction } from '@shared/brain'
 import { Chip, TextButton } from './ui'
 import { InlineOrb } from './AgentStatus'
@@ -192,10 +192,7 @@ export function ReviewEntityStrip({ file }: { file: string | null }): JSX.Elemen
 
   return (
     <div className="rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] px-3 py-2">
-      <div className="flex items-center gap-2">
-        <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
-          In this meeting
-        </span>
+      <div className="flex items-center gap-2" role="group" aria-label="In this meeting">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
           {chips.map((c, i) => {
             const badge = confidenceBadge(c.confidence)
@@ -217,11 +214,9 @@ export function ReviewEntityStrip({ file }: { file: string | null }): JSX.Elemen
 
       {editingChip && (
         <div className="mt-2 flex flex-col gap-1.5 rounded-lg border border-[var(--color-hair-soft)] bg-white/[0.02] px-2.5 py-2">
-          <div className="flex items-center gap-1.5 text-[11px] text-[color:var(--color-ink-3)]">
-            <Pencil size={11} /> Correct name
-          </div>
           <input
             autoFocus
+            aria-label="Correct name"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
