@@ -126,8 +126,8 @@ export function useQuestionIntervention(
   return useCallback(
     (line: TranscriptLine, trigger?: TurnTrigger | null): void => {
       const a = latest.current
-      if (!questionTriggerEntersAnswerCard(trigger, a.settings?.interruptionMode)) return
       if (trigger?.kind) noteDeferredAnswerKind(trigger.kind)
+      if (!questionTriggerEntersAnswerCard(trigger, a.settings?.interruptionMode)) return
       void runQuestionFlow(
         {
           gate: a.gate,

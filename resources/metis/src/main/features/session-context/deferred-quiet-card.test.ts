@@ -4,7 +4,12 @@ import { TRANSCRIPT_SLOT, askContext } from '@shared/session-context-request'
 import type { AskGoal } from './ask-handoff'
 import { applyAskContext, createAskContextGate } from './ask-context'
 import { createAskTurns } from './ask-turn'
-import { clearDeferredQuietCard, noteQuietSignals } from './deferred-quiet-card'
+import {
+  clearDeferredQuietCard,
+  noteQuietSignals,
+  queueDeferredTrigger,
+  readDeferralState
+} from './deferred-quiet-card'
 
 afterEach(() => {
   clearDeferredQuietCard()
@@ -126,6 +131,81 @@ describe('deferred automatic card context', () => {
       createAskContextGate()
     )
     expect(again.transcript ?? '').not.toContain('rollout')
+  })
+
+  it('an omitted kind defaults to question and is released', () => {
+    clearDeferredQuietCard()
+    queueDeferredTrigger({ prompt: 'Draft', transcript: 'THEM: what is the budget' })
+    noteQuietSignals({ quiet: false, screenSharing: false })
+    expect(readDeferralState().name).toBe('released')
+    expect(readDeferralState().trigger?.kind).toBe('question')
+  })
+
+  it('queues the trigger kind carried on the ask', async () => {
+    clearDeferredQuietCard()
+    const turns = createAskTurns({
+      send: () => undefined,
+      streams: new Map(),
+      quietAction: () => 'defer'
+    })
+    const ask = {
+      mode: 'suggest',
+      outputIntent: 'ambient' as const,
+      prompt: 'held prompt',
+      transcript: 'THEM: not a question',
+      triggerKind: 'objection' as const
+    }
+    await turns.begin({ id: 'obj', mode: 'suggest', handle: null, outputIntent: 'ambient', ask })
+    expect(readDeferralState().trigger?.kind).toBe('objection')
+    noteQuietSignals({ quiet: false, screenSharing: false })
+    expect(readDeferralState().name).toBe('deferred')
+  })
+
+  it('does not throw when a deferred ambient ask has no goal', async () => {
+    clearDeferredQuietCard()
+    const turns = createAskTurns({
+      send: () => undefined,
+      streams: new Map(),
+      quietAction: () => 'defer'
+    })
+    await expect(
+      turns.begin({ id: 'bare', mode: 'suggest', handle: null, outputIntent: 'ambient' })
+    ).resolves.toBeNull()
+  })
+
+  it('moves a released question to shown when the replay reads it', () => {
+    clearDeferredQuietCard()
+    queueDeferredTrigger({ prompt: 'Draft the reply', transcript: 'THEM: what is the budget', kind: 'question' })
+    noteQuietSignals({ quiet: false, screenSharing: false })
+    const suggest = replay('suggest', '', askContext('conversation', { field: true }))
+    expect(
+      applyAskContext(
+        suggest,
+        { registry: { acquire: () => null }, frame: { processId: 1, routingId: 1 }, redact: false },
+        createAskContextGate()
+      )
+    ).toBeNull()
+    expect(suggest.prompt).toBe('Draft the reply')
+    expect(readDeferralState().name).toBe('shown')
+  })
+
+  it('copies a queued prompt onto an empty prompt or a transcript slot, and leaves other prompts alone', () => {
+    const apply = (prompt: string, queuedPrompt: string) => {
+      clearDeferredQuietCard()
+      queueDeferredTrigger({ prompt: queuedPrompt, transcript: 'THEM: what is the budget', kind: 'question' })
+      noteQuietSignals({ quiet: false, screenSharing: false })
+      const answer = replay('answer', prompt, askContext('conversation', { requireTranscript: true, tailChars: 4000 }))
+      applyAskContext(
+        answer,
+        { registry: { acquire: () => null }, frame: { processId: 1, routingId: 1 }, redact: false },
+        createAskContextGate()
+      )
+      return answer.prompt
+    }
+    expect(apply('', 'Draft the reply')).toBe('Draft the reply')
+    expect(apply(`Before ${TRANSCRIPT_SLOT} after`, 'Use the queued draft')).toBe('Use the queued draft')
+    expect(apply('Keep this prompt', 'Other draft')).toBe('Keep this prompt')
+    expect(apply('', '   ')).not.toBe('   ')
   })
 
   it('a dropped card is not replayed later', async () => {
