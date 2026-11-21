@@ -16,7 +16,7 @@ describe('local processing privacy boundary', () => {
     expect(start).toBeGreaterThan(-1)
     const body = source.slice(start, start + 800)
     expect(body).toMatch(/localVisionPrivacyRequired\(req, s\)/)
-    expect(body).toMatch(/pickPrimaryProvider\([\s\S]*localVisionRequired[\s\S]*\)/)
+    expect(body).toMatch(/selectAskPrimary\(\{[\s\S]*localVisionRequired/)
   })
 
   it('reports a local screenshot readiness failure without claiming that cloud will handle it', () => {

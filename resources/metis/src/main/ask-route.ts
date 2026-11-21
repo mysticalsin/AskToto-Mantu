@@ -24,7 +24,8 @@ import {
   localAnswerFloorEligibleFor,
   localFallbackEligibleFor,
   localPrimaryEligibleFor,
-  localVisionPrivacyRequired
+  localVisionPrivacyRequired,
+  pickPrimaryProvider
 } from './llm/local-routing'
 
 /**
@@ -33,6 +34,32 @@ import {
  * 2. CLI, then a saved Anthropic key, then the company provider, only inside that selected and allowed processor.
  * 3. An org model pin replaces a locked cloud model. It does not move a local or CLI seat onto another provider.
  */
+/** The ask handler's primary choice: local and an override beat the cloud chain. */
+export function selectAskPrimary(input: {
+  surfaceProvider: string | null
+  localPrimaryEligible: boolean
+  localVisionRequired: boolean
+  providerOverride?: string
+  allowed: string[] | null
+  cliPrimary?: ProviderId
+  activeProvider: ProviderId
+}): ProviderId {
+  const picked = pickPrimaryProvider(
+    input.providerOverride as ProviderId | undefined,
+    input.localPrimaryEligible,
+    input.cliPrimary,
+    input.activeProvider,
+    input.localVisionRequired
+  )
+  const chainOk =
+    !!input.surfaceProvider &&
+    !input.localVisionRequired &&
+    !input.localPrimaryEligible &&
+    !input.providerOverride &&
+    (input.allowed == null || input.allowed.includes(input.surfaceProvider))
+  return (chainOk ? input.surfaceProvider : picked) as ProviderId
+}
+
 export const ASK_ROUTE_PRECEDENCE = [
   'screenshot-on-device',
   'local-first',

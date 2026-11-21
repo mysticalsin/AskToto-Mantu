@@ -162,7 +162,6 @@ import {
   localPrewarmEligible,
   localVisionPrivacyRequired,
   localPrimaryEligibleFor,
-  pickPrimaryProvider,
   allowCrossProviderFailover,
   resolveRoutingMode
 } from './llm/local-routing'
@@ -980,7 +979,7 @@ import {
   type ProviderId,
   type ProviderDef
 } from '@shared/providers'
-import { askMetrics, planAsk, retrySurfaceAfterCli } from './ask-route'
+import { askMetrics, planAsk, retrySurfaceAfterCli, selectAskPrimary } from './ask-route'
 import { setKeyPresence } from './key-presence'
 import { HedgeRace, HEDGE_DELAY_MS, HEDGE_DELAY_SUGGEST_MS, type HedgeLeg } from './llm/hedge'
 import { ThinkStripper } from './llm/think-strip'
@@ -8341,14 +8340,7 @@ function registerIpc(): void {
           : s.provider
       const localPrimaryEligible = route.localPrimaryEligible
       const localVisionRequired = localVisionPrivacyRequired(req, s)
-      const picked = pickPrimaryProvider(req.providerOverride, localPrimaryEligible, cliPrimary, routedActive, localVisionRequired)
-      const chainOk =
-        !!route.surfaceProvider &&
-        !localVisionRequired &&
-        !localPrimaryEligible &&
-        !req.providerOverride &&
-        (allowed == null || allowed.includes(route.surfaceProvider))
-      const primary = chainOk ? (route.surfaceProvider as ProviderId) : picked
+      const primary = selectAskPrimary({ surfaceProvider: route.surfaceProvider, localPrimaryEligible, localVisionRequired, providerOverride: req.providerOverride, allowed, cliPrimary, activeProvider: routedActive })
       const primaryUnavailable = isCoolingDown(primary) || (s.resilience.budgetPreempt && isBudgetExhausted(primary))
       const skipDeadPrimary = primaryUnavailable ? pickFailover([primary]) : null
 

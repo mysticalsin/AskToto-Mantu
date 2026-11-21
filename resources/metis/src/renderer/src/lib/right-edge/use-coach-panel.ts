@@ -32,6 +32,7 @@ export function useCoachPanel(
   pinned: boolean
   toggle: () => void
   pin: () => void
+  park: () => void
   onEnter: () => void
   onLeave: () => void
 } {
@@ -56,7 +57,10 @@ export function useCoachPanel(
   useEffect(() => {
     let over = false
     const onMove = (event: PointerEvent): void => {
-      const hit = event.target instanceof Element && !!event.target.closest('[data-coach-hit]')
+      const target = event.target instanceof Element ? event.target : null
+      const onOpenCard = !!target?.closest('.right-edge-sidecar--open [data-coach-hit]')
+      const nearEdge = window.innerWidth - event.clientX <= 64
+      const hit = !!target?.closest('[data-coach-hit]') && (onOpenCard || nearEdge)
       if (hit === over) return
       over = hit
       window.toto?.coachEdgeHit?.(hit)
@@ -81,6 +85,7 @@ export function useCoachPanel(
       dispatch({ type: 'toggle' })
     },
     pin: () => dispatch({ type: state.phase === 'pinned' ? 'unpin' : 'pin' }),
+    park: () => dispatch({ type: 'dismiss' }),
     onEnter: () => {
       window.toto?.coachEdgeHit?.(true)
       dispatch({ type: 'enter' })

@@ -36,7 +36,6 @@
   position: static;
   z-index: auto;
   margin: 0 0 8px;
-  visibility: visible;
 }
 .coach-edge-host[data-coach-appearance="shown"] .right-edge-sidecar__coach {
   background: rgba(16, 10, 28, 0.72);

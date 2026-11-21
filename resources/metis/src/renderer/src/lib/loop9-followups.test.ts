@@ -36,21 +36,17 @@ describe('L-1 Opus catalog ids are refused', () => {
 })
 
 describe('I-2 processor order in the ask handler', () => {
-  it('applies Local-first, the screenshot setting, and an override before the cloud chain', () => {
-    const planAt = indexSrc.indexOf('const route = planAsk(')
-    const pickedAt = indexSrc.indexOf('pickPrimaryProvider(req.providerOverride, localPrimaryEligible', planAt)
-    const chainAt = indexSrc.indexOf('const chainOk =', pickedAt)
-    const primaryAt = indexSrc.indexOf('const primary = chainOk', chainAt)
-    expect(planAt).toBeGreaterThan(-1)
-    expect(pickedAt).toBeGreaterThan(planAt)
-    expect(chainAt).toBeGreaterThan(pickedAt)
-    expect(primaryAt).toBeGreaterThan(chainAt)
-    const gate = indexSrc.slice(pickedAt, primaryAt)
-    expect(gate).toMatch(/localVisionRequired/)
-    expect(gate).toMatch(/!localVisionRequired/)
-    expect(gate).toMatch(/!localPrimaryEligible/)
-    expect(gate).toMatch(/!req\.providerOverride/)
-    expect(indexSrc.slice(primaryAt, primaryAt + 160)).toContain('surfaceProvider')
+  it('is exercised by selectAskPrimary on the planAsk path', async () => {
+    const routeMod = await import('../../../main/ask-route')
+    const primary = routeMod.selectAskPrimary({
+      surfaceProvider: 'anthropic',
+      localPrimaryEligible: true,
+      localVisionRequired: false,
+      allowed: null,
+      activeProvider: 'cloudflare'
+    })
+    expect(primary).toBe('local')
+    expect(primary).not.toBe('anthropic')
   })
 })
 

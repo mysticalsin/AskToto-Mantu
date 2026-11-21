@@ -19,6 +19,11 @@ function companyModels(provider: string): { regular: string; heavier: string } |
   return { regular, heavier: think }
 }
 
+/** The processor a person sees. Never the raw provider id. */
+export function processorLabel(id: string): string {
+  return PROVIDERS[id as ProviderId]?.label ?? id
+}
+
 /** The model the live coach and the top bar share for this seat. */
 export function cloudCoachModel(settings: PublicSettings, prompt = ''): string {
   const provider = settings.provider || ''

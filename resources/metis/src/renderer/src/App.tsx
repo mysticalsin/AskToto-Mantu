@@ -6,7 +6,7 @@ import { ControlPill } from './components/ControlPill'
 import { OverlayPeek } from './components/OverlayPeek'
 import { RightEdgeAnswerSummary, RightEdgeSidecar, type SidecarReaderTarget } from './components/RightEdgeSidecar'
 import { LiveCoachMount } from './features/live-coach/LiveCoachMount'
-import { cloudCoachModel } from './features/live-coach/LiveCoachSettings'
+import { cloudCoachModel, processorLabel } from './features/live-coach/LiveCoachSettings'
 import { useCoachPanel } from './lib/right-edge/use-coach-panel'
 import { CommandSpeechPanel } from './components/CommandSpeechPanel'
 import { CommandProposalHost } from './components/CommandProposalHost'
@@ -3831,32 +3831,9 @@ export function App(): JSX.Element {
   if (coachSurface) {
     const { coachingEnabled, coachPanelOpen, toggle, pin } = coachEdge
     return (
-      <div
-        data-coach-dock="screen-right"
-        data-coach-edge="hover"
-        data-coach-pin
-        data-coach-appearance={settings?.overlayLayout === 'hide' ? 'hidden' : 'shown'}
-        tabIndex={-1}
-        className="coach-edge-host"
-      >
-        <button
-          type="button"
-          className="coach-edge-toggle"
-          data-coach-toggle
-          aria-pressed={coachingEnabled}
-          onClick={toggle}
-        >
-          Coach
-        </button>
-        <button type="button" data-coach-pin aria-pressed={coachEdge.pinned} onClick={pin}>
-          Pin
-        </button>
-        {coachingEnabled && (
-          <LiveCoachMount
-            mode={mode}
-            current={listen.lines.find((line) => line.speaker === 'them')?.text ?? ''}
-          />
-        )}
+      <div data-coach-dock="screen-right" data-coach-edge="hover" data-coach-pin data-coach-appearance={settings?.overlayLayout === 'hide' ? 'hidden' : 'shown'} tabIndex={-1} className="coach-edge-host" onKeyDown={(event) => { if (event.key !== 'Escape') return; event.preventDefault(); coachEdge.park(); (event.currentTarget.querySelector('[data-coach-toggle]') as HTMLElement | null)?.focus() }}>
+        <button type="button" className="coach-edge-toggle" data-coach-toggle aria-pressed={coachingEnabled} onClick={toggle}>Coach</button>
+        <button type="button" data-coach-pin aria-pressed={coachEdge.pinned} onClick={pin}>Pin</button>
         {coachingEnabled && (
           <RightEdgeSidecar
             open={coachPanelOpen}
@@ -3882,8 +3859,11 @@ export function App(): JSX.Element {
             transcriptShown={view === 'copilot' && !collapsed && transcriptShown}
             liveNotice={liveError}
             readerStrings={rightEdgeCopy} modelLine={settings ? cloudCoachModel(settings) : ''}
-            fallbackNote={settings?.lastFailover ? `Using ${settings.lastFailover.to}` : ''}
+            fallbackNote={settings?.lastFailover ? `Using ${processorLabel(settings.lastFailover.to)}` : ''}
           />
+        )}
+        {coachingEnabled && coachPanelOpen && (
+          <LiveCoachMount mode={mode} current={listen.lines.find((line) => line.speaker === 'them')?.text ?? ''} />
         )}
       </div>
     )

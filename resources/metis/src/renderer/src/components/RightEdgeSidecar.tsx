@@ -584,7 +584,6 @@ export function RightEdgeSidecar({
             </header>
             <div className="coach-edge-contents">
               <article className="coach-tip" data-coach-now>
-                <p className="coach-kicker">Now</p>
                 {liveNotice ? <p role="alert">{liveNotice}</p> : null}
                 {!liveNotice && busy ? <p>Preparing a tip.</p> : null}
                 {!liveNotice && !busy && !coach ? <p>The coach is ready when the meeting starts.</p> : null}
@@ -592,25 +591,21 @@ export function RightEdgeSidecar({
               </article>
               {nextCard && 'scenario' in nextCard && nextCard.scenario === 'sales' ? (
                 <article className="coach-tip" data-coach-next data-coach-scenario="sales">
-                  <p className="coach-kicker">Next</p>
                   <p>{nextCard.text}</p>
                 </article>
               ) : null}
               {nextCard && 'scenario' in nextCard && nextCard.scenario === 'recruitment' ? (
                 <article className="coach-tip" data-coach-next data-coach-scenario="recruitment">
-                  <p className="coach-kicker">Next</p>
                   <p>{nextCard.text}</p>
                 </article>
               ) : null}
               {nextCard && 'scenario' in nextCard && nextCard.scenario === 'proposal' ? (
                 <article className="coach-tip" data-coach-next data-coach-scenario="proposal">
-                  <p className="coach-kicker">Next</p>
                   <p>{nextCard.text}</p>
                 </article>
               ) : null}
               {nextCard && 'fallback' in nextCard ? (
                 <article className="coach-tip" data-coach-next data-coach-fallback="new-account">
-                  <p className="coach-kicker">Next</p>
                   <p>{nextCard.text}</p>
                 </article>
               ) : null}

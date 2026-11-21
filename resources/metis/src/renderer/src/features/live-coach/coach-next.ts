@@ -36,5 +36,7 @@ export function coachNextFrom(input: {
   if (proof) return { fallback: 'new-account', text: proof }
   const company = (input.company ?? '').trim()
   if (company) return { fallback: 'new-account', text: `No past meeting for ${company}. Ask about their sector.` }
+  const mode = (input.mode ?? '').trim()
+  if (mode) return { fallback: 'new-account', text: `No past meeting for this ${mode} yet. Ask what they need to know.` }
   return null
 }

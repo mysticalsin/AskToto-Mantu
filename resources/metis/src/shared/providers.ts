@@ -649,7 +649,7 @@ function isOpusModelId(value: string): boolean {
   let name = value.trim().replace(/@\d{6,8}$/i, '')
   name = name.split('/').pop() ?? name
   name = name.replace(/^(?:[a-z0-9-]+\.)*anthropic\./i, '')
-  return /^(?:claude-(?:\d+(?:\.\d+)?-)?)?opus(?:$|-(?:v?\d|[\d.]))/i.test(name)
+  return /^(?:claude-(?:\d+(?:\.\d+)?-)?opus(?:$|-)|opus(?:$|-latest$|-(?:v?\d|[\d.])))/i.test(name)
 }
 
 /** Fleet policy may replace the guarded model. An Opus id in either string is refused.

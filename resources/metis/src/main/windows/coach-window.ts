@@ -15,8 +15,8 @@ let ownerWin: BrowserWindow | null = null
 
 function place(getBarBottom: () => number): void {
   if (!coachWin || coachWin.isDestroyed()) return
-  const display = screen.getPrimaryDisplay().bounds
-  coachWin.setBounds(coachWindowBounds(display, 'open', display.y + getBarBottom()))
+  const screenDisplay = screen.getPrimaryDisplay()
+  coachWin.setBounds(coachWindowBounds(screenDisplay.bounds, 'open', screenDisplay.workArea.y + getBarBottom()))
 }
 
 function liftOwnerIfOverlapping(): void {
@@ -43,8 +43,8 @@ export function attachCoachWindow(
     liftOwnerIfOverlapping()
     return
   }
-  const display = screen.getPrimaryDisplay().bounds
-  const bounds = coachWindowBounds(display, 'open', display.y + getBarBottom())
+  const screenDisplay = screen.getPrimaryDisplay()
+  const bounds = coachWindowBounds(screenDisplay.bounds, 'open', screenDisplay.workArea.y + getBarBottom())
   coachWin = new BrowserWindow({
     ...bounds,
     title: 'Métis',
