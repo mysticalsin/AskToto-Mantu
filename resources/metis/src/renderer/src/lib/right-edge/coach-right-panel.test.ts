@@ -1,7 +1,8 @@
 /**
- * Tony t835u: the coach is its own panel on the right of the screen.
- * The top bar keeps the width it had before 30c34997 inlined the coach beside it.
- * These fail on e9d65dfa because the coach is a 280px flex sibling of the bar.
+ * Tony t835u, updated from the 22:49 BRT relay.
+ * The coach is a right-screen panel: a thin edge strip when coaching is on,
+ * expanding left on hover or when toggled, never inside the top bar.
+ * These fail because the coach is still a 280px flex sibling of the bar.
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -38,13 +39,35 @@ describe('coach panel is docked on the screen, not in the top bar', () => {
     expect(barHost).not.toContain('metis-chat-coach__chat')
   })
 
-  it('the coach stays hidden until the user toggles it on', () => {
+  it('the strip appears only when coaching is enabled, by toggle or by right-edge hover', () => {
     expect(app).toContain('data-coach-toggle')
-    expect(app).toMatch(/coachPanelOpen\s*&&\s*\(\s*<RightEdgeSidecar/)
+    expect(app).toMatch(/coachingEnabled && \(/)
+    expect(app).toContain('data-coach-edge="hover"')
     const callAt = app.indexOf('<RightEdgeSidecar')
     const call = app.slice(callAt, app.indexOf('/>', callAt))
-    expect(call).toContain('open={coachPanelOpen}')
     expect(call).not.toContain('open={!overlayPeeked}')
+    expect(call).toContain('open={coachPanelOpen}')
+  })
+
+  it('hover folds after 450ms, a peek folds after 6s, and pin holds it open', () => {
+    expect(app).toMatch(/COACH_EDGE_GRACE_MS = 450/)
+    expect(app).toMatch(/COACH_PEEK_FOLD_MS = 6000/)
+    expect(app).toContain('data-coach-pin')
+    expect(css).toMatch(/coach-edge-unfold[\s\S]{0,80}0\.42s/)
+    expect(css).toMatch(/coach-edge-contents[\s\S]{0,80}0\.36s/)
+  })
+
+  it('the panel does not take focus and clicks outside it pass through', () => {
+    expect(app).toMatch(/data-coach-dock="screen-right"[\s\S]{0,400}tabIndex=\{-1\}/)
+    expect(css).toMatch(/\.coach-edge-passthrough\s*\{[^}]*pointer-events:\s*none/)
+    expect(app).not.toMatch(/data-coach-dock="screen-right"[\s\S]{0,200}\.focus\(\)/)
+  })
+
+  it('the privacy line names the cloud model and keeps the consent line', () => {
+    const sidecar = readFileSync(join(__dirname, '../../components/RightEdgeSidecar.tsx'), 'utf8')
+    expect(sidecar).toContain('Recording consent stays visible while coaching is on.')
+    expect(sidecar).toContain('Uses your cloud model.')
+    expect(sidecar).not.toContain('Coaching stays on this device.')
   })
 
   it('onboarding never mounts the coach dock', () => {

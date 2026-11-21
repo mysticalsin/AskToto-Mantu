@@ -118,7 +118,8 @@ describe('right edge coach beside the top chat', () => {
       expect(markup).toContain('aria-label="Live coach"')
       expect(markup).toContain('data-coach-content="live"')
       expect(markup).toContain('Recording consent stays visible while coaching is on.')
-      expect(markup).toContain('Coaching stays on this device.')
+      expect(markup).toContain('Uses your cloud model.')
+      expect(markup).not.toContain('Coaching stays on this device.')
     }
     expect(dock(true)).toContain('data-re-mode="pinned"')
     expect(dock(false)).toContain('data-re-mode="peek"')
