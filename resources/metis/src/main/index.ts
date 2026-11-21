@@ -7255,7 +7255,7 @@ function registerIpc(): void {
       // SAME leg (see AttemptRace's doc comment on attempt() below).
       const failover = (tried: ProviderId[], preferFree = false, race?: AttemptRace): boolean => {
         if (route.lockedModel) return false
-        if (route.localPrimaryEligible || localVisionRequired) return false
+        if (route.localPrimaryEligible) return false
         const next = pickFailover(tried, preferFree)
         if (!next) return false
         // Wave 2 — record the hop for the one-shot UI chip (docs/PROVIDER-ROUTING-POLICY.md). Only fire
@@ -7402,7 +7402,7 @@ function registerIpc(): void {
           // still gets an answer — `failover` only picks a provider that has both a key and a model. Surface
           // the error only when NO vision-capable provider is set up.
           const visionGap = req.mode === 'vision' && !providerVisionOk(provider)
-          if (visionGap && !localVisionRequired && failover(attempted.concat(provider), undefined, race)) return
+          if (visionGap && failover(attempted.concat(provider), undefined, race)) return
           if (attempted.length === 0) {
             if (!race || race.gate.markDead(race.leg) === 'surface') {
               turn.send(IPC.streamError, { id: req.id, message: ineligible })
