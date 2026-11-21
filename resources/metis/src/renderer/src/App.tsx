@@ -93,6 +93,7 @@ import {
 } from './lib/overlay-motion'
 import { useListen, playListenChime, type AudioSource } from './lib/listen'
 import type { CloudSpeechConsentAcknowledgement } from './lib/cloud-speech-listen'
+import { captureWaitsForConsent } from './lib/consent'
 import { useCloudSpeechConsent } from './lib/cloud-speech-consent'
 import { freshMeetingPauseClock, setMeetingPaused } from './lib/meeting-clock'
 import { listenOperatorGateNotice, resolveListenEngine } from './lib/listen-startup-policy'
@@ -483,6 +484,9 @@ export function App(): JSX.Element {
   // own open state via onOpenChange, not by the raw `listening` flag — otherwise the pill stayed 500px wide
   // for the entire meeting.
   const [consentReminderOpen, setConsentReminderOpen] = useState(false)
+  const [consentRequested, setConsentRequested] = useState(false)
+  const consentAckRef = useRef(false)
+  const consentReleaseRef = useRef<(() => void) | null>(null)
   const [capturing, setCapturing] = useState(false)
   // Synchronous in-flight guard for askScreen(): capturing (state) only flips true via startTransition, so
   // two fast triggers (double-click / hotkey-plus-click) both read the OLD `capturing` and both start a
@@ -2168,6 +2172,24 @@ export function App(): JSX.Element {
         setOperatorGateNotice(refusal)
         return
       }
+      if (
+        !consentAckRef.current &&
+        captureWaitsForConsent({
+          acknowledged: false,
+          nowMs: Date.now(),
+          lastReminderAt: settings?.lastConsentReminderAt ?? 0,
+          requireIndicator: settings?.requireConsentIndicator ?? false
+        })
+      ) {
+        consentReleaseRef.current = () => {
+          consentAckRef.current = true
+          setConsentRequested(false)
+          startListen(rescueExisting, acceptedCloudConsent, afterStart)
+        }
+        setConsentRequested(true)
+        return
+      }
+      consentAckRef.current = false
       const source = settings?.audioSource ?? 'both'
       if (!cloudConsentFlow.authorizeSettingsStart(settings, rescueExisting, acceptedCloudConsent, afterStart)) return
       if (listen.listening && stopInProgress(meetingSessionRef.current)) {
@@ -2270,6 +2292,8 @@ export function App(): JSX.Element {
       cloudConsentFlow.authorizeSettingsStart,
       settings?.playListenChime,
       settings?.showLiveTranscript,
+      settings?.lastConsentReminderAt,
+      settings?.requireConsentIndicator,
       settings?.operatorUrl,
       settings?.operatorConfigured,
       settings?.operatorTier,
@@ -4184,11 +4208,17 @@ export function App(): JSX.Element {
         operatorGateNotice={operatorGateNotice}
         onDismissOperatorGate={() => setOperatorGateNotice(null)}
         listening={showListeningChrome}
+        consentRequested={consentRequested}
         lastConsentReminderAt={settings?.lastConsentReminderAt ?? 0}
         requireConsentIndicator={settings?.requireConsentIndicator ?? false}
         consentReminderOpen={consentReminderOpen}
         onConsentReminderOpenChange={setConsentReminderOpen}
-        onAckConsentReminder={() => void patch({ lastConsentReminderAt: Date.now() })}
+        onAckConsentReminder={() => {
+          void patch({ lastConsentReminderAt: Date.now() })
+          const release = consentReleaseRef.current
+          consentReleaseRef.current = null
+          release?.()
+        }}
         onOpenShortcuts={() => openSettings('profile')}
       />
       {showBarOrb ? (

@@ -4,6 +4,8 @@ import { AUTO_DISMISS_MS, shouldShowConsentReminder } from '../lib/consent'
 
 export interface RecordingConsentReminderProps {
   listening: boolean
+  /** Start was requested and is waiting for this banner before capture opens. */
+  requested?: boolean
   lastReminderAt: number
   requireIndicator: boolean
   onAck: () => void
@@ -14,6 +16,7 @@ export interface RecordingConsentReminderProps {
 
 export function RecordingConsentReminder({
   listening,
+  requested = false,
   lastReminderAt,
   requireIndicator,
   onAck,
@@ -32,7 +35,7 @@ export function RecordingConsentReminder({
   }, [open])
 
   useEffect(() => {
-    if (!listening) {
+    if (!listening && !requested) {
       setOpen(false)
       return
     }
@@ -41,14 +44,15 @@ export function RecordingConsentReminder({
       // In "require indicator" mode the banner is meant to stay up for the whole session. Do NOT arm the
       // auto-dismiss/onAck timer: onAck patches lastReminderAt, which re-runs this effect and re-arms the
       // timer — an unbounded settings-write loop (~every 6s) that also re-registers global shortcuts.
-      if (requireIndicator) return
+      // Before capture, require-indicator still waits for an explicit acknowledgement.
+      if (requireIndicator && listening) return
       const t = setTimeout(() => {
         setOpen(false)
         ackRef.current()
       }, AUTO_DISMISS_MS)
       return () => clearTimeout(t)
     }
-  }, [listening, lastReminderAt, requireIndicator])
+  }, [listening, requested, lastReminderAt, requireIndicator])
 
   if (!open) return null
 
@@ -68,7 +72,7 @@ export function RecordingConsentReminder({
         </div>
         {/* No manual dismiss in require-indicator mode — it must stay visible for the whole session
             (and a dismiss would patch settings, re-triggering the effect). */}
-        {!requireIndicator && (
+        {(!requireIndicator || !listening) && (
           <button
             type="button"
             aria-label="Dismiss"
