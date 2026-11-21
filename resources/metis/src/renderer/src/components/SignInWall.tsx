@@ -2,7 +2,11 @@ import { useRef, useState } from 'react'
 import { ShieldCheck, AlertCircle } from 'lucide-react'
 import { AgentStatus, InlineOrb } from './AgentStatus'
 import type { AuthStatus, SignInResult } from '@shared/ipc'
+import { isWindows } from '../lib/keys'
 import { MantuLogo } from './MantuLogo'
+
+/** Windows 11 caption height. frame:false draws no title bar, so the wall reserves this itself. */
+const WIN_CAPTION_PX = 32
 
 /** Official four-square mark at 21 by 21. Tiles are 10 px with a 1 px gap. */
 function MsLogo(): JSX.Element {
@@ -39,7 +43,9 @@ function friendlyAuthError(raw: string, domainLabel: string): string {
 export function SignInWall({
   status,
   onSignIn,
-  onOpenSettings
+  onOpenSettings,
+  onSkip,
+  platform
 }: {
   status: AuthStatus
   onSignIn: () => Promise<SignInResult>
@@ -48,6 +54,10 @@ export function SignInWall({
    *  itself makes unreachable — and on a machine whose managed-config sets requireAuth with no tenant,
    *  that is the whole app. */
   onOpenSettings?: () => void
+  /** Leave the wall without a Microsoft round trip. The name is required. */
+  onSkip?: (name: string) => void
+  /** Test and preview hook. Omitted in the app, which uses navigator.platform. */
+  platform?: 'win32' | 'darwin' | 'linux'
 }): JSX.Element {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
@@ -56,7 +66,10 @@ export function SignInWall({
   // MQA-107 escape hatch. `idle` → show the subtle reset link; `confirm` → a one-line confirm; `busy` →
   // the reset is running. Kept separate from `busy` (sign-in) so a stuck sign-in and a reset never race.
   const [resetPhase, setResetPhase] = useState<'idle' | 'confirm' | 'busy'>('idle')
+  const [displayName, setDisplayName] = useState('')
+  const windows = platform === 'win32' || (platform == null && isWindows)
   const domainLabel = status.domain ? `@${status.domain}` : 'your organization'
+  const nameReady = displayName.trim().length > 0
   // The attempt that owns the wall. Cancel and the next click each start a new one, so a result that comes back for
   // an older attempt (the cancelled flow settling in main) is dropped instead of clearing busy or showing its error.
   const attempt = useRef(0)
@@ -134,131 +147,188 @@ export function SignInWall({
     }
   }
   return (
-    <div className="flex min-h-screen w-full items-center justify-center px-6 py-8">
-    <div className="cl-root fade-up relative flex w-full max-w-[440px] flex-col items-center justify-center gap-7 overflow-hidden rounded-2xl border border-[var(--cl-border)] p-8 text-center">
-      {/* Soft brand glow behind the logo — premium, on-brand, purely decorative. */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-20 left-1/2 h-48 w-48 -translate-x-1/2 rounded-full bg-[color:var(--cl-primary)] opacity-20 blur-3xl"
-      />
-
-      <div className="relative flex flex-col items-center gap-5">
-        <MantuLogo size={148} />
-        <div className="flex flex-col gap-2">
-          <div className="font-ui text-[19px] font-semibold tracking-tight text-[color:var(--cl-foreground)]">
-            Sign in to Métis
-          </div>
-          <p className="max-w-[420px] text-[13px] leading-relaxed text-[color:var(--cl-muted-foreground)]">
-            Your real-time meeting copilot. Sign in with your{' '}
-            <span className="font-medium text-[color:var(--cl-foreground)]">{domainLabel}</span> Microsoft account to
-            continue.
-          </p>
-        </div>
-
-        <div className="flex w-full flex-col items-center gap-2.5">
+    <div
+      data-signin-shell
+      className="relative flex min-h-screen w-full items-center justify-center px-6"
+      style={
+        windows
+          ? {
+              position: 'fixed',
+              inset: 0,
+              paddingTop: WIN_CAPTION_PX + 8,
+              paddingBottom: 12,
+              fontFamily: '"Segoe UI", system-ui, sans-serif'
+            }
+          : { paddingTop: 32, paddingBottom: 32 }
+      }
+    >
+      {windows && (
+        <div
+          data-win-caption
+          className="no-drag z-20 flex items-center justify-end"
+          style={{ position: 'absolute', top: 0, left: 0, right: 0, height: WIN_CAPTION_PX }}
+        >
           <button
             type="button"
-            onClick={go}
-            disabled={busy}
-            className="no-drag cl-focus inline-flex h-[41px] max-w-[260px] shrink-0 items-center justify-center gap-3 whitespace-nowrap rounded-[2px] bg-[rgb(47,47,47)] px-3 text-[15px] font-semibold leading-none text-white disabled:opacity-60"
-            style={{ fontFamily: '"Segoe UI", system-ui, sans-serif', height: 41 }}
+            data-win-close
+            aria-label="Close"
+            onClick={() => void window.toto?.quit?.()}
+            className="no-drag cl-focus h-8 text-[12px] text-[color:var(--cl-foreground)] hover:bg-white/10"
+            style={{ height: WIN_CAPTION_PX, width: 46 }}
           >
-            {busy ? <InlineOrb kind="connecting" /> : <MsLogo />}
-            {busy ? 'Waiting for your browser…' : 'Sign in with Microsoft'}
+            Close
           </button>
+        </div>
+      )}
+      <div
+        className={
+          'cl-root fade-up relative flex w-full max-w-[440px] flex-col items-center justify-center overflow-hidden rounded-2xl border border-[var(--cl-border)] text-center ' +
+          (windows ? 'gap-4 p-6' : 'gap-7 p-8')
+        }
+      >
+        {/* Soft brand glow behind the logo — premium, on-brand, purely decorative. */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-20 left-1/2 h-48 w-48 -translate-x-1/2 rounded-full bg-[color:var(--cl-primary)] opacity-20 blur-3xl"
+        />
 
-          {busy && (
-            <>
-              <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                A Microsoft window opened. Finish there, then come back.
-              </p>
-              <button
-                type="button"
-                onClick={cancel}
-                className="no-drag cl-focus text-[11px] font-medium text-[color:var(--cl-muted-foreground)] underline underline-offset-2 transition hover:text-[color:var(--cl-foreground)]"
-              >
-                Cancel and start over
-              </button>
-            </>
-          )}
-
-          {err && (
-            <div className="flex max-w-[300px] items-start gap-2 rounded-[10px] border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-3 py-2 text-left">
-              <AlertCircle size={14} className="mt-0.5 shrink-0 text-[var(--color-danger)]" />
-              <span className="text-[12px] leading-snug text-[var(--color-danger)]">{err}</span>
+        <div className="relative flex flex-col items-center gap-5">
+          <MantuLogo size={windows ? 96 : 148} />
+          <div className="flex flex-col gap-2">
+            <div className="font-ui text-[19px] font-semibold tracking-tight text-[color:var(--cl-foreground)]">
+              Sign in to Métis
             </div>
-          )}
+            <p className="max-w-[420px] text-[13px] leading-relaxed text-[color:var(--cl-muted-foreground)]">
+              Your real-time meeting copilot. Sign in with your{' '}
+              <span className="font-medium text-[color:var(--cl-foreground)]">{domainLabel}</span> Microsoft account to
+              continue.
+            </p>
+          </div>
 
-          {/* MQA-066 — the way out. Shown only once sign-in has actually reported "not configured", so a
-              normal, correctly-configured wall is unchanged; opening Settings has no capture/LLM/recording
-              side effect, which is why it is safe to reach from behind this gate. */}
-          {showSetup && onOpenSettings && !busy && (
+          <div className="flex w-full flex-col items-center gap-2.5">
+            <label className="flex w-full max-w-[260px] flex-col items-start gap-1 text-left">
+              <span className="text-[12px] font-medium text-[color:var(--cl-foreground)]">Name</span>
+              <input
+                type="text"
+                aria-label="Name"
+                required
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                autoComplete="name"
+                className="no-drag cl-focus w-full rounded-[8px] border border-[var(--cl-border)] bg-white/[0.04] px-3 py-1.5 text-[13px] text-[color:var(--cl-foreground)]"
+              />
+            </label>
             <button
               type="button"
-              onClick={onOpenSettings}
-              className="no-drag cl-focus w-[280px] rounded-[12px] border border-[var(--cl-border)] px-5 py-2.5 text-[13px] font-semibold text-[color:var(--cl-foreground)] transition hover:brightness-110"
+              onClick={go}
+              disabled={busy}
+              className="no-drag cl-focus inline-flex h-[41px] max-w-[260px] shrink-0 items-center justify-center gap-3 whitespace-nowrap rounded-[2px] bg-[rgb(47,47,47)] px-3 text-[15px] font-semibold leading-none text-white disabled:opacity-60"
+              style={{ fontFamily: '"Segoe UI", system-ui, sans-serif', height: 41 }}
             >
-              Open Settings → Calendar
+              {busy ? <InlineOrb kind="connecting" /> : <MsLogo />}
+              {busy ? 'Waiting for your browser…' : 'Sign in with Microsoft'}
             </button>
-          )}
+            <button
+              type="button"
+              disabled={!nameReady || busy}
+              onClick={() => onSkip?.(displayName.trim())}
+              className="no-drag cl-focus text-[13px] font-medium text-[color:var(--cl-muted-foreground)] underline underline-offset-2 hover:text-[color:var(--cl-foreground)] disabled:no-underline disabled:opacity-40"
+            >
+              Skip for now
+            </button>
 
-          {/* MQA-107 — recovery from a wrong-tenant self-serve setup. Hidden during an active sign-in and
-              for IT/env-locked fleets (see canReset). */}
-          {canReset && !busy && (
-            <div className="mt-1 flex w-full flex-col items-center gap-2">
-              {resetPhase === 'idle' && (
+            {busy && (
+              <>
+                <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                  A Microsoft window opened. Finish there, then come back.
+                </p>
                 <button
                   type="button"
-                  onClick={() => {
-                    setErr(null)
-                    setResetPhase('confirm')
-                  }}
+                  onClick={cancel}
                   className="no-drag cl-focus text-[11px] font-medium text-[color:var(--cl-muted-foreground)] underline underline-offset-2 transition hover:text-[color:var(--cl-foreground)]"
                 >
-                  Wrong organization? Reset Microsoft sign-in setup
+                  Cancel and start over
                 </button>
-              )}
+              </>
+            )}
 
-              {resetPhase === 'confirm' && (
-                <div className="flex max-w-[300px] flex-col items-center gap-2.5 rounded-[10px] border border-[var(--cl-border)] px-3 py-2.5 text-center">
-                  <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                    Clears the Microsoft sign-in setup on this device so you can re-enter it in Settings. Your meetings
-                    and data stay untouched.
-                  </p>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={doReset}
-                      className="no-drag cl-focus rounded-[9px] border border-[var(--cl-border)] px-3 py-1.5 text-[12px] font-semibold text-[color:var(--cl-foreground)] transition hover:brightness-110"
-                    >
-                      Reset setup
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setResetPhase('idle')}
-                      className="no-drag cl-focus px-2 py-1.5 text-[12px] font-medium text-[color:var(--cl-muted-foreground)] transition hover:text-[color:var(--cl-foreground)]"
-                    >
-                      Keep it
-                    </button>
+            {err && (
+              <div className="flex max-w-[300px] items-start gap-2 rounded-[10px] border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-3 py-2 text-left">
+                <AlertCircle size={14} className="mt-0.5 shrink-0 text-[var(--color-danger)]" />
+                <span className="text-[12px] leading-snug text-[var(--color-danger)]">{err}</span>
+              </div>
+            )}
+
+            {/* MQA-066 — the way out. Shown only once sign-in has actually reported "not configured", so a
+              normal, correctly-configured wall is unchanged; opening Settings has no capture/LLM/recording
+              side effect, which is why it is safe to reach from behind this gate. */}
+            {showSetup && onOpenSettings && !busy && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="no-drag cl-focus w-[280px] rounded-[12px] border border-[var(--cl-border)] px-5 py-2.5 text-[13px] font-semibold text-[color:var(--cl-foreground)] transition hover:brightness-110"
+              >
+                Open Settings → Calendar
+              </button>
+            )}
+
+            {/* MQA-107 — recovery from a wrong-tenant self-serve setup. Hidden during an active sign-in and
+              for IT/env-locked fleets (see canReset). */}
+            {canReset && !busy && (
+              <div className="mt-1 flex w-full flex-col items-center gap-2">
+                {resetPhase === 'idle' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setErr(null)
+                      setResetPhase('confirm')
+                    }}
+                    className="no-drag cl-focus text-[11px] font-medium text-[color:var(--cl-muted-foreground)] underline underline-offset-2 transition hover:text-[color:var(--cl-foreground)]"
+                  >
+                    Wrong organization? Reset Microsoft sign-in setup
+                  </button>
+                )}
+
+                {resetPhase === 'confirm' && (
+                  <div className="flex max-w-[300px] flex-col items-center gap-2.5 rounded-[10px] border border-[var(--cl-border)] px-3 py-2.5 text-center">
+                    <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                      Clears the Microsoft sign-in setup on this device so you can re-enter it in Settings. Your
+                      meetings and data stay untouched.
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={doReset}
+                        className="no-drag cl-focus rounded-[9px] border border-[var(--cl-border)] px-3 py-1.5 text-[12px] font-semibold text-[color:var(--cl-foreground)] transition hover:brightness-110"
+                      >
+                        Reset setup
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setResetPhase('idle')}
+                        className="no-drag cl-focus px-2 py-1.5 text-[12px] font-medium text-[color:var(--cl-muted-foreground)] transition hover:text-[color:var(--cl-foreground)]"
+                      >
+                        Keep it
+                      </button>
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
 
-              {resetPhase === 'busy' && (
-                <p className="flex items-center gap-1.5 text-[11px] text-[color:var(--cl-muted-foreground)]">
-                  <AgentStatus kind="loading" size="inline" caption />
-                </p>
-              )}
-            </div>
-          )}
+                {resetPhase === 'busy' && (
+                  <p className="flex items-center gap-1.5 text-[11px] text-[color:var(--cl-muted-foreground)]">
+                    <AgentStatus kind="loading" size="inline" caption />
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="relative flex items-center gap-1.5 text-[11px] text-[color:var(--cl-muted-foreground)]">
+          <ShieldCheck size={12} className="text-[color:var(--color-accent-text)]" />
+          Only your Mantu Microsoft account can sign in. Transcription runs on your device.
         </div>
       </div>
-
-      <div className="relative flex items-center gap-1.5 text-[11px] text-[color:var(--cl-muted-foreground)]">
-        <ShieldCheck size={12} className="text-[color:var(--color-accent-text)]" />
-        Only your Mantu Microsoft account can sign in. Transcription runs on your device.
-      </div>
-    </div>
     </div>
   )
 }

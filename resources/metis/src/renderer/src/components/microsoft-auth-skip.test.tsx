@@ -200,7 +200,9 @@ describe('main does not call Microsoft while skipped', () => {
     const teams = main.slice(main.indexOf('async function backfillSpeakerNames'))
     const teamsFn = teams.slice(0, teams.indexOf('\nasync function ') > 0 ? teams.indexOf('\nasync function ') : 1800)
     expect(teamsFn.indexOf("microsoftAuth === 'skipped'")).toBeGreaterThan(-1)
-    expect(teamsFn.indexOf("microsoftAuth === 'skipped'")).toBeLessThan(teamsFn.indexOf('fetchTeamsTranscriptForMeeting'))
+    expect(teamsFn.indexOf("microsoftAuth === 'skipped'")).toBeLessThan(
+      teamsFn.indexOf('fetchTeamsTranscriptForMeeting')
+    )
 
     const m365 = read('../../../main/features/m365/m365-account.ts')
     const status = m365.slice(m365.indexOf('async status()'))

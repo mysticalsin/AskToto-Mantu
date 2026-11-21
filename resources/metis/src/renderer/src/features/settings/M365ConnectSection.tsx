@@ -16,6 +16,7 @@ export function M365ConnectSection(): JSX.Element {
   const [sel, setSel] = useState<Record<M365Source, boolean>>({ mail: true, calendar: true, files: false })
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<string | null>(null)
+  const [needsSignIn, setNeedsSignIn] = useState(false)
 
   const apply = (r: M365ViewResponse): void => {
     if (r.ok) setView(r.view)
@@ -26,7 +27,23 @@ export function M365ConnectSection(): JSX.Element {
     if (r.ok) setView(r.view)
   }, [])
   useEffect(() => {
-    void reload()
+    let live = true
+    void (async () => {
+      try {
+        const [settings, auth] = await Promise.all([window.toto.getSettings(), window.toto.authStatus()])
+        if (!live) return
+        if (settings.microsoftAuth === 'skipped' || !auth.signedIn) {
+          setNeedsSignIn(true)
+          return
+        }
+      } catch {
+        if (!live) return
+      }
+      if (live) await reload()
+    })()
+    return () => {
+      live = false
+    }
   }, [reload])
 
   const run = async (op: () => Promise<M365ViewResponse>): Promise<void> => {
@@ -54,6 +71,17 @@ export function M365ConnectSection(): JSX.Element {
 
   const copy = statusCopy(view)
   const connected = view.status === 'connected'
+  if (needsSignIn) {
+    return (
+      <Section
+        title="Microsoft 365"
+        desc="Sign in to Microsoft 365 with read-only access. Ask does not use it in this version."
+        icon={Cloud}
+      >
+        <p className="text-[12px] text-[color:var(--cl-muted-foreground)]">Sign in to enable</p>
+      </Section>
+    )
+  }
   return (
     <Section
       title="Microsoft 365"

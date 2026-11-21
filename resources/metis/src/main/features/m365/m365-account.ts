@@ -4,6 +4,7 @@
  * every Entra failure goes through classifyEntraError. Status objects carry scope NAMES
  * only; tokens stay inside EntraClient.
  */
+import { getSettings } from '../../store'
 import { adminConsentUrl } from './admin-consent-url'
 import { classifyEntraError, type EntraErrorKind } from './entra-errors'
 import type { EntraClient, EntraTokenInfo } from './entra-client'
@@ -168,6 +169,7 @@ export function createM365Account(deps: M365AccountDeps): M365Account {
 
   return {
     async status() {
+      if (getSettings().microsoftAuth === 'skipped') return { status: 'not_connected', grantedScopes: [] }
       const blocked = gate()
       if (blocked) return blocked
       const cfg = deps.readConfig()
@@ -226,6 +228,7 @@ export function createM365Account(deps: M365AccountDeps): M365Account {
     },
 
     async connect(sources) {
+      if (getSettings().microsoftAuth === 'skipped') return { status: 'not_connected', grantedScopes: [] }
       let scopes: string[]
       try {
         scopes = m365Scopes(sources)

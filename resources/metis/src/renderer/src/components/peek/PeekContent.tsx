@@ -31,6 +31,8 @@ export interface PeekBridges {
     onQuietOutputReleased(cb: (batch: unknown) => void): Unsub
   }
   calendarToday?: (tz: string) => Promise<CalendarTodayResult>
+  /** When skipped, today's calendar is not requested. */
+  microsoftAuth?: 'signedOut' | 'skipped' | 'signedIn'
 }
 
 export interface PeekSources {
@@ -54,7 +56,8 @@ export function livePeekBridges(): PeekBridges {
       fn('getQuietPolicy') && fn('onSettingsChanged') && fn('onQuietOutputReleased')
         ? (toto as unknown as PeekBridges['quiet'])
         : undefined,
-    calendarToday: fn('calendarToday') ? (toto.calendarToday as PeekBridges['calendarToday']) : undefined
+    calendarToday: fn('calendarToday') ? (toto.calendarToday as PeekBridges['calendarToday']) : undefined,
+    microsoftAuth: undefined
   }
 }
 
@@ -80,7 +83,7 @@ export function watchPeekSources(bridges: PeekBridges, emit: (patch: PeekSources
     stops.push(() => clearInterval(timer), quiet.onSettingsChanged(refresh), quiet.onQuietOutputReleased(refresh))
   }
   const calendarToday = bridges.calendarToday
-  if (calendarToday) {
+  if (calendarToday && bridges.microsoftAuth !== 'skipped') {
     const load = (): void => {
       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
       void calendarToday(tz)

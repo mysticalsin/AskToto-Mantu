@@ -3895,7 +3895,9 @@ export function App(): JSX.Element {
   // sticky-configured — see AuthStatus.enforced) and the user isn't signed in. It must run before
   // onboarding once auth has resolved: main correctly refuses privileged settings writes while signed
   // out, and placing onboarding first made its final save look successful even when nothing persisted.
-  const signInRequired = (auth.status?.configured || auth.status?.enforced) && !auth.status?.signedIn
+  const skippedMicrosoft = settings?.microsoftAuth === 'skipped'
+  const signInRequired =
+    !skippedMicrosoft && (auth.status?.configured || auth.status?.enforced) && !auth.status?.signedIn
   const signInGate = (status: NonNullable<typeof auth.status>): JSX.Element => {
     // MQA-066: keep the Settings escape reachable when an organization has enforcement enabled but has
     // not supplied its Entra IDs. Main permits only the three bootstrap fields in this state.
@@ -3911,6 +3913,10 @@ export function App(): JSX.Element {
         <SignInWall
           status={status}
           onSignIn={auth.signIn}
+          onSkip={async (name) => {
+            await window.toto.skipMicrosoftSignIn(name)
+            await refresh()
+          }}
           onOpenSettings={() =>
             openSettings('calendar', 'Enter your organization’s Microsoft sign-in IDs here, then sign in.')
           }
