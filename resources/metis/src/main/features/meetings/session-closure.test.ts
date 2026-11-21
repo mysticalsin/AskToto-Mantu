@@ -14,6 +14,11 @@ import { createOwnerSessionAuthority } from '../../lifecycle/owner-session-autho
 import { createRelayRevisionTap, segmentEventToRevisionEvent, type RevisionTapOwner } from './relay-revision-adapter'
 import { finalizeDraftMeeting, onDraftMeetingFinalizing } from '../../infra/storage/draft-transcript-write-state'
 import {
+  clearDeferredQuietCard,
+  queueDeferredTrigger,
+  readDeferralState
+} from '../session-context/deferred-quiet-card'
+import {
   bindMeetingEndClosure,
   bindOwnerRevocationClosure,
   bindRendererResetClosure,
@@ -293,6 +298,28 @@ describe('session closure', () => {
       ok: false,
       reason: 'closed'
     })
+  })
+
+  it('sign-out, account change, and renderer reset clear the held card', () => {
+    clearDeferredQuietCard()
+    const { authority, fire } = fakeAuthority()
+    bindOwnerRevocationClosure(authority, { closeOwnedBy: () => [] })
+    const hold = (): void => {
+      queueDeferredTrigger({ prompt: 'Draft', transcript: 'HELD QUESTION', kind: 'question', sessionId: 'meeting-1' })
+      expect(readDeferralState().trigger?.transcript).toBe('HELD QUESTION')
+    }
+    hold()
+    fire(ref(), 'sign-out')
+    expect(readDeferralState().trigger).toBeNull()
+    hold()
+    fire(ref(), 'auth-changed')
+    expect(readDeferralState().trigger).toBeNull()
+    hold()
+    const sender = emitter()
+    bindRendererResetClosure(sender, () => undefined)
+    sender.emit('render-process-gone')
+    expect(readDeferralState().trigger).toBeNull()
+    clearDeferredQuietCard()
   })
 
   it('a throwing reset callback never reaches the emitter', () => {

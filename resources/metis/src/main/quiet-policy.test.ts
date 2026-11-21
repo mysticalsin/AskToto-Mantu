@@ -96,6 +96,29 @@ describe('G68 quiet output policy', () => {
     expect(deliver).toHaveBeenCalledOnce()
   })
 
+  it('treats an unknown share as possibly sharing, and session end still releases', () => {
+    const unknown = { available: false, state: 'unknown' as const }
+    expect(screenShareActive(unknown)).toBe(true)
+    expect(screenShareActive({ available: true, state: 'unknown' })).toBe(true)
+    expect(evaluateQuietPolicy(input({ inCall: false, screenShare: unknown })).autoAnswerCard).toBe('defer')
+    expect(quietCardSignals(input({ inCall: false, screenShare: unknown })).screenSharing).toBe(true)
+    const held = stepDeferral(initialDeferral(), {
+      type: 'trigger',
+      trigger: { id: 'q', prompt: '', transcript: 'held', kind: 'question' },
+      budgetOk: true,
+      quiet: true,
+      screenSharing: true
+    }).state
+    const quietEnd = stepDeferral(held, { type: 'quiet-end', screenSharing: true })
+    expect(quietEnd.admit).not.toBe('run')
+    expect(quietEnd.state.name).not.toBe('released')
+    const ended = stepDeferral(held, { type: 'session-end' })
+    expect(ended.state.name).toBe('released')
+    expect(ended.admit).toBe('run')
+    expect(ended.state.screenSharing).toBe(false)
+    expect(ended.state.trigger).toBeNull()
+  })
+
   it('releases a card when the call ends and the only share reading is unknown', () => {
     const unknown = { available: false, state: 'unknown' as const }
     expect(screenShareActive(unknown)).toBe(false)
