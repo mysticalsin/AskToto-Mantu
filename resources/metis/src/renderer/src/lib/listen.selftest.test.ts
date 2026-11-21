@@ -35,6 +35,41 @@ describe('runLoopbackSelfTest', () => {
     expect(armAudio.mock.calls.map((c) => c[0])).toEqual([true, false])
   })
 
+  it('waits for the system audio track that arrives after the video stream', async () => {
+    const audio = fakeTrack('live')
+    const video = fakeTrack('live')
+    let audios: ReturnType<typeof fakeTrack>[] = []
+    let observedEmpty = false
+    const listeners = new Set<() => void>()
+    const stream = {
+      getAudioTracks: () => {
+        if (audios.length === 0) observedEmpty = true
+        return audios
+      },
+      getTracks: () => [...audios, video],
+      addEventListener: (_event: string, cb: () => void) => {
+        listeners.add(cb)
+      },
+      removeEventListener: (_event: string, cb: () => void) => {
+        listeners.delete(cb)
+      }
+    }
+    let deliver: (value: unknown) => void = () => undefined
+    const gate = new Promise((resolve) => {
+      deliver = resolve
+    })
+    install(() => gate)
+    const pending = runLoopbackSelfTest()
+    deliver(stream)
+    for (let i = 0; i < 8; i++) await Promise.resolve()
+    expect(observedEmpty).toBe(true)
+    expect(video.stop).not.toHaveBeenCalled()
+    expect(listeners.size).toBeGreaterThan(0)
+    audios = [audio]
+    for (const listener of listeners) listener()
+    await expect(pending).resolves.toBe(true)
+  })
+
   it('fails when the grant came back without a live audio track', async () => {
     const audio = fakeTrack('ended')
     install(async () => stream([audio]))
