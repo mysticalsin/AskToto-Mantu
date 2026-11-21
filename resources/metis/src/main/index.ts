@@ -9083,9 +9083,9 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         })
       }
       // Speech-pack IPC must exist before the first window. Onboarding asks on first paint.
+      startSpeechPackForBoot()
       if (onboardingExclusiveLive()) {
         try {
-          startSpeechPackForBoot()
           registerIpc()
           await yieldBeforeBootWindow() // M2-0031: IPC registration, window construction and first show are separate tasks
           withBootFirstShowDeferred(createWindow)
