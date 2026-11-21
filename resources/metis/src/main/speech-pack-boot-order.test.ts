@@ -20,7 +20,7 @@ describe('speech-pack boot order boundaries', () => {
   })
 
   it('accepts a synchronous registration and rejects a dead one', () => {
-    const live = `app.whenReady().then(async () => {\n  startSpeechPackForBoot()\n  withBootFirstShowDeferred(createWindow)\n})\n`
+    const live = `app.whenReady().then(async () => {\n  startSpeechPackForBoot()\n  registerIpc()\n  await yieldBeforeBootWindow()\n  withBootFirstShowDeferred(createWindow)\n})\n`
     const dead = `app.whenReady().then(async () => {\n  if (false) startSpeechPackForBoot()\n  withBootFirstShowDeferred(createWindow)\n})\n`
     expect(speechPackRegistersBeforeFirstWindow(live)).toBe(true)
     expect(speechPackRegistersBeforeFirstWindow(dead)).toBe(false)

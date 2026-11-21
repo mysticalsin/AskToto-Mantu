@@ -53,6 +53,8 @@ export interface OverlayToastsProps {
   onAckConsentReminder: () => void
   /** The shortcut-conflict toast's action: opens Settings on the tab that lists the keyboard shortcuts. */
   onOpenShortcuts: () => void
+  /** Failed-start action. Opens Settings on Speech, not Identity. */
+  onOpenSpeechSettings?: () => void
 }
 
 /** Every transient toast of the overlay, in one stable wrapper that widens the minimized pill's window. */
@@ -142,7 +144,7 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
         onAcknowledge={props.onAckConsentReminder}
         onDecline={() => undefined}
         onCancel={() => undefined}
-        onOpenSettings={props.onOpenShortcuts}
+        onOpenSettings={props.onOpenSpeechSettings}
         onReminderSeen={props.onAckConsentReminder}
       />
       {deferredBatch && !quiet && !hasUnsolicited && (

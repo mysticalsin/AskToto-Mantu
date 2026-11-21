@@ -67,12 +67,12 @@ async function readBoundedFile(path: string, maxBytes: number): Promise<Buffer |
   let handle: Awaited<ReturnType<typeof open>> | undefined
   try {
     const before = await lstat(path)
-    if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 || before.size > maxBytes) return null
+    // A codesign pass may add another name for the same inode. A symlink is still rejected.
+    if (!before.isFile() || before.isSymbolicLink() || before.size > maxBytes) return null
     handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
     const opened = await handle.stat()
     if (
       !opened.isFile() ||
-      opened.nlink !== 1 ||
       opened.size > maxBytes ||
       opened.dev !== before.dev ||
       opened.ino !== before.ino
@@ -165,15 +165,14 @@ function isInventory(value: unknown): value is PackageInventoryV1 {
 
 async function inventoriedFileMatches(
   resourcesRoot: string,
-  entry: PackageInventoryCoreFile,
-  bundleUid: number
+  entry: PackageInventoryCoreFile
 ): Promise<boolean> {
   if (isAbsolute(entry.path) || entry.path.includes('\\') || entry.path.split('/').some((part) => part === '..'))
     return false
   const full = join(resourcesRoot, ...entry.path.split('/'))
   const rel = relative(resourcesRoot, full)
   if (!rel || rel.startsWith('..') || isAbsolute(rel)) return false
-  const bytes = await readBoundedFile(full, entry.bytes, bundleUid)
+  const bytes = await readBoundedFile(full, entry.bytes)
   if (!bytes || bytes.byteLength !== entry.bytes) return false
   return createHash('sha256').update(bytes).digest('hex') === entry.sha256
 }
@@ -304,7 +303,7 @@ export async function readPackageRuntimeContract(
   }
   if (inventory.arch === 'universal' && inventory.profile !== 'full') return invalid('target-mismatch')
   for (const entry of inventory.coreFiles) {
-    if (!(await inventoriedFileMatches(options.resourcesRoot, entry, bundleUid))) return invalid('inventory-invalid')
+    if (!(await inventoriedFileMatches(options.resourcesRoot, entry))) return invalid('inventory-invalid')
   }
   if (await hasUnlistedStagedFile(options.resourcesRoot, new Set(inventory.coreFiles.map((entry) => entry.path)))) {
     return invalid('inventory-invalid')
