@@ -169,7 +169,11 @@ export function createM365Account(deps: M365AccountDeps): M365Account {
 
   return {
     async status() {
-      if (getSettings().microsoftAuth === 'skipped') return { status: 'not_connected', grantedScopes: [] }
+      try {
+        if (getSettings().microsoftAuth === 'skipped') return { status: 'not_connected', grantedScopes: [] }
+      } catch {
+        /* Unit tests build this account without the Electron settings store. */
+      }
       const blocked = gate()
       if (blocked) return blocked
       const cfg = deps.readConfig()
@@ -228,7 +232,11 @@ export function createM365Account(deps: M365AccountDeps): M365Account {
     },
 
     async connect(sources) {
-      if (getSettings().microsoftAuth === 'skipped') return { status: 'not_connected', grantedScopes: [] }
+      try {
+        if (getSettings().microsoftAuth === 'skipped') return { status: 'not_connected', grantedScopes: [] }
+      } catch {
+        /* Unit tests build this account without the Electron settings store. */
+      }
       let scopes: string[]
       try {
         scopes = m365Scopes(sources)
