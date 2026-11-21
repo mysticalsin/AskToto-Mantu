@@ -5,6 +5,8 @@ import { OnboardingV2 } from './components/OnboardingExperience'
 import { ControlPill } from './components/ControlPill'
 import { OverlayPeek } from './components/OverlayPeek'
 import { RightEdgeAnswerSummary, RightEdgeSidecar, type SidecarReaderTarget } from './components/RightEdgeSidecar'
+import { cloudCoachModel } from './features/live-coach/LiveCoachSettings'
+import { useCoachPanel } from './lib/right-edge/use-coach-panel'
 import { CommandSpeechPanel } from './components/CommandSpeechPanel'
 import { CommandProposalHost } from './components/CommandProposalHost'
 import {
@@ -280,10 +282,6 @@ export function App(): JSX.Element {
     [autoResizeRoot]
   )
 
-  // Single window-drag instance for post-onboarding surfaces (loading strip, sign-in, bar/panel).
-  // Exclusive onboarding must NOT spread this — click-hold cannot drag the stage off-screen.
-  // noTouch keeps a Windows touchscreen scroll a scroll. The minimized ControlPill keeps its own
-  // armOnControls instance; this one is withheld while minimized so only one instance is armed.
   const onWindowDragStart = useCallback(() => {
     const el = document.activeElement
     if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) el.blur()
@@ -305,13 +303,7 @@ export function App(): JSX.Element {
   const [commandState, setCommandState] = useState<MetisCommandState>({ proposalId: null })
   const [commandMicPanelOpen, setCommandMicPanelOpen] = useState(false)
   useEffect(() => window.toto.onMetisCommandState(setCommandState), [])
-  // The live, user-rebindable Capture accelerator — Bar/Answer's tooltip must reflect an override or a
-  // clear, not the shipped default, so this resolves it the same way Settings' Shortcuts panel does
-  // (an explicit override, falling back to DEFAULT_SHORTCUTS) instead of a hardcoded literal. Declared
-  // this early (not just above the JSX return) because the answerBody useMemo below also reads it.
   const captureAccel = settings?.shortcuts?.['capture'] ?? DEFAULT_SHORTCUTS.capture
-  // IT-managed lock on contentProtection (Settings gates the same toggle with this) — Bar's Private-view
-  // icon must go inert rather than silently no-op when clicked under a managed profile.
   const stealthLocked = settings?.managedKeys?.includes('contentProtection') ?? false
   const auth = useAuth() // Azure AD gate (only enforces when configured)
   const bootError = settingsBootError ?? auth.bootError
@@ -326,9 +318,6 @@ export function App(): JSX.Element {
   // successful activation can set. Both switches move together, in one change, or not at all.
   const LICENSE_ENFORCEMENT = false
   const licenseEnforced = LICENSE_ENFORCEMENT && settings?.licenseGateEnabled === true
-
-  // License gate verdict (main/license.ts checkLicenseGrace(), via the license:gate IPC channel). Only
-  // fetched while enforcement is on AND settings.licenseGateEnabled is true. Re-fetches if either flips.
   const [licenseGate, setLicenseGate] = useState<LicenseGateVerdict | null>(null)
   useEffect(() => {
     if (!licenseEnforced) {
@@ -2792,8 +2781,8 @@ export function App(): JSX.Element {
   }, [listen.listening, listen.paused, listen.resume, listen.pause])
   const onSetMode = useCallback((m: ConversationMode) => void patch({ mode: m }), [patch])
   const onToggleThinking = useCallback(() => {
-    void patch({ thinkingMode: settings?.thinkingMode === 'always' ? 'auto' : 'always' })
-  }, [patch, settings?.thinkingMode])
+    void patch({ extraHardThinking: settings?.extraHardThinking === true ? false : true })
+  }, [patch, settings?.extraHardThinking])
   // History/Settings toggle open↔closed on repeat clicks. setView is a startTransition (required to
   // avoid #426 — see its definition above), so a genuinely rapid double-click can fire both toggles
   // before the first even commits: open, then immediately close, netting a visible no-op — "History
@@ -3795,6 +3784,61 @@ export function App(): JSX.Element {
     if (DEMO === 'history') return <RecallView onOpenFolder={() => {}} />
     return null
   }, [rightEdgePresentation])
+  const coachSurface = new URLSearchParams(window.location.search).get('surface') === 'coach'
+  const COACH_EDGE_GRACE_MS = 450, COACH_PEEK_FOLD_MS = 6000
+  const coachEdge = useCoachPanel(COACH_EDGE_GRACE_MS, COACH_PEEK_FOLD_MS)
+  if (coachSurface) {
+    const { coachingEnabled, coachPanelOpen, toggle, pin } = coachEdge
+    return (
+      <div
+        data-coach-dock="screen-right"
+        data-coach-edge="hover"
+        data-coach-pin
+        data-coach-appearance={settings?.overlayLayout === 'hide' ? 'hidden' : 'shown'}
+        tabIndex={-1}
+        className="coach-edge-host"
+      >
+        <button
+          type="button"
+          className="coach-edge-toggle"
+          data-coach-toggle
+          aria-pressed={coachingEnabled}
+          onClick={toggle}
+        >
+          Coach
+        </button>
+        <button type="button" data-coach-pin aria-pressed={coachEdge.pinned} onClick={pin}>
+          Pin
+        </button>
+        {coachingEnabled && (
+          <RightEdgeSidecar
+            open={coachPanelOpen}
+            mode={coachEdge.pinned ? 'pinned' : 'peek'}
+            onOpen={revealOverlay}
+            onClose={closeRightEdgeDock} onPin={pin}
+            canClose
+            focusSignal={focusSignal}
+            commandState={commandState}
+            coach={copilotBody}
+            busy={suggest.answer?.streaming === true}
+            stoppable={suggest.answer?.streaming === true}
+            listening={listen.listening}
+            paused={listen.paused}
+            startedAt={meetingStartRef.current}
+            pausedMs={meetingPauseRef.current.pausedMs}
+            pausedAt={meetingPauseRef.current.pausedAt}
+            onToggleListen={toggleListen}
+            onTogglePause={onTogglePause}
+            onTranscript={toggleTranscript}
+            transcriptShown={view === 'copilot' && !collapsed && transcriptShown}
+            liveNotice={liveError}
+            readerStrings={rightEdgeCopy} modelLine={settings ? cloudCoachModel(settings) : ''}
+            fallbackNote={settings?.lastFailover ? `Using ${settings.lastFailover.to}` : ''}
+          />
+        )}
+      </div>
+    )
+  }
   const body: JSX.Element | null =
     DEMO === 'answer' || DEMO === 'copilot' || DEMO === 'history'
       ? demoBody
@@ -3812,14 +3856,7 @@ export function App(): JSX.Element {
                   ? reviewBody
                   : answerBody
 
-  // A license-gate verdict is only ever pending when the gate itself is on (default off) — and
-  // settings.licenseGateEnabled is already known the moment `settings` resolves, so this adds no extra
-  // wait for the common case of an unlicensed build.
   const licenseGatePending = licenseEnforced && licenseGate == null
-
-  // FITO-185-I: exclusive first-run must paint Act 1 (or at least the poster bed) WITHOUT waiting for
-  // settings/auth IPC. Missing settings ≡ onboarding not done (same fail-closed as main's
-  // onboardingExclusiveLive). Live settings replace provisional defaults when getSettings lands.
   const onboardingBoot = isOnboardingBoot(settings)
   const onboardingSettings = settings ?? provisionalOnboardingSettings()
 
@@ -3873,11 +3910,8 @@ export function App(): JSX.Element {
   }
   if (signInRequired && auth.status && DEMO == null) return signInGate(auth.status)
 
-  // Onboarding gate FIRST (before the loading strip). Do not block Act 1 on settings==null / auth.
+  // Onboarding gate FIRST
   if (onboardingBoot && DEMO == null) {
-    // Auth has a bounded 15-second boot budget. Without this recovery surface, a failed final auth
-    // probe leaves Ready permanently disabled as “Checking…” even though the user has no way to retry.
-    // Keep onboarding fail-closed, but make recovery explicit and never expose the native error text.
     if (auth.status === null && auth.bootError) {
       return (
         <div
@@ -4226,92 +4260,64 @@ export function App(): JSX.Element {
               if (circleRestSpring === 'collapse') commitCircleRestMinimize()
             }}
           >
-            {/* Chat stays at top center. The coach is the right section, in the same window. */}
-            <div className="metis-chat-coach" data-overlay-stage="chat-and-coach">
-              <div className="metis-chat-coach__chat" data-chat-placement="top-center">
-                <Bar
-                  value={input}
-                  onChange={setInput}
-                  onSubmit={submit}
-                  onStop={onStop}
-                  busy={(ask.answer?.streaming || suggest.answer?.streaming) ?? false}
-                  listening={showListeningChrome}
-                  onToggleListen={toggleListen}
-                  paused={listen.paused}
-                  captureDegraded={listen.captureDegraded}
-                  captureHealth={listen.captureHealth}
-                  noSpeechWarning={listen.noSpeechWarning}
-                  recognizerStatus={listen.recognizerStatus}
-                  onTogglePause={onTogglePause}
-                  onCapture={capture}
-                  capturing={capturing}
-                  captureAccel={captureAccel}
-                  mode={mode}
-                  onSetMode={onSetMode}
-                  hasAnswer={hasAnswer}
-                  body={topAskBody}
-                  onBack={hasAnswer ? clearAnswer : undefined}
-                  screenCapturedAt={ctxCapturedAt}
-                  onTranscript={toggleTranscript}
-                  transcriptShown={view === 'copilot' && !collapsed && transcriptShown}
-                  onNewMeeting={newMeeting}
-                  customModes={settings?.customModes}
-                  canPrewarm={!!settings?.visionAvailable && (settings?.screenAsk ?? true)}
-                  thinkingOn={settings?.thinkingMode === 'always'}
-                  onToggleThinking={onToggleThinking}
-                  onSpotlightRef={spotlightRef}
-                  spotlightReady={isSpotlightRefReady(
-                    settings?.hasKeys ?? {},
-                    settings?.dustWorkspaceId ?? '',
-                    settings?.providerModelsSpotlightRef ?? {},
-                    null
-                  )}
-                  onHistory={onBarHistory}
-                  onSettings={onBarSettings}
-                  onMinimize={onBarMinimize}
-                  canMinimize={canMinimize}
-                  orbStyle={overlayOrbStyle}
-                  orbMood={resolveOrbMood({
-                    factcheck: ask.answer?.kind === 'factcheck' && !!ask.answer?.streaming,
-                    thinking: !!(ask.answer?.streaming || suggest.answer?.streaming)
-                  })}
-                  stealth={settings?.contentProtection ?? true}
-                  onToggleStealth={onToggleStealth}
-                  stealthLocked={stealthLocked}
-                  startedAt={meetingStartRef.current}
-                  pausedMs={meetingPauseRef.current.pausedMs}
-                  pausedAt={meetingPauseRef.current.pausedAt}
-                  panelOpen={panelOpen}
-                  onTogglePanel={onTogglePanel}
-                  canTogglePanel={canTogglePanel}
-                  focusSignal={focusSignal}
-                />
-              </div>
-              <div className="metis-chat-coach__coach">
-                <RightEdgeSidecar
-                  open={!overlayPeeked}
-                  mode={overlayPeeked ? 'peek' : 'pinned'}
-                  onOpen={revealOverlay}
-                  onClose={closeRightEdgeDock}
-                  canClose
-                  focusSignal={focusSignal}
-                  commandState={commandState}
-                  coach={copilotBody}
-                  busy={suggest.answer?.streaming === true}
-                  stoppable={suggest.answer?.streaming === true}
-                  listening={listen.listening}
-                  paused={listen.paused}
-                  startedAt={meetingStartRef.current}
-                  pausedMs={meetingPauseRef.current.pausedMs}
-                  pausedAt={meetingPauseRef.current.pausedAt}
-                  onToggleListen={toggleListen}
-                  onTogglePause={onTogglePause}
-                  onTranscript={toggleTranscript}
-                  transcriptShown={view === 'copilot' && !collapsed && transcriptShown}
-                  liveNotice={liveError}
-                  readerStrings={rightEdgeCopy}
-                />
-              </div>
+            <div data-top-bar-width="880" data-chat-placement="top-center">
+              <Bar
+                value={input}
+                onChange={setInput}
+                onSubmit={submit}
+                onStop={onStop}
+                busy={(ask.answer?.streaming || suggest.answer?.streaming) ?? false}
+                listening={showListeningChrome}
+                onToggleListen={toggleListen}
+                paused={listen.paused}
+                captureDegraded={listen.captureDegraded}
+                captureHealth={listen.captureHealth}
+                noSpeechWarning={listen.noSpeechWarning}
+                recognizerStatus={listen.recognizerStatus}
+                onTogglePause={onTogglePause}
+                onCapture={capture}
+                capturing={capturing}
+                captureAccel={captureAccel}
+                mode={mode}
+                onSetMode={onSetMode}
+                hasAnswer={hasAnswer}
+                body={topAskBody}
+                onBack={hasAnswer ? clearAnswer : undefined}
+                screenCapturedAt={ctxCapturedAt}
+                onTranscript={toggleTranscript}
+                transcriptShown={view === 'copilot' && !collapsed && transcriptShown}
+                onNewMeeting={newMeeting}
+                customModes={settings?.customModes}
+                canPrewarm={!!settings?.visionAvailable && (settings?.screenAsk ?? true)}
+                thinkingOn={settings?.extraHardThinking === true}
+                onToggleThinking={onToggleThinking}
+                onSpotlightRef={spotlightRef}
+                spotlightReady={isSpotlightRefReady(
+                  settings?.hasKeys ?? {},
+                  settings?.dustWorkspaceId ?? '',
+                  settings?.providerModelsSpotlightRef ?? {},
+                  null
+                )}
+                onHistory={onBarHistory}
+                onSettings={onBarSettings}
+                onMinimize={onBarMinimize}
+                canMinimize={canMinimize}
+                orbStyle={overlayOrbStyle}
+                orbMood={resolveOrbMood({
+                  factcheck: ask.answer?.kind === 'factcheck' && !!ask.answer?.streaming,
+                  thinking: !!(ask.answer?.streaming || suggest.answer?.streaming)
+                })}
+                stealth={settings?.contentProtection ?? true}
+                onToggleStealth={onToggleStealth}
+                stealthLocked={stealthLocked}
+                startedAt={meetingStartRef.current}
+                pausedMs={meetingPauseRef.current.pausedMs}
+                pausedAt={meetingPauseRef.current.pausedAt}
+                panelOpen={panelOpen}
+                onTogglePanel={onTogglePanel}
+                canTogglePanel={canTogglePanel}
+                focusSignal={focusSignal}
+              />
             </div>
           </div>
           {!overlayPeeked && commandMicPanelOpen && (

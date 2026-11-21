@@ -1,29 +1,28 @@
 import { useId } from 'react'
 import { MessageSquare } from 'lucide-react'
 import type { PublicSettings } from '@shared/ipc'
-import { PROVIDERS, applyInteractiveGuardrail, resolveModelTier } from '@shared/providers'
-import { routeTier } from '@shared/routing'
+import { interactiveSurfaceModel } from '@shared/interactive-surface-model'
+import { PROVIDERS } from '@shared/providers'
 import { ctl } from '../../ui/ctl'
 import { ManagedChip } from '../../ui/ManagedChip'
 import { ToggleRow } from '../../ui/Toggle'
 import { registerCoachSettings, type CoachSettingsProps } from '../settings/coach-settings-slot'
 
-/** The model the live coach actually calls. Suggest stays on the fast tier, never Opus. */
+/** The model the live coach and the top bar share for this seat. */
 export function cloudCoachModel(settings: PublicSettings): string {
-  const tier = routeTier({ mode: 'suggest' }, settings.thinkingMode)
-  const guarded = applyInteractiveGuardrail(
-    settings.provider,
-    tier,
-    resolveModelTier(
-      settings.provider,
-      settings.providerModels,
-      settings.providerModelsThinking,
-      tier,
-      settings.providerModelsDeep
-    )
-  )
-  if (/opus/i.test(guarded)) return PROVIDERS[settings.provider].fastModel ?? ''
-  return guarded
+  const picked = interactiveSurfaceModel({
+    extraHardThinking: settings.extraHardThinking,
+    cliConnected: settings.cliConnected?.['claude-cli'] === true,
+    companyProvider: settings.provider === 'cloudflare' ? 'cloudflare' : null,
+    companyModels:
+      settings.provider === 'cloudflare'
+        ? { regular: '@cf/deepseek-ai/deepseek-v4-flash-0731', heavier: '@cf/deepseek-ai/deepseek-v4-pro-0813' }
+        : null,
+    prompt: ''
+  })
+  if (!picked.ok) return picked.error
+  const label = PROVIDERS[picked.provider as keyof typeof PROVIDERS]?.label ?? picked.provider
+  return `${label} · ${picked.model}`
 }
 
 export function LiveCoachSettings({ settings, patch }: CoachSettingsProps): JSX.Element {
@@ -31,6 +30,13 @@ export function LiveCoachSettings({ settings, patch }: CoachSettingsProps): JSX.
   const quietHelpId = useId()
   return (
     <div className="flex flex-col gap-2">
+      <ToggleRow
+        label="Extra hard thinking"
+        desc="Uses a stronger model for the coach and top bar. Slower, deeper answers."
+        on={settings.extraHardThinking}
+        onChange={(v) => patch({ extraHardThinking: v })}
+        disabled={settings.managedKeys.includes('extraHardThinking')}
+      />
       <ToggleRow
         label="Auto-answer"
         desc="Draft a reply the moment they ask a question."
@@ -86,7 +92,7 @@ export function LiveCoachSettings({ settings, patch }: CoachSettingsProps): JSX.
       </label>
       <p className="m-0 px-1 text-[13px] text-[color:var(--cl-foreground)]">Cloud coach</p>
       <p className="m-0 px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">
-        {PROVIDERS[settings.provider].label} · {cloudCoachModel(settings)}
+        Anthropic · {cloudCoachModel(settings)}
       </p>
     </div>
   )

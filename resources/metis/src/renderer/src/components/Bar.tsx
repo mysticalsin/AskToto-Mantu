@@ -206,7 +206,7 @@ export interface BarProps {
   onNewMeeting?: () => void
   /** When true, calling prewarmCapture() on input focus is permitted (pass visionReady && screenAsk). */
   canPrewarm?: boolean
-  /** Deep-thinking toggle (settings.thinkingMode === 'always') — forces every answer to the deepest model. */
+  /** Extra hard thinking (settings.extraHardThinking). Sonnet for the coach and the top bar. */
   thinkingOn?: boolean
   onToggleThinking?: () => void
   /** Spotlight Ref — checks a dedicated Dust agent for sales references on the current use case. */
@@ -668,10 +668,12 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
               <LayoutGrid size={19} strokeWidth={ICON_STROKE} />
             </IconTool>
           </div>
-          {/* Deep thinking: every answer uses the strongest model; the rainbow ring marks "on". */}
+          {/* Extra hard thinking: Sonnet for the coach and the top bar. Off is Haiku. */}
           <IconTool
             title={
-              props.thinkingOn ? 'Deep thinking on: slower, more careful answers' : 'Deep thinking off: quicker answers'
+              props.thinkingOn
+                ? 'Extra hard thinking on: slower, more careful answers'
+                : 'Extra hard thinking off: quicker answers'
             }
             onClick={() => props.onToggleThinking?.()}
             active={props.thinkingOn}

@@ -787,7 +787,8 @@ const api = {
   memberLicenseImportFile: (): Promise<MemberActivateResult> => ipcRenderer.invoke(IPC.memberLicenseImportFile),
   // Act 5 — informational GET /license/config read, for the onboarding ActLicense scene.
   licenseConfig: (payload: LicenseConfigPayload): Promise<LicenseConfigResult> =>
-    ipcRenderer.invoke(IPC.licenseConfig, payload)
+    ipcRenderer.invoke(IPC.licenseConfig, payload),
+  coachEdgeHit: (inside: boolean): void => ipcRenderer.send('coach-edge:hit', inside)
 }
 
 contextBridge.exposeInMainWorld('toto', api)

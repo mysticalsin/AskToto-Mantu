@@ -284,6 +284,9 @@ export interface RightEdgeDockActions {
   onHistory?: () => void
   /** A live meeting notice that remains inside the dock instead of leaking from the parked rail. */
   liveNotice?: string | null
+  onPin?: () => void
+  modelLine?: string
+  fallbackNote?: string
   onSettings?: () => void
   /** Opens long content in the Reader (spec v3 §6): the full answer, the live transcript or the Details. */
   onOpenReader?: (target: SidecarReaderTarget) => void
@@ -314,6 +317,9 @@ export function RightEdgeSidecar({
   transcriptShown = false,
   capturing = false,
   liveNotice,
+  onPin,
+  modelLine = '',
+  fallbackNote = '',
   onOpenReader,
   detailsAvailable = false,
   readerStrings = RIGHT_EDGE_STRINGS.en,
@@ -345,7 +351,6 @@ export function RightEdgeSidecar({
     if (!open || (focusedSignalRef.current === focusSignal && !tabOpenRef.current)) return
     focusedSignalRef.current = focusSignal
     tabOpenRef.current = false
-    coachRef.current?.focus()
   }, [open, focusSignal])
 
   const cancelPendingCommand = pendingCancel.cancel
@@ -375,6 +380,7 @@ export function RightEdgeSidecar({
     >
       <button
         type="button"
+        data-coach-hit
         aria-label="Open Métis"
         aria-expanded={open}
         aria-hidden={open || undefined}
@@ -394,6 +400,7 @@ export function RightEdgeSidecar({
         tabIndex={-1}
         role="complementary"
         aria-label="Métis"
+        data-coach-hit
         aria-hidden={!open || undefined}
         className="right-edge-sidecar__drawer"
         style={{ maxWidth: RIGHT_EDGE_DRAWER_WIDTH }}
@@ -540,13 +547,51 @@ export function RightEdgeSidecar({
             </button>
           ) : null}
 
-          <section ref={coachRef} tabIndex={-1} className="right-edge-sidecar__coach" aria-label="Live coach">
-            <p data-re-privacy="consent">Recording consent stays visible while coaching is on.</p>
-            <p data-re-privacy="device">Coaching stays on this device.</p>
-            {coach}
+          <section
+            ref={coachRef}
+            tabIndex={-1}
+            className="right-edge-sidecar__coach"
+            aria-label="Live coach"
+            data-coach-state={liveNotice ? 'error' : busy ? 'loading' : coach ? 'tips' : 'empty'}
+          >
+            <header className="coach-edge-head">
+              <span className="coach-live-dot" data-coach-live />
+              <span>{listening ? 'Live' : 'Ready'}</span>
+            </header>
+            <div className="coach-edge-contents">
+              <article className="coach-tip" data-coach-now>
+                <p className="coach-kicker">Now</p>
+                {liveNotice ? <p role="alert">{liveNotice}</p> : null}
+                {!liveNotice && busy ? <p>Preparing a tip.</p> : null}
+                {!liveNotice && !busy && !coach ? <p>The coach is ready when the meeting starts.</p> : null}
+                {coach}
+              </article>
+              <article className="coach-tip" data-coach-next>
+                <p className="coach-kicker">Next</p>
+                <p>A shorter next step lands after this one.</p>
+              </article>
+            </div>
+            <footer className="coach-edge-foot">
+              <button type="button" onClick={onPin} disabled={!onPin}>
+                Pin
+              </button>
+              <button type="button" data-coach-fold onClick={onClose}>
+                Fold
+              </button>
+            </footer>
           </section>
         </div>
       </aside>
+      <div data-coach-consent-stay data-coach-hit className="coach-consent-stay">
+        <span className="coach-live-dot" data-coach-live />
+        <p data-re-privacy="consent">Recording consent stays visible while coaching is on.</p>
+        <p data-route-model={modelLine}>{modelLine}</p>
+        {fallbackNote ? (
+          <p data-coach-fallback role="status">
+            {fallbackNote}
+          </p>
+        ) : null}
+      </div>
     </div>
   )
 }

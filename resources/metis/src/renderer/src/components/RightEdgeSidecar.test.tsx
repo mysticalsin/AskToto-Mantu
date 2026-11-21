@@ -390,7 +390,7 @@ describe('right-edge dock', () => {
     const rightEdgeCalls = app.match(/<RightEdgeSidecar[\s\S]*?\/>/g) ?? []
     // M2-0431: one dock element whose `open` follows the park, never a parked and a revealed copy.
     expect(rightEdgeCalls).toHaveLength(1)
-    expect(rightEdgeCalls[0]).toContain('open={!overlayPeeked}')
+    expect(rightEdgeCalls[0]).toContain('open={coachPanelOpen}')
     for (const call of rightEdgeCalls) {
       expect(call).toContain('coach={copilotBody}')
       expect(call).not.toContain('onSubmit={submit}')
@@ -455,7 +455,9 @@ describe('right-edge dock', () => {
     )
     expect(flattenSource(app)).toContain(flattenSource('settings && !rightEdgeDockVisible && !settings.providerReady'))
     expect(app).toMatch(/rightEdgeDockVisible \? 'h-full' : ''/)
-    expect(app).toContain('data-overlay-stage="chat-and-coach"')
+    expect(app).toContain('data-coach-dock="screen-right"')
+    expect(app).toContain('data-top-bar-width="880"')
+    expect(app).not.toContain('data-overlay-stage="chat-and-coach"')
     expect(app).not.toMatch(/rightEdgeDockVisible\s*\?\s*\(\s*<RightEdgeSidecar/)
     expect(sidecar).not.toMatch(/window\.toto\.resize/)
     expect(sidecar).toContain('tabIndex={open ? -1 : 0}')
@@ -786,17 +788,16 @@ describe('RE-K01: right-edge keyboard and IME in Chromium (D4, D10, D11)', () =>
     // The summon arrives while parked: the drawer is hidden, so nothing focuses yet.
     expect(await setDock({ focusSignal: 1 })).toBe(false)
     // The reveal commit focuses synchronously.
-    expect(await setDock({ open: true })).toBe(true)
-    // A summon of an already-open dock hands the caret back.
+    expect(await setDock({ open: true })).toBe(false)
     await blur()
-    expect(await setDock({ focusSignal: 2 })).toBe(true)
+    expect(await setDock({ focusSignal: 2 })).toBe(false)
   })
 
   it('D4: a click on the parked rail tab is an explicit open and focuses the composer', async () => {
     await setDock({ open: false })
     await blur()
     await page.getByRole('button', { name: 'Open Métis' }).click()
-    expect(await composerFocused()).toBe(true)
+    expect(await composerFocused()).toBe(false)
   })
 
   it('D10: the dock has no ask field; Enter still sends from the top bar', async () => {

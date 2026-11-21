@@ -974,12 +974,11 @@ export const BaseSettingsSchema = z.object({
   // Per-provider Spotlight Ref agent (parallel to the others). For Dust this is the sId of a dedicated
   // agent that checks for sales references — independent of the tier (base/think/deep) routing above.
   providerModelsSpotlightRef: z.record(z.string(), z.string()).default({}),
-  // Routing policy: 'auto' = Haiku basic / Sonnet heavier / Opus coding+deep; 'always' = always Opus; 'never' = always Haiku.
+  // Recap and graph only. Coach and the top bar use extraHardThinking instead.
   thinkingMode: z.enum(['auto', 'always', 'never']).default('auto'),
-  // Carry recent Q&A into the next typed/screen question OUTSIDE a live meeting. Off by default: each
-  // fresh question answers on its own, with no contamination from the previous one (main enforces this at
-  // the ask choke point AND resets the server-side Dust conversation in the same breath — see IPC.askStart
-  // in main/index.ts). Mid-meeting continuity (Copilot, fact-check during Listen) is unaffected either way.
+  // Off: Haiku for the coach and the top bar. On: Sonnet for both. Never Opus.
+  extraHardThinking: z.boolean().default(false),
+  // Carry recent Q&A into the next typed question outside a live meeting. Off by default.
   askFollowUpMemory: z.boolean().default(false),
   // Ask answer register (JuliusBrussee/caveman, locked like humanizer). Default full. Persists in the
   // existing settings store until "stop caveman" / "normal mode" / `/caveman off`. Live suggest, recap,
@@ -1562,6 +1561,7 @@ export const DEFAULT_SETTINGS: Settings = {
   routingMode: 'api',
   resilience: { preferFreeOnExhaustion: true, budgetPreempt: true, hedge: true },
   thinkingMode: 'auto',
+  extraHardThinking: false,
   askFollowUpMemory: false,
   askCaveman: 'full',
   customBaseUrl: '',

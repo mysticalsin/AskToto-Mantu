@@ -118,7 +118,10 @@ describe('right edge coach beside the top chat', () => {
       expect(markup).toContain('aria-label="Live coach"')
       expect(markup).toContain('data-coach-content="live"')
       expect(markup).toContain('Recording consent stays visible while coaching is on.')
-      expect(markup).toContain('Coaching stays on this device.')
+      expect(markup).toContain('data-route-model')
+      expect(markup).not.toContain('Claude Haiku, or Sonnet when Extra hard thinking is on.')
+      expect(markup).not.toContain('Uses your cloud model.')
+      expect(markup).not.toContain('Coaching stays on this device.')
     }
     expect(dock(true)).toContain('data-re-mode="pinned"')
     expect(dock(false)).toContain('data-re-mode="peek"')
@@ -136,12 +139,14 @@ describe('right edge coach beside the top chat', () => {
     expect(reduce('pinned', { type: 'onboarding' })).toBe('hidden')
   })
 
-  it('the top chat bar and the right coach render together', () => {
-    expect(appSrc).toContain('data-overlay-stage="chat-and-coach"')
-    const stage = appSrc.slice(appSrc.indexOf('data-overlay-stage="chat-and-coach"'))
-    expect(stage).toContain('data-chat-placement="top-center"')
-    expect(stage.indexOf('<Bar')).toBeGreaterThan(-1)
-    expect(stage.indexOf('<RightEdgeSidecar')).toBeGreaterThan(stage.indexOf('<Bar'))
+  it('the top chat bar and the right coach are separate surfaces', () => {
+    expect(appSrc).toContain('data-top-bar-width="880"')
+    expect(appSrc).toContain('data-coach-dock="screen-right"')
+    expect(appSrc).not.toContain('data-overlay-stage="chat-and-coach"')
+    const stage = appSrc.slice(appSrc.indexOf('data-coach-dock="screen-right"'))
+    expect(appSrc).toContain('data-chat-placement="top-center"')
+    expect(appSrc.indexOf('<Bar')).toBeGreaterThan(-1)
+    expect(stage.indexOf('<RightEdgeSidecar')).toBeGreaterThan(-1)
     const sidecar = stage.slice(
       stage.indexOf('<RightEdgeSidecar'),
       stage.indexOf('/>', stage.indexOf('<RightEdgeSidecar'))
@@ -173,9 +178,12 @@ describe('Coach settings and onboarding', () => {
     expect(html).toContain('Auto-answer')
     expect(html).toContain('Instant suggestions')
     expect(html).toContain('Quiet mode')
+    expect(html).toContain('Extra hard thinking')
     expect(html).toContain('Cloud coach')
-    expect(html).toContain('@cf/meta/llama-4-scout-17b-16e-instruct')
+    expect(html).toContain('Uses a stronger model for the coach and top bar. Slower, deeper answers.')
+    expect(html).toContain('@cf/deepseek-ai/deepseek-v4-flash-0731')
     expect(html).not.toMatch(/claude-opus/i)
+    expect(html).not.toMatch(/parakeet|whisper/i)
   })
 
   it('onboarding explains the coach and does not render a right-side option', () => {
