@@ -2985,8 +2985,9 @@ function armCompletedOnboardingExitFallback(overlay: BrowserWindow): void {
 
 function applyOverlayAlwaysOnTop(w: BrowserWindow): void {
   try {
+    w.setAlwaysOnTop(true, 'screen-saver')
     presentOverlayWindow(w, presentContextFrom(
-      screen, app.getPath('userData'), process.platform, contentProtectionOn()))
+      screen, app.getPath('userData'), process.platform, contentProtectionOn(), w.isVisible() && !w.isMinimized()))
   } catch {
     /* headless / already destroyed */
   }

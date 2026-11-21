@@ -6,7 +6,7 @@
 type Unsubscribe = () => void
 type VisibleListener = (visible: boolean) => void
 
-let userVisible = true
+let userVisible = false
 let bound = false
 const listeners = new Set<VisibleListener>()
 

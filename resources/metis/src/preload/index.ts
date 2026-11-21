@@ -2,7 +2,6 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { createSpeechPackBridge } from './speech-pack'
 import { createFeaturePreloadApis } from './feature-apis'
 import { PERMISSION_HELPER_IPC, type HelperKind } from '../shared/permission-helper'
-import { WINDOW_USER_VISIBLE_CHANNEL } from '../shared/window-visibility'
 import type { CloudSttStartResult } from '../shared/cloud-stt-start'
 import { OWNER_SESSION_IPC, type OwnerSessionStatus } from '../shared/contracts/owner-session'
 import {
@@ -648,8 +647,7 @@ const api = {
   resize: (height: number, width?: number): Promise<void> => ipcRenderer.invoke(IPC.windowResize, { height, width }),
   windowMode: (mode: 'bar' | 'settings'): Promise<void> => ipcRenderer.invoke(IPC.windowMode, mode),
   windowMoveBy: (dx: number, dy: number, end?: boolean) => ipcRenderer.invoke(IPC.windowMoveBy, { dx, dy, end }),
-  minimize: (narrow: boolean, cause?: 'user' | 'automatic'): Promise<void> =>
-    ipcRenderer.invoke(IPC.windowMinimize, narrow, cause ?? 'user'),
+  minimize: (narrow: boolean, cause?: 'user' | 'automatic'): Promise<void> => ipcRenderer.invoke(IPC.windowMinimize, narrow, cause ?? 'user'),
   // Auto-hide: pin the overlay to the top-center of its current display (grows downward from the top
   // edge). Fire-and-forget; never shows/focuses the window, so the foreground app keeps focus.
   anchorTop: (): Promise<void> => ipcRenderer.invoke(IPC.windowAnchorTop),
@@ -659,7 +657,6 @@ const api = {
   onOverlayCursorHover: (
     cb: (d: { hovering: boolean; restoredFromParkedRail?: boolean; parked?: boolean }) => void
   ): Unsub => sub(IPC.overlayCursorHover, cb),
-  onWindowUserVisible: (cb: (visible: boolean) => void): Unsub => sub(WINDOW_USER_VISIBLE_CHANNEL, cb),
   // Right edge (M2-0202): the page reports its surface and pins; main answers, and later pushes, its surface.
   reportRightEdgeState: (state: RightEdgeState): Promise<RightEdgeSurfaceState> =>
     ipcRenderer.invoke(IPC.rightEdgeState, state),

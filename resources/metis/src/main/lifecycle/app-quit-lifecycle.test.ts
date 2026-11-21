@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { QUIT_BUDGET_MS, QUIT_FLUSH_CEILING_MS, installAppQuitLifecycle } from './app-quit-lifecycle'
+import { QUIT_BUDGET_MS, QUIT_DEADLINE_MS, QUIT_FLUSH_CEILING_MS, installAppQuitLifecycle } from './app-quit-lifecycle'
 import { createQuitTrace } from './quit-trace'
 
 class TestApp extends EventEmitter {
@@ -233,9 +233,7 @@ describe('app quit lifecycle', () => {
       expect(flushEvents).toEqual(['done:false', 'pending', 'mark', 'send'])
       expect(counts.shutdown).toBe(0)
       expect(vi.getTimerCount()).toBe(2)
-      await vi.advanceTimersByTimeAsync(2000)
-      expect(app.quits).toBe(1)
-      await vi.advanceTimersByTimeAsync(QUIT_FLUSH_CEILING_MS - 2001)
+      await vi.advanceTimersByTimeAsync(QUIT_FLUSH_CEILING_MS - 1)
       expect(app.quits).toBe(1)
       expect(counts.shutdown).toBe(0)
     })
@@ -258,9 +256,9 @@ describe('app quit lifecycle', () => {
 
     it('quits at the flush ceiling when the renderer never acks', async () => {
       const { app, counts, lifecycle } = flushHarness()
-      expect(QUIT_FLUSH_CEILING_MS).toBe(2_800)
-      expect(QUIT_FLUSH_CEILING_MS).toBeLessThan(QUIT_BUDGET_MS)
-      expect(QUIT_BUDGET_MS).toBe(3_000)
+      expect(QUIT_FLUSH_CEILING_MS).toBe(2_000)
+      expect(QUIT_DEADLINE_MS).toBe(3_000)
+      expect(QUIT_DEADLINE_MS).toBe(QUIT_BUDGET_MS)
       app.quit()
       await vi.advanceTimersByTimeAsync(QUIT_FLUSH_CEILING_MS - 1)
       expect(app.quits).toBe(1)

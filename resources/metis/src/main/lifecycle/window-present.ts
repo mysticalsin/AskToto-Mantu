@@ -3,20 +3,22 @@ import { join } from 'node:path'
 import {
   WINDOW_USER_VISIBLE_CHANNEL,
   initialLifecycle,
+  overlapArea,
   reduceLifecycle,
-  visibilityProbe,
   type Observation,
   type Rect
 } from '@shared/window-visibility'
-import { reassertWindowOnAllWorkspaces, type WorkspacePinnedWindow } from '../overlay-workspace-pinning'
+import { pinWindowOnAllWorkspaces, reassertWindowOnAllWorkspaces, type WorkspacePinnedWindow } from '../overlay-workspace-pinning'
 
 export { collapseMayProceed } from '@shared/window-visibility'
 
 export interface PresentableWindow extends WorkspacePinnedWindow {
   isDestroyed?: () => boolean
+  isMinimized?: () => boolean
   getOpacity?: () => number
   getBounds: () => Rect
   setAlwaysOnTop: (on: boolean, level: 'screen-saver') => void
+  setContentProtection?: (on: boolean) => void
   setBounds?: (bounds: Rect) => void
   moveTop?: () => void
   webContents?: {
@@ -35,6 +37,8 @@ export interface PresentContext {
   screen: PresentScreen
   userData: string
   contentProtected: boolean
+  /** OS on-screen fact. Electron isVisible is not this. */
+  osOnScreen?: boolean
   now?: () => number
 }
 
@@ -44,9 +48,10 @@ export function presentContextFrom(
   screen: PresentScreen,
   userData: string,
   platform: NodeJS.Platform,
-  contentProtected: boolean
+  contentProtected: boolean,
+  osOnScreen = false
 ): PresentContext {
-  return { screen, userData, platform, contentProtected }
+  return { screen, userData, platform, contentProtected, osOnScreen }
 }
 
 function publish(win: PresentableWindow, userVisible: boolean): void {
@@ -80,9 +85,12 @@ export function presentOverlayWindow(win: PresentableWindow, ctx: PresentContext
     observation
   })
   win.setAlwaysOnTop(true, 'screen-saver')
-  if (reduced.commands.some((command) => command.type === 'pin-all-spaces')) {
-    reassertWindowOnAllWorkspaces(win, ctx.platform)
+  if (reduced.commands.some((command) => command.type === 'keep-content-protection')) {
+    win.setContentProtection?.(ctx.contentProtected)
   }
+  // A hidden window must not be pinned yet. The helper applies the pin on show.
+  if (visible) reassertWindowOnAllWorkspaces(win, ctx.platform)
+  else pinWindowOnAllWorkspaces(win, ctx.platform)
   for (const command of reduced.commands) {
     if (command.type === 'place') win.setBounds?.(command.bounds)
   }
@@ -91,29 +99,32 @@ export function presentOverlayWindow(win: PresentableWindow, ctx: PresentContext
   } catch {
     /* headless */
   }
-  const published = reduced.commands.find((command) => command.type === 'publish')
-  const userVisible = published?.type === 'publish' ? published.userVisible : false
-  const probe = visibilityProbe(
-    {
-      ...observation,
-      onCurrentSpace: reduced.state.pinned && !hairline,
-      isVisible: visible || userVisible
-    },
-    reduced.state.pinned
-  )
+  const isVisible = win.isVisible?.() === true
+  const isMinimized = win.isMinimized?.() === true
+  const osOnScreen = ctx.osOnScreen === true
+  const onCurrentSpace = osOnScreen && isVisible && !isMinimized
+  const userVisible =
+    isVisible &&
+    !isMinimized &&
+    osOnScreen &&
+    opacity > 0 &&
+    !hairline &&
+    overlapArea(bounds, observation.activeDisplay) > 0
   const written = {
-    ...probe,
     userVisible,
+    isVisible,
+    onCurrentSpace,
+    opacity,
+    bounds,
+    activeDisplay: observation.activeDisplay,
     contentProtected: ctx.contentProtected,
-    screenshotReliable: !ctx.contentProtected
+    screenshotReliable: !ctx.contentProtected,
+    pinnedToAllSpaces: false
   }
   publish(win, userVisible)
   if (win.webContents && !loadBound.has(win.webContents)) {
     loadBound.add(win.webContents)
     win.webContents.on?.('did-finish-load', () => publish(win, userVisible))
-  }
-  if (!visible && win.once) {
-    win.once('show', () => presentOverlayWindow(win, ctx))
   }
   try {
     const dir = join(ctx.userData, 'logs')
