@@ -671,11 +671,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
           </div>
           {/* Extra hard thinking — Sonnet for the coach and the top bar. Off is Haiku. */}
           <IconTool
-            title={
-              props.thinkingOn
-                ? 'Extra hard thinking on: slower, more careful answers'
-                : 'Extra hard thinking off: quicker answers'
-            }
+            title={props.thinkingOn ? 'Extra hard thinking on: slower, more careful answers' : 'Extra hard thinking off: quicker answers'}
             onClick={() => props.onToggleThinking?.()}
             active={props.thinkingOn}
             rainbow={props.thinkingOn}
