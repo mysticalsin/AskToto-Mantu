@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { link, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { shouldArmAutoBackup } from './auto-backup'
 import {
   createPackageRuntimeContractProvider,
   readPackageRuntimeContract,
@@ -78,6 +79,22 @@ describe('readPackageRuntimeContract', () => {
         electronVersion: '43.8.3'
       })
     ).resolves.toMatchObject({ status: 'legacy-full', profile: 'full', inventory: null })
+  })
+
+  it('verifies a lean inventory after an extra hard link, which is what lets the speech backup arm', async () => {
+    const root = await fixture()
+    await link(join(root, 'speech-pack-profile.json'), join(root, 'speech-pack-profile.linked'))
+    await link(join(root, 'package-inventory.json'), join(root, 'package-inventory.linked'))
+    const contract = await readPackageRuntimeContract({
+      resourcesRoot: root,
+      compiledProfile: 'lean',
+      appVersion: '2.1.0',
+      platform: 'darwin',
+      arch: 'arm64',
+      electronVersion: '43.8.3'
+    })
+    expect(contract).toMatchObject({ status: 'verified', profile: 'lean' })
+    expect(shouldArmAutoBackup(contract)).toBe(true)
   })
 
   it('accepts the actual lean staged inventory shape, including zero-byte .gitkeep entries', async () => {
