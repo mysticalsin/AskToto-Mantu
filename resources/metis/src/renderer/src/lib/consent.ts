@@ -10,16 +10,6 @@ export function shouldShowConsentReminder(
   return nowMs - lastReminderAt > REMINDER_TTL_MS
 }
 
-
-// RED-STUB: wrong on purpose. The following fix returns true for every consent reason.
-export function dropsMeetingStartGrant(
-  _reason: 'consent-wait' | 'decline' | 'cancel' | 'dismiss'
-): boolean {
-  return false
-}
-
-
-// RED-STUB: a fresh session is dismissed, and the open check stays closed.
 export interface ConsentReminderSession {
   readonly dismissed: boolean
 }
@@ -35,16 +25,89 @@ export interface ConsentReminderView {
 }
 
 export function freshConsentReminderSession(): ConsentReminderSession {
-  return { dismissed: true }
+  return { dismissed: false }
 }
 
 export function dismissConsentReminder(session: ConsentReminderSession): ConsentReminderSession {
-  return session
+  return session.dismissed ? session : { dismissed: true }
 }
 
-export function consentReminderOpen(
-  _session: ConsentReminderSession,
-  _view: ConsentReminderView
-): boolean {
-  return false
+/** A dismissal in this session keeps the reminder closed, including a failed start, until a new pre-capture wait. */
+export function consentReminderOpen(session: ConsentReminderSession, view: ConsentReminderView): boolean {
+  if (view.preCapture) return true
+  if (session.dismissed) return false
+  if (view.failed) return true
+  if (!view.listening && !view.requested) return false
+  return shouldShowConsentReminder(view.nowMs, view.lastReminderAt, view.requireIndicator)
+}
+
+export type ConsentFocusTarget = 'cancel' | 'dialog' | 'acknowledge' | 'decline'
+
+/** Opening focus is Cancel. A stray Enter must not land on Acknowledge. */
+export function initialConsentFocus(): 'cancel' {
+  return 'cancel'
+}
+
+/** Enter consents only when Acknowledge itself is focused. Cancel and the dialog do not. */
+export function consentEnterAction(
+  key: string,
+  focus: ConsentFocusTarget
+): 'acknowledge' | 'cancel' | 'decline' | 'none' {
+  if (key !== 'Enter') return 'none'
+  if (focus === 'acknowledge') return 'acknowledge'
+  if (focus === 'decline') return 'decline'
+  return 'cancel'
+}
+
+/** Capture stays closed until the consent banner has been acknowledged for this reminder. */
+export function captureWaitsForConsent(input: {
+  acknowledged: boolean
+  nowMs: number
+  lastReminderAt: number
+  requireIndicator: boolean
+}): boolean {
+  if (input.acknowledged) return false
+  return shouldShowConsentReminder(input.nowMs, input.lastReminderAt, input.requireIndicator)
+}
+
+/** Shown before capture opens. It must not claim that recording has already started. */
+export const PRE_CAPTURE_CONSENT_TITLE = 'Consent before recording'
+export const PRE_CAPTURE_CONSENT_BODY =
+  'You are about to record other participants. Continue only if everyone has consented.'
+
+export const CONSENT_PHASES = ['idle', 'awaitingConsent', 'acknowledged', 'declined', 'cancelled'] as const
+export type ConsentPhase = (typeof CONSENT_PHASES)[number]
+export const CONSENT_SIGNALS = ['request', 'acknowledge', 'decline', 'cancel', 'dismiss', 'timer'] as const
+export type ConsentSignal = (typeof CONSENT_SIGNALS)[number]
+
+/**
+ * Capture starts only from an explicit acknowledge. The auto-dismiss timer and a dismiss
+ * leave the wait in place. Decline and cancel abort it.
+ */
+export function nextConsentPhase(phase: ConsentPhase, signal: ConsentSignal): ConsentPhase {
+  if (phase === 'idle' && signal === 'request') return 'awaitingConsent'
+  if (phase !== 'awaitingConsent') return phase
+  if (signal === 'acknowledge') return 'acknowledged'
+  if (signal === 'decline') return 'declined'
+  if (signal === 'cancel') return 'cancelled'
+  return 'awaitingConsent'
+}
+
+export function consentStartsCapture(phase: ConsentPhase): boolean {
+  return phase === 'acknowledged'
+}
+
+export function consentAbortsPending(phase: ConsentPhase): boolean {
+  return phase === 'declined' || phase === 'cancelled'
+}
+
+/** The Start click's grant must not survive the consent wait, a decline, a cancel, or a dismiss. */
+export function dropsMeetingStartGrant(reason: 'consent-wait' | 'decline' | 'cancel' | 'dismiss'): boolean {
+  return reason === 'consent-wait' || reason === 'decline' || reason === 'cancel' || reason === 'dismiss'
+}
+
+/** The release uses whatever settings are current, and falls back only when that read is empty. */
+export function settingsAtConsentRelease<T>(readLatest: () => T | null | undefined, captured: T): T {
+  const latest = readLatest()
+  return latest ?? captured
 }

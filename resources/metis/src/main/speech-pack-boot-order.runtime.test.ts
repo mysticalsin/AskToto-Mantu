@@ -1,24 +1,93 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { InfrastructureError, withInfraRetry } from './features/components/speech-pack/packaged-verifier-harness'
-import {
-  runSpeechPackBoot,
-  speechBootTraceAllowsWindow,
-  type SpeechBootEvent
-} from './speech-pack-boot-order'
+import { speechPackRegistersBeforeFirstWindow } from './speech-pack-boot-order'
 
-/** The source-order walk Inspector rejected. Kept here only to show which mutants it still accepts. */
-function sourceOrderWalk(source: string): boolean {
-  const callAt = source.indexOf('startSpeechPackForBoot()')
-  const windowAt = source.indexOf('withBootFirstShowDeferred')
-  return callAt >= 0 && windowAt >= 0 && callAt < windowAt
+const CALL = '\n      startSpeechPackForBoot()\n'
+const FIRST_WINDOW = 'withBootFirstShowDeferred(createWindow)'
+const SECOND_WINDOW = "withBootFirstShowDeferred(() => runStep('createWindow', createWindow))"
+
+function indexSource(): string {
+  return readFileSync(new URL('./index.ts', import.meta.url), 'utf8')
 }
 
-function names(trace: readonly SpeechBootEvent[]): string[] {
-  return trace.map((event) => `${event.phase}:${event.name}`)
+function withoutCall(source: string): string {
+  const at = source.indexOf(CALL)
+  if (at < 0) throw new Error('boot call not found')
+  return source.slice(0, at) + '\n' + source.slice(at + CALL.length)
 }
 
-describe('speech-pack boot runtime order', () => {
+function insertAfter(source: string, needle: string, line: string): string {
+  const at = source.indexOf(needle)
+  if (at < 0) throw new Error(needle)
+  const end = source.indexOf('\n', at)
+  return `${source.slice(0, end)}\n      ${line}${source.slice(end)}`
+}
+
+function replaceCall(source: string, line: string): string {
+  const at = source.indexOf(CALL)
+  if (at < 0) throw new Error('boot call not found')
+  return `${source.slice(0, at)}\n      ${line}\n${source.slice(at + CALL.length)}`
+}
+
+export function bootMutant(source: string, id: string): string {
+  if (id === 'M1') return withoutCall(source)
+  if (id === 'M4') {
+    return insertAfter(
+      withoutCall(source).replace(
+        '\n      if (onboardingExclusiveLive()) {',
+        '\n      void (() => { startSpeechPackForBoot() })\n      if (onboardingExclusiveLive()) {'
+      ),
+      FIRST_WINDOW,
+      'startSpeechPackForBoot()'
+    )
+  }
+  if (id === 'M5') {
+    return insertAfter(
+      withoutCall(source).replace(
+        '\n      if (onboardingExclusiveLive()) {',
+        '\n      function bootSpeechPack() { startSpeechPackForBoot() }\n      if (onboardingExclusiveLive()) {'
+      ),
+      FIRST_WINDOW,
+      'bootSpeechPack()'
+    )
+  }
+  if (id === 'M6') return replaceCall(source, 'if (false) startSpeechPackForBoot()')
+  if (id === 'M7') return insertAfter(withoutCall(source), FIRST_WINDOW, 'startSpeechPackForBoot()')
+  if (id === 'M8') return replaceCall(source, '/* startSpeechPackForBoot() */')
+  if (id === 'M9') return insertAfter(withoutCall(source), SECOND_WINDOW, 'startSpeechPackForBoot()')
+  if (id === 'M10') {
+    return insertAfter(
+      withoutCall(source).replace(
+        '\n      if (onboardingExclusiveLive()) {',
+        '\n      void (() => { startSpeechPackForBoot() })\n      const startSpeechAlias = startSpeechPackForBoot\n      if (onboardingExclusiveLive()) {'
+      ),
+      FIRST_WINDOW,
+      'startSpeechAlias()'
+    )
+  }
+  if (id === 'M11') {
+    return replaceCall(source, 'let speechBootDecoy: ReturnType<typeof startSpeechPackDesktopFromMain> | null = null')
+  }
+  if (id === 'M12') return replaceCall(source, 'if (0) startSpeechPackForBoot()')
+  if (id === 'microtask') return replaceCall(source, 'queueMicrotask(() => startSpeechPackForBoot())')
+  if (id === 'timeout') return replaceCall(source, 'setTimeout(() => startSpeechPackForBoot(), 0)')
+  if (id === 'decoy-computed') {
+    return insertAfter(
+      withoutCall(source).replace(
+        '\n      if (onboardingExclusiveLive()) {',
+        '\n      void (() => { startSpeechPackForBoot() })\n      const speechFns = { go: startSpeechPackForBoot }\n      if (onboardingExclusiveLive()) {'
+      ),
+      FIRST_WINDOW,
+      'speechFns.go()'
+    )
+  }
+  throw new Error(id)
+}
+
+const MUTANTS = ['M1', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M11', 'M12', 'microtask', 'timeout', 'decoy-computed']
+
+describe('speech-pack boot reachable order', () => {
   it('has no skip or xfail in this file', () => {
     const src = readFileSync(new URL('./speech-pack-boot-order.runtime.test.ts', import.meta.url), 'utf8')
     expect(src).not.toMatch(/\b(?:it|test|describe)\.skip\b|\bxit\(|\bxdescribe\(|\bit\.todo\(|\.fails\(/)
@@ -29,158 +98,42 @@ describe('speech-pack boot runtime order', () => {
     await expect(
       withInfraRetry(async () => {
         calls += 1
-        await new Promise((resolve) => setTimeout(resolve, 30))
+        await new Promise((resolve) => setTimeout(resolve, 20))
       }, 5)
     ).rejects.toBeInstanceOf(InfrastructureError)
     expect(calls).toBe(2)
   })
 
-  it('records speech-pack init, then the yield await, then the window', async () => {
-    let release: () => void = () => undefined
-    const gate = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    const trace: SpeechBootEvent[] = []
-    let windowCalls = 0
-    const pending = runSpeechPackBoot({
-      startSpeechPack: () => undefined,
-      registerIpc: () => undefined,
-      yieldBeforeBootWindow: () => gate,
-      createWindow: () => {
-        windowCalls += 1
-      },
-      exclusive: () => true,
-      onExclusiveError: () => undefined,
-      trace
-    })
-    await Promise.resolve()
-    expect(windowCalls).toBe(0)
-    release()
-    await pending
-    expect(speechBootTraceAllowsWindow(trace)).toBe(true)
-    expect(names(trace)).toEqual([
-      'call:startSpeechPack',
-      'call:registerIpc',
-      'await-start:yieldBeforeBootWindow',
-      'await-end:yieldBeforeBootWindow',
-      'call:createWindow'
-    ])
+  it('registers speech on the real synchronous path before the first window', () => {
+    expect(checkerExit(indexSource())).toBe(0)
   })
 
-  it('accepts only the one boot order among the step permutations', () => {
-    const steps = ['call:startSpeechPack', 'call:registerIpc', 'await:yieldBeforeBootWindow', 'call:createWindow']
-    const permutations = permute(steps)
-    expect(permutations).toHaveLength(24)
-    const passing = permutations.filter((order) => speechBootTraceAllowsWindow(expand(order)))
-    expect(passing).toEqual([steps])
-  })
-
-  it('kills await reorder, late speech-pack init, and a dropped await', async () => {
-    const killed = await killedBootMutants()
-    for (const mutant of killed) {
-      expect(mutant.runtime, mutant.id).toBe('killed')
+  it('kills dead calls, late helpers, and deferred registration', () => {
+    const lines = ['| mutant | checker exit |', '|---|---|', `| real index.ts | ${checkerExit(indexSource())} |`]
+    for (const id of MUTANTS) {
+      const code = checkerExit(bootMutant(indexSource(), id))
+      lines.push(`| ${id} | ${code} |`)
+      expect(code, id).not.toBe(0)
     }
-    for (const id of ['M4', 'M5', 'M10', 'M12']) {
-      const mutant = killed.find((item) => item.id === id)
-      expect(mutant?.sourceOrder).toBe('survived')
-      expect(mutant?.runtime).toBe('killed')
-    }
+    writeFileSync(new URL('./MUTANTS.md', import.meta.url), `${mutantReport(lines)}\n`)
   })
 })
 
-function permute(items: string[]): string[][] {
-  if (items.length <= 1) return [items]
-  return items.flatMap((item, index) =>
-    permute(items.filter((_, at) => at !== index)).map((rest) => [item, ...rest])
-  )
+function checkerExit(source: string): number {
+  return speechPackRegistersBeforeFirstWindow(source) ? 0 : 1
 }
 
-function expand(order: readonly string[]): SpeechBootEvent[] {
-  return order.flatMap((step) => {
-    const [phase, name] = step.split(':')
-    if (phase === 'await') {
-      return [
-        { phase: 'await-start' as const, name },
-        { phase: 'await-end' as const, name }
-      ]
-    }
-    return [{ phase: 'call' as const, name }]
-  })
-}
-
-interface MutantResult {
-  id: string
-  sourceOrder: 'survived' | 'killed'
-  runtime: 'survived' | 'killed'
-}
-
-export async function killedBootMutants(): Promise<MutantResult[]> {
-  const specs: Array<{ id: string; source: string; trace: SpeechBootEvent[] }> = [
-    {
-      id: 'M4',
-      source: `
-        startSpeechPackForBoot()
-        registerIpc()
-        withBootFirstShowDeferred(createWindow)
-        await yieldBeforeBootWindow()
-      `,
-      trace: [
-        { phase: 'call', name: 'startSpeechPack' },
-        { phase: 'call', name: 'registerIpc' },
-        { phase: 'call', name: 'createWindow' },
-        { phase: 'await-start', name: 'yieldBeforeBootWindow' },
-        { phase: 'await-end', name: 'yieldBeforeBootWindow' }
-      ]
-    },
-    {
-      id: 'M5',
-      source: `
-        startSpeechPackForBoot()
-        await yieldBeforeBootWindow()
-        withBootFirstShowDeferred(createWindow)
-      `,
-      trace: [
-        { phase: 'call', name: 'registerIpc' },
-        { phase: 'await-start', name: 'yieldBeforeBootWindow' },
-        { phase: 'await-end', name: 'yieldBeforeBootWindow' },
-        { phase: 'call', name: 'createWindow' },
-        { phase: 'call', name: 'startSpeechPack' }
-      ]
-    },
-    {
-      id: 'M10',
-      source: `
-        startSpeechPackForBoot()
-        registerIpc()
-        yieldBeforeBootWindow()
-        withBootFirstShowDeferred(createWindow)
-      `,
-      trace: [
-        { phase: 'call', name: 'startSpeechPack' },
-        { phase: 'call', name: 'registerIpc' },
-        { phase: 'await-start', name: 'yieldBeforeBootWindow' },
-        { phase: 'call', name: 'createWindow' },
-        { phase: 'await-end', name: 'yieldBeforeBootWindow' }
-      ]
-    },
-    {
-      id: 'M12',
-      source: `
-        startSpeechPackForBoot()
-        yieldBeforeBootWindow()
-        withBootFirstShowDeferred(createWindow)
-      `,
-      trace: [
-        { phase: 'await-start', name: 'yieldBeforeBootWindow' },
-        { phase: 'call', name: 'createWindow' },
-        { phase: 'call', name: 'startSpeechPack' },
-        { phase: 'await-end', name: 'yieldBeforeBootWindow' }
-      ]
-    }
-  ]
-  return specs.map((spec) => ({
-    id: spec.id,
-    sourceOrder: sourceOrderWalk(spec.source) ? 'survived' : 'killed',
-    runtime: speechBootTraceAllowsWindow(spec.trace) ? 'survived' : 'killed'
-  }))
+function mutantReport(lines: string[]): string {
+  return [
+    '# Speech-pack boot order mutants',
+    '',
+    'The checker exit is 0 when the reachable synchronous path registers speech before the first boot window.',
+    'A non-zero exit means that mutant is killed.',
+    '',
+    'M4, M5, M6, M10, M12, and the microtask and timeout wrappers used to survive a source-offset walk.',
+    'M1, M7, M8, M9, and M11 stay killed.',
+    '',
+    ...lines,
+    ''
+  ].join('\n')
 }

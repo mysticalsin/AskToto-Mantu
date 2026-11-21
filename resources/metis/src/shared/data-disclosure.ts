@@ -120,7 +120,7 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     privacyClass: 'P2',
     leavesDevice: 'on-your-action',
     leavesDeviceDetail:
-      "Parakeet and Whisper run on this Mac. A cloud engine (Deepgram, Cloudflare, Soniox, or the Operator speech relay to a nova-3 engine) gets audio only after you accept its prompt. Apple speech uses macOS speech. When cloud speech isn't available and the on-device backup is ready, the meeting continues on this computer.",
+      "The speech model runs on this device. A cloud engine (Deepgram, Cloudflare, Soniox, or the Operator speech relay to a nova-3 engine) gets audio only after you accept its prompt. Apple speech uses the OS. When cloud speech isn't available and the on-device backup is ready, the meeting continues on this computer.",
     retention:
       'Operator relay: the Operator stores session metadata, not audio or text. Any cloud engine: kept by that provider under its own terms.',
     howToDelete:

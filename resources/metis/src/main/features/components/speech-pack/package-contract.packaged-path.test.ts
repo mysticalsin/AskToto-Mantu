@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { link, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { link, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, isAbsolute, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { PACKAGE_INVENTORY_MAX_FILES, validatePackageInventory } from '../../../../../scripts/lib/package-inventory.mjs'
@@ -30,8 +30,13 @@ function profileBytes(): Buffer {
   return Buffer.from('{"schema":1,"profile":"lean"}\n')
 }
 
-function coreFile(path: string, bytes = 1): { path: string; bytes: number; sha256: string } {
-  return { path, bytes, sha256: createHash('sha256').update(String(bytes)).digest('hex') }
+function coreBody(seed: number): Buffer {
+  return Buffer.from(`core-${seed}`)
+}
+
+function coreFile(path: string, seed: number): { path: string; bytes: number; sha256: string } {
+  const body = coreBody(seed)
+  return { path, bytes: body.byteLength, sha256: createHash('sha256').update(body).digest('hex') }
 }
 
 function inventoryFor(count: number, profile: Buffer): PackageInventoryV1 {
@@ -51,7 +56,7 @@ function inventoryFor(count: number, profile: Buffer): PackageInventoryV1 {
         : bucket === 1
           ? `managed-node/darwin-arm64/lib/node_modules/npm/node_modules/semver/ranges/min-version+build-${i}.js`
           : `skills/common/note-${i}.md`
-    files.push(coreFile(path, i + 1))
+    files.push(coreFile(path, i))
   }
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
   const payload = {
@@ -73,6 +78,16 @@ async function writeInventory(inventory: PackageInventoryV1, profile: Buffer): P
   roots.push(root)
   await writeFile(join(root, 'speech-pack-profile.json'), profile)
   await writeFile(join(root, 'package-inventory.json'), JSON.stringify(inventory))
+  for (const file of inventory.coreFiles) {
+    if (file.path === 'speech-pack-profile.json') continue
+    if (file.path.split('/').some((part) => !part || part === '.' || part === '..')) continue
+    const full = join(root, ...file.path.split('/'))
+    const rel = relative(root, full)
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) continue
+    const seed = Number(file.path.match(/-(\d+)\.(?:js|md)$/)?.[1])
+    await mkdir(dirname(full), { recursive: true })
+    await writeFile(full, coreBody(seed))
+  }
   return root
 }
 

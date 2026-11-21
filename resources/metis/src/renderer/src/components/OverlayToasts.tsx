@@ -139,7 +139,11 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
         lastReminderAt={props.lastConsentReminderAt}
         requireIndicator={props.requireConsentIndicator}
         onOpenChange={props.onConsentReminderOpenChange}
-        onAck={props.onAckConsentReminder}
+        onAcknowledge={props.onAckConsentReminder}
+        onDecline={() => undefined}
+        onCancel={() => undefined}
+        onOpenSettings={props.onOpenShortcuts}
+        onReminderSeen={props.onAckConsentReminder}
       />
       {deferredBatch && !quiet && !hasUnsolicited && (
         <div role="status" aria-live="polite" className="fade-up glass-strong rounded-[14px] px-3.5 py-2.5">
