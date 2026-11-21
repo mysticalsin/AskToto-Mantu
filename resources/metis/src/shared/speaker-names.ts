@@ -14,6 +14,25 @@ export function isSessionSpeakerLabel(name: string | undefined | null): boolean 
   return /^Speaker \d+$/i.test(name.trim())
 }
 
+/** Shown after a voice-derived label the app is not sure of: "Speaker 2 (not sure)". */
+export const UNSURE_SUFFIX = ' (not sure)'
+
+export function withUnsureSuffix(name: string, unsure: boolean | undefined): string {
+  return unsure && name && !name.endsWith(UNSURE_SUFFIX) ? `${name}${UNSURE_SUFFIX}` : name
+}
+
+/** Inverse of withUnsureSuffix: the label without the suffix, and whether it carried one. */
+export function splitUnsureSuffix(label: string): { name: string; unsure: boolean } {
+  if (!label.endsWith(UNSURE_SUFFIX)) return { name: label, unsure: false }
+  return { name: label.slice(0, -UNSURE_SUFFIX.length), unsure: true }
+}
+
+/** The line without its `unsure` mark: a confirmed person name is no longer a guess. */
+export function clearUnsure<T extends object>(line: T): T {
+  const { unsure: _unsure, ...rest } = line as T & { unsure?: boolean }
+  return rest as T
+}
+
 /**
  * Apply a from→to speaker-name map to transcript lines. Lines without a name, or whose name is not
  * a key in the map, are unchanged. Empty / identity maps are a no-op (same array reference).
@@ -34,7 +53,8 @@ export function remapTranscriptSpeakerNames<T extends Pick<TranscriptLine, 'name
     const to = map.get(from)
     if (!to || to === from) return line
     changed = true
-    return { ...line, name: to }
+    const renamed = { ...line, name: to }
+    return isSessionSpeakerLabel(to) || isUnknownSpeakerLabel(to) ? renamed : clearUnsure(renamed)
   })
   return changed ? out : (lines as T[])
 }
@@ -125,17 +145,13 @@ export function sessionLabelFromCloudCluster(cluster: string | null | undefined)
 export function transcriptDisplayName(
   line: Pick<{ name?: string; speaker: string; overlap?: boolean }, 'name' | 'speaker'> & {
     overlap?: boolean
+    unsure?: boolean
   },
   opts?: { youLabel?: string | null }
 ): string {
   if (line.overlap || isOverlapSpeakerLabel(line.name)) return OVERLAP_SPEAKER_LABEL
   const name = line.name?.trim()
-  if (name) {
-    if (isSessionSpeakerLabel(name) || isUnknownSpeakerLabel(name) || isOverlapSpeakerLabel(name)) {
-      return name
-    }
-    return name
-  }
+  if (name) return withUnsureSuffix(name, line.speaker !== 'you' && line.unsure)
   if (line.speaker === 'you') {
     const you = opts?.youLabel?.trim()
     return you || 'You'
@@ -148,9 +164,7 @@ export function transcriptDisplayName(
  * Apply confirmed participant names onto lines. Unmapped clusters become Unknown speaker N
  * (stable by cluster ordinal) rather than inventing a person. Overlap lines stay overlapping.
  */
-export function applyConfirmedSpeakerNames<
-  T extends { name?: string; speaker: string; overlap?: boolean }
->(
+export function applyConfirmedSpeakerNames<T extends { name?: string; speaker: string; overlap?: boolean }>(
   lines: readonly T[],
   confirmed: ReadonlyMap<string, string> | Record<string, string>
 ): T[] {

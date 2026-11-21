@@ -176,7 +176,8 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     leavesDeviceDetail: '',
     retention: NOT_YET_STATED,
     howToDelete: 'Erase in Settings › Meetings › Your data deletes the voice signatures with the rest of your data.',
-    userDataEntries: ['voiceprints.bin', 'voiceprints.json'],
+    userDataEntries: ['voiceprints.bin', 'voiceprints.json', 'voiceprint-meetings.bin'],
+    // The voice prints kept from recent meetings (14 days, at most 20 meetings) sit beside the voiceprint store.
     evidence: ['src/main/speaker-id']
   },
   {

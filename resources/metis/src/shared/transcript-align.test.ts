@@ -81,24 +81,26 @@ describe('applySpeakerNames', () => {
     expect(applySpeakerNames(lines, [])).toEqual({ lines, named: 0 })
   })
 
-  it.each(['you', 'them', 'unknown'] as const)(
-    'preserves an established %s name over automatic account or VTT suggestions (MQA-308)',
-    (speaker) => {
-      const lines = [{ ...line(speaker, 'I will send the report tomorrow', 10), name: 'Confirmed person' }]
-      const entries = [entry('Other person', 'I will send the report tomorrow', 10)]
-      const result = applySpeakerNames(lines, entries, { operatorName: 'Account owner' })
-      expect(result).toEqual({ lines, named: 0 })
-      expect(result.lines[0]).toBe(lines[0])
-    }
-  )
+  it.each([
+    'you',
+    'them',
+    'unknown'
+  ] as const)('preserves an established %s name over automatic account or VTT suggestions (MQA-308)', (speaker) => {
+    const lines = [{ ...line(speaker, 'I will send the report tomorrow', 10), name: 'Confirmed person' }]
+    const entries = [entry('Other person', 'I will send the report tomorrow', 10)]
+    const result = applySpeakerNames(lines, entries, { operatorName: 'Account owner' })
+    expect(result).toEqual({ lines, named: 0 })
+    expect(result.lines[0]).toBe(lines[0])
+  })
 
-  it.each(['Yes.', 'Thank you.', 'Oui oui oui.'])(
-    'does not infer an identity from the short acknowledgement %s',
-    (text) => {
-      const lines = [{ ...line('them', text, 10), name: 'Speaker 1' }]
-      expect(applySpeakerNames(lines, [entry('Alice', text, 10)])).toEqual({ lines, named: 0 })
-    }
-  )
+  it.each([
+    'Yes.',
+    'Thank you.',
+    'Oui oui oui.'
+  ])('does not infer an identity from the short acknowledgement %s', (text) => {
+    const lines = [{ ...line('them', text, 10), name: 'Speaker 1' }]
+    expect(applySpeakerNames(lines, [entry('Alice', text, 10)])).toEqual({ lines, named: 0 })
+  })
 
   it('rejects equal matches from different people regardless of cue ordering', () => {
     const lines = [{ ...line('them', 'We should send the report tomorrow', 10), name: 'Speaker 1' }]
@@ -201,13 +203,13 @@ describe('clusterNamePairsFromAlignment', () => {
     ])
   })
 
-  it.each([' ', 'Speaker 2'])(
-    'never enrolls a blank or still-anonymous resolved label (%s) as a real person',
-    (name) => {
-      const before = [withName(line('them', 'An utterance', 0), 'Speaker 1')]
-      expect(clusterNamePairsFromAlignment(before, [withName(before[0], name)])).toEqual([])
-    }
-  )
+  it.each([
+    ' ',
+    'Speaker 2'
+  ])('never enrolls a blank or still-anonymous resolved label (%s) as a real person', (name) => {
+    const before = [withName(line('them', 'An utterance', 0), 'Speaker 1')]
+    expect(clusterNamePairsFromAlignment(before, [withName(before[0], name)])).toEqual([])
+  })
 
   it('handles multiple distinct clusters resolved in the same meeting', () => {
     const before = [withName(line('them', 'a', 0), 'Speaker 1'), withName(line('them', 'b', 1), 'Speaker 2')]
@@ -277,5 +279,24 @@ describe('parseTeamsVtt', () => {
     expect(parseTeamsVtt('')).toEqual([])
     expect(parseTeamsVtt('WEBVTT\n')).toEqual([])
     expect(parseTeamsVtt('NOTE this file intentionally has no cues\n')).toEqual([])
+  })
+})
+
+describe('SPK round 2 - a confirmed name is no longer a guess', () => {
+  it('applySpeakerNames drops the unsure mark when it assigns a person name', () => {
+    const text = "Let's lock the Q3 roadmap today"
+    const guess: TranscriptLine = { ...line('them', text, 10), name: 'Speaker 1', unsure: true }
+    const { lines: out, named } = applySpeakerNames([guess], [entry('Alice Johnson', text, 10)])
+    expect(named).toBe(1)
+    expect(out[0].name).toBe('Alice Johnson')
+    expect('unsure' in out[0]).toBe(false)
+  })
+
+  it('applySpeakerNames leaves an unmatched guess exactly as it was', () => {
+    const text = 'Nothing in the invite matches this'
+    const guess: TranscriptLine = { ...line('them', text, 10), name: 'Speaker 1', unsure: true }
+    const { lines: out, named } = applySpeakerNames([guess], [])
+    expect(named).toBe(0)
+    expect(out[0]).toEqual(guess)
   })
 })

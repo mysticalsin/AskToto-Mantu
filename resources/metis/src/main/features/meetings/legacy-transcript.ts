@@ -55,14 +55,17 @@ export function readLegacyTranscript(text: string, startedAt?: number): Transcri
     // anchor (read time) so every line still gets a real, monotonically increasing timestamp instead
     // of collapsing to 0 — the parsed HH:MM:SS is real elapsed-time data even without a calendar date.
     const baseDate = startedAt ? new Date(startedAt) : new Date()
-    // Optional group 5 captures a Speaker Intelligence display name — "Them (Jane Doe):**" — written by
+    // Optional group 6 captures a Speaker Intelligence display name — "Them (Jane Doe):**" — written by
     // transcript-format.ts's formatTranscriptLine once one has been resolved; absent on every meeting saved
     // before that feature existed, and on any line no name was ever resolved for.
     // MQA-245: `Speaker 1` (a diarization cluster label standing alone) joins the accepted label set.
     // Older files wrote it as `Speaker (Speaker 1)` and still parse through the optional paren group
     // below — this only ADDS a form, so no previously-saved meeting changes meaning.
+    // Group 4 is an optional fractional second (review accuracy still reads a millisecond clock).
+    // Group 7 is the " (not sure)" mark a low-confidence voice label carries (see withUnsureSuffix).
+    // The name group refuses to swallow that mark.
     const lineRe =
-      /^\*\*\[(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?\] (Them|You|Speaker(?: \d+)?)(?: \(([^)]*)\))?:\*\* (.+)$/gm
+      /^\*\*\[(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?\] (Them|You|Speaker(?: \d+)?)(?: \((?!not sure\))([^)]*)\))?( \(not sure\))?:\*\* (.+)$/gm
     let m: RegExpExecArray | null
     // Seeded on the whole second. A legacy clock has no milliseconds, so an unfloored seed reads a
     // first line inside the start's own second as a midnight crossing and pushes it, and every line
@@ -70,7 +73,7 @@ export function readLegacyTranscript(text: string, startedAt?: number): Transcri
     // sits on that second (see import-jobs.ts). A fractional clock is still after this seed.
     let prevT: number | undefined = startedAt !== undefined ? Math.floor(startedAt / 1000) * 1000 : undefined
     while ((m = lineRe.exec(body)) !== null) {
-      const [, hh, mm, ss, fraction, speakerLabel, name, lineText] = m
+      const [, hh, mm, ss, fraction, speakerLabel, name, unsureMark, lineText] = m
       const d = new Date(baseDate)
       const millis = fraction ? Number(fraction.padEnd(3, '0')) : 0
       d.setHours(Number(hh), Number(mm), Number(ss), millis)
@@ -88,6 +91,7 @@ export function readLegacyTranscript(text: string, startedAt?: number): Transcri
       // A bare cluster label carries the identity in the label slot, not the paren slot.
       if (name) line.name = name.trim()
       else if (/^Speaker \d+$/.test(speakerLabel)) line.name = speakerLabel
+      if (unsureMark && line.name) line.unsure = true
       // Re-derive the spoken-language tag the same way the live path does (commitLine). The saved file
       // carries language only as "_[conversation switches to …]_" marker PROSE, which this line regex
       // rightly skips — without re-tagging, a Speaker Intelligence backfill rewrite (updateMeetingNames

@@ -31,6 +31,7 @@ const hostFor = (l: { user: string; brain: string }): ErasureHost =>
 
 const STORE_FILES: Record<string, string[]> = {
   voiceprints: ['voiceprints.json', 'voiceprints.bin', 'voiceprints.bin.tmp'],
+  'voiceprint-meetings': ['voiceprint-meetings.bin', 'voiceprint-meetings.bin.tmp'],
   'import-jobs': ['import-jobs/a.json'],
   'time-saved-log': ['time-saved.jsonl'],
   'meeting-journal': ['meeting-journal/j.bin']
@@ -84,6 +85,15 @@ describe('brain backup erasure in the meetings folder', () => {
 describe('eraseDeleteAllResidue reports honestly', () => {
   it('is ok with nothing to remove', async () => {
     expect(await eraseDeleteAllResidue(hostFor(layout()))).toEqual({ ok: true, failed: [] })
+  })
+
+  it('erases the voice prints kept from recent meetings together with the rest', async () => {
+    const l = layout()
+    put(join(l.user, 'voiceprint-meetings.bin'))
+    put(join(l.user, 'voiceprint-meetings.bin.tmp'))
+    expect(await eraseDeleteAllResidue(hostFor(l))).toEqual({ ok: true, failed: [] })
+    expect(existsSync(join(l.user, 'voiceprint-meetings.bin'))).toBe(false)
+    expect(existsSync(join(l.user, 'voiceprint-meetings.bin.tmp'))).toBe(false)
   })
 
   it('erases device-wide stores even when no partition is verified (none of them is partition-bound)', async () => {

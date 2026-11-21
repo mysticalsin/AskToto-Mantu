@@ -9,6 +9,7 @@ export const TRANSCRIPT_LINE_KEYS: ReadonlySet<string> = new Set([
   'text',
   't',
   'name',
+  'unsure',
   'lang',
   'provisional',
   'speech',
@@ -29,6 +30,9 @@ export const TranscriptLineSchema = z
     // you/unknown) is never inferred or changed by this. Optional so every previously saved meeting, and
     // any line no name was ever resolved for, still parses unchanged.
     name: z.string().optional(),
+    // True when the voice-derived `name` ("Speaker 2") is a best guess: more than one voice shared the window, there
+    // was little speech, or the match was thin. Display adds "(not sure)"; a confirmed person name clears it.
+    unsure: z.boolean().optional(),
     // Detected spoken language of this line (shared/lang-id.ts display name, e.g. 'Portuguese') — tagged
     // by commitLine so mixed-language meetings render "[conversation switches to …]" markers in the recap
     // prompt and the saved transcript (the LLM otherwise has no way to know a switch happened). Absent

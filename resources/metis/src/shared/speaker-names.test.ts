@@ -10,8 +10,11 @@ import {
   remapTranscriptSpeakerNames,
   sessionLabelFromCloudCluster,
   sessionSpeakerLabels,
+  splitUnsureSuffix,
   transcriptDisplayName,
-  unknownSpeakerLabel
+  UNSURE_SUFFIX,
+  unknownSpeakerLabel,
+  withUnsureSuffix
 } from './speaker-names'
 
 describe('isSessionSpeakerLabel', () => {
@@ -36,7 +39,13 @@ describe('remapTranscriptSpeakerNames', () => {
       { speaker: 'you' as const, text: 'c', t: 3 },
       { speaker: 'them' as const, text: 'd', t: 4, name: 'Speaker 1' }
     ]
-    const out = remapTranscriptSpeakerNames(lines, new Map([['Speaker 1', 'Ada'], ['Speaker 2', 'Speaker 1']]))
+    const out = remapTranscriptSpeakerNames(
+      lines,
+      new Map([
+        ['Speaker 1', 'Ada'],
+        ['Speaker 2', 'Speaker 1']
+      ])
+    )
     expect(out.map((l) => l.name)).toEqual(['Ada', 'Speaker 1', undefined, 'Ada'])
   })
   it('returns the same array for an empty map', () => {
@@ -48,13 +57,7 @@ describe('remapTranscriptSpeakerNames', () => {
 describe('sessionSpeakerLabels', () => {
   it('lists unique Speaker N labels in numeric order', () => {
     expect(
-      sessionSpeakerLabels([
-        { name: 'Speaker 2' },
-        { name: 'Ada' },
-        { name: 'Speaker 10' },
-        { name: 'Speaker 2' },
-        {}
-      ])
+      sessionSpeakerLabels([{ name: 'Speaker 2' }, { name: 'Ada' }, { name: 'Speaker 10' }, { name: 'Speaker 2' }, {}])
     ).toEqual(['Speaker 2', 'Speaker 10'])
   })
 })
@@ -119,9 +122,7 @@ describe('micSpeakerLabel / profile you label', () => {
   it('transcriptDisplayName prefers youLabel over generic You', () => {
     expect(transcriptDisplayName({ speaker: 'you' }, { youLabel: 'Metis Maintainers' })).toBe('Metis Maintainers')
     expect(transcriptDisplayName({ speaker: 'you' }, { youLabel: '' })).toBe('You')
-    expect(transcriptDisplayName({ speaker: 'you', name: 'Override' }, { youLabel: 'Example' })).toBe(
-      'Override'
-    )
+    expect(transcriptDisplayName({ speaker: 'you', name: 'Override' }, { youLabel: 'Example' })).toBe('Override')
   })
 })
 
@@ -131,5 +132,48 @@ describe('sessionLabelFromCloudCluster', () => {
     expect(sessionLabelFromCloudCluster('1')).toBe('Speaker 2')
     expect(sessionLabelFromCloudCluster('unknown')).toBe(unknownSpeakerLabel(1))
     expect(sessionLabelFromCloudCluster('Speaker 3')).toBe('Speaker 3')
+  })
+})
+
+describe('SPK round 2 - the "(not sure)" mark', () => {
+  it('splits the suffix off a label and leaves a plain label alone', () => {
+    expect(UNSURE_SUFFIX).toBe(' (not sure)')
+    expect(splitUnsureSuffix('Speaker 2 (not sure)')).toEqual({ name: 'Speaker 2', unsure: true })
+    expect(splitUnsureSuffix('Speaker 2')).toEqual({ name: 'Speaker 2', unsure: false })
+    expect(splitUnsureSuffix('Jane Doe')).toEqual({ name: 'Jane Doe', unsure: false })
+  })
+
+  it('adds the suffix once, only when unsure, and never to an empty name', () => {
+    expect(withUnsureSuffix('Speaker 2', true)).toBe('Speaker 2 (not sure)')
+    expect(withUnsureSuffix('Speaker 2 (not sure)', true)).toBe('Speaker 2 (not sure)')
+    expect(withUnsureSuffix('Speaker 2', false)).toBe('Speaker 2')
+    expect(withUnsureSuffix('Speaker 2', undefined)).toBe('Speaker 2')
+    expect(withUnsureSuffix('', true)).toBe('')
+  })
+
+  it('a label with the suffix is not a session label, so callers use the split name', () => {
+    expect(isSessionSpeakerLabel('Speaker 2 (not sure)')).toBe(false)
+    expect(isSessionSpeakerLabel(splitUnsureSuffix('Speaker 2 (not sure)').name)).toBe(true)
+  })
+
+  it('shows "(not sure)" on a them line that is a guess, and never on the operator', () => {
+    expect(transcriptDisplayName({ speaker: 'them', name: 'Speaker 2', unsure: true })).toBe('Speaker 2 (not sure)')
+    expect(transcriptDisplayName({ speaker: 'them', name: 'Speaker 2' })).toBe('Speaker 2')
+    expect(transcriptDisplayName({ speaker: 'them', name: 'Speaker 2', unsure: false })).toBe('Speaker 2')
+    expect(transcriptDisplayName({ speaker: 'you', name: 'Tony', unsure: true })).toBe('Tony')
+    expect(transcriptDisplayName({ speaker: 'you', unsure: true })).toBe('You')
+    expect(transcriptDisplayName({ speaker: 'them', unsure: true })).toBe('Them')
+  })
+
+  it('a rename to a person name clears the mark, a merge between session labels keeps it', () => {
+    const lines = [
+      { speaker: 'them' as const, name: 'Speaker 3', unsure: true },
+      { speaker: 'them' as const, name: 'Speaker 2', unsure: true }
+    ]
+    const merged = remapTranscriptSpeakerNames(lines, { 'Speaker 3': 'Speaker 1' })
+    expect(merged[0]).toEqual({ speaker: 'them', name: 'Speaker 1', unsure: true })
+    const renamed = remapTranscriptSpeakerNames(lines, { 'Speaker 2': 'Jane Doe' })
+    expect(renamed[1]).toEqual({ speaker: 'them', name: 'Jane Doe' })
+    expect('unsure' in renamed[1]).toBe(false)
   })
 })

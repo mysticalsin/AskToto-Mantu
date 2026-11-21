@@ -1,4 +1,5 @@
 import type { TranscriptLine } from '@shared/ipc'
+import { withUnsureSuffix } from '@shared/speaker-names'
 
 const pad = (n: number, width = 2): string => String(n).padStart(width, '0')
 
@@ -39,7 +40,7 @@ function formatTranscriptLine(l: TranscriptLine, clock?: string): string {
       : name
         ? `${speakerLabel(l.speaker)} (${name})`
         : speakerLabel(l.speaker)
-  return `**[${t}] ${label}:** ${l.text}`
+  return `**[${t}] ${withUnsureSuffix(label, name !== '' && l.unsure)}:** ${l.text}`
 }
 
 /** Shared display projection for final saves, autosaves and speaker-name rewrites. Language-switch

@@ -1,4 +1,5 @@
 import type { TranscriptLine } from './ipc'
+import { clearUnsure } from './speaker-names'
 
 /**
  * Speaker Intelligence (Phases A/B) — pure helpers for turning a Microsoft Teams meeting transcript into
@@ -61,7 +62,10 @@ export function parseTeamsVtt(vtt: string): VttEntry[] {
     if (!m) continue
     const tSec = timestampToSeconds(m[1], m[2], m[3], m[4])
 
-    const payload = lines.slice(tsIndex + 1).join(' ').trim()
+    const payload = lines
+      .slice(tsIndex + 1)
+      .join(' ')
+      .trim()
     if (!payload) continue
 
     const voiceMatch = VOICE_TAG_CLOSED_RE.exec(payload) || VOICE_TAG_OPEN_RE.exec(payload)
@@ -162,7 +166,7 @@ export function applySpeakerNames(
     }
     if (!matchedName) return line
     named++
-    return { ...line, name: matchedName }
+    return clearUnsure({ ...line, name: matchedName }) // a confirmed name is no longer a guess
   })
 
   return { lines: result, named }

@@ -644,8 +644,8 @@ describe('speakerEmbedResultIsStale — late Whisper labels stay in their meetin
 })
 
 describe('cloud them named WHO — attach upgrades + embed after final', () => {
-  it('attachSpeakerName upgrades session/unknown placeholders via canUpgradeSpeakerLabel', () => {
-    expect(listenSrc).toMatch(/l\.t === t && l\.speaker === 'them' && canUpgradeSpeakerLabel\(l\.name\)/)
+  it('applyFeedLabel upgrades session/unknown placeholders via attachSpeakerLabel (canUpgradeSpeakerLabel)', () => {
+    expect(listenSrc).toMatch(/attachSpeakerLabel\(before, t, label\)\.lines/)
     expect(listenSrc).toMatch(/import \{ canUpgradeSpeakerLabel \} from '@shared\/speaker-names'/)
   })
 
@@ -654,10 +654,10 @@ describe('cloud them named WHO — attach upgrades + embed after final', () => {
     expect(listenSrc).toMatch(/cloudSttPush\(job\.audio, job\.speaker === 'them' \? 'them' : 'you', cloudCaptureId\)/)
   })
 
-  it('onCloudSttFinal voiceprints them session/unknown lines then attachSpeakerName', () => {
+  it('onCloudSttFinal voiceprints them session/unknown lines then applyFeedLabel', () => {
     expect(listenSrc).toMatch(/const committedAt = commitLine\(line\.text, line\.speaker, line\.name\)/)
     expect(listenSrc).toMatch(/\.speakerEmbed\(emb\.audio, 'them', emb\.startedAt\)/)
-    expect(listenSrc).toMatch(/if \(res\?\.name\) attachSpeakerName\(committedAt, res\.name\)/)
+    expect(listenSrc).toMatch(/if \(res\) applyFeedLabel\(committedAt, res\)/)
     expect(listenSrc).toMatch(
       /canUpgradeSpeakerLabel\(line\.name\)[\s\S]{0,800}?speakerEmbed\(emb\.audio, 'them', emb\.startedAt\)/
     )

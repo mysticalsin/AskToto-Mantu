@@ -1,4 +1,5 @@
 import type { TranscriptLine } from './ipc'
+import { splitUnsureSuffix } from './speaker-names'
 
 /** MQA-312: audio sides are not people. Unidentified mixed speech can establish only a lower bound. */
 export function reviewSpeakerLabel(lines: readonly TranscriptLine[]): string {
@@ -7,7 +8,13 @@ export function reviewSpeakerLabel(lines: readonly TranscriptLine[]): string {
   const unnamed = new Set<TranscriptLine['speaker']>()
   for (const line of lines) {
     if (line.provisional || !line.text.trim()) continue
-    const name = line.name?.normalize('NFC').replace(/[\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase()
+    const full = line.name
+      ?.normalize('NFC')
+      .replace(/[\x00-\x1f\x7f]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase()
+    const name = full ? splitUnsureSuffix(full).name : full // "speaker 2 (not sure)" is still speaker 2
     if (name) {
       names.add(name)
       named[line.speaker].add(name)

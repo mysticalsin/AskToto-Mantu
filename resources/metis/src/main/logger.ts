@@ -236,9 +236,16 @@ export type AuditEvent =
   | 'transcript.imported'
   // Speaker Intelligence (Phases A/B): a Teams-transcript name backfill actually resolved >=1 name.
   | 'transcript.speakers_backfilled'
-  // Speaker Intelligence (P2): the auto-enrollment flywheel folded >=1 session cluster's buffered
-  // embeddings into a permanent voiceprint under a Teams-VTT-resolved real name (see backfillSpeakerNames).
-  | 'speaker.auto_enrolled'
+  // Speaker Intelligence: the close-time merge relabelled >=1 line of a saved live meeting (a count, never a name).
+  | 'transcript.speakers_refined'
+  // Speaker identity: a speaker was renamed (lines changed and whether the voice was kept, as counts), and saved voices
+  // were deleted (a count). Never a name.
+  | 'speaker.renamed'
+  | 'speaker.voice_deleted'
+  // Voiceprint store (ids, decisions and counts only, never a name or a vector): a voice from an earlier version was
+  // moved to the per-person list or decided on, and the owner's own voiceprint was learned or deleted.
+  | 'voiceprint.migration'
+  | 'voiceprint.owner'
   | 'brain.commitment.settled'
   | 'brain.deal.outcome'
   | 'brain.deal.decision'

@@ -204,7 +204,7 @@ import { registerHistoryTraceIpc } from './ipc/history-trace-ipc'
 import { configureSidecarRegistry, createSidecarRegistry } from './infra/process/registry'
 import { runBootSidecarReaper } from './infra/process/reaper'
 import { startAvailableMemorySampler } from './infra/scheduler/memory-sampler'
-import { createSpeakerId, type SpeakerEnrollmentSnapshot, type SpeakerId, type SpeakerLabel } from './speaker-id'
+import { createSpeakerId, type SpeakerEnrollmentSnapshot, type SpeakerId } from './speaker-id'
 import { releaseSpeakerEmbedding, killSpeakerEmbeddingHostForQuit } from './speaker-embedding-client'
 import {
   clampAxis,
@@ -294,7 +294,7 @@ import { resolveOverlayPresentation } from '@shared/overlay-presentation'
 let speakerIdInstance: SpeakerId | null = null
 function getSpeakerId(): SpeakerId {
   if (!speakerIdInstance) {
-    speakerIdInstance = createSpeakerId({ canSaveVoiceprints: () => getSettings().speakerId.saveVoiceprints })
+    speakerIdInstance = createSpeakerId(speakerPolicyGates())
   }
   return speakerIdInstance
 }
@@ -351,21 +351,34 @@ function completeLiveSpeakerReceipt(startedAt: number): void {
   if (!receipt || receipt.closedAt === undefined || !receipt.savedFile) return
 
   // Delete before any fallible work: duplicate saves/stops cannot replay the capability or snapshot a
-  // replacement. snapshotSession flushes the qualified operator buffer only under the save-voiceprints opt-in,
-  // which speaker-id.ts enforces; encrypting that store remains Task 7-P3.
+  // replacement. snapshotSession learns the owner's print only with the owner's consent and a confirmed owner
+  // voice, which speaker-id.ts enforces.
   liveSpeakerReceipts.delete(startedAt)
   let snapshot: SpeakerEnrollmentSnapshot | null = null
+  let merged = new Map<string, string>()
+  let prints: ReturnType<SpeakerId['exportSessionPrints']> = []
   try {
-    if (speakerIdProcessingEnabled()) snapshot = speakerIdInstance?.snapshotSession(receipt.key) ?? null
-    else disposeSpeakerKey(receipt.key)
+    if (speakerIdProcessingEnabled()) {
+      // Close-time merge before the snapshot, so the enrolment buffers and the saved labels name the same voices.
+      try {
+        merged = speakerIdInstance?.finalizeLiveSessionByKey(receipt.key) ?? merged
+        prints = speakerIdInstance?.exportSessionPrints(receipt.key) ?? prints
+      } catch (error) {
+        warnSpeakerFailure('session finalize failed', error)
+      }
+      snapshot = speakerIdInstance?.snapshotSession(receipt.key) ?? null
+    } else disposeSpeakerKey(receipt.key)
   } catch (error) {
     warnSpeakerFailure('session snapshot failed', error)
     disposeSpeakerKey(receipt.key)
   }
 
-  void backfillSpeakerNames(receipt.savedFile, snapshot ?? undefined).catch((error) => {
-    warnSpeakerFailure('post-save speaker backfill failed', error)
-  })
+  void persistMeetingPrints(receipt.savedFile, prints) // the store is off: nothing is kept, and an old file is swept
+  // Both rewrite the saved file, so the name backfill starts only once the label refinement has settled.
+  void refineSavedSpeakerLabels(speakerRefineDeps, receipt.savedFile, merged)
+    .catch((error) => warnSpeakerFailure('post-save speaker refinement failed', error))
+    .then(() => backfillSpeakerNames(receipt.savedFile as string, snapshot ?? undefined))
+    .catch((error) => warnSpeakerFailure('post-save speaker backfill failed', error))
 }
 
 function closeLiveSpeakerReceipt(startedAt: number): void {
@@ -525,62 +538,20 @@ function disposeImportSpeakers(attempt: ImportSpeakerAttempt): void {
   disposeSpeakerKey(owner.key)
 }
 
-/** Apply the Speaker Intelligence privacy policy without constructing the lazy identifier. Turning the
- *  feature off invalidates every token/continuation and drops transient buffers without persisting them.
- *  The active recording identity remains solely so its later keyed Stop can release capture resources. */
-function applySpeakerIdPolicy(enabled: boolean): boolean {
-  if (!enabled) {
+configureSpeakerFeed({
+  getSettings,
+  setSettings,
+  publicSettings,
+  speakerId: getSpeakerId,
+  existingSpeakerId: () => speakerIdInstance,
+  clearSpeakerOwners: () => {
     liveSpeakerReceipts.clear()
     importSpeakerOwners.clear()
-    speakerIdInstance?.discardSession()
-  }
-  return enabled
-}
-
-function speakerIdProcessingEnabled(): boolean {
-  return applySpeakerIdPolicy(getSettings().speakerId.enabled)
-}
-
-/** Settings wrappers keep both renderer writes and managed-config reads on the same revocation path. */
-function setSettingsWithSpeakerPolicy(patch: Parameters<typeof setSettings>[0]): ReturnType<typeof setSettings> {
-  const settings = setSettings(patch)
-  applySpeakerIdPolicy(settings.speakerId.enabled)
-  return settings
-}
-
-function publicSettingsWithSpeakerPolicy(): ReturnType<typeof publicSettings> {
-  const settings = publicSettings()
-  applySpeakerIdPolicy(settings.speakerId.enabled)
-  return settings
-}
-
-/** Keyed Speaker Intelligence label lookup. A null/unadmitted key returns before settings/profile/native
- *  work, and every failure degrades to no name so transcription remains authoritative. */
-async function labelThemAudio(
-  samples: Float32Array,
-  key: string | null,
-  owner: 'live' | 'import'
-): Promise<SpeakerLabel | null> {
-  if (!key || !speakerIdProcessingEnabled()) return null
-  try {
-    const label = await getSpeakerId().labelSessionWindow(key, samples, owner)
-    return speakerIdProcessingEnabled() ? label : null
-  } catch (error) {
-    warnSpeakerFailure('labeling failed', error)
-    return null
-  }
-}
-
-/** Keyed operator observation; capture callers pass only an admitted live key. */
-async function observeOperatorAudio(samples: Float32Array, key: string | null): Promise<void> {
-  if (!key || !speakerIdProcessingEnabled()) return
-  try {
-    await getSpeakerId().observeSessionOperatorWindow(key, samples, 'live')
-    speakerIdProcessingEnabled()
-  } catch (error) {
-    warnSpeakerFailure('operator observation failed', error)
-  }
-}
+  },
+  sweepMeetingPrints: () => speakerWiring.sweepMeetingPrints(),
+  ownerLabel: () => ownerLabel(getSettings()),
+  warn: warnSpeakerFailure
+})
 
 // --- End speaker session ownership ---
 import { buildPrewarmMessages } from './llm/prewarm'
@@ -781,7 +752,6 @@ import { calendarToday } from './calendar'
 import { createMeetingAlert } from './calendar/meeting-alert'
 import { createRendererCrashThrottle, pruneCrashLogs } from './crash-log-prune'
 import * as importJobsSnapshotIpc from './import-jobs-snapshot-ipc'
-import { fetchTeamsTranscriptForMeeting } from './graph-transcript'
 import {
   parakeetModelReady,
   ensureParakeetModel,
@@ -886,7 +856,6 @@ import {
   deleteMeetingAndRetract as deleteMeeting,
   deleteMeetingAtPath,
   updateMeetingRecap,
-  updateMeetingTranscript,
   isMeetingConfidentialOnDisk,
   sweepExpiredMeetings
 } from './recall'
@@ -984,7 +953,18 @@ import { ThinkStripper } from './llm/think-strip'
 import { redactSecrets } from '@shared/redact'
 import { isSafeAccelerator } from '@shared/accelerator'
 import { formatResetPhrase } from '@shared/reset-time'
-import { applySpeakerNames, clusterNamePairsFromAlignment } from '@shared/transcript-align'
+import { ownerLabel } from '@shared/owner-name'
+import { toSpeakerFeedLabel } from '@shared/speaker-label-wire'
+import {
+  configureSpeakerFeed,
+  labelMicAudio,
+  labelThemAudio,
+  publicSettingsWithSpeakerPolicy,
+  setSettingsWithSpeakerPolicy,
+  speakerIdProcessingEnabled
+} from './lifecycle/speaker-feed'
+import { createSpeakerIdentityWiring, speakerPolicyGates } from './lifecycle/speaker-identity-wiring'
+import { refineSavedSpeakerLabels } from './speaker-refine'
 import { freezeAsciiUserAgent } from './app-user-agent'
 import {
   importEmbeddedCloudflareKey,
@@ -5355,75 +5335,14 @@ function setTrayRecording(on: boolean): void {
   rebuildTrayMenu()
 }
 
-/**
- * Speaker Intelligence (Phases A/B) — best-effort backfill of resolved human names onto a saved
- * meeting's transcript lines, from the Microsoft Teams transcript of the SAME online meeting (when one
- * exists — see graph-transcript.ts's own doc comment for the tenant prerequisites). Runs fire-and-forget
- * right after a live meeting's normal save (IPC.saveTranscript below); recall:backfillSpeakers has no screen yet, so a
- * first attempt that finds nothing is NOT retried from Review. The Teams transcript can take a few minutes to finish
- * processing after the meeting ends, so that first attempt often legitimately finds nothing yet.
- *
- * Every failure path degrades to a quiet, non-throwing result: a missing Graph permission, a meeting with
- * no Teams transcript, no text/time overlap, or being signed out must never surface as an error to the
- * user or touch the saved file. `named: 0` is a normal outcome, not a failure.
- */
-async function backfillSpeakerNames(
-  file: string,
-  snapshot?: SpeakerEnrollmentSnapshot
-): Promise<{ ok: boolean; named?: number; error?: string }> {
-  try {
-    if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
-    const settings = getSettings()
-    const safeName = safeMeetingBasename(file)
-    if (!safeName) return { ok: false, error: 'Invalid meeting file name.' }
-    const read = await recallRead(safeName)
-    if (!read.ok || !read.lines) return { ok: false, error: read.error || 'Meeting file not found.' }
-    if (!read.startedAt) return { ok: false, error: 'This meeting has no recorded start time.' }
-
-    const endedAt = read.lines.length ? read.lines[read.lines.length - 1].t : read.startedAt
-    const fetched = await fetchTeamsTranscriptForMeeting({ startedAt: read.startedAt, endedAt })
-    if (!fetched) return { ok: true, named: 0 } // no Teams transcript available yet — quiet no-op
-
-    const operatorName = authStatus().name
-    const { lines, named } = applySpeakerNames(read.lines, fetched.entries, { operatorName })
-    if (named === 0) return { ok: true, named: 0 }
-
-    const clusterNamePairs = clusterNamePairsFromAlignment(read.lines, lines)
-    const result = await updateMeetingTranscript(settings, safeName, lines)
-    if (!result.ok) return { ok: false, error: result.error }
-
-    // Enrollment is authorized only by the one-shot snapshot from this exact closed+saved live owner,
-    // and only after the renamed transcript is durable. Manual/no-token backfill may still improve text
-    // names but can never persist a voiceprint from legacy or another meeting's buffers.
-    if (snapshot && clusterNamePairs.length && speakerIdProcessingEnabled()) {
-      try {
-        const enrolled = getSpeakerId().enrollFromSnapshot(snapshot, clusterNamePairs)
-        if (enrolled) auditLog('speaker.auto_enrolled', { enrolled })
-      } catch (error) {
-        warnSpeakerFailure('auto-enroll failed', error)
-      }
-    }
-
-    auditLog('transcript.speakers_backfilled', { named })
-    // Re-run extraction now that the saved transcript names real speakers — the brain prompt already
-    // attributes commitments to "you"/"them"/a name when the speaker is clear (see shared/brain.ts).
-    await enqueueIngest(join(resolveMeetingsFolder(settings), safeName), { force: true, reingest: true })
-    return { ok: true, named }
-  } catch (e) {
-    mainLog.warn('[speaker-backfill] failed:', e instanceof Error ? e.message : String(e))
-    return { ok: false, error: 'Could not backfill speaker names.' }
-  } finally {
-    // enrollFromSnapshot is one-shot. An empty attempt consumes it on every early return/failure and is
-    // harmless after a successful enrollment already consumed the capability.
-    if (snapshot) {
-      try {
-        speakerIdInstance?.enrollFromSnapshot(snapshot, [])
-      } catch (error) {
-        warnSpeakerFailure('snapshot cleanup failed', error)
-      }
-    }
-  }
-}
+/** Name backfill, label refinement, kept voice prints and the rename channels: see speaker-identity-wiring.ts. */
+const speakerWiring = createSpeakerIdentityWiring({
+  speakerId: getSpeakerId,
+  existingSpeakerId: () => speakerIdInstance,
+  speakerEnabled: speakerIdProcessingEnabled,
+  warn: warnSpeakerFailure
+})
+const { backfillSpeakerNames, speakerRefineDeps, persistMeetingPrints, registerSpeakerIdentityIpc } = speakerWiring
 
 /** Snapshot of the getSettings()-derived values that drive live side effects OUTSIDE settingsSet (window
  *  content protection, global shortcuts, tray labels). getSettings() already refreshes live from
@@ -6005,6 +5924,7 @@ function registerIpc(): void {
     assertMainWindow(e)
     return activateOperatorLicenseFromIpc(payload)
   })
+  registerSpeakerIdentityIpc({ ipcMain, assertMainWindow })
   registerOperatorReportingIpc({
     ipcMain,
     assertMainWindow,
@@ -7068,9 +6988,10 @@ function registerIpc(): void {
       // P2 echo defense: this window is the operator's OWN voice bleeding through the loopback —
       // drop the transcribed text rather than mislabel the operator's words as THEM.
       if (label?.echo) return { text: '', echo: true }
-      if (text && label) return { text, name: label.name }
+      if (text && label) return { text, ...toSpeakerFeedLabel(label) }
     } else if (p.speaker === 'you') {
-      await observeOperatorAudio(p.samples, speakerKey)
+      const label = await labelMicAudio(p.samples, speakerKey) // another voice in the room; null for the owner
+      if (text && label) return { text, ...toSpeakerFeedLabel(label) }
     }
     return { text }
   })
@@ -7093,9 +7014,10 @@ function registerIpc(): void {
     if (p.speaker === 'them') {
       const label = await labelThemAudio(p.samples, speakerKey, 'live')
       if (label?.echo) return { text: '', echo: true } // see parakeetFeed's identical echo-defense comment above
-      if (text && label) return { text, name: label.name }
+      if (text && label) return { text, ...toSpeakerFeedLabel(label) }
     } else if (p.speaker === 'you') {
-      await observeOperatorAudio(p.samples, speakerKey)
+      const label = await labelMicAudio(p.samples, speakerKey)
+      if (text && label) return { text, ...toSpeakerFeedLabel(label) }
     }
     return { text }
   })
@@ -7244,9 +7166,10 @@ function registerIpc(): void {
       const label = await labelThemAudio(p.samples, speakerKey, 'live')
       // Echo bleed: Whisper already committed the line — return echo:true so the renderer can drop it.
       if (label?.echo) return { echo: true as const }
-      if (label) return { name: label.name }
+      if (label) return toSpeakerFeedLabel(label)
     } else if (p.speaker === 'you') {
-      await observeOperatorAudio(p.samples, speakerKey)
+      const label = await labelMicAudio(p.samples, speakerKey)
+      if (label) return toSpeakerFeedLabel(label)
     }
     return {}
   })
@@ -8843,9 +8766,7 @@ function registerIpc(): void {
       releaseParakeet: parakeetRelease,
       releaseSpeakerEmbedding: () => releaseSpeakerEmbedding('live'),
       onMeetingStart: () => {
-        if (speakerIdProcessingEnabled()) {
-          speakerIdInstance?.resetSession()
-        }
+        if (speakerIdProcessingEnabled()) speakerIdInstance?.resetSession()
         // A new meeting starting is the one clean boundary for Dust conversation continuity — everything
         // from here until the NEXT meeting starts shares one conversation (see resetDustConversation).
         resetDustConversation()

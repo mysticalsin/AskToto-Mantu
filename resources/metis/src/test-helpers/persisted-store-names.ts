@@ -131,6 +131,8 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['features/custom-mcp/registry.ts::${scopeKey}.json', store('custom-mcp')],
   ['features/m365/index.ts::m365-research.json', store('m365-research.json')],
   ['features/m365/m365-state-store.ts::m365-research.json', store('m365-research.json')],
+  ['features/speaker-identity/meeting-prints.ts::voiceprint-meetings.bin', store('voiceprint-meetings.bin')],
+  ['lifecycle/speaker-identity-wiring.ts::voiceprint-meetings.bin', store('voiceprint-meetings.bin')],
   [
     'features/data-rights/data-export.ts::manifest.json',
     skip('the manifest of an export written to the folder the owner picks')
@@ -201,7 +203,7 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['operator-enrollment-runtime.ts::managed-config.json', store('managed-config.json')],
   ['operator-queue.ts::operator-queue.json', store('operator-queue.json')],
   ['speaker-id.ts::package.json', skip(MANIFEST)],
-  ['speaker-id.ts::voiceprints.bin', store('voiceprints.bin')],
+  ['speaker-voiceprint-store.ts::voiceprints.bin', store('voiceprints.bin')],
   ['speaker-id.ts::voiceprints.json', store('voiceprints.json')],
   ['speech-desktop-boundary.ts::managed-config.json', store('managed-config.json')],
   ['speech-pack-bootstrap.ts::component-offload-receipts.json', store('component-offload-receipts.json')],

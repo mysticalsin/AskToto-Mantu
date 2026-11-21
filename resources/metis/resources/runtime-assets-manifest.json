@@ -20,7 +20,10 @@
     "resources/models/Xenova/whisper-base/tokenizer.json": { "bytes": 2480466, "sha256": "27fc476bfe7f17299480be2273fc0608e4d5a99aba2ab5dec5374b4482d1a566" },
     "resources/models/Xenova/whisper-base/tokenizer_config.json": { "bytes": 282683, "sha256": "2a4c4281cf9f51ac6ccc406fdc711a087afe6530f671fa7b80953edc498275ce" },
     "resources/models/Xenova/whisper-base/vocab.json": { "bytes": 1036584, "sha256": "50d6a919f0a0601d56a04eb583c780d18553aa388254ba3158eb6a00f13e2c1a" },
+    "resources/models/speaker/LICENSE.3D-SPEAKER-CAMPPLUS-APACHE-2.0.txt": { "bytes": 10480, "sha256": "2bea30dadda027e4e667cc09527b6dd113723eeafe5980b43ebb6605377c860b" },
+    "resources/models/speaker/LICENSE.PYANNOTE-SEGMENTATION-3.0-MIT.txt": { "bytes": 1342, "sha256": "e9dff596b31bc1276a80fe990191de937f5d933a37dd773f46eae3fd8e3339ab" },
     "resources/models/speaker/embedding.onnx": { "bytes": 29596978, "sha256": "357a834f702b80161e5b981182c038e18553c1f2ca752ed6cec2052365d4129b" },
+    "resources/models/speaker/segmentation.onnx": { "bytes": 1540506, "sha256": "d582f4b4c6b48205de7e0643c57df0df5615a3c176189be3fc461e9d18827b5d" },
     "resources/ort/ort-wasm-simd-threaded.jsep.mjs": { "bytes": 44484, "sha256": "08fb86ec433c78bfb032c5d84a68b8e8e5a8d81268fa39e24314179a5767a5b9" },
     "resources/ort/ort-wasm-simd-threaded.jsep.wasm": { "bytes": 21596019, "sha256": "c46655e8a94afc45338d4cb2b840475f88e5012d524509916e505079c00bfa39" }
   }
