@@ -8,6 +8,7 @@
  * cannot restart until Replay explicitly unlocks.
  */
 import { ONBOARDING_AUDIO_LOCK_EVENT } from '@shared/onboarding-audio'
+import { bindWindowUserVisibleBridge, onWindowUserVisibleChange, windowUserVisible } from './ui-sound-gate'
 
 export const ONBOARDING_MUSIC_FILE = 'goldberg-variations-aria.ogg'
 export const ONBOARDING_MUSIC_GAIN = 0.3
@@ -202,6 +203,24 @@ function inertOnboardingMusicBed(): OnboardingMusicBed {
   }
 }
 
+let musicVisibilityBound = false
+function bindMusicVisibility(): void {
+  if (musicVisibilityBound) return
+  musicVisibilityBound = true
+  bindWindowUserVisibleBridge()
+  onWindowUserVisibleChange((visible) => {
+    if (visible) return
+    for (const bed of knownOnboardingBeds) {
+      try {
+        bed.pause()
+        bed.volume = 0
+      } catch {
+        /* already gone */
+      }
+    }
+  })
+}
+
 export function createOnboardingMusicBed(): OnboardingMusicBed {
   ensureOnboardingAudioCloseHooks()
   if (onboardingAudioLocked) return inertOnboardingMusicBed()
@@ -219,7 +238,8 @@ export function createOnboardingMusicBed(): OnboardingMusicBed {
   })
   el.loop = true
   el.preload = 'metadata'
-  el.autoplay = true
+  el.autoplay = windowUserVisible()
+  bindMusicVisibility()
   el.setAttribute('playsinline', '')
   el.volume = ONBOARDING_MUSIC_GAIN
 
@@ -269,7 +289,7 @@ export function createOnboardingMusicBed(): OnboardingMusicBed {
   return {
     element: el,
     start: (opts = {}) => {
-      if (stopped || onboardingAudioLocked) return
+      if (stopped || onboardingAudioLocked || !windowUserVisible()) return
       started = true
       startOpts = opts
       return playOnboardingAudio(el, opts)

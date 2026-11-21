@@ -1,6 +1,11 @@
 import { EventEmitter } from 'node:events'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { QUIT_DEADLINE_MS, QUIT_FLUSH_CEILING_MS, installAppQuitLifecycle } from './app-quit-lifecycle'
+import {
+  QUIT_BUDGET_MS,
+  QUIT_DEADLINE_MS,
+  QUIT_FLUSH_CEILING_MS,
+  installAppQuitLifecycle
+} from './app-quit-lifecycle'
 import { createQuitTrace } from './quit-trace'
 
 class TestApp extends EventEmitter {
@@ -258,6 +263,8 @@ describe('app quit lifecycle', () => {
       const { app, counts, lifecycle } = flushHarness()
       expect(QUIT_FLUSH_CEILING_MS).toBe(2_000)
       expect(QUIT_DEADLINE_MS).toBe(3_000)
+      expect(QUIT_BUDGET_MS).toBe(3_000)
+      expect(QUIT_DEADLINE_MS).toBe(QUIT_BUDGET_MS)
       expect(QUIT_FLUSH_CEILING_MS).toBeLessThan(QUIT_DEADLINE_MS)
       app.quit()
       await vi.advanceTimersByTimeAsync(QUIT_FLUSH_CEILING_MS - 1)
@@ -390,5 +397,39 @@ describe('app quit lifecycle', () => {
     await vi.advanceTimersByTimeAsync(1)
     expect(cleaned).toBe(true)
     expect(app.quits).toBeGreaterThan(1)
+  })
+
+  it('a hanging speech dispose still quits at the 3 s budget', async () => {
+    vi.useFakeTimers()
+    const app = new TestApp()
+    installAppQuitLifecycle(app, {
+      speechPackDesktop: () => null,
+      beginInputShutdown: () => undefined,
+      quitTrace: createQuitTrace(false, () => undefined),
+      isQuitFlushDone: () => true,
+      markQuitFlushDone: () => undefined,
+      meetingFlushPending: () => false,
+      window: () => null,
+      hotkeyChannel: 'hotkey',
+      speechDesktop: () => ({ dispose: () => new Promise<void>(() => undefined) }),
+      invalidateCloudSttOwner: () => undefined,
+      shutdownInputSessions: () => undefined,
+      setBootPowerSaveBlock: () => undefined,
+      endBootWatch: () => undefined,
+      globalShortcut: { unregisterAll: () => undefined },
+      notifTimer: () => null,
+      backgroundTimers: [],
+      observability: () => null,
+      uptime: () => 1,
+      wrapLifecycleListener: (_name, listener) => listener,
+      warn: () => undefined
+    })
+
+    app.quit()
+    expect(app.quits).toBe(1)
+    await vi.advanceTimersByTimeAsync(QUIT_BUDGET_MS - 1)
+    expect(app.quits).toBe(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(app.quits).toBe(2)
   })
 })

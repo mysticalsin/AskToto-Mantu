@@ -1,3 +1,4 @@
+import { QUIT_BUDGET_MS } from '@shared/window-visibility'
 import type { QuitTrace } from './quit-trace'
 
 type BeforeQuitEvent = { defaultPrevented: boolean; preventDefault(): void }
@@ -17,8 +18,12 @@ type SpeechPackQuit = {
 /** Hard ceiling on how long quit waits for the renderer to flush a live meeting. The ack ends the wait early. */
 export const QUIT_FLUSH_CEILING_MS = 2_000
 
-/** Every before-quit deferral, including a pack shutdown that never resumes, must finish by this bound. */
-export const QUIT_DEADLINE_MS = 3_000
+/**
+ * Every before-quit deferral, including a pack shutdown that never resumes, must finish by this bound.
+ * B1's QUIT_BUDGET_MS is this same 3000. The flush ceiling stays 2000.
+ */
+export const QUIT_DEADLINE_MS = QUIT_BUDGET_MS
+export { QUIT_BUDGET_MS }
 
 export function installAppQuitLifecycle(
   app: QuitLifecycleApp,
@@ -72,6 +77,7 @@ export function installAppQuitLifecycle(
     deps.quitTrace.mark('BEFORE_QUIT_ENTER')
     if (!deadline && !forcing) {
       deadline = setTimeout(() => {
+        deadline = null
         forcing = true
         deps.markQuitFlushDone()
         resolveQuitFlush = null

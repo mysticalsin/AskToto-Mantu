@@ -243,7 +243,7 @@ import {
   pointInRect,
   shouldWatchOverlayCursor
 } from './island/cursor-watch'
-import { pinWindowOnAllWorkspaces } from './overlay-workspace-pinning'
+import { collapseMayProceed, presentContextFrom, presentOverlayWindow } from './lifecycle/window-present'
 import { installLinkPolicy } from './features/links'
 import { createOverlayReconciler } from './features/overlay-state'
 import { getDisplayMetrics, registerDisplayMetricsInvalidation } from './island/metrics'
@@ -2792,8 +2792,8 @@ function armCompletedOnboardingExitFallback(overlay: BrowserWindow): void {
 
 function applyOverlayAlwaysOnTop(w: BrowserWindow): void {
   try {
-    w.setAlwaysOnTop(true, 'screen-saver')
-    pinWindowOnAllWorkspaces(w)
+    presentOverlayWindow(w, presentContextFrom(
+      screen, app.getPath('userData'), process.platform, contentProtectionOn()))
   } catch {
     /* headless / already destroyed */
   }
@@ -3348,14 +3348,14 @@ function resizeTo(height: number): void {
 
 /** Collapse to / expand from the control mini-pill by switching the window width; the renderer's
  *  auto-resize then settles the height to whichever surface is shown. */
-function setMinimizedWidth(narrow: boolean): void {
+function setMinimizedWidth(narrow: boolean, cause: 'user' | 'automatic' = 'user'): void {
   orbDrag.end() // a collapse/expand is a non-drag window change: it clears a lost drag end
   if (onboardingExclusiveLive()) return
   // Hide/Island: ignore collapse. Do not grow a pill and do not jump layout to Bar.
   if (narrow && !overlayAllowsMinimize(liveOverlayLayout())) return
-  // Flip BEFORE resizeTo so the pill's own resize reports (while narrow) never clobber lastBarHeight,
-  // and so expanding restores the last real bar height instead of the pill's tiny one.
+  // Flip BEFORE resizeTo so a narrow report cannot clobber lastBarHeight.
   if (narrow) {
+    if (!collapseMayProceed(settingsSurfaceOpen, cause)) return
     if (settingsSurfaceOpen) leaveSettingsSurface()
     islandResting = false
     isMinimized = true
@@ -3907,6 +3907,7 @@ function repairOverlayBoundsForReveal(): void {
 /** MQA-286: tray, dock and IPC Settings use a full Settings window, never Hide 8×2 or Island peek. */
 function applySettingsSurface(): void {
   if (!win || win.isDestroyed() || onboardingExclusiveLive()) return
+  applyOverlayAlwaysOnTop(win)
   settingsSurfaceOpen = true
   islandResting = false
   isMinimized = false
@@ -4294,6 +4295,7 @@ function reveal(reason: RevealReason, options: { focus?: boolean } = {}): void {
   if (quitTrace.quitRequested) quitTrace.mark('WINDOW_REVEAL_DURING_QUIT')
   reveals.trace(reason, () => {
     revealController.reveal(reason, options)
+    if (win && !win.isDestroyed()) applyOverlayAlwaysOnTop(win)
   })
   noteOverlay(reason === 'hotkey' ? 'hotkey' : 'toggle') // tray, relaunch, activate, notification: a show request
 }
@@ -8332,9 +8334,9 @@ function registerIpc(): void {
     }
     noteOverlay('settings')
   })
-  ipcMain.handle(IPC.windowMinimize, (e, narrow: unknown) => {
+  ipcMain.handle(IPC.windowMinimize, (e, narrow: unknown, cause: unknown) => {
     assertMainWindow(e)
-    setMinimizedWidth(!!narrow)
+    setMinimizedWidth(!!narrow, cause === 'automatic' ? 'automatic' : 'user')
     noteOverlay('renderer')
   })
   ipcMain.handle(IPC.windowAnchorTop, (e) => {
