@@ -23,7 +23,7 @@ export function OnboardingClose({
     <button
       type="button"
       aria-label="Close onboarding"
-      className="onboard-close absolute left-4 top-4 z-20 no-drag focus-ring rounded-full p-2 text-[color:var(--color-ink)]"
+      className="onboard-close fixed left-4 top-4 z-40 no-drag focus-ring rounded-full p-2 text-[color:var(--color-ink)]"
       onClick={onClose}
     >
       <X size={18} aria-hidden="true" />

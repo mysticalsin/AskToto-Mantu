@@ -26,7 +26,7 @@ import { memoryAccess } from '../memory-partition/memory-access'
 import { purgeOperatorQueue } from '../operator-queue'
 import { getMeetingParticipantService } from '../features/meeting-participant/runtime'
 import { deleteAllMeetings } from '../recall'
-import { clearSessionDisplayName } from '../auth'
+import { authStatus, clearSessionDisplayName } from '../auth'
 import { clearRememberedAccount } from '../graph-profile'
 import { getSettings, setSettings } from '../store'
 import { taskBrowserRuntime } from '../task-browser/task-browser-runtime'
@@ -162,10 +162,14 @@ export function createProductionDataRights(parts: ProductionDataRightsParts): {
       return { failed: receipt.failed }
     },
     clearSettingsProfile() {
+      try {
+        if (!clearSessionDisplayName()) return false
+      } catch {
+        return false
+      }
       setSettings({ profile: { name: '', role: '', company: '', resume: '', jobDescription: '', notes: '' } })
-      clearRememberedAccount()
-      clearSessionDisplayName()
-      return true
+      clearRememberedAccount(app.getPath('userData'))
+      return !(authStatus().name || '').trim()
     },
     settingsProfilePresent() {
       const profile = getSettings().profile

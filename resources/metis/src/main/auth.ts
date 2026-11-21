@@ -419,15 +419,15 @@ function clearSession(): void {
   }
 }
 
-export function clearSessionDisplayName(): void {
+export function clearSessionDisplayName(): boolean {
   loadSession()
-  if (!session?.name) return
-  session = { ...session, name: '' }
-  try {
-    const json = JSON.stringify(session)
-    const blob = useFileBackend() ? encryptSecret(json) : safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(json) : null
-    if (blob) writeSecretFileAtomically(sessionPath(), blob)
-  } catch { /* memory copy is already blank */ }
+  if (!session?.name) return true
+  const next = { ...session, name: '' }
+  const blob = useFileBackend() ? encryptSecret(JSON.stringify(next)) : safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(JSON.stringify(next)) : null
+  if (!blob) return false
+  writeSecretFileAtomically(sessionPath(), blob)
+  session = next
+  return true
 }
 
 async function probeRefreshToken(): Promise<'valid' | 'revoked' | 'unknown'> {

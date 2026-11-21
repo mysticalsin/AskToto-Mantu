@@ -11,19 +11,20 @@ import {
 } from '@shared/prompts'
 import { ANSWER_FIRST_RAIL } from '@shared/answer-first'
 import { lockedSkillsAppendix } from './mode-skills'
+import { escapeProfileText } from './graph-profile'
 
-function escapePromptText(value: string): string {
-  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+function promptField(value: string): string {
+  return escapeProfileText(value, 8_000)
 }
 
 function profileBlock(p: Profile): string {
   const parts: string[] = []
-  if (p.name) parts.push(`Name: ${p.name}`)
-  if (p.role) parts.push(`Target role: ${escapePromptText(p.role)}`)
-  if (p.company) parts.push(`Company: ${p.company}`)
-  if (p.jobDescription) parts.push(`Job description:\n${p.jobDescription}`)
-  if (p.resume) parts.push(`Background / resume:\n${p.resume}`)
-  if (p.notes) parts.push(`Extra notes:\n${p.notes}`)
+  if (p.name) parts.push(`Name: ${promptField(p.name)}`)
+  if (p.role) parts.push(`Target role: ${promptField(p.role)}`)
+  if (p.company) parts.push(`Company: ${promptField(p.company)}`)
+  if (p.jobDescription) parts.push(`Job description: ${promptField(p.jobDescription)}`)
+  if (p.resume) parts.push(`Background / resume: ${promptField(p.resume)}`)
+  if (p.notes) parts.push(`Extra notes: ${promptField(p.notes)}`)
   if (!parts.length) return ''
   // Cap like contextBlock so a giant pasted resume/JD can't blow the context window.
   const body = parts.join('\n\n').slice(0, 24000)

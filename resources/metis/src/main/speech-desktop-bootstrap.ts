@@ -12,7 +12,10 @@ type BoundaryMetadata = {
   screenDiagnosisState: string | null
 }
 
-export type SpeechDesktopBootstrapOptions = Omit<SpeechDesktopRuntimeOptions, 'readState' | 'prepareAuthority'> & {
+export type SpeechDesktopBootstrapOptions = Omit<
+  SpeechDesktopRuntimeOptions,
+  'readState' | 'prepareAuthority' | 'recordingAllowed'
+> & {
   observeSettings: (listener: (observation: SettingsObservation) => void) => () => void
   readSettingsAtBoundary: () => Promise<unknown> | unknown
   readSettingsEpoch: () => number

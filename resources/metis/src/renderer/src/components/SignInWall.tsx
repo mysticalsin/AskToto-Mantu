@@ -73,7 +73,10 @@ export function SignInWall({
     if (result && result.ok === false) setErr(result.error || 'Could not skip sign-in.')
   }
   const dismiss = (): void => {
-    if (resetPhase === 'confirm') { setResetPhase('idle'); return }
+    if (resetPhase === 'confirm') {
+      setResetPhase('idle')
+      return
+    }
     if (typeof window === 'undefined') return
     void window.toto.hide()
   }
@@ -164,18 +167,18 @@ export function SignInWall({
   }
   return (
     <div className="signin-exclusive-fill cl-root fade-up relative flex min-h-[360px] w-full flex-col items-center justify-center gap-7 overflow-hidden rounded-2xl border border-[var(--cl-border)] p-8 text-center">
-{allowSkip === true && (
-      <button
-        type="button"
-        aria-label="Close onboarding"
-        className="absolute left-4 top-4 z-20 rounded-full p-2 text-[color:var(--cl-foreground)]"
-        onClick={() => {
-          if (!showSkip) return
-          dismiss()
-        }}
-      >
-        <X size={18} aria-hidden="true" />
-      </button>
+      {allowSkip === true && (
+        <button
+          type="button"
+          aria-label="Close onboarding"
+          className="onboard-close fixed left-4 top-4 z-40 rounded-full p-2 text-[color:var(--cl-foreground)]"
+          onClick={() => {
+            if (!showSkip) return
+            dismiss()
+          }}
+        >
+          <X size={18} aria-hidden="true" />
+        </button>
       )}
       {/* Soft brand glow behind the logo — premium, on-brand, purely decorative. */}
       <div
@@ -218,26 +221,26 @@ export function SignInWall({
             {busy ? <InlineOrb kind="connecting" /> : <MsLogo size={18} />}
             {busy ? 'Waiting for your browser…' : 'Sign in with Microsoft'}
           </button>
-            {showSkip && (
-              <>
-            <p
-              id="sign-in-skip-hint"
-              className="m-0 max-w-[280px] text-center text-[13px] font-medium leading-snug text-[color:var(--cl-foreground)]"
-            >
-              {nameReady ? 'You can skip Microsoft sign-in for now.' : 'Enter your name to continue'}
-            </p>
-            <button
-              type="button"
-              aria-label="Skip for now"
-              aria-describedby="sign-in-skip-hint"
-              disabled={!nameReady || busy}
-              onClick={() => void skip()}
-              className="no-drag cl-focus min-h-[24px] min-w-[24px] w-[280px] rounded-[12px] border border-[color:var(--cl-foreground)] px-5 py-2.5 text-[13px] font-semibold text-[color:var(--cl-foreground)] transition hover:brightness-110"
-            >
-              Skip for now
-            </button>
-              </>
-            )}
+          {showSkip && (
+            <>
+              <p
+                id="sign-in-skip-hint"
+                className="m-0 max-w-[280px] text-center text-[13px] font-medium leading-snug text-[color:var(--cl-foreground)]"
+              >
+                {nameReady ? 'You can skip Microsoft sign-in for now.' : 'Enter your name to continue'}
+              </p>
+              <button
+                type="button"
+                aria-label="Skip for now"
+                aria-describedby="sign-in-skip-hint"
+                disabled={!nameReady || busy}
+                onClick={() => void skip()}
+                className="no-drag cl-focus min-h-[24px] min-w-[24px] w-[280px] rounded-[12px] border border-[color:var(--cl-foreground)] px-5 py-2.5 text-[13px] font-semibold text-[color:var(--cl-foreground)] transition hover:brightness-110"
+              >
+                Skip for now
+              </button>
+            </>
+          )}
 
           {busy && (
             <>

@@ -1,3 +1,23 @@
+# Loop 10 mutant kills
+
+## Role markers in profile text
+
+Mutation: `ROLE_MARKER` was replaced with `/$^/` in `graph-profile.ts`, then the file was restored.
+
+```
+npx vitest run src/main/graph-profile.test.ts -t "strips line breaks"
+```
+
+Killed: `FAIL ... strips line breaks and role markers before escaping`
+
+## Close corner
+
+Before the fix, the layout test timed out because the page did not resolve, and after the page loaded the confirm control was not in the corner. After `fixed left-4 top-4`, the same test passes with the box at 16,16.
+
+```
+npx vitest run src/renderer/src/lib/onboarding-close-layout.test.ts
+```
+
 # Loop 9 mutant kills
 
 Each claim had one mutation applied on the working tree, the guarding test was run, and the mutation was restored. Commands ran from `resources/metis`.

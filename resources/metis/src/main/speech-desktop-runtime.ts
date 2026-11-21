@@ -44,7 +44,7 @@ export type SpeechDesktopRuntimeOptions = {
   readListenContext: () => SpeechCaptureContext | null
   isListening: () => boolean
   requireAuth: () => boolean
-  recordingAllowed?: () => boolean
+  recordingAllowed: () => boolean
   grants: SpeechCaptureGrantRegistry
   platform: NodeJS.Platform | string
   enabled: () => boolean
@@ -260,7 +260,7 @@ export function createSpeechDesktopRuntime(options: SpeechDesktopRuntimeOptions)
             screenDiagnosis: state.screenDiagnosisState ?? undefined
           })
           captureAllowed = admission.ok && permissionsReady
-          if (captureAllowed && options.recordingAllowed && options.recordingAllowed() !== true) captureAllowed = false
+          if (captureAllowed && options.recordingAllowed() !== true) captureAllowed = false
           if (captureAllowed && captureOwner)
             captureAllowed = options.grants.reserveFinishingOwner(context!, captureOwner)
           if (captureAllowed) authorizedCaptureContext = context

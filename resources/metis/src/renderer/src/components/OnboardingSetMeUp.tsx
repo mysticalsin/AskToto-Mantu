@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import type { PublicSettings } from '@shared/ipc'
 import { appearanceSettingsPatch } from '../lib/onboarding-appearance'
 import { recommendedOnboardingSetup } from '../lib/onboarding-set-me-up'
@@ -11,9 +11,13 @@ export function OnboardingSetMeUp({
   patch?: (p: Partial<PublicSettings>) => Promise<PublicSettings>
   onFinished: () => void
 }): JSX.Element {
+  const [progress, setProgress] = useState(24)
   useEffect(() => {
     const setup = recommendedOnboardingSetup()
     let live = true
+    const tick = window.setInterval(() => {
+      setProgress((value) => (value >= 92 ? value : value + 12))
+    }, 140)
     void (async () => {
       await patch?.({
         ...appearanceSettingsPatch(setup.overlayLayout),
@@ -22,20 +26,39 @@ export function OnboardingSetMeUp({
       })
       if (!live) return
       window.setTimeout(() => {
-        if (live) onFinished()
+        if (!live) return
+        setProgress(100)
+        onFinished()
       }, 700)
     })()
     return () => {
       live = false
+      window.clearInterval(tick)
     }
   }, [onFinished, patch])
   return (
-    <div className="flex flex-col items-center gap-3" role="status">
-      <p className="m-0 text-[22px] font-semibold text-[color:var(--color-ink)]">Setting you up</p>
-      <p className="m-0 max-w-[360px] text-[14px] text-[color:var(--color-ink-2)]">
-        The speech model downloads as usual. Hidden at the top of the screen is selected. The coach stays on the right
-        edge. You still confirm consent before you finish.
+    <div
+      className="onboard-bed flex w-full max-w-[440px] flex-col items-center gap-3 rounded-[20px] px-8 py-7 text-center"
+      role="status"
+    >
+      <h1 className="m-0 text-[22px] font-semibold text-[color:var(--color-ink)]">Getting Métis ready</h1>
+      <p className="m-0 text-[15px] text-[color:var(--color-ink)]">Downloading the speech model.</p>
+      <p className="m-0 max-w-[380px] text-[14px] leading-relaxed text-[color:var(--color-ink-2)]">
+        Métis will sit hidden at the top of your screen, and the coach on the right edge.
       </p>
+      <p className="m-0 text-[14px] text-[color:var(--color-ink-2)]">
+        You'll confirm recording consent before you finish.
+      </p>
+      <div
+        role="progressbar"
+        aria-label="Getting Métis ready"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={progress}
+        className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[color:var(--color-hair)]"
+      >
+        <div className="h-full rounded-full bg-[color:var(--color-accent)]" style={{ width: `${progress}%` }} />
+      </div>
     </div>
   )
 }

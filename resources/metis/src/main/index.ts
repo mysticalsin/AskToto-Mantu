@@ -4335,7 +4335,7 @@ function showForExclusiveOnboarding(w: BrowserWindow): void {
 }
 
 function sendHotkey(action: HotkeyAction): void {
-  if (action !== 'settings' && !requireAuth()) return
+  if (action !== 'settings' && !requireAuth()) return // Tony allowed Settings while signed out
   const w = ensureWindow()
   if (!w) return
   if (action === 'settings') applySettingsSurface()
@@ -6913,7 +6913,7 @@ function registerIpc(): void {
     const status = await authSignIn()
     if (status.ok && status.configured !== false) {
       try {
-        setSettings(await applySignedInProfile(getSettings(), authStatus().name, { accountEmail: authStatus().email })) // profile: name and jobTitle
+        setSettings(await applySignedInProfile(getSettings(), authStatus().name, { accountEmail: authStatus().email, accountDir: app.getPath('userData') })) // profile: name and jobTitle
       } catch {
         /* same store guard as sign-out */
       }

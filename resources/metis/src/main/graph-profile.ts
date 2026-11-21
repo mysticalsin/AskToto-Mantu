@@ -1,3 +1,6 @@
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+
 /**
  * One profile read on the existing User.Read token.
  * Host and path are fixed. Failures leave the title empty and do not fail sign-in.
@@ -7,9 +10,13 @@ export const GRAPH_PROFILE_URL = 'https://graph.microsoft.com/v1.0/me?$select=jo
 export const PROFILE_TEXT_MAX = 128
 export const GRAPH_PROFILE_TIMEOUT_MS = 5_000
 
+const ROLE_MARKER = /\b(?:system|assistant)\s*:/gi
+
+/** One escape for profile text. Strips line breaks and role markers, then escapes < > & ". */
 export function escapeProfileText(value: string, max = PROFILE_TEXT_MAX): string {
+  const cleaned = value.replace(/\r\n?/g, '\n').replace(ROLE_MARKER, ' ').replace(/\n/g, ' ').replace(/ {2,}/g, ' ').trim()
   let out = ''
-  for (const ch of value) {
+  for (const ch of cleaned) {
     const escaped = ch === '&' ? '&amp;' : ch === '<' ? '&lt;' : ch === '>' ? '&gt;' : ch === '"' ? '&quot;' : ch
     if (out.length + escaped.length > max) break
     out += escaped
@@ -79,18 +86,33 @@ type ProfileFields = {
   notes: string
 }
 
+const ACCOUNT_FILE = 'signed-in-account.txt'
 let rememberedAccount = ''
 
-/** A different Microsoft account on this device must not inherit the previous title. */
-export function rememberSignedInAccount(email: string | undefined): string {
-  const next = (email || '').trim().toLowerCase()
-  const previous = rememberedAccount
-  if (next) rememberedAccount = next
-  return previous
+export function signedInAccountPath(dir: string): string {
+  return join(dir, ACCOUNT_FILE)
 }
 
-export function clearRememberedAccount(): void {
+export function readSignedInAccount(dir: string): string {
+  try {
+    return readFileSync(signedInAccountPath(dir), 'utf8').trim().toLowerCase()
+  } catch {
+    return ''
+  }
+}
+
+export function writeSignedInAccount(dir: string, email: string): void {
+  const next = email.trim().toLowerCase()
+  if (!next) return
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(signedInAccountPath(dir), next, { encoding: 'utf8', mode: 0o600 })
+  rememberedAccount = next
+}
+
+export function clearRememberedAccount(dir?: string): void {
   rememberedAccount = ''
+  if (!dir) return
+  rmSync(signedInAccountPath(dir), { force: true })
 }
 
 /** Sign-in still completes when the Graph read fails. The same account keeps a typed title. */
@@ -103,11 +125,13 @@ export async function applySignedInProfile<T extends { profile: ProfileFields }>
     timeoutMs?: number
     accountEmail?: string
     previousAccountEmail?: string
+    accountDir?: string
   }
 ): Promise<{ microsoftAuth: 'signedIn'; profile: ProfileFields }> {
   const timeoutMs = deps?.timeoutMs ?? GRAPH_PROFILE_TIMEOUT_MS
   const nextAccount = (deps?.accountEmail || '').trim().toLowerCase()
-  const previous = (deps?.previousAccountEmail ?? rememberedAccount).trim().toLowerCase()
+  const stored = deps?.accountDir ? readSignedInAccount(deps.accountDir) : ''
+  const previous = (deps?.previousAccountEmail ?? (stored || rememberedAccount)).trim().toLowerCase()
   const switched = Boolean(previous && nextAccount && previous !== nextAccount)
   let role = switched ? '' : current.profile.role
   if (!role.trim()) {
@@ -122,7 +146,8 @@ export async function applySignedInProfile<T extends { profile: ProfileFields }>
       role = switched ? '' : current.profile.role
     }
   }
-  if (nextAccount) rememberedAccount = nextAccount
+  if (nextAccount && deps?.accountDir) writeSignedInAccount(deps.accountDir, nextAccount)
+  else if (nextAccount) rememberedAccount = nextAccount
   return {
     microsoftAuth: 'signedIn',
     profile: {

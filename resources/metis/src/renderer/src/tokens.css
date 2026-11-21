@@ -253,6 +253,34 @@
   }
 }
 
+:root {
+  --onboard-bed-dark: radial-gradient(120% 72% at 50% 0%, #3a2460 0%, #14081f 46%, #07040d 100%);
+  --onboard-bed-light: radial-gradient(120% 72% at 50% 0%, #f7f1ff 0%, #efe6f8 52%, #f8f5fb 100%);
+}
+
+.onboard-bed {
+  background: var(--onboard-bed-dark);
+  color: #f6f3fa;
+  --onboard-field-border: rgba(255, 255, 255, 0.28);
+}
+.onboard-bed .onboard-cta {
+  background: #f4f4f5;
+  color: #09090b;
+}
+@media (prefers-color-scheme: light) {
+  .onboard-bed {
+    background: var(--onboard-bed-light);
+    color: #1b1524;
+    --color-ink: #1b1524;
+    --color-ink-2: #4c4358;
+    --onboard-field-border: rgba(27, 21, 36, 0.34);
+  }
+  .onboard-bed .onboard-cta {
+    background: #6600ae;
+    color: #ffffff;
+  }
+}
+
 @media (forced-colors: active) {
   :focus-visible,
   .focus-ring:focus-visible,

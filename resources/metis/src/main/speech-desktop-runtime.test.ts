@@ -119,6 +119,7 @@ function makeHarness(
     readListenContext: () => grants.getAcceptedListenContext(),
     isListening: () => current.listening,
     requireAuth: () => current.authenticated,
+    recordingAllowed: () => true,
     grants,
     platform: overrides.platform ?? 'darwin',
     enabled: () => true,
