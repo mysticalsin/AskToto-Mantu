@@ -92,13 +92,19 @@ describe('installExitPaths', () => {
       expect(calls).toEqual([])
     })
 
-    it('E3: exitAndRelaunch stops every owned child before it exits, then relaunches', async () => {
+    it('E3: exitAndRelaunch quits through the flush, relaunches, and will-quit stops every child', async () => {
       const { app, calls, children, closeBootWatch, exitAndRelaunch } = harness()
 
       exitAndRelaunch()
 
-      expect(calls).toEqual(['relaunch', 'exit:0'])
-      expect(app.liveAtExit).toBe(0)
+      expect(calls).toEqual(['quit', 'relaunch'])
+      expect(calls.some((call) => call.startsWith('exit:'))).toBe(false)
+      expect(closeBootWatch).not.toHaveBeenCalled()
+      expect(children.every((child) => child.killed === false)).toBe(true)
+
+      app.emit('will-quit')
+
+      expect(children.filter((child) => child.killed === false)).toHaveLength(0)
       expect(closeBootWatch).not.toHaveBeenCalled()
       await Promise.all(children.map((child) => exited(child)))
     })
@@ -161,6 +167,32 @@ describe('installExitPaths', () => {
 
       expect(calls).toContain('exit:0')
       await Promise.all(children.map((child) => exited(child)))
+    })
+  })
+
+  describe('fatal relaunch stays on the bounded quit', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('does not call app.exit at the ceiling, the deadline, or the old 8 s drain', () => {
+      const bounds = [0, 1, 1_999, 2_000, 2_999, 3_000, 8_000]
+      const { calls, closeBootWatch, children, exitAndRelaunch } = harness()
+
+      exitAndRelaunch()
+
+      let last = 0
+      for (const at of bounds) {
+        vi.advanceTimersByTime(at - last)
+        last = at
+        expect(calls).toEqual(['quit', 'relaunch'])
+        expect(calls.some((call) => call.startsWith('exit:'))).toBe(false)
+        expect(closeBootWatch).not.toHaveBeenCalled()
+        expect(children.every((child) => child.killed === false)).toBe(true)
+      }
     })
   })
 

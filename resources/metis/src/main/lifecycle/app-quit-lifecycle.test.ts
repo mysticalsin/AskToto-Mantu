@@ -388,6 +388,56 @@ describe('app quit lifecycle', () => {
     expect(exits).toBe(1)
   })
 
+  it('holds app.exit at the 3000 ms deadline for every bound under it', async () => {
+    vi.useFakeTimers()
+    const app = new TestApp()
+    let exits = 0
+    const exiting = Object.assign(app, {
+      exit() {
+        exits += 1
+      }
+    })
+    installAppQuitLifecycle(exiting, {
+      speechPackDesktop: () => ({
+        beforeQuit(event) {
+          event.preventDefault()
+        }
+      }),
+      beginInputShutdown: () => undefined,
+      quitTrace: createQuitTrace(false, () => undefined),
+      isQuitFlushDone: () => true,
+      markQuitFlushDone: () => undefined,
+      meetingFlushPending: () => false,
+      window: () => null,
+      hotkeyChannel: 'hotkey',
+      speechDesktop: () => null,
+      invalidateCloudSttOwner: () => undefined,
+      shutdownInputSessions: () => undefined,
+      setBootPowerSaveBlock: () => undefined,
+      endBootWatch: () => undefined,
+      globalShortcut: { unregisterAll: () => undefined },
+      notifTimer: () => null,
+      backgroundTimers: [],
+      observability: () => null,
+      uptime: () => 1,
+      wrapLifecycleListener: (_name, listener) => listener,
+      warn: () => undefined
+    })
+
+    exiting.quit()
+    const bounds = [0, 1, 1_999, 2_000, 2_999, 3_000, 8_000]
+    let last = 0
+    for (const at of bounds) {
+      await vi.advanceTimersByTimeAsync(at - last)
+      last = at
+      expect(exits).toBe(at >= QUIT_DEADLINE_MS ? 1 : 0)
+      expect(QUIT_DEADLINE_MS).toBe(3_000)
+      expect(QUIT_DEADLINE_MS).toBe(QUIT_BUDGET_MS)
+      expect(QUIT_FLUSH_CEILING_MS).toBe(2_000)
+      expect(QUIT_FLUSH_CEILING_MS).toBeLessThan(QUIT_DEADLINE_MS)
+    }
+  })
+
   it('a hanging speech dispose still quits at the 3 s budget', async () => {
     vi.useFakeTimers()
     const app = new TestApp()
