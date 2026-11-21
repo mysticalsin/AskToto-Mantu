@@ -16,7 +16,8 @@ describe('G68 quiet output policy', () => {
       sound: 'allow',
       spokenReply: 'allow',
       proactiveSuggestion: 'allow',
-      autoAnswerCard: 'allow'
+      autoAnswerCard: 'allow',
+      coachCue: 'allow'
     })
   })
 
@@ -28,8 +29,22 @@ describe('G68 quiet output policy', () => {
       proactiveSuggestion: 'defer',
       autoAnswerCard: 'defer'
     }
-    expect(evaluateQuietPolicy(input({ inCall: true }))).toEqual(expected)
-    expect(evaluateQuietPolicy(input({ screenShare: { available: true, state: 'sharing' } }))).toEqual(expected)
+    expect(evaluateQuietPolicy(input({ inCall: true }))).toEqual({ ...expected, coachCue: 'allow' })
+    expect(evaluateQuietPolicy(input({ screenShare: { available: true, state: 'sharing' } }))).toEqual({
+      ...expected,
+      coachCue: 'defer'
+    })
+  })
+
+  it('lets coach cues through a call and holds them only for Always, a readable share or text Focus', () => {
+    const call = input({ inCall: true })
+    expect(evaluateQuietPolicy(call).proactiveSuggestion).toBe('defer')
+    expect(evaluateQuietPolicy(call).coachCue).toBe('allow')
+    expect(evaluateQuietPolicy({ ...call, quietMode: 'always' }).coachCue).toBe('defer')
+    expect(evaluateQuietPolicy({ ...call, screenShare: { available: true, state: 'sharing' } }).coachCue).toBe('defer')
+    expect(evaluateQuietPolicy({ ...call, screenShare: { available: false, state: 'unknown' } }).coachCue).toBe('allow')
+    expect(evaluateQuietPolicy({ ...call, focus: { voice: 'unknown', text: 'active' } }).coachCue).toBe('defer')
+    expect(evaluateQuietPolicy({ ...call, quietMode: 'off' }).coachCue).toBe('allow')
   })
 
   it('lets Off override call and screen-share signals while Always quiets every channel', () => {
@@ -40,7 +55,8 @@ describe('G68 quiet output policy', () => {
       sound: 'drop',
       spokenReply: 'drop',
       proactiveSuggestion: 'defer',
-      autoAnswerCard: 'defer'
+      autoAnswerCard: 'defer',
+      coachCue: 'defer'
     })
   })
 

@@ -159,7 +159,7 @@ function filterRecruiting(ctx: Ctx, r: Extraction['recruiting']): Extraction['re
 }
 
 /** True when the commitment's owner is the signed-in user (the extraction labels them 'you'). */
-const ownedByUser = (by: string): boolean => /^(?:you|me|moi|eu|voce)$/i.test(by.trim())
+export const ownedByUser = (by: string): boolean => /^(?:you|me|moi|eu|voce)$/i.test(by.trim())
 
 export function applyRetentionFilter(
   x: Extraction,

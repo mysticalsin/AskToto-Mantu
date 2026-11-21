@@ -34,7 +34,8 @@ const QUIET: QuietPolicy = {
   sound: 'allow',
   spokenReply: 'allow',
   proactiveSuggestion: 'allow',
-  autoAnswerCard: 'allow'
+  autoAnswerCard: 'allow',
+  coachCue: 'allow'
 }
 
 function voiceSnap(state: VoiceStateSnapshot['state'], revision: number): VoiceStateSnapshot {

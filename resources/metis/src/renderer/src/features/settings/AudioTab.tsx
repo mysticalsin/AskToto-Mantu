@@ -24,6 +24,8 @@ import { LiveTranslationRow } from './LiveTranslationRow'
 import { VocabCorrectionsTextarea, VocabSuggestions } from './AudioVocab'
 import { SpokenRepliesSection } from './SpokenRepliesSection'
 import { ProactiveControlsSection } from './ProactiveControlsSection'
+import { LiveCoachSection } from './LiveCoachSection'
+import { useOrgCoachingOff } from '../../lib/live-coach/use-org-coaching'
 import { parseAsrCorrections, sameAsrCorrections, serializeAsrCorrections } from '../../lib/asr-corrections'
 import { acquireInteractiveMic } from '../../lib/input-mic-admission'
 export { parseAsrCorrections, sameAsrCorrections, serializeAsrCorrections } from '../../lib/asr-corrections'
@@ -302,6 +304,7 @@ export function AudioTab({
   refreshSettings: () => Promise<void>
   tapControl: ReactNode
 }): JSX.Element {
+  const orgCoachingOff = useOrgCoachingOff()
   // Root wires these methods through the validated preload API; keep the local feature contract narrow.
   const speechPackBridge: SpeechPackBridge & OptionalComponentsBridge = window.toto
   // Match the worker's fail-closed source selection. A failed/absent probe cannot expose a development
@@ -344,6 +347,7 @@ export function AudioTab({
       <VoiceActionsSection settings={settings} patch={patch} />
       <SpokenRepliesSection settings={settings} patch={patch} />
       <ProactiveControlsSection settings={settings} patch={patch} />
+      <LiveCoachSection settings={settings} patch={patch} orgCoachingOff={orgCoachingOff} />
       <Section title="Listen to" desc="Whose audio Métis transcribes during a meeting." icon={Mic}>
         <div className="mb-2">
           <ManagedChip keys={settings.managedKeys} k="audioSource" />

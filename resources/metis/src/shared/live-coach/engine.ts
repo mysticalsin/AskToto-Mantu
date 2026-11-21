@@ -1,0 +1,245 @@
+import type { TranscriptLine } from '../transcript-line'
+import { detectNoDecisionEnding } from '../wrapup'
+import type { VerifiedAnalysis } from './analysis'
+import { type ArbiterState, arbiterStep, initialArbiter } from './arbiter'
+import type { CoachBrief } from './brief'
+import { clarityTrigger } from './clarity'
+import { LOCAL_ITEMS, localChecklist } from './checklist'
+import { detectCommitment } from './commitments'
+import { cueLine } from './copy'
+import { paceSignals, speechLines } from './pace'
+import {
+  CHECKLIST_ITEMS,
+  type CaptureItem,
+  type ChecklistItem,
+  type ChecklistState,
+  type CoachCue,
+  type CoachIntensity,
+  type CoachStatus,
+  type CueLine,
+  INTENSITY,
+  type TranscriptHealth
+} from './types'
+
+const PRIORITY = { close: 50, pace: 40, clarity: 30, commitment: 20, discovery: 10 } as const
+const DEFAULT_PLANNED_MS = 30 * 60_000
+const SHARE_MIN_AGE_MS = 300_000
+const CLOSE_WINDOW_MS = 300_000
+
+export interface CoachState {
+  status: CoachStatus
+  arbiter: ArbiterState
+  checklist: Record<ChecklistItem, ChecklistState>
+  captures: CaptureItem[]
+  youShare: number | null
+  monologueMs: number
+  /** Lines before this index are final and already read. */
+  processedCount: number
+  modelAvailable: boolean
+  /** A model check was tried, so "available" is known rather than just not yet asked. */
+  modelAttempted: boolean
+  /** The pre-call brief held for this call, set by the hook only after a recorded yes. It feeds the context line and question. */
+  brief: CoachBrief | null
+  /** The other side of the call is being captured. False means a mic-only call: no talk share and no pace cue. */
+  farSideHeard: boolean
+}
+
+export interface CoachInput {
+  lines: readonly TranscriptLine[]
+  nowMs: number
+  meetingStartMs: number
+  /** Calendar end of the meeting, when known. */
+  plannedEndMs: number | null
+  intensity: CoachIntensity
+  enabled: boolean
+  quiet: boolean
+  userPaused: boolean
+  health: TranscriptHealth
+  /** The other side of the call is being captured. When it is not, the talk share and the monologue say nothing true. */
+  farSideHeard: boolean
+}
+
+export function initialCoachState(): CoachState {
+  const checklist = {} as Record<ChecklistItem, ChecklistState>
+  for (const item of CHECKLIST_ITEMS) checklist[item] = LOCAL_ITEMS.includes(item) ? 'open' : 'unknown'
+  return {
+    status: 'on',
+    arbiter: initialArbiter(),
+    checklist,
+    captures: [],
+    youShare: null,
+    monologueMs: 0,
+    processedCount: 0,
+    modelAvailable: false,
+    modelAttempted: false,
+    brief: null,
+    farSideHeard: true
+  }
+}
+
+function statusFor(input: CoachInput): CoachStatus {
+  if (!input.enabled) return 'off'
+  if (input.health === 'unavailable') return 'paused-transcript'
+  if (input.userPaused) return 'paused-user'
+  return input.quiet ? 'paused-quiet' : 'on'
+}
+
+function cue(
+  type: CoachCue['type'],
+  key: string,
+  line: CueLine,
+  createdAtMs: number,
+  evidenceT: number | null,
+  item?: ChecklistItem
+): CoachCue {
+  return { id: key, type, key, ...line, ...(item ? { item } : {}), createdAtMs, evidenceT, priority: PRIORITY[type] }
+}
+
+interface Ingested {
+  checklist: Record<ChecklistItem, ChecklistState>
+  captures: CaptureItem[]
+  added: CaptureItem[]
+  processedCount: number
+}
+
+/** Reads only the lines not read before. A provisional line stops the cursor so its final version is read later. */
+function ingest(state: CoachState, lines: readonly TranscriptLine[]): Ingested {
+  const fresh = lines.slice(state.processedCount)
+  const checklist = { ...state.checklist }
+  for (const item of Object.keys(localChecklist(fresh)) as ChecklistItem[]) checklist[item] = 'done'
+  const captures = [...state.captures]
+  const added: CaptureItem[] = []
+  for (const line of speechLines(fresh)) {
+    const found = detectCommitment(line)
+    if (!found || captures.some((c) => c.kind === 'commitment' && c.t === found.t && c.text === found.text)) continue
+    const item: CaptureItem = { kind: 'commitment', text: found.text, t: found.t, by: found.by, source: 'local' }
+    captures.push(item)
+    added.push(item)
+  }
+  const provisional = lines.findIndex((l) => l.provisional)
+  return { checklist, captures, added, processedCount: provisional === -1 ? lines.length : provisional }
+}
+
+function offersFor(
+  input: CoachInput,
+  speech: readonly TranscriptLine[],
+  read: Ingested,
+  state: CoachState,
+  signals: { monologueMs: number; youShare: number | null }
+): CoachCue[] {
+  const cfg = INTENSITY[input.intensity]
+  const { nowMs, meetingStartMs, plannedEndMs } = input
+  const offers: CoachCue[] = []
+
+  const newestT = speech.length > 0 ? speech[speech.length - 1].t : nowMs
+  if (signals.monologueMs > cfg.monologueMs) {
+    const minutes = Math.max(1, Math.round(signals.monologueMs / 60_000))
+    const key = `pace:mono:${newestT - signals.monologueMs}`
+    offers.push(cue('pace', key, cueLine('pace', { minutes }), nowMs, null))
+  }
+  if (signals.youShare !== null && signals.youShare > cfg.shareMax) {
+    const key = `pace:share:${Math.floor((nowMs - meetingStartMs) / SHARE_MIN_AGE_MS)}`
+    offers.push(cue('pace', key, cueLine('pace'), nowMs, null))
+  }
+
+  const clarity = clarityTrigger(speech)
+  if (clarity) {
+    const line = cueLine('clarity', { clarity: clarity.kind })
+    offers.push(cue('clarity', `clarity:${clarity.t}`, line, clarity.t, clarity.t))
+  }
+
+  for (const item of read.added) {
+    const line = cueLine('commitment', { by: item.by ?? 'you', text: item.text })
+    offers.push(cue('commitment', `commit:${item.t}`, line, item.t, item.t))
+  }
+
+  const planned = plannedEndMs === null ? DEFAULT_PLANNED_MS : plannedEndMs - meetingStartMs
+  if (planned > 0 && nowMs - meetingStartMs >= cfg.discoveryAt * planned) {
+    const seen = state.arbiter.seenKeys
+    const item = CHECKLIST_ITEMS.find((i) => read.checklist[i] === 'open' && !seen.includes(`discovery:${i}`))
+    if (item) offers.push(cue('discovery', `discovery:${item}`, cueLine('discovery', { item }), nowMs, null, item))
+  }
+
+  if (read.checklist.nextStep !== 'done') {
+    const timed = plannedEndMs !== null && plannedEndMs > nowMs && plannedEndMs - nowMs <= CLOSE_WINDOW_MS
+    const untimed = plannedEndMs === null && detectNoDecisionEnding(speech.slice(), meetingStartMs, nowMs).honk
+    if (timed || untimed) offers.push(cue('close', 'close', cueLine('close', { timed }), nowMs, null, 'nextStep'))
+  }
+
+  return offers.filter((c) => cfg.shownTypes.includes(c.type))
+}
+
+export function coachStep(previous: CoachState, input: CoachInput): CoachState {
+  const status = statusFor(input)
+  if (status === 'off') return { ...previous, status, arbiter: { ...previous.arbiter, visible: null, queue: [] } }
+
+  const state =
+    input.lines.length < previous.processedCount ? { ...initialCoachState(), brief: previous.brief } : previous
+  const read = ingest(state, input.lines)
+  const speech = speechLines(input.lines)
+  const pace = paceSignals(input.lines, input.nowMs)
+  // With no far side heard, "you" is the only voice there is: neither a share nor a monologue means anything.
+  const monologueMs = input.farSideHeard ? pace.monologueMs : 0
+  const youShare = input.farSideHeard && input.nowMs - input.meetingStartMs >= SHARE_MIN_AGE_MS ? pace.youShare5m : null
+  const offers = offersFor(input, speech, read, state, { monologueMs, youShare })
+  const arbiter = arbiterStep(
+    state.arbiter,
+    { type: 'offer', cues: offers, nowMs: input.nowMs, quiet: input.quiet || status !== 'on' },
+    INTENSITY[input.intensity]
+  )
+  return {
+    status,
+    arbiter,
+    checklist: read.checklist,
+    captures: read.captures,
+    youShare,
+    monologueMs,
+    processedCount: read.processedCount,
+    modelAvailable: state.modelAvailable,
+    modelAttempted: state.modelAttempted,
+    brief: state.brief,
+    farSideHeard: input.farSideHeard
+  }
+}
+
+export function coachFeedback(
+  state: CoachState,
+  verdict: 'done' | 'not-useful',
+  nowMs: number,
+  intensity: CoachIntensity
+): CoachState {
+  return { ...state, arbiter: arbiterStep(state.arbiter, { type: 'feedback', verdict, nowMs }, INTENSITY[intensity]) }
+}
+
+/** The items only a model can read. Until one answers they stay `unknown`, never cued. */
+const MODEL_ONLY = CHECKLIST_ITEMS.filter((item) => !LOCAL_ITEMS.includes(item))
+
+const sameWords = (text: string): string =>
+  text
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .replace(/[\s.!?,;:]+$/, '')
+    .trim()
+
+/** The same thing said twice: same kind and words, or a commitment already captured from the same line. */
+function isDuplicate(held: CaptureItem, found: CaptureItem): boolean {
+  if (held.kind !== found.kind) return false
+  return sameWords(held.text) === sameWords(found.text) || (found.kind === 'commitment' && held.t === found.t)
+}
+
+/** Folds a locally verified model result into the state: ticks, captures, and the model items open for cues. */
+export function applyAnalysis(state: CoachState, analysis: VerifiedAnalysis, _nowMs: number): CoachState {
+  const checklist = { ...state.checklist }
+  for (const item of MODEL_ONLY) if (checklist[item] === 'unknown') checklist[item] = 'open'
+  for (const tick of analysis.checklist) checklist[tick.item] = 'done'
+  const captures = [...state.captures]
+  for (const found of analysis.captures) if (!captures.some((held) => isDuplicate(held, found))) captures.push(found)
+  return { ...state, checklist, captures, modelAvailable: true, modelAttempted: true }
+}
+
+/** The model cannot be reached: the items only it could read go back to a dash. What it already ticked stays. */
+export function markModelUnavailable(state: CoachState): CoachState {
+  const checklist = { ...state.checklist }
+  for (const item of MODEL_ONLY) if (checklist[item] !== 'done') checklist[item] = 'unknown'
+  return { ...state, checklist, modelAvailable: false, modelAttempted: true }
+}

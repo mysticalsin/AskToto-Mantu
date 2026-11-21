@@ -1,7 +1,26 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { isDustReady, isSpotlightRefReady, dustStoredAgentMissing, applyInteractiveGuardrail, parseDustUrl, detectProvider, filterAllowedProviders, migrateRetiredModelId, migrateRetiredModelMap, providerBaseUrl, reasoningEffortFor, requiresUserBaseUrl, resolveModelTier, PROVIDERS, PROVIDER_IDS, dustAgentVision } from './providers'
+import {
+  isDustReady,
+  isSpotlightRefReady,
+  dustStoredAgentMissing,
+  applyInteractiveGuardrail,
+  holdTierClass,
+  pinsDustBaseAgent,
+  parseDustUrl,
+  detectProvider,
+  filterAllowedProviders,
+  migrateRetiredModelId,
+  migrateRetiredModelMap,
+  providerBaseUrl,
+  reasoningEffortFor,
+  requiresUserBaseUrl,
+  resolveModelTier,
+  PROVIDERS,
+  PROVIDER_IDS,
+  dustAgentVision
+} from './providers'
 
 // MQA-001 (docs/qa/BUG-LEDGER.md): the registry shipped DeepSeek's retired 'deepseek-chat' /
 // 'deepseek-reasoner' ids as its defaults after their 2026-07-24 discontinuation date. If these tests
@@ -145,9 +164,7 @@ describe('dustStoredAgentMissing', () => {
   })
 
   it('does not false-negative a managed Spotlight Ref agent present on an all/workspace/published list', () => {
-    expect(
-      dustStoredAgentMissing('GOr913Zr5V', [{ sId: 'personal-list-only' }, { sId: 'GOr913Zr5V' }])
-    ).toBe(false)
+    expect(dustStoredAgentMissing('GOr913Zr5V', [{ sId: 'personal-list-only' }, { sId: 'GOr913Zr5V' }])).toBe(false)
   })
 })
 
@@ -174,33 +191,103 @@ describe('isSpotlightRefReady', () => {
   })
 })
 
+describe('pinsDustBaseAgent', () => {
+  it('lets a normal question at think/deep use the thinking agent, and pins it at base', () => {
+    expect(pinsDustBaseAgent({ mode: 'answer', tier: 'base' })).toBe(true)
+    expect(pinsDustBaseAgent({ mode: 'answer', tier: 'think' })).toBe(false)
+    expect(pinsDustBaseAgent({ mode: 'answer', tier: 'deep' })).toBe(false)
+  })
+
+  it('keeps suggestions and vision reads on the base agent at every tier', () => {
+    for (const mode of ['suggest', 'vision']) {
+      for (const tier of ['base', 'think', 'deep'] as const) {
+        expect(pinsDustBaseAgent({ mode, tier })).toBe(true)
+      }
+    }
+  })
+
+  it('never pins an explicit agent override or a background mode', () => {
+    expect(pinsDustBaseAgent({ mode: 'answer', tier: 'base', agentOverride: 'agent-x' })).toBe(false)
+    expect(pinsDustBaseAgent({ mode: 'recap', tier: 'base' })).toBe(false)
+  })
+})
+
 describe('applyInteractiveGuardrail', () => {
-  it('locks claude-cli to Sonnet for every tier, ignoring the resolved model', () => {
-    expect(applyInteractiveGuardrail('claude-cli', 'base', 'haiku')).toBe('sonnet')
-    expect(applyInteractiveGuardrail('claude-cli', 'think', 'sonnet')).toBe('sonnet')
+  it('pins claude-cli to Haiku for a normal question and Sonnet for think/deep, ignoring the resolved model', () => {
+    expect(applyInteractiveGuardrail('claude-cli', 'base', 'sonnet')).toBe('haiku')
+    expect(applyInteractiveGuardrail('claude-cli', 'base', 'opus')).toBe('haiku')
+    expect(applyInteractiveGuardrail('claude-cli', 'think', 'haiku')).toBe('sonnet')
     expect(applyInteractiveGuardrail('claude-cli', 'deep', 'opus')).toBe('sonnet')
   })
 
+  it('pins codex-cli to the fast model for base and the next tier up for think/deep', () => {
+    expect(applyInteractiveGuardrail('codex-cli', 'base', '')).toBe('gpt-6-luna')
+    expect(applyInteractiveGuardrail('codex-cli', 'think', '')).toBe('gpt-5.6-terra')
+    expect(applyInteractiveGuardrail('codex-cli', 'deep', '')).toBe('gpt-5.6-terra')
+  })
+
   it('pins anthropic base tier to the Haiku id regardless of the resolved model', () => {
-    expect(applyInteractiveGuardrail('anthropic', 'base', 'claude-opus-4-8')).toBe(
-      PROVIDERS.anthropic.fastModel
-    )
+    expect(applyInteractiveGuardrail('anthropic', 'base', 'claude-opus-4-8')).toBe(PROVIDERS.anthropic.fastModel)
   })
 
   it('pins anthropic think tier to the Sonnet id regardless of the resolved model', () => {
-    expect(applyInteractiveGuardrail('anthropic', 'think', 'claude-opus-4-8')).toBe(
-      PROVIDERS.anthropic.thinkModel
-    )
+    expect(applyInteractiveGuardrail('anthropic', 'think', 'claude-opus-4-8')).toBe(PROVIDERS.anthropic.thinkModel)
   })
 
-  it('does NOT lock anthropic deep tier — Opus stays reachable for hard questions', () => {
-    expect(applyInteractiveGuardrail('anthropic', 'deep', 'claude-opus-4-8')).toBe('claude-opus-4-8')
+  it('pins anthropic deep tier to the Sonnet id: no Opus on a path the user waits on', () => {
+    expect(applyInteractiveGuardrail('anthropic', 'deep', 'claude-opus-4-8')).toBe(PROVIDERS.anthropic.thinkModel)
+  })
+
+  it('leaves the graph extraction path on Opus: resolveModelTier deep is not guarded', () => {
+    expect(resolveModelTier('anthropic', {}, {}, 'deep')).toBe('claude-opus-4-8')
   })
 
   it('passes every other provider/tier combination through unchanged', () => {
     expect(applyInteractiveGuardrail('openai', 'base', 'gpt-4o-mini')).toBe('gpt-4o-mini')
     expect(applyInteractiveGuardrail('dust', 'think', 'agent_abc')).toBe('agent_abc')
-    expect(applyInteractiveGuardrail('codex-cli', 'base', '')).toBe('')
+  })
+})
+
+describe('holdTierClass: a fleet policy picks the model, the tier class holds', () => {
+  const fast = PROVIDERS.anthropic.fastModel
+  const sonnet = PROVIDERS.anthropic.thinkModel as string
+
+  it('base tier gets the fast model, whatever the policy named', () => {
+    expect(holdTierClass('anthropic', 'base', fast, 'claude-opus-4-8')).toBe(fast)
+    expect(holdTierClass('openai', 'base', 'gpt-4o-mini', 'gpt-5')).toBe('gpt-4o-mini')
+  })
+
+  it("base keeps the guardrailed pick, such as the user's own base override, over the registry fast model", () => {
+    expect(holdTierClass('openai', 'base', 'gpt-4.1-mini', 'gpt-5')).toBe('gpt-4.1-mini')
+  })
+
+  it('base falls back to the registry fast model when the guarded pick is Opus-class', () => {
+    expect(holdTierClass('openai', 'base', 'claude-opus-4-8', 'gpt-5')).toBe('gpt-4o-mini')
+  })
+
+  it('think and deep never reach an Opus-class policy model', () => {
+    expect(holdTierClass('anthropic', 'think', sonnet, 'claude-opus-4-8')).toBe(sonnet)
+    expect(holdTierClass('anthropic', 'deep', sonnet, 'claude-opus-4-8')).toBe(sonnet)
+  })
+
+  it('think keeps a policy model that is not Opus-class', () => {
+    expect(holdTierClass('anthropic', 'think', sonnet, 'claude-sonnet-4-5')).toBe('claude-sonnet-4-5')
+  })
+
+  it('a provider with no fast model registered keeps the policy model at base (Dust agents)', () => {
+    expect(holdTierClass('dust', 'base', 'agent_a', 'agent_b')).toBe('agent_b')
+  })
+
+  it('an ask the Worker enforces keeps a policy model that is not Opus-class at every tier', () => {
+    expect(holdTierClass('anthropic', 'base', fast, 'claude-sonnet-4-5', true)).toBe('claude-sonnet-4-5')
+    expect(holdTierClass('anthropic', 'think', sonnet, 'claude-sonnet-4-5', true)).toBe('claude-sonnet-4-5')
+    expect(holdTierClass('openai', 'base', 'gpt-4o-mini', 'gpt-5', true)).toBe('gpt-5')
+  })
+
+  it('an Operator-funded interactive ask still refuses an Opus-class model: fast at base, think at think and deep', () => {
+    expect(holdTierClass('anthropic', 'base', fast, 'claude-opus-4-8', true)).toBe(fast)
+    expect(holdTierClass('anthropic', 'think', sonnet, 'claude-opus-4-8', true)).toBe(sonnet)
+    expect(holdTierClass('anthropic', 'deep', sonnet, 'claude-opus-4-8', true)).toBe(sonnet)
   })
 })
 
@@ -258,7 +345,6 @@ describe('filterAllowedProviders — org data-residency allowlist', () => {
     expect(filterAllowedProviders(['anthropic', 'openai'], [])).toEqual([])
   })
 })
-
 
 /**
  * Cloudflare — an OPERATOR-hosted provider.
@@ -362,7 +448,9 @@ describe('Cloudflare provider registry', () => {
     // So vision:true is only safe while llm/openai.ts keeps building the first form. A refactor to bare
     // base64 would 400 every screen-ask on the default provider, and the flag above would then be a lie.
     const openai = readFileSync(join(__dirname, '..', 'main', 'llm', 'openai.ts'), 'utf8')
-    expect(openai).toMatch(/type: 'image_url', image_url: \{ url: `data:\$\{imageMime\(req\.image\)\};base64,\$\{req\.image\}` \}/)
+    expect(openai).toMatch(
+      /type: 'image_url', image_url: \{ url: `data:\$\{imageMime\(req\.image\)\};base64,\$\{req\.image\}` \}/
+    )
   })
 
   it('claims no free tier, because requests bill to the operator', () => {

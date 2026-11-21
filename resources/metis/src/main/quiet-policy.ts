@@ -25,7 +25,8 @@ const ALL_QUIET: QuietPolicy = {
   sound: 'drop',
   spokenReply: 'drop',
   proactiveSuggestion: 'defer',
-  autoAnswerCard: 'defer'
+  autoAnswerCard: 'defer',
+  coachCue: 'defer'
 }
 
 /** Pure policy: direct owner requests bypass this result at the output gate. */
@@ -33,18 +34,21 @@ export function evaluateQuietPolicy(input: QuietPolicyInput): QuietPolicy {
   // ASSUMED: an unavailable OS Focus reader cannot be used as a quiet signal; only a readable active state suppresses.
   const shareActive = input.screenShare.available && input.screenShare.state !== 'not-sharing'
   const callOrShare = input.inCall || shareActive
+  const quietText = input.focus.text === 'active'
+  // Coach cues exist for calls, so a call alone never holds them: only Always, a readable share or text Focus does.
+  const coachCue: QuietAction = input.quietMode === 'always' || shareActive || quietText ? 'defer' : 'allow'
   if (input.quietMode === 'always' || (input.quietMode === 'calls-and-screen-sharing' && callOrShare)) {
-    return { ...ALL_QUIET }
+    return { ...ALL_QUIET, coachCue }
   }
 
-  const quietText = input.focus.text === 'active'
   const quietVoice = input.focus.voice === 'active'
   return {
     toast: quietText ? 'defer' : 'allow',
     sound: quietVoice ? 'drop' : 'allow',
     spokenReply: quietVoice ? 'drop' : 'allow',
     proactiveSuggestion: quietText ? 'defer' : 'allow',
-    autoAnswerCard: quietText ? 'defer' : 'allow'
+    autoAnswerCard: quietText ? 'defer' : 'allow',
+    coachCue
   }
 }
 
@@ -100,7 +104,15 @@ export function readOsFocusSignal(): { voice: QuietFocusSignal; text: QuietFocus
   return { voice: 'unknown', text: 'unknown' }
 }
 
+const NO_SHARE_SIGNAL: QuietPolicyInput['screenShare'] = { available: false, state: 'unknown' }
+let screenShareReader: (() => QuietPolicyInput['screenShare']) | null = null
+
+/** The one place a share signal can be supplied. Only the dev QA harness calls it; `null` puts the stub back. */
+export function installScreenShareReader(reader: (() => QuietPolicyInput['screenShare']) | null): void {
+  screenShareReader = reader
+}
+
 /** No cross-app sharing signal is wired on either OS. UNKNOWN is assumed not-sharing only while unavailable. */
 export function readScreenShareSignal(): QuietPolicyInput['screenShare'] {
-  return { available: false, state: 'unknown' }
+  return screenShareReader?.() ?? NO_SHARE_SIGNAL
 }

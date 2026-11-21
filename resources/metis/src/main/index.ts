@@ -142,6 +142,7 @@ import {
   resetProviderHealth,
   unhealthyProviders
 } from './llm/provider-health'
+import { markCliConnected, withParkReason } from './llm/provider-park'
 
 /** Wave 2 — session-scoped last successful failover hop for the one-shot UI chip. Never persisted. */
 let lastFailoverNotice: { from: string; to: string; at: number; reason: string } | null = null
@@ -609,7 +610,7 @@ import {
   listEntities as listBrainEntities
 } from './brain/store'
 import { areBrainContextSourcesCurrent, buildBrainContextWithSources } from './brain/context'
-import { createBrainContextDispatch } from './brain/context-dispatch'
+import { contextWaitCapMs, createBrainContextDispatch, raceContextWait } from './brain/context-dispatch'
 import { createBrainContextOwner } from './brain/context-owner'
 import { followUpMemoryContinues, reconcileMemoryAccess } from './memory-partition/memory-access'
 import {
@@ -760,7 +761,7 @@ import {
   parakeetAddonError,
   killParakeetHostForQuit
 } from './parakeet'
-import { createListeningStateHandler } from './listening-state-ipc'
+import { createListeningStateHandler, noteListening } from './listening-state-ipc'
 import { appleSpeechLocale, appleSpeechTranscribe, sweepAppleSpeechTemp } from './apple-speech'
 import {
   startCloudSttLive,
@@ -870,6 +871,7 @@ import { credentialLifecycle, disconnectProvider } from './lifecycle/credential-
 import { applySettingsSetGuards } from './settings/settings-set-guards'
 import { redactCredentialSettings } from '@shared/credential-inventory'
 import { abortAllAskStreams, askTiming, boundedAnswerAskId } from './ask-stream-registry'
+import { answerInstantly } from './instant-answer-ask'
 import {
   beginDustDeviceLogin,
   pollDustDeviceLoginOnce,
@@ -943,12 +945,14 @@ import {
   requiresUserBaseUrl,
   resolveModelTier,
   applyInteractiveGuardrail,
+  holdTierClass,
+  pinsDustBaseAgent,
   reasoningEffortFor,
   type ProviderId,
   type ProviderDef
 } from '@shared/providers'
 import { askMetrics, planAsk } from './ask-route'
-import { HedgeRace, HEDGE_DELAY_MS, HEDGE_DELAY_SUGGEST_MS, type HedgeLeg } from './llm/hedge'
+import { HedgeRace, HEDGE_DELAY_MS, HEDGE_DELAY_SUGGEST_MS, canHedgePrimary, type HedgeLeg } from './llm/hedge'
 import { ThinkStripper } from './llm/think-strip'
 import { redactSecrets } from '@shared/redact'
 import { isSafeAccelerator } from '@shared/accelerator'
@@ -1260,7 +1264,7 @@ function setListeningActive(on: boolean): void {
     speechDesktop?.runtime.closeInput()
   }
   if (listeningActive === on) return
-  listeningActive = on
+  listeningActive = noteListening(on)
   if (!on) screenObservation.revoke('session-ended') // a stopped session cannot publish a late screen answer
   speechPackCaptureRevision += 1
   speechPackDesktop?.refresh()
@@ -2469,7 +2473,7 @@ function publicSettings(): PublicSettings {
     // MQA-004: the honest counterpart to providerReady — which providers actually REJECTED their
     // credentials recently, so the UI can say "your key stopped working" instead of claiming ready.
     unhealthyProviders: unhealthyProviders(),
-    lastFailover: lastFailoverNotice,
+    lastFailover: withParkReason(lastFailoverNotice),
     // Background on-device screen pre-analysis can actually run. Asked of the ENGINE, never recomputed
     // here: the old `s.backgroundScreenContext && localReady` copy missed the macOS OCR engine (Settings
     // said "not running" while it captured every 6s) and could not see a dead foreground watcher at all.
@@ -4713,7 +4717,10 @@ function askVisionForScreenCheck(backend: 'local' | 'api', image: string): Promi
           resolveModelTier(provider, s.providerModels, s.providerModelsThinking, 'base', s.providerModelsDeep) ||
             def.fastModel
         )
-  const model = def.kind === 'cli' ? preManagedModel : resolveManagedModel(s, 'askChat', provider, preManagedModel)
+  const model =
+    def.kind === 'cli'
+      ? preManagedModel
+      : holdTierClass(provider, 'base', preManagedModel, resolveManagedModel(s, 'askChat', provider, preManagedModel))
   return collectVisionStream((handlers) =>
     createStream({
       providerId: provider,
@@ -6317,12 +6324,7 @@ function registerIpc(): void {
     // Zero-token session probe. A billed testCli turn would treat Claude's weekly cap as "not
     // connected" and auto-send a prompt — Connect must never do that. Weekly-limit is ok: true.
     const r = await connectCliSession(p)
-    if (r.ok) {
-      const s = getSettings()
-      const next: Partial<typeof s> = { cliConnected: { ...s.cliConnected, [p]: true } }
-      if (isCliProviderId(p)) next.lastClickedCli = p
-      setSettings(next)
-    }
+    if (r.ok) markCliConnected(p)
     return r
   })
   // MQA-062: the Settings AI tab calls this on open, the way Settings already live-checks Dust. Gated
@@ -7362,10 +7364,8 @@ function registerIpc(): void {
         }
       }
       // Fresh-question boundary (see the state block above): a plain interactive ask outside a live meeting
-      // starts clean unless the user opted into follow-up memory — and even then the memory expires after
-      // ASK_MEMORY_IDLE_MS of inactivity. Pinned/cascaded requests (agentOverride / providerOverride —
-      // Spotlight Ref, follow-up drafting, recap cascades) and mid-meeting asks keep their deliberate
-      // continuity; recap/suggest/summary modes never carried ad-hoc chat history to begin with.
+      // starts clean unless the user opted into follow-up memory (expires after ASK_MEMORY_IDLE_MS idle).
+      // Pinned/cascaded requests and mid-meeting asks keep their continuity; other modes carried no chat history.
       if (
         (req.mode === 'answer' || req.mode === 'vision') &&
         !req.agentOverride &&
@@ -7391,6 +7391,7 @@ function registerIpc(): void {
       // G14: a live-meeting ask takes its turn on the meeting's SessionQueue; `turn.send` drops stale output.
       const turn = await askTurns.begin({ id: req.id, mode: req.mode, handle: contextGate.handle(), ask: req })
       if (!turn) return
+      if (answerInstantly(req, turn, s)) return
       // screenContext is a MAIN-ONLY field (like brainContext): never trust a value the renderer sent. Clear
       // it unconditionally after parse, then set it below strictly from main's own on-device screen cache.
       req.screenContext = undefined
@@ -7408,27 +7409,27 @@ function registerIpc(): void {
           (err) => mainLog.warn('[local] early ensure failed', err instanceof Error ? err.message : String(err))
         )
       }
-      // Receipt Mode: ground a typed answer in the user's own past meetings. Match the brain against the
-      // question (which already carries the live transcript tail via the renderer's withContext) and inject
-      // the relevant, meeting-cited slice per-turn. Answer mode only — never the latency-critical spoken
-      // suggest line or the screen-only vision turn. Best-effort: a brain read must never block an answer.
-      // Excludes fact-check (mode:'answer', kind:'factcheck'): personas.ts strips GROUNDING_RAIL for it
-      // (its contract is a VERDICT-only response), so injecting brainContext here would add citable
-      // material with no citation/anti-fabrication guardrail attached — gate identically to the rail.
+      // Receipt Mode: ground a typed answer in the user's own past meetings. Match the brain against the question
+      // (which already carries the live transcript tail) and inject the relevant, meeting-cited slice per-turn.
+      // Answer mode only, never the latency-critical suggest line or the vision turn. Best-effort: a CLI answer
+      // waits at most contextWaitCapMs. Excludes fact-check: personas.ts strips GROUNDING_RAIL for it (VERDICT-only).
       if (req.mode === 'answer' && req.kind !== 'factcheck') {
-        let owner: BrainContextOwner | undefined
+        let held: BrainContextOwner | undefined
         // The brain proofs are async; a cancel arriving meanwhile must still stop this ask before dispatch.
         const hold = brain.hold()
         try {
-          owner = currentBrainContextOwner(s)
-          const hit = await buildBrainContextWithSources(s, `${req.prompt}\n${req.transcript ?? ''}`)
-          brain.set(
-            !hit.matched || (await areBrainContextSourcesCurrent(s, hit.sourceReferences))
+          const owner = (held = currentBrainContextOwner(s))
+          const cli = !req.providerOverride && pickWorkingCliPrimary({ ...s, allowed: getAllowedProviders() })
+          const proofs = (async () => {
+            const hit = await buildBrainContextWithSources(s, `${req.prompt}\n${req.transcript ?? ''}`)
+            return !hit.matched || (await areBrainContextSourcesCurrent(s, hit.sourceReferences))
               ? createBrainContextEnvelope(owner, hit)
               : unavailableBrainContextEnvelope(owner)
-          )
+          })()
+          const wait = contextWaitCapMs(cli ? 'cli' : '', req.mode) // also when local outranks the CLI: see its doc
+          brain.set((await raceContextWait(proofs, wait)) ?? unavailableBrainContextEnvelope(owner))
         } catch (err) {
-          if (owner) brain.set(unavailableBrainContextEnvelope(owner))
+          if (held) brain.set(unavailableBrainContextEnvelope(held))
           console.warn('[brain] context assembly failed', err)
         }
         if (hold.release()) return
@@ -7668,7 +7669,8 @@ function registerIpc(): void {
         // Retries, failovers and hedged legs may start after an account/profile/context boundary changed.
         // Revalidate at every provider dispatch and fail closed by omitting anything no longer current. The
         // file proofs are async, so the attempt re-enters itself (`refreshed`) once they settle.
-        if (!refreshed) return brain.dispatch(race?.gate, () => attempt(provider, attempted, retryCount, race, true))
+        const again = (): void => attempt(provider, attempted, retryCount, race, true)
+        if (!refreshed) return brain.dispatch(race?.gate, again, contextWaitCapMs(PROVIDERS[provider].kind, req.mode))
         const def = PROVIDERS[provider]
         if (allowed && !allowed.includes(provider)) {
           auditLog('provider.blocked', { provider })
@@ -7722,25 +7724,17 @@ function registerIpc(): void {
           model = portalFundedCloudflareModel(tier)
         }
         if (viaOperator && req.image) model = operatorVisionModel(provider, model) ?? model
-        // Guardrail (per Tony): CLI is Sonnet-only, Anthropic base/think are pinned to Haiku/Sonnet — both
-        // regardless of what routeTier or a user's providerModels override picked. Opus stays reachable only
-        // through the Graph pipeline (brain/ingest.ts, graphify.ts), which never calls this function.
+        // Guardrail (per Tony): base is the fastest model, think and deep one tier up, never Opus here. The fleet
+        // policy picks the model but the tier class holds (holdTierClass); Operator-funded asks keep the policy pick.
         model = applyInteractiveGuardrail(provider, tier, model)
-        // M2-0412: once the guardrail's own hard pins are applied, let the fleet policy pin the final
-        // model for a provider it governs (cloud API providers only — CLI kind and 'local' pass through
-        // unchanged, see narrowAllowedForCapability above for why).
         if (def.kind !== 'cli' && provider !== 'local') {
-          model = resolveManagedModel(s, 'askChat', provider, model)
+          model = holdTierClass(provider, tier, model, resolveManagedModel(s, 'askChat', provider, model), viaOperator)
         }
         // Dust interactive speed pin: think/deep Dust AGENTS run server-side orchestration before their
         // first token (measured 6.6-28.3s TTFT vs ~2.6s for the base agent) — unusable mid-conversation.
-        // Interactive asks (chat/vision/suggest) always use the base agent; recaps, summaries, background
+        // Suggest/vision and base-tier chat use the base agent; think/deep chat, recaps, summaries, background
         // jobs, and explicit agentOverride (Spotlight Ref) keep the think/deep agents where depth > speed.
-        if (
-          provider === 'dust' &&
-          !req.agentOverride &&
-          (req.mode === 'answer' || req.mode === 'vision' || req.mode === 'suggest')
-        ) {
+        if (provider === 'dust' && pinsDustBaseAgent({ mode: req.mode, tier, agentOverride: req.agentOverride })) {
           model = (s.providerModels['dust'] || '').trim() || model
         }
         // Where this attempt will actually send the request: the user's endpoint for the providers that
@@ -8279,19 +8273,18 @@ function registerIpc(): void {
         // in-scope local suggest. Without a race, the local leg's own terminals run un-suppressed, so the
         // "Nothing was sent to a cloud provider" message is actually delivered rather than markDead-swallowed.
         primary !== 'local' &&
+        canHedgePrimary(primary) &&
         route.tier === 'base' &&
         (req.mode === 'answer' || req.mode === 'vision' || req.mode === 'suggest') &&
         allowCrossProviderFailover(req)
       if (hedgeEligible) {
         const race = new HedgeRace()
-        // TRUE RACE (Tony's call): ANY cloud/CLI provider — Cloudflare or otherwise — and the on-device
-        // model start TOGETHER and
-        // the fastest answer wins. HEDGE_DELAY_MS exists to stop a merely-slow PAID primary being billed
-        // twice for one ask, but an on-device backup has no per-request cost and no quota, so that head
-        // start would be pure latency whenever the cloud turns out to be the slower of the two. Quality is
-        // preserved because HedgeRace declares the winner on FIRST TOKEN, not on start order — a healthy
-        // cloud provider that answers faster still wins and still serves its answer; local only takes the
-        // ask when it genuinely gets there first, which is the cloud-is-slow / cloud-is-down case.
+        // TRUE RACE (Tony's call): ANY cloud provider (never a CLI one, see canHedgePrimary) and the on-device
+        // model start TOGETHER and the fastest answer wins. HEDGE_DELAY_MS exists to stop a merely-slow PAID
+        // primary being billed twice for one ask, but an on-device backup has no per-request cost or quota, so
+        // that head start would be pure latency whenever the cloud is the slower of the two. Quality is kept
+        // because HedgeRace declares the winner on FIRST TOKEN, not on start order: a healthy cloud provider
+        // that answers faster still wins; local only takes the ask when it genuinely gets there first.
         // This early pick decides the DELAY only: startHedgeLeg re-picks the provider at fire time against
         // the live primaryChain, so a primary that fails over in the meantime is still excluded correctly.
         const hedgeDelayMs =
