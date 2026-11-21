@@ -5,6 +5,7 @@ import {
   AUTO_DISMISS_MS,
   PRE_CAPTURE_CONSENT_BODY,
   PRE_CAPTURE_CONSENT_TITLE,
+  beginPreCaptureWait,
   consentEnterAction,
   consentReminderOpen,
   dismissConsentReminder,
@@ -73,6 +74,7 @@ export function RecordingConsentReminder({
     seenRef.current?.()
   }
   useEffect(() => {
+    if (preCapture) sessionRef.current = beginPreCaptureWait(sessionRef.current)
     const show = consentReminderOpen(sessionRef.current, {
       listening,
       requested,
