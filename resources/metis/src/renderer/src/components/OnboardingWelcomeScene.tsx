@@ -4,7 +4,7 @@ import { MetisMark } from './MetisMark'
 import { requestOnboardingPortalOpen } from '../lib/onboarding-portal'
 import {
   ONBOARDING_HERO_POSTER_SRC,
-  ONBOARDING_HERO_VIDEO_SRC,
+  loadOnboardingHeroVideoUrl,
   preloadOnboardingHeroVideo,
   resolveOnboardingHeroVideoSrc
 } from '../lib/onboarding-hero-video'
@@ -20,6 +20,7 @@ export function prefersReducedMotion(): boolean {
 export function OnboardingHeroVideo({ videoRef }: { videoRef: Ref<HTMLVideoElement> }): JSX.Element {
   const [videoFailed, setVideoFailed] = useState(false)
   const [allowVideo, setAllowVideo] = useState(false)
+  const [videoSrc, setVideoSrc] = useState<string | null>(null)
   const [videoReady, setVideoReady] = useState(false)
   const markReady = useCallback(() => setVideoReady(true), [])
   useEffect(() => {
@@ -30,7 +31,17 @@ export function OnboardingHeroVideo({ videoRef }: { videoRef: Ref<HTMLVideoEleme
   }, [])
   useEffect(() => {
     if (!allowVideo || prefersReducedMotion()) return
-    preloadOnboardingHeroVideo()
+    let cancelled = false
+    void loadOnboardingHeroVideoUrl().then((url) => {
+      if (!cancelled) setVideoSrc(url)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [allowVideo])
+  useEffect(() => {
+    if (!allowVideo || !videoSrc || prefersReducedMotion()) return
+    preloadOnboardingHeroVideo(videoSrc)
     const element = typeof videoRef === 'object' && videoRef ? videoRef.current : null
     if (element) {
       element.load()
@@ -44,7 +55,7 @@ export function OnboardingHeroVideo({ videoRef }: { videoRef: Ref<HTMLVideoEleme
       window.clearTimeout(fallback)
       element?.pause()
     }
-  }, [allowVideo, videoRef])
+  }, [allowVideo, videoSrc, videoRef])
   return (
     <div className="onboard-hero-video" aria-hidden="true">
       <img
@@ -54,7 +65,7 @@ export function OnboardingHeroVideo({ videoRef }: { videoRef: Ref<HTMLVideoEleme
         decoding="sync"
         fetchPriority="high"
       />
-      {allowVideo && !prefersReducedMotion() && !videoFailed && (
+      {allowVideo && videoSrc && !prefersReducedMotion() && !videoFailed && (
         <video
           ref={videoRef}
           muted
@@ -63,7 +74,7 @@ export function OnboardingHeroVideo({ videoRef }: { videoRef: Ref<HTMLVideoEleme
           autoPlay
           preload="auto"
           poster={ONBOARDING_HERO_POSTER_SRC}
-          src={resolveOnboardingHeroVideoSrc(ONBOARDING_HERO_VIDEO_SRC)}
+          src={resolveOnboardingHeroVideoSrc(videoSrc)}
           className={videoReady ? 'onboard-hero-video--ready' : 'onboard-hero-video--pending'}
           onLoadedData={markReady}
           onCanPlay={markReady}
