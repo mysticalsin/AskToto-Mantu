@@ -20,10 +20,10 @@
     html, body { margin: 0; background: #12081c; color: var(--ink); font-family: "Segoe UI", -apple-system, system-ui, sans-serif; }
     body[data-frame] .frame { display: none; }
     body[data-frame="all"] .frame { display: block; }
-    body[data-frame="ready"] .frame[data-id="ready"],
-    body[data-frame="empty"] .frame[data-id="empty"],
-    body[data-frame="denied"] .frame[data-id="denied"],
-    body[data-frame="missing"] .frame[data-id="missing"] { display: block; }
+    body[data-frame="ready"] .frame.is-ready,
+    body[data-frame="empty"] .frame.is-empty,
+    body[data-frame="denied"] .frame.is-denied,
+    body[data-frame="missing"] .frame.is-missing { display: block; }
     .frame { width: 1280px; height: 800px; position: relative; overflow: hidden; background:
       radial-gradient(900px 480px at 20% 10%, rgba(127, 0, 218, 0.28), transparent 60%),
       linear-gradient(180deg, #1a1030, #0d0816); }
@@ -57,14 +57,12 @@
     .what b { display: block; font-size: 13px; font-weight: 600; }
     .what span { display: block; margin-top: 2px; font-size: 11px; color: var(--ink-2); }
     .empty, .status { font-size: 13px; line-height: 1.45; color: var(--ink-2); }
-    .status strong { color: var(--ink); font-weight: 650; }
-    button.allow { margin-top: 12px; border: 0; border-radius: 10px; padding: 8px 12px; background: var(--accent-fill); color: white; font: inherit; font-size: 13px; font-weight: 650; }
     .warn { color: var(--warn); }
     .missing { border-left-color: var(--danger); }
   </style>
 </head>
 <body>
-  <section class="frame" data-id="ready">
+  <section class="frame is-ready" data-id="ready">
     <div class="wallpaper"></div>
     <div class="bar">
       <div class="mark" aria-hidden="true"></div>
@@ -88,7 +86,7 @@
     <div class="caption">Phase 1 mock-up · ready · top bar prep and the right-hand coach panel</div>
   </section>
 
-  <section class="frame" data-id="empty">
+  <section class="frame is-empty" data-id="empty">
     <div class="wallpaper"></div>
     <div class="bar">
       <div class="mark" aria-hidden="true"></div>
@@ -106,7 +104,7 @@
     <div class="caption">Phase 1 mock-up · empty</div>
   </section>
 
-  <section class="frame" data-id="denied">
+  <section class="frame is-denied" data-id="denied">
     <div class="wallpaper"></div>
     <div class="bar">
       <div class="mark" aria-hidden="true"></div>
@@ -115,14 +113,12 @@
     </div>
     <aside class="panel">
       <h2>Before this meeting</h2>
-      <p class="status">Access was refused. On a Mac, allow Calendar, Reminders, or Automation for Métis in System Settings, under Privacy and Security. On Windows, answer the Outlook prompt yourself. <strong>Métis will not grant access for you.</strong></p>
-      <button class="allow" type="button">Allow access</button>
-      <p class="note">Allow access is shown only when the system has not asked yet. After a denial, the button is not shown. The person changes it in System Settings.</p>
+      <p class="status">Access was refused. On a Mac, allow Calendar, Reminders, or Automation for Métis in System Settings, under Privacy and Security. On Windows, answer the Outlook prompt yourself. Métis will not grant access for you.</p>
     </aside>
     <div class="caption">Phase 1 mock-up · permission denied</div>
   </section>
 
-  <section class="frame" data-id="missing">
+  <section class="frame is-missing" data-id="missing">
     <div class="wallpaper"></div>
     <div class="bar">
       <div class="mark" aria-hidden="true"></div>

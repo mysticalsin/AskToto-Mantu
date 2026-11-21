@@ -53,9 +53,16 @@ describe('LocalPimPanel', () => {
     const asked = html({ ...localPimSnapshot('permission-denied'), agendaAccess: 'denied', taskAccess: 'denied' })
     expect(asked).toContain(LOCAL_PIM_COPY['permission-denied'])
     expect(asked).not.toContain(LOCAL_PIM_SECTION_COPY.allow)
-    const fresh = html({
+    const mixed = html({
       ...localPimSnapshot('permission-denied'),
       agendaAccess: 'denied',
+      taskAccess: 'not-determined'
+    })
+    expect(mixed).toContain(LOCAL_PIM_COPY['permission-denied'])
+    expect(mixed).not.toContain(LOCAL_PIM_SECTION_COPY.allow)
+    const fresh = html({
+      ...localPimSnapshot('permission-denied'),
+      agendaAccess: 'not-determined',
       taskAccess: 'not-determined'
     })
     expect(fresh).toContain(LOCAL_PIM_SECTION_COPY.allow)

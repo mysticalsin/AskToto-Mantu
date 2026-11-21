@@ -100,7 +100,7 @@ The copy lives in `src/shared/local-pim.ts` and is what the panel renders.
 | off | Toggle is off | Nothing is read until they turn it on in Settings, under Privacy. |
 | ready | At least one event or to-do | On this computer only. Not sent anywhere, and not signed in to Microsoft. |
 | empty | The stores were readable and the window was empty | Nothing on the agenda, and no open to-dos, for the accounts this computer can see. |
-| permission-denied | Calendar, Reminders, Automation, or the Outlook prompt refused | How to allow it themselves. Métis will not grant access. **Allow access** appears only when the system has not asked yet. |
+| permission-denied | Calendar, Reminders, Automation, or the Outlook prompt refused | The static sentence only: access was refused, how to allow it themselves, and Métis will not grant access. The denied frame does not show an Allow access button. |
 | app-missing | Outlook is not installed on Windows | The new Outlook has no local interface, and neither does Microsoft To Do. |
 | new-outlook | Only the new Outlook is installed | Métis will not sign in to Microsoft to reach it. |
 | app-not-running | Classic Outlook is installed and not open | Open it. Métis will not launch it. |
@@ -109,7 +109,9 @@ The copy lives in `src/shared/local-pim.ts` and is what the panel renders.
 | error | The runner threw, or the output was not the line protocol | The agenda could not be read. Nothing was saved. The thrown message is not shown. |
 
 An Automation refusal (`-1743` or "not authorized") on stderr is `permission-denied`. The stderr text
-itself is not copied into the snapshot.
+itself is not copied into the snapshot. The denied mock-up and `LocalPimPanel` both show that static
+sentence and no Allow access button once any side has been refused. Allow access is only while every
+side is still not determined.
 
 ## Where the code lives
 

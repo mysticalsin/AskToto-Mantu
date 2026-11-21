@@ -18,7 +18,10 @@ export function LocalPimPanel({
   snapshot: LocalPimSnapshot
   onAllow?: () => void
 }): JSX.Element {
-  const allow = snapshot.agendaAccess === 'not-determined' || snapshot.taskAccess === 'not-determined'
+  // A refusal shows the static sentence and no button. Allow access is only while the system has not asked.
+  const refused = snapshot.agendaAccess === 'denied' || snapshot.taskAccess === 'denied'
+  const allow =
+    !refused && (snapshot.agendaAccess === 'not-determined' || snapshot.taskAccess === 'not-determined')
   const sections = snapshot.state === 'ready' || snapshot.state === 'empty'
   return (
     <section data-testid="local-pim-panel" data-state={snapshot.state}>
