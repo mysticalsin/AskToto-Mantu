@@ -2,6 +2,7 @@
 
 import { join } from 'node:path'
 import { utilityProcess, type UtilityProcess } from 'electron'
+import { signalThenKill } from './infra/process/stop-all'
 import { mainLog } from './logger'
 import { assertLegacyRuntimeClosure } from './features/components/speech-pack/package-runtime-state'
 import {
@@ -383,8 +384,10 @@ export async function releaseSpeakerEmbedding(
 export function killSpeakerEmbeddingHostForQuit(): void {
   ownerEpoch.live++
   ownerEpoch.import++
+  const child = current?.child
+  if (!child) return
   try {
-    current?.child.kill()
+    signalThenKill([child])
   } catch (error) {
     mainLog.warn('[speaker-embedding] quit-time kill failed:', asError(error).message)
   }

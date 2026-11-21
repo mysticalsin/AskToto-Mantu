@@ -1,4 +1,5 @@
 import { contextBridge, type IpcRenderer } from 'electron'
+import { WINDOW_USER_VISIBLE_CHANNEL } from '../shared/window-visibility'
 import { createCloudSpeechPreloadApi } from './cloud-speech'
 import { createCommandConfirmPreloadApi } from './command-confirm'
 import { createTranscriptRevisionPreloadApi } from './transcript-revision'
@@ -109,6 +110,11 @@ export function createFeaturePreloadApis(ipc: IpcRenderer) {
     ...createSpeakerIdentityPreloadApi(ipc),
     ...createLiveCoachPreloadApi(ipc),
     ...createMeetingCountdownPreloadApi(ipc),
-    ...createLocalPimPreloadApi(ipc)
+    ...createLocalPimPreloadApi(ipc),
+    onWindowUserVisible: (cb: (visible: boolean) => void): (() => void) => {
+      const listener = (_event: unknown, visible: boolean): void => cb(visible)
+      ipc.on(WINDOW_USER_VISIBLE_CHANNEL, listener)
+      return () => ipc.removeListener(WINDOW_USER_VISIBLE_CHANNEL, listener)
+    }
   }
 }

@@ -7,6 +7,7 @@ import { existsSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { utilityProcess, type UtilityProcess } from 'electron'
+import { signalThenKill } from './infra/process/stop-all'
 import { mainLog } from './logger'
 import { assertPackagedParakeetRuntime } from './features/components/speech-pack/package-runtime-state'
 import {
@@ -382,8 +383,10 @@ export async function parakeetRelease(): Promise<void> {
  *  never waits; safe when idle. */
 export function killParakeetHostForQuit(): void {
   operationRevision += 1
+  const child = current?.child
+  if (!child) return
   try {
-    current?.child.kill()
+    signalThenKill([child])
   } catch (error) {
     mainLog.warn('[parakeet] quit-time kill failed:', asError(error).message)
   }

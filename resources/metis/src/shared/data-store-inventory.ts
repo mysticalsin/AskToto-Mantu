@@ -58,6 +58,7 @@ export type DataStoreId =
   | 'crashpad-minidumps'
   | 'stall-bundles'
   | 'responsiveness-report'
+  | 'window-visibility'
   | 'time-saved-log'
   | 'upgrade-receipts'
   | 'export-receipts'
@@ -648,6 +649,19 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     names: ['responsiveness-report.json'],
     owner: 'infra/observability/responsiveness-recorder.ts',
     paths: ['logs/responsiveness-report.json']
+  }),
+  row({
+    id: 'window-visibility',
+    label: 'Window visibility probe',
+    dataClass: 'log',
+    location: 'user-data',
+    encryptedAtRest: 'never',
+    scope: 'device',
+    phase: 4,
+    recreatedBy: ['a window show'],
+    names: ['window-visibility.json'],
+    owner: 'lifecycle/window-present.ts',
+    paths: ['logs/window-visibility.json']
   }),
   row({
     id: 'time-saved-log',

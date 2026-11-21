@@ -1,10 +1,11 @@
 /**
  * Every deliberate way this process ends, each routed through one stopAll() (infra/process/stop-all.ts).
  *
- * app.quit() reaches will-quit, where the listener installed here stops every owned child. app.exit() skips
- * before-quit and will-quit, so the two paths that call it, the emergency hard exit and the relaunch after a
- * fatal error, run stopAll() themselves, immediately before app.exit(). This module holds the only
- * app.exit() calls in src/main. Nothing here waits for a child: SIGKILL needs no confirmation, and a quitting
+ * app.quit() reaches before-quit, where a live meeting flushes inside the 2000 ms ceiling, and will-quit,
+ * where the listener installed here stops every owned child. app.exit() skips both. The emergency hard exit
+ * runs stopAll() itself immediately before app.exit(). A fatal relaunch calls app.quit() so that flush runs,
+ * then relaunches. The 3000 ms deadline is what calls app.exit if the quit never finishes. This module does
+ * not add another timeout. Nothing here waits for a child: SIGKILL needs no confirmation, and a quitting
  * process must never hang on one.
  */
 
@@ -30,8 +31,9 @@ export interface ExitPaths {
   /** The emergency quit (Cmd+Ctrl+Esc and the tray item). It is polite first: before-quit still flushes a live
    *  meeting. It exits hard after the grace, or at once on a second press. */
   forceQuit: () => void
-  /** Exit now and start a fresh instance (onFatal's "Relaunch Métis"). A fatal is not a deliberate exit, so the
-   *  boot watch stays open: a fatal during boot still counts as an early death. */
+  /** Quit, so before-quit flushes a live meeting, then start a fresh instance (onFatal's "Relaunch Métis").
+   *  A fatal is not a deliberate exit, so the boot watch stays open: a fatal during boot still counts as an
+   *  early death. app.exit is not called here. */
   exitAndRelaunch: () => void
 }
 
@@ -40,8 +42,9 @@ export interface ExitPaths {
 const EMERGENCY_FORCE_QUIT_GRACE_MS = 4000
 
 /**
- * Register the will-quit teardown and build the two app.exit() paths. index.ts calls this once, at module top
- * level, so this will-quit listener is the first: a throwing listener registered later cannot skip it.
+ * Register the will-quit teardown, the emergency app.exit() path, and the fatal relaunch. index.ts calls this
+ * once, at module top level, so this will-quit listener is the first: a throwing listener registered later
+ * cannot skip it.
  */
 export function installExitPaths(app: ExitApp, { stopAll, closeBootWatch, warn }: ExitPathDeps): ExitPaths {
   installWillQuitHub(app)
@@ -76,9 +79,8 @@ export function installExitPaths(app: ExitApp, { stopAll, closeBootWatch, warn }
       watchdog.unref()
     },
     exitAndRelaunch: () => {
-      stopAll()
+      app.quit()
       app.relaunch()
-      app.exit(0)
     }
   }
 }

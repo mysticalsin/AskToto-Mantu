@@ -5,6 +5,32 @@
  * harmless.
  */
 
+/** A process handle quit can signal without waiting for it to exit. */
+export interface SignalChild {
+  kill(signal: NodeJS.Signals): void
+}
+
+/**
+ * SIGTERM, then SIGKILL, in this turn. The 3000 ms quit cap is not extended: nothing here waits for
+ * the child to acknowledge either signal.
+ */
+export function signalThenKill(children: readonly SignalChild[]): void {
+  for (const child of children) {
+    try {
+      child.kill('SIGTERM')
+    } catch {
+      /* already gone */
+    }
+  }
+  for (const child of children) {
+    try {
+      child.kill('SIGKILL')
+    } catch {
+      /* already gone */
+    }
+  }
+}
+
 /** A family of child processes the OS does not end together with this app. */
 export interface OwnedChildren {
   /** Stable name for the failure log. */

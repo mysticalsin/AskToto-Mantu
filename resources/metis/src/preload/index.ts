@@ -646,7 +646,7 @@ const api = {
   resize: (height: number, width?: number): Promise<void> => ipcRenderer.invoke(IPC.windowResize, { height, width }),
   windowMode: (mode: 'bar' | 'settings'): Promise<void> => ipcRenderer.invoke(IPC.windowMode, mode),
   windowMoveBy: (dx: number, dy: number, end?: boolean) => ipcRenderer.invoke(IPC.windowMoveBy, { dx, dy, end }),
-  minimize: (narrow: boolean): Promise<void> => ipcRenderer.invoke(IPC.windowMinimize, narrow),
+  minimize: (narrow: boolean, cause?: 'user' | 'automatic'): Promise<void> => ipcRenderer.invoke(IPC.windowMinimize, narrow, cause ?? 'user'),
   // Auto-hide: pin the overlay to the top-center of its current display (grows downward from the top
   // edge). Fire-and-forget; never shows/focuses the window, so the foreground app keeps focus.
   anchorTop: (): Promise<void> => ipcRenderer.invoke(IPC.windowAnchorTop),

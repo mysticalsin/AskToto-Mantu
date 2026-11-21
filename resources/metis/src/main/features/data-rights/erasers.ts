@@ -359,6 +359,7 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
     },
     'stall-bundles': pathEraser(entry('stall-bundles'), host),
     'responsiveness-report': pathEraser(entry('responsiveness-report'), host),
+    'window-visibility': pathEraser(entry('window-visibility'), host),
     'time-saved-log': pathEraser(entry('time-saved-log'), host),
     'upgrade-receipts': pathEraser(entry('upgrade-receipts'), host),
     'export-receipts': pathEraser(entry('export-receipts'), host),
