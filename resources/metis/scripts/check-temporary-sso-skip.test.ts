@@ -7,7 +7,6 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { formatCommand, releasePlans } from './release/orchestrate.mjs'
-import { leanReleasePlan } from './lib/lean-release-plan.mjs'
 
 const root = join(__dirname, '..')
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { scripts: Record<string, string> }
@@ -34,16 +33,35 @@ function runGuard(env: Record<string, string | undefined>): ReturnType<typeof sp
 }
 
 describe('installer builds refuse a temporary SSO skip', () => {
-  it('runs the skip guard on every installer script before packaging', () => {
+  it('runs the skip guard among the pre-packaging guards, before any build step', () => {
+    expect(pkg.scripts['dist:lean']).toBe('node scripts/lean-release.mjs')
+    const leanSource = readFileSync(join(root, 'scripts/lean-release.mjs'), 'utf8')
+    const guardAt = leanSource.indexOf('check-temporary-sso-skip.mjs')
+    const planAt = leanSource.indexOf('plan.steps')
+    expect(guardAt).toBeGreaterThan(-1)
+    expect(guardAt).toBeLessThan(planAt)
+
     for (const name of INSTALLER_SCRIPTS) {
-      expect(pkg.scripts[name], name).toContain(GUARD)
+      if (name === 'dist:lean') continue
+      const script = pkg.scripts[name]
+      const guard = script.indexOf(GUARD)
+      const build = script.search(/npm run build|electron-builder|build-installers/)
+      expect(guard, name).toBeGreaterThanOrEqual(0)
+      expect(build, name).toBeGreaterThan(guard)
     }
+
+    const buildStep = /npm run build|electron-builder|fetch-llama-server/
     for (const target of Object.keys(releasePlans) as Array<keyof typeof releasePlans>) {
-      const first = formatCommand(releasePlans[target][0])
-      expect(first, target).toContain(GUARD)
+      const commands = releasePlans[target].map((step) => formatCommand(step))
+      const guard = commands.findIndex((command) => command.includes(GUARD))
+      const build = commands.findIndex((command) => buildStep.test(command))
+      expect(guard, target).toBeGreaterThanOrEqual(0)
+      expect(build, target).toBeGreaterThan(guard)
     }
-    const lean = leanReleasePlan({ target: 'mac', arch: 'arm64' }).steps
-    expect(`${lean[0].command} ${(lean[0].args ?? []).join(' ')}`).toContain(GUARD)
+
+    const win = releasePlans.win.map((step) => formatCommand(step))
+    expect(win[0]).toContain('scripts/check-build-host.mjs win')
+    expect(win[1]).toContain(GUARD)
   })
 
   it('fails a customer build while Skip is on, and passes only an internal preview that stamps About', () => {

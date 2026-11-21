@@ -30,6 +30,7 @@ describe('lean release runner (G11)', () => {
     const code = await runLeanRelease(plan, {
       env: { PATH: 'synthetic-path', METIS_PACKAGE_PROFILE: 'full' },
       log: () => undefined,
+      refuseTemporarySsoSkip: () => 0,
       spawnStep: async (command: string, args: string[], env: Record<string, string | undefined>) => {
         calls.push({ command, args, env })
         return 0
@@ -49,6 +50,7 @@ describe('lean release runner (G11)', () => {
     const code = await runLeanRelease(plan, {
       env: {},
       log: () => undefined,
+      refuseTemporarySsoSkip: () => 0,
       spawnStep: async (command: string, args: string[]) => {
         calls.push(`${command} ${args.join(' ')}`)
         return calls.length === 1 ? 3 : 0
@@ -67,6 +69,7 @@ describe('lean release runner (G11)', () => {
       dryRun: true,
       env: {},
       log: (line: string) => log.push(line),
+      refuseTemporarySsoSkip: () => 0,
       spawnStep: async () => {
         throw new Error('dry-run must not spawn')
       },
@@ -77,6 +80,18 @@ describe('lean release runner (G11)', () => {
     expect(code).toBe(0)
     expect(log).toHaveLength(plan.steps.length)
     expect(log[0]).toContain('METIS_PACKAGE_PROFILE=lean node a.mjs')
+  })
+
+  it('refuses to run while the temporary SSO skip is on', async () => {
+    const code = await runLeanRelease(plan, {
+      dryRun: true,
+      env: {},
+      log: () => undefined,
+      spawnStep: async () => {
+        throw new Error('must not spawn after the skip guard refuses')
+      }
+    })
+    expect(code).not.toBe(0)
   })
 
   it('moves only top-level installers into the release directory and leaves unpacked app trees alone', async () => {

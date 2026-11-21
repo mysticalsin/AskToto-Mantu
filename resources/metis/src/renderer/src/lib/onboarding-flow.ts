@@ -22,14 +22,20 @@ export type OnboardingScene =
   | 'appearance'
   | 'ready'
 
-/** Ready Get started is the only path that may persist onboardingDone. */
+/** A typed name contains a letter. Blank, whitespace, and digit-only values are not a name. */
+export function operatorNameIsTyped(name: string | null | undefined): boolean {
+  const trimmed = name?.trim() ?? ''
+  return trimmed.length > 0 && /[\p{L}]/u.test(trimmed)
+}
+
+/** Ready is the only finish, and only after consent and a typed name. ASR readiness never blocks it. */
 export function canMarkOnboardingDone(input: {
   scene: OnboardingScene | string
   asrReady: boolean
   consent: boolean
+  operatorName?: string | null
 }): boolean {
-  // P0 nuclear: ASR readiness is informational — never block finishing onboarding.
-  return input.scene === 'ready' && input.consent
+  return input.scene === 'ready' && input.consent && operatorNameIsTyped(input.operatorName)
 }
 
 /** Demo Continue: ask where Métis lives before setup. */

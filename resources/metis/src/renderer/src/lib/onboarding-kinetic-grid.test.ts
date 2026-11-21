@@ -128,7 +128,7 @@ describe('Skip exists only after the permissions step (D-27, G56)', () => {
 
 describe('onboardingDone cannot become true without completing Ready', () => {
   it('canMarkOnboardingDone is Ready + consent; ASR recovery remains available in Settings', () => {
-    expect(canMarkOnboardingDone({ scene: 'ready', asrReady: true, consent: true })).toBe(true)
+    expect(canMarkOnboardingDone({ scene: 'ready', asrReady: true, consent: true, operatorName: 'Ada' })).toBe(true)
     expect(canMarkOnboardingDone({ scene: 'hero', asrReady: true, consent: true })).toBe(false)
     expect(canMarkOnboardingDone({ scene: 'problem', asrReady: true, consent: true })).toBe(false)
     expect(canMarkOnboardingDone({ scene: 'reveal', asrReady: true, consent: true })).toBe(false)
@@ -137,9 +137,9 @@ describe('onboardingDone cannot become true without completing Ready', () => {
     expect(canMarkOnboardingDone({ scene: 'license', asrReady: true, consent: true })).toBe(false)
     expect(canMarkOnboardingDone({ scene: 'appearance', asrReady: true, consent: true })).toBe(false)
     expect(canMarkOnboardingDone({ scene: 'skip', asrReady: true, consent: true })).toBe(false)
-    expect(canMarkOnboardingDone({ scene: 'ready', asrReady: false, consent: true })).toBe(true)
+    expect(canMarkOnboardingDone({ scene: 'ready', asrReady: false, consent: true, operatorName: 'Ada' })).toBe(true)
     expect(canMarkOnboardingDone({ scene: 'ready', asrReady: true, consent: false })).toBe(false)
-    expect(experience).toMatch(/canMarkOnboardingDone\(\{ scene, asrReady, consent \}\)/)
+    expect(experience).toMatch(/canMarkOnboardingDone\(\{ scene, asrReady, consent, operatorName: settings\?\.profile\.name \}\)/)
     const finish = experience.slice(experience.indexOf('const finish = async'))
     expect(finish.indexOf('canMarkOnboardingDone')).toBeGreaterThan(-1)
     expect(finish.indexOf('canMarkOnboardingDone')).toBeLessThan(

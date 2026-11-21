@@ -119,8 +119,8 @@ describe('release plan invariants', () => {
   it('keeps Windows host and credential gates before packaging', () => {
     const commands = commandText('win')
     const pack = stepIndex(commands, 'electron-builder --config electron-builder.win.yml --win nsis --x64')
-    expect(stepIndex(commands, 'scripts/check-temporary-sso-skip.mjs')).toBe(0)
-    expect(stepIndex(commands, 'scripts/check-build-host.mjs win')).toBe(1)
+    expect(stepIndex(commands, 'scripts/check-build-host.mjs win')).toBe(0)
+    expect(stepIndex(commands, 'scripts/check-temporary-sso-skip.mjs')).toBe(1)
     expect(stepIndex(commands, 'scripts/check-cloudflare-key-valid.mjs')).toBeLessThan(pack)
     expect(stepIndex(commands, 'scripts/check-provisioned-secrets.mjs --profile release')).toBeLessThan(pack)
     expect(stepIndex(commands, 'scripts/verify-signing.mjs')).toBeGreaterThan(pack)

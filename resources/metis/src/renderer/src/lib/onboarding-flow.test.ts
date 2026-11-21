@@ -50,11 +50,12 @@ describe('MQA-283 — Ready stays the terminal act; appearance now sits after th
 
 describe('canMarkOnboardingDone — Ready is the only finish', () => {
   it('rejects every scene except completed Ready', () => {
-    expect(canMarkOnboardingDone({ scene: 'ready', asrReady: true, consent: true })).toBe(true)
+    expect(canMarkOnboardingDone({ scene: 'ready', asrReady: true, consent: true, operatorName: 'Ada' })).toBe(true)
     expect(canMarkOnboardingDone({ scene: 'hero', asrReady: true, consent: true })).toBe(false)
     expect(canMarkOnboardingDone({ scene: 'skip', asrReady: true, consent: true })).toBe(false)
-    expect(canMarkOnboardingDone({ scene: 'ready', asrReady: false, consent: true })).toBe(true)
-    expect(canMarkOnboardingDone({ scene: 'ready', asrReady: true, consent: false })).toBe(false)
+    expect(canMarkOnboardingDone({ scene: 'ready', asrReady: false, consent: true, operatorName: 'Ada' })).toBe(true)
+    expect(canMarkOnboardingDone({ scene: 'ready', asrReady: true, consent: false, operatorName: 'Ada' })).toBe(false)
+    expect(canMarkOnboardingDone({ scene: 'ready', asrReady: false, consent: true })).toBe(false)
   })
 })
 

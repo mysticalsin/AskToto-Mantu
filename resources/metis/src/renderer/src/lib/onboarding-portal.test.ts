@@ -90,7 +90,7 @@ describe('onboarding portal pill + Ready-only finish', () => {
     expect(experience).not.toMatch(/setScene\('skip'\)/)
     expect(experience).not.toMatch(/scene === 'skip'/)
     expect(experience).not.toMatch(/onboard-skip-chip/)
-    expect(experience).toMatch(/canMarkOnboardingDone\(\{ scene, asrReady, consent \}\)/)
+    expect(experience).toMatch(/canMarkOnboardingDone\(\{ scene, asrReady, consent, operatorName: settings\?\.profile\.name \}\)/)
     expect(experience).toMatch(/recordingConsent: true/)
     expect(experience).toMatch(/onboardingDone: true/)
     const v2 = experience.slice(experience.indexOf('export function OnboardingV2'))

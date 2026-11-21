@@ -115,6 +115,7 @@ export function HeroWelcome({ onBegin }: { onBegin: () => void }): JSX.Element {
             >
               Your on-device meeting copilot.
             </p>
+            {/* The welcome screen with the woman has no speech-model message. */}
           </div>
         </div>
         <button type="button" onClick={onBegin} className="onboard-cta no-drag focus-ring">

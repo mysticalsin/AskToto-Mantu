@@ -88,7 +88,14 @@ describe('temporary SSO skip', () => {
     steps.push('problem', sceneAfterReveal(), sceneAfterAppearance(), sceneAfterSetup())
     steps.push(sceneAfterPersonalize(false, false))
     expect(steps[steps.length - 1]).toBe('ready')
-    expect(canMarkOnboardingDone({ scene: 'ready', asrReady: false, consent: true })).toBe(true)
+    expect(
+      canMarkOnboardingDone({
+        scene: 'ready',
+        asrReady: false,
+        consent: true,
+        operatorName: getSettings().profile.name
+      })
+    ).toBe(true)
 
     await persistOnboardingCompletion({
       settingsPatch: { recordingConsent: true, onboardingDone: true, onboardingDoneAt: 1 },

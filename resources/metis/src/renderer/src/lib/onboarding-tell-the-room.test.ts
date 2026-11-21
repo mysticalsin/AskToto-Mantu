@@ -70,7 +70,7 @@ describe('tell the room — designed consent on personalize', () => {
 
   it('Continue stays gated; finish still writes recordingConsent; Ready echoes the quote', () => {
     expect(experience).toMatch(
-      /if \(doneRef\.current \|\| !canMarkOnboardingDone\(\{ scene, asrReady, consent \}\)\) return/
+      /if \(doneRef\.current \|\| !canMarkOnboardingDone\(\{ scene, asrReady, consent, operatorName: settings\?\.profile\.name \}\)\) return/
     )
     // `destination` carries Ready's optional "set up AI" choice; consent stays hard-coded true here.
     expect(experience).toMatch(
@@ -84,7 +84,7 @@ describe('tell the room — designed consent on personalize', () => {
   it('there is no Skip path; tell-the-room still gates Ready finish', () => {
     expect(experience).not.toMatch(/setScene\('skip'\)/)
     expect(experience).not.toMatch(/scene === 'skip'/)
-    expect(experience).toMatch(/canMarkOnboardingDone\(\{ scene, asrReady, consent \}\)/)
+    expect(experience).toMatch(/canMarkOnboardingDone\(\{ scene, asrReady, consent, operatorName: settings\?\.profile\.name \}\)/)
     expect(experience).not.toMatch(/legacy-full/)
     expect(experience).not.toMatch(/from '\.\/Onboarding'/)
   })

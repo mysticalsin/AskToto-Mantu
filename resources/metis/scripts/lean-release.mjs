@@ -8,11 +8,22 @@
 // unsigned, check the embedded blobs in the package, measure, then move the installers to release/ for
 // scripts/qa/provenance.mjs. It never signs with a Developer ID, publishes or tags. The lean profile and exact
 // architecture are pinned per step, so an exported METIS_PACKAGE_PROFILE cannot change what is built.
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { mkdir, readdir, rename } from 'node:fs/promises'
-import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { dirname, join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { RELEASE_PACKAGE_PROFILE, formatStep, leanReleasePlan, parseLeanReleaseArgs } from './lib/lean-release-plan.mjs'
+
+const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
+
+/** First step of every lean release. Customer installers cannot ship while the temporary skip is on. */
+export function refuseTemporarySsoSkip() {
+  const result = spawnSync(process.execPath, [join(SCRIPT_DIR, 'check-temporary-sso-skip.mjs')], {
+    stdio: 'inherit',
+    env: process.env
+  })
+  return result.status ?? 1
+}
 
 /** Move the top-level installers (never an unpacked app tree) out of a per-architecture output directory. */
 export async function collectInstallers({ from, to, pattern }) {
@@ -40,6 +51,12 @@ export async function runLeanRelease(plan, options = {}) {
   const env = options.env ?? process.env
   const run = options.spawnStep ?? spawnStep
   const collect = options.collect ?? collectInstallers
+  const guard = options.refuseTemporarySsoSkip ?? refuseTemporarySsoSkip
+  const guardCode = guard()
+  if (guardCode !== 0) {
+    log(`[lean-release] FAILED step=1 name="Refuse temporary SSO skip on customer installers" exitCode=${guardCode}`)
+    return guardCode
+  }
   for (const [index, step] of plan.steps.entries()) {
     const label = `[lean-release] step=${index + 1}/${plan.steps.length} name="${step.name}" command="${formatStep(step)}"`
     log(label)

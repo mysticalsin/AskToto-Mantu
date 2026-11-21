@@ -46,13 +46,16 @@ function buildTool(args, options = {}) {
 
 function releasePrerequisites(platform) {
   const mac = platform === 'mac'
-  return [
-    nodeScript('scripts/check-temporary-sso-skip.mjs', [], {
-      name: 'Refuse temporary SSO skip on customer installers'
-    }),
-    ...(platform === 'win'
+  const skipGuard = nodeScript('scripts/check-temporary-sso-skip.mjs', [], {
+    name: 'Refuse temporary SSO skip on customer installers'
+  })
+  const windowsHost =
+    platform === 'win'
       ? [nodeScript('scripts/check-build-host.mjs', ['win'], { name: 'Check Windows build host' })]
-      : []),
+      : []
+  return [
+    ...windowsHost,
+    skipGuard,
     nodeScript('scripts/embed-cloudflare-key.mjs', [], { name: 'Embed Cloudflare key' }),
     nodeScript('scripts/check-cloudflare-key-valid.mjs', [], { name: 'Validate embedded Cloudflare key' }),
     nodeScript('scripts/embed-operator-enroll-token.mjs', [], { name: 'Embed Operator enrolment token' }),

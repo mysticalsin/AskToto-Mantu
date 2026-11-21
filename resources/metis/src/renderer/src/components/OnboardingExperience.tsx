@@ -1039,7 +1039,7 @@ export function OnboardingExperience({
   }
 
   const finish = async (destination: 'answer' | 'settings'): Promise<boolean> => {
-    if (doneRef.current || !canMarkOnboardingDone({ scene, asrReady, consent })) return false
+    if (doneRef.current || !canMarkOnboardingDone({ scene, asrReady, consent, operatorName: settings?.profile.name })) return false
     doneRef.current = true
     try {
       lockOnboardingAudio()
