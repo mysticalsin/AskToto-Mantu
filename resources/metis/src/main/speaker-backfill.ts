@@ -50,8 +50,10 @@ export function createSpeakerBackfill(
 ): (file: string, snapshot?: SpeakerEnrollmentSnapshot) => Promise<{ ok: boolean; named?: number; error?: string }> {
   return async (file, snapshot) => {
     try {
-      if (!deps.requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
       const settings = deps.getSettings()
+      // Skip for now never calls Microsoft. The guard stays in this module after the move out of index.ts.
+      if (settings.microsoftAuth === 'skipped') return { ok: false, error: 'Sign in to enable' }
+      if (!deps.requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
       const safeName = deps.safeMeetingBasename(file)
       if (!safeName) return { ok: false, error: 'Invalid meeting file name.' }
       const read = await deps.recallRead(safeName)

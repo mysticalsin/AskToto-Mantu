@@ -6828,6 +6828,13 @@ function registerIpc(): void {
   ipcMain.handle(IPC.authSignIn, async (e) => {
     assertMainWindow(e)
     const status = await authSignIn()
+    if (status.ok && status.configured !== false) {
+      try {
+        setSettings({ microsoftAuth: 'signedIn' })
+      } catch {
+        /* same store guard as sign-out */
+      }
+    }
     if (status.ok && status.configured) await credentialLifecycle.onSignedIn(enrollmentOnSignedIn) // account-switch check first
     // MQA-236: no prewarmCapture() here anymore — it takes a REAL frame, and signing in is not screen
     // intent. The warm rides hovering the Capture button (Bar.tsx), the moment intent is signalled.
@@ -6841,7 +6848,20 @@ function registerIpc(): void {
     hardStopInputSession('sign-out')
     speechDesktop?.invalidate('auth-signout')
     authSignOut()
+    try {
+      setSettings({ microsoftAuth: 'signedOut' })
+    } catch {
+      /* The settings store can be unavailable while the process is already tearing down. */
+    }
     await importJobs?.cancelAll()
+  })
+  ipcMain.handle(IPC.authSkip, async (e, name: unknown) => {
+    assertMainWindow(e)
+    const trimmed = typeof name === 'string' ? name.trim() : ''
+    if (!trimmed) return { ok: false, error: 'Name is required.' }
+    const current = getSettings()
+    setSettings({ microsoftAuth: 'skipped', profile: { ...current.profile, name: trimmed } })
+    return { ok: true }
   })
   // --- Calendar ---
   ipcMain.handle(IPC.timeSavedRead, (e) => {
@@ -6864,6 +6884,7 @@ function registerIpc(): void {
   })
   ipcMain.handle(IPC.outlookWriteStatus, async (e) => {
     assertMainWindow(e)
+    if (getSettings().microsoftAuth === 'skipped') return { signedIn: false, canDraft: false, canEvent: false }
     if (!requireAuth()) return { signedIn: false, canDraft: false, canEvent: false }
     return outlookWriteStatus()
   })
@@ -6894,6 +6915,7 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.calendarToday, async (e, tz: unknown) => {
     assertMainWindow(e)
+    if (getSettings().microsoftAuth === 'skipped') return { ok: false, needsConsent: true }
     if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
     if (denyIfLimited('graph-calendar')) return { ok: false, error: RATE_LIMIT_USER_MESSAGE }
     return calendarToday(typeof tz === 'string' ? tz : 'UTC')

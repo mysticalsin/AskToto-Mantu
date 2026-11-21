@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 import type { ICachePlugin, PublicClientApplication, TokenCacheContext } from '@azure/msal-node'
 import type { AuthStatus, SignInResult } from '@shared/ipc'
-import { setSettings } from './store'
+import { getSettings, setSettings } from './store'
 import { auditLog, mainLog, setAuditActor } from './logger'
 import { useFileBackend, encryptSecret, decryptSecret } from './secrets'
 import { EMPTY_TOKEN_CACHE, tokenCacheHasEntries } from './auth-token-cache'
@@ -286,6 +286,7 @@ export async function makePca(cfg: AzureConfig): Promise<PublicClientApplication
 /** Graph token preserving the difference between missing setup, interaction and outage (getGraphToken below is the legacy token-only form). */
 export async function getGraphTokenOutcome(scopes: string[]): Promise<GraphTokenOutcome> {
   try {
+    if (getSettings().microsoftAuth === 'skipped') return { ok: false, reason: 'not_configured' }
     const cfg = readConfig()
     if (!cfg) return { ok: false, reason: 'not_configured' }
     const pca = await makePca(cfg)

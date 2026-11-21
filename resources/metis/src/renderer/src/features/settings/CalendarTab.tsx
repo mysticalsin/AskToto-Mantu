@@ -232,7 +232,7 @@ export function CalendarTab({
                 className="no-drag cl-focus flex items-center justify-center gap-2 rounded-[8px] bg-[var(--cl-primary)] px-3 py-2 text-[13px] font-medium text-white hover:opacity-90 disabled:opacity-50"
               >
                 {outlookBusy ? <InlineOrb kind="connecting" /> : null}
-                Connect Microsoft account
+                Sign in with Microsoft
               </button>
               <div className="flex items-center justify-between">
                 <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">

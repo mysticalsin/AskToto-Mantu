@@ -20,13 +20,19 @@ function EventRow({ ev }: { ev: CalendarEvent }): JSX.Element {
           {ev.allDay ? 'All day' : fmtTime(ev.start)}
         </div>
         {!ev.allDay && (
-          <div className="whitespace-nowrap text-[10px] tabular-nums text-[color:var(--color-ink-3)]">{fmtTime(ev.end)}</div>
+          <div className="whitespace-nowrap text-[10px] tabular-nums text-[color:var(--color-ink-3)]">
+            {fmtTime(ev.end)}
+          </div>
         )}
       </div>
       <div className="min-w-0 flex-1">
         <div className="truncate text-[13px] font-medium text-[color:var(--color-ink)]">{ev.subject}</div>
         <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-[color:var(--color-ink-2)]">
-          {ev.location && <span title={ev.location} className="min-w-0 max-w-[180px] truncate">{ev.location}</span>}
+          {ev.location && (
+            <span title={ev.location} className="min-w-0 max-w-[180px] truncate">
+              {ev.location}
+            </span>
+          )}
           {ev.attendees > 0 && (
             <span className="inline-flex items-center gap-1">
               <Users size={11} /> {ev.attendees}
@@ -55,6 +61,7 @@ export function AgendaView(): JSX.Element {
   const [res, setRes] = useState<CalendarTodayResult | null>(null)
   const [connecting, setConnecting] = useState(false)
   const [notConfigured, setNotConfigured] = useState(false)
+  const [needsSignIn, setNeedsSignIn] = useState(false)
 
   const load = useCallback(async (): Promise<void> => {
     setLoading(true)
@@ -70,7 +77,24 @@ export function AgendaView(): JSX.Element {
   }, [])
 
   useEffect(() => {
-    void load()
+    let live = true
+    void (async () => {
+      try {
+        const [settings, auth] = await Promise.all([window.toto.getSettings(), window.toto.authStatus()])
+        if (!live) return
+        if (settings.microsoftAuth === 'skipped' || !auth.signedIn) {
+          setNeedsSignIn(true)
+          setLoading(false)
+          return
+        }
+      } catch {
+        if (!live) return
+      }
+      if (live) await load()
+    })()
+    return () => {
+      live = false
+    }
   }, [load])
 
   const connect = useCallback(async (): Promise<void> => {
@@ -131,8 +155,14 @@ export function AgendaView(): JSX.Element {
   } else if (notConfigured) {
     body = (
       <div className="px-1 py-5 text-[12px] leading-relaxed text-[color:var(--color-ink-2)]">
-        This needs your org’s Microsoft sign-in configured first (Azure AD client &amp; tenant).
-        Ask your IT admin to turn it on, then connect here.
+        This needs your org’s Microsoft sign-in configured first (Azure AD client &amp; tenant). Ask your IT admin to
+        turn it on, then connect here.
+      </div>
+    )
+  } else if (needsSignIn) {
+    body = (
+      <div className="flex flex-col items-center gap-3 px-1 py-5 text-center">
+        <p className="text-[12px] leading-relaxed text-[color:var(--color-ink-2)]">Sign in to enable</p>
       </div>
     )
   } else if (res?.needsConsent) {

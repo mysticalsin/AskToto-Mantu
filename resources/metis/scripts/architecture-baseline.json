@@ -36,28 +36,28 @@
     "src/shared/contracts/knowledge/record.ts": 1
   },
   "FF-04": {
-    "src/main/auth.ts": 969,
+    "src/main/auth.ts": 970,
     "src/main/brain/corrections.ts": 1633,
     "src/main/brain/ingest.ts": 2717,
     "src/main/brain/publish.ts": 953,
     "src/main/brain/store.ts": 1061,
     "src/main/cli.ts": 1675,
     "src/main/import-jobs.ts": 999,
-    "src/main/index.ts": 9596,
+    "src/main/index.ts": 9618,
     "src/main/store.ts": 1338,
     "src/main/transcripts.ts": 968,
-    "src/renderer/src/App.tsx": 4518,
+    "src/renderer/src/App.tsx": 4526,
     "src/renderer/src/components/Bar.tsx": 942,
     "src/renderer/src/components/BrainRecordPage.tsx": 810,
     "src/renderer/src/components/BrainView.tsx": 1229,
     "src/renderer/src/components/OnboardingExperience.tsx": 1547,
     "src/renderer/src/components/RecallView.tsx": 931,
-    "src/renderer/src/components/Review.tsx": 1737,
+    "src/renderer/src/components/Review.tsx": 1750,
     "src/renderer/src/features/settings/AiSection.tsx": 1636,
     "src/renderer/src/features/settings/DustSetup.tsx": 911,
     "src/renderer/src/lib/listen.ts": 2935,
     "src/shared/data-store-inventory.ts": 806,
-    "src/shared/ipc.ts": 2119
+    "src/shared/ipc.ts": 2123
   },
   "FF-05a": {
     "src/main/apple-speech.ts": 2,

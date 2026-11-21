@@ -533,6 +533,7 @@ export const Review = memo(function Review({
 
   const [mailError, setMailError] = useState<string | null>(null)
   const [outlook, setOutlook] = useState<{ signedIn: boolean; canDraft: boolean } | null>(null)
+  const [outlookNeedsSignIn, setOutlookNeedsSignIn] = useState(false)
   const recordedEmailIds = useRef(new Set<string>())
 
   // "Push to CRM" — manual, review-first: shows the exact payload before it ever leaves the app, then
@@ -825,12 +826,22 @@ export const Review = memo(function Review({
 
   useEffect(() => {
     let alive = true
-    void window.toto
-      .outlookWriteStatus()
-      .then((s) => {
+    void (async () => {
+      try {
+        const settings = await window.toto.getSettings()
+        const auth = await window.toto.authStatus()
+        if (!alive) return
+        if (settings.microsoftAuth === 'skipped' || !auth.signedIn) {
+          setOutlookNeedsSignIn(true)
+          setOutlook({ signedIn: false, canDraft: false })
+          return
+        }
+        const s = await window.toto.outlookWriteStatus()
         if (alive) setOutlook({ signedIn: s.signedIn, canDraft: s.canDraft })
-      })
-      .catch(() => {})
+      } catch {
+        /* a missed status read leaves the Connect Outlook action in place */
+      }
+    })()
     return () => {
       alive = false
     }
@@ -1348,7 +1359,9 @@ export const Review = memo(function Review({
                 <TextButton onClick={openFollowupInMail} disabled={!followupText}>
                   <Mail size={11} /> Open in Mail
                 </TextButton>
-                {outlook?.signedIn && outlook.canDraft ? (
+                {outlookNeedsSignIn ? (
+                  <p className="m-0 text-[12px] text-[color:var(--color-ink-2)]">Sign in to enable</p>
+                ) : outlook?.signedIn && outlook.canDraft ? (
                   <TextButton
                     onClick={() => void createOutlookDraft()}
                     disabled={

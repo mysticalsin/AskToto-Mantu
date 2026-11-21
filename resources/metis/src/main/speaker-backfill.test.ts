@@ -68,6 +68,20 @@ describe('createSpeakerBackfill (moved out of the main entry)', () => {
     expect(deps.enqueueIngest).not.toHaveBeenCalled()
   })
 
+  it('a skipped Microsoft sign-in never fetches a Teams transcript', async () => {
+    const fetchTeamsTranscript = vi.fn(async () => ({ entries: [] }))
+    const { deps, enrollFromSnapshot } = setup({
+      getSettings: () => ({ microsoftAuth: 'skipped' }) as Settings,
+      fetchTeamsTranscript
+    })
+    await expect(createSpeakerBackfill(deps)('meeting.md', snapshot)).resolves.toEqual({
+      ok: false,
+      error: 'Sign in to enable'
+    })
+    expect(fetchTeamsTranscript).not.toHaveBeenCalled()
+    expect(enrollFromSnapshot).toHaveBeenCalledWith(snapshot, [])
+  })
+
   it('refuses without a sign-in or a safe file name, consuming the snapshot either way', async () => {
     const signedOut = setup({ requireAuth: () => false })
     await expect(createSpeakerBackfill(signedOut.deps)('meeting.md', snapshot)).resolves.toEqual({
