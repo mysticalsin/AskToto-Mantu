@@ -55,8 +55,8 @@ describe('default quiet mode drops automatic cards', () => {
     const gate = createQuietOutputGate({ now: () => 2_500, onReleased: (next) => released.push(next) })
     expect(gate.offer('proactiveSuggestion', duringCall, false, () => undefined)).toBe('defer')
     expect(gate.offer('autoAnswerCard', duringCall, false, () => undefined)).toBe('defer')
-    // The meeting ends. Listening is already false by the time the quiet signal clears.
-    gate.refresh(policyInput({ inCall: false }))
+    // The meeting ends and the share reading is explicitly clear. Listening is already false.
+    gate.refresh(policyInput({ inCall: false, screenShare: share('not-sharing') }))
     expect(released).toHaveLength(1)
 
     const ask = quietReleaseAsk(released[0], {
@@ -75,7 +75,7 @@ describe('quiet card boundaries', () => {
       ['share off, call on', policyInput({ inCall: true, screenShare: share('not-sharing') }), 'defer'],
       ['share on, call on', policyInput({ inCall: true, screenShare: share('sharing') }), 'defer'],
       ['share off, call off', policyInput({ screenShare: share('not-sharing') }), 'allow'],
-      ['no share signal, call off', policyInput({ screenShare: share('unknown', false) }), 'allow'],
+      ['unknown share signal, call off', policyInput({ screenShare: share('unknown', false) }), 'defer'],
       ['unreadable live share', policyInput({ screenShare: share('unknown') }), 'defer']
     ]
     for (const [name, input, action] of cases) {
@@ -227,7 +227,7 @@ describe('quiet card release property', () => {
       for (const available of [false, true]) {
         for (const state of ['sharing', 'not-sharing', 'unknown'] as const) {
           const policy = evaluateQuietPolicy(policyInput({ inCall, screenShare: { available, state } }))
-          const shareActive = available && state !== 'not-sharing'
+          const shareActive = state !== 'not-sharing'
           const deferred = inCall || shareActive
           expect(policy.proactiveSuggestion).toBe(deferred ? 'defer' : 'allow')
           expect(policy.autoAnswerCard).toBe(deferred ? 'defer' : 'allow')

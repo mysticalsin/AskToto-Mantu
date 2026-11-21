@@ -18,7 +18,7 @@ const input = (overrides: Partial<QuietPolicyInput> = {}): QuietPolicyInput => (
 
 describe('G68 quiet output policy', () => {
   it('allows every channel when quiet mode and readable Focus are inactive', () => {
-    expect(evaluateQuietPolicy(input())).toEqual({
+    expect(evaluateQuietPolicy(input({ screenShare: { available: true, state: 'not-sharing' } }))).toEqual({
       toast: 'allow',
       sound: 'allow',
       spokenReply: 'allow',
@@ -51,21 +51,27 @@ describe('G68 quiet output policy', () => {
     })
   })
 
-  it('assumes no screen share only when the platform has no signal, and treats an unreadable live signal as quiet', () => {
-    expect(evaluateQuietPolicy(input({ screenShare: { available: false, state: 'unknown' } })).toast).toBe('allow')
+  it('keeps holding on an unknown share signal and allows only an explicit not-sharing reading', () => {
+    expect(evaluateQuietPolicy(input({ screenShare: { available: false, state: 'unknown' } })).toast).toBe('defer')
     expect(evaluateQuietPolicy(input({ screenShare: { available: true, state: 'unknown' } })).toast).toBe('defer')
     expect(evaluateQuietPolicy(input({ screenShare: { available: true, state: 'not-sharing' } })).toast).toBe('allow')
+    expect(evaluateQuietPolicy(input({ screenShare: { available: false, state: 'not-sharing' } })).toast).toBe('allow')
   })
 
   it('uses separate text and voice Focus signals', () => {
-    expect(evaluateQuietPolicy(input({ focus: { voice: 'active', text: 'inactive' } }))).toMatchObject({
+    const clear = { available: true, state: 'not-sharing' } as const
+    expect(
+      evaluateQuietPolicy(input({ screenShare: clear, focus: { voice: 'active', text: 'inactive' } }))
+    ).toMatchObject({
       toast: 'allow',
       proactiveSuggestion: 'allow',
       autoAnswerCard: 'allow',
       sound: 'drop',
       spokenReply: 'drop'
     })
-    expect(evaluateQuietPolicy(input({ focus: { voice: 'inactive', text: 'active' } }))).toMatchObject({
+    expect(
+      evaluateQuietPolicy(input({ screenShare: clear, focus: { voice: 'inactive', text: 'active' } }))
+    ).toMatchObject({
       toast: 'defer',
       proactiveSuggestion: 'defer',
       autoAnswerCard: 'defer',
@@ -75,8 +81,9 @@ describe('G68 quiet output policy', () => {
   })
 
   it('assumes an unreadable OS Focus state is inactive', () => {
-    expect(evaluateQuietPolicy(input({ focus: { voice: 'unknown', text: 'unknown' } })).toast).toBe('allow')
-    expect(evaluateQuietPolicy(input({ focus: { voice: 'unknown', text: 'unknown' } })).sound).toBe('allow')
+    const clear = input({ screenShare: { available: true, state: 'not-sharing' } })
+    expect(evaluateQuietPolicy(clear).toast).toBe('allow')
+    expect(evaluateQuietPolicy(clear).sound).toBe('allow')
   })
 
   it('never suppresses a direct owner request', () => {
@@ -107,12 +114,18 @@ describe('G68 quiet output policy', () => {
   })
 
   it('reports the card signals the deferral machine steps on', () => {
-    expect(quietCardSignals(input({ inCall: true }))).toEqual({ quiet: true, screenSharing: false })
+    expect(quietCardSignals(input({ inCall: true, screenShare: { available: true, state: 'not-sharing' } }))).toEqual({
+      quiet: true,
+      screenSharing: false
+    })
     expect(quietCardSignals(input({ screenShare: { available: true, state: 'sharing' } }))).toEqual({
       quiet: true,
       screenSharing: true
     })
-    expect(quietCardSignals(input())).toEqual({ quiet: false, screenSharing: false })
+    expect(quietCardSignals(input({ screenShare: { available: true, state: 'not-sharing' } }))).toEqual({
+      quiet: false,
+      screenSharing: false
+    })
   })
 
   it('coalesces deferred channels and releases one batch when quiet ends', () => {
@@ -124,14 +137,15 @@ describe('G68 quiet output policy', () => {
     expect(gate.offer('toast', quiet, false, vi.fn())).toBe('defer')
     expect(gate.offer('autoAnswerCard', quiet, false, vi.fn())).toBe('defer')
     now = 250
-    gate.refresh(input())
+    const clear = input({ screenShare: { available: true, state: 'not-sharing' } })
+    gate.refresh(clear)
     expect(onReleased).toHaveBeenCalledOnce()
     expect(onReleased).toHaveBeenCalledWith({
       channels: ['toast', 'autoAnswerCard'],
       startedAtMs: 100,
       releasedAtMs: 250
     })
-    gate.refresh(input())
+    gate.refresh(clear)
     expect(onReleased).toHaveBeenCalledOnce()
   })
 })
