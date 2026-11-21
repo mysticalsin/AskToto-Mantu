@@ -1533,7 +1533,7 @@ export function OnboardingV2({
           onCompleted: onDone
         })
         // G56: the first finish or skip starts normal allowance; main sets it once and a replay never moves it.
-        void window.toto.onboardingInterview?.setupEnded().catch(() => undefined)
+        void window.toto.authStatus().then((s) => { if (s.signedIn) return window.toto.onboardingInterview?.setupEnded() }).catch(() => undefined)
         // This is deliberately after the awaited invoke above. `onboardingExit` rebuilds the window,
         // so issuing it before the response is received recreates the exact Act 6 Saving freeze.
         window.toto.onboardingExit(destination)

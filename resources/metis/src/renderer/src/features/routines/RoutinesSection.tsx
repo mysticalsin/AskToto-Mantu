@@ -4,6 +4,7 @@
  * failure. Refetches on main's push events and after each action.
  */
 import { useCallback, useEffect, useState } from 'react'
+import { ownerSessionOpen } from '../../lib/signed-out-surface'
 import type { LIST_REFUSALS, MutationResult, RoutineView } from '@shared/routines'
 import { useConfirm } from '../../ui/confirm-context'
 import { RoutineEditor } from './RoutineEditor'
@@ -171,6 +172,10 @@ export function RoutinesSection(): JSX.Element {
   const [now, setNow] = useState(() => Date.now())
 
   const refresh = useCallback(async (): Promise<void> => {
+    if (!(await ownerSessionOpen())) {
+      setState({ kind: 'refused', reason: 'signed-out' })
+      return
+    }
     const result = await api.list()
     setNow(Date.now())
     setState(result.ok ? { kind: 'ready', routines: result.routines } : { kind: 'refused', reason: result.reason })
