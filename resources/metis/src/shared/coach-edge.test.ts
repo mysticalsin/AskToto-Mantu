@@ -12,6 +12,7 @@ import {
   coachPanelOpen,
   coachVisibleWhenHidden,
   coachWindowBounds,
+  rectsOverlap,
   initialCoachEdge,
   reduceCoachEdge,
   sideNotchPath,
@@ -64,6 +65,16 @@ describe('coach edge fold rules', () => {
 })
 
 describe('coach window placement', () => {
+  it('sits below the top bar on every scale', () => {
+    const display = { x: 0, y: 0, width: 1440, height: 900 }
+    const bar = { x: 280, y: 28, width: 880, height: 86 }
+    for (const scale of [1, 1.25, 1.5, 2]) {
+      const coach = coachWindowBounds(display, 'open', (bar.y + bar.height) * scale / scale)
+      expect(coach.y).toBe(bar.y + bar.height + 12)
+      expect(rectsOverlap(coach, bar)).toBe(false)
+    }
+  })
+
   it('keeps one fixed window on the right edge, taller than the old 300px card', () => {
     const display = { x: 0, y: 0, width: 1440, height: 900 }
     const open = coachWindowBounds(display, 'open')

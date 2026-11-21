@@ -17,6 +17,8 @@ export const COACH_STRIP_HEIGHT = 320
 export const COACH_PANEL_WIDTH = 420
 export const COACH_PANEL_HEIGHT = 640
 export const COACH_PANEL_MAX_HEIGHT = 720
+/** Space under the top bar, in the same DIP space as the bar. Scale does not shrink it. */
+export const COACH_BAR_GAP = 12
 export const COACH_CURL = 39
 export const COACH_CORNER = 30
 /** Fallback when a forwarded mouse leave never arrives. */
@@ -142,15 +144,16 @@ export interface CoachBounds {
  * The top edge stays put. Growth is leftward and downward.
  * Hidden mode uses the same window.
  */
-export function coachWindowBounds(display: DisplayRect, _phase: CoachPhase = 'open'): CoachBounds {
+export function coachWindowBounds(display: DisplayRect, _phase: CoachPhase = 'open', barBottom?: number): CoachBounds {
   const width = COACH_PANEL_WIDTH
-  const height = Math.min(COACH_PANEL_HEIGHT, COACH_PANEL_MAX_HEIGHT, Math.max(120, display.height - 48))
-  return {
-    x: display.x + display.width - width,
-    y: display.y + Math.round(display.height * 0.12),
-    width,
-    height
-  }
+  const y = barBottom == null ? display.y + Math.round(display.height * 0.12) : barBottom + COACH_BAR_GAP
+  const room = display.y + display.height - y - 16
+  const height = Math.min(COACH_PANEL_HEIGHT, COACH_PANEL_MAX_HEIGHT, Math.max(120, room))
+  return { x: display.x + display.width - width, y, width, height }
+}
+
+export function rectsOverlap(a: CoachBounds, b: CoachBounds): boolean {
+  return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y
 }
 
 /** The visible card inside the fixed window. Collapsed is a strip on the right. */

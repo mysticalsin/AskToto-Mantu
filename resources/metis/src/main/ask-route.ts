@@ -11,7 +11,8 @@
  */
 import { CLI_PROVIDER_IDS } from '@shared/ask-routing'
 import { askCapabilityOf, routeCapability, type CostClass } from '@shared/capability-router'
-import { interactiveSurfaceModel } from '@shared/interactive-surface-model'
+import { cliFailureKind, interactiveSurfaceModel, type InteractiveRoute, type InteractiveRouteInput } from '@shared/interactive-surface-model'
+import { PORTAL_CF_DEEPSEEK_FLASH, PORTAL_CF_DEEPSEEK_PRO } from '@shared/ask-routing'
 import type { AskStart, Settings } from '@shared/ipc'
 import type { ModelPolicyDocument } from '@shared/model-policy'
 import type { ModelTier } from '@shared/providers'
@@ -45,8 +46,14 @@ export interface AskPlan {
   localPrimaryEligible: boolean
   /** Why the request must not run, in words for the user; null when it may. */
   unavailable: string | null
-  /** Coach and top bar: Haiku or Sonnet. Null for recap, summary, and other modes. */
+  /** Coach and top bar: chosen model id. Null for recap and other modes. */
   lockedModel: string | null
+  /** Provider for that model. Null when the surface is not locked. */
+  surfaceProvider: string | null
+  /** Inputs needed to retry once if the CLI fails. */
+  surfaceInput: InteractiveRouteInput | null
+  /** Set after one CLI-to-API retry so it cannot loop. */
+  surfaceRetried?: boolean
 }
 
 /** An organisation list that names the on-device model and nothing else is local-only. */
@@ -54,25 +61,60 @@ export function isLocalOnlyOrg(orgAllowed: readonly string[] | null): boolean {
   return orgAllowed !== null && orgAllowed.length > 0 && orgAllowed.every((p) => p === 'local')
 }
 
+function surfaceInput(s: AskPlanInput['settings'], req: AskPlanInput['req'], tier: 'base' | 'think' | 'deep'): InteractiveRouteInput | null {
+  if (s.provider !== 'cloudflare' && s.cliConnected?.['claude-cli'] !== true) return null
+  const company = s.provider === 'cloudflare'
+  return {
+    extraHardThinking: s.extraHardThinking === true,
+    cliConnected: s.cliConnected?.['claude-cli'] === true,
+    cliFailure: null,
+    hasAnthropicKey: false,
+    companyProvider: company ? 'cloudflare' : null,
+    companyModels: company ? { regular: PORTAL_CF_DEEPSEEK_FLASH, heavier: PORTAL_CF_DEEPSEEK_PRO } : null,
+    tier,
+    mode: req.mode,
+    prompt: req.prompt
+  }
+}
+
+/** One CLI failure retries the same tier on the API or the company provider. */
+export function retrySurfaceAfterCli(input: InteractiveRouteInput | null, message: string): InteractiveRoute | null {
+  if (!input) return null
+  const failure = cliFailureKind(message)
+  if (!failure) return null
+  const next = interactiveSurfaceModel({ ...input, cliFailure: failure })
+  return next.ok && next.provider !== 'claude-cli' ? next : null
+}
+
 export function planAsk(input: AskPlanInput): AskPlan {
   const { req, settings: s, allowed } = input
-  const coachLock = req.mode === 'suggest' ? interactiveSurfaceModel(s.extraHardThinking === true) : null
-  const barLock =
-    req.mode === 'answer' || req.mode === 'vision' ? interactiveSurfaceModel(s.extraHardThinking === true) : null
+  const requestedTier = routeTier(req, s.thinkingMode)
+  const seat = surfaceInput(s, req, requestedTier)
+  const coachLock = req.mode === 'suggest' && seat ? interactiveSurfaceModel(seat) : null
+  const barLock = (req.mode === 'answer' || req.mode === 'vision') && seat ? interactiveSurfaceModel(seat) : null
   const surface = coachLock ?? barLock
   const lockedModel = surface?.ok === true ? surface.model : null
+  const surfaceProvider = surface?.ok === true ? surface.provider : null
   const lockedError = surface && surface.ok === false ? surface.error : null
-  const requestedTier = routeTier(req, s.thinkingMode)
   const capability = askCapabilityOf(req)
   if (lockedError) {
-    return { tier: requestedTier, localPrimaryEligible: false, unavailable: lockedError, lockedModel: null }
+    return {
+      tier: requestedTier,
+      localPrimaryEligible: false,
+      unavailable: lockedError,
+      lockedModel: null,
+      surfaceProvider: null,
+      surfaceInput: seat
+    }
   }
   if (!capability) {
     return {
       tier: requestedTier,
       localPrimaryEligible: localPrimaryEligibleFor(req, s, requestedTier, allowed),
       unavailable: null,
-      lockedModel
+      lockedModel,
+      surfaceProvider,
+      surfaceInput: seat
     }
   }
   const costCeiling: CostClass | null = s.thinkingMode === 'never' ? 'low' : null
@@ -97,8 +139,22 @@ export function planAsk(input: AskPlanInput): AskPlan {
   }
   if (decision.kind === 'unavailable') {
     count('router_unavailable')
-    return { tier: requestedTier, localPrimaryEligible: false, unavailable: decision.message, lockedModel: null }
+    return {
+      tier: requestedTier,
+      localPrimaryEligible: false,
+      unavailable: decision.message,
+      lockedModel: null,
+      surfaceProvider: null,
+      surfaceInput: null
+    }
   }
   count(decision.localFirst ? 'router_local_first' : 'router_cloud_first')
-  return { tier: decision.tier, localPrimaryEligible: decision.localFirst, unavailable: null, lockedModel }
+  return {
+    tier: decision.tier,
+    localPrimaryEligible: decision.localFirst,
+    unavailable: null,
+    lockedModel,
+    surfaceProvider,
+    surfaceInput: seat
+  }
 }

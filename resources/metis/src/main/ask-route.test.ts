@@ -80,7 +80,9 @@ describe('legacy parity: the router changes nothing for an ordinary ask', () => 
       tier: routeTier(req, 'auto'),
       localPrimaryEligible: true,
       unavailable: null,
-      lockedModel: null
+      lockedModel: null,
+      surfaceProvider: null,
+      surfaceInput: null
     })
     expect(counts).toEqual([])
   })
@@ -108,8 +110,8 @@ describe('coach and top bar share one model', () => {
       req: ask({ mode: 'suggest', prompt: hard }),
       settings: settings({ thinkingMode: 'always', extraHardThinking: false })
     })
-    expect(answer.plan.lockedModel).toBe('claude-haiku-4-5-20251001')
-    expect(coach.plan.lockedModel).toBe('claude-haiku-4-5-20251001')
+    expect(answer.plan.lockedModel).toBeNull()
+    expect(coach.plan.lockedModel).toBeNull()
     expect(answer.plan.unavailable).toBeNull()
   })
 
@@ -122,8 +124,8 @@ describe('coach and top bar share one model', () => {
       req: ask({ mode: 'vision', prompt: hard }),
       settings: settings({ extraHardThinking: true })
     })
-    expect(answer.plan.lockedModel).toBe('claude-sonnet-4-6')
-    expect(coach.plan.lockedModel).toBe('claude-sonnet-4-6')
+    expect(answer.plan.lockedModel).toBeNull()
+    expect(coach.plan.lockedModel).toBeNull()
   })
 })
 

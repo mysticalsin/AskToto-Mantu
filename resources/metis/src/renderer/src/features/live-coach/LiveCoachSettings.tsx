@@ -7,9 +7,18 @@ import { ManagedChip } from '../../ui/ManagedChip'
 import { ToggleRow } from '../../ui/Toggle'
 import { registerCoachSettings, type CoachSettingsProps } from '../settings/coach-settings-slot'
 
-/** The model the live coach and the top bar share. Haiku, or Sonnet when extra hard thinking is on. */
+/** The model the live coach and the top bar share for this seat. */
 export function cloudCoachModel(settings: PublicSettings): string {
-  const picked = interactiveSurfaceModel(settings.extraHardThinking)
+  const picked = interactiveSurfaceModel({
+    extraHardThinking: settings.extraHardThinking,
+    cliConnected: settings.cliConnected?.['claude-cli'] === true,
+    companyProvider: settings.provider === 'cloudflare' ? 'cloudflare' : null,
+    companyModels:
+      settings.provider === 'cloudflare'
+        ? { regular: '@cf/deepseek-ai/deepseek-v4-flash-0731', heavier: '@cf/deepseek-ai/deepseek-v4-pro-0813' }
+        : null,
+    prompt: ''
+  })
   return picked.ok ? picked.model : picked.error
 }
 
@@ -20,7 +29,7 @@ export function LiveCoachSettings({ settings, patch }: CoachSettingsProps): JSX.
     <div className="flex flex-col gap-2">
       <ToggleRow
         label="Extra hard thinking"
-        desc="Uses Sonnet for the coach and top bar. Slower, deeper answers."
+        desc="Uses a stronger model for the coach and top bar. Slower, deeper answers."
         on={settings.extraHardThinking}
         onChange={(v) => patch({ extraHardThinking: v })}
         disabled={settings.managedKeys.includes('extraHardThinking')}

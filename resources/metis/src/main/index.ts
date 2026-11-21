@@ -979,7 +979,7 @@ import {
   type ProviderId,
   type ProviderDef
 } from '@shared/providers'
-import { askMetrics, planAsk } from './ask-route'
+import { askMetrics, planAsk, retrySurfaceAfterCli } from './ask-route'
 import { HedgeRace, HEDGE_DELAY_MS, HEDGE_DELAY_SUGGEST_MS, type HedgeLeg } from './llm/hedge'
 import { ThinkStripper } from './llm/think-strip'
 import { redactSecrets } from '@shared/redact'
@@ -7528,6 +7528,7 @@ function registerIpc(): void {
       // refuses (with copy) what nothing may serve. Hedge, failover order and Private View read its result unchanged.
       const orgAllowed = getAllowedProviders()
       const route = planAsk({ req, settings: s, allowed, orgAllowed, policy: getActiveModelPolicy(s) })
+      if (route.surfaceProvider && route.lockedModel) auditLog('ask.route', { provider: route.surfaceProvider, model: route.lockedModel, tier: route.tier })
       if (route.unavailable) return askTurns.fail(req.id, route.unavailable)
 
       // Screen-vision capability. Static per provider, EXCEPT Dust: its ability to read a screenshot depends
@@ -8084,9 +8085,15 @@ function registerIpc(): void {
             else streams.set(req.id, { abort: () => clearTimeout(timer) })
             return
           }
-          // Retries exhausted or non-transient: fall over to another provider (pre-token only). When the
-          // just-failed provider ran OUT (credit/tokens/usage-cap), prefer a free-tier backup or local.
           const preferFree = exhaustion != null && s.resilience.preferFreeOnExhaustion
+          const cliNext = !gotToken && provider === 'claude-cli' ? retrySurfaceAfterCli(route.surfaceInput, message) : null
+          if (cliNext?.ok && !route.surfaceRetried) {
+            route.surfaceRetried = true
+            route.lockedModel = cliNext.model
+            auditLog('ask.route', { provider: cliNext.provider, model: cliNext.model, tier: cliNext.tier, fallback: 'cli' })
+            attempt(cliNext.provider as ProviderId, attempted.concat(provider), 0, race)
+            return
+          }
           if (!gotToken && provider !== 'local' && failover(attempted.concat(provider), preferFree, race)) return
           // Replace raw client transport strings ("Unexpected network error from DustAPI: fetch failed")
           // with a clean message; keep the Dust-auth one-click reconnect path; else pass the message.
@@ -8329,8 +8336,8 @@ function registerIpc(): void {
       // evaluates localPrimaryEligibleFor (routingMode-aware) at the tier the request really runs at.
       const localPrimaryEligible = route.localPrimaryEligible
       const localVisionRequired = localVisionPrivacyRequired(req, s)
-      const primary = route.lockedModel
-        ? 'anthropic'
+      const primary = route.surfaceProvider
+        ? (route.surfaceProvider as ProviderId)
         : pickPrimaryProvider(req.providerOverride, localPrimaryEligible, cliPrimary, routedActive, localVisionRequired)
       // MQA-003: when the primary's credentials were just rejected — OR its live budget is nearly spent
       // (resilience.budgetPreempt) — start at the next eligible provider instead of re-paying its round trip
@@ -8340,18 +8347,11 @@ function registerIpc(): void {
       const primaryUnavailable = isCoolingDown(primary) || (s.resilience.budgetPreempt && isBudgetExhausted(primary))
       const skipDeadPrimary = primaryUnavailable ? pickFailover([primary]) : null
 
-      // F3 hedge: a fresh, base-tier interactive ask (answer/vision/suggest) races a backup provider
-      // against the primary if the primary hasn't produced a token within HEDGE_DELAY_MS — see
-      // main/llm/hedge.ts's HedgeRace for the full contract. Scoped to a genuinely fresh first attempt
-      // (never a preempted-primary substitution) and to requests that could actually fail over at all
-      // (a pinned Dust-agent ask has nothing valid to race against).
       const hedgeEligible =
         !route.lockedModel &&
         s.resilience.hedge &&
         !skipDeadPrimary &&
-        // MQA-147: never race a LOCAL primary. The hedge leg is a fresh dispatch, not a failover out of the
-        // local leg, so neither `provider !== 'local'` failover guard ever sees it — a screenshot the user
-        // pinned to on-device (localVisionPrivacyRequired) was POSTed to a keyed cloud provider 3s in, and a
+        // MQA-147: never race a LOCAL primary. A screenshot pinned to on-device was posted to a keyed cloud provider, and a
         // local no-output silently uploaded the request instead of surfacing. This one conjunct subsumes the
         // vision pin (pickPrimaryProvider returns 'local' whenever it is set) and closes the same hole for an
         // in-scope local suggest. Without a race, the local leg's own terminals run un-suppressed, so the
