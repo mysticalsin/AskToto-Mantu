@@ -415,6 +415,12 @@ describe('restored disclosures (review fixes)', () => {
     expect(render('personalize')).toContain('How Métis rests')
   })
 
+  it('the graph Auto engine option no longer promises a fallback to a stored key', () => {
+    expect(brain).toContain('Graphify engine')
+    expect(brain).toContain('Auto · Claude Code on this device')
+    expect(brain).not.toContain('Auto · Claude Code, then your Claude or OpenAI key')
+  })
+
   it('Batch toggle says it only batches extra extracts between the fixed slots', () => {
     expect(brain).toContain('Extra batch extracts between slots')
     expect(brain).not.toContain('Batch index (1')

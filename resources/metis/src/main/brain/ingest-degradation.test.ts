@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { app } from 'electron'
 import { PROVIDER_IDS } from '@shared/providers'
 import type { StreamHandlers, StreamOptions, StreamHandle } from '../llm/shared'
-import { clearApiKey, getSettings, setApiKey, setSettings } from '../store'
+import { clearApiKey, getSettings, setSettings } from '../store'
 import {
   brainBackfillProgress,
   reconcileMeetingsInBackground,
@@ -23,11 +23,6 @@ import { installSpeechReadPolicy } from './__fixtures__/speech-read-policy'
 vi.mock('./opportunity-pass', () => ({ runOpportunityPass: async (_port: unknown, extraction: unknown) => extraction }))
 
 vi.mock('electron')
-// These scenarios drive the extraction walk through a keyed provider; the key policy has its own tests.
-vi.mock('../company-key-policy', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  personalKeyAllowed: () => true
-}))
 
 const createStreamMock = vi.hoisted(() => vi.fn())
 vi.mock('../llm', () => ({ createStream: createStreamMock }))
@@ -151,14 +146,13 @@ describe('brain ingest — provider-degradation paths', () => {
 
   it('MQA-022: fails over to the next provider when one rejects the credential with no HTTP status in the message', async () => {
     writeFileSync(join(meetingsFolder, 'expired-token.md'), '---\ndate: 2026-02-01\n---\nAcme renewal call.', 'utf8')
-    allowProviders(['anthropic', 'openai'])
-    setApiKey('anthropic', 'fake-anthropic-key')
-    setApiKey('openai', 'fake-openai-key')
+    allowProviders(['claude-cli', 'codex-cli'])
+    setSettings({ cliConnected: { 'claude-cli': true, 'codex-cli': true } })
     // Verbatim Dust phrasing (pinned in llm/dust.test.ts): an expired OAuth token surfaces as prose with
     // no status code, because dust.ts passes only `.message` and the 401 is discarded before ingest sees
     // it. The old digit-shaped gate read this as PERMANENT and threw instead of hopping.
     createStreamMock.mockImplementation((opts: StreamOptions & { handlers: StreamHandlers }) =>
-      opts.providerId === 'anthropic'
+      opts.providerId === 'claude-cli'
         ? respondError('The user request does not have a valid authenticated credential.')(opts)
         : respondJson()(opts)
     )
@@ -167,24 +161,24 @@ describe('brain ingest — provider-degradation paths', () => {
     await waitForIdle()
 
     expect(readIndex(getSettings()).ingested['expired-token.md']?.ok).toBe(true)
-    expect(createStreamMock.mock.calls.map((c) => c[0].providerId)).toEqual(['anthropic', 'openai'])
+    expect(createStreamMock.mock.calls.map((c) => c[0].providerId)).toEqual(['claude-cli', 'codex-cli'])
   })
 
   it('MQA-022: still refuses to fail over on a deliberate cancel', async () => {
     writeFileSync(join(meetingsFolder, 'cancelled.md'), '---\ndate: 2026-02-02\n---\nAcme call.', 'utf8')
-    allowProviders(['anthropic', 'local'])
-    setApiKey('anthropic', 'fake-anthropic-key')
+    allowProviders(['claude-cli', 'codex-cli'])
+    setSettings({ cliConnected: { 'claude-cli': true, 'codex-cli': true } })
     createStreamMock.mockImplementation((opts: StreamOptions & { handlers: StreamHandlers }) =>
-      opts.providerId === 'anthropic' ? respondError('The request was aborted.')(opts) : respondJson()(opts)
+      opts.providerId === 'claude-cli' ? respondError('The request was aborted.')(opts) : respondJson()(opts)
     )
 
     expect(await startBackfill()).toEqual({ queued: 1 })
     await waitForIdle()
 
-    // An abort means the user is gone, not that this provider is broken — the walk must stop, so local is
-    // never contacted (2 calls = first attempt + extractMeeting's same-provider reminder retry).
+    // An abort means the user is gone, not that this provider is broken — the walk must stop, so the
+    // second CLI is never contacted (2 calls = first attempt + extractMeeting's same-provider reminder retry).
     expect(readIndex(getSettings()).ingested['cancelled.md']?.ok).toBe(false)
-    expect(createStreamMock.mock.calls.map((c) => c[0].providerId)).toEqual(['anthropic', 'anthropic'])
+    expect(createStreamMock.mock.calls.map((c) => c[0].providerId)).toEqual(['claude-cli', 'claude-cli'])
   })
 
   // ── MQA-029 ────────────────────────────────────────────────────────────────
@@ -209,10 +203,10 @@ describe('brain ingest — provider-degradation paths', () => {
 
   // ── MQA-018 ────────────────────────────────────────────────────────────────
 
-  it('MQA-018: a keyed cloud provider can rebuild the brain', async () => {
+  it('MQA-018: a connected CLI provider can rebuild the brain', async () => {
     writeFileSync(join(meetingsFolder, 'cloud.md'), '---\ndate: 2026-02-08\n---\nAcme call.', 'utf8')
-    allowProviders(['anthropic', 'local'])
-    setApiKey('anthropic', 'fake-anthropic-key')
+    allowProviders(['claude-cli', 'local'])
+    setSettings({ cliConnected: { 'claude-cli': true } })
     createStreamMock.mockImplementation(respondJson())
     expect(await startBackfill()).toEqual({ queued: 1 })
     await waitForIdle()
@@ -234,15 +228,15 @@ describe('brain ingest — provider-degradation paths', () => {
     for (const name of ['a.md', 'b.md', 'c.md', 'd.md']) {
       writeFileSync(join(meetingsFolder, name), `---\ndate: 2026-02-06\n---\nAcme call ${name}.`, 'utf8')
     }
-    allowProviders(['anthropic'])
-    setApiKey('anthropic', 'fake-anthropic-key')
+    allowProviders(['claude-cli'])
+    setSettings({ cliConnected: { 'claude-cli': true } })
     createStreamMock.mockImplementation(holdStream)
 
     expect(await startBackfill()).toEqual({ queued: 4 })
     // EXTRACT_CONCURRENCY jobs occupy the workers; the 4th waits in the queue.
     await vi.waitFor(() => expect(held).toHaveLength(3), { timeout: 10_000 })
 
-    // The user clears the dead key mid-batch (Settings → AI) intending to paste a fresh one.
+    // The provider is lost mid-batch (an admin policy change).
     allowProviders([])
     releaseHeld()
 
@@ -250,7 +244,7 @@ describe('brain ingest — provider-degradation paths', () => {
     expect(createStreamMock).toHaveBeenCalledTimes(3) // the 4th job never started
     expect(brainBackfillProgress().running).toBe(true) // ...and the progress bar says otherwise
 
-    allowProviders(['anthropic']) // the fresh key is pasted
+    allowProviders(['claude-cli']) // the provider is allowed again
   }
 
   it('MQA-023: Retry index revives a backfill stalled by a mid-batch provider loss', async () => {
@@ -290,13 +284,13 @@ describe('brain ingest — provider-degradation paths', () => {
   describe('on-device extraction asks for constrained JSON decoding (MQA-100)', () => {
     it('does NOT send it to a cloud provider — never risk a working path to fix one that is not broken', async () => {
       writeFileSync(join(meetingsFolder, 'grammar-cloud.md'), '---\ndate: 2026-01-11\n---\nAcme call.', 'utf8')
-      setApiKey('anthropic', 'fake-anthropic-key')
+      setSettings({ cliConnected: { 'claude-cli': true } })
       createStreamMock.mockImplementation(respondJson())
 
       expect(await startBackfill()).toEqual({ queued: 1 })
       await waitForIdle()
 
-      const cloudCall = createStreamMock.mock.calls.find((c) => c[0].providerId === 'anthropic')
+      const cloudCall = createStreamMock.mock.calls.find((c) => c[0].providerId === 'claude-cli')
       expect(cloudCall, 'expected a cloud extraction call').toBeTruthy()
       expect(cloudCall![0].responseFormat).toBeUndefined()
     })

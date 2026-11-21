@@ -1,6 +1,6 @@
 import { contextRecord, neutralizeDelimiters, quoteAsData } from '@shared/context-authority'
 import type { AskStart } from '@shared/ipc'
-import type { ProviderKind, ProviderId } from '@shared/providers'
+import type { ModelTier, ProviderKind, ProviderId } from '@shared/providers'
 import type { StreamCacheUsage } from '@shared/operator'
 import { AUTO_CLARITY_DIRECTIVE, autoClarityDropCaveman } from '@shared/caveman-ask'
 
@@ -49,6 +49,8 @@ export interface StreamOptions {
   /** Revalidate main-owned request context before provider transports perform an internal retry/replay. */
   beforeProviderAttempt?: () => void | Promise<void>
   model: string
+  /** Routed model tier. The Operator hop sends it so a think or deep ask is not served the fast model. */
+  tier?: ModelTier
   temperature: number
   /** Per-tier/mode idle-timeout budget in ms (abort if no token arrives within it). Defaults to 120s. */
   idleMs?: number

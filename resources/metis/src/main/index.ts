@@ -50,6 +50,7 @@ import {
 import { captureActiveForWindowRestart as captureActiveForWindowRestartState } from './lifecycle/window-restart'
 import { InputSessionLifecycleController } from './lifecycle/input-session-lifecycle-controller'
 import { operatorVisionModel } from '@shared/operator-vision'
+import { COMPANY_AI_OFFLINE, companyExhaustionCopy, companyFailureSkips } from '@shared/company-ai-copy'
 import { createMainTranscriptSaveReceipts, type TranscriptSaveSideEffect } from './features/meetings/main-save-receipts'
 import { installInputMicPermissionHandlers } from './input-mic-permissions'
 import { MeetingMicCaptureAuthority } from './meeting-mic-capture-authority'
@@ -91,7 +92,6 @@ import {
   type ShortcutFailure,
   type PublicSettings,
   type Settings,
-  type AskStart,
   type ImportAssetsProgress,
   type ListeningStatePayload,
   type ScreenContextResult,
@@ -578,12 +578,9 @@ import { homeHandlesActivate, openHome, syncHomeAfterSettings } from './features
 import {
   writeIndex as writeBrainIndex,
   writeGraph as writeBrainGraph,
-  readPerson as readBrainPerson,
   writePerson as writeBrainPerson,
-  readAccount as readBrainAccount,
   writeAccount as writeBrainAccount,
-  writeDeal as writeBrainDeal,
-  listEntities as listBrainEntities
+  writeDeal as writeBrainDeal
 } from './brain/store'
 import { areBrainContextSourcesCurrent, buildBrainContextWithSources } from './brain/context'
 import { contextWaitCapMs, createBrainContextDispatch, raceContextWait } from './brain/context-dispatch'
@@ -761,7 +758,6 @@ import {
   whisperImportTranscribe,
   stopWhisperHost
 } from './whisper-import'
-import { buildPolishPrompt, parsePolishResponse, polishBatches, type PolishLine } from './polish'
 import { detectLanguage as detectTextLanguage } from '@shared/lang-id'
 import { assertBrokerSpeechSettingsPatch } from '@shared/broker-speech-settings'
 import { SpeechCaptureGrantRegistry } from './capture-permissions/speech-capture-grant'
@@ -828,8 +824,8 @@ import {
   noteScreenCaptureOutcome,
   windowsScreenStatus
 } from './platform-perms'
-import { collectVisionStream, runScreenCaptureCheck } from './screen-capture-check'
-import { VISION_CHECK_PROMPT, VISION_CHECK_SYSTEM } from '@shared/screen-capture-check'
+import { runScreenCaptureCheck } from './screen-capture-check'
+import { askVisionForScreenCheck } from './screen-check-ask'
 import { visionCheckContextFromSettings } from './screen-check-context'
 import {
   listMeetingsNeedingRecap,
@@ -917,7 +913,7 @@ import {
   PLANE_MCP_PAT_ENDPOINT
 } from './mcp/planeOAuth'
 import { scheduleRebuild, purgeGraphArtifacts, acquireGraphBuildFence } from './graphify'
-import { SaveMeetingSchema, SaveNoteSchema, stripProvisionalLines, type TranscriptLine } from '@shared/ipc'
+import { SaveMeetingSchema, SaveNoteSchema, stripProvisionalLines } from '@shared/ipc'
 import {
   PROVIDERS,
   PROVIDER_IDS,
@@ -1916,145 +1912,13 @@ function detectImportLanguage(text: string): string | null {
   return detectTextLanguage(text).lang ?? null
 }
 
-/**
- * MQA-235: the Plaud-style polish pass over a finished import's lines — stutter/punctuation cleanup,
- * never a paraphrase, per-line, order-preserving (src/main/polish.ts owns the prompt + strict parsing).
- *
- * Redaction rule, decided not defaulted: with `redactSensitive` ON, a cloud polish would ship the raw
- * transcript off-device, and redacting first would write REDACTED text into the saved transcript (the
- * polish output replaces the lines — unlike the recap, which only derives from them). So under
- * redaction the pass runs on-device or not at all. Fail-open everywhere: any fault keeps the raw lines.
- */
-async function runImportPolish(lines: TranscriptLine[]): Promise<TranscriptLine[]> {
-  const settings = getSettings()
-  const allowed = narrowAllowedForCapability(settings, getAllowedProviders(), 'recap', [...CLI_PROVIDER_IDS])
-  const cloudReady =
-    (!allowed || allowed.includes(settings.provider)) &&
-    (PROVIDERS[settings.provider]?.kind === 'cli'
-      ? !!settings.cliConnected[settings.provider]
-      : getApiKey(settings.provider).length > 0) &&
-    (!requiresUserBaseUrl(settings.provider) || !!providerBaseUrl(settings.provider, settings))
-  const candidates: ProviderId[] = settings.redactSensitive ? [] : cloudReady ? [settings.provider] : []
-  if (!candidates.length) return lines
-
-  const out = [...lines]
-  const asPolish = (l: TranscriptLine): PolishLine => ({
-    speaker: l.name || l.speaker,
-    t: new Date(l.t).toISOString().slice(11, 19),
-    text: l.text
-  })
-  // polishBatches slices are contiguous and ordered — track the running offset directly.
-  let offset = 0
-  // MQA-239: the org's known people/account names, so the polish can correct near-miss transcriptions
-  // ("Coer" -> "Cohere") — the decode-time alternative was spiked and rejected (it splices names into
-  // unrelated speech; see polish.ts). Capped small on purpose: a kitchen-sink list dilutes the rule.
-  const entityNames = (() => {
-    try {
-      const s2 = getSettings()
-      const people = listBrainEntities(s2, 'person').map((slug) => readBrainPerson(s2, slug)?.name)
-      const accounts = listBrainEntities(s2, 'account').map((slug) => readBrainAccount(s2, slug)?.name)
-      return Array.from(new Set([...people, ...accounts].filter((n): n is string => !!n))).slice(0, 60)
-    } catch {
-      return []
-    }
-  })()
-  // Batches of 8, not the module default 24: live runs showed a 24-line French batch's JSON answer
-  // (3000+ chars) frequently arrives truncated/malformed, and strict parsing rightly rejects it.
-  // Short outputs parse; a batch that still fails is split in half and each half retried once, and
-  // ONLY the finally-unparseable slice keeps its raw lines — one bad batch no longer costs the meeting.
-  const polishOne = async (batch: PolishLine[]): Promise<string[] | null> => {
-    const prompt = buildPolishPrompt(batch, entityNames)
-    for (const provider of candidates) {
-      const def = PROVIDERS[provider]
-      const preManagedModel = applyInteractiveGuardrail(
-        provider,
-        'base',
-        resolveModelTier(
-          provider,
-          settings.providerModels,
-          settings.providerModelsThinking,
-          'base',
-          settings.providerModelsDeep
-        ) || def.defaultModel
-      )
-      const model =
-        def.kind !== 'cli' ? resolveManagedModel(settings, 'recap', provider, preManagedModel) : preManagedModel
-      try {
-        const raw = await new Promise<string>((resolvePolish, rejectPolish) => {
-          let text = ''
-          createStream({
-            providerId: provider,
-            kind: def.kind,
-            apiKey: getApiKey(provider),
-            baseURL: providerBaseUrl(provider, settings),
-            workspaceId: settings.dustWorkspaceId,
-            model,
-            temperature: 0,
-            idleMs: 120_000,
-            freshConversation: true,
-            system:
-              'You clean up raw speech-to-text transcript lines. Follow the instructions in the user message exactly and output only the JSON array.',
-            // mode 'answer', deliberately: 'summary' makes userText() build a summarize-the-transcript
-            // scaffold and DISCARD the prompt — both candidates answered an empty summary request
-            // (cloudflare: "[", local: '["Summarize it as instructed."]'). 'answer' passes the prompt
-            // through verbatim, which is the whole job here.
-            req: { id: `import-polish-${Date.now()}`, mode: 'answer', prompt, history: [] },
-            handlers: {
-              onDelta: (delta) => {
-                text += delta
-              },
-              onDone: () => resolvePolish(text),
-              onError: (error) => rejectPolish(new Error(String(error)))
-            }
-          })
-        })
-        const cleaned = parsePolishResponse(raw, batch.length)
-        if (cleaned) return cleaned
-        mainLog.warn(
-          `[polish] ${provider} answered but the response did not parse (len ${raw.length}): ${raw.slice(0, 160)}`
-        )
-      } catch (e) {
-        mainLog.warn(`[polish] ${provider} failed: ${e instanceof Error ? e.message : String(e)}`)
-      }
-    }
-    return null
-  }
-  const applyCleaned = (cleaned: string[], at: number, count: number): void => {
-    for (let i = 0; i < count; i++) {
-      const next = cleaned[i]?.trim()
-      if (next) out[at + i] = { ...out[at + i], text: next }
-    }
-  }
-  for (const batch of polishBatches(lines.map(asPolish), 8)) {
-    const cleaned = await polishOne(batch)
-    if (cleaned) {
-      applyCleaned(cleaned, offset, batch.length)
-    } else if (batch.length > 1) {
-      const mid = Math.ceil(batch.length / 2)
-      const first = await polishOne(batch.slice(0, mid))
-      if (first) applyCleaned(first, offset, mid)
-      const second = await polishOne(batch.slice(mid))
-      if (second) applyCleaned(second, offset + mid, batch.length - mid)
-      if (!first || !second) mainLog.warn('[polish] a split batch still failed — its lines stay raw')
-    } else {
-      mainLog.warn('[polish] single-line batch unparseable — line stays raw')
-    }
-    offset += batch.length
-  }
-  auditLog('transcript.imported', { polished: true, lines: out.length })
-  return out
-}
-
 const transcriptProviderDeps = () => ({
   getSettings,
-  getApiKey,
   getAllowedProviders,
   operatorFundedProviders,
   operatorAskTransport,
-  providerBaseUrl,
   redactSecrets,
   createStream,
-  refreshDustAuth: makeRefreshDustAuth,
   logWarn: (message: string) => mainLog.warn(message),
   getPolicy: () => getActiveModelPolicy(getSettings())
 })
@@ -4612,64 +4476,6 @@ function prewarmCapture(): void {
   })
 }
 
-/** Isolated vision ask for the Settings self-check. Never askStart, never overlay chat, never a teammate push. */
-function askVisionForScreenCheck(backend: 'local' | 'api', image: string): Promise<{ text: string; label: string }> {
-  const s = getSettings()
-  const req: AskStart = {
-    id: `screen-check-${Date.now()}`,
-    mode: 'vision',
-    prompt: VISION_CHECK_PROMPT,
-    image,
-    history: []
-  }
-  if (backend === 'local') return Promise.reject(new Error('No on-device model is available.'))
-  const provider = s.provider
-  if (provider === 'local') {
-    return Promise.reject(new Error('No API provider is selected.'))
-  }
-  const def = PROVIDERS[provider]
-  const key = def.kind === 'cli' ? '' : getApiKey(provider)
-  const allowed = narrowAllowedForCapability(s, getAllowedProviders(), 'askChat', [...CLI_PROVIDER_IDS, 'local'])
-  if (allowed && !allowed.includes(provider)) {
-    return Promise.reject(new Error('The selected provider is not allowed by the fleet model policy.'))
-  }
-  const preManagedModel =
-    provider === 'dust'
-      ? (s.providerModels['dust'] || '').trim() || def.defaultModel
-      : applyInteractiveGuardrail(
-          provider,
-          'base',
-          resolveModelTier(provider, s.providerModels, s.providerModelsThinking, 'base', s.providerModelsDeep) ||
-            def.fastModel
-        )
-  const model =
-    def.kind === 'cli'
-      ? preManagedModel
-      : holdTierClass(provider, 'base', preManagedModel, resolveManagedModel(s, 'askChat', provider, preManagedModel))
-  return collectVisionStream((handlers) =>
-    createStream({
-      providerId: provider,
-      kind: def.kind,
-      apiKey: key,
-      baseURL: providerBaseUrl(provider, s),
-      workspaceId: s.dustWorkspaceId,
-      refreshDustAuth: provider === 'dust' ? makeRefreshDustAuth(s) : undefined,
-      model,
-      temperature: 0,
-      idleMs: 45_000,
-      maxOutputTokens: 80,
-      freshConversation: true,
-      system: VISION_CHECK_SYSTEM,
-      req,
-      handlers: {
-        onDelta: handlers.onDelta,
-        onDone: () => handlers.onDone(),
-        onError: handlers.onError
-      }
-    })
-  ).then((text) => ({ text, label: def.label }))
-}
-
 // --- Background screen preprocessing (M13) ---------------------------------------------------------------
 // On-device pre-analysis of the screen on window/content change, so a "what's on my screen" ask answers from
 // a pre-computed description instead of a cold capture + image round trip. All the privacy/cost guardrails
@@ -5479,7 +5285,7 @@ function registerIpc(): void {
         const shot = await getScreenshot('screen-check')
         return { image: shot.image }
       },
-      askVision: askVisionForScreenCheck,
+      askVision: (backend, image) => askVisionForScreenCheck(backend, image, transcriptProviderDeps()),
       context: visionCheckContextFromSettings()
     })
     auditLog('capture.check', {
@@ -7728,51 +7534,54 @@ function registerIpc(): void {
             else streams.set(req.id, { abort: () => clearTimeout(timer) })
             return
           }
-          // Retries exhausted or non-transient: fall over to another provider (pre-token only). When the
-          // just-failed provider ran OUT (credit/tokens/usage-cap), prefer a free-tier backup.
+          // Retries exhausted or non-transient: fall over to another provider (pre-token only), preferring a free tier
+          // when the failed one ran OUT. After a company outage or spent allowance, other funded providers are skipped.
           const preferFree = exhaustion != null && s.resilience.preferFreeOnExhaustion
-          if (!gotToken && failover(attempted.concat(provider), preferFree, race)) return
+          const tried = attempted.concat(provider, companyFailureSkips(message, operatorFundedProviders(), getApiKey))
+          if (!gotToken && failover(tried, preferFree, race)) return
           // Replace raw client transport strings ("Unexpected network error from DustAPI: fetch failed")
           // with a clean message; keep the Dust-auth one-click reconnect path; else pass the message.
-          // Reaching here means failover found NO backup — so an exhaustion message names the limit and
-          // the fix (add a provider / add credit / wait for the reset) instead of a misleading
-          // "Connection issue" (the old bug: a 429 was reported as a network fault) or a raw provider
-          // string like "Claude AI usage limit reached|1754160000".
-          const friendly = exhaustion
-            ? exhaustion.kind === 'rate-limit'
-              ? `${def.label} is rate-limited right now and no backup is configured. Add another provider in Settings → AI, or wait a moment and try again.`
-              : exhaustion.kind === 'usage-cap'
-                ? `${def.label} hit its usage limit${
-                    exhaustion.resetAt ? ` (${formatResetPhrase(exhaustion.resetAt)})` : ''
-                  }. Add another provider in Settings → AI to keep going.`
-                : `${def.label} is out of credit. Add credit or switch providers in Settings → AI.`
-            : // A gateway between Métis and the model can fail for a reason only its OPERATOR can
-              // clear — a dead account token, a half-deployed Worker. Those arrive as a 502/503, which
-              // matches isTransient below, so without this branch the user is told to check their
-              // network while the real cause is a secret on the proxy. The proxy marks exactly those
-              // (and deliberately NOT its transient upstream blips, which SHOULD retry), so the marker
-              // is the signal that this sentence is already the actionable one — pass it through
-              // rather than replacing it. Ahead of isTransient because 502 matches both.
-              isProxyOperatorFault(message)
-              ? stripProxyFaultMarker(message)
-              : isTransient(message)
-                ? "Connection issue — couldn't reach the provider after retrying. Check your network and try again."
-                : // MQA-101: use dust.ts's maintained matcher, not a second copy of the phrasing regex —
-                  // the inline copy missed the current "authenticated credential" wording, so a dead Dust
-                  // session surfaced its raw 401 instead of this reconnect prompt.
-                  provider === 'dust' && isDustAuthError({ message })
-                  ? 'Your Dust session expired and could not refresh automatically. Open Settings and reconnect Dust once.'
-                  : // MQA-062: a CLI provider has no API key to "re-enter" — sending the user to Settings →
-                    // AI for a key that does not exist is an actively wrong remedy. Name the real fix: sign
-                    // the CLI back in and reconnect it (retireCli has already retired the stale flag).
-                    def.kind === 'cli' && isAuthFailure(message)
-                    ? `${def.label} is no longer signed in. Sign in to the CLI again, then reconnect it in Settings → CLI Integration.`
-                    : // MQA-005: a credential rejection used to fall through as the provider's raw string —
-                      // users saw literally "403 status code (no body)", which names neither the problem nor
-                      // the fix. Say which provider failed and where to go, matching the no-key path's copy.
-                      isAuthFailure(message)
-                      ? `${def.label} rejected your API key (it may have been revoked, expired, or disabled). Open Settings → AI to re-enter it.`
-                      : message
+          // Reaching here means failover found NO backup — so an exhaustion message names the limit and the fix (add a
+          // provider / add credit / wait for the reset) instead of a misleading "Connection issue" (the old bug: a 429
+          // was reported as a network fault) or a raw provider string like "Claude AI usage limit reached|1754160000".
+          // The company hop never says "add a provider": it has none to add (companyExhaustionCopy).
+          const friendly =
+            exhaustion && viaOperator
+              ? companyExhaustionCopy(String(message), exhaustion.resetAt)
+              : exhaustion
+                ? exhaustion.kind === 'rate-limit'
+                  ? `${def.label} is rate-limited right now and no backup is configured. Add another provider in Settings → AI, or wait a moment and try again.`
+                  : exhaustion.kind === 'usage-cap'
+                    ? `${def.label} hit its usage limit${
+                        exhaustion.resetAt ? ` (${formatResetPhrase(exhaustion.resetAt)})` : ''
+                      }. Add another provider in Settings → AI to keep going.`
+                    : `${def.label} is out of credit. Add credit or switch providers in Settings → AI.`
+                : // A gateway failure only its OPERATOR can clear (a dead account token, a half-deployed Worker)
+                  // arrives as a 502/503, which matches isTransient below. The proxy marks exactly those (not
+                  // its transient blips, which SHOULD retry), so the marker means this sentence is already
+                  // the actionable one: pass it through. Ahead of isTransient because 502 matches both.
+                  isProxyOperatorFault(message)
+                  ? stripProxyFaultMarker(message)
+                  : isTransient(message)
+                    ? viaOperator
+                      ? COMPANY_AI_OFFLINE
+                      : "Connection issue — couldn't reach the provider after retrying. Check your network and try again."
+                    : // MQA-101: use dust.ts's maintained matcher, not a second copy of the phrasing regex —
+                      // the inline copy missed the current "authenticated credential" wording, so a dead Dust
+                      // session surfaced its raw 401 instead of this reconnect prompt.
+                      provider === 'dust' && isDustAuthError({ message })
+                      ? 'Your Dust session expired and could not refresh automatically. Open Settings and reconnect Dust once.'
+                      : // MQA-062: a CLI provider has no API key to "re-enter" — sending the user to Settings →
+                        // AI for a key that does not exist is an actively wrong remedy. Name the real fix: sign
+                        // the CLI back in and reconnect it (retireCli has already retired the stale flag).
+                        def.kind === 'cli' && isAuthFailure(message)
+                        ? `${def.label} is no longer signed in. Sign in to the CLI again, then reconnect it in Settings → CLI Integration.`
+                        : // MQA-005: a credential rejection used to fall through as the provider's raw string —
+                          // users saw literally "403 status code (no body)", which names neither the problem nor
+                          // the fix. Say which provider failed and where to go, matching the no-key path's copy.
+                          isAuthFailure(message)
+                          ? `${def.label} rejected your API key (it may have been revoked, expired, or disabled). Open Settings → AI to re-enter it.`
+                          : message
           if (!race || race.gate.markDead(race.leg) === 'surface') {
             // Terminal for the whole race, so release the COMBINED abort registration too. The non-race
             // path already deleted its entry at the top of onError; without this the map kept the
@@ -7808,10 +7617,10 @@ function registerIpc(): void {
           refreshDustAuth: provider === 'dust' ? makeRefreshDustAuth(s) : undefined,
           beforeProviderAttempt: brain.refresh,
           model,
+          tier,
           temperature: s.temperature,
-          // Reasoning-by-default models (Kimi, DeepSeek V4) burn hidden tokens and stall a 15s live-suggest
-          // budget unless told otherwise — providers.ts reasoningEffortFor decides per provider AND tier;
-          // undefined for every other provider, so their request bodies stay byte-identical.
+          // Reasoning-by-default models (Kimi, DeepSeek V4) stall a 15s live-suggest budget unless told
+          // otherwise: reasoningEffortFor decides per provider AND tier, undefined (body unchanged) elsewhere.
           reasoningEffort: reasoningEffortFor(provider, tier, s.thinkingMode === 'always'),
           idleMs,
           systemParts,

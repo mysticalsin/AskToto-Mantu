@@ -161,7 +161,8 @@ describe('license-funded meeting extraction', () => {
       apiKey: '',
       viaOperator: true,
       operatorTransport: { url: 'https://operator.test', secret: 'synthetic-seat-license' },
-      model: PORTAL_CF_DEEPSEEK_PRO
+      model: PORTAL_CF_DEEPSEEK_PRO,
+      tier: 'deep'
     })
     expect(getApiKey('cloudflare')).toBe('')
   })

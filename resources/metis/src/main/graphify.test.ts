@@ -22,13 +22,35 @@ vi.mock('./store', () => ({
   getAllowedProviders: () => store.allowed
 }))
 
+// Whether Claude Code is installed on this machine is the one thing pickBackend probes (known install paths,
+// then `which claude`). Pin it, so the result never depends on the machine running the tests.
+const cli = vi.hoisted(() => ({ present: false }))
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>()
+  return {
+    ...actual,
+    existsSync: (p: string) => (/[\\/]claude(\.exe|\.cmd)?$/.test(String(p)) ? cli.present : actual.existsSync(p))
+  }
+})
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:child_process')>()
+  const execFile = (
+    _file: string,
+    _args: string[],
+    _opts: unknown,
+    done: (error: Error | null, out?: string) => void
+  ) => (cli.present ? done(null, '') : done(new Error('not found')))
+  return { ...actual, execFile }
+})
+
 import {
   computeRelated,
   windowsPythonDirs,
   graphifyRefusalReason,
   graphifySourceDir,
   pickBackend,
-  purgeGraphArtifacts
+  purgeGraphArtifacts,
+  spawnEnv
 } from './graphify'
 
 // Graph shaped like real graphify output: each concept node is owned by ONE note (its source_file),
@@ -37,7 +59,12 @@ import {
 const graph = {
   nodes: [
     { id: 'bnp_note', label: 'BNP Paribas RFP', file_type: 'document', source_file: '/notes/2026-06-01_bnp.md' },
-    { id: 'owens_note', label: 'Owens-Corning extension', file_type: 'document', source_file: '/notes/2026-06-02_owens.md' },
+    {
+      id: 'owens_note',
+      label: 'Owens-Corning extension',
+      file_type: 'document',
+      source_file: '/notes/2026-06-02_owens.md'
+    },
     { id: 'tony', label: 'Metis Maintainers', file_type: 'concept', source_file: '/notes/2026-06-01_bnp.md' },
     { id: 'cyber', label: 'Mantu cybersecurity team', file_type: 'concept', source_file: '/notes/2026-06-02_owens.md' },
     { id: 'lonely', label: 'Unrelated topic', file_type: 'concept', source_file: '/notes/2026-06-09_other.md' }
@@ -139,50 +166,64 @@ describe('graphifyRefusalReason / graphifySourceDir (Task MI-5 — graphify inhe
   })
 })
 
-// MQA-058 — Settings sells the three engines as exclusive contracts ("Claude · uses your Anthropic key"),
-// with 'auto' as the separate opt-in to the cascade. A pinned engine whose key is gone must therefore fail
-// closed: the auto-rebuild runs in the background over the WHOLE meetings folder, so falling through would
-// stream every transcript to a vendor the user never picked, silently.
-describe('pickBackend — an explicit engine pick never falls through to another vendor (MQA-058)', () => {
+// MQA-058 — the auto-rebuild runs in the background over the WHOLE meetings folder, so it must never stream every
+// transcript to a vendor the user never picked, silently. The company app takes that all the way: the only
+// extraction backend is the local Claude Code CLI, which holds its own sign-in. No stored or exported key picks a
+// vendor, whatever the engine setting says, and none is ever handed to the runner.
+describe('pickBackend — only Claude Code, never a personal key (MQA-058)', () => {
   beforeEach(() => {
     store.settings = { graphifyBackend: 'auto' } as Settings
-    store.keys = {}
-    store.allowed = null
-  })
-
-  it('backend "openai" with the OpenAI key removed yields no backend, not the stored Anthropic key', async () => {
-    store.settings = { graphifyBackend: 'openai' } as Settings
-    store.keys = { anthropic: 'sk-ant-still-here' }
-    expect(await pickBackend()).toBeNull()
-  })
-
-  it('backend "claude" with the Anthropic key removed yields no backend, not the stored OpenAI key', async () => {
-    store.settings = { graphifyBackend: 'claude' } as Settings
-    store.keys = { openai: 'sk-openai-still-here' }
-    expect(await pickBackend()).toBeNull()
-  })
-
-  it('an org allowlist that blocks the pinned vendor fails closed instead of swapping vendor', async () => {
-    store.settings = { graphifyBackend: 'claude' } as Settings
     store.keys = { anthropic: 'sk-ant', openai: 'sk-openai' }
+    store.allowed = null
+    cli.present = false
+  })
+
+  it.each([
+    'openai',
+    'claude',
+    'auto'
+  ] as const)('engine "%s" with a stored key present yields no backend when Claude Code is not installed', async (pref) => {
+    store.settings = { graphifyBackend: pref } as Settings
+    expect(await pickBackend()).toBeNull()
+  })
+
+  it.each([
+    'claude',
+    'auto'
+  ] as const)('engine "%s" picks Claude Code with no key when it is installed', async (pref) => {
+    store.settings = { graphifyBackend: pref } as Settings
+    cli.present = true
+    expect(await pickBackend()).toEqual({ backend: 'claude-cli' })
+  })
+
+  it('engine "openai" is the user choice of another vendor: it yields no backend even when Claude Code is installed', async () => {
+    store.settings = { graphifyBackend: 'openai' } as Settings
+    cli.present = true
+    expect(await pickBackend()).toBeNull()
+  })
+
+  it('an org allowlist that omits claude-cli fails closed even when Claude Code is installed', async () => {
+    cli.present = true
     store.allowed = ['openai']
     expect(await pickBackend()).toBeNull()
   })
-
-  it('still honors an explicit pick whose key is present', async () => {
-    store.settings = { graphifyBackend: 'openai' } as Settings
-    store.keys = { anthropic: 'sk-ant', openai: 'sk-openai' }
-    expect(await pickBackend()).toEqual({ backend: 'openai', apiKey: 'sk-openai' })
-  })
-
-  it('"auto" still cascades to a stored key (claude-cli off the allowlist here, so no CLI probe runs)', async () => {
-    store.settings = { graphifyBackend: 'auto' } as Settings
-    store.keys = { anthropic: 'sk-ant' }
-    store.allowed = ['anthropic', 'openai']
-    expect(await pickBackend()).toEqual({ backend: 'claude', apiKey: 'sk-ant' })
-  })
 })
 
+describe('spawnEnv — the runner never inherits a key', () => {
+  const saved = process.env.GRAPHIFY_API_KEY
+  afterEach(() => {
+    if (saved === undefined) delete process.env.GRAPHIFY_API_KEY
+    else process.env.GRAPHIFY_API_KEY = saved
+  })
+
+  it('drops GRAPHIFY_API_KEY from the app environment and keeps the rest', () => {
+    process.env.GRAPHIFY_API_KEY = 'sk-synthetic-personal'
+    const env = spawnEnv()
+    expect(env).not.toHaveProperty('GRAPHIFY_API_KEY')
+    expect(env.PATH).toBeTruthy()
+    expect(env.HOME ?? env.USERPROFILE).toBe(process.env.HOME ?? process.env.USERPROFILE)
+  })
+})
 
 // MQA-170 — "purge the CLEARTEXT graph" has to clear everything Metis's runner wrote under
 // userData/graph, not just the two filenames the app itself names. resources/graphify_runner.py chdirs

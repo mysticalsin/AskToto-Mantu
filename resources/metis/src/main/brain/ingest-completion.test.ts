@@ -14,7 +14,7 @@ import {
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { app } from 'electron'
-import { getSettings, setSettings, setApiKey, clearApiKey } from '../store'
+import { getSettings, setSettings } from '../store'
 import type { StreamOptions, StreamHandlers } from '../llm/shared'
 import { createStream } from '../llm'
 import * as brainStore from './store'
@@ -39,11 +39,6 @@ import { installSpeechReadPolicy } from './__fixtures__/speech-read-policy'
 vi.mock('./opportunity-pass', () => ({ runOpportunityPass: async (_port: unknown, extraction: unknown) => extraction }))
 
 vi.mock('electron')
-// These scenarios drive the extraction walk through a keyed provider; the key policy has its own tests.
-vi.mock('../company-key-policy', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  personalKeyAllowed: () => true
-}))
 vi.mock('../llm', () => ({ createStream: vi.fn() }))
 vi.mock('./publish', async (original) => {
   const actual = await original<typeof import('./publish')>()
@@ -94,7 +89,7 @@ describe('backfill run completion observes real work', () => {
     vi.mocked(app.getPath).mockImplementation((name) => (name === 'userData' ? profile : join(profile, name)))
     for (const name of Object.keys(process.env)) if (name.endsWith('_API_KEY')) vi.stubEnv(name, undefined)
     setSettings({ meetingsFolder: folder, teamTranscriptFolders: [], publishBrainPages: false })
-    setApiKey('anthropic', 'synthetic-test-key')
+    setSettings({ cliConnected: { 'claude-cli': true } })
     vi.mocked(createStream).mockReset().mockImplementation(success)
     vi.mocked(publish.publishIndexes).mockClear()
     releases = []
@@ -103,7 +98,7 @@ describe('backfill run completion observes real work', () => {
     try {
       releases.forEach((release) => release())
       vi.restoreAllMocks()
-      setApiKey('anthropic', 'synthetic-test-key')
+      setSettings({ cliConnected: { 'claude-cli': true } })
       vi.mocked(createStream).mockImplementation(success)
       setSettings({ meetingsFolder: folder, teamTranscriptFolders: [] })
       await startBackfill(undefined, { force: true })
@@ -193,7 +188,7 @@ describe('backfill run completion observes real work', () => {
   it('counts deferred sources without pretending no-provider work succeeded', async () => {
     meeting('a.md')
     meeting('b.md')
-    clearApiKey('anthropic')
+    setSettings({ cliConnected: {} })
     await expect((await requestBackfillRun({ force: true })).completion).resolves.toEqual({
       ok: false,
       error: 'no-provider',
@@ -212,7 +207,7 @@ describe('backfill run completion observes real work', () => {
     })
     const run = await requestBackfillRun({ force: true })
     await vi.waitFor(() => expect(createStream).toHaveBeenCalledTimes(3))
-    clearApiKey('anthropic')
+    setSettings({ cliConnected: {} })
     extraction.release()
     await expect(run.completion).resolves.toEqual({ ok: false, error: 'no-provider', total: 4, failed: 0 })
     expect(Object.values(brainStore.readIndex(getSettings()).ingested).filter((row) => row.ok)).toHaveLength(3)
@@ -260,7 +255,7 @@ describe('backfill run completion observes real work', () => {
     const file = meeting('checkpoint.md')
     const sourceDigest = createHash('sha256').update(readFileSync(file)).digest('hex')
     const sourceRootId = createHash('sha256').update(realpathSync.native(folder), 'utf8').digest('hex')
-    clearApiKey('anthropic')
+    setSettings({ cliConnected: {} })
     await brainStore.writeMeetingExtraction(
       getSettings(),
       brainStore.slugify('checkpoint.md'),
@@ -572,7 +567,7 @@ describe('backfill run completion observes real work', () => {
   })
 
   it('keeps an absent own-root scan failed after the index write recreates it, then recovers', async () => {
-    clearApiKey('anthropic')
+    setSettings({ cliConnected: {} })
     rmSync(folder, { recursive: true, force: true })
     expect(existsSync(folder)).toBe(false)
 
@@ -586,7 +581,7 @@ describe('backfill run completion observes real work', () => {
     expect(brainBackfillProgress()).toMatchObject({ running: false })
     expect(brainBackfillProgress().preparing).not.toBe(true)
 
-    setApiKey('anthropic', 'synthetic-test-key')
+    setSettings({ cliConnected: { 'claude-cli': true } })
     meeting('restored-own-root.md')
     const recovered = await requestBackfillRun({ force: true })
     await expect(recovered.completion).resolves.toEqual({ ok: true, total: 1, failed: 0 })
@@ -642,7 +637,7 @@ describe('backfill run completion observes real work', () => {
         sourceRootId: ownSourceRootId
       })
     )
-    clearApiKey('anthropic')
+    setSettings({ cliConnected: {} })
     rmSync(teamFolder, { recursive: true, force: true })
     vi.mocked(createStream).mockClear()
     vi.mocked(publish.publishAll).mockClear()

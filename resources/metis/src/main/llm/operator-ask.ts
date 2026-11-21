@@ -7,6 +7,7 @@ import {
 import { getDurableMachineId } from '../license'
 import { hashOperatorId, operatorHmacHeaders } from '../operator-hmac-sign'
 import { mainLog } from '../logger'
+import { COMPANY_AI_OFFLINE, operatorAskFailureCopy } from '@shared/company-ai-copy'
 import { operatorVisionModel, parseOperatorImage, type OperatorImage } from '@shared/operator-vision'
 import { imageMime, userText, type StreamHandle, type StreamOptions } from './shared'
 
@@ -47,7 +48,9 @@ export function streamOperatorAsk(opts: StreamOptions): StreamHandle {
     }
     const visionModel = operatorVisionModel(opts.providerId, model)
     if (!visionModel) {
-      queueMicrotask(() => fail('This managed model cannot read screenshots. Choose a supported vision model in Settings.'))
+      queueMicrotask(() =>
+        fail('This managed model cannot read screenshots. Choose a supported vision model in Settings.')
+      )
       return { abort: () => ac.abort() }
     }
     image = parsed.image
@@ -67,10 +70,14 @@ export function streamOperatorAsk(opts: StreamOptions): StreamHandle {
     { role: 'user' as const, content: userText(opts.req) }
   ]
   // Enterprise-live F01: pass Portal tier so Worker does not hard-remap Pro→Flash.
-  const askTier =
-    (!image && (model.includes('deepseek-v4-pro') || (opts as { deep?: boolean }).deep === true))
-      ? 'deep'
-      : 'base'
+  // The routed tier wins; the model heuristic only covers callers that pass none. The Worker accepts only
+  // base or deep (think is served as base Flash), so think goes out as base. A screenshot is always base, and a
+  // fleet policy that pins Pro keeps deep so the Worker does not remap the pinned model back to Flash.
+  const wantsDeep =
+    model.includes('deepseek-v4-pro') ||
+    opts.tier === 'deep' ||
+    (!opts.tier && (opts as { deep?: boolean }).deep === true)
+  const askTier = !image && wantsDeep ? 'deep' : 'base'
   const body = JSON.stringify({
     provider: opts.providerId,
     model,
@@ -98,7 +105,9 @@ export function streamOperatorAsk(opts: StreamOptions): StreamHandle {
       const ctype = res.headers.get('content-type') || ''
       const location = res.headers.get('location')
       if (isHtmlContentType(ctype) || looksLikeAccessRedirect(location)) {
-        fail(BUNDLE_GOT_LOGIN_HTML)
+        // An edge outage page (a 5xx that is not the Access login redirect) is the route being down, not a login.
+        const edgeDown = res.status >= 500 && !looksLikeAccessRedirect(location)
+        fail(edgeDown ? COMPANY_AI_OFFLINE : BUNDLE_GOT_LOGIN_HTML)
         return
       }
       if (res.ok) {
@@ -115,13 +124,15 @@ export function streamOperatorAsk(opts: StreamOptions): StreamHandle {
       }
       if (!res.ok || !ctype.includes('text/event-stream')) {
         let message = `Operator ask failed (${res.status})`
+        let parsed: unknown
         try {
-          const parsed = (await res.json()) as { error?: string }
-          if (parsed.error) message = parsed.error
+          parsed = await res.json()
+          const error = (parsed as { error?: string } | null)?.error
+          if (error) message = error
         } catch {
           /* keep status message */
         }
-        fail(message)
+        fail(operatorAskFailureCopy({ status: res.status, body: parsed }) ?? message)
         return
       }
       if (!res.body) {
@@ -185,10 +196,18 @@ export function streamOperatorAsk(opts: StreamOptions): StreamHandle {
             const usage: { inputTokens?: number; outputTokens?: number; cacheStatus: 'not-reported' } = {
               cacheStatus: 'not-reported'
             }
-            if (typeof parsed.inputTokens === 'number' && Number.isFinite(parsed.inputTokens) && parsed.inputTokens >= 0) {
+            if (
+              typeof parsed.inputTokens === 'number' &&
+              Number.isFinite(parsed.inputTokens) &&
+              parsed.inputTokens >= 0
+            ) {
               usage.inputTokens = parsed.inputTokens
             }
-            if (typeof parsed.outputTokens === 'number' && Number.isFinite(parsed.outputTokens) && parsed.outputTokens >= 0) {
+            if (
+              typeof parsed.outputTokens === 'number' &&
+              Number.isFinite(parsed.outputTokens) &&
+              parsed.outputTokens >= 0
+            ) {
               usage.outputTokens = parsed.outputTokens
             }
             opts.handlers.onDone(usage, {
@@ -206,7 +225,7 @@ export function streamOperatorAsk(opts: StreamOptions): StreamHandle {
       if (aborted) return
       const message = e instanceof Error ? e.message : String(e)
       mainLog.warn('[operator-ask] failed:', message)
-      fail(message)
+      fail(COMPANY_AI_OFFLINE)
     }
   })()
 

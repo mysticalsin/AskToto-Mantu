@@ -17,9 +17,7 @@ vi.mock('./on-device-intent', () => ({
   onDeviceSendRefusal: () => state.held
 }))
 vi.mock('./store', () => ({
-  getSettings: () => ({ graphifyBackend: 'claude', publishBrainPages: true, encryptTranscripts: false }) as Settings,
-  getApiKey: () => 'sk-test',
-  hasApiKey: () => true,
+  getSettings: () => ({ graphifyBackend: 'auto', publishBrainPages: true, encryptTranscripts: false }) as Settings,
   getAllowedProviders: () => null
 }))
 vi.mock('./transcripts', () => ({ resolveMeetingsFolder: () => '/notes' }))
@@ -32,6 +30,11 @@ vi.mock('node:child_process', async (importOriginal) => {
     if (args[0] === '-c') {
       if (state.flipOnProbe) state.held = LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE
       cb(null, { stdout: '', stderr: '' })
+      return
+    }
+    // The backend probe finds the local Claude Code CLI on the path.
+    if (args[0] === 'claude') {
+      cb(null, { stdout: '/usr/local/bin/claude', stderr: '' })
       return
     }
     if (args.includes('build')) {

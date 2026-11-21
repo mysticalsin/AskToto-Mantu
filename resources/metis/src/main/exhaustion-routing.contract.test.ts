@@ -71,7 +71,7 @@ describe('the retry vs fail-over decision respects the exhaustion kind', () => {
 
 describe('the user-facing message names the limit, not a misleading network error', () => {
   it('has a dedicated exhaustion message ladder (rate-limited / usage limit / out of credit)', () => {
-    expect(indexSrc).toMatch(/const friendly = exhaustion/)
+    expect(indexSrc).toMatch(/const friendly =\s+exhaustion/)
     expect(indexSrc).toMatch(/is rate-limited right now/)
     expect(indexSrc).toMatch(/hit its usage limit/)
     expect(indexSrc).toMatch(/is out of credit\./)
@@ -88,7 +88,9 @@ describe('the backup chain: free-first ordering', () => {
   it('fails over preferring a free-tier backup when the primary ran OUT (not just any failure)', () => {
     expect(indexSrc).toMatch(/const preferFree = exhaustion != null && s\.resilience\.preferFreeOnExhaustion/)
     // F3 hedge: this call now also forwards the optional race context (undefined outside a hedged ask).
-    expect(indexSrc).toMatch(/failover\(attempted\.concat\(provider\), preferFree, race\)/)
+    // After a company outage the walk also skips the funded providers that share the same dead route.
+    expect(indexSrc).toMatch(/const tried = attempted\.concat\(provider, companyFailureSkips\(/)
+    expect(indexSrc).toMatch(/failover\(tried, preferFree, race\)/)
   })
 
   it('pickFailover floats free-tier providers ahead only when preferFree is set', () => {

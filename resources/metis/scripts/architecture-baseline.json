@@ -4,7 +4,7 @@
     "src/shared/hash.test.ts": 1
   },
   "FF-02": {
-    "src/main/brain/ingest.ts": 2,
+    "src/main/brain/ingest.ts": 1,
     "src/main/infra/observability/crash-taxonomy.ts": 1,
     "src/main/infra/observability/projection.ts": 1
   },
@@ -38,12 +38,12 @@
   "FF-04": {
     "src/main/auth.ts": 970,
     "src/main/brain/corrections.ts": 1633,
-    "src/main/brain/ingest.ts": 2566,
+    "src/main/brain/ingest.ts": 2483,
     "src/main/brain/publish.ts": 953,
     "src/main/brain/store.ts": 1061,
     "src/main/cli.ts": 1681,
     "src/main/import-jobs.ts": 999,
-    "src/main/index.ts": 9259,
+    "src/main/index.ts": 9068,
     "src/main/store.ts": 1338,
     "src/main/transcripts.ts": 968,
     "src/renderer/src/App.tsx": 4453,
@@ -185,7 +185,7 @@
     "src/main/main-lifecycle.contract.test.ts": 2,
     "src/main/managed-node.test.ts": 1,
     "src/main/metis-command-boundary.contract.test.ts": 4,
-    "src/main/model-policy-contract.test.ts": 11,
+    "src/main/model-policy-contract.test.ts": 9,
     "src/main/mqa-175-brain-index-poison.test.ts": 5,
     "src/main/no-emotion-inference.contract.test.ts": 5,
     "src/main/no-show-steals-focus.contract.test.ts": 2,
@@ -198,7 +198,6 @@
     "src/main/overlay-placement.contract.test.ts": 2,
     "src/main/parakeet.test.ts": 1,
     "src/main/pinned-agent-boundary.contract.test.ts": 2,
-    "src/main/polish.test.ts": 1,
     "src/main/provider-fallback-order.contract.test.ts": 5,
     "src/main/provider-health-ux.contract.test.ts": 1,
     "src/main/quit-kills-utility-hosts.contract.test.ts": 1,

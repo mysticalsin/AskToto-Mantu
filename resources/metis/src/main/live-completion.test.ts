@@ -11,6 +11,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import ts from 'typescript'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { companyExhaustionCopy, companyFailureSkips } from '@shared/company-ai-copy'
 import { HedgeRace, type HedgeLeg } from './llm/hedge'
 import { ThinkStripper } from './llm/think-strip'
 import { classifyExhaustion } from './llm/exhaustion'
@@ -111,6 +112,11 @@ function setup(
     classifyExhaustion,
     isProxyOperatorFault,
     stripProxyFaultMarker,
+    companyExhaustionCopy,
+    companyFailureSkips,
+    // The company hop is not funded in these cases, so no failover skip applies.
+    operatorFundedProviders: () => [],
+    getApiKey: () => '',
     setTimeout,
     clearTimeout,
     MAX_TRANSIENT_RETRIES: 3,

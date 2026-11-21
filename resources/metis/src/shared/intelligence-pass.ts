@@ -2,12 +2,13 @@
  * Mantu Intelligence Update — copy and the button-only contract.
  * See docs/design/INTELLIGENCE-UPDATE.md. This pass never auto-starts and never auto-sends.
  */
+import { COMPANY_AI_OFFLINE } from './company-ai-copy'
 import type { Settings } from './ipc'
 
 export const INTELLIGENCE_UPDATE_LABEL = 'Update Intelligence'
 export const INTELLIGENCE_UPDATING_LABEL = 'Updating'
 
-export const INTELLIGENCE_PASS_NO_PROVIDER = 'Connect an API provider in Settings to update Intelligence.'
+export const INTELLIGENCE_PASS_NO_PROVIDER = COMPANY_AI_OFFLINE
 
 export const LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE =
   'On-device processing is no longer available, so Métis will not index these meetings. Use Company AI instead in Settings.'

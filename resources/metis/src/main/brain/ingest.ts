@@ -1,6 +1,6 @@
 import { basename, join, resolve } from 'node:path'
 import type { Settings, AskStart } from '@shared/ipc'
-import { PROVIDERS, providerBaseUrl, requiresUserBaseUrl, resolveModelTier, type ProviderId } from '@shared/providers'
+import type { ProviderId } from '@shared/providers'
 import {
   classifyMeetingSourceUse,
   type MeetingExtraction,
@@ -9,11 +9,9 @@ import {
   type BrainIndex
 } from '@shared/brain'
 import { fnv1a } from '@shared/hash'
-import { getSettings, getApiKey, getAllowedProviders, setApiKey, setSettings } from '../store'
+import { getSettings } from '../store'
 import { createStream } from '../llm'
-import { operatorAskTransport, operatorFundedProviders } from '../operator-ingest'
-import { CLI_PROVIDER_IDS, resolvePortalCloudflareModel } from '@shared/ask-routing'
-import { narrowAllowedForCapability, resolveManagedModel } from '../model-policy-client'
+import { backgroundStreamFields } from '../llm/background-route'
 import { noProviderMessage, onDeviceOnlyRequested } from '../on-device-intent'
 import { parse, readMeetingFields } from '../features/meetings/meeting-document'
 import {
@@ -38,9 +36,6 @@ import {
   isMeetingTranscriptFile,
   type SourceScan
 } from './inputs'
-// Static (eager) import — NOT `await import()`: the main process is bytecode-compiled and dynamic import
-// throws there (see llm/dust.ts's own note). dustcli.ts imports nothing from brain/, so no cycle.
-import { refreshDustCliSession } from '../dustcli'
 import { auditLog, mainLog } from '../logger'
 import { okLedgerRecord, recordRetentionSkip, retainExtraction, retentionGate } from './retention-stage'
 import { runGatedOpportunityPass } from './opportunity-gate'
@@ -89,7 +84,8 @@ import { preserveQuarantinedBeforeRebuild } from './rebuild-quarantine'
 import { publishForExtraction, publishIndexes, publishAll } from './publish'
 import { pruneWarnings, resumePendingRetractions, retractMeeting } from './retract-meeting'
 import { refuseIfDemoTagged } from '@shared/demo-guard'
-import { pickIntelligencePassCandidates, type IntelligencePassCandidate } from './intelligence-pass-route'
+import { intelligencePassUnavailableMessage, pickIntelligencePassCandidates } from './intelligence-pass-route'
+import type { IntelligencePassCandidate } from './intelligence-pass-route'
 import {
   buildExtractionSystem,
   combineWindowExtractions,
@@ -123,9 +119,8 @@ export type IngestRoute = 'default' | 'intelligence-pass'
 
 // ── LLM call ─────────────────────────────────────────────────────────────────
 
-/** Cheap "is any provider usable at all" check — reuses pickProvider's own resolution logic so the two
- *  can never drift out of sync. Used to bail out of backfill work BEFORE burning a queued job (and its
- *  one reinforcement retry) on a call that's guaranteed to reject with "No configured AI provider". */
+/** Cheap "is any provider usable at all" check, from pickProvider's own resolution so the two never drift. Used to
+ *  bail out of backfill work BEFORE burning a queued job (and its one retry) on a call guaranteed to reject. */
 export function hasUsableProvider(s: Settings): boolean {
   return pickProvider(s) !== null
 }
@@ -137,60 +132,12 @@ function hasUsableProviderForRoute(s: Settings, route: IngestRoute = 'default'):
   return pickProviderCandidates(s, route).length > 0
 }
 
-/** Ordered eligible candidates for brain extraction — the SAME eligibility checks pickProvider always
- *  ran (org allowedProviders, local-summary opt-in, connected/keyed, model resolved), but returns the
- *  full waterfall instead of stopping at the first hit, so a transport failure on one provider can fail
- *  over to the next WITHOUT ever reaching a provider these gates would have excluded. A profile that asks
- *  for on-device processing has no candidate: it never waterfalls into a cloud provider. */
+/** Ordered eligible candidates for brain extraction: the Ask route (connected CLIs, then the Operator-funded
+ *  provider), so a transport failure on one fails over to the next without reaching a provider the gates
+ *  excluded. A profile that asks for on-device processing has no candidate. Update Intelligence keeps the first. */
 export function pickProviderCandidates(s: Settings, route: IngestRoute = 'default'): IntelligencePassCandidate[] {
-  // Update Intelligence button only: configured API once.
-  if (route === 'intelligence-pass') return pickIntelligencePassCandidates(s)
-
-  // A profile that asks for on-device processing (Local summaries, Routing mode Local, or consolidation that
-  // prefers the on-device model) must never waterfall into cloud. No on-device model ships, so it has no candidate.
-  if (onDeviceOnlyRequested(s)) return []
-
-  // Honor the org's allowedProviders policy — this background pipeline streams the full meeting
-  // transcript to the provider, so an org that pinned e.g. ["dust"] for data residency must not have
-  // it silently sent to any other keyed provider (the interactive ask path already filters the same way).
-  // M2-0412: the fleet model policy's 'recap' capability narrows this the same way the org allowlist
-  // does — CLI providers and 'local' are exempt (their own toggles govern them, not this policy).
-  const allowed = narrowAllowedForCapability(s, getAllowedProviders(), 'recap', [...CLI_PROVIDER_IDS, 'local'])
-  const order = [s.provider, ...(Object.keys(PROVIDERS) as ProviderId[])]
-  const seen = new Set<ProviderId>()
-  const candidates: IntelligencePassCandidate[] = []
-  const funded = operatorFundedProviders()
-  const transport = operatorAskTransport(s)
-  for (const p of order) {
-    // Local is handled above because it has no API key and follows a different opt-in policy.
-    if (p === 'local' || seen.has(p)) continue
-    seen.add(p)
-    if (allowed && !allowed.includes(p)) continue
-    const def = PROVIDERS[p]
-    if (!def) continue
-    const key = getApiKey(p)
-    const operatorTransport = !key && def.kind !== 'cli' && funded.includes(p) ? transport : null
-    const connected = def.kind === 'cli' ? !!s.cliConnected[p] : key.length > 0 || !!operatorTransport
-    if (!connected) continue
-    if (p === 'dust' && !s.dustWorkspaceId) continue
-    // Same rule as the ask path's pickFailover: a provider whose endpoint the USER supplies (Custom, or
-    // Cloudflare's operator-deployed Worker) is not a candidate until it has one. Cloudflare ships a
-    // default model, so a key alone would otherwise put it in this waterfall with no URL — and the OpenAI
-    // SDK's own default base URL is api.openai.com, which is exactly where a transcript must not go.
-    if (!operatorTransport && requiresUserBaseUrl(p) && !providerBaseUrl(p, s)) continue
-    let model = resolveModelTier(p, s.providerModels, s.providerModelsThinking, 'deep', s.providerModelsDeep)
-    if (operatorTransport && p === 'cloudflare') model = resolvePortalCloudflareModel(model, 'deep')
-    // MQA-029: a CLI provider may have no configured model at all (codex-cli ships none and takes its
-    // own default) — requiring one here dropped a connected Codex subscription out of the waterfall
-    // entirely. The ask path exempts kind === 'cli' at both of its seams (index.ts's attempt() ineligible
-    // chain and pickFailover); this pipeline has to exempt it the same way or the two disagree about
-    // which providers exist.
-    if (def.kind !== 'cli' && !model) continue
-    // M2-0412: fleet policy pins the final model for a provider it governs, same as the interactive ask path.
-    if (def.kind !== 'cli') model = resolveManagedModel(s, 'recap', p, model)
-    candidates.push({ provider: p, model, key, ...(operatorTransport ? { operatorTransport } : {}) })
-  }
-  return candidates
+  if (onDeviceOnlyRequested(s)) return [] // defence in depth: the route applies the same guard
+  return pickIntelligencePassCandidates(s, route)
 }
 
 /** Pick the first usable text provider — kept for callers that only need a yes/no or a single candidate
@@ -219,51 +166,21 @@ function isIngestTransportFailure(err: unknown): boolean {
   return !/\babort(ed)?\b/i.test(message)
 }
 
-/**
- * MQA-055: re-mint an expired Dust OAuth token so a background extraction self-heals instead of dying on
- * a 401. Dust CLI tokens live ~1h; ingest was the ONLY Dust caller that omitted this option, so an
- * unattended backfill spanning the token's expiry failed every remaining meeting while the very same
- * request through the ask path succeeded. Not a shared helper with index.ts's two identical closures:
- * index.ts owns the interactive paths and this file must not import it (it is imported BY index.ts).
- * refreshDustCliSession is single-flighted with a 30s result cache, so concurrent extractions cannot
- * burn the rotating refresh token.
- */
-async function refreshDustAuthForIngest(): Promise<{ apiKey: string; workspaceId?: string; baseURL?: string } | null> {
-  const fresh = await refreshDustCliSession()
-  if (!fresh.ok || !fresh.token || !fresh.workspaceId) return null
-  setApiKey('dust', fresh.token)
-  const baseURL = fresh.baseUrl || 'https://dust.tt'
-  setSettings({ dustWorkspaceId: fresh.workspaceId, dustBaseUrl: baseURL, dustTokenMintedAt: Date.now() })
-  auditLog('dust.token.refreshed', {})
-  return { apiKey: fresh.token, workspaceId: fresh.workspaceId, baseURL }
-}
-
 /** Run one accumulate-the-stream completion against a SPECIFIC candidate. Rejects on stream error. */
 function runCompletionOnce(
-  s: Settings,
   picked: IntelligencePassCandidate,
   system: string,
   userText: string,
   id: string
 ): Promise<string> {
-  const { provider, model, key } = picked
-  const def = PROVIDERS[provider]
   const req = { id, mode: 'recap', prompt: userText, history: [] } as AskStart
   return new Promise<string>((resolve, reject) => {
     let out = ''
     createStream({
-      providerId: provider,
-      kind: def.kind,
-      apiKey: picked.operatorTransport ? '' : key,
-      viaOperator: !!picked.operatorTransport,
-      operatorTransport: picked.operatorTransport,
-      baseURL: picked.operatorTransport ? undefined : providerBaseUrl(provider, s),
-      workspaceId: s.dustWorkspaceId,
-      refreshDustAuth: provider === 'dust' ? refreshDustAuthForIngest : undefined,
-      model,
+      ...backgroundStreamFields(picked),
       temperature: 0, // extraction wants determinism, not creativity
       idleMs: 120_000,
-      freshConversation: true, // Dust: never join/replace the live meeting's cached conversation
+      freshConversation: true,
       system,
       req,
       handlers: {
@@ -294,11 +211,11 @@ export async function runCompletion(
 ): Promise<{ text: string; provider: ProviderId }> {
   const candidates = pickProviderCandidates(s, route)
   const pool = onlyProvider ? candidates.filter((c) => c.provider === onlyProvider) : candidates
-  if (pool.length === 0) throw new Error('No configured AI provider for brain ingest.')
+  if (pool.length === 0) throw new Error(intelligencePassUnavailableMessage(s))
   for (let i = 0; i < pool.length; i++) {
     const picked = pool[i]
     try {
-      const text = await runCompletionOnce(s, picked, system, userText, id)
+      const text = await runCompletionOnce(picked, system, userText, id)
       return { text, provider: picked.provider }
     } catch (e) {
       const hasNext = i < pool.length - 1
@@ -310,7 +227,7 @@ export async function runCompletion(
     }
   }
   // Unreachable (the loop above returns or throws); keeps the return type honest for control-flow analysis.
-  throw new Error('No configured AI provider for brain ingest.')
+  throw new Error(intelligencePassUnavailableMessage(s))
 }
 
 async function extractMeeting(
