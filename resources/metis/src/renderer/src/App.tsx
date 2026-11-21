@@ -186,7 +186,6 @@ import { buildFactCheckRequest } from './lib/fact-check-request'
 function recapWriteKey(ownerId: string, runId: string): string {
   return `${ownerId}\u0000${runId}`
 }
-
 type View = RendererView
 
 /** A renderer can be retired while an auto-hide callback is already queued. Parking is best effort. */
@@ -4190,6 +4189,7 @@ export function App(): JSX.Element {
         onConsentReminderOpenChange={setConsentReminderOpen}
         onAckConsentReminder={() => void patch({ lastConsentReminderAt: Date.now() })}
         onOpenShortcuts={() => openSettings('profile')}
+        onOpenSpeechSettings={() => openSettings('audio')}
       />
       {showBarOrb ? (
         <div className="flex w-full justify-center">

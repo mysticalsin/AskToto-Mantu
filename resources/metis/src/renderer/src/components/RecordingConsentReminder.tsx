@@ -6,6 +6,7 @@ import {
   PRE_CAPTURE_CONSENT_BODY,
   PRE_CAPTURE_CONSENT_TITLE,
   beginCaptureSession,
+  beginPreCaptureWait,
   consentEnterAction,
   consentReminderOpen,
   dismissConsentReminder,
@@ -52,7 +53,9 @@ export function RecordingConsentReminder({
   const preCapture = requested && !listening
   const failed = startFailed && !listening && !requested
   const [open, setOpen] = useState(preCapture || failed)
+  const [collapsed, setCollapsed] = useState(false)
   const acknowledgeRef = useRef<HTMLButtonElement>(null)
+  const compactRef = useRef<HTMLDivElement>(null)
   const declineRef = useRef<HTMLButtonElement>(null)
   const cancelRef = useRef<HTMLButtonElement>(null)
   const sessionRef = useRef(freshConsentReminderSession())
@@ -67,43 +70,75 @@ export function RecordingConsentReminder({
   useLayoutEffect(() => {
     openChangeRef.current?.(open)
     if (open && preCapture) cancelRef.current?.focus()
-  }, [open, preCapture])
+    if (collapsed && requireIndicator && listening && !preCapture && !failed) compactRef.current?.focus()
+  }, [open, preCapture, collapsed, requireIndicator, listening, failed])
 
   const dismissListeningReminder = (): void => {
+    const next = document.querySelector<HTMLElement>(
+      'button[title="Start listening"], button[title="End meeting & get summary"]'
+    )
+    next?.focus()
     sessionRef.current = dismissConsentReminder(sessionRef.current)
     setOpen(false)
     seenRef.current?.()
   }
+  const collapseRequiredIndicator = (): void => {
+    if (!requireIndicator || !listening || preCapture || failed) return
+    setCollapsed(true)
+  }
   useEffect(() => {
-    const captureStarting = (listening && !sawListeningRef.current) || preCapture
+    let cancel = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const listeningStart = listening && !sawListeningRef.current
     sawListeningRef.current = listening
-    if (captureStarting) sessionRef.current = beginCaptureSession(sessionRef.current)
-    const show = consentReminderOpen(sessionRef.current, {
-      listening,
-      requested,
-      failed,
-      preCapture,
-      nowMs: Date.now(),
-      lastReminderAt,
-      requireIndicator
-    })
-    if (!show) {
-      setOpen(false)
-      return
+    if (listeningStart) {
+      sessionRef.current = beginCaptureSession(sessionRef.current)
+      setCollapsed(false)
     }
-    setOpen(true)
-    // Before capture the banner stays until Acknowledge, Decline, or Cancel. The timer must not
-    // start recording, and it must not run at all while the start is still waiting.
-    if (preCapture || failed) return
-    // In "require indicator" mode the banner is meant to stay up for the whole session. Do NOT arm the
-    // auto-dismiss timer: hiding it would patch lastReminderAt, which re-runs this effect and re-arms
-    // the timer, an unbounded settings-write loop (~every 6s) that also re-registers global shortcuts.
-    if (requireIndicator && listening) return
-    const t = setTimeout(dismissListeningReminder, AUTO_DISMISS_MS)
-    return () => clearTimeout(t)
+    const run = async (): Promise<void> => {
+      if (preCapture) {
+        const next = await beginPreCaptureWait(sessionRef.current)
+        if (cancel) return
+        sessionRef.current = next
+      }
+      const show = consentReminderOpen(sessionRef.current, {
+        listening,
+        requested,
+        failed,
+        preCapture,
+        nowMs: Date.now(),
+        lastReminderAt,
+        requireIndicator
+      })
+      if (cancel) return
+      if (!show) {
+        setOpen(false)
+        return
+      }
+      setOpen(true)
+      // Before capture the banner stays until Acknowledge, Decline, or Cancel. The timer must not
+      // start recording, and it must not run at all while the start is still waiting.
+      if (preCapture || failed) return
+      // In "require indicator" mode the banner is meant to stay up for the whole session. Do NOT arm the
+      // auto-dismiss timer: hiding it would patch lastReminderAt, which re-runs this effect and re-arms
+      // the timer, an unbounded settings-write loop (~every 6s) that also re-registers global shortcuts.
+      if (requireIndicator && listening) return
+      timer = setTimeout(dismissListeningReminder, AUTO_DISMISS_MS)
+    }
+    void run()
+    return () => {
+      cancel = true
+      if (timer) clearTimeout(timer)
+    }
   }, [listening, requested, preCapture, failed, lastReminderAt, requireIndicator])
 
   const onBannerKey = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    if (event.key === 'Escape' && !preCapture && listening && !failed) {
+      event.preventDefault()
+      if (requireIndicator) collapseRequiredIndicator()
+      else dismissListeningReminder()
+      return
+    }
     if (!preCapture) return
     if (event.key === 'Tab') {
       const items = [acknowledgeRef.current, declineRef.current, cancelRef.current].filter(
@@ -138,6 +173,21 @@ export function RecordingConsentReminder({
     else onCancel()
   }
   if (!open) return null
+  if (collapsed && requireIndicator && listening && !preCapture && !failed) {
+    return (
+      <div
+        ref={compactRef}
+        role="status"
+        aria-live="polite"
+        aria-label="Recording"
+        tabIndex={-1}
+        className="fade-up glass-strong inline-flex items-center gap-2 rounded-full px-2.5 py-1"
+      >
+        <Mic size={12} className="text-[var(--color-danger)]" />
+        <span className="text-[11px] font-medium text-[color:var(--color-ink)]">Recording</span>
+      </div>
+    )
+  }
   const phase = deriveListenPhase({
     consentPending: preCapture,
     admitting: false,
@@ -228,18 +278,26 @@ export function RecordingConsentReminder({
               Dismiss
             </button>
           </div>
+        ) : requireIndicator ? (
+          <button
+            type="button"
+            aria-label="Collapse"
+            title="Collapse"
+            onClick={collapseRequiredIndicator}
+            className="no-drag focus-ring rounded-full px-2.5 py-1 text-[11px] text-[color:var(--color-ink)] hover:bg-white/10"
+          >
+            Collapse
+          </button>
         ) : (
-          !requireIndicator && (
-            <button
-              type="button"
-              aria-label="Dismiss"
-              title="Dismiss"
-              onClick={dismissListeningReminder}
-              className="no-drag focus-ring grid h-[30px] w-[30px] shrink-0 place-items-center rounded-full text-[color:var(--color-ink-2)] hover:bg-white/10 hover:text-[color:var(--color-ink)]"
-            >
-              <X size={14} />
-            </button>
-          )
+          <button
+            type="button"
+            aria-label="Dismiss"
+            title="Dismiss"
+            onClick={dismissListeningReminder}
+            className="no-drag focus-ring grid h-[30px] w-[30px] shrink-0 place-items-center rounded-full text-[color:var(--color-ink-2)] hover:bg-white/10 hover:text-[color:var(--color-ink)]"
+          >
+            <X size={14} />
+          </button>
         )}
       </div>
     </div>

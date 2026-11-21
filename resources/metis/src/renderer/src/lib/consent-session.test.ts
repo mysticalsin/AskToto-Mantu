@@ -61,13 +61,13 @@ describe('consent reminder session dismissal', () => {
     expect(consentReminderOpen(open, view({ listening: false, failed: true }))).toBe(true)
   })
 
-  it('shows the required indicator again on the next capture after a new pre-capture wait', () => {
+  it('shows the required indicator again on the next capture after a new pre-capture wait', async () => {
     const required = view({ requireIndicator: true, listening: true, preCapture: false, requested: false })
     let session = freshConsentReminderSession()
     expect(consentReminderOpen(session, required)).toBe(true)
     session = dismissConsentReminder(session)
     expect(consentReminderOpen(session, required)).toBe(false)
-    session = beginPreCaptureWait(session)
+    session = await beginPreCaptureWait(session)
     expect(
       consentReminderOpen(session, view({ requireIndicator: true, listening: false, requested: true, preCapture: true }))
     ).toBe(true)

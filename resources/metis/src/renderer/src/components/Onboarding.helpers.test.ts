@@ -311,13 +311,14 @@ describe('Act 3 — transcription files never skip', () => {
     state
   })
 
-  it('marks Parakeet + Whisper base files ready when assets are present', () => {
+  it('marks speech model files ready without naming the model', () => {
     expect(
       asrAssetsRowStatus({ ready: true, status: 'ready', progress: 1, label: 'Transcription files ready' })
     ).toEqual({
       state: 'ready',
-      detail: 'Parakeet + Whisper base files ready.'
+      detail: 'Speech model files are ready on this device.'
     })
+    expect('Speech model files are ready on this device.').not.toMatch(/parakeet|whisper|asr\./i)
   })
 
   it('shows download progress instead of skipping a missing bundle', () => {

@@ -37,16 +37,16 @@ export function beginCaptureSession(session: ConsentReminderSession): ConsentRem
   return session.dismissed ? { dismissed: false } : session
 }
 
-/** A new pre-capture wait is one way a capture session starts. */
-export function beginPreCaptureWait(session: ConsentReminderSession): ConsentReminderSession {
-  return beginCaptureSession(session)
+/** A new pre-capture wait is one way a capture session starts. The caller must await and keep the result. */
+export function beginPreCaptureWait(session: ConsentReminderSession): Promise<ConsentReminderSession> {
+  return Promise.resolve(beginCaptureSession(session))
 }
 
 /** A dismissal in this session keeps the reminder closed, including a failed start, until a new pre-capture wait. */
 export function consentReminderOpen(session: ConsentReminderSession, view: ConsentReminderView): boolean {
   if (view.preCapture) return true
   if (session.dismissed) return false
-  if (view.failed) return true
+  if (view.failed) return shouldShowConsentReminder(view.nowMs, view.lastReminderAt, false)
   if (!view.listening && !view.requested) return false
   return shouldShowConsentReminder(view.nowMs, view.lastReminderAt, view.requireIndicator)
 }

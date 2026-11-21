@@ -80,7 +80,7 @@ describe('real staged package files', () => {
       reason: 'inventory-invalid'
     })
     const binary = await stageReal()
-    await writeFile(join(binary, 'ffmpeg'), 'signed-binary')
+    await writeFile(join(binary, 'libffmpeg.dylib'), 'signed-binary')
     await expect(readPackageRuntimeContract(options(binary))).resolves.toMatchObject({
       status: 'invalid',
       reason: 'inventory-invalid'

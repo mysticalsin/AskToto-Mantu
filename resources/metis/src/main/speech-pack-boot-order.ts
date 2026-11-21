@@ -11,8 +11,15 @@ interface Scope {
 
 interface PathResult {
   speech: boolean
+  ipc: boolean
+  yielded: boolean
   ok: boolean
   sawWindow: boolean
+  events: string[]
+}
+
+function bootState(): PathResult {
+  return { speech: false, ipc: false, yielded: false, ok: true, sawWindow: false, events: [] }
 }
 
 /**
@@ -20,13 +27,22 @@ interface PathResult {
  * Uncalled arrows, dead branches, and queueMicrotask/setTimeout callbacks are not that path.
  * A helper counts at its call, and an alias or property call counts as the function it names.
  */
+export function readBootSpy(source: string): string[] {
+  const file = ts.createSourceFile('index.ts', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
+  const body = bootBody(file)
+  if (!body) return []
+  return walkBlock(body, bootState(), scopeFor(body, file), file).events
+}
+
 export function speechPackRegistersBeforeFirstWindow(source: string): boolean {
   const file = ts.createSourceFile('index.ts', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
   const body = bootBody(file)
   if (!body) return false
-  const scope = scopeFor(body, file)
-  const walked = walkBlock(body, { speech: false, ok: true, sawWindow: false }, scope, file)
-  return walked.ok && walked.sawWindow && walked.speech
+  const walked = walkBlock(body, bootState(), scopeFor(body, file), file)
+  const windowAt = walked.events.indexOf('window')
+  const ipcAt = walked.events.indexOf('registerIpc')
+  const yieldAt = walked.events.indexOf('yield')
+  return walked.ok && walked.sawWindow && walked.speech && ipcAt >= 0 && yieldAt >= 0 && ipcAt < windowAt && yieldAt < windowAt
 }
 
 function bootBody(file: ts.SourceFile): ts.Block | null {
@@ -110,101 +126,113 @@ function unwrap(expr: ts.Expression): ts.Expression {
 }
 
 function walkBlock(block: ts.Block, state: PathResult, scope: Scope, file: ts.SourceFile): PathResult {
-  let speech = state.speech
-  let sawWindow = state.sawWindow
+  let current = state
   for (const stmt of block.statements) {
-    const next = walkStmt(stmt, speech, scope, file)
-    if (!next.ok) return { speech: next.speech, ok: false, sawWindow: sawWindow || next.sawWindow }
-    speech = next.speech
-    sawWindow = sawWindow || next.sawWindow
+    const next = walkStmt(stmt, current, scope, file)
+    if (!next.ok) return { ...next, sawWindow: current.sawWindow || next.sawWindow }
+    current = next
   }
-  return { speech, ok: true, sawWindow }
+  return current
 }
 
-function walkStmt(stmt: ts.Statement, speech: boolean, scope: Scope, file: ts.SourceFile): PathResult {
-  if (ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt) || ts.isTypeAliasDeclaration(stmt)) {
-    return { speech, ok: true, sawWindow: false }
-  }
+function walkStmt(stmt: ts.Statement, state: PathResult, scope: Scope, file: ts.SourceFile): PathResult {
+  if (ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt) || ts.isTypeAliasDeclaration(stmt)) return state
   if (ts.isVariableStatement(stmt)) {
-    let sawWindow = false
+    let current = state
     for (const decl of stmt.declarationList.declarations) {
       if (!decl.initializer || (ts.isIdentifier(decl.name) && scope.fns.has(decl.name.text))) continue
-      const next = walkExpr(decl.initializer, speech, scope, file)
+      const next = walkExpr(decl.initializer, current, scope, file)
       if (!next.ok) return next
-      speech = next.speech
-      sawWindow = sawWindow || next.sawWindow
+      current = next
     }
-    return { speech, ok: true, sawWindow }
+    return current
   }
   if (ts.isIfStatement(stmt)) {
-    if (alwaysFalse(stmt.expression)) {
-      return stmt.elseStatement ? walkStmt(stmt.elseStatement, speech, scope, file) : { speech, ok: true, sawWindow: false }
-    }
-    const thenPath = walkStmt(asBlock(stmt.thenStatement), alwaysTrue(stmt.expression) ? speech : speech, scope, file)
+    if (alwaysFalse(stmt.expression)) return stmt.elseStatement ? walkStmt(stmt.elseStatement, state, scope, file) : state
+    const thenPath = walkStmt(stmt.thenStatement, state, scope, file)
     if (alwaysTrue(stmt.expression)) return thenPath
-    const elsePath = stmt.elseStatement
-      ? walkStmt(stmt.elseStatement, speech, scope, file)
-      : { speech, ok: true, sawWindow: false }
+    const elsePath = stmt.elseStatement ? walkStmt(stmt.elseStatement, state, scope, file) : state
     return {
       speech: thenPath.speech && elsePath.speech,
+      ipc: thenPath.ipc && elsePath.ipc,
+      yielded: thenPath.yielded && elsePath.yielded,
       ok: thenPath.ok && elsePath.ok,
-      sawWindow: thenPath.sawWindow || elsePath.sawWindow
+      sawWindow: thenPath.sawWindow || elsePath.sawWindow,
+      events: [...thenPath.events, ...elsePath.events.filter((event) => !thenPath.events.includes(event))]
     }
   }
-  if (ts.isTryStatement(stmt)) return walkBlock(stmt.tryBlock, { speech, ok: true, sawWindow: false }, scope, file)
-  if (ts.isBlock(stmt)) return walkBlock(stmt, { speech, ok: true, sawWindow: false }, childScope(stmt, scope, file), file)
-  if (ts.isExpressionStatement(stmt)) return walkExpr(stmt.expression, speech, scope, file)
-  if (ts.isReturnStatement(stmt) && stmt.expression) return walkExpr(stmt.expression, speech, scope, file)
-  return { speech, ok: true, sawWindow: false }
+  if (ts.isTryStatement(stmt)) return walkBlock(stmt.tryBlock, state, scope, file)
+  if (ts.isBlock(stmt)) return walkBlock(stmt, state, childScope(stmt, scope, file), file)
+  if (ts.isExpressionStatement(stmt)) return walkExpr(stmt.expression, state, scope, file)
+  if (ts.isReturnStatement(stmt) && stmt.expression) return walkExpr(stmt.expression, state, scope, file)
+  return state
 }
 
-function asBlock(stmt: ts.Statement): ts.Statement {
-  return stmt
+function mark(state: PathResult, event: string, extra: Partial<PathResult>): PathResult {
+  return { ...state, ...extra, events: [...state.events, event] }
 }
 
-function walkExpr(expr: ts.Expression, speech: boolean, scope: Scope, file: ts.SourceFile): PathResult {
+function walkExpr(expr: ts.Expression, state: PathResult, scope: Scope, file: ts.SourceFile): PathResult {
   const node = unwrap(expr)
-  if (ts.isAwaitExpression(node) || ts.isVoidExpression(node) || ts.isYieldExpression(node)) {
-    return node.expression ? walkExpr(node.expression, speech, scope, file) : { speech, ok: true, sawWindow: false }
+  if (ts.isAwaitExpression(node)) {
+    const inner = node.expression ? unwrap(node.expression) : null
+    if (inner && ts.isCallExpression(inner) && calleeText(inner.expression, file) === 'yieldBeforeBootWindow') {
+      return mark(state, 'yield', { yielded: true })
+    }
+    return node.expression ? walkExpr(node.expression, state, scope, file) : state
   }
-  if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) return { speech, ok: true, sawWindow: false }
-  if (!ts.isCallExpression(node)) return { speech, ok: true, sawWindow: false }
+  if (ts.isVoidExpression(node) || ts.isYieldExpression(node)) {
+    return node.expression ? walkExpr(node.expression, state, scope, file) : state
+  }
+  if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) return state
+  if (!ts.isCallExpression(node)) return state
   const called = node.expression
   const name = calleeText(called, file)
-  if (DEFERRED.has(name) || name.endsWith('.nextTick')) return { speech, ok: true, sawWindow: false }
+  if (DEFERRED.has(name) || name.endsWith('.nextTick')) return state
+  if (name === 'runStep') {
+    const fn = node.arguments[1] ? unwrap(node.arguments[1]) : null
+    if (fn && ts.isIdentifier(fn)) {
+      if (fn.text === 'registerIpc') return mark(state, 'registerIpc', { ipc: true })
+      if (fn.text === SPEECH || scope.aliases.get(fn.text) === SPEECH) return mark(state, 'speech', { speech: true })
+      const body = scope.fns.get(fn.text)
+      if (body) return walkBody(body, state, scope, file)
+    }
+    if (fn && (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn))) return walkBody(fn.body, state, scope, file)
+    return state
+  }
+  if (name === 'registerIpc') return mark(state, 'registerIpc', { ipc: true })
   if (name === SPEECH || (ts.isIdentifier(called) && scope.aliases.get(called.text) === SPEECH)) {
-    return { speech: true, ok: true, sawWindow: false }
+    return mark(state, 'speech', { speech: true })
   }
   if (ts.isPropertyAccessExpression(called) && ts.isIdentifier(called.expression)) {
     const field = scope.props.get(called.expression.text)?.get(called.name.text)
-    if (field === SPEECH) return { speech: true, ok: true, sawWindow: false }
+    if (field === SPEECH) return mark(state, 'speech', { speech: true })
   }
   if (name === 'withBootFirstShowDeferred' || name === 'createWindow' || name === 'new BrowserWindow') {
-    if (!speech) return { speech, ok: false, sawWindow: true }
-    return { speech, ok: true, sawWindow: true }
+    const ready = state.speech && state.ipc && state.yielded
+    return mark(state, 'window', { ok: ready, sawWindow: true })
   }
   if (ts.isIdentifier(called)) {
     const body = scope.fns.get(called.text)
-    if (body) return walkBody(body, speech, scope, file)
+    if (body) return walkBody(body, state, scope, file)
   }
   if (ts.isArrowFunction(unwrap(called)) || ts.isFunctionExpression(unwrap(called))) {
     const fn = unwrap(called)
-    if (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) return walkBody(fn.body, speech, scope, file)
+    if (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) return walkBody(fn.body, state, scope, file)
   }
-  let sawWindow = false
+  let current = state
   for (const arg of node.arguments) {
     if (ts.isArrowFunction(unwrap(arg)) || ts.isFunctionExpression(unwrap(arg))) continue
-    const next = walkExpr(arg, speech, scope, file)
+    const next = walkExpr(arg, current, scope, file)
     if (!next.ok) return next
-    speech = next.speech
-    sawWindow = sawWindow || next.sawWindow
+    current = next
   }
-  return { speech, ok: true, sawWindow }
+  return current
 }
 
-function walkBody(body: ts.ConciseBody, speech: boolean, scope: Scope, file: ts.SourceFile): PathResult {
-  if (ts.isBlock(body)) return walkBlock(body, { speech, ok: true, sawWindow: false }, scope, file)
-  return walkExpr(body, speech, scope, file)
+function walkBody(body: ts.ConciseBody, state: PathResult, scope: Scope, file: ts.SourceFile): PathResult {
+  if (ts.isBlock(body)) return walkBlock(body, state, scope, file)
+  return walkExpr(body, state, scope, file)
 }
 
 function calleeText(expr: ts.Expression, file: ts.SourceFile): string {
