@@ -1,14 +1,38 @@
 import { createHash } from 'node:crypto'
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { closeSync, constants, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, writeSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { assertNoSymlinkAncestors, scrubLogText, stressError } from './guards.mjs'
 
 export function ensureDir(dir) {
+  assertNoSymlinkAncestors(dir)
   mkdirSync(dir, { recursive: true })
+  assertNoSymlinkAncestors(dir)
+  if (lstatSync(dir).isSymbolicLink()) throw stressError('STRESS_PATH', `refuse to use symlink directory ${dir}`)
   return dir
 }
 
+export function writePrivateFile(path, data) {
+  assertNoSymlinkAncestors(dirname(path))
+  const payload = Buffer.isBuffer(data) ? data : Buffer.from(String(data))
+  let fd
+  try {
+    fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600)
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error
+    const stat = lstatSync(path)
+    if (stat.isSymbolicLink() || !stat.isFile()) throw stressError('STRESS_PATH', `refuse to write through ${path}`)
+    fd = openSync(path, constants.O_WRONLY | constants.O_TRUNC | constants.O_NOFOLLOW)
+  }
+  try {
+    writeSync(fd, payload)
+  } finally {
+    closeSync(fd)
+  }
+}
+
 export function writeText(path, text) {
-  writeFileSync(path, text.endsWith('\n') ? text : `${text}\n`)
+  const body = text.endsWith('\n') ? text : `${text}\n`
+  writePrivateFile(path, scrubLogText(body))
 }
 
 export function csv(rows, headers) {
@@ -226,7 +250,7 @@ export function writeCaseDir(outDir, scenario, extras) {
   if (extras.energy) writeText(join(dir, 'energy.csv'), extras.energy)
   ensureDir(join(dir, 'screenshots'))
   if (extras.screenshots?.length) {
-    for (const shot of extras.screenshots) writeFileSync(join(dir, 'screenshots', shot.name), shot.bytes)
+    for (const shot of extras.screenshots) writePrivateFile(join(dir, 'screenshots', shot.name), shot.bytes)
   } else {
     writeText(join(dir, 'screenshots', 'not-captured.txt'), extras.screenshotNote)
   }

@@ -16,6 +16,7 @@ import {
   assertEvidenceDir,
   assertFreeBytes,
   assertNoOtherMetisInstances,
+  assertOutAllow,
   assertVolumesFree,
   resolvePort,
   runWithForgeTimeout,
@@ -39,6 +40,8 @@ import {
   resolveTarget,
   sampleEndpoints,
   sampleHandleCount,
+  sampleOwnedEndpoints,
+  sampleOwnedHandles,
   sampleProcess,
   spawnApp,
   startEnergySampler,
@@ -660,7 +663,7 @@ async function driveCase(id, ctx) {
   const deadline = Date.now() + (ctx.wallMs || spec.wallMs)
   if (id === 'M1') {
     const started = Date.now()
-    ctx.leaks.t0 = parseLeakCount(toolText('leaks', [String(ctx.pid)]))
+    ctx.leaks.t0 = readGatedLeaks(ctx)
     const firstHeap = await readHeap(ctx.session).catch(() => null)
     if (firstHeap?.performance?.usedBytes) ctx.heap.push({ phase: 't0', usedBytes: firstHeap.performance.usedBytes })
     let sawWarmup = false
@@ -674,11 +677,11 @@ async function driveCase(id, ctx) {
       const main = sampleProcess(ctx.pid)
       let helperRssBytes = 0
       for (const child of children) helperRssBytes += sampleProcess(child.pid)?.rssBytes || 0
-      const handleCount = sampleHandleCount(ctx.pid)
+      const ownedPids = [ctx.pid, ...children.map((child) => child.pid)]
+      const handleCount = sampleOwnedHandles(ownedPids)
       let lsofOk = true
       try {
-        sampleEndpoints(ctx.pid)
-        for (const child of children) sampleEndpoints(child.pid)
+        sampleOwnedEndpoints(ownedPids)
       } catch (error) {
         if (error.code === 'STRESS_NETWORK') throw error
         lsofOk = false
@@ -704,13 +707,13 @@ async function driveCase(id, ctx) {
           unresponsiveMs
         })
         ctx.handles.push({ tMs, handles: handleCount })
-        if (measured.rssBytes > spec.rssCapBytes) throw stressError('STRESS_FAIL', 'RSS exceeded the case cap')
+        if (main && (main.rssBytes || 0) + helperRssBytes > spec.rssCapBytes) throw stressError('STRESS_FAIL', 'RSS exceeded the case cap')
       }
       if (!sawWarmup && tMs >= spec.warmupMs) {
         sawWarmup = true
         const warmHeap = await readHeap(ctx.session).catch(() => null)
         if (warmHeap?.performance?.usedBytes) ctx.heap.push({ phase: 'warmup', usedBytes: warmHeap.performance.usedBytes })
-        ctx.leaks.warmup = parseLeakCount(toolText('leaks', [String(ctx.pid)]))
+        ctx.leaks.warmup = readGatedLeaks(ctx)
       }
       if (isM1Idle(tMs)) {
         await sleep(Math.min(spec.sampleMs, Math.max(0, deadline - Date.now())))
@@ -726,7 +729,7 @@ async function driveCase(id, ctx) {
     }
     const endHeap = await readHeap(ctx.session).catch(() => null)
     if (endHeap?.performance?.usedBytes) ctx.heap.push({ phase: 'end', usedBytes: endHeap.performance.usedBytes })
-    ctx.leaks.end = ctx.options?.devtoolsOk ? parseLeakCount(toolText('leaks', [String(ctx.pid)])) : null
+    ctx.leaks.end = readGatedLeaks(ctx)
     return
   }
   if (id === 'M4') {
@@ -778,10 +781,18 @@ function observationFromLive(id, { samples, handles, page, seed, heap, leaks, en
 }
 
 function nativeTool(options, command, pid) {
+  if (command !== 'leaks' && command !== 'footprint' && command !== 'sample') {
+    throw stressError('STRESS_COMMAND', `refuse host tool ${command}`)
+  }
   if (!options?.devtoolsOk) {
     return 'not-run: DevTools authorization was not confirmed, so leaks, footprint and sample were not invoked\n'
   }
-  return toolText(command, [String(pid)])
+  return scrubLogText(toolText(command, [String(pid)]))
+}
+
+function readGatedLeaks(ctx) {
+  if (!ctx.options?.devtoolsOk) return null
+  return parseLeakCount(nativeTool(ctx.options, 'leaks', ctx.pid))
 }
 
 function listenPids(port) {
@@ -850,6 +861,7 @@ export async function main(argv, deps = {}) {
     return 2
   }
   try {
+    options.outAllow = options.outAllow.map((dir) => assertOutAllow(dir, { tmpRoot: tmpdir(), home: homedir() }))
     if (options.out) assertEvidenceDir(options.out, { tmpRoot: tmpdir(), allow: options.outAllow })
     if (!options.dryRun && !options.appCommit) {
       throw stressError('STRESS_USAGE', 'a live run requires --app-commit <sha> for the app under test')

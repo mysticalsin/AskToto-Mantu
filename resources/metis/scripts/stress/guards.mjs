@@ -6,7 +6,7 @@
  * forbidden trees, and commands that would sign in, grant OS permission prompts,
  * bypass Gatekeeper, read the keychain, or invoke ci_motion_profile.py.
  */
-import { realpathSync, existsSync } from 'node:fs'
+import { existsSync, lstatSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 
@@ -193,6 +193,41 @@ export function assertIsolatedUserData(dir, tmpRoot) {
   return profile
 }
 
+export function assertNoSymlinkAncestors(target) {
+  let current = resolve(target)
+  while (true) {
+    if (existsSync(current)) {
+      const stat = lstatSync(current)
+      if (stat.isSymbolicLink()) {
+        throw stressError('STRESS_PATH', `refuse to follow symlink ${current}`)
+      }
+    }
+    const parent = dirname(current)
+    if (parent === current) break
+    current = parent
+  }
+}
+
+export function assertOutAllow(dir, { tmpRoot, home }) {
+  if (typeof dir !== 'string' || !isAbsolute(dir)) {
+    throw stressError('STRESS_PATH', '--out-allow must be an absolute path')
+  }
+  assertNoSymlinkAncestors(dir)
+  let real
+  try {
+    real = realpathSync(dir)
+  } catch {
+    throw stressError('STRESS_PATH', '--out-allow must exist and must not be a symlink')
+  }
+  if (lstatSync(dir).isSymbolicLink()) {
+    throw stressError('STRESS_PATH', `--out-allow ${dir} is a symlink`)
+  }
+  if (!isUnderPath(real, tmpRoot) && !isUnderPath(real, home)) {
+    throw stressError('STRESS_PATH', '--out-allow must be under the temp directory or the home directory')
+  }
+  return real
+}
+
 export function assertEvidenceDir(out, { tmpRoot, allow = [] } = {}) {
   if (!out) return null
   const roots = [tmpRoot, ...allow].filter((root) => typeof root === 'string' && root.length > 0)
@@ -306,27 +341,22 @@ export function assertArgvAllowed(argv) {
   return argv
 }
 
-const SECRET_KEY = /(^|_)(API_KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|COOKIE)($|_)/i
-const SECRET_PREFIXES = ['OPENAI', 'ANTHROPIC', 'AWS_', 'AZURE_', 'GITHUB_', 'GH_', 'NPM_']
+const ENV_ALLOW = /^(PATH|HOME|USER|LOGNAME|SHELL|TERM|LANG|LC_[A-Z0-9_]+|TMPDIR|TMP|TEMP|USERPROFILE|XDG_RUNTIME_DIR|DISPLAY|WAYLAND_DISPLAY)$/
 
 export function scrubEnv(parent) {
   const env = {}
   for (const [key, value] of Object.entries(parent || {})) {
     if (typeof value !== 'string') continue
-    if (SECRET_KEY.test(key)) continue
-    if (SECRET_PREFIXES.some((prefix) => key.startsWith(prefix))) continue
-    if (key === 'ELECTRON_RUN_AS_NODE' || key === 'NODE_OPTIONS') continue
+    if (!ENV_ALLOW.test(key)) continue
+    if (key.startsWith('DYLD_') || key.startsWith('LD_') || key.startsWith('ELECTRON_') || key === 'NODE_OPTIONS') continue
     env[key] = value
   }
-  delete env.ASKTOTO_REQUIRE_AUTH
-  delete env.ASKTOTO_ALLOW_NO_SSO
-  delete env.ASKTOTO_MAC_KEYCHAIN_KEY
-  delete env.NODE_OPTIONS
   return env
 }
 
 export function scrubLogText(text) {
   return String(text)
+    .replace(/bearer\s+\S+/gi, 'Bearer [redacted]')
     .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[redacted-email]')
     .replace(/\b(?:sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,})\b/g, '[redacted-secret]')
     .replace(/(api[_-]?key|token|secret|password|authorization)\s*[:=]\s*\S+/gi, '$1=[redacted]')
@@ -334,11 +364,21 @@ export function scrubLogText(text) {
 
 export function isMetisAppCommand(command) {
   if (typeof command !== 'string' || command.length === 0) return false
-  if (command.includes('Métis')) return true
-  if (command.includes('Metis.app/Contents/MacOS')) return true
-  if (command.includes('Metis QA.app')) return true
-  const executable = command.trim().split(/\s+/)[0] || ''
-  const base = executable.split(/[/\\]/).pop()
+  const text = command.normalize('NFC')
+  if (text.includes('Métis')) return true
+  if (text.includes('Metis.app/Contents/MacOS')) return true
+  if (text.includes('Metis QA.app')) return true
+  const executable = text.trim().split(/\s+/)[0] || ''
+  let resolved = executable
+  if (executable.startsWith('/') && existsSync(executable)) {
+    try {
+      resolved = realpathSync(executable).normalize('NFC')
+    } catch {
+      resolved = executable
+    }
+  }
+  if (resolved.includes('Métis') || resolved.includes('Metis.app/Contents/MacOS')) return true
+  const base = resolved.split(/[/\\]/).pop()
   return base === 'Metis' || base === 'Metis.exe' || base === 'Métis'
 }
 

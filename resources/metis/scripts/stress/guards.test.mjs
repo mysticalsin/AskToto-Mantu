@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   GIBIBYTE,
@@ -28,12 +28,12 @@ import {
   scrubEnv,
   signalOwned
 } from './guards.mjs'
-import { alignEnergy, buildChildEnv, canDeleteProfile, lsofNetworkArgs, launchArgs, parseTopSample, signalsForStop, sumRss } from './launch.mjs'
+import { alignEnergy, buildChildEnv, canDeleteProfile, lsofNetworkArgs, launchArgs, parseTopSample, sampleOwnedEndpoints, signalsForStop, sumRss } from './launch.mjs'
 import { assertListenerOwned, assertPortFree } from './cdp.mjs'
 import { assertExpressionSafe, clickLabelExpression, pageProbeExpression, saveDraftExpression } from './cdp.mjs'
 import { SHORT_SOAK_DEFAULT_MS, main, parseArgs, wallFor } from './run.mjs'
 import { CASES } from './evaluate.mjs'
-import { assertEvidenceDir, scrubLogText } from './guards.mjs'
+import { assertEvidenceDir, assertNoSymlinkAncestors, assertOutAllow, isMetisAppCommand, scrubLogText } from './guards.mjs'
 import {
   assertNoUnmeasuredPass,
   countMeasuredPasses,
@@ -390,4 +390,60 @@ test('port, lsof, log, out dir, rss and stop guards', () => {
   })
   assert.equal(signals.some((step) => step.pid === 7), true)
   assert.equal(canDeleteProfile({ handleAlive: true, stopError: null }), false)
+})
+
+test('loop 3 gates native tools, redaction, env, symlinks, allow paths and NFD', () => {
+  const source = readFileSync(new URL('./run.mjs', import.meta.url), 'utf8')
+  assert.equal(/toolText\(\s*['"](?:leaks|footprint|sample)['"]/.test(source), false)
+  const bearer = scrubLogText('note Bearer super-secret-token and a@b.co')
+  assert.equal(bearer.includes('super-secret-token'), false)
+  assert.equal(bearer.includes('a@b.co'), false)
+  const leaks = scrubLogText('Process 9: 0 leaks for 0 total leaked bytes\nBearer another-token')
+  assert.equal(leaks.includes('another-token'), false)
+  const env = scrubEnv({
+    PATH: '/bin',
+    LANG: 'C',
+    DYLD_INSERT_LIBRARIES: '/tmp/lib',
+    ELECTRON_RUN_AS_NODE: '1',
+    NODE_OPTIONS: '--require /tmp/x',
+    FOO: 'bar'
+  })
+  assert.equal(env.PATH, '/bin')
+  assert.equal(env.LANG, 'C')
+  assert.equal(env.DYLD_INSERT_LIBRARIES, undefined)
+  assert.equal(env.ELECTRON_RUN_AS_NODE, undefined)
+  assert.equal(env.NODE_OPTIONS, undefined)
+  assert.equal(env.FOO, undefined)
+  const nfd = 'Me\u0301tis.app/Contents/MacOS/Me\u0301tis'
+  assert.equal(isMetisAppCommand(nfd), true)
+  assert.throws(() => assertOutAllow('relative/dir', { tmpRoot: tmpdir(), home: homedir() }), /absolute/)
+  assert.throws(() => assertOutAllow('/usr', { tmpRoot: tmpdir(), home: homedir() }), /temp directory or the home/)
+  const allowed = mkdtempSync(join(tmpdir(), 'metis-allow-'))
+  assert.equal(assertOutAllow(allowed, { tmpRoot: tmpdir(), home: homedir() }), allowed)
+  const link = join(tmpdir(), `metis-allow-link-${process.pid}`)
+  symlinkSync(allowed, link)
+  try {
+    assert.throws(() => assertOutAllow(link, { tmpRoot: tmpdir(), home: homedir() }), /symlink/)
+  } finally {
+    rmSync(link, { force: true })
+    rmSync(allowed, { recursive: true, force: true })
+  }
+  const calls = []
+  sampleOwnedEndpoints([4, 5], (file, args) => {
+    calls.push(args)
+    const pid = args.at(-1)
+    return `node ${pid} user 1u IPv4 TCP 127.0.0.1:1->127.0.0.1:2 (ESTABLISHED)\n`
+  })
+  assert.deepEqual(calls.map((args) => args.at(-1)), ['4', '5'])
+  assert.equal(calls.every((args) => args[0] === '-a'), true)
+  const out = mkdtempSync(join(tmpdir(), 'metis-symlink-'))
+  const outside = mkdtempSync(join(tmpdir(), 'metis-outside-'))
+  const secret = join(outside, 'secret')
+  writeFileSync(secret, 'Bearer keep-me\n')
+  mkdirSync(join(out, 'M1'))
+  symlinkSync(secret, join(out, 'M1', 'leaks'))
+  assert.throws(() => assertNoSymlinkAncestors(join(out, 'M1', 'leaks')), /symlink/)
+  assert.equal(readFileSync(secret, 'utf8').includes('keep-me'), true)
+  rmSync(out, { recursive: true, force: true })
+  rmSync(outside, { recursive: true, force: true })
 })

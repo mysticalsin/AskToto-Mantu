@@ -243,6 +243,24 @@ export function parseListenPids(text) {
   return pids
 }
 
+export function sampleOwnedEndpoints(pids, exec = execFileSync) {
+  const endpoints = []
+  for (const pid of pids) endpoints.push(...sampleEndpoints(pid, exec))
+  return endpoints
+}
+
+export function sampleOwnedHandles(pids, exec = execFileSync) {
+  let total = 0
+  let seen = false
+  for (const pid of pids) {
+    const count = sampleHandleCount(pid, exec)
+    if (count == null) continue
+    seen = true
+    total += count
+  }
+  return seen ? total : null
+}
+
 export function sampleEndpoints(pid, exec = execFileSync) {
   const args = lsofNetworkArgs(pid)
   assertArgvAllowed(['lsof', ...args])
