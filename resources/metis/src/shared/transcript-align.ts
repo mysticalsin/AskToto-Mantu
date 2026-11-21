@@ -258,6 +258,8 @@ export function applySpeakerNames(
     if (existingName && !CLUSTER_LABEL_RE.test(existingName) && lifecycle !== 'suggested') return line
 
     if (line.speaker === 'you' && operatorName) {
+      // A mic line that already carries a room voice stays that voice. Only the owner's own line takes the typed name.
+      if (existingName && existingName !== 'You') return line
       named++
       if (line.nameState === undefined) return { ...line, name: operatorName }
       const { nameState: _drop, ...rest } = line

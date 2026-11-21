@@ -1,6 +1,6 @@
 import { useEffect, type Dispatch, type MutableRefObject, type SetStateAction } from 'react'
 import type { TranscriptLine } from '@shared/transcript-line'
-import { applySpeakerRename } from './listen-speaker-lines'
+import { applySpeakerRelabel, applySpeakerRename } from './listen-speaker-lines'
 import { labelCommittedLine } from './meeting-journal-seam'
 import { liveSpeakerLines } from './speaker-rename-bridge'
 
@@ -25,7 +25,14 @@ export function useSpeakerRenames(
           linesRef.current = next
           setLines(next)
         },
-        relabel: () => undefined
+        relabel: (relabel) => {
+          const before = linesRef.current
+          const next = applySpeakerRelabel(before, relabel)
+          if (next === before) return
+          next.forEach((line, i) => line !== before[i] && labelCommittedLine(startedAtRef.current, line))
+          linesRef.current = next
+          setLines(next)
+        }
       }),
     [linesRef, setLines, startedAtRef]
   )
