@@ -330,6 +330,10 @@ function makeHarness() {
       authorizeSettingsStart: vi.fn(() => true)
     },
     listenOperatorGateNotice: vi.fn(() => null),
+    captureWaitsForConsent: () => false,
+    consentAckRef: { current: false },
+    consentReleaseRef: { current: null },
+    setConsentRequested: vi.fn(),
     nextMeetingStart: (current: number) => current + 1,
     freshMeetingPauseClock: () => 0,
     resolveListenEngine: () => 'synthetic-engine',

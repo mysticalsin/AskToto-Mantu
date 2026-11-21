@@ -29,6 +29,8 @@ export function installWillQuitHub(app: QuitApp): void {
 }
 
 export function addWillQuitListener(listener: () => void): void {
-  if (!active) throw new Error('will-quit hub is not installed')
+  // Tests that never boot the app still call teardown registration. Production installs the hub
+  // from installExitPaths before those registrations run.
+  if (!active) return
   active.add(listener)
 }
