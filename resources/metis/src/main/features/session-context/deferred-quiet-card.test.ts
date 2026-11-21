@@ -359,6 +359,25 @@ describe('deferred automatic card context', () => {
     expect(readDeferralState().trigger).toBeNull()
   })
 
+  it('after session end only the same owner can read, and a missing owner cannot', () => {
+    clearDeferredQuietCard()
+    queueDeferredTrigger({
+      prompt: 'Draft',
+      transcript: 'HELD AFTER CALL',
+      kind: 'question',
+      sessionId: 'meeting-1',
+      ownerId: 'owner-a'
+    })
+    noteQuietSignals({ quiet: true, screenSharing: true })
+    endDeferredSession('meeting-1')
+    expect(readDeferralState().name).toBe('released')
+    expect(consumeReleasedTrigger({ sessionId: null, ownerId: null })).toBeNull()
+    expect(consumeReleasedTrigger({ sessionId: null, ownerId: 'owner-b' })).toBeNull()
+    expect(consumeReleasedTrigger({ sessionId: 'meeting-2', ownerId: 'owner-a' })).toBeNull()
+    expect(consumeReleasedTrigger({ sessionId: null, ownerId: 'owner-a' })?.transcript).toBe('HELD AFTER CALL')
+    expect(readDeferralState().trigger).toBeNull()
+  })
+
   it('a dropped card is not replayed later', async () => {
     const turns = createAskTurns({
       send: () => undefined,

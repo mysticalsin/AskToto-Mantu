@@ -13,11 +13,7 @@ import { InputSessionStopReasonSchema } from '@shared/input-session'
 import { createOwnerSessionAuthority } from '../../lifecycle/owner-session-authority'
 import { createRelayRevisionTap, segmentEventToRevisionEvent, type RevisionTapOwner } from './relay-revision-adapter'
 import { finalizeDraftMeeting, onDraftMeetingFinalizing } from '../../infra/storage/draft-transcript-write-state'
-import {
-  clearDeferredQuietCard,
-  queueDeferredTrigger,
-  readDeferralState
-} from '../session-context/deferred-quiet-card'
+import { clearDeferredQuietCard, queueDeferredTrigger, readDeferralState } from '../session-context/deferred-quiet-card'
 import {
   bindMeetingEndClosure,
   bindOwnerRevocationClosure,

@@ -10,9 +10,13 @@ vi.mock('electron', () => ({
 }))
 
 const { configureQuietOutput, quietActionForAsk, readQuietPolicy } = await import('./quiet-output')
-const { clearDeferredQuietCard, queueDeferredTrigger, readDeferralState } = await import(
-  './features/session-context/deferred-quiet-card'
-)
+const { clearDeferredQuietCard, endDeferredSession, noteQuietSignals, queueDeferredTrigger, readDeferralState } =
+  await import('./features/session-context/deferred-quiet-card')
+const { applyAskContext, createAskContextGate } = await import('./features/session-context/ask-context')
+const { createAskTurns } = await import('./features/session-context/ask-turn')
+const { AskStartSchema } = await import('@shared/ipc')
+const { askContext } = await import('@shared/session-context-request')
+type ContextHandle = import('./features/session-context/meeting-context-registry').ContextHandle
 
 const focus = { voice: 'unknown' as const, text: 'unknown' as const }
 
@@ -70,5 +74,62 @@ describe('quiet output steps the deferral machine', () => {
     expect(released).toHaveLength(1)
     expect(released[0].channels).toContain('proactiveSuggestion')
     expect(readDeferralState().trigger?.kind).toBe('question')
+  })
+
+  it('session end shows the held card once while the share reader still says unknown', async () => {
+    configureQuietOutput({
+      getQuietMode: () => 'calls-and-screen-sharing',
+      isInCall: () => false,
+      readScreenShare: () => ({ available: false, state: 'unknown' }),
+      readFocus: () => focus,
+      monitorIntervalMs: 60_000
+    })
+    const turns = createAskTurns({
+      send: () => undefined,
+      streams: new Map(),
+      quietAction: quietActionForAsk
+    })
+    const handle = {
+      snapshot: { scope: { tenantId: 'tenant-a', userId: 'owner-a', sessionId: 'meeting-1' } }
+    } as unknown as ContextHandle
+    await turns.begin({
+      id: 'held',
+      mode: 'suggest',
+      handle,
+      outputIntent: 'ambient',
+      ask: { mode: 'suggest', outputIntent: 'ambient', prompt: 'Draft', transcript: 'HELD AFTER CALL' }
+    })
+    noteQuietSignals({ quiet: true, screenSharing: true })
+    endDeferredSession('meeting-1')
+    const suggest = AskStartSchema.parse({
+      id: 'replay',
+      mode: 'suggest',
+      outputIntent: 'ambient',
+      prompt: '',
+      context: askContext('conversation', { field: true }),
+      history: []
+    })
+    expect(
+      applyAskContext(
+        suggest,
+        {
+          registry: { acquire: () => null },
+          frame: { processId: 1, routingId: 1 },
+          redact: false,
+          ownerId: 'owner-a'
+        },
+        createAskContextGate()
+      )
+    ).toBeNull()
+    expect(suggest.transcript).toContain('HELD AFTER CALL')
+    const replay = await turns.begin({
+      id: 'replay',
+      mode: 'suggest',
+      handle: null,
+      outputIntent: 'ambient',
+      ask: suggest
+    })
+    expect(replay).not.toBeNull()
+    expect(quietActionForAsk('proactiveSuggestion')).toBe('defer')
   })
 })

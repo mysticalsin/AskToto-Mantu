@@ -10,10 +10,20 @@ let heldSessionId: string | null = null
 let heldOwnerId: string | null = null
 /** The transcript session-end drops from the machine, kept for the one release ask. */
 let oneShot: DeferredTrigger | null = null
+/** The held meeting has ended, so the one replay has no live session handle. */
+let endedSession = false
 let sessionListeners: Array<(sessionId: string) => void> = []
 
 function sameIdentity(reader?: { sessionId?: string | null; ownerId?: string | null }): boolean {
-  return (reader?.sessionId ?? null) === heldSessionId && (reader?.ownerId ?? null) === heldOwnerId
+  const session = reader?.sessionId ?? null
+  const owner = reader?.ownerId ?? null
+  const sessionOk = session === heldSessionId || (endedSession && session === null)
+  return sessionOk && owner === heldOwnerId
+}
+
+/** The meeting ended and its card is still waiting for the one replay. */
+export function sessionEndReleased(): boolean {
+  return endedSession && (machine.name === 'released' || machine.name === 'shown')
 }
 
 export function noteQuietSignals(signals: { quiet: boolean; screenSharing: boolean }): void {
@@ -37,6 +47,7 @@ export function queueDeferredTrigger(card: {
   if (!card.prompt.trim() && !card.transcript.trim()) return
   heldSessionId = card.sessionId ?? null
   heldOwnerId = card.ownerId ?? null
+  endedSession = false
   oneShot = null
   machine = stepDeferral(machine, {
     type: 'trigger',
@@ -74,6 +85,7 @@ export function clearDeferredQuietCard(): void {
   machine = initialDeferral()
   heldSessionId = null
   heldOwnerId = null
+  endedSession = false
   oneShot = null
 }
 
@@ -91,6 +103,7 @@ export function onDeferredSessionEnded(listener: (sessionId: string) => void): (
  */
 export function endDeferredSession(sessionId: string): void {
   if (heldSessionId && heldSessionId !== sessionId) return
+  endedSession = true
   if (machine.name === 'shown') {
     machine = stepDeferral(machine, { type: 'session-end' }).state
     oneShot = null
