@@ -66,8 +66,28 @@ export function useCoachPanel(
       window.toto?.coachEdgeHit?.(hit)
       dispatch(hit ? { type: 'enter' } : { type: 'leave', at: Date.now() })
     }
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Tab') return
+      const root = document.querySelector('[data-coach-dock]')
+      if (!(root instanceof HTMLElement) || !root.contains(document.activeElement)) return
+      const items = [...root.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea')]
+      const first = items[0]
+      const last = items[items.length - 1]
+      if (!first || !last) return
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
     window.addEventListener('pointermove', onMove)
-    return () => window.removeEventListener('pointermove', onMove)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('keydown', onKey)
+    }
   }, [graceMs, peekMs])
   const write = (enabled: boolean): void => {
     try {
