@@ -566,9 +566,8 @@ async function routeRequest(request: Request, env: Env, ctx: AccessCtx, opts: Ha
   return json({ ok: false, error: 'not found' }, 404)
 }
 
-/** Mints a session only from a freshly verified Access identity. An existing app session retains its
- *  original `iat` and cookie deadline; reflecting it into `/session` and `X-Metis-Session` never renews
- *  its absolute lifetime. */
+/** Mints a session only from a freshly verified Access identity. An existing app session keeps its
+ *  original iat in the HttpOnly cookie. The bearer is not copied into a header or the /session body. */
 async function withSession(
   res: Response,
   env: Env,
@@ -579,14 +578,14 @@ async function withSession(
   const secret = await deriveSessionSecret(env)
   if (!secret) return res
   const shouldMint = ident.sessionIat === undefined
-  const iat = shouldMint ? now : ident.sessionIat!
-  const token = await mintSessionToken(ident.email, iat, secret)
   const headers = new Headers(res.headers)
-  if (shouldMint) headers.append('Set-Cookie', sessionCookieHeader(token, now))
-  headers.set('X-Metis-Session', token)
+  if (shouldMint) {
+    const token = await mintSessionToken(ident.email, now, secret)
+    headers.append('Set-Cookie', sessionCookieHeader(token, now))
+  }
   if (pathname === '/session') {
     headers.set('content-type', 'application/json; charset=utf-8')
-    return new Response(JSON.stringify({ ok: true, session: token }), { status: 200, headers })
+    return new Response(JSON.stringify({ ok: true }), { status: 200, headers })
   }
   return new Response(res.body, { status: res.status, headers })
 }

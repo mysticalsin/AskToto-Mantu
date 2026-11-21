@@ -30,7 +30,8 @@
  */
 import { b64urlToBytes, bytesToB64url } from '../crypto'
 import { redactUpstreamSnippet } from '../redact'
-import { boundedFetch, isUnsafeProbeHost, PROBE_TIMEOUT_MS, readCapped, type ProbeDeps } from './probe'
+import { checkEgressUrl, hostAllowlist, tenantHostAllowed } from './egress'
+import { boundedFetch, PROBE_TIMEOUT_MS, readCapped, type ProbeDeps } from './probe'
 import { isOAuthConfigured, oauthEnvValue, type ConnectorCatalogEntry, type OAuthConfig } from './catalog'
 
 const enc = new TextEncoder()
@@ -277,25 +278,28 @@ interface TokenRequestParams {
   body: URLSearchParams
   clientSecret: string
   deps: ProbeDeps
+  allowedHosts?: readonly string[]
 }
 
-async function postTokenRequest({ url, body, clientSecret, deps }: TokenRequestParams): Promise<OAuthTokenResult> {
-  let parsed: URL
-  try {
-    parsed = new URL(url)
-  } catch {
-    return { ok: false, error: { code: 'bad-config', message: 'The token endpoint is not a valid URL.' } }
+async function postTokenRequest({ url, body, clientSecret, deps, allowedHosts }: TokenRequestParams): Promise<OAuthTokenResult> {
+  const check = checkEgressUrl(url)
+  if (!check.ok) {
+    const code = check.code === 'scheme' ? 'insecure-scheme' : check.code === 'bad-url' ? 'bad-config' : 'host-blocked'
+    const message =
+      code === 'insecure-scheme'
+        ? 'Only https token endpoints are allowed.'
+        : code === 'bad-config'
+          ? 'The token endpoint is not a valid URL.'
+          : 'This token endpoint is not reachable.'
+    return { ok: false, error: { code, message } }
   }
-  if (parsed.protocol !== 'https:') {
-    return { ok: false, error: { code: 'insecure-scheme', message: 'Only https token endpoints are allowed.' } }
-  }
-  if (isUnsafeProbeHost(parsed.hostname)) {
+  if (allowedHosts && !allowedHosts.includes(check.url.hostname)) {
     return { ok: false, error: { code: 'host-blocked', message: 'This token endpoint is not reachable.' } }
   }
   const deadlineAt = Date.now() + PROBE_TIMEOUT_MS
   const fetched = await boundedFetch(
     deps.fetch,
-    url,
+    check.url.toString(),
     { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' }, body: body.toString() },
     deadlineAt
   )
@@ -349,6 +353,9 @@ export async function exchangeAuthorizationCode(
   if (!oauth || oauth.flow !== 'auth-code') {
     return { ok: false, error: { code: 'bad-config', message: 'This connector kind does not use the authorization-code flow.' } }
   }
+  if (!tenantHostAllowed(entry, config)) {
+    return { ok: false, error: { code: 'host-blocked', message: 'This token endpoint is not reachable.' } }
+  }
   const url = renderOAuthTemplate(oauth.tokenUrl, config)
   const body = new URLSearchParams({
     grant_type: 'authorization_code',
@@ -358,7 +365,7 @@ export async function exchangeAuthorizationCode(
     client_secret: credentials.clientSecret
   })
   if (oauth.pkce && input.codeVerifier) body.set('code_verifier', input.codeVerifier)
-  return postTokenRequest({ url, body, clientSecret: credentials.clientSecret, deps })
+  return postTokenRequest({ url, body, clientSecret: credentials.clientSecret, deps, allowedHosts: hostAllowlist(entry) })
 }
 
 // ── refresh ────────────────────────────────────────────────────────────────────────────────────────
@@ -406,6 +413,9 @@ export async function refreshOAuthToken(
   if (!credentials) {
     return { ok: false, error: { code: 'oauth-unconfigured', message: 'The OAuth client id or secret is no longer bound.' } }
   }
+  if (!tenantHostAllowed(entry, config)) {
+    return { ok: false, error: { code: 'host-blocked', message: 'This token endpoint is not reachable.' } }
+  }
   const url = renderOAuthTemplate(entry.oauth.tokenUrl, config)
   const body = new URLSearchParams({
     grant_type: 'refresh_token',
@@ -413,7 +423,7 @@ export async function refreshOAuthToken(
     client_id: credentials.clientId,
     client_secret: credentials.clientSecret
   })
-  const result = await postTokenRequest({ url, body, clientSecret: credentials.clientSecret, deps })
+  const result = await postTokenRequest({ url, body, clientSecret: credentials.clientSecret, deps, allowedHosts: hostAllowlist(entry) })
   if (!result.ok) return result
   // Most vendors omit refresh_token on a refresh response (the old one stays valid); keep it rather than
   // silently dropping the connection's ability to refresh again next time.

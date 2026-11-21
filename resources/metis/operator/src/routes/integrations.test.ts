@@ -402,3 +402,70 @@ describe('POST /v1/admin/integrations/test (draft) and /:id/test (stored)', () =
     expect(listed?.health).toBe('untested')
   })
 })
+
+describe('saved base URL and Zoho data centre cannot point at a blocked host', () => {
+  it('POST custom-mcp with a loopback baseUrl is 400 blocked-host and never fetches', async () => {
+    const store = memoryStore()
+    let calls = 0
+    const providerFetch = (async () => {
+      calls += 1
+      return new Response('nope', { status: 200 })
+    }) as typeof fetch
+    const res = await handleRequest(
+      post('/v1/admin/integrations', {
+        kind: 'custom-mcp',
+        label: 'ssrf',
+        mode: 'brokered',
+        credential: 'x',
+        config: { baseUrl: 'https://127.0.0.1/mcp' }
+      }),
+      env(),
+      { access: ownerAccess },
+      { store, now: NOW, providerFetch }
+    )
+    expect(res.status).toBe(400)
+    expect((await res.json()) as { code?: string }).toMatchObject({ code: 'blocked-host' })
+    expect(await store.listIntegrationRows()).toHaveLength(0)
+    expect(calls).toBe(0)
+  })
+
+  it('PATCH of a Zoho dataCenter outside the allowlist does not store it and does not fetch', async () => {
+    const store = memoryStore()
+    await store.putIntegration({
+      id: 'zoho-1',
+      kind: 'zoho',
+      label: 'Zoho CRM',
+      base_url: null,
+      cipher: null,
+      iv: null,
+      last4: null,
+      scope_json: '{}',
+      status: 'active',
+      created_at: NOW,
+      created_by: 'owner@example.test',
+      rotated_at: null,
+      revoked_at: null,
+      last_used_at: null,
+      uses: 0,
+      mode: 'brokered',
+      transport: 'rest',
+      config_json: JSON.stringify({ dataCenter: 'accounts.zoho.eu' })
+    } as unknown as IntegrationRow)
+    let calls = 0
+    const providerFetch = (async () => {
+      calls += 1
+      return new Response('{}', { status: 200 })
+    }) as typeof fetch
+    const res = await handleRequest(
+      patch('/v1/admin/integrations/zoho-1', { config: { dataCenter: 'evil.example' } }),
+      env(),
+      { access: ownerAccess },
+      { store, now: NOW, providerFetch }
+    )
+    expect(res.status).toBe(400)
+    const saved = await store.getIntegration('zoho-1')
+    const extra = readIntegrationExtra(saved as unknown as Record<string, unknown>)
+    expect(JSON.parse(extra.config_json).dataCenter).toBe('accounts.zoho.eu')
+    expect(calls).toBe(0)
+  })
+})

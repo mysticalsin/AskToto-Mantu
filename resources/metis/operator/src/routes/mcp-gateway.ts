@@ -16,6 +16,7 @@ import { seatAuthorizedForKeys } from '../fleet'
 import { json } from '../http'
 import type { OperatorStore } from '../store'
 import { resolveTierAndEntitlements } from '../tiers'
+import { guardedEgressFetch } from '../connectors/egress'
 import {
   decodeOAuthPayload,
   parseIntegrationScope,
@@ -111,13 +112,17 @@ export async function handleMcpGateway(
   if (session) headers.set('mcp-session-id', session)
   let upstream: Response
   try {
-    upstream = await upstreamFetch(row.base_url, {
+    const guarded = await guardedEgressFetch(upstreamFetch, row.base_url, {
       method: 'POST',
       headers,
       body,
-      redirect: 'manual',
       signal: AbortSignal.timeout(MCP_GATEWAY_TIMEOUT_MS)
     })
+    if (!guarded.ok) {
+      const status = guarded.code === 'blocked-host' || guarded.code === 'scheme' || guarded.code === 'bad-url' ? 400 : 502
+      return json({ ok: false, error: guarded.message, code: guarded.code }, status)
+    }
+    upstream = guarded.response
   } catch {
     return json({ ok: false, error: 'upstream unreachable' }, 502)
   }

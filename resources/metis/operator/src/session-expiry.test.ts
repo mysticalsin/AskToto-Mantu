@@ -70,24 +70,22 @@ describe('Operator app sessions have an absolute 12-hour lifetime', () => {
       { now: sessionIat + 2 * HOUR_MS + 1, transport: 'bearer' },
       { now: sessionIat + 11 * HOUR_MS + 1, transport: 'cookie' }
     ] as const
-    let returnedToken = originalToken
-
     for (const checkpoint of checkpoints) {
       const headers =
         checkpoint.transport === 'cookie'
-          ? { cookie: `${SESSION_COOKIE}=${encodeURIComponent(returnedToken)}` }
-          : { authorization: `Bearer ${returnedToken}` }
+          ? { cookie: `${SESSION_COOKIE}=${encodeURIComponent(originalToken)}` }
+          : { authorization: `Bearer ${originalToken}` }
       const res = await request('/session', { ...headers, 'x-metis-session-fresh': 'true' }, checkpoint.now)
-      const responseToken = res.headers.get('X-Metis-Session')
-      const verified = await verifySessionToken(responseToken, SESSION_SECRET, checkpoint.now, sessionEnv())
+      const verified = await verifySessionToken(originalToken, SESSION_SECRET, checkpoint.now, sessionEnv())
+      const body = (await res.json()) as { ok?: boolean; session?: unknown }
 
       expect(res.status).toBe(200)
-      expect(responseToken).toBe(originalToken)
+      expect(res.headers.get('X-Metis-Session')).toBeNull()
       expect(res.headers.get('Set-Cookie')).toBeNull()
       expect(res.headers.get('cache-control')).toBe('no-store')
-      expect(await res.json()).toEqual({ ok: true, session: originalToken })
+      expect(body).toEqual({ ok: true })
+      expect(body).not.toHaveProperty('session')
       expect(verified).toEqual({ email: 'owner@example.test', iat: sessionIat })
-      returnedToken = responseToken || ''
     }
   })
 
@@ -96,7 +94,7 @@ describe('Operator app sessions have an absolute 12-hour lifetime', () => {
     const cookie = `${SESSION_COOKIE}=${encodeURIComponent(token)}`
     const beforeExpiry = await request('/v1/admin/health.json', { cookie }, sessionIat + SESSION_TTL_MS - 1)
     expect(beforeExpiry.status).toBe(200)
-    expect(beforeExpiry.headers.get('X-Metis-Session')).toBe(token)
+    expect(beforeExpiry.headers.get('X-Metis-Session')).toBeNull()
 
     const atExpiry = await request('/v1/admin/health.json', { cookie }, sessionIat + SESSION_TTL_MS)
     expect(atExpiry.status).toBe(401)
@@ -108,7 +106,7 @@ describe('Operator app sessions have an absolute 12-hour lifetime', () => {
     const authorization = `Bearer ${token}`
     const beforeExpiry = await request('/v1/admin/health.json', { authorization }, sessionIat + SESSION_TTL_MS - 1)
     expect(beforeExpiry.status).toBe(200)
-    expect(beforeExpiry.headers.get('X-Metis-Session')).toBe(token)
+    expect(beforeExpiry.headers.get('X-Metis-Session')).toBeNull()
 
     const atExpiry = await request('/v1/admin/health.json', { authorization }, sessionIat + SESSION_TTL_MS)
     expect(atExpiry.status).toBe(401)
@@ -137,9 +135,9 @@ describe('Operator app sessions have an absolute 12-hour lifetime', () => {
         }
         const beforeExpiry = await request('/session', headers, checkpoint)
         expect(beforeExpiry.status).toBe(200)
-        expect(beforeExpiry.headers.get('X-Metis-Session')).toBe(token)
+        expect(beforeExpiry.headers.get('X-Metis-Session')).toBeNull()
         expect(beforeExpiry.headers.get('Set-Cookie')).toBeNull()
-        expect(await beforeExpiry.json()).toEqual({ ok: true, session: token })
+        expect(await beforeExpiry.json()).toEqual({ ok: true })
 
         const atExpiry = await request('/session', headers, sessionIat + SESSION_TTL_MS)
         expect(atExpiry.status).toBe(401)
@@ -160,11 +158,13 @@ describe('Operator app sessions have an absolute 12-hour lifetime', () => {
       renewedAt,
       ownerAccess
     )
-    const token = res.headers.get('X-Metis-Session') || ''
     const cookie = res.headers.get('Set-Cookie') || ''
+    const pair = cookie.split(';')[0] || ''
+    const token = decodeURIComponent(pair.slice(pair.indexOf('=') + 1))
     const verified = await verifySessionToken(token, SESSION_SECRET, renewedAt, sessionEnv())
 
     expect(res.status).toBe(200)
+    expect(res.headers.get('X-Metis-Session')).toBeNull()
     expect(token).not.toBe(oldToken)
     expect(verified).toEqual({ email: 'owner@example.test', iat: renewedAt })
     expect(cookie).toContain(`${SESSION_COOKIE}=`)

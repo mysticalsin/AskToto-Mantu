@@ -87,7 +87,8 @@ async function post(
   body = '{"jsonrpc":"2.0","id":1,"method":"tools/list"}',
   upstream: typeof fetch = vi.fn(
     async () => new Response('{"result":{}}', { headers: { 'content-type': 'application/json' } })
-  ) as typeof fetch
+  ) as typeof fetch,
+  extra: Record<string, unknown> = {}
 ): Promise<Response> {
   return handleRequest(
     new Request(`https://operator.test${path}`, {
@@ -97,7 +98,7 @@ async function post(
     }),
     env,
     {},
-    { store, now: NOW, providerFetch: upstream }
+    { store, now: NOW, providerFetch: upstream, ...extra }
   )
 }
 
@@ -176,5 +177,64 @@ describe('POST /v1/mcp/:id (brokered gateway)', () => {
     const store = await setup(await brokeredRow({ mode: 'direct' } as Partial<IntegrationRow>))
     const token = await mintGatewayToken(await testPurposeKey('gateway-token'), DEVICE, 'int-1', NOW)
     expect((await post(store, '/v1/mcp/int-1', token)).status).toBe(404)
+  })
+
+  it('refuses a saved metadata base_url with 400 blocked-host and zero upstream fetches', async () => {
+    const store = await setup(await brokeredRow({ base_url: 'https://169.254.169.254/latest/meta-data/' }))
+    const token = await mintGatewayToken(await testPurposeKey('gateway-token'), DEVICE, 'int-1', NOW)
+    const upstream = vi.fn(async () => new Response('secret', { status: 200 }))
+    const res = await post(store, '/v1/mcp/int-1', token, undefined, upstream as unknown as typeof fetch)
+    expect(res.status).toBe(400)
+    expect((await res.json()) as { code?: string }).toMatchObject({ code: 'blocked-host' })
+    expect(upstream).not.toHaveBeenCalled()
+  })
+
+  it('follows manual redirects only, revalidates each hop, and will not fetch a metadata Location', async () => {
+    const store = await setup()
+    const token = await mintGatewayToken(await testPurposeKey('gateway-token'), DEVICE, 'int-1', NOW)
+    const upstream = vi.fn(async (url: string, init?: RequestInit) => {
+      expect(init?.redirect).toBe('manual')
+      expect(init?.redirect).not.toBe('error')
+      if (String(url).includes('169.254.169.254')) return new Response('metadata', { status: 200 })
+      return new Response(null, { status: 302, headers: { location: 'https://169.254.169.254/latest/meta-data/' } })
+    })
+    const res = await post(store, '/v1/mcp/int-1', token, undefined, upstream as unknown as typeof fetch)
+    expect(res.status).toBe(400)
+    expect((await res.json()) as { code?: string }).toMatchObject({ code: 'blocked-host' })
+    expect(upstream).toHaveBeenCalledTimes(1)
+    expect(String(upstream.mock.calls[0]?.[0])).not.toContain('169.254.169.254')
+  })
+
+  it('caps redirect hops instead of following an unbounded chain', async () => {
+    const store = await setup()
+    const token = await mintGatewayToken(await testPurposeKey('gateway-token'), DEVICE, 'int-1', NOW)
+    let n = 0
+    const upstream = vi.fn(async () => {
+      n += 1
+      return new Response(null, { status: 302, headers: { location: `https://mcp.example.com/hop-${n}` } })
+    })
+    const res = await post(store, '/v1/mcp/int-1', token, undefined, upstream as unknown as typeof fetch)
+    expect(res.status).toBeGreaterThanOrEqual(400)
+    expect(res.status).not.toBe(302)
+    expect(upstream.mock.calls.length).toBeGreaterThan(1)
+    expect(upstream.mock.calls.length).toBeLessThanOrEqual(5)
+  })
+
+  it('does not send the vaulted bearer when a redirect changes host', async () => {
+    const store = await setup()
+    const token = await mintGatewayToken(await testPurposeKey('gateway-token'), DEVICE, 'int-1', NOW)
+    const upstream = vi.fn(async (url: string) => {
+      if (String(url).startsWith('https://mcp.example.com')) {
+        return new Response(null, { status: 302, headers: { location: 'https://cdn.example.net/rpc' } })
+      }
+      return new Response('{"result":{}}', { status: 200, headers: { 'content-type': 'application/json' } })
+    })
+    const res = await post(store, '/v1/mcp/int-1', token, undefined, upstream as unknown as typeof fetch)
+    expect(res.status).toBe(200)
+    expect(upstream).toHaveBeenCalledTimes(2)
+    const first = new Headers((upstream.mock.calls[0]?.[1] as RequestInit | undefined)?.headers)
+    const second = new Headers((upstream.mock.calls[1]?.[1] as RequestInit | undefined)?.headers)
+    expect(first.get('authorization')).toBe('Bearer upstream-secret-token')
+    expect(second.get('authorization')).toBeNull()
   })
 })

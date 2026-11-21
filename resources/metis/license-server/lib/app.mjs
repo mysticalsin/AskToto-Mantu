@@ -17,6 +17,7 @@ import { licenseEventView } from './webhooks.mjs'
 import { toCsv } from './csv.mjs'
 import { signLease } from './lease.mjs'
 import { resolveLicenseGateConfig } from './license-gate.mjs'
+import { decideAdminAccess, makeAdminLockout } from './admin-gate.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -161,52 +162,8 @@ function makeRateLimit() {
   }
 }
 
-// Per-IP brute-force lockout for the admin bearer token — which, unlike /activate and /heartbeat, is
-// the *entire* security model for every /admin/* route. Fixed-window counter of failed auth attempts,
-// same shape as makeRateLimit above but a wholly separate closure/Map: different key (IP only, no
-// licenseKey), different trigger (failed auth vs. call volume), different consequence (a hard lockout
-// that a subsequently-correct token cannot buy out of, vs. just throttling). The two limiters never
-// share state and so can never interfere with one another.
-//
-// Once an IP's failure count in the current window reaches ADMIN_LOCKOUT_MAX, every request from that
-// IP gets 429 for the rest of the window — including one that supplies the *correct* token, so a
-// leaked/guessed token doesn't let an attacker who's already tripped the lockout straight back in. A
-// successful auth clears the IP's entry outright, resetting it for next time.
-const ADMIN_LOCKOUT_WINDOW_MS = 15 * 60_000 // 15 minutes
-const ADMIN_LOCKOUT_MAX = 10 // failed attempts from one IP within the window before lockout
-function makeAdminLockout() {
-  const buckets = new Map() // ip -> { start, count }
-
-  function bucketFor(ip, now) {
-    const b = buckets.get(ip)
-    if (!b || now - b.start >= ADMIN_LOCKOUT_WINDOW_MS) return null
-    return b
-  }
-
-  return {
-    isLocked(ip) {
-      const now = Date.now()
-      const b = bucketFor(ip, now)
-      return !!b && b.count >= ADMIN_LOCKOUT_MAX
-    },
-    recordFailure(ip) {
-      const now = Date.now()
-      let b = bucketFor(ip, now)
-      if (!b) {
-        b = { start: now, count: 0 }
-        buckets.set(ip, b)
-      }
-      b.count += 1
-      // Opportunistic sweep so the Map can't grow unbounded from unique keys over a long uptime.
-      if (buckets.size > 10_000) {
-        for (const [k, v] of buckets) if (now - v.start >= ADMIN_LOCKOUT_WINDOW_MS) buckets.delete(k)
-      }
-    },
-    recordSuccess(ip) {
-      buckets.delete(ip)
-    }
-  }
-}
+// Per-IP brute-force lockout lives in ./admin-gate.mjs and is shared by requireAdmin,
+// POST /admin/session, and GET /admin/session.
 
 // A webhooks stand-in for when no webhook URL is configured (and for tests that don't care):
 // every emit resolves immediately, nothing is delivered.
@@ -451,61 +408,50 @@ export function createApp(store, auditLog, options = {}) {
     return id
   }
 
-  function requireAdmin(req, res, next) {
-    if (!process.env.LICENSE_ADMIN_TOKEN) {
-      // No token configured means every admin call is rejected regardless of what's presented — that's
-      // a misconfiguration, not an attack, so it must never feed the brute-force lockout counter below.
-      return res.status(503).json({
-        ok: false,
-        error: 'admin_disabled',
-        message: 'LICENSE_ADMIN_TOKEN is not set on this server — admin routes are disabled until it is configured.'
+  const ADMIN_DISABLED = {
+    ok: false,
+    error: 'admin_disabled',
+    message: 'LICENSE_ADMIN_TOKEN is not set on this server — admin routes are disabled until it is configured.'
+  }
+
+  function adminDecision(req, disabledBody) {
+    const ip = req.ip || req.socket?.remoteAddress || 'unknown'
+    return {
+      ip,
+      decision: decideAdminAccess({
+        validSession: validSession(req),
+        tokenConfigured: Boolean(process.env.LICENSE_ADMIN_TOKEN),
+        disabledBody,
+        ip,
+        lockout: adminLockout,
+        tokenOk: isValidAdminToken(req)
       })
     }
-    if (validSession(req)) return next()
-    const ip = req.ip || req.socket?.remoteAddress || 'unknown'
-    if (adminLockout.isLocked(ip)) {
-      console.warn(`[license-server] admin_lockout ip_hash=${hashClientIp(ip)}`)
-      return res.status(429).json({ ok: false, error: 'too_many_attempts' })
-    }
-    if (!isValidAdminToken(req)) {
-      adminLockout.recordFailure(ip)
-      console.warn(`[license-server] admin_auth_failed ip_hash=${hashClientIp(ip)}`)
-      return res.status(401).json({ ok: false, error: 'unauthorized' })
-    }
-    adminLockout.recordSuccess(ip)
+  }
+
+  function writeAdminRefusal(res, ip, decision) {
+    if (decision.log) console.warn(`[license-server] ${decision.log} ip_hash=${hashClientIp(ip)}`)
+    return res.status(decision.status).json(decision.body)
+  }
+
+  function requireAdmin(req, res, next) {
+    const { ip, decision } = adminDecision(req, ADMIN_DISABLED)
+    if (!decision.ok) return writeAdminRefusal(res, ip, decision)
     return next()
   }
 
   app.post('/admin/session', (req, res) => {
-    if (!process.env.LICENSE_ADMIN_TOKEN) {
-      return res.status(503).json({
-        ok: false,
-        error: 'admin_disabled',
-        message: 'LICENSE_ADMIN_TOKEN is not set on this server — admin routes are disabled until it is configured.'
-      })
-    }
-    const ip = req.ip || req.socket?.remoteAddress || 'unknown'
-    if (adminLockout.isLocked(ip)) {
-      console.warn(`[license-server] admin_lockout ip_hash=${hashClientIp(ip)}`)
-      return res.status(429).json({ ok: false, error: 'too_many_attempts' })
-    }
-    if (!isValidAdminToken(req)) {
-      adminLockout.recordFailure(ip)
-      console.warn(`[license-server] admin_auth_failed ip_hash=${hashClientIp(ip)}`)
-      return res.status(401).json({ ok: false, error: 'unauthorized' })
-    }
-    adminLockout.recordSuccess(ip)
+    const { ip, decision } = adminDecision(req, ADMIN_DISABLED)
+    if (!decision.ok) return writeAdminRefusal(res, ip, decision)
     const id = createSession()
     res.setHeader('Set-Cookie', sessionCookieLine(id, req, Math.floor(SESSION_TTL_MS / 1000)))
     return res.json({ ok: true })
   })
 
   app.get('/admin/session', (req, res) => {
-    if (!process.env.LICENSE_ADMIN_TOKEN) {
-      return res.status(503).json({ ok: false, error: 'admin_disabled' })
-    }
-    if (validSession(req) || isValidAdminToken(req)) return res.json({ ok: true })
-    return res.status(401).json({ ok: false, error: 'unauthorized' })
+    const { ip, decision } = adminDecision(req, { ok: false, error: 'admin_disabled' })
+    if (!decision.ok) return writeAdminRefusal(res, ip, decision)
+    return res.json({ ok: true })
   })
 
   app.delete('/admin/session', (req, res) => {
