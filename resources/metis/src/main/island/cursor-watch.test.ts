@@ -101,10 +101,10 @@ describe('cursor-in-rect (Mac Dynamic Island hover)', () => {
     ).toBe('stay')
   })
 
-  it('wires only on darwin/win32 when hide/island and onboardingDone', () => {
+  it('wires on darwin, win32, and linux when hide/island and onboardingDone', () => {
     expect(shouldWatchOverlayCursor('darwin', true, 'hide')).toBe(true)
     expect(shouldWatchOverlayCursor('win32', true, 'island')).toBe(true)
-    expect(shouldWatchOverlayCursor('linux', true, 'hide')).toBe(false)
+    expect(shouldWatchOverlayCursor('linux', true, 'hide')).toBe(true)
     expect(shouldWatchOverlayCursor('darwin', false, 'hide')).toBe(false)
     expect(shouldWatchOverlayCursor('darwin', true, 'bar')).toBe(false)
     expect(CURSOR_WATCH_INTERVAL_MS).toBeGreaterThanOrEqual(16)

@@ -20,7 +20,7 @@ describe('Settings › Privacy › Your data (G83)', () => {
       expect(decoded).toContain(row.retention)
       expect(decoded).toContain(row.howToDelete)
     }
-    for (const label of ['Reads', 'Stored', 'Leaves this Mac', 'Kept', 'Delete'])
+    for (const label of ['Reads', 'Stored', 'Leaves this device', 'Kept', 'Delete'])
       expect(html).toContain(`>${label}</dt>`)
   })
 

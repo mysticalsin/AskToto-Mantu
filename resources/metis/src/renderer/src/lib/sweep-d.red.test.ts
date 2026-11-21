@@ -40,7 +40,6 @@ describe('sweep D: user-facing punctuation and platform copy', () => {
     const section = src('src/renderer/src/features/settings/DataDisclosureSection.tsx')
     expect(section).not.toMatch(/Leaves this Mac/)
   })
-
   it('the speech privacy row does not name Parakeet', () => {
     const audio = DATA_DISCLOSURES.find((row) => row.id === 'speech-audio')
     expect(audio?.leavesDeviceDetail ?? '').not.toMatch(/Parakeet/)

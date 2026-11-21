@@ -150,3 +150,29 @@ describe('sweep C: a long meeting does not mount every line', () => {
     expect(commit).toMatch(/MAX_LIVE_LINES|LINE_CAP|next\.slice\(/)
   })
 })
+
+describe('sweep C: the obsidian orb rests', () => {
+  it('the jarvis paint loop uses the idle frame budget', () => {
+    const jarvis = src('src/renderer/src/lib/jarvis-orb.ts')
+    const tick = jarvis.slice(jarvis.indexOf('const tick ='), jarvis.indexOf('const away'))
+    expect(tick).toMatch(/orbFrameBudget/)
+  })
+})
+
+describe('sweep C: default hide park on Linux', () => {
+  it('the cursor watch that reveals the 8 by 2 park also runs on Linux', () => {
+    const watch = src('src/main/island/cursor-watch.ts')
+    const fn = watch.slice(
+      watch.indexOf('export function shouldWatchOverlayCursor'),
+      watch.indexOf('export function shouldWatchOverlayCursor') + 700
+    )
+    expect(fn).toMatch(/platform === 'linux'/)
+  })
+})
+
+describe('sweep C red file', () => {
+  it('does not skip, xfail, or todo', () => {
+    const self = readFileSync(new URL(import.meta.url), 'utf8')
+    expect(self).not.toMatch(/\b(?:it|test|describe)\.skip\b|\bxit\(|\bxdescribe\(|\bit\.todo\(|\.fails\(/)
+  })
+})

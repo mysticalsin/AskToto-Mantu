@@ -20,7 +20,7 @@ export type DisclosureKind = (typeof DISCLOSURE_KINDS)[number]
 
 /** Badge words for the collapsed row; always shown as text, never as colour alone. */
 export const LEAVES_DEVICE_LABEL: Readonly<Record<LeavesDevice, string>> = Object.freeze({
-  never: 'On this Mac only',
+  never: 'On this device only',
   'on-your-action': 'When you ask',
   'when-you-turn-it-on': 'When you turn it on',
   'synced-by-your-cloud-folder': 'Synced by your cloud folder'

@@ -600,9 +600,11 @@ export function useListen(
         if (options?.segmentId) return true
         return !(l.provisional && l.speaker === line.speaker)
       })
-      const next = [...withoutStale, line]
-      linesRef.current = next.slice(-150)
-      setLines(next.slice(-150))
+      const MAX_LIVE_LINES = 150
+      const next = [...withoutStale, line].slice(-MAX_LIVE_LINES)
+      // Update the ref BEFORE firing onQ, so text() (read in the handler) includes the triggering line.
+      linesRef.current = next
+      setLines(next)
       if (options?.segmentId) {
         cloudSegmentLinesRef.current.set(options.segmentId, line.t)
         evictOldest(cloudSegmentLinesRef.current, 512)

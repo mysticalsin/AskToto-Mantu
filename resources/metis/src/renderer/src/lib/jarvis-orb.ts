@@ -9,6 +9,7 @@
  * DPR is at least 2. Soft disc sprites, not square pixels. No gray box. No Métis M.
  */
 
+import { frameDue, frameWaitMs, orbFrameBudget } from './decorative-frame-loop'
 import {
   AdditiveBlending,
   BufferAttribute,
@@ -27,18 +28,8 @@ import {
 } from 'three'
 
 export const JARVIS_ORB_COLOR = 0x4ca8e8
-import {
-  JARVIS_ORB_STATES,
-  isJarvisOrbState,
-  resolveJarvisOrbState,
-  type JarvisOrbState
-} from './jarvis-orb-state'
-export {
-  JARVIS_ORB_STATES,
-  isJarvisOrbState,
-  resolveJarvisOrbState,
-  type JarvisOrbState
-}
+import { JARVIS_ORB_STATES, isJarvisOrbState, resolveJarvisOrbState, type JarvisOrbState } from './jarvis-orb-state'
+export { JARVIS_ORB_STATES, isJarvisOrbState, resolveJarvisOrbState, type JarvisOrbState }
 
 /** orb.ts fullscreen count. The 41 pill must thin this. Never crop 2000 into 41px. */
 export const JARVIS_PARTICLE_COUNT = 2000
@@ -73,12 +64,8 @@ export const JARVIS_STATE_TARGET: Record<JarvisOrbState, JarvisStateTarget> = {
   speaking: { radius: 18, speed: 0.2, bright: 0.7, size: 0.4, lineAmount: 0.8, electronRate: 0 }
 }
 
-
 /** orb.ts seed: random spherical cloud, not a fibonacci cage. */
-export function seedJarvisCloud(
-  count: number,
-  radius: number
-): { pos: Float32Array; phase: Float32Array } {
+export function seedJarvisCloud(count: number, radius: number): { pos: Float32Array; phase: Float32Array } {
   const pos = new Float32Array(count * 3)
   const phase = new Float32Array(count)
   for (let i = 0; i < count; i++) {
@@ -123,11 +110,7 @@ export function jarvisStateRadiusForHost(state: JarvisOrbState, hostPx: number):
 }
 
 /** True when the cloud diameter covers the host (not a corner marble). */
-export function jarvisCloudFillsHost(input: {
-  hostPx: number
-  cameraZ: number
-  radius: number
-}): boolean {
+export function jarvisCloudFillsHost(input: { hostPx: number; cameraZ: number; radius: number }): boolean {
   if (input.hostPx <= 0 || input.cameraZ <= 0 || input.radius <= 0) return false
   return input.radius >= jarvisVisibleHalfHeight(input.cameraZ) * 0.92
 }
@@ -146,11 +129,7 @@ export function jarvisPointSizeForHost(baseSize: number, hostPx: number): number
 /** Never muddy 1x. Retina stays 2–3. */
 export function jarvisPixelRatio(dpr?: number): number {
   const n =
-    dpr && dpr > 0
-      ? dpr
-      : typeof window !== 'undefined'
-        ? window.devicePixelRatio || JARVIS_MIN_DPR
-        : JARVIS_MIN_DPR
+    dpr && dpr > 0 ? dpr : typeof window !== 'undefined' ? window.devicePixelRatio || JARVIS_MIN_DPR : JARVIS_MIN_DPR
   return Math.min(3, Math.max(JARVIS_MIN_DPR, n))
 }
 
@@ -236,10 +215,7 @@ interface Electron {
  * Mount the sentient particle sphere on a pill/circle canvas.
  * Returns null if WebGL is unavailable so the CSS disc stays, not a gray box.
  */
-export function createJarvisOrb(
-  canvas: HTMLCanvasElement,
-  opts: JarvisOrbOptions = {}
-): JarvisOrbHandle | null {
+export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOptions = {}): JarvisOrbHandle | null {
   let renderer: WebGLRenderer
   try {
     renderer = new WebGLRenderer({
@@ -255,10 +231,7 @@ export function createJarvisOrb(
 
   const fit = (): number => {
     const measured = hostCssSize(canvas)
-    const css =
-      opts.hostPx && opts.hostPx > 0
-        ? Math.max(1, Math.round(opts.hostPx))
-        : measured
+    const css = opts.hostPx && opts.hostPx > 0 ? Math.max(1, Math.round(opts.hostPx)) : measured
     renderer.setPixelRatio(jarvisPixelRatio())
     renderer.setSize(css, css, false)
     renderer.setViewport(0, 0, css, css)
@@ -331,8 +304,7 @@ export function createJarvisOrb(
   let electronSpawnRate = 0
   let targetElectronRate = 0
   let lastElectronSpawn = 0
-  let activeConnections: { x1: number; y1: number; z1: number; x2: number; y2: number; z2: number }[] =
-    []
+  let activeConnections: { x1: number; y1: number; z1: number; x2: number; y2: number; z2: number }[] = []
 
   let state: JarvisOrbState = opts.state && isJarvisOrbState(opts.state) ? opts.state : 'idle'
   let targetRadius = 25
@@ -363,8 +335,12 @@ export function createJarvisOrb(
 
   const clock = new Clock()
   let raf = 0
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let lastPaintAt = Number.NEGATIVE_INFINITY
   let disposed = false
-  const reduced = opts.reducedMotion === true
+  const reduced =
+    opts.reducedMotion === true ||
+    (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches)
 
   const applyTargets = (): void => {
     const next = JARVIS_STATE_TARGET[state]
@@ -591,11 +567,31 @@ export function createJarvisOrb(
     running = false
     cancelAnimationFrame(raf)
     raf = 0
+    if (timer !== null) clearTimeout(timer)
+    timer = null
   }
-  const tick = (): void => {
+  const tick = (time?: number): void => {
     if (disposed || !running) return
-    paint()
-    if (!reduced && running) raf = requestAnimationFrame(tick)
+    const motionReduced =
+      reduced || (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches)
+    const now = typeof time === 'number' ? time : performance.now()
+    const budget = orbFrameBudget({
+      resting: state === 'idle',
+      engaged: !away(),
+      away: motionReduced || (state === 'idle' && away())
+    })
+    if (!motionReduced && budget !== 0 && frameDue(now, lastPaintAt, budget)) {
+      lastPaintAt = now
+      paint()
+    }
+    if (motionReduced || !running) return
+    const wait = budget === 0 ? 1000 : frameWaitMs(now, lastPaintAt, budget)
+    if (wait > 0) {
+      timer = setTimeout(() => {
+        timer = null
+        if (running) raf = requestAnimationFrame((stamp) => tick(stamp))
+      }, wait)
+    } else if (running) raf = requestAnimationFrame((stamp) => tick(stamp))
   }
   const away = (): boolean =>
     typeof document !== 'undefined' && typeof document.hasFocus === 'function' && !document.hasFocus()

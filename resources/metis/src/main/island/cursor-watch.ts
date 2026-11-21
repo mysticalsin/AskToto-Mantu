@@ -198,7 +198,7 @@ export function decideCursorWatch(input: {
   return 'hide'
 }
 
-/** Darwin + Windows top-edge only. Linux is WRONG_WORKER for the live Mac island. */
+/** Top-edge hover reveal, including Linux, so the 8 by 2 park can come back. */
 export function shouldWatchOverlayCursor(
   platform: NodeJS.Platform,
   onboardingDone: boolean,
@@ -206,5 +206,5 @@ export function shouldWatchOverlayCursor(
 ): boolean {
   if (!onboardingDone) return false
   if (!overlayUsesHover(layout)) return false
-  return platform === 'darwin' || platform === 'win32'
+  return platform === 'darwin' || platform === 'win32' || platform === 'linux'
 }

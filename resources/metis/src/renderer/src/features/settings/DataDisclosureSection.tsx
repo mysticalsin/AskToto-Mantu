@@ -17,14 +17,16 @@ function DisclosureRow({ row }: { row: DataDisclosure }): JSX.Element {
   const facts: ReadonlyArray<readonly [string, string]> = [
     ['Reads', row.reads],
     ['Stored', row.storedAt],
-    ['Leaves this Mac', row.leavesDeviceDetail || LEAVES_DEVICE_LABEL.never],
+    ['Leaves this device', row.leavesDeviceDetail || LEAVES_DEVICE_LABEL.never],
     ['Kept', row.retention],
     ['Delete', row.howToDelete]
   ]
   return (
     <details className="group border-t border-[color:var(--cl-border)] first:border-t-0">
       <summary className="flex min-h-[36px] cursor-pointer list-none items-center gap-2 px-3 py-2 text-[12px] text-[color:var(--cl-foreground)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[color:var(--cl-primary)]">
-        <span className="min-w-0 flex-1 truncate font-medium">{row.title}</span>
+        <span title={row.title} aria-label={row.title} className="min-w-0 flex-1 truncate font-medium">
+          {row.title}
+        </span>
         <span
           data-leaves={row.leavesDevice}
           className="shrink-0 rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] text-[color:var(--cl-muted-foreground)]"

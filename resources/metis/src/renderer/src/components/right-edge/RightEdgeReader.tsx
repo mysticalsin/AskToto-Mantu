@@ -305,9 +305,10 @@ export function RightEdgeReaderTranscript({
   youLabel?: string | null
 }): JSX.Element {
   if (lines.length === 0) return <p className="re-reader__empty">{strings.transcriptEmpty}</p>
+  const visible = lines.slice(-150)
   return (
     <ol className="re-reader__transcript" aria-live="polite">
-      {lines.slice(-150).map((line, index) => (
+      {visible.map((line, index) => (
         <li
           key={`${line.t}-${index}`}
           className="re-reader__line"
