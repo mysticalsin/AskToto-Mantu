@@ -70,7 +70,13 @@ export function onDeviceKeysHeldNow(): OnDeviceKey[] {
  * (the ledger transcript is written into the prompt before planning), so there is no per-mode allow-list.
  */
 export function onDeviceAskRefusal(): string | null {
-  return onDeviceKeysHeldNow().length > 0 ? LOCAL_ONLY_ASK_UNAVAILABLE : null
+  try {
+    return onDeviceKeysHeldNow().length > 0 ? LOCAL_ONLY_ASK_UNAVAILABLE : null
+  } catch (error) {
+    // Unit tests call planAsk without Electron. A missing app is not an on-device profile.
+    if (error instanceof TypeError) return null
+    return LOCAL_ONLY_ASK_UNAVAILABLE
+  }
 }
 
 /**

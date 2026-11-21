@@ -668,13 +668,9 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
               <LayoutGrid size={19} strokeWidth={ICON_STROKE} />
             </IconTool>
           </div>
-          {/* Extra hard thinking: Sonnet for the coach and the top bar. Off is Haiku. */}
+          {/* Extra hard thinking: Sonnet when on, Haiku when off. */}
           <IconTool
-            title={
-              props.thinkingOn
-                ? 'Extra hard thinking on: slower, more careful answers'
-                : 'Extra hard thinking off: quicker answers'
-            }
+            title={props.thinkingOn ? 'Extra hard thinking on: slower, more careful answers' : 'Extra hard thinking off: quicker answers'}
             onClick={() => props.onToggleThinking?.()}
             active={props.thinkingOn}
             rainbow={props.thinkingOn}

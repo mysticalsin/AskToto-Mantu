@@ -7353,7 +7353,7 @@ function registerIpc(): void {
         if (!route.lockedModel && viaOperator && req.image) model = operatorVisionModel(provider, model) ?? model
         // Guardrail first, then the fleet pin. A locked coach or top-bar model skips both.
         if (!route.lockedModel) model = applyInteractiveGuardrail(provider, tier, model)
-        if (!route.lockedModel && def.kind !== 'cli' && provider !== 'local') {
+        if (def.kind !== 'cli' && provider !== 'local') {
           model = holdTierClass(provider, tier, model, resolveManagedModel(s, 'askChat', provider, model), viaOperator)
         }
         if (!route.lockedModel) model = coachAskModel(provider, tier, model, req.prompt, s)

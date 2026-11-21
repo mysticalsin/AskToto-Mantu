@@ -3786,7 +3786,7 @@ export function App(): JSX.Element {
     if (DEMO === 'history') return <RecallView onOpenFolder={() => {}} />
     return null
   }, [rightEdgePresentation])
-  const coachSurface = new URLSearchParams(window.location.search).get('surface') === 'coach'
+  const coachSurface = new URLSearchParams(window.location?.search ?? '').get('surface') === 'coach'
   const COACH_EDGE_GRACE_MS = 450, COACH_PEEK_FOLD_MS = 6000
   const coachEdge = useCoachPanel(COACH_EDGE_GRACE_MS, COACH_PEEK_FOLD_MS)
   if (coachSurface) {

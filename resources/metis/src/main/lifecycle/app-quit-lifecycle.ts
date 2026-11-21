@@ -19,7 +19,7 @@ type SpeechPackQuit = {
 
 /** Flush wait. The hard stop is QUIT_DEADLINE_MS, which is the same 3000 as QUIT_BUDGET_MS. */
 export const QUIT_FLUSH_CEILING_MS = 2_000
-export const QUIT_DEADLINE_MS = QUIT_BUDGET_MS
+export const QUIT_DEADLINE_MS = 3_000
 export { QUIT_BUDGET_MS }
 
 export function installAppQuitLifecycle(
