@@ -5067,7 +5067,7 @@ const { forceQuit: forceQuitMétis, exitAndRelaunch } = installExitPaths(app, {
   stopAll: () => {
     quitTrace.mark('WILL_QUIT_STOPALL_ENTER')
     try {
-      stopAllSidecars()
+      invalidateCloudSttOwner(); stopAllSidecars()
     } finally {
       quitTrace.mark('WILL_QUIT_STOPALL_EXIT')
     }
@@ -9665,8 +9665,8 @@ const quitLifecycle = installAppQuitLifecycle(app, {
   hotkeyChannel: IPC.hotkey,
   speechDesktop: () => speechDesktop,
   invalidateCloudSttOwner,
+  stopOwnedChildren: () => stopAllSidecars(),
   shutdownInputSessions: () => {
-    // Final will-quit, after any prevented before-quit flush: revoke grants, captures, owner sessions; close admission.
     hardStopInputSession('shutdown')
     inputSessionAuthority.shutdown()
     voiceActions?.dispose()

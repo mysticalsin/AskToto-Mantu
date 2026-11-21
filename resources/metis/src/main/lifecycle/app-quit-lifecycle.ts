@@ -35,6 +35,8 @@ export function installAppQuitLifecycle(
     hotkeyChannel: string
     speechDesktop: () => { dispose(): Promise<void> } | null
     invalidateCloudSttOwner(): void
+    /** SIGTERM then SIGKILL every owned child. Must finish inside the 3000 ms deadline, before app.exit. */
+    stopOwnedChildren?(): void
     /** Permanently revoke microphone authority only after before-quit gates allow final shutdown. */
     shutdownInputSessions(): void
     setBootPowerSaveBlock(active: boolean): void
@@ -56,6 +58,18 @@ export function installAppQuitLifecycle(
     if (deadline) clearTimeout(deadline)
     deadline = null
   }
+  const stopChildrenThenClearOwner = (): void => {
+    try {
+      deps.stopOwnedChildren?.()
+    } catch (error) {
+      deps.warn('[quit] stopping child processes failed', error)
+    }
+    try {
+      deps.invalidateCloudSttOwner()
+    } catch (error) {
+      deps.warn('[quit] clearing the speech owner failed', error)
+    }
+  }
   app.on('window-all-closed', () => {
     deps.quitTrace.mark('WINDOW_ALL_CLOSED')
     // Overlay app: stay alive in tray; quit only via tray/menu.
@@ -69,6 +83,7 @@ export function installAppQuitLifecycle(
         deadline = null
         forcing = true
         resolveQuitFlush = null
+        stopChildrenThenClearOwner()
         if (app.exit) app.exit(0)
         else app.quit()
       }, QUIT_DEADLINE_MS)
@@ -133,7 +148,7 @@ export function installAppQuitLifecycle(
     deps.wrapLifecycleListener('app_quit', () => {
       clearDeadline()
       deps.quitTrace.mark('WILL_QUIT_CLEANUP_ENTER')
-      deps.invalidateCloudSttOwner()
+      stopChildrenThenClearOwner()
       // before-quit may be prevented while the live meeting flushes. Keep capture authority available
       // through that graceful Stop/drain window; will-quit is the final, non-preventable teardown edge.
       deps.shutdownInputSessions()

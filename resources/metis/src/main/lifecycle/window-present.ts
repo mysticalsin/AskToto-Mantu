@@ -62,9 +62,16 @@ function publish(win: PresentableWindow, userVisible: boolean): void {
   }
 }
 
-/** Claim the overlay on the active display and record a probe that does not need a screenshot. */
-export function presentOverlayWindow(win: PresentableWindow, ctx: PresentContext): void {
-  if (win.isDestroyed?.()) return
+export interface WindowVisibilityProbe {
+  userVisible: boolean
+  isVisible: boolean
+  onCurrentSpace: boolean
+  contentProtected: boolean
+}
+
+/** Claim the overlay on the active display. The disk record is bounds only; visibility stays in memory. */
+export function presentOverlayWindow(win: PresentableWindow, ctx: PresentContext): WindowVisibilityProbe | undefined {
+  if (win.isDestroyed?.()) return undefined
   const bounds = win.getBounds()
   const opacity = win.getOpacity?.() ?? 1
   const visible = win.isVisible?.() ?? true
@@ -110,17 +117,6 @@ export function presentOverlayWindow(win: PresentableWindow, ctx: PresentContext
     opacity > 0 &&
     !hairline &&
     overlapArea(bounds, observation.activeDisplay) > 0
-  const written = {
-    userVisible,
-    isVisible,
-    onCurrentSpace,
-    opacity,
-    bounds,
-    activeDisplay: observation.activeDisplay,
-    contentProtected: ctx.contentProtected,
-    screenshotReliable: !ctx.contentProtected,
-    pinnedToAllSpaces: false
-  }
   publish(win, userVisible)
   if (win.webContents && !loadBound.has(win.webContents)) {
     loadBound.add(win.webContents)
@@ -129,8 +125,9 @@ export function presentOverlayWindow(win: PresentableWindow, ctx: PresentContext
   try {
     const dir = join(ctx.userData, 'logs')
     mkdirSync(dir, { recursive: true })
-    writeFileSync(join(dir, 'window-visibility.json'), `${JSON.stringify(written)}\n`)
+    writeFileSync(join(dir, 'window-visibility.json'), `${JSON.stringify({ bounds })}\n`)
   } catch {
     /* the probe is best-effort and must not block showing the window */
   }
+  return { userVisible, isVisible, onCurrentSpace, contentProtected: ctx.contentProtected }
 }

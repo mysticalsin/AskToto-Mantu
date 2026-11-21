@@ -127,8 +127,7 @@ export function spawnSidecarProcess(
   }
 }
 
-export function stopSidecarProcess(child: ChildProcess, signal: NodeJS.Signals = 'SIGKILL'): void {
-  if (child.killed) return
+function deliverStopSignal(child: ChildProcess, signal: NodeJS.Signals): void {
   const supervisedPlatform = supervisedPlatforms.get(child)
   const state = supervisedProcessState.get(child)
   if (state) state.stopping = true
@@ -146,6 +145,22 @@ export function stopSidecarProcess(child: ChildProcess, signal: NodeJS.Signals =
     }
   }
   ;(state?.current ?? child).kill(signal)
+}
+
+/** SIGTERM, then SIGKILL. Neither wait extends the 3000 ms quit cap: both signals are sent in this turn. */
+export function stopSidecarProcess(child: ChildProcess, signal: NodeJS.Signals = 'SIGKILL'): void {
+  if (signal === 'SIGKILL') {
+    try {
+      deliverStopSignal(child, 'SIGTERM')
+    } catch {
+      /* already gone */
+    }
+  }
+  try {
+    deliverStopSignal(child, signal)
+  } catch {
+    /* already gone */
+  }
 }
 
 export function markSidecarProcessUsable(child: ChildProcess): void {

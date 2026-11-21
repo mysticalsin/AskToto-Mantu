@@ -56,10 +56,7 @@ function hiddenFullScreen(): PresentableWindow & {
 
 function readProbe(userData: string) {
   return JSON.parse(readFileSync(join(userData, 'logs', 'window-visibility.json'), 'utf8')) as {
-    userVisible: boolean
-    isVisible: boolean
-    onCurrentSpace: boolean
-    contentProtected: boolean
+    bounds: { x: number; y: number; width: number; height: number }
   }
 }
 
@@ -75,22 +72,22 @@ describe('inspector loop 2 window present', () => {
   it('does not publish a hidden 1800x1169 window as on the current Space', () => {
     const win = hiddenFullScreen()
     const ctx = context(false)
-    presentOverlayWindow(win, ctx)
-    const probe = readProbe(ctx.userData)
-    expect(probe.isVisible).toBe(false)
-    expect(probe.onCurrentSpace).toBe(false)
-    expect(probe.userVisible).toBe(false)
+    const probe = presentOverlayWindow(win, ctx)
+    expect(probe?.isVisible).toBe(false)
+    expect(probe?.onCurrentSpace).toBe(false)
+    expect(probe?.userVisible).toBe(false)
+    expect(Object.keys(readProbe(ctx.userData))).toEqual(['bounds'])
   })
 
   it('treats Electron isVisible as not enough when the OS says the window is off this Space', () => {
     const win = hiddenFullScreen()
     win.show()
     const ctx = context(false)
-    presentOverlayWindow(win, ctx)
-    const probe = readProbe(ctx.userData)
-    expect(probe.isVisible).toBe(true)
-    expect(probe.onCurrentSpace).toBe(false)
-    expect(probe.userVisible).toBe(false)
+    const probe = presentOverlayWindow(win, ctx)
+    expect(probe?.isVisible).toBe(true)
+    expect(probe?.onCurrentSpace).toBe(false)
+    expect(probe?.userVisible).toBe(false)
+    expect(Object.keys(readProbe(ctx.userData))).toEqual(['bounds'])
   })
 
   it('treats a minimized window as not user-visible', () => {
@@ -98,8 +95,9 @@ describe('inspector loop 2 window present', () => {
     win.isMinimized = () => true
     win.show()
     const ctx = context(true)
-    presentOverlayWindow(win, ctx)
-    expect(readProbe(ctx.userData).userVisible).toBe(false)
+    const probe = presentOverlayWindow(win, ctx)
+    expect(probe?.userVisible).toBe(false)
+    expect(Object.keys(readProbe(ctx.userData))).toEqual(['bounds'])
   })
 
   it('keeps the content-protection decision on the window', () => {
@@ -118,8 +116,10 @@ describe('inspector loop 2 window present', () => {
     expect(helper).toMatch(/w\.setAlwaysOnTop\(true, 'screen-saver'\)/)
   })
 
-  it('lists window-visibility.json in the data-rights inventory', () => {
-    expect(DATA_STORES.some((entry) => entry.names?.includes('window-visibility.json'))).toBe(true)
+  it('lists window-visibility.json in the data-rights inventory and erasure', () => {
+    const entry = DATA_STORES.find((row) => row.names?.includes('window-visibility.json'))
+    expect(entry?.erase).toBe('delete')
+    expect(entry?.paths).toContain('logs/window-visibility.json')
   })
 
   it('uses a 2000 ms flush ceiling and a 3000 ms quit deadline', () => {

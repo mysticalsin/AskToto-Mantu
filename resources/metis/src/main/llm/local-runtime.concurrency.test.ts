@@ -709,7 +709,8 @@ describe('switch-kill hardening — model switch defers instead of killing an ac
       expect(procA.kill).not.toHaveBeenCalled()
       expect(spawnState.calls).toHaveLength(1)
       stop()
-      expect(procA.kill).toHaveBeenCalledTimes(1)
+      expect(procA.kill).toHaveBeenNthCalledWith(1, 'SIGTERM')
+      expect(procA.kill).toHaveBeenNthCalledWith(2, 'SIGKILL')
       endStream()
       await refused
       expect(spawnState.calls).toHaveLength(1)
