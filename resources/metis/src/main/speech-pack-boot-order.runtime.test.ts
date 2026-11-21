@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { InfrastructureError, withInfraRetry } from './features/components/speech-pack/packaged-verifier-harness'
 import { speechPackRegistersBeforeFirstWindow } from './speech-pack-boot-order'
@@ -109,31 +109,13 @@ describe('speech-pack boot reachable order', () => {
   })
 
   it('kills dead calls, late helpers, and deferred registration', () => {
-    const lines = ['| mutant | checker exit |', '|---|---|', `| real index.ts | ${checkerExit(indexSource())} |`]
     for (const id of MUTANTS) {
       const code = checkerExit(bootMutant(indexSource(), id))
-      lines.push(`| ${id} | ${code} |`)
       expect(code, id).not.toBe(0)
     }
-    writeFileSync(new URL('./MUTANTS.md', import.meta.url), `${mutantReport(lines)}\n`)
   })
 })
 
 function checkerExit(source: string): number {
   return speechPackRegistersBeforeFirstWindow(source) ? 0 : 1
-}
-
-function mutantReport(lines: string[]): string {
-  return [
-    '# Speech-pack boot order mutants',
-    '',
-    'The checker exit is 0 when the reachable synchronous path registers speech before the first boot window.',
-    'A non-zero exit means that mutant is killed.',
-    '',
-    'M4, M5, M6, M10, M12, and the microtask and timeout wrappers used to survive a source-offset walk.',
-    'M1, M7, M8, M9, and M11 stay killed.',
-    '',
-    ...lines,
-    ''
-  ].join('\n')
 }
