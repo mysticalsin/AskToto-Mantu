@@ -10,8 +10,12 @@ import type { ConversationMode } from '@shared/ipc'
 import { overlayPlacementSettingsPatch } from './overlay-placement-save'
 import { ONBOARDING_PERSONAS } from './persona-vibe'
 
-export const ONBOARDING_POSITION_HEADING = 'Where should Métis sit?'
-export const ONBOARDING_POSITION_LEAD = 'Choose the top of your screen or a sidecar beside your meeting.'
+export const ONBOARDING_POSITION_HEADING = 'Métis Coach'
+export const ONBOARDING_POSITION_LEAD =
+  'The coach sits on the right. The chat stays at the top of the screen. There is no right-side chat.'
+
+/** Onboarding never draws the right section. The coach is explained in words. */
+export const ONBOARDING_SHOWS_RIGHT_SECTION = false
 
 /** Show the surface, not the user's as-yet-unselected resting shape, during the position step. */
 export function placementDemoLayout(placement: OverlayPlacement): OverlayLayout {
