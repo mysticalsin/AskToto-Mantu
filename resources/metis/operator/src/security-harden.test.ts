@@ -240,7 +240,10 @@ describe('CSRF on every admin POST', () => {
   it('Bearer session + same-origin passes', async () => {
     const store = memoryStore()
     const home = await handleRequest(new Request('https://operator.test/'), env(), { access: ownerAccess }, { store, now: NOW })
-    const token = home.headers.get('X-Metis-Session') || ''
+    const setCookie = home.headers.get('set-cookie') || ''
+    const pair = setCookie.split(';')[0] || ''
+    const token = decodeURIComponent(pair.slice(pair.indexOf('=') + 1))
+    expect(home.headers.get('X-Metis-Session')).toBeNull()
     expect(token).toMatch(/^v1\|/)
     const res = await handleRequest(
       new Request('https://operator.test/v1/admin/keys', {

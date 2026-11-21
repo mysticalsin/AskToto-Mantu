@@ -26,6 +26,7 @@ import {
   type IntegrationExtraColumns
 } from '../connectors/data'
 import { probeConnection, type ProbeDeps, type ProbeInput } from '../connectors/probe'
+import { refuseUnsafeIntegrationConfig } from '../connectors/egress'
 import type { IntegrationRow, OperatorStore } from '../store'
 import { defineRoute } from './registry'
 import { auditLog, param, safeAuditText, type AdminCtx } from './admin-ctx'
@@ -269,6 +270,8 @@ export function registerIntegrationsRoutes(): void {
       const derivedBase = deriveBaseUrl(entry, config)
       if (!derivedBase.ok) return json({ ok: false, error: derivedBase.error }, 400)
       if (!ctx.env.OPERATOR_VAULT_KEY) return json({ ok: false, error: 'vault key unbound', code: 'vault-unbound' }, 503)
+      const blocked = refuseUnsafeIntegrationConfig(entry, config)
+      if (blocked) return blocked
 
       const id = crypto.randomUUID()
       const hasCredential = Boolean(credential)
@@ -329,6 +332,10 @@ export function registerIntegrationsRoutes(): void {
       let baseUrlChange: { from: string | null; to: string | null } | null = null
       if (body.config !== undefined) {
         const config = stringConfig(body.config, entry ? configKeysFor(entry) : undefined)
+        if (entry) {
+          const blocked = refuseUnsafeIntegrationConfig(entry, config)
+          if (blocked) return blocked
+        }
         extraPatch.config_json = JSON.stringify(config)
         // Keep the `base_url` column (what direct-mode desktop delivery actually reads) in step with a
         // `config.baseUrl` edit. Plane, GitLab, custom-mcp and custom-rest all rely on it.

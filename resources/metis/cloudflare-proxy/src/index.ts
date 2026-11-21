@@ -459,11 +459,11 @@ async function consumeRateBucket(id: string, max: number, now = Date.now()): Pro
 }
 
 function callerIp(request: Request): string {
-  return (
-    request.headers.get('cf-connecting-ip') ||
-    request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
-    'unknown'
-  )
+  // cf-connecting-ip is set by the edge. When it is missing, do not trust X-Forwarded-For:
+  // that header is client-controlled off-edge and would rotate the unauthenticated bucket.
+  // One shared bucket fails closed.
+  const edge = request.headers.get('cf-connecting-ip')?.trim()
+  return edge || 'unknown'
 }
 
 async function rateLimitIdForKey(presented: string): Promise<string> {

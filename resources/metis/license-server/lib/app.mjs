@@ -17,6 +17,7 @@ import { licenseEventView } from './webhooks.mjs'
 import { toCsv } from './csv.mjs'
 import { signLease } from './lease.mjs'
 import { resolveLicenseGateConfig } from './license-gate.mjs'
+import { decideAdminAccess } from './admin-gate.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -161,20 +162,11 @@ function makeRateLimit() {
   }
 }
 
-// Per-IP brute-force lockout for the admin bearer token — which, unlike /activate and /heartbeat, is
-// the *entire* security model for every /admin/* route. Fixed-window counter of failed auth attempts,
-// same shape as makeRateLimit above but a wholly separate closure/Map: different key (IP only, no
-// licenseKey), different trigger (failed auth vs. call volume), different consequence (a hard lockout
-// that a subsequently-correct token cannot buy out of, vs. just throttling). The two limiters never
-// share state and so can never interfere with one another.
-//
-// Once an IP's failure count in the current window reaches ADMIN_LOCKOUT_MAX, every request from that
-// IP gets 429 for the rest of the window — including one that supplies the *correct* token, so a
-// leaked/guessed token doesn't let an attacker who's already tripped the lockout straight back in. A
-// successful auth clears the IP's entry outright, resetting it for next time.
+// Per-IP brute-force lockout for the admin bearer token. decideAdminAccess in ./admin-gate.mjs is the
+// shared allow/refuse decision. This clock-injectable counter stays here so tests can pass nowFn.
+// The Map lives in this process only.
 const ADMIN_LOCKOUT_WINDOW_MS = 15 * 60_000 // 15 minutes
 const ADMIN_LOCKOUT_MAX = 10 // failed attempts from one IP within the window before lockout
-// nowFn is the clock. Tests pass one; production uses Date.now. The Map lives in this process only.
 export function makeAdminLockout(nowFn = Date.now) {
   const buckets = new Map() // ip -> { start, count }
 
@@ -456,64 +448,49 @@ export function createApp(store, auditLog, options = {}) {
     return id
   }
 
-  // Bearer half of admin auth, shared by requireAdmin, POST /admin/session and GET /admin/session.
-  // Returns true when this request presented the admin token and the IP is not locked out. Otherwise
-  // it has already written 401 or 429 and the caller returns. Callers that accept a session cookie
-  // short-circuit on validSession first, so a live dashboard session is never counted as a guess and
-  // is never refused by a lockout that token guesses tripped. One lockout object, so a burst against
-  // GET /admin/session locks the same IP out of POST and the other admin routes.
-  function adminTokenGate(req, res) {
+  const ADMIN_DISABLED = {
+    ok: false,
+    error: 'admin_disabled',
+    message: 'LICENSE_ADMIN_TOKEN is not set on this server — admin routes are disabled until it is configured.'
+  }
+
+  function adminDecision(req, disabledBody) {
     const ip = req.ip || req.socket?.remoteAddress || 'unknown'
-    if (adminLockout.isLocked(ip)) {
-      console.warn(`[license-server] admin_lockout ip_hash=${hashClientIp(ip)}`)
-      res.status(429).json({ ok: false, error: 'too_many_attempts' })
-      return false
+    return {
+      ip,
+      decision: decideAdminAccess({
+        validSession: validSession(req),
+        tokenConfigured: Boolean(process.env.LICENSE_ADMIN_TOKEN),
+        disabledBody,
+        ip,
+        lockout: adminLockout,
+        tokenOk: isValidAdminToken(req)
+      })
     }
-    if (!isValidAdminToken(req)) {
-      adminLockout.recordFailure(ip)
-      console.warn(`[license-server] admin_auth_failed ip_hash=${hashClientIp(ip)}`)
-      res.status(401).json({ ok: false, error: 'unauthorized' })
-      return false
-    }
-    adminLockout.recordSuccess(ip)
-    return true
+  }
+
+  function writeAdminRefusal(res, ip, decision) {
+    if (decision.log) console.warn(`[license-server] ${decision.log} ip_hash=${hashClientIp(ip)}`)
+    return res.status(decision.status).json(decision.body)
   }
 
   function requireAdmin(req, res, next) {
-    if (!process.env.LICENSE_ADMIN_TOKEN) {
-      // No token configured means every admin call is rejected regardless of what's presented — that's
-      // a misconfiguration, not an attack, so it must never feed the brute-force lockout counter below.
-      return res.status(503).json({
-        ok: false,
-        error: 'admin_disabled',
-        message: 'LICENSE_ADMIN_TOKEN is not set on this server — admin routes are disabled until it is configured.'
-      })
-    }
-    if (validSession(req)) return next()
-    if (!adminTokenGate(req, res)) return
+    const { ip, decision } = adminDecision(req, ADMIN_DISABLED)
+    if (!decision.ok) return writeAdminRefusal(res, ip, decision)
     return next()
   }
 
   app.post('/admin/session', (req, res) => {
-    if (!process.env.LICENSE_ADMIN_TOKEN) {
-      return res.status(503).json({
-        ok: false,
-        error: 'admin_disabled',
-        message: 'LICENSE_ADMIN_TOKEN is not set on this server — admin routes are disabled until it is configured.'
-      })
-    }
-    if (!adminTokenGate(req, res)) return
+    const { ip, decision } = adminDecision(req, ADMIN_DISABLED)
+    if (!decision.ok) return writeAdminRefusal(res, ip, decision)
     const id = createSession()
     res.setHeader('Set-Cookie', sessionCookieLine(id, req, Math.floor(SESSION_TTL_MS / 1000)))
     return res.json({ ok: true })
   })
 
   app.get('/admin/session', (req, res) => {
-    if (!process.env.LICENSE_ADMIN_TOKEN) {
-      return res.status(503).json({ ok: false, error: 'admin_disabled' })
-    }
-    if (validSession(req)) return res.json({ ok: true })
-    if (!adminTokenGate(req, res)) return
+    const { ip, decision } = adminDecision(req, { ok: false, error: 'admin_disabled' })
+    if (!decision.ok) return writeAdminRefusal(res, ip, decision)
     return res.json({ ok: true })
   })
 

@@ -30,6 +30,7 @@
  */
 import { b64urlToBytes, bytesToB64url } from '../crypto'
 import { redactUpstreamSnippet } from '../redact'
+import { checkEgressUrl, hostAllowlist, tenantHostAllowed } from './egress'
 import { boundedFetch, isUnsafeProbeHost, PROBE_TIMEOUT_MS, readCapped, type ProbeDeps } from './probe'
 import { catalogAllows, dynamicsScopeAllowed } from './host-pin'
 import { isOAuthConfigured, oauthEnvValue, type ConnectorCatalogEntry, type OAuthConfig } from './catalog'
@@ -309,6 +310,7 @@ interface TokenRequestParams {
   body: URLSearchParams
   clientSecret: string
   deps: ProbeDeps
+  allowedHosts?: readonly string[]
 }
 
 async function postTokenRequest({
@@ -318,18 +320,24 @@ async function postTokenRequest({
   config,
   body,
   clientSecret,
-  deps
+  deps,
+  allowedHosts
 }: TokenRequestParams): Promise<OAuthTokenResult> {
-  let parsed: URL
-  try {
-    parsed = new URL(url)
-  } catch {
-    return { ok: false, error: { code: 'bad-config', message: 'The token endpoint is not a valid URL.' } }
+  const check = checkEgressUrl(url)
+  if (!check.ok) {
+    const code = check.code === 'scheme' ? 'insecure-scheme' : check.code === 'bad-url' ? 'bad-config' : 'host-blocked'
+    const message =
+      code === 'insecure-scheme'
+        ? 'Only https token endpoints are allowed.'
+        : code === 'bad-config'
+          ? 'The token endpoint is not a valid URL.'
+          : 'This token endpoint is not reachable.'
+    return { ok: false, error: { code, message } }
   }
-  if (parsed.protocol !== 'https:') {
-    return { ok: false, error: { code: 'insecure-scheme', message: 'Only https token endpoints are allowed.' } }
+  if (isUnsafeProbeHost(check.url.hostname) || !catalogAllows(kind, url)) {
+    return { ok: false, error: { code: 'host-blocked', message: 'This token endpoint is not reachable.' } }
   }
-  if (isUnsafeProbeHost(parsed.hostname) || !catalogAllows(kind, url)) {
+  if (allowedHosts && !allowedHosts.includes(check.url.hostname)) {
     return { ok: false, error: { code: 'host-blocked', message: 'This token endpoint is not reachable.' } }
   }
   if (kind === 'dynamics365') {
@@ -344,7 +352,7 @@ async function postTokenRequest({
   const deadlineAt = Date.now() + PROBE_TIMEOUT_MS
   const fetched = await boundedFetch(
     deps.fetch,
-    url,
+    check.url.toString(),
     {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
@@ -422,6 +430,9 @@ export async function exchangeAuthorizationCode(
       error: { code: 'bad-config', message: 'This connector kind does not use the authorization-code flow.' }
     }
   }
+  if (!tenantHostAllowed(entry, config)) {
+    return { ok: false, error: { code: 'host-blocked', message: 'This token endpoint is not reachable.' } }
+  }
   const url = renderOAuthTemplate(oauth.tokenUrl, config)
   const body = new URLSearchParams({
     grant_type: 'authorization_code',
@@ -438,7 +449,8 @@ export async function exchangeAuthorizationCode(
     config,
     body,
     clientSecret: credentials.clientSecret,
-    deps
+    deps,
+    allowedHosts: hostAllowlist(entry)
   })
 }
 
@@ -499,6 +511,9 @@ export async function refreshOAuthToken(
       error: { code: 'oauth-unconfigured', message: 'The OAuth client id or secret is no longer bound.' }
     }
   }
+  if (!tenantHostAllowed(entry, config)) {
+    return { ok: false, error: { code: 'host-blocked', message: 'This token endpoint is not reachable.' } }
+  }
   const url = renderOAuthTemplate(entry.oauth.tokenUrl, config)
   const body = new URLSearchParams({
     grant_type: 'refresh_token',
@@ -513,7 +528,8 @@ export async function refreshOAuthToken(
     config,
     body,
     clientSecret: credentials.clientSecret,
-    deps
+    deps,
+    allowedHosts: hostAllowlist(entry)
   })
   if (!result.ok) return result
   // Most vendors omit refresh_token on a refresh response (the old one stays valid); keep it rather than

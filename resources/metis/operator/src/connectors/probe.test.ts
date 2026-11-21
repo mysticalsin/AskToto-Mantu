@@ -336,4 +336,61 @@ describe('probeConnection - MCP (Streamable HTTP)', () => {
     const result = await probeConnection(entry, { credential: 'super-secret-mcp-9999', config: { baseUrl: 'https://mcp.example.com' } }, { fetch: fetchImpl })
     expect(JSON.stringify(result)).not.toContain('super-secret-mcp-9999')
   })
+
+  it('a name that resolves to the metadata address is blocked-host and fetch is never called', async () => {
+    const entry = entryFor('custom-mcp')
+    let calls = 0
+    const fetchImpl = (async () => {
+      calls += 1
+      return jsonResponse({ jsonrpc: '2.0', id: 1, result: {} })
+    }) as ProbeDeps['fetch']
+    const deps = {
+      fetch: fetchImpl,
+      resolve: async (host: string) => (host === '169.254.169.254.nip.io' ? ['169.254.169.254'] : ['1.1.1.1'])
+    }
+    const result = await probeConnection(
+      entry,
+      { credential: 'tok', config: { baseUrl: 'https://169.254.169.254.nip.io/mcp' } },
+      deps as ProbeDeps
+    )
+    expect(result.ok).toBe(false)
+    expect(result.error?.code).toBe('blocked-host')
+    expect(calls).toBe(0)
+  })
+
+  it('pins a resolved public address: the fetch host is that address, not the name', async () => {
+    const entry = entryFor('custom-rest')
+    let seen = ''
+    const fetchImpl = (async (url: string) => {
+      seen = String(url)
+      return jsonResponse({ ok: true })
+    }) as ProbeDeps['fetch']
+    const result = await probeConnection(
+      entry,
+      { credential: 'tok', config: { baseUrl: 'https://rebind.example/v1' } },
+      { fetch: fetchImpl, resolve: async () => ['1.1.1.1'] }
+    )
+    expect(result.ok).toBe(true)
+    expect(new URL(seen).hostname).toBe('1.1.1.1')
+    expect(seen).not.toContain('rebind.example')
+  })
+
+  it('fails closed when DNS resolution throws or returns no address, without calling fetch', async () => {
+    const entry = entryFor('custom-rest')
+    for (const resolve of [async () => { throw new Error('dns down') }, async () => [] as string[]]) {
+      let calls = 0
+      const fetchImpl = (async () => {
+        calls += 1
+        return jsonResponse({ ok: true })
+      }) as ProbeDeps['fetch']
+      const result = await probeConnection(
+        entry,
+        { credential: 'tok', config: { baseUrl: 'https://rebind.example/v1' } },
+        { fetch: fetchImpl, resolve } as ProbeDeps
+      )
+      expect(result.ok).toBe(false)
+      expect(result.error?.code).toBe('blocked-host')
+      expect(calls).toBe(0)
+    }
+  })
 })

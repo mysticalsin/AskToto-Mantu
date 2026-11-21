@@ -415,7 +415,8 @@ describe('admin keys write / rotate / revoke', () => {
     expect(setCookie).toMatch(/HttpOnly/)
     expect(setCookie).toMatch(/SameSite=Lax/)
     const sessionPair = setCookie.split(';')[0]
-    const token = home.headers.get('X-Metis-Session') || ''
+    const token = decodeURIComponent(sessionPair.slice(sessionPair.indexOf('=') + 1))
+    expect(home.headers.get('X-Metis-Session')).toBeNull()
     expect(token).toMatch(/^v1\|/)
     expect(token).toContain('owner@example.test')
     const html = await home.text()
@@ -429,10 +430,10 @@ describe('admin keys write / rotate / revoke', () => {
       { store, now: NOW }
     )
     expect(who.status).toBe(200)
-    const whoJson = (await who.json()) as { ok: boolean; session: string }
+    expect(who.headers.get('X-Metis-Session')).toBeNull()
+    const whoJson = (await who.json()) as { ok: boolean; session?: string }
     expect(whoJson.ok).toBe(true)
-    expect(whoJson.session).toMatch(/^v1\|/)
-    expect(who.headers.get('X-Metis-Session')).toBe(whoJson.session)
+    expect(whoJson).not.toHaveProperty('session')
 
     const created = await handleRequest(
       new Request('https://operator.test/v1/admin/keys', {

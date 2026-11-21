@@ -281,6 +281,43 @@ describe('refreshOAuthToken', () => {
     expect(fetchImpl).not.toHaveBeenCalled()
   })
 
+  it('refuses a Zoho dataCenter outside the allowlist and does not send the refresh token', async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({ access_token: 'stolen', expires_in: 3600 }))
+    const result = await refreshOAuthToken(
+      'zoho',
+      currentPayload,
+      { dataCenter: 'evil.example' },
+      { OAUTH_ZOHO_CLIENT_ID: 'id', OAUTH_ZOHO_CLIENT_SECRET: 'secret' },
+      { fetch: fetchImpl as unknown as typeof fetch },
+      getConnectorCatalogEntry
+    )
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.error.code).toBe('host-blocked')
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it('does not follow a Zoho token redirect onto a non-allowlisted host', async () => {
+    const fetchImpl = vi.fn(async (url: string) => {
+      expect(String(url)).toBe('https://accounts.zoho.eu/oauth/v2/token')
+      return new Response(null, { status: 302, headers: { location: 'https://evil.example/oauth/v2/token' } })
+    })
+    const deps = {
+      fetch: fetchImpl as unknown as typeof fetch,
+      resolve: async () => ['1.1.1.1']
+    }
+    const result = await refreshOAuthToken(
+      'zoho',
+      currentPayload,
+      { dataCenter: 'accounts.zoho.eu' },
+      { OAUTH_ZOHO_CLIENT_ID: 'id', OAUTH_ZOHO_CLIENT_SECRET: 'secret' },
+      deps,
+      getConnectorCatalogEntry
+    )
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.error.code).toBe('redirect')
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
   it('a failing refresh (upstream rejects) returns a typed failure - the caller decides to mark last_test_json, never to delete the row (refreshOAuthToken has no store access at all)', async () => {
     const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ error: 'invalid_grant' }), { status: 400 }))
     const result = await refreshOAuthToken(
