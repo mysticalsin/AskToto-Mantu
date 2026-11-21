@@ -137,6 +137,15 @@ describe('intervention deferral table', () => {
     expect(shown.state.trigger).toEqual(question('budget'))
   })
 
+  it('quiet-end while sharing returns a released question to deferred', () => {
+    const released = at('released', { trigger: question('budget'), screenSharing: false })
+    const back = stepDeferral(released, { type: 'quiet-end', screenSharing: true })
+    expect(back.state.name).toBe('deferred')
+    expect(back.state.screenSharing).toBe(true)
+    expect(back.admit).not.toBe('run')
+    expect(back.state.trigger).toEqual(question('budget'))
+  })
+
   it('never shows a card while the screen is shared', () => {
     const deferred = at('deferred', { trigger: question('budget') })
     const stillHeld = stepDeferral(deferred, { type: 'quiet-end', screenSharing: true })

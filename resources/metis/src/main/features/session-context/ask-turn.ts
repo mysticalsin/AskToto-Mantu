@@ -176,14 +176,21 @@ export function createAskTurns(deps: AskTurnsDeps): AskTurns {
   const quietChannelFor = (request: AskTurnRequest): QuietOutputChannel =>
     request.mode === 'suggest' ? 'proactiveSuggestion' : 'autoAnswerCard'
 
-  /** The question main already filled onto this ask. The deferral machine queues it. */
-  const deferredCardOf = (ask: AskGoal | undefined): { prompt: string; transcript: string } => {
+  /** The question main already filled onto this ask, plus the trigger kind when the ask carries one. */
+  const deferredCardOf = (
+    ask: AskGoal | undefined
+  ): { prompt: string; transcript: string; kind: 'question' | 'objection' | undefined } => {
     let transcript = ''
     if (ask && 'transcript' in ask) {
       const value = ask.transcript
       if (typeof value === 'string') transcript = value
     }
-    return { prompt: ask?.prompt ?? '', transcript }
+    let kind: 'question' | 'objection' | undefined
+    if (ask && 'triggerKind' in ask) {
+      const value = ask.triggerKind
+      if (value === 'question' || value === 'objection') kind = value
+    }
+    return { prompt: ask?.prompt ?? '', transcript, kind }
   }
 
   const quietAction = (entry: Pick<Entry, 'outputIntent' | 'quietChannel'>): QuietAction =>
@@ -258,7 +265,7 @@ export function createAskTurns(deps: AskTurnsDeps): AskTurns {
       if (quiet !== 'allow') {
         // Close the renderer turn so nothing is on screen while quiet. Defer queues the question in the
         // deferral machine. Drop does not. The machine releases it when quiet ends, unless a share is on.
-        if (quiet === 'defer') queueDeferredTrigger({ ...deferredCardOf(request.ask), kind: 'question' })
+        if (quiet === 'defer') queueDeferredTrigger(deferredCardOf(request.ask))
         deps.send(IPC.streamDone, { id })
         ledger.settle(id, 'ended')
         return Promise.resolve(null)
