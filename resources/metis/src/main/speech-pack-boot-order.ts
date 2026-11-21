@@ -258,5 +258,3 @@ function alwaysTrue(expr: ts.Expression): boolean {
   if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) return alwaysFalse(node.operand)
   return false
 }
-
-
