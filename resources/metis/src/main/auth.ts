@@ -10,7 +10,7 @@ import { auditLog, mainLog, setAuditActor } from './logger'
 import { useFileBackend, encryptSecret, decryptSecret } from './secrets'
 import { EMPTY_TOKEN_CACHE, tokenCacheHasEntries } from './auth-token-cache'
 import { adminManagedConfigPath, readTrustedAdminManaged } from './win-security'
-import { authEnforced, noSsoAccessAllowed } from './auth-enforcement'
+import { authEnforced, noSsoAccessAllowed, temporarySkipAdmits } from './auth-enforcement'
 import {
   azureFromManagedContent,
   leaseEnforced,
@@ -60,8 +60,8 @@ const SIGN_IN_SCOPES = ['User.Read', 'Calendars.Read', 'openid', 'profile', 'ema
  *   ASKTOTO_ALLOWED_DOMAIN — e.g. "mantu.com" (rejects accounts outside the domain)
  *
  * Until those are set, a packaged build fails closed: requireAuth() stays false and the SignInWall stays
- * up (see noSsoAccessAllowed). Unpackaged dev builds, machine-wide managed-config `allowNoSso: true`, or
- * ASKTOTO_ALLOW_NO_SSO=1 keep the single-user pass-through where signIn() reports configured:false. Validated identity is encrypted to survive restarts.
+ * up (see noSsoAccessAllowed). Unpackaged dev builds and machine-wide `allowNoSso: true` keep the
+ * single-user pass-through. ASKTOTO_ALLOW_NO_SSO and ASKTOTO_USERDATA do not. Identity stays encrypted.
  */
 
 type Session = AuthSession
@@ -647,13 +647,12 @@ export function authStatus(): AuthStatus {
   }
 }
 
-/** Main-process trust gate; sticky configuration survives Settings edits and clears only on sign-out. */
+/** Main-process trust gate. A temporary SSO skip is admitted until that switch is removed. */
 export function requireAuth(): boolean {
+  if (temporarySkipAdmits(getSettings().microsoftAuth)) return true
   const s = authStatus()
-  if (authEnforced()) return s.signedIn
-  if (isStickyConfigured()) return s.signedIn
-  if (!s.configured) return noSsoAccessAllowed() || s.signedIn
-  return s.signedIn
+  if (authEnforced() || isStickyConfigured() || s.configured) return s.signedIn
+  return noSsoAccessAllowed() || s.signedIn
 }
 /** Main-owned auth identity generation. It advances whenever the authenticated session is saved or cleared. */
 export const authSessionGeneration = (): number => speechAuthSessionEpoch

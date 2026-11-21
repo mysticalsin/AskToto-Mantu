@@ -182,14 +182,17 @@ export function SignInWall({
             {busy ? <InlineOrb kind="connecting" /> : <MsLogo size={18} />}
             {busy ? 'Waiting for your browser…' : 'Sign in with Microsoft'}
           </button>
-          <button
-            type="button"
-            disabled={!nameReady || busy}
-            onClick={() => onSkip?.(displayName.trim())}
-            className="no-drag cl-focus text-[11px] font-medium text-[color:var(--cl-muted-foreground)] underline underline-offset-2 transition hover:text-[color:var(--cl-foreground)] disabled:opacity-40"
-          >
-            Skip for now
-          </button>
+            <p className="m-0 max-w-[280px] text-center text-[12px] leading-snug text-[color:var(--cl-muted-foreground)]">
+              {nameReady ? 'You can skip Microsoft sign-in for now.' : 'Enter your name to skip sign-in for now.'}
+            </p>
+            <button
+              type="button"
+              disabled={!nameReady || busy}
+              onClick={() => onSkip?.(displayName.trim())}
+              className="no-drag cl-focus w-[280px] rounded-[12px] border border-[var(--cl-border)] px-5 py-2.5 text-[13px] font-semibold text-[color:var(--cl-foreground)] transition hover:brightness-110 disabled:opacity-60"
+            >
+              Skip for now
+            </button>
 
           {busy && (
             <>

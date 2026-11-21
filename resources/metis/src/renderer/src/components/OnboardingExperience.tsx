@@ -1214,7 +1214,7 @@ export function OnboardingExperience({
                       {r.key === 'asr' && productPackageMode === 'legacy' && asrRowNeedsRetry(r) && (
                         <div className="mt-1.5 flex flex-wrap items-center gap-2">
                           <span className="text-[11px] leading-snug text-[color:var(--color-ink-3)]">
-                            Transcription files download when you first set up Métis. Check your connection.
+                            The speech model downloads when you first set up Métis. Check your connection.
                           </span>
                           <button
                             type="button"
@@ -1351,7 +1351,7 @@ export function OnboardingExperience({
               <OperatorReportingCaption settings={settings} visible={scanDone} />
               {asrBlocksContinue && scanDone && (
                 <p className="fade-up m-0 max-w-[360px] text-[11px] leading-snug text-[color:var(--color-ink-3)]">
-                  Transcription files are still finishing in the background. You can Continue now and finish them in
+                  The speech model is still finishing in the background. You can Continue now and finish it in
                   Settings.
                 </p>
               )}
