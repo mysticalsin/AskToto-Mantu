@@ -127,6 +127,7 @@ import {
   clearSonioxApiKey,
   migrateSettingsFileOnBoot
 } from './store'
+import { applySignedInProfile } from './graph-profile'
 import { encryptionView } from './secrets'
 import { createStream } from './llm'
 import { isProxyOperatorFault, isTransient, nextBackoff, stripProxyFaultMarker } from './llm/retry'
@@ -6911,14 +6912,12 @@ function registerIpc(): void {
     const status = await authSignIn()
     if (status.ok && status.configured !== false) {
       try {
-        setSettings({ microsoftAuth: 'signedIn', profile: { ...getSettings().profile, name: authStatus().name?.trim() || getSettings().profile.name } })
+        setSettings(await applySignedInProfile(getSettings(), authStatus().name)) // profile: name and jobTitle
       } catch {
         /* same store guard as sign-out */
       }
     }
     if (status.ok && status.configured) await credentialLifecycle.onSignedIn(enrollmentOnSignedIn) // account-switch check first
-    // MQA-236: no prewarmCapture() here anymore — it takes a REAL frame, and signing in is not screen
-    // intent. The warm rides hovering the Capture button (Bar.tsx), the moment intent is signalled.
     prewarmCli() // warm the CLI binary cache so the first CLI ask doesn't stall on a login-shell lookup
     refreshScreenPreprocess() // start background screen pre-analysis if eligible now that we're signed in
     voiceActions?.onSignedIn()

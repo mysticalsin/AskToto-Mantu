@@ -45,7 +45,7 @@ export type { SpeechAuthLease, SpeechAuthLeaseReaders, SpeechAuthSettingsObserva
 
 // Scopes requested at sign-in: identity + read-only calendar (so the agenda can be pulled later with no
 // extra consent prompt). Least privilege — Calendars.Read, never ReadWrite.
-const SIGN_IN_SCOPES = ['User.Read', 'Calendars.Read', 'openid', 'profile', 'email']
+const SIGN_IN_SCOPES = ['User.Read', 'Calendars.Read', 'openid', 'profile', 'email'] // jobTitle uses this User.Read token
 
 /**
  * Azure AD (Microsoft Entra) sign-in gate.

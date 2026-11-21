@@ -1,0 +1,89 @@
+import { describe, expect, it, vi } from 'vitest'
+import { applySignedInProfile, GRAPH_PROFILE_URL, plainProfileText, readGraphJobTitle } from './graph-profile'
+
+const profile = { name: '', role: '', company: '', resume: '', jobDescription: '', notes: '' }
+
+function jsonResponse(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+}
+
+describe('Graph job title read', () => {
+  it('fills the title from a successful profile read and escapes HTML', async () => {
+    const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => jsonResponse(200, { displayName: 'Ada', jobTitle: '<b>Guide</b>' }))
+    const read = await readGraphJobTitle({ token: 'secret-token', fetchImpl: fetchImpl as typeof fetch })
+    expect(read.jobTitle).toBe('&lt;b&gt;Guide&lt;/b&gt;')
+    expect(read.jobTitle).not.toContain('<')
+    const call = fetchImpl.mock.calls[0] as unknown as [string, RequestInit]
+    expect(call[0]).toBe(GRAPH_PROFILE_URL)
+    expect(call[1]).toMatchObject({ method: 'GET', redirect: 'error' })
+    const saved = await applySignedInProfile({ profile }, 'Ada Example', {
+      getToken: async () => 'secret-token',
+      fetchImpl: fetchImpl as typeof fetch
+    })
+    expect(saved.microsoftAuth).toBe('signedIn')
+    expect(saved.profile.role).toBe('&lt;b&gt;Guide&lt;/b&gt;')
+    expect(saved.profile.name).toBe('Ada Example')
+  })
+
+  it.each([401, 403, 500])('status %s leaves the title empty and sign-in still completes', async (status) => {
+    const fetchImpl = vi.fn(async () => jsonResponse(status, { jobTitle: 'Secret' }))
+    const saved = await applySignedInProfile({ profile: { ...profile, role: 'Old' } }, 'Ada', {
+      getToken: async () => 'secret-token',
+      fetchImpl: fetchImpl as typeof fetch
+    })
+    expect(saved.microsoftAuth).toBe('signedIn')
+    expect(saved.profile.role).toBe('')
+  })
+
+  it('a timeout leaves the title empty and sign-in still completes', async () => {
+    const fetchImpl = vi.fn(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new Error('aborted')))
+        })
+    )
+    const saved = await applySignedInProfile({ profile: { ...profile, role: 'Old' } }, 'Ada', {
+      getToken: async () => 'secret-token',
+      fetchImpl: fetchImpl as typeof fetch,
+      timeoutMs: 20
+    })
+    expect(saved.microsoftAuth).toBe('signedIn')
+    expect(saved.profile.role).toBe('')
+  })
+
+  it('a redirect is not followed and leaves the title empty', async () => {
+    const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
+      expect(init?.redirect).toBe('error')
+      throw new Error('redirect')
+    })
+    const saved = await applySignedInProfile({ profile: { ...profile, role: 'Old' } }, 'Ada', {
+      getToken: async () => 'secret-token',
+      fetchImpl: fetchImpl as typeof fetch
+    })
+    expect(saved.microsoftAuth).toBe('signedIn')
+    expect(saved.profile.role).toBe('')
+  })
+
+  it('does not log the token or the response body', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined)
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    await readGraphJobTitle({
+      token: 'secret-token',
+      fetchImpl: (async () => jsonResponse(200, { jobTitle: 'Hidden body' })) as typeof fetch
+    })
+    const dumped = [log, err, info, warn].flatMap((spy) => spy.mock.calls.flat().map(String)).join('\n')
+    expect(dumped).not.toContain('secret-token')
+    expect(dumped).not.toContain('Hidden body')
+    log.mockRestore()
+    err.mockRestore()
+    info.mockRestore()
+    warn.mockRestore()
+  })
+
+  it('caps the display name and the title at 128 characters', () => {
+    expect(plainProfileText(`  ${'A'.repeat(200)}  `)).toHaveLength(128)
+    expect(plainProfileText('<script>alert(1)</script>')).not.toMatch(/</)
+  })
+})

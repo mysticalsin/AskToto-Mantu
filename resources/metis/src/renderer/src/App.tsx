@@ -2424,7 +2424,7 @@ export function App(): JSX.Element {
   const toggleListen = useCallback(
     () =>
       runListenToggle(
-        { listening: listen.listening, stopInProgress: stopInProgress(meetingSessionRef.current) },
+        { listening: listen.listening, stopInProgress: stopInProgress(meetingSessionRef.current), recordingConsent: settings?.recordingConsent === true },
         {
           startListen: (onStarted) =>
             guardReviewNav(() => {

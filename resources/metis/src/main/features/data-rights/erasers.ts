@@ -40,6 +40,9 @@ export interface ErasureHost {
   clearMainLog(): Promise<void>
   /** True while the rotated main.old.log is on disk (G95 P-06). Absent in a host with no rotated log to report. */
   rotatedMainLogPresent?(): Promise<boolean>
+  /** Clears settings.profile name and jobTitle (stored as profile.role). */
+  clearSettingsProfile?(): boolean
+  settingsProfilePresent?(): boolean
   /** G20 `accountSwitch` cleanup. */
   runCredentialCleanup(): Promise<{ failed: number }>
 }
@@ -368,6 +371,16 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
       async erase() {
         const receipt = await host.runCredentialCleanup()
         return { outcome: receipt.failed > 0 ? 'failed' : 'erased' }
+      }
+    },
+    'settings-profile': {
+      async erase() {
+        // Clears settings profile.name and jobTitle (stored as profile.role).
+        if (!host.clearSettingsProfile) return { outcome: 'failed' }
+        return { outcome: host.clearSettingsProfile() ? 'erased' : 'failed' }
+      },
+      async present() {
+        return host.settingsProfilePresent?.() ?? false
       }
     }
   }

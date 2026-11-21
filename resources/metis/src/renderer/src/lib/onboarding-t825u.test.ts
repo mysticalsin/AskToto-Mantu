@@ -67,8 +67,7 @@ describe('t825u close', () => {
       allowSkip: false,
       onSkip: skipped
     } as never)
-    const close = wall.one((el) => el.type === 'button' && el.props['aria-label'] === 'Close onboarding', 'close')
-    close.props.onClick()
+    expect(wall.all().some((el) => el.props['aria-label'] === 'Close onboarding')).toBe(false)
     expect(skipped).not.toHaveBeenCalled()
     const admitted = mountComponent(SignInWall, {
       status: { configured: true, signedIn: false, enforced: true, domain: 'example.com', orgLock: false },

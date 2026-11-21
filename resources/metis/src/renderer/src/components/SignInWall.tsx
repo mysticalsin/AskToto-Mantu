@@ -161,14 +161,19 @@ export function SignInWall({
   }
   return (
     <div className="signin-exclusive-fill cl-root fade-up relative flex min-h-[360px] w-full flex-col items-center justify-center gap-7 overflow-hidden rounded-2xl border border-[var(--cl-border)] p-8 text-center">
+{showSkip && (
       <button
         type="button"
         aria-label="Close onboarding"
         className="absolute left-4 top-4 z-20 rounded-full p-2 text-[color:var(--cl-foreground)]"
-        onClick={dismiss}
+        onClick={() => {
+          if (!showSkip) return
+          dismiss()
+        }}
       >
         <X size={18} aria-hidden="true" />
       </button>
+      )}
       {/* Soft brand glow behind the logo — premium, on-brand, purely decorative. */}
       <div
         aria-hidden="true"

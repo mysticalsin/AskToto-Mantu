@@ -26,7 +26,7 @@ import { memoryAccess } from '../memory-partition/memory-access'
 import { purgeOperatorQueue } from '../operator-queue'
 import { getMeetingParticipantService } from '../features/meeting-participant/runtime'
 import { deleteAllMeetings } from '../recall'
-import { getSettings } from '../store'
+import { getSettings, setSettings } from '../store'
 import { taskBrowserRuntime } from '../task-browser/task-browser-runtime'
 import { resolveMeetingsFolder } from '../transcripts'
 import { collectExtraRecords, type ExportedEntity } from './data-rights-export-records'
@@ -158,6 +158,15 @@ export function createProductionDataRights(parts: ProductionDataRightsParts): {
     async runCredentialCleanup() {
       const receipt = await runCredentialCleanup('accountSwitch', productionClearers())
       return { failed: receipt.failed }
+    },
+    clearSettingsProfile() {
+      const profile = getSettings().profile
+      setSettings({ profile: { ...profile, name: '', role: '' } })
+      return true
+    },
+    settingsProfilePresent() {
+      const profile = getSettings().profile
+      return profile.name.trim().length > 0 || profile.role.trim().length > 0
     }
   }
   const exportDeps: Omit<DataExportDeps, 'now'> = {

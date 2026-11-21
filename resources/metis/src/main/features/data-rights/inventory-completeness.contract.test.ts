@@ -169,7 +169,8 @@ describe('data store inventory completeness (G82)', () => {
       'crash-logs',
       'crashpad-minidumps',
       'main-log',
-      'credentials'
+      'credentials',
+      'settings-profile'
     ])
     for (const entry of dataStoresFor('delete')) {
       const paths = (entry.paths?.length ?? 0) + (entry.partitionPaths?.length ?? 0)

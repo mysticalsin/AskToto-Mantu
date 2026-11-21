@@ -64,6 +64,7 @@ export type DataStoreId =
   | 'erasure-receipts'
   | 'identity'
   | 'settings'
+  | 'settings-profile'
   | 'memory-server'
   | 'operator-records'
   | 'cloud-sync-copies'
@@ -713,6 +714,18 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     reason: 'reset-is-profile-recovery',
     names: ['settings.json'],
     owner: 'store.ts'
+  }),
+  row({
+    id: 'settings-profile',
+    label: 'Settings profile (name, jobTitle)',
+    dataClass: 'memory',
+    location: 'user-data',
+    encryptedAtRest: 'always',
+    scope: 'device',
+    phase: 2,
+    recreatedBy: ['Microsoft sign-in'],
+    names: ['profile.name', 'jobTitle'],
+    owner: 'features/data-rights/erasers.ts'
   }),
   row({
     id: 'memory-server',

@@ -1,5 +1,6 @@
 import type { AzureConfig } from './auth-config'
 
+/** Display name only. A Microsoft jobTitle is stored on the settings profile, not this session. */
 export interface AuthSession {
   email: string
   name?: string
