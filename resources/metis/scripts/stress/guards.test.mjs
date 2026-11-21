@@ -1,0 +1,280 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  GIBIBYTE,
+  MIN_FREE_BYTES,
+  OwnedSet,
+  REFUSED_PORTS,
+  assertArgvAllowed,
+  assertDebugPort,
+  assertFreeBytes,
+  assertIsolatedUserData,
+  assertLaunchPath,
+  assertLoopbackOnly,
+  assertNoOtherMetisInstances,
+  assertSameCommand,
+  assertSignalPid,
+  evidenceFileAllowed,
+  findOtherMetisInstances,
+  isForbiddenLaunchPath,
+  parseDfAvailableBytes,
+  parsePsRssCpu,
+  planStop,
+  resolvePort,
+  runWithForgeTimeout,
+  scrubEnv,
+  signalOwned
+} from './guards.mjs'
+import { buildChildEnv, launchArgs, parseTopSample } from './launch.mjs'
+import { assertExpressionSafe, clickLabelExpression, pageProbeExpression, saveDraftExpression } from './cdp.mjs'
+import { main } from './run.mjs'
+
+const HOME = '/Users/tony'
+
+test('debug port defaults to 9461 and allows only 9462', () => {
+  assert.equal(resolvePort(undefined), 9461)
+  assert.equal(assertDebugPort(9461), 9461)
+  assert.equal(assertDebugPort('9462'), 9462)
+  assert.throws(() => assertDebugPort(9460), /not allowed/)
+  assert.throws(() => assertDebugPort(9222), /not allowed/)
+})
+
+test('refuses reserved debug ports 9334, 9341-9342 and 9351-9354', () => {
+  assert.deepEqual(REFUSED_PORTS, [9334, 9341, 9342, 9351, 9352, 9353, 9354])
+  for (const port of REFUSED_PORTS) {
+    assert.throws(() => assertDebugPort(port), (error) => error.code === 'STRESS_PORT_REFUSED')
+  }
+})
+
+test('disk check requires 6 GiB and parses df -k', () => {
+  assert.equal(MIN_FREE_BYTES, 6 * GIBIBYTE)
+  assert.equal(assertFreeBytes(6 * GIBIBYTE), 6 * GIBIBYTE)
+  assert.throws(() => assertFreeBytes(6 * GIBIBYTE - 1), (error) => error.code === 'STRESS_DISK')
+  const linux = [
+    'Filesystem     1K-blocks    Used Available Use% Mounted on',
+    '/dev/vdc       265591976 7927972 6291456   3% /'
+  ].join('\n')
+  assert.equal(parseDfAvailableBytes(linux), 6291456 * 1024)
+  const mac = [
+    'Filesystem 1024-blocks Used Available Capacity iused ifree %iused Mounted on',
+    '/dev/disk1s1 100 10 6291455 8% 1 2 0% /System/Volumes/Data'
+  ].join('\n')
+  assert.equal(parseDfAvailableBytes(mac), 6291455 * 1024)
+  assert.throws(() => assertFreeBytes(parseDfAvailableBytes(mac)), /6 GiB/)
+  const spaced = '/dev/disk1s1 1000 100 9000000 10% /Volumes/My Disk\n'
+  assert.equal(parseDfAvailableBytes(spaced), 9000000 * 1024)
+})
+
+test('PID ownership signals only launched pids and never a process group', () => {
+  const owned = new OwnedSet()
+  owned.add(42)
+  const calls = []
+  signalOwned(42, 'SIGTERM', owned, (pid, signal) => calls.push({ pid, signal }))
+  assert.throws(() => signalOwned(7, 'SIGKILL', owned, () => calls.push('foreign')), (error) => error.code === 'STRESS_PID')
+  assert.throws(() => signalOwned(-42, 'SIGKILL', owned, () => {}), /positive/)
+  assert.throws(() => signalOwned(0, 'SIGTERM', owned, () => {}), /positive/)
+  assert.deepEqual(calls, [{ pid: 42, signal: 'SIGTERM' }])
+  const plan = planStop(42, owned, [43])
+  assert.deepEqual(
+    plan.map((step) => step.pid),
+    [42, 42, 43]
+  )
+  assert.deepEqual(plan.map((step) => step.signal), ['SIGTERM', 'SIGKILL', 'SIGKILL'])
+  assert.equal(plan[0].waitMs, 10_000)
+  assert.throws(() => planStop(99, owned), /did not launch/)
+  assert.throws(() => assertSignalPid(43, new OwnedSet()), /did not launch/)
+})
+
+test('a recycled pid is not signaled when its command changed', () => {
+  assert.throws(
+    () => assertSameCommand({ pid: 42, command: '/tmp/Metis.app/Contents/MacOS/Metis' }, { pid: 42, command: '/usr/bin/unrelated' }),
+    (error) => error.code === 'STRESS_PID'
+  )
+  assert.doesNotThrow(() =>
+    assertSameCommand(
+      { pid: 42, command: '/tmp/Metis.app/Contents/MacOS/Metis' },
+      { pid: 42, command: '/tmp/Metis.app/Contents/MacOS/Metis' }
+    )
+  )
+})
+
+test('launch paths refuse Applications, Developer/Metis* and ~/dev', () => {
+  assert.equal(isForbiddenLaunchPath('/Applications/Metis.app', HOME), '/Applications')
+  assert.equal(isForbiddenLaunchPath('/Users/tony/Developer/Metis/Metis.app', HOME), '~/Developer/Metis*')
+  assert.equal(isForbiddenLaunchPath('/Users/tony/Developer/Metis-fork/app', HOME), '~/Developer/Metis*')
+  assert.equal(isForbiddenLaunchPath('/Users/tony/dev/checkout/Metis.app', HOME), '~/dev/*')
+  assert.equal(isForbiddenLaunchPath('/tmp/Metis.app', HOME), null)
+  assert.equal(isForbiddenLaunchPath('/Users/tony/Developer/Other/Metis.app', HOME), null)
+  assert.throws(() => assertLaunchPath('/Applications/Metis.app', HOME), (error) => error.code === 'STRESS_PATH')
+  assert.throws(() => assertLaunchPath('Metis.app', HOME), /absolute/)
+})
+
+test('user-data-dir must stay inside the isolated temp root', () => {
+  const root = mkdtempSync(join(tmpdir(), 'metis-stress-guard-'))
+  try {
+    const profile = join(root, 'user-data')
+    assert.equal(assertIsolatedUserData(profile, root, HOME), profile)
+    assert.throws(() => assertIsolatedUserData('/Users/tony/Library/Application Support/Metis', root, HOME), /real profile/)
+    assert.throws(() => assertIsolatedUserData('/tmp/somewhere-else', root, HOME), /outside/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('commands refuse ci_motion_profile, pkill, killall, Gatekeeper and keychain tools', () => {
+  assert.throws(() => assertArgvAllowed(['python3', 'scripts/ci_motion_profile.py']), /ci_motion_profile/)
+  assert.throws(() => assertArgvAllowed(['/bin/pkill', '-f', 'Metis']), /pkill/)
+  assert.throws(() => assertArgvAllowed(['killall', 'Metis']), /killall/)
+  assert.throws(() => assertArgvAllowed(['spctl', '--master-disable']), /Gatekeeper|spctl/)
+  assert.throws(() => assertArgvAllowed(['tccutil', 'reset', 'Microphone']), /tccutil/)
+  assert.throws(() => assertArgvAllowed(['security', 'find-generic-password', '-s', 'Metis']), /keychain|security/)
+  assert.throws(() => assertArgvAllowed(['open', '-a', 'Metis']), /open/)
+  assert.doesNotThrow(() => assertArgvAllowed(['ps', '-o', 'rss=', '-p', '42']))
+  assert.doesNotThrow(() => assertArgvAllowed(['leaks', '42']))
+  assert.doesNotThrow(() => assertArgvAllowed(['footprint', '42']))
+})
+
+test('child env drops provider secrets and pins the isolated profile', () => {
+  const env = buildChildEnv(
+    { PATH: '/usr/bin', OPENAI_API_KEY: 'sk-test', GITHUB_TOKEN: 'gh', HOME: HOME, ASKTOTO_ALLOW_NO_SSO: '1' },
+    { userData: '/tmp/metis-stress-user', tmp: '/tmp/metis-stress-tmp' }
+  )
+  assert.equal(env.PATH, '/usr/bin')
+  assert.equal(env.OPENAI_API_KEY, undefined)
+  assert.equal(env.GITHUB_TOKEN, undefined)
+  assert.equal(env.ASKTOTO_ALLOW_NO_SSO, undefined)
+  assert.equal(env.ASKTOTO_USERDATA, '/tmp/metis-stress-user')
+  assert.equal(env.HOME, '/tmp/metis-stress-tmp')
+  assert.equal(env.TMPDIR, '/tmp/metis-stress-tmp')
+  const scrubbed = scrubEnv({ AWS_SECRET_ACCESS_KEY: 'x', LANG: 'en_US.UTF-8' })
+  assert.equal(scrubbed.AWS_SECRET_ACCESS_KEY, undefined)
+  assert.equal(scrubbed.LANG, 'en_US.UTF-8')
+})
+
+test('launch args isolate user-data and the debug port', () => {
+  const args = launchArgs({ userData: '/tmp/metis-stress-user', port: 9461, wavPath: '/tmp/synthetic.wav', argsApp: null })
+  assert.ok(args.includes('--user-data-dir=/tmp/metis-stress-user'))
+  assert.ok(args.includes('--remote-debugging-port=9461'))
+  assert.ok(args.includes('--remote-debugging-address=127.0.0.1'))
+  assert.equal(args.some((arg) => arg.includes('ci_motion_profile')), false)
+})
+
+test('other Metis app processes block a run, the harness script does not', () => {
+  const text = [
+    '11 /Applications/Metis.app/Contents/MacOS/Metis --remote-debugging-port=9334',
+    '22 node /Users/tony/Developer/Metis/resources/metis/scripts/stress/run.mjs --dry-run',
+    '33 /tmp/Metis.app/Contents/MacOS/Metis'
+  ].join('\n')
+  const hits = findOtherMetisInstances(text, new Set([22]))
+  assert.deepEqual(hits.map((hit) => hit.pid), [11, 33])
+  assert.throws(() => assertNoOtherMetisInstances(text, new Set([22])), /another Metis/)
+  assert.doesNotThrow(() => assertNoOtherMetisInstances('22 node /repo/Metis/scripts/stress/run.mjs', new Set([22])))
+})
+
+test('non-loopback sockets abort the case', () => {
+  assert.doesNotThrow(() => assertLoopbackOnly('TCP 127.0.0.1:9461->127.0.0.1:5555'))
+  assert.doesNotThrow(() => assertLoopbackOnly('TCP [::1]:1->[::1]:2'))
+  assert.throws(() => assertLoopbackOnly('TCP 127.0.0.1:5555->1.2.3.4:443'), (error) => error.code === 'STRESS_NETWORK')
+})
+
+test('evidence collection skips databases and session stores', () => {
+  assert.equal(evidenceFileAllowed('logs/main.log'), true)
+  assert.equal(evidenceFileAllowed('Cookies'), false)
+  assert.equal(evidenceFileAllowed('Session Storage/0001.ldb'), false)
+  assert.equal(evidenceFileAllowed('brain/index.sqlite'), false)
+})
+
+test('ps and top parsers read rss, cpu and energy', () => {
+  assert.deepEqual(parsePsRssCpu('  2048  1.5\n'), { rssBytes: 2048 * 1024, cpuPercent: 1.5 })
+  assert.deepEqual(parseTopSample('123 1.0 400M 2.5\n99 9 1 9\n', 123), [{ cpuPercent: 1, energyImpact: 2.5 }])
+})
+
+test('CDP expressions cannot sign in or grant OS permissions', () => {
+  const probe = pageProbeExpression()
+  assert.equal(probe.includes('signIn'), false)
+  assert.equal(probe.includes('requestPermissions'), false)
+  assert.throws(() => clickLabelExpression('Sign in'), /refuse to click/)
+  assert.throws(() => clickLabelExpression('Allow'), /refuse to click/)
+  const cancel = clickLabelExpression('Cancel')
+  assert.equal(cancel.includes('cloud-speech-consent-title'), true)
+  assert.throws(() => assertExpressionSafe('window.toto.signIn()'), /signIn/)
+  const draft = saveDraftExpression({ title: 'synthetic', mode: 'general', startedAt: 1, lines: [] })
+  assert.equal(draft.includes('saveDraftTranscript'), true)
+  assert.equal(draft.includes('signIn'), false)
+})
+
+test('a timeout is retried once and then becomes an infrastructure error', async () => {
+  let calls = 0
+  const outcome = await runWithForgeTimeout(
+    () => {
+      calls += 1
+      return new Promise(() => {})
+    },
+    { timeoutMs: 20 }
+  )
+  assert.equal(calls, 2)
+  assert.equal(outcome.outcome, 'infra-error')
+  assert.equal(outcome.attempt, 2)
+  assert.equal(outcome.error.code, 'STRESS_TIMEOUT')
+})
+
+test('a non-timeout error is not retried and a second attempt can succeed', async () => {
+  let failed = 0
+  const once = await runWithForgeTimeout(
+    () => {
+      failed += 1
+      throw Object.assign(new Error('boom'), { code: 'STRESS_FAIL' })
+    },
+    { timeoutMs: 50 }
+  )
+  assert.equal(failed, 1)
+  assert.equal(once.outcome, 'error')
+  let attempts = 0
+  const recovered = await runWithForgeTimeout(
+    ({ attempt }) => {
+      attempts = attempt
+      if (attempt === 1) return new Promise(() => {})
+      return 'ok'
+    },
+    { timeoutMs: 20 }
+  )
+  assert.equal(attempts, 2)
+  assert.equal(recovered.outcome, 'completed')
+  assert.equal(recovered.result, 'ok')
+})
+
+test('dry-run writes results for M1 through M8 without launching', async () => {
+  const out = mkdtempSync(join(tmpdir(), 'metis-stress-dry-'))
+  try {
+    const code = await main(['--dry-run', '--out', out, '--port', '9461'], { freeBytes: 8 * GIBIBYTE, log() {} })
+    assert.equal(code, 0)
+    const { readFileSync } = await import('node:fs')
+    const report = JSON.parse(readFileSync(join(out, 'results.json'), 'utf8'))
+    assert.equal(report.mode, 'dry-run')
+    assert.equal(report.measured, false)
+    assert.deepEqual(report.scenarios.map((scenario) => scenario.id), ['M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8'])
+    assert.equal(report.scenarios.every((scenario) => scenario.status === 'pass'), true)
+    assert.equal(readFileSync(join(out, 'SUMMARY.md'), 'utf8').includes('not a measurement'), true)
+    assert.equal(readFileSync(join(out, 'M1', 'screenshots', 'not-captured.txt'), 'utf8').includes('no CDP'), true)
+  } finally {
+    rmSync(out, { recursive: true, force: true })
+  }
+})
+
+test('the CLI refuses a reserved port and a forbidden app path before launch', async () => {
+  const logs = []
+  const portCode = await main(['--dry-run', '--port', '9334'], { freeBytes: 8 * GIBIBYTE, log: (line) => logs.push(line) })
+  assert.equal(portCode, 2)
+  assert.match(logs.join('\n'), /9334/)
+  const pathCode = await main(['--dry-run', '--app', '/Applications/Metis.app', '--out', join(tmpdir(), 'unused')], {
+    freeBytes: 8 * GIBIBYTE,
+    home: HOME,
+    log: (line) => logs.push(line)
+  })
+  assert.equal(pathCode, 2)
+  const diskCode = await main(['--dry-run', '--out', join(tmpdir(), 'unused-disk')], { freeBytes: 1024, log() {} })
+  assert.equal(diskCode, 2)
+})
