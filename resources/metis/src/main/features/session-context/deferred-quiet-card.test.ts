@@ -6,6 +6,7 @@ import { applyAskContext, createAskContextGate } from './ask-context'
 import { createAskTurns } from './ask-turn'
 import {
   clearDeferredQuietCard,
+  consumeReleasedTrigger,
   endDeferredSession,
   noteQuietSignals,
   queueDeferredTrigger,
@@ -261,6 +262,47 @@ describe('deferred automatic card context', () => {
     })
     endDeferredSession('meeting-2')
     expect(readDeferralState().trigger?.transcript).toBe('OLD transcript')
+  })
+
+  it('a normal release drops the transcript so call end cannot show the card again', () => {
+    clearDeferredQuietCard()
+    queueDeferredTrigger({ prompt: 'Draft', transcript: 'SHOWN ONCE', kind: 'question', sessionId: 'meeting-1' })
+    noteQuietSignals({ quiet: false, screenSharing: false })
+    const suggest = replay('suggest', '', askContext('conversation', { field: true }))
+    applyAskContext(
+      suggest,
+      { registry: { acquire: () => null }, frame: { processId: 1, routingId: 1 }, redact: false },
+      createAskContextGate()
+    )
+    expect(suggest.transcript).toBe('SHOWN ONCE')
+    expect(readDeferralState().name).toBe('shown')
+    expect(readDeferralState().trigger).toBeNull()
+    endDeferredSession('meeting-1')
+    const again = replay('suggest', '', askContext('conversation', { field: true }))
+    applyAskContext(
+      again,
+      { registry: { acquire: () => null }, frame: { processId: 1, routingId: 1 }, redact: false },
+      createAskContextGate()
+    )
+    expect(again.transcript ?? '').not.toContain('SHOWN ONCE')
+  })
+
+  it("account A's question cannot reach account B's ask", () => {
+    clearDeferredQuietCard()
+    queueDeferredTrigger({
+      prompt: 'Draft',
+      transcript: 'ACCOUNT A QUESTION',
+      kind: 'question',
+      sessionId: 'meeting-1',
+      ownerId: 'owner-a'
+    })
+    noteQuietSignals({ quiet: false, screenSharing: false })
+    expect(consumeReleasedTrigger({ sessionId: 'meeting-1', ownerId: 'owner-b' })).toBeNull()
+    expect(consumeReleasedTrigger({ sessionId: 'meeting-2', ownerId: 'owner-a' })).toBeNull()
+    expect(consumeReleasedTrigger({ sessionId: 'meeting-1', ownerId: 'owner-a' })?.transcript).toBe(
+      'ACCOUNT A QUESTION'
+    )
+    expect(readDeferralState().trigger).toBeNull()
   })
 
   it('a dropped card is not replayed later', async () => {

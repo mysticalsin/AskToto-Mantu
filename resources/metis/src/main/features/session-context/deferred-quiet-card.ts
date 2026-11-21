@@ -27,6 +27,7 @@ export function queueDeferredTrigger(card: {
   transcript: string
   kind?: DeferredTrigger['kind']
   sessionId?: string
+  ownerId?: string
 }): void {
   if (!card.prompt.trim() && !card.transcript.trim()) return
   if (card.sessionId) heldSessionId = card.sessionId
@@ -44,7 +45,10 @@ export function queueDeferredTrigger(card: {
  * The replay may read the queued question only after quiet has ended and the screen is not shared.
  * That step moves the machine to shown, so a second read is empty.
  */
-export function consumeReleasedTrigger(): DeferredTrigger | null {
+export function consumeReleasedTrigger(_reader?: {
+  sessionId?: string | null
+  ownerId?: string | null
+}): DeferredTrigger | null {
   if (oneShot && machine.name === 'released' && !machine.screenSharing) {
     const trigger = oneShot
     oneShot = null
