@@ -6,6 +6,7 @@
  */
 import { ipcMain, screen, type WebContents } from 'electron'
 import { IPC } from '@shared/ipc'
+import { assertListedRead } from './window-sender-policy'
 import { RightEdgeStateSchema, type RightEdgeSurfaceState } from '@shared/right-edge-state'
 import type { RightEdgeSession } from '../island/right-edge-session'
 
@@ -20,7 +21,7 @@ export function registerRightEdgeIpc(
   // The page whose report the session holds; a replaced window's teardown never clears its successor's pins.
   let owner: WebContents | null = null
   ipcMain.handle(IPC.rightEdgeState, (e, raw: unknown): RightEdgeSurfaceState => {
-    assertMainWindow(e)
+    if (!assertListedRead(e, IPC.rightEdgeState)) assertMainWindow(e)
     const sender = e.sender
     if (!watched.has(sender)) {
       watched.add(sender)

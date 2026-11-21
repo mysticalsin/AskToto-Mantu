@@ -1663,7 +1663,7 @@ export function App(): JSX.Element {
   }, [suggest.run, settings?.screenAsk, settings?.visionAvailable, requireProvider])
 
   const submit = useCallback(() => {
-    if (!requireProvider()) return
+    if (auth.status?.signedIn === false ? (setCollapsed(false), setView('answer'), ask.fail('Sign in with your Mantu account to use Métis.'), true) : !requireProvider()) return
     const typed = input.trim()
     const caveman = applyCaveman(typed, settings?.askCaveman ?? DEFAULT_ASK_CAVEMAN)
     if (caveman.changed) void patch({ askCaveman: caveman.next })
@@ -1740,8 +1740,7 @@ export function App(): JSX.Element {
     settings?.askCaveman,
     askScreen,
     assist,
-    requireProvider,
-    patch
+    requireProvider, auth.status, ask.fail, patch
   ])
 
   const factCheck = useCallback(() => {
@@ -3100,7 +3099,7 @@ export function App(): JSX.Element {
       return
     }
     // Onboarding and sign-in gates block capture and recording side effects. Only hide is allowed through.
-    // Hotkeys stay blocked until auth has resolved. A skipped seat is admitted only after that.
+    // Hotkeys use the same sign-in predicate as the wall, including a temporary skip.
     // Onboarding still fails closed while settings are loading. Sign-in uses appSignInBlocked.
     const onboardingGate = DEMO == null && (settings == null || !settings.onboardingDone)
     const signInGate = appSignInBlocked(DEMO != null, auth.status, settings?.microsoftAuth)
@@ -3782,7 +3781,7 @@ export function App(): JSX.Element {
     if (DEMO === 'history') return <RecallView onOpenFolder={() => {}} />
     return null
   }, [rightEdgePresentation])
-  const coachSurface = new URLSearchParams(window.location.search).get('surface') === 'coach'
+  const coachSurface = new URLSearchParams(window.location?.search ?? '').get('surface') === 'coach'
   const COACH_EDGE_GRACE_MS = 450, COACH_PEEK_FOLD_MS = 6000
   const coachEdge = useCoachPanel(COACH_EDGE_GRACE_MS, COACH_PEEK_FOLD_MS)
   if (coachSurface) {
@@ -3879,7 +3878,8 @@ export function App(): JSX.Element {
     )
   }
 
-  // Azure AD gate. Skip is admitted only while ALLOW_TEMP_SSO_SKIP is on and no org lock wins.
+  // Azure AD gate — blocks all use when SSO is configured OR enforced.
+  // Skip is admitted only while ALLOW_TEMP_SSO_SKIP is on and no org lock wins.
   const signInRequired = appSignInBlocked(DEMO != null, auth.status, settings?.microsoftAuth)
   const signInGate = (status: NonNullable<typeof auth.status>): JSX.Element => {
     // MQA-066: keep the Settings escape reachable when an organization has enforcement enabled but has

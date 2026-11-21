@@ -597,9 +597,12 @@ export function createJarvisOrb(
     paint()
     if (!reduced && running) raf = requestAnimationFrame(tick)
   }
+  const away = (): boolean =>
+    typeof document !== 'undefined' && typeof document.hasFocus === 'function' && !document.hasFocus()
   const start = (): void => {
     if (disposed || reduced || running) return
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+    if (away()) return
     running = true
     raf = requestAnimationFrame(tick)
   }
@@ -631,11 +634,13 @@ export function createJarvisOrb(
 
   const onVis = (): void => {
     if (typeof document === 'undefined') return
-    if (document.visibilityState === 'hidden') stop()
+    if (document.visibilityState === 'hidden' || away()) stop()
     else start()
   }
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', onVis)
+    window.addEventListener('blur', onVis)
+    window.addEventListener('focus', onVis)
   }
 
   paint()
@@ -660,6 +665,8 @@ export function createJarvisOrb(
       ro?.disconnect()
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', onVis)
+        window.removeEventListener('blur', onVis)
+        window.removeEventListener('focus', onVis)
       }
       scene.remove(points, lines, electrons)
       geo.dispose()

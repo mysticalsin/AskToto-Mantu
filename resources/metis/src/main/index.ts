@@ -33,12 +33,13 @@ import {
   mkdirSync,
   copyFileSync
 } from 'node:fs'
-
 // DevTools stay reachable only where dev-env permits them; packaged builds ignore ASKTOTO_DEVTOOLS.
 const DEVTOOLS_ENABLED = devToolsEnabled()
 import { pathToFileURL } from 'node:url'
 import { attachCoachWindow, syncCoachContentProtection } from './windows/coach-window'
+import { assertListedRead, installAppWindowSenderPolicy } from './ipc/window-sender-install'
 import { createHash, randomUUID } from 'node:crypto'
+import { authStatusForSender } from './auth-status-gate'
 import { bindReadinessThenNavigate } from './renderer-readiness'
 import { bindAct1DomProbe } from './act1-dom-probe'
 import {
@@ -1346,7 +1347,7 @@ const notifiedImportJobs = new BoundedSet<string>(500)
 const transcriptSaveReceipts = createMainTranscriptSaveReceipts()
 const recoveredDraftCount = new RecoveredDraftCount()
 function publishRecoveredDraftCount(): void {
-  if (!win || win.isDestroyed()) return
+  if (!win || win.isDestroyed() || onboardingExclusiveLive()) return
   try {
     win.webContents.send(IPC.transcriptsRecovered, recoveredDraftCount.snapshot())
   } catch {
@@ -5126,10 +5127,10 @@ function operatorRuntimeHooks() {
  *  hoist and boot's own runStep('registerIpc') can both call it. ipcMain.handle throws on a
  *  duplicate channel, which would abort the rest of the second registration mid-way. */
 let ipcRegistered = false
-
 function registerIpc(): void {
   if (ipcRegistered) return
   ipcRegistered = true
+  installAppWindowSenderPolicy({ mainWindow: () => win, onboardingLive: onboardingExclusiveLive, onDenied: noteIpcDenied })
   const owners = createOwnerSessionWiring({
     ipcMain,
     assertMainWindow,
@@ -5160,7 +5161,7 @@ function registerIpc(): void {
   })
   // --- Settings & permissions ---
   ipcMain.handle(IPC.settingsGet, (e) => {
-    assertMainWindow(e)
+    if (!assertListedRead(e, IPC.settingsGet)) assertMainWindow(e)
     const s = publicSettingsWithSpeakerPolicy()
     // Re-apply the live side effects of a managed-config change (content protection / shortcuts / tray)
     // if the relevant values drifted since we last applied them — but only then, so a plain settings poll
@@ -6519,10 +6520,7 @@ function registerIpc(): void {
   })
 
   // --- Auth ---
-  ipcMain.handle(IPC.authStatus, (e) => {
-    assertMainWindow(e)
-    return authStatus()
-  })
+  ipcMain.handle(IPC.authStatus, (e) => authStatusForSender(!!win && !win.isDestroyed() && e.sender === win.webContents, () => (assertMainWindow(e), authStatus())))
   ipcMain.handle(IPC.authSignIn, async (e) => {
     assertMainWindow(e)
     const status = await authSignIn()
@@ -7353,6 +7351,7 @@ function registerIpc(): void {
           model = portalFundedCloudflareModel(tier)
         }
         if (!route.lockedModel && viaOperator && req.image) model = operatorVisionModel(provider, model) ?? model
+        // Guardrail first, then the fleet pin. A locked coach or top-bar model skips both.
         if (!route.lockedModel) model = applyInteractiveGuardrail(provider, tier, model)
         if (def.kind !== 'cli' && provider !== 'local') {
           model = holdTierClass(provider, tier, model, resolveManagedModel(s, 'askChat', provider, model), viaOperator)
@@ -7785,7 +7784,7 @@ function registerIpc(): void {
         !req.providerOverride &&
         (allowed == null || allowed.includes(route.surfaceProvider))
       const primary = chainOk ? (route.surfaceProvider as ProviderId) : picked
-      // MQA-003: a rejected or spent primary starts at the next eligible provider. A pinned Dust agent is not substituted.
+      // A dead or nearly spent primary is skipped. pickFailover returns null for a pinned Dust-agent request.
       const primaryUnavailable = isCoolingDown(primary) || (s.resilience.budgetPreempt && isBudgetExhausted(primary))
       const skipDeadPrimary = primaryUnavailable ? pickFailover([primary]) : null
 
@@ -7793,7 +7792,7 @@ function registerIpc(): void {
         !route.lockedModel &&
         s.resilience.hedge &&
         !skipDeadPrimary &&
-        // Never race a local primary: its own terminal has to reach the user.
+        // Never race a local primary. Its own terminal has to reach the user, and a local no-output must not be uploaded to a keyed cloud provider.
         primary !== 'local' &&
         canHedgePrimary(primary) &&
         route.tier === 'base' &&
@@ -7801,7 +7800,7 @@ function registerIpc(): void {
         allowCrossProviderFailover(req)
       if (hedgeEligible) {
         const race = new HedgeRace()
-        // HEDGE_DELAY_MS stops a merely-slow paid primary being billed twice. The winner is the first token.
+        // HEDGE_DELAY_MS stops a merely-slow paid primary being billed twice. The delay is chosen here. The winner is the first token.
         // startHedgeLeg re-picks the provider at fire time against
         // the live primaryChain, so a primary that fails over in the meantime is still excluded correctly.
         const hedgeDelayMs = req.mode === 'suggest' ? HEDGE_DELAY_SUGGEST_MS : HEDGE_DELAY_MS
@@ -8342,7 +8341,7 @@ function registerIpc(): void {
     resizeTo(height)
   })
   ipcMain.handle(IPC.windowMode, (e, mode: unknown) => {
-    assertMainWindow(e)
+    if (!assertListedRead(e, IPC.windowMode)) assertMainWindow(e)
     if (mode === 'settings') applySettingsSurface()
     else {
       if (settingsSurfaceOpen) leaveSettingsSurface()
@@ -8375,7 +8374,7 @@ function registerIpc(): void {
   // caught render-throw survives to disk instead of only reaching console (gated behind
   // ASKTOTO_DEBUG_RENDERER, never on in a packaged build).
   ipcMain.handle(IPC.rendererCrash, (e, raw: unknown) => {
-    assertMainWindow(e)
+    if (!assertListedRead(e, IPC.rendererCrash)) assertMainWindow(e)
     if (!requireAuth()) return
     if (!allowRendererCrashFile()) return // one renderer crash file per 10 s (D10-13)
     const r = raw as { message?: unknown; stack?: unknown; componentStack?: unknown } | null

@@ -225,7 +225,7 @@ function TellTheRoomCard({
       <p className="onboard-tell-why">{TELL_THE_ROOM_WHY}</p>
       <label className="onboard-tell-check">
         <input
-          type="checkbox"
+          type="checkbox" aria-label={TELL_THE_ROOM_CHECKBOX}
           checked={consent}
           onChange={(e) => onConsent(e.target.checked)}
           className="onboard-tell-check-box no-drag accent-[var(--color-accent)]"
@@ -1145,8 +1145,7 @@ export function OnboardingExperience({
             </div>
           )}
 
-          {scene === 'reveal' &&
-            (guided ? (
+          {scene === 'reveal' && (guided ? (
               <OnboardingSetMeUp patch={patch} onFinished={() => finishGuidedSetup({ setMode, setAppearance, setPlacement, setGuided, setScene })} />
             ) : (
             <Suspense
@@ -1514,7 +1513,12 @@ export function OnboardingV2({
       patch,
       onCompleted: onDone
     })
-    void window.toto.onboardingInterview?.setupEnded().catch(() => undefined)
+    void window.toto
+      .authStatus()
+      .then((s) => {
+        if (s.signedIn) return window.toto.onboardingInterview?.setupEnded()
+      })
+      .catch(() => undefined)
     window.toto.onboardingExit(destination)
   }
   const profileStep = signedInProfileStep({

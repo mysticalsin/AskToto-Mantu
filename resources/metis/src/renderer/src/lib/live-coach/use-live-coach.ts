@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ownerSessionOpen } from '../signed-out-surface'
 import type { PublicSettings } from '@shared/ipc'
 import { type CoachAnalyzeResult, coachWindow, nextAnalysisDue, verifyAnalysis } from '@shared/live-coach/analysis'
 import { arbiterStep, cueTypeBlocked } from '@shared/live-coach/arbiter'
@@ -354,7 +355,7 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
     if (!i.listening || !enabled) return
     const mine = meeting.current
     let live = true
-    void window.toto.liveCoach.consentGet(meetingKeyOf(meetingStart.current)).then(
+    void ownerSessionOpen().then((open) => (open ? window.toto.liveCoach.consentGet(meetingKeyOf(meetingStart.current)) : Promise.reject())).then(
       (answer) => {
         if (live && meeting.current === mine) setConsent(answer)
       },
@@ -426,7 +427,7 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
     if (!inCall) setHeldBrief(null)
     let live = true
     const load = (): void => {
-      void api.briefGet().then(
+      void ownerSessionOpen().then((open) => (open ? api.briefGet() : Promise.reject())).then(
         (answer) => {
           if (!live) return
           if (answer.kind === 'ready' && Date.now() - answer.brief.refreshedAtMs <= BRIEF_MAX_AGE_MS)

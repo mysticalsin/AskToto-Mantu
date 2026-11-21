@@ -128,7 +128,7 @@ export function retrySurfaceAfterCli(
 export function planAsk(input: AskPlanInput): AskPlan {
   const { req, settings: s, allowed } = input
   const requestedTier = routeTier(req, s.thinkingMode)
-  // A profile that chose on-device processing sends nothing to a cloud provider. The engine itself is gone.
+  // A profile that chose on-device processing sends nothing to a cloud provider, in any mode. The engine itself is gone.
   const onDevice = onDeviceAskRefusal()
   if (onDevice) {
     return {
@@ -164,6 +164,7 @@ export function planAsk(input: AskPlanInput): AskPlan {
       surfaceInput: seat
     }
   }
+  // Recap and summary are not routed. No on-device model takes the first attempt.
   if (!capability) {
     return {
       tier: requestedTier,

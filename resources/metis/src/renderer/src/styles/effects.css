@@ -142,6 +142,10 @@
      between visibly different values are gone. Pinned by stealth-glow.mqa272.test.ts. */
   animation: aw-hidden-breathe 4.2s step-end infinite;
 }
+/* Idle: a focused-elsewhere window does not keep the compositor waking for the stealth rim. */
+html:not(:focus-within) .aw-hidden-rainbow::before {
+  animation-play-state: paused;
+}
 @keyframes aw-hidden-breathe {
   0% {
     opacity: 0.82;

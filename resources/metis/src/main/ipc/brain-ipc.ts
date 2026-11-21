@@ -9,6 +9,7 @@
 import { basename } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { BrowserWindow, IpcMain, IpcMainInvokeEvent, MessageBoxOptions } from 'electron'
+import { assertListedRead } from './window-sender-policy'
 import {
   IPC,
   SetDealOutcomePayloadSchema,
@@ -355,7 +356,7 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
   // name correctly. Read-only, best-effort: an unsigned-in/empty brain just yields no names, never throws,
   // since this runs opportunistically (mount + after a meeting saves), not in response to a user action.
   ipcMain.handle(IPC.brainEntityNames, async (e) => {
-    assertMainWindow(e)
+    if (!assertListedRead(e, IPC.brainEntityNames)) assertMainWindow(e)
     if (!requireAuth()) return { names: [] }
     return loadBrainEntityDisplayNames(getSettings())
   })

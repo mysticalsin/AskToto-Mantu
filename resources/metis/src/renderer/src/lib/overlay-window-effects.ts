@@ -1,5 +1,7 @@
 import { useEffect, useRef, type MutableRefObject } from 'react'
+import { IPC } from '@shared/ipc'
 import type { RendererView } from '@shared/renderer-view'
+import { rendererMayInvoke } from '@shared/window-sender-policy'
 import { isWindows } from './keys'
 
 /** Command-Comma on macOS (Control-Comma on Windows): the platform's Settings shortcut, no other modifier. */
@@ -47,10 +49,12 @@ export function useEscapeKeyListener(escapeRef: MutableRefObject<() => void>): v
  */
 export function useSettingsWindowMode(view: RendererView): void {
   useEffect(() => {
+    if (!rendererMayInvoke(IPC.windowMode)) return
     void window.toto.windowMode('bar')
   }, [])
   const prevViewRef = useRef(view)
   useEffect(() => {
+    if (!rendererMayInvoke(IPC.windowMode)) return
     if (view === 'settings') void window.toto.windowMode('settings')
     else if (prevViewRef.current === 'settings') void window.toto.windowMode('bar')
     prevViewRef.current = view

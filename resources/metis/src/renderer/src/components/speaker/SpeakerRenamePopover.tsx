@@ -8,10 +8,16 @@ export interface SpeakerRenamePopoverProps {
   scope: SpeakerScope
   /** The label being renamed, as the transcript shows it. */
   from: string
+  /** A room voice heard on the microphone: offer This is me. */
+  mic?: boolean
+  /** The owner's own line: offer Not me and nothing else. */
+  owner?: boolean
   /** Closes the popover; the chip puts focus back on itself. */
   onClose: () => void
   /** The app accepted the rename: the screen applies it to the lines it shows. */
   onRenamed: (change: { from: string; to: string }) => void
+  /** This is me or Not me was accepted. */
+  onRelabel?: (relabel: Record<string, string>) => void
 }
 
 /**
@@ -32,7 +38,15 @@ type Phase = { kind: 'edit' } | { kind: 'busy' } | { kind: 'failed'; note: strin
  * never changes the save-voiceprints setting. The box is hidden when a managed lock holds saving off, and in a saved
  * meeting while saving is off (its voice data exists only while saving is on).
  */
-export function SpeakerRenamePopover({ scope, from, onClose, onRenamed }: SpeakerRenamePopoverProps): JSX.Element {
+export function SpeakerRenamePopover({
+  scope,
+  from,
+  mic = false,
+  owner = false,
+  onClose,
+  onRenamed,
+  onRelabel
+}: SpeakerRenamePopoverProps): JSX.Element {
   const [name, setName] = useState('')
   const [remember, setRemember] = useState(false)
   const [suggestions, setSuggestions] = useState<string[]>([])
@@ -85,6 +99,25 @@ export function SpeakerRenamePopover({ scope, from, onClose, onRenamed }: Speake
     void submit()
   }
 
+  const claim = async (kind: 'me' | 'not'): Promise<void> => {
+    if (phase.kind === 'busy' || finished) return
+    setPhase({ kind: 'busy' })
+    try {
+      const result =
+        kind === 'me'
+          ? await window.toto.speakerThisIsMe({ scope, label: from })
+          : await window.toto.speakerNotMe({ scope })
+      if (result.ok) {
+        onRelabel?.(result.relabel)
+        setPhase({ kind: 'done', note: kind === 'me' ? SPEAKER_COPY.thisIsMeDone : SPEAKER_COPY.notMeDone })
+      } else {
+        setPhase({ kind: 'failed', note: renameFailureNote(result) })
+      }
+    } catch {
+      setPhase({ kind: 'failed', note: SPEAKER_COPY.failed })
+    }
+  }
+
   return (
     <div
       role="dialog"
@@ -102,8 +135,27 @@ export function SpeakerRenamePopover({ scope, from, onClose, onRenamed }: Speake
             <TextButton onClick={onClose}>{SPEAKER_COPY.close}</TextButton>
           </div>
         </>
+      ) : owner ? (
+        <>
+          {phase.kind === 'failed' && (
+            <div role="alert" className="text-[11px] text-[var(--color-danger)]">
+              {phase.note}
+            </div>
+          )}
+          <div className="flex justify-end gap-1">
+            <TextButton onClick={onClose}>{SPEAKER_COPY.cancel}</TextButton>
+            <TextButton onClick={() => void claim('not')} disabled={phase.kind === 'busy'}>
+              {SPEAKER_COPY.notMe}
+            </TextButton>
+          </div>
+        </>
       ) : (
         <>
+          {mic && (
+            <div className="flex justify-start">
+              <TextButton onClick={() => void claim('me')}>{SPEAKER_COPY.thisIsMe}</TextButton>
+            </div>
+          )}
           <input
             type="text"
             autoFocus

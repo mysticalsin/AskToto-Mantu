@@ -18,7 +18,11 @@ let toto: ToAuth
 
 beforeEach(() => {
   toto = { cancelSignIn: vi.fn(async () => undefined) }
-  vi.stubGlobal('window', { toto })
+  vi.stubGlobal('window', {
+    toto,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined
+  })
 })
 afterEach(() => vi.unstubAllGlobals())
 

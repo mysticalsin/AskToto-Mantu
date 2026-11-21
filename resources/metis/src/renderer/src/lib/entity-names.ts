@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { IPC } from '@shared/ipc'
+import { rendererMayInvoke } from '@shared/window-sender-policy'
 import { createLatestGate } from './latest-request'
 
 /**
@@ -11,6 +13,7 @@ export function useBrainEntityNames(): { names: string[]; refresh: () => void } 
   const [names, setNames] = useState<string[]>([])
   const gate = useMemo(createLatestGate, [])
   const refresh = useCallback((): void => {
+    if (!rendererMayInvoke(IPC.brainEntityNames)) return
     const token = gate.begin()
     void window.toto
       .brainEntityNames()

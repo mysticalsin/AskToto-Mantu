@@ -564,12 +564,12 @@ export function auditLog<E extends AuditEvent>(event: E, detail?: AuditDetail<E>
     if (!chainLoaded) loadChainTip()
     const nextSeq = chainSeq + 1
     const line = JSON.stringify({
-      ts: new Date().toISOString(),
       seq: nextSeq,
       prev: chainPrev,
       event,
       ...(actor ? { actor } : {}),
-      ...fields
+      ...fields,
+      ts: new Date().toISOString()
     })
     audit.info(line)
     if (lastAuditLine(auditFilePath()) !== line) return

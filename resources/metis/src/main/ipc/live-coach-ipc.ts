@@ -23,6 +23,7 @@ import {
 import type { createCoachAnalyzeFn } from '../features/live-coach/coach-call'
 import type { BriefService } from '../features/live-coach/brief-service'
 import type { AuthorizeSender, SenderEventLike } from './sender-auth'
+import { assertListedRead, type PolicyEvent } from './window-sender-policy'
 
 export interface LiveCoachIpcDependencies {
   ipcMain: Pick<IpcMain, 'handle'>
@@ -82,11 +83,13 @@ export function registerLiveCoachIpc(deps: LiveCoachIpcDependencies): void {
     }
   })
   deps.ipcMain.handle(LIVE_COACH_IPC.orgStatus, async (event: IpcMainInvokeEvent): Promise<CoachOrgStatus> => {
-    deps.authorizeSender(event as unknown as SenderEventLike, {
-      surface: 'live-coach.org-status',
-      requireOwner: false,
-      allowedFrames: 'main-window-top'
-    })
+    if (!assertListedRead(event as unknown as PolicyEvent, LIVE_COACH_IPC.orgStatus)) {
+      deps.authorizeSender(event as unknown as SenderEventLike, {
+        surface: 'live-coach.org-status',
+        requireOwner: false,
+        allowedFrames: 'main-window-top'
+      })
+    }
     return { coachingOff: deps.coachingOff() }
   })
   deps.ipcMain.handle(LIVE_COACH_IPC.consentGet, async (event: IpcMainInvokeEvent, raw: unknown) => {

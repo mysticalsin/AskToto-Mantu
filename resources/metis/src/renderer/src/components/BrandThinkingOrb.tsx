@@ -53,7 +53,7 @@ export function BrandThinkingOrb({
     let pointerInside = false
     const loop = createFrameLoop(
       () => paint((performance.now() / 1000) * rate),
-      () => orbFrameBudget({ resting, engaged: engaged || pointerInside })
+      () => orbFrameBudget({ resting, engaged: engaged || pointerInside, away: resting && !engaged && !pointerInside })
     )
     const stop = (): void => loop.stop()
     const start = (): void => {

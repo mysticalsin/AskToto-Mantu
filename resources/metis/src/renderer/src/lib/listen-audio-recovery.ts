@@ -178,7 +178,7 @@ export interface ListenAudioRecoveryHost {
   acquireMic(deviceId: string, meetingStartedAt: number, signal?: AbortSignal): Promise<ListenMicCapture>
   captureSignal?(): AbortSignal | undefined
   acquireLoopback(): Promise<MediaStream>
-  armAudio(armed: boolean): Promise<boolean>
+  armAudio(armed: boolean): Promise<void | boolean>
   openChannel(speaker: ListenSpeaker, stream: MediaStream, epoch: number, mic?: ListenMicCapture): Promise<boolean>
   hasChannel(speaker: ListenSpeaker): boolean
   stopStream(stream: MediaStream): void

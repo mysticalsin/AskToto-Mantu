@@ -1,4 +1,6 @@
 import { type Dispatch, type SetStateAction, useEffect, useRef, useState } from 'react'
+import { IPC } from '@shared/ipc'
+import { rendererMayInvoke } from '@shared/window-sender-policy'
 
 /**
  * The renderer half of the recovered-draft count (main half: src/main/recovered-draft-count.ts).
@@ -50,6 +52,7 @@ export function useRecoveredDraftCount(
   if (gateRef.current === null) gateRef.current = new RecoveredDraftCountGate()
 
   useEffect(() => {
+    if (!rendererMayInvoke(IPC.recoveredDraftCount)) return
     let active = true
     const gate = gateRef.current as RecoveredDraftCountGate
     if (gate.bindOwner(recoveredDraftOwnerKey(signedIn, profileName))) setCount(0)

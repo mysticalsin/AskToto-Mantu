@@ -248,6 +248,7 @@ export function CalendarTab({
 
       {/* Microsoft / Outlook */}
       <Section title="Microsoft / Outlook" icon={Calendar}>
+        <p className="m-0 text-[12px] text-[color:var(--cl-muted-foreground)]">Read-only. Métis never changes your calendar.</p>
         <div className="flex flex-col gap-2">
           {authStatus === null && <InlineOrb kind="connecting" />}
 

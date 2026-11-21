@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { ownerSessionOpen } from '../signed-out-surface'
 import type { BriefResult } from '@shared/live-coach/brief'
 
 export interface CoachBriefApi {
@@ -35,12 +36,13 @@ export function useCoachBrief(): CoachBriefApi {
     const api = window.toto?.liveCoach
     const ask = fresh ? api?.briefRefresh : api?.briefGet
     const id = ++latest.current
-    if (!ask) {
+    void (async () => {
+    if (!ask || !(await ownerSessionOpen())) {
       setResult(UNAVAILABLE)
       return
     }
     setLoading(true)
-    void ask().then(
+    await ask().then(
       (answer) => {
         if (!mounted.current || id !== latest.current) return
         setResult(answer)
@@ -52,6 +54,7 @@ export function useCoachBrief(): CoachBriefApi {
         setLoading(false)
       }
     )
+    })()
   }, [])
 
   useEffect(

@@ -5,6 +5,7 @@
  * was erased and every one that could not be (a copy in the cloud, a record an organisation keeps).
  */
 import { useEffect, useState } from 'react'
+import { ownerSessionOpen } from '../../lib/signed-out-surface'
 import { Download, ShieldAlert, Trash2 } from 'lucide-react'
 import type { ErasureReceipt } from '@shared/data-rights'
 import { Section } from '../../ui/Section'
@@ -28,8 +29,8 @@ export function DataRightsSection(): JSX.Element {
 
   useEffect(() => {
     // A host without the bridge (a standalone render) simply shows no previous receipt.
-    void Promise.resolve()
-      .then(() => window.toto.dataRights?.lastReceipt())
+    void ownerSessionOpen()
+      .then((open) => (open ? window.toto.dataRights?.lastReceipt() : undefined))
       .then((r) => {
         if (r?.ok) setReceipt(r.receipt)
       })

@@ -17,7 +17,7 @@ type SpeechPackQuit = {
   beforeQuit(event: BeforeQuitEvent, quit: () => void, meetingFlushPending: boolean): void
 } | null
 
-/** Flush wait. The hard stop is QUIT_DEADLINE_MS, which does not ask before-quit again. */
+/** Flush wait. The hard stop is QUIT_DEADLINE_MS, which is the same 3000 as QUIT_BUDGET_MS and does not ask before-quit again. */
 export const QUIT_FLUSH_CEILING_MS = 2_000
 export const QUIT_DEADLINE_MS = 3_000
 export { QUIT_BUDGET_MS }

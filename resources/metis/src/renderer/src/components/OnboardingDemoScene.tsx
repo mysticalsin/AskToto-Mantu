@@ -381,7 +381,7 @@ export function OnboardingDemoScene({
         <p className="m-0 max-w-[880px] text-center text-[12px] text-[color:var(--color-ink-2)]">
           Scripted example. No recording or desktop actions.
         </p>
-        <div role="group" aria-label="Example role" className="flex max-w-[880px] flex-wrap justify-center gap-1.5">
+        <div role="group" aria-label="Example role" aria-hidden="true" className="flex max-w-[880px] flex-wrap justify-center gap-1.5" {...({ inert: '' } as Record<string, string>)}>
           {CONVERSATION_MODES.map((id) => (
             <button
               key={id}

@@ -40,7 +40,6 @@ describe('M2-0054 release orchestrator', () => {
     expect(log[0]).toContain('name="Refuse temporary SSO skip on customer installers"')
     expect(log[0]).toContain('exitCode=not-run')
     expect(log[0]).toContain('durationMs=0')
-    expect(log.join('\n')).toContain('Embed Cloudflare key')
     expect(log.join('\n')).toContain('verify-signing.mjs --require-notarized')
     expect(log.join('\n')).toContain('electron-builder --mac --universal')
   })

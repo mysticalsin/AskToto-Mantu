@@ -1,5 +1,6 @@
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { IPC } from '@shared/ipc'
+import { assertListedRead } from './window-sender-policy'
 import type { RecoveredDraftCount, RecoveredDraftCountSnapshot } from '../recovered-draft-count'
 
 interface RecoveredDraftCountIpcDependencies {
@@ -12,7 +13,7 @@ interface RecoveredDraftCountIpcDependencies {
 /** The authenticated snapshot query the renderer uses to recover a count it missed while not listening. */
 export function registerRecoveredDraftCountIpc(deps: RecoveredDraftCountIpcDependencies): void {
   deps.ipcMain.handle(IPC.recoveredDraftCount, (event): RecoveredDraftCountSnapshot => {
-    deps.assertMainWindow(event)
+    if (!assertListedRead(event, IPC.recoveredDraftCount)) deps.assertMainWindow(event)
     return deps.counter.snapshot(deps.requireAuth())
   })
 }
