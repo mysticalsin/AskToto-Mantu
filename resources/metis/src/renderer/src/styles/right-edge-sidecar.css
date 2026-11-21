@@ -57,8 +57,10 @@
     0 12px 40px rgba(0, 0, 0, 0.2);
 }
 @media (prefers-color-scheme: light) {
-  .coach-edge-host .right-edge-sidecar {
-    background: rgba(255, 255, 255, 0.82);
+  .coach-edge-host .right-edge-sidecar,
+  .coach-edge-host .right-edge-sidecar__coach,
+  .coach-tip {
+    background: rgba(255, 252, 248, 0.9);
     color: var(--color-coach-ink-on-light);
   }
 }
@@ -138,6 +140,9 @@
 .right-edge-sidecar:not(.right-edge-sidecar--open) .right-edge-sidecar__drawer {
   visibility: hidden;
   pointer-events: none;
+  background: transparent;
+  box-shadow: none;
+  border-color: transparent;
 }
 .right-edge-sidecar__drawer {
   position: relative;

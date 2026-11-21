@@ -36,7 +36,12 @@ export function visibleTaskCards(shown: readonly ShownTaskCard[]): { cards: Show
 }
 
 /** Cards whose phase changed since the previous live list: each is announced once. */
-export function changedTaskCards(previous: readonly TaskCardView[], live: readonly TaskCardView[]): TaskCardView[] {
-  const before = new Map(previous.map((view) => [view.cardId, view.phase]))
-  return live.filter((view) => before.get(view.cardId) !== view.phase)
+export function changedTaskCards(
+  previous: readonly TaskCardView[] | null | undefined,
+  live: readonly TaskCardView[] | null | undefined
+): TaskCardView[] {
+  const beforeList = Array.isArray(previous) ? previous : []
+  const liveList = Array.isArray(live) ? live : []
+  const before = new Map(beforeList.map((view) => [view.cardId, view.phase]))
+  return liveList.filter((view) => before.get(view.cardId) !== view.phase)
 }

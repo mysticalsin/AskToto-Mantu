@@ -34,13 +34,18 @@ function contrast(fg: [number, number, number], bg: [number, number, number]): n
     const s = c / 255
     return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
   }
-  const L = (rgb: [number, number, number]): number => 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2])
+  const L = (rgb: [number, number, number]): number =>
+    0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2])
   const a = L(fg)
   const b = L(bg)
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
 }
 
-function over(chip: [number, number, number], alphaValue: number, wall: [number, number, number]): [number, number, number] {
+function over(
+  chip: [number, number, number],
+  alphaValue: number,
+  wall: [number, number, number]
+): [number, number, number] {
   return chip.map((c, i) => Math.round(c * alphaValue + wall[i] * (1 - alphaValue))) as [number, number, number]
 }
 
@@ -87,7 +92,9 @@ describe('the tall card has a readable structure', () => {
 
 describe('a locked ask does not leave Anthropic', () => {
   it('does not start the on-device model when Haiku or Sonnet cannot run', () => {
-    const seam = index.slice(index.indexOf('Zero-config safety net'), index.indexOf("attempt('local'"))
-    expect(seam).toMatch(/!route\.lockedModel/)
+    const ask = readFileSync(join(__dirname, '../../../../main/ask-route.ts'), 'utf8')
+    const guard = ask.slice(ask.indexOf('function coachAskModel'), ask.indexOf('function coachAskModel') + 220)
+    expect(guard).toMatch(/return !lockedModel/)
+    expect(index).toMatch(/if \(!coachAskModel\(route\.lockedModel\)\) return false/)
   })
 })

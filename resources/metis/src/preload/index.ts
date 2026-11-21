@@ -746,7 +746,6 @@ const api = {
   mcpWriteTargets: (): Promise<
     Array<{ ready: boolean; intent: string; action: string; label: string; reason?: string }>
   > => ipcRenderer.invoke(IPC.mcpWriteTargets),
-
   operatorOpen: (): Promise<void> => ipcRenderer.invoke(IPC.operatorOpen),
   // Operator seat license (METIS-OP-1) pairing — PLAN.md P2.2b #1. An empty licenseKey clears a
   // previously activated license.

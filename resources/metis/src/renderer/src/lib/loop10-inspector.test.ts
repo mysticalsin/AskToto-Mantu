@@ -71,8 +71,12 @@ describe('inspector layout and labels', () => {
   })
 
   it('does not paint the cue card or the consent line while parked', () => {
-    const coach = app.slice(app.indexOf('if (coachSurface)'), app.indexOf('const body:', app.indexOf('if (coachSurface)')))
-    expect(coach).toMatch(/coachPanelOpen &&[\s\S]{0,80}<LiveCoachMount/)
+    const coach = app.slice(
+      app.indexOf('if (coachSurface)'),
+      app.indexOf('const body:', app.indexOf('if (coachSurface)'))
+    )
+    expect(coach).toContain('<LiveCoachMount')
+    expect(css).toMatch(/not\(\.right-edge-sidecar--open\)[\s\S]{0,220}visibility:\s*hidden/)
     expect(css).not.toMatch(/\.coach-consent-stay \{[^}]*visibility:\s*visible/)
   })
 

@@ -181,7 +181,9 @@ export function OnboardingAppearance({
       {step === 'position' ? (
         <>
           <div className="onboard-act4-heading flex flex-col items-center gap-2">
-            <h2 className="onboard-act4-title">{ONBOARDING_POSITION_HEADING}</h2>
+            <h2 className="onboard-act4-title" data-position-title="Métis Coach">
+              {ONBOARDING_POSITION_HEADING}
+            </h2>
             <p className="onboard-act4-lead">{ONBOARDING_POSITION_LEAD}</p>
           </div>
           <button

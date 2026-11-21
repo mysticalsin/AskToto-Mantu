@@ -6,7 +6,6 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { coachWindowBounds } from '@shared/coach-edge'
 import { holdTierClass } from '@shared/providers'
-import { CLI_HAIKU } from '@shared/interactive-surface-model'
 import { coachNextFrom } from '../features/live-coach/coach-next'
 import { planAsk, type AskPlanInput } from '../../../main/ask-route'
 
@@ -39,9 +38,15 @@ describe('coach copy and cards', () => {
   it('never renders a raw mode id', () => {
     for (const mode of RAW_MODES) {
       const card = coachNextFrom({ mode })
-      const text = JSON.stringify(card)
+      const text = [card?.text ?? '', ...(card?.cards ?? []).map((item) => item.text)].join(' ')
       expect(text, mode).not.toMatch(new RegExp(`\\b${mode}\\b`, 'i'))
     }
+  })
+
+  it('shows the new-account cards before a scenario exists', () => {
+    const card = coachNextFrom({})
+    expect(card?.fallback).toBe('new-account')
+    expect(card?.cards.length).toBeGreaterThanOrEqual(3)
   })
 
   it('shows three or four proactive cards on the new-account fallback', () => {
@@ -112,19 +117,29 @@ describe('the seat uses its own processor', () => {
     expect(plan.lockedModel).toBe('gpt-4.1-mini')
   })
 
-  it('thinkingMode never pins Haiku even for a hard question', () => {
+  it('a locked Haiku stays Haiku unless Extra hard thinking allows Sonnet', () => {
+    const haiku = 'claude-haiku-4-5-20251001'
+    const sonnet = 'claude-sonnet-4-6'
+    expect(holdTierClass('anthropic', 'base', haiku, sonnet)).toBe(haiku)
+    expect(holdTierClass('anthropic', 'base', haiku, sonnet, false, true)).toBe(sonnet)
+  })
+
+  it('a worker-enforced seat does not fall through to the catalog Sonnet', () => {
+    expect(holdTierClass('anthropic', 'think', '', '', true)).toBe('')
+  })
+
+  it('an opus company model is not locked', () => {
     const plan = planAsk({
-      req: {
-        id: 'seat',
-        mode: 'suggest',
-        prompt: 'Explain the architecture trade-offs.',
-        history: []
-      } as AskPlanInput['req'],
-      settings: settings({ provider: 'claude-cli', thinkingMode: 'never', providerModels: {} }),
+      req: { id: 'opus', mode: 'answer', prompt: 'What time is the standup?', history: [] } as AskPlanInput['req'],
+      settings: settings({
+        provider: 'anthropic',
+        cliConnected: {},
+        providerModels: { anthropic: 'claude-opus-4-8' }
+      }),
       allowed: null,
       orgAllowed: null,
       policy: null
     })
-    expect(plan.lockedModel).toBe(CLI_HAIKU)
+    expect(plan.lockedModel ?? '').not.toMatch(/opus/i)
   })
 })

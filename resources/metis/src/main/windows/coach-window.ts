@@ -2,7 +2,7 @@
  * coach-window.ts — the right-edge coach, a non-activating panel.
  *
  * The window stays one fixed size. The card animates inside it. Clicks outside
- * the card pass through. It never takes keyboard focus. Pattern follows the
+ * the card pass through. It can take keyboard focus. It appears without stealing it. Pattern follows the
  * annotation window. Spring numbers live in shared/coach-edge.ts and are the
  * codenotch NotchMotion values (MIT, Copyright (c) 2026 Vinz).
  */
@@ -52,7 +52,7 @@ export function attachCoachWindow(
     frame: false,
     transparent: true,
     backgroundColor: '#00000000',
-    focusable: false,
+    focusable: true,
     resizable: false,
     movable: false,
     minimizable: false,
@@ -71,7 +71,7 @@ export function attachCoachWindow(
     }
   })
   coachWin.setAlwaysOnTop(true, 'screen-saver')
-  coachWin.setFocusable(false)
+  coachWin.setFocusable(true)
   coachWin.setContentProtection(contentProtection)
   coachWin.setIgnoreMouseEvents(true, { forward: true })
   coachWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })

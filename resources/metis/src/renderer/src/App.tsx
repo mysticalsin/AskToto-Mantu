@@ -3826,20 +3826,52 @@ export function App(): JSX.Element {
     return null
   }, [rightEdgePresentation])
   const coachSurface = new URLSearchParams(window.location.search).get('surface') === 'coach'
-  const COACH_EDGE_GRACE_MS = 450, COACH_PEEK_FOLD_MS = 6000
+  const COACH_EDGE_GRACE_MS = 450,
+    COACH_PEEK_FOLD_MS = 6000
   const coachEdge = useCoachPanel(COACH_EDGE_GRACE_MS, COACH_PEEK_FOLD_MS)
   if (coachSurface) {
     const { coachingEnabled, coachPanelOpen, toggle, pin } = coachEdge
+    const appearance = settings?.overlayLayout === 'hide' ? 'hidden' : 'shown'
+    const onCoachKey = (event: {
+      key: string
+      preventDefault(): void
+      currentTarget: EventTarget & HTMLElement
+    }): void => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      coachEdge.park()
+      const toggleBtn = event.currentTarget.querySelector('[data-coach-toggle]')
+      if (toggleBtn instanceof HTMLElement) toggleBtn.focus()
+    }
     return (
-      <div data-coach-dock="screen-right" data-coach-edge="hover" data-coach-pin data-coach-appearance={settings?.overlayLayout === 'hide' ? 'hidden' : 'shown'} tabIndex={-1} className="coach-edge-host" onKeyDown={(event) => { if (event.key !== 'Escape') return; event.preventDefault(); coachEdge.park(); (event.currentTarget.querySelector('[data-coach-toggle]') as HTMLElement | null)?.focus() }}>
-        <button type="button" className="coach-edge-toggle" data-coach-toggle aria-pressed={coachingEnabled} onClick={toggle}>Coach</button>
-        <button type="button" data-coach-pin aria-pressed={coachEdge.pinned} onClick={pin}>Pin</button>
+      <div
+        data-coach-dock="screen-right"
+        data-coach-edge="hover"
+        data-coach-pin
+        data-coach-appearance={appearance}
+        tabIndex={-1}
+        className="coach-edge-host"
+        onKeyDown={onCoachKey}
+      >
+        <button
+          type="button"
+          className="coach-edge-toggle"
+          data-coach-toggle
+          aria-pressed={coachingEnabled}
+          onClick={toggle}
+        >
+          Coach
+        </button>
+        <button type="button" data-coach-pin aria-pressed={coachEdge.pinned} onClick={pin}>
+          Pin
+        </button>
         {coachingEnabled && (
           <RightEdgeSidecar
             open={coachPanelOpen}
             mode={coachEdge.pinned ? 'pinned' : 'peek'}
             onOpen={revealOverlay}
-            onClose={closeRightEdgeDock} onPin={pin}
+            onClose={closeRightEdgeDock}
+            onPin={pin}
             canClose
             focusSignal={focusSignal}
             commandState={commandState}
@@ -3858,13 +3890,12 @@ export function App(): JSX.Element {
             onTranscript={toggleTranscript}
             transcriptShown={view === 'copilot' && !collapsed && transcriptShown}
             liveNotice={liveError}
-            readerStrings={rightEdgeCopy} modelLine={settings ? cloudCoachModel(settings) : ''}
+            readerStrings={rightEdgeCopy}
+            modelLine={settings ? cloudCoachModel(settings) : ''}
             fallbackNote={settings?.lastFailover ? `Using ${processorLabel(settings.lastFailover.to)}` : ''}
           />
         )}
-        {coachingEnabled && coachPanelOpen && (
-          <LiveCoachMount mode={mode} current={listen.lines.find((line) => line.speaker === 'them')?.text ?? ''} />
-        )}
+        <LiveCoachMount mode={mode} current={listen.lines.find((line) => line.speaker === 'them')?.text ?? ''} />
       </div>
     )
   }

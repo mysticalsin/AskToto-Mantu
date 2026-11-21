@@ -3,20 +3,29 @@ import { MessageSquare } from 'lucide-react'
 import type { PublicSettings } from '@shared/ipc'
 import { PORTAL_CF_DEEPSEEK_FLASH, PORTAL_CF_DEEPSEEK_PRO } from '@shared/ask-routing'
 import { interactiveSurfaceModel } from '@shared/interactive-surface-model'
-import { PROVIDERS, type ProviderId } from '@shared/providers'
+import { isOpusModelId, PROVIDERS, type ProviderId } from '@shared/providers'
 import { ctl } from '../../ui/ctl'
 import { ManagedChip } from '../../ui/ManagedChip'
 import { ToggleRow } from '../../ui/Toggle'
 import { registerCoachSettings, type CoachSettingsProps } from '../settings/coach-settings-slot'
 
-function companyModels(provider: string): { regular: string; heavier: string } | null {
-  if (provider === 'cloudflare') return { regular: PORTAL_CF_DEEPSEEK_FLASH, heavier: PORTAL_CF_DEEPSEEK_PRO }
+function companyModels(
+  provider: string,
+  saved?: Partial<Record<string, string>> | null,
+  think?: Partial<Record<string, string>> | null
+): { regular: string; heavier: string } | null {
+  const pinned = (saved?.[provider] || '').trim()
+  const pinnedThink = (think?.[provider] || '').trim()
+  if (provider === 'cloudflare' && !pinned) {
+    const heavier = pinnedThink && !isOpusModelId(pinnedThink) ? pinnedThink : PORTAL_CF_DEEPSEEK_PRO
+    return { regular: PORTAL_CF_DEEPSEEK_FLASH, heavier }
+  }
   const def = PROVIDERS[provider as ProviderId]
-  if (!def) return null
-  const regular = def.fastModel || def.defaultModel || ''
-  if (!regular) return null
-  const think = def.thinkModel && !/^(?:claude-)?opus(?:-|$)/i.test(def.thinkModel) ? def.thinkModel : regular
-  return { regular, heavier: think }
+  if (!def && !pinned) return null
+  const regular = pinned || def?.fastModel || def?.defaultModel || ''
+  if (!regular || isOpusModelId(regular)) return null
+  const heavierRaw = pinnedThink || def?.thinkModel || regular
+  return { regular, heavier: isOpusModelId(heavierRaw) ? regular : heavierRaw }
 }
 
 /** The processor a person sees. Never the raw provider id. */
@@ -28,12 +37,13 @@ export function processorLabel(id: string): string {
 export function cloudCoachModel(settings: PublicSettings, prompt = ''): string {
   const provider = settings.provider || ''
   const company = provider === 'claude-cli' ? 'cloudflare' : provider
-  const models = companyModels(company)
+  const models = companyModels(company, settings.providerModels, settings.providerModelsThinking)
   const picked = interactiveSurfaceModel({
     extraHardThinking: settings.extraHardThinking,
-    cliConnected: settings.cliConnected?.['claude-cli'] === true,
+    cliConnected: provider !== 'openai' && settings.cliConnected?.['claude-cli'] === true,
     companyProvider: models ? company : null,
     companyModels: models,
+    thinkingMode: settings.thinkingMode,
     prompt
   })
   if (!picked.ok) return picked.error
@@ -107,9 +117,7 @@ export function LiveCoachSettings({ settings, patch }: CoachSettingsProps): JSX.
         </select>
       </label>
       <p className="m-0 px-1 text-[13px] text-[color:var(--cl-foreground)]">Cloud coach</p>
-      <p className="m-0 px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">
-        {cloudCoachModel(settings)}
-      </p>
+      <p className="m-0 px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{cloudCoachModel(settings)}</p>
     </div>
   )
 }

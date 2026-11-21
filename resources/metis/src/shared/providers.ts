@@ -423,10 +423,7 @@ export const PROVIDER_IDS = Object.keys(PROVIDERS) as ProviderId[]
 /** Filter provider ids to an org data-residency allowlist. A null/undefined allowlist = unrestricted
  *  (ids returned unchanged); otherwise only ids present in the allowlist survive. Used by the onboarding
  *  picker + Settings grid so the UI offers only what the main process will actually let answer. */
-export function filterAllowedProviders(
-  ids: ProviderId[],
-  allowed: string[] | null | undefined
-): ProviderId[] {
+export function filterAllowedProviders(ids: ProviderId[], allowed: string[] | null | undefined): ProviderId[] {
   if (!allowed) return ids
   return ids.filter((id) => allowed.includes(id))
 }
@@ -508,10 +505,7 @@ export function parseDustUrl(input: string): {
     // agent at garbage when a user pasted a chat link. Agent ids appear in the builder path
     // (/builder/agents|assistants/<sId>) or in the ?assistant=/assistantId=/agentId= query params.
     const a = u.pathname.match(/\/builder\/(?:agents|assistants)\/([^/?#]+)/)
-    const qa =
-      u.searchParams.get('assistant') ||
-      u.searchParams.get('assistantId') ||
-      u.searchParams.get('agentId')
+    const qa = u.searchParams.get('assistant') || u.searchParams.get('assistantId') || u.searchParams.get('agentId')
     if (a && a[1] && a[1] !== 'new') out.agentId = a[1]
     else if (qa) out.agentId = qa
   } catch {
@@ -520,11 +514,7 @@ export function parseDustUrl(input: string): {
   return out
 }
 
-export function resolveModel(
-  id: ProviderId,
-  providerModels: Partial<Record<string, string>>,
-  fast = false
-): string {
+export function resolveModel(id: ProviderId, providerModels: Partial<Record<string, string>>, fast = false): string {
   const def = PROVIDERS[id]
   const chosen = providerModels[id]
   if (fast) return chosen || def.fastModel || def.defaultModel || ''
@@ -598,9 +588,7 @@ export function migrateRetiredModelId(id: ProviderId, model: string): string {
 
 /** Whole-map migration for one persisted providerModels-shaped record. Returns the SAME object when
  *  nothing changed, so callers can cheaply detect a no-op and skip a settings rewrite. */
-export function migrateRetiredModelMap(
-  models: Partial<Record<string, string>>
-): Partial<Record<string, string>> {
+export function migrateRetiredModelMap(models: Partial<Record<string, string>>): Partial<Record<string, string>> {
   let changed = false
   const next: Partial<Record<string, string>> = {}
   for (const [providerId, model] of Object.entries(models)) {
@@ -645,11 +633,11 @@ export function applyInteractiveGuardrail(id: ProviderId, tier: ModelTier, model
 }
 
 /** A catalog Opus id, including dated, Bedrock, and Vertex forms. A Dust agent id that only contains the letters is not one. */
-function isOpusModelId(value: string): boolean {
-  let name = value.trim().replace(/@\d{6,8}$/i, '')
+export function isOpusModelId(value: string): boolean {
+  let name = value.trim().replace(/_/g, '-')
   name = name.split('/').pop() ?? name
   name = name.replace(/^(?:[a-z0-9-]+\.)*anthropic\./i, '')
-  return /^(?:claude-(?:\d+(?:\.\d+)?-)?opus(?:$|-)|opus(?:$|-latest$|-(?:v?\d|[\d.])))/i.test(name)
+  return /^(?:claude-(?:\d+(?:\.\d+)?-)?)?opus(?:$|[@:].*|-(?:latest\b|v?\d|[\d.]))/i.test(name)
 }
 
 /** Fleet policy may replace the guarded model. An Opus id in either string is refused.
@@ -659,17 +647,20 @@ export function holdTierClass(
   tier: ModelTier,
   guarded: string,
   managed: string,
-  workerEnforced = false
+  workerEnforced = false,
+  allowSonnet = false
 ): string {
-  void workerEnforced
   const keep = (value: string): string => (value && !isOpusModelId(value) ? value : '')
+  if (workerEnforced) return keep(managed) || keep(guarded)
   const nextManaged = keep(managed)
-  if (nextManaged) return nextManaged
   const nextGuarded = keep(guarded)
+  if (!allowSonnet && /haiku/i.test(nextGuarded) && /sonnet/i.test(nextManaged)) return nextGuarded
+  if (nextManaged) return nextManaged
   if (nextGuarded) return nextGuarded
   const def = PROVIDERS[id]
   const preferred = tier === 'base' ? def.fastModel : def.thinkModel || def.fastModel
-  return preferred && !isOpusModelId(preferred) ? preferred : ''
+  const standIn = preferred && !isOpusModelId(preferred) ? preferred : ''
+  return isOpusModelId(standIn) ? '' : standIn
 }
 
 /** Is Dust configured with valid credentials right now — independent of whether it's the globally active
@@ -692,10 +683,7 @@ export function isDustReady(
  *  The list passed here must include workspace / published / all views (see listDustAgents). A
  *  view:list-only load can omit managed agents; that is not proof they are gone, so an empty list
  *  stays inconclusive and a merged list that still contains the pin returns false. */
-export function dustStoredAgentMissing(
-  agentId: string,
-  agents: readonly { sId: string }[] | null
-): boolean {
+export function dustStoredAgentMissing(agentId: string, agents: readonly { sId: string }[] | null): boolean {
   if (!agentId) return false
   if (agents === null || agents.length === 0) return false
   return !agents.some((a) => a.sId === agentId)
@@ -729,9 +717,7 @@ export function isSpotlightRefReady(
  * families whose *current* models are multimodal; a rare misclassification degrades gracefully (a
  * text-only agent gets a best-effort answer, or a vision agent is skipped for another vision provider).
  */
-export function dustAgentVision(
-  agent: { modelProviderId?: string; modelId?: string } | null | undefined
-): boolean {
+export function dustAgentVision(agent: { modelProviderId?: string; modelId?: string } | null | undefined): boolean {
   if (!agent) return false
   const provider = (agent.modelProviderId || '').toLowerCase()
   const model = (agent.modelId || '').toLowerCase()

@@ -85,8 +85,7 @@ describe('coach window placement', () => {
     expect(strip).toEqual(open)
     expect(open.x + open.width).toBe(display.x + display.width)
     expect(open.height).toBeGreaterThan(300)
-    expect(open.height).toBeLessThanOrEqual(COACH_PANEL_MAX_HEIGHT)
-    expect(open.height).toBe(COACH_PANEL_HEIGHT)
+    expect(open.y + open.height).toBe(display.y + display.height - 20)
     expect(coachCardSize('strip').width).toBeLessThan(coachCardSize('open').width)
     expect(coachCardSize('open').height).toBeGreaterThan(coachCardSize('strip').height)
     expect(COACH_MOTION.unfold).toEqual({ response: 0.42, damping: 0.78 })
@@ -102,8 +101,7 @@ describe('coach window placement', () => {
         for (const phase of ['strip', 'open', 'pinned', 'peek', 'off'] as const) {
           const bounds = coachWindowBounds(display, phase)
           expect(bounds.x + bounds.width).toBe(display.x + display.width)
-          expect(bounds.height).toBeLessThanOrEqual(COACH_PANEL_MAX_HEIGHT)
-          expect(bounds.height).toBeLessThanOrEqual(height - 48)
+          expect(bounds.y + bounds.height).toBe(display.y + height - 20)
         }
       }
     }

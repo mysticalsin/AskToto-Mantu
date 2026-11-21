@@ -11,11 +11,16 @@
  */
 import { CLI_PROVIDER_IDS } from '@shared/ask-routing'
 import { askCapabilityOf, routeCapability, type CostClass } from '@shared/capability-router'
-import { cliFailureKind, interactiveSurfaceModel, type InteractiveRoute, type InteractiveRouteInput } from '@shared/interactive-surface-model'
+import {
+  cliFailureKind,
+  interactiveSurfaceModel,
+  type InteractiveRoute,
+  type InteractiveRouteInput
+} from '@shared/interactive-surface-model'
 import { PORTAL_CF_DEEPSEEK_FLASH, PORTAL_CF_DEEPSEEK_PRO } from '@shared/ask-routing'
 import type { AskStart, Settings } from '@shared/ipc'
 import type { ModelPolicyDocument } from '@shared/model-policy'
-import { PROVIDERS, type ModelTier, type ProviderId } from '@shared/providers'
+import { PROVIDERS, isOpusModelId, type ModelTier, type ProviderId } from '@shared/providers'
 import { hasSavedKey } from './key-presence'
 import type { CounterMetricId } from '@shared/responsiveness-metrics'
 import { routeTier } from '@shared/routing'
@@ -58,6 +63,11 @@ export function selectAskPrimary(input: {
     !input.providerOverride &&
     (input.allowed == null || input.allowed.includes(input.surfaceProvider))
   return (chainOk ? input.surfaceProvider : picked) as ProviderId
+}
+
+/** A locked Haiku or Sonnet stays there. The on-device model does not start. */
+export function coachAskModel(lockedModel: string | null | undefined): boolean {
+  return !lockedModel
 }
 
 export const ASK_ROUTE_PRECEDENCE = [
@@ -108,21 +118,34 @@ export function isLocalOnlyOrg(orgAllowed: readonly string[] | null): boolean {
   return orgAllowed !== null && orgAllowed.length > 0 && orgAllowed.every((p) => p === 'local')
 }
 
-function companyModelsFor(provider: string): { regular: string; heavier: string } | null {
-  if (provider === 'cloudflare') return { regular: PORTAL_CF_DEEPSEEK_FLASH, heavier: PORTAL_CF_DEEPSEEK_PRO }
+function companyModelsFor(
+  provider: string,
+  saved?: Partial<Record<string, string>> | null,
+  think?: Partial<Record<string, string>> | null
+): { regular: string; heavier: string } | null {
+  const pinned = (saved?.[provider] || '').trim()
+  const pinnedThink = (think?.[provider] || '').trim()
+  if (provider === 'cloudflare' && !pinned) {
+    const heavier = pinnedThink && !isOpusModelId(pinnedThink) ? pinnedThink : PORTAL_CF_DEEPSEEK_PRO
+    return { regular: PORTAL_CF_DEEPSEEK_FLASH, heavier }
+  }
   const def = PROVIDERS[provider as ProviderId]
-  if (!def) return null
-  const regular = def.fastModel || def.defaultModel || ''
-  if (!regular) return null
-  const heavierRaw = def.thinkModel || regular
-  return { regular, heavier: /opus/i.test(heavierRaw) ? regular : heavierRaw }
+  if (!def && !pinned) return null
+  const regular = pinned || def?.fastModel || def?.defaultModel || ''
+  if (!regular || isOpusModelId(regular)) return null
+  const heavierRaw = pinnedThink || def?.thinkModel || regular
+  return { regular, heavier: isOpusModelId(heavierRaw) ? regular : heavierRaw }
 }
 
-function surfaceInput(s: AskPlanInput['settings'], req: AskPlanInput['req'], tier: 'base' | 'think' | 'deep'): InteractiveRouteInput | null {
+function surfaceInput(
+  s: AskPlanInput['settings'],
+  req: AskPlanInput['req'],
+  tier: 'base' | 'think' | 'deep'
+): InteractiveRouteInput | null {
   if (typeof s.provider !== 'string' || !s.provider) return null
-  const cli = s.cliConnected?.['claude-cli'] === true
+  const cli = s.provider !== 'openai' && s.cliConnected?.['claude-cli'] === true
   const company = s.provider === 'claude-cli' ? 'cloudflare' : s.provider
-  const models = companyModelsFor(company)
+  const models = companyModelsFor(company, s.providerModels, s.providerModelsThinking)
   if (!models && !cli) return null
   return {
     extraHardThinking: s.extraHardThinking === true,
@@ -133,7 +156,8 @@ function surfaceInput(s: AskPlanInput['settings'], req: AskPlanInput['req'], tie
     companyModels: models,
     tier,
     mode: req.mode,
-    prompt: req.prompt
+    prompt: req.prompt,
+    thinkingMode: s.thinkingMode
   }
 }
 

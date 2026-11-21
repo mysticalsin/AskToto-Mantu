@@ -2,7 +2,7 @@ import React, { useRef, useState, type ReactNode, type Ref } from 'react'
 import { ArrowUp, AudioLines, ChevronRight, LoaderCircle, Pause, Play, ScrollText, Square } from 'lucide-react'
 import type { MetisCommandState } from '@shared/ipc'
 import { RIGHT_EDGE_DRAWER_WIDTH, RIGHT_EDGE_TAB_WIDTH } from '@shared/right-edge-geometry'
-import { coachNextFrom } from '../features/live-coach/coach-next'
+import { coachNextFrom, sourceChipLabel, type CoachCard } from '../features/live-coach/coach-next'
 import { type RightEdgeCoachMode } from '../lib/right-edge/coaching-mode'
 import { RIGHT_EDGE_STRINGS, type RightEdgeStrings } from '../lib/right-edge/strings'
 import { ElapsedClock } from './Bar'
@@ -305,6 +305,21 @@ export interface RightEdgeDockActions {
   readerStrings?: RightEdgeStrings
 }
 
+function coachCard(item: CoachCard): JSX.Element {
+  return (
+    <article
+      key={`${item.role}-${item.text}`}
+      className="coach-tip"
+      data-coach-card={item.role}
+      data-coach-source={item.source}
+    >
+      <p>{item.role === 'ask' ? 'Ask' : 'Know'}</p>
+      <p>{item.text}</p>
+      <p className="coach-source">{sourceChipLabel(item.source)}</p>
+    </article>
+  )
+}
+
 export function RightEdgeSidecar({
   open,
   onOpen,
@@ -354,7 +369,12 @@ export function RightEdgeSidecar({
 } & SidecarChatProps &
   RightEdgeDockActions): JSX.Element {
   const coachMode = mode ?? (open ? 'pinned' : 'peek')
-  const nextCard = coachNextFrom({ mode: meetingCue, prior: priorMeeting, current: currentMeeting, spotlight: spotlightWin })
+  const nextCard = coachNextFrom({
+    mode: meetingCue,
+    prior: priorMeeting,
+    current: currentMeeting,
+    spotlight: spotlightWin
+  })
   const pendingCancel = usePendingCommandCancel(commandState)
   const coachRef = useRef<HTMLElement>(null)
   const returnFocusRef = useRef<HTMLElement | null>(null)
@@ -589,25 +609,22 @@ export function RightEdgeSidecar({
                 {!liveNotice && !busy && !coach ? <p>The coach is ready when the meeting starts.</p> : null}
                 {coach}
               </article>
-              {nextCard && 'scenario' in nextCard && nextCard.scenario === 'sales' ? (
-                <article className="coach-tip" data-coach-next data-coach-scenario="sales">
-                  <p>{nextCard.text}</p>
-                </article>
-              ) : null}
-              {nextCard && 'scenario' in nextCard && nextCard.scenario === 'recruitment' ? (
-                <article className="coach-tip" data-coach-next data-coach-scenario="recruitment">
-                  <p>{nextCard.text}</p>
-                </article>
-              ) : null}
-              {nextCard && 'scenario' in nextCard && nextCard.scenario === 'proposal' ? (
-                <article className="coach-tip" data-coach-next data-coach-scenario="proposal">
-                  <p>{nextCard.text}</p>
-                </article>
-              ) : null}
-              {nextCard && 'fallback' in nextCard ? (
-                <article className="coach-tip" data-coach-next data-coach-fallback="new-account">
-                  <p>{nextCard.text}</p>
-                </article>
+              {nextCard?.scenario === 'sales' ? (
+                <div data-coach-next data-coach-scenario="sales">
+                  {nextCard.cards.map(coachCard)}
+                </div>
+              ) : nextCard?.scenario === 'recruitment' ? (
+                <div data-coach-next data-coach-scenario="recruitment">
+                  {nextCard.cards.map(coachCard)}
+                </div>
+              ) : nextCard?.scenario === 'proposal' ? (
+                <div data-coach-next data-coach-scenario="proposal">
+                  {nextCard.cards.map(coachCard)}
+                </div>
+              ) : nextCard ? (
+                <div data-coach-next data-coach-fallback="new-account">
+                  {nextCard.cards.map(coachCard)}
+                </div>
               ) : null}
             </div>
             <div data-coach-consent-stay data-coach-hit className="coach-consent-stay">

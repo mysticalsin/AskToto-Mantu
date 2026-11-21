@@ -25,6 +25,8 @@ export interface InteractiveRouteInput {
   tier?: 'base' | 'think' | 'deep'
   mode?: string
   prompt?: string
+  /** When never, a hard question stays on the fast model unless Extra hard thinking is on. */
+  thinkingMode?: 'never' | 'auto' | 'always'
 }
 
 export type InteractiveRoute =
@@ -51,7 +53,8 @@ export function cliFailureKind(message: string): CliFailure | null {
   const text = message.toLowerCase()
   if (text.includes('timeout') || text.includes('timed out')) return 'timeout'
   if (text.includes('rate limit') || text.includes('rate-limit') || text.includes('usage limit')) return 'rate-limit'
-  if (text.includes('not logged') || text.includes('signed out') || text.includes('no longer signed')) return 'logged-out'
+  if (text.includes('not logged') || text.includes('signed out') || text.includes('no longer signed'))
+    return 'logged-out'
   if (text.includes('not found') || text.includes('not installed') || text.includes('enoent')) return 'missing'
   if (text.includes('exit') || text.includes('non-zero')) return 'exit'
   const status = text.match(/\b(401)\s+unauthorized\b|\b(429)\s+too many requests\b|\b(500)\s+internal server error\b/)

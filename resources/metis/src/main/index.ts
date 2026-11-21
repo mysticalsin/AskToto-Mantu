@@ -979,7 +979,7 @@ import {
   type ProviderId,
   type ProviderDef
 } from '@shared/providers'
-import { askMetrics, planAsk, retrySurfaceAfterCli, selectAskPrimary } from './ask-route'
+import { askMetrics, coachAskModel, planAsk, retrySurfaceAfterCli, selectAskPrimary } from './ask-route'
 import { setKeyPresence } from './key-presence'
 import { HedgeRace, HEDGE_DELAY_MS, HEDGE_DELAY_SUGGEST_MS, type HedgeLeg } from './llm/hedge'
 import { ThinkStripper } from './llm/think-strip'
@@ -7704,7 +7704,7 @@ function registerIpc(): void {
       // `race`, when present, is forwarded unchanged — a hedged leg's own failover cascade stays part of the
       // SAME leg (see AttemptRace's doc comment on attempt() below).
       const failover = (tried: ProviderId[], preferFree = false, race?: AttemptRace): boolean => {
-        if (route.lockedModel) return false
+        if (!coachAskModel(route.lockedModel)) return false
         if (route.localPrimaryEligible || localVisionRequired) return false
         const next = pickFailover(tried, preferFree)
         if (!next) return false
@@ -7814,7 +7814,7 @@ function registerIpc(): void {
         // model for a provider it governs (cloud API providers only — CLI kind and 'local' pass through
         // unchanged, see narrowAllowedForCapability above for why).
         if (def.kind !== 'cli' && provider !== 'local') {
-          model = holdTierClass(provider, tier, model, resolveManagedModel(s, 'askChat', provider, model), viaOperator)
+          model = holdTierClass(provider, tier, model, resolveManagedModel(s, 'askChat', provider, model), viaOperator, s.extraHardThinking === true)
         }
         // Dust interactive speed pin: think/deep Dust AGENTS run server-side orchestration before their
         // first token (measured 6.6-28.3s TTFT vs ~2.6s for the base agent) — unusable mid-conversation.

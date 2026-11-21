@@ -51,4 +51,9 @@ describe('changedTaskCards', () => {
     expect(changedTaskCards(a, b).map((c) => c.cardId.slice(-1))).toEqual(['1', '2'])
     expect(changedTaskCards(b, b)).toEqual([])
   })
+
+  it('does not call filter when a list is not an array', () => {
+    expect(changedTaskCards(undefined, undefined)).toEqual([])
+    expect(changedTaskCards({} as unknown as TaskCardView[], [view(1)])).toHaveLength(1)
+  })
 })
