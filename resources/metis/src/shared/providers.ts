@@ -644,6 +644,24 @@ export function applyInteractiveGuardrail(id: ProviderId, tier: ModelTier, model
   return model
 }
 
+/** Fleet policy picks the model. The tier class holds, except Dust's empty fast model and an equal pair
+ *  both return the managed id, which can be Opus. */
+export function holdTierClass(
+  id: ProviderId,
+  tier: ModelTier,
+  guarded: string,
+  managed: string,
+  workerEnforced = false
+): string {
+  if (managed === guarded) return managed
+  const { fastModel, thinkModel } = PROVIDERS[id]
+  const opus = /opus/i.test(managed)
+  if (workerEnforced) return opus ? (tier === 'base' ? fastModel : thinkModel) || guarded : managed
+  if (tier !== 'base') return opus ? guarded : managed
+  if (!fastModel) return managed
+  return guarded && !/opus/i.test(guarded) ? guarded : fastModel
+}
+
 /** Is Dust configured with valid credentials right now — independent of whether it's the globally active
  *  `provider`. Used to decide whether a specific task (recap, follow-up email, Spotlight Ref) can cascade
  *  into Dust even while another provider (e.g. Kimi) handles everyday Q&A. */
