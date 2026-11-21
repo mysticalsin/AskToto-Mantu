@@ -24,9 +24,9 @@ describe('shouldShowConsentReminder', () => {
     expect(
       captureWaitsForConsent({ acknowledged: false, nowMs: now, lastReminderAt: 0, requireIndicator: false })
     ).toBe(true)
-    expect(
-      captureWaitsForConsent({ acknowledged: true, nowMs: now, lastReminderAt: 0, requireIndicator: false })
-    ).toBe(false)
+    expect(captureWaitsForConsent({ acknowledged: true, nowMs: now, lastReminderAt: 0, requireIndicator: false })).toBe(
+      false
+    )
     expect(
       captureWaitsForConsent({
         acknowledged: false,

@@ -150,9 +150,7 @@ export function SignInWall({
           </div>
           <p className="max-w-[420px] text-[13px] leading-relaxed text-[color:var(--cl-muted-foreground)]">
             Your real-time meeting copilot. Sign in with{' '}
-            <span className="font-medium text-[color:var(--cl-foreground)]">
-              {signInAccountPhrase(status.domain)}
-            </span>{' '}
+            <span className="font-medium text-[color:var(--cl-foreground)]">{signInAccountPhrase(status.domain)}</span>{' '}
             to continue.
           </p>
         </div>

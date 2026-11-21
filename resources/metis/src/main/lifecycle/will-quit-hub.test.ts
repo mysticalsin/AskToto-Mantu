@@ -17,7 +17,12 @@ describe('will-quit listener cap', () => {
     const root = join(process.cwd(), 'src/main')
     const hits = sources(root)
       .filter((file) => /app\.(?:on|once)\(\s*['"]will-quit['"]/.test(readFileSync(file, 'utf8')))
-      .map((file) => file.slice(root.length + 1).split('\\').join('/'))
+      .map((file) =>
+        file
+          .slice(root.length + 1)
+          .split('\\')
+          .join('/')
+      )
       .sort()
     expect(hits).toEqual(['lifecycle/app-quit-lifecycle.ts', 'lifecycle/will-quit-hub.ts'])
   })

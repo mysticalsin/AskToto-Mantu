@@ -57,15 +57,18 @@ export function RecordingConsentReminder({
   if (!open) return null
 
   return (
-    <div role="status" aria-live="polite" aria-atomic="true" className="fade-up glass-strong rounded-[14px] px-3.5 py-2.5">
+    <div
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+      className="fade-up glass-strong rounded-[14px] px-3.5 py-2.5"
+    >
       <div className="flex items-center gap-3">
         <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--color-danger-soft)]">
           <Mic size={14} className="text-[var(--color-danger)]" />
         </div>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[13px] font-medium text-[color:var(--color-ink)]">
-            Métis is listening
-          </div>
+          <div className="truncate text-[13px] font-medium text-[color:var(--color-ink)]">Métis is listening</div>
           <div className="text-[11px] leading-snug text-[color:var(--color-ink-2)]">
             You’re recording other participants. Make sure everyone has consented.
           </div>
