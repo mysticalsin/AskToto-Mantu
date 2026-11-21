@@ -284,6 +284,7 @@ export interface RightEdgeDockActions {
   onHistory?: () => void
   /** A live meeting notice that remains inside the dock instead of leaking from the parked rail. */
   liveNotice?: string | null
+  onPin?: () => void
   onSettings?: () => void
   /** Opens long content in the Reader (spec v3 §6): the full answer, the live transcript or the Details. */
   onOpenReader?: (target: SidecarReaderTarget) => void
@@ -314,6 +315,7 @@ export function RightEdgeSidecar({
   transcriptShown = false,
   capturing = false,
   liveNotice,
+  onPin,
   onOpenReader,
   detailsAvailable = false,
   readerStrings = RIGHT_EDGE_STRINGS.en,
@@ -546,12 +548,33 @@ export function RightEdgeSidecar({
             aria-label="Live coach"
             data-coach-state={liveNotice ? 'error' : busy ? 'loading' : coach ? 'tips' : 'empty'}
           >
-            <p data-re-privacy="consent">Recording consent stays visible while coaching is on.</p>
-            <p data-re-privacy="cloud">Uses your cloud model.</p>
-            {liveNotice ? <p role="alert">{liveNotice}</p> : null}
-            {!liveNotice && busy ? <p>Preparing a tip.</p> : null}
-            {!liveNotice && !busy && !coach ? <p>The coach is ready when the meeting starts.</p> : null}
-            {coach}
+            <header className="coach-edge-head">
+              <span className="coach-live-dot" data-coach-live />
+              <span>{listening ? 'Live' : 'Ready'}</span>
+            </header>
+            <div className="coach-edge-contents">
+              <article className="coach-tip" data-coach-now>
+                <p className="coach-kicker">Now</p>
+                {liveNotice ? <p role="alert">{liveNotice}</p> : null}
+                {!liveNotice && busy ? <p>Preparing a tip.</p> : null}
+                {!liveNotice && !busy && !coach ? <p>The coach is ready when the meeting starts.</p> : null}
+                {coach}
+              </article>
+              <article className="coach-tip" data-coach-next>
+                <p className="coach-kicker">Next</p>
+                <p>A shorter next step lands after this one.</p>
+              </article>
+            </div>
+            <footer className="coach-edge-foot">
+              <button type="button" onClick={onPin} disabled={!onPin}>
+                Pin
+              </button>
+              <button type="button" data-coach-fold onClick={onClose}>
+                Fold
+              </button>
+              <p data-re-privacy="consent">Recording consent stays visible while coaching is on.</p>
+              <p data-re-privacy="model">Claude Haiku, or Sonnet when Extra hard thinking is on.</p>
+            </footer>
           </section>
         </div>
       </aside>

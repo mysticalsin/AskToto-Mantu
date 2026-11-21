@@ -3856,7 +3856,7 @@ export function App(): JSX.Element {
             open={coachPanelOpen}
             mode={coachEdge.pinned ? 'pinned' : 'peek'}
             onOpen={revealOverlay}
-            onClose={closeRightEdgeDock}
+            onClose={closeRightEdgeDock} onPin={pin}
             canClose
             focusSignal={focusSignal}
             commandState={commandState}

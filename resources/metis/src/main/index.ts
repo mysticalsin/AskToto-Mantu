@@ -7883,6 +7883,7 @@ function registerIpc(): void {
             // sole agentOverride caller uses mode:'answer' (out of local scope anyway), but the pinned
             // contract must hold at THIS seam by construction, not by coincidence of that caller's mode.
             if (
+              !route.lockedModel &&
               provider !== 'local' &&
               allowCrossProviderFailover(req) &&
               localFallbackEligibleFor(req, s, tier, allowed)
