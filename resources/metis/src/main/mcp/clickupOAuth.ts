@@ -45,6 +45,7 @@ import { createServer } from 'node:http'
 import { randomBytes, createHash } from 'node:crypto'
 import { getSettings, setSettings } from '../store'
 import { auditLog, mainLog } from '../logger'
+import { loggedProviderError } from './provider-error-log'
 
 const ISSUER = 'https://mcp.clickup.com'
 const AUTHORIZE_URL = `${ISSUER}/oauth/authorize`
@@ -126,7 +127,7 @@ async function postTokenRequest(body: URLSearchParams): Promise<TokenResult> {
       refreshToken: typeof json?.refresh_token === 'string' ? json.refresh_token : undefined
     }
   } catch (e) {
-    mainLog.warn('[clickup] token request failed', errMsg(e))
+    mainLog.warn('[clickup] token request failed', loggedProviderError(e))
     return { ok: false, error: 'Could not reach ClickUp to complete sign-in. Check your network connection.' }
   }
 }
@@ -191,7 +192,7 @@ async function registerClickupClient(redirectUri: string): Promise<string | null
     setSettings({ clickupClientId: clientId })
     return clientId
   } catch (e) {
-    mainLog.warn('[clickup] dynamic client registration request failed', errMsg(e))
+    mainLog.warn('[clickup] dynamic client registration request failed', loggedProviderError(e))
     return null
   }
 }

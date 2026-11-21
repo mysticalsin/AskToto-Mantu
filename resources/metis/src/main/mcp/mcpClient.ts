@@ -34,6 +34,7 @@ import { lookup } from 'node:dns/promises'
 import type { LookupAddress } from 'node:dns'
 import type { LookupFunction } from 'node:net'
 import { mainLog } from '../logger'
+import { loggedProviderError } from './provider-error-log'
 import { routeDispatcher, UnpinnableProxyError } from '../net/install-proxy'
 
 /** Bound every round-trip so an unreachable/hung server never blocks the main process. */
@@ -435,7 +436,7 @@ async function connectMcpNow(
     })
     return { ok: true, tools }
   } catch (e) {
-    mainLog.warn(`[mcp:${label}] connect failed`, errMsg(e))
+    mainLog.warn(`[mcp:${label}] connect failed`, loggedProviderError(e))
     return { ok: false, error: classifyError(e, url, label) }
   }
 }
@@ -507,7 +508,7 @@ export async function pushToMcp(
     }
     return { ok: true, result }
   } catch (e) {
-    mainLog.warn(`[mcp:${label}] push failed`, errMsg(e))
+    mainLog.warn(`[mcp:${label}] push failed`, loggedProviderError(e))
     return { ok: false, error: classifyError(e, url, label) }
   }
 }

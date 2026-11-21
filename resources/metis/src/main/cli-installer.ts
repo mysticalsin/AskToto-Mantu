@@ -10,8 +10,9 @@
  * binary is never used as a Node runtime; a missing managed Node is an honest error, not a fallback.
  *
  * SECURITY INVARIANTS (never relax):
- *   - Tarball bytes are verified against the npm registry's published `dist.integrity` (sha512) BEFORE
- *     anything is written to disk. A mismatch is a hard error and leaves no trace on disk.
+ *   - Tarball bytes are verified against the in-repo sha512 pin (managed-cli-pins.json) BEFORE
+ *     anything is written to disk. The packument's own integrity is not enough. A mismatch, a
+ *     non-registry tarball URL, or a version other than the pin is a hard error and leaves no trace.
  *   - The vendored tar reader rejects any entry whose path is absolute or contains a '..' segment
  *     (zip-slip) — such an entry aborts the whole install rather than being silently skipped.
  *   - Extraction happens into a `<version>.tmp-<random>` scratch directory and is only promoted to the
@@ -42,6 +43,7 @@ import {
   humanizeNpmInstallError,
   npmInstallLooksLikeMissingBinary
 } from '@shared/managed-npm'
+import { decidePackument, pinFor, pinIsConcrete, registryPinUrl, type ManagedCliPin } from './managed-cli-pin'
 
 // ─── Public types ──────────────────────────────────────────────────────────────────
 
@@ -203,24 +205,22 @@ interface NpmLatestMeta {
   integrity: string
 }
 
-/** The npm registry's per-version packument lookup. Scoped package names contain a literal '/' between
- *  scope and name, which must be percent-encoded (the registry treats an unescaped '/' as a path
- *  separator); the leading '@' is conventionally left unescaped. */
-function registryLatestUrl(npmPackage: string): string {
-  return `https://registry.npmjs.org/${npmPackage.replace('/', '%2f')}/latest`
-}
-
-async function fetchLatestMeta(npmPackage: string, signal: AbortSignal | undefined): Promise<NpmLatestMeta> {
-  const res = await fetch(registryLatestUrl(npmPackage), { signal })
+/** Scoped package names contain a literal '/' between scope and name, which must be percent-encoded.
+ *  The URL is the pinned version, never the floating latest tag. Redirects are refused. */
+async function fetchPinnedMeta(
+  npmPackage: string,
+  pin: ManagedCliPin,
+  signal: AbortSignal | undefined
+): Promise<NpmLatestMeta> {
+  if (!pinIsConcrete(pin)) throw new Error(`managed CLI pin for ${npmPackage} is a placeholder`)
+  const res = await fetch(registryPinUrl(npmPackage, pin.version), { signal, redirect: 'error' })
   if (!res.ok) {
     throw new Error(`npm registry lookup failed for ${npmPackage}: HTTP ${res.status}`)
   }
   const json = (await res.json()) as { version?: unknown; dist?: { tarball?: unknown; integrity?: unknown } }
-  const { version, dist } = json
-  if (typeof version !== 'string' || typeof dist?.tarball !== 'string' || typeof dist?.integrity !== 'string') {
-    throw new Error(`npm registry response for ${npmPackage} is missing version/dist.tarball/dist.integrity`)
-  }
-  return { version, tarball: dist.tarball, integrity: dist.integrity }
+  const decision = decidePackument(pin, json)
+  if (!decision.ok) throw new Error(decision.reason)
+  return { version: decision.version, tarball: decision.tarball, integrity: decision.integrity }
 }
 
 /** Verify the downloaded tarball bytes against npm's published `dist.integrity` (a Subresource-Integrity
@@ -276,7 +276,16 @@ async function downloadTarball(
   onProgress: (p: CliInstallProgress) => void,
   signal: AbortSignal | undefined
 ): Promise<Buffer> {
-  const res = await fetch(url, { signal })
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    throw new Error('tarball host is not registry.npmjs.org')
+  }
+  if (parsed.protocol !== 'https:' || parsed.hostname !== 'registry.npmjs.org' || parsed.username || parsed.password) {
+    throw new Error('tarball host is not registry.npmjs.org')
+  }
+  const res = await fetch(url, { signal, redirect: 'error' })
   if (!res.ok || !res.body) {
     throw new Error(`tarball download failed (${url}): HTTP ${res.status}`)
   }
@@ -366,14 +375,15 @@ export async function installManagedCli(
   try {
     throwIfAborted()
     onProgress({ phase: 'resolving' })
-    const meta = await fetchLatestMeta(spec.npmPackage, signal)
+    const pin = pinFor(id)
+    const meta = await fetchPinnedMeta(spec.npmPackage, pin, signal)
 
     throwIfAborted()
     const buf = await downloadTarball(meta.tarball, onProgress, signal)
 
     throwIfAborted()
     onProgress({ phase: 'verifying' })
-    verifyIntegrity(buf, meta.integrity)
+    verifyIntegrity(buf, pin.integrity)
 
     throwIfAborted()
     onProgress({ phase: 'extracting' })

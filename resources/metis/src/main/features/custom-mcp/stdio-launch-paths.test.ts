@@ -40,7 +40,13 @@ function seam() {
 
 const policyPinning = (pinPath: string) =>
   readCustomMcpPolicy(
-    JSON.stringify({ customMcp: { allowStdio: true, stdioExecutables: [{ path: pinPath, sha256: HASH }] } }),
+    JSON.stringify({
+      customMcp: {
+        allowStdio: true,
+        stdioExecutables: [{ path: pinPath, sha256: HASH }],
+        servers: [{ command: { path: pinPath, sha256: HASH, args: [] } }]
+      }
+    }),
     null,
     false,
     'win32'

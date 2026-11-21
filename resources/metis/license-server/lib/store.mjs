@@ -23,6 +23,41 @@ export function createStore(dbPath) {
   // and an activations field that isn't an array crashes seat math. We drop such entries loudly rather
   // than silently serve garbage. (A file that isn't parseable JSON at all still throws below = fail loud,
   // never start empty — starting empty would silently un-license every real customer.)
+  const LICENSE_KEYS = [
+    'licenseKey',
+    'companyName',
+    'seatCap',
+    'createdAt',
+    'expiresAt',
+    'revoked',
+    'activations',
+    'contactName',
+    'contactEmail',
+    'notes',
+    'trial'
+  ];
+  const ACTIVATION_KEYS = ['machineId', 'machineName', 'activatedAt', 'lastSeenAt'];
+
+  function copyAllowlist(source, keys) {
+    const out = {};
+    for (const key of keys) {
+      if (Object.prototype.hasOwnProperty.call(source, key)) out[key] = source[key];
+    }
+    return out;
+  }
+
+  // Restore and load keep only fields the server actually reads. Unknown keys (role, and anything
+  // else a backup might carry) are dropped so a later reader cannot pick them up.
+  function allowLicense(license) {
+    const out = copyAllowlist(license, LICENSE_KEYS);
+    if (Array.isArray(out.activations)) {
+      out.activations = out.activations.map((entry) =>
+        entry && typeof entry === 'object' && !Array.isArray(entry) ? copyAllowlist(entry, ACTIVATION_KEYS) : entry
+      );
+    }
+    return out;
+  }
+
   function isValidLicense(l) {
     return (
       l &&
@@ -45,7 +80,7 @@ export function createStore(dbPath) {
           `[license-server] licenses store had ${arr.length - valid.length} malformed record(s); they were dropped on load. Check ${dbPath}.`
         );
       }
-      licenses = valid;
+      licenses = valid.map(allowLicense);
     } catch (err) {
       if (err.code === 'ENOENT') {
         licenses = [];
@@ -113,7 +148,7 @@ export function createStore(dbPath) {
     if (!Array.isArray(nextLicenses) || !nextLicenses.every(isValidLicense)) {
       throw new Error('restore payload must be an array of valid license records');
     }
-    licenses = nextLicenses;
+    licenses = nextLicenses.map(allowLicense);
     persist();
     return licenses.length;
   }

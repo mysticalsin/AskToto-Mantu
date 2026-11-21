@@ -38,9 +38,10 @@ const posixDeps = (over: Partial<StdioLaunchDeps> = {}): StdioLaunchDeps => ({
   baseEnv: { HOME: '/home/fake' },
   ...over
 })
-const pinned = (path = '/opt/srv/server') => ({
+const pinned = (path = '/opt/srv/server', args: string[] = []) => ({
   allowStdio: true,
-  stdioExecutables: [{ path, sha256: HASH }]
+  stdioExecutables: [{ path, sha256: HASH }],
+  servers: [{ command: { path, sha256: HASH, args } }]
 })
 
 describe('stdio launcher: pin, ACL and hash verification', () => {
@@ -65,7 +66,7 @@ describe('stdio launcher: pin, ACL and hash verification', () => {
 
   it('accepts a pinned, matching executable and spawns the realpath with a scrubbed env', async () => {
     const l = createStdioLauncher(posixDeps({ realpath: (p) => (p === '/opt/link' ? '/opt/srv/server' : p) }))
-    const v = await l.verify(stdio('/opt/link', ['--x'], { MCP_FOO: 'bar' }), policyFor(pinned('/opt/srv/server')))
+    const v = await l.verify(stdio('/opt/link', ['--x'], { MCP_FOO: 'bar' }), policyFor(pinned('/opt/srv/server', ['--x'])))
     expect(v).toMatchObject({ ok: true, command: '/opt/srv/server', args: ['--x'] })
     if (v.ok) {
       expect(v.env).toMatchObject({ HOME: '/home/fake', MCP_FOO: 'bar', PATH: '/usr/bin:/bin' })
@@ -141,7 +142,15 @@ describe('stdio launcher on win32 (injected platform seams)', () => {
     spawnDeps: spawnDeps('win32', null),
     ...over
   })
-  const policy = () => policyFor({ allowStdio: true, stdioExecutables: [{ path: winPath, sha256: HASH }] }, 'win32')
+  const policy = () =>
+    policyFor(
+      {
+        allowStdio: true,
+        stdioExecutables: [{ path: winPath, sha256: HASH }],
+        servers: [{ command: { path: winPath, sha256: HASH, args: [] } }]
+      },
+      'win32'
+    )
 
   it('refuses a file writable by non-admins', async () => {
     const l = createStdioLauncher(winDeps((p) => p !== winPath))

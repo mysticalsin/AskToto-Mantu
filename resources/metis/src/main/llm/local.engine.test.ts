@@ -33,6 +33,7 @@ vi.mock('./fm-runtime', () => ({
   probeAvailability: vi.fn(async () => ({ available: true, reason: null })),
   start: vi.fn(async () => {}),
   baseURL: vi.fn(() => 'http://127.0.0.1:9999/v1'),
+  sessionKey: vi.fn(() => 'synthetic-fm-session'),
   markActivity: vi.fn(),
   beginStream: vi.fn(),
   endStream: vi.fn(),
@@ -125,7 +126,7 @@ describe('streamLocal — apple engine (text)', () => {
     const sent = await waitForStream()
     expect(sent.baseURL).toBe('http://127.0.0.1:9999/v1')
     expect(sent.model).toBe('system')
-    expect(sent.apiKey).toBe('fm-loopback')
+    expect(sent.apiKey).toBe('synthetic-fm-session')
     expect(sent.llamaSlotOptions).toBeUndefined()
     expect(sent.maxOutputTokens).toBe(LOCAL_OUTPUT_TOKEN_BUDGETS.suggest)
     expect(fm.beginStream).toHaveBeenCalledTimes(1)

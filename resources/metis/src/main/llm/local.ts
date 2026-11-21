@@ -325,9 +325,7 @@ export function streamLocal(opts: StreamOptions): StreamHandle {
     inner = streamOpenAI({
       ...opts,
       baseURL: fmRuntime.baseURL(),
-      // `fm serve` has no auth surface (see fm-runtime.ts module doc) — the SDK requires a non-empty
-      // string, and this placeholder never leaves the loopback interface.
-      apiKey: 'fm-loopback',
+      apiKey: fmRuntime.sessionKey(),
       model: fmRuntime.FM_SYSTEM_MODEL,
       req: localReq,
       system: localSystem,

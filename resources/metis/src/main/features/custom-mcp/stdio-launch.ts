@@ -149,7 +149,8 @@ export function createStdioLauncher(deps: StdioLaunchDeps = {}) {
     const interpreter = [target, safePath(pin.path), resolved(target)].some(
       (p) => p !== null && INTERPRETER.test(p.split(/[\\/]/).pop() ?? '')
     )
-    if (policy.servers === null) return interpreter ? null : { sha256: pin.sha256, server: null }
+    // No server list means no argv pin. A hash alone does not admit the registration's arguments.
+    if (policy.servers === null) return null
     const server = policy.servers.find(
       (s): s is Extract<PolicyServer, { kind: 'command' }> =>
         s.kind === 'command' && s.sha256 === pin.sha256 && samePinned(s.path)
@@ -168,7 +169,7 @@ export function createStdioLauncher(deps: StdioLaunchDeps = {}) {
     /** Synchronous policy check (no hashing): allowStdio and a pinned path. Cheap enough for every policy gate. */
     pinned: (t: StdioTransportSpec, policy: CustomMcpPolicy): boolean => policy.allowStdio && match(t, policy) !== null,
 
-    /** Allowlist lookup for a stdio server (no list = listed, unrestricted). */
+    /** Allowlist lookup for a stdio server. No server list admits nothing. */
     listed(t: StdioTransportSpec, policy: CustomMcpPolicy): ReturnType<typeof listedHttpsServer> {
       const m = match(t, policy)
       return m ? { listed: true, entry: m.server } : { listed: false }

@@ -8,6 +8,7 @@ vi.mock('electron', () => ({ app: { isPackaged: false, getPath: () => '/tmp' } }
 
 import {
   buildServeArgs,
+  sessionKey,
   stripAnsi,
   parseAvailability,
   supported,
@@ -27,7 +28,7 @@ import {
 } from './fm-runtime'
 
 describe('buildServeArgs', () => {
-  it('produces the exact serve argv — loopback host is load-bearing (no-auth server)', () => {
+  it('keeps the fm argv on loopback and does not put a credential on argv', () => {
     expect(buildServeArgs(1976)).toEqual(['serve', '--host', '127.0.0.1', '--port', '1976'])
   })
 
@@ -174,15 +175,16 @@ describe('start() integration — real /usr/bin/fm with Apple Intelligence live'
       try {
         expect(isRunning()).toBe(true)
         const base = new URL(baseURL())
-        const health = await fetch(`${base.protocol}//${base.host}/health`)
+        const auth = { authorization: `Bearer ${sessionKey()}` }
+        const health = await fetch(`${base.protocol}//${base.host}/health`, { headers: auth })
         expect(health.status).toBe(200)
-        const models = (await (await fetch(`${base.protocol}//${base.host}/v1/models`)).json()) as {
+        const models = (await (await fetch(`${base.protocol}//${base.host}/v1/models`, { headers: auth })).json()) as {
           data?: Array<{ id?: string }>
         }
         expect(JSON.stringify(models)).toContain(FM_SYSTEM_MODEL)
         const completion = await fetch(`${base.protocol}//${base.host}/v1/chat/completions`, {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${sessionKey()}` },
           body: JSON.stringify({
             model: FM_SYSTEM_MODEL,
             messages: [{ role: 'user', content: 'Reply with one word.' }],

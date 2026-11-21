@@ -15,6 +15,7 @@ vi.mock('./managed-node', async (importOriginal) => ({
 
 import { app } from 'electron'
 import { resolveManagedNode } from './managed-node'
+import { testingOnlySetManagedCliPins } from './managed-cli-pin'
 import {
   installManagedCli,
   managedCliEntry,
@@ -95,7 +96,18 @@ beforeEach(() => {
   )
 })
 
+function claudeTarballUrl(version: string): string {
+  return `https://registry.npmjs.org/@anthropic-ai/claude-code/-/claude-code-${version}.tgz`
+}
+
+function pinClaude(version: string, integrity: string): void {
+  testingOnlySetManagedCliPins({
+    claude: { npmPackage: '@anthropic-ai/claude-code', version, integrity }
+  })
+}
+
 afterEach(() => {
+  testingOnlySetManagedCliPins(null)
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   rmSync(userData, { recursive: true, force: true })
@@ -141,15 +153,14 @@ describe('installManagedCli — happy path', () => {
         { name: 'package/package.json', content: JSON.stringify({ name: MANAGED_CLIS.claude.npmPackage, version }) }
       ])
     )
-    const registryJson = {
-      version,
-      dist: { tarball: 'https://example.invalid/claude-code-9.9.9.tgz', integrity: sha512Integrity(tgz) }
-    }
+    const integrity = sha512Integrity(tgz)
+    pinClaude(version, integrity)
+    const registryJson = { version, dist: { tarball: claudeTarballUrl(version), integrity } }
 
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
-        if (url.includes('/latest')) return registryResponse(registryJson)
+        if (!String(url).endsWith('.tgz')) return registryResponse(registryJson)
         return new Response(tgz, { status: 200, headers: { 'content-length': String(tgz.length) } })
       })
     )
@@ -201,12 +212,13 @@ describe('installManagedCli — integrity verification', () => {
     const version = '1.0.0'
     const tgz = gzipSync(buildTarball([{ name: 'package/cli.js', content: 'console.log(1)\n' }]))
     const wrongIntegrity = sha512Integrity(Buffer.from('these-are-not-the-real-tarball-bytes'))
-    const registryJson = { version, dist: { tarball: 'https://example.invalid/x.tgz', integrity: wrongIntegrity } }
+    pinClaude(version, sha512Integrity(tgz))
+    const registryJson = { version, dist: { tarball: claudeTarballUrl(version), integrity: wrongIntegrity } }
 
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
-        if (url.includes('/latest')) return registryResponse(registryJson)
+        if (!String(url).endsWith('.tgz')) return registryResponse(registryJson)
         return new Response(tgz, { status: 200, headers: { 'content-length': String(tgz.length) } })
       })
     )
@@ -233,15 +245,14 @@ describe('installManagedCli — zip-slip protection', () => {
         { name: 'package/../evil.js', content: 'pwned\n' }
       ])
     )
-    const registryJson = {
-      version,
-      dist: { tarball: 'https://example.invalid/x.tgz', integrity: sha512Integrity(tgz) }
-    }
+    const integrity = sha512Integrity(tgz)
+    pinClaude(version, integrity)
+    const registryJson = { version, dist: { tarball: claudeTarballUrl(version), integrity } }
 
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
-        if (url.includes('/latest')) return registryResponse(registryJson)
+        if (!String(url).endsWith('.tgz')) return registryResponse(registryJson)
         return new Response(tgz, { status: 200, headers: { 'content-length': String(tgz.length) } })
       })
     )
@@ -265,10 +276,9 @@ describe('installManagedCli — cancellation', () => {
   it('aborting mid-download reports phase "error" with error "cancelled" and leaves no version dir', async () => {
     const version = '3.0.0'
     const tgz = gzipSync(buildTarball([{ name: 'package/cli.js', content: 'console.log(1)\n'.repeat(20) }]))
-    const registryJson = {
-      version,
-      dist: { tarball: 'https://example.invalid/x.tgz', integrity: sha512Integrity(tgz) }
-    }
+    const integrity = sha512Integrity(tgz)
+    pinClaude(version, integrity)
+    const registryJson = { version, dist: { tarball: claudeTarballUrl(version), integrity } }
 
     const controller = new AbortController()
     const mid = Math.floor(tgz.length / 2)
@@ -278,7 +288,7 @@ describe('installManagedCli — cancellation', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
-        if (url.includes('/latest')) return registryResponse(registryJson)
+        if (!String(url).endsWith('.tgz')) return registryResponse(registryJson)
         const stream = chunkedStream([chunk1, chunk2], (i) => {
           if (i === 1) controller.abort() // flip the signal right before the 2nd chunk is delivered
         })
@@ -302,15 +312,14 @@ describe('installManagedCli — download ETA', () => {
   it('emits a finite etaMs once at least 2 progress samples exist', async () => {
     const version = '4.0.0'
     const tgz = gzipSync(buildTarball([{ name: 'package/cli.js', content: 'console.log(1)\n'.repeat(50) }]))
-    const registryJson = {
-      version,
-      dist: { tarball: 'https://example.invalid/x.tgz', integrity: sha512Integrity(tgz) }
-    }
+    const integrity = sha512Integrity(tgz)
+    pinClaude(version, integrity)
+    const registryJson = { version, dist: { tarball: claudeTarballUrl(version), integrity } }
 
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
-        if (url.includes('/latest')) return registryResponse(registryJson)
+        if (!String(url).endsWith('.tgz')) return registryResponse(registryJson)
         return new Response(tgz, { status: 200, headers: { 'content-length': String(tgz.length) } })
       })
     )

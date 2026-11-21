@@ -19,6 +19,7 @@ vi.mock('./managed-node', () => ({
 
 import { app } from 'electron'
 import { installManagedCli, managedCliEntry, prepareManagedPackageForProduction } from './cli-installer'
+import { testingOnlySetManagedCliPins } from './managed-cli-pin'
 
 let root: string
 let userData: string
@@ -76,6 +77,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  testingOnlySetManagedCliPins(null)
   vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -103,10 +105,17 @@ function stageDownload(integrityValid = true) {
   const archive = join(root, 'dust.tgz')
   execFileSync('tar', ['-czf', archive, '-C', source, 'package'])
   const bytes = readFileSync(archive)
-  const integrity = 'sha512-' + createHash('sha512').update(integrityValid ? bytes : Buffer.from('tampered')).digest('base64')
+  const realIntegrity = 'sha512-' + createHash('sha512').update(bytes).digest('base64')
+  const published = integrityValid
+    ? realIntegrity
+    : 'sha512-' + createHash('sha512').update(Buffer.from('tampered')).digest('base64')
+  testingOnlySetManagedCliPins({
+    dust: { npmPackage: '@dust-tt/dust-cli', version, integrity: realIntegrity }
+  })
+  const tarball = `https://registry.npmjs.org/@dust-tt/dust-cli/-/dust-cli-${version}.tgz`
   vi.stubGlobal('fetch', vi.fn(async (input: Parameters<typeof fetch>[0]) => {
-    if (String(input).includes('/latest')) {
-      return new Response(JSON.stringify({ version, dist: { tarball: 'https://example.invalid/dust.tgz', integrity } }))
+    if (!String(input).endsWith('.tgz')) {
+      return new Response(JSON.stringify({ version, dist: { tarball, integrity: published } }))
     }
     return new Response(bytes)
   }))

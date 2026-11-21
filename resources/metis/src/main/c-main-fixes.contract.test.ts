@@ -166,11 +166,10 @@ describe('packaged offline ASR protocol', () => {
   })
 
   // Regression coverage: registerSchemesAsPrivileged's corsEnabled admits the scheme to Chromium's CORS
-  // protocol but does not exempt its responses from the CORS response check — the file://-loaded
-  // renderer/worker fetching a different (asr-model://) scheme is a cross-origin request, so every
-  // response (success AND error) needs an explicit Access-Control-Allow-Origin or fetch() rejects with a
-  // generic "TypeError: Failed to fetch" before the caller ever sees the real status — reproduced even on
-  // the trivial "unknown host" 403 branch, not just a real file read.
+  // protocol but does not exempt its responses from the CORS response check. The file://-loaded
+  // renderer/worker fetching asr-model:// is cross-origin, so a response with no Origin header names
+  // the packaged file origin. A wildcard is not used. An unknown host still returns 403 with that
+  // allow-origin so fetch() can see the status.
   it('the registered ASR handler returns CORS headers on invalid-origin failures too', async () => {
     expect(source).toMatch(/protocol\.handle\(\s*'asr-model',\s*createAsrModelProtocolHandler\(/)
     const handle = createAsrModelProtocolHandler({
@@ -182,7 +181,7 @@ describe('packaged offline ASR protocol', () => {
     })
     const response = await handle({ url: 'asr-model://forbidden/private.json' })
     expect(response.status).toBe(403)
-    expect(response.headers.get('Access-Control-Allow-Origin')).toBe('*')
+    expect(response.headers.get('Access-Control-Allow-Origin')).toBe('file://')
   })
 })
 

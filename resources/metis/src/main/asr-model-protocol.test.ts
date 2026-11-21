@@ -31,7 +31,7 @@ describe('real ASR model protocol response boundary', () => {
     const result = await handler()({ url: 'asr-model://models/Xenova/whisper-base/config.json' })
     expect(result.status).toBe(200)
     expect(await result.json()).toEqual({ ok: true })
-    expect(result.headers.get('access-control-allow-origin')).toBe('*')
+    expect(result.headers.get('access-control-allow-origin')).toBe('file://')
     expect(result.headers.get('content-type')).toBe('application/json')
     expect(result.headers.get('content-length')).toBe('11')
   })
@@ -185,14 +185,14 @@ describe('real ASR model protocol response boundary', () => {
   it('returns CORS-enabled404 for a genuinely missing asset', async () => {
     const result = await handler()({ url: 'asr-model://models/missing.json' })
     expect(result.status).toBe(404)
-    expect(result.headers.get('access-control-allow-origin')).toBe('*')
+    expect(result.headers.get('access-control-allow-origin')).toBe('file://')
     expect(readLocal).not.toHaveBeenCalled()
   })
 
   it.each(['not a URL', 'asr-model://models/%zz'])('returns CORS-enabled400 for malformed URL %s', async (url) => {
     const result = await handler()({ url })
     expect(result.status).toBe(400)
-    expect(result.headers.get('access-control-allow-origin')).toBe('*')
+    expect(result.headers.get('access-control-allow-origin')).toBe('file://')
     expect(readLocal).not.toHaveBeenCalled()
   })
 
@@ -201,7 +201,7 @@ describe('real ASR model protocol response boundary', () => {
     symlinkSync(join(root, 'outside'), join(userModels, 'escape'), process.platform === 'win32' ? 'junction' : 'dir')
     const result = await handler()({ url: 'asr-model://models/escape/secret.json' })
     expect(result.status).toBe(403)
-    expect(result.headers.get('access-control-allow-origin')).toBe('*')
+    expect(result.headers.get('access-control-allow-origin')).toBe('file://')
     expect(readLocal).not.toHaveBeenCalled()
   })
 
@@ -210,7 +210,7 @@ describe('real ASR model protocol response boundary', () => {
     readLocal.mockRejectedValueOnce(new Error('synthetic read failure'))
     const result = await handler()({ url: 'asr-model://models/config.json' })
     expect(result.status).toBe(500)
-    expect(result.headers.get('access-control-allow-origin')).toBe('*')
+    expect(result.headers.get('access-control-allow-origin')).toBe('file://')
     expect(readLocal).toHaveBeenCalledTimes(1)
     expect(readLocal.mock.calls[0][0]).toMatch(/^file:/)
   })

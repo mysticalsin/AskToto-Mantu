@@ -34,6 +34,7 @@ vi.mock('./fm-runtime', () => ({
   probeAvailability: vi.fn(async () => ({ available: false, reason: 'binary-missing' })),
   start: vi.fn(async () => {}),
   baseURL: vi.fn(() => 'http://127.0.0.1:9999/v1'),
+  sessionKey: vi.fn(() => 'synthetic-fm-session'),
   markActivity: vi.fn(),
   beginStream: vi.fn(),
   endStream: vi.fn(),

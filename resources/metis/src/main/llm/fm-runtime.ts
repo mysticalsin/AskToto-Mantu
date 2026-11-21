@@ -9,11 +9,10 @@
  *    nothing on disk for Métis to verify or account for.
  *  - No --port 0 support (fm validates 1–65535), so we pick a free loopback port ourselves and poll
  *    /health on it instead of parsing a "listening on" log line.
- *  - No auth: `fm serve` has no --api-key/env equivalent, so the server is an UNAUTHENTICATED loopback
- *    endpoint while running. Exposure is bounded: it binds 127.0.0.1, serves only the user's own
- *    on-device model (no Métis data is reachable through it), and stops after 15 idle minutes. The
- *    per-user OS quota for the model is the same one any local process could already consume via
- *    /usr/bin/fm directly.
+ *  - `fm serve` itself has no API-key flag. Métis publishes only a loopback gate (fm-loopback-gate.ts)
+ *    that requires a per-launch random bearer and a loopback Host. The upstream port stays in this
+ *    process. The gate stops with the sidecar, including the 15-minute idle stop. The per-user OS
+ *    quota for the model is the same one any local process could already consume via /usr/bin/fm.
  *  - No auto-restart: the next real request restarts it via start(); a crash loop (2 crashes in 10
  *    minutes) marks the engine unavailable for the session and local.ts falls back to llama-server.
  *
@@ -21,9 +20,13 @@
  * mid-download), so eligibility is probed via `fm available` with a short TTL cache rather than assumed
  * from binary presence.
  */
+import { randomBytes } from 'node:crypto'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { createServer } from 'node:net'
+import { createFmLoopbackGate, type FmLoopbackGate } from './fm-loopback-gate'
+
+export { createFmLoopbackGate } from './fm-loopback-gate'
 import { auditLog, mainLog } from '../logger'
 import { observeSidecar } from '../infra/observability/sidecar-events'
 import { recordSidecarSupervisedSpawned } from '../infra/process/registry'
@@ -115,6 +118,8 @@ export function buildServeArgs(port: number): string[] {
 // ─── Session state (module singleton, matching local-runtime.ts) ─────────────────────────────────────
 let child: ChildProcess | null = null
 let port: number | null = null
+let gate: FmLoopbackGate | null = null
+let launchToken: string | null = null
 let state: FmRuntimeState = 'stopped'
 let idleTimer: NodeJS.Timeout | null = null
 let crashTimestamps: number[] = []
@@ -135,8 +140,21 @@ export function isRunning(): boolean {
 /** OpenAI-compatible base URL of the running server. Throws when not running — callers go through
  *  start() first (same contract as local-runtime.baseURL()). */
 export function baseURL(): string {
-  if (port === null) throw new Error('fm runtime is not running')
+  if (port === null || state !== 'running') throw new Error('fm runtime is not running')
   return `http://127.0.0.1:${port}/v1`
+}
+
+/** Bearer for this launch. Never placed on the `fm` argv. Throws until the gate is up. */
+export function sessionKey(): string {
+  if (state !== 'running' || launchToken === null) throw new Error('fm runtime is not running')
+  return launchToken
+}
+
+function closeGate(): void {
+  const current = gate
+  gate = null
+  launchToken = null
+  if (current) void current.close()
 }
 
 export function activeStreams(): number {
@@ -320,6 +338,7 @@ async function spawnAndWaitHealthy(generation: number): Promise<void> {
     const wasRunning = state === 'running'
     child = null
     port = null
+    closeGate()
     if (wasRunning) {
       // A stale idle-stop timer armed for the crashed server must never fire into a LATER start's
       // 'starting' window — stop() there would bump startGeneration and spuriously cancel it (review
@@ -343,8 +362,16 @@ async function spawnAndWaitHealthy(generation: number): Promise<void> {
   }
   await supervisedRecorded
   if (generation !== startGeneration || child !== proc) throw new Error('fm runtime start cancelled')
+  const token = randomBytes(32).toString('hex')
+  const opened = await createFmLoopbackGate({ token, upstreamPort: targetPort })
+  if (generation !== startGeneration || child !== proc) {
+    await opened.close()
+    throw new Error('fm runtime start cancelled')
+  }
   markSidecarProcessUsable(proc)
-  port = targetPort
+  gate = opened
+  launchToken = token
+  port = opened.port
 }
 
 /**
@@ -395,6 +422,7 @@ export function stop(): void {
   if (child && !child.killed) stopSidecarProcess(child)
   child = null
   port = null
+  closeGate()
   if (state !== 'unavailable') state = 'stopped'
   if (wasUp) auditLog('local.runtime.stop', { engine: 'apple-fm', reason: 'explicit' })
 }
@@ -409,7 +437,10 @@ export function prewarm(messages: Array<{ role: string; content: string }>): voi
   markActivity()
   void fetch(`http://127.0.0.1:${port}/v1/chat/completions`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: {
+      'content-type': 'application/json',
+      ...(launchToken ? { authorization: `Bearer ${launchToken}` } : {})
+    },
     body: JSON.stringify({ model: FM_SYSTEM_MODEL, messages, max_tokens: 1, stream: false }),
     signal: AbortSignal.timeout(PREWARM_TIMEOUT_MS)
   }).catch(() => {
