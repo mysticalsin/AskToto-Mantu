@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { TranscriptLine } from '@shared/ipc'
-import { ensureWhisperWorkerProfile } from './whisper-profile-admission'
+import { ensureWhisperWorkerProfile, packagedListenEngine } from './whisper-profile-admission'
 import { collapseRepeatedPhrase, isNonSpeechLine, repeatKey } from '@shared/transcript-filter'
 import { detectLanguage, detectLanguages } from '@shared/lang-id'
 import { resolveEnterpriseLiveProfile, type EnterpriseLiveProfile } from '@shared/enterprise-live-profile'
@@ -1068,6 +1068,11 @@ export function useListen(
       failAdmittedCapture(gate.error)
       return
     }
+    if (packagedListenEngine('whisper').engine !== 'whisper') {
+      console.warn('[listen] Whisper is not in this package; on-device speech stays not ready')
+      failAdmittedCapture('On-device speech is not ready.')
+      return
+    }
     console.warn(`[listen] ${failedEngine} failing repeatedly — switching to Whisper for the rest of this session`)
     if (!updateCaptureEngine(epoch, 'whisper')) return
     engineRef.current = 'whisper'
@@ -1461,7 +1466,7 @@ export function useListen(
           resolveEnterpriseLiveProfile(enterpriseLiveRef.current ?? {}),
           cloudSttProviderRef.current
         )
-        engine = startGate.engine
+        engine = packagedListenEngine(startGate.engine).engine
         if (!startGate.ok) {
           setState((s) => ({
             ...s,
@@ -1809,6 +1814,11 @@ export function useListen(
               if (!whisperGate.ok) {
                 console.warn('[listen] parakeet unavailable; CLOUD_ONLY blocks Whisper fallback')
                 failAdmittedCapture(whisperGate.error)
+                return
+              }
+              if (packagedListenEngine('whisper').engine !== 'whisper') {
+                console.warn('[listen] parakeet unavailable and Whisper is not in this package')
+                failAdmittedCapture('On-device speech is not ready.')
                 return
               }
               console.warn('[listen] parakeet unavailable, using whisper:', loaded.failed.message)

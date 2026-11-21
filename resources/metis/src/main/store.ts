@@ -494,6 +494,12 @@ function freshAsrEngineForThisDevice(): FreshAsrEngine {
   return _freshAsrEngine
 }
 
+/** Lean installs ship Parakeet via sherpa. The high-memory Whisper preference is a full-package choice. */
+function freshSetupAsrEngine(): FreshAsrEngine {
+  if (freshLeanSpeechAuthority.compiledPackageProfile === 'lean') return 'parakeet'
+  return freshAsrEngineForThisDevice()
+}
+
 /** Test-only: each disposable profile can model a different physical-memory class. */
 export function resetAsrHardwarePreferenceForTests(): void {
   _freshAsrEngine = null
@@ -635,7 +641,7 @@ export function getSettings(): Settings {
     !('asrEngine' in managed) &&
     !lockedKeys.includes('asrEngine')
   ) {
-    base.asrEngine = freshAsrEngineForThisDevice()
+    base.asrEngine = freshSetupAsrEngine()
   }
   // Task MI-5 (hardened — QA #9): publishBrainPages is EXPLICIT opt-in only (schema default false). It is
   // deliberately NEVER derived from `!encryptTranscripts`. Deriving it meant turning at-rest encryption
@@ -788,7 +794,7 @@ export function setSettings(patch: Partial<Settings>): Settings {
     !('asrEngine' in managed) &&
     !locked.includes('asrEngine')
   ) {
-    const derived = freshAsrEngineForThisDevice()
+    const derived = freshSetupAsrEngine()
     if (derived === 'whisper') next.asrEngine = derived
   }
   // Atomic write: a crash mid-write must not corrupt settings.json and wipe every setting + context doc.
