@@ -83,7 +83,7 @@ async function seedLegacyWindowsProfile(): Promise<Buffer> {
   const { writeSaved } = await import('./transcripts')
 
   setSettings({ recordingConsent: true, temperature: 0.42 })
-  setApiKey('openai', REAL_API_KEY)
+  setApiKey('dust', REAL_API_KEY)
   await writeSaved(meetingFile(), TRANSCRIPT_BODY, true)
   writeFileSync(
     join(userData, 'auth-session.bin'),
@@ -142,7 +142,7 @@ describe('windows keystore — an existing raw-key profile survives the flip to 
 
     expect(useFileBackend()).toBe(false) // the flip actually happened
     expect(getSettings().temperature).toBe(0.42)
-    expect(getApiKey('openai')).toBe(REAL_API_KEY)
+    expect(getApiKey('dust')).toBe(REAL_API_KEY)
     expect(readSavedFile(meetingFile())).toContain('We agreed to ship on Friday.')
   })
 
@@ -182,7 +182,7 @@ describe('windows keystore — an existing raw-key profile survives the flip to 
 
     // The session still works off the in-memory key — the failed migration must not be fatal.
     expect(getSettings().temperature).toBe(0.42)
-    expect(getApiKey('openai')).toBe(REAL_API_KEY)
+    expect(getApiKey('dust')).toBe(REAL_API_KEY)
     // ...and the on-disk key is untouched, so the NEXT launch can still read the profile and retry.
     expect(readFileSync(keyFile()).equals(rawKey)).toBe(true)
   })
@@ -191,7 +191,7 @@ describe('windows keystore — an existing raw-key profile survives the flip to 
     await seedLegacyWindowsProfile()
     const before = {
       settings: readFileSync(join(userData, 'settings.json')),
-      apiKey: readFileSync(join(userData, 'key-openai.bin')),
+      apiKey: readFileSync(join(userData, 'key-dust.bin')),
       meeting: readFileSync(meetingFile())
     }
 
@@ -199,11 +199,11 @@ describe('windows keystore — an existing raw-key profile survives the flip to 
     const { getApiKey, getSettings } = await import('./store')
     const { readSavedFile } = await import('./transcripts')
     getSettings()
-    getApiKey('openai')
+    getApiKey('dust')
     readSavedFile(meetingFile())
 
     expect(readFileSync(join(userData, 'settings.json'))).toEqual(before.settings)
-    expect(readFileSync(join(userData, 'key-openai.bin'))).toEqual(before.apiKey)
+    expect(readFileSync(join(userData, 'key-dust.bin'))).toEqual(before.apiKey)
     expect(readFileSync(meetingFile())).toEqual(before.meeting)
   })
 })
@@ -235,7 +235,7 @@ describe('windows keystore — fail-closed when DPAPI cannot unwrap the key', ()
   it('refuses a settings write and leaves the key + ciphertext untouched (different Windows account)', async () => {
     const wrapped = await seedThenWrap()
     const settingsBefore = readFileSync(join(userData, 'settings.json'))
-    const apiKeyBefore = readFileSync(join(userData, 'key-openai.bin'))
+    const apiKeyBefore = readFileSync(join(userData, 'key-dust.bin'))
 
     await boot({ packaged: true, forceLocalKeystore: false, dpapi: 'denied' })
     const { setSettings } = await import('./store')
@@ -245,7 +245,7 @@ describe('windows keystore — fail-closed when DPAPI cannot unwrap the key', ()
     )
     expect(readFileSync(keyFile())).toEqual(wrapped)
     expect(readFileSync(join(userData, 'settings.json'))).toEqual(settingsBefore)
-    expect(readFileSync(join(userData, 'key-openai.bin'))).toEqual(apiKeyBefore)
+    expect(readFileSync(join(userData, 'key-dust.bin'))).toEqual(apiKeyBefore)
   })
 
   it('names the Windows credential store in the error so the recovery UI can offer the escape hatch', async () => {
@@ -266,13 +266,13 @@ describe('windows keystore — fail-closed when DPAPI cannot unwrap the key', ()
 
   it('refuses to overwrite an existing provider key file it cannot read', async () => {
     await seedThenWrap()
-    const apiKeyBefore = readFileSync(join(userData, 'key-openai.bin'))
+    const apiKeyBefore = readFileSync(join(userData, 'key-dust.bin'))
 
     await boot({ packaged: true, forceLocalKeystore: false, dpapi: 'denied' })
     const { setApiKey } = await import('./store')
 
-    expect(() => setApiKey('openai', 'sk-replacement')).toThrow('Métis could not unlock the existing encrypted profile')
-    expect(readFileSync(join(userData, 'key-openai.bin'))).toEqual(apiKeyBefore)
+    expect(() => setApiKey('dust', 'sk-replacement')).toThrow('Métis could not unlock the existing encrypted profile')
+    expect(readFileSync(join(userData, 'key-dust.bin'))).toEqual(apiKeyBefore)
   })
 })
 
@@ -319,9 +319,9 @@ describe('windows keystore — the cases that must NOT change', () => {
     const { setSettings, setApiKey, getApiKey } = await import('./store')
 
     setSettings({ recordingConsent: true })
-    setApiKey('openai', REAL_API_KEY)
+    setApiKey('dust', REAL_API_KEY)
 
     expect(existsSync(keyFile())).toBe(false)
-    expect(getApiKey('openai')).toBe(REAL_API_KEY)
+    expect(getApiKey('dust')).toBe(REAL_API_KEY)
   })
 })

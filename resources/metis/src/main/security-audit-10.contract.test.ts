@@ -684,8 +684,13 @@ describe('AUDIT-10 extra — XSS / import / webhook', () => {
 
 describe('Q11 — account and credential hygiene in index.ts', () => {
   it('D9-1: pasting a non-empty Dust key takes the session off the OAuth refresh branch', () => {
-    const body = sliceBetween('ipcMain.handle(IPC.setApiKey', 'ipcMain.handle(IPC.restoreEmbeddedCloudflareKey')
-    expect(body).toMatch(/parsed\.provider === 'dust' && parsed\.key\.trim\(\)\)\s*retireDustOAuthSession\(\)/)
+    // The save handler lives in the company key IPC module.
+    const body = sliceBetween(
+      'ipcMain.handle(IPC.setApiKey',
+      'ipcMain.handle(IPC.restoreEmbeddedCloudflareKey',
+      ipcModuleSource('company-key-ipc')
+    )
+    expect(body).toMatch(/parsed\.provider === 'dust' && parsed\.key\.trim\(\)\)\s*deps\.retireDustOAuthSession\(\)/)
     expect(body.indexOf('setApiKey(parsed.provider, parsed.key)')).toBeLessThan(
       body.indexOf('retireDustOAuthSession()')
     )

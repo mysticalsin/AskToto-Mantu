@@ -29,7 +29,10 @@ import { clearOperatorSeat } from './operator-license-service'
 import { clearApiKey, clearDustRefreshToken, clearSonioxApiKey, getApiKey, getSettings, setSettings } from './store'
 
 /** Disconnect one provider: remove its key, its health and budget memory, and for Dust the whole credential pair. */
-export async function disconnectProvider(provider: ProviderId): Promise<{ dustRefreshRemoved: boolean }> {
+export async function disconnectProvider(
+  provider: ProviderId,
+  options: { quiet?: boolean } = {}
+): Promise<{ dustRefreshRemoved: boolean }> {
   // Read the seeded token BEFORE the key is cleared; a session imported from the user's own CLI is never cleaned.
   const seeded =
     provider === 'dust' ? seededDustTokenForDisconnect(getSettings().dustSessionOrigin, getApiKey('dust')) : ''
@@ -42,7 +45,7 @@ export async function disconnectProvider(provider: ProviderId): Promise<{ dustRe
     dustRefreshRemoved = retireDustOAuthSession()
     void clearSeededDustCliSession(seeded)
   }
-  auditLog('key.removed', { provider, ...(provider === 'dust' ? { dustRefreshRemoved } : {}) })
+  if (!options.quiet) auditLog('key.removed', { provider, ...(provider === 'dust' ? { dustRefreshRemoved } : {}) })
   return { dustRefreshRemoved }
 }
 

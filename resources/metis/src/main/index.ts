@@ -66,7 +66,6 @@ import {
   CommandSpeechFinishSchema,
   CommandSpeechCancelSchema,
   AskStartSchema,
-  SetApiKeyPayloadSchema,
   ClearApiKeyPayloadSchema,
   TestApiKeyPayloadSchema,
   McpTestConnectionPayloadSchema,
@@ -110,6 +109,7 @@ import {
   getEgressAllowlist,
   getEnvKeyProviders,
   getApiKey,
+  getCloudSttToken,
   setApiKey,
   testApiKey,
   hasApiKey,
@@ -602,7 +602,8 @@ import {
   promptCacheKey as makePromptCacheKey,
   resolveOperatorBaseUrl
 } from '@shared/operator'
-import { cloudflareConnectTarget } from './cloudflare-connect'
+import { registerCompanyKeyIpc } from './ipc/company-key-ipc'
+import { runCompanyKeySweep } from './company-key-sweep'
 import { loadVerifiedSkill, setModeSkillsOverlayRoot, skillLockHashForMode } from './mode-skills'
 import {
   operatorAskTransport,
@@ -930,7 +931,15 @@ import {
   type ProviderId,
   type ProviderDef
 } from '@shared/providers'
-import { allowCrossProviderFailover, askMetrics, gateWithOnDevice, pickPrimaryProvider, planAsk } from './ask-route'
+import {
+  allowCrossProviderFailover,
+  askMetrics,
+  gateWithOnDevice,
+  isCompanyAskRoute,
+  pickCompanyFailover,
+  pickPrimaryProvider,
+  planAsk
+} from './ask-route'
 import { HedgeRace, HEDGE_DELAY_MS, HEDGE_DELAY_SUGGEST_MS, canHedgePrimary, type HedgeLeg } from './llm/hedge'
 import { ThinkStripper } from './llm/think-strip'
 import { redactSecrets } from '@shared/redact'
@@ -949,11 +958,6 @@ import {
 import { createSpeakerIdentityWiring, speakerPolicyGates } from './lifecycle/speaker-identity-wiring'
 import { refineSavedSpeakerLabels } from './speaker-refine'
 import { freezeAsciiUserAgent } from './app-user-agent'
-import {
-  importEmbeddedCloudflareKey,
-  embeddedCloudflareKeyAvailable,
-  restoreEmbeddedCloudflareKey
-} from './embedded-cloudflare-key'
 
 /**
  * Builds the `refreshDustAuth` callback a Dust-routed stream/recap call hands to createStream — branches
@@ -2399,9 +2403,7 @@ function publicSettings(): PublicSettings {
     contentProtection: contentProtectionOn(),
     // Same rule for the stronger switch: the Privacy toggle must show what capture actually obeys.
     privateView: privateViewOn(),
-    // MQA-261: does a shipped key exist to fall back on? The renderer pairs this with
-    // hasKeys.cloudflare to decide whether to offer a restore — available AND not currently stored.
-    embeddedCloudflareKeyAvailable: embeddedCloudflareKeyAvailable(),
+    embeddedCloudflareKeyAvailable: false, // the company app restores no shipped key, so the card offers no restore
     providerReady,
     // gates screen-ask so shots never hit a non-vision model
     visionReady: providerReady && providerVisionReady(s.provider),
@@ -5902,13 +5904,6 @@ function registerIpc(): void {
     const serverUrl = urlLocked ? getSettings().licenseServerUrl || parsed.data.serverUrl : parsed.data.serverUrl
     return activateLicenseForRenderer(serverUrl, parsed.data.licenseKey)
   })
-  ipcMain.handle(IPC.cloudflareConnect, (e) => {
-    assertMainWindow(e)
-    const target = cloudflareConnectTarget(getSettings())
-    if (!target.ok) return target
-    void shell.openExternal(target.href)
-    return target
-  })
   // Read-only, local settings only — never touches the network. Mirrors metricsRead's pattern of
   // returning a safe empty/default shape (rather than throwing) when signed out.
   ipcMain.handle(IPC.licenseStatus, (e) => {
@@ -6018,41 +6013,16 @@ function registerIpc(): void {
   })
 
   // --- Provider API keys ---
-  ipcMain.handle(IPC.setApiKey, (e, payload: unknown) => {
-    assertMainWindow(e)
-    // Trust boundary is main, not the renderer — block persisting an attacker-supplied credential for an
-    // unauthenticated caller when auth is enforced. Return the current (unchanged) hasKeys map so the
-    // shape matches the normal success return exactly; no key is written.
-    if (!requireAuth()) return { hasKeys: hasKeysMap() }
-    const parsed = SetApiKeyPayloadSchema.parse(payload)
-    setApiKey(parsed.provider, parsed.key)
-    if (parsed.provider === 'dust' && parsed.key.trim()) retireDustOAuthSession() // a pasted key must outlive OAuth refresh
-    // MQA-003/MQA-004: the recorded "this key is broken" verdict was about the OLD credential. Clearing
-    // it here is what makes pasting a working key feel like it fixed the problem immediately, instead of
-    // the provider staying demoted and flagged until the cooldown happened to expire.
-    resetProviderHealth(parsed.provider)
-    resetHeadroom(parsed.provider) // the old key's remaining-budget snapshot is meaningless for a new key
-    // setApiKey() silently treats an empty/whitespace key as "clear the saved key" (store.ts) — audit the
-    // actual effect, not just the channel name, so a credential removal is never mislabeled as a set.
-    auditLog(parsed.key.trim() ? 'key.set' : 'key.removed', { provider: parsed.provider })
-    return { hasKeys: hasKeysMap() }
-  })
-
-  // MQA-261: put the shipped Cloudflare key back. Main-window-gated like every other credential write —
-  // the Intelligence window's reader preload must never reach a key mutation.
-  //
-  // resetProviderHealth is not incidental: the reason a user reaches for this is usually that asks started
-  // failing, and a recorded auth verdict against 'cloudflare' would otherwise keep the restored key
-  // demoted until it happened to succeed. Same pairing setApiKey and clearApiKey already use.
-  ipcMain.handle(IPC.restoreEmbeddedCloudflareKey, (e) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return { ok: false, error: 'Unlock Metis first.', hasKeys: hasKeysMap() }
-    const result = restoreEmbeddedCloudflareKey()
-    if (result.ok) {
-      resetProviderHealth('cloudflare')
-      resetHeadroom('cloudflare')
-    }
-    return { ...result, hasKeys: hasKeysMap() }
+  registerCompanyKeyIpc({
+    ipcMain,
+    assertMainWindow,
+    requireAuth,
+    hasKeysMap,
+    setApiKey,
+    retireDustOAuthSession,
+    resetProviderHealth,
+    resetHeadroom,
+    auditLog
   })
 
   ipcMain.handle(IPC.clearApiKey, async (e, payload: unknown) => {
@@ -6997,7 +6967,7 @@ function registerIpc(): void {
             meetingId: p.meetingId,
             captureId,
             managedProfile: legacyDirectTokenGated(settings),
-            cloudflareToken: readLegacyCloudflareToken(legacyDirectTokenGated(settings), () => getApiKey('cloudflare')),
+            cloudflareToken: readLegacyCloudflareToken(legacyDirectTokenGated(settings), getCloudSttToken),
             cloudflareBaseUrl: settings.cloudflareBaseUrl,
             cloudflareAccountId: settings.cloudflareAccountId,
             gatewayId: resolveCloudSttGatewayId(settings.cfAiGatewayId),
@@ -7414,8 +7384,8 @@ function registerIpc(): void {
           if (tried.includes(p)) return false
           // Dust is retrieval only. Never a general-chat failover unless this ask was pinned to Dust.
           if (isDustChatForbidden(p, req.providerOverride === 'dust')) return false
-          // No on-device model ships: the 'local' id is never a candidate.
-          if (p === 'local') return false
+          // No on-device model ships ('local' is never a candidate); a personal key never makes one a candidate.
+          if (p === 'local' || !isCompanyAskRoute(p, PROVIDERS[p].kind, operatorFundedProviders())) return false
           return (
             (!allowed || allowed.includes(p)) &&
             (PROVIDERS[p].kind === 'cli'
@@ -7442,21 +7412,14 @@ function registerIpc(): void {
         // is about to 429 (usage-headroom.ts). Fail-open — unknown headroom never demotes — and folded into
         // the `healthy` filter ONLY, so a budget-blocked provider is still reachable as the last resort below.
         const budgetBlocked = (p: ProviderId): boolean => s.resilience.budgetPreempt && isBudgetExhausted(p)
-        // OPERATOR.md order 2: the other connected CLI is next after last-clicked quota / rate limit.
-        const cliNext = workingCliOrder({
-          cliConnected: s.cliConnected,
-          lastClickedCli: s.lastClickedCli,
-          allowed
-        }).find((p) => eligible(p) && !isCoolingDown(p) && !budgetBlocked(p))
-        if (cliNext) return cliNext
-        const fundedNext = operatorFundedProviders().find(
-          (p) =>
-            p in PROVIDERS &&
-            eligible(p as ProviderId) &&
-            !isCoolingDown(p as ProviderId) &&
-            !budgetBlocked(p as ProviderId)
-        )
-        if (fundedNext) return fundedNext as ProviderId
+        // OPERATOR.md order 2: the other connected CLI is next after last-clicked quota / rate limit, then Operator.
+        const companyNext = pickCompanyFailover({
+          cliOrder: workingCliOrder({ cliConnected: s.cliConnected, lastClickedCli: s.lastClickedCli, allowed }),
+          funded: operatorFundedProviders(),
+          eligible,
+          usable: (p) => !isCoolingDown(p) && !budgetBlocked(p)
+        })
+        if (companyNext) return companyNext
         // MQA-003: prefer a provider whose credentials have NOT just been rejected and that has budget left.
         const healthy = order.find((p) => eligible(p) && !isCoolingDown(p) && !budgetBlocked(p))
         if (healthy) return healthy
@@ -8734,13 +8697,10 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
           void verifyCliSessions()
         }
       })
-      // Seed an optional installer-embedded Cloudflare proxy key, once per profile, so a fresh install of
-      // the default provider can answer with zero paste-a-key setup when the operator chose to embed one.
-      // See embedded-cloudflare-key.ts — a no-op when no bundle was packaged.
-      // M2-0518: the first-launch seed decrypts the bundle and writes the keystore, so it starts behind the first show;
-      // the renderer then re-reads settings, so a seeded provider shows as ready without a relaunch.
-      bootWork.run('importEmbeddedCloudflareKey', () => {
-        importEmbeddedCloudflareKey()
+      // Company upgrade: remove personal LLM keys and the old on-device models left by an earlier build. Idempotent,
+      // silent once nothing is left; the renderer re-reads settings because the stored-key flags may have changed.
+      bootWork.run('runCompanyKeySweep', async () => {
+        await runCompanyKeySweep()
         notifySettingsChanged()
       })
       {

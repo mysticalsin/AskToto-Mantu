@@ -34,6 +34,7 @@ import {
 } from '@shared/providers'
 import { DUST_EMPTY_AGENTS_ERROR } from '@shared/dust-validate'
 import { mainLog } from './logger'
+import { personalKeyAllowed } from './company-key-policy'
 import {
   KeychainKeyRecoveryError,
   decryptSecret,
@@ -230,10 +231,9 @@ export function getAdminLocalSpeechPackPolicy(): LocalSpeechPackPolicy | null {
   )
 }
 
-/** Providers whose key currently comes from an environment variable — for those, in-app 'Remove' is a
- *  no-op (the env still resolves), so the UI shows a 'set via environment variable' chip instead. */
+/** Providers whose key comes from an environment variable the app still honours (the UI shows a chip for them). */
 export function getEnvKeyProviders(): string[] {
-  const ids: string[] = PROVIDER_IDS.filter((p) => !!process.env[providerEnvironmentVariable(p)])
+  const ids: string[] = PROVIDER_IDS.filter((p) => personalKeyAllowed(p) && process.env[providerEnvironmentVariable(p)])
   if ((process.env.SONIOX_API_KEY || '').trim()) ids.push('soniox')
   return ids
 }
@@ -1121,14 +1121,17 @@ export function dustSelectedAgentVision(sId: string | undefined): boolean {
 }
 
 export function getApiKey(provider: ProviderId): string {
-  // Env-var keys bypass the cache — they're already an O(1) lookup and must stay live.
+  return personalKeyAllowed(provider) ? readStoredKey(provider) : '' // company app: no personal key, disk or env
+}
+export const getCloudSttToken = (): string => readStoredKey('cloudflare') // speech token; skips the LLM key policy
+function readStoredKey(provider: ProviderId): string {
+  // Env-var keys bypass the cache: O(1) and must stay live.
   const env = process.env[providerEnvironmentVariable(provider)]
   if (env) return env
 
   if (_apiKeyCache.has(provider)) return _apiKeyCache.get(provider)!
 
-  // Compute from disk (file read + AES decrypt). All paths below land on a single `key` assignment
-  // so we can cache the result regardless of which branch resolved it.
+  // Compute from disk (file read + AES decrypt); every branch lands on one `key` so the result is cached.
   let key = ''
   try {
     const buf = readFileSync(keyPath(provider))
@@ -1141,8 +1144,7 @@ export function getApiKey(provider: ProviderId): string {
         /* keep the plaintext file; key still works */
       }
     } else {
-      // ATKAES1 envelope, or a legacy keystore-only blob. A denied read is recorded as a typed refusal
-      // (credential-read-denial.ts) that testApiKey and callers can surface; it never carries the secret.
+      // ATKAES1 envelope or legacy keystore blob. A denied read is a typed refusal (credential-read-denial.ts), never the secret.
       const opened = openSealedCredential(buf, {
         marker: AES_KEY_MARKER,
         credential: 'provider-api-key',
@@ -1171,11 +1173,9 @@ export function hasApiKey(provider: ProviderId): boolean {
 }
 
 // ─── Dust OAuth refresh token — same encryption backend as setApiKey/getApiKey, current format only ───
-// No legacy-format migration here (plaintext / bare safeStorage blob): this secret never existed before
-// the native OAuth flow, so there is no old-format data on disk to migrate. Kept as its own tiny pair of
-// functions rather than widening setApiKey/getApiKey to a free-form key name — a refresh token is not a
-// provider API key (no ENV_VAR fallback, no PROVIDERS-keyed cache) and forcing it through that path would
-// have meant carrying the legacy-migration branches for a secret that can never have legacy data.
+// No legacy-format migration here: this secret never existed before the native OAuth flow, so no old-format
+// data exists. Its own tiny pair of functions, not a free-form key name in setApiKey/getApiKey: a refresh token
+// is not a provider API key (no ENV_VAR fallback, no PROVIDERS-keyed cache) and would drag in migration branches.
 const dustRefreshTokenPath = () => join(dir(), 'dust-refresh.bin')
 
 export function setDustRefreshToken(token: string): void {

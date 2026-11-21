@@ -30,6 +30,11 @@ import { installSpeechReadPolicy } from './__fixtures__/speech-read-policy'
 vi.mock('./opportunity-pass', () => ({ runOpportunityPass: async (_port: unknown, extraction: unknown) => extraction }))
 
 vi.mock('electron')
+// These scenarios drive the extraction walk through a keyed provider; the key policy has its own tests.
+vi.mock('../company-key-policy', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  personalKeyAllowed: () => true
+}))
 
 const createStreamMock = vi.hoisted(() => vi.fn())
 vi.mock('../llm', () => ({ createStream: createStreamMock }))

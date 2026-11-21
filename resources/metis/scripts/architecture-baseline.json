@@ -43,7 +43,7 @@
     "src/main/brain/store.ts": 1061,
     "src/main/cli.ts": 1681,
     "src/main/import-jobs.ts": 999,
-    "src/main/index.ts": 9299,
+    "src/main/index.ts": 9259,
     "src/main/store.ts": 1338,
     "src/main/transcripts.ts": 968,
     "src/renderer/src/App.tsx": 4453,
@@ -76,7 +76,6 @@
     "src/main/cli-installer.ts": 17,
     "src/main/cli.ts": 4,
     "src/main/dust-cli-chat.ts": 3,
-    "src/main/embedded-cloudflare-key.ts": 6,
     "src/main/features/export/export-destination.ts": 3,
     "src/main/ffmpeg-decoder.ts": 2,
     "src/main/graphify.ts": 17,
@@ -163,9 +162,8 @@
     "src/main/diagnostics-export.contract.test.ts": 7,
     "src/main/dust-cli-chat.test.ts": 1,
     "src/main/dust-oauth.test.ts": 1,
-    "src/main/embedded-cloudflare-account.contract.test.ts": 1,
-    "src/main/embedded-cloudflare-key-restore.contract.test.ts": 4,
-    "src/main/embedded-cloudflare-key.contract.test.ts": 2,
+    "src/main/embedded-cloudflare-key-restore.contract.test.ts": 2,
+    "src/main/embedded-cloudflare-key.contract.test.ts": 1,
     "src/main/erasure-completeness.contract.test.ts": 2,
     "src/main/exhaustion-routing.contract.test.ts": 1,
     "src/main/import-audio.test.ts": 1,
@@ -298,7 +296,7 @@
     "src/shared/reset-time.test.ts": 2
   },
   "FF-09": {
-    "src/main/index.ts": 100
+    "src/main/index.ts": 97
   },
   "FF-10": {
     "src/main/apple-speech.ts": 1,

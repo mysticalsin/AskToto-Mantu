@@ -17,6 +17,7 @@ import { composerAttachments } from './lib/composer-attachments'
 import { reportCardOutcomeAfterReceipt, reportDisplayReceiptWhenPainted } from './lib/display-receipt'
 import { lexicalDuplicateScore, SuggestionCardController } from './lib/duplicate-review'
 import { buildAskStart } from './lib/ask-start'
+import { submitApiKey } from './lib/submit-api-key'
 import { getActiveMode } from './lib/active-mode'
 import type { AnswerState, AskRequest } from './lib/ask-types'
 export { useQuietRelease } from './lib/quiet-release'
@@ -635,7 +636,7 @@ export function useSettings(): {
   }, [])
   const saveKey = useCallback(
     async (provider: ProviderId, k: string) => {
-      await window.toto.setApiKey(provider, k)
+      await submitApiKey(() => window.toto.setApiKey(provider, k))
       await refresh()
     },
     [refresh]

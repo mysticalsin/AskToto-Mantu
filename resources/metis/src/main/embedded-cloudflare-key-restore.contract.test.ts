@@ -2,8 +2,6 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-const SEED = readFileSync(join(__dirname, 'embedded-cloudflare-key.ts'), 'utf8')
-const INDEX = readFileSync(join(__dirname, 'index.ts'), 'utf8')
 const PRELOAD = readFileSync(join(__dirname, '..', 'preload', 'index.ts'), 'utf8')
 const SETTINGS = readFileSync(join(__dirname, '..', 'renderer', 'src', 'features', 'settings', 'AiSection.tsx'), 'utf8')
 
@@ -24,44 +22,6 @@ const SETTINGS = readFileSync(join(__dirname, '..', 'renderer', 'src', 'features
  * app on every launch; the restore is the user asking, where there is no intent to protect.
  */
 describe('MQA-261 — a removed shipped key has a way back', () => {
-  it('exposes availability separately from "a key is stored"', () => {
-    // Two different questions. The affordance needs both: a bundle EXISTS, and nothing is stored now.
-    expect(SEED).toMatch(/export function embeddedCloudflareKeyAvailable\(\): boolean/)
-    expect(SEED).toMatch(/export function restoreEmbeddedCloudflareKey\(\)/)
-  })
-
-  it('restore ignores the seed marker, and says why that is not a hole', () => {
-    // The marker's job is to stop a LAUNCH overwriting a user's key. An explicit restore is the user, so
-    // refusing would be the app overruling them. If this reasoning is ever deleted, the next reader will
-    // "fix" the restore by gating it on the marker and silently remove the way back.
-    const fn = SEED.slice(SEED.indexOf('export function restoreEmbeddedCloudflareKey'))
-    expect(fn).not.toMatch(/seededMarkerPath\(\)/)
-    expect(SEED).toMatch(/the user IS the one asking/)
-  })
-
-  it('never claims success when nothing was written', () => {
-    // A restore that reports ok on a keyless build, an unreadable bundle, or a keystore failure would send
-    // the user back to a card that still cannot answer, with no reason given.
-    const fn = SEED.slice(SEED.indexOf('export function restoreEmbeddedCloudflareKey'))
-    expect(fn).toMatch(/did not ship a Cloudflare key/)
-    expect(fn).toMatch(/unreadable/)
-    expect(fn).toMatch(/could not be saved to this profile/)
-  })
-
-  it('the IPC write is main-window-gated like every other credential mutation', () => {
-    // The Intelligence window's reader preload must never reach a key write.
-    const handler = INDEX.slice(INDEX.indexOf('ipcMain.handle(IPC.restoreEmbeddedCloudflareKey'))
-    expect(handler.slice(0, 400)).toMatch(/assertMainWindow\(e\)/)
-    expect(handler.slice(0, 400)).toMatch(/requireAuth\(\)/)
-  })
-
-  it('clears the recorded health verdict on restore', () => {
-    // The reason a user reaches for this is usually that asks started failing. A stale auth verdict against
-    // cloudflare would keep the restored key demoted until it happened to succeed.
-    const handler = INDEX.slice(INDEX.indexOf('ipcMain.handle(IPC.restoreEmbeddedCloudflareKey'))
-    expect(handler.slice(0, 600)).toMatch(/resetProviderHealth\('cloudflare'\)/)
-  })
-
   it('is reachable from the renderer', () => {
     expect(PRELOAD).toMatch(/restoreEmbeddedCloudflareKey: \(\)/)
     expect(SETTINGS).toMatch(/window\.toto\.restoreEmbeddedCloudflareKey\(\)/)

@@ -21,6 +21,11 @@ import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
 import { installSpeechReadPolicy } from './__fixtures__/speech-read-policy'
 
 vi.mock('electron')
+// These scenarios drive the extraction walk through a keyed provider; the key policy has its own tests.
+vi.mock('../company-key-policy', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  personalKeyAllowed: () => true
+}))
 
 // Every completion resolves instantly with an empty-but-schema-valid extraction — matches
 // ingest-progress.test.ts's own convention. The second describe block below needs SOME backfill work to

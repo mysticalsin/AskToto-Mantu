@@ -122,7 +122,6 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['store.ts::key-${provider}.bin', skip(CREDENTIAL)],
   ['store.ts::managed-config.json', store('managed-config.json')],
   ['store.ts::settings.json', store('settings.json')],
-  ['embedded-cloudflare-key.ts::key.json', skip(RESOURCE)],
   ['embedded-operator-enroll.ts::enroll.json', skip(RESOURCE)],
   ['license-lease-key.ts::pubkey.json', skip(RESOURCE)],
   ['operator-skill-key.ts::pubkey.json', skip(RESOURCE)],

@@ -81,7 +81,7 @@ function encryptedProxyKeyRoute(store: string, secrets: string): boolean {
     file.statements.find(
       (node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === name
     )?.body
-  const getter = functionBody(source, 'getApiKey')
+  const getter = functionBody(source, 'readStoredKey') // getApiKey is the policy gate over this reader
   const setter = functionBody(source, 'setApiKey')
   const lookup = functionBody(secretSource, 'providerEnvironmentVariable')
   if (
@@ -339,8 +339,6 @@ describe('Settings offers Cloudflare connect, not a paste happy path', () => {
     expect(settingsSource).toMatch(/data-cf-aig-connect/)
     expect(settingsSource).toMatch(/Log in to Cloudflare/)
     expect(settingsSource).toMatch(/id === 'cloudflare' \? connectCloudflare/)
-    expect(indexSource).toMatch(/cloudflareConnectTarget\(getSettings\(\)\)/)
-    expect(indexSource).toMatch(/shell\.openExternal\(target\.href\)/)
   })
 
   it('auto-opens Advanced for every provider that needs a URL, not just Custom by name', () => {
