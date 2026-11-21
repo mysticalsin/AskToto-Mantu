@@ -8,7 +8,7 @@
  */
 import { realpathSync, existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, isAbsolute, join, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 
 export const GIBIBYTE = 1024 ** 3
 export const MIN_FREE_BYTES = 6 * GIBIBYTE
@@ -127,30 +127,84 @@ export function assertLaunchPath(target, home = homedir()) {
   return absolute
 }
 
-const REAL_PROFILE_SEGMENTS = [
-  ['Library', 'Application Support'],
-  ['Library', 'Containers'],
-  ['Library', 'Group Containers'],
-  ['Library', 'Keychains'],
-  ['Library', 'CloudStorage'],
-  ['Documents'],
-  ['AppData', 'Roaming'],
-  ['AppData', 'Local']
+const PROFILE_SEQUENCES = [
+  ['library', 'application support'],
+  ['library', 'containers'],
+  ['library', 'group containers'],
+  ['library', 'keychains'],
+  ['library', 'cloudstorage'],
+  ['appdata', 'roaming'],
+  ['appdata', 'local'],
+  ['documents']
 ]
 
-export function assertIsolatedUserData(dir, tmpRoot, home = homedir()) {
-  const profile = resolve(dir)
-  const root = resolve(tmpRoot)
-  for (const segments of REAL_PROFILE_SEGMENTS) {
-    const banned = join(home, ...segments)
-    if (profile === banned || profile.startsWith(banned + sep)) {
-      throw stressError('STRESS_PROFILE', `user-data-dir ${profile} points at a real profile tree`)
-    }
+export function foldPath(target) {
+  return resolve(target).normalize('NFC').replace(/\\/g, '/').toLowerCase()
+}
+
+function existingAncestor(target) {
+  let current = resolve(target)
+  const missing = []
+  while (!existsSync(current)) {
+    missing.push(basename(current))
+    const parent = dirname(current)
+    if (parent === current) break
+    current = parent
   }
-  if (profile !== root && !profile.startsWith(root + sep)) {
+  let base = current
+  try {
+    if (existsSync(current)) base = realpathSync(current)
+  } catch {
+    base = current
+  }
+  return missing.reverse().reduce((dir, name) => join(dir, name), base)
+}
+
+export function pathHasProfileTree(target) {
+  const parts = foldPath(existingAncestor(target)).split('/').filter(Boolean)
+  return PROFILE_SEQUENCES.some((sequence) => {
+    for (let index = 0; index <= parts.length - sequence.length; index += 1) {
+      if (sequence.every((part, offset) => parts[index + offset] === part)) return true
+    }
+    return false
+  })
+}
+
+export function isUnderPath(child, parent) {
+  const foldedChild = foldPath(existingAncestor(child))
+  const foldedParent = foldPath(existingAncestor(parent)).replace(/\/$/, '')
+  return foldedChild === foldedParent || foldedChild.startsWith(`${foldedParent}/`)
+}
+
+/**
+ * Isolation does not trust HOME or TMPDIR text. The path is realpath'd when it
+ * exists, compared case-insensitively, and rejected when it lands in a profile
+ * tree no matter which home the environment claims.
+ */
+export function assertIsolatedUserData(dir, tmpRoot) {
+  const profile = existingAncestor(dir)
+  const root = existingAncestor(tmpRoot)
+  if (pathHasProfileTree(profile) || pathHasProfileTree(root)) {
+    throw stressError('STRESS_PROFILE', `user-data-dir ${profile} points at a real profile tree`)
+  }
+  if (!isUnderPath(profile, root)) {
     throw stressError('STRESS_PROFILE', `user-data-dir ${profile} is outside the isolated temp root ${root}`)
   }
   return profile
+}
+
+export function assertEvidenceDir(out, { tmpRoot, allow = [] } = {}) {
+  if (!out) return null
+  const roots = [tmpRoot, ...allow].filter((root) => typeof root === 'string' && root.length > 0)
+  if (!roots.some((root) => isUnderPath(out, root))) {
+    throw stressError('STRESS_PATH', `--out ${resolve(out)} must be under the temp directory or an allowlisted directory`)
+  }
+  return resolve(out)
+}
+
+export function assertVolumesFree(paths, readFree) {
+  for (const path of paths) assertFreeBytes(readFree(path))
+  return true
 }
 
 export function assertPositivePid(pid) {
@@ -261,13 +315,21 @@ export function scrubEnv(parent) {
     if (typeof value !== 'string') continue
     if (SECRET_KEY.test(key)) continue
     if (SECRET_PREFIXES.some((prefix) => key.startsWith(prefix))) continue
-    if (key === 'ELECTRON_RUN_AS_NODE') continue
+    if (key === 'ELECTRON_RUN_AS_NODE' || key === 'NODE_OPTIONS') continue
     env[key] = value
   }
   delete env.ASKTOTO_REQUIRE_AUTH
   delete env.ASKTOTO_ALLOW_NO_SSO
   delete env.ASKTOTO_MAC_KEYCHAIN_KEY
+  delete env.NODE_OPTIONS
   return env
+}
+
+export function scrubLogText(text) {
+  return String(text)
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[redacted-email]')
+    .replace(/\b(?:sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,})\b/g, '[redacted-secret]')
+    .replace(/(api[_-]?key|token|secret|password|authorization)\s*[:=]\s*\S+/gi, '$1=[redacted]')
 }
 
 export function isMetisAppCommand(command) {
@@ -327,7 +389,11 @@ export function parseLsofRemoteEndpoints(text) {
 }
 
 export function isLoopbackHost(host) {
-  return host === '127.0.0.1' || host === '::1' || host === 'localhost'
+  const bare = String(host || '').replace(/^\[|\]$/g, '').toLowerCase()
+  if (bare === '::1' || bare === 'localhost') return true
+  if (bare.startsWith('::ffff:')) return isLoopbackHost(bare.slice('::ffff:'.length))
+  const parts = bare.split('.')
+  return parts.length === 4 && parts[0] === '127' && parts.every((part) => /^\d+$/.test(part) && Number(part) <= 255)
 }
 
 export function assertLoopbackOnly(text) {
@@ -404,6 +470,17 @@ export async function runWithForgeTimeout(start, { timeoutMs, attempts = 2 } = {
     } catch (error) {
       clearTimeout(timer)
       last = error
+      const settled = await Promise.race([
+        work.then(() => 'settled', () => 'settled'),
+        new Promise((resolve) => setTimeout(() => resolve('pending'), timeoutMs))
+      ])
+      if (settled === 'pending') {
+        return {
+          outcome: 'infra-error',
+          attempt,
+          error: stressError('STRESS_TIMEOUT', 'previous attempt still running; retry refused')
+        }
+      }
       if (error?.code !== 'STRESS_TIMEOUT') return { outcome: 'error', attempt, error }
       if (attempt === attempts) return { outcome: 'infra-error', attempt, error }
     }

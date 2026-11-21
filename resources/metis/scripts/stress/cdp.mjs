@@ -86,7 +86,26 @@ function once(socket, event, timeoutMs) {
   })
 }
 
-export async function connectCdp(port, { timeoutMs = 15_000, fetchImpl = globalThis.fetch, Socket = globalThis.WebSocket } = {}) {
+export function assertListenerOwned(port, listenerPids, ownedPids) {
+  const allowed = ownedPids instanceof Set ? ownedPids : new Set(ownedPids || [])
+  if (!listenerPids || listenerPids.length === 0) {
+    throw stressError('STRESS_PORT', `port ${port} is not held by the launched app`)
+  }
+  const foreign = listenerPids.filter((pid) => !allowed.has(pid))
+  if (foreign.length > 0) {
+    throw stressError('STRESS_PORT', `port ${port} is held by pid ${foreign.join(', ')}; refusing to attach`)
+  }
+}
+
+export function assertPortFree(listenerPids, port) {
+  if (listenerPids?.length) {
+    throw stressError('STRESS_PORT', `port ${port} is already in use by pid ${listenerPids.join(', ')}`)
+  }
+}
+
+export async function connectCdp(port, { timeoutMs = 15_000, fetchImpl = globalThis.fetch, Socket = globalThis.WebSocket, listenerPids, ownedPids } = {}) {
+  if (!ownedPids) throw stressError('STRESS_PORT', 'CDP attach requires the launched pid set')
+  assertListenerOwned(port, listenerPids, ownedPids)
   const listResponse = await fetchImpl(`http://127.0.0.1:${port}/json/list`)
   if (!listResponse.ok) throw stressError('STRESS_CDP', `CDP list returned ${listResponse.status}`)
   const targets = await listResponse.json()
@@ -139,6 +158,8 @@ export async function captureScreenshot(session) {
 }
 
 export async function readHeap(session) {
+  await session.send('HeapProfiler.enable').catch(() => {})
+  await session.send('HeapProfiler.collectGarbage').catch(() => {})
   await session.send('Runtime.enable').catch(() => {})
   const evaluated = await session.send('Runtime.evaluate', {
     expression: heapExpression(),

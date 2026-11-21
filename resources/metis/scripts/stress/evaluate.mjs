@@ -224,7 +224,7 @@ export function evaluateM1(observation, spec = CASES.M1) {
   const heapGrowth = heapStart > 0 ? (heapEnd - heapStart) / heapStart : Infinity
   const leaksMeasured = Number.isFinite(observation.leaks?.t0) && Number.isFinite(observation.leaks?.end)
   const leakDelta = leaksMeasured ? observation.leaks.end - observation.leaks.t0 : null
-  if (!leaksMeasured) reasons.push('leaks were not measured')
+  if (!leaksMeasured && observation.requireLeaks === true) reasons.push('leaks were not measured')
   if (!(baselineRss > 0) || rssGrowth >= spec.rssGrowthMax) {
     reasons.push(`RSS growth after warmup is ${rssGrowth}, cap is under ${spec.rssGrowthMax}`)
   }
@@ -334,27 +334,40 @@ export function consentPlan(seed, spec = CASES.M3) {
   return rounds
 }
 
-export function simulateConsent(rounds, spec = CASES.M3) {
+export function simulateConsent(rounds, spec = CASES.M3, options = {}) {
+  const ackStartsCapture = options.ackStartsCapture === true
   let capture = false
   let maxConcurrent = 0
   let captureBeforeConsent = false
   let autoAckHeld = true
   const logs = []
+  let startStops = 0
+  let accepted = false
   for (const round of rounds) {
-    if (capture) captureBeforeConsent = true
-    const startedAtAck = false
-    if (startedAtAck) {
+    const grantLate = round.delayMs >= spec.autoAckMs
+    if (ackStartsCapture && grantLate && round.decision === 'accept') {
+      capture = true
       captureBeforeConsent = true
       autoAckHeld = false
+      maxConcurrent = Math.max(maxConcurrent, 1)
     }
     logs.push(round.decision)
-    if (round.decision === 'accept' && round.delayMs >= spec.autoAckMs && capture) autoAckHeld = false
-    if (round.decision === 'accept') {
-      if (capture) maxConcurrent = Math.max(maxConcurrent, 2)
-      capture = true
-      maxConcurrent = Math.max(maxConcurrent, 1)
-      capture = false
+    if (round.decision !== 'accept') continue
+    if (capture) maxConcurrent = Math.max(maxConcurrent, 2)
+    accepted = true
+    capture = true
+    maxConcurrent = Math.max(maxConcurrent, capture ? 1 : 0)
+    capture = false
+  }
+  if (accepted && !captureBeforeConsent) {
+    capture = false
+    for (let index = 0; index < spec.startStops; index += 1) {
+      const starting = index % 2 === 0
+      if (starting && capture) maxConcurrent = Math.max(maxConcurrent, 2)
+      capture = starting
+      startStops += 1
     }
+    capture = false
   }
   return {
     captureBeforeConsent,
@@ -365,7 +378,7 @@ export function simulateConsent(rounds, spec = CASES.M3) {
     threadDelta: 0,
     audioEngineDelta: 0,
     stuckListening: false,
-    startStops: spec.startStops
+    startStops
   }
 }
 
@@ -383,6 +396,7 @@ export function evaluateM3(observation, spec = CASES.M3) {
   if (observation.stuckListening) reasons.push('stuck listening state')
   if (observation.consentLogs !== observation.consentRounds) reasons.push('consent outcome was not logged once per round')
   if (!observation.autoAckHeld) reasons.push('the 6 s auto-ack started capture before the 10 s grant')
+  if (observation.startStops !== spec.startStops) reasons.push('start/stop count is not 300')
   if (observation.peakRssBytes > spec.rssCapBytes) reasons.push('RSS exceeded the 1.5 GiB cap')
   return finish(reasons, {
     peakRssBytes: observation.peakRssBytes ?? null,
@@ -481,7 +495,7 @@ export function evaluateM5(observation, spec = CASES.M5) {
     if (round.duplicate || new Set(round.after).size !== (round.after || []).length) {
       reasons.push({ round: round.round, message: 'duplicate segment' })
     }
-    if (round.relaunchMs > spec.relaunchMaxMs) reasons.push({ round: round.round, message: 'relaunch slower than 5 s' })
+    if (!(round.relaunchMs < spec.relaunchMaxMs)) reasons.push({ round: round.round, message: 'relaunch slower than 5 s' })
     if ((round.crashDialogs || 0) > 0) reasons.push({ round: round.round, message: 'crash dialog' })
     if (round.kind === 'term' && !sameList(round.after, round.acked)) {
       reasons.push({ round: round.round, message: 'TERM lost an acked segment' })

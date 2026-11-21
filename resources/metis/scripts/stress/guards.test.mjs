@@ -28,10 +28,12 @@ import {
   scrubEnv,
   signalOwned
 } from './guards.mjs'
-import { buildChildEnv, launchArgs, parseTopSample } from './launch.mjs'
+import { alignEnergy, buildChildEnv, canDeleteProfile, lsofNetworkArgs, launchArgs, parseTopSample, signalsForStop, sumRss } from './launch.mjs'
+import { assertListenerOwned, assertPortFree } from './cdp.mjs'
 import { assertExpressionSafe, clickLabelExpression, pageProbeExpression, saveDraftExpression } from './cdp.mjs'
 import { SHORT_SOAK_DEFAULT_MS, main, parseArgs, wallFor } from './run.mjs'
 import { CASES } from './evaluate.mjs'
+import { assertEvidenceDir, scrubLogText } from './guards.mjs'
 import {
   assertNoUnmeasuredPass,
   countMeasuredPasses,
@@ -223,9 +225,9 @@ test('a timeout is retried once and then becomes an infrastructure error', async
     },
     { timeoutMs: 20 }
   )
-  assert.equal(calls, 2)
+  assert.equal(calls, 1)
   assert.equal(outcome.outcome, 'infra-error')
-  assert.equal(outcome.attempt, 2)
+  assert.match(outcome.error.message, /retry refused/)
   assert.equal(outcome.error.code, 'STRESS_TIMEOUT')
 })
 
@@ -242,9 +244,13 @@ test('a non-timeout error is not retried and a second attempt can succeed', asyn
   assert.equal(once.outcome, 'error')
   let attempts = 0
   const recovered = await runWithForgeTimeout(
-    ({ attempt }) => {
+    ({ attempt, signal }) => {
       attempts = attempt
-      if (attempt === 1) return new Promise(() => {})
+      if (attempt === 1) {
+        return new Promise((resolve, reject) => {
+          signal.addEventListener('abort', () => reject(Object.assign(new Error('timed out'), { code: 'STRESS_TIMEOUT' })))
+        })
+      }
       return 'ok'
     },
     { timeoutMs: 20 }
@@ -257,14 +263,17 @@ test('a non-timeout error is not retried and a second attempt can succeed', asyn
 test('dry-run writes results for M1 through M8 without launching', async () => {
   const out = mkdtempSync(join(tmpdir(), 'metis-stress-dry-'))
   try {
-    const code = await main(['--dry-run', '--out', out, '--port', '9461'], { freeBytes: 8 * GIBIBYTE, log() {} })
-    assert.equal(code, 0)
+    const lines = []
+    const code = await main(['--dry-run', '--out', out, '--port', '9461'], { freeBytes: 8 * GIBIBYTE, log: (line) => lines.push(line) })
+    assert.equal(code, 4)
+    assert.equal(lines.includes('DRY-RUN: NOT MEASURED'), true)
     const { readFileSync } = await import('node:fs')
     const report = JSON.parse(readFileSync(join(out, 'results.json'), 'utf8'))
     assert.equal(report.mode, 'dry-run')
     assert.equal(report.measured, false)
     assert.deepEqual(report.scenarios.map((scenario) => scenario.id), ['M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8'])
-    assert.equal(report.scenarios.every((scenario) => scenario.status === 'DRY_RUN'), true)
+    assert.equal(report.scenarios.every((scenario) => scenario.status === 'not_measured'), true)
+    assert.equal(JSON.stringify(report).includes('PASS'), false)
     assert.equal(report.scenarios.some((scenario) => scenario.status === 'pass'), false)
     assert.equal(countMeasuredPasses(report.scenarios), 0)
     const summary = readFileSync(join(out, 'SUMMARY.md'), 'utf8')
@@ -293,11 +302,13 @@ test('the CLI refuses a reserved port and a forbidden app path before launch', a
 
 test('a measured:false case cannot produce pass', () => {
   assert.notEqual(publishStatus({ measured: false, dryRun: true, evaluatorStatus: 'pass' }), 'pass')
-  assert.equal(publishStatus({ measured: false, dryRun: true, evaluatorStatus: 'pass' }), 'DRY_RUN')
-  assert.equal(publishStatus({ measured: false, dryRun: false, evaluatorStatus: 'pass' }), 'NOT_MEASURED')
-  assert.equal(publishStatus({ measured: false, dryRun: true, evaluatorStatus: 'fail' }), 'DRY_RUN')
+  assert.equal(publishStatus({ measured: false, dryRun: true, evaluatorStatus: 'pass' }), 'not_measured')
+  assert.equal(publishStatus({ measured: false, dryRun: false, evaluatorStatus: 'pass' }), 'not_measured')
+  assert.equal(publishStatus({ measured: true, network: true, evaluatorStatus: 'fail' }), 'infra-error')
   assert.equal(publishStatus({ measured: true, blocked: true, evaluatorStatus: 'pass' }), 'blocked')
-  assert.equal(publishStatus({ measured: true, shortSoak: true, evaluatorStatus: 'pass' }), 'NOT_MEASURED')
+  assert.equal(publishStatus({ measured: true, shortSoak: true, evaluatorStatus: 'pass' }), 'M1-partial')
+  assert.equal(publishStatus({ measured: true, substitute: true, evaluatorStatus: 'pass' }), 'SUBSTITUTE-PASS')
+  assert.equal(publishStatus({ measured: true, substitute: true, evaluatorStatus: 'fail' }), 'SUBSTITUTE-FAIL')
   assert.equal(publishStatus({ measured: true, evaluatorStatus: 'pass' }), 'pass')
   assert.throws(() => assertNoUnmeasuredPass([{ id: 'M1', measured: false, status: 'pass' }]), /cannot be pass|unmeasured/)
   assert.equal(countMeasuredPasses([{ id: 'M1', measured: false, status: 'pass', m1Complete: false }]), 0)
@@ -309,7 +320,7 @@ test('a measured:false case cannot produce pass', () => {
     scenarios: [{ id: 'M1', status: 'pass', measured: false, metrics: {} }]
   })
   assert.equal(summary.includes('| PASS |'), false)
-  assert.equal(summary.includes('NOT_MEASURED'), true)
+  assert.equal(summary.includes('not_measured'), true)
   assert.equal(summary.includes('Measured passes: 0'), true)
   const out = mkdtempSync(join(tmpdir(), 'metis-stress-refuse-'))
   try {
@@ -341,11 +352,11 @@ test('--cases runs one case and --short-soak is not M1-complete', async () => {
   const out = mkdtempSync(join(tmpdir(), 'metis-stress-short-'))
   try {
     const code = await main(['--dry-run', '--cases', 'M1', '--short-soak', '--out', out], { freeBytes: 8 * GIBIBYTE, log() {} })
-    assert.equal(code, 0)
+    assert.equal(code, 4)
     const { readFileSync } = await import('node:fs')
     const report = JSON.parse(readFileSync(join(out, 'results.json'), 'utf8'))
     assert.deepEqual(report.scenarios.map((scenario) => scenario.id), ['M1'])
-    assert.equal(report.scenarios[0].status, 'DRY_RUN')
+    assert.equal(report.scenarios[0].status, 'not_measured')
     assert.equal(report.scenarios[0].measured, false)
     assert.equal(report.scenarios[0].m1Complete, false)
     assert.equal(report.scenarios[0].status === 'pass', false)
@@ -358,4 +369,25 @@ test('--cases runs one case and --short-soak is not M1-complete', async () => {
   } finally {
     rmSync(out, { recursive: true, force: true })
   }
+})
+
+test('port, lsof, log, out dir, rss and stop guards', () => {
+  assert.throws(() => assertPortFree([99], 9461), /already in use/)
+  assert.throws(() => assertListenerOwned(9461, [50], [42]), /refusing to attach/)
+  assert.doesNotThrow(() => assertListenerOwned(9461, [42], [42, 43]))
+  assert.deepEqual(lsofNetworkArgs(42), ['-a', '-nP', '-i', '-p', '42'])
+  assert.equal(scrubLogText('mail me at a@b.co token=secret sk-abcdefghij').includes('a@b.co'), false)
+  assert.equal(buildChildEnv({ NODE_OPTIONS: '--require /tmp/x', PATH: '/usr/bin' }, { userData: '/tmp/u', tmp: '/tmp/t' }).NODE_OPTIONS, undefined)
+  assert.throws(() => assertEvidenceDir('/Users/tony/Documents/out', { tmpRoot: '/tmp' }), /temp directory/)
+  assert.equal(sumRss(1, [{ pid: 1, ppid: 0, rssBytes: 10 }, { pid: 2, ppid: 1, rssBytes: 5 }]).rssBytes, 15)
+  const aligned = alignEnergy([{ tMs: 5000, cpuPercent: 9 }], [{ atMs: 0, cpuPercent: 50, energyImpact: 1 }, { atMs: 5000, cpuPercent: 1, energyImpact: 2 }])
+  assert.equal(aligned[0].cpuPercent, 1)
+  const signals = signalsForStop({
+    snapshot: { pid: 7, command: '/tmp/Metis', fromHandle: true },
+    lookup: () => null,
+    trackedChildren: [{ pid: 8, command: 'helper' }],
+    handleAlive: true
+  })
+  assert.equal(signals.some((step) => step.pid === 7), true)
+  assert.equal(canDeleteProfile({ handleAlive: true, stopError: null }), false)
 })

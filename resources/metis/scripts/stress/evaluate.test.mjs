@@ -16,6 +16,7 @@ import {
   evaluateM8,
   failureRounds,
   quitPlan,
+  simulateConsent,
   synthesizeCase
 } from './evaluate.mjs'
 
@@ -83,6 +84,12 @@ test('synthetic observations pass and breached thresholds fail', () => {
   const early = synthesizeCase('M3', 'seed')
   early.captureBeforeConsent = true
   assert.match(evaluateM3(early).reasons.join('\n'), /before consent/)
+  const acked = simulateConsent(consentPlan('seed'), CASES.M3, { ackStartsCapture: true })
+  assert.equal(evaluateM3({ ...acked, peakRssBytes: 1 }).ok, false)
+
+  const exact = synthesizeCase('M5', 'seed')
+  exact.rounds[0].relaunchMs = 5000
+  assert.equal(evaluateM5(exact).ok, false)
 
   const slow = synthesizeCase('M4', 'seed')
   slow.openMs10k = 3000

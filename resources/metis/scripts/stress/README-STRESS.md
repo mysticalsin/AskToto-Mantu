@@ -61,10 +61,14 @@ node scripts/stress/run.mjs --dry-run --out "$TMPDIR/metis-stress-dry-run"
 - Each case has the pack wall-clock cap. A timeout is retried once. The second timeout is recorded as `infra-error`.
 - A non-loopback socket sampled from the launched pid aborts that case.
 - M1 is a live soak of the full 2 h 15 min cap. `--cases M1` runs that soak on its own. `--short-soak` bounds a smoke (default 10 minutes) and labels it not M1-complete. M8 is scored from idle samples taken during M1. Live M2 through M7 stay `blocked` with the reason when the product surface cannot be confirmed without an OS permission grant, a provider call, or a database read.
-- A dry-run or any case with `measured: false` is `DRY_RUN` or `NOT_MEASURED`. The summary's measured-pass count ignores those rows. A live block stays `BLOCKED`.
+- A dry-run prints `DRY-RUN: NOT MEASURED` and exits 4. Its rows are `not_measured`. The summary never counts them as passes. Exit 0 is only a live measured pass. Exit 1 is a product fail. Exit 2 is a guard or infrastructure error, including a harness network abort. Exit 3 is blocked with no product fail.
+- The packaged app's electron-log file still goes to `~/Library/Logs/asktoto` on macOS. The app has no switch to move that file. The harness does not read it. Stdout and stderr are saved in the evidence directory after secrets and email addresses are removed.
+- `--app` must be a copy outside `/Applications`, `~/Developer/Metis*` and `~/dev/*`. The first Gatekeeper dialog, if the copy is quarantined, is the operator's to dismiss. The harness does not bypass it. A native TCC prompt is not visible to CDP. M1 is M1-partial: a draft-write soak, not a full capture meeting. `--use-mock-keychain` is passed on every launch. `leaks`, `footprint` and `sample` run only with `--devtools-ok`, after the operator has confirmed Developer Tools access, so they do not raise an authorization prompt.
+- Live M2, M3, M5, M6 and M7 are blocked before the app starts. `--substitute` runs those cases in Node and labels them `SUBSTITUTE-PASS` or `SUBSTITUTE-FAIL`. M4 launches and feeds a synthetic transcript with `saveDraftTranscript` into the isolated profile. M8 is derived from M1 in the same run.
+- `--out` must be under the temp directory or a directory passed with `--out-allow`. A live run requires `--app-commit <sha>` for the app that was built. That value is `sourceCommit`. The harness checkout is `harnessCommit`.
 
 ## Evidence
 
 `$OUT/results.json` has one entry per case: `pass` only for a measured live case, otherwise `DRY_RUN`, `NOT_MEASURED`, `fail`, `infra-error`, or `blocked`. `$OUT/SUMMARY.md` counts measured passes only. Each `$OUT/<case>/` directory holds `metrics.csv`, `handles.csv`, `footprint`, `leaks`, `app-log-excerpt.txt`, `RESULT.md`, `screenshots/` and `SHA256SUMS`.
 
-Exit 0 means every selected case passed. Exit 1 means a fail or a blocked case. Exit 2 means a guard refusal or an infrastructure error.
+Exit 0 means every selected live case passed. Exit 1 is a product fail. Exit 2 is a guard or infrastructure error. Exit 3 is blocked and nothing failed. Exit 4 is a dry-run or a run with nothing measured.

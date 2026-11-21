@@ -66,7 +66,11 @@ export function launchArgs({ userData, port, wavPath, argsApp }) {
     `--user-data-dir=${userData}`,
     `--remote-debugging-port=${port}`,
     '--remote-debugging-address=127.0.0.1',
-    '--use-fake-device-for-media-stream'
+    '--use-fake-device-for-media-stream',
+    '--use-mock-keychain',
+    '--proxy-server=http://127.0.0.1:9',
+    '--proxy-bypass-list=<-loopback>',
+    '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost'
   ]
   if (wavPath) args.push(`--use-file-for-fake-audio-capture=${wavPath}`)
   if (argsApp) args.push(argsApp)
@@ -86,14 +90,20 @@ export function buildChildEnv(parent, { userData, tmp }) {
 }
 
 export function createIsolatedProfile(tmpRoot = tmpdir(), prefix = 'metis-stress-') {
-  const root = mkdtempSync(join(tmpRoot, prefix))
-  assertIsolatedUserData(root, tmpRoot)
-  const userData = join(root, 'user-data')
-  const tmp = join(root, 'tmp')
-  mkdirSync(userData, { recursive: true })
-  mkdirSync(tmp, { recursive: true })
-  assertIsolatedUserData(userData, tmpRoot)
-  return { root, userData, tmp, tmpRoot }
+  const base = assertIsolatedUserData(tmpRoot, tmpRoot)
+  const root = mkdtempSync(join(base, prefix))
+  try {
+    assertIsolatedUserData(root, base)
+    const userData = join(root, 'user-data')
+    const tmp = join(root, 'tmp')
+    mkdirSync(userData, { recursive: true })
+    mkdirSync(tmp, { recursive: true })
+    assertIsolatedUserData(userData, base)
+    return { root, userData, tmp, tmpRoot: base }
+  } catch (error) {
+    rmSync(root, { recursive: true, force: true })
+    throw error
+  }
 }
 
 export function deleteIsolatedProfile(profile) {
@@ -145,41 +155,32 @@ export function directChildren(root, exec = execFileSync) {
   }
 }
 
-export async function stopLaunched(snapshot, owned, { kill, listChildren, lookup, sleep, isAlive }) {
-  const children = listChildren(snapshot.pid)
-  const expected = new Map([[snapshot.pid, snapshot.command]])
-  for (const child of children) expected.set(child.pid, child.command)
-  const plan = planStop(
-    snapshot.pid,
-    owned,
-    children.map((child) => child.pid)
-  )
-  for (const step of plan) {
-    const current = lookup(step.pid)
-    if (!current) continue
-    const recorded = expected.get(step.pid)
-    if (!recorded) continue
-    try {
-      assertSameCommand({ pid: step.pid, command: recorded }, current)
-    } catch (error) {
-      if (step.pid === snapshot.pid) throw error
+export async function stopLaunched(snapshot, owned, deps) {
+  const listed = deps.listChildren?.(snapshot.pid) || []
+  const tracked = [...(deps.trackedChildren || []), ...listed]
+  for (const child of tracked) {
+    if (!owned.has(child.pid)) owned.noteChild(snapshot.pid, child.pid)
+  }
+  const signals = signalsForStop({
+    snapshot,
+    lookup: deps.lookup,
+    trackedChildren: tracked,
+    handleAlive: deps.handleAlive?.() === true
+  })
+  for (const step of signals) {
+    if (step.signal === 'SIGKILL' && step.pid === snapshot.pid && deps.handleAlive && !deps.handleAlive() && !deps.lookup(snapshot.pid)) {
       continue
     }
-    if (step.onlyIfParent) {
-      const parent = lookup(step.onlyIfParent)
-      if (!parent || parent.command !== snapshot.command) continue
-    }
-    if (step.signal === 'SIGKILL' && isAlive && !isAlive(step.pid)) continue
-    signalOwned(step.pid, step.signal, owned, kill)
+    signalOwned(step.pid, step.signal, owned, deps.kill)
     if (step.waitMs) {
       const deadline = Date.now() + step.waitMs
       while (Date.now() < deadline) {
-        if (isAlive && !isAlive(step.pid)) break
-        await sleep(200)
+        if (deps.handleAlive && !deps.handleAlive()) break
+        await deps.sleep(200)
       }
     }
   }
-  return plan
+  return signals
 }
 
 export function sampleProcess(pid, exec = execFileSync) {
@@ -217,15 +218,116 @@ export function parseTopSample(text, pid) {
   return rows
 }
 
+export function lsofNetworkArgs(pid) {
+  return ['-a', '-nP', '-i', '-p', String(pid)]
+}
+
+export function lsofListenArgs(port) {
+  return ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN']
+}
+
+export function lsofLinesForPid(text, pid) {
+  return String(text)
+    .split(/\r?\n/)
+    .filter((line) => Number(line.trim().split(/\s+/)[1]) === pid)
+    .join('\n')
+}
+
+export function parseListenPids(text) {
+  const pids = []
+  for (const line of String(text).split(/\r?\n/)) {
+    if (!/\(LISTEN\)/.test(line)) continue
+    const pid = Number(line.trim().split(/\s+/)[1])
+    if (Number.isInteger(pid) && pid > 0) pids.push(pid)
+  }
+  return pids
+}
+
 export function sampleEndpoints(pid, exec = execFileSync) {
-  assertArgvAllowed(['lsof', '-nP', '-i', '-p', String(pid)])
+  const args = lsofNetworkArgs(pid)
+  assertArgvAllowed(['lsof', ...args])
+  let stdout = ''
   try {
-    const stdout = exec('lsof', ['-nP', '-i', '-p', String(pid)], { encoding: 'utf8', timeout: 5_000 })
-    assertLoopbackOnly(stdout)
-    return parseLsofRemoteEndpoints(stdout)
+    stdout = exec('lsof', args, { encoding: 'utf8', timeout: 5_000 })
   } catch (error) {
     if (error?.code === 'STRESS_NETWORK') throw error
-    return []
+    const failure = stressError('STRESS_SAMPLE', `lsof failed for pid ${pid}`)
+    failure.cause = error
+    throw failure
+  }
+  const owned = lsofLinesForPid(stdout, pid)
+  assertLoopbackOnly(owned)
+  return parseLsofRemoteEndpoints(owned)
+}
+
+export function sumRss(root, rows) {
+  const main = rows.find((row) => row.pid === root)
+  const helpers = rows.filter((row) => row.ppid === root)
+  const helperRssBytes = helpers.reduce((sum, row) => sum + (row.rssBytes || 0), 0)
+  return { rssBytes: (main?.rssBytes || 0) + helperRssBytes, helperRssBytes }
+}
+
+export function alignEnergy(samples, rows) {
+  const usable = (rows || []).slice(1)
+  return (samples || []).map((sample) => {
+    let nearest = null
+    for (const row of usable) {
+      const delta = Math.abs((row.atMs || 0) - (sample.tMs || 0))
+      if (!nearest || delta < nearest.delta) nearest = { row, delta }
+    }
+    if (!nearest) return sample
+    return { ...sample, cpuPercent: nearest.row.cpuPercent, energyImpact: nearest.row.energyImpact }
+  })
+}
+
+export function signalsForStop({ snapshot, lookup, trackedChildren = [], handleAlive = false }) {
+  const rootNow = lookup(snapshot.pid)
+  if (rootNow && rootNow.command && snapshot.command && rootNow.command !== snapshot.command && !rootNow.command.startsWith(snapshot.command)) {
+    throw stressError('STRESS_PID', `pid ${snapshot.pid} is no longer the process this harness launched`)
+  }
+  const signals = []
+  if (rootNow || snapshot.fromHandle || handleAlive) {
+    signals.push({ pid: snapshot.pid, signal: 'SIGTERM', waitMs: 10_000 })
+    signals.push({ pid: snapshot.pid, signal: 'SIGKILL', waitMs: 0 })
+  }
+  for (const child of trackedChildren) {
+    const now = lookup(child.pid)
+    if (now && now.command === child.command) signals.push({ pid: child.pid, signal: 'SIGKILL', waitMs: 0, tracked: true })
+  }
+  return signals
+}
+
+export function canDeleteProfile({ handleAlive, stopError }) {
+  if (handleAlive) return false
+  if (stopError) return false
+  return true
+}
+
+let activeSamplerPid = null
+
+export function energySamplerPid() {
+  return activeSamplerPid
+}
+
+export function startEnergySampler(pid, outFile, spawnImpl = spawn) {
+  if (activeSamplerPid) throw stressError('STRESS_PID', `energy sampler pid ${activeSamplerPid} is still running`)
+  const args = ['-l', '0', '-s', '5', '-pid', String(pid), '-stats', 'pid,cpu,mem,power']
+  assertArgvAllowed(['top', ...args])
+  const fd = openSync(outFile, 'a')
+  const child = spawnImpl('top', args, { stdio: ['ignore', fd, 'ignore'], detached: true })
+  if (!child?.pid) throw stressError('STRESS_PID', 'energy sampler did not return a pid')
+  activeSamplerPid = child.pid
+  return child
+}
+
+export function stopEnergySampler(sampler, { owned, lookup, kill } = {}) {
+  try {
+    if (!sampler?.pid || !owned?.has(sampler.pid)) return
+    const current = lookup?.(sampler.pid)
+    const executable = current?.command?.split(/\s+/)[0]?.split('/').pop()
+    if (!current || executable === 'top') signalOwned(sampler.pid, 'SIGKILL', owned, kill)
+  } finally {
+    if (!sampler || sampler.pid === activeSamplerPid) activeSamplerPid = null
   }
 }
 
@@ -250,13 +352,6 @@ export function spawnApp({ command, args, env, cwd }) {
     detached: true,
     stdio: ['ignore', 'pipe', 'pipe']
   })
-}
-
-export function startEnergySampler(pid, outFile) {
-  const args = ['-l', '0', '-s', '5', '-pid', String(pid), '-stats', 'pid,cpu,mem,power']
-  assertArgvAllowed(['top', ...args])
-  const fd = openSync(outFile, 'w')
-  return spawn('top', args, { stdio: ['ignore', fd, 'ignore'], detached: true })
 }
 
 export function toolText(command, args, exec = execFileSync) {

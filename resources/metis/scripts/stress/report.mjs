@@ -63,16 +63,19 @@ export function publishStatus({
   evaluatorStatus,
   blocked = false,
   infra = false,
-  hardFail = false
+  network = false,
+  hardFail = false,
+  substitute = false,
+  partial = false
 }) {
-  if (infra) return 'infra-error'
+  if (infra || network) return 'infra-error'
   if (blocked) return 'blocked'
-  if (hardFail) return 'fail'
-  if (measured !== true || dryRun) return dryRun ? 'DRY_RUN' : 'NOT_MEASURED'
-  if (shortSoak) return 'NOT_MEASURED'
+  if (substitute) return evaluatorStatus === 'fail' ? 'SUBSTITUTE-FAIL' : 'SUBSTITUTE-PASS'
+  if (dryRun || measured !== true) return 'not_measured'
+  if (hardFail || evaluatorStatus === 'fail') return 'fail'
+  if (shortSoak || partial) return 'M1-partial'
   if (evaluatorStatus === 'pass') return 'pass'
-  if (evaluatorStatus === 'fail') return 'fail'
-  return 'NOT_MEASURED'
+  return 'not_measured'
 }
 
 export function isMeasuredPass(scenario) {
@@ -84,7 +87,7 @@ export function countMeasuredPasses(scenarios) {
 }
 
 export function displayedStatus(scenario) {
-  if (scenario?.measured !== true && (scenario?.status === 'pass' || scenario?.status === 'PASS')) return 'NOT_MEASURED'
+  if (scenario?.measured !== true && (scenario?.status === 'pass' || scenario?.status === 'PASS')) return 'not_measured'
   return scenario?.status
 }
 
@@ -136,8 +139,8 @@ export function summaryMarkdown(report) {
     '# Metis desktop stress summary',
     '',
     report.mode === 'dry-run'
-      ? 'Mode: dry-run. Rows are DRY_RUN. They are not measurements and they are not passes.'
-      : 'Mode: live. Only a measured pass is counted below.',
+      ? 'Mode: dry-run. Rows are not_measured. DRY-RUN: NOT MEASURED. They are not passes.'
+      : 'Mode: live. Only a measured pass is counted below. M8 is derived from M1 when both are present.',
     '',
     report.shortSoak
       ? `Soak: short-soak ${report.shortSoak.ms} ms. M1-complete: no. This is not the 2 h 15 min case.`
@@ -202,11 +205,14 @@ export function writeReport(outDir, report) {
       `appKind: ${report.app.kind ?? ''}`,
       `executableSha256: ${report.app.executableSha256 ?? ''}`,
       `mode: ${report.mode}`,
+      `harnessCommit: ${report.harnessCommit ?? ''}`,
+      `bundleSha256: ${report.app?.bundleSha256 ?? ''}`,
       `shortSoak: ${report.shortSoak ? report.shortSoak.label : 'no'}`,
       `m1Complete: ${report.shortSoak ? 'no' : 'only a measured live M1 pass'}`,
       ''
     ].join('\n')
   )
+  writeChecksums(outDir)
 }
 
 export function writeCaseDir(outDir, scenario, extras) {
