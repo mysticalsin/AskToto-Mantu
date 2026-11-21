@@ -139,6 +139,7 @@ export async function handleMcpGateway(
   if (!catalogAllows(row.kind, row.base_url)) return json({ ok: false, error: 'upstream host not allowed' }, 502)
   let upstream: Response
   try {
+    // Same-origin redirects only. A 307/308 would resend this body and mcp-session-id.
     const guarded = await guardedEgressFetch(upstreamFetch, row.base_url, {
       method: 'POST',
       headers,

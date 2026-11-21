@@ -2,8 +2,10 @@
  * Verifier-owned property and boundary checks for the SSRF classifier.
  *
  * The expected block/allow decision is computed here from the published ranges
- * (loopback, RFC 1918, link-local, CGNAT RFC 6598, this-network, IPv4-mapped
- * IPv6). It does not call the implementation to decide the oracle.
+ * (loopback, RFC 1918, link-local, CGNAT RFC 6598, this-network, benchmarking
+ * 198.18/15, IETF 192.0.0.0/24, multicast, reserved 240/4 including the limited
+ * broadcast, and IPv4-mapped IPv6). It does not call the implementation to
+ * decide the oracle.
  */
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -11,13 +13,15 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { isUnsafeProbeHost, safeProbeUrl } from './probe'
 
-function specPrivateV4(a: number, b: number, _c: number, _d: number): boolean {
+function specPrivateV4(a: number, b: number, c: number, _d: number): boolean {
   if (a === 0 || a === 10 || a === 127) return true
   if (a === 100 && b >= 64 && b <= 127) return true
   if (a === 169 && b === 254) return true
   if (a === 172 && b >= 16 && b <= 31) return true
   if (a === 192 && b === 168) return true
-  if (a >= 224 && a <= 239) return true
+  if (a === 192 && b === 0 && c === 0) return true
+  if (a === 198 && (b === 18 || b === 19)) return true
+  if (a >= 224) return true
   return false
 }
 
@@ -72,11 +76,21 @@ const BOUNDARIES: Array<[number, number, number, number]> = [
   [192, 169, 0, 0],
   [8, 8, 8, 8],
   [1, 1, 1, 1],
+  [192, 0, 0, 0],
+  [192, 0, 0, 8],
+  [192, 0, 0, 255],
+  [192, 0, 1, 0],
+  [198, 17, 255, 255],
+  [198, 18, 0, 0],
+  [198, 19, 255, 255],
+  [198, 20, 0, 0],
   [223, 255, 255, 255],
   [224, 0, 0, 0],
   [224, 0, 0, 1],
   [239, 255, 255, 255],
-  [240, 0, 0, 1]
+  [240, 0, 0, 0],
+  [240, 0, 0, 1],
+  [255, 255, 255, 255]
 ]
 
 describe('egress address property (verifier-owned)', () => {
@@ -106,9 +120,45 @@ describe('egress address property (verifier-owned)', () => {
   })
 
   it('allows the public address on each side of a blocked range', () => {
-    for (const host of ['1.1.1.1', '8.8.8.8', '100.63.255.255', '100.128.0.0', '172.15.255.255', '172.32.0.0', '192.167.255.255', '192.169.0.0', '169.253.255.255', '169.255.0.0', '223.255.255.255', '240.0.0.1']) {
+    for (const host of ['1.1.1.1', '8.8.8.8', '100.63.255.255', '100.128.0.0', '172.15.255.255', '172.32.0.0', '192.167.255.255', '192.169.0.0', '169.253.255.255', '169.255.0.0', '192.0.1.1', '198.17.255.255', '198.20.0.0', '223.255.255.255']) {
       expect(isUnsafeProbeHost(host), host).toBe(false)
       expect(safeProbeUrl(`https://${host}/`).ok, host).toBe(true)
+    }
+  })
+
+  it('blocks benchmarking, IETF protocol, reserved, and broadcast IPv4 literals', () => {
+    for (const host of ['198.18.0.1', '198.19.255.255', '192.0.0.0', '192.0.0.8', '192.0.0.171', '192.0.0.255', '240.0.0.1', '255.255.255.255']) {
+      expect(isUnsafeProbeHost(host), host).toBe(true)
+      expect(safeProbeUrl(`https://${host}/`).ok, host).toBe(false)
+    }
+  })
+
+  it('blocks NAT64, 6to4, SIIT, and site-local IPv6, including the embedded IPv4', () => {
+    for (const host of [
+      '64:ff9b::',
+      '64:ff9b::808:808',
+      '64:ff9b::a00:1',
+      '64:ff9b::c612:1',
+      '2002::',
+      '2002:808:808::',
+      '2002:a00:1::',
+      '2002:c612:1::',
+      '::ffff:0:808:808',
+      '::ffff:0:a00:1',
+      '0:0:0:0:ffff:0:808:808',
+      'fec0::1',
+      'feff::1',
+      '::c612:1'
+    ]) {
+      expect(isUnsafeProbeHost(host), host).toBe(true)
+      expect(safeProbeUrl(`https://[${host}]/`).ok, host).toBe(false)
+    }
+  })
+
+  it('allows IPv6 just outside NAT64, 6to4, and site-local', () => {
+    for (const host of ['64:ff9c::1', '64:ff9b:0:0:0:1::', '2001:4860:4860::8888', '2003::1', '2606:4700:4700::1111', 'fe00::1']) {
+      expect(isUnsafeProbeHost(host), host).toBe(false)
+      expect(safeProbeUrl(`https://[${host}]/`).ok, host).toBe(true)
     }
   })
 

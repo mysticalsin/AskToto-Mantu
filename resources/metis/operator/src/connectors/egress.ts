@@ -9,12 +9,15 @@
  * 1. An allowlist when the destination set is known (Zoho's seven account hosts).
  * 2. Otherwise a URL check: https only, default port only, no userinfo, no
  *    single-label name, no `.local` / `.internal`, and no IP literal in
- *    loopback, private, link-local, CGNAT, multicast, metadata, or IPv4-mapped
- *    ranges. `new URL()` folds decimal, octal, hex, and short IPv4 forms to a
- *    dotted address before that classification.
+ *    loopback, private, link-local, CGNAT, benchmarking, IETF protocol,
+ *    multicast, reserved, metadata, or IPv4-mapped ranges, nor NAT64, 6to4,
+ *    SIIT, or site-local IPv6. `new URL()` folds decimal, octal, hex, and
+ *    short IPv4 forms to a dotted address before that classification.
  * 3. `redirect: 'manual'`. `redirect: 'error'` throws on Workers. Each hop is
- *    checked again, at most 3 hops. Authorization and Cookie are dropped on
- *    every hop after the first. Response size and the caller deadline are capped.
+ *    checked again, at most 3 hops, and only when the next origin matches.
+ *    A cross-origin hop is refused: 307 and 308 would resend the body.
+ *    Authorization and Cookie are dropped on every hop after the first.
+ *    Response size and the caller deadline are capped.
  *
  * Cloudflare's own refusal of private destinations is defence in depth, not
  * this control. The Node probe may resolve and pin only when the request URL
@@ -64,8 +67,12 @@ export function isPrivateIPv4(parts: number[]): boolean {
 
 function isBlockedIPv4(parts: number[]): boolean {
   if (isPrivateIPv4(parts)) return true
-  const [a] = parts
-  return a >= 224 && a <= 239
+  const [a, b, c] = parts
+  // 198.18.0.0/15 benchmarking (RFC 2544), 192.0.0.0/24 IETF assignments (RFC 6890).
+  if (a === 198 && (b === 18 || b === 19)) return true
+  if (a === 192 && b === 0 && c === 0) return true
+  // Multicast and 240.0.0.0/4 reserved, including the limited broadcast.
+  return a >= 224
 }
 
 function expandIPv6(host: string): string[] | null {
@@ -115,7 +122,15 @@ function isBlockedIPv6(host: string): boolean {
   if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
     if (isBlockedIPv4([(g6 >> 8) & 0xff, g6 & 0xff, (g7 >> 8) & 0xff, g7 & 0xff])) return true
   }
+  // NAT64 well-known prefix 64:ff9b::/96. The embedded IPv4 is the last 32 bits.
+  if (g0 === 0x64 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) return true
+  // 6to4 2002::/16. The embedded IPv4 is bits 16-47, and the prefix itself is non-public.
+  if (g0 === 0x2002) return true
+  // SIIT IPv4-translated ::ffff:0:0:0/96 (RFC 7915). Embedded IPv4 is the last 32 bits.
+  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0xffff && g5 === 0) return true
   if (g0 >= 0xfe80 && g0 <= 0xfebf) return true
+  // Deprecated site-local fec0::/10.
+  if (g0 >= 0xfec0 && g0 <= 0xfeff) return true
   if (g0 >= 0xfc00 && g0 <= 0xfdff) return true
   if (g0 >= 0xff00) return true
   return false
@@ -207,9 +222,10 @@ function capResponse(response: Response): EgressFetchResult {
 }
 
 /**
- * Follows at most EGRESS_MAX_HOPS requests. Every Location is passed through
- * `checkEgressUrl` before the next request. Auth and cookie headers do not
- * cross a hop. `redirect` is always `manual`.
+ * Follows at most EGRESS_MAX_HOPS requests on the same origin. Every Location
+ * is passed through `checkEgressUrl` before the next request. A different
+ * origin is refused, so a 307 or 308 cannot resend the body to another host.
+ * Auth and cookie headers do not cross a hop. `redirect` is always `manual`.
  */
 export async function guardedEgressFetch(fetchImpl: typeof fetch, rawUrl: string, init: RequestInit): Promise<EgressFetchResult> {
   let current = rawUrl
@@ -239,12 +255,21 @@ export async function guardedEgressFetch(fetchImpl: typeof fetch, rawUrl: string
     } catch {
       return { ok: false, code: 'bad-url', message: 'That is not a valid URL.' }
     }
+    const nextCheck = checkEgressUrl(next.toString())
+    if (!nextCheck.ok) {
+      await response.body?.cancel?.()
+      return nextCheck
+    }
+    if (nextCheck.url.origin !== check.url.origin) {
+      await response.body?.cancel?.()
+      return { ok: false, code: 'redirect', message: 'Redirects are not followed.' }
+    }
     if (response.status === 301 || response.status === 302 || response.status === 303) {
       method = 'GET'
       body = undefined
     }
     await response.body?.cancel?.()
-    current = next.toString()
+    current = nextCheck.url.toString()
   }
   return { ok: false, code: 'redirect', message: 'Too many redirects.' }
 }

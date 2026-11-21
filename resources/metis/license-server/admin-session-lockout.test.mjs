@@ -30,6 +30,25 @@ async function scenario() {
   const { port } = server.address()
   const base = `http://127.0.0.1:${port}`
   try {
+    for (let n = 1; n <= 12; n++) {
+      const res = await fetch(`${base}/admin/session`)
+      assert.equal(res.status, 401, `empty probe ${n}`)
+    }
+    for (const headers of [
+      { cookie: 'metis_admin_session=' },
+      { cookie: 'metis_admin_session=not-a-session' },
+      { authorization: 'Bearer' }
+    ]) {
+      const res = await fetch(`${base}/admin/session`, { headers })
+      assert.equal(res.status, 401, JSON.stringify(headers))
+    }
+    const afterEmpty = await fetch(`${base}/admin/session`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
+      body: '{}'
+    })
+    assert.equal(afterEmpty.status, 200, 'empty session probes must not lock the admin out')
+
     const opened = await fetch(`${base}/admin/session`, {
       method: 'POST',
       headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
@@ -70,6 +89,35 @@ async function scenario() {
   }
 }
 
+async function forgedSessionScenario() {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'license-lockout-forged-'))
+  const dbPath = path.join(tmp, 'licenses.json')
+  const store = createStore(dbPath)
+  await store.load()
+  const auditLog = createAuditLog(dbPath)
+  const app = createApp(store, auditLog)
+  const server = app.listen(0)
+  await new Promise((resolve) => server.once('listening', resolve))
+  const { port } = server.address()
+  const base = `http://127.0.0.1:${port}`
+  const forged = `metis_admin_session=${'ab'.repeat(32)}`
+  try {
+    for (let n = 1; n <= 10; n++) {
+      const res = await fetch(`${base}/admin/session`, { headers: { cookie: forged } })
+      assert.equal(res.status, 401, `forged session ${n}`)
+    }
+    const locked = await fetch(`${base}/admin/session`, { headers: { cookie: `metis_admin_session=${'cd'.repeat(32)}` } })
+    assert.equal(locked.status, 429)
+    const bearer = await fetch(`${base}/admin/session`, { headers: { authorization: `Bearer ${TOKEN}` } })
+    assert.equal(bearer.status, 429)
+  } finally {
+    await new Promise((resolve) => server.close(resolve))
+    await store.idle()
+    await auditLog.idle()
+    await rm(tmp, { recursive: true, force: true })
+  }
+}
+
 function runChild() {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [HERE], {
@@ -85,7 +133,9 @@ function runChild() {
 }
 
 if (process.env.METIS_LOCKOUT_CHILD === '1') {
-  scenario().then(
+  scenario()
+    .then(() => forgedSessionScenario())
+    .then(
     () => process.exit(0),
     (err) => {
       console.error(err)
