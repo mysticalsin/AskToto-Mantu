@@ -88,12 +88,17 @@ async function post(
   upstream: typeof fetch = vi.fn(
     async () => new Response('{"result":{}}', { headers: { 'content-type': 'application/json' } })
   ) as typeof fetch,
-  extra: Record<string, unknown> = {}
+  extra: Record<string, unknown> = {},
+  requestHeaders: Record<string, string> = {}
 ): Promise<Response> {
   return handleRequest(
     new Request(`https://operator.test${path}`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      headers: {
+        'content-type': 'application/json',
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+        ...requestHeaders
+      },
       body
     }),
     env,
@@ -220,21 +225,52 @@ describe('POST /v1/mcp/:id (brokered gateway)', () => {
     expect(upstream.mock.calls.length).toBeLessThanOrEqual(5)
   })
 
-  it('does not send the vaulted bearer when a redirect changes host', async () => {
+  it.each([301, 302, 307, 308])('does not follow a %s redirect onto another origin', async (status) => {
     const store = await setup()
     const token = await mintGatewayToken(await testPurposeKey('gateway-token'), DEVICE, 'int-1', NOW)
+    const body = '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"secret":"rpc-body"}}'
+    const seen: string[] = []
     const upstream = vi.fn(async (url: string) => {
-      if (String(url).startsWith('https://mcp.example.com')) {
-        return new Response(null, { status: 302, headers: { location: 'https://cdn.example.net/rpc' } })
-      }
+      seen.push(String(url))
+      return new Response(null, { status, headers: { location: 'https://evil.example/rpc' } })
+    })
+    const res = await post(store, '/v1/mcp/int-1', token, body, upstream as unknown as typeof fetch, {}, {
+      'mcp-session-id': 'sess-keep'
+    })
+    expect(res.status).toBe(502)
+    expect((await res.json()) as { code?: string }).toMatchObject({ code: 'redirect' })
+    expect(seen).toEqual([UPSTREAM])
+    expect(seen.join(' ')).not.toContain('evil.example')
+    const init = upstream.mock.calls[0]?.[1] as RequestInit
+    expect(init.body).toBe(body)
+    expect(new Headers(init.headers).get('mcp-session-id')).toBe('sess-keep')
+  })
+
+  it.each([301, 302, 307, 308])('follows a same-origin %s without sending the body to another host', async (status) => {
+    const store = await setup()
+    const token = await mintGatewayToken(await testPurposeKey('gateway-token'), DEVICE, 'int-1', NOW)
+    const body = '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"secret":"rpc-body"}}'
+    const seen: Array<{ url: string; init?: RequestInit }> = []
+    const upstream = vi.fn(async (url: string, init?: RequestInit) => {
+      seen.push({ url: String(url), init })
+      if (seen.length === 1) return new Response(null, { status, headers: { location: 'https://mcp.example.com/next' } })
       return new Response('{"result":{}}', { status: 200, headers: { 'content-type': 'application/json' } })
     })
-    const res = await post(store, '/v1/mcp/int-1', token, undefined, upstream as unknown as typeof fetch)
+    const res = await post(store, '/v1/mcp/int-1', token, body, upstream as unknown as typeof fetch, {}, {
+      'mcp-session-id': 'sess-keep'
+    })
     expect(res.status).toBe(200)
-    expect(upstream).toHaveBeenCalledTimes(2)
-    const first = new Headers((upstream.mock.calls[0]?.[1] as RequestInit | undefined)?.headers)
-    const second = new Headers((upstream.mock.calls[1]?.[1] as RequestInit | undefined)?.headers)
-    expect(first.get('authorization')).toBe('Bearer upstream-secret-token')
+    expect(seen).toHaveLength(2)
+    expect(new URL(seen[1].url).origin).toBe('https://mcp.example.com')
+    const second = new Headers(seen[1].init?.headers)
     expect(second.get('authorization')).toBeNull()
+    expect(second.get('mcp-session-id')).toBe('sess-keep')
+    if (status === 301 || status === 302) {
+      expect(seen[1].init?.method).toBe('GET')
+      expect(seen[1].init?.body).toBeUndefined()
+    } else {
+      expect(seen[1].init?.method).toBe('POST')
+      expect(seen[1].init?.body).toBe(body)
+    }
   })
 })

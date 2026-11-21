@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { isUnsafeProbeHost, probeConnection, safeProbeUrl, type ProbeDeps } from './probe'
 import { getConnectorCatalogEntry, type ConnectorCatalogEntry } from './catalog'
@@ -373,6 +374,19 @@ describe('probeConnection - MCP (Streamable HTTP)', () => {
     expect(result.ok).toBe(true)
     expect(new URL(seen).hostname).toBe('1.1.1.1')
     expect(seen).not.toContain('rebind.example')
+  })
+
+  it('documents that the DNS pin is dormant and is not wired', () => {
+    const text = readFileSync(new URL('./probe.ts', import.meta.url), 'utf8')
+    expect(text).not.toContain('DNS resolution lives in')
+    expect(text).toMatch(/pin is dormant/)
+    expect(text).toMatch(/must not be wired/)
+    const integrations = readFileSync(new URL('../routes/integrations.ts', import.meta.url), 'utf8')
+    const oauth = readFileSync(new URL('../routes/connectors-oauth.ts', import.meta.url), 'utf8')
+    for (const source of [integrations, oauth]) {
+      const body = source.slice(source.indexOf('function probeDepsFrom'))
+      expect(body.slice(0, body.indexOf('}'))).not.toContain('resolve')
+    }
   })
 
   it('fails closed when DNS resolution throws or returns no address, without calling fetch', async () => {
