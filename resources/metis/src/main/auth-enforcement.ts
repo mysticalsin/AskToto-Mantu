@@ -29,11 +29,12 @@ export function authEnforced(): boolean {
 /**
  * F-01: may this install run with NO SSO configuration at all? A packaged build fails closed — an install
  * that never received its Entra config must not quietly become an unauthenticated, unattributed seat.
- * Unpackaged dev builds keep the single-user pass-through. A deliberate single-user install opts out with
- * machine-wide managed-config `{ "allowNoSso": true }` (an app opened from Finder or the Start menu never
- * sees shell env vars), or ASKTOTO_ALLOW_NO_SSO=1 for scripted launches. Only the admin-trusted file
- * counts: the per-user managed-config is writable by the user it is meant to wall, and the renderer can
- * write neither.
+ * Unpackaged dev builds keep the single-user pass-through. A deliberate single-user install opts out
+ * only through machine-wide managed-config `{ "allowNoSso": true }` (an app opened from Finder or the
+ * Start menu never sees shell env vars). ASKTOTO_ALLOW_NO_SSO and ASKTOTO_USERDATA do not bypass the
+ * wall: QA isolation only relocates userData. The only in-app bypass is ALLOW_TEMP_SSO_SKIP, the
+ * Skip for now button. Only the admin-trusted file counts: the per-user managed-config is writable
+ * by the user it is meant to wall, and the renderer can write neither.
  */
 /** TEMPORARY per Tony t826u, must be removed before release. */
 export const ALLOW_TEMP_SSO_SKIP = true
@@ -44,6 +45,5 @@ export function temporarySkipAdmits(microsoftAuth: string | undefined): boolean 
 }
 
 export function noSsoAccessAllowed(): boolean {
-  if (/^(1|true|yes)$/i.test(process.env.ASKTOTO_ALLOW_NO_SSO || '')) return true
   return adminFlag('allowNoSso') || !app.isPackaged
 }

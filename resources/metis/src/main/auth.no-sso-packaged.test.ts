@@ -14,11 +14,12 @@ vi.mock('./win-security', async (importOriginal) => {
 })
 
 // F-01 — with no SSO configuration at all, a PACKAGED build must fail closed instead of letting every
-// privileged IPC through. Dev builds, the machine-wide managed-config `allowNoSso: true` opt-out, and
-// ASKTOTO_ALLOW_NO_SSO=1 keep the old single-user pass-through. Each test gets its own module instance (vi.resetModules() + dynamic import)
+// privileged IPC through. Dev builds and the machine-wide managed-config `allowNoSso: true` opt-out
+// keep the old single-user pass-through. ASKTOTO_ALLOW_NO_SSO and ASKTOTO_USERDATA do not. Each test
+// gets its own module instance (vi.resetModules() + dynamic import)
 // because auth.ts keeps `loaded`/`session` at module level.
 describe('packaged build without SSO configuration fails closed (F-01)', () => {
-  const ENV = ['AZURE_CLIENT_ID', 'AZURE_TENANT_ID', 'ASKTOTO_ALLOWED_DOMAIN', 'ASKTOTO_REQUIRE_AUTH', 'ASKTOTO_ALLOW_NO_SSO']
+  const ENV = ['AZURE_CLIENT_ID', 'AZURE_TENANT_ID', 'ASKTOTO_ALLOWED_DOMAIN', 'ASKTOTO_REQUIRE_AUTH', 'ASKTOTO_ALLOW_NO_SSO', 'ASKTOTO_USERDATA']
   let ud: string
   let saved: Record<string, string | undefined>
 
@@ -100,13 +101,15 @@ describe('packaged build without SSO configuration fails closed (F-01)', () => {
     expect(auth.requireAuth()).toBe(false)
   })
 
-  it('keeps the single-user pass-through when the operator sets ASKTOTO_ALLOW_NO_SSO=1', async () => {
+  it('does not let ASKTOTO_ALLOW_NO_SSO or ASKTOTO_USERDATA skip the sign-in wall', async () => {
     process.env.ASKTOTO_ALLOW_NO_SSO = '1'
+    process.env.ASKTOTO_USERDATA = '/tmp/metis-isolated-userdata'
     const auth = await loadAuth(true)
-    expect(auth.authStatus().enforced).toBe(false)
-    expect(auth.requireAuth()).toBe(true)
-    expect(await auth.signIn()).toEqual({ ok: true, configured: false })
-    expect(auth.ssoBootstrapAllowed()).toBe(false)
+    expect(auth.authStatus().enforced).toBe(true)
+    expect(auth.requireAuth()).toBe(false)
+    const result = await auth.signIn()
+    expect(result.ok).toBe(false)
+    expect(result.configured).toBe(false)
   })
 
   it('keeps the dev pass-through in an unpackaged build', async () => {
