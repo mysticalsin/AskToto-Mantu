@@ -1,0 +1,5 @@
+{"k":"status","v":"permission-denied"}
+{"k":"access","side":"agenda","v":"denied"}
+{"k":"access","side":"tasks","v":"not-determined"}
+{"k":"agenda","title":"Hidden meeting","start":"2026-11-21T15:00:00.000Z","end":"2026-11-21T16:00:00.000Z","allDay":false,"calendar":"Outlook","sourceKind":"exchange","location":"Secret room"}
+{"k":"end"}

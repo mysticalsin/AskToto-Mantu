@@ -63,6 +63,8 @@ import { bootstrapHome } from '../features/home'
 import { bootstrapCustomMcp } from '../features/custom-mcp'
 import { bootstrapM365 } from '../features/m365'
 import { openConnectorConfirmWindow } from './connector-confirm-window-wiring'
+import { registerLocalPimIpc } from '../local-pim/ipc'
+import { runLocalPimProcess } from '../local-pim/exec'
 
 export interface OwnerSessionWiringDeps {
   ipcMain: Pick<IpcMain, 'handle' | 'on'>
@@ -355,6 +357,19 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     ...dataRights,
     audit: (event, record) =>
       event === 'data.erasure' ? auditLog('data.erasure', { ...record }) : auditLog('data.export', { ...record })
+  })
+  // Local agenda and to-dos. Off until the privacy toggle is on. index.ts already calls this registrar.
+  registerLocalPimIpc(ipcMain, {
+    assertMainWindow,
+    enabled: () => {
+      try {
+        return getPublishedSettingsObservation()?.settings.localPimEnabled === true
+      } catch {
+        return false
+      }
+    },
+    platform: process.platform,
+    exec: runLocalPimProcess
   })
   return {
     ownerSession,

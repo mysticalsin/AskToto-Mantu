@@ -1,0 +1,6 @@
+{"k":"status","v":"ok"}
+{"k":"access","side":"agenda","v":"full"}
+{"k":"access","side":"tasks","v":"full"}
+{"k":"agenda","title":"Design review","start":"2026-11-21T15:00:00.000Z","end":"2026-11-21T15:30:00.000Z","allDay":false,"calendar":"Outlook","sourceKind":"exchange","location":"Room 4"}
+{"k":"task","title":"Send the notes","due":"2026-11-21T18:00:00.000Z","list":"Tasks","sourceKind":"exchange"}
+{"k":"end"}

@@ -10,6 +10,7 @@ import { z } from 'zod'
 import { BaseSettingsSchema, DEFAULT_SETTINGS } from './ipc'
 import { CLOUD_SPEECH_FEATURE } from './broker-speech-settings'
 import { BRAIN_RETENTION_FEATURE } from './brain-retention-settings'
+import { LOCAL_PIM_FEATURE } from './local-pim-settings'
 import { HOME_WINDOW_FEATURE } from './home-window-settings'
 import { OPERATOR_REPORTING_FEATURE } from './operator-reporting-settings'
 import { PROACTIVE_CONTROLS_FEATURE } from './proactive-settings'
@@ -58,10 +59,11 @@ export const SETTINGS_FEATURE_MODULES: readonly SettingsFeatureModule[] = [
   MEETING_PARTICIPANT_FEATURE,
   BRAIN_RETENTION_FEATURE,
   SPEAKER_ID_FEATURE,
-  LIVE_COACH_FEATURE
+  LIVE_COACH_FEATURE,
+  LOCAL_PIM_FEATURE
 ]
 
-const ACRONYMS = new Set(['asr', 'stt', 'llm', 'mcp', 'url', 'id', 'ai', 'cf', 'api', 'cli', 'ui', 'sso', 'jti', 'ocr'])
+const ACRONYMS = new Set(['asr', 'stt', 'llm', 'mcp', 'url', 'id', 'ai', 'cf', 'api', 'cli', 'ui', 'sso', 'jti', 'ocr', 'pim'])
 
 /** `cfAiGatewayId` -> `CF AI gateway ID`. */
 function humanize(key: string): string {

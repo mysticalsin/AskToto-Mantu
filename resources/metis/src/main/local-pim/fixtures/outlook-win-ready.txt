@@ -1,0 +1,6 @@
+{"k":"status","v":"ok"}
+{"k":"access","side":"agenda","v":"full"}
+{"k":"access","side":"tasks","v":"full"}
+{"k":"agenda","title":"Budget check","start":"2026-11-21T16:00:00.000Z","end":"2026-11-21T16:45:00.000Z","allDay":false,"calendar":"Calendar","sourceKind":"other","location":""}
+{"k":"task","title":"File the receipt","due":"2026-11-22T17:00:00.000Z","list":"Tasks","sourceKind":"other"}
+{"k":"end"}

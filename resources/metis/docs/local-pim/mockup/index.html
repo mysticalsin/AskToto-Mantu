@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Métis — local agenda and to-dos (phase 1 mock-up)</title>
+  <style>
+    :root {
+      --accent: #b388f0;
+      --accent-fill: #7f00da;
+      --ink: #fff;
+      --ink-2: rgba(255, 255, 255, 0.86);
+      --ink-3: rgba(255, 255, 255, 0.74);
+      --hair: rgba(255, 255, 255, 0.1);
+      --danger: #f0717a;
+      --warn: #fac775;
+      --glass: rgba(34, 14, 60, 0.78);
+      --scrim: rgba(13, 4, 28, 0.72);
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background: #12081c; color: var(--ink); font-family: "Segoe UI", -apple-system, system-ui, sans-serif; }
+    body[data-frame] .frame { display: none; }
+    body[data-frame="all"] .frame { display: block; }
+    body[data-frame="ready"] .frame.is-ready,
+    body[data-frame="empty"] .frame.is-empty,
+    body[data-frame="denied"] .frame.is-denied,
+    body[data-frame="missing"] .frame.is-missing { display: block; }
+    .frame { width: 1280px; height: 800px; position: relative; overflow: hidden; background:
+      radial-gradient(900px 480px at 20% 10%, rgba(127, 0, 218, 0.28), transparent 60%),
+      linear-gradient(180deg, #1a1030, #0d0816); }
+    .wallpaper { position: absolute; inset: 0; opacity: 0.45; background:
+      linear-gradient(115deg, transparent 40%, rgba(255,255,255,0.04) 40.2%, transparent 40.6%),
+      repeating-linear-gradient(90deg, transparent 0 120px, rgba(255,255,255,0.03) 120px 121px); }
+    .caption { position: absolute; left: 28px; bottom: 22px; font-size: 12px; letter-spacing: 0.04em; color: var(--ink-3); }
+    .bar { position: absolute; top: 18px; left: 50%; transform: translateX(-50%);
+      display: flex; align-items: center; gap: 14px; min-width: 560px; height: 54px; padding: 0 16px;
+      border-radius: 16px; border: 1px solid var(--hair);
+      background: linear-gradient(rgba(255,255,255,0.06), rgba(255,255,255,0.06)), linear-gradient(var(--glass), var(--glass)), var(--scrim);
+      box-shadow: 0 18px 50px rgba(0,0,0,0.35); }
+    .mark { width: 22px; height: 14px; border: 2px solid var(--ink); border-radius: 8px; position: relative; }
+    .mark:before, .mark:after { content: ""; position: absolute; top: 3px; width: 4px; height: 4px; border-radius: 50%; background: var(--ink); }
+    .mark:before { left: 3px; } .mark:after { right: 3px; }
+    .brand { font-weight: 650; font-size: 14px; }
+    .prep { margin-left: auto; display: flex; flex-direction: column; align-items: flex-end; gap: 1px; }
+    .prep b { font-size: 12px; font-weight: 650; }
+    .prep span { font-size: 11px; color: var(--ink-3); }
+    .chip { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+    .panel { position: absolute; top: 96px; right: 28px; width: 360px; padding: 16px 16px 14px;
+      border-radius: 16px; border: 1px solid var(--hair); border-left: 3px solid #a64dff;
+      background: linear-gradient(rgba(255,255,255,0.05), rgba(255,255,255,0.05)), linear-gradient(var(--glass), var(--glass)), var(--scrim);
+      box-shadow: 0 24px 60px rgba(0,0,0,0.4); }
+    .panel h2 { margin: 0; font-size: 15px; font-weight: 650; }
+    .note { margin: 6px 0 12px; color: var(--ink-3); font-size: 12px; line-height: 1.4; }
+    .panel h3 { margin: 12px 0 6px; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); }
+    .row { display: flex; gap: 10px; padding: 8px 0; border-top: 1px solid var(--hair); }
+    .when { width: 52px; flex: none; text-align: right; font-variant-numeric: tabular-nums; font-size: 12px; color: var(--ink); }
+    .what { min-width: 0; }
+    .what b { display: block; font-size: 13px; font-weight: 600; }
+    .what span { display: block; margin-top: 2px; font-size: 11px; color: var(--ink-2); }
+    .empty, .status { font-size: 13px; line-height: 1.45; color: var(--ink-2); }
+    .warn { color: var(--warn); }
+    .missing { border-left-color: var(--danger); }
+  </style>
+</head>
+<body>
+  <section class="frame is-ready" data-id="ready">
+    <div class="wallpaper"></div>
+    <div class="bar">
+      <div class="mark" aria-hidden="true"></div>
+      <div class="brand">Métis</div>
+      <div class="prep">
+        <div class="chip">Prep</div>
+        <b>Design review · 15:00</b>
+        <span>Room 4 · Outlook</span>
+      </div>
+    </div>
+    <aside class="panel">
+      <h2>Before this meeting</h2>
+      <p class="note">On this computer only. Not sent anywhere, and not signed in to Microsoft.</p>
+      <h3>Agenda</h3>
+      <div class="row"><div class="when">15:00</div><div class="what"><b>Design review</b><span>Room 4 · Outlook</span></div></div>
+      <div class="row"><div class="when">16:00</div><div class="what"><b>Budget check</b><span>Calendar · classic Outlook</span></div></div>
+      <h3>To-dos</h3>
+      <div class="row"><div class="when">18:00</div><div class="what"><b>Send the notes</b><span>Tasks · Exchange</span></div></div>
+      <div class="row"><div class="when">Tue</div><div class="what"><b>Book the room</b><span>Tasks</span></div></div>
+    </aside>
+    <div class="caption">Phase 1 mock-up · ready · top bar prep and the right-hand coach panel</div>
+  </section>
+
+  <section class="frame is-empty" data-id="empty">
+    <div class="wallpaper"></div>
+    <div class="bar">
+      <div class="mark" aria-hidden="true"></div>
+      <div class="brand">Métis</div>
+      <div class="prep"><div class="chip">Prep</div><b>No meeting in this window</b><span>Local agenda is on</span></div>
+    </div>
+    <aside class="panel">
+      <h2>Before this meeting</h2>
+      <p class="note">Nothing on the agenda, and no open to-dos, for the accounts this computer can see.</p>
+      <h3>Agenda</h3>
+      <p class="empty">No events in this window.</p>
+      <h3>To-dos</h3>
+      <p class="empty">No open to-dos.</p>
+    </aside>
+    <div class="caption">Phase 1 mock-up · empty</div>
+  </section>
+
+  <section class="frame is-denied" data-id="denied">
+    <div class="wallpaper"></div>
+    <div class="bar">
+      <div class="mark" aria-hidden="true"></div>
+      <div class="brand">Métis</div>
+      <div class="prep"><div class="chip">Prep</div><b class="warn">Calendar access is off</b><span>Nothing was read</span></div>
+    </div>
+    <aside class="panel">
+      <h2>Before this meeting</h2>
+      <p class="status">Access was refused. On a Mac, allow Calendar, Reminders, or Automation for Métis in System Settings, under Privacy and Security. On Windows, answer the Outlook prompt yourself. Métis will not grant access for you.</p>
+    </aside>
+    <div class="caption">Phase 1 mock-up · permission denied</div>
+  </section>
+
+  <section class="frame is-missing" data-id="missing">
+    <div class="wallpaper"></div>
+    <div class="bar">
+      <div class="mark" aria-hidden="true"></div>
+      <div class="brand">Métis</div>
+      <div class="prep"><div class="chip">Prep</div><b>Outlook is not available</b><span>No local interface</span></div>
+    </div>
+    <aside class="panel missing">
+      <h2>Before this meeting</h2>
+      <p class="status">Outlook is not available. The new Outlook has no local calendar or task interface, and Microsoft To Do has none either. Add the account to the system Calendar, or use classic Outlook on Windows.</p>
+    </aside>
+    <div class="caption">Phase 1 mock-up · app missing, including new Outlook and Microsoft To Do</div>
+  </section>
+  <script>
+    const frame = new URLSearchParams(location.search).get('frame') || 'all'
+    document.body.dataset.frame = frame
+  </script>
+</body>
+</html>
