@@ -1,25 +1,48 @@
-.metis-chat-coach {
-  display: flex;
-  align-items: stretch;
-  width: 100%;
-  min-width: 0;
-  gap: 8px;
-}
-.metis-chat-coach__chat {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.metis-chat-coach__coach {
-  position: relative;
-  flex: 0 0 280px;
-  width: 280px;
-  min-height: 320px;
-}
-.metis-chat-coach__coach .right-edge-sidecar {
-  position: relative;
-  inset: auto;
-  width: 280px;
+.coach-edge-host {
+  position: absolute;
+  top: 0;
+  right: 0;
   height: 100%;
+  width: 100%;
+  pointer-events: none;
+  background: transparent;
+}
+.coach-edge-passthrough {
+  pointer-events: none;
+}
+.coach-edge-unfold {
+  transition-duration: 0.42s;
+  transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.coach-edge-contents {
+  transition-duration: 0.36s;
+}
+.coach-edge-toggle,
+.right-edge-sidecar {
+  pointer-events: auto;
+}
+.coach-edge-host[data-coach-appearance="hidden"] .right-edge-sidecar,
+.coach-edge-host[data-coach-appearance="shown"] .right-edge-sidecar {
+  background: rgba(16, 10, 28, 0.72);
+  backdrop-filter: blur(28px) saturate(1.4);
+  color: #f7f4ff;
+}
+.coach-edge-host[data-coach-appearance="hidden"] .right-edge-sidecar {
+  background: rgba(16, 10, 28, 0.62);
+}
+@media (prefers-color-scheme: light) {
+  .coach-edge-host .right-edge-sidecar {
+    background: rgba(255, 255, 255, 0.82);
+    color: #1c1428;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .coach-edge-unfold,
+  .coach-edge-contents {
+    transition-property: opacity;
+    transition-duration: 0.12s;
+    transform: none;
+  }
 }
 .right-edge-sidecar {
   position: absolute;

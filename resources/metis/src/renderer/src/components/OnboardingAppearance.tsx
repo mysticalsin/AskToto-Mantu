@@ -184,12 +184,6 @@ export function OnboardingAppearance({
             <h2 className="onboard-act4-title">{ONBOARDING_POSITION_HEADING}</h2>
             <p className="onboard-act4-lead">{ONBOARDING_POSITION_LEAD}</p>
           </div>
-          <div className="flex w-full flex-col gap-2">
-            <p className="m-0 text-center text-[12px] font-medium text-white">Métis Coach</p>
-            <p className="m-0 text-center text-[11px] leading-snug text-white/70">
-              It stays on the right beside your meeting. The chat does not move there.
-            </p>
-          </div>
           <button
             type="button"
             className="onboard-cta no-drag focus-ring disabled:opacity-60"

@@ -137,12 +137,14 @@ describe('right edge coach beside the top chat', () => {
     expect(reduce('pinned', { type: 'onboarding' })).toBe('hidden')
   })
 
-  it('the top chat bar and the right coach render together', () => {
-    expect(appSrc).toContain('data-overlay-stage="chat-and-coach"')
-    const stage = appSrc.slice(appSrc.indexOf('data-overlay-stage="chat-and-coach"'))
-    expect(stage).toContain('data-chat-placement="top-center"')
-    expect(stage.indexOf('<Bar')).toBeGreaterThan(-1)
-    expect(stage.indexOf('<RightEdgeSidecar')).toBeGreaterThan(stage.indexOf('<Bar'))
+  it('the top chat bar and the right coach are separate surfaces', () => {
+    expect(appSrc).toContain('data-top-bar-width="880"')
+    expect(appSrc).toContain('data-coach-dock="screen-right"')
+    expect(appSrc).not.toContain('data-overlay-stage="chat-and-coach"')
+    const stage = appSrc.slice(appSrc.indexOf('data-coach-dock="screen-right"'))
+    expect(appSrc).toContain('data-chat-placement="top-center"')
+    expect(appSrc.indexOf('<Bar')).toBeGreaterThan(-1)
+    expect(stage.indexOf('<RightEdgeSidecar')).toBeGreaterThan(-1)
     const sidecar = stage.slice(
       stage.indexOf('<RightEdgeSidecar'),
       stage.indexOf('/>', stage.indexOf('<RightEdgeSidecar'))

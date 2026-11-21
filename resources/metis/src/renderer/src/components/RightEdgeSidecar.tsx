@@ -345,7 +345,6 @@ export function RightEdgeSidecar({
     if (!open || (focusedSignalRef.current === focusSignal && !tabOpenRef.current)) return
     focusedSignalRef.current = focusSignal
     tabOpenRef.current = false
-    coachRef.current?.focus()
   }, [open, focusSignal])
 
   const cancelPendingCommand = pendingCancel.cancel
@@ -540,9 +539,18 @@ export function RightEdgeSidecar({
             </button>
           ) : null}
 
-          <section ref={coachRef} tabIndex={-1} className="right-edge-sidecar__coach" aria-label="Live coach">
+          <section
+            ref={coachRef}
+            tabIndex={-1}
+            className="right-edge-sidecar__coach"
+            aria-label="Live coach"
+            data-coach-state={liveNotice ? 'error' : busy ? 'loading' : coach ? 'tips' : 'empty'}
+          >
             <p data-re-privacy="consent">Recording consent stays visible while coaching is on.</p>
-            <p data-re-privacy="device">Coaching stays on this device.</p>
+            <p data-re-privacy="cloud">Uses your cloud model.</p>
+            {liveNotice ? <p role="alert">{liveNotice}</p> : null}
+            {!liveNotice && busy ? <p>Preparing a tip.</p> : null}
+            {!liveNotice && !busy && !coach ? <p>The coach is ready when the meeting starts.</p> : null}
             {coach}
           </section>
         </div>

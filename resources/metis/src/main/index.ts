@@ -37,6 +37,7 @@ import {
 // DevTools stay reachable only where dev-env permits them; packaged builds ignore ASKTOTO_DEVTOOLS.
 const DEVTOOLS_ENABLED = devToolsEnabled()
 import { pathToFileURL } from 'node:url'
+import { attachCoachWindow, syncCoachContentProtection } from './windows/coach-window'
 import { createHash, randomUUID } from 'node:crypto'
 import { bindReadinessThenNavigate } from './renderer-readiness'
 import { bindAct1DomProbe } from './act1-dom-probe'
@@ -3378,11 +3379,8 @@ function createWindow(targetDisplay?: Electron.Display): void {
   // FITO-185-N: stamp exclusiveOnboarding on BOTH packaged file:// and dev ELECTRON_RENDERER_URL.
   // The same helper is used by crash recovery, so the parser-time Act 1 shell cannot disappear there.
   const rendererUrl = overlayRendererUrl()
-  // The one-time onboarding destination belongs to this replacement only. Later renderer recovery
-  // should preserve the user's current surface rather than repeatedly forcing Settings.
+  attachCoachWindow(win, rendererUrl, contentProtectionOn(), join(__dirname, '../preload/index.js'))
   postOnboardingDestination = 'answer'
-  // M2-0516: boot's window navigates in its own task, after the constructor's and before its first show's; every
-  // other caller navigates here (lifecycle/first-show.ts). `win` inside is the window being navigated.
   navigateWindow(
     deferFirstShow,
     win,
@@ -5516,6 +5514,7 @@ function registerIpc(): void {
     const managedSnap = managedEffectsSnapshot()
     if (lastAppliedManagedSnapshot !== null && managedSnap !== lastAppliedManagedSnapshot) {
       win?.setContentProtection(contentProtectionOn())
+      syncCoachContentProtection(contentProtectionOn())
       syncIntelContentProtection() // keep the dashboard window's Private View in lockstep with the overlay
       syncHomeAfterSettings() // G51: and the Home window's, with its role and quiet cues
       registerShortcuts()
