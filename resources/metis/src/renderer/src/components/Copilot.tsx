@@ -8,6 +8,7 @@ import { Markdown } from './Markdown'
 import { TextButton } from './ui'
 import { AgentStatus } from './AgentStatus'
 import { useFlash } from '../lib/useFlash'
+import { captureErrorActions } from '../lib/capture-error-actions'
 import { translationFor, useLiveTranslation, type TranslationEntry } from '../lib/live-translation'
 import { visualStateClass } from '../lib/visual-state'
 import { liveSpeakerLines } from '../lib/speaker-rename-bridge'
@@ -124,6 +125,7 @@ export const Copilot = memo(function Copilot({
   // once the panel can only ever show a scrollable tail of it. Cap the LIVE render to the most recent
   // TRANSCRIPT_RENDER_LIMIT lines; the full transcript is still saved and viewable in the Review screen.
   const truncated = lines.length > TRANSCRIPT_RENDER_LIMIT
+  const errorActions = error ? captureErrorActions(error) : []
   const transcriptRows = useMemo(() => {
     const start = Math.max(0, lines.length - TRANSCRIPT_RENDER_LIMIT)
     const visible = lines.slice(start)
@@ -279,28 +281,28 @@ export const Copilot = memo(function Copilot({
           <span>{error}</span>
           {/* Make a screen-capture permission error actionable. On macOS the IPC opens the System
               Settings pane; on Windows it opens the relevant system privacy settings. */}
-          {isScreenCapturePermissionError(error) &&
-            (needsAppRelaunchForScreenCapture(error) ? (
-              <button
-                type="button"
-                onClick={() => void window.toto.relaunch()}
-                className="no-drag focus-ring w-fit rounded-full bg-[var(--color-danger)]/15 px-2.5 py-1 text-[11px] font-semibold text-[var(--color-danger)] hover:bg-[var(--color-danger)]/25"
-              >
-                Restart Métis
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => void window.toto.openPermissionSettings('screenRecording')}
-                className="no-drag focus-ring w-fit rounded-full bg-[var(--color-danger)]/15 px-2.5 py-1 text-[11px] font-semibold text-[var(--color-danger)] hover:bg-[var(--color-danger)]/25"
-              >
-                Open Screen Recording settings
-              </button>
-            ))}
+          {errorActions.includes('relaunch') && (
+            <button
+              type="button"
+              onClick={() => void window.toto.relaunch()}
+              className="no-drag focus-ring w-fit rounded-full bg-[var(--color-danger)]/15 px-2.5 py-1 text-[11px] font-semibold text-[var(--color-danger)] hover:bg-[var(--color-danger)]/25"
+            >
+              Restart Métis
+            </button>
+          )}
+          {errorActions.includes('screen') && (
+            <button
+              type="button"
+              onClick={() => void window.toto.openPermissionSettings('screenRecording')}
+              className="no-drag focus-ring w-fit rounded-full bg-[var(--color-danger)]/15 px-2.5 py-1 text-[11px] font-semibold text-[var(--color-danger)] hover:bg-[var(--color-danger)]/25"
+            >
+              Open Screen Recording settings
+            </button>
+          )}
           {/* Mirrors the Screen-Recording branch above for the mic-denied message (listen.ts's "Couldn't
               start the microphone…" / "Could not start the microphone…" / "mic access") —
               window.toto.openPermissionSettings is already wired for 'microphone' (used in Onboarding). */}
-          {/start the microphone|microphone|mic access/i.test(error) && (
+          {errorActions.includes('microphone') && (
             <button
               type="button"
               onClick={() => void window.toto.openPermissionSettings('microphone')}

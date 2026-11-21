@@ -1,7 +1,7 @@
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { DATA_RIGHTS_IPC, DataRightsConfirmRequestSchema, DataRightsNoPayloadSchema } from '@shared/data-rights'
 import type { DataRightsService } from '../features/data-rights'
-import type { AuthorizeSender, SenderEventLike } from './sender-auth'
+import { SenderRefusal, type AuthorizeSender, type SenderEventLike } from './sender-auth'
 
 export interface DataRightsIpcDependencies {
   ipcMain: Pick<IpcMain, 'handle'>
@@ -22,11 +22,17 @@ const UNAVAILABLE = { ok: false, reason: 'unavailable' } as const
  */
 export function registerDataRightsIpc(deps: DataRightsIpcDependencies): void {
   const guard = (event: IpcMainInvokeEvent, surface: string): boolean => {
-    deps.authorizeSender(event as unknown as SenderEventLike, {
-      surface: `dataRights.${surface}`,
-      requireOwner: true,
-      allowedFrames: 'main-window-top'
-    })
+    try {
+      deps.authorizeSender(event as unknown as SenderEventLike, {
+        surface: `dataRights.${surface}`,
+        requireOwner: true,
+        allowedFrames: 'main-window-top'
+      })
+    } catch (error) {
+      // Signed out is an answer the renderer can explain; every other refusal (wrong window, subframe) still throws.
+      if (error instanceof SenderRefusal && error.reason === 'signed-out') return false
+      throw error
+    }
     return deps.requireAuth()
   }
   const settle = async <T>(work: () => Promise<T>): Promise<T | typeof UNAVAILABLE> => {

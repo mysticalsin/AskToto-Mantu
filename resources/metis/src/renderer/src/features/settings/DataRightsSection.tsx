@@ -35,6 +35,16 @@ export function DataRightsSection(): JSX.Element {
     setMessage(null)
     try {
       const preview = await window.toto.dataRights.preview()
+      if (!preview.ok && preview.reason === 'signed-out') {
+        // Say why instead of failing quietly. Nothing is erased while signed out; the sheet offers to sign in.
+        const signIn = await askToConfirm({
+          title: 'Sign in to erase',
+          message: refusalText('signed-out'),
+          confirmLabel: 'Sign in'
+        })
+        if (signIn) await window.toto.signIn()
+        return
+      }
       if (!preview.ok) return setMessage(refusalText(preview.reason))
       if (!(await askToConfirm(erasureConfirmation(preview)))) return setMessage('Cancelled. Nothing was erased.')
       const done = await window.toto.dataRights.confirm(preview.proposalId, preview.previewHash)

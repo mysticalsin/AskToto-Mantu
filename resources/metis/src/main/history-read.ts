@@ -36,6 +36,12 @@ export function isMeetingDocumentType(type: string | undefined): boolean {
   return !type || MEETING_DOCUMENT_TYPES.has(type)
 }
 
+/** Whether History lists a file. Retention keeps the wider isMeetingDocumentType, so an untyped meeting is still
+ *  swept; History also needs Métis's timestamped name before it lists a file that carries no `type:`. */
+export function isListedMeetingFile(type: string | undefined, file: string): boolean {
+  return type ? isMeetingDocumentType(type) : STUB_FILENAME_TIMESTAMP.test(file)
+}
+
 export async function meetingFiles(folder: string, signal?: AbortSignal): Promise<string[]> {
   const listing = await storageAt(folder).list('', { signal })
   if (listing.status !== 'ok') return []
@@ -270,7 +276,7 @@ async function readMeetingUncached(
       return stub ? { text: '', sum: stub } : null
     }
     const fm = frontmatter(text)
-    if (!isMeetingDocumentType(fm.type)) return null
+    if (!isListedMeetingFile(fm.type, file)) return null
     const topics = (fm.topics || '')
       .split(',')
       .map((s) => s.trim())

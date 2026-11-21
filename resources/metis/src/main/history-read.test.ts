@@ -1,7 +1,28 @@
 import { describe, expect, it } from 'vitest'
 import { ByteBudgetCache } from './history-read-cache'
 import { RECALL_SEARCH_MAX_CHARS, RECALL_SEARCH_MAX_TERMS } from '@shared/recall-search'
-import { compareMeetingRowsNewestFirst, isTransientProjectionError, parseSearchTerms } from './history-read'
+import {
+  compareMeetingRowsNewestFirst,
+  isListedMeetingFile,
+  isMeetingDocumentType,
+  isTransientProjectionError,
+  parseSearchTerms
+} from './history-read'
+
+describe('History lists only meeting files', () => {
+  it('a plain notes.md without frontmatter is not listed', () => {
+    expect(isListedMeetingFile(undefined, 'README-copy.md')).toBe(false)
+    expect(isListedMeetingFile(undefined, '2026-11-19_101500-standup.md')).toBe(true)
+    expect(isListedMeetingFile('meeting-transcript', 'anything.md')).toBe(true)
+    expect(isListedMeetingFile('meeting-summary', 'anything.md')).toBe(true)
+    expect(isListedMeetingFile('note', '2026-11-19_101500-note-x.md')).toBe(false)
+  })
+
+  // Regression guard: passes before the change; retention must keep seeing untyped meeting files.
+  it('retention still sees an untyped meeting file', () => {
+    expect(isMeetingDocumentType(undefined)).toBe(true)
+  })
+})
 
 describe('History date ordering', () => {
   it('keeps the same newest-first order as the previous localeCompare comparator', () => {
