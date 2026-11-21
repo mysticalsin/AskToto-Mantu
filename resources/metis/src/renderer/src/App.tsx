@@ -123,6 +123,7 @@ import { engineFallbackPatch, useWebgpuFallbackNote } from './lib/asr-fallback-n
 import { useEscapeKeyListener, useSettingsShortcut, useSettingsWindowMode } from './lib/overlay-window-effects'
 import { useUpdateReadySubscription, type UpdateReadyState } from './lib/update-ready'
 import { DEFAULT_SHORTCUTS, ASK_MEMORY_IDLE_MS } from '@shared/ipc'
+import { ALLOW_TEMP_SSO_SKIP, signInWallRequired, skipWallInput } from '@shared/temporary-sso-skip'
 import { isSummaryOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import {
   openedMeetingStillWanted,
@@ -3157,21 +3158,17 @@ export function App(): JSX.Element {
       void runQuitFlush(flushLiveMeeting, () => window.toto.quitFlushDone())
       return
     }
-    // Onboarding/sign-in gates block the RENDER tree (see the SignInWall/Onboarding early returns further
-    // down this component), but they never stopped this handler's side effects — capture()/factCheck()/
-    // toggle-listen() etc. can still fire a screen capture, an LLM call, or start a recording session
-    // while the user is stuck on the onboarding/sign-in screen. Mirror those exact two gates here and let
-    // only 'hide' through while gated; every other action either needs the widget (which isn't usably
-    // on-screen yet) or has a capture/LLM/recording side effect.
-    // Both gates must fail CLOSED while their backing state is still loading (before the first
-    // settings/authStatus reply) — otherwise action hotkeys fire during that window even though the
-    // render tree itself fails closed there (see the `settings == null || auth.status == null` loading
-    // return further down). onboardingGate now gates on `settings == null` too; signInGate gates on
-    // `auth.status == null` via authNotReady, same as the render tree's own loading check.
+    // Hotkeys mirror the sign-in and onboarding gates, including a temporary skip.
+    // Fail closed while settings or auth are still loading.
     const onboardingGate = DEMO == null && (settings == null || !settings.onboardingDone)
     const authNotReady = auth.status == null
     const signInGate =
-      DEMO == null && (authNotReady || (!!(auth.status?.configured || auth.status?.enforced) && !auth.status?.signedIn))
+      DEMO == null &&
+      (authNotReady ||
+        signInWallRequired({
+          ...skipWallInput(settings?.microsoftAuth, auth.status),
+          allowTempSkip: ALLOW_TEMP_SSO_SKIP
+        }))
     // MQA-066: 'settings' joins 'hide' as an action allowed through the sign-in gate. It is the one action
     // with no capture / LLM / recording side effect — the class this gate was written to block — and it is
     // the only route to the Entra IDs the wall itself tells the user to enter when enforcement is on but
@@ -3891,13 +3888,11 @@ export function App(): JSX.Element {
     )
   }
 
-  // Azure AD gate — blocks all use when SSO is configured OR enforced (managed-config/env requireAuth,
-  // sticky-configured — see AuthStatus.enforced) and the user isn't signed in. It must run before
-  // onboarding once auth has resolved: main correctly refuses privileged settings writes while signed
-  // out, and placing onboarding first made its final save look successful even when nothing persisted.
-  const skippedMicrosoft = settings?.microsoftAuth === 'skipped'
-  const signInRequired =
-    !skippedMicrosoft && (auth.status?.configured || auth.status?.enforced) && !auth.status?.signedIn
+  // Azure AD gate. Skip is admitted only while ALLOW_TEMP_SSO_SKIP is on and no org lock wins.
+  const signInRequired = signInWallRequired({
+    ...skipWallInput(settings?.microsoftAuth, auth.status),
+    allowTempSkip: ALLOW_TEMP_SSO_SKIP
+  })
   const signInGate = (status: NonNullable<typeof auth.status>): JSX.Element => {
     // MQA-066: keep the Settings escape reachable when an organization has enforcement enabled but has
     // not supplied its Entra IDs. Main permits only the three bootstrap fields in this state.

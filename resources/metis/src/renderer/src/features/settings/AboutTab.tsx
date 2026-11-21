@@ -7,6 +7,7 @@ import { DiagnosticsSection } from './DiagnosticsSection'
 import { UpdatesSection } from './SupportBundleSection'
 
 declare const __METIS_FEEDBACK_EMAIL__: string
+declare const __METIS_INTERNAL_PREVIEW__: boolean
 
 export const METIS_FEEDBACK_EMAIL = typeof __METIS_FEEDBACK_EMAIL__ === 'string' ? __METIS_FEEDBACK_EMAIL__.trim() : ''
 
@@ -74,7 +75,11 @@ export function AboutTab(): JSX.Element {
       <div className="flex flex-col items-center gap-2.5 pb-2 pt-4">
         <MantuLogo size={190} />
         <div className="text-[13px] font-semibold text-[color:var(--cl-foreground)]">
-          Métis {appPackage.version} · Mantu
+          Métis {appPackage.version}
+          {typeof __METIS_INTERNAL_PREVIEW__ !== 'undefined' && __METIS_INTERNAL_PREVIEW__
+            ? ' · Internal preview'
+            : ''}{' '}
+          · Mantu
         </div>
         <div className="flex items-center gap-2 text-[11px] text-[color:var(--cl-muted-foreground)]">
           <a

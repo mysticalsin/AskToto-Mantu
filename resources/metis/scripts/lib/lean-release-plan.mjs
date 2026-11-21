@@ -95,6 +95,7 @@ export function leanReleasePlan({ target, arch, qaIdentity = false, hostArch = p
       ]
 
   const steps = [
+    node('Refuse temporary SSO skip on customer installers', 'scripts/check-temporary-sso-skip.mjs'),
     node('Embed the Cloudflare key (when authorised)', 'scripts/embed-cloudflare-key.mjs'),
     node(
       'Embed the Operator enrolment blob (when a token is provided)',

@@ -38,7 +38,8 @@ describe('MQA-302 local installer verification parity', () => {
   it('provisions managed Dust Node and speaker models before packaging a Mac build', async () => {
     const commands = await plan('darwin', 'mac')
     const pack = commands.findIndex((command) => command.startsWith('npx electron-builder'))
-    expect(commands[0]).toBe('node scripts/check-build-host.mjs mac')
+    expect(commands[0]).toBe('node scripts/check-temporary-sso-skip.mjs')
+    expect(commands[1]).toBe('node scripts/check-build-host.mjs mac')
     for (const prerequisite of ['fetch-managed-node.mjs mac', 'fetch-speaker-model.mjs']) {
       const index = commands.indexOf(`node scripts/${prerequisite}`)
       expect(index).toBeGreaterThanOrEqual(0)
@@ -61,7 +62,8 @@ describe('MQA-302 local installer verification parity', () => {
 
   it('launches and transcribes through the actual Windows output before reporting success', async () => {
     const commands = await plan('win32', 'win')
-    expect(commands[0]).toBe('node scripts/check-build-host.mjs win')
+    expect(commands[0]).toBe('node scripts/check-temporary-sso-skip.mjs')
+    expect(commands[1]).toBe('node scripts/check-build-host.mjs win')
     expect(commands).toContain('node scripts/fetch-managed-node.mjs win')
     expect(commands).toContain('node scripts/fetch-speaker-model.mjs')
     expect(commands).toContain('node scripts/check-packaged-launch.mjs fixture-installers/win-unpacked/Metis.exe')

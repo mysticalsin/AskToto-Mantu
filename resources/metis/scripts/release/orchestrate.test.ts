@@ -35,9 +35,10 @@ describe('M2-0054 release orchestrator', () => {
 
     expect(code).toBe(0)
     expect(log).toHaveLength(releasePlans.mac.length)
-    expect(log[0]).toContain('name="Embed Cloudflare key"')
+    expect(log[0]).toContain('name="Refuse temporary SSO skip on customer installers"')
     expect(log[0]).toContain('exitCode=not-run')
     expect(log[0]).toContain('durationMs=0')
+    expect(log.join('\n')).toContain('Embed Cloudflare key')
     expect(log.join('\n')).toContain('verify-signing.mjs --require-notarized')
     expect(log.join('\n')).toContain('electron-builder --mac --universal')
   })
@@ -118,7 +119,8 @@ describe('release plan invariants', () => {
   it('keeps Windows host and credential gates before packaging', () => {
     const commands = commandText('win')
     const pack = stepIndex(commands, 'electron-builder --config electron-builder.win.yml --win nsis --x64')
-    expect(stepIndex(commands, 'scripts/check-build-host.mjs win')).toBe(0)
+    expect(stepIndex(commands, 'scripts/check-temporary-sso-skip.mjs')).toBe(0)
+    expect(stepIndex(commands, 'scripts/check-build-host.mjs win')).toBe(1)
     expect(stepIndex(commands, 'scripts/check-cloudflare-key-valid.mjs')).toBeLessThan(pack)
     expect(stepIndex(commands, 'scripts/check-provisioned-secrets.mjs --profile release')).toBeLessThan(pack)
     expect(stepIndex(commands, 'scripts/verify-signing.mjs')).toBeGreaterThan(pack)

@@ -1,7 +1,10 @@
 import { app } from 'electron'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { ALLOW_TEMP_SSO_SKIP } from '../shared/temporary-sso-skip'
 import { readTrustedAdminManaged } from './win-security'
+
+export { ALLOW_TEMP_SSO_SKIP }
 
 /** True when the admin-trusted machine-wide managed-config (the held-fd win32 read) sets `key: true`. */
 function adminFlag(key: 'requireAuth' | 'allowNoSso'): boolean {
@@ -36,8 +39,11 @@ export function authEnforced(): boolean {
  * Skip for now button. Only the admin-trusted file counts: the per-user managed-config is writable
  * by the user it is meant to wall, and the renderer can write neither.
  */
-/** TEMPORARY per Tony t826u, must be removed before release. */
-export const ALLOW_TEMP_SSO_SKIP = true
+/** Admin requireAuth or ASKTOTO_REQUIRE_AUTH. A configured tenant is decided by the caller. */
+export function orgRequireAuthBeatsSkip(): boolean {
+  if (/^(1|true|yes)$/i.test(process.env.ASKTOTO_REQUIRE_AUTH || '')) return true
+  return adminFlag('requireAuth')
+}
 
 /** Skipped seats may use the app only while the temporary switch stays on. */
 export function temporarySkipAdmits(microsoftAuth: string | undefined): boolean {

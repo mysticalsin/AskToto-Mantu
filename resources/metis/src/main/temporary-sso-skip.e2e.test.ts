@@ -29,8 +29,6 @@ vi.mock('react', async (original) =>
   )
 )
 
-const TENANT = '00000000-0000-4000-8000-00000000c0de'
-
 function button(root: ReturnType<typeof mountComponent>, label: string): El {
   return root.one((el) => el.type === 'button' && textOf(el.props.children).includes(label), label)
 }
@@ -49,11 +47,8 @@ describe('temporary SSO skip', () => {
     ;(app.getPath as ReturnType<typeof vi.fn>).mockImplementation((name: string) =>
       name === 'userData' ? userData : join(userData, name)
     )
+    ;(app as { isPackaged?: boolean }).isPackaged = true
     for (const key of envKeys) delete process.env[key]
-    process.env.AZURE_CLIENT_ID = 'client-id'
-    process.env.AZURE_TENANT_ID = TENANT
-    process.env.ASKTOTO_ALLOWED_DOMAIN = 'mantu.com'
-    process.env.ASKTOTO_REQUIRE_AUTH = '1'
   })
 
   afterEach(() => {

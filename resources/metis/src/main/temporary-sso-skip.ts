@@ -1,4 +1,5 @@
 import { getSettings, setSettings } from './store'
+import { auditLog } from './logger'
 import { ALLOW_TEMP_SSO_SKIP } from './auth-enforcement'
 
 /**
@@ -11,5 +12,6 @@ export function applyTemporarySsoSkip(name: unknown): { ok: true } | { ok: false
   if (!trimmed) return { ok: false, error: 'Name is required.' }
   const current = getSettings()
   setSettings({ microsoftAuth: 'skipped', profile: { ...current.profile, name: trimmed } })
+  auditLog('auth.skip', { attribution: 'skipped-sso' })
   return { ok: true }
 }
