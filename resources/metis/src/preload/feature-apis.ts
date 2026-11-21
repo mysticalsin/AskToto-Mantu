@@ -46,6 +46,7 @@ import { createDealDecisionPreloadApi } from './deal-decision'
 import { createLiveCoachPreloadApi, exposeLiveCoachQa } from './live-coach'
 import { createSignInCancelPreloadApi } from './sign-in-cancel'
 import { createSpeakerIdentityPreloadApi } from './speaker-identity'
+import { createMeetingCountdownPreloadApi } from './meeting-countdown'
 
 /** The preload bridges that are one self-contained feature each, composed here so index.ts stays under its size cap. */
 export function createFeaturePreloadApis(ipc: IpcRenderer) {
@@ -105,6 +106,7 @@ export function createFeaturePreloadApis(ipc: IpcRenderer) {
     ...createDealDecisionPreloadApi(ipc),
     ...createSignInCancelPreloadApi(ipc),
     ...createSpeakerIdentityPreloadApi(ipc),
-    ...createLiveCoachPreloadApi(ipc)
+    ...createLiveCoachPreloadApi(ipc),
+    ...createMeetingCountdownPreloadApi(ipc)
   }
 }

@@ -6,6 +6,7 @@ import { createPackage, getRawHeader, uncache } from '@electron/asar'
 import type { Writable } from 'node:stream'
 import { afterEach, describe, expect, it } from 'vitest'
 import { installQaFaultHook } from '../../src/main/qa-identity'
+import { QA_MEETING_COUNTDOWN_CHANNEL, QA_MEETING_COUNTDOWN_ENV } from '../../src/main/ipc/meeting-countdown-qa'
 import { QA_CAPTURE_ENV } from '../../src/main/qa-capture-source'
 import { QA_TLS_PROBE_GLOBAL } from '../../src/main/qa-tls-probe'
 import { QA_SCREEN_MARKS_ENV, QA_SCREEN_MARKS_IPC } from '../../src/shared/screen-marks-qa'
@@ -17,6 +18,8 @@ import {
   QA_DESKTOP_SINK_MARKER,
   QA_FAULT_MARKER,
   QA_IDENTITY_PACKAGE_NAME,
+  QA_MEETING_COUNTDOWN_BRIDGE_MARKER,
+  QA_MEETING_COUNTDOWN_MARKER,
   QA_SCREEN_MARKS_BRIDGE_MARKER,
   QA_SCREEN_MARKS_MARKER,
   QA_TLS_PROBE_MARKER
@@ -29,7 +32,8 @@ const ALL_QA_MARKERS = [
   QA_CHORD_MARKER,
   QA_DESKTOP_SINK_MARKER,
   QA_SCREEN_MARKS_MARKER,
-  QA_TLS_PROBE_MARKER
+  QA_TLS_PROBE_MARKER,
+  QA_MEETING_COUNTDOWN_MARKER
 ].join(' ')
 
 type AsarHeaderEntry = {
@@ -72,7 +76,10 @@ async function writeStagedPackage(
   await mkdir(join(src, 'out', 'preload'), { recursive: true })
   await writeFile(
     join(src, 'out', 'preload', 'index.js'),
-    preloadSource ?? (name === QA_IDENTITY_PACKAGE_NAME ? `/* ${QA_SCREEN_MARKS_BRIDGE_MARKER} */\n` : 'void 0\n')
+    preloadSource ??
+      (name === QA_IDENTITY_PACKAGE_NAME
+        ? `/* ${QA_SCREEN_MARKS_BRIDGE_MARKER} ${QA_MEETING_COUNTDOWN_BRIDGE_MARKER} */\n`
+        : 'void 0\n')
   )
   // @electron/asar resolves with the writable stream returned by out.end(), before the stream
   // lifecycle has finished. Wait for the real writable completion before any synchronous asar read.
@@ -232,6 +239,43 @@ describe('assertQaFaultHookMatchesIdentity', () => {
   it('Q18 (G43): the gate looks for the names the screen marks QA code compiles in', () => {
     expect(QA_SCREEN_MARKS_MARKER).toBe(QA_SCREEN_MARKS_ENV)
     expect(QA_SCREEN_MARKS_BRIDGE_MARKER).toBe(QA_SCREEN_MARKS_IPC.place)
+  })
+
+  it('Q19: a shipping package whose main bundle carries the QA countdown trigger fails', async () => {
+    const archive = await buildArchive('asktoto', `process.env.${QA_MEETING_COUNTDOWN_MARKER}\n`)
+    expect(() => assertQaFaultHookMatchesIdentity(archive)).toThrow(/shipping package carries the QA countdown trigger/)
+  })
+
+  it('Q20: a shipping package whose PRELOAD carries the QA countdown bridge fails', async () => {
+    const archive = await buildArchive(
+      'asktoto',
+      'console.log("shipping build")\n',
+      `/* ${QA_MEETING_COUNTDOWN_BRIDGE_MARKER} */\n`
+    )
+    expect(() => assertQaFaultHookMatchesIdentity(archive)).toThrow(/shipping package carries the QA countdown bridge/)
+  })
+
+  it('Q21: a QA-identity package without the countdown trigger, or without its bridge, fails', async () => {
+    const noTrigger = await buildArchive(
+      QA_IDENTITY_PACKAGE_NAME,
+      `/* ${ALL_QA_MARKERS.replace(QA_MEETING_COUNTDOWN_MARKER, '')} */\n`
+    )
+    expect(() => assertQaFaultHookMatchesIdentity(noTrigger)).toThrow(
+      /QA-identity package lacks the QA countdown trigger/
+    )
+    const noBridge = await buildArchive(
+      QA_IDENTITY_PACKAGE_NAME,
+      `/* ${ALL_QA_MARKERS} */\n`,
+      `/* ${QA_SCREEN_MARKS_BRIDGE_MARKER} */\n`
+    )
+    expect(() => assertQaFaultHookMatchesIdentity(noBridge)).toThrow(
+      /QA-identity package lacks the QA countdown bridge/
+    )
+  })
+
+  it('Q22: the gate looks for the names the QA countdown code compiles in', () => {
+    expect(QA_MEETING_COUNTDOWN_MARKER).toBe(QA_MEETING_COUNTDOWN_ENV)
+    expect(QA_MEETING_COUNTDOWN_BRIDGE_MARKER).toBe(QA_MEETING_COUNTDOWN_CHANNEL)
   })
 
   it('WIN-TLS: the gate looks for the global the QA TLS probe seam compiles in', () => {

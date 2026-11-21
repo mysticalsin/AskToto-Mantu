@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Bell, Calendar, CircleCheck, ExternalLink, ShieldCheck } from 'lucide-react'
+import { Bell, Calendar, CircleCheck, ExternalLink, ShieldCheck, Video } from 'lucide-react'
 import type { AuthStatus, PublicSettings } from '@shared/ipc'
 import { AgendaView } from '../../components/AgendaView'
 import { InlineOrb } from '../../components/AgentStatus'
@@ -21,6 +21,12 @@ import { OUTLOOK_SIGN_OUT_CONFIRMATION } from './settings-confirmations'
 // shows the prior connection state instantly instead of flashing a loading spinner again.
 let lastOutlookAuthStatus: AuthStatus | null = null
 
+/** Why a meeting switch is off and locked until Microsoft is connected: each switch carries its own line. */
+const NEEDS_MICROSOFT = 'Works once Microsoft is connected.'
+/** Connect Microsoft on a device with no IT configuration: both ways forward, in one message. */
+const MICROSOFT_NOT_SET_UP =
+  "Connect Microsoft needs your organization's app IDs. Enter them under IT setup below, or ask IT to deploy the Métis configuration."
+
 /**
  * Calendar tab: Microsoft / Outlook (Entra SSO) calendar connection plus the meeting notification toggle.
  */
@@ -37,7 +43,6 @@ export function CalendarTab({
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(lastOutlookAuthStatus)
   const [outlookBusy, setOutlookBusy] = useState(false)
   const [outlookErr, setOutlookErr] = useState<string | null>(null)
-  const [showOutlookSetup, setShowOutlookSetup] = useState(false)
   const [savingOutlook, setSavingOutlook] = useState(false)
   const [clientId, setClientId] = useState(settings.azureClientId || '')
   const [tenantId, setTenantId] = useState(settings.azureTenantId || '')
@@ -89,7 +94,7 @@ export function CalendarTab({
 
   const saveOutlookIds = async (): Promise<void> => {
     if (azureLocked) {
-      setOutlookErr('Microsoft sign-in IDs are managed by your organization and cannot be changed here.')
+      setOutlookErr('The Microsoft IDs are managed by your organization and cannot be changed here.')
       return
     }
     const ci = clientId.trim()
@@ -109,7 +114,6 @@ export function CalendarTab({
         return
       }
       refreshOutlook()
-      setShowOutlookSetup(false)
     } finally {
       if (mountedRef.current) setSavingOutlook(false)
     }
@@ -121,9 +125,12 @@ export function CalendarTab({
     try {
       const r = await window.toto.signIn()
       if (!mountedRef.current) return
-      if (!r.ok) setOutlookErr(r.error || 'Sign-in failed.')
+      if (!r.ok) {
+        const notSetUp = authStatus?.configured === false && /not configured/i.test(r.error ?? '')
+        setOutlookErr(notSetUp ? MICROSOFT_NOT_SET_UP : r.error || 'Could not connect Microsoft.')
+      }
     } catch {
-      if (mountedRef.current) setOutlookErr('Sign-in failed. Try again.')
+      if (mountedRef.current) setOutlookErr('Could not connect Microsoft. Try again.')
     } finally {
       if (mountedRef.current) setOutlookBusy(false)
     }
@@ -184,8 +191,20 @@ export function CalendarTab({
   const isOutlookConnected = !!authStatus?.signedIn
   // Meeting alerts show what the OS allows, with a way to fix it when it refuses (HIG).
   const { osState } = useSettingsOsState()
-  const alerts = notificationsView(settings.meetingNotifications ?? false, osState?.notifications)
+  const alerts = notificationsView(settings.meetingNotifications ?? true, osState?.notifications)
   const alertsHintId = useId()
+  // Both switches need a calendar to act on: until Microsoft is connected each shows off and locked, with its own
+  // reason (focusable, so the keyboard reaches it) and the fix. Connecting shows each one's stored value.
+  const needsMicrosoft = authStatus !== null && !isOutlookConnected
+  const alertsReasonId = useId()
+  const autoRecordReasonId = useId()
+  const reason = (id: string): JSX.Element => (
+    <span id={id} tabIndex={0} className="cl-focus rounded text-[11px] text-[color:var(--cl-muted-foreground)]">
+      {NEEDS_MICROSOFT}
+    </span>
+  )
+  const describedByIds = (...ids: Array<string | false>): string | undefined =>
+    ids.filter(Boolean).join(' ') || undefined
 
   return (
     <div className="flex flex-col gap-6">
@@ -193,13 +212,38 @@ export function CalendarTab({
       <Section title="Notifications" icon={Bell}>
         <ToggleRow
           label="Meeting alerts"
-          on={alerts.on}
+          on={alerts.on && !needsMicrosoft}
           onChange={(v) => void patch({ meetingNotifications: v })}
-          disabled={settings.managedKeys.includes('meetingNotifications')}
+          disabled={settings.managedKeys.includes('meetingNotifications') || needsMicrosoft}
+          managedChip={settings.managedKeys.includes('meetingNotifications')}
           icon={Bell}
-          describedBy={alerts.hint ? alertsHintId : undefined}
+          describedBy={describedByIds(!!alerts.hint && alertsHintId, needsMicrosoft && alertsReasonId)}
         />
         {alerts.hint && <OsSettingsHint id={alertsHintId} text={alerts.hint} pane="notifications" />}
+        {needsMicrosoft && reason(alertsReasonId)}
+        <ToggleRow
+          label="Auto record meetings"
+          desc="Start recording when a calendar meeting begins. Needs a connected Microsoft account."
+          on={(settings.meetingAutoRecord ?? false) && !needsMicrosoft}
+          onChange={(v) => void patch({ meetingAutoRecord: v })}
+          disabled={settings.managedKeys.includes('meetingAutoRecord') || needsMicrosoft}
+          managedChip={settings.managedKeys.includes('meetingAutoRecord')}
+          icon={Video}
+          describedBy={describedByIds(needsMicrosoft && autoRecordReasonId)}
+        />
+        {needsMicrosoft && (
+          <div className="flex items-center justify-between gap-3">
+            {reason(autoRecordReasonId)}
+            <button
+              type="button"
+              disabled={outlookBusy}
+              onClick={() => void signInOutlook()}
+              className="no-drag cl-focus shrink-0 rounded-[8px] border border-[var(--cl-input)] px-2.5 py-1.5 text-[12px] text-[color:var(--cl-foreground)] hover:bg-white/[0.06] disabled:opacity-50"
+            >
+              Connect Microsoft
+            </button>
+          </div>
+        )}
       </Section>
 
       {/* Microsoft / Outlook */}
@@ -223,7 +267,8 @@ export function CalendarTab({
             </div>
           )}
 
-          {!isOutlookConnected && authStatus?.configured && !showOutlookSetup && (
+          {/* Managed or already configured IDs: the person only ever sees the Connect Microsoft button. */}
+          {!isOutlookConnected && authStatus !== null && azureLocked && (
             <div className="flex flex-col gap-2">
               <button
                 type="button"
@@ -232,98 +277,71 @@ export function CalendarTab({
                 className="no-drag cl-focus flex items-center justify-center gap-2 rounded-[8px] bg-[var(--cl-primary)] px-3 py-2 text-[13px] font-medium text-white hover:opacity-90 disabled:opacity-50"
               >
                 {outlookBusy ? <InlineOrb kind="connecting" /> : null}
-                Sign in with Microsoft
+                {settings.microsoftAuth === 'skipped' ? 'Sign in with Microsoft' : 'Connect Microsoft'}
               </button>
-              <div className="flex items-center justify-between">
+              {authStatus.domain && (
                 <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">
                   Restricted to @{authStatus.domain}.
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setShowOutlookSetup(true)}
-                  className="no-drag cl-focus text-[11px] text-[color:var(--cl-muted-foreground)] underline underline-offset-2 hover:text-[color:var(--cl-foreground)]"
-                >
-                  Change IDs
-                </button>
-              </div>
+              )}
             </div>
           )}
 
-          {/* Paste-in setup — shown when not configured, or when user clicks "Change IDs" */}
-          {authStatus !== null && (!authStatus.configured || showOutlookSetup) && (
-            <div className="flex flex-col gap-2.5 rounded-[10px] border border-[var(--cl-input)] bg-white/[0.02] p-3">
-              <div className="flex items-start gap-2">
-                <ShieldCheck size={14} className="mt-0.5 shrink-0 text-[color:var(--cl-primary)]" />
-                <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                  Register an app in{' '}
-                  <a
-                    href="https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-0.5 text-[color:var(--cl-primary)] underline underline-offset-2"
-                  >
-                    Microsoft Entra <ExternalLink size={10} />
-                  </a>{' '}
-                  (platform: Mobile &amp; desktop, redirect:{' '}
-                  <code className="rounded bg-white/[0.06] px-1">http://localhost</code>). These are public IDs. No
-                  secret needed.
-                </p>
-              </div>
-              {azureLocked && (
-                <p className="flex items-center gap-1.5 text-[11px] leading-snug text-[color:var(--color-accent-text)]">
-                  <ShieldCheck size={11} className="shrink-0" />
-                  Microsoft sign-in is already configured for this app. These IDs are locked here. Contact your admin to
-                  change them.
-                </p>
-              )}
-              {idField(
-                'Application (client) ID',
-                clientId,
-                setClientId,
-                '00000000-0000-0000-0000-000000000000',
-                'azureClientId'
-              )}
-              {idField(
-                'Directory (tenant) ID',
-                tenantId,
-                setTenantId,
-                '00000000-0000-0000-0000-000000000000',
-                'azureTenantId'
-              )}
-              {idField('Allowed email domain', domain, setDomain, 'mantu.com', 'azureAllowedDomain')}
-              {outlookErr && (
-                <span role="alert" className="text-[11px] text-[color:var(--cl-destructive)]">
-                  {outlookErr}
-                </span>
-              )}
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => void saveOutlookIds()}
-                  disabled={savingOutlook || azureLocked}
-                  className="no-drag cl-focus flex items-center gap-1.5 rounded-[8px] bg-[var(--cl-primary)] px-3 py-1.5 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-50"
-                >
-                  {savingOutlook ? <InlineOrb kind="loading" /> : null}
-                  Save IDs
-                </button>
-                {showOutlookSetup && (
+          {/* IT setup: only when no IDs are managed, behind a disclosure so it never fronts the page. */}
+          {authStatus !== null && !azureLocked && (
+            <details className="group rounded-[10px] border border-[var(--cl-input)] bg-white/[0.02] p-3">
+              <summary className="cl-focus cursor-pointer text-[12px] font-medium text-[color:var(--cl-foreground)]">
+                IT setup
+              </summary>
+              <div className="mt-2.5 flex flex-col gap-2.5">
+                <div className="flex items-start gap-2">
+                  <ShieldCheck size={14} className="mt-0.5 shrink-0 text-[color:var(--cl-primary)]" />
+                  <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                    Register an app in{' '}
+                    <a
+                      href="https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-0.5 text-[color:var(--cl-primary)] underline underline-offset-2"
+                    >
+                      Microsoft Entra <ExternalLink size={10} />
+                    </a>{' '}
+                    (platform: Mobile &amp; desktop, redirect:{' '}
+                    <code className="rounded bg-white/[0.06] px-1">http://localhost</code>). These are public IDs. No
+                    secret needed.
+                  </p>
+                </div>
+                {idField(
+                  'Application (client) ID',
+                  clientId,
+                  setClientId,
+                  '00000000-0000-0000-0000-000000000000',
+                  'azureClientId'
+                )}
+                {idField(
+                  'Directory (tenant) ID',
+                  tenantId,
+                  setTenantId,
+                  '00000000-0000-0000-0000-000000000000',
+                  'azureTenantId'
+                )}
+                {idField('Allowed email domain', domain, setDomain, 'mantu.com', 'azureAllowedDomain')}
+                <div className="flex gap-2">
                   <button
                     type="button"
-                    onClick={() => {
-                      setShowOutlookSetup(false)
-                      setOutlookErr(null)
-                    }}
-                    className="no-drag cl-focus rounded-[8px] px-2.5 py-1.5 text-[12px] text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]"
+                    onClick={() => void saveOutlookIds()}
+                    disabled={savingOutlook}
+                    className="no-drag cl-focus flex items-center gap-1.5 rounded-[8px] bg-[var(--cl-primary)] px-3 py-1.5 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-50"
                   >
-                    Cancel
+                    {savingOutlook ? <InlineOrb kind="loading" /> : null}
+                    Save IDs
                   </button>
-                )}
+                </div>
               </div>
-            </div>
+            </details>
           )}
 
-          {/* Sign-in error — only when the setup form is closed (form shows its own error inline) */}
-          {outlookErr && authStatus?.configured && !showOutlookSetup && (
+          {outlookErr && (
             <span role="alert" className="text-[11px] text-[color:var(--cl-destructive)]">
               {outlookErr}
             </span>

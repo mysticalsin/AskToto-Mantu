@@ -727,6 +727,9 @@ import {
 } from './auth'
 import { calendarToday } from './calendar'
 import { createMeetingAlert } from './calendar/meeting-alert'
+import { meetingAlertNotifier } from './calendar/meeting-alert-click'
+import { latchOverlayDismissal } from './calendar/countdown-dismissal'
+import { createMeetingAutoStartHost } from './calendar/meeting-autostart-host'
 import { createRendererCrashThrottle, pruneCrashLogs } from './crash-log-prune'
 import * as importJobsSnapshotIpc from './import-jobs-snapshot-ipc'
 import {
@@ -1166,15 +1169,13 @@ function isRecentlyRetiredOverlaySender(event: Electron.IpcMainInvokeEvent): boo
     retiringOverlaySenders.delete(id)
     return false
   }
-  // A numeric WebContents ID is normally unique for the process, but keeping the object identity closes
-  // even a theoretical ID-reuse gap: a different renderer can never inherit a retiring overlay's grace.
+  // Object identity closes a WebContents ID-reuse gap: another renderer never inherits a retiring overlay's grace.
   if (event.sender !== sender.contents) {
     retiringOverlaySenders.delete(id)
     return false
   }
   const frame = event.senderFrame
-  // Match the same top-frame + exact URL constraint as assertMainWindow. A stale subframe or any other
-  // WebContents cannot borrow this grace record.
+  // Same top-frame + exact URL constraint as assertMainWindow: a stale subframe cannot borrow this grace record.
   return !!frame && frame.parent === null && frame.url === sender.url
 }
 
@@ -1210,10 +1211,24 @@ function invalidateCloudSttOwner(owner?: CloudSttWindowOwner<BrowserWindow, Elec
   void stopCloudSttLive()
 }
 // Fresh-question boundary state (written by IPC.listeningState / IPC.askResetContext / IPC.askStart, all
-// registered below). Module-level rather than closed over the IPC registration so the render-process-gone
-// recovery can re-sync it: main can never observe the listeningState(false) a dead renderer owed it, and a
-// stuck `listeningActive` disables the boundary for the rest of the app session (MQA-038).
+// registered below). Module-level so the render-process-gone recovery can re-sync it: main never observes the
+// listeningState(false) a dead renderer owed it, and a stuck `listeningActive` disables the boundary (MQA-038).
 let listeningActive = false
+const meetingAutoStart = createMeetingAutoStartHost({
+  isRecording: () => listeningActive,
+  isSpeechLeaseActive: () => inputSessionAuthority.activeLease !== null,
+  toggleListen: () => sendHotkey('toggle-listen'),
+  reveal: () => reveal('notification-click', { focus: false }),
+  surface: () =>
+    !win || win.isDestroyed() || !win.isVisible() || islandResting || isMinimized
+      ? 'hidden'
+      : settingsSurfaceOpen
+        ? 'settings'
+        : 'bar',
+  pin: { hold: (on) => rightEdgeSession.hold(on), held: () => rightEdgeSession.held() },
+  ipc: { ipcMain, assertMainWindow },
+  send: (channel, payload) => win?.webContents.send(channel, payload)
+})
 let speechPackDesktop: ReturnType<typeof startSpeechPackDesktopFromMain> | null = null
 let speechDesktop: ReturnType<typeof startSpeechDesktopBootstrap> | null = null
 
@@ -1242,6 +1257,7 @@ function setListeningActive(on: boolean): void {
   if (listeningActive === on) return
   listeningActive = noteListening(on)
   if (!on) screenObservation.revoke('session-ended') // a stopped session cannot publish a late screen answer
+  meetingAutoStart.noteListening(on)
   speechPackCaptureRevision += 1
   speechPackDesktop?.refresh()
   rebuildTrayMenu()
@@ -3123,6 +3139,11 @@ function createWindow(targetDisplay?: Electron.Display): void {
     }
     commandControl.onWindowHidden(win === self)
   })
+  // The one latch for a dismissed countdown: every hide, minimize, park or collapse of this window, as it happens.
+  latchOverlayDismissal(self, {
+    rested: () => win === self && (islandResting || isMinimized),
+    dismissed: () => win === self && meetingAutoStart.noteCountdownHidden()
+  })
   const revalidateInputSessionAfterShow = (): void => {
     // A renderer must fetch a fresh context after becoming visible; no pre-hide lease can be revived.
     if (win === self) {
@@ -3218,13 +3239,9 @@ function createWindow(targetDisplay?: Electron.Display): void {
     // A dead/reloading renderer cannot receive final STT messages or issue Stop. Force-close the live
     // socket before reload so provider callbacks cannot bleed into the new renderer session.
     invalidateCloudSttOwner(selfOwner)
-    // MQA-038: recovery reloads the SAME window, so createWindow()'s crash/recovery guard above never
-    // runs and the renderer-OWNED module state survives the renderer that set it. The remounted renderer
-    // starts idle and never sends the listeningState(false) it owed us, so `listeningActive` would stay
-    // true for the rest of the session — permanently suspending the fresh-question boundary, so every
-    // later plain ask keeps the dead meeting's Dust conversation and its replayed history. The tray dot
-    // and the power-save block would likewise stay stuck on "meeting in progress" (before-quit reads
-    // them as exactly that). Reset the whole set here, mirroring the meeting-start boundary.
+    // MQA-038: recovery reloads the SAME window, so the renderer-OWNED module state survives and the remounted
+    // renderer never sends the listeningState(false) it owed us: `listeningActive` would stay true for the session
+    // (boundary suspended, tray dot and power-save block stuck on "meeting in progress"). Reset the whole set here.
     resetDustConversation()
     discardActiveLiveSpeakerSession()
     setListeningActive(false)
@@ -3409,9 +3426,8 @@ function resizeTo(height: number): void {
     applyExclusiveOnboardingStage(win)
     return
   }
-  // MQA-286 — Settings hug reports ~325px. Never keep park / bar height while Settings is open.
-  // Circle rest must not take this branch: settingsSurfaceOpen leftover + isMinimized was the
-  // 880×1017 gray Settings sheet under the Ask bar.
+  // MQA-286: Settings hug reports ~325px; never keep park / bar height while Settings is open. Circle rest must not
+  // take this branch (a leftover settingsSurfaceOpen with isMinimized was the 880×1017 sheet under the Ask bar).
   if (settingsSurfaceOpen && !isMinimized) {
     const display = screen.getDisplayMatching(win.getBounds())
     const open = settingsOpenRect(getDisplayMetrics(display), ISLAND_TOP_MARGIN)
@@ -3434,8 +3450,7 @@ function resizeTo(height: number): void {
   // laptop + external monitor of different heights, a streaming answer clamps to the wrong monitor and the
   // window jumps vertically while the cursor sits on the other screen.
   const { workArea } = display
-  // OverlayPeek can still report 2–20px after restoreBarWidth. clampHeight would floor that
-  // to BAR_MIN_HEIGHT 44 (880×44 Show Métis). Revealed Hide/Island stays the Ask bar.
+  // OverlayPeek can still report 2–20px after restoreBarWidth; clampHeight would floor that to 44. Revealed stays the Ask bar.
   const circleRest = circleRestAt(isMinimized, layout, getSettings().overlayOrbStyle, currentWidth)
   const lifted = overlayRevealedContentHeight({
     islandResting,
@@ -3454,8 +3469,7 @@ function resizeTo(height: number): void {
     return // idempotent — skip a no-op setBounds (belt-and-braces with the renderer-side resize dedup)
   }
   if (!isMinimized && !islandResting) lastBarHeight = rememberBarContentHeight(h, lastBarHeight)
-  // Resting hide/island stay at hoverRestTop (island hit). Revealed chrome sits at islandSafeTop
-  // (below the notch). Do not fight macOS by writing y=0 on the full bar every tick. A dragged Bar keeps userAnchorY.
+  // Resting hide/island stay at hoverRestTop; revealed chrome sits at islandSafeTop (below the notch). A dragged Bar keeps userAnchorY.
   const y = resizeTopFor(display, layout, islandResting, h)
   // When the width changes (collapse to / expand from the mini-pill), recenter around the old midpoint
   // so the overlay stays put; otherwise keep the left edge. Clamp x into the work area either way.
@@ -3683,9 +3697,8 @@ function tickOverlayCursorWatch(): void {
     overlayCursorWatchEnteredAt = null
     return
   }
-  // A parked Settings-tall ghost heals here. If the heal was refused because the
-  // pointer is in the top-edge strip, fall through: that pointer is a hover, so
-  // reveal instead of stalling on the ghost until the mouse leaves.
+  // A parked Settings-tall ghost heals here. A heal refused because the pointer is in the top-edge strip falls
+  // through: that pointer is a hover, so it reveals instead of stalling on the ghost.
   if (healHideGhostSlab()) return noteOverlay('cursor-watch')
   if (settingsSurfaceOpen) {
     overlayCursorWatchEnteredAt = null
@@ -3748,8 +3761,7 @@ function tickOverlayCursorWatch(): void {
     cancelOverlayLeavePark()
     notifyOverlayCursorHover(true)
   } else if (step.action === 'park') {
-    // Renderer spring may park first. Main parks at OVERLAY_LEAVE_PARK_MS so a
-    // missed overlayParkAfterHide cannot leave 880×120 up (Ultron c74e389).
+    // The renderer spring may park first; main parks at OVERLAY_LEAVE_PARK_MS so a missed one cannot leave 880×120 up.
     notifyOverlayCursorHover(false)
     if (placement !== 'right-edge' || rightEdgeSession.parkAllowed('pointer-leave')) scheduleOverlayLeavePark()
     mainLog.info(
@@ -3849,14 +3861,14 @@ function healHideGhostSlab(): boolean {
 function parkOverlayAfterHideSpring(force = false): boolean {
   if (!win || win.isDestroyed() || onboardingExclusiveLive()) return false
   if (settingsSurfaceOpen) return false
-  // Do not refuse park because the hover latch is stuck. If the pointer is
-  // still on the bar or the top-edge strip, stay. An explicit dock close is the exception: its cursor
-  // remains inside the disappearing drawer until after the exit spring, so refusing to park would leave
-  // a 360px transparent hit target on screen despite the renderer showing only the 52px rail.
+  // A pointer still on the bar or top-edge strip stays (the hover latch never blocks a park). An explicit dock close
+  // parks anyway: its cursor is inside the drawer until the exit spring ends, and refusing leaves a 360px dead target.
   if (!force && pointerInIslandOrBar()) return false
+  // The countdown pin holds in either placement; the page's pins only on the right edge.
   if (
     !islandResting &&
-    resolvedOverlayPlacementForDisplay(screen.getDisplayMatching(win.getBounds())) === 'right-edge' &&
+    (rightEdgeSession.held() ||
+      resolvedOverlayPlacementForDisplay(screen.getDisplayMatching(win.getBounds())) === 'right-edge') &&
     !rightEdgeSession.parkAllowed(force ? 'explicit' : 'pointer-leave')
   )
     return false
@@ -3868,6 +3880,7 @@ function parkOverlayAfterHideSpring(force = false): boolean {
   const park = parkedOverlayBounds(layout, display)
   currentWidth = park.width
   islandResting = true
+  if (force) rightEdgeSession.hold(false) // a committed explicit Hide is the owner's Cancel of a countdown
   try {
     win.setMinimumSize(1, 1)
   } catch {
@@ -3942,8 +3955,7 @@ function anchorTopCenter(): void {
     applyExclusiveOnboardingStage(win)
     return
   }
-  // Hide/island already parked: re-apply the rest rect. Do not slide a hide rest down to
-  // islandSafeTop (~39) — that was the 560×103 stub at Y=39.
+  // Hide/island already parked: re-apply the rest rect, never slide it down to islandSafeTop (~39).
   if (islandResting && overlayUsesHover(liveOverlayLayout())) {
     overlayCursorWatchHovering = false
     parkOverlayAfterHideSpring()
@@ -3964,8 +3976,7 @@ function anchorTopCenter(): void {
  *  safe Y. Leave collapse is the inverse (resizeTo with peek height, same Y). */
 function restoreBarWidth(): void {
   if (!win || onboardingExclusiveLive()) return
-  // Do not un-park Hide just to bounce off Settings. That left islandResting
-  // false on a 880×1017 slab so mouse-away could not park 8×2.
+  // Never un-park Hide just to bounce off Settings: it left an 880×1017 slab that mouse-away could not park.
   if (settingsSurfaceOpen) return
   cancelOverlayLeavePark()
   overlayParkLatched = false
@@ -3986,8 +3997,7 @@ function restoreBarWidth(): void {
     rightEdgeAnchors.noteReveal(null)
     next = applyRightEdgeBounds('open', display)
   } else {
-    // Hide/Island reveal keeps the 120 Ask floor. Never Math.max a leftover Settings 800+ slab
-    // (Ultron 880×1017 Expand Métis). Bar idle hugs the bar.
+    // Hide/Island reveal keeps the 120 Ask floor; never Math.max a leftover Settings slab. Bar idle hugs the bar.
     let revealedHeight = overlayUsesHover(layout)
       ? askRevealHeight({ currentHeight: b.height, lastBarHeight, minReveal: ASK_REVEAL_MIN_HEIGHT_PX })
       : rememberBarContentHeight(Math.max(lastBarHeight, BAR_HEIGHT), BAR_IDLE_HEIGHT_PX)
@@ -4026,10 +4036,7 @@ function repairOverlayBoundsForReveal(): void {
   win.setBounds({ ...b, x, y, height }, false)
 }
 
-/**
- * MQA-286 — tray / dock / IPC Settings must use a full Settings window, never Hide 8×2 or Island peek.
- * Closing Settings calls leaveSettingsSurface then setWindowMode, which re-parks Hide/Island.
- */
+/** MQA-286: tray, dock and IPC Settings use a full Settings window, never Hide 8×2 or Island peek. */
 function applySettingsSurface(): void {
   if (!win || win.isDestroyed() || onboardingExclusiveLive()) return
   settingsSurfaceOpen = true
@@ -4158,10 +4165,10 @@ function applyRightEdgeReaderBounds(reader: boolean): void {
   if (resolvedOverlayPlacementForDisplay(display) === 'right-edge') applyRightEdgeBounds('open', display)
 }
 
-/** A window blur parks an open Reader, like an explicit Hide. A tray click blurs the window first, so the tray
+/** A window blur parks an open Reader, like an explicit Hide (not while a countdown pin holds). A tray click blurs the window first, so the tray
  *  toggle that follows within RE_BLUR_TOGGLE_GRACE_MS is that Hide (toggleOverlayVisibility). */
 function parkRightEdgeReaderOnBlur(): void {
-  if (!win || win.isDestroyed() || islandResting || !rightEdgeSession.readerPending()) return
+  if (!win || win.isDestroyed() || islandResting || rightEdgeSession.held() || !rightEdgeSession.readerPending()) return
   if (!parkOverlayAfterHideSpring(true)) return
   rightEdgeSession.noteBlurPark(performance.now())
   startOverlayCursorWatch()
@@ -4212,13 +4219,11 @@ function noteOverlay(cause: OverlayTransitionCause): void {
 }
 
 /**
- * The ONE deliberate, user-initiated focus grab in this file (MQA-275 / Phase 1d of the island rebuild:
- * "never steals focus" except a deliberate ask). `show()` (unlike `showInactive()`) activates the window
- * on both macOS and Windows, stealing focus from whatever app the user was typing in — acceptable ONLY
- * when the user just explicitly asked to type into the overlay (the `ask` hotkey, or the show/hide
- * toggle's reveal, which always opens `ask` immediately after). Every other reveal in this file must call
- * `showInactive()` instead — enforced by `no-show-steals-focus.contract.test.ts`, which greps this file
- * for bare `.show()` calls and fails on any occurrence outside this function.
+ * The ONE deliberate, user-initiated focus grab in this file (MQA-275: never steal focus except a deliberate ask).
+ * `show()` (unlike `showInactive()`) activates the window and steals focus from the app the user was typing in, so
+ * it is for when they just asked to type into the overlay (the `ask` hotkey, or the show/hide toggle's reveal,
+ * which opens `ask` right after). Every other reveal calls `showInactive()`: `no-show-steals-focus.contract.test.ts`
+ * fails on a bare `.show()` outside this function.
  */
 function showForAsk(w: BrowserWindow): void {
   w.show()
@@ -4258,6 +4263,7 @@ function showForExclusiveOnboarding(w: BrowserWindow): void {
 function sendHotkey(action: HotkeyAction): void {
   const w = ensureWindow()
   if (!w) return
+  if (action === 'toggle-listen' && !listeningActive && !meetingAutoStart.acceptToggle()) return
   if (action === 'settings') applySettingsSurface()
   if (action === 'settings') {
     if (!w.isVisible()) w.showInactive()
@@ -4266,9 +4272,7 @@ function sendHotkey(action: HotkeyAction): void {
     return
   }
   if (action === 'toggle-listen' && !listeningActive && !w.isVisible()) {
-    // Showing/restoring synchronously advances the input context and revokes unused grants. Mint only
-    // after that lifecycle callback has run; otherwise a hidden-window shortcut could invalidate its
-    // own start grant before the renderer consumes it.
+    // Showing/restoring revokes unused grants synchronously: mint only after that, or the start grant is lost.
     let routed = false
     let timeout: ReturnType<typeof setTimeout> | null = null
     const routeAfterShow = (): void => {
@@ -4282,6 +4286,7 @@ function sendHotkey(action: HotkeyAction): void {
       const frame = currentMainActivationFrame()
       if (!frame || !meetingStartActivationAuthority.mint(frame, MEETING_START_ACTION)) return
       w.webContents.send(IPC.hotkey, action)
+      meetingAutoStart.noteDelivered()
     }
     w.once('show', routeAfterShow)
     w.once('restore', routeAfterShow)
@@ -4304,6 +4309,7 @@ function sendHotkey(action: HotkeyAction): void {
     const frame = currentMainActivationFrame()
     if (frame) meetingStartActivationAuthority.mint(frame, MEETING_START_ACTION)
   }
+  if (action === 'toggle-listen') meetingAutoStart.noteDelivered()
   w.webContents.send(IPC.hotkey, action)
 }
 
@@ -5066,38 +5072,30 @@ function registerShortcuts(): void {
 
 let notifTimer: ReturnType<typeof setInterval> | null = null
 
-// Long-lived background intervals (Dust token refresh, license heartbeat, brain reconcile, retention
-// sweep) each do network/DNS or disk work on a timer. If one fires exactly as the process is torn down
-// — an OS quit, or an abrupt kill of a dev/driven instance — a resolve-in-flight can trip a SIGTRAP on
-// a blocking-pool thread (the shutdown-race crash class). Tracked here so will-quit cancels them ALL
-// before the rest of teardown, closing that race for good.
+// Long-lived background timers (token refresh, heartbeat, reconcile, sweep) do network or disk work; will-quit cancels ALL.
 const backgroundTimers: Array<ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>> = []
 const trackTimer = <T extends ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>>(t: T): T => {
   backgroundTimers.push(t)
   return t
 }
 
-/**
- * Native notification scheduler: fires a system notification ~1 minute before each calendar event.
- * Polls every 30 s; calendar/meeting-alert.ts owns the cache, edge trigger, dedupe and the 5-minute
- * back-off after an unavailable calendar. Gated on the meetingNotifications setting.
- */
+/** Meeting notifier: a 30 s poll (calendar/meeting-alert.ts) for the 60 s alert and the auto record start. */
 function startMeetingNotifier(): void {
   if (notifTimer) return
   const tick = createMeetingAlert({
     now: Date.now,
     enabled: () => !!getSettings().meetingNotifications && Notification.isSupported(),
     requireAuth,
+    sessionEpoch: authSessionGeneration,
     denyIfLimited: () => denyIfLimited('graph-calendar'),
     timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
     fetchToday: calendarToday,
-    notify: (title, body) => {
-      try {
-        showQuietNotification({ title, body, onClick: () => reveal('notification-click', { focus: false }) })
-      } catch {
-        /* notifications may be blocked by the OS */
-      }
-    },
+    notify: meetingAlertNotifier({
+      show: showQuietNotification,
+      openExternal: (url) => shell.openExternal(url),
+      reveal: () => reveal('notification-click', { focus: false })
+    }),
+    ...meetingAutoStart.alertWiring,
     warn: (message, error) => mainLog.warn(message, error)
   })
   notifTimer = setInterval(() => {
@@ -8470,7 +8468,8 @@ function registerIpc(): void {
     isMainWindowVisible: () => !!win && !win.isDestroyed() && win.isVisible(),
     activationFrameFromEvent,
     activation: meetingStartActivationAuthority,
-    capture: meetingMicCaptureAuthority
+    capture: meetingMicCaptureAuthority,
+    onStartRequested: meetingAutoStart.noteStartRequested
   })
   ipcMain.handle(
     IPC.listeningState,

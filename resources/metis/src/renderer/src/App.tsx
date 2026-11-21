@@ -485,6 +485,7 @@ export function App(): JSX.Element {
   // own open state via onOpenChange, not by the raw `listening` flag — otherwise the pill stayed 500px wide
   // for the entire meeting.
   const [consentReminderOpen, setConsentReminderOpen] = useState(false)
+  const [countdownOpen, setCountdownOpen] = useState(false)
   const [capturing, setCapturing] = useState(false)
   // Synchronous in-flight guard for askScreen(): capturing (state) only flips true via startTransition, so
   // two fast triggers (double-click / hotkey-plus-click) both read the OLD `capturing` and both start a
@@ -679,7 +680,8 @@ export function App(): JSX.Element {
     overlayHoverForced({
       updateReady: updateReady.open,
       toast: newMeetingToast || consentReminderOpen || !!visibilityToast || !!openMeetingError || !!operatorGateNotice,
-      typedInput: input.trim().length > 0
+      typedInput: input.trim().length > 0,
+      countdown: countdownOpen
     }) ||
     rightEdgePins.length > 0 ||
     rightEdgeReaderWanted
@@ -4087,6 +4089,7 @@ export function App(): JSX.Element {
         requireConsentIndicator={settings?.requireConsentIndicator ?? false}
         consentReminderOpen={consentReminderOpen}
         onConsentReminderOpenChange={setConsentReminderOpen}
+        onCountdownOpenChange={setCountdownOpen}
         onAckConsentReminder={() => void patch({ lastConsentReminderAt: Date.now() })}
         onOpenShortcuts={() => openSettings('profile')}
       />

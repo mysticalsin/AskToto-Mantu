@@ -387,6 +387,10 @@ function nativeHover(
       now = at
       toggle(reason)
     },
+    /** The meeting countdown pin (held while a countdown is on screen). */
+    hold(on: boolean): void {
+      deps.rightEdgeSession.hold(on)
+    },
     readerPending: () => deps.rightEdgeSession.readerPending(),
     /** The settings-driven re-park after a layout switch (Hide ↔ Island), with the pointer at `point`. */
     layoutChangeAt(at: number, point: { x: number; y: number }): void {
@@ -933,6 +937,17 @@ describe('right-edge Reader (M2-0202 S3, RE-P01 Reader rows)', () => {
     hover.toggleAt(1_000 + RE_BLUR_TOGGLE_GRACE_MS + 400, 'tray')
     expect(hover.state().reveals).toEqual(['tray'])
     expect(hover.state().bounds).toEqual(READER)
+  })
+
+  it('a blur does not park an open Reader while a countdown pin is held, and parks once it is released', () => {
+    const hover = nativeHover({ rightEdge: { resting: false } })
+    hover.report('reader')
+    hover.hold(true)
+    hover.blurAt(1_000, away)
+    expect(hover.state().bounds).toEqual(hover.revealed)
+    hover.hold(false)
+    hover.blurAt(2_000, away)
+    expect(hover.state().bounds).toEqual(hover.band)
   })
 
   it('a blur with the island open (no Reader) parks nothing', () => {
