@@ -25,7 +25,7 @@ vi.mock('react', async (importOriginal) => {
   return { ...react, useLayoutEffect: react.useEffect }
 })
 
-type Tab = 'personalize' | 'ai' | 'audio' | 'calendar' | 'meetings' | 'intelligence' | 'privacy' | 'profile' | 'about'
+type Tab = 'personalize' | 'ai' | 'audio' | 'meetings' | 'intelligence' | 'coach' | 'privacy' | 'profile' | 'about'
 
 function render(tab: Tab, patch: Partial<PublicSettings> = {}): string {
   const settings = PublicSettingsSchema.parse({
@@ -62,17 +62,7 @@ const stub = (): unknown =>
 beforeEach(() => vi.stubGlobal('window', { navigator: { platform: 'MacIntel' }, toto: stub() }))
 afterEach(() => vi.unstubAllGlobals())
 
-const TABS: Tab[] = [
-  'personalize',
-  'ai',
-  'audio',
-  'calendar',
-  'meetings',
-  'intelligence',
-  'privacy',
-  'profile',
-  'about'
-]
+const TABS: Tab[] = ['personalize', 'ai', 'audio', 'meetings', 'intelligence', 'coach', 'privacy', 'profile', 'about']
 
 const TAB_SUBTITLES = [
   'How Métis looks, and what each mode says',

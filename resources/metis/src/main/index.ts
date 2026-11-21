@@ -37,6 +37,7 @@ import {
 // DevTools stay reachable only where dev-env permits them; packaged builds ignore ASKTOTO_DEVTOOLS.
 const DEVTOOLS_ENABLED = devToolsEnabled()
 import { pathToFileURL } from 'node:url'
+import { attachCoachWindow, syncCoachContentProtection } from './windows/coach-window'
 import { createHash, randomUUID } from 'node:crypto'
 import { bindReadinessThenNavigate } from './renderer-readiness'
 import { bindAct1DomProbe } from './act1-dom-probe'
@@ -974,11 +975,13 @@ import {
   requiresUserBaseUrl,
   resolveModelTier,
   applyInteractiveGuardrail,
+  holdTierClass,
   reasoningEffortFor,
   type ProviderId,
   type ProviderDef
 } from '@shared/providers'
-import { askMetrics, planAsk } from './ask-route'
+import { askMetrics, planAsk, retrySurfaceAfterCli } from './ask-route'
+import { setKeyPresence } from './key-presence'
 import { HedgeRace, HEDGE_DELAY_MS, HEDGE_DELAY_SUGGEST_MS, type HedgeLeg } from './llm/hedge'
 import { ThinkStripper } from './llm/think-strip'
 import { redactSecrets } from '@shared/redact'
@@ -3378,11 +3381,8 @@ function createWindow(targetDisplay?: Electron.Display): void {
   // FITO-185-N: stamp exclusiveOnboarding on BOTH packaged file:// and dev ELECTRON_RENDERER_URL.
   // The same helper is used by crash recovery, so the parser-time Act 1 shell cannot disappear there.
   const rendererUrl = overlayRendererUrl()
-  // The one-time onboarding destination belongs to this replacement only. Later renderer recovery
-  // should preserve the user's current surface rather than repeatedly forcing Settings.
+  attachCoachWindow(win, rendererUrl, contentProtectionOn(), join(__dirname, '../preload/index.js'), () => lastBarHeight)
   postOnboardingDestination = 'answer'
-  // M2-0516: boot's window navigates in its own task, after the constructor's and before its first show's; every
-  // other caller navigates here (lifecycle/first-show.ts). `win` inside is the window being navigated.
   navigateWindow(
     deferFirstShow,
     win,
@@ -4374,8 +4374,7 @@ function sendHotkey(action: HotkeyAction): void {
     return
   }
   if (!w.isVisible() || islandResting) {
-    // The ask hotkey opens the composer, so it reveals the island even over a parked Reader.
-    if (action === 'ask' && islandResting) rightEdgeSession.noteIslandReveal()
+    // Ask stays on the top chat bar. It does not open the right-edge coach.
     reveal('hotkey', { focus: action === 'ask' })
   }
   if (action === 'toggle-listen' && !listeningActive) {
@@ -5517,6 +5516,7 @@ function registerIpc(): void {
     const managedSnap = managedEffectsSnapshot()
     if (lastAppliedManagedSnapshot !== null && managedSnap !== lastAppliedManagedSnapshot) {
       win?.setContentProtection(contentProtectionOn())
+      syncCoachContentProtection(contentProtectionOn())
       syncIntelContentProtection() // keep the dashboard window's Private View in lockstep with the overlay
       syncHomeAfterSettings() // G51: and the Home window's, with its role and quiet cues
       registerShortcuts()
@@ -5938,6 +5938,7 @@ function registerIpc(): void {
       )
     }
     win?.setContentProtection(contentProtectionOn())
+    syncCoachContentProtection(contentProtectionOn())
     syncIntelContentProtection() // keep the dashboard window's Private View in lockstep with the overlay
     syncHomeAfterSettings() // G51: and the Home window's, with its role and quiet cues
     // Only reconfigure the OS login item when that setting actually changed. Calling it on every
@@ -7529,7 +7530,9 @@ function registerIpc(): void {
       // G29: the capability, cost and deadline router picks the tier and whether the on-device model goes first, and
       // refuses (with copy) what nothing may serve. Hedge, failover order and Private View read its result unchanged.
       const orgAllowed = getAllowedProviders()
+      setKeyPresence((id) => getApiKey(id as ProviderId).length > 0)
       const route = planAsk({ req, settings: s, allowed, orgAllowed, policy: getActiveModelPolicy(s) })
+      if (route.surfaceProvider && route.lockedModel) auditLog('ask.route', { provider: route.surfaceProvider, model: route.lockedModel, tier: route.tier })
       if (route.unavailable) return askTurns.fail(req.id, route.unavailable)
 
       // Screen-vision capability. Static per provider, EXCEPT Dust: its ability to read a screenshot depends
@@ -7573,6 +7576,7 @@ function registerIpc(): void {
       // Dust) can't answer. Pure (no side effect) so the retry gate can cheaply ask "is there anywhere to
       // fall over to?" before deciding how long to keep retrying a dead primary.
       const pickFailover = (tried: ProviderId[], preferFree = false): ProviderId | null => {
+        if (route.lockedModel) return null
         // A request pinned to a specific Dust agent (Spotlight Ref) has NO valid failover target — no other
         // provider hosts that managed agent, so falling over would silently answer from the active generic
         // provider (e.g. Kimi) with a reply that never touched the agent. Returning null here suppresses
@@ -7701,6 +7705,8 @@ function registerIpc(): void {
       // `race`, when present, is forwarded unchanged — a hedged leg's own failover cascade stays part of the
       // SAME leg (see AttemptRace's doc comment on attempt() below).
       const failover = (tried: ProviderId[], preferFree = false, race?: AttemptRace): boolean => {
+        if (route.lockedModel) return false
+        if (route.localPrimaryEligible || localVisionRequired) return false
         const next = pickFailover(tried, preferFree)
         if (!next) return false
         // Wave 2 — record the hop for the one-shot UI chip (docs/PROVIDER-ROUTING-POLICY.md). Only fire
@@ -7790,31 +7796,33 @@ function registerIpc(): void {
         // Métis Local's "model" is the local-models.ts manifest id the sidecar loads — settings.localLlm.
         // modelId, NOT the generic per-provider tier resolution (which would otherwise fall back to
         // PROVIDERS.local.fastModel regardless of the installer-owned model selected in settings).
-        let model =
-          provider === 'local'
+        let model = route.lockedModel && provider === route.surfaceProvider
+          ? route.lockedModel
+          : provider === 'local'
             ? s.localLlm.modelId
             : req.agentOverride && provider === 'dust'
-              ? req.agentOverride
+              ? holdTierClass(provider, tier, req.agentOverride, req.agentOverride)
               : resolveModelTier(provider, s.providerModels, s.providerModelsThinking, tier, s.providerModelsDeep)
-        if (viaOperator && provider === 'cloudflare') {
+        if (!route.lockedModel && viaOperator && provider === 'cloudflare') {
           model = portalFundedCloudflareModel(tier)
         }
-        if (viaOperator && req.image) model = operatorVisionModel(provider, model) ?? model
+        if (!route.lockedModel && viaOperator && req.image) model = operatorVisionModel(provider, model) ?? model
         // Guardrail (per Tony): CLI is Sonnet-only, Anthropic base/think are pinned to Haiku/Sonnet — both
         // regardless of what routeTier or a user's providerModels override picked. Opus stays reachable only
         // through the Graph pipeline (brain/ingest.ts, graphify.ts), which never calls this function.
-        model = applyInteractiveGuardrail(provider, tier, model)
+        if (!route.lockedModel) model = applyInteractiveGuardrail(provider, tier, model)
         // M2-0412: once the guardrail's own hard pins are applied, let the fleet policy pin the final
         // model for a provider it governs (cloud API providers only — CLI kind and 'local' pass through
         // unchanged, see narrowAllowedForCapability above for why).
         if (def.kind !== 'cli' && provider !== 'local') {
-          model = resolveManagedModel(s, 'askChat', provider, model)
+          model = holdTierClass(provider, tier, model, resolveManagedModel(s, 'askChat', provider, model), viaOperator)
         }
         // Dust interactive speed pin: think/deep Dust AGENTS run server-side orchestration before their
         // first token (measured 6.6-28.3s TTFT vs ~2.6s for the base agent) — unusable mid-conversation.
         // Interactive asks (chat/vision/suggest) always use the base agent; recaps, summaries, background
         // jobs, and explicit agentOverride (Spotlight Ref) keep the think/deep agents where depth > speed.
         if (
+          !route.lockedModel &&
           provider === 'dust' &&
           !req.agentOverride &&
           (req.mode === 'answer' || req.mode === 'vision' || req.mode === 'suggest')
@@ -7867,7 +7875,7 @@ function registerIpc(): void {
           // still gets an answer — `failover` only picks a provider that has both a key and a model. Surface
           // the error only when NO vision-capable provider is set up.
           const visionGap = req.mode === 'vision' && !providerVisionOk(provider)
-          if (visionGap && failover(attempted.concat(provider), undefined, race)) return
+          if (visionGap && !localVisionRequired && failover(attempted.concat(provider), undefined, race)) return
           if (attempted.length === 0) {
             // Zero-config safety net (localLlm.fallback): the very FIRST provider can't even start — no
             // key, CLI not connected, Dust half-configured. Historically this surfaced the setup error
@@ -7881,6 +7889,7 @@ function registerIpc(): void {
             // sole agentOverride caller uses mode:'answer' (out of local scope anyway), but the pinned
             // contract must hold at THIS seam by construction, not by coincidence of that caller's mode.
             if (
+              !route.lockedModel &&
               provider !== 'local' &&
               allowCrossProviderFailover(req) &&
               localFallbackEligibleFor(req, s, tier, allowed)
@@ -8081,9 +8090,17 @@ function registerIpc(): void {
             else streams.set(req.id, { abort: () => clearTimeout(timer) })
             return
           }
-          // Retries exhausted or non-transient: fall over to another provider (pre-token only). When the
-          // just-failed provider ran OUT (credit/tokens/usage-cap), prefer a free-tier backup or local.
           const preferFree = exhaustion != null && s.resilience.preferFreeOnExhaustion
+          const cliNext = !gotToken && provider === 'claude-cli' ? retrySurfaceAfterCli(route.surfaceInput, message) : null
+          if (cliNext?.ok && !route.surfaceRetried) {
+            route.surfaceRetried = true
+            route.lockedModel = cliNext.model
+            lastFailoverNotice = { from: provider, to: cliNext.provider, at: Date.now(), reason: 'failover' }
+            auditLog('ask.route', { provider: cliNext.provider, model: cliNext.model, tier: cliNext.tier, fallback: 'cli' })
+            auditLog('provider.failover', { from: provider, to: cliNext.provider, reason: 'failover' })
+            attempt(cliNext.provider as ProviderId, attempted.concat(provider), 0, race)
+            return
+          }
           if (!gotToken && provider !== 'local' && failover(attempted.concat(provider), preferFree, race)) return
           // Replace raw client transport strings ("Unexpected network error from DustAPI: fetch failed")
           // with a clean message; keep the Dust-auth one-click reconnect path; else pass the message.
@@ -8322,36 +8339,24 @@ function registerIpc(): void {
         !cliPrimary && operatorRoute.tier === 'operator' && operatorRoute.provider in PROVIDERS
           ? (operatorRoute.provider as ProviderId)
           : s.provider
-      // Métis Local outranks cliPrimary (never providerOverride) when eligible: see pickPrimaryProvider. The router
-      // evaluates localPrimaryEligibleFor (routingMode-aware) at the tier the request really runs at.
       const localPrimaryEligible = route.localPrimaryEligible
       const localVisionRequired = localVisionPrivacyRequired(req, s)
-      const primary = pickPrimaryProvider(
-        req.providerOverride,
-        localPrimaryEligible,
-        cliPrimary,
-        routedActive,
-        localVisionRequired
-      )
-      // MQA-003: when the primary's credentials were just rejected — OR its live budget is nearly spent
-      // (resilience.budgetPreempt) — start at the next eligible provider instead of re-paying its round trip
-      // on every ask (measured 6.5–9.3s wasted against a 15s live-suggest budget). It stays in `attempted` so
-      // the walk never circles back to it. pickFailover returns null for a pinned Dust-agent request, so a
-      // pinned ask is never silently substituted.
+      const picked = pickPrimaryProvider(req.providerOverride, localPrimaryEligible, cliPrimary, routedActive, localVisionRequired)
+      const chainOk =
+        !!route.surfaceProvider &&
+        !localVisionRequired &&
+        !localPrimaryEligible &&
+        !req.providerOverride &&
+        (allowed == null || allowed.includes(route.surfaceProvider))
+      const primary = chainOk ? (route.surfaceProvider as ProviderId) : picked
       const primaryUnavailable = isCoolingDown(primary) || (s.resilience.budgetPreempt && isBudgetExhausted(primary))
       const skipDeadPrimary = primaryUnavailable ? pickFailover([primary]) : null
 
-      // F3 hedge: a fresh, base-tier interactive ask (answer/vision/suggest) races a backup provider
-      // against the primary if the primary hasn't produced a token within HEDGE_DELAY_MS — see
-      // main/llm/hedge.ts's HedgeRace for the full contract. Scoped to a genuinely fresh first attempt
-      // (never a preempted-primary substitution) and to requests that could actually fail over at all
-      // (a pinned Dust-agent ask has nothing valid to race against).
       const hedgeEligible =
+        !route.lockedModel &&
         s.resilience.hedge &&
         !skipDeadPrimary &&
-        // MQA-147: never race a LOCAL primary. The hedge leg is a fresh dispatch, not a failover out of the
-        // local leg, so neither `provider !== 'local'` failover guard ever sees it — a screenshot the user
-        // pinned to on-device (localVisionPrivacyRequired) was POSTed to a keyed cloud provider 3s in, and a
+        // MQA-147: never race a LOCAL primary. A screenshot pinned to on-device was posted to a keyed cloud provider, and a
         // local no-output silently uploaded the request instead of surfacing. This one conjunct subsumes the
         // vision pin (pickPrimaryProvider returns 'local' whenever it is set) and closes the same hole for an
         // in-scope local suggest. Without a race, the local leg's own terminals run un-suppressed, so the
@@ -8362,14 +8367,6 @@ function registerIpc(): void {
         allowCrossProviderFailover(req)
       if (hedgeEligible) {
         const race = new HedgeRace()
-        // TRUE RACE (Tony's call): ANY cloud/CLI provider — Cloudflare or otherwise — and the on-device
-        // model start TOGETHER and
-        // the fastest answer wins. HEDGE_DELAY_MS exists to stop a merely-slow PAID primary being billed
-        // twice for one ask, but an on-device backup has no per-request cost and no quota, so that head
-        // start would be pure latency whenever the cloud turns out to be the slower of the two. Quality is
-        // preserved because HedgeRace declares the winner on FIRST TOKEN, not on start order — a healthy
-        // cloud provider that answers faster still wins and still serves its answer; local only takes the
-        // ask when it genuinely gets there first, which is the cloud-is-slow / cloud-is-down case.
         // This early pick decides the DELAY only: startHedgeLeg re-picks the provider at fire time against
         // the live primaryChain, so a primary that fails over in the meantime is still excluded correctly.
         const hedgeDelayMs =

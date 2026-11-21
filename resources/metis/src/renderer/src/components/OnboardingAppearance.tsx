@@ -3,7 +3,6 @@ import type { OverlayLayout } from '@shared/overlay-chrome'
 import type { OverlayPlacement } from '@shared/overlay-placement'
 import { resolveOverlayPresentation } from '@shared/overlay-presentation'
 import { OverlayChromePicker } from './OverlayChromePicker'
-import { OverlayPlacementPicker } from './OverlayPlacementPicker'
 import { MetisMark } from './MetisMark'
 import {
   appearancePreviewEdgeState,
@@ -16,6 +15,7 @@ import {
   ONBOARDING_APPEARANCE_LEAD,
   ONBOARDING_POSITION_HEADING,
   ONBOARDING_POSITION_LEAD,
+  ONBOARDING_SHOWS_RIGHT_SECTION,
   onboardingAppearanceCopy,
   placementDemoLayout,
   placementPreviewCaption,
@@ -23,10 +23,16 @@ import {
   type AppearancePreviewPhase
 } from '../lib/onboarding-appearance'
 
-function AppearanceLivePreview({ layout, placement }: { layout: OverlayLayout; placement: OverlayPlacement }): JSX.Element {
+function AppearanceLivePreview({
+  layout,
+  placement
+}: {
+  layout: OverlayLayout
+  placement: OverlayPlacement
+}): JSX.Element {
   const presentation = resolveOverlayPresentation({ layout, placement })
   const presentationLayout = presentation.layout
-  const rightEdgePreview = presentation.surface === 'edge-chat'
+  const rightEdgePreview = ONBOARDING_SHOWS_RIGHT_SECTION && presentation.surface === 'edge-chat'
   const previewStateKey = appearancePreviewStateKey(presentationLayout, rightEdgePreview)
   const [phase, setPhase] = useState<AppearancePreviewPhase>(() => appearancePreviewInitialPhase(presentationLayout))
 
@@ -43,14 +49,13 @@ function AppearanceLivePreview({ layout, placement }: { layout: OverlayLayout; p
   const showHint = !rightEdgePreview && appearancePreviewShowsHint(presentationLayout, phase)
   const edgeState = appearancePreviewEdgeState(presentationLayout, phase)
   const placementLabel = placement === 'right-edge' ? 'right edge' : 'top'
-  const hitLabel =
-    rightEdgePreview
-      ? `Hover the right edge ${presentationLayout === 'hide' ? 'zone' : 'rail'} to preview ${presentationLayout === 'hide' ? 'Hidden' : 'Island'}`
-      : presentationLayout === 'hide'
-        ? `Click the ${placementLabel} to open Hidden`
-        : presentationLayout === 'island'
-          ? 'Hover the island to open'
-          : 'Bar stays on screen'
+  const hitLabel = rightEdgePreview
+    ? `Hover the right edge ${presentationLayout === 'hide' ? 'zone' : 'rail'} to preview ${presentationLayout === 'hide' ? 'Hidden' : 'Island'}`
+    : presentationLayout === 'hide'
+      ? `Click the ${placementLabel} to open Hidden`
+      : presentationLayout === 'island'
+        ? 'Hover the island to open'
+        : 'Bar stays on screen'
 
   return (
     <div
@@ -142,12 +147,10 @@ export function OnboardingAppearance({
   value,
   locked,
   placement,
-  placementLocked,
   compact,
   saving = false,
   error = null,
   onChange,
-  onPlacementChange,
   onContinue
 }: {
   value: OverlayLayout
@@ -172,10 +175,7 @@ export function OnboardingAppearance({
       data-onboard-appearance-step={step}
     >
       <AppearanceLivePreview layout={previewLayout} placement={placement} />
-      <p
-        className="onboard-appearance-preview-caption"
-        data-placement-caption={placement}
-      >
+      <p className="onboard-appearance-preview-caption" data-placement-caption={placement}>
         {step === 'position' ? placementPreviewCaption(placement) : 'Preview your chosen resting shape.'}
       </p>
       {step === 'position' ? (
@@ -183,13 +183,6 @@ export function OnboardingAppearance({
           <div className="onboard-act4-heading flex flex-col items-center gap-2">
             <h2 className="onboard-act4-title">{ONBOARDING_POSITION_HEADING}</h2>
             <p className="onboard-act4-lead">{ONBOARDING_POSITION_LEAD}</p>
-          </div>
-          <div className="flex w-full flex-col gap-2">
-            <p className="m-0 text-center text-[12px] font-medium text-white">Position</p>
-            <p className="m-0 text-center text-[11px] leading-snug text-white/70">
-              Right edge stays beside your meeting. Drag it up or down anytime.
-            </p>
-            <OverlayPlacementPicker value={placement} locked={placementLocked || saving} onChange={onPlacementChange} />
           </div>
           <button
             type="button"
@@ -225,11 +218,22 @@ export function OnboardingAppearance({
         </>
       )}
       {saving ? (
-        <p aria-live="polite" className="m-0 text-center text-[11px] text-white/70">Saving your appearance…</p>
+        <p aria-live="polite" className="m-0 text-center text-[11px] text-white/70">
+          Saving your appearance…
+        </p>
       ) : null}
-      {error ? <p role="alert" className="m-0 text-center text-[11px] text-[#ffb4b4]">{error}</p> : null}
+      {error ? (
+        <p role="alert" className="m-0 text-center text-[11px] text-[#ffb4b4]">
+          {error}
+        </p>
+      ) : null}
       {onContinue && step === 'appearance' ? (
-        <button type="button" onClick={onContinue} disabled={saving} className="onboard-cta no-drag focus-ring disabled:opacity-60">
+        <button
+          type="button"
+          onClick={onContinue}
+          disabled={saving}
+          className="onboard-cta no-drag focus-ring disabled:opacity-60"
+        >
           {saving ? 'Saving…' : 'Continue'}
         </button>
       ) : null}

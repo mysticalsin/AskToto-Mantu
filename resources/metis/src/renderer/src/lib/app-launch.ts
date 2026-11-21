@@ -8,7 +8,7 @@ export function initialViewFromLaunch(): RendererView {
 }
 
 /** The Settings tabs the overlay can open on directly. */
-export type OpenTab = 'personalize' | 'calendar' | 'ai' | 'profile'
+export type OpenTab = 'personalize' | 'meetings' | 'ai' | 'profile'
 
 export function initialSettingsTabFromLaunch(): 'ai' | undefined {
   if (typeof location === 'undefined') return undefined

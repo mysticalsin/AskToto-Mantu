@@ -44,7 +44,7 @@
     "src/main/cli.ts": 1688,
     "src/main/import-jobs.ts": 999,
     "src/main/index.ts": 9683,
-    "src/main/store.ts": 1339,
+    "src/main/store.ts": 1338,
     "src/main/transcripts.ts": 968,
     "src/renderer/src/App.tsx": 4562,
     "src/renderer/src/components/Bar.tsx": 942,
@@ -55,7 +55,6 @@
     "src/renderer/src/components/Review.tsx": 1754,
     "src/renderer/src/features/settings/AiSection.tsx": 1669,
     "src/renderer/src/features/settings/DustSetup.tsx": 911,
-    "src/renderer/src/features/settings/SettingsRoot.tsx": 961,
     "src/renderer/src/lib/listen.ts": 2936,
     "src/shared/ipc.ts": 2130
   },

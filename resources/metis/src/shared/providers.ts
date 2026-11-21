@@ -644,6 +644,31 @@ export function applyInteractiveGuardrail(id: ProviderId, tier: ModelTier, model
   return model
 }
 
+/** A catalog Opus id, not a Dust agent whose name happens to contain those letters. */
+function isOpusModelId(value: string): boolean {
+  return /^(?:claude-)?opus(?:-[\w.]+)?$/i.test(value.trim())
+}
+
+/** Fleet policy may replace the guarded model. An Opus id in either string is refused.
+ *  The other string stands in, then a non-Opus fast or think model, else nothing. */
+export function holdTierClass(
+  id: ProviderId,
+  tier: ModelTier,
+  guarded: string,
+  managed: string,
+  workerEnforced = false
+): string {
+  void workerEnforced
+  const keep = (value: string): string => (value && !isOpusModelId(value) ? value : '')
+  const nextManaged = keep(managed)
+  if (nextManaged) return nextManaged
+  const nextGuarded = keep(guarded)
+  if (nextGuarded) return nextGuarded
+  const def = PROVIDERS[id]
+  const preferred = tier === 'base' ? def.fastModel : def.thinkModel || def.fastModel
+  return preferred && !isOpusModelId(preferred) ? preferred : ''
+}
+
 /** Is Dust configured with valid credentials right now — independent of whether it's the globally active
  *  `provider`. Used to decide whether a specific task (recap, follow-up email, Spotlight Ref) can cascade
  *  into Dust even while another provider (e.g. Kimi) handles everyday Q&A. */

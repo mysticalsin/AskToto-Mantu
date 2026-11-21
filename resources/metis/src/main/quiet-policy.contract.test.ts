@@ -10,7 +10,7 @@ const settingsIpc = source('src/main/ipc', './settings-system-ipc')
 const askTurns = source('src/main/features/session-context', './ask-turn')
 const overlayToasts = source('src/renderer/src/components', './OverlayToasts')
 const app = source('src/renderer/src', './App')
-const audioSettings = source('src/renderer/src/features/settings', './AudioTab')
+const audioSettings = source('src/renderer/src/features/live-coach', './LiveCoachSettings')
 
 describe('G68 unsolicited output wiring', () => {
   it('routes all native notification producers through the quiet output gate', () => {

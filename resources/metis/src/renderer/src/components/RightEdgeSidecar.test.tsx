@@ -134,19 +134,17 @@ describe('right-edge dock', () => {
     expect(markup).toContain('aria-live="polite"')
     expect(markup).toContain('Current answer')
     expect(markup).toContain('Start listening')
-    expect(markup).toContain('Capture screen')
-    expect(markup).toContain('Mantu Intelligence')
-    expect(markup).toContain('Spotlight Ref')
+    expect(markup).toContain('aria-label="Live coach"')
+    expect(markup).not.toContain('Capture screen')
+    expect(markup).not.toContain('Mantu Intelligence')
+    expect(markup).not.toContain('Spotlight Ref')
     expect(markup).toContain('Microphone needs input. Check your microphone connection.')
     expect(markup).toContain('data-right-edge-status="Ready"')
     expect(markup).toContain('data-right-edge-action-rail="true"')
     expect(markup).toContain('aria-label="Start listening"')
-    expect(markup).toContain('aria-label="Capture screen"')
-    expect(markup).toContain('aria-label="Mantu Intelligence"')
-    expect(markup).toContain('aria-label="Spotlight Ref"')
-    expect(markup).toContain('aria-label="Open settings"')
-    expect(markup).toContain('aria-label="Open History"')
-    expect(markup).toContain('History')
+    expect(markup).not.toContain('aria-label="Capture screen"')
+    expect(markup).not.toContain('aria-label="Open settings"')
+    expect(markup).not.toContain('aria-label="Open History"')
   })
 
   it('RE-L05: a right-edge answer is summarised in the dock and mounts in full only in the Reader', () => {
@@ -171,7 +169,7 @@ describe('right-edge dock', () => {
     expect(markup).toContain('aria-label="Métis response"')
     expect(markup).toContain('data-re-answer-summary')
     expect(markup).toContain('Sidecar layout check')
-    expect(markup).toContain('data-re-open-reader="answer"')
+    expect(markup).not.toContain('data-re-open-reader="answer"')
     expect(markup).not.toContain(token)
     expect(markup).not.toContain('<pre')
     expect(markup).not.toContain('<table')
@@ -383,24 +381,23 @@ describe('right-edge dock', () => {
       />
     )
 
-    expect(markup).toContain('Spotlight Ref')
-    expect(markup).toContain('Connect Dust')
+    expect(markup).not.toContain('Spotlight Ref')
+    expect(markup).not.toContain('Connect Dust')
+    expect(markup).toContain('aria-label="Live coach"')
   })
 
   it('receives the current app-owned paths rather than a duplicate chat or control route', () => {
     const rightEdgeCalls = app.match(/<RightEdgeSidecar[\s\S]*?\/>/g) ?? []
     // M2-0431: one dock element whose `open` follows the park, never a parked and a revealed copy.
     expect(rightEdgeCalls).toHaveLength(1)
-    expect(rightEdgeCalls[0]).toContain('open={!overlayPeeked}')
+    expect(rightEdgeCalls[0]).toContain('open={coachPanelOpen}')
     for (const call of rightEdgeCalls) {
-      expect(call).toContain('value={input}')
-      expect(call).toContain('onChange={setInput}')
-      expect(call).toContain('onSubmit={submit}')
-      expect(call).toContain('onStop={onStop}')
+      expect(call).toContain('coach={copilotBody}')
+      expect(call).not.toContain('onSubmit={submit}')
+      expect(call).not.toContain('onChange={setInput}')
       expect(call).toContain('onClose={closeRightEdgeDock}')
-      expect(call).toContain('canClose={rightEdgeDockVisible}')
       expect(call).toContain('focusSignal={focusSignal}')
-      expect(call).toContain('body={barBody}')
+      expect(call).not.toContain('body={barBody}')
       expect(call).toContain('onToggleListen={toggleListen}')
       expect(call).toContain('paused={listen.paused}')
       expect(call).toContain('startedAt={meetingStartRef.current}')
@@ -409,12 +406,8 @@ describe('right-edge dock', () => {
       expect(call).toContain('onTogglePause={onTogglePause}')
       expect(call).toContain('onTranscript={toggleTranscript}')
       expect(call).toContain("transcriptShown={view === 'copilot' && !collapsed && transcriptShown}")
-      expect(call).toContain('onCapture={capture}')
-      expect(call).toContain('onOpenIntelligence={openIntelligenceDashboard}')
-      expect(call).toContain('onSpotlightRef={spotlightRef}')
-      expect(call).toContain('spotlightReady={spotlightRefReady}')
-      expect(call).toContain('onHistory={onBarHistory}')
-      expect(call).toContain('onSettings={onBarSettings}')
+      expect(call).not.toContain('onCapture={capture}')
+      expect(call).not.toContain('onHistory={onBarHistory}')
       expect(call).toContain('liveNotice={liveError}')
     }
     expect(app.match(/meetingPauseRef\.current = freshMeetingPauseClock\(\)/g)).toHaveLength(2)
@@ -462,9 +455,10 @@ describe('right-edge dock', () => {
     )
     expect(flattenSource(app)).toContain(flattenSource('settings && !rightEdgeDockVisible && !settings.providerReady'))
     expect(app).toMatch(/rightEdgeDockVisible \? 'h-full' : ''/)
-    expect(app).toMatch(
-      /rightEdgeDockVisible\s*\?\s*\(\s*<RightEdgeSidecar[\s\S]*?\)\s*:\s*rightEdgePresentation\s*\?\s*null\s*:\s*\(?\s*<Bar/
-    )
+    expect(app).toContain('data-coach-dock="screen-right"')
+    expect(app).toContain('data-top-bar-width="880"')
+    expect(app).not.toContain('data-overlay-stage="chat-and-coach"')
+    expect(app).not.toMatch(/rightEdgeDockVisible\s*\?\s*\(\s*<RightEdgeSidecar/)
     expect(sidecar).not.toMatch(/window\.toto\.resize/)
     expect(sidecar).toContain('tabIndex={open ? -1 : 0}')
     expect(sidecar).toContain('aria-hidden={open || undefined}')
@@ -476,9 +470,9 @@ describe('right-edge dock', () => {
     expect(sidecar).toContain('aria-label={label}')
     expect(sidecar).toContain('liveNotice?: string | null')
     expect(sidecar).toContain('{liveNotice ?')
-    expect(sidecar).toContain('aria-label="Open History"')
+    expect(sidecar).not.toContain('aria-label="Open History"')
     expect(sidecar.indexOf('right-edge-sidecar__body')).toBeLessThan(sidecar.indexOf('right-edge-sidecar__actions'))
-    expect(sidecar.indexOf('right-edge-sidecar__actions')).toBeLessThan(sidecar.indexOf('right-edge-sidecar__composer'))
+    expect(sidecar.indexOf('right-edge-sidecar__actions')).toBeLessThan(sidecar.indexOf('aria-label="Live coach"'))
     expect(css).toMatch(/\.right-edge-sidecar__drawer \{[\s\S]*?border-radius:\s*16px/)
     expect(css).toMatch(/\.right-edge-sidecar__action-rail \{[\s\S]*?display:\s*flex/)
     expect(css).toMatch(/\.right-edge-sidecar__history \{[\s\S]*?margin-left:\s*auto/)
@@ -549,10 +543,10 @@ describe('right-edge dock', () => {
     expect(sidecar).toMatch(/\{!listening && onToggleListen \? \(/)
     expect(sidecar).toMatch(/\{onTogglePause \? \(/)
     expect(sidecar).toMatch(/\{listening && onTranscript \? \(/)
-    expect(sidecar).toMatch(/\{onCapture \? \(/)
-    expect(sidecar).toMatch(/\{onOpenIntelligence \? \(/)
-    expect(sidecar).toMatch(/\{onSpotlightRef \? \(/)
-    expect(sidecar).toMatch(/\{onSettings \? \(/)
+    expect(sidecar).not.toMatch(/\{onCapture \? \(/)
+    expect(sidecar).not.toMatch(/\{onOpenIntelligence \? \(/)
+    expect(sidecar).not.toMatch(/\{onSpotlightRef \? \(/)
+    expect(sidecar).not.toMatch(/\{onSettings \? \(/)
     expect(sidecar).toContain('cancelMetisCommand')
     expect(sidecar).toContain('It cannot be approved here.')
     expect(sidecar).not.toContain('Confirm pending action')
@@ -599,9 +593,7 @@ describe('right-edge dock', () => {
     const askAt = app.indexOf("if (a === 'ask') {")
     const ask = app.slice(askAt, askAt + 800)
     expect(ask).toContain('setFocusSignal((x) => x + 1)')
-    expect(ask).toMatch(
-      /if \(rightEdgePresentation\) \{[\s\S]*?\{\s*type:\s*'explicit-reveal'\s*\}[\s\S]*?setRightEdgeDockDismissed\(false\)[\s\S]*?dispatchAutoHide\(\{\s*type:\s*'reveal-now'\s*\}\)/
-    )
+    expect(ask).not.toContain('rightEdgePresentation')
     expect(sidecar).toContain('}, [open, focusSignal])')
     expect(app).toMatch(
       /\} else if \(rightEdgePresentation\) \{\s*\/\/[^\n]*\n\s*closeRightEdgeDock\(\)\s*\} else \{\s*void window\.toto\.hide\(\)/
@@ -642,8 +634,7 @@ describe('right-edge dock', () => {
   })
 
   it('does not hand off to Intelligence while a screen capture is still active', () => {
-    expect(sidecar).toMatch(/if \(!onOpenIntelligence \|\| capturing \|\| intelligence\.status === 'opening'\) return/)
-    expect(sidecar).toMatch(/disabled=\{intelligence\.status === 'opening' \|\| capturing\}/)
+    expect(sidecar).not.toMatch(/\{onOpenIntelligence \?/)
     expect(app).toMatch(
       /const openIntelligenceDashboard = useCallback\(async[\s\S]*?if \(capturing \|\| capturingRef\.current\)\s*return \{\s*ok:\s*false,\s*error:\s*'Wait for screen capture to finish before opening Mantu Intelligence\.'\s*\}/
     )
@@ -667,7 +658,7 @@ import ${k01Module('../styles/right-edge-sidecar.css')}
 const log = { submits: 0, barSubmits: 0, closes: 0, activity: 0, composing: [] }
 let state = { open: false, focusSignal: 0 }
 const dock = createRoot(document.getElementById('dock'))
-const composer = () => document.querySelector('#dock textarea')
+const composer = () => document.querySelector('#dock [aria-label="Live coach"]')
 const renderDock = () => flushSync(() => dock.render(createElement(RightEdgeSidecar, {
   open: state.open,
   focusSignal: state.focusSignal,
@@ -798,7 +789,6 @@ describe('RE-K01: right-edge keyboard and IME in Chromium (D4, D10, D11)', () =>
     expect(await setDock({ focusSignal: 1 })).toBe(false)
     // The reveal commit focuses synchronously.
     expect(await setDock({ open: true })).toBe(true)
-    // A summon of an already-open dock hands the caret back.
     await blur()
     expect(await setDock({ focusSignal: 2 })).toBe(true)
   })
@@ -810,43 +800,28 @@ describe('RE-K01: right-edge keyboard and IME in Chromium (D4, D10, D11)', () =>
     expect(await composerFocused()).toBe(true)
   })
 
-  it('D10: Enter submits only outside a composition, in the dock and in the Bar', async () => {
+  it('D10: the dock has no ask field; Enter still sends from the top bar', async () => {
     await setDock({ open: true })
-    for (const selector of ['#dock textarea', '#bar input']) {
-      await imeKey(selector, 'Enter', 'composing')
-      await imeKey(selector, 'Enter', '229')
-    }
+    expect(await page.locator('#dock textarea').count()).toBe(0)
+    await imeKey('#bar input', 'Enter', 'composing')
+    await imeKey('#bar input', 'Enter', '229')
     expect(await log()).toMatchObject({ submits: 0, barSubmits: 0 })
-    await page.locator('#dock textarea').focus()
-    await page.keyboard.press('Enter')
     await page.locator('#bar input').focus()
     await page.keyboard.press('Enter')
-    expect(await log()).toMatchObject({ submits: 1, barSubmits: 1 })
+    expect(await log()).toMatchObject({ submits: 0, barSubmits: 1 })
   })
 
-  it('D11: Escape during a composition stays with the IME; Escape outside one hides the dock', async () => {
+  it('D11: Escape outside a composition hides the coach dock', async () => {
     await setDock({ open: true })
-    await imeKey('#dock textarea', 'Escape', 'composing')
-    await imeKey('#dock textarea', 'Escape', '229')
-    expect((await log()).closes).toBe(0)
-    await page.locator('#dock textarea').focus()
+    await page.locator('#dock aside').focus()
     await page.keyboard.press('Escape')
     expect((await log()).closes).toBe(1)
   })
 
-  it('the composer reports the typing and ime pin sources: a pointerdown, a keystroke and a composition', async () => {
+  it('the coach dock does not expose a chat composer', async () => {
     await setDock({ open: true })
-    const before = (await log()).activity
-    await page.locator('#dock textarea').click()
-    const afterClick = (await log()).activity
-    expect(afterClick).toBe(before + 1)
-    await page.keyboard.press('a')
-    expect((await log()).activity).toBe(afterClick + 1)
-    await page.evaluate(() => {
-      const k01 = (window as unknown as { __k01: K01 }).__k01
-      k01.composition('compositionstart')
-      k01.composition('compositionend')
-    })
-    expect((await log()).composing).toEqual([true, false])
+    expect(await page.locator('#dock textarea').count()).toBe(0)
+    expect(await page.locator('#dock [aria-label="Live coach"]').count()).toBe(1)
+    expect((await log()).activity).toBe(0)
   })
 })

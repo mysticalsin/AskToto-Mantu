@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { OtherModeNote } from './OtherModeNote'
-import { Eye, EyeOff, AudioLines, Copy, Check, AlertTriangle } from 'lucide-react'
+import { Eye, EyeOff, Copy, Check, AlertTriangle } from 'lucide-react'
 import type { TranscriptLine } from '@shared/ipc'
 import { transcriptDisplayName } from '@shared/speaker-names'
 import { isScreenCapturePermissionError, needsAppRelaunchForScreenCapture } from '@shared/screen-capture'
@@ -252,8 +252,7 @@ export const Copilot = memo(function Copilot({
               'Pick an action below, or type a question.'
             ) : (
               <>
-                Press the <AudioLines size={12} className="inline-block align-middle" /> in the toolbar to start
-                listening to your call.
+                Press Start listening in the toolbar to start listening to your call.
               </>
             )}
           </div>

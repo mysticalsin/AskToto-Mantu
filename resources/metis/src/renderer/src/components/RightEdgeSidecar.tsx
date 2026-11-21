@@ -1,20 +1,9 @@
-import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
-import {
-  ArrowUp,
-  AudioLines,
-  Brain,
-  ChevronRight,
-  FileSearch,
-  Image,
-  LoaderCircle,
-  Pause,
-  Play,
-  ScrollText,
-  Settings,
-  Square
-} from 'lucide-react'
+import React, { useRef, useState, type ReactNode, type Ref } from 'react'
+import { ArrowUp, AudioLines, ChevronRight, LoaderCircle, Pause, Play, ScrollText, Square } from 'lucide-react'
 import type { MetisCommandState } from '@shared/ipc'
 import { RIGHT_EDGE_DRAWER_WIDTH, RIGHT_EDGE_TAB_WIDTH } from '@shared/right-edge-geometry'
+import { coachNextFrom } from '../features/live-coach/coach-next'
+import { type RightEdgeCoachMode } from '../lib/right-edge/coaching-mode'
 import { RIGHT_EDGE_STRINGS, type RightEdgeStrings } from '../lib/right-edge/strings'
 import { ElapsedClock } from './Bar'
 import { AttachButton, AttachmentChips, composerDropProps, onComposerPaste } from './ComposerAttachments'
@@ -296,6 +285,15 @@ export interface RightEdgeDockActions {
   onHistory?: () => void
   /** A live meeting notice that remains inside the dock instead of leaking from the parked rail. */
   liveNotice?: string | null
+  onPin?: () => void
+  modelLine?: string
+  fallbackNote?: string
+  /** Conversation mode or title. Sales, recruitment, and proposal are read from this. */
+  meetingCue?: string
+  /** A line from an earlier meeting with this person or company. */
+  priorMeeting?: string
+  /** A Spotlight Ref win, or empty when none was found. */
+  spotlightWin?: string
   onSettings?: () => void
   /** Opens long content in the Reader (spec v3 §6): the full answer, the live transcript or the Details. */
   onOpenReader?: (target: SidecarReaderTarget) => void
@@ -312,10 +310,6 @@ export function RightEdgeSidecar({
   canClose = true,
   focusSignal = 0,
   commandState = { proposalId: null },
-  value,
-  onChange,
-  onSubmit,
-  onStop,
   busy,
   stoppable,
   body,
@@ -329,20 +323,23 @@ export function RightEdgeSidecar({
   onTranscript,
   transcriptShown = false,
   capturing = false,
-  onCapture,
-  onOpenIntelligence,
-  onSpotlightRef,
-  spotlightReady = false,
-  onHistory,
   liveNotice,
-  onSettings,
+  onPin,
+  modelLine = '',
+  fallbackNote = '',
+  meetingCue = '',
+  priorMeeting = '',
+  spotlightWin = '',
   onOpenReader,
   detailsAvailable = false,
   readerStrings = RIGHT_EDGE_STRINGS.en,
-  onComposerActivity,
-  onComposingChange
+  coach,
+  mode
 }: {
   open: boolean
+  /** Coach surface. Ask and chat are not accepted here. */
+  coach?: ReactNode
+  mode?: RightEdgeCoachMode
   onOpen: () => void
   onClose: () => void
   /** The dock only offers dismissal when the current overlay state can actually park. */
@@ -353,20 +350,28 @@ export function RightEdgeSidecar({
   commandState?: MetisCommandState
 } & SidecarChatProps &
   RightEdgeDockActions): JSX.Element {
+  const coachMode = mode ?? (open ? 'pinned' : 'peek')
+  const nextCard = coachNextFrom({ mode: meetingCue, prior: priorMeeting, spotlight: spotlightWin })
   const pendingCancel = usePendingCommandCancel(commandState)
-  const [intelligence, setIntelligence] = useState<{ status: 'idle' | 'opening' | 'error'; error?: string }>({
-    status: 'idle'
-  })
-  const composerRef = useRef<HTMLTextAreaElement>(null)
-  // D4: an explicit open (a summon bumps focusSignal; a click on the rail tab) focuses the composer in the
+  const coachRef = useRef<HTMLElement>(null)
+  const returnFocusRef = useRef<HTMLElement | null>(null)
+  // D4: an explicit open (a summon bumps focusSignal; a click on the rail tab) focuses the coach in the
   // commit that opens the drawer, never a frame later. A hover reveal opens it without moving focus.
   const focusedSignalRef = useRef(focusSignal)
   const tabOpenRef = useRef(false)
-  useLayoutEffect(() => {
-    if (!open || (focusedSignalRef.current === focusSignal && !tabOpenRef.current)) return
+  React.useLayoutEffect(() => {
+    if (!open) {
+      const back = returnFocusRef.current
+      returnFocusRef.current = null
+      if (back?.isConnected) back.focus()
+      return
+    }
+    if (focusedSignalRef.current === focusSignal && !tabOpenRef.current) return
     focusedSignalRef.current = focusSignal
     tabOpenRef.current = false
-    composerRef.current?.focus()
+    const from = document.activeElement
+    if (from instanceof HTMLElement && from !== coachRef.current) returnFocusRef.current = from
+    coachRef.current?.focus()
   }, [open, focusSignal])
 
   const cancelPendingCommand = pendingCancel.cancel
@@ -377,16 +382,7 @@ export function RightEdgeSidecar({
     onClose()
   }
 
-  const openIntelligence = (): void => {
-    if (!onOpenIntelligence || capturing || intelligence.status === 'opening') return
-    setIntelligence({ status: 'opening' })
-    void onOpenIntelligence()
-      .then((result) => setIntelligence(result.ok ? { status: 'idle' } : { status: 'error', error: result.error }))
-      .catch(() => setIntelligence({ status: 'error', error: 'Could not open Mantu Intelligence.' }))
-  }
-
   const pendingCancelStatus = pendingCancel.status
-  const hasBody = body !== undefined && body !== null
   const status = capturing
     ? 'Capturing screen'
     : listening
@@ -400,10 +396,12 @@ export function RightEdgeSidecar({
   return (
     <div
       className={'right-edge-sidecar' + (open ? ' right-edge-sidecar--open' : '')}
+      data-re-mode={coachMode}
       data-re-surface={open ? 'island' : 'rest'}
     >
       <button
         type="button"
+        data-coach-hit
         aria-label="Open Métis"
         aria-expanded={open}
         aria-hidden={open || undefined}
@@ -420,8 +418,10 @@ export function RightEdgeSidecar({
       {/* The drawer stays mounted while parked (hidden and out of the accessibility tree), so a reveal never
           re-mounts the answer and replays its entrance animation. */}
       <aside
+        tabIndex={-1}
         role="complementary"
         aria-label="Métis"
+        data-coach-hit
         aria-hidden={!open || undefined}
         className="right-edge-sidecar__drawer"
         style={{ maxWidth: RIGHT_EDGE_DRAWER_WIDTH }}
@@ -458,17 +458,6 @@ export function RightEdgeSidecar({
                 <span className="right-edge-sidecar__status-dot" aria-hidden="true" />
                 <span>{status}</span>
               </span>
-              {onOpenReader && hasBody ? (
-                <button
-                  type="button"
-                  aria-label={readerStrings.openReaderName}
-                  className="right-edge-sidecar__history no-drag focus-ring"
-                  data-re-open-reader="answer"
-                  onClick={() => onOpenReader('answer')}
-                >
-                  {readerStrings.openReader}
-                </button>
-              ) : null}
             </span>
           </header>
 
@@ -515,85 +504,14 @@ export function RightEdgeSidecar({
                 <span className="right-edge-sidecar__empty-mark">
                   <MantuMark size={22} round />
                 </span>
-                <p>{busy ? 'Working on it…' : 'Ready when you are'}</p>
-                <span>
-                  {busy ? 'The answer will appear here.' : 'Ask Métis, capture your screen, or start a meeting.'}
-                </span>
-                <div className="right-edge-sidecar__suggestions" role="group" aria-label="Suggestions" hidden={busy}>
-                  {onChange
-                    ? SIDECAR_SUGGESTIONS.map((prompt) => (
-                        <button
-                          key={prompt}
-                          type="button"
-                          className="right-edge-sidecar__suggestion no-drag focus-ring"
-                          onClick={() => {
-                            onChange(prompt)
-                            composerRef.current?.focus()
-                          }}
-                        >
-                          {prompt}
-                        </button>
-                      ))
-                    : null}
-                  {onCapture ? (
-                    <button
-                      type="button"
-                      className="right-edge-sidecar__suggestion no-drag focus-ring"
-                      onClick={onCapture}
-                    >
-                      Capture my screen
-                    </button>
-                  ) : null}
-                </div>
+                <p>{busy ? 'Working on it…' : 'The coach is here'}</p>
+                <span>{busy ? 'The note will appear here.' : 'Live coaching stays on this side.'}</span>
               </div>
             )}
           </section>
 
           <div className="right-edge-sidecar__actions" aria-label="Métis actions">
             <div className="right-edge-sidecar__action-rail" data-right-edge-action-rail="true">
-              {onCapture ? (
-                <DockAction
-                  label="Capture screen"
-                  status={capturing ? 'Capturing' : undefined}
-                  onClick={onCapture}
-                  disabled={capturing}
-                  active={capturing}
-                >
-                  {capturing ? (
-                    <LoaderCircle size={17} strokeWidth={1.9} className="right-edge-sidecar__spin" />
-                  ) : (
-                    <Image size={17} strokeWidth={1.9} />
-                  )}
-                </DockAction>
-              ) : null}
-              {onSpotlightRef ? (
-                <DockAction
-                  label="Spotlight Ref"
-                  status={spotlightReady ? undefined : 'Connect Dust'}
-                  onClick={onSpotlightRef}
-                >
-                  <FileSearch size={17} strokeWidth={1.9} />
-                </DockAction>
-              ) : null}
-              {onSettings ? (
-                <DockAction label="Open settings" onClick={onSettings}>
-                  <Settings size={17} strokeWidth={1.9} />
-                </DockAction>
-              ) : null}
-              {onOpenIntelligence ? (
-                <DockAction
-                  label="Mantu Intelligence"
-                  status={capturing ? 'Capturing' : intelligence.status === 'opening' ? 'Opening' : undefined}
-                  onClick={openIntelligence}
-                  disabled={intelligence.status === 'opening' || capturing}
-                >
-                  {intelligence.status === 'opening' ? (
-                    <LoaderCircle size={17} strokeWidth={1.9} className="right-edge-sidecar__spin" />
-                  ) : (
-                    <Brain size={17} strokeWidth={1.9} />
-                  )}
-                </DockAction>
-              ) : null}
               {!listening && onToggleListen ? (
                 <span className="right-edge-sidecar__action-divider" aria-hidden="true" />
               ) : null}
@@ -612,25 +530,10 @@ export function RightEdgeSidecar({
                 >
                   Transcript
                 </button>
-              ) : onHistory ? (
-                <button
-                  type="button"
-                  aria-label="Open History"
-                  className="right-edge-sidecar__history no-drag focus-ring"
-                  onClick={onHistory}
-                  title="History"
-                >
-                  History
-                </button>
               ) : null}
             </div>
           </div>
 
-          {intelligence.status === 'error' ? (
-            <p className="right-edge-sidecar__notice" role="status">
-              {intelligence.error}
-            </p>
-          ) : null}
           <WalkthroughCoachHost />
           <TaskCardsHost />
           {commandState.proposalId && !commandState.preview ? (
@@ -665,19 +568,69 @@ export function RightEdgeSidecar({
             </button>
           ) : null}
 
-          <div className="right-edge-sidecar__composer">
-            <SidecarChat
-              value={value}
-              onChange={onChange}
-              onSubmit={onSubmit}
-              onStop={onStop}
-              busy={busy}
-              stoppable={stoppable}
-              inputRef={composerRef}
-              onComposerActivity={onComposerActivity}
-              onComposingChange={onComposingChange}
-            />
-          </div>
+          <section
+            ref={coachRef}
+            tabIndex={-1}
+            className="right-edge-sidecar__coach"
+            aria-label="Live coach"
+            data-coach-state={liveNotice ? 'error' : busy ? 'loading' : coach ? 'tips' : 'empty'}
+          >
+            <header className="coach-edge-head">
+              <span className="coach-live-dot" data-coach-live />
+              <span>{listening ? 'Live' : 'Ready'}</span>
+            </header>
+            <div className="coach-edge-contents">
+              <article className="coach-tip" data-coach-now>
+                <p className="coach-kicker">Now</p>
+                {liveNotice ? <p role="alert">{liveNotice}</p> : null}
+                {!liveNotice && busy ? <p>Preparing a tip.</p> : null}
+                {!liveNotice && !busy && !coach ? <p>The coach is ready when the meeting starts.</p> : null}
+                {coach}
+              </article>
+              {nextCard && 'scenario' in nextCard && nextCard.scenario === 'sales' ? (
+                <article className="coach-tip" data-coach-next data-coach-scenario="sales">
+                  <p className="coach-kicker">Next</p>
+                  <p>{nextCard.text}</p>
+                </article>
+              ) : null}
+              {nextCard && 'scenario' in nextCard && nextCard.scenario === 'recruitment' ? (
+                <article className="coach-tip" data-coach-next data-coach-scenario="recruitment">
+                  <p className="coach-kicker">Next</p>
+                  <p>{nextCard.text}</p>
+                </article>
+              ) : null}
+              {nextCard && 'scenario' in nextCard && nextCard.scenario === 'proposal' ? (
+                <article className="coach-tip" data-coach-next data-coach-scenario="proposal">
+                  <p className="coach-kicker">Next</p>
+                  <p>{nextCard.text}</p>
+                </article>
+              ) : null}
+              {nextCard && 'fallback' in nextCard ? (
+                <article className="coach-tip" data-coach-next data-coach-fallback="new-account">
+                  <p className="coach-kicker">Next</p>
+                  <p>{nextCard.text}</p>
+                </article>
+              ) : null}
+            </div>
+            <div data-coach-consent-stay data-coach-hit className="coach-consent-stay">
+              <span className="coach-live-dot" data-coach-live />
+              <p data-re-privacy="consent">Recording consent stays visible while coaching is on.</p>
+              <p data-route-model={modelLine}>{modelLine}</p>
+              {fallbackNote ? (
+                <p data-coach-fallback role="status">
+                  {fallbackNote}
+                </p>
+              ) : null}
+            </div>
+            <footer className="coach-edge-foot">
+              <button type="button" onClick={onPin} disabled={!onPin}>
+                Pin
+              </button>
+              <button type="button" data-coach-fold onClick={onClose}>
+                Fold
+              </button>
+            </footer>
+          </section>
         </div>
       </aside>
     </div>

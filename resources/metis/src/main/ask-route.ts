@@ -11,13 +11,35 @@
  */
 import { CLI_PROVIDER_IDS } from '@shared/ask-routing'
 import { askCapabilityOf, routeCapability, type CostClass } from '@shared/capability-router'
+import { cliFailureKind, interactiveSurfaceModel, type InteractiveRoute, type InteractiveRouteInput } from '@shared/interactive-surface-model'
+import { PORTAL_CF_DEEPSEEK_FLASH, PORTAL_CF_DEEPSEEK_PRO } from '@shared/ask-routing'
 import type { AskStart, Settings } from '@shared/ipc'
 import type { ModelPolicyDocument } from '@shared/model-policy'
-import type { ModelTier } from '@shared/providers'
+import { PROVIDERS, type ModelTier, type ProviderId } from '@shared/providers'
+import { hasSavedKey } from './key-presence'
 import type { CounterMetricId } from '@shared/responsiveness-metrics'
 import { routeTier } from '@shared/routing'
 import { getResponsivenessRecorder } from './infra/observability/responsiveness-recorder'
-import { localAnswerFloorEligibleFor, localFallbackEligibleFor, localPrimaryEligibleFor } from './llm/local-routing'
+import {
+  localAnswerFloorEligibleFor,
+  localFallbackEligibleFor,
+  localPrimaryEligibleFor,
+  localVisionPrivacyRequired
+} from './llm/local-routing'
+
+/**
+ * Precedence for an interactive ask:
+ * 1. Screenshot on-device, Local-first, and an explicit provider override choose the processor.
+ * 2. CLI, then a saved Anthropic key, then the company provider, only inside that selected and allowed processor.
+ * 3. An org model pin replaces a locked cloud model. It does not move a local or CLI seat onto another provider.
+ */
+export const ASK_ROUTE_PRECEDENCE = [
+  'screenshot-on-device',
+  'local-first',
+  'provider-override',
+  'selected-processor-chain',
+  'org-model-pin'
+] as const
 
 export interface AskMetrics {
   increment(id: CounterMetricId): void
@@ -44,6 +66,14 @@ export interface AskPlan {
   localPrimaryEligible: boolean
   /** Why the request must not run, in words for the user; null when it may. */
   unavailable: string | null
+  /** Coach and top bar: chosen model id. Null for recap and other modes. */
+  lockedModel: string | null
+  /** Provider for that model. Null when the surface is not locked. */
+  surfaceProvider: string | null
+  /** Inputs needed to retry once if the CLI fails. */
+  surfaceInput: InteractiveRouteInput | null
+  /** Set after one CLI-to-API retry so it cannot loop. */
+  surfaceRetried?: boolean
 }
 
 /** An organisation list that names the on-device model and nothing else is local-only. */
@@ -51,15 +81,87 @@ export function isLocalOnlyOrg(orgAllowed: readonly string[] | null): boolean {
   return orgAllowed !== null && orgAllowed.length > 0 && orgAllowed.every((p) => p === 'local')
 }
 
+function companyModelsFor(provider: string): { regular: string; heavier: string } | null {
+  if (provider === 'cloudflare') return { regular: PORTAL_CF_DEEPSEEK_FLASH, heavier: PORTAL_CF_DEEPSEEK_PRO }
+  const def = PROVIDERS[provider as ProviderId]
+  if (!def) return null
+  const regular = def.fastModel || def.defaultModel || ''
+  if (!regular) return null
+  const heavierRaw = def.thinkModel || regular
+  return { regular, heavier: /opus/i.test(heavierRaw) ? regular : heavierRaw }
+}
+
+function surfaceInput(s: AskPlanInput['settings'], req: AskPlanInput['req'], tier: 'base' | 'think' | 'deep'): InteractiveRouteInput | null {
+  if (typeof s.provider !== 'string' || !s.provider) return null
+  const cli = s.cliConnected?.['claude-cli'] === true
+  const company = s.provider === 'claude-cli' ? 'cloudflare' : s.provider
+  const models = companyModelsFor(company)
+  if (!models && !cli) return null
+  return {
+    extraHardThinking: s.extraHardThinking === true,
+    cliConnected: cli,
+    cliFailure: null,
+    hasAnthropicKey: (cli || s.provider === 'anthropic' || s.provider === 'claude-cli') && hasSavedKey('anthropic'),
+    companyProvider: models ? company : null,
+    companyModels: models,
+    tier,
+    mode: req.mode,
+    prompt: req.prompt
+  }
+}
+
+/** One CLI failure retries the same tier on the API or the company provider. */
+export function retrySurfaceAfterCli(
+  input: InteractiveRouteInput | null,
+  message: string
+): Extract<InteractiveRoute, { ok: true }> | null {
+  if (!input) return null
+  const failure = cliFailureKind(message)
+  if (!failure) return null
+  const next = interactiveSurfaceModel({ ...input, cliFailure: failure })
+  return next.ok && next.provider !== 'claude-cli' ? next : null
+}
+
 export function planAsk(input: AskPlanInput): AskPlan {
   const { req, settings: s, allowed } = input
   const requestedTier = routeTier(req, s.thinkingMode)
+  const localFirst = localPrimaryEligibleFor(req, s, requestedTier, allowed)
+  const visionLocal = localVisionPrivacyRequired(req, s)
+  const override = typeof req.providerOverride === 'string' && req.providerOverride.length > 0
+  const held = visionLocal || localFirst || override || s.routingMode === 'local'
+  const seat = held ? null : surfaceInput(s, req, requestedTier)
+  const coachLock = req.mode === 'suggest' && seat ? interactiveSurfaceModel(seat) : null
+  const barLock = (req.mode === 'answer' || req.mode === 'vision') && seat ? interactiveSurfaceModel(seat) : null
+  let surface = coachLock ?? barLock
+  if (surface?.ok === true && allowed != null && !allowed.includes(surface.provider)) surface = null
+  const lockedModel = surface?.ok === true ? surface.model : null
+  const surfaceProvider = surface?.ok === true ? surface.provider : null
+  let lockedError = surface && surface.ok === false ? surface.error : null
+  if (!lockedError && visionLocal && !localFirst) {
+    lockedError = 'Métis Local could not process this screenshot on this device. Nothing was sent to a cloud provider.'
+  }
+  if (!lockedError && s.routingMode === 'local' && !localFirst && !visionLocal) {
+    lockedError = 'The on-device model is required for this. Nothing was sent.'
+  }
   const capability = askCapabilityOf(req)
+  if (lockedError) {
+    return {
+      tier: requestedTier,
+      localPrimaryEligible: false,
+      unavailable: lockedError,
+      lockedModel: null,
+      surfaceProvider: null,
+      surfaceInput: seat
+    }
+  }
   if (!capability) {
     return {
       tier: requestedTier,
       localPrimaryEligible: localPrimaryEligibleFor(req, s, requestedTier, allowed),
-      unavailable: null
+      unavailable: null,
+      lockedModel,
+      surfaceProvider,
+      surfaceInput: seat
     }
   }
   const costCeiling: CostClass | null = s.thinkingMode === 'never' ? 'low' : null
@@ -84,8 +186,22 @@ export function planAsk(input: AskPlanInput): AskPlan {
   }
   if (decision.kind === 'unavailable') {
     count('router_unavailable')
-    return { tier: requestedTier, localPrimaryEligible: false, unavailable: decision.message }
+    return {
+      tier: requestedTier,
+      localPrimaryEligible: false,
+      unavailable: decision.message,
+      lockedModel: null,
+      surfaceProvider: null,
+      surfaceInput: null
+    }
   }
   count(decision.localFirst ? 'router_local_first' : 'router_cloud_first')
-  return { tier: decision.tier, localPrimaryEligible: decision.localFirst, unavailable: null }
+  return {
+    tier: decision.tier,
+    localPrimaryEligible: decision.localFirst,
+    unavailable: null,
+    lockedModel,
+    surfaceProvider,
+    surfaceInput: seat
+  }
 }
