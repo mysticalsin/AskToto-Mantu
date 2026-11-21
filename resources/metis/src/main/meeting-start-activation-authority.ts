@@ -41,6 +41,11 @@ interface Grant {
   readonly expiresAt: number
 }
 
+/** Monotonic. A wall-clock step must not expire or extend a meeting-start grant. */
+export function monotonicGrantNow(): number {
+  return performance.now()
+}
+
 /** Main-only, short-lived, single-use authorization for the meeting-start transition. */
 export class MeetingStartActivationAuthority {
   readonly #grants = new Map<string, Grant>()
@@ -50,7 +55,7 @@ export class MeetingStartActivationAuthority {
 
   constructor(options: { state: () => MeetingStartActivationState; now?: () => number; ttlMs?: number }) {
     this.#state = options.state
-    this.#now = options.now ?? Date.now
+    this.#now = options.now ?? monotonicGrantNow
     this.#ttlMs = options.ttlMs ?? MEETING_START_GRANT_TTL_MS
   }
 

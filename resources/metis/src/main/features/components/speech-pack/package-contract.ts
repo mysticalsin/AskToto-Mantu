@@ -5,6 +5,12 @@ import { join } from 'node:path'
 import type { SpeechPackBuildProfile } from './profile'
 import { readSpeechPackProfile } from './profile'
 import { packageResourceRejected } from './package-resource-guard'
+import {
+  PACKAGE_INVENTORY_MAX_BYTES,
+  PACKAGE_INVENTORY_MAX_FILES
+} from '../../../../shared/package-inventory-bounds.mjs'
+
+export { PACKAGE_INVENTORY_MAX_BYTES, PACKAGE_INVENTORY_MAX_FILES }
 
 export interface PackageInventoryCoreFile {
   readonly path: string
@@ -52,8 +58,6 @@ const INVENTORY_FILE = 'package-inventory.json'
  * inventory before any byte was checked, and `@` was not a legal path character.
  * The packager uses the same ceiling and refuses to emit a document this verifier cannot read.
  */
-export const PACKAGE_INVENTORY_MAX_BYTES = 2 * 1024 * 1024
-export const PACKAGE_INVENTORY_MAX_FILES = 8192
 const MAX_INVENTORY_BYTES = PACKAGE_INVENTORY_MAX_BYTES
 const MAX_INVENTORY_FILES = PACKAGE_INVENTORY_MAX_FILES
 const HASH = /^[0-9a-f]{64}$/

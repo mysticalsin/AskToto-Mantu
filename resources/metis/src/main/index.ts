@@ -55,7 +55,7 @@ import { COMPANY_AI_OFFLINE, companyExhaustionCopy, companyFailureSkips } from '
 import { createMainTranscriptSaveReceipts, type TranscriptSaveSideEffect } from './features/meetings/main-save-receipts'
 import { installInputMicPermissionHandlers } from './input-mic-permissions'
 import { MeetingMicCaptureAuthority } from './meeting-mic-capture-authority'
-import { MEETING_START_ACTION, MeetingStartActivationAuthority } from './meeting-start-activation-authority'
+import { MEETING_START_ACTION, MeetingStartActivationAuthority, monotonicGrantNow } from './meeting-start-activation-authority'
 import { CommandMicActivationAuthority, commandMicOwner } from './command-mic-activation-authority'
 import { CommandSpeechCapture } from './command-speech-capture'
 import { InputSessionStopRequestSchema } from '@shared/input-session'
@@ -1383,7 +1383,7 @@ const micGate = createCommandMicAvailability({ requireAuth, getSettings, modelRe
 const { availability: commandMicAvailability, refreshPresence } = micGate
 const commandLeaseCurrentAndAllowed = commandLeaseGuard(commandMicAvailability, inputSessionAuthority)
 const currentMainActivationFrame = mainActivationFrame(() => win)
-const meetingStartActivationAuthority = new MeetingStartActivationAuthority({
+const meetingStartActivationAuthority = new MeetingStartActivationAuthority({ now: monotonicGrantNow,
   state: () => {
     const frame = currentMainActivationFrame()
     return {

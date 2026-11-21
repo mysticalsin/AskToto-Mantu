@@ -83,8 +83,6 @@ export function RecordingConsentReminder({
     admitted: listening,
     failed: false
   })
-  const claimsListening = bannerClaimsListening(phase)
-
   return (
     <div
       role="status"
@@ -98,10 +96,10 @@ export function RecordingConsentReminder({
         </div>
         <div className="min-w-0 flex-1">
           <div className="truncate text-[13px] font-medium text-[color:var(--color-ink)]">
-            {claimsListening ? 'Métis is listening' : PRE_CAPTURE_CONSENT_TITLE}
+            {bannerClaimsListening(phase) ? 'Métis is listening' : PRE_CAPTURE_CONSENT_TITLE}
           </div>
           <div className="text-[11px] leading-snug text-[color:var(--color-ink-2)]">
-            {claimsListening
+            {bannerClaimsListening(phase)
               ? 'You’re recording other participants. Make sure everyone has consented.'
               : PRE_CAPTURE_CONSENT_BODY}
           </div>
