@@ -1,5 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Mic, X } from 'lucide-react'
+import {
+  bannerClaimsListening,
+  consentBannerDetail,
+  consentBannerTitle,
+  deriveListenPhase
+} from '@shared/listen-phase'
 import { AUTO_DISMISS_MS, shouldShowConsentReminder } from '../lib/consent'
 
 export interface RecordingConsentReminderProps {
@@ -51,6 +57,13 @@ export function RecordingConsentReminder({
   }, [listening, lastReminderAt, requireIndicator])
 
   if (!open) return null
+  const phase = deriveListenPhase({
+    consentPending: requested && !listening,
+    admitting: false,
+    admitted: listening,
+    failed: false
+  })
+  const claimsListening = bannerClaimsListening(phase)
 
   return (
     <div role="status" aria-live="polite" aria-atomic="true" className="fade-up glass-strong rounded-[14px] px-3.5 py-2.5">
@@ -59,18 +72,15 @@ export function RecordingConsentReminder({
           <Mic size={14} className="text-[var(--color-danger)]" />
         </div>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[13px] font-medium text-[color:var(--color-ink)]">
-            Métis is listening
-          </div>
-          <div className="text-[11px] leading-snug text-[color:var(--color-ink-2)]">
-            You’re recording other participants. Make sure everyone has consented.
-          </div>
+          <div className="truncate text-[13px] font-medium text-[color:var(--color-ink)]">{consentBannerTitle(phase)}</div>
+          <div className="text-[11px] leading-snug text-[color:var(--color-ink-2)]">{consentBannerDetail(phase)}</div>
         </div>
-        {/* No manual dismiss in require-indicator mode — it must stay visible for the whole session
+        {/* No manual dismiss in require-indicator mode. It must stay visible for the whole session
             (and a dismiss would patch settings, re-triggering the effect). */}
-        {!requireIndicator && (
+        {(!requireIndicator || !claimsListening) && (
           <button
             type="button"
+            data-metis-meeting-start=""
             aria-label="Dismiss"
             title="Dismiss"
             onClick={() => {
