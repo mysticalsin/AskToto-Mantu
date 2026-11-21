@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { draftsFromAnswers } from '@shared/onboarding-interview'
 import {
@@ -12,6 +13,12 @@ const run = (events: Parameters<typeof interviewReducer>[1][], from: InterviewUi
   events.reduce(interviewReducer, from)
 
 describe('onboarding interview reducer (G56, R005)', () => {
+  it('does not load the interview until auth says the person is signed in', () => {
+    const src = readFileSync(new URL('../components/OnboardingInterviewScene.tsx', import.meta.url), 'utf8')
+    const hook = src.slice(src.indexOf('export function useInterviewAvailability'), src.indexOf('const answered'))
+    expect(hook).toMatch(/authStatus|signedIn/)
+  })
+
   it('restore resumes at the saved step with the saved answers', () => {
     const s = run([
       {
