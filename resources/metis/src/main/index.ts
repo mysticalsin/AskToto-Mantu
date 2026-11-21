@@ -7706,6 +7706,7 @@ function registerIpc(): void {
       // SAME leg (see AttemptRace's doc comment on attempt() below).
       const failover = (tried: ProviderId[], preferFree = false, race?: AttemptRace): boolean => {
         if (route.lockedModel) return false
+        if (route.localPrimaryEligible || localVisionRequired) return false
         const next = pickFailover(tried, preferFree)
         if (!next) return false
         // Wave 2 — record the hop for the one-shot UI chip (docs/PROVIDER-ROUTING-POLICY.md). Only fire
@@ -7795,7 +7796,7 @@ function registerIpc(): void {
         // Métis Local's "model" is the local-models.ts manifest id the sidecar loads — settings.localLlm.
         // modelId, NOT the generic per-provider tier resolution (which would otherwise fall back to
         // PROVIDERS.local.fastModel regardless of the installer-owned model selected in settings).
-        let model = route.lockedModel
+        let model = route.lockedModel && provider === route.surfaceProvider
           ? route.lockedModel
           : provider === 'local'
             ? s.localLlm.modelId
@@ -7874,7 +7875,7 @@ function registerIpc(): void {
           // still gets an answer — `failover` only picks a provider that has both a key and a model. Surface
           // the error only when NO vision-capable provider is set up.
           const visionGap = req.mode === 'vision' && !providerVisionOk(provider)
-          if (visionGap && failover(attempted.concat(provider), undefined, race)) return
+          if (visionGap && !localVisionRequired && failover(attempted.concat(provider), undefined, race)) return
           if (attempted.length === 0) {
             // Zero-config safety net (localLlm.fallback): the very FIRST provider can't even start — no
             // key, CLI not connected, Dust half-configured. Historically this surfaced the setup error
@@ -8340,9 +8341,14 @@ function registerIpc(): void {
           : s.provider
       const localPrimaryEligible = route.localPrimaryEligible
       const localVisionRequired = localVisionPrivacyRequired(req, s)
-      const primary = route.surfaceProvider
-        ? (route.surfaceProvider as ProviderId)
-        : pickPrimaryProvider(req.providerOverride, localPrimaryEligible, cliPrimary, routedActive, localVisionRequired)
+      const picked = pickPrimaryProvider(req.providerOverride, localPrimaryEligible, cliPrimary, routedActive, localVisionRequired)
+      const chainOk =
+        !!route.surfaceProvider &&
+        !localVisionRequired &&
+        !localPrimaryEligible &&
+        !req.providerOverride &&
+        (allowed == null || allowed.includes(route.surfaceProvider))
+      const primary = chainOk ? (route.surfaceProvider as ProviderId) : picked
       const primaryUnavailable = isCoolingDown(primary) || (s.resilience.budgetPreempt && isBudgetExhausted(primary))
       const skipDeadPrimary = primaryUnavailable ? pickFailover([primary]) : null
 

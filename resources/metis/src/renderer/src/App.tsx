@@ -5,6 +5,7 @@ import { OnboardingV2 } from './components/OnboardingExperience'
 import { ControlPill } from './components/ControlPill'
 import { OverlayPeek } from './components/OverlayPeek'
 import { RightEdgeAnswerSummary, RightEdgeSidecar, type SidecarReaderTarget } from './components/RightEdgeSidecar'
+import { LiveCoachMount } from './features/live-coach/LiveCoachMount'
 import { cloudCoachModel } from './features/live-coach/LiveCoachSettings'
 import { useCoachPanel } from './lib/right-edge/use-coach-panel'
 import { CommandSpeechPanel } from './components/CommandSpeechPanel'
@@ -3851,6 +3852,12 @@ export function App(): JSX.Element {
           Pin
         </button>
         {coachingEnabled && (
+          <LiveCoachMount
+            mode={mode}
+            prior={listen.lines.find((line) => line.speaker === 'them')?.text ?? ''}
+          />
+        )}
+        {coachingEnabled && (
           <RightEdgeSidecar
             open={coachPanelOpen}
             mode={coachEdge.pinned ? 'pinned' : 'peek'}
@@ -3859,6 +3866,8 @@ export function App(): JSX.Element {
             canClose
             focusSignal={focusSignal}
             commandState={commandState}
+            meetingCue={mode}
+            priorMeeting={listen.lines.find((line) => line.speaker === 'them')?.text ?? ''}
             coach={copilotBody}
             busy={suggest.answer?.streaming === true}
             stoppable={suggest.answer?.streaming === true}

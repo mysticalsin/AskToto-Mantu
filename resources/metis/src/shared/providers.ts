@@ -644,8 +644,10 @@ export function applyInteractiveGuardrail(id: ProviderId, tier: ModelTier, model
   return model
 }
 
-/** A model id is Opus only when `opus` is its own word, so `purpose` stays a Dust agent id. */
-const OPUS_ID = /\bopus\b/i
+/** A catalog Opus id, not a Dust agent whose name happens to contain those letters. */
+function isOpusModelId(value: string): boolean {
+  return /^(?:claude-)?opus(?:-[\w.]+)?$/i.test(value.trim())
+}
 
 /** Fleet policy may replace the guarded model. An Opus id in either string is refused.
  *  The other string stands in, then a non-Opus fast or think model, else nothing. */
@@ -657,14 +659,14 @@ export function holdTierClass(
   workerEnforced = false
 ): string {
   void workerEnforced
-  const keep = (value: string): string => (value && !OPUS_ID.test(value) ? value : '')
+  const keep = (value: string): string => (value && !isOpusModelId(value) ? value : '')
   const nextManaged = keep(managed)
   if (nextManaged) return nextManaged
   const nextGuarded = keep(guarded)
   if (nextGuarded) return nextGuarded
   const def = PROVIDERS[id]
   const preferred = tier === 'base' ? def.fastModel : def.thinkModel || def.fastModel
-  return preferred && !OPUS_ID.test(preferred) ? preferred : ''
+  return preferred && !isOpusModelId(preferred) ? preferred : ''
 }
 
 /** Is Dust configured with valid credentials right now — independent of whether it's the globally active

@@ -27,11 +27,11 @@ describe('interactive route table', () => {
       model: CLI_HAIKU,
       tier: 'regular'
     })
-    expect(route({ cliConnected: true, tier: 'think' })).toMatchObject({ model: CLI_SONNET, tier: 'heavier' })
-    expect(route({ cliConnected: true, tier: 'deep' })).toMatchObject({ model: CLI_SONNET })
-    expect(route({ cliConnected: true, mode: 'summary', prompt: 'ok' })).toMatchObject({ model: CLI_SONNET })
-    expect(route({ cliConnected: true, prompt: 'Draft the proposal for the bid.' })).toMatchObject({ model: CLI_SONNET })
-    expect(route({ cliConnected: true, extraHardThinking: true, prompt: 'hi' })).toMatchObject({ model: CLI_SONNET })
+    expect(route({ cliConnected: true, tier: 'think' })).toMatchObject({ model: CLI_HAIKU, tier: 'regular' })
+    expect(route({ cliConnected: true, tier: 'deep' })).toMatchObject({ model: CLI_HAIKU, tier: 'regular' })
+    expect(route({ cliConnected: true, mode: 'summary', prompt: 'ok' })).toMatchObject({ model: CLI_HAIKU, tier: 'regular' })
+    expect(route({ cliConnected: true, prompt: 'Draft the proposal for the bid.' })).toMatchObject({ model: CLI_HAIKU, tier: 'regular' })
+    expect(route({ cliConnected: true, extraHardThinking: true, prompt: 'hi' })).toMatchObject({ model: CLI_SONNET, tier: 'heavier' })
   })
 
   it.each(['missing', 'logged-out', 'exit', 'timeout', 'rate-limit'] as CliFailure[])(
@@ -44,6 +44,10 @@ describe('interactive route table', () => {
         tier: 'regular'
       })
       expect(route({ cliConnected: true, cliFailure, hasAnthropicKey: true, tier: 'deep' })).toMatchObject({
+        model: API_HAIKU,
+        tier: 'regular'
+      })
+      expect(route({ cliConnected: true, cliFailure, hasAnthropicKey: true, extraHardThinking: true })).toMatchObject({
         model: API_SONNET,
         tier: 'heavier'
       })
@@ -62,7 +66,8 @@ describe('interactive route table', () => {
       model: FLASH,
       tier: 'regular'
     })
-    expect(route({ ...company, tier: 'think' })).toMatchObject({ model: PRO, tier: 'heavier' })
+    expect(route({ ...company, tier: 'think' })).toMatchObject({ model: FLASH, tier: 'regular' })
+    expect(route({ ...company, extraHardThinking: true })).toMatchObject({ model: PRO, tier: 'heavier' })
   })
 
   it('sends nothing when no CLI, no key, and no company provider exist', () => {

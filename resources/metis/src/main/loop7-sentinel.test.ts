@@ -18,7 +18,7 @@ vi.mock('./llm/local-routing', () => ({
 }))
 vi.mock('./on-device-intent', () => ({ onDeviceAskRefusal: () => null }))
 
-import { planAsk, type AskPlanInput } from './ask-route'
+import { ASK_ROUTE_PRECEDENCE, planAsk, type AskPlanInput } from './ask-route'
 import { setKeyPresence } from './key-presence'
 
 const settings = (over: Record<string, unknown> = {}): AskPlanInput['settings'] =>
@@ -96,6 +96,18 @@ describe('H-1 selected processor before the Anthropic key', () => {
     const result = plan({ allowed: ['local'], orgAllowed: ['local'] })
     staysOffCloud(result)
     expect(result.unavailable).toMatch(/Nothing was sent/)
+  })
+})
+
+describe('org policy replaces a locked cloud model only after the processor is chosen', () => {
+  it('documents precedence with the org pin last', () => {
+    expect(ASK_ROUTE_PRECEDENCE).toEqual([
+      'screenshot-on-device',
+      'local-first',
+      'provider-override',
+      'selected-processor-chain',
+      'org-model-pin'
+    ])
   })
 })
 

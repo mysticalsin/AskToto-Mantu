@@ -1,23 +1,34 @@
 import { useId } from 'react'
 import { MessageSquare } from 'lucide-react'
 import type { PublicSettings } from '@shared/ipc'
+import { PORTAL_CF_DEEPSEEK_FLASH, PORTAL_CF_DEEPSEEK_PRO } from '@shared/ask-routing'
 import { interactiveSurfaceModel } from '@shared/interactive-surface-model'
-import { PROVIDERS } from '@shared/providers'
+import { PROVIDERS, type ProviderId } from '@shared/providers'
 import { ctl } from '../../ui/ctl'
 import { ManagedChip } from '../../ui/ManagedChip'
 import { ToggleRow } from '../../ui/Toggle'
 import { registerCoachSettings, type CoachSettingsProps } from '../settings/coach-settings-slot'
 
+function companyModels(provider: string): { regular: string; heavier: string } | null {
+  if (provider === 'cloudflare') return { regular: PORTAL_CF_DEEPSEEK_FLASH, heavier: PORTAL_CF_DEEPSEEK_PRO }
+  const def = PROVIDERS[provider as ProviderId]
+  if (!def) return null
+  const regular = def.fastModel || def.defaultModel || ''
+  if (!regular) return null
+  const think = def.thinkModel && !/^(?:claude-)?opus(?:-|$)/i.test(def.thinkModel) ? def.thinkModel : regular
+  return { regular, heavier: think }
+}
+
 /** The model the live coach and the top bar share for this seat. */
 export function cloudCoachModel(settings: PublicSettings): string {
+  const provider = settings.provider || ''
+  const company = provider === 'claude-cli' ? 'cloudflare' : provider
+  const models = companyModels(company)
   const picked = interactiveSurfaceModel({
     extraHardThinking: settings.extraHardThinking,
     cliConnected: settings.cliConnected?.['claude-cli'] === true,
-    companyProvider: settings.provider === 'cloudflare' ? 'cloudflare' : null,
-    companyModels:
-      settings.provider === 'cloudflare'
-        ? { regular: '@cf/deepseek-ai/deepseek-v4-flash-0731', heavier: '@cf/deepseek-ai/deepseek-v4-pro-0813' }
-        : null,
+    companyProvider: models ? company : null,
+    companyModels: models,
     prompt: ''
   })
   if (!picked.ok) return picked.error

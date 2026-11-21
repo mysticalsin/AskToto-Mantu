@@ -20,7 +20,26 @@ import { hasSavedKey } from './key-presence'
 import type { CounterMetricId } from '@shared/responsiveness-metrics'
 import { routeTier } from '@shared/routing'
 import { getResponsivenessRecorder } from './infra/observability/responsiveness-recorder'
-import { localAnswerFloorEligibleFor, localFallbackEligibleFor, localPrimaryEligibleFor } from './llm/local-routing'
+import {
+  localAnswerFloorEligibleFor,
+  localFallbackEligibleFor,
+  localPrimaryEligibleFor,
+  localVisionPrivacyRequired
+} from './llm/local-routing'
+
+/**
+ * Precedence for an interactive ask:
+ * 1. Screenshot on-device, Local-first, and an explicit provider override choose the processor.
+ * 2. CLI, then a saved Anthropic key, then the company provider, only inside that selected and allowed processor.
+ * 3. An org model pin replaces a locked cloud model. It does not move a local or CLI seat onto another provider.
+ */
+export const ASK_ROUTE_PRECEDENCE = [
+  'screenshot-on-device',
+  'local-first',
+  'provider-override',
+  'selected-processor-chain',
+  'org-model-pin'
+] as const
 
 export interface AskMetrics {
   increment(id: CounterMetricId): void
@@ -82,7 +101,7 @@ function surfaceInput(s: AskPlanInput['settings'], req: AskPlanInput['req'], tie
     extraHardThinking: s.extraHardThinking === true,
     cliConnected: cli,
     cliFailure: null,
-    hasAnthropicKey: hasSavedKey('anthropic'),
+    hasAnthropicKey: (cli || s.provider === 'anthropic' || s.provider === 'claude-cli') && hasSavedKey('anthropic'),
     companyProvider: models ? company : null,
     companyModels: models,
     tier,
@@ -106,13 +125,24 @@ export function retrySurfaceAfterCli(
 export function planAsk(input: AskPlanInput): AskPlan {
   const { req, settings: s, allowed } = input
   const requestedTier = routeTier(req, s.thinkingMode)
-  const seat = surfaceInput(s, req, requestedTier)
+  const localFirst = localPrimaryEligibleFor(req, s, requestedTier, allowed)
+  const visionLocal = localVisionPrivacyRequired(req, s)
+  const override = typeof req.providerOverride === 'string' && req.providerOverride.length > 0
+  const held = visionLocal || localFirst || override || s.routingMode === 'local'
+  const seat = held ? null : surfaceInput(s, req, requestedTier)
   const coachLock = req.mode === 'suggest' && seat ? interactiveSurfaceModel(seat) : null
   const barLock = (req.mode === 'answer' || req.mode === 'vision') && seat ? interactiveSurfaceModel(seat) : null
-  const surface = coachLock ?? barLock
+  let surface = coachLock ?? barLock
+  if (surface?.ok === true && allowed != null && !allowed.includes(surface.provider)) surface = null
   const lockedModel = surface?.ok === true ? surface.model : null
   const surfaceProvider = surface?.ok === true ? surface.provider : null
-  const lockedError = surface && surface.ok === false ? surface.error : null
+  let lockedError = surface && surface.ok === false ? surface.error : null
+  if (!lockedError && visionLocal && !localFirst) {
+    lockedError = 'Métis Local could not process this screenshot on this device. Nothing was sent to a cloud provider.'
+  }
+  if (!lockedError && s.routingMode === 'local' && !localFirst && !visionLocal) {
+    lockedError = 'The on-device model is required for this. Nothing was sent.'
+  }
   const capability = askCapabilityOf(req)
   if (lockedError) {
     return {

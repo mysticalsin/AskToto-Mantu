@@ -57,9 +57,9 @@ export function useCoachPanel(
     let over = false
     const onMove = (event: PointerEvent): void => {
       const hit = event.target instanceof Element && !!event.target.closest('[data-coach-hit]')
-      window.toto?.coachEdgeHit?.(hit)
       if (hit === over) return
       over = hit
+      window.toto?.coachEdgeHit?.(hit)
       dispatch(hit ? { type: 'enter' } : { type: 'leave', at: Date.now() })
     }
     window.addEventListener('pointermove', onMove)

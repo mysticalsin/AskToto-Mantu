@@ -1,5 +1,3 @@
-import { isHardQuestion, isHeavyQuestion } from './routing'
-
 /** CLI aliases Tony named. The API catalog ids stay on the Anthropic key path. */
 export const CLI_HAIKU = 'claude-haiku-4-5'
 export const CLI_SONNET = 'claude-sonnet-4-6'
@@ -36,14 +34,9 @@ const NONE: InteractiveRoute = {
   error: 'No model is available for this. Add a provider in Settings. Nothing was sent.'
 }
 
-/** Heavier from the existing signals, plus summary and proposal-style asks. Never a reason to pick Opus. */
+/** Extra hard thinking is the only switch onto the heavier model. A hard question does not upgrade the coach or the top bar. */
 export function heavierTask(input: InteractiveRouteInput): boolean {
-  if (input.extraHardThinking === true) return true
-  if (input.tier === 'think' || input.tier === 'deep') return true
-  if (input.mode === 'summary') return true
-  const prompt = input.prompt ?? ''
-  if (isHardQuestion(prompt) || isHeavyQuestion(prompt)) return true
-  return /\b(proposal|bid|rfp)\b/i.test(prompt)
+  return input.extraHardThinking === true
 }
 
 /** Classify a CLI failure from a content-free error string. */
@@ -54,8 +47,9 @@ export function cliFailureKind(message: string): CliFailure | null {
   if (text.includes('not logged') || text.includes('signed out') || text.includes('no longer signed')) return 'logged-out'
   if (text.includes('not found') || text.includes('not installed') || text.includes('enoent')) return 'missing'
   if (text.includes('exit') || text.includes('non-zero')) return 'exit'
-  if (/\b429\b/.test(text)) return 'rate-limit'
-  if (/\b401\b/.test(text) || /\b500\b/.test(text)) return 'exit'
+  const status = text.match(/\b(401)\s+unauthorized\b|\b(429)\s+too many requests\b|\b(500)\s+internal server error\b/)
+  if (status?.[2]) return 'rate-limit'
+  if (status?.[1] || status?.[3]) return 'exit'
   return null
 }
 

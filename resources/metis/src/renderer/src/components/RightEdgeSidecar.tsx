@@ -2,6 +2,7 @@ import React, { useRef, useState, type ReactNode, type Ref } from 'react'
 import { ArrowUp, AudioLines, ChevronRight, LoaderCircle, Pause, Play, ScrollText, Square } from 'lucide-react'
 import type { MetisCommandState } from '@shared/ipc'
 import { RIGHT_EDGE_DRAWER_WIDTH, RIGHT_EDGE_TAB_WIDTH } from '@shared/right-edge-geometry'
+import { coachNextFrom } from '../features/live-coach/coach-next'
 import { type RightEdgeCoachMode } from '../lib/right-edge/coaching-mode'
 import { RIGHT_EDGE_STRINGS, type RightEdgeStrings } from '../lib/right-edge/strings'
 import { ElapsedClock } from './Bar'
@@ -287,6 +288,12 @@ export interface RightEdgeDockActions {
   onPin?: () => void
   modelLine?: string
   fallbackNote?: string
+  /** Conversation mode or title. Sales, recruitment, and proposal are read from this. */
+  meetingCue?: string
+  /** A line from an earlier meeting with this person or company. */
+  priorMeeting?: string
+  /** A Spotlight Ref win, or empty when none was found. */
+  spotlightWin?: string
   onSettings?: () => void
   /** Opens long content in the Reader (spec v3 §6): the full answer, the live transcript or the Details. */
   onOpenReader?: (target: SidecarReaderTarget) => void
@@ -320,6 +327,9 @@ export function RightEdgeSidecar({
   onPin,
   modelLine = '',
   fallbackNote = '',
+  meetingCue = '',
+  priorMeeting = '',
+  spotlightWin = '',
   onOpenReader,
   detailsAvailable = false,
   readerStrings = RIGHT_EDGE_STRINGS.en,
@@ -341,6 +351,7 @@ export function RightEdgeSidecar({
 } & SidecarChatProps &
   RightEdgeDockActions): JSX.Element {
   const coachMode = mode ?? (open ? 'pinned' : 'peek')
+  const nextCard = coachNextFrom({ mode: meetingCue, prior: priorMeeting, spotlight: spotlightWin })
   const pendingCancel = usePendingCommandCancel(commandState)
   const coachRef = useRef<HTMLElement>(null)
   const returnFocusRef = useRef<HTMLElement | null>(null)
@@ -576,10 +587,30 @@ export function RightEdgeSidecar({
                 {!liveNotice && !busy && !coach ? <p>The coach is ready when the meeting starts.</p> : null}
                 {coach}
               </article>
-              <article className="coach-tip" data-coach-next>
-                <p className="coach-kicker">Next</p>
-                <p>A shorter next step lands after this one.</p>
-              </article>
+              {nextCard && 'scenario' in nextCard && nextCard.scenario === 'sales' ? (
+                <article className="coach-tip" data-coach-next data-coach-scenario="sales">
+                  <p className="coach-kicker">Next</p>
+                  <p>{nextCard.text}</p>
+                </article>
+              ) : null}
+              {nextCard && 'scenario' in nextCard && nextCard.scenario === 'recruitment' ? (
+                <article className="coach-tip" data-coach-next data-coach-scenario="recruitment">
+                  <p className="coach-kicker">Next</p>
+                  <p>{nextCard.text}</p>
+                </article>
+              ) : null}
+              {nextCard && 'scenario' in nextCard && nextCard.scenario === 'proposal' ? (
+                <article className="coach-tip" data-coach-next data-coach-scenario="proposal">
+                  <p className="coach-kicker">Next</p>
+                  <p>{nextCard.text}</p>
+                </article>
+              ) : null}
+              {nextCard && 'fallback' in nextCard ? (
+                <article className="coach-tip" data-coach-next data-coach-fallback="new-account">
+                  <p className="coach-kicker">Next</p>
+                  <p>{nextCard.text}</p>
+                </article>
+              ) : null}
             </div>
             <div data-coach-consent-stay data-coach-hit className="coach-consent-stay">
               <span className="coach-live-dot" data-coach-live />

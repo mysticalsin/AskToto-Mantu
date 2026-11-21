@@ -12,7 +12,8 @@ const local = vi.hoisted(() => ({
 vi.mock('./llm/local-routing', () => ({
   localPrimaryEligibleFor: local.primary,
   localFallbackEligibleFor: local.fallback,
-  localAnswerFloorEligibleFor: local.floor
+  localAnswerFloorEligibleFor: local.floor,
+  localVisionPrivacyRequired: () => false
 }))
 
 import { planAsk, type AskPlanInput } from './ask-route'
