@@ -423,7 +423,7 @@ const api = {
   // Fast-path for a screen-ask: ask main whether it already has a fresh, on-device description of the
   // current screen. Non-null → skip the capture and let main inject that context into a mode:'answer' ask.
   screenContext: (): Promise<ScreenContextResult> => ipcRenderer.invoke(IPC.screenContext),
-  armAudio: (on: boolean): Promise<void> => ipcRenderer.invoke(IPC.armAudio, on),
+  armAudio: (on: boolean): Promise<boolean> => ipcRenderer.invoke(IPC.armAudio, on),
   saveTranscript: (m: SaveMeeting): Promise<{ path: string }> => ipcRenderer.invoke(IPC.saveTranscript, m),
   // Periodic crash-recovery snapshot of an in-progress meeting — fire-and-forget, best-effort.
   saveDraftTranscript: (m: SaveMeeting): Promise<SaveDraftTranscriptResult> =>

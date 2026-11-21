@@ -1642,7 +1642,6 @@ export function useListen(
           captureHealth: null,
           noSpeechWarning: false,
           recognizerStatus: recognizerStatusFor(engine, null, language, null),
-          listening: true,
           capturing: false,
           paused: false,
           endedBy: null

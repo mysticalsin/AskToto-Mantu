@@ -46,11 +46,19 @@ export interface PackageRuntimeContractOptions {
 
 const PROFILE_FILE = 'speech-pack-profile.json'
 const INVENTORY_FILE = 'package-inventory.json'
-const MAX_INVENTORY_BYTES = 2 * 1024 * 1024
-const MAX_INVENTORY_FILES = 4096
+/**
+ * The lean mac arm64 package at 60f67d0b inventoried 4835 core files, including scoped
+ * npm paths under managed-node (`@npmcli/...`). A 4096-file ceiling rejected that
+ * inventory before any byte was checked, and `@` was not a legal path character.
+ * The packager uses the same ceiling and refuses to emit a document this verifier cannot read.
+ */
+export const PACKAGE_INVENTORY_MAX_BYTES = 2 * 1024 * 1024
+export const PACKAGE_INVENTORY_MAX_FILES = 8192
+const MAX_INVENTORY_BYTES = PACKAGE_INVENTORY_MAX_BYTES
+const MAX_INVENTORY_FILES = PACKAGE_INVENTORY_MAX_FILES
 const HASH = /^[0-9a-f]{64}$/
 const SOURCE_COMMIT = /^[0-9a-f]{40}$/
-const SAFE_RESOURCE_PATH = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
+const SAFE_RESOURCE_PATH = /^[A-Za-z0-9@][A-Za-z0-9@._/+-]*$/
 
 function invalid(reason: Extract<PackageRuntimeContract, { status: 'invalid' }>['reason']): PackageRuntimeContract {
   return { status: 'invalid', reason, profile: null, inventory: null }

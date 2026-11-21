@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Mic, X } from 'lucide-react'
+import { bannerClaimsListening, deriveListenPhase } from '@shared/listen-phase'
 import {
   AUTO_DISMISS_MS,
   PRE_CAPTURE_CONSENT_BODY,
@@ -76,6 +77,13 @@ export function RecordingConsentReminder({
   }, [listening, requested, preCapture, lastReminderAt, requireIndicator])
 
   if (!open) return null
+  const phase = deriveListenPhase({
+    consentPending: requested && !listening,
+    admitting: false,
+    admitted: listening,
+    failed: false
+  })
+  const claimsListening = bannerClaimsListening(phase)
 
   return (
     <div
@@ -90,18 +98,19 @@ export function RecordingConsentReminder({
         </div>
         <div className="min-w-0 flex-1">
           <div className="truncate text-[13px] font-medium text-[color:var(--color-ink)]">
-            {preCapture ? PRE_CAPTURE_CONSENT_TITLE : 'Métis is listening'}
+            {claimsListening ? 'Métis is listening' : PRE_CAPTURE_CONSENT_TITLE}
           </div>
           <div className="text-[11px] leading-snug text-[color:var(--color-ink-2)]">
-            {preCapture
-              ? PRE_CAPTURE_CONSENT_BODY
-              : 'You’re recording other participants. Make sure everyone has consented.'}
+            {claimsListening
+              ? 'You’re recording other participants. Make sure everyone has consented.'
+              : PRE_CAPTURE_CONSENT_BODY}
           </div>
         </div>
         {preCapture ? (
           <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
+              data-metis-meeting-start=""
               onClick={() => {
                 setOpen(false)
                 onAcknowledge()
