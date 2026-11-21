@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { ShieldCheck, AlertCircle } from 'lucide-react'
 import { AgentStatus, InlineOrb } from './AgentStatus'
 import type { AuthStatus, SignInResult } from '@shared/ipc'
+import { signInAccountPhrase } from '../lib/sign-in-account-label'
 import { MantuLogo } from './MantuLogo'
 
 function MsLogo({ size = 16 }: { size?: number }): JSX.Element {
@@ -148,9 +149,11 @@ export function SignInWall({
             Sign in to Métis
           </div>
           <p className="max-w-[420px] text-[13px] leading-relaxed text-[color:var(--cl-muted-foreground)]">
-            Your real-time meeting copilot. Sign in with your{' '}
-            <span className="font-medium text-[color:var(--cl-foreground)]">{domainLabel}</span> Microsoft account to
-            continue.
+            Your real-time meeting copilot. Sign in with{' '}
+            <span className="font-medium text-[color:var(--cl-foreground)]">
+              {signInAccountPhrase(status.domain)}
+            </span>{' '}
+            to continue.
           </p>
         </div>
 
