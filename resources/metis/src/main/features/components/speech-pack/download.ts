@@ -432,6 +432,37 @@ async function abortableSleep(ms: number, signal: AbortSignal, deps: DownloadDep
   }
 }
 
+function isCancelledRedirect(error: unknown): boolean {
+  return error instanceof Error && /redirect was cancelled/i.test(error.message)
+}
+
+/**
+ * Electron `net.fetch` throws "Redirect was cancelled" for `redirect: 'manual'` instead of returning the
+ * Hugging Face 302/307. One `follow` from the original pinned URL still has to land on https and an
+ * immutable reference when the final URL is visible. Length and sha256 are checked after this returns.
+ */
+async function followCancelledRedirect(
+  url: string,
+  headers: Record<string, string>,
+  signal: AbortSignal,
+  deps: DownloadDeps
+): Promise<Response> {
+  const followed = await deps.fetch(url, { headers, signal, redirect: 'follow' })
+  if (followed.url) {
+    let next: URL
+    try {
+      next = new URL(followed.url)
+    } catch {
+      throw new SpeechPackError('http', 'redirect to a mutable reference')
+    }
+    if (url.startsWith('https:') && next.protocol !== 'https:') {
+      throw new SpeechPackError('http', 'redirect downgraded the connection')
+    }
+    if (!isImmutableUrl(next.href)) throw new SpeechPackError('http', 'redirect to a mutable reference')
+  }
+  return followed
+}
+
 async function request(
   url: string,
   headers: Record<string, string>,
@@ -440,7 +471,13 @@ async function request(
 ): Promise<Response> {
   let current = url
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    const res = await deps.fetch(current, { headers, signal, redirect: 'manual' })
+    let res: Response
+    try {
+      res = await deps.fetch(current, { headers, signal, redirect: 'manual' })
+    } catch (error) {
+      if (hop !== 0 || !isCancelledRedirect(error)) throw error
+      return followCancelledRedirect(url, headers, signal, deps)
+    }
     if (res.status < 300 || res.status >= 400) return res
     const location = res.headers.get('location')
     await res.body?.cancel().catch(() => undefined)

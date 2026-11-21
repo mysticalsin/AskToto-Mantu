@@ -6,6 +6,7 @@ import { isScreenCapturePermissionError, needsAppRelaunchForScreenCapture } from
 import type { AnswerState } from '../state'
 import { Markdown } from './Markdown'
 import { TextButton } from './ui'
+import { SPEECH_FILES_MESSAGE, SPEECH_FILES_RETRY_EVENT } from '@shared/bundle-response'
 import { AgentStatus } from './AgentStatus'
 import { useFlash } from '../lib/useFlash'
 import { captureErrorActions } from '../lib/capture-error-actions'
@@ -111,6 +112,7 @@ export const Copilot = memo(function Copilot({
   onEnd: () => void
 }): JSX.Element {
   const scroller = useRef<HTMLDivElement>(null)
+  const speechFilesFailure = error === SPEECH_FILES_MESSAGE
   const [copied, flashCopied] = useFlash(1500)
   const translations = useLiveTranslation()
 
@@ -302,7 +304,17 @@ export const Copilot = memo(function Copilot({
           {/* Mirrors the Screen-Recording branch above for the mic-denied message (listen.ts's "Couldn't
               start the microphone…" / "Could not start the microphone…" / "mic access") —
               window.toto.openPermissionSettings is already wired for 'microphone' (used in Onboarding). */}
-          {errorActions.includes('microphone') && (
+          {speechFilesFailure && (
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new Event(SPEECH_FILES_RETRY_EVENT))}
+              className="no-drag focus-ring w-fit rounded-full bg-[var(--color-danger)]/15 px-2.5 py-1 text-[11px] font-semibold text-[var(--color-danger)] hover:bg-[var(--color-danger)]/25"
+            >
+              Retry
+            </button>
+          )}
+          {(errorActions.includes('microphone') ||
+            /start the microphone|microphone|mic access/i.test(error)) && (
             <button
               type="button"
               onClick={() => void window.toto.openPermissionSettings('microphone')}
@@ -313,7 +325,14 @@ export const Copilot = memo(function Copilot({
           )}
         </div>
       )}
-      {loading && <AgentStatus kind="loading-model" size="inline" caption percent={loadingPct} />}
+      {loading && !speechFilesFailure && (
+        <AgentStatus
+          kind="loading-model"
+          size="inline"
+          caption
+          percent={loadingPct && loadingPct > 0 ? loadingPct : null}
+        />
+      )}
       {/* Transcript — hidden during the call; shown only when the user opens it (bar → Transcript). */}
       {showTx && (
         <section>

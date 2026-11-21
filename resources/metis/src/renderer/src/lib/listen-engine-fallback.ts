@@ -5,6 +5,7 @@ import {
   type EnterpriseLiveProfile
 } from '@shared/enterprise-live-profile'
 import { shouldUseCloudSttEngine } from '@shared/cloud-stt-provider'
+import { SPEECH_FILES_MESSAGE, SPEECH_FILES_RETRY_EVENT, bundleFailureUserMessage } from '@shared/bundle-response'
 import { ON_DEVICE_FALLBACK_NOTE } from './listen-notes'
 
 /** Engines Listen can start with. */
@@ -69,6 +70,52 @@ export async function loadParakeet(
   } catch (error) {
     return isOpen() ? { failed: error instanceof Error ? error : new Error(String(error)) } : 'closed'
   }
+}
+
+type SpeechFilesState = {
+  error: string | null
+  loading: boolean
+  loadingPct: number | null
+  ready: boolean
+}
+
+/**
+ * A speech-file fetch failure stays on screen with Retry. It does not fall through to Whisper, which
+ * left the model row at Loading 0%. Retry runs the same load again.
+ */
+export function holdSpeechFiles<S extends SpeechFilesState>(
+  failed: Error,
+  ctx: {
+    setState: (update: (state: S) => S) => void
+    isOpen: () => boolean
+    bridge: Parameters<typeof loadParakeet>[0]
+    onReady: () => void
+  }
+): boolean {
+  if (bundleFailureUserMessage(failed) !== SPEECH_FILES_MESSAGE) return false
+  const onRetry = (): void => {
+    window.removeEventListener(SPEECH_FILES_RETRY_EVENT, onRetry)
+    ctx.setState((state) => ({ ...state, loading: true, loadingPct: null, error: null }))
+    void loadParakeet(ctx.bridge, ctx.isOpen, (pct) =>
+      ctx.setState((state) => ({ ...state, loadingPct: pct > 0 ? pct : null }))
+    ).then((again) => {
+      if (again === 'closed') return
+      if (again === 'ready') {
+        ctx.onReady()
+        return
+      }
+      holdSpeechFiles(again.failed, ctx)
+    })
+  }
+  ctx.setState((state) => ({
+    ...state,
+    loading: false,
+    loadingPct: null,
+    ready: false,
+    error: SPEECH_FILES_MESSAGE
+  }))
+  window.addEventListener(SPEECH_FILES_RETRY_EVENT, onRetry)
+  return true
 }
 
 /**
