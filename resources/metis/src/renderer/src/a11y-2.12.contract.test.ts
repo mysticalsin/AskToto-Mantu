@@ -17,7 +17,7 @@ const from = (text: string, anchor: string, length = 900): string => {
 
 describe('G91 accessibility contracts', () => {
   it('quiet mode select is labelled by its title and described by its help', () => {
-    const row = from(src('./features/settings/AudioTab'), '<span id={quietTitleId}>Quiet mode</span>')
+    const row = from(src('./features/live-coach/LiveCoachSettings'), '<span id={quietTitleId}>Quiet mode</span>')
     expect(row).toMatch(/aria-labelledby=\{quietTitleId\}/)
     expect(row).toMatch(/aria-describedby=\{quietHelpId\}/)
   })

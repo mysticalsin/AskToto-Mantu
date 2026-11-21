@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { AlertCircle, Headphones, Info, MessageSquare, MessageSquareQuote, Mic, Volume2 } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { AlertCircle, Headphones, Info, MessageSquareQuote, Mic, Volume2 } from 'lucide-react'
 import type { PublicSettings } from '@shared/ipc'
 import { LANGUAGE_OPTIONS } from '@shared/lang-id'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
@@ -307,8 +307,6 @@ export function AudioTab({
   // Match the worker's fail-closed source selection. A failed/absent probe cannot expose a development
   // preference that has no effect in a production build.
   const [asrBundled, setAsrBundled] = useState(true)
-  const quietTitleId = useId()
-  const quietHelpId = useId()
   useEffect(() => {
     void window.toto
       .asrBundled()
@@ -377,52 +375,7 @@ export function AudioTab({
       </Section>
       {tapControl}
       <Section title="In meetings" icon={Headphones}>
-        <label className="flex flex-col gap-1 px-1 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
-          <span className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
-            <span id={quietTitleId}>Quiet mode</span> <ManagedChip keys={settings.managedKeys} k="quietMode" />
-          </span>
-          <span id={quietHelpId}>Stay quiet during calls and screen sharing</span>
-          <select
-            aria-labelledby={quietTitleId}
-            aria-describedby={quietHelpId}
-            value={settings.quietMode}
-            onChange={(e) => patch({ quietMode: e.target.value as PublicSettings['quietMode'] })}
-            disabled={settings.managedKeys.includes('quietMode')}
-            className={'w-full ' + ctl}
-          >
-            <option value="off">Off</option>
-            <option value="calls-and-screen-sharing">During calls and screen sharing</option>
-            <option value="always">Always</option>
-          </select>
-        </label>
         <LiveTranslationRow settings={settings} patch={patch} />
-        <ToggleRow
-          label="Auto-answer"
-          desc="Draft a reply the moment they ask a question."
-          on={settings.autoSuggest}
-          onChange={(v) => patch({ autoSuggest: v })}
-          disabled={settings.managedKeys.includes('autoSuggest')}
-          icon={MessageSquare}
-        />
-        <label className="flex items-center justify-between gap-3 px-1 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
-          <span className="flex items-center gap-2">
-            Auto-answer cooldown · {settings.suggestEverySec}s
-            <ManagedChip keys={settings.managedKeys} k="suggestEverySec" />
-          </span>
-          <input
-            type="range"
-            min={5}
-            max={120}
-            step={5}
-            value={settings.suggestEverySec}
-            disabled={settings.managedKeys.includes('suggestEverySec')}
-            onChange={(e) => patch({ suggestEverySec: Number(e.target.value) })}
-            className={[
-              'no-drag accent-[var(--cl-primary)]',
-              settings.managedKeys.includes('suggestEverySec') ? 'opacity-60' : ''
-            ].join(' ')}
-          />
-        </label>
         <ToggleRow
           label="Show live transcript"
           desc="On shows the rolling transcript alongside suggested replies; off shows replies only."
@@ -622,13 +575,6 @@ export function AudioTab({
           on={settings.quickActionsRainbow}
           onChange={(v) => patch({ quickActionsRainbow: v })}
           disabled={settings.managedKeys.includes('quickActionsRainbow')}
-        />
-        <ToggleRow
-          label="Instant suggestions"
-          desc="Pre-generate 'What to say next' while a meeting is live so it appears instantly. Uses more credits during meetings."
-          on={settings.instantSuggestions}
-          onChange={(v) => patch({ instantSuggestions: v })}
-          disabled={settings.managedKeys.includes('instantSuggestions')}
         />
         <ToggleRow
           label="Preload screen context (on-device)"

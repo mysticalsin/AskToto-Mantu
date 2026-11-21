@@ -4374,8 +4374,7 @@ function sendHotkey(action: HotkeyAction): void {
     return
   }
   if (!w.isVisible() || islandResting) {
-    // The ask hotkey opens the composer, so it reveals the island even over a parked Reader.
-    if (action === 'ask' && islandResting) rightEdgeSession.noteIslandReveal()
+    // Ask stays on the top chat bar. It does not open the right-edge coach.
     reveal('hotkey', { focus: action === 'ask' })
   }
   if (action === 'toggle-listen' && !listeningActive) {

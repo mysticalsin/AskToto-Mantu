@@ -3186,15 +3186,6 @@ export function App(): JSX.Element {
         setView(listen.listening ? 'copilot' : 'answer')
         setCollapsed(false)
         setFocusSignal((x) => x + 1)
-        // A summoned right-edge dock opens at once with the composer focused, even after an explicit Hide.
-        if (rightEdgePresentation) {
-          setRightEdgeReaderRequest(null)
-          rightEdgeDismissalLockRef.current = reduceRightEdgeDismissalLock(rightEdgeDismissalLockRef.current, {
-            type: 'explicit-reveal'
-          })
-          setRightEdgeDockDismissed(false)
-          dispatchAutoHide({ type: 'reveal-now' })
-        }
       })
     } else if (a === 'hide') {
       // toggle(), not hide(): Desk Tap Control is the only caller that reaches this branch (the keyboard
@@ -4072,6 +4063,7 @@ export function App(): JSX.Element {
         strings={rightEdgeCopy}
       />
     ) : undefined
+  const topAskBody = view === 'copilot' ? undefined : barBody
   // On the right edge the full views are Readers (RightEdgeReader), never a panel under the dock.
   const isPanelBody = body != null && !answerView && !(rightEdgePresentation && readerKindForView(view) !== null)
   // Edge chrome is for the compact Ask/Copilot surface only. Full product views (Settings, History,
@@ -4242,104 +4234,93 @@ export function App(): JSX.Element {
               if (circleRestSpring === 'collapse') commitCircleRestMinimize()
             }}
           >
-            {/* One dock element in one tree position, parked or revealed: flipping `open` never re-mounts it. */}
-            {rightEdgeDockVisible ? (
-              <RightEdgeSidecar
-                open={!overlayPeeked}
-                onOpen={revealOverlay}
-                onClose={closeRightEdgeDock}
-                canClose={rightEdgeDockVisible}
-                focusSignal={focusSignal}
-                commandState={commandState}
-                value={input}
-                onChange={setInput}
-                onSubmit={submit}
-                onStop={onStop}
-                onComposerActivity={rightEdge.noteComposerActivity}
-                onComposingChange={rightEdge.setComposing}
-                busy={capturing || ask.answer?.streaming === true || suggest.answer?.streaming === true}
-                stoppable={ask.answer?.streaming === true || suggest.answer?.streaming === true}
-                body={barBody}
-                listening={listen.listening}
-                paused={listen.paused}
-                startedAt={meetingStartRef.current}
-                pausedMs={meetingPauseRef.current.pausedMs}
-                pausedAt={meetingPauseRef.current.pausedAt}
-                onToggleListen={toggleListen}
-                onTogglePause={onTogglePause}
-                onTranscript={toggleTranscript}
-                transcriptShown={view === 'copilot' && !collapsed && transcriptShown}
-                capturing={capturing}
-                onCapture={capture}
-                onOpenIntelligence={openIntelligenceDashboard}
-                onSpotlightRef={spotlightRef}
-                spotlightReady={spotlightRefReady}
-                onHistory={onBarHistory}
-                liveNotice={liveError}
-                onSettings={onBarSettings}
-                onOpenReader={openRightEdgeReader}
-                detailsAvailable={commandState.proposalId !== null || readerDetailErrors.length > 0}
-                readerStrings={rightEdgeCopy}
-              />
-            ) : rightEdgePresentation ? null : (
-              <Bar
-                value={input}
-                onChange={setInput}
-                onSubmit={submit}
-                onStop={onStop}
-                busy={(ask.answer?.streaming || suggest.answer?.streaming) ?? false}
-                listening={showListeningChrome}
-                onToggleListen={toggleListen}
-                paused={listen.paused}
-                captureDegraded={listen.captureDegraded}
-                captureHealth={listen.captureHealth}
-                noSpeechWarning={listen.noSpeechWarning}
-                recognizerStatus={listen.recognizerStatus}
-                onTogglePause={onTogglePause}
-                onCapture={capture}
-                capturing={capturing}
-                captureAccel={captureAccel}
-                mode={mode}
-                onSetMode={onSetMode}
-                hasAnswer={hasAnswer}
-                body={barBody}
-                onBack={hasAnswer ? clearAnswer : undefined}
-                screenCapturedAt={ctxCapturedAt}
-                onTranscript={toggleTranscript}
-                transcriptShown={view === 'copilot' && !collapsed && transcriptShown}
-                onNewMeeting={newMeeting}
-                customModes={settings?.customModes}
-                canPrewarm={!!settings?.visionAvailable && (settings?.screenAsk ?? true)}
-                thinkingOn={settings?.thinkingMode === 'always'}
-                onToggleThinking={onToggleThinking}
-                onSpotlightRef={spotlightRef}
-                spotlightReady={isSpotlightRefReady(
-                  settings?.hasKeys ?? {},
-                  settings?.dustWorkspaceId ?? '',
-                  settings?.providerModelsSpotlightRef ?? {},
-                  null
-                )}
-                onHistory={onBarHistory}
-                onSettings={onBarSettings}
-                onMinimize={onBarMinimize}
-                canMinimize={canMinimize}
-                orbStyle={overlayOrbStyle}
-                orbMood={resolveOrbMood({
-                  factcheck: ask.answer?.kind === 'factcheck' && !!ask.answer?.streaming,
-                  thinking: !!(ask.answer?.streaming || suggest.answer?.streaming)
-                })}
-                stealth={settings?.contentProtection ?? true}
-                onToggleStealth={onToggleStealth}
-                stealthLocked={stealthLocked}
-                startedAt={meetingStartRef.current}
-                pausedMs={meetingPauseRef.current.pausedMs}
-                pausedAt={meetingPauseRef.current.pausedAt}
-                panelOpen={panelOpen}
-                onTogglePanel={onTogglePanel}
-                canTogglePanel={canTogglePanel}
-                focusSignal={focusSignal}
-              />
-            )}
+            {/* Chat stays at top center. The coach is the right section, in the same window. */}
+            <div className="metis-chat-coach" data-overlay-stage="chat-and-coach">
+              <div className="metis-chat-coach__chat" data-chat-placement="top-center">
+                <Bar
+                  value={input}
+                  onChange={setInput}
+                  onSubmit={submit}
+                  onStop={onStop}
+                  busy={(ask.answer?.streaming || suggest.answer?.streaming) ?? false}
+                  listening={showListeningChrome}
+                  onToggleListen={toggleListen}
+                  paused={listen.paused}
+                  captureDegraded={listen.captureDegraded}
+                  captureHealth={listen.captureHealth}
+                  noSpeechWarning={listen.noSpeechWarning}
+                  recognizerStatus={listen.recognizerStatus}
+                  onTogglePause={onTogglePause}
+                  onCapture={capture}
+                  capturing={capturing}
+                  captureAccel={captureAccel}
+                  mode={mode}
+                  onSetMode={onSetMode}
+                  hasAnswer={hasAnswer}
+                  body={topAskBody}
+                  onBack={hasAnswer ? clearAnswer : undefined}
+                  screenCapturedAt={ctxCapturedAt}
+                  onTranscript={toggleTranscript}
+                  transcriptShown={view === 'copilot' && !collapsed && transcriptShown}
+                  onNewMeeting={newMeeting}
+                  customModes={settings?.customModes}
+                  canPrewarm={!!settings?.visionAvailable && (settings?.screenAsk ?? true)}
+                  thinkingOn={settings?.thinkingMode === 'always'}
+                  onToggleThinking={onToggleThinking}
+                  onSpotlightRef={spotlightRef}
+                  spotlightReady={isSpotlightRefReady(
+                    settings?.hasKeys ?? {},
+                    settings?.dustWorkspaceId ?? '',
+                    settings?.providerModelsSpotlightRef ?? {},
+                    null
+                  )}
+                  onHistory={onBarHistory}
+                  onSettings={onBarSettings}
+                  onMinimize={onBarMinimize}
+                  canMinimize={canMinimize}
+                  orbStyle={overlayOrbStyle}
+                  orbMood={resolveOrbMood({
+                    factcheck: ask.answer?.kind === 'factcheck' && !!ask.answer?.streaming,
+                    thinking: !!(ask.answer?.streaming || suggest.answer?.streaming)
+                  })}
+                  stealth={settings?.contentProtection ?? true}
+                  onToggleStealth={onToggleStealth}
+                  stealthLocked={stealthLocked}
+                  startedAt={meetingStartRef.current}
+                  pausedMs={meetingPauseRef.current.pausedMs}
+                  pausedAt={meetingPauseRef.current.pausedAt}
+                  panelOpen={panelOpen}
+                  onTogglePanel={onTogglePanel}
+                  canTogglePanel={canTogglePanel}
+                  focusSignal={focusSignal}
+                />
+              </div>
+              <div className="metis-chat-coach__coach">
+                <RightEdgeSidecar
+                  open={!overlayPeeked}
+                  mode={overlayPeeked ? 'peek' : 'pinned'}
+                  onOpen={revealOverlay}
+                  onClose={closeRightEdgeDock}
+                  canClose
+                  focusSignal={focusSignal}
+                  commandState={commandState}
+                  coach={copilotBody}
+                  busy={suggest.answer?.streaming === true}
+                  stoppable={suggest.answer?.streaming === true}
+                  listening={listen.listening}
+                  paused={listen.paused}
+                  startedAt={meetingStartRef.current}
+                  pausedMs={meetingPauseRef.current.pausedMs}
+                  pausedAt={meetingPauseRef.current.pausedAt}
+                  onToggleListen={toggleListen}
+                  onTogglePause={onTogglePause}
+                  onTranscript={toggleTranscript}
+                  transcriptShown={view === 'copilot' && !collapsed && transcriptShown}
+                  liveNotice={liveError}
+                  readerStrings={rightEdgeCopy}
+                />
+              </div>
+            </div>
           </div>
           {!overlayPeeked && commandMicPanelOpen && (
             <CommandSpeechPanel

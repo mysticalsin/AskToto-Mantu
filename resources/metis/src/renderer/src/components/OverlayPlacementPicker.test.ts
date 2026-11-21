@@ -22,13 +22,10 @@ describe('overlay physical placement controls', () => {
     expect(resolveOverlayPresentation({ placement: 'right-edge', layout: 'bar' }).layout).toBe('island')
   })
 
-  it('makes the choice available from Settings and the guided onboarding flow', () => {
-    expect(settings).toMatch(/<OverlayPlacementPicker/)
-    expect(settings).toMatch(/onChange=\{saveOverlayPlacement\}/)
-    expect(settings).toMatch(/persistOverlayPlacement\(id, settings\.overlayLayout, patch\)/)
-    expect(settings).toMatch(/Métis couldn't save this position\. Try again\./)
-    expect(settings).toMatch(/locked=\{settings\.managedKeys\.includes\('overlayPlacement'\) \|\| overlayPlacementSave\.busy\}/)
-    expect(onboarding).toMatch(/<OverlayPlacementPicker/)
+  it('keeps the picker out of Settings; onboarding drops it in its own change', () => {
+    expect(settings).not.toMatch(/<OverlayPlacementPicker/)
+    expect(onboarding).not.toMatch(/<OverlayPlacementPicker/)
+    expect(onboarding).toMatch(/Métis Coach/)
     expect(experience).toMatch(/seedOnboardingPlacement/)
     expect(experience).toMatch(/resolveOverlayPresentation\(\{ layout: appearance, placement: id \}\)/)
     expect(experience).toMatch(/persistOverlayPlacement\(id, appearance, patch\)/)

@@ -18,8 +18,8 @@ describe('live bar placement', () => {
     expect(await resolve({ overlayPlacement: 'nope' })).toBe('top-center')
   })
 
-  it('a saved position is preserved', async () => {
-    expect(await resolve({ overlayPlacement: 'right-edge' })).toBe('right-edge')
+  it('a saved right edge migrates to top center and a saved top center stays', async () => {
+    expect(await resolve({ overlayPlacement: 'right-edge' })).toBe('top-center')
     expect(await resolve({ overlayPlacement: 'top-center' })).toBe('top-center')
   })
 
@@ -33,7 +33,7 @@ describe('live bar placement', () => {
     expect(apply).toBeTypeOf('function')
     const saved = { overlayPlacement: 'right-edge' }
     apply?.(saved)
-    expect(saved.overlayPlacement).toBe('right-edge')
+    expect(saved.overlayPlacement).toBe('top-center')
     const fresh: Record<string, unknown> = {}
     apply?.(fresh)
     expect(fresh).not.toHaveProperty('overlayPlacement')
