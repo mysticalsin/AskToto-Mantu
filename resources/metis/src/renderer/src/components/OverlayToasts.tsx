@@ -160,6 +160,7 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
         onAcknowledge={props.onAcknowledgeConsent}
         onDecline={props.onDeclineConsent}
         onCancel={props.onCancelConsent}
+        onOpenSettings={props.onOpenShortcuts}
         onReminderSeen={props.onConsentReminderSeen}
       />
       {deferredBatch && !quiet && !hasUnsolicited && (

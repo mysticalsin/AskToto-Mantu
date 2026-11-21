@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
-import { lstat, open } from 'node:fs/promises'
-import { join } from 'node:path'
+import { lstat, open, readdir } from 'node:fs/promises'
+import { isAbsolute, join, relative, sep } from 'node:path'
 import type { SpeechPackBuildProfile } from './profile'
 import { readSpeechPackProfile } from './profile'
 import { packageResourceRejected } from './package-resource-guard'
@@ -178,6 +178,52 @@ function isInventory(value: unknown): value is PackageInventoryV1 {
   return record.coreFiles.some((item) => (item as PackageInventoryCoreFile).path === PROFILE_FILE)
 }
 
+async function inventoriedFileMatches(
+  resourcesRoot: string,
+  entry: PackageInventoryCoreFile,
+  bundleUid: number
+): Promise<boolean> {
+  if (isAbsolute(entry.path) || entry.path.includes('\\') || entry.path.split('/').some((part) => part === '..'))
+    return false
+  const full = join(resourcesRoot, ...entry.path.split('/'))
+  const rel = relative(resourcesRoot, full)
+  if (!rel || rel.startsWith('..') || isAbsolute(rel)) return false
+  const bytes = await readBoundedFile(full, entry.bytes, bundleUid)
+  if (!bytes || bytes.byteLength !== entry.bytes) return false
+  return createHash('sha256').update(bytes).digest('hex') === entry.sha256
+}
+
+async function hasUnlistedStagedFile(resourcesRoot: string, listed: ReadonlySet<string>): Promise<boolean> {
+  const allowed = new Set<string>()
+  const remember = async (path: string): Promise<void> => {
+    try {
+      const stat = await lstat(path)
+      allowed.add(`${stat.dev}:${stat.ino}`)
+    } catch {
+      /* a missing listed file is reported by the per-entry check */
+    }
+  }
+  await remember(join(resourcesRoot, INVENTORY_FILE))
+  for (const rel of listed) await remember(join(resourcesRoot, ...rel.split('/')))
+  const walk = async (directory: string): Promise<boolean> => {
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      const full = join(directory, entry.name)
+      if (entry.isSymbolicLink()) return true
+      if (entry.isDirectory()) {
+        if (await walk(full)) return true
+        continue
+      }
+      if (!entry.isFile()) return true
+      const rel = relative(resourcesRoot, full).split(sep).join('/')
+      if (rel === INVENTORY_FILE || listed.has(rel)) continue
+      const stat = await lstat(full)
+      if (!allowed.has(`${stat.dev}:${stat.ino}`)) return true
+    }
+    return false
+  }
+  return walk(resourcesRoot)
+}
+
 function inventoryIdentity(inventory: PackageInventoryV1): string {
   const payload = {
     schema: inventory.schema,
@@ -272,13 +318,18 @@ export async function readPackageRuntimeContract(
   ) {
     return invalid('inventory-invalid')
   }
-
   const platform = options.platform ?? process.platform
   const arch = options.arch ?? process.arch
   if (inventory.platform !== platform || (inventory.arch !== arch && inventory.arch !== 'universal')) {
     return invalid('target-mismatch')
   }
   if (inventory.arch === 'universal' && inventory.profile !== 'full') return invalid('target-mismatch')
+  for (const entry of inventory.coreFiles) {
+    if (!(await inventoriedFileMatches(options.resourcesRoot, entry, bundleUid))) return invalid('inventory-invalid')
+  }
+  if (await hasUnlistedStagedFile(options.resourcesRoot, new Set(inventory.coreFiles.map((entry) => entry.path)))) {
+    return invalid('inventory-invalid')
+  }
   return { status: 'verified', profile: profileRead.profile, inventory }
 }
 

@@ -6,6 +6,55 @@ export function shouldShowConsentReminder(nowMs: number, lastReminderAt: number,
   return nowMs - lastReminderAt > REMINDER_TTL_MS
 }
 
+export interface ConsentReminderSession {
+  readonly dismissed: boolean
+}
+
+export interface ConsentReminderView {
+  listening: boolean
+  requested: boolean
+  failed: boolean
+  preCapture: boolean
+  nowMs: number
+  lastReminderAt: number
+  requireIndicator: boolean
+}
+
+export function freshConsentReminderSession(): ConsentReminderSession {
+  return { dismissed: false }
+}
+
+export function dismissConsentReminder(session: ConsentReminderSession): ConsentReminderSession {
+  return session.dismissed ? session : { dismissed: true }
+}
+
+/** A dismissal in this session keeps the reminder closed, including a failed start, until a new pre-capture wait. */
+export function consentReminderOpen(session: ConsentReminderSession, view: ConsentReminderView): boolean {
+  if (view.preCapture) return true
+  if (session.dismissed) return false
+  if (view.failed) return true
+  if (!view.listening && !view.requested) return false
+  return shouldShowConsentReminder(view.nowMs, view.lastReminderAt, view.requireIndicator)
+}
+
+export type ConsentFocusTarget = 'cancel' | 'dialog' | 'acknowledge' | 'decline'
+
+/** Opening focus is Cancel. A stray Enter must not land on Acknowledge. */
+export function initialConsentFocus(): 'cancel' {
+  return 'cancel'
+}
+
+/** Enter consents only when Acknowledge itself is focused. Cancel and the dialog do not. */
+export function consentEnterAction(
+  key: string,
+  focus: ConsentFocusTarget
+): 'acknowledge' | 'cancel' | 'decline' | 'none' {
+  if (key !== 'Enter') return 'none'
+  if (focus === 'acknowledge') return 'acknowledge'
+  if (focus === 'decline') return 'decline'
+  return 'cancel'
+}
+
 /** Capture stays closed until the consent banner has been acknowledged for this reminder. */
 export function captureWaitsForConsent(input: {
   acknowledged: boolean

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { readPackageRuntimeContract, type PackageInventoryV1 } from './package-contract'
 
@@ -56,6 +56,13 @@ describe('lean mac arm64 runtime package contract', () => {
     roots.push(root)
     await writeFile(join(root, 'speech-pack-profile.json'), profile, { mode: 0o644 })
     await writeFile(join(root, 'package-inventory.json'), JSON.stringify(doc), { mode: 0o644 })
+    for (const file of doc.coreFiles) {
+      if (file.path === 'speech-pack-profile.json') continue
+      const n = Number(file.path.match(/-(\d+)\.js$/)?.[1])
+      const full = join(root, ...file.path.split('/'))
+      await mkdir(dirname(full), { recursive: true })
+      await writeFile(full, Buffer.from(String(n)))
+    }
     const contract = await readPackageRuntimeContract({
       resourcesRoot: root,
       compiledProfile: 'lean',
