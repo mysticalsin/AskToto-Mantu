@@ -46,14 +46,12 @@ describe('live bar placement through the settings store', () => {
     expect(existsSync(settingsFile())).toBe(false)
   })
 
-  it('a saved position is preserved on read and on disk', () => {
+  it('a saved right edge reads back as top center', () => {
     setSettings({ overlayPlacement: 'right-edge' })
     resetSettingsCacheForTests()
-    expect(getSettings().overlayPlacement).toBe('right-edge')
-    expect(readRaw().overlayPlacement).toBe('right-edge')
+    expect(getSettings().overlayPlacement).toBe('top-center')
     resetSettingsCacheForTests()
-    expect(getSettings().overlayPlacement).toBe('right-edge')
-    expect(readRaw().overlayPlacement).toBe('right-edge')
+    expect(getSettings().overlayPlacement).toBe('top-center')
   })
 
   it('a raw profile is read with the overlay applied', () => {
@@ -63,7 +61,7 @@ describe('live bar placement through the settings store', () => {
 
     writeRaw({ overlayPlacement: 'right-edge', temperature: 0.41 })
     resetSettingsCacheForTests()
-    expect(getSettings().overlayPlacement).toBe('right-edge')
+    expect(getSettings().overlayPlacement).toBe('top-center')
     expect(getSettings().temperature).toBe(0.41)
     expect(readRaw().overlayPlacement).toBe('right-edge')
 

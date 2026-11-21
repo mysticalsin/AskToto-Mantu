@@ -3,6 +3,7 @@ import { Radio } from 'lucide-react'
 import type { PublicSettings } from '@shared/ipc'
 import { Section } from '../../ui/Section'
 import { CoachSettings } from './coach-settings-slot'
+import '../live-coach/LiveCoachSettings'
 
 /** Settings, Coach. The coach registers its card into the slot. */
 export function CoachTab({

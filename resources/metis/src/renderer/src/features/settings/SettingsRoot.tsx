@@ -27,12 +27,9 @@ import {
 } from 'lucide-react'
 import { autoHideOverlayForLayout, overlayLayoutCopy } from '@shared/overlay-chrome'
 import { overlayShowsBarRestPicker } from '@shared/overlay-orb'
-import type { OverlayPlacement } from '@shared/overlay-placement'
 import { resolveOverlayPresentation } from '@shared/overlay-presentation'
 import { OverlayChromePicker } from '../../components/OverlayChromePicker'
-import { OverlayPlacementPicker } from '../../components/OverlayPlacementPicker'
 import { OverlayOrbPicker } from '../../components/OverlayOrbPicker'
-import { persistOverlayPlacement } from '../../lib/overlay-placement-save'
 import { overlayOpacityStatus, reportingPatch } from '../../lib/report-settings-patch'
 import { formatResetPhrase } from '@shared/reset-time'
 import {
@@ -178,11 +175,6 @@ export function Settings({
   const replayHintId = useId()
   const opacityStatus = overlayOpacityStatus(settings.overlayOpacity)
   const [replayState, setReplayState] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null })
-  const [overlayPlacementSave, setOverlayPlacementSave] = useState<{ busy: boolean; error: string | null }>({
-    busy: false,
-    error: null
-  })
-  const overlayPlacementSaveInFlight = useRef(false)
   const searchMatches = useMemo(() => searchSettingsTabs(query), [query])
   const jumpTo = (id: TabId): void => {
     setTab(id)
@@ -207,23 +199,6 @@ export function Settings({
       return
     }
     setReplayState({ busy: false, error: null })
-  }
-  const saveOverlayPlacement = async (id: OverlayPlacement): Promise<void> => {
-    if (overlayPlacementSaveInFlight.current || settings.managedKeys.includes('overlayPlacement')) return
-    overlayPlacementSaveInFlight.current = true
-    setOverlayPlacementSave({ busy: true, error: null })
-    try {
-      const saved = await persistOverlayPlacement(id, settings.overlayLayout, patch)
-      // Managed policy can return an unchanged snapshot without throwing. Do not pretend a click took
-      // effect until the durable main-process reply confirms the requested position.
-      if (!saved) throw new Error('overlay placement was not saved')
-    } catch {
-      setOverlayPlacementSave({ busy: false, error: "Métis couldn't save this position. Try again." })
-      return
-    } finally {
-      overlayPlacementSaveInFlight.current = false
-    }
-    setOverlayPlacementSave({ busy: false, error: null })
   }
   // App reuses the same Settings instance across opens (no remount), so a later requireProvider redirect
   // that passes a new initialTab (e.g. 'ai') would otherwise leave `tab` stuck on whatever tab was open
@@ -418,24 +393,6 @@ export function Settings({
                     </span>
                   </div>
                   <div className="mt-3 px-1">
-                    <p className="mt-3 mb-0 text-[12px] font-medium text-[color:var(--cl-foreground)]">
-                      Overlay position <ManagedChip keys={settings.managedKeys} k="overlayPlacement" />
-                    </p>
-                    <OverlayPlacementPicker
-                      value={settings.overlayPlacement}
-                      locked={settings.managedKeys.includes('overlayPlacement') || overlayPlacementSave.busy}
-                      onChange={saveOverlayPlacement}
-                    />
-                    {overlayPlacementSave.busy ? (
-                      <p className="mt-2 mb-0 text-[11px] text-[color:var(--cl-muted-foreground)]" aria-live="polite">
-                        Saving position…
-                      </p>
-                    ) : null}
-                    {overlayPlacementSave.error ? (
-                      <p role="alert" className="mt-2 mb-0 text-[11px] text-[color:var(--cl-destructive)]">
-                        {overlayPlacementSave.error}
-                      </p>
-                    ) : null}
                     <p className="mt-3 mb-0 text-[12px] font-medium text-[color:var(--cl-foreground)]">
                       Overlay chrome
                     </p>

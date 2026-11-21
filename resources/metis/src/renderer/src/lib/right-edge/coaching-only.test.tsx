@@ -142,7 +142,10 @@ describe('right edge coach beside the top chat', () => {
     expect(stage).toContain('data-chat-placement="top-center"')
     expect(stage.indexOf('<Bar')).toBeGreaterThan(-1)
     expect(stage.indexOf('<RightEdgeSidecar')).toBeGreaterThan(stage.indexOf('<Bar'))
-    const sidecar = stage.slice(stage.indexOf('<RightEdgeSidecar'), stage.indexOf('/>', stage.indexOf('<RightEdgeSidecar')))
+    const sidecar = stage.slice(
+      stage.indexOf('<RightEdgeSidecar'),
+      stage.indexOf('/>', stage.indexOf('<RightEdgeSidecar'))
+    )
     expect(sidecar).toContain('coach={copilotBody}')
     expect(sidecar).not.toContain('onSubmit={submit}')
     expect(sidecar).not.toContain('onChange={setInput}')
@@ -151,7 +154,10 @@ describe('right edge coach beside the top chat', () => {
     expect(appSrc).not.toMatch(/rightEdgeDockVisible \? \(\s*<RightEdgeSidecar/)
     const ask = appSrc.slice(appSrc.indexOf("if (a === 'ask') {"), appSrc.indexOf("else if (a === 'hide')"))
     expect(ask).not.toContain('rightEdgePresentation')
-    const reveal = mainSrc.slice(mainSrc.indexOf('if (!w.isVisible() || islandResting)'), mainSrc.indexOf("reveal('hotkey'"))
+    const reveal = mainSrc.slice(
+      mainSrc.indexOf('if (!w.isVisible() || islandResting)'),
+      mainSrc.indexOf("reveal('hotkey'")
+    )
     expect(reveal).not.toContain('noteIslandReveal')
   })
 })

@@ -46,6 +46,5 @@ export const AUDIO_TAB_KEYWORDS: string[] = [
   'automatic cards',
   'only when i ask',
   'interruption',
-  'auto-answer',
   'questions'
 ]

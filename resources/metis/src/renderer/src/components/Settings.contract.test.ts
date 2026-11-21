@@ -508,12 +508,13 @@ describe('Settings placement-aware overlay controls', () => {
     expect(source).toMatch(
       /resolveOverlayPresentation\(\{\s*layout: settings\.overlayLayout,\s*placement: settings\.overlayPlacement\s*\}\)\.layout/
     )
-    expect(source).toMatch(/persistOverlayPlacement\(id, settings\.overlayLayout, patch\)/)
+    expect(source).not.toMatch(/<OverlayPlacementPicker/)
     expect(source).toMatch(/OverlayOrbPicker/)
     expect(source).toMatch(/overlayOrbStyle: id/)
     expect(source).not.toMatch(/Applies when Overlay chrome is Bar/)
     const appearance = source.slice(source.indexOf('title="Appearance"'), source.indexOf('title="Language"'))
-    expect(appearance.indexOf('<OverlayPlacementPicker')).toBeLessThan(appearance.indexOf('<OverlayChromePicker'))
+    expect(appearance).not.toMatch(/<OverlayPlacementPicker/)
+    expect(appearance.indexOf('<OverlayChromePicker')).toBeGreaterThan(-1)
     expect(appearance).toMatch(/overlayShowsBarRestPicker\(\s*resolveOverlayPresentation/)
     const barRestStart = appearance.search(/overlayShowsBarRestPicker\(\s*resolveOverlayPresentation/)
     const orbStart = appearance.indexOf('<OverlayOrbPicker', barRestStart)
