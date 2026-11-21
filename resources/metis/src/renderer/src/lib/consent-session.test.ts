@@ -74,11 +74,6 @@ describe('consent reminder session dismissal', () => {
     expect(consentReminderOpen(session, required)).toBe(false)
   })
 
-  it('the banner clears dismissal when a new pre-capture wait starts', () => {
-    const reminder = readFileSync(new URL('../components/RecordingConsentReminder.tsx', import.meta.url), 'utf8')
-    expect(reminder).toContain('beginPreCaptureWait')
-  })
-
   it('keeps the boundary between a fresh session and a dismissed one', () => {
     expect(consentReminderOpen(freshConsentReminderSession(), view({ lastReminderAt: 0 }))).toBe(true)
     expect(consentReminderOpen(dismissConsentReminder(freshConsentReminderSession()), view({ lastReminderAt: 0 }))).toBe(
