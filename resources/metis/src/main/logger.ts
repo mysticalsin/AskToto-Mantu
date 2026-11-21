@@ -553,12 +553,12 @@ export function auditLog<E extends AuditEvent>(event: E, detail?: AuditDetail<E>
     if (!chainLoaded) loadChainTip()
     chainSeq += 1
     const line = JSON.stringify({
-      ts: new Date().toISOString(),
       seq: chainSeq,
       prev: chainPrev,
       event,
       ...(actor ? { actor } : {}),
-      ...fields
+      ...fields,
+      ts: new Date().toISOString()
     })
     // Advance the tip BEFORE handing the line to the transport: audit.info is synchronous here
     // (file transport sync:true), but the chain must stay correct even if a future transport buffers.
