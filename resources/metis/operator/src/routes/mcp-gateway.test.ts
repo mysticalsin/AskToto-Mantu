@@ -363,7 +363,7 @@ describe('POST /v1/mcp/:id (brokered gateway)', () => {
     await post(store, '/v1/mcp/int-1', token, undefined, upstream as unknown as typeof fetch)
     expect(calls).toHaveLength(1)
     expect(calls[0].url.startsWith('https://')).toBe(true)
-    expect(calls[0].redirect).toBe('error')
+    expect(calls[0].redirect).toBe('manual')
     expect(calls[0].authorization?.startsWith('Bearer ')).toBe(true)
     expect(calls.some((c) => c.url.startsWith('http://'))).toBe(false)
   })

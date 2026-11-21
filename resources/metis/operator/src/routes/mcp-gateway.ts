@@ -11,6 +11,7 @@ import { readIntegrationExtra } from '../connectors/data'
 import { verifyGatewayToken } from '../connectors/gateway-token'
 import { purposeSecret } from '../purpose-keys'
 import { getConnectorCatalogEntry } from '../connectors/catalog'
+import { catalogAllows, manualRedirectStatus } from '../connectors/host-pin'
 import type { D1DatabaseLike } from '../d1'
 import { seatAuthorizedForKeys } from '../fleet'
 import { json } from '../http'
@@ -134,17 +135,22 @@ export async function handleMcpGateway(
     return json({ ok: false, error: 'upstream unreachable' }, 502)
   }
   if (upstreamTarget.protocol !== 'https:') return json({ ok: false, error: 'base_url must be https' }, 502)
+  if (!catalogAllows(row.kind, row.base_url)) return json({ ok: false, error: 'upstream host not allowed' }, 502)
   let upstream: Response
   try {
     upstream = await upstreamFetch(row.base_url, {
       method: 'POST',
       headers,
       body,
-      redirect: 'error',
+      redirect: 'manual',
+      cache: 'no-store',
       signal: AbortSignal.timeout(MCP_GATEWAY_TIMEOUT_MS)
     })
   } catch {
     return json({ ok: false, error: 'upstream unreachable' }, 502)
+  }
+  if (manualRedirectStatus(upstream) !== null) {
+    return json({ ok: false, error: 'redirects are not followed', code: 'redirect' }, 502)
   }
   await store.audit(crypto.randomUUID(), now, device, 'mcp-call', null, `${connectionId} ${upstream.status}`)
   const out = new Headers({ 'cache-control': 'no-store' })
