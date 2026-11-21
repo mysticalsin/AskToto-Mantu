@@ -1,0 +1,17 @@
+{
+  "claude": {
+    "npmPackage": "@anthropic-ai/claude-code",
+    "version": "TODO",
+    "integrity": "TODO"
+  },
+  "codex": {
+    "npmPackage": "@openai/codex",
+    "version": "TODO",
+    "integrity": "TODO"
+  },
+  "dust": {
+    "npmPackage": "@dust-tt/dust-cli",
+    "version": "TODO",
+    "integrity": "TODO"
+  }
+}

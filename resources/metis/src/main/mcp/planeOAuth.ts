@@ -45,6 +45,7 @@ import { createServer } from 'node:http'
 import { randomBytes, createHash } from 'node:crypto'
 import { getSettings, setSettings } from '../store'
 import { auditLog, mainLog } from '../logger'
+import { loggedProviderError } from './provider-error-log'
 import { getMcpClientSecret, setMcpClientSecret, setMcpApiKey, setMcpRefreshToken } from './mcpSecrets'
 
 const ISSUER = 'https://mcp.plane.so'
@@ -130,7 +131,7 @@ async function postTokenRequest(body: URLSearchParams): Promise<TokenResult> {
       refreshToken: typeof json?.refresh_token === 'string' ? json.refresh_token : undefined
     }
   } catch (e) {
-    mainLog.warn('[plane] token request failed', errMsg(e))
+    mainLog.warn('[plane] token request failed', loggedProviderError(e))
     return { ok: false, error: 'Could not reach Plane to complete sign-in. Check your network connection.' }
   }
 }
@@ -216,7 +217,7 @@ async function registerPlaneClient(redirectUri: string): Promise<{ clientId: str
     if (!clientId || !clientSecret) return null
     return { clientId, clientSecret }
   } catch (e) {
-    mainLog.warn('[plane] dynamic client registration request failed', errMsg(e))
+    mainLog.warn('[plane] dynamic client registration request failed', loggedProviderError(e))
     return null
   }
 }

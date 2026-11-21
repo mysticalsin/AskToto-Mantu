@@ -3,6 +3,49 @@ import { extname, isAbsolute, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isInsideResourceBase, realResourceBase } from './asr-model-path'
 
+/**
+ * CORS allow-origin for asr-model://. Absent Origin and a bare file origin map to the packaged
+ * renderer. Localhost http is the dev server only, and is refused when packaged is true.
+ * Anything else, including a public https origin, is refused.
+ */
+function isPackagedApp(): boolean {
+  if (!process.versions.electron) return false
+  try {
+    const electron = require('electron') as { app?: { isPackaged?: boolean } }
+    return electron.app?.isPackaged === true
+  } catch {
+    return false
+  }
+}
+
+export function asrAllowOrigin(origin: string | null, options?: { packaged?: boolean }): string | null {
+  const packaged = options?.packaged === true
+  if (origin === null || origin === '') return 'file://'
+  if (origin === 'null') return 'null'
+  if (origin === 'file://' || origin.startsWith('file://')) return 'file://'
+  if (origin.includes('@') || origin.includes('\\')) return null
+  let url: URL
+  try {
+    url = new URL(origin)
+  } catch {
+    return null
+  }
+  if (url.protocol !== 'http:') return null
+  if (packaged) return null
+  if (url.hostname !== 'localhost' && url.hostname !== '127.0.0.1') return null
+  if (url.username || url.password) return null
+  if (url.pathname !== '/' || url.search !== '' || url.hash !== '') return null
+  const port = url.port === '' ? 80 : Number(url.port)
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return null
+  return url.origin
+}
+
+function requestOrigin(request: { headers?: { get?(name: string): string | null } }): string | null {
+  const get = request.headers?.get
+  if (typeof get !== 'function') return null
+  return get.call(request.headers, 'origin')
+}
+
 export interface AsrModelProtocolOptions {
   resourcesRoot: string
   userModelsRoot?: string
@@ -21,11 +64,12 @@ export interface AsrModelProtocolOptions {
 /** Local asset protocol used by the renderer Whisper worker. */
 export function createAsrModelProtocolHandler(
   options: AsrModelProtocolOptions
-): (request: { url: string }) => Promise<Response> {
+): (request: { url: string; headers?: { get(name: string): string | null } }) => Promise<Response> {
   return async (request) => {
+    const allowOrigin = asrAllowOrigin(requestOrigin(request), { packaged: isPackagedApp() })
     const respond = (body: ConstructorParameters<typeof Response>[0], init: ResponseInit = {}): Response => {
       const headers = new Headers(init.headers)
-      headers.set('Access-Control-Allow-Origin', '*')
+      if (allowOrigin !== null) headers.set('Access-Control-Allow-Origin', allowOrigin)
       return new Response(body, { ...init, headers })
     }
     let url: URL
