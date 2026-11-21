@@ -118,7 +118,8 @@ describe('right edge coach beside the top chat', () => {
       expect(markup).toContain('aria-label="Live coach"')
       expect(markup).toContain('data-coach-content="live"')
       expect(markup).toContain('Recording consent stays visible while coaching is on.')
-      expect(markup).toContain('Claude Haiku, or Sonnet when Extra hard thinking is on.')
+      expect(markup).toContain('data-route-model')
+      expect(markup).not.toContain('Claude Haiku, or Sonnet when Extra hard thinking is on.')
       expect(markup).not.toContain('Uses your cloud model.')
       expect(markup).not.toContain('Coaching stays on this device.')
     }

@@ -980,6 +980,7 @@ import {
   type ProviderDef
 } from '@shared/providers'
 import { askMetrics, planAsk, retrySurfaceAfterCli } from './ask-route'
+import { setKeyPresence } from './key-presence'
 import { HedgeRace, HEDGE_DELAY_MS, HEDGE_DELAY_SUGGEST_MS, type HedgeLeg } from './llm/hedge'
 import { ThinkStripper } from './llm/think-strip'
 import { redactSecrets } from '@shared/redact'
@@ -3379,7 +3380,7 @@ function createWindow(targetDisplay?: Electron.Display): void {
   // FITO-185-N: stamp exclusiveOnboarding on BOTH packaged file:// and dev ELECTRON_RENDERER_URL.
   // The same helper is used by crash recovery, so the parser-time Act 1 shell cannot disappear there.
   const rendererUrl = overlayRendererUrl()
-  attachCoachWindow(win, rendererUrl, contentProtectionOn(), join(__dirname, '../preload/index.js'))
+  attachCoachWindow(win, rendererUrl, contentProtectionOn(), join(__dirname, '../preload/index.js'), () => lastBarHeight)
   postOnboardingDestination = 'answer'
   navigateWindow(
     deferFirstShow,
@@ -5936,6 +5937,7 @@ function registerIpc(): void {
       )
     }
     win?.setContentProtection(contentProtectionOn())
+    syncCoachContentProtection(contentProtectionOn())
     syncIntelContentProtection() // keep the dashboard window's Private View in lockstep with the overlay
     syncHomeAfterSettings() // G51: and the Home window's, with its role and quiet cues
     // Only reconfigure the OS login item when that setting actually changed. Calling it on every
@@ -7527,6 +7529,7 @@ function registerIpc(): void {
       // G29: the capability, cost and deadline router picks the tier and whether the on-device model goes first, and
       // refuses (with copy) what nothing may serve. Hedge, failover order and Private View read its result unchanged.
       const orgAllowed = getAllowedProviders()
+      setKeyPresence((id) => getApiKey(id as ProviderId).length > 0)
       const route = planAsk({ req, settings: s, allowed, orgAllowed, policy: getActiveModelPolicy(s) })
       if (route.surfaceProvider && route.lockedModel) auditLog('ask.route', { provider: route.surfaceProvider, model: route.lockedModel, tier: route.tier })
       if (route.unavailable) return askTurns.fail(req.id, route.unavailable)
@@ -7809,7 +7812,7 @@ function registerIpc(): void {
         // M2-0412: once the guardrail's own hard pins are applied, let the fleet policy pin the final
         // model for a provider it governs (cloud API providers only — CLI kind and 'local' pass through
         // unchanged, see narrowAllowedForCapability above for why).
-        if (!route.lockedModel && def.kind !== 'cli' && provider !== 'local') {
+        if (def.kind !== 'cli' && provider !== 'local') {
           model = resolveManagedModel(s, 'askChat', provider, model)
         }
         // Dust interactive speed pin: think/deep Dust AGENTS run server-side orchestration before their
@@ -8090,7 +8093,9 @@ function registerIpc(): void {
           if (cliNext?.ok && !route.surfaceRetried) {
             route.surfaceRetried = true
             route.lockedModel = cliNext.model
+            lastFailoverNotice = { from: provider, to: cliNext.provider, at: Date.now(), reason: 'failover' }
             auditLog('ask.route', { provider: cliNext.provider, model: cliNext.model, tier: cliNext.tier, fallback: 'cli' })
+            auditLog('provider.failover', { from: provider, to: cliNext.provider, reason: 'failover' })
             attempt(cliNext.provider as ProviderId, attempted.concat(provider), 0, race)
             return
           }
@@ -8332,18 +8337,11 @@ function registerIpc(): void {
         !cliPrimary && operatorRoute.tier === 'operator' && operatorRoute.provider in PROVIDERS
           ? (operatorRoute.provider as ProviderId)
           : s.provider
-      // Métis Local outranks cliPrimary (never providerOverride) when eligible: see pickPrimaryProvider. The router
-      // evaluates localPrimaryEligibleFor (routingMode-aware) at the tier the request really runs at.
       const localPrimaryEligible = route.localPrimaryEligible
       const localVisionRequired = localVisionPrivacyRequired(req, s)
       const primary = route.surfaceProvider
         ? (route.surfaceProvider as ProviderId)
         : pickPrimaryProvider(req.providerOverride, localPrimaryEligible, cliPrimary, routedActive, localVisionRequired)
-      // MQA-003: when the primary's credentials were just rejected — OR its live budget is nearly spent
-      // (resilience.budgetPreempt) — start at the next eligible provider instead of re-paying its round trip
-      // on every ask (measured 6.5–9.3s wasted against a 15s live-suggest budget). It stays in `attempted` so
-      // the walk never circles back to it. pickFailover returns null for a pinned Dust-agent request, so a
-      // pinned ask is never silently substituted.
       const primaryUnavailable = isCoolingDown(primary) || (s.resilience.budgetPreempt && isBudgetExhausted(primary))
       const skipDeadPrimary = primaryUnavailable ? pickFailover([primary]) : null
 

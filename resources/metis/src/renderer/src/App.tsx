@@ -5,6 +5,7 @@ import { OnboardingV2 } from './components/OnboardingExperience'
 import { ControlPill } from './components/ControlPill'
 import { OverlayPeek } from './components/OverlayPeek'
 import { RightEdgeAnswerSummary, RightEdgeSidecar, type SidecarReaderTarget } from './components/RightEdgeSidecar'
+import { cloudCoachModel } from './features/live-coach/LiveCoachSettings'
 import { useCoachPanel } from './lib/right-edge/use-coach-panel'
 import { CommandSpeechPanel } from './components/CommandSpeechPanel'
 import { CommandProposalHost } from './components/CommandProposalHost'
@@ -3827,7 +3828,7 @@ export function App(): JSX.Element {
   const COACH_EDGE_GRACE_MS = 450, COACH_PEEK_FOLD_MS = 6000
   const coachEdge = useCoachPanel(COACH_EDGE_GRACE_MS, COACH_PEEK_FOLD_MS)
   if (coachSurface) {
-    const { coachingEnabled, coachPanelOpen, onEnter, onLeave, toggle, pin } = coachEdge
+    const { coachingEnabled, coachPanelOpen, toggle, pin } = coachEdge
     return (
       <div
         data-coach-dock="screen-right"
@@ -3836,8 +3837,6 @@ export function App(): JSX.Element {
         data-coach-appearance={settings?.overlayLayout === 'hide' ? 'hidden' : 'shown'}
         tabIndex={-1}
         className="coach-edge-host"
-        onPointerEnter={onEnter}
-        onPointerLeave={onLeave}
       >
         <button
           type="button"
@@ -3873,7 +3872,8 @@ export function App(): JSX.Element {
             onTranscript={toggleTranscript}
             transcriptShown={view === 'copilot' && !collapsed && transcriptShown}
             liveNotice={liveError}
-            readerStrings={rightEdgeCopy}
+            readerStrings={rightEdgeCopy} modelLine={settings ? cloudCoachModel(settings) : ''}
+            fallbackNote={settings?.lastFailover ? `Using ${settings.lastFailover.to}` : ''}
           />
         )}
       </div>

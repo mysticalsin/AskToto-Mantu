@@ -6,16 +6,17 @@
  * annotation window. Spring numbers live in shared/coach-edge.ts and are the
  * codenotch NotchMotion values (MIT, Copyright (c) 2026 Vinz).
  */
-import { BrowserWindow, ipcMain, screen, type Rectangle } from 'electron'
+import { BrowserWindow, ipcMain, screen } from 'electron'
 import { coachWindowBounds } from '@shared/coach-edge'
 import { devToolsEnabled } from '../dev-env'
 
 let coachWin: BrowserWindow | null = null
 let ownerWin: BrowserWindow | null = null
 
-function place(display: Rectangle): void {
+function place(getBarBottom: () => number): void {
   if (!coachWin || coachWin.isDestroyed()) return
-  coachWin.setBounds(coachWindowBounds(display, 'open'))
+  const display = screen.getPrimaryDisplay().bounds
+  coachWin.setBounds(coachWindowBounds(display, 'open', display.y + getBarBottom()))
 }
 
 function liftOwnerIfOverlapping(): void {
@@ -34,7 +35,8 @@ export function attachCoachWindow(
   owner: BrowserWindow,
   rendererUrl: string,
   contentProtection: boolean,
-  preload: string
+  preload: string,
+  getBarBottom: () => number
 ): void {
   ownerWin = owner
   if (coachWin && !coachWin.isDestroyed()) {
@@ -42,7 +44,7 @@ export function attachCoachWindow(
     return
   }
   const display = screen.getPrimaryDisplay().bounds
-  const bounds = coachWindowBounds(display, 'open')
+  const bounds = coachWindowBounds(display, 'open', display.y + getBarBottom())
   coachWin = new BrowserWindow({
     ...bounds,
     title: 'Métis',
@@ -82,7 +84,8 @@ export function attachCoachWindow(
   if (!onboarding) coachWin.once('ready-to-show', () => coachWin?.showInactive())
   owner.on('resize', liftOwnerIfOverlapping)
   owner.on('move', liftOwnerIfOverlapping)
-  screen.on('display-metrics-changed', () => place(screen.getPrimaryDisplay().bounds))
+  screen.on('display-metrics-changed', () => place(getBarBottom))
+  owner.on('resize', () => place(getBarBottom))
   ipcMain.on('coach-edge:hit', (event, inside: unknown) => {
     if (!coachWin || coachWin.isDestroyed() || event.sender.id !== coachWin.webContents.id) return
     coachWin.setIgnoreMouseEvents(inside !== true, { forward: true })

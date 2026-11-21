@@ -15,7 +15,8 @@ import { cliFailureKind, interactiveSurfaceModel, type InteractiveRoute, type In
 import { PORTAL_CF_DEEPSEEK_FLASH, PORTAL_CF_DEEPSEEK_PRO } from '@shared/ask-routing'
 import type { AskStart, Settings } from '@shared/ipc'
 import type { ModelPolicyDocument } from '@shared/model-policy'
-import type { ModelTier } from '@shared/providers'
+import { PROVIDERS, type ModelTier, type ProviderId } from '@shared/providers'
+import { hasSavedKey } from './key-presence'
 import type { CounterMetricId } from '@shared/responsiveness-metrics'
 import { routeTier } from '@shared/routing'
 import { getResponsivenessRecorder } from './infra/observability/responsiveness-recorder'
@@ -61,16 +62,29 @@ export function isLocalOnlyOrg(orgAllowed: readonly string[] | null): boolean {
   return orgAllowed !== null && orgAllowed.length > 0 && orgAllowed.every((p) => p === 'local')
 }
 
+function companyModelsFor(provider: string): { regular: string; heavier: string } | null {
+  if (provider === 'cloudflare') return { regular: PORTAL_CF_DEEPSEEK_FLASH, heavier: PORTAL_CF_DEEPSEEK_PRO }
+  const def = PROVIDERS[provider as ProviderId]
+  if (!def) return null
+  const regular = def.fastModel || def.defaultModel || ''
+  if (!regular) return null
+  const heavierRaw = def.thinkModel || regular
+  return { regular, heavier: /opus/i.test(heavierRaw) ? regular : heavierRaw }
+}
+
 function surfaceInput(s: AskPlanInput['settings'], req: AskPlanInput['req'], tier: 'base' | 'think' | 'deep'): InteractiveRouteInput | null {
-  if (s.provider !== 'cloudflare' && s.cliConnected?.['claude-cli'] !== true) return null
-  const company = s.provider === 'cloudflare'
+  if (typeof s.provider !== 'string' || !s.provider) return null
+  const cli = s.cliConnected?.['claude-cli'] === true
+  const company = s.provider === 'claude-cli' ? 'cloudflare' : s.provider
+  const models = companyModelsFor(company)
+  if (!models && !cli) return null
   return {
     extraHardThinking: s.extraHardThinking === true,
-    cliConnected: s.cliConnected?.['claude-cli'] === true,
+    cliConnected: cli,
     cliFailure: null,
-    hasAnthropicKey: false,
-    companyProvider: company ? 'cloudflare' : null,
-    companyModels: company ? { regular: PORTAL_CF_DEEPSEEK_FLASH, heavier: PORTAL_CF_DEEPSEEK_PRO } : null,
+    hasAnthropicKey: hasSavedKey('anthropic'),
+    companyProvider: models ? company : null,
+    companyModels: models,
     tier,
     mode: req.mode,
     prompt: req.prompt

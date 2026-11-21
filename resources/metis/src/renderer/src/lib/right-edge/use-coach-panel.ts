@@ -54,10 +54,17 @@ export function useCoachPanel(
     }
   }, [graceMs, peekMs])
   useEffect(() => {
-    const inside =
-      state.phase === 'strip' || state.phase === 'open' || state.phase === 'pinned' || state.phase === 'peek'
-    window.toto?.coachEdgeHit?.(inside && state.enabled)
-  }, [state.phase, state.enabled])
+    let over = false
+    const onMove = (event: PointerEvent): void => {
+      const hit = event.target instanceof Element && !!event.target.closest('[data-coach-hit]')
+      window.toto?.coachEdgeHit?.(hit)
+      if (hit === over) return
+      over = hit
+      dispatch(hit ? { type: 'enter' } : { type: 'leave', at: Date.now() })
+    }
+    window.addEventListener('pointermove', onMove)
+    return () => window.removeEventListener('pointermove', onMove)
+  }, [graceMs, peekMs])
   const write = (enabled: boolean): void => {
     try {
       localStorage.setItem(STORAGE_KEY, enabled ? '1' : '0')

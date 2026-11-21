@@ -2,6 +2,7 @@ import { useId } from 'react'
 import { MessageSquare } from 'lucide-react'
 import type { PublicSettings } from '@shared/ipc'
 import { interactiveSurfaceModel } from '@shared/interactive-surface-model'
+import { PROVIDERS } from '@shared/providers'
 import { ctl } from '../../ui/ctl'
 import { ManagedChip } from '../../ui/ManagedChip'
 import { ToggleRow } from '../../ui/Toggle'
@@ -19,7 +20,9 @@ export function cloudCoachModel(settings: PublicSettings): string {
         : null,
     prompt: ''
   })
-  return picked.ok ? picked.model : picked.error
+  if (!picked.ok) return picked.error
+  const label = PROVIDERS[picked.provider as keyof typeof PROVIDERS]?.label ?? picked.provider
+  return `${label} · ${picked.model}`
 }
 
 export function LiveCoachSettings({ settings, patch }: CoachSettingsProps): JSX.Element {

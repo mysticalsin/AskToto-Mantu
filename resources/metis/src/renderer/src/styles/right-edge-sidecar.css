@@ -24,8 +24,21 @@
   animation-delay: 180ms;
 }
 .coach-edge-toggle,
-.right-edge-sidecar {
+.right-edge-sidecar__tab,
+.right-edge-sidecar__drawer,
+.coach-consent-stay {
   pointer-events: auto;
+}
+.right-edge-sidecar {
+  pointer-events: none;
+}
+.coach-consent-stay {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 3;
+  max-width: 280px;
+  visibility: visible;
 }
 .coach-edge-host[data-coach-appearance="shown"] .right-edge-sidecar__coach {
   background: rgba(16, 10, 28, 0.72);

@@ -66,7 +66,8 @@ describe('coach panel is docked on the screen, not in the top bar', () => {
   it('the privacy line names the cloud model and keeps the consent line', () => {
     const sidecar = readFileSync(join(__dirname, '../../components/RightEdgeSidecar.tsx'), 'utf8')
     expect(sidecar).toContain('Recording consent stays visible while coaching is on.')
-    expect(sidecar).toContain('Claude Haiku, or Sonnet when Extra hard thinking is on.')
+    expect(sidecar).toContain('data-route-model')
+    expect(sidecar).not.toContain('Claude Haiku, or Sonnet when Extra hard thinking is on.')
     expect(sidecar).not.toContain('Uses your cloud model.')
     expect(sidecar).not.toContain('Coaching stays on this device.')
   })
