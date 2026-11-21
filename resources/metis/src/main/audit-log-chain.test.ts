@@ -57,6 +57,13 @@ describe('MQA-232 — every audit record chains to the one before it', () => {
     expect(r.chained).toBe(lines.length)
   })
 
+  it('writes one timestamp format when a record also carries epoch milliseconds', () => {
+    auditLog('settings.changed', { probe: 'ts-mix', ts: 1_700_000_000_000 } as never)
+    const last = JSON.parse(readLines().at(-1) ?? '{}') as { ts: unknown }
+    expect(typeof last.ts).toBe('string')
+    expect(String(last.ts)).toMatch(/^\d{4}-\d{2}-\d{2}T/)
+  })
+
   it('the in-memory tip matches what a restart would resume from', () => {
     const tip = auditChainTip()
     const lines = readLines()

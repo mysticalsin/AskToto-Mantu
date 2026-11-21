@@ -241,7 +241,7 @@ function TellTheRoomCard({
       <p className="onboard-tell-why">{TELL_THE_ROOM_WHY}</p>
       <label className="onboard-tell-check">
         <input
-          type="checkbox"
+          type="checkbox" aria-label={TELL_THE_ROOM_CHECKBOX}
           checked={consent}
           onChange={(e) => onConsent(e.target.checked)}
           className="onboard-tell-check-box no-drag accent-[var(--color-accent)]"
