@@ -1,5 +1,17 @@
 import React, { useRef, useState, type ReactNode, type Ref } from 'react'
-import { ArrowUp, AudioLines, ChevronRight, LoaderCircle, Pause, Play, ScrollText, Square } from 'lucide-react'
+import {
+  ArrowUp,
+  AudioLines,
+  ChevronRight,
+  LoaderCircle,
+  PanelRightClose,
+  Pause,
+  Pin,
+  Play,
+  ScrollText,
+  ShieldCheck,
+  Square
+} from 'lucide-react'
 import type { MetisCommandState } from '@shared/ipc'
 import { RIGHT_EDGE_DRAWER_WIDTH, RIGHT_EDGE_TAB_WIDTH } from '@shared/right-edge-geometry'
 import { coachNextFrom, sourceChipLabel, type CoachCard } from '../features/live-coach/coach-next'
@@ -305,6 +317,12 @@ export interface RightEdgeDockActions {
   readerStrings?: RightEdgeStrings
 }
 
+function routeChip(modelLine: string): string {
+  const value = modelLine.trim()
+  if (!value) return ''
+  return /\b(local|on-device|on device)\b/i.test(value) ? 'On device' : 'Cloud'
+}
+
 function coachCard(item: CoachCard): JSX.Element {
   return (
     <article
@@ -314,7 +332,7 @@ function coachCard(item: CoachCard): JSX.Element {
       data-coach-source={item.source}
     >
       <p className="coach-card-label">{item.role === 'ask' ? 'Ask' : 'Know'}</p>
-      <p>{item.text}</p>
+      <p className="coach-card-body">{item.text}</p>
       <p className="coach-source">{sourceChipLabel(item.source)}</p>
     </article>
   )
@@ -530,29 +548,31 @@ export function RightEdgeSidecar({
             </section>
           )}
 
-          <div className="right-edge-sidecar__actions" aria-label="Métis actions">
-            <div className="right-edge-sidecar__action-rail" data-right-edge-action-rail="true">
-              {!listening && onToggleListen ? (
-                <span className="right-edge-sidecar__action-divider" aria-hidden="true" />
-              ) : null}
-              {!listening && onToggleListen ? (
-                <DockAction label="Start listening" onClick={onToggleListen} meetingStart>
-                  <AudioLines size={17} strokeWidth={1.9} />
-                </DockAction>
-              ) : null}
-              {listening && onTranscript ? (
-                <button
-                  type="button"
-                  aria-label={transcriptShown ? 'Hide transcript' : 'Show transcript'}
-                  aria-pressed={transcriptShown}
-                  className="right-edge-sidecar__history no-drag focus-ring"
-                  onClick={onTranscript}
-                >
-                  Transcript
-                </button>
-              ) : null}
+          {onToggleListen || onTranscript ? (
+            <div className="right-edge-sidecar__actions" aria-label="Métis actions">
+              <div className="right-edge-sidecar__action-rail" data-right-edge-action-rail="true">
+                {!listening && onToggleListen ? (
+                  <span className="right-edge-sidecar__action-divider" aria-hidden="true" />
+                ) : null}
+                {!listening && onToggleListen ? (
+                  <DockAction label="Start listening" onClick={onToggleListen} meetingStart>
+                    <AudioLines size={17} strokeWidth={1.9} />
+                  </DockAction>
+                ) : null}
+                {listening && onTranscript ? (
+                  <button
+                    type="button"
+                    aria-label={transcriptShown ? 'Hide transcript' : 'Show transcript'}
+                    aria-pressed={transcriptShown}
+                    className="right-edge-sidecar__history no-drag focus-ring"
+                    onClick={onTranscript}
+                  >
+                    Transcript
+                  </button>
+                ) : null}
+              </div>
             </div>
-          </div>
+          ) : null}
 
           <WalkthroughCoachHost />
           <TaskCardsHost />
@@ -625,9 +645,14 @@ export function RightEdgeSidecar({
               ) : null}
             </div>
             <div data-coach-consent-stay data-coach-hit className="coach-consent-stay">
-              <span className="coach-live-dot" data-coach-live />
-              <p data-re-privacy="consent">Recording consent stays visible while coaching is on.</p>
-              <p data-route-model={modelLine}>{modelLine}</p>
+              <p className="coach-consent-line" data-re-privacy="consent">
+                <span className="coach-live-dot" data-coach-live aria-hidden="true" />
+                <ShieldCheck size={14} aria-hidden="true" />
+                <span>Recording consent stays visible while coaching is on.</span>
+              </p>
+              <p className="coach-route-chip" data-route-model={modelLine}>
+                {routeChip(modelLine)}
+              </p>
               {fallbackNote ? (
                 <p data-coach-fallback role="status">
                   {fallbackNote}
@@ -635,11 +660,25 @@ export function RightEdgeSidecar({
               ) : null}
             </div>
             <footer className="coach-edge-foot">
-              <button type="button" onClick={onPin} disabled={!onPin}>
-                Pin
+              <button
+                type="button"
+                className="coach-icon-btn no-drag focus-ring"
+                aria-label="Pin"
+                onClick={onPin}
+                disabled={!onPin}
+              >
+                <Pin size={14} aria-hidden="true" />
+                <span>Pin</span>
               </button>
-              <button type="button" data-coach-fold onClick={onClose}>
-                Fold
+              <button
+                type="button"
+                className="coach-icon-btn no-drag focus-ring"
+                data-coach-fold
+                aria-label="Fold"
+                onClick={onClose}
+              >
+                <PanelRightClose size={14} aria-hidden="true" />
+                <span>Fold</span>
               </button>
             </footer>
           </section>
