@@ -51,7 +51,10 @@ describe('temporary skip loses to an org lock', () => {
     const auth = await import('./auth')
     const store = await import('./store')
     const skip = await import('./temporary-sso-skip')
-    store.setSettings({ microsoftAuth: 'skipped', profile: { name: 'Ada Example', role: '' } })
+    store.setSettings({
+      microsoftAuth: 'skipped',
+      profile: { name: 'Ada Example', role: '', company: '', resume: '', jobDescription: '', notes: '' }
+    })
     return { auth, skip }
   }
 

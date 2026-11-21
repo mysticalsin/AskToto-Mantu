@@ -21,7 +21,12 @@ describe('beforePack runtime-asset gate', () => {
     await beforePack()
     await beforePack()
 
-    expect(childProcess.execFileSync).toHaveBeenCalledTimes(1)
+    expect(childProcess.execFileSync).toHaveBeenCalledTimes(3)
+    expect(childProcess.execFileSync).toHaveBeenCalledWith(
+      process.execPath,
+      [expect.stringMatching(/check-temporary-sso-skip\.mjs$/)],
+      expect.objectContaining({ stdio: 'inherit' })
+    )
     expect(childProcess.execFileSync).toHaveBeenCalledWith(
       process.execPath,
       [expect.stringMatching(/check-runtime-assets\.mjs$/)],
@@ -41,7 +46,7 @@ describe('beforePack runtime-asset gate', () => {
     await beforePack()
     await beforePack()
 
-    expect(childProcess.execFileSync).toHaveBeenCalledTimes(2)
+    expect(childProcess.execFileSync).toHaveBeenCalledTimes(4)
   })
 
   it('registers the gate in electron-builder configuration', () => {

@@ -123,7 +123,7 @@ import { engineFallbackPatch, useWebgpuFallbackNote } from './lib/asr-fallback-n
 import { useEscapeKeyListener, useSettingsShortcut, useSettingsWindowMode } from './lib/overlay-window-effects'
 import { useUpdateReadySubscription, type UpdateReadyState } from './lib/update-ready'
 import { DEFAULT_SHORTCUTS, ASK_MEMORY_IDLE_MS } from '@shared/ipc'
-import { ALLOW_TEMP_SSO_SKIP, signInWallRequired, skipWallInput } from '@shared/temporary-sso-skip'
+import { ALLOW_TEMP_SSO_SKIP, appSignInBlocked } from '@shared/temporary-sso-skip'
 import { isSummaryOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import {
   openedMeetingStillWanted,
@@ -3159,16 +3159,9 @@ export function App(): JSX.Element {
       return
     }
     // Hotkeys mirror the sign-in and onboarding gates, including a temporary skip.
-    // Fail closed while settings or auth are still loading.
+    // Settings still fail closed while they load. Sign-in uses the same predicate as the wall.
     const onboardingGate = DEMO == null && (settings == null || !settings.onboardingDone)
-    const authNotReady = auth.status == null
-    const signInGate =
-      DEMO == null &&
-      (authNotReady ||
-        signInWallRequired({
-          ...skipWallInput(settings?.microsoftAuth, auth.status),
-          allowTempSkip: ALLOW_TEMP_SSO_SKIP
-        }))
+    const signInGate = appSignInBlocked(DEMO != null, auth.status, settings?.microsoftAuth)
     // MQA-066: 'settings' joins 'hide' as an action allowed through the sign-in gate. It is the one action
     // with no capture / LLM / recording side effect — the class this gate was written to block — and it is
     // the only route to the Entra IDs the wall itself tells the user to enter when enforcement is on but
@@ -3889,10 +3882,7 @@ export function App(): JSX.Element {
   }
 
   // Azure AD gate. Skip is admitted only while ALLOW_TEMP_SSO_SKIP is on and no org lock wins.
-  const signInRequired = signInWallRequired({
-    ...skipWallInput(settings?.microsoftAuth, auth.status),
-    allowTempSkip: ALLOW_TEMP_SSO_SKIP
-  })
+  const signInRequired = appSignInBlocked(DEMO != null, auth.status, settings?.microsoftAuth)
   const signInGate = (status: NonNullable<typeof auth.status>): JSX.Element => {
     // MQA-066: keep the Settings escape reachable when an organization has enforcement enabled but has
     // not supplied its Entra IDs. Main permits only the three bootstrap fields in this state.
@@ -3910,9 +3900,12 @@ export function App(): JSX.Element {
             status={status}
             onSignIn={auth.signIn}
             onSkip={async (name) => {
-              await window.toto.skipMicrosoftSignIn(name)
+              const result = await window.toto.skipMicrosoftSignIn(name)
+              if (result?.ok === false) return result
               await refresh()
+              return result
             }}
+            allowSkip={ALLOW_TEMP_SSO_SKIP && status.orgLock === false}
             onOpenSettings={() =>
               openSettings('calendar', 'Enter your organization’s Microsoft sign-in IDs here, then sign in.')
             }
@@ -3982,6 +3975,8 @@ export function App(): JSX.Element {
             onOpenAiSettings={() => openSettings('ai')}
             onDone={() => void refresh()}
             authReady={auth.status !== null}
+            accountName={auth.status?.name}
+            signedIn={auth.status?.signedIn === true}
           />
         </div>
       </div>

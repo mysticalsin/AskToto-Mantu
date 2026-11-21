@@ -7,10 +7,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { app } from 'electron'
-import { requireAuth, authStatus, getGraphTokenOutcome } from './auth'
-import { getSettings, setSettings } from './store'
-import { applyTemporarySsoSkip } from './temporary-sso-skip'
-import { persistOnboardingCompletion } from '../renderer/src/lib/onboarding-completion'
+import { requireAuth, authStatus, getGraphTokenOutcome } from '../../../main/auth'
+import { getSettings, setSettings } from '../../../main/store'
+import { applyTemporarySsoSkip } from '../../../main/temporary-sso-skip'
+import { persistOnboardingCompletion } from './onboarding-completion'
 import {
   canMarkOnboardingDone,
   sceneAfterAppearance,
@@ -18,15 +18,13 @@ import {
   sceneAfterReveal,
   sceneAfterSetup,
   type OnboardingScene
-} from '../renderer/src/lib/onboarding-flow'
-import { SignInWall } from '../renderer/src/components/SignInWall'
-import { mountComponent, textOf, type El } from '../renderer/src/test-helpers/hook-runtime'
+} from './onboarding-flow'
+import { SignInWall } from '../components/SignInWall'
+import { mountComponent, textOf, type El } from '../test-helpers/hook-runtime'
 
 vi.mock('electron')
 vi.mock('react', async (original) =>
-  (await import('../renderer/src/test-helpers/hook-runtime')).installHookRuntime(
-    await original<typeof import('react')>()
-  )
+  (await import('../test-helpers/hook-runtime')).installHookRuntime(await original<typeof import('react')>())
 )
 
 function button(root: ReturnType<typeof mountComponent>, label: string): El {
@@ -59,7 +57,7 @@ describe('temporary SSO skip', () => {
   it('temporary SSO skip reaches the main app and core workflow', async () => {
     const signIn = vi.fn(async () => ({ ok: true as const, configured: true }))
     const wall = mountComponent(SignInWall, {
-      status: { configured: true, signedIn: false, enforced: true, domain: 'mantu.com' },
+      status: { configured: true, signedIn: false, enforced: true, domain: 'mantu.com', orgLock: false },
       onSignIn: signIn,
       onSkip: (name: string) => applyTemporarySsoSkip(name)
     } as never)
@@ -79,6 +77,7 @@ describe('temporary SSO skip', () => {
 
     expect(signIn).not.toHaveBeenCalled()
     expect(getSettings().microsoftAuth).toBe('skipped')
+    expect(getSettings().onboardingDone).toBe(true)
     expect(getSettings().profile.name).toBe('Ada Example')
     expect(getSettings().profile.role).toBe('')
     expect(authStatus().signedIn).toBe(false)

@@ -41,6 +41,10 @@ import { prefetchOnboardingDemoChunks } from '../lib/onboarding-demo-prefetch'
 // Keep the scripted demo ready when the user reaches Reveal; its heavy Answer/Copilot
 // children remain lazy inside the demo scene.
 import { OnboardingDemoScene } from './OnboardingDemoScene'
+import { OnboardingClose } from './OnboardingClose'
+import { OnboardingSetMeUp } from './OnboardingSetMeUp'
+import { finishGuidedSetup } from '../lib/onboarding-set-me-up'
+import { signedInProfileStep } from './OnboardingProfileConfirm'
 import { OnboardingAppearance } from './OnboardingAppearance'
 import { KineticGrid } from './onboarding/KineticGrid'
 import { shouldMountKineticGrid } from '../lib/onboarding-kinetic-grid'
@@ -156,30 +160,15 @@ const PERSONA_ICONS: Record<OnboardingPersonaId, typeof MessageSquare> = {
 }
 
 export interface OnboardingExperienceProps {
-  /** Act 6 (Ready, MQA-283): durable completion then one-way window replacement. The destination is
-   *  carried through the trusted main-process launch path so the optional AI action opens Settings in
-   *  the replacement window, not a BrowserWindow about to be destroyed. */
   onDone: (result: {
-    /** Only set when the user picked a persona card. Replay leaves the saved persona untouched otherwise. */
     mode?: ConversationMode
     recordingConsent: boolean
     destination: 'answer' | 'settings'
   }) => void | Promise<void>
-  /** Unused. Skip is gone — the tour must be completed. */
-  /** Ready's OPTIONAL "Add your own AI provider" link (never a gate) — opens Settings' AI tab. Omitted
-   *  in contexts with no Settings surface to open (the link itself does not render without it). */
   onOpenAiSettings?: () => void
-  /** Act 3's AI-readiness row (providerReady/provider) and screen-context opt-out toggle (screenAsk)
-   *  read straight from the live settings snapshot — the same one OnboardingV2 already threads to the
-   *  legacy provider step. Optional so a caller that only wants the narrative shell (or an older test)
-   *  keeps compiling; both rows fall back to an honest "still checking" / no-toggle state without it. */
   settings?: PublicSettings
-  /** Required to flip `screenAsk` from the opt-out toggle. Same function OnboardingV2 already calls to
-   *  persist `mode`/`recordingConsent` out of this component. */
   patch?: (p: Partial<PublicSettings>) => Promise<PublicSettings>
-  /** Finish controls wait for the first authorization verdict, so required SSO never has a silent save failure. */
   authReady?: boolean
-  /** Creates a fresh local profile only after the native confirmation archives the existing encrypted one. */
   recoverEncryptedProfile?: () => Promise<ProfileRecoveryResult>
 }
 
@@ -646,11 +635,10 @@ export function OnboardingExperience({
     requestOnboardingPortalOpen()
   }, [])
   const [scene, setScene] = useState<Scene>(() => (resumeSetupAtLoad() ? 'setup' : 'hero'))
+  const [guided, setGuided] = useState(false)
   const [rows, setRows] = useState<SetupRow[]>([])
-  // M2-0429: the latest permission snapshot and the real loopback self-test behind the screen row.
   const screenSetup = useScreenSetup(scene === 'setup')
   const [mode, setMode] = useState<ConversationMode>(() => seedOnboardingMode(settings))
-  // Replay keeps the saved persona: only a card the user actually picks is written back at Ready.
   const modeTouchedRef = useRef(false)
   const pickMode = (id: ConversationMode): void => {
     modeTouchedRef.current = true
@@ -1096,6 +1084,7 @@ export function OnboardingExperience({
         onPointerDown={music.start}
       >
         {shouldMountKineticGrid(scene) && <KineticGrid />}
+        <OnboardingClose onClose={() => void onDone({ recordingConsent: false, destination: 'answer' })} />
         <button
           type="button"
           className="onboard-mute no-drag focus-ring"
@@ -1165,7 +1154,10 @@ export function OnboardingExperience({
             </div>
           )}
 
-          {scene === 'reveal' && (
+          {scene === 'reveal' &&
+            (guided ? (
+              <OnboardingSetMeUp patch={patch} onFinished={() => finishGuidedSetup({ setMode, setAppearance, setPlacement, setGuided, setScene })} />
+            ) : (
             <Suspense
               fallback={
                 <div className="flex flex-col items-center gap-6">
@@ -1187,10 +1179,11 @@ export function OnboardingExperience({
                   playHero()
                   setScene(sceneAfterReveal())
                 }}
+                onSetMeUp={() => setGuided(true)}
                 onPlayVideo={() => playHero()}
               />
             </Suspense>
-          )}
+            ))}
 
           {scene === 'setup' && (
             <div key="setup" className="scene-enter flex flex-col items-center gap-6">
@@ -1506,7 +1499,9 @@ export function OnboardingV2({
   patch,
   onOpenAiSettings,
   onDone,
-  authReady
+  authReady,
+  accountName,
+  signedIn
 }: {
   settings: PublicSettings
   saveKey?: (provider: ProviderId, k: string) => Promise<void>
@@ -1515,7 +1510,12 @@ export function OnboardingV2({
   onOpenAiSettings?: () => void
   onDone: () => void
   authReady: boolean
+  accountName?: string
+  signedIn?: boolean
 }): JSX.Element {
+  const [confirmed, setConfirmed] = useState(false)
+  const profileStep = signedInProfileStep({ confirmed, setConfirmed, settings, accountName, signedIn, patch })
+  if (profileStep) return profileStep
   return (
     <OnboardingExperience
       settings={settings}

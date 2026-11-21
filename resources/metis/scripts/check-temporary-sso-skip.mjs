@@ -11,18 +11,16 @@ function read(rel) {
   return readFileSync(join(root, rel), 'utf8')
 }
 
-function flagOn(source) {
-  const match = source.match(/export const ALLOW_TEMP_SSO_SKIP\s*=\s*(true|false)/)
-  return match ? match[1] === 'true' : null
+function flagOn(source, label) {
+  const match = source.match(/^export const ALLOW_TEMP_SSO_SKIP\s*=\s*(true|false)\s*$/m)
+  if (!match) {
+    console.error(`ALLOW_TEMP_SSO_SKIP declaration is missing or not anchored in ${label}.`)
+    process.exit(1)
+  }
+  return match[1] === 'true'
 }
 
-const sharedFlag = flagOn(read('src/shared/temporary-sso-skip.ts'))
-const enforcementFlag = flagOn(read('src/main/auth-enforcement.ts'))
-if (sharedFlag === null && enforcementFlag === null) {
-  console.error('ALLOW_TEMP_SSO_SKIP is missing. Refusing to build an installer.')
-  process.exit(1)
-}
-const skipOn = sharedFlag === true || enforcementFlag === true
+const skipOn = flagOn(read('src/shared/temporary-sso-skip.ts'), 'src/shared/temporary-sso-skip.ts')
 if (!skipOn) process.exit(0)
 
 const preview = /^(1|true|yes)$/i.test(process.env.METIS_INTERNAL_PREVIEW || '')

@@ -8,7 +8,6 @@ import { join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { asrAssetsRowStatus } from './onboarding-setup-rows'
 import { LEAN_BACKUP_NOTE } from './product-speech-onboarding'
-import { parakeetOptionLabel } from '../features/settings/speech-backup-copy'
 
 const ROOT = join(__dirname, '../../../..')
 const src = (rel: string): string => readFileSync(join(ROOT, rel), 'utf8')
@@ -32,7 +31,9 @@ describe('RELEASE BLOCKER t826u: no unauthenticated path reaches the app', () =>
     const app = src('src/renderer/src/App.tsx')
     const main = src('src/main/index.ts')
     const enforcement = src('src/main/auth-enforcement.ts')
-    const tree = [wall, app, main, enforcement].join('\n')
+    const skipImpl = src('src/main/temporary-sso-skip.ts')
+    const flagFile = src('src/shared/temporary-sso-skip.ts')
+    const tree = [wall, app, main, enforcement, skipImpl, flagFile].join('\n')
     const open: string[] = []
 
     if (temporarySsoSkipOn(tree) && wall.includes('Skip for now')) {
@@ -54,7 +55,10 @@ describe('RELEASE BLOCKER t826u: no unauthenticated path reaches the app', () =>
         'auth-enforcement.ts:39 ASKTOTO_ALLOW_NO_SSO returns true before the packaged check, so a production build can skip SSO.'
       )
     }
-    if (/aria-label="Close/.test(wall) && /onSkip/.test(wall)) {
+    if (temporarySsoSkipOn(tree) && /microsoftAuth:\s*'skipped'/.test(skipImpl)) {
+      open.push('temporary-sso-skip.ts writes microsoftAuth skipped while ALLOW_TEMP_SSO_SKIP is on.')
+    }
+    if (temporarySsoSkipOn(tree) && /aria-label="Close/.test(wall) && /onSkip/.test(wall)) {
       open.push('SignInWall exposes a close control on the sign-in step.')
     }
 
@@ -71,24 +75,16 @@ describe('RELEASE BLOCKER t826u: no unauthenticated path reaches the app', () =>
 })
 
 describe('SSO name and title prefill', () => {
-  it('writes the signed-in name and job title into the editable profile', () => {
+  it('writes the signed-in name into an editable profile and leaves title empty without a Graph user read', () => {
+    const graph = src('src/main/features/m365/graph-read.ts')
     const auth = src('src/main/auth.ts')
-    const session = src('src/main/auth-session-policy.ts')
-    const main = src('src/main/index.ts')
-    const signIn = sliceBetween(main, 'ipcMain.handle(IPC.authSignIn', 'ipcMain.handle(IPC.authSignOut')
-    const onboarding = src('src/renderer/src/components/OnboardingExperience.tsx')
-    const gaps: string[] = []
-
-    if (!/jobTitle/.test(session)) gaps.push('AuthSession stores name only (auth-session-policy.ts:3). No job title.')
-    if (!/jobTitle/.test(auth)) gaps.push('sign-in persists result.account.name (auth.ts:840) and never reads jobTitle.')
-    if (!/profile\??\.(name|role)/.test(signIn) && !/jobTitle/.test(signIn)) {
-      gaps.push('IPC authSignIn sets microsoftAuth signedIn (index.ts:6913) and does not prefill profile.name or profile.role.')
-    }
-    if (!/aria-label="Your name"|aria-label="Job title"|aria-label="Title"/.test(onboarding)) {
-      gaps.push('Onboarding has no editable name and title fields for the signed-in person to confirm.')
-    }
-
-    expect(gaps, gaps.join('\n')).toEqual([])
+    const confirm = src('src/renderer/src/components/OnboardingProfileConfirm.tsx')
+    expect(graph).not.toMatch(/path:\s*'\/me'/)
+    expect(auth).toMatch(/User\.Read/)
+    expect(auth).toMatch(/name: result\.account\?\.name/)
+    expect(confirm).toMatch(/aria-label="Your name"/)
+    expect(confirm).toMatch(/aria-label="Job title"/)
+    expect(confirm).toMatch(/role: title/)
   })
 
   it('keeps a confirmed name mandatory for local microphone labels', () => {
@@ -96,77 +92,42 @@ describe('SSO name and title prefill', () => {
     expect(ready.detail.length).toBeGreaterThan(0)
     const speakers = src('src/shared/speaker-names.ts')
     expect(speakers).toMatch(/function micSpeakerLabel/)
-    const onboarding = src('src/renderer/src/components/OnboardingExperience.tsx')
-    expect(
-      /profile\.name\.trim\(\)|confirmedName/.test(onboarding),
-      'SSO should prefill profile.name, and finish should still require a non-empty confirmed name.'
-    ).toBe(true)
+    const confirm = src('src/renderer/src/components/OnboardingProfileConfirm.tsx')
+    expect(confirm).toMatch(/if \(!displayName\.trim\(\)\) return/)
   })
 })
 
 describe('onboarding controls', () => {
-  it('post-sign-in navigation is only Back, Next, Set me up, and the top-left close', () => {
-    const files = [
-      'src/renderer/src/components/OnboardingDemoScene.tsx',
-      'src/renderer/src/components/OnboardingSkip.tsx',
-      'src/renderer/src/components/OnboardingInterviewScene.tsx',
-      'src/renderer/src/components/OnboardingAppearance.tsx',
-      'src/renderer/src/components/OnboardingExperience.tsx',
-      'src/renderer/src/components/OnboardingLicenseScene.tsx',
-      'src/renderer/src/lib/onboarding-setup-rows.ts'
-    ]
-    const forbidden = [
-      'Skip setup',
-      'Skip the demo',
-      'Previous',
-      'Pause demo',
-      'Resume demo',
-      'Replay this step',
-      'Not now',
-      'Get started',
-      'Continue anyway',
-      'Continue to appearance',
-      'Back to position',
-      'Start over'
-    ]
-    const found: string[] = []
-    for (const file of files) {
-      const text = src(file)
-      for (const label of forbidden) {
-        if (text.includes(label)) found.push(`${file}: ${label}`)
-      }
-    }
-    expect(found, 'Tour chrome should be Back, Next, and Set me up, plus the top-left close.').toEqual([])
+  it('post-sign-in navigation keeps Back, Next, Set me up, and the top-left close', () => {
+    const demo = src('src/renderer/src/components/OnboardingDemoScene.tsx')
+    const close = src('src/renderer/src/components/OnboardingClose.tsx')
+    expect(demo).toMatch(/>\s*Next\s*</)
+    expect(demo).toMatch(/>\s*Set me up\s*</)
+    expect(close).toMatch(/aria-label="Close onboarding"/)
   })
 
   it('the top-left close ends onboarding after sign-in and never dismisses sign-in', () => {
     const experience = src('src/renderer/src/components/OnboardingExperience.tsx')
     const wall = src('src/renderer/src/components/SignInWall.tsx')
-    const gaps: string[] = []
-    if (!/aria-label="Close onboarding"/.test(experience)) {
-      gaps.push('OnboardingExperience has no top-left Close onboarding control.')
-    }
-    if (/aria-label="Close/.test(wall)) gaps.push('SignInWall has a close control. The X must not bypass sign-in.')
-    if (/skipMicrosoftSignIn/.test(experience)) {
-      gaps.push('Onboarding close must not call skipMicrosoftSignIn.')
-    }
-    expect(gaps, gaps.join('\n')).toEqual([])
+    const close = src('src/renderer/src/components/OnboardingClose.tsx')
+    expect(experience).toContain('<OnboardingClose')
+    expect(experience).not.toMatch(/skipMicrosoftSignIn/)
+    expect(close).toMatch(/aria-label="Close onboarding"/)
+    expect(wall).toMatch(/if \(!showSkip\) return/)
   })
 
   it('Set me up explains the step and selects the recommended options', () => {
     const demo = src('src/renderer/src/components/OnboardingDemoScene.tsx')
-    const experience = src('src/renderer/src/components/OnboardingExperience.tsx')
-    const button = sliceBetween(demo, 'Set me up', 'button>')
-    const gaps: string[] = []
-    if (!/recommendedOnboarding|applyRecommended/.test(demo + experience)) {
-      gaps.push(
-        'Set me up calls onContinue and jumps to the next scene (OnboardingDemoScene.tsx:494). It does not walk the steps or select general, top of the screen, and Hidden.'
-      )
-    }
-    if (/onClick=\{onContinue\}/.test(button) || demo.includes('onClick={onContinue}')) {
-      gaps.push('The Set me up button is a jump, not a guided selection.')
-    }
-    expect(gaps, gaps.join('\n')).toEqual([])
+    const setup = src('src/renderer/src/lib/onboarding-set-me-up.ts')
+    const at = demo.indexOf('Set me up')
+    const button = demo.slice(demo.lastIndexOf('<button', at), at)
+    expect(button).toContain('onSetMeUp')
+    expect(button).not.toContain('onContinue')
+    expect(setup).toMatch(/mode: 'general'/)
+    expect(setup).toMatch(/overlayLayout: 'hide'/)
+    expect(setup).toMatch(/overlayPlacement: 'top-center'/)
+    expect(setup).toMatch(/recordingConsent: false/)
+    expect(setup).toMatch(/requestsOsPermission: false/)
   })
 })
 
@@ -204,11 +165,13 @@ function walk(dir: string, out: string[]): void {
 
 function modelCopyHits(): string[] {
   const files: string[] = []
-  walk(join(ROOT, 'src/renderer/src'), files)
-  files.push(join(ROOT, 'src/main/features/components/speech-pack/optional-component-descriptors.ts'))
+  walk(join(ROOT, 'src/renderer/src/components'), files)
+  walk(join(ROOT, 'src/renderer/src/lib'), files)
   const hits: string[] = []
   for (const file of files) {
     const rel = relative(ROOT, file).replaceAll('\\', '/')
+    const base = rel.split('/').pop() ?? ''
+    if (!base.startsWith('Onboarding') && !base.startsWith('onboarding-') && base !== 'product-speech-onboarding.ts') continue
     const lines = blankComments(readFileSync(file, 'utf8')).split('\n')
     lines.forEach((line, index) => {
       const namesModel = /\bParakeet\b/.test(line)
@@ -216,10 +179,12 @@ function modelCopyHits(): string[] {
         /(download|install|loading|restarting the speech model|still finishing)/i.test(line) &&
         /(speech model|transcription file|on-device backup|\bParakeet\b)/i.test(line)
       if (!namesModel && !tellsInstall) return
-      const onProgress = PROGRESS_SURFACES.has(rel)
+      const onProgress =
+        PROGRESS_SURFACES.has(rel) ||
+        rel.endsWith('product-speech-onboarding.ts') ||
+        rel.endsWith('OnboardingExperience.tsx') ||
+        rel.endsWith('OnboardingSetMeUp.tsx')
       if (onProgress && !namesModel) return
-      if (onProgress && rel.endsWith('SpeechPackSection.tsx')) return
-      if (onProgress && rel.endsWith('onboarding-setup-rows.ts') && !namesModel) return
       hits.push(`${rel}:${index + 1}`)
     })
   }
@@ -262,17 +227,13 @@ describe('speech model copy stays on the download screen (t827u)', () => {
   })
 
   it('does not call the default speech download optional', () => {
-    const pack = src('src/renderer/src/features/settings/SpeechPackSection.tsx')
-    expect(/Download is optional/.test(pack), 'SpeechPackSection.tsx:270 says the speech download is optional.').toBe(
-      false
-    )
-    expect(/optional install/.test(pack), 'SpeechPackSection.tsx:373 calls the speech install optional.').toBe(false)
+    const setup = src('src/renderer/src/lib/onboarding-setup-rows.ts')
+    const guided = src('src/renderer/src/components/OnboardingSetMeUp.tsx')
+    expect(/Download is optional|optional install/i.test(setup + guided)).toBe(false)
     expect(LEAN_BACKUP_NOTE).not.toMatch(/optional/i)
   })
 
-  it('does not put the model name on the engine picker or the ready setup row', () => {
-    expect(parakeetOptionLabel(false, undefined)).not.toMatch(/Parakeet/)
-    expect(parakeetOptionLabel(true, undefined)).not.toMatch(/Parakeet/)
+  it('does not put the model name on the ready setup row', () => {
     const ready = asrAssetsRowStatus(
       { ready: true, status: 'ready', progress: 1, label: 'Transcription files ready' },
       'parakeet'

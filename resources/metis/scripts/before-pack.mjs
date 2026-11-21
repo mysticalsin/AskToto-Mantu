@@ -67,6 +67,10 @@ function configureLeanBuilder(context, stageRoot, platform, arch) {
 
 /** Reject an incomplete offline payload before electron-builder creates a misleading app directory. */
 export default async function beforePack(context) {
+  execFileSync(process.execPath, [join(SCRIPTS_DIR, 'check-temporary-sso-skip.mjs')], {
+    cwd: REPO_ROOT,
+    stdio: 'inherit'
+  })
   const profile = process.env.METIS_PACKAGE_PROFILE ?? 'full'
   if (profile !== 'full' && profile !== 'lean') {
     throw new Error(`METIS_PACKAGE_PROFILE must be exactly "full" or "lean"; got ${JSON.stringify(profile)}`)

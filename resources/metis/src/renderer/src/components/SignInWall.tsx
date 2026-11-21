@@ -1,7 +1,8 @@
-import { useRef, useState } from 'react'
-import { ShieldCheck, AlertCircle } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { ShieldCheck, AlertCircle, X } from 'lucide-react'
 import { AgentStatus, InlineOrb } from './AgentStatus'
 import type { AuthStatus, SignInResult } from '@shared/ipc'
+import { ALLOW_TEMP_SSO_SKIP } from '@shared/temporary-sso-skip'
 import { MantuLogo } from './MantuLogo'
 
 function MsLogo({ size = 16 }: { size?: number }): JSX.Element {
@@ -40,7 +41,8 @@ export function SignInWall({
   status,
   onSignIn,
   onOpenSettings,
-  onSkip
+  onSkip,
+  allowSkip
 }: {
   status: AuthStatus
   onSignIn: () => Promise<SignInResult>
@@ -50,7 +52,9 @@ export function SignInWall({
    *  that is the whole app. */
   onOpenSettings?: () => void
   /** Leave the wall without a Microsoft round trip. The name is required. */
-  onSkip?: (name: string) => void
+  onSkip?: (name: string) => void | Promise<{ ok: boolean; error?: string } | void>
+  /** When false, Skip and close stay on this wall. When omitted, the build-time flag and orgLock decide. */
+  allowSkip?: boolean
 }): JSX.Element {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
@@ -62,6 +66,20 @@ export function SignInWall({
   const [resetPhase, setResetPhase] = useState<'idle' | 'confirm' | 'busy'>('idle')
   const domainLabel = status.domain ? `@${status.domain}` : 'your organization'
   const nameReady = displayName.trim().length > 0
+  const showSkip = (allowSkip ?? ALLOW_TEMP_SSO_SKIP) && status.orgLock === false
+  const skip = async (): Promise<void> => {
+    if (!showSkip) return
+    const result = await onSkip?.(displayName.trim())
+    if (result && result.ok === false) setErr(result.error || 'Could not skip sign-in.')
+  }
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') void skip()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [showSkip, displayName, onSkip])
   // The attempt that owns the wall. Cancel and the next click each start a new one, so a result that comes back for
   // an older attempt (the cancelled flow settling in main) is dropped instead of clearing busy or showing its error.
   const attempt = useRef(0)
@@ -140,6 +158,14 @@ export function SignInWall({
   }
   return (
     <div className="signin-exclusive-fill cl-root fade-up relative flex min-h-[360px] w-full flex-col items-center justify-center gap-7 overflow-hidden rounded-2xl border border-[var(--cl-border)] p-8 text-center">
+      <button
+        type="button"
+        aria-label="Close onboarding"
+        className="absolute left-4 top-4 z-20 rounded-full p-2 text-[color:var(--cl-foreground)]"
+        onClick={() => void skip()}
+      >
+        <X size={18} aria-hidden="true" />
+      </button>
       {/* Soft brand glow behind the logo — premium, on-brand, purely decorative. */}
       <div
         aria-hidden="true"
@@ -181,17 +207,26 @@ export function SignInWall({
             {busy ? <InlineOrb kind="connecting" /> : <MsLogo size={18} />}
             {busy ? 'Waiting for your browser…' : 'Sign in with Microsoft'}
           </button>
-            <p className="m-0 max-w-[280px] text-center text-[12px] leading-snug text-[color:var(--cl-muted-foreground)]">
-              {nameReady ? 'You can skip Microsoft sign-in for now.' : 'Enter your name to skip sign-in for now.'}
+            {showSkip && (
+              <>
+            <p
+              id="sign-in-skip-hint"
+              className="m-0 max-w-[280px] text-center text-[13px] font-medium leading-snug text-[color:var(--cl-foreground)]"
+            >
+              {nameReady ? 'You can skip Microsoft sign-in for now.' : 'Enter your name to continue'}
             </p>
             <button
               type="button"
+              aria-label="Skip for now"
+              aria-describedby="sign-in-skip-hint"
               disabled={!nameReady || busy}
-              onClick={() => onSkip?.(displayName.trim())}
-              className="no-drag cl-focus w-[280px] rounded-[12px] border border-[var(--cl-border)] px-5 py-2.5 text-[13px] font-semibold text-[color:var(--cl-foreground)] transition hover:brightness-110 disabled:opacity-60"
+              onClick={() => void skip()}
+              className="no-drag cl-focus min-h-[24px] min-w-[24px] w-[280px] rounded-[12px] border border-[color:var(--cl-foreground)] px-5 py-2.5 text-[13px] font-semibold text-[color:var(--cl-foreground)] transition hover:brightness-110"
             >
               Skip for now
             </button>
+              </>
+            )}
 
           {busy && (
             <>

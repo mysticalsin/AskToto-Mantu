@@ -46,8 +46,8 @@ export function orgRequireAuthBeatsSkip(): boolean {
 }
 
 /** Skipped seats may use the app only while the temporary switch stays on. */
-export function temporarySkipAdmits(microsoftAuth: string | undefined): boolean {
-  return ALLOW_TEMP_SSO_SKIP && microsoftAuth === 'skipped'
+export function temporarySkipAdmits(microsoftAuth: string | undefined, enabled: boolean = ALLOW_TEMP_SSO_SKIP): boolean {
+  return enabled && microsoftAuth === 'skipped'
 }
 
 export function noSsoAccessAllowed(): boolean {

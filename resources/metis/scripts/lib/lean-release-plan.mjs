@@ -45,7 +45,7 @@ export function parseLeanReleaseArgs(argv) {
 
 /**
  * @param {{ target: 'mac'|'win', arch: 'arm64'|'x64', qaIdentity?: boolean, hostArch?: string }} options
- * @returns {{ outputDir: string, appDir: string, steps: object[] }}
+ * @returns {{ outputDir: string, appDir: string, steps: Array<{ name: string, command: string, args: string[], env?: Record<string, string> }> }}
  */
 export function leanReleasePlan({ target, arch, qaIdentity = false, hostArch = process.arch }) {
   parseLeanReleaseArgs([target, arch, ...(qaIdentity ? ['--qa-identity'] : [])])

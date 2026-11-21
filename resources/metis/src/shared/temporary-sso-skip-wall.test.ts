@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { ALLOW_TEMP_SSO_SKIP, signInWallRequired } from './temporary-sso-skip'
+import { ALLOW_TEMP_SSO_SKIP, appSignInBlocked, signInWallRequired } from './temporary-sso-skip'
 
 describe('saved skipped profile', () => {
   it('hits the sign-in wall once the temporary flag is false', () => {
@@ -43,9 +43,15 @@ describe('saved skipped profile', () => {
     const app = readFileSync(join(__dirname, '../renderer/src/App.tsx'), 'utf8')
     const hotkey = app.slice(app.indexOf('const onboardingGate'), app.indexOf("if (a !== 'hide'"))
     const wall = app.slice(app.indexOf('const signInRequired'), app.indexOf('const signInGate = (status'))
-    expect(hotkey).toContain('signInWallRequired')
-    expect(wall).toContain('signInWallRequired')
-    expect(hotkey).toContain('ALLOW_TEMP_SSO_SKIP')
-    expect(wall).toContain('ALLOW_TEMP_SSO_SKIP')
+    expect(hotkey).toContain('appSignInBlocked')
+    expect(wall).toContain('appSignInBlocked')
+    const shared = readFileSync(join(__dirname, 'temporary-sso-skip.ts'), 'utf8')
+    expect(shared).toContain('return signInWallRequired(skipWallInput')
+    expect(
+      appSignInBlocked(false, { configured: false, signedIn: false, enforced: true, orgLock: false }, 'skipped')
+    ).toBe(false)
+    expect(
+      appSignInBlocked(false, { configured: true, signedIn: false, enforced: true, orgLock: true }, 'skipped')
+    ).toBe(true)
   })
 })

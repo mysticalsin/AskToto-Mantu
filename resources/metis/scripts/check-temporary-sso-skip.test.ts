@@ -28,7 +28,7 @@ const INSTALLER_SCRIPTS = [
 function runGuard(env: Record<string, string | undefined>): ReturnType<typeof spawnSync> {
   return spawnSync(process.execPath, [GUARD], {
     cwd: root,
-    env: { ...process.env, METIS_INTERNAL_PREVIEW: '', ...env },
+    env: { ...process.env, METIS_INTERNAL_PREVIEW: '', ...env } as NodeJS.ProcessEnv,
     encoding: 'utf8'
   })
 }
@@ -48,10 +48,9 @@ describe('installer builds refuse a temporary SSO skip', () => {
 
   it('fails a customer build while Skip is on, and passes only an internal preview that stamps About', () => {
     const blocked = runGuard({})
-    expect(blocked.status, blocked.stderr || blocked.stdout).toBe(1)
-
+    expect(blocked.status).toBe(1)
     const preview = runGuard({ METIS_INTERNAL_PREVIEW: '1' })
-    expect(preview.status, preview.stderr || preview.stdout).toBe(0)
+    expect(preview.status).toBe(0)
 
     const about = readFileSync(join(root, 'src/renderer/src/features/settings/AboutTab.tsx'), 'utf8')
     const vite = readFileSync(join(root, 'electron.vite.config.ts'), 'utf8')
