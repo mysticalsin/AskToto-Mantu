@@ -29,10 +29,28 @@ const ALL_QUIET: QuietPolicy = {
   coachCue: 'defer'
 }
 
+/**
+ * Unknown keeps a held card quiet. Only an explicit not-sharing reading releases it.
+ * Availability does not turn unknown into not-sharing: a dropped reader mid-share must not re-show the card.
+ */
+export function screenShareActive(screenShare: QuietPolicyInput['screenShare']): boolean {
+  return screenShare.state !== 'not-sharing'
+}
+
+/** What the deferral machine needs from the quiet policy: whether a card is held, and whether a share is on. */
+export function quietCardSignals(input: QuietPolicyInput): { quiet: boolean; screenSharing: boolean } {
+  const policy = evaluateQuietPolicy(input)
+  const screenSharing = screenShareActive(input.screenShare)
+  return {
+    screenSharing,
+    quiet: policy.proactiveSuggestion !== 'allow' || policy.autoAnswerCard !== 'allow'
+  }
+}
+
 /** Pure policy: direct owner requests bypass this result at the output gate. */
 export function evaluateQuietPolicy(input: QuietPolicyInput): QuietPolicy {
   // ASSUMED: an unavailable OS Focus reader cannot be used as a quiet signal; only a readable active state suppresses.
-  const shareActive = input.screenShare.available && input.screenShare.state !== 'not-sharing'
+  const shareActive = screenShareActive(input.screenShare)
   const callOrShare = input.inCall || shareActive
   const quietText = input.focus.text === 'active'
   // Coach cues exist for calls, so a call alone never holds them: only Always, a readable share or text Focus does.
@@ -112,7 +130,7 @@ export function installScreenShareReader(reader: (() => QuietPolicyInput['screen
   screenShareReader = reader
 }
 
-/** No cross-app sharing signal is wired on either OS. UNKNOWN is assumed not-sharing only while unavailable. */
+/** No cross-app sharing signal is wired on either OS. Unknown stays a hold, not a not-sharing reading. */
 export function readScreenShareSignal(): QuietPolicyInput['screenShare'] {
   return screenShareReader?.() ?? NO_SHARE_SIGNAL
 }

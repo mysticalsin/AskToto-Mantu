@@ -420,12 +420,12 @@ export function App(): JSX.Element {
     speculative.clear()
   }, [speculative.clear])
 
-  const onQuestionRef = useRef<(l: TranscriptLine) => void>(() => {})
+  const onQuestionRef = useRef<NonNullable<Parameters<typeof useListen>[0]>>(() => {})
   // Canonical people/account names for the ASR entity-casing bias (see lib/entity-casing.ts). Fetched
   // below (on mount, after a meeting saves and when one starts); declared here so useListen can read it.
   const { names: entityNames, refresh: refreshEntityNames } = useBrainEntityNames()
   const listen = useListen(
-    (l) => onQuestionRef.current(l),
+    (l, trigger) => onQuestionRef.current(l, trigger),
     settings?.asrCorrections,
     // Persist a mid-session engine fallback to Settings (checkable after the fact) instead of a live banner.
     (reason) => void patch(engineFallbackPatch(reason, Date.now())),
