@@ -49,6 +49,10 @@ export function consumeReleasedTrigger(): DeferredTrigger | null {
   return trigger
 }
 
+export function readDeferralState(): DeferralState {
+  return machine
+}
+
 export function clearDeferredQuietCard(): void {
   machine = initialDeferral()
 }

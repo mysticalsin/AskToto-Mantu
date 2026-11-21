@@ -5,7 +5,7 @@ import { classifyTurn } from '@shared/turn-triggers'
 import type { TranscriptLine } from '@shared/ipc'
 import { InterventionGate } from './intervention-gate'
 import { ProactiveControls } from './proactive-controls'
-import { noteDeferredAnswerKind, quietReleaseAsk } from './quiet-release'
+import { quietReleaseAsk, resetDeferredAnswerState } from './quiet-release'
 
 /**
  * The kind note is the only record of a trigger that does not enter the answer-card path.
@@ -45,7 +45,7 @@ function fire(text: string): void {
 
 describe('deferred trigger kind is recorded before the answer-card gate', () => {
   afterEach(() => {
-    noteDeferredAnswerKind('question')
+    resetDeferredAnswerState()
     vi.restoreAllMocks()
   })
 
@@ -60,6 +60,16 @@ describe('deferred trigger kind is recorded before the answer-card gate', () => 
     vi.spyOn(ProactiveControls.prototype, 'reserve')
     fire('This is too expensive for us')
     fire('What is the price for this')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(quietReleaseAsk(batch, { listening: false, settings, suggestAnswer: null })).toMatchObject({
+      outputIntent: 'ambient'
+    })
+  })
+
+  it('a later objection does not replace a question already held for release', async () => {
+    vi.spyOn(ProactiveControls.prototype, 'reserve')
+    fire('What is the price for this')
+    fire('This is too expensive for us')
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(quietReleaseAsk(batch, { listening: false, settings, suggestAnswer: null })).toMatchObject({
       outputIntent: 'ambient'

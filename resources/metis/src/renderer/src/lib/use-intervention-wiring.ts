@@ -3,6 +3,7 @@ import type { InterventionSnapshot } from '@shared/intervention-contract'
 import type { TranscriptLine } from '@shared/ipc'
 import { fieldContext } from './ask-context'
 import type { AskRequest } from './ask-types'
+import { noteDeferredAnswerKind } from './quiet-release'
 import {
   cancelStaleLive,
   runQuestionFlow,
@@ -104,8 +105,9 @@ export function useQuestionIntervention(args: QuestionInterventionArgs): (line: 
   }, [args.gate, args.lines, args.listening, args.suggest.answer?.streaming, fingerprint])
 
   return useCallback(
-    (line: TranscriptLine): void => {
+    (line: TranscriptLine, trigger?: { kind?: 'question' | 'objection' } | null): void => {
       const a = latest.current
+      if (trigger?.kind) noteDeferredAnswerKind(trigger.kind)
       void runQuestionFlow(
         {
           gate: a.gate,
