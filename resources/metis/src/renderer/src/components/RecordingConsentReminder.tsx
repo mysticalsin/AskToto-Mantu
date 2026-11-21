@@ -44,6 +44,7 @@ export function RecordingConsentReminder({
   const preCapture = requested && !listening
   const failed = startFailed && !listening && !requested
   const [open, setOpen] = useState(preCapture || failed)
+  const acknowledgeRef = useRef<HTMLButtonElement>(null)
   const seenRef = useRef(onReminderSeen)
   seenRef.current = onReminderSeen
   const openChangeRef = useRef(onOpenChange)
@@ -53,7 +54,8 @@ export function RecordingConsentReminder({
   // squeeze-then-snap flicker when the banner appears while minimized to the control pill.
   useLayoutEffect(() => {
     openChangeRef.current?.(open)
-  }, [open])
+    if (open && preCapture) acknowledgeRef.current?.focus()
+  }, [open, preCapture])
 
   useEffect(() => {
     if (!listening && !requested && !failed) {
@@ -93,8 +95,10 @@ export function RecordingConsentReminder({
   })
   return (
     <div
-      role="status"
-      aria-live="polite"
+      role={preCapture ? 'alertdialog' : 'status'}
+      aria-modal={preCapture ? true : undefined}
+      aria-labelledby={preCapture ? 'consent-acknowledge-title' : undefined}
+      aria-live={preCapture ? undefined : 'polite'}
       aria-atomic="true"
       className="fade-up glass-strong rounded-[14px] px-3.5 py-2.5"
     >
@@ -103,7 +107,7 @@ export function RecordingConsentReminder({
           <Mic size={14} className="text-[var(--color-danger)]" />
         </div>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[13px] font-medium text-[color:var(--color-ink)]">
+          <div id="consent-acknowledge-title" className="truncate text-[13px] font-medium text-[color:var(--color-ink)]">
             {phase === 'awaiting-consent' ? PRE_CAPTURE_CONSENT_TITLE : consentBannerTitle(phase)}
           </div>
           <div className="text-[11px] leading-snug text-[color:var(--color-ink-2)]">
@@ -115,6 +119,7 @@ export function RecordingConsentReminder({
         {preCapture ? (
           <div className="flex shrink-0 items-center gap-1.5">
             <button
+              ref={acknowledgeRef}
               type="button"
               data-metis-meeting-start=""
               onClick={() => {
