@@ -3854,7 +3854,7 @@ export function App(): JSX.Element {
         {coachingEnabled && (
           <LiveCoachMount
             mode={mode}
-            prior={listen.lines.find((line) => line.speaker === 'them')?.text ?? ''}
+            current={listen.lines.find((line) => line.speaker === 'them')?.text ?? ''}
           />
         )}
         {coachingEnabled && (
@@ -3867,7 +3867,7 @@ export function App(): JSX.Element {
             focusSignal={focusSignal}
             commandState={commandState}
             meetingCue={mode}
-            priorMeeting={listen.lines.find((line) => line.speaker === 'them')?.text ?? ''}
+            currentMeeting={listen.lines.find((line) => line.speaker === 'them')?.text ?? ''}
             coach={copilotBody}
             busy={suggest.answer?.streaming === true}
             stoppable={suggest.answer?.streaming === true}

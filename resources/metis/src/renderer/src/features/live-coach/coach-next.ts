@@ -6,7 +6,13 @@ export type CoachNext =
   | null
 
 /** Next comes from a past meeting, a Spotlight Ref win, or the new-account sector note. */
-export function coachNextFrom(input: { mode?: string; prior?: string; spotlight?: string; company?: string }): CoachNext {
+export function coachNextFrom(input: {
+  mode?: string
+  prior?: string
+  current?: string
+  spotlight?: string
+  company?: string
+}): CoachNext {
   const blob = `${input.mode ?? ''} ${input.company ?? ''}`.toLowerCase()
   const scenario: CoachScenarioName | null = /\b(proposal|bid|rfp)\b/.test(blob)
     ? 'proposal'
@@ -15,13 +21,16 @@ export function coachNextFrom(input: { mode?: string; prior?: string; spotlight?
       : /\b(sales|prospect|discovery|negotiation|cold-call)\b/.test(blob)
         ? 'sales'
         : null
+  const current = (input.current ?? '').trim()
   const prior = (input.prior ?? '').trim()
   const spotlight = (input.spotlight ?? '').trim()
-  const proof = prior
-    ? `From a past meeting: ${prior}`
-    : spotlight && !/^none$/i.test(spotlight)
-      ? `From Spotlight Ref: ${spotlight}`
-      : ''
+  const proof = current
+    ? `From this meeting: ${current}`
+    : prior
+      ? `From a past meeting: ${prior}`
+      : spotlight && !/^none$/i.test(spotlight)
+        ? `From Spotlight Ref: ${spotlight}`
+        : ''
   if (scenario && proof) return { scenario, text: proof }
   if (scenario) return { fallback: 'new-account', text: `No past meeting for this ${scenario} account. Ask about their sector.` }
   if (proof) return { fallback: 'new-account', text: proof }

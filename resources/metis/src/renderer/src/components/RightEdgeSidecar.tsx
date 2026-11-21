@@ -292,6 +292,8 @@ export interface RightEdgeDockActions {
   meetingCue?: string
   /** A line from an earlier meeting with this person or company. */
   priorMeeting?: string
+  /** A line said in the meeting that is happening now. */
+  currentMeeting?: string
   /** A Spotlight Ref win, or empty when none was found. */
   spotlightWin?: string
   onSettings?: () => void
@@ -329,6 +331,7 @@ export function RightEdgeSidecar({
   fallbackNote = '',
   meetingCue = '',
   priorMeeting = '',
+  currentMeeting = '',
   spotlightWin = '',
   onOpenReader,
   detailsAvailable = false,
@@ -351,7 +354,7 @@ export function RightEdgeSidecar({
 } & SidecarChatProps &
   RightEdgeDockActions): JSX.Element {
   const coachMode = mode ?? (open ? 'pinned' : 'peek')
-  const nextCard = coachNextFrom({ mode: meetingCue, prior: priorMeeting, spotlight: spotlightWin })
+  const nextCard = coachNextFrom({ mode: meetingCue, prior: priorMeeting, current: currentMeeting, spotlight: spotlightWin })
   const pendingCancel = usePendingCommandCancel(commandState)
   const coachRef = useRef<HTMLElement>(null)
   const returnFocusRef = useRef<HTMLElement | null>(null)

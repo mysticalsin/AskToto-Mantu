@@ -103,7 +103,7 @@ export function LiveCoachSettings({ settings, patch }: CoachSettingsProps): JSX.
       </label>
       <p className="m-0 px-1 text-[13px] text-[color:var(--cl-foreground)]">Cloud coach</p>
       <p className="m-0 px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">
-        Anthropic · {cloudCoachModel(settings)}
+        {cloudCoachModel(settings)}
       </p>
     </div>
   )

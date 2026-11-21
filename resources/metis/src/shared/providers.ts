@@ -644,9 +644,12 @@ export function applyInteractiveGuardrail(id: ProviderId, tier: ModelTier, model
   return model
 }
 
-/** A catalog Opus id, not a Dust agent whose name happens to contain those letters. */
+/** A catalog Opus id, including dated, Bedrock, and Vertex forms. A Dust agent id that only contains the letters is not one. */
 function isOpusModelId(value: string): boolean {
-  return /^(?:claude-)?opus(?:-[\w.]+)?$/i.test(value.trim())
+  let name = value.trim().replace(/@\d{6,8}$/i, '')
+  name = name.split('/').pop() ?? name
+  name = name.replace(/^(?:[a-z0-9-]+\.)*anthropic\./i, '')
+  return /^(?:claude-(?:\d+(?:\.\d+)?-)?)?opus(?:$|-(?:v?\d|[\d.]))/i.test(name)
 }
 
 /** Fleet policy may replace the guarded model. An Opus id in either string is refused.
