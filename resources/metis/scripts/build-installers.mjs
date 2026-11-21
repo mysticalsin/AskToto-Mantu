@@ -17,6 +17,8 @@ if (!VALID.has(target)) {
   process.exit(2)
 }
 
+run('node', ['scripts/check-temporary-sso-skip.mjs'])
+
 function isCloudSyncedWorkspace(path) {
   return /(?:^|[\\/])Library[\\/]CloudStorage(?:[\\/]|$)|(?:^|[\\/])OneDrive(?:[\\/]|$)/i.test(path)
 }

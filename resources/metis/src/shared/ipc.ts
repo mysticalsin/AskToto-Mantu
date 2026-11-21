@@ -1819,10 +1819,10 @@ export interface AuthStatus {
   email?: string
   name?: string
   domain?: string
-  /** True when sign-in is actually enforced (env/managed-config requireAuth OR sticky-configured), even
-   *  if `configured` is false. Mirrors main/auth.ts requireAuth()'s own gate so the SignInWall can never
-   *  disagree with what privileged IPC actually blocks. Optional so existing partial consumers still typecheck. */
+  /** Enforced sign-in, including a packaged build with no SSO. Optional for partial consumers. */
   enforced?: boolean
+  /** Admin or env requireAuth, a configured tenant, or a sticky sign-in. Beats temporary Skip. */
+  orgLock?: boolean
 }
 export interface SignInResult {
   ok: boolean

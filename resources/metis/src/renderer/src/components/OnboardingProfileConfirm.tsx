@@ -1,0 +1,83 @@
+import { useState } from 'react'
+import type { PublicSettings } from '@shared/ipc'
+import { ssoProfileDraft } from '../lib/onboarding-profile-confirm'
+import { OnboardingClose } from './OnboardingClose'
+
+/** Confirm the signed-in name. Title starts empty unless the caller already has one. */
+export function OnboardingProfileConfirm({
+  name,
+  title,
+  onSave
+}: {
+  name: string
+  title: string
+  onSave: (name: string, title: string) => void
+}): JSX.Element {
+  const [displayName, setDisplayName] = useState(name)
+  const [jobTitle, setJobTitle] = useState(title)
+  return (
+    <form
+      className="onboard-profile-confirm flex w-full max-w-[420px] flex-col items-stretch gap-4 text-left"
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (!displayName.trim()) return
+        onSave(displayName.trim(), jobTitle.trim())
+      }}
+    >
+      <h1 className="m-0 text-center text-[22px] font-semibold text-[color:var(--color-ink)]">Confirm your details</h1>
+      <label className="flex flex-col gap-1 text-[13px] text-[color:var(--color-ink)]">
+        Name
+        <input
+          aria-label="Your name"
+          required
+          value={displayName}
+          onChange={(event) => setDisplayName(event.target.value)}
+          className="rounded-[12px] border border-white/15 bg-transparent px-3 py-2 text-[14px]"
+        />
+      </label>
+      <label className="flex flex-col gap-1 text-[13px] text-[color:var(--color-ink)]">
+        Job title
+        <input
+          aria-label="Job title"
+          value={jobTitle}
+          onChange={(event) => setJobTitle(event.target.value)}
+          className="rounded-[12px] border border-white/15 bg-transparent px-3 py-2 text-[14px]"
+        />
+      </label>
+      <button type="submit" className="onboard-cta no-drag focus-ring">
+        Continue
+      </button>
+    </form>
+  )
+}
+
+export function signedInProfileStep(input: {
+  confirmed: boolean
+  setConfirmed: (next: boolean) => void
+  settings: PublicSettings
+  accountName?: string
+  signedIn?: boolean
+  patch: (p: Partial<PublicSettings>) => Promise<PublicSettings>
+  onClose?: () => void
+}): JSX.Element | null {
+  const named = (input.settings?.profile?.name || '').trim()
+  if (!input.signedIn || input.confirmed || named) return null
+  const draft = ssoProfileDraft({ accountName: input.accountName })
+  return (
+    <div className="relative flex h-full w-full items-center justify-center px-8">
+      {input.onClose && <OnboardingClose onClose={input.onClose} />}
+      <OnboardingProfileConfirm
+        name={draft.name}
+        title={draft.role}
+        onSave={(name, title) => {
+          const profile = {
+            ...(input.settings.profile ?? { name: '', role: '', company: '', resume: '', jobDescription: '', notes: '' }),
+            name,
+            role: title
+          }
+          void input.patch({ profile }).then(() => input.setConfirmed(true))
+        }}
+      />
+    </div>
+  )
+}

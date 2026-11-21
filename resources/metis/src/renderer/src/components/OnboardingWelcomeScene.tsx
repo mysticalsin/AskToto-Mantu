@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Ref } from 'react'
-import { defaultSpeechDisclosure } from '../features/settings/speech-disclosure'
 import { MetisMark } from './MetisMark'
 import { requestOnboardingPortalOpen } from '../lib/onboarding-portal'
 import {
@@ -170,12 +169,7 @@ export function HeroWelcome({
             >
               Your on-device meeting copilot.
             </p>
-            <p className="m-0 max-w-[360px] text-[11px] leading-snug text-[color:var(--color-ink-3)]">
-              {defaultSpeechDisclosure()}{' '}
-              <button type="button" className="underline" onClick={() => notifyFirstRunSpeech('provisioning-off')}>
-                Turn off
-              </button>
-            </p>
+            {/* The welcome screen with the woman has no speech-model message. */}
           </div>
         </div>
         <button type="button" onClick={onBegin} className="onboard-cta no-drag focus-ring">

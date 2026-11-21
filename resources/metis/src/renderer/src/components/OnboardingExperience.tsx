@@ -38,9 +38,11 @@ import { createOnboardingSkip, type OnboardingSkipOutcome } from '../lib/onboard
 export { licenseErrorMessage } from './OnboardingLicenseScene'
 import { HeroWelcome, OnboardingHeroVideo, prefersReducedMotion } from './OnboardingWelcomeScene'
 import { prefetchOnboardingDemoChunks } from '../lib/onboarding-demo-prefetch'
-// Keep the scripted demo ready when the user reaches Reveal; its heavy Answer/Copilot
-// children remain lazy inside the demo scene.
 import { OnboardingDemoScene } from './OnboardingDemoScene'
+import { OnboardingClose } from './OnboardingClose'
+import { OnboardingSetMeUp } from './OnboardingSetMeUp'
+import { finishGuidedSetup } from '../lib/onboarding-set-me-up'
+import { signedInProfileStep } from './OnboardingProfileConfirm'
 import { OnboardingAppearance } from './OnboardingAppearance'
 import { KineticGrid } from './onboarding/KineticGrid'
 import { shouldMountKineticGrid } from '../lib/onboarding-kinetic-grid'
@@ -158,30 +160,15 @@ const PERSONA_ICONS: Record<OnboardingPersonaId, typeof MessageSquare> = {
 }
 
 export interface OnboardingExperienceProps {
-  /** Act 6 (Ready, MQA-283): durable completion then one-way window replacement. The destination is
-   *  carried through the trusted main-process launch path so the optional AI action opens Settings in
-   *  the replacement window, not a BrowserWindow about to be destroyed. */
   onDone: (result: {
-    /** Only set when the user picked a persona card. Replay leaves the saved persona untouched otherwise. */
     mode?: ConversationMode
     recordingConsent: boolean
     destination: 'answer' | 'settings'
   }) => void | Promise<void>
-  /** Unused. Skip is gone — the tour must be completed. */
-  /** Ready's OPTIONAL "Add your own AI provider" link (never a gate) — opens Settings' AI tab. Omitted
-   *  in contexts with no Settings surface to open (the link itself does not render without it). */
   onOpenAiSettings?: () => void
-  /** Act 3's AI-readiness row (providerReady/provider) and screen-context opt-out toggle (screenAsk)
-   *  read straight from the live settings snapshot — the same one OnboardingV2 already threads to the
-   *  legacy provider step. Optional so a caller that only wants the narrative shell (or an older test)
-   *  keeps compiling; both rows fall back to an honest "still checking" / no-toggle state without it. */
   settings?: PublicSettings
-  /** Required to flip `screenAsk` from the opt-out toggle. Same function OnboardingV2 already calls to
-   *  persist `mode`/`recordingConsent` out of this component. */
   patch?: (p: Partial<PublicSettings>) => Promise<PublicSettings>
-  /** Finish controls wait for the first authorization verdict, so required SSO never has a silent save failure. */
   authReady?: boolean
-  /** Creates a fresh local profile only after the native confirmation archives the existing encrypted one. */
   recoverEncryptedProfile?: () => Promise<ProfileRecoveryResult>
 }
 
@@ -193,9 +180,6 @@ const PROBLEM_STORY: string[] = [
   '…and the moment passes.'
 ]
 
-// 'license' is deliberately NOT in GUIDED_SCENES. It only appears after personalize when
-// settings.licenseGateEnabled is true. Dots track the guided acts Example walks:
-// problem → reveal → appearance → setup → personalize. See onboarding-flow.ts.
 type Scene = OnboardingScene
 
 // Hero and Ready are the bookends. Dots track the guided acts in between.
@@ -631,8 +615,8 @@ export function OnboardingExperience({
     requestOnboardingPortalOpen()
   }, [])
   const [scene, setScene] = useState<Scene>(() => (resumeSetupAtLoad() ? 'setup' : 'hero'))
+  const [guided, setGuided] = useState(false)
   const [rows, setRows] = useState<SetupRow[]>([])
-  // M2-0429: the latest permission snapshot and the real loopback self-test behind the screen row.
   const screenSetup = useScreenSetup(scene === 'setup')
   const [mode, setMode] = useState<ConversationMode>(() => seedOnboardingMode(settings))
   const [operatorName, setOperatorName] = useState(() => settings?.profile.name ?? '')
@@ -1090,6 +1074,7 @@ export function OnboardingExperience({
         onPointerDown={music.start}
       >
         {shouldMountKineticGrid(scene) && <KineticGrid />}
+        <OnboardingClose onClose={() => void onDone({ recordingConsent: false, destination: 'answer' })} />
         <button
           type="button"
           className="onboard-mute no-drag focus-ring"
@@ -1160,7 +1145,10 @@ export function OnboardingExperience({
             </div>
           )}
 
-          {scene === 'reveal' && (
+          {scene === 'reveal' &&
+            (guided ? (
+              <OnboardingSetMeUp patch={patch} onFinished={() => finishGuidedSetup({ setMode, setAppearance, setPlacement, setGuided, setScene })} />
+            ) : (
             <Suspense
               fallback={
                 <div className="flex flex-col items-center gap-6">
@@ -1182,10 +1170,11 @@ export function OnboardingExperience({
                   playHero()
                   setScene(sceneAfterReveal())
                 }}
+                onSetMeUp={() => setGuided(true)}
                 onPlayVideo={() => playHero()}
               />
             </Suspense>
-          )}
+            ))}
 
           {scene === 'setup' && (
             <div key="setup" className="scene-enter flex flex-col items-center gap-6">
@@ -1214,7 +1203,7 @@ export function OnboardingExperience({
                       {r.key === 'asr' && productPackageMode === 'legacy' && asrRowNeedsRetry(r) && (
                         <div className="mt-1.5 flex flex-wrap items-center gap-2">
                           <span className="text-[11px] leading-snug text-[color:var(--color-ink-3)]">
-                            Transcription files download when you first set up Métis. Check your connection.
+                            The speech model downloads when you first set up Métis. Check your connection.
                           </span>
                           <button
                             type="button"
@@ -1351,7 +1340,7 @@ export function OnboardingExperience({
               <OperatorReportingCaption settings={settings} visible={scanDone} />
               {asrBlocksContinue && scanDone && (
                 <p className="fade-up m-0 max-w-[360px] text-[11px] leading-snug text-[color:var(--color-ink-3)]">
-                  Transcription files are still finishing in the background. You can Continue now and finish them in
+                  The speech model is still finishing in the background. You can Continue now and finish it in
                   Settings.
                 </p>
               )}
@@ -1502,7 +1491,9 @@ export function OnboardingV2({
   patch,
   onOpenAiSettings,
   onDone,
-  authReady
+  authReady,
+  accountName,
+  signedIn
 }: {
   settings: PublicSettings
   saveKey?: (provider: ProviderId, k: string) => Promise<void>
@@ -1511,7 +1502,31 @@ export function OnboardingV2({
   onOpenAiSettings?: () => void
   onDone: () => void
   authReady: boolean
+  accountName?: string
+  signedIn?: boolean
 }): JSX.Element {
+  const [confirmed, setConfirmed] = useState(false)
+  const finish: OnboardingExperienceProps['onDone'] = async ({ mode, recordingConsent, destination }) => {
+    lockOnboardingAudio()
+    haltAllOnboardingAudio()
+    await persistOnboardingCompletion({
+      settingsPatch: { ...(mode ? { mode } : {}), recordingConsent, onboardingDone: true, onboardingDoneAt: Date.now() },
+      patch,
+      onCompleted: onDone
+    })
+    void window.toto.onboardingInterview?.setupEnded().catch(() => undefined)
+    window.toto.onboardingExit(destination)
+  }
+  const profileStep = signedInProfileStep({
+    confirmed,
+    setConfirmed,
+    settings,
+    accountName,
+    signedIn,
+    patch,
+    onClose: () => void finish({ recordingConsent: false, destination: 'answer' })
+  })
+  if (profileStep) return profileStep
   return (
     <OnboardingExperience
       settings={settings}
@@ -1519,25 +1534,7 @@ export function OnboardingV2({
       recoverEncryptedProfile={recoverEncryptedProfile}
       onOpenAiSettings={onOpenAiSettings}
       authReady={authReady}
-      onDone={async ({ mode, recordingConsent, destination }) => {
-        lockOnboardingAudio()
-        haltAllOnboardingAudio()
-        await persistOnboardingCompletion({
-          settingsPatch: {
-            ...(mode ? { mode } : {}),
-            recordingConsent,
-            onboardingDone: true,
-            onboardingDoneAt: Date.now()
-          },
-          patch,
-          onCompleted: onDone
-        })
-        // G56: the first finish or skip starts normal allowance; main sets it once and a replay never moves it.
-        void window.toto.onboardingInterview?.setupEnded().catch(() => undefined)
-        // This is deliberately after the awaited invoke above. `onboardingExit` rebuilds the window,
-        // so issuing it before the response is received recreates the exact Act 6 Saving freeze.
-        window.toto.onboardingExit(destination)
-      }}
+      onDone={finish}
     />
   )
 }

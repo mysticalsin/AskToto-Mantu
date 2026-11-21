@@ -10,7 +10,7 @@ import { auditLog, mainLog, setAuditActor } from './logger'
 import { useFileBackend, encryptSecret, decryptSecret } from './secrets'
 import { EMPTY_TOKEN_CACHE, tokenCacheHasEntries } from './auth-token-cache'
 import { adminManagedConfigPath, readTrustedAdminManaged } from './win-security'
-import { authEnforced, noSsoAccessAllowed } from './auth-enforcement'
+import { authEnforced, noSsoAccessAllowed, orgRequireAuthBeatsSkip, temporarySkipAdmits } from './auth-enforcement'
 import {
   azureFromManagedContent,
   leaseEnforced,
@@ -46,7 +46,7 @@ export type { SpeechAuthLease, SpeechAuthLeaseReaders, SpeechAuthSettingsObserva
 
 // Scopes requested at sign-in: identity + read-only calendar (so the agenda can be pulled later with no
 // extra consent prompt). Least privilege — Calendars.Read, never ReadWrite.
-const SIGN_IN_SCOPES = ['User.Read', 'Calendars.Read', 'openid', 'profile', 'email']
+const SIGN_IN_SCOPES = ['User.Read', 'Calendars.Read', 'openid', 'profile', 'email'] // jobTitle uses this User.Read token
 
 /**
  * Azure AD (Microsoft Entra) sign-in gate.
@@ -60,8 +60,8 @@ const SIGN_IN_SCOPES = ['User.Read', 'Calendars.Read', 'openid', 'profile', 'ema
  *   ASKTOTO_ALLOWED_DOMAIN — e.g. "mantu.com" (rejects accounts outside the domain)
  *
  * Until those are set, a packaged build fails closed: requireAuth() stays false and the SignInWall stays
- * up (see noSsoAccessAllowed). Unpackaged dev builds, machine-wide managed-config `allowNoSso: true`, or
- * ASKTOTO_ALLOW_NO_SSO=1 keep the single-user pass-through where signIn() reports configured:false. Validated identity is encrypted to survive restarts.
+ * up (see noSsoAccessAllowed). Unpackaged dev builds and machine-wide `allowNoSso: true` keep the
+ * single-user pass-through. ASKTOTO_ALLOW_NO_SSO and ASKTOTO_USERDATA do not. Identity stays encrypted.
  */
 
 type Session = AuthSession
@@ -639,21 +639,18 @@ export function authStatus(): AuthStatus {
     email: session?.email,
     name: session?.name,
     domain: cfg?.allowedDomain,
-    // Lets the renderer gate the SignInWall even when `configured` is false (e.g. sticky-configured
-    // survives a cleared Settings azure block, or a packaged build has no SSO at all) — mirrors
-    // requireAuth()'s own enforcement check exactly, so the wall and the IPC gate can never disagree
-    // about whether sign-in is required.
-    enforced: authEnforced() || isStickyConfigured() || (!cfg && !noSsoAccessAllowed())
+    // Packaged with no SSO is enforced too. orgLock is the part that beats temporary Skip.
+    enforced: authEnforced() || isStickyConfigured() || (!cfg && !noSsoAccessAllowed()),
+    orgLock: orgRequireAuthBeatsSkip() || isStickyConfigured() || !!cfg
   }
 }
 
-/** Main-process trust gate; sticky configuration survives Settings edits and clears only on sign-out. */
+/** Main-process trust gate. Skip admits only while no org lock wins. */
 export function requireAuth(): boolean {
   const s = authStatus()
-  if (authEnforced()) return s.signedIn
-  if (isStickyConfigured()) return s.signedIn
-  if (!s.configured) return noSsoAccessAllowed() || s.signedIn
-  return s.signedIn
+  if (temporarySkipAdmits(getSettings().microsoftAuth) && !s.orgLock) return true
+  if (authEnforced() || isStickyConfigured() || s.configured) return s.signedIn
+  return noSsoAccessAllowed() || s.signedIn
 }
 /** Main-owned auth identity generation. It advances whenever the authenticated session is saved or cleared. */
 export const authSessionGeneration = (): number => speechAuthSessionEpoch
@@ -748,7 +745,7 @@ export async function signIn(): Promise<SignInResult> {
         }
         res.writeHead(200, { 'Content-Type': 'text/html' })
         res.end(
-          `<html><body style="font-family:system-ui;background:#1a0033;color:#fff;display:grid;place-items:center;height:100vh;margin:0"><div style="text-align:center"><h2>Métis</h2><p>${c ? 'Signed in — you can close this window.' : 'Sign-in failed.'}</p></div></body></html>`
+          `<html><body style="font-family:system-ui;background:#1a0033;color:#fff;display:grid;place-items:center;height:100vh;margin:0"><div style="text-align:center"><h2>Métis</h2><p>${c ? 'Signed in. You can close this window.' : 'Sign-in failed.'}</p></div></body></html>`
         )
         clearTimeout(timer)
         server.close()

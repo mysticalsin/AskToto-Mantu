@@ -28,14 +28,14 @@ export function operatorNameIsTyped(name: string | null | undefined): boolean {
   return trimmed.length > 0 && /[\p{L}]/u.test(trimmed)
 }
 
-/** Ready Get started is the only path that may persist onboardingDone, and only after a typed name. */
+/** Ready is the only finish, and only after consent and a typed name. ASR readiness never blocks it. */
 export function canMarkOnboardingDone(input: {
   scene: OnboardingScene | string
   asrReady: boolean
   consent: boolean
   operatorName?: string | null
 }): boolean {
-  // P0 nuclear: ASR readiness is informational. Finishing still requires consent and a typed name.
+  // ASR readiness is informational. Finishing still requires consent and a typed name.
   return input.scene === 'ready' && input.consent && operatorNameIsTyped(input.operatorName)
 }
 

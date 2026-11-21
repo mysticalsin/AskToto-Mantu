@@ -117,11 +117,10 @@ describe('MQA-311: Speech controls describe the model the runtime can actually u
     ['parakeet', 'Parakeet'],
     ['whisper', 'Whisper base'],
     ['apple', 'Apple Speech']
-  ] as const)('onboarding reports the selected %s engine without claiming the larger model', (engine, label) => {
+  ] as const)('onboarding does not name the %s engine', (engine) => {
     const copy = asrAssetsRowStatus({ status: 'ready', ready: true, progress: 1, label: 'Ready' }, engine)
     expect(copy.state).toBe('ready')
-    expect(copy.detail).toContain('Whisper base files ready')
-    expect(copy.detail).toContain(`Selected for live meetings: ${label}`)
-    expect(copy.detail).not.toContain('large')
+    expect(copy.detail).toBe('The speech model is ready.')
+    expect(copy.detail).not.toMatch(/parakeet|nvidia|nemo|tdt/i)
   })
 })

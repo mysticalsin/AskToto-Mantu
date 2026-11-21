@@ -55,6 +55,8 @@ describe('canMarkOnboardingDone — Ready is the only finish', () => {
     expect(canMarkOnboardingDone({ scene: 'skip', asrReady: true, consent: true })).toBe(false)
     expect(canMarkOnboardingDone({ scene: 'ready', asrReady: false, consent: true, operatorName: 'Ada' })).toBe(true)
     expect(canMarkOnboardingDone({ scene: 'ready', asrReady: true, consent: false })).toBe(false)
+    expect(canMarkOnboardingDone({ scene: 'ready', asrReady: true, consent: false, operatorName: 'Ada' })).toBe(false)
+    expect(canMarkOnboardingDone({ scene: 'ready', asrReady: false, consent: true })).toBe(false)
   })
 })
 

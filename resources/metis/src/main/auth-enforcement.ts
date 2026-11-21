@@ -1,7 +1,10 @@
 import { app } from 'electron'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { ALLOW_TEMP_SSO_SKIP } from '../shared/temporary-sso-skip'
 import { readTrustedAdminManaged } from './win-security'
+
+export { ALLOW_TEMP_SSO_SKIP }
 
 /** True when the admin-trusted machine-wide managed-config (the held-fd win32 read) sets `key: true`. */
 function adminFlag(key: 'requireAuth' | 'allowNoSso'): boolean {
@@ -29,13 +32,24 @@ export function authEnforced(): boolean {
 /**
  * F-01: may this install run with NO SSO configuration at all? A packaged build fails closed — an install
  * that never received its Entra config must not quietly become an unauthenticated, unattributed seat.
- * Unpackaged dev builds keep the single-user pass-through. A deliberate single-user install opts out with
- * machine-wide managed-config `{ "allowNoSso": true }` (an app opened from Finder or the Start menu never
- * sees shell env vars), or ASKTOTO_ALLOW_NO_SSO=1 for scripted launches. Only the admin-trusted file
- * counts: the per-user managed-config is writable by the user it is meant to wall, and the renderer can
- * write neither.
+ * Unpackaged dev builds keep the single-user pass-through. A deliberate single-user install opts out
+ * only through machine-wide managed-config `{ "allowNoSso": true }` (an app opened from Finder or the
+ * Start menu never sees shell env vars). ASKTOTO_ALLOW_NO_SSO and ASKTOTO_USERDATA do not bypass the
+ * wall: QA isolation only relocates userData. The only in-app bypass is ALLOW_TEMP_SSO_SKIP, the
+ * Skip for now button. Only the admin-trusted file counts: the per-user managed-config is writable
+ * by the user it is meant to wall, and the renderer can write neither.
  */
+/** Admin requireAuth or ASKTOTO_REQUIRE_AUTH. A configured tenant is decided by the caller. */
+export function orgRequireAuthBeatsSkip(): boolean {
+  if (/^(1|true|yes)$/i.test(process.env.ASKTOTO_REQUIRE_AUTH || '')) return true
+  return adminFlag('requireAuth')
+}
+
+/** Skipped seats may use the app only while the temporary switch stays on. */
+export function temporarySkipAdmits(microsoftAuth: string | undefined, enabled: boolean = ALLOW_TEMP_SSO_SKIP): boolean {
+  return enabled && microsoftAuth === 'skipped'
+}
+
 export function noSsoAccessAllowed(): boolean {
-  if (/^(1|true|yes)$/i.test(process.env.ASKTOTO_ALLOW_NO_SSO || '')) return true
   return adminFlag('allowNoSso') || !app.isPackaged
 }

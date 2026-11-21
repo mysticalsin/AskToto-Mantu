@@ -69,7 +69,7 @@ export interface ListenToggleActions {
 
 /** The one Start/Stop decision behind every control (bar, control bar, sidecar, hotkey). */
 export function runListenToggle(
-  state: { listening: boolean; stopInProgress: boolean },
+  state: { listening: boolean; stopInProgress: boolean; recordingConsent?: boolean },
   actions: ListenToggleActions
 ): void {
   const intent = resolveToggleListenIntent(state)
@@ -80,6 +80,10 @@ export function runListenToggle(
   if (intent === 'stop') {
     actions.watchdog.disarm()
     actions.endReview()
+    return
+  }
+  if (state.recordingConsent === false) {
+    actions.notify('Grant recording consent in Settings before listening or recording.')
     return
   }
   // A click on Start supersedes any earlier check; the new one arms only once the start actually runs, so an

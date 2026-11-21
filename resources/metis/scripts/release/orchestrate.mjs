@@ -46,10 +46,16 @@ function buildTool(args, options = {}) {
 
 function releasePrerequisites(platform) {
   const mac = platform === 'mac'
-  return [
-    ...(platform === 'win'
+  const skipGuard = nodeScript('scripts/check-temporary-sso-skip.mjs', [], {
+    name: 'Refuse temporary SSO skip on customer installers'
+  })
+  const windowsHost =
+    platform === 'win'
       ? [nodeScript('scripts/check-build-host.mjs', ['win'], { name: 'Check Windows build host' })]
-      : []),
+      : []
+  return [
+    ...windowsHost,
+    skipGuard,
     nodeScript('scripts/embed-operator-enroll-token.mjs', [], { name: 'Embed Operator enrolment token' }),
     ...(mac
       ? [
@@ -133,6 +139,9 @@ const releasePlans = {
     })
   ],
   mas: [
+    nodeScript('scripts/check-temporary-sso-skip.mjs', [], {
+      name: 'Refuse temporary SSO skip on customer installers'
+    }),
     nodeScript('scripts/check-ffmpeg-sidecar.mjs', ['mac', 'arm64'], { name: 'Check MAS ffmpeg sidecar' }),
     nodeScript('scripts/check-sherpa-platform.mjs', ['mac', 'arm64'], { name: 'Check MAS Sherpa' }),
     nodeScript('scripts/provision-electron-dist.mjs', ['--platform=mas', 'arm64'], {
@@ -168,6 +177,9 @@ const releasePlans = {
     })
   ],
   'win-store': [
+    nodeScript('scripts/check-temporary-sso-skip.mjs', [], {
+      name: 'Refuse temporary SSO skip on customer installers'
+    }),
     nodeScript('scripts/check-ffmpeg-sidecar.mjs', ['win'], { name: 'Check Windows ffmpeg sidecar' }),
     nodeScript('scripts/check-sherpa-platform.mjs', ['win'], { name: 'Check Windows Sherpa' }),
     nodeScript('scripts/check-release-secrets.mjs', ['win-store'], { name: 'Check Windows Store release secrets' }),
