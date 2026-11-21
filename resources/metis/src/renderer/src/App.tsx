@@ -277,7 +277,7 @@ export function App(): JSX.Element {
   const windowDrag = useWindowDrag(onWindowDragStart, { noTouch: true })
 
   const {
-    settings,
+    settings: loadedSettings,
     bootError: settingsBootError,
     patch,
     saveKey,
@@ -286,6 +286,7 @@ export function App(): JSX.Element {
     testKey,
     refresh
   } = useSettings()
+  let settings = loadedSettings
   const latestSettingsRef = useRef(settings)
   latestSettingsRef.current = settings
   const [commandState, setCommandState] = useState<MetisCommandState>({ proposalId: null })
@@ -2182,8 +2183,9 @@ export function App(): JSX.Element {
     (rescueExisting = true, acceptedCloudConsent?: CloudSpeechConsentAcknowledgement, afterStart?: () => void) => {
       // PLAN.md P2.2b #2: Listen is Operator-gated, checked synchronously against the synced `settings` (no IPC
       // round trip, MQA-285): a refused seat never touches the mic; an unconfigured Operator is not gated.
-      const activeSettings = settingsLiveRef.current ?? settings
-      const refusal = listenOperatorGateNotice(activeSettings ?? {})
+      // Re-read at call time so a consent release does not replay the snapshot from the request.
+      settings = settingsLiveRef.current ?? settings
+      const refusal = listenOperatorGateNotice(settings ?? {})
       if (refusal) {
         setOperatorGateNotice(refusal)
         return
@@ -2193,8 +2195,8 @@ export function App(): JSX.Element {
         captureWaitsForConsent({
           acknowledged: false,
           nowMs: Date.now(),
-          lastReminderAt: activeSettings?.lastConsentReminderAt ?? 0,
-          requireIndicator: activeSettings?.requireConsentIndicator ?? false
+          lastReminderAt: settings?.lastConsentReminderAt ?? 0,
+          requireIndicator: settings?.requireConsentIndicator ?? false
         })
       ) {
         consentReleaseRef.current = () => {
@@ -2209,9 +2211,8 @@ export function App(): JSX.Element {
         return
       }
       consentAckRef.current = false
-      const source = activeSettings?.audioSource ?? 'both'
-      if (!cloudConsentFlow.authorizeSettingsStart(activeSettings, rescueExisting, acceptedCloudConsent, afterStart))
-        return
+      const source = settings?.audioSource ?? 'both'
+      if (!cloudConsentFlow.authorizeSettingsStart(settings, rescueExisting, acceptedCloudConsent, afterStart)) return
       if (listen.listening && stopInProgress(meetingSessionRef.current)) {
         // Starting now would abort the drain and drop its tail. One rule for every caller: join the drain, save the
         // meeting being left with its drained lines (unless a reset or quit hand-off already saves it), start once.
@@ -2273,15 +2274,15 @@ export function App(): JSX.Element {
       // A new meeting always starts the LIVE transcript panel from the persisted default — this only seeds
       // the ephemeral per-session state (transcriptShown), it never writes back to settings.showLiveTranscript
       // (see that state's own comment for why: it's a saved preference, not per-session state).
-      setTranscriptShown(activeSettings?.showLiveTranscript ?? false)
-      if (activeSettings?.playListenChime ?? true) playListenChime()
+      setTranscriptShown(settings?.showLiveTranscript ?? false)
+      if (settings?.playListenChime ?? true) playListenChime()
       {
-        const engine = resolveListenEngine(activeSettings)
+        const engine = resolveListenEngine(settings)
         void listen.start(
           source,
-          activeSettings?.asrQuality ?? 'best',
+          settings?.asrQuality ?? 'best',
           engine,
-          activeSettings?.asrLanguage ?? 'auto',
+          settings?.asrLanguage ?? 'auto',
           meetingStartRef.current,
           acceptedCloudConsent
         )
