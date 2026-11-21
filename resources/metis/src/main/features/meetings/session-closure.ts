@@ -1,6 +1,7 @@
 import type { OwnerSessionRevokeReason } from '@shared/contracts/owner-session'
 import type { InputSessionStopReason } from '@shared/input-session'
 import type { OwnerSessionAuthority } from '../../lifecycle/owner-session-authority'
+import { endDeferredSession } from '../session-context/deferred-quiet-card'
 import type { TranscriptRevisionStore } from './transcript-revision-store'
 
 /** Structural subset of Electron WebContents needed to observe renderer resets (keeps electron out of this module). */
@@ -45,6 +46,7 @@ export function bindMeetingEndClosure(
 ): () => void {
   return onFinalizing((startedAt) => {
     try {
+      endDeferredSession(`meeting-${startedAt}`)
       store.close(startedAt, 'user-stop')
     } catch {
       // closure is best effort and never blocks the seal

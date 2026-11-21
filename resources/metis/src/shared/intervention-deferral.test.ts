@@ -45,7 +45,8 @@ const events: DeferralEvent[] = [
   { type: 'trigger', trigger: question('new'), budgetOk: true, quiet: true, screenSharing: false },
   { type: 'trigger', trigger: question('new'), budgetOk: true, quiet: false, screenSharing: false },
   { type: 'trigger', trigger: question('new'), budgetOk: true, quiet: false, screenSharing: true },
-  { type: 'trigger', trigger: question('new'), budgetOk: false, quiet: false, screenSharing: false }
+  { type: 'trigger', trigger: question('new'), budgetOk: false, quiet: false, screenSharing: false },
+  { type: 'session-end' }
 ]
 
 describe('intervention deferral table', () => {
@@ -227,6 +228,10 @@ describe('intervention deferral property', () => {
         if (state.screenSharing) {
           expect(state.name).not.toBe('shown')
           expect(next.admit).not.toBe('run')
+        }
+        if (event.type === 'session-end') {
+          expect(state.screenSharing).toBe(false)
+          expect(state.trigger).toBeNull()
         }
         if (before.name === 'deferred' && before.trigger) {
           const keeps =
