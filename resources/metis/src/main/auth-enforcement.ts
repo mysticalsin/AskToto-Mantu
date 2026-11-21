@@ -35,6 +35,14 @@ export function authEnforced(): boolean {
  * counts: the per-user managed-config is writable by the user it is meant to wall, and the renderer can
  * write neither.
  */
+/** TEMPORARY per Tony t826u, must be removed before release. */
+export const ALLOW_TEMP_SSO_SKIP = true
+
+/** Skipped seats may use the app only while the temporary switch stays on. */
+export function temporarySkipAdmits(microsoftAuth: string | undefined): boolean {
+  return ALLOW_TEMP_SSO_SKIP && microsoftAuth === 'skipped'
+}
+
 export function noSsoAccessAllowed(): boolean {
   if (/^(1|true|yes)$/i.test(process.env.ASKTOTO_ALLOW_NO_SSO || '')) return true
   return adminFlag('allowNoSso') || !app.isPackaged

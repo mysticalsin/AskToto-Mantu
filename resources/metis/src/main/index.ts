@@ -777,6 +777,7 @@ import {
   completeSpeechAuthProfileReset,
   ssoBootstrapAllowed
 } from './auth'
+import { applyTemporarySsoSkip } from './temporary-sso-skip'
 import { calendarToday } from './calendar'
 import { createMeetingAlert } from './calendar/meeting-alert'
 import { createRendererCrashThrottle, pruneCrashLogs } from './crash-log-prune'
@@ -6937,11 +6938,7 @@ function registerIpc(): void {
   })
   ipcMain.handle(IPC.authSkip, async (e, name: unknown) => {
     assertMainWindow(e)
-    const trimmed = typeof name === 'string' ? name.trim() : ''
-    if (!trimmed) return { ok: false, error: 'Name is required.' }
-    const current = getSettings()
-    setSettings({ microsoftAuth: 'skipped', profile: { ...current.profile, name: trimmed } })
-    return { ok: true }
+    return applyTemporarySsoSkip(name)
   })
   // --- Calendar ---
   ipcMain.handle(IPC.timeSavedRead, (e) => {

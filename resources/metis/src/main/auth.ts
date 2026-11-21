@@ -10,7 +10,7 @@ import { auditLog, mainLog, setAuditActor } from './logger'
 import { useFileBackend, encryptSecret, decryptSecret } from './secrets'
 import { EMPTY_TOKEN_CACHE, tokenCacheHasEntries } from './auth-token-cache'
 import { adminManagedConfigPath, readTrustedAdminManaged } from './win-security'
-import { authEnforced, noSsoAccessAllowed } from './auth-enforcement'
+import { authEnforced, noSsoAccessAllowed, temporarySkipAdmits } from './auth-enforcement'
 import {
   azureFromManagedContent,
   leaseEnforced,
@@ -646,13 +646,12 @@ export function authStatus(): AuthStatus {
   }
 }
 
-/** Main-process trust gate; sticky configuration survives Settings edits and clears only on sign-out. */
+/** Main-process trust gate. A temporary SSO skip is admitted until that switch is removed. */
 export function requireAuth(): boolean {
+  if (temporarySkipAdmits(getSettings().microsoftAuth)) return true
   const s = authStatus()
-  if (authEnforced()) return s.signedIn
-  if (isStickyConfigured()) return s.signedIn
-  if (!s.configured) return noSsoAccessAllowed() || s.signedIn
-  return s.signedIn
+  if (authEnforced() || isStickyConfigured() || s.configured) return s.signedIn
+  return noSsoAccessAllowed() || s.signedIn
 }
 /** Main-owned auth identity generation. It advances whenever the authenticated session is saved or cleared. */
 export const authSessionGeneration = (): number => speechAuthSessionEpoch
