@@ -93,6 +93,26 @@ describe('G68 quiet output policy', () => {
     expect(deliver).toHaveBeenCalledOnce()
   })
 
+  it('releases a card when the call ends and the only share reading is unknown', () => {
+    const unknown = { available: false, state: 'unknown' as const }
+    expect(screenShareActive(unknown)).toBe(false)
+    expect(screenShareActive({ available: true, state: 'sharing' })).toBe(true)
+    expect(evaluateQuietPolicy(input({ inCall: false, screenShare: unknown })).autoAnswerCard).toBe('allow')
+    expect(evaluateQuietPolicy(input({ inCall: false, screenShare: unknown })).toast).toBe('allow')
+    expect(evaluateQuietPolicy(input({ inCall: true, screenShare: unknown })).autoAnswerCard).toBe('defer')
+    expect(
+      evaluateQuietPolicy(input({ inCall: true, screenShare: { available: true, state: 'sharing' } })).toast
+    ).toBe('defer')
+    expect(quietCardSignals(input({ inCall: false, screenShare: unknown }))).toEqual({
+      quiet: false,
+      screenSharing: false
+    })
+    expect(quietCardSignals(input({ inCall: false, screenShare: { available: true, state: 'sharing' } }))).toEqual({
+      quiet: true,
+      screenSharing: true
+    })
+  })
+
   it('keeps a held card from re-showing when the share signal is unknown', () => {
     const unknown = { available: false, state: 'unknown' as const }
     expect(screenShareActive(unknown)).toBe(true)

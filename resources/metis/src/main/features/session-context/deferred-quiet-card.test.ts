@@ -6,6 +6,7 @@ import { applyAskContext, createAskContextGate } from './ask-context'
 import { createAskTurns } from './ask-turn'
 import {
   clearDeferredQuietCard,
+  endDeferredSession,
   noteQuietSignals,
   queueDeferredTrigger,
   readDeferralState
@@ -206,6 +207,60 @@ describe('deferred automatic card context', () => {
     expect(apply(`Before ${TRANSCRIPT_SLOT} after`, 'Use the queued draft')).toBe('Use the queued draft')
     expect(apply('Keep this prompt', 'Other draft')).toBe('Keep this prompt')
     expect(apply('', '   ')).not.toBe('   ')
+  })
+
+  it('a call ending releases the held question even while a share is known', () => {
+    clearDeferredQuietCard()
+    queueDeferredTrigger({
+      prompt: 'Draft',
+      transcript: 'OLD transcript',
+      kind: 'question',
+      sessionId: 'meeting-1'
+    })
+    noteQuietSignals({ quiet: true, screenSharing: true })
+    endDeferredSession('meeting-1')
+    expect(readDeferralState().name).toBe('released')
+    expect(readDeferralState().screenSharing).toBe(false)
+    const suggest = replay('suggest', '', askContext('conversation', { field: true }))
+    applyAskContext(
+      suggest,
+      { registry: { acquire: () => null }, frame: { processId: 1, routingId: 1 }, redact: false },
+      createAskContextGate()
+    )
+    expect(suggest.transcript).toBe('OLD transcript')
+  })
+
+  it('the next quiet-end does not replay a question after its session ended', () => {
+    clearDeferredQuietCard()
+    queueDeferredTrigger({
+      prompt: 'Draft',
+      transcript: 'OLD transcript',
+      kind: 'question',
+      sessionId: 'meeting-1'
+    })
+    noteQuietSignals({ quiet: false, screenSharing: false })
+    endDeferredSession('meeting-1')
+    noteQuietSignals({ quiet: true, screenSharing: false })
+    noteQuietSignals({ quiet: false, screenSharing: false })
+    const again = replay('suggest', '', askContext('conversation', { field: true }))
+    applyAskContext(
+      again,
+      { registry: { acquire: () => null }, frame: { processId: 1, routingId: 1 }, redact: false },
+      createAskContextGate()
+    )
+    expect(again.transcript ?? '').not.toContain('OLD transcript')
+  })
+
+  it('ending a different session leaves the held question in place', () => {
+    clearDeferredQuietCard()
+    queueDeferredTrigger({
+      prompt: 'Draft',
+      transcript: 'OLD transcript',
+      kind: 'question',
+      sessionId: 'meeting-1'
+    })
+    endDeferredSession('meeting-2')
+    expect(readDeferralState().trigger?.transcript).toBe('OLD transcript')
   })
 
   it('a dropped card is not replayed later', async () => {

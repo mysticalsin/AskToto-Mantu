@@ -137,6 +137,25 @@ describe('intervention deferral table', () => {
     expect(shown.state.trigger).toEqual(question('budget'))
   })
 
+  it('session end releases a deferred question while sharing is known, then forgets the transcript', () => {
+    const held = stepDeferral(initialDeferral(), {
+      type: 'trigger',
+      trigger: question('budget'),
+      budgetOk: true,
+      quiet: true,
+      screenSharing: true
+    }).state
+    const ended = stepDeferral(held, { type: 'session-end' } as DeferralEvent)
+    expect(ended.state.screenSharing).toBe(false)
+    expect(ended.state.name).toBe('released')
+    expect(ended.admit).toBe('run')
+    expect(ended.state.trigger).toBeNull()
+    const again = stepDeferral(ended.state, { type: 'quiet-start', screenSharing: true })
+    const replay = stepDeferral(again.state, { type: 'quiet-end', screenSharing: false })
+    expect(replay.state.trigger).toBeNull()
+    expect(replay.admit).not.toBe('run')
+  })
+
   it('quiet-end while sharing returns a released question to deferred', () => {
     const released = at('released', { trigger: question('budget'), screenSharing: false })
     const back = stepDeferral(released, { type: 'quiet-end', screenSharing: true })
