@@ -33,6 +33,9 @@
   /* The single warning amber: every warning surface (badges, banners, BrainView 'mixed' state) reads this
      token with no inline fallback, so the palette cannot drift. */
   --color-warn: #fac775;
+  --color-coach-ink: #f7f4ff;
+  --color-coach-ink-on-light: #1c1428;
+  --color-coach-live: #c4b5fd;
 
   /* Glass surfaces — neutral dark gray with a faint Mantu-purple undertone (desaturated so the bar reads
      clearly over any desktop), still translucent but opaque enough to stay legible. Accents stay purple.

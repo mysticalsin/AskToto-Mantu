@@ -788,16 +788,16 @@ describe('RE-K01: right-edge keyboard and IME in Chromium (D4, D10, D11)', () =>
     // The summon arrives while parked: the drawer is hidden, so nothing focuses yet.
     expect(await setDock({ focusSignal: 1 })).toBe(false)
     // The reveal commit focuses synchronously.
-    expect(await setDock({ open: true })).toBe(false)
+    expect(await setDock({ open: true })).toBe(true)
     await blur()
-    expect(await setDock({ focusSignal: 2 })).toBe(false)
+    expect(await setDock({ focusSignal: 2 })).toBe(true)
   })
 
   it('D4: a click on the parked rail tab is an explicit open and focuses the composer', async () => {
     await setDock({ open: false })
     await blur()
     await page.getByRole('button', { name: 'Open Métis' }).click()
-    expect(await composerFocused()).toBe(false)
+    expect(await composerFocused()).toBe(true)
   })
 
   it('D10: the dock has no ask field; Enter still sends from the top bar', async () => {

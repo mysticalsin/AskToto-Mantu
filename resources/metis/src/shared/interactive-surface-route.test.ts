@@ -101,6 +101,11 @@ describe('interactive route table', () => {
     expect(cliFailureKind('spawn ENOENT')).toBe('missing')
     expect(cliFailureKind('exit status 1')).toBe('exit')
     expect(cliFailureKind('network blip')).toBeNull()
+    expect(cliFailureKind('400 Bad Request')).toBeNull()
+    expect(cliFailureKind('401 Unauthorized')).toBe('exit')
+    expect(cliFailureKind('429 Too Many Requests')).toBe('rate-limit')
+    expect(cliFailureKind('500 Internal Server Error')).toBe('exit')
+    expect(cliFailureKind('1401 extra')).toBeNull()
   })
 
   it('does not skip cases', () => {

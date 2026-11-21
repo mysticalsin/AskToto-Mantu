@@ -92,7 +92,10 @@ function surfaceInput(s: AskPlanInput['settings'], req: AskPlanInput['req'], tie
 }
 
 /** One CLI failure retries the same tier on the API or the company provider. */
-export function retrySurfaceAfterCli(input: InteractiveRouteInput | null, message: string): InteractiveRoute | null {
+export function retrySurfaceAfterCli(
+  input: InteractiveRouteInput | null,
+  message: string
+): Extract<InteractiveRoute, { ok: true }> | null {
   if (!input) return null
   const failure = cliFailureKind(message)
   if (!failure) return null

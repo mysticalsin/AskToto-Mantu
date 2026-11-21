@@ -53,5 +53,6 @@ describe('interactive surface order and Opus refusal', () => {
   it('does not select an Opus id for Dust', () => {
     expect(holdTierClass('dust', 'base', 'agent_a', 'claude-opus-4-8')).not.toMatch(/opus/i)
     expect(holdTierClass('dust', 'think', 'claude-opus-4-8', 'claude-opus-4-8')).not.toMatch(/opus/i)
+    expect(holdTierClass('dust', 'base', 'purpose', 'purpose')).toBe('purpose')
   })
 })

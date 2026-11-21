@@ -270,6 +270,8 @@ export type AuditEvent =
   | 'provider.failed'
   | 'provider.retry'
   | 'provider.failover'
+  // Coach and top bar route. Provider, model, and tier only.
+  | 'ask.route'
   | 'provider.blocked'
   | 'net.proxy'
   // Managed egressAllowlist (net/egress-guard.ts): policy armed at boot, and each host it refused (once

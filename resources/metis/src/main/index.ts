@@ -975,6 +975,7 @@ import {
   requiresUserBaseUrl,
   resolveModelTier,
   applyInteractiveGuardrail,
+  holdTierClass,
   reasoningEffortFor,
   type ProviderId,
   type ProviderDef
@@ -7799,7 +7800,7 @@ function registerIpc(): void {
           : provider === 'local'
             ? s.localLlm.modelId
             : req.agentOverride && provider === 'dust'
-              ? req.agentOverride
+              ? holdTierClass(provider, tier, req.agentOverride, req.agentOverride)
               : resolveModelTier(provider, s.providerModels, s.providerModelsThinking, tier, s.providerModelsDeep)
         if (!route.lockedModel && viaOperator && provider === 'cloudflare') {
           model = portalFundedCloudflareModel(tier)
@@ -7813,7 +7814,7 @@ function registerIpc(): void {
         // model for a provider it governs (cloud API providers only — CLI kind and 'local' pass through
         // unchanged, see narrowAllowedForCapability above for why).
         if (def.kind !== 'cli' && provider !== 'local') {
-          model = resolveManagedModel(s, 'askChat', provider, model)
+          model = holdTierClass(provider, tier, model, resolveManagedModel(s, 'askChat', provider, model), viaOperator)
         }
         // Dust interactive speed pin: think/deep Dust AGENTS run server-side orchestration before their
         // first token (measured 6.6-28.3s TTFT vs ~2.6s for the base agent) — unusable mid-conversation.

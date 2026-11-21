@@ -54,6 +54,8 @@ export function cliFailureKind(message: string): CliFailure | null {
   if (text.includes('not logged') || text.includes('signed out') || text.includes('no longer signed')) return 'logged-out'
   if (text.includes('not found') || text.includes('not installed') || text.includes('enoent')) return 'missing'
   if (text.includes('exit') || text.includes('non-zero')) return 'exit'
+  if (/\b429\b/.test(text)) return 'rate-limit'
+  if (/\b401\b/.test(text) || /\b500\b/.test(text)) return 'exit'
   return null
 }
 
@@ -65,42 +67,26 @@ function family(heavier: boolean, path: SurfacePath): string {
 
 /**
  * One pure decision for the coach and the top bar.
- * CLI seat: Haiku or Sonnet through the CLI.
- * CLI failure: same tier on an Anthropic key, else the company provider.
- * No CLI: the company provider, including default Cloudflare.
+ * CLI when it is up. Then a saved Anthropic key. Then the company provider.
  * Nothing available: an error, and the caller sends nothing.
  */
 export function interactiveSurfaceModel(input: InteractiveRouteInput = {}): InteractiveRoute {
   const heavier = heavierTask(input)
   const tier: SurfaceTier = heavier ? 'heavier' : 'regular'
-  const cliUp = input.cliConnected === true && !input.cliFailure
-  if (cliUp) {
+  if (input.cliConnected === true && !input.cliFailure) {
     return { ok: true, route: 'cli', provider: 'claude-cli', model: family(heavier, 'cli'), tier }
   }
-  const anthropic = input.hasAnthropicKey === true
-  const company = input.companyProvider && input.companyModels ? input.companyProvider : null
-  if (input.cliConnected === true && input.cliFailure) {
-    if (anthropic) return { ok: true, route: 'anthropic', provider: 'anthropic', model: family(heavier, 'anthropic'), tier }
-    if (company && input.companyModels) {
-      return {
-        ok: true,
-        route: 'company',
-        provider: company,
-        model: heavier ? input.companyModels.heavier : input.companyModels.regular,
-        tier
-      }
-    }
-    return NONE
+  if (input.hasAnthropicKey === true) {
+    return { ok: true, route: 'anthropic', provider: 'anthropic', model: family(heavier, 'anthropic'), tier }
   }
-  if (company && input.companyModels) {
+  if (input.companyProvider && input.companyModels) {
     return {
       ok: true,
       route: 'company',
-      provider: company,
+      provider: input.companyProvider,
       model: heavier ? input.companyModels.heavier : input.companyModels.regular,
       tier
     }
   }
-  if (anthropic) return { ok: true, route: 'anthropic', provider: 'anthropic', model: family(heavier, 'anthropic'), tier }
   return NONE
 }

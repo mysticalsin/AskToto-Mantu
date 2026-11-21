@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
+import React, { useRef, useState, type ReactNode, type Ref } from 'react'
 import { ArrowUp, AudioLines, ChevronRight, LoaderCircle, Pause, Play, ScrollText, Square } from 'lucide-react'
 import type { MetisCommandState } from '@shared/ipc'
 import { RIGHT_EDGE_DRAWER_WIDTH, RIGHT_EDGE_TAB_WIDTH } from '@shared/right-edge-geometry'
@@ -343,14 +343,24 @@ export function RightEdgeSidecar({
   const coachMode = mode ?? (open ? 'pinned' : 'peek')
   const pendingCancel = usePendingCommandCancel(commandState)
   const coachRef = useRef<HTMLElement>(null)
+  const returnFocusRef = useRef<HTMLElement | null>(null)
   // D4: an explicit open (a summon bumps focusSignal; a click on the rail tab) focuses the coach in the
   // commit that opens the drawer, never a frame later. A hover reveal opens it without moving focus.
   const focusedSignalRef = useRef(focusSignal)
   const tabOpenRef = useRef(false)
-  useLayoutEffect(() => {
-    if (!open || (focusedSignalRef.current === focusSignal && !tabOpenRef.current)) return
+  React.useLayoutEffect(() => {
+    if (!open) {
+      const back = returnFocusRef.current
+      returnFocusRef.current = null
+      if (back?.isConnected) back.focus()
+      return
+    }
+    if (focusedSignalRef.current === focusSignal && !tabOpenRef.current) return
     focusedSignalRef.current = focusSignal
     tabOpenRef.current = false
+    const from = document.activeElement
+    if (from instanceof HTMLElement && from !== coachRef.current) returnFocusRef.current = from
+    coachRef.current?.focus()
   }, [open, focusSignal])
 
   const cancelPendingCommand = pendingCancel.cancel
@@ -571,6 +581,16 @@ export function RightEdgeSidecar({
                 <p>A shorter next step lands after this one.</p>
               </article>
             </div>
+            <div data-coach-consent-stay data-coach-hit className="coach-consent-stay">
+              <span className="coach-live-dot" data-coach-live />
+              <p data-re-privacy="consent">Recording consent stays visible while coaching is on.</p>
+              <p data-route-model={modelLine}>{modelLine}</p>
+              {fallbackNote ? (
+                <p data-coach-fallback role="status">
+                  {fallbackNote}
+                </p>
+              ) : null}
+            </div>
             <footer className="coach-edge-foot">
               <button type="button" onClick={onPin} disabled={!onPin}>
                 Pin
@@ -582,16 +602,6 @@ export function RightEdgeSidecar({
           </section>
         </div>
       </aside>
-      <div data-coach-consent-stay data-coach-hit className="coach-consent-stay">
-        <span className="coach-live-dot" data-coach-live />
-        <p data-re-privacy="consent">Recording consent stays visible while coaching is on.</p>
-        <p data-route-model={modelLine}>{modelLine}</p>
-        {fallbackNote ? (
-          <p data-coach-fallback role="status">
-            {fallbackNote}
-          </p>
-        ) : null}
-      </div>
     </div>
   )
 }
