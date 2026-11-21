@@ -2,10 +2,10 @@ import { createHash } from 'node:crypto'
 import { readdir, readFile, lstat } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
 
+import { PACKAGE_INVENTORY_MAX_BYTES, PACKAGE_INVENTORY_MAX_FILES } from '../../src/shared/package-inventory-bounds.mjs'
+
 const HEX_SHA256 = /^[a-f0-9]{64}$/
-/** Keep this equal to PACKAGE_INVENTORY_MAX_FILES in package-contract.ts. The runtime rejects a larger document. */
-export const PACKAGE_INVENTORY_MAX_FILES = 8192
-export const PACKAGE_INVENTORY_MAX_BYTES = 2 * 1024 * 1024
+export { PACKAGE_INVENTORY_MAX_BYTES, PACKAGE_INVENTORY_MAX_FILES }
 
 export function packageInventoryPayload(inventory) {
   return {

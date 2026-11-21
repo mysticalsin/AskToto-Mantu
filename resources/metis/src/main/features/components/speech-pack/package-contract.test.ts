@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto'
-import { link, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, link, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { shouldArmAutoBackup } from './auto-backup'
+import { packageResourceRejected } from './package-resource-guard'
 import {
   createPackageRuntimeContractProvider,
   readPackageRuntimeContract,
@@ -79,6 +80,33 @@ describe('readPackageRuntimeContract', () => {
         electronVersion: '43.8.3'
       })
     ).resolves.toMatchObject({ status: 'legacy-full', profile: 'full', inventory: null })
+  })
+
+  const contractOptions = (root: string) => ({
+    resourcesRoot: root,
+    compiledProfile: 'lean' as const,
+    appVersion: '2.1.0',
+    platform: 'darwin' as const,
+    arch: 'arm64' as const,
+    electronVersion: '43.8.3'
+  })
+
+  it('rejects a symlinked profile, a world-writable file, and a mismatched owner', async () => {
+    const linked = await fixture()
+    const realProfile = join(linked, 'speech-pack-profile.json')
+    const moved = join(linked, 'speech-pack-profile.real')
+    await writeFile(moved, await readFile(realProfile))
+    await rm(realProfile)
+    await symlink(moved, realProfile)
+    await expect(readPackageRuntimeContract(contractOptions(linked))).resolves.toMatchObject({ status: 'invalid' })
+
+    const writable = await fixture()
+    await chmod(join(writable, 'speech-pack-profile.json'), 0o666)
+    await expect(readPackageRuntimeContract(contractOptions(writable))).resolves.toMatchObject({ status: 'invalid' })
+
+    expect(packageResourceRejected({ uid: 5, mode: 0o644 }, 1)).toBe(true)
+    expect(packageResourceRejected({ uid: 1, mode: 0o666 }, 1)).toBe(true)
+    expect(packageResourceRejected({ uid: 1, mode: 0o644 }, 1)).toBe(false)
   })
 
   it('verifies a lean inventory after an extra hard link, which is what lets the speech backup arm', async () => {

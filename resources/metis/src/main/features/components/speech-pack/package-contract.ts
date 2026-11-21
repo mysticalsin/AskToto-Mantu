@@ -4,6 +4,13 @@ import { lstat, open } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { SpeechPackBuildProfile } from './profile'
 import { readSpeechPackProfile } from './profile'
+import { packageResourceRejected } from './package-resource-guard'
+import {
+  PACKAGE_INVENTORY_MAX_BYTES,
+  PACKAGE_INVENTORY_MAX_FILES
+} from '../../../../shared/package-inventory-bounds.mjs'
+
+export { PACKAGE_INVENTORY_MAX_BYTES, PACKAGE_INVENTORY_MAX_FILES }
 
 export interface PackageInventoryCoreFile {
   readonly path: string
@@ -51,8 +58,6 @@ const INVENTORY_FILE = 'package-inventory.json'
  * inventory before any byte was checked, and `@` was not a legal path character.
  * The packager uses the same ceiling and refuses to emit a document this verifier cannot read.
  */
-export const PACKAGE_INVENTORY_MAX_BYTES = 2 * 1024 * 1024
-export const PACKAGE_INVENTORY_MAX_FILES = 8192
 const MAX_INVENTORY_BYTES = PACKAGE_INVENTORY_MAX_BYTES
 const MAX_INVENTORY_FILES = PACKAGE_INVENTORY_MAX_FILES
 const HASH = /^[0-9a-f]{64}$/
@@ -63,21 +68,28 @@ function invalid(reason: Extract<PackageRuntimeContract, { status: 'invalid' }>[
   return { status: 'invalid', reason, profile: null, inventory: null }
 }
 
-async function readBoundedFile(path: string, maxBytes: number): Promise<Buffer | null> {
+async function readBoundedFile(path: string, maxBytes: number, bundleUid: number): Promise<Buffer | null> {
   let handle: Awaited<ReturnType<typeof open>> | undefined
   try {
     const before = await lstat(path)
-    // nlink may be greater than 1 after an ad-hoc codesign pass adds a link. The inode checks below
-    // still reject a file that is replaced while it is read. A symlink stays rejected.
-    if (!before.isFile() || before.isSymbolicLink() || before.nlink < 1 || before.size > maxBytes) return null
+    // An ad-hoc codesign pass may add a hard link. Reject a symlink, a foreign owner, and a
+    // group- or world-writable file. The inode and size are checked again after the read.
+    if (
+      !before.isFile() ||
+      before.isSymbolicLink() ||
+      packageResourceRejected(before, bundleUid) ||
+      before.size > maxBytes
+    )
+      return null
     handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
     const opened = await handle.stat()
     if (
       !opened.isFile() ||
-      opened.nlink < 1 ||
+      packageResourceRejected(opened, bundleUid) ||
       opened.size > maxBytes ||
       opened.dev !== before.dev ||
-      opened.ino !== before.ino
+      opened.ino !== before.ino ||
+      opened.size !== before.size
     )
       return null
     const bytes = Buffer.alloc(maxBytes + 1)
@@ -91,6 +103,7 @@ async function readBoundedFile(path: string, maxBytes: number): Promise<Buffer |
     const after = await handle.stat()
     const pathAfter = await lstat(path)
     if (
+      packageResourceRejected(pathAfter, bundleUid) ||
       after.dev !== opened.dev ||
       after.ino !== opened.ino ||
       after.size !== opened.size ||
@@ -209,6 +222,12 @@ export async function readPackageRuntimeContract(
   if (!profileExists && !inventoryExists && options.compiledProfile === 'full') {
     return { status: 'legacy-full', profile: 'full', inventory: null }
   }
+  let bundleUid: number
+  try {
+    bundleUid = (await lstat(options.resourcesRoot)).uid
+  } catch {
+    return invalid('profile-invalid')
+  }
   if (!profileExists) return invalid(options.compiledProfile === 'lean' ? 'inventory-missing' : 'profile-invalid')
 
   const profileRead = await readSpeechPackProfile(options.resourcesRoot, true)
@@ -223,7 +242,7 @@ export async function readPackageRuntimeContract(
       : invalid('inventory-missing')
   }
 
-  const bytes = await readBoundedFile(inventoryPath, MAX_INVENTORY_BYTES)
+  const bytes = await readBoundedFile(inventoryPath, MAX_INVENTORY_BYTES, bundleUid)
   if (!bytes) return invalid('inventory-invalid')
   let parsed: unknown
   try {
@@ -243,7 +262,7 @@ export async function readPackageRuntimeContract(
 
   // The inventory is only useful when its authoritative profile marker is the exact recorded file.
   // This keeps a forged or replaced marker from turning a valid package inventory into another profile.
-  const profileBytes = await readBoundedFile(profilePath, 128)
+  const profileBytes = await readBoundedFile(profilePath, 128, bundleUid)
   const profileEntry = inventory.coreFiles.find((item) => item.path === PROFILE_FILE)
   if (
     !profileBytes ||
