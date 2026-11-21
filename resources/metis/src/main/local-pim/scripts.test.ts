@@ -19,8 +19,6 @@ const production = readdirSync(dir)
   .join('\n')
 
 const forbidden = [
-  'do shell script',
-  'Invoke-Expression',
   'tccutil',
   'TCC.db',
   'Group Containers',
@@ -37,6 +35,9 @@ const forbidden = [
 
 describe('local PIM scripts stay on the supported read-only interfaces', () => {
   it('does not mention a database, a token store, or a write', () => {
+    expect(production).not.toMatch(/\bdo\s+shell\s+script\b/i)
+    expect(production).not.toMatch(/\brun\s+script\b/i)
+    expect(production).not.toMatch(/\binvoke-expression\b/i)
     for (const phrase of forbidden) expect(production, phrase).not.toContain(phrase)
     expect(production).not.toContain('.Save')
     expect(production).not.toContain('.Delete')

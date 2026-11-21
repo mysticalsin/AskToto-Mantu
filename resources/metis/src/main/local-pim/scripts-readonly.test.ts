@@ -4,10 +4,11 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import * as scripts from './scripts'
 import { MAC_OUTLOOK_PROBE_SCRIPT, MAC_OUTLOOK_READ_SCRIPT, WIN_OUTLOOK_READ_SCRIPT } from './scripts'
+import { scriptDenyHits } from './script-deny'
 
 /** Verbs the classic Outlook dictionary is allowed to be asked for. Creating a task uses the others. */
 const MAC_OUTLOOK_VERB_ALLOWLIST = ['get', 'count', 'properties'] as const
-const MAC_OUTLOOK_FORBIDDEN = ['make', 'set', 'delete', 'save', 'send'] as const
+const MAC_OUTLOOK_FORBIDDEN = ['make', 'set', 'delete', 'save', 'send', 'move'] as const
 const WIN_OUTLOOK_PROPERTIES = [
   'Subject',
   'Start',
@@ -28,7 +29,7 @@ function words(script: string, verbs: readonly string[]): string[] {
 
 function outlookTellVerbs(script: string): string[] {
   const block = script.split('tell application "Microsoft Outlook"')[1]?.split('end tell')[0] ?? ''
-  return [...new Set([...block.matchAll(/\b(get|count|properties|make|set|delete|save|send)\b/gi)].map((m) => m[1].toLowerCase()))]
+  return [...new Set([...block.matchAll(/\b(get|count|properties|make|set|delete|save|send|move)\b/gi)].map((m) => m[1].toLowerCase()))]
 }
 
 function windowsProperties(script: string): string[] {
@@ -45,16 +46,45 @@ const EVERY_SCRIPT = Object.entries(scripts).filter(
   (entry): entry is [string, string] => entry[0].endsWith('_SCRIPT') && typeof entry[1] === 'string'
 )
 
-/** Phrases that run another program or change Outlook. Applied to every script constant, including EventKit. */
-const SCRIPT_DENY = [
-  'do shell script',
-  'run script',
-  'Invoke-Expression',
-  'System Events',
-  '.Reply',
-  '.Forward',
-  '.Copy'
-] as const
+describe('scriptDenyHits', () => {
+  it('catches Do Shell Script, run script, and Invoke-Expression in any case', () => {
+    expect(scriptDenyHits('Do Shell Script "id"')).toContain('do shell script')
+    expect(scriptDenyHits('RUN SCRIPT alias "hidden"')).toContain('run script')
+    expect(scriptDenyHits('invoke-expression $cmd')).toContain('invoke-expression')
+  })
+
+  it('applies send, delete, make, set, save, and move to JXA, PowerShell, and AppleScript', () => {
+    expect(scriptDenyHits('tell application "Calendar" to make new event')).toContain('make')
+    expect(scriptDenyHits('set theSubject to "x"')).toContain('set')
+    expect(scriptDenyHits('folder.Delete()')).toContain('delete')
+    expect(scriptDenyHits('item.Save()')).toContain('save')
+    expect(scriptDenyHits('message.Send()')).toContain('send')
+    expect(scriptDenyHits('$item.Move($folder)')).toContain('move')
+    expect(scriptDenyHits('ObjC.import("EventKit"); item.delete()')).toEqual(
+      expect.arrayContaining(['delete'])
+    )
+  })
+
+  it('does not flag get, count, or property names', () => {
+    const read = [
+      'events.count()',
+      'ev.startDate()',
+      'ev.endDate()',
+      'store.makeNewEvent()',
+      'cal.setTitle("x")',
+      'cal.source().sourceType()',
+      'authorizationStatusForEntityType',
+      'predicateForEventsWithStartDateEndDateCalendars',
+      'fetchRemindersMatchingPredicateCompletion',
+      'Get-Date',
+      'GetActiveObject',
+      'GetDefaultFolder',
+      'AllDayEvent',
+      'get {count of calendar events}'
+    ].join('\n')
+    expect(scriptDenyHits(read)).toEqual([])
+  })
+})
 
 describe('every local PIM script is read-only', () => {
   it('covers each script constant and rejects shell, run script, Invoke-Expression, and Reply, Forward, or Copy', () => {
@@ -66,10 +96,7 @@ describe('every local PIM script is read-only', () => {
     )
     expect(declared?.length).toBe(EVERY_SCRIPT.length)
     for (const [name, script] of EVERY_SCRIPT) {
-      for (const phrase of SCRIPT_DENY) expect(script, `${name} ${phrase}`).not.toContain(phrase)
-      for (const verb of ['reply', 'forward', 'copy']) {
-        expect(script, `${name} ${verb}`).not.toMatch(new RegExp(`\\b${verb}\\b`, 'i'))
-      }
+      expect(scriptDenyHits(script), name).toEqual([])
     }
   })
 })
