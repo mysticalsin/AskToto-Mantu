@@ -1,0 +1,6 @@
+{"k":"status","v":"ok"}
+{"k":"access","side":"agenda","v":"full"}
+{"k":"access","side":"tasks","v":"full"}
+{"k":"agenda","title":"Design review","start":"2026-11-21T15:00:00.000Z","end":"2026-11-21T15:30:00.000Z","allDay":false,"calendar":"Calendar","sourceKind":"other","location":""}
+{"k":"task","title":"Book the room","due":"2026-11-22T09:00:00.000Z","list":"Tasks","sourceKind":"other"}
+{"k":"end"}

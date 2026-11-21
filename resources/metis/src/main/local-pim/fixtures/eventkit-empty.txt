@@ -1,0 +1,4 @@
+{"k":"status","v":"ok"}
+{"k":"access","side":"agenda","v":"full"}
+{"k":"access","side":"tasks","v":"full"}
+{"k":"end"}
