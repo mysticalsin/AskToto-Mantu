@@ -14,6 +14,7 @@ class MiniNode {
   style: Record<string, string> = {}
   attributes = new Map<string, string>()
   className = ''
+  classList = { length: 0, add: () => undefined, remove: () => undefined, contains: () => false }
   text = ''
   private listeners = new Map<string, Set<(event: MiniEvent) => void>>()
 
@@ -25,6 +26,7 @@ class MiniNode {
   }
 
   get textContent(): string {
+    if (!this.childNodes) throw new Error(`no childNodes on ${this.nodeName}`)
     if (this.nodeType === 3) return this.text
     return this.childNodes.map((child) => child.textContent).join('')
   }
@@ -76,6 +78,10 @@ class MiniNode {
 
   hasAttribute(name: string): boolean {
     return this.attributes.has(name)
+  }
+
+  getAttributeNames(): string[] {
+    return [...this.attributes.keys()]
   }
 
   addEventListener(type: string, fn: (event: MiniEvent) => void): void {
@@ -188,6 +194,20 @@ class MiniDoc extends MiniNode {
     return node
   }
 
+  querySelector(selector: string): MiniNode | null {
+    const title = selector.includes('End meeting') ? '' : 'Start listening'
+    const want = selector.includes('Start listening') ? 'Start listening' : title
+    const find = (node: MiniNode): MiniNode | null => {
+      if (want && node.getAttribute('title') === want) return node
+      for (const child of node.childNodes) {
+        const hit = find(child)
+        if (hit) return hit
+      }
+      return null
+    }
+    return find(this)
+  }
+
   createComment(text: string): MiniNode {
     const node = new MiniNode(this, '#comment')
     node.nodeType = 8
@@ -289,5 +309,34 @@ describe('recording consent across two capture sessions', () => {
       host.query('Start capture')?.click()
     })
     expect(host.textContent).toContain('Métis is listening')
+  })
+
+  it('moves focus to Start listening before Dismiss unmounts the banner', async () => {
+    const doc = installDocument()
+    const host = doc.createElement('div')
+    doc.body.appendChild(host)
+    root = createRoot(host as unknown as Element)
+    await act(async () => {
+      root?.render(
+        createElement(
+          'div',
+          null,
+          createElement('button', { type: 'button', title: 'Start listening' }, 'Listen'),
+          createElement(RecordingConsentReminder, {
+            listening: true,
+            requested: false,
+            requireIndicator: false,
+            lastReminderAt: 0,
+            ...handlers
+          })
+        )
+      )
+    })
+    expect(host.textContent).toContain('Métis is listening')
+    await act(async () => {
+      host.query('Dismiss')?.click()
+    })
+    expect(doc.activeElement?.getAttribute('title')).toBe('Start listening')
+    expect(host.textContent).not.toContain('Métis is listening')
   })
 })
