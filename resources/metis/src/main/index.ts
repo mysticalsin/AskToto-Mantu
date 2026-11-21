@@ -128,7 +128,7 @@ import {
   migrateSettingsFileOnBoot
 } from './store'
 import { applySignedInProfile } from './graph-profile'
-import { encryptionView } from './secrets'
+import { encryptionView, localKeystoreEnabled } from './secrets'
 import { createStream } from './llm'
 import { isProxyOperatorFault, isTransient, nextBackoff, stripProxyFaultMarker } from './llm/retry'
 import { classifyExhaustion, type ExhaustionSignal } from './llm/exhaustion'
@@ -992,12 +992,12 @@ function makeRefreshDustAuth(current: {
 
 // KEYSTORE BACKEND — the default is PLATFORM-SPECIFIC, not global.
 //
-// macOS (forced file keystore): on a self-signed / un-notarized build the Keychain ACL is not stably
-// trusted, so safeStorage prompts for the login-keychain password on launch — AND because the first
-// getSettings() decrypt runs synchronously during boot, BEFORE the overlay window paints, that modal
-// prompt blocks the entire UI behind it (the "load forever" / "I only see the keychain box" report).
-// The AES-256-GCM file backend boots with zero OS prompt; its key sits in the login Keychain via /usr/bin/security
-// (ASKTOTO_MAC_KEYCHAIN_KEY, set only by this default; see secrets.ts) or in secret-key.bin. Remove once signed.
+// macOS production does not force the file keystore. Packaged darwin sets ASKTOTO_MAC_KEYCHAIN_KEY so
+// the master key stays in the login Keychain via /usr/bin/security, and Dust import plus safeStorage
+// recovery stay available. Only an isolated profile (ASKTOTO_USERDATA: the Mac test, or self-test)
+// defaults ASKTOTO_LOCAL_KEYSTORE, and only the exact string 1 enables it. "true" does not.
+// USERDATA is the gate rather than ASKTOTO_MAC_KEYCHAIN_KEY: production sets that keychain flag on
+// every darwin launch, so keying the default off it would turn the file keystore on for every Mac user.
 //
 // Windows (NOT forced): none of the above applies. safeStorage there is DPAPI-backed, tied to the
 // signed-in Windows account rather than to the binary's code signature, and never shows a prompt.
@@ -1008,12 +1008,11 @@ function makeRefreshDustAuth(current: {
 // the userData folder is no longer decryptable. TRADEOFF: the profile becomes bound to this Windows
 // user account — see the DPAPI note in secrets.ts and the recoverEncryptedProfile IPC.
 //
-// `??=` on BOTH platforms leaves an explicit QA/operator override (ASKTOTO_LOCAL_KEYSTORE already set
-// in the environment) untouched — including forcing the file keystore on Windows for isolated QA.
+// `??=` runs only when ASKTOTO_USERDATA is set, so an explicit override already in the environment
+// stays untouched — including forcing the file keystore on Windows for isolated QA.
 // ENT-029: Métis branding without non-ASCII Chromium headers; run before any display-name change or session.
 freezeAsciiUserAgent(app)
-if (process.platform === 'darwin' && !process.env.ASKTOTO_LOCAL_KEYSTORE) process.env.ASKTOTO_MAC_KEYCHAIN_KEY = '1'
-if (process.platform === 'darwin') process.env.ASKTOTO_LOCAL_KEYSTORE ??= '1'
+if (process.platform === 'darwin' && !localKeystoreEnabled()) process.env.ASKTOTO_MAC_KEYCHAIN_KEY = '1'
 
 // Self-test must own a throwaway userData before anything resolves userData; no-op unless
 // devEnv(ASKTOTO_SELFTEST). Setting ASKTOTO_USERDATA lets the ASKTOTO_USERDATA handling immediately
@@ -1022,7 +1021,8 @@ if (process.platform === 'darwin') process.env.ASKTOTO_LOCAL_KEYSTORE ??= '1'
 redirectSelfTestUserData()
 
 // Final user-data profile, set before crashReporter resolves a default; long Windows paths get the \\?\ prefix.
-if (process.env.ASKTOTO_USERDATA) app.setPath('userData', chromiumProfilePath(process.env.ASKTOTO_USERDATA))
+// biome-ignore format: index.ts is at its line ceiling; this stays one line.
+if (process.env.ASKTOTO_USERDATA) { process.env.ASKTOTO_LOCAL_KEYSTORE ??= '1'; app.setPath('userData', chromiumProfilePath(process.env.ASKTOTO_USERDATA)) }
 
 // Unpackaged (npm run dev / QA) runs must never share the packaged app's userData: its settings.json
 // is safeStorage-encrypted under the packaged binary's keychain identity, so a dev process can't

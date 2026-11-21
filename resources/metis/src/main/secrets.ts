@@ -10,7 +10,7 @@
  * BACKEND SELECTION (checked per-call so env-var overrides work mid-run in tests):
  *   FILE backend — when ANY of:
  *     • !app.isPackaged   (dev / electron-vite dev mode)
- *     • process.env.ASKTOTO_LOCAL_KEYSTORE is set
+ *     • process.env.ASKTOTO_LOCAL_KEYSTORE === '1' (no other string; see localKeystoreEnabled)
  *     • safeStorage.isEncryptionAvailable() returns false (Linux without secret-service, CI)
  *   → Per-install 32-byte key persisted to <userData>/secret-key.bin (mode 0o600).
  *   → AES-256-GCM; format: [12-byte IV][16-byte authTag][ciphertext].
@@ -121,9 +121,14 @@ let _key: Buffer | null = null
  * Evaluated per-call so env-var changes (e.g. integration tests) are respected
  * without restarting the process.
  */
+/** Only the exact value `1` enables the file keystore. `true`, `yes`, and any other string do not. */
+export function localKeystoreEnabled(): boolean {
+  return process.env.ASKTOTO_LOCAL_KEYSTORE === '1'
+}
+
 export function useFileBackend(): boolean {
   try {
-    return !app.isPackaged || !!process.env.ASKTOTO_LOCAL_KEYSTORE || !safeStorage.isEncryptionAvailable()
+    return !app.isPackaged || localKeystoreEnabled() || !safeStorage.isEncryptionAvailable()
   } catch {
     // app not ready (test environment) — default to file backend
     return true
@@ -197,18 +202,19 @@ function encryptedProfileFilesExist(dir: string): boolean {
 }
 
 /**
- * macOS login-Keychain master key (owner decision 2026-10-26). main/index.ts sets ASKTOTO_MAC_KEYCHAIN_KEY only
- * when IT chose the macOS file-keystore default; an operator or QA ASKTOTO_LOCAL_KEYSTORE keeps meaning "pure
- * file keystore" and never reaches `security`. safeStorage stays off on macOS: on an ad-hoc-signed build it
+ * macOS login-Keychain master key (owner decision 2026-10-26). Packaged darwin sets ASKTOTO_MAC_KEYCHAIN_KEY
+ * without the file keystore. An explicit ASKTOTO_LOCAL_KEYSTORE=1 ignores that inherited flag and never
+ * reaches `security`. safeStorage stays off whenever the Keychain flag is set: on an ad-hoc-signed build it
  * prompts for the login password during boot. See infra/process/mac-keychain-key.ts.
  */
+function macKeychainSelected(): boolean {
+  return process.platform === 'darwin' && app.isPackaged && process.env.ASKTOTO_MAC_KEYCHAIN_KEY === '1'
+}
+
 function macKeychainKeyMode(): boolean {
-  return (
-    process.platform === 'darwin' &&
-    app.isPackaged &&
-    process.env.ASKTOTO_LOCAL_KEYSTORE === '1' &&
-    process.env.ASKTOTO_MAC_KEYCHAIN_KEY === '1'
-  )
+  // An explicit local keystore ignores an inherited ASKTOTO_MAC_KEYCHAIN_KEY=1.
+  if (localKeystoreEnabled()) return false
+  return macKeychainSelected()
 }
 
 function keychainItem(): MasterKeyItem {
@@ -300,15 +306,16 @@ function loadKey({
   // `ASKTOTO_LOCAL_KEYSTORE` is an explicit opt-out of macOS Keychain / Windows DPAPI. It is used
   // for isolated packaged QA and recovery environments specifically so first-run settings writes
   // cannot trigger a platform credential prompt. Availability alone is not consent to use it.
-  const localKeystoreForced = !!process.env.ASKTOTO_LOCAL_KEYSTORE
+  const localKeystoreForced = localKeystoreEnabled()
   // Do not even probe Keychain when the file backend is forced. On macOS that synchronous probe can
   // display a credential dialog behind onboarding and block the first settings save before the UI can
   // explain what happened. The forced local keystore is deliberately independent of that OS service.
-  const keychainAvailable = !localKeystoreForced && isKeychainAvailable()
   // The file backend is the default for unpackaged/dev runs. Never create a Keychain-wrapped key in
   // that mode: a later test/build or a different unsigned binary must remain able to use the raw local
-  // keystore without inheriting a signature-bound credential it cannot unlock.
-  const canWrap = app.isPackaged && !localKeystoreForced && keychainAvailable
+  // keystore without inheriting a signature-bound credential it cannot unlock. The macOS `security`
+  // master key is the same kind of opt-out: a failed `security` call keeps the raw file and must not
+  // fall through into safeStorage.
+  const canWrap = app.isPackaged && !localKeystoreForced && !macKeychainSelected() && isKeychainAvailable()
 
   let item: MasterKeyItem | null = null
   let stored: Buffer | null = null
@@ -482,7 +489,7 @@ export function fileKeyState(): 'absent' | 'locked' | 'available' {
   }
   if (buf.length === 0) return encryptedProfileFilesExist(dirname(p)) ? 'locked' : 'absent'
   if (buf.length === 32) return 'available'
-  if (process.env.ASKTOTO_LOCAL_KEYSTORE || !isKeychainAvailable()) return 'locked'
+  if (localKeystoreEnabled() || !isKeychainAvailable()) return 'locked'
   try {
     return Buffer.from(safeStorage.decryptString(buf), 'base64').length === 32 ? 'available' : 'locked'
   } catch {

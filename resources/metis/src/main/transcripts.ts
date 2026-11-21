@@ -24,7 +24,7 @@ import type {
 } from '@shared/ipc'
 import { LiveMeetingStartedAtSchema } from '@shared/ipc'
 import { isSummaryOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
-import { useFileBackend } from './secrets'
+import { localKeystoreEnabled, useFileBackend } from './secrets'
 import {
   generateContentKey,
   unwrapContentKey,
@@ -365,7 +365,7 @@ async function decryptEnvelopeV2Async(buf: Buffer, allowKeychainRecovery = false
 // Shown in place of a transcript that can't be decrypted on this device (e.g. encrypted under a different
 // OS keychain/user — common when an encrypted file is OneDrive-synced to another machine). Beats a dead
 // "Open" click or a silent unhandled rejection.
-const UNDECRYPTABLE_MSG =
+export const UNDECRYPTABLE_MSG =
   "# This transcript can't be opened here\n\n" +
   "It was encrypted at rest on a different machine or user account, so this device's keychain cannot " +
   'decrypt it. Open it on the machine where it was created, or turn off at-rest encryption in Settings ' +
@@ -407,10 +407,7 @@ function tryDecodeSaved(buf: Buffer, allowKeychainRecovery = false, filePath?: s
   }
   // v1 (legacy): safeStorage-direct. Kept for full backward compatibility with existing transcripts.
   if (buf.length >= ENC_MARKER.length && buf.subarray(0, ENC_MARKER.length).equals(ENC_MARKER)) {
-    const canRecover = allowKeychainRecovery && safeStorage.isEncryptionAvailable()
-    if (process.env.ASKTOTO_LOCAL_KEYSTORE && !canRecover) {
-      return { ok: false, reason: 'keychain-wrapped transcript is unavailable while the local keystore is active' }
-    }
+    if (localKeystoreEnabled()) return { ok: false, reason: 'refused' }
     try {
       return { ok: true, text: unwrapWithKeychain(buf.subarray(ENC_MARKER.length)) }
     } catch (e) {
@@ -527,13 +524,14 @@ function trackDecryptedTemp(tmp: string): void {
  *  never set this, so they stay exactly as boot-prompt-free as commit 486227d intended. Given `bytes` (read
  *  through the storage gateway by History's Open, history-actions.ts), the file is never read here. */
 export function decryptToTemp(path: string, bytes?: Buffer): string {
-  // Read + decrypt defensively: a foreign-keychain file yields the notice instead of throwing and
-  // leaving the user with a dead "Open" click.
+  const allowKeychainRecovery = !localKeystoreEnabled()
   let content: string
   try {
-    const decoded = tryDecodeSaved(bytes ?? readFileSync(path), true, path)
+    const decoded = tryDecodeSaved(bytes ?? readFileSync(path), allowKeychainRecovery, path)
+    if (!decoded.ok && !allowKeychainRecovery) return 'refused'
     content = decoded.ok ? decoded.text : UNDECRYPTABLE_MSG
   } catch {
+    if (!allowKeychainRecovery) return 'refused'
     content = UNDECRYPTABLE_MSG
   }
   const tmp = join(
@@ -548,11 +546,14 @@ export function decryptToTemp(path: string, bytes?: Buffer): string {
 
 /** Meeting Open variant: decrypt the large ATKENC2 payload in the owned worker before writing temp. */
 export async function decryptMeetingToTempAsync(path: string, bytes: Buffer): Promise<string> {
+  const allowKeychainRecovery = !localKeystoreEnabled()
   let content: string
   try {
-    const decoded = await decodeSavedMeetingAsync(bytes, true, path)
+    const decoded = await decodeSavedMeetingAsync(bytes, allowKeychainRecovery, path)
+    if (!decoded.ok && !allowKeychainRecovery) return 'refused'
     content = decoded.ok ? decoded.text : UNDECRYPTABLE_MSG
   } catch {
+    if (!allowKeychainRecovery) return 'refused'
     content = UNDECRYPTABLE_MSG
   }
   const tmp = join(

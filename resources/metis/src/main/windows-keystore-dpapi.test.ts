@@ -102,14 +102,15 @@ describe('windows keystore — the forced local keystore is darwin-only', () => 
   // pinned via the raw source text — the same structural-proof pattern as c-main-fixes.contract.test.ts.
   const source = readSource(join(__dirname, 'index.ts'), 'utf8')
 
-  it('gates the forced local keystore on darwin instead of applying it to every platform', () => {
-    expect(source).toContain("if (process.platform === 'darwin') process.env.ASKTOTO_LOCAL_KEYSTORE ??= '1'")
+  it('defaults the local keystore only for an isolated userData profile, not every macOS launch', () => {
+    expect(source).toContain("if (process.env.ASKTOTO_USERDATA) { process.env.ASKTOTO_LOCAL_KEYSTORE ??= '1';")
+    expect(source).not.toContain("if (process.platform === 'darwin') process.env.ASKTOTO_LOCAL_KEYSTORE ??= '1'")
   })
 
   it('has no unconditional assignment left that would re-force it on Windows', () => {
     const assignments = source.match(/^.*process\.env\.ASKTOTO_LOCAL_KEYSTORE\s*(?:\?\?)?=(?!=).*$/gm) ?? []
     expect(assignments).toHaveLength(1)
-    expect(assignments[0]).toMatch(/process\.platform === 'darwin'/)
+    expect(assignments[0]).toMatch(/ASKTOTO_USERDATA/)
   })
 
   it('still honours an explicit operator/QA override on both platforms (nullish-assign, not assign)', () => {

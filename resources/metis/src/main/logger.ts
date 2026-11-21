@@ -1,3 +1,4 @@
+import './log-path'
 import log from 'electron-log'
 import type { ContractAuditEventName } from '@shared/contracts/audit-event'
 import { app } from 'electron'
@@ -25,8 +26,11 @@ const isAppMainProcess = process.type === 'browser'
 
 /** Where log files go when this code is NOT the installed app's main process (tests, node scripts). */
 const nonAppLogDir = join(tmpdir(), 'asktoto-nonapp-logs')
+const isolatedLogDir = process.env.ASKTOTO_USERDATA?.trim() ? join(process.env.ASKTOTO_USERDATA.trim(), 'logs') : ''
 
-if (!isAppMainProcess) {
+if (isolatedLogDir) {
+  log.transports.file.resolvePathFn = (): string => join(isolatedLogDir, 'main.log')
+} else if (!isAppMainProcess) {
   log.transports.file.resolvePathFn = (): string => join(nonAppLogDir, 'main.log')
 }
 
@@ -108,7 +112,11 @@ const audit = log.create({ logId: 'audit' })
 export const AUDIT_ARCHIVE_GENERATIONS = 20
 
 const auditFilePath = (): string =>
-  isAppMainProcess ? join(app.getPath('userData'), 'logs', 'audit.log') : join(nonAppLogDir, 'audit.log')
+  isolatedLogDir
+    ? join(isolatedLogDir, 'audit.log')
+    : isAppMainProcess
+      ? join(app.getPath('userData'), 'logs', 'audit.log')
+      : join(nonAppLogDir, 'audit.log')
 
 try {
   audit.transports.console.level = false
