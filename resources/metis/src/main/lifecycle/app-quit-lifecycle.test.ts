@@ -345,4 +345,50 @@ describe('app quit lifecycle', () => {
       'watch:cleanup'
     ])
   })
+
+  it('finishes quit within 3s when pack shutdown and the renderer flush never resume', async () => {
+    vi.useFakeTimers()
+    const app = new TestApp()
+    let cleaned = false
+    installAppQuitLifecycle(app, {
+      speechPackDesktop: () => ({
+        beforeQuit(event) {
+          event.preventDefault()
+        }
+      }),
+      beginInputShutdown: () => undefined,
+      quitTrace: createQuitTrace(false, () => undefined),
+      isQuitFlushDone: () => false,
+      markQuitFlushDone: () => undefined,
+      meetingFlushPending: () => true,
+      window: () => ({
+        isDestroyed: () => false,
+        webContents: { send: () => undefined }
+      }),
+      hotkeyChannel: 'hotkey',
+      speechDesktop: () => ({
+        dispose: () => new Promise(() => undefined)
+      }),
+      invalidateCloudSttOwner: () => undefined,
+      shutdownInputSessions: () => {
+        cleaned = true
+      },
+      setBootPowerSaveBlock: () => undefined,
+      endBootWatch: () => undefined,
+      globalShortcut: { unregisterAll: () => undefined },
+      notifTimer: () => null,
+      backgroundTimers: [],
+      observability: () => null,
+      uptime: () => 1,
+      wrapLifecycleListener: (_name, listener) => listener,
+      warn: () => undefined
+    })
+
+    app.quit()
+    await vi.advanceTimersByTimeAsync(2_999)
+    expect(cleaned).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(cleaned).toBe(true)
+    expect(app.quits).toBeGreaterThan(1)
+  })
 })
