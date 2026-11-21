@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Ref } from 'react'
+import { defaultSpeechDisclosure } from '../features/settings/speech-disclosure'
 import { MetisMark } from './MetisMark'
 import { requestOnboardingPortalOpen } from '../lib/onboarding-portal'
 import {
@@ -76,9 +77,52 @@ export function OnboardingHeroVideo({ videoRef }: { videoRef: Ref<HTMLVideoEleme
   )
 }
 
-export function HeroWelcome({ onBegin }: { onBegin: () => void }): JSX.Element {
+type SpeechBridge = {
+  speechPackState?: () => Promise<{ components?: { componentId: string; manifestIdentity: string }[] }>
+  speechPackAction?: (request: {
+    componentId: 'asr.parakeet-tdt-0.6b-v3-int8'
+    action: 'disclosure-shown' | 'provisioning-off'
+    manifestIdentity: string
+  }) => Promise<unknown>
+}
+
+function speechBridge(): SpeechBridge | undefined {
+  if (typeof window === 'undefined') return undefined
+  return (window as Window & { toto?: SpeechBridge }).toto
+}
+
+function notifyFirstRunSpeech(action: 'disclosure-shown' | 'provisioning-off'): void {
+  const toto = speechBridge()
+  if (!toto?.speechPackState || !toto.speechPackAction) return
+  void toto
+    .speechPackState()
+    .then((snap) => {
+      const row = snap.components?.find((item) => item.componentId === 'asr.parakeet-tdt-0.6b-v3-int8')
+      if (!row || !toto.speechPackAction) return
+      return toto.speechPackAction({
+        componentId: 'asr.parakeet-tdt-0.6b-v3-int8',
+        action,
+        manifestIdentity: row.manifestIdentity
+      })
+    })
+    .catch(() => undefined)
+}
+
+export function HeroWelcome({
+  onBegin,
+  onSpeechShown
+}: {
+  onBegin: () => void
+  onSpeechShown?: () => void
+}): JSX.Element {
   const onBeginRef = useRef(onBegin)
   onBeginRef.current = onBegin
+  const told = useRef(false)
+  if (!told.current) {
+    told.current = true
+    onSpeechShown?.()
+    notifyFirstRunSpeech('disclosure-shown')
+  }
   useLayoutEffect(() => {
     requestOnboardingPortalOpen()
     document.getElementById('act1-boot-chrome')?.remove()
@@ -114,6 +158,12 @@ export function HeroWelcome({ onBegin }: { onBegin: () => void }): JSX.Element {
               style={{ animationDelay: '400ms', animationFillMode: 'both' }}
             >
               Your on-device meeting copilot.
+            </p>
+            <p className="m-0 max-w-[360px] text-[11px] leading-snug text-[color:var(--color-ink-3)]">
+              {defaultSpeechDisclosure()}{' '}
+              <button type="button" className="underline" onClick={() => notifyFirstRunSpeech('provisioning-off')}>
+                Turn off
+              </button>
             </p>
           </div>
         </div>

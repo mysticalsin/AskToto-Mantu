@@ -34,7 +34,10 @@ export const SpeechPackActionRequestSchema = z
       'repair',
       'backup-disable',
       'backup-enable',
-      'backup-retry'
+      'backup-retry',
+      'disclosure-shown',
+      'provisioning-off',
+      'provisioning-on'
     ]),
     manifestIdentity: identity
   })
@@ -123,7 +126,9 @@ export const OptionalComponentStatusSchema = z
     removable: z.boolean(),
     /** Display only: the descriptor's installed size. The offload receipt carries the measured figure. */
     removableBytes: byteCount,
-    offer: z.object({ surface: z.enum(['first-hold', 'settings']), consent: z.literal('required') }).strict()
+    offer: z
+      .object({ surface: z.enum(['first-hold', 'settings']), consent: z.enum(['required', 'disclosed']) })
+      .strict()
   })
   .strict()
   .superRefine((value, ctx) => {

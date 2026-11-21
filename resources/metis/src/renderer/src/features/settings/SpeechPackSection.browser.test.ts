@@ -55,7 +55,8 @@ const state = {
   installRequests: [],
   pendingStatus: [],
   holdStatus: false,
-  unsubscribeCalls: 0
+  unsubscribeCalls: 0,
+  disclosureShown: 0
 }
 const bridge = {
   speechPackState: () => {
@@ -65,7 +66,8 @@ const bridge = {
     return Promise.resolve(state.snapshot)
   },
   speechPackAction: (request) => {
-    state.actionRequests.push(request)
+    if (request && request.action === 'disclosure-shown') state.disclosureShown++
+    else state.actionRequests.push(request)
     return Promise.resolve(state.actionResult)
   },
   speechPackPlanPreview: (request) => {
@@ -113,6 +115,7 @@ window.__speechPack = {
   inspect: () => ({
     statusCalls: state.statusCalls,
     actionRequests: [...state.actionRequests],
+    disclosureShown: state.disclosureShown,
     planRequests: [...state.planRequests],
     installRequests: [...state.installRequests],
     pendingStatusCount: state.pendingStatus.length,
@@ -450,7 +453,7 @@ describe('SpeechPackSection browser behavior', () => {
   it('reads and subscribes without starting a download, follows progress, and requires review plus confirmation', async () => {
     await mount({ snapshot: snapshot(), selectedEngine: 'whisper' })
     await page.getByText('Whisper base · Model needed').waitFor({ state: 'visible' })
-    expect(await inspect()).toMatchObject({ statusCalls: 1, listenerCount: 1, actionRequests: [] })
+    expect(await inspect()).toMatchObject({ statusCalls: 1, listenerCount: 1, actionRequests: [], disclosureShown: 1 })
 
     await page.evaluate(() =>
       window.__speechPack.emit({

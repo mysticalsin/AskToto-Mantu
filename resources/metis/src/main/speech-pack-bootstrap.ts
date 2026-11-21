@@ -1,4 +1,4 @@
-import { app } from 'electron'
+import { app, net } from 'electron'
 import { METIS_PACKAGE_PROFILE } from '@shared/package-profile'
 import { effectiveLocalSpeechPackPolicy, type LocalSpeechPackPolicy } from '@shared/model-policy'
 import { assertCloudOnlyAllowsEngine, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
@@ -315,11 +315,35 @@ export function startSpeechPackDesktop(options: {
     }
   }
   const backup = options.autoBackup?.(service) ?? null
+  if (!backup && typeof service.startDefaultProvisioning === 'function') {
+    // Lean keeps the backup scheduler. Every other package starts Parakeet here, in the background.
+    void service
+      .startDefaultProvisioning({
+        online: () => {
+          try {
+            return typeof net.isOnline === 'function' ? net.isOnline() : true
+          } catch {
+            return true
+          }
+        }
+      })
+      .catch(() => undefined)
+  }
   refresh()
   const unregisterSpeech = registerSpeechPackIpc({
     ...options,
     service,
-    backupAction: backup ? (value) => backupActionResult(backup, value) : undefined
+    backupAction: backup
+      ? async (value) => {
+          const result = await backupActionResult(backup, value)
+          const parsed = SpeechPackActionRequestSchema.safeParse(value)
+          if (result?.ok && parsed.success && typeof service.setProvisioningChoice === 'function') {
+            if (parsed.data.action === 'backup-disable') await service.setProvisioningChoice('decline')
+            if (parsed.data.action === 'backup-enable') await service.setProvisioningChoice('allow')
+          }
+          return result
+        }
+      : undefined
   })
   // The renderer's report that a meeting continued on the on-device backup (LS-2): audit plus the saved route.
   const unregisterRoute = registerSpeechRouteIpc({

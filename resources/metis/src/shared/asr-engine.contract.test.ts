@@ -213,7 +213,7 @@ describe('ASR engine fallback and fresh-setup contracts', () => {
       'parakeet'
     )
     expect(SettingsSchema.parse({ ...legacy, asrEngine: preferredFreshAsrEngine(16 * 1024 ** 3) }).asrEngine).toBe(
-      'whisper'
+      'parakeet'
     )
     // Settings.speech-models.test.tsx renders the real Speech UI and checks both device classes.
   })

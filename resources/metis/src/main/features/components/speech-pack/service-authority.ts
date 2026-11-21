@@ -11,7 +11,7 @@ export interface ActiveTransferAuthority {
    * 'auto-backup' (LS-2): the lean Parakeet backup, admitted by `admitAutoBackup` rather than a reviewed plan. It is not
    * tied to the engine the user selects, but policy identity, capture identity and capture inactivity still bind it.
    */
-  kind?: 'explicit' | 'auto-backup'
+  kind?: 'explicit' | 'auto-backup' | 'default'
 }
 
 /** The restoration-only ticket an activation transaction holds until its rollback path has settled. */
@@ -47,6 +47,7 @@ export function transferStillAuthorized(probe: TransferAuthorityProbe, id: Speec
       !probe.isCaptureActive() &&
       probe.currentCaptureIdentity() === authority.captureIdentity &&
       (authority.kind === 'auto-backup' ||
+        authority.kind === 'default' ||
         (selectedId(probe.selectedEngine()) === id && probe.currentSelectionIdentity() === authority.selectionIdentity))
   )
 }

@@ -776,9 +776,9 @@ export function setSettings(patch: Partial<Settings>): Settings {
   )
   const previousAsr = 'asrEngine' in prev && shape().asrEngine.safeParse(prev.asrEngine).success
   const previousCompleted = isSettingsSetupComplete(prev, managed)
-  // Completing a genuinely fresh unmanaged setup is the sole persistence point for the derived choice.
-  // Without it, a high-RAM profile would show Whisper during setup and fall back to legacy Parakeet as
-  // soon as onboardingDone landed. Never persist a managed/locked default: policy must remain live.
+  // Completing a fresh unmanaged setup keeps Parakeet, which is already the completed-profile fallback,
+  // so this does not write an engine. A saved choice is never replaced. Never persist a managed default:
+  // policy must remain live.
   if (
     allowed.onboardingDone === true &&
     !previousCompleted &&
