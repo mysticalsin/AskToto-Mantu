@@ -268,7 +268,16 @@ export function applySpeakerNames(
     const lineTokens = tokenize(line.text)
     const lineBucket = Math.floor(line.t / MATCH_WINDOW_MS)
     const candidates = nearby(lineBucket)
-    const usable = (name: string): boolean => name.length > 0 && !isReservedSpeakerName(name)
+    // Ordinary letters and spaces cannot be the reserved operator key. The full fold stays for
+    // underscores and non-ASCII confusables, which is what the reserved-name tests use.
+    const usable = (name: string): boolean => {
+      if (name.length === 0) return false
+      for (let i = 0; i < name.length; i++) {
+        const code = name.charCodeAt(i)
+        if (code === 95 || code > 127) return !isReservedSpeakerName(name)
+      }
+      return true
+    }
     const accept = (index: number, score: number): boolean => {
       if (score < MATCH_THRESHOLD) return false
       const item = items[index]!

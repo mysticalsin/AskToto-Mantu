@@ -139,7 +139,7 @@ describe('applySpeakerNames', () => {
     const text = 'We should send the report tomorrow'
     const lines = [{ ...line('them', text, 10), name: 'Speaker 1' }]
     expect(applySpeakerNames(lines, [entry('__operator__', text, 9), entry('Alice', text, 11)])).toEqual({
-      lines: [{ ...lines[0], name: 'Alice' }],
+      lines: [{ ...lines[0], name: 'Alice', nameState: 'suggestion' }],
       named: 1
     })
   })
@@ -322,13 +322,28 @@ describe('parseTeamsVtt', () => {
 })
 
 describe('SPK round 2 - a confirmed name is no longer a guess', () => {
-  it('applySpeakerNames drops the unsure mark when it assigns a person name', () => {
+  it('applySpeakerNames keeps the unsure mark on a one-clue suggestion', () => {
     const text = "Let's lock the Q3 roadmap today"
     const guess: TranscriptLine = { ...line('them', text, 10), name: 'Speaker 1', unsure: true }
     const { lines: out, named } = applySpeakerNames([guess], [entry('Alice Johnson', text, 10)])
     expect(named).toBe(1)
     expect(out[0].name).toBe('Alice Johnson')
-    expect('unsure' in out[0]).toBe(false)
+    expect(out[0].nameState).toBe('suggestion')
+    expect(out[0].unsure).toBe(true)
+  })
+
+  it('applySpeakerNames drops the unsure mark when an independent address confirms the name', () => {
+    const text = "Let's lock the Q3 roadmap today"
+    const guess: TranscriptLine = { ...line('them', text, 10), name: 'Speaker 1', unsure: true }
+    const greeting = line('you', 'Hi Alice', 9)
+    const { lines: out, named } = applySpeakerNames(
+      [greeting, guess],
+      [entry('Alice Johnson', text, 10)]
+    )
+    expect(named).toBe(1)
+    expect(out[1].name).toBe('Alice Johnson')
+    expect(out[1].nameState).toBe('confirmed')
+    expect('unsure' in out[1]).toBe(false)
   })
 
   it('applySpeakerNames leaves an unmatched guess exactly as it was', () => {
