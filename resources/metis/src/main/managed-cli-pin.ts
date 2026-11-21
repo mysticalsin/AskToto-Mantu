@@ -11,18 +11,17 @@ export interface ManagedCliPin {
 
 const PINS = manifest as Record<ManagedCliPinId, ManagedCliPin>
 
-let override: Partial<Record<ManagedCliPinId, ManagedCliPin>> | null = null
+const TEST_PIN_SLOT = 'metis.managedCliPins.test'
 
-/**
- * Test seam. Production installs read the checked-in manifest. A test that needs a synthetic
- * tarball supplies a concrete version and the sha512 of that fixture. Passing null restores the manifest.
- */
-export function testingOnlySetManagedCliPins(next: Partial<Record<ManagedCliPinId, ManagedCliPin>> | null): void {
-  override = next
+function testPins(): Partial<Record<ManagedCliPinId, ManagedCliPin>> | null {
+  if (process.env.VITEST !== 'true') return null
+  const slot = (globalThis as Record<string, unknown>)[TEST_PIN_SLOT]
+  if (!slot || typeof slot !== 'object') return null
+  return slot as Partial<Record<ManagedCliPinId, ManagedCliPin>>
 }
 
 export function pinFor(id: ManagedCliPinId): ManagedCliPin {
-  return override?.[id] ?? PINS[id]
+  return testPins()?.[id] ?? PINS[id]
 }
 
 export function pinIsConcrete(pin: { version: string; integrity: string }): boolean {

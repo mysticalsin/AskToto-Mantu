@@ -5,9 +5,21 @@ import { isInsideResourceBase, realResourceBase } from './asr-model-path'
 
 /**
  * CORS allow-origin for asr-model://. Absent Origin and a bare file origin map to the packaged
- * renderer. Localhost http is the dev server. Anything else, including a public https origin, is refused.
+ * renderer. Localhost http is the dev server only, and is refused when packaged is true.
+ * Anything else, including a public https origin, is refused.
  */
-export function asrAllowOrigin(origin: string | null): string | null {
+function isPackagedApp(): boolean {
+  if (!process.versions.electron) return false
+  try {
+    const electron = require('electron') as { app?: { isPackaged?: boolean } }
+    return electron.app?.isPackaged === true
+  } catch {
+    return false
+  }
+}
+
+export function asrAllowOrigin(origin: string | null, options?: { packaged?: boolean }): string | null {
+  const packaged = options?.packaged === true
   if (origin === null || origin === '') return 'file://'
   if (origin === 'null') return 'null'
   if (origin === 'file://' || origin.startsWith('file://')) return 'file://'
@@ -19,6 +31,7 @@ export function asrAllowOrigin(origin: string | null): string | null {
     return null
   }
   if (url.protocol !== 'http:') return null
+  if (packaged) return null
   if (url.hostname !== 'localhost' && url.hostname !== '127.0.0.1') return null
   if (url.username || url.password) return null
   if (url.pathname !== '/' || url.search !== '' || url.hash !== '') return null
@@ -53,7 +66,7 @@ export function createAsrModelProtocolHandler(
   options: AsrModelProtocolOptions
 ): (request: { url: string; headers?: { get(name: string): string | null } }) => Promise<Response> {
   return async (request) => {
-    const allowOrigin = asrAllowOrigin(requestOrigin(request))
+    const allowOrigin = asrAllowOrigin(requestOrigin(request), { packaged: isPackagedApp() })
     const respond = (body: ConstructorParameters<typeof Response>[0], init: ResponseInit = {}): Response => {
       const headers = new Headers(init.headers)
       if (allowOrigin !== null) headers.set('Access-Control-Allow-Origin', allowOrigin)

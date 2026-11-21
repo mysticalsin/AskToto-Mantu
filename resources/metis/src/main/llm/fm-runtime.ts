@@ -7,12 +7,12 @@
  * Differences from local-runtime.ts (llama-server), and why:
  *  - No model files, no integrity hashing, no RAM gate: the model is OS-owned and OS-updated; there is
  *    nothing on disk for Métis to verify or account for.
- *  - No --port 0 support (fm validates 1–65535), so we pick a free loopback port ourselves and poll
- *    /health on it instead of parsing a "listening on" log line.
- *  - `fm serve` itself has no API-key flag. Métis publishes only a loopback gate (fm-loopback-gate.ts)
- *    that requires a per-launch random bearer and a loopback Host. The upstream port stays in this
- *    process. The gate stops with the sidecar, including the 15-minute idle stop. The per-user OS
- *    quota for the model is the same one any local process could already consume via /usr/bin/fm.
+ *  - No --port 0 support, and a TCP listener would be unauthenticated. `fm serve --socket` is the
+ *    backend: a 0700 directory and a Unix socket, not a loopback port. DNS rebinding cannot open it.
+ *  - The published listener is the loopback gate (fm-loopback-gate.ts). It requires a per-launch
+ *    bearer, a loopback Host, and an Origin that is absent, file, or (dev only) localhost HTTP.
+ *    The gate stops with the sidecar, including the 15-minute idle stop. The per-user OS quota for
+ *    the model is the same one any local process could already consume via /usr/bin/fm.
  *  - No auto-restart: the next real request restarts it via start(); a crash loop (2 crashes in 10
  *    minutes) marks the engine unavailable for the session and local.ts falls back to llama-server.
  *
@@ -22,9 +22,10 @@
  */
 import { randomBytes } from 'node:crypto'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync } from 'node:fs'
-import { createServer } from 'node:net'
-import { createFmLoopbackGate, type FmLoopbackGate } from './fm-loopback-gate'
+import { chmodSync, existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { isAbsolute, join } from 'node:path'
+import { createFmLoopbackGate, requestUnixHttp, type FmLoopbackGate } from './fm-loopback-gate'
 
 export { createFmLoopbackGate } from './fm-loopback-gate'
 import { auditLog, mainLog } from '../logger'
@@ -110,9 +111,23 @@ export function parseAvailability(output: string): FmAvailability {
   return { available: false, reason: 'probe-unparsed' }
 }
 
-/** The exact serve argv — loopback-only host is load-bearing (see the module doc's no-auth note). */
-export function buildServeArgs(port: number): string[] {
-  return ['serve', '--host', '127.0.0.1', '--port', String(port)]
+/** `fm serve` on a private Unix socket. A TCP --host/--port listener is unauthenticated and is not used. */
+export function buildServeArgs(socketPath: string): string[] {
+  if (!isAbsolute(socketPath) || socketPath.includes('\0') || socketPath.split(/[\\/]/).includes('..')) {
+    throw new Error('fm serve socket path is not a private absolute path')
+  }
+  if (!socketPath.endsWith('.sock')) throw new Error('fm serve socket path must end in .sock')
+  return ['serve', '--socket', socketPath]
+}
+
+function devOriginAllowed(): boolean {
+  if (!process.versions.electron) return false
+  try {
+    const electron = require('electron') as { app?: { isPackaged?: boolean } }
+    return electron.app?.isPackaged === false
+  } catch {
+    return false
+  }
 }
 
 // ─── Session state (module singleton, matching local-runtime.ts) ─────────────────────────────────────
@@ -120,6 +135,7 @@ let child: ChildProcess | null = null
 let port: number | null = null
 let gate: FmLoopbackGate | null = null
 let launchToken: string | null = null
+let socketDir: string | null = null
 let state: FmRuntimeState = 'stopped'
 let idleTimer: NodeJS.Timeout | null = null
 let crashTimestamps: number[] = []
@@ -155,6 +171,15 @@ function closeGate(): void {
   gate = null
   launchToken = null
   if (current) void current.close()
+  if (socketDir) {
+    const dir = socketDir
+    socketDir = null
+    try {
+      rmSync(dir, { recursive: true, force: true })
+    } catch {
+      /* the next start uses a new directory */
+    }
+  }
 }
 
 export function activeStreams(): number {
@@ -257,31 +282,16 @@ export async function probeAvailability(force = false): Promise<FmAvailability> 
   return p
 }
 
-function findFreePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const srv = createServer()
-    srv.unref()
-    srv.once('error', reject)
-    srv.listen(0, '127.0.0.1', () => {
-      const addr = srv.address()
-      srv.close(() => {
-        if (addr && typeof addr === 'object') resolve(addr.port)
-        else reject(new Error('could not allocate a loopback port'))
-      })
-    })
-  })
-}
-
-async function pollHealth(targetPort: number, generation: number, childGone: () => boolean): Promise<void> {
+async function pollHealth(socketPath: string, generation: number, childGone: () => boolean): Promise<void> {
   const deadline = Date.now() + HEALTH_BUDGET_MS
   let lastErr: unknown
   while (Date.now() < deadline) {
     if (generation !== startGeneration) throw new Error('fm runtime start cancelled')
-    // Fast-fail: a server that already exited can never become healthy — polling its dead port for the
+    // Fast-fail: a server that already exited can never become healthy — polling its dead socket for the
     // remaining budget would stall EVERY text request ~20s before the llama fallback (review finding).
     if (childGone()) throw new Error('fm serve exited before becoming healthy')
     try {
-      const res = await fetch(`http://127.0.0.1:${targetPort}/health`, { signal: AbortSignal.timeout(2_000) })
+      const res = await requestUnixHttp(socketPath, '/health', { signal: AbortSignal.timeout(2_000) })
       if (res.status === 200) return
       lastErr = new Error(`health endpoint returned ${res.status}`)
     } catch (err) {
@@ -309,9 +319,15 @@ function registerCrash(): void {
 }
 
 async function spawnAndWaitHealthy(generation: number): Promise<void> {
-  const targetPort = await findFreePort()
-  if (generation !== startGeneration) throw new Error('fm runtime start cancelled')
-  const serveArgs = buildServeArgs(targetPort)
+  const dir = mkdtempSync(join(tmpdir(), 'metis-fm-'))
+  chmodSync(dir, 0o700)
+  socketDir = dir
+  const socketPath = join(dir, 'fm.sock')
+  if (generation !== startGeneration) {
+    closeGate()
+    throw new Error('fm runtime start cancelled')
+  }
+  const serveArgs = buildServeArgs(socketPath)
   const launched = spawnSidecarProcess('fm-serve', FM_BINARY_PATH, serveArgs, {
     stdio: ['ignore', 'pipe', 'pipe']
   }, auditLog)
@@ -352,20 +368,34 @@ async function spawnAndWaitHealthy(generation: number): Promise<void> {
     /* surfaces via the health-poll fast-fail below; 'exit' handles bookkeeping */
   })
   try {
-    await pollHealth(targetPort, generation, () => exited)
+    await pollHealth(socketPath, generation, () => exited)
   } catch (err) {
     if (child === proc) {
       stopSidecarProcess(proc)
       child = null
     }
+    closeGate()
     throw exited ? new Error(`fm serve exited before becoming healthy (${exitDetail})`) : err
   }
   await supervisedRecorded
-  if (generation !== startGeneration || child !== proc) throw new Error('fm runtime start cancelled')
+  if (generation !== startGeneration || child !== proc) {
+    closeGate()
+    throw new Error('fm runtime start cancelled')
+  }
+  try {
+    chmodSync(socketPath, 0o600)
+  } catch {
+    /* fm creates the socket; a missing file still fails the next health or proxy */
+  }
   const token = randomBytes(32).toString('hex')
-  const opened = await createFmLoopbackGate({ token, upstreamPort: targetPort })
+  const opened = await createFmLoopbackGate({
+    token,
+    socketPath,
+    allowDevOrigin: devOriginAllowed()
+  })
   if (generation !== startGeneration || child !== proc) {
     await opened.close()
+    closeGate()
     throw new Error('fm runtime start cancelled')
   }
   markSidecarProcessUsable(proc)

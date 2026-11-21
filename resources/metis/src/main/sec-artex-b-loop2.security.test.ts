@@ -90,7 +90,8 @@ describe('ARTEX B loop 2', () => {
 
   it('the provider-error comment agrees with the line that is logged', () => {
     const src = readFileSync(new URL('./mcp/provider-error-log.ts', import.meta.url), 'utf8')
-    const comment = src.slice(src.indexOf('/**'), src.indexOf('*/'))
+    const commentStart = src.indexOf('/**')
+    const comment = src.slice(commentStart, src.indexOf('*/', commentStart))
     expect(src).toMatch(/return `\$\{name\} http=\$\{http\} \$\{scrubbed\}`/)
     expect(comment).toMatch(/redacted message/i)
     expect(comment).not.toMatch(/message is not logged/i)

@@ -57,7 +57,7 @@ describe('METIS-08 foundation models loopback gate', () => {
     const upstreamPort = await listen(upstream)
     const gate = await create!({ token, upstreamPort })
     try {
-      expect(fm.buildServeArgs(9).join(' ')).not.toContain(token)
+      expect(fm.buildServeArgs('/tmp/synthetic-fm.sock').join(' ')).not.toContain(token)
       expect(await status(gate.port, { host: `127.0.0.1:${gate.port}` })).toBe(401)
       expect(await status(gate.port, { host: 'evil.example', authorization: `Bearer ${token}` })).toBe(403)
       expect(

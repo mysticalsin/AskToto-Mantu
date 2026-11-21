@@ -5,7 +5,7 @@ const BEARER = /\bBearer\s+\S+/gi
 const SK = /\bsk-[A-Za-z0-9_-]*/gi
 const STATUS = /\bHTTP\/\d(?:\.\d)?\s+(\d{3})\b|\bstatus(?:\s+code)?\s*[:=]\s*(\d{3})\b|^HTTP\s+(\d{3})\b/i
 
-/** Class plus HTTP status, with secrets removed. The raw provider message is not logged. */
+/** Logs the error class, the HTTP status, and the redacted message. */
 export function loggedProviderError(error: unknown): string {
   const name = error instanceof Error ? error.name : 'Error'
   const message = error instanceof Error ? error.message : String(error)

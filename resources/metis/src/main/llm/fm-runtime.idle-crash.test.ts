@@ -22,6 +22,11 @@ vi.mock('node:fs', async (importOriginal) => {
 })
 const spawnMock = vi.hoisted(() => ({ spawn: vi.fn() }))
 vi.mock('node:child_process', () => ({ spawn: spawnMock.spawn }))
+const unixHealth = vi.hoisted(() => vi.fn(async (): Promise<{ status: number }> => ({ status: 200 })))
+vi.mock('./fm-loopback-gate', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./fm-loopback-gate')>()
+  return { ...actual, requestUnixHttp: () => unixHealth() }
+})
 vi.mock('node:net', () => ({
   createServer: () => {
     const srv = new EventEmitter() as EventEmitter & {
@@ -80,17 +85,15 @@ describe('crash clears the idle-stop timer', () => {
     })
 
     // G1: healthy start — health poll succeeds immediately; idle timer arms on success.
-    const fetchMock = vi
-      .fn()
-      .mockImplementationOnce(async () => healthOk) // G1 first poll → healthy
-      .mockImplementation(() => {
-        if (!g2Health.requested) {
-          g2Health.requested = true
-          g2Health.signalRequested?.()
-        }
-        return g2HealthResponse
-      })
-    vi.stubGlobal('fetch', fetchMock)
+    unixHealth.mockReset()
+    unixHealth.mockImplementationOnce(async () => healthOk) // G1 first poll → healthy
+    unixHealth.mockImplementation(() => {
+      if (!g2Health.requested) {
+        g2Health.requested = true
+        g2Health.signalRequested?.()
+      }
+      return g2HealthResponse
+    })
 
     try {
       await start()

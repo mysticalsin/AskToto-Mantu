@@ -28,12 +28,13 @@ import {
 } from './fm-runtime'
 
 describe('buildServeArgs', () => {
-  it('keeps the fm argv on loopback and does not put a credential on argv', () => {
-    expect(buildServeArgs(1976)).toEqual(['serve', '--host', '127.0.0.1', '--port', '1976'])
+  it('serves through a private unix socket and does not open a TCP port', () => {
+    expect(buildServeArgs('/tmp/synthetic-fm.sock')).toEqual(['serve', '--socket', '/tmp/synthetic-fm.sock'])
   })
 
-  it('never binds beyond loopback', () => {
-    expect(buildServeArgs(4242)).not.toContain('0.0.0.0')
+  it('never binds a wildcard or loopback TCP host', () => {
+    const args = buildServeArgs('/tmp/synthetic-fm.sock')
+    expect(args.join(' ')).not.toMatch(/0\.0\.0\.0|--host|--port/)
   })
 })
 

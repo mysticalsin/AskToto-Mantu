@@ -19,7 +19,15 @@ vi.mock('./managed-node', () => ({
 
 import { app } from 'electron'
 import { installManagedCli, managedCliEntry, prepareManagedPackageForProduction } from './cli-installer'
-import { testingOnlySetManagedCliPins } from './managed-cli-pin'
+import type { ManagedCliPin } from './managed-cli-pin'
+
+const TEST_PIN_SLOT = 'metis.managedCliPins.test'
+
+function testingOnlySetManagedCliPins(next: { dust: ManagedCliPin } | null): void {
+  const bag = globalThis as Record<string, unknown>
+  if (next === null) delete bag[TEST_PIN_SLOT]
+  else bag[TEST_PIN_SLOT] = next
+}
 
 let root: string
 let userData: string
