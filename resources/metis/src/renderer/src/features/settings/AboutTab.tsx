@@ -75,12 +75,11 @@ export function AboutTab(): JSX.Element {
       <div className="flex flex-col items-center gap-2.5 pb-2 pt-4">
         <MantuLogo size={190} />
         <div className="text-[13px] font-semibold text-[color:var(--cl-foreground)]">
-          Métis {appPackage.version}
-          {typeof __METIS_INTERNAL_PREVIEW__ !== 'undefined' && __METIS_INTERNAL_PREVIEW__
-            ? ' · Internal preview'
-            : ''}{' '}
-          · Mantu
+          Métis {appPackage.version} · Mantu
         </div>
+        {typeof __METIS_INTERNAL_PREVIEW__ !== 'undefined' && __METIS_INTERNAL_PREVIEW__ ? (
+          <div className="text-[11px] text-[color:var(--cl-muted-foreground)]">Internal preview</div>
+        ) : null}
         <div className="flex items-center gap-2 text-[11px] text-[color:var(--cl-muted-foreground)]">
           <a
             href="https://www.mantu.com/legal/privacy-policy"

@@ -69,6 +69,7 @@ describe('fresh-question boundary at the askStart choke point', () => {
     const handler = createListeningStateHandler({
       assertMainWindow: () => {},
       requireAuth: () => true,
+      recordingAllowed: () => true,
       acceptTransition: () => true,
       consumeMeetingStartActivation: () => true,
       setListeningActive: (on) => {

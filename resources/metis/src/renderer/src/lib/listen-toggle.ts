@@ -82,12 +82,6 @@ export function runListenToggle(
     actions.endReview()
     return
   }
-  if (state.recordingConsent === false) {
-    actions.notify('Grant recording consent in Settings before listening or recording.')
-    return
-  }
-  // A click on Start supersedes any earlier check; the new one arms only once the start actually runs, so an
-  // open confirmation sheet (a visible reason in itself) is never mistaken for a swallowed click.
   actions.watchdog.disarm()
   actions.startListen(() => actions.watchdog.arm())
 }

@@ -4335,6 +4335,7 @@ function showForExclusiveOnboarding(w: BrowserWindow): void {
 }
 
 function sendHotkey(action: HotkeyAction): void {
+  if (!requireAuth()) return
   const w = ensureWindow()
   if (!w) return
   if (action === 'settings') applySettingsSurface()
@@ -8852,6 +8853,7 @@ function registerIpc(): void {
     createListeningStateHandler({
       assertMainWindow,
       requireAuth,
+      recordingAllowed: () => getSettings().recordingConsent === true,
       acceptTransition: acceptLiveSpeakerTransition,
       consumeMeetingStartActivation: (event) => {
         const frame = activationFrameFromEvent(event)
@@ -8866,8 +8868,6 @@ function registerIpc(): void {
         if (speakerIdProcessingEnabled()) {
           speakerIdInstance?.resetSession()
         }
-        // A new meeting starting is the one clean boundary for Dust conversation continuity — everything
-        // from here until the NEXT meeting starts shares one conversation (see resetDustConversation).
         resetDustConversation()
         // Pre-create the new meeting's conversation in the background (fire-and-forget) so the FIRST
         // quick action / ask of the meeting doesn't pay the createConversation round trip. Keyed to the

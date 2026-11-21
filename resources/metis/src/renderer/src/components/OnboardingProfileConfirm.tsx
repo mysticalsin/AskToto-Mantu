@@ -7,23 +7,30 @@ import { OnboardingClose } from './OnboardingClose'
 export function OnboardingProfileConfirm({
   name,
   title,
-  onSave
+  onSave,
+  onClose
 }: {
   name: string
   title: string
   onSave: (name: string, title: string) => void
+  onClose?: () => void
 }): JSX.Element {
   const [displayName, setDisplayName] = useState(name)
   const [jobTitle, setJobTitle] = useState(title)
   return (
     <form
-      className="onboard-profile-confirm flex w-full max-w-[420px] flex-col items-stretch gap-4 text-left"
+      className="onboard-profile-confirm relative flex w-full max-w-[420px] flex-col items-stretch gap-4 text-left"
       onSubmit={(event) => {
         event.preventDefault()
         if (!displayName.trim()) return
         onSave(displayName.trim(), jobTitle.trim())
       }}
     >
+      {onClose && (
+        <OnboardingClose
+          onClose={() => onSave(displayName.trim() || name, jobTitle.trim() || title)}
+        />
+      )}
       <h1 className="m-0 text-center text-[22px] font-semibold text-[color:var(--color-ink)]">Confirm your details</h1>
       <label className="flex flex-col gap-1 text-[13px] text-[color:var(--color-ink)]">
         Name
@@ -61,20 +68,17 @@ export function signedInProfileStep(input: {
   onClose?: () => void
 }): JSX.Element | null {
   const named = (input.settings?.profile?.name || '').trim()
-  if (!input.signedIn || input.confirmed || named) return null
-  const draft = ssoProfileDraft({ accountName: input.accountName })
+  if (!input.signedIn || input.confirmed) return null
+  const draft = ssoProfileDraft({ accountName: input.accountName || named, jobTitle: input.settings.profile?.role })
   return (
     <div className="relative flex h-full w-full items-center justify-center px-8">
-      {input.onClose && <OnboardingClose onClose={input.onClose} />}
       <OnboardingProfileConfirm
         name={draft.name}
         title={draft.role}
+        onClose={() => input.setConfirmed(true)}
         onSave={(name, title) => {
-          const profile = {
-            ...(input.settings.profile ?? { name: '', role: '', company: '', resume: '', jobDescription: '', notes: '' }),
-            name,
-            role: title
-          }
+          const kept = input.settings.profile ?? { name: '', role: '', company: '', resume: '', jobDescription: '', notes: '' }
+          const profile = { ...kept, name: name.trim() || kept.name, role: title.trim() || kept.role }
           void input.patch({ profile }).then(() => input.setConfirmed(true))
         }}
       />

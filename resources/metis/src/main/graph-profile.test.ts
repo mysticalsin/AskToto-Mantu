@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { applySignedInProfile, GRAPH_PROFILE_URL, plainProfileText, readGraphJobTitle } from './graph-profile'
+import { applySignedInProfile, escapeProfileText, GRAPH_PROFILE_URL, plainProfileText, readGraphJobTitle } from './graph-profile'
 
 const profile = { name: '', role: '', company: '', resume: '', jobDescription: '', notes: '' }
 
@@ -11,8 +11,9 @@ describe('Graph job title read', () => {
   it('fills the title from a successful profile read and escapes HTML', async () => {
     const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => jsonResponse(200, { displayName: 'Ada', jobTitle: '<b>Guide</b>' }))
     const read = await readGraphJobTitle({ token: 'secret-token', fetchImpl: fetchImpl as typeof fetch })
-    expect(read.jobTitle).toBe('&lt;b&gt;Guide&lt;/b&gt;')
-    expect(read.jobTitle).not.toContain('<')
+    expect(read.jobTitle).toBe('<b>Guide</b>')
+    expect(escapeProfileText(read.jobTitle)).toBe('&lt;b&gt;Guide&lt;/b&gt;')
+    expect(escapeProfileText(read.jobTitle).length).toBeLessThanOrEqual(128)
     const call = fetchImpl.mock.calls[0] as unknown as [string, RequestInit]
     expect(call[0]).toBe(GRAPH_PROFILE_URL)
     expect(call[1]).toMatchObject({ method: 'GET', redirect: 'error' })
@@ -21,7 +22,7 @@ describe('Graph job title read', () => {
       fetchImpl: fetchImpl as typeof fetch
     })
     expect(saved.microsoftAuth).toBe('signedIn')
-    expect(saved.profile.role).toBe('&lt;b&gt;Guide&lt;/b&gt;')
+    expect(saved.profile.role).toBe('<b>Guide</b>')
     expect(saved.profile.name).toBe('Ada Example')
   })
 
@@ -32,7 +33,7 @@ describe('Graph job title read', () => {
       fetchImpl: fetchImpl as typeof fetch
     })
     expect(saved.microsoftAuth).toBe('signedIn')
-    expect(saved.profile.role).toBe('')
+    expect(saved.profile.role).toBe('Old')
   })
 
   it('a timeout leaves the title empty and sign-in still completes', async () => {
@@ -48,7 +49,7 @@ describe('Graph job title read', () => {
       timeoutMs: 20
     })
     expect(saved.microsoftAuth).toBe('signedIn')
-    expect(saved.profile.role).toBe('')
+    expect(saved.profile.role).toBe('Old')
   })
 
   it('a redirect is not followed and leaves the title empty', async () => {
@@ -61,7 +62,7 @@ describe('Graph job title read', () => {
       fetchImpl: fetchImpl as typeof fetch
     })
     expect(saved.microsoftAuth).toBe('signedIn')
-    expect(saved.profile.role).toBe('')
+    expect(saved.profile.role).toBe('Old')
   })
 
   it('does not log the token or the response body', async () => {
@@ -82,8 +83,20 @@ describe('Graph job title read', () => {
     warn.mockRestore()
   })
 
-  it('caps the display name and the title at 128 characters', () => {
-    expect(plainProfileText(`  ${'A'.repeat(200)}  `)).toHaveLength(128)
-    expect(plainProfileText('<script>alert(1)</script>')).not.toMatch(/</)
+  it('caps by code points and the escaped form stays within 128', () => {
+    expect([...plainProfileText(`  ${'A'.repeat(200)}  `)].length).toBe(128)
+    const html = plainProfileText('<'.repeat(80))
+    expect(html).toContain('<')
+    expect(escapeProfileText(html).length).toBeLessThanOrEqual(128)
+    expect([...plainProfileText('😀'.repeat(200))].length).toBeLessThanOrEqual(128)
+  })
+
+  it('a hanging token read leaves the title empty and sign-in still completes', async () => {
+    const saved = await applySignedInProfile({ profile }, 'Ada', {
+      getToken: () => new Promise(() => undefined),
+      timeoutMs: 30
+    })
+    expect(saved.microsoftAuth).toBe('signedIn')
+    expect(saved.profile.role).toBe('')
   })
 })

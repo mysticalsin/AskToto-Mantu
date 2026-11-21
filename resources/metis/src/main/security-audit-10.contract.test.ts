@@ -289,7 +289,8 @@ describe('AUDIT-10 — SSO-gated listening and ask side effects', () => {
       setRecordingPowerSaveBlock: vi.fn(),
       onMeetingStart: vi.fn(),
       releaseParakeet: vi.fn(async () => undefined),
-      releaseSpeakerEmbedding: vi.fn(async () => undefined)
+      releaseSpeakerEmbedding: vi.fn(async () => undefined),
+      recordingAllowed: vi.fn(() => true)
     }
     const assertMainWindow = vi.fn()
     const requireAuth = vi.fn(() => false)

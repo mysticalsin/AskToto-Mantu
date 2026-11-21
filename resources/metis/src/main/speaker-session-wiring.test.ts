@@ -369,7 +369,7 @@ function actualListeningStateHandler(api: SessionApi): (...args: any[]) => Promi
     parakeetRelease: api.lifecycle.parakeetRelease,
     releaseSpeakerEmbedding: api.lifecycle.releaseSpeakerEmbedding,
     resetDustConversation: vi.fn(),
-    getSettings: () => ({ providerModels: {}, dustWorkspaceId: '', dustBaseUrl: '' }),
+    getSettings: () => ({ providerModels: {}, dustWorkspaceId: '', dustBaseUrl: '', recordingConsent: true }),
     getApiKey: () => '',
     prewarmDustConversation: vi.fn(),
     speakerIdProcessingEnabled: () => true,
@@ -623,6 +623,7 @@ describe('authoritative live speaker identity', () => {
     const handler = createListeningStateHandler({
       assertMainWindow: vi.fn(),
       requireAuth: () => true,
+      recordingAllowed: () => true,
       acceptTransition: api.acceptLiveSpeakerTransition,
       consumeMeetingStartActivation: () => true,
       setListeningActive,

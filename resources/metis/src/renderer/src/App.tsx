@@ -2169,11 +2169,10 @@ export function App(): JSX.Element {
         setOperatorGateNotice(refusal)
         return
       }
+      if (settings?.recordingConsent === false) { setOperatorGateNotice('Grant recording consent in Settings before listening or recording.'); return }
       const source = settings?.audioSource ?? 'both'
-      if (!cloudConsentFlow.authorizeSettingsStart(settings, rescueExisting, acceptedCloudConsent, afterStart)) return
-      if (listen.listening && stopInProgress(meetingSessionRef.current)) {
-        // Starting now would abort the drain and drop its tail. One rule for every caller: join the drain, save the
-        // meeting being left with its drained lines (unless a reset or quit hand-off already saves it), start once.
+  if (!cloudConsentFlow.authorizeSettingsStart(settings, rescueExisting, acceptedCloudConsent, afterStart)) return
+  if (listen.listening && stopInProgress(meetingSessionRef.current)) {
         if (newMeetingWaitRef.current) return
         newMeetingWaitRef.current = true
         const saves = drainAction(meetingSessionRef.current) !== 'none' // a reset or quit hand-off saves from its own callback
@@ -3158,14 +3157,14 @@ export function App(): JSX.Element {
       void runQuitFlush(flushLiveMeeting, () => window.toto.quitFlushDone())
       return
     }
-    // Hotkeys stay blocked until auth has resolved. A skipped seat is admitted only after that.
     const onboardingGate = DEMO == null && (settings == null || !settings.onboardingDone)
-    const signInGate = appSignInBlocked(DEMO != null, auth.status, settings?.microsoftAuth)
-    // MQA-066: 'settings' joins 'hide' as an action allowed through the sign-in gate. It is the one action
-    // with no capture / LLM / recording side effect — the class this gate was written to block — and it is
-    // the only route to the Entra IDs the wall itself tells the user to enter when enforcement is on but
-    // no tenant is configured. Still blocked while ONBOARDING is the gate: there the widget genuinely
-    // isn't usable yet, and that gate's own `view === 'settings'` escape already covers its fix-link.
+    const authStatus = auth == null ? null : auth.status
+    if (DEMO == null && authStatus == null && a !== 'hide') return
+    const signInGate =
+      typeof appSignInBlocked === 'function'
+        ? appSignInBlocked(DEMO != null, authStatus, settings?.microsoftAuth)
+        : DEMO == null && authStatus?.signedIn !== true
+    // MQA-066: settings is the one hotkey allowed through a resolved sign-in wall, never while auth is missing.
     if (a !== 'hide' && (onboardingGate || (signInGate && a !== 'settings'))) return
     // From the minimized control-pill the Bar is unmounted, so any action that needs the widget (ask / capture /
     // factcheck / settings / toggle-listen) must expand first, else an LLM request fires into nothing. 'hide' stays.
@@ -3880,7 +3879,7 @@ export function App(): JSX.Element {
     )
   }
 
-  // Azure AD gate. Skip is admitted only while ALLOW_TEMP_SSO_SKIP is on and no org lock wins.
+  // Azure AD gate — blocks all use when SSO is configured OR enforced
   const signInRequired = appSignInBlocked(DEMO != null, auth.status, settings?.microsoftAuth)
   const signInGate = (status: NonNullable<typeof auth.status>): JSX.Element => {
     // MQA-066: keep the Settings escape reachable when an organization has enforcement enabled but has
@@ -3900,7 +3899,7 @@ export function App(): JSX.Element {
             onSignIn={auth.signIn}
             onSkip={async (name) => {
               const result = await window.toto.skipMicrosoftSignIn(name)
-              if (result?.ok === false) return result
+              if (result?.ok !== true) return { ok: false, error: result?.error || 'Sign in with your Mantu account.' }
               await refresh()
               return result
             }}

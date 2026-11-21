@@ -5,6 +5,7 @@ import { type MeetingStartAudit, recordMeetingStart } from './meeting-start-audi
 interface ListeningStateDependencies<Event> {
   assertMainWindow(event: Event): void
   requireAuth(): boolean
+  recordingAllowed(): boolean
   /** Main owns the one authoritative identity. Rejected transitions must have no lifecycle effects. */
   acceptTransition(change: ListeningStatePayload, authorizeStart: () => boolean): boolean
   consumeMeetingStartActivation(event: Event): boolean
@@ -37,6 +38,10 @@ export function createListeningStateHandler<Event>(
     const parsed = ListeningStatePayloadSchema.safeParse(typeof rawOn === 'boolean' ? { on: rawOn } : rawOn)
     if (!parsed.success) {
       if (isStartRequest(rawOn)) startAudit('transition', 'denied', 'invalid-request')
+      return false
+    }
+    if (parsed.data.on && dependencies.recordingAllowed() !== true) {
+      startAudit('transition', 'denied', 'no-recording-consent')
       return false
     }
     const grant: { state: 'not-asked' | 'consumed' | 'missing' } = { state: 'not-asked' }

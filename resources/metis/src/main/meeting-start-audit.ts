@@ -23,6 +23,7 @@ export type MeetingStartReason =
   | 'no-activation-grant'
   | 'rejected-before-grant'
   | 'rejected-after-grant'
+  | 'no-recording-consent'
 
 export type MeetingStartAudit = (
   stage: MeetingStartStage,

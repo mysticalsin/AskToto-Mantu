@@ -1149,8 +1149,7 @@ export function OnboardingExperience({
             </div>
           )}
 
-          {scene === 'reveal' &&
-            (guided ? (
+          {scene === 'reveal' && (guided ? (
               <OnboardingSetMeUp patch={patch} onFinished={() => finishGuidedSetup({ setMode, setAppearance, setPlacement, setGuided, setScene })} />
             ) : (
             <Suspense
@@ -1526,8 +1525,7 @@ export function OnboardingV2({
     settings,
     accountName,
     signedIn,
-    patch,
-    onClose: () => void finish({ recordingConsent: false, destination: 'answer' })
+    patch
   })
   if (profileStep) return profileStep
   return (

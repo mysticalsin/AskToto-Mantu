@@ -8,6 +8,7 @@ function harness(
   const deps = {
     assertMainWindow: vi.fn(),
     requireAuth: vi.fn(() => true),
+    recordingAllowed: vi.fn(() => true),
     acceptTransition: vi.fn((_change: { on: boolean; startedAt?: number }, authorizeStart: () => boolean) =>
       _change.on ? authorizeStart() : true
     ),
@@ -216,5 +217,14 @@ describe('listening-state Start audit (Q14)', () => {
     stop.deps.acceptTransition.mockReturnValue(false)
     await stop.handler({}, { on: false, startedAt: 5 })
     expect(stop.deps.startAudit).not.toHaveBeenCalled()
+  })
+
+  it('refuses a start when recording consent is missing and does not start capture', async () => {
+    const { handler, deps } = harness(async () => undefined)
+    deps.recordingAllowed.mockReturnValue(false)
+    expect(await handler({}, { on: true, startedAt: 9 })).toBe(false)
+    expect(deps.setListeningActive).not.toHaveBeenCalled()
+    expect(deps.acceptTransition).not.toHaveBeenCalled()
+    expect(deps.startAudit).toHaveBeenCalledExactlyOnceWith('transition', 'denied', 'no-recording-consent')
   })
 })

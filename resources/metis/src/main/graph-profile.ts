@@ -7,10 +7,30 @@ export const GRAPH_PROFILE_URL = 'https://graph.microsoft.com/v1.0/me?$select=jo
 export const PROFILE_TEXT_MAX = 128
 export const GRAPH_PROFILE_TIMEOUT_MS = 5_000
 
+export function escapeProfileText(value: string, max = PROFILE_TEXT_MAX): string {
+  let out = ''
+  for (const ch of value) {
+    const escaped = ch === '&' ? '&amp;' : ch === '<' ? '&lt;' : ch === '>' ? '&gt;' : ch === '"' ? '&quot;' : ch
+    if (out.length + escaped.length > max) break
+    out += escaped
+  }
+  return out
+}
+
+/** Stored text is raw. The cap counts code points and also keeps the escaped form within 128. */
 export function plainProfileText(value: unknown, max = PROFILE_TEXT_MAX): string {
   if (typeof value !== 'string') return ''
-  const trimmed = value.trim().slice(0, max)
-  return trimmed.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+  let raw = ''
+  let escaped = 0
+  let points = 0
+  for (const ch of value.trim()) {
+    const next = ch === '&' ? '&amp;' : ch === '<' ? '&lt;' : ch === '>' ? '&gt;' : ch === '"' ? '&quot;' : ch
+    if (points + 1 > max || escaped + next.length > max) break
+    raw += ch
+    escaped += next.length
+    points += 1
+  }
+  return raw
 }
 
 export async function readGraphJobTitle(input: {
@@ -59,7 +79,7 @@ type ProfileFields = {
   notes: string
 }
 
-/** Sign-in still completes when the Graph read fails. The title is empty in that case. */
+/** Sign-in still completes when the Graph read fails. An existing title is kept. */
 export async function applySignedInProfile<T extends { profile: ProfileFields }>(
   current: T,
   sessionName: string | undefined,
@@ -69,30 +89,46 @@ export async function applySignedInProfile<T extends { profile: ProfileFields }>
     timeoutMs?: number
   }
 ): Promise<{ microsoftAuth: 'signedIn'; profile: ProfileFields }> {
-  let jobTitle = ''
-  try {
-    const token = await (deps?.getToken ?? defaultToken)()
-    if (token) {
-      const read = await readGraphJobTitle({ token, fetchImpl: deps?.fetchImpl, timeoutMs: deps?.timeoutMs })
-      jobTitle = read.jobTitle
+  const timeoutMs = deps?.timeoutMs ?? GRAPH_PROFILE_TIMEOUT_MS
+  let role = current.profile.role
+  if (!current.profile.role.trim()) {
+    try {
+      const readTitle = deps?.getToken ?? (() => defaultToken(timeoutMs))
+      const token = await withTimeout(readTitle(), timeoutMs, null)
+      if (token) {
+        const read = await readGraphJobTitle({ token, fetchImpl: deps?.fetchImpl, timeoutMs })
+        if (read.jobTitle) role = read.jobTitle
+      }
+    } catch {
+      role = current.profile.role
     }
-  } catch {
-    jobTitle = ''
   }
   return {
     microsoftAuth: 'signedIn',
     profile: {
       ...current.profile,
       name: plainProfileText(sessionName || current.profile.name),
-      role: jobTitle
+      role
     }
   }
 }
 
-async function defaultToken(): Promise<string | null> {
+function withTimeout<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  return Promise.race([
+    work.finally(() => {
+      if (timer) clearTimeout(timer)
+    }),
+    new Promise<T>((resolve) => {
+      timer = setTimeout(() => resolve(fallback), ms)
+    })
+  ])
+}
+
+async function defaultToken(timeoutMs: number): Promise<string | null> {
   try {
     const { getGraphToken } = await import('./auth')
-    return await getGraphToken(['User.Read'])
+    return await withTimeout(getGraphToken(['User.Read']), timeoutMs, null)
   } catch {
     return null
   }

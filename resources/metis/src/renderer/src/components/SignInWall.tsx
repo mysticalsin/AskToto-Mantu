@@ -73,12 +73,15 @@ export function SignInWall({
     if (result && result.ok === false) setErr(result.error || 'Could not skip sign-in.')
   }
   const dismiss = (): void => {
-    if (resetPhase === 'confirm') setResetPhase('idle')
+    if (resetPhase === 'confirm') { setResetPhase('idle'); return }
+    if (typeof window === 'undefined') return
+    void window.toto.hide()
   }
   useEffect(() => {
-    if (typeof window === 'undefined') return
+    if (resetPhase !== 'confirm') return
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') dismiss()
+      if (event.key === 'Escape') setResetPhase('idle')
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -161,7 +164,7 @@ export function SignInWall({
   }
   return (
     <div className="signin-exclusive-fill cl-root fade-up relative flex min-h-[360px] w-full flex-col items-center justify-center gap-7 overflow-hidden rounded-2xl border border-[var(--cl-border)] p-8 text-center">
-{showSkip && (
+{allowSkip !== false && (
       <button
         type="button"
         aria-label="Close onboarding"
@@ -183,9 +186,9 @@ export function SignInWall({
       <div className="relative flex flex-col items-center gap-5">
         <MantuLogo size={148} />
         <div className="flex flex-col gap-2">
-          <div className="font-ui text-[19px] font-semibold tracking-tight text-[color:var(--cl-foreground)]">
+          <h1 className="m-0 font-ui text-[19px] font-semibold tracking-tight text-[color:var(--cl-foreground)]">
             Sign in to Métis
-          </div>
+          </h1>
           <p className="max-w-[420px] text-[13px] leading-relaxed text-[color:var(--cl-muted-foreground)]">
             Your real-time meeting copilot. Sign in with your{' '}
             <span className="font-medium text-[color:var(--cl-foreground)]">{domainLabel}</span> Microsoft account to

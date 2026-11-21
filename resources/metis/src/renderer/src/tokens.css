@@ -237,6 +237,22 @@
 
 /* Forced colors (Windows High Contrast): the system palette replaces ours, so make focus and button
    boundaries explicit with system colors. Outlines, not borders, so layout does not shift. */
+/* The sign-in wall follows the light theme. Dark cl-* tokens stay for the settings sheet. */
+@media (prefers-color-scheme: light) {
+  .onboard-stage:has(.signin-exclusive-fill) {
+    color-scheme: light;
+    --cl-bg: #f6f3fa;
+    --cl-foreground: #1b1524;
+    --cl-muted-foreground: #4c4358;
+    --cl-border: rgba(27, 21, 36, 0.14);
+    --cl-input: rgba(27, 21, 36, 0.16);
+    --cl-primary: #6600ae;
+    --cl-primary-foreground: #ffffff;
+    background: var(--cl-bg);
+    color: var(--cl-foreground);
+  }
+}
+
 @media (forced-colors: active) {
   :focus-visible,
   .focus-ring:focus-visible,
