@@ -1,3 +1,4 @@
+import { QUIT_BUDGET_MS } from '@shared/window-visibility'
 import type { QuitTrace } from './quit-trace'
 
 type BeforeQuitEvent = { defaultPrevented: boolean; preventDefault(): void }
@@ -14,8 +15,9 @@ type SpeechPackQuit = {
   beforeQuit(event: BeforeQuitEvent, quit: () => void, meetingFlushPending: boolean): void
 } | null
 
-/** Hard ceiling on how long quit waits for the renderer to flush a live meeting. The ack ends the wait early. */
-export const QUIT_FLUSH_CEILING_MS = 12_000
+/** Flush wait sits inside the 3 s quit budget, and still past the old 2 s mark. The ack ends it early. */
+export const QUIT_FLUSH_CEILING_MS = 2_800
+export { QUIT_BUDGET_MS }
 
 export function installAppQuitLifecycle(
   app: QuitLifecycleApp,
@@ -45,6 +47,12 @@ export function installAppQuitLifecycle(
 ): { acknowledgeQuitFlush(): void } {
   let inputShutdownBegun = false
   let resolveQuitFlush: (() => void) | null = null
+  let forcing = false
+  let deadline: ReturnType<typeof setTimeout> | null = null
+  const clearDeadline = (): void => {
+    if (deadline) clearTimeout(deadline)
+    deadline = null
+  }
   app.on('window-all-closed', () => {
     deps.quitTrace.mark('WINDOW_ALL_CLOSED')
     // Overlay app: stay alive in tray; quit only via tray/menu.
@@ -53,6 +61,14 @@ export function installAppQuitLifecycle(
   app.on('before-quit', (event) => {
     deps.quitTrace.requestQuit()
     deps.quitTrace.mark('BEFORE_QUIT_ENTER')
+    if (!deadline && !forcing) {
+      deadline = setTimeout(() => {
+        deadline = null
+        forcing = true
+        resolveQuitFlush = null
+        app.quit()
+      }, QUIT_BUDGET_MS)
+    }
     if (!inputShutdownBegun) {
       inputShutdownBegun = true
       deps.beginInputShutdown()
@@ -61,7 +77,7 @@ export function installAppQuitLifecycle(
   })
 
   app.on('before-quit', (event) => {
-    if (deps.isQuitFlushDone() || !deps.meetingFlushPending()) return
+    if (forcing || deps.isQuitFlushDone() || !deps.meetingFlushPending()) return
     const window = deps.window()
     if (!window || window.isDestroyed()) return
     event.preventDefault()
@@ -83,7 +99,7 @@ export function installAppQuitLifecycle(
   let speechShutdownDone = false
   app.on('before-quit', (event) => {
     const speechDesktop = deps.speechDesktop()
-    if (event.defaultPrevented || speechShutdownDone || !speechDesktop) return
+    if (forcing || event.defaultPrevented || speechShutdownDone || !speechDesktop) return
     event.preventDefault()
     speechShutdownDone = true
     const disposal = speechDesktop.dispose()
@@ -110,6 +126,7 @@ export function installAppQuitLifecycle(
   app.on(
     'will-quit',
     deps.wrapLifecycleListener('app_quit', () => {
+      clearDeadline()
       deps.quitTrace.mark('WILL_QUIT_CLEANUP_ENTER')
       deps.invalidateCloudSttOwner()
       // before-quit may be prevented while the live meeting flushes. Keep capture authority available

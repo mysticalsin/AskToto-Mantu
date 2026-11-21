@@ -3,6 +3,8 @@
  * Each cue spins up a short-lived AudioContext and closes it right after, so nothing stays resident.
  * Call sites gate on the user's `soundCues` setting; this module just plays when asked.
  */
+import { windowUserVisible } from './ui-sound-gate'
+
 type Cue = 'ready' | 'send' | 'error' | 'listen'
 
 // Master gate for ALL interface sounds (click feedback + cues). Synced from the `uiSounds` setting by the
@@ -24,6 +26,7 @@ export const CLICK_PEAK = 0.032
 
 /** Quiet, dark, tactile tap (trackpad / iPhone keyboard energy). Gated by the master setting. */
 export function playClick(): void {
+  if (!windowUserVisible()) return
   if (!soundsOn) return
   try {
     const AudioCtx =
@@ -80,6 +83,7 @@ export const LISTEN_DURATION_S = 0.09
 export const LISTEN_PEAK = 0.022
 
 export function playCue(kind: Cue): void {
+  if (!windowUserVisible()) return
   if (!soundsOn) return
   try {
     const AudioCtx =

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import type { AnswerState } from '../state'
 import { playClick, playCue, setSoundsEnabled } from './sound'
+import { bindWindowUserVisibleBridge } from './ui-sound-gate'
 
 /**
  * The interface-sound effects of the overlay, in the order App ran them inline: a cue when an Ask answer
@@ -39,6 +40,7 @@ export function useAppSoundCues(
   // Soft click feedback on any button press — one global listener; playClick() self-gates on the master
   // setting, so turning "Interface sounds" off silences it everywhere.
   useEffect(() => {
+    bindWindowUserVisibleBridge()
     const onClick = (e: MouseEvent): void => {
       const el = e.target as HTMLElement | null
       if (el && el.closest('button')) playClick()

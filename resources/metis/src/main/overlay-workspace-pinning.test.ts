@@ -1,7 +1,14 @@
 import { describe, expect, it, vi, type Mock } from 'vitest'
-import { pinWindowOnAllWorkspaces } from './overlay-workspace-pinning'
+import {
+  WORKSPACE_PIN_OPTIONS,
+  pinWindowOnAllWorkspaces,
+  reassertWindowOnAllWorkspaces
+} from './overlay-workspace-pinning'
 
-type WorkspacePin = (visible: boolean, options: { visibleOnFullScreen: boolean }) => void
+type WorkspacePin = (
+  visible: boolean,
+  options: { visibleOnFullScreen: boolean; skipTransformProcessType?: boolean }
+) => void
 
 function fakeWindow(): { setVisibleOnAllWorkspaces: Mock<WorkspacePin> } {
   return { setVisibleOnAllWorkspaces: vi.fn<WorkspacePin>() }
@@ -15,7 +22,38 @@ describe('pinWindowOnAllWorkspaces', () => {
     pinWindowOnAllWorkspaces(overlay, 'darwin')
 
     expect(overlay.setVisibleOnAllWorkspaces).toHaveBeenCalledTimes(1)
-    expect(overlay.setVisibleOnAllWorkspaces).toHaveBeenCalledWith(true, { visibleOnFullScreen: true })
+    expect(overlay.setVisibleOnAllWorkspaces).toHaveBeenCalledWith(true, WORKSPACE_PIN_OPTIONS)
+    expect(WORKSPACE_PIN_OPTIONS).toEqual({ visibleOnFullScreen: true, skipTransformProcessType: true })
+  })
+
+  it('waits until the window is shown before pinning, then pins on that show', () => {
+    const overlay = fakeWindow()
+    let shown = false
+    let onShow: (() => void) | null = null
+    const hidden = {
+      ...overlay,
+      isVisible: () => shown,
+      once: (_event: 'show', listener: () => void) => {
+        onShow = listener
+      }
+    }
+
+    pinWindowOnAllWorkspaces(hidden, 'darwin')
+    pinWindowOnAllWorkspaces(hidden, 'darwin')
+    expect(overlay.setVisibleOnAllWorkspaces).not.toHaveBeenCalled()
+
+    shown = true
+    onShow?.()
+    expect(overlay.setVisibleOnAllWorkspaces).toHaveBeenCalledTimes(1)
+    expect(overlay.setVisibleOnAllWorkspaces).toHaveBeenCalledWith(true, WORKSPACE_PIN_OPTIONS)
+  })
+
+  it('reasserts the pin when the app is activated again', () => {
+    const overlay = fakeWindow()
+    reassertWindowOnAllWorkspaces(overlay, 'darwin')
+    reassertWindowOnAllWorkspaces(overlay, 'darwin')
+    expect(overlay.setVisibleOnAllWorkspaces).toHaveBeenCalledTimes(2)
+    expect(overlay.setVisibleOnAllWorkspaces).toHaveBeenCalledWith(true, WORKSPACE_PIN_OPTIONS)
   })
 
   it('pins a replacement window independently', () => {

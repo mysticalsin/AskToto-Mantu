@@ -739,7 +739,7 @@ export function App(): JSX.Element {
     })
     if (action === 'minimize') {
       setMinimized(true)
-      void window.toto.minimize(true)
+      void window.toto.minimize(true, 'automatic')
       return
     }
     if (action === 'expand') {
