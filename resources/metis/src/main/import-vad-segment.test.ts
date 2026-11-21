@@ -107,4 +107,20 @@ describe('import VAD worker', () => {
     // fails above even if the timer is noisy.
     expect(blockMs).toBeLessThanOrEqual(50)
   })
+
+  it('falls back to vadWindowsFromPcm with identical windows when the worker cannot start', async () => {
+    const slab = new Float32Array(SLAB_SAMPLES)
+    fillSpeech(slab, 0)
+    const expected = vadWindowsFromPcm(slab, SAMPLE_RATE)
+    expect(expected.length).toBeGreaterThan(0)
+    const result = await segmentImportVad([slab], {
+      workerFactory() {
+        throw new Error('worker down')
+      }
+    })
+    expect(result.state).toBe('fallback')
+    expect(result.transitions).toEqual(['idle', 'failed', 'fallback'])
+    expect(result.windows).toEqual(expected)
+    expect(result.pcm.length).toBe(slab.length)
+  })
 })
