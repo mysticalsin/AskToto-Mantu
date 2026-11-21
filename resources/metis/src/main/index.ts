@@ -33,11 +33,11 @@ import {
   mkdirSync,
   copyFileSync
 } from 'node:fs'
-
 // DevTools stay reachable only where dev-env permits them; packaged builds ignore ASKTOTO_DEVTOOLS.
 const DEVTOOLS_ENABLED = devToolsEnabled()
 import { pathToFileURL } from 'node:url'
 import { attachCoachWindow, syncCoachContentProtection } from './windows/coach-window'
+import { assertListedRead, installAppWindowSenderPolicy } from './ipc/window-sender-install'
 import { createHash, randomUUID } from 'node:crypto'
 import { authStatusForSender } from './auth-status-gate'
 import { bindReadinessThenNavigate } from './renderer-readiness'
@@ -1346,7 +1346,7 @@ const notifiedImportJobs = new BoundedSet<string>(500)
 const transcriptSaveReceipts = createMainTranscriptSaveReceipts()
 const recoveredDraftCount = new RecoveredDraftCount()
 function publishRecoveredDraftCount(): void {
-  if (!win || win.isDestroyed()) return
+  if (!win || win.isDestroyed() || onboardingExclusiveLive()) return
   try {
     win.webContents.send(IPC.transcriptsRecovered, recoveredDraftCount.snapshot())
   } catch {
@@ -5126,10 +5126,10 @@ function operatorRuntimeHooks() {
  *  hoist and boot's own runStep('registerIpc') can both call it. ipcMain.handle throws on a
  *  duplicate channel, which would abort the rest of the second registration mid-way. */
 let ipcRegistered = false
-
 function registerIpc(): void {
   if (ipcRegistered) return
   ipcRegistered = true
+  installAppWindowSenderPolicy({ mainWindow: () => win, onboardingLive: onboardingExclusiveLive, onDenied: noteIpcDenied })
   const owners = createOwnerSessionWiring({
     ipcMain,
     assertMainWindow,
@@ -5160,7 +5160,7 @@ function registerIpc(): void {
   })
   // --- Settings & permissions ---
   ipcMain.handle(IPC.settingsGet, (e) => {
-    assertMainWindow(e)
+    if (!assertListedRead(e, IPC.settingsGet)) assertMainWindow(e)
     const s = publicSettingsWithSpeakerPolicy()
     // Re-apply the live side effects of a managed-config change (content protection / shortcuts / tray)
     // if the relevant values drifted since we last applied them — but only then, so a plain settings poll
@@ -8338,7 +8338,7 @@ function registerIpc(): void {
     resizeTo(height)
   })
   ipcMain.handle(IPC.windowMode, (e, mode: unknown) => {
-    assertMainWindow(e)
+    if (!assertListedRead(e, IPC.windowMode)) assertMainWindow(e)
     if (mode === 'settings') applySettingsSurface()
     else {
       if (settingsSurfaceOpen) leaveSettingsSurface()
@@ -8371,7 +8371,7 @@ function registerIpc(): void {
   // caught render-throw survives to disk instead of only reaching console (gated behind
   // ASKTOTO_DEBUG_RENDERER, never on in a packaged build).
   ipcMain.handle(IPC.rendererCrash, (e, raw: unknown) => {
-    assertMainWindow(e)
+    if (!assertListedRead(e, IPC.rendererCrash)) assertMainWindow(e)
     if (!requireAuth()) return
     if (!allowRendererCrashFile()) return // one renderer crash file per 10 s (D10-13)
     const r = raw as { message?: unknown; stack?: unknown; componentStack?: unknown } | null

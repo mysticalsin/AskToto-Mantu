@@ -92,3 +92,9 @@ export function attachCoachWindow(
     liftOwnerIfOverlapping()
   })
 }
+
+/** The coach pin's webContents, or null once that window is gone. */
+export function coachWebContents(): Electron.WebContents | null {
+  if (!coachWin || coachWin.isDestroyed()) return null
+  return coachWin.webContents
+}
