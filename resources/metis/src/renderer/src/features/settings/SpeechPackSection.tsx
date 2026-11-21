@@ -278,26 +278,6 @@ export function SpeechPackSection({
   return (
     <section className="rounded-xl border border-[var(--cl-border)] bg-white/[0.02] p-3">
       <h3 className="text-[13px] font-medium text-[color:var(--cl-foreground)]">On-device speech model</h3>
-      <p className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-        {defaultSpeechDisclosure(PARAKEET_SPEECH_BYTES)}
-      </p>
-      <button
-        type="button"
-        className="mt-2 rounded border px-2 py-1 text-[11px]"
-        onClick={() => {
-          const parakeet = snapshot?.components.find(
-            (component) => component.componentId === 'asr.parakeet-tdt-0.6b-v3-int8'
-          )
-          if (!parakeet) return
-          void bridge.speechPackAction({
-            componentId: parakeet.componentId,
-            action: 'provisioning-off',
-            manifestIdentity: parakeet.manifestIdentity
-          })
-        }}
-      >
-        Turn off
-      </button>
       {!currentSnapshot ? (
         <p className="mt-2 text-[11px]">Loading model status…</p>
       ) : currentSnapshot.profileError ? (
@@ -308,6 +288,26 @@ export function SpeechPackSection({
         <p className="mt-2 text-[11px]">Apple on-device speech is selected; it does not use an optional model pack.</p>
       ) : (
         <div className="mt-2 flex flex-col gap-2">
+          <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+            {defaultSpeechDisclosure(PARAKEET_SPEECH_BYTES)}
+          </p>
+          <button
+            type="button"
+            className="w-fit rounded border px-2 py-1 text-[11px]"
+            onClick={() => {
+              const parakeet = currentSnapshot.components.find(
+                (component) => component.componentId === 'asr.parakeet-tdt-0.6b-v3-int8'
+              )
+              if (!parakeet) return
+              void bridge.speechPackAction({
+                componentId: parakeet.componentId,
+                action: 'provisioning-off',
+                manifestIdentity: parakeet.manifestIdentity
+              })
+            }}
+          >
+            Turn off
+          </button>
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
             <span>
               {currentSnapshot.selectedEngine === 'whisper' ? 'Whisper base' : 'Parakeet'} · {displayedState}
