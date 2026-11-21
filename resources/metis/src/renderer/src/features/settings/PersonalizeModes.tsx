@@ -175,7 +175,7 @@ function ContextDocs({
               e.stopPropagation()
               document.getElementById(inputId)?.click()
             }}
-            className="no-drag cl-focus rounded text-[color:var(--cl-primary)] underline-offset-2 hover:underline"
+            className="no-drag cl-focus rounded text-[color:var(--color-accent-text)] underline-offset-2 hover:underline"
           >
             Browse files
           </button>

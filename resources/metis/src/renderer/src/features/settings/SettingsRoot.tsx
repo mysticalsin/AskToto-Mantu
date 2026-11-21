@@ -375,7 +375,7 @@ export function Settings({
                       type="range"
                       aria-label="Overlay transparency"
                       aria-valuetext={opacityStatus}
-                      min={0.3}
+                      min={0.85}
                       max={1.5}
                       step={0.05}
                       value={settings.overlayOpacity}

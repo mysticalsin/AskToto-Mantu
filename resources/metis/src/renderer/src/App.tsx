@@ -5,7 +5,7 @@ import { OnboardingV2 } from './components/OnboardingExperience'
 import { ControlPill } from './components/ControlPill'
 import { OverlayPeek } from './components/OverlayPeek'
 import { RightEdgeAnswerSummary, RightEdgeSidecar, type SidecarReaderTarget } from './components/RightEdgeSidecar'
-import { LiveCoachMount as LiveCoachCue } from './features/live-coach/LiveCoachMount'
+import { LiveCoachMount } from './features/live-coach/LiveCoachMount'
 import { cloudCoachModel } from './features/live-coach/LiveCoachSettings'
 import { useCoachPanel } from './lib/right-edge/use-coach-panel'
 import { CommandSpeechPanel } from './components/CommandSpeechPanel'
@@ -39,7 +39,7 @@ import { SignInWall } from './components/SignInWall'
 import { LicenseGate } from './components/LicenseGate'
 import type { VisibilityToastState } from './components/VisibilityToast'
 import { OverlayToasts } from './components/OverlayToasts'
-import { LiveCoachMount } from './components/live-coach/LiveCoachMount'
+import { LiveCoachMount as LiveCoachPanelMount } from './components/live-coach/LiveCoachMount'
 import type { CoachState } from '@shared/live-coach/engine'
 import { coachEnabled, useLiveCoach } from './lib/live-coach/use-live-coach'
 import { useFarSideCaptured } from './lib/far-side-captured'
@@ -3808,7 +3808,7 @@ export function App(): JSX.Element {
           Pin
         </button>
         {coachingEnabled && (
-          <LiveCoachCue
+          <LiveCoachMount
             mode={mode}
             prior={listen.lines.find((line) => line.speaker === 'them')?.text ?? ''}
           />
@@ -4210,7 +4210,7 @@ export function App(): JSX.Element {
         }}
         onOpenShortcuts={() => openSettings('profile')}
       />
-      <LiveCoachMount
+      <LiveCoachPanelMount
         coach={coach}
         listening={listen.listening}
         stopping={stopInProgress(meetingSessionRef.current)}

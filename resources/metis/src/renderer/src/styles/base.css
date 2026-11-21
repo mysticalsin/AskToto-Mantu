@@ -318,6 +318,12 @@ input::placeholder {
 .rec-dot {
   position: relative;
   animation: pulse-dot 1.1s ease-in-out infinite;
+  animation-play-state: running;
+}
+/* biome-ignore format: the pause contract matches this selector with single quotes. */
+.rec-dot[data-paused='true'],
+.rec-dot[data-paused='true']::before {
+  animation-play-state: paused !important;
 }
 .rec-dot::before {
   content: '';

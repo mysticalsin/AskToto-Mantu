@@ -26,7 +26,9 @@ function EventRow({ ev }: { ev: CalendarEvent }): JSX.Element {
         )}
       </div>
       <div className="min-w-0 flex-1">
-        <div className="truncate text-[13px] font-medium text-[color:var(--color-ink)]">{ev.subject}</div>
+        <div title={ev.subject} className="break-words text-[13px] font-medium text-[color:var(--color-ink)]">
+          {ev.subject}
+        </div>
         <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-[color:var(--color-ink-2)]">
           {ev.location && (
             <span title={ev.location} className="min-w-0 max-w-[180px] truncate">

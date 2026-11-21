@@ -1109,10 +1109,10 @@ export const BaseSettingsSchema = z.object({
    *  consent decision, and it also requires Local AI to be enabled (itself off by default). */
   backgroundScreenContext: z.boolean().default(false),
   // How see-through the overlay's glass background is. A multiplier on the default glass alpha values
-  // (see --glass-fill etc. in styles.css) — 1 = today's default look, lower = more transparent (see more
-  // of what's behind), higher = more opaque/solid (easier to read over a busy desktop). Values above 1
+  // (see --glass-fill in tokens.css). 1 is the default look. The floor is 0.85 so ask text stays at
+  // 4.5:1 and the focus ring at 3:1 on a white desktop. Higher than 1 is more solid. Values above 1
   // simply saturate at fully opaque for the most solid backgrounds; nothing errors or clips oddly.
-  overlayOpacity: z.number().min(0.3).max(1.5).default(1),
+  overlayOpacity: z.number().min(0.85).max(1.5).default(1),
   // Vibe-Island-style auto-hide: when on (default), the top-center overlay collapses to a slim peek strip
   // hugging the top edge whenever the pointer isn't over it and nothing important is happening, then
   // reveals the full bar on hover / on a forced event (recording, live suggestion, error toast). Reveal

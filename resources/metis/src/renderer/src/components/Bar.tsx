@@ -307,6 +307,7 @@ function IconTool({
           'pointer-events-none absolute top-1.5 z-20 -translate-y-full whitespace-nowrap rounded-lg bg-black/90 px-2.5 py-0.5 text-[11px] font-medium text-white opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100 peer-focus-visible:opacity-100',
           edgeRight ? 'right-0' : edgeLeft ? 'left-0' : 'left-1/2 -translate-x-1/2'
         ].join(' ')}
+        aria-hidden="true"
       >
         {title}
       </span>
@@ -722,10 +723,11 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
           >
             {props.listening ? (
               <span
+                data-paused={props.paused ? 'true' : undefined}
                 className={[
                   'h-[12px] w-[12px] rounded-full rec-dot',
                   props.paused
-                    ? 'bg-[color:var(--color-ink-3)] [animation-play-state:paused]'
+                    ? 'bg-[color:var(--color-ink-3)]'
                     : 'bg-[var(--color-danger)] shadow-[0_0_8px_var(--color-danger)]'
                 ].join(' ')}
               />
