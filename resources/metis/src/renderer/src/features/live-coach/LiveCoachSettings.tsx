@@ -20,7 +20,7 @@ function companyModels(provider: string): { regular: string; heavier: string } |
 }
 
 /** The model the live coach and the top bar share for this seat. */
-export function cloudCoachModel(settings: PublicSettings): string {
+export function cloudCoachModel(settings: PublicSettings, prompt = ''): string {
   const provider = settings.provider || ''
   const company = provider === 'claude-cli' ? 'cloudflare' : provider
   const models = companyModels(company)
@@ -29,7 +29,7 @@ export function cloudCoachModel(settings: PublicSettings): string {
     cliConnected: settings.cliConnected?.['claude-cli'] === true,
     companyProvider: models ? company : null,
     companyModels: models,
-    prompt: ''
+    prompt
   })
   if (!picked.ok) return picked.error
   const label = PROVIDERS[picked.provider as keyof typeof PROVIDERS]?.label ?? picked.provider

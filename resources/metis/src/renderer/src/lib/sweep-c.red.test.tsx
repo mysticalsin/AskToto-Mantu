@@ -6,8 +6,8 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { CLI_HAIKU } from '@shared/interactive-surface-model'
-import { PORTAL_CF_DEEPSEEK_FLASH } from '@shared/ask-routing'
+import { CLI_SONNET } from '@shared/interactive-surface-model'
+import { PORTAL_CF_DEEPSEEK_PRO } from '@shared/ask-routing'
 import type { PublicSettings } from '@shared/ipc'
 
 vi.mock('../../../main/on-device-intent', () => ({ onDeviceAskRefusal: () => null }))
@@ -43,15 +43,15 @@ function planFor(mode: 'answer' | 'suggest', over: Record<string, unknown> = {})
 }
 
 describe('sweep C: extra hard thinking is the only heavier switch', () => {
-  it('a hard top-bar ask stays on the fast company model when Extra hard thinking is off', () => {
+  it('a hard top-bar ask uses the heavier company model when Extra hard thinking is off', () => {
     const plan = planFor('answer')
     expect(plan.unavailable).toBeNull()
-    expect(plan.lockedModel).toBe(PORTAL_CF_DEEPSEEK_FLASH)
+    expect(plan.lockedModel).toBe(PORTAL_CF_DEEPSEEK_PRO)
   })
 
-  it('a hard coach ask stays on Haiku when Extra hard thinking is off and the CLI is connected', () => {
+  it('a hard coach ask uses Sonnet when Extra hard thinking is off and the CLI is connected', () => {
     const plan = planFor('suggest', { cliConnected: { 'claude-cli': true } })
-    expect(plan.lockedModel).toBe(CLI_HAIKU)
+    expect(plan.lockedModel).toBe(CLI_SONNET)
   })
 
   it('the coach model line names the model a hard ask will actually lock', () => {
@@ -61,7 +61,7 @@ describe('sweep C: extra hard thinking is the only heavier switch', () => {
       cliConnected: {}
     } as PublicSettings
     const plan = planFor('answer')
-    expect(cloudCoachModel(seat)).toContain(plan.lockedModel)
+    expect(cloudCoachModel(seat, HARD)).toContain(plan.lockedModel)
   })
 })
 

@@ -1,3 +1,5 @@
+import { isHardQuestion, isHeavyQuestion } from './routing'
+
 /** CLI aliases Tony named. The API catalog ids stay on the Anthropic key path. */
 export const CLI_HAIKU = 'claude-haiku-4-5'
 export const CLI_SONNET = 'claude-sonnet-4-6'
@@ -34,9 +36,14 @@ const NONE: InteractiveRoute = {
   error: 'No model is available for this. Add a provider in Settings. Nothing was sent.'
 }
 
-/** Extra hard thinking is the only switch onto the heavier model. A hard question does not upgrade the coach or the top bar. */
+/** Heavier work uses Sonnet, never Opus. Extra hard thinking forces that tier for every ask. */
 export function heavierTask(input: InteractiveRouteInput): boolean {
-  return input.extraHardThinking === true
+  if (input.extraHardThinking === true) return true
+  if (input.tier === 'think' || input.tier === 'deep') return true
+  if (input.mode === 'summary') return true
+  const prompt = input.prompt ?? ''
+  if (isHardQuestion(prompt) || isHeavyQuestion(prompt)) return true
+  return /\b(proposal|bid|rfp)\b/i.test(prompt)
 }
 
 /** Classify a CLI failure from a content-free error string. */
