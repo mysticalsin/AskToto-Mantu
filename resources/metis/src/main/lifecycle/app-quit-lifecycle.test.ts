@@ -348,6 +348,48 @@ describe('app quit lifecycle', () => {
     ])
   })
 
+  it('a never-ready speech pack still ends at the 3 s deadline', async () => {
+    vi.useFakeTimers()
+    const app = new TestApp()
+    let exits = 0
+    const exiting = Object.assign(app, {
+      exit() {
+        exits += 1
+      }
+    })
+    installAppQuitLifecycle(exiting, {
+      speechPackDesktop: () => ({
+        beforeQuit(event) {
+          event.preventDefault()
+        }
+      }),
+      beginInputShutdown: () => undefined,
+      quitTrace: createQuitTrace(false, () => undefined),
+      isQuitFlushDone: () => true,
+      markQuitFlushDone: () => undefined,
+      meetingFlushPending: () => false,
+      window: () => null,
+      hotkeyChannel: 'hotkey',
+      speechDesktop: () => null,
+      invalidateCloudSttOwner: () => undefined,
+      shutdownInputSessions: () => undefined,
+      setBootPowerSaveBlock: () => undefined,
+      endBootWatch: () => undefined,
+      globalShortcut: { unregisterAll: () => undefined },
+      notifTimer: () => null,
+      backgroundTimers: [],
+      observability: () => null,
+      uptime: () => 1,
+      wrapLifecycleListener: (_name, listener) => listener,
+      warn: () => undefined
+    })
+
+    exiting.quit()
+    expect(exits).toBe(0)
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(exits).toBe(1)
+  })
+
   it('a hanging speech dispose still quits at the 3 s budget', async () => {
     vi.useFakeTimers()
     const app = new TestApp()
