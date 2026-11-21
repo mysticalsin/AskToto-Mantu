@@ -127,13 +127,20 @@ export async function handleMcpGateway(
   })
   const session = request.headers.get('mcp-session-id')
   if (session) headers.set('mcp-session-id', session)
+  let upstreamTarget: URL
+  try {
+    upstreamTarget = new URL(row.base_url ?? '')
+  } catch {
+    return json({ ok: false, error: 'upstream unreachable' }, 502)
+  }
+  if (upstreamTarget.protocol !== 'https:') return json({ ok: false, error: 'base_url must be https' }, 502)
   let upstream: Response
   try {
     upstream = await upstreamFetch(row.base_url, {
       method: 'POST',
       headers,
       body,
-      redirect: 'manual',
+      redirect: 'error',
       signal: AbortSignal.timeout(MCP_GATEWAY_TIMEOUT_MS)
     })
   } catch {
