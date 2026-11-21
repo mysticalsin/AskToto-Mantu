@@ -111,3 +111,9 @@ export function settingsAtConsentRelease<T>(readLatest: () => T | null | undefin
   const latest = readLatest()
   return latest ?? captured
 }
+
+
+// RED-STUB: returns the same session, so a dismissal survives the next pre-capture wait.
+export function beginPreCaptureWait(session: ConsentReminderSession): ConsentReminderSession {
+  return session
+}
