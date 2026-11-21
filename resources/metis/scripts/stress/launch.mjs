@@ -7,9 +7,9 @@
  */
 import { spawn, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { closeSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeSync } from 'node:fs'
+import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync, writeSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { basename, delimiter, isAbsolute, join, relative, resolve } from 'node:path'
 import {
   assertArgvAllowed,
   assertIsolatedUserData,
@@ -78,8 +78,53 @@ export function launchArgs({ userData, port, wavPath, argsApp }) {
   return args
 }
 
+export const MIN_APP_VERSION = '7.1.0'
+
+/** Commits that contain the keystore fix. The live gate accepts these when the bundle version is older. */
+export const KEYSTORE_FIX_COMMITS = Object.freeze([])
+
+export function versionAtLeast(version, minimum = MIN_APP_VERSION) {
+  const parts = (value) => String(value || '').split('.').map((part) => {
+    const match = String(part).match(/\d+/)
+    return match ? Number(match[0]) : 0
+  })
+  const left = parts(version)
+  const right = parts(minimum)
+  const width = Math.max(left.length, right.length, 3)
+  for (let index = 0; index < width; index += 1) {
+    const a = left[index] || 0
+    const b = right[index] || 0
+    if (a > b) return true
+    if (a < b) return false
+  }
+  return true
+}
+
+export function assertKeystoreReady({ version, commit, override = false, allow = KEYSTORE_FIX_COMMITS } = {}) {
+  if (override === true) return { ok: true, via: 'override', override: true }
+  if (commit && allow.includes(commit)) return { ok: true, via: 'allowlist', override: false }
+  if (version && versionAtLeast(version)) return { ok: true, via: 'version', override: false }
+  throw stressError(
+    'STRESS_HOST',
+    `refuse live run: app ${version || 'unknown'} is older than ${MIN_APP_VERSION} and --app-commit is not on the keystore-fix allowlist`
+  )
+}
+
+export function installSecurityStub(dir) {
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  chmodSync(dir, 0o700)
+  const stub = join(dir, 'security')
+  writeFileSync(stub, '#!/bin/sh\nprintf "%s\\n" "stress-harness refused security" >&2\nexit 44\n', { mode: 0o700 })
+  chmodSync(stub, 0o700)
+  return stub
+}
+
 export function buildChildEnv(parent, { userData, tmp }) {
   const env = scrubEnv(parent)
+  const stubDir = join(tmp, 'bin')
+  installSecurityStub(stubDir)
+  const parentPath = env.PATH || ''
+  env.PATH = parentPath ? `${stubDir}${delimiter}${parentPath}` : stubDir
   env.ASKTOTO_USERDATA = userData
   env.TMPDIR = tmp
   env.TEMP = tmp
@@ -291,13 +336,21 @@ export function sumRss(root, rows) {
 export function alignEnergy(samples, rows) {
   const usable = (rows || []).slice(1)
   return (samples || []).map((sample) => {
+    const when = Number.isFinite(sample.atEpochMs) ? sample.atEpochMs : sample.tMs
+    const bucket = []
     let nearest = null
     for (const row of usable) {
-      const delta = Math.abs((row.atMs || 0) - (sample.tMs || 0))
+      const delta = Math.abs((row.atMs || 0) - (when || 0))
+      if (delta <= 1000) bucket.push(row)
       if (!nearest || delta < nearest.delta) nearest = { row, delta }
     }
-    if (!nearest) return sample
-    return { ...sample, cpuPercent: nearest.row.cpuPercent, energyImpact: nearest.row.energyImpact }
+    const chosen = bucket.length ? bucket : nearest ? [nearest.row] : []
+    if (!chosen.length) return sample
+    return {
+      ...sample,
+      cpuPercent: chosen.reduce((sum, row) => sum + (row.cpuPercent || 0), 0),
+      energyImpact: chosen.reduce((sum, row) => sum + (row.energyImpact || 0), 0)
+    }
   })
 }
 
@@ -330,46 +383,69 @@ export function energySamplerPid() {
   return activeSamplerPid
 }
 
-export function startEnergySampler(pid, outFile, spawnImpl = spawn) {
+export function startEnergySampler(pidOrPids, outFile, spawnImpl = spawn) {
+  const pids = (Array.isArray(pidOrPids) ? pidOrPids : [pidOrPids]).map((pid) => Number(pid)).filter((pid) => pid > 0)
+  if (pids.length === 0) throw stressError('STRESS_PID', 'energy sampler needs a pid')
   if (activeSamplerPid) throw stressError('STRESS_PID', `energy sampler pid ${activeSamplerPid} is still running`)
-  const args = ['-l', '0', '-s', '5', '-pid', String(pid), '-stats', 'pid,cpu,mem,power']
-  assertArgvAllowed(['top', ...args])
   const fd = openSync(outFile, 'a')
-  const child = spawnImpl('top', args, { stdio: ['ignore', 'pipe', 'ignore'], detached: true })
-  if (!child?.pid) throw stressError('STRESS_PID', 'energy sampler did not return a pid')
-  child.rows = []
-  let pending = ''
-  child.stdout?.on('data', (chunk) => {
-    pending += chunk.toString()
-    const lines = pending.split('\n')
-    pending = lines.pop() || ''
-    for (const line of lines) {
-      const parsed = parseTopSample(`${line}\n`, pid)
-      const atMs = Date.now()
-      for (const row of parsed) child.rows.push({ ...row, atMs })
-      try {
-        writeSync(fd, `${atMs} ${line}\n`)
-      } catch {
-        // The evidence file is best-effort. The in-memory rows keep the wall clock.
+  const rows = []
+  const children = []
+  const attach = (child, pid) => {
+    let pending = ''
+    child.stdout?.on('data', (chunk) => {
+      pending += chunk.toString()
+      const lines = pending.split('\n')
+      pending = lines.pop() || ''
+      for (const line of lines) {
+        const parsed = parseTopSample(`${line}\n`, pid)
+        const atMs = Date.now()
+        for (const row of parsed) rows.push({ ...row, atMs, pid })
+        try {
+          writeSync(fd, `${atMs} ${pid} ${line}\n`)
+        } catch {
+          // The evidence file is best-effort. The in-memory rows keep the wall clock.
+        }
       }
+    })
+  }
+  try {
+    for (const pid of pids) {
+      const args = ['-l', '0', '-s', '5', '-pid', String(pid), '-stats', 'pid,cpu,mem,power']
+      assertArgvAllowed(['top', ...args])
+      const child = spawnImpl('top', args, { stdio: ['ignore', 'pipe', 'ignore'], detached: true })
+      if (!child?.pid) throw stressError('STRESS_PID', 'energy sampler did not return a pid')
+      children.push(child)
+      attach(child, pid)
     }
-  })
-  child.fd = fd
-  activeSamplerPid = child.pid
-  return child
+  } catch (error) {
+    try { closeSync(fd) } catch { /* already closed */ }
+    throw error
+  }
+  const primary = children[0]
+  primary.rows = rows
+  primary.pids = pids
+  primary.children = children
+  primary.fd = fd
+  activeSamplerPid = primary.pid
+  return primary
 }
 
 export function stopEnergySampler(sampler, { owned, lookup, kill } = {}) {
   try {
-    if (!sampler?.pid || !owned?.has(sampler.pid)) return
-    const current = lookup?.(sampler.pid)
-    const executable = current?.command?.split(/\s+/)[0]?.split('/').pop()
-    if (!current || executable === 'top') signalOwned(sampler.pid, 'SIGKILL', owned, kill)
+    const targets = sampler?.children?.length ? sampler.children : sampler ? [sampler] : []
+    for (const child of targets) {
+      if (!child?.pid || !owned?.has(child.pid)) continue
+      const current = lookup?.(child.pid)
+      const executable = current?.command?.split(/\s+/)[0]?.split('/').pop()
+      if (!current || executable === 'top') signalOwned(child.pid, 'SIGKILL', owned, kill)
+    }
   } finally {
     if (sampler?.fd != null) {
       try { closeSync(sampler.fd) } catch { /* already closed */ }
     }
-    if (!sampler || sampler.pid === activeSamplerPid) activeSamplerPid = null
+    if (!sampler || sampler.pid === activeSamplerPid || sampler?.children?.some((child) => child.pid === activeSamplerPid)) {
+      activeSamplerPid = null
+    }
   }
 }
 
@@ -397,6 +473,13 @@ export function hashTree(root) {
   return hash.digest('hex')
 }
 
+export function hashUnpacked(appPath) {
+  const outHash = hashTree(join(appPath, 'out'))
+  const pkg = hashFile(join(appPath, 'package.json'))
+  if (!outHash && !pkg) return null
+  return createHash('sha256').update(`${outHash || ''}\n${pkg || ''}`).digest('hex')
+}
+
 export function readAppVersion(appPath) {
   const plist = join(appPath || '', 'Contents', 'Info.plist')
   if (!existsSync(plist)) return null
@@ -405,16 +488,67 @@ export function readAppVersion(appPath) {
   return match ? match[1] : null
 }
 
-export function copyLogsSnapshot(home, outDir) {
-  const source = join(home, 'Library', 'Logs', 'asktoto')
-  const dest = join(outDir, 'before-run', 'Library-Logs-asktoto')
-  mkdirSync(dest, { recursive: true })
-  if (!existsSync(source)) {
-    writeSyncSafe(join(dest, 'ABSENT.txt'), 'source was not present; nothing was deleted\n')
-    return { copied: false, deleted: false }
+function assertBackupOutside(outDir, backupDir) {
+  const out = resolve(outDir)
+  const backup = resolve(backupDir)
+  const rel = relative(out, backup)
+  if (rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))) {
+    throw stressError('STRESS_PATH', `logs backup ${backup} must stay outside ${out}`)
   }
-  cpSync(source, dest, { recursive: true, dereference: false })
-  return { copied: existsSync(source), deleted: false }
+}
+
+function copyTreePrivate(source, dest) {
+  mkdirSync(dest, { recursive: true, mode: 0o700 })
+  chmodSync(dest, 0o700)
+  for (const name of readdirSync(source)) {
+    const from = join(source, name)
+    const info = lstatSync(from)
+    if (info.isSymbolicLink()) continue
+    const to = join(dest, name)
+    if (info.isDirectory()) copyTreePrivate(from, to)
+    else {
+      writeFileSync(to, readFileSync(from), { mode: 0o600 })
+      chmodSync(to, 0o600)
+    }
+  }
+}
+
+export function copyLogsSnapshot(home, outDir, { backupDir = null } = {}) {
+  const source = join(home, 'Library', 'Logs', 'asktoto')
+  const destDir = join(outDir, 'before-run')
+  mkdirSync(destDir, { recursive: true })
+  const manifest = { present: false, deleted: false, files: [] }
+  if (backupDir) assertBackupOutside(outDir, backupDir)
+  if (!existsSync(source)) {
+    writeSyncSafe(join(destDir, 'asktoto-logs-manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`)
+    return manifest
+  }
+  const walk = (dir, prefix) => {
+    for (const name of readdirSync(dir).sort()) {
+      const path = join(dir, name)
+      const relName = prefix ? `${prefix}/${name}` : name
+      const info = lstatSync(path)
+      if (info.isSymbolicLink()) {
+        manifest.files.push({ name: relName, symlink: true, size: info.size, mtimeMs: info.mtimeMs, sha256: null })
+        continue
+      }
+      if (info.isDirectory()) {
+        walk(path, relName)
+        continue
+      }
+      manifest.files.push({
+        name: relName,
+        size: info.size,
+        mtimeMs: info.mtimeMs,
+        sha256: createHash('sha256').update(readFileSync(path)).digest('hex')
+      })
+    }
+  }
+  walk(source, '')
+  manifest.present = true
+  if (backupDir) copyTreePrivate(source, backupDir)
+  writeSyncSafe(join(destDir, 'asktoto-logs-manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`)
+  return backupDir ? { ...manifest, backup: backupDir } : manifest
 }
 
 function writeSyncSafe(path, text) {

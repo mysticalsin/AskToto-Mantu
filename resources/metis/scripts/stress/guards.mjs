@@ -6,7 +6,7 @@
  * forbidden trees, and commands that would sign in, grant OS permission prompts,
  * bypass Gatekeeper, read the keychain, or invoke ci_motion_profile.py.
  */
-import { existsSync, lstatSync, realpathSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 
@@ -193,19 +193,68 @@ export function assertIsolatedUserData(dir, tmpRoot) {
   return profile
 }
 
+let evidenceRoot = null
+
+export function setEvidenceRoot(root) {
+  evidenceRoot = root ? foldPath(root) : null
+  return evidenceRoot
+}
+
 export function assertNoSymlinkAncestors(target) {
   let current = resolve(target)
   while (true) {
-    if (existsSync(current)) {
+    if (evidenceRoot && foldPath(current) === evidenceRoot) break
+    try {
       const stat = lstatSync(current)
-      if (stat.isSymbolicLink()) {
-        throw stressError('STRESS_PATH', `refuse to follow symlink ${current}`)
-      }
+      if (stat.isSymbolicLink()) throw stressError('STRESS_PATH', `refuse to follow symlink ${current}`)
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error
     }
     const parent = dirname(current)
     if (parent === current) break
     current = parent
   }
+}
+
+/**
+ * Resolve --out once, including a macOS TMPDIR whose ancestor is a symlink
+ * (`/var` -> `/private/var`). Symlinks at or below the resolved directory are
+ * still refused. The directory is created without following a leaf symlink
+ * and is lstat'd again after creation.
+ */
+export function prepareEvidenceDir(out) {
+  const absolute = resolve(out)
+  const parent = dirname(absolute)
+  const leaf = basename(absolute)
+  let realParent
+  try {
+    realParent = realpathSync(parent)
+  } catch {
+    throw stressError('STRESS_PATH', `--out parent ${parent} does not exist`)
+  }
+  if (lstatSync(realParent).isSymbolicLink()) {
+    throw stressError('STRESS_PATH', `refuse to create --out under symlink ${realParent}`)
+  }
+  const resolved = join(realParent, leaf)
+  try {
+    const existing = lstatSync(resolved)
+    if (existing.isSymbolicLink() || !existing.isDirectory()) {
+      throw stressError('STRESS_PATH', `refuse to use ${resolved} as --out`)
+    }
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error
+    mkdirSync(resolved)
+  }
+  const after = lstatSync(resolved)
+  if (after.isSymbolicLink() || !after.isDirectory()) {
+    throw stressError('STRESS_PATH', `out dir failed re-validation: ${resolved}`)
+  }
+  const confirmed = realpathSync(resolved)
+  if (foldPath(confirmed) !== foldPath(resolved)) {
+    throw stressError('STRESS_PATH', 'out dir changed during creation')
+  }
+  setEvidenceRoot(confirmed)
+  return confirmed
 }
 
 export function assertOutAllow(dir, { tmpRoot, home }) {
@@ -368,6 +417,13 @@ export function scrubEnv(parent) {
 export function scrubLogText(text) {
   return String(text)
     .replace(/bearer\s+\S+/gi, 'Bearer [redacted]')
+    .replace(/authorization\s*:\s*basic\s+\S+/gi, 'Authorization: Basic [redacted]')
+    .replace(/^(cookie|set-cookie)\s*:\s*.+$/gim, '$1: [redacted]')
+    .replace(/"(token|access_token|refresh_token)"\s*:\s*"(?:\\.|[^"\\])*"/gi, '"$1":"[redacted]"')
+    .replace(/\beyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, '[redacted-jwt]')
+    .replace(/\bAKIA[0-9A-Z]{16}\b/g, '[redacted-aws-key]')
+    .replace(/console\.error\s*\((?:[^)(]|\([^)]*\))*\)/g, 'console.error([redacted])')
+    .replace(/(\[error\])[^\n]*/gi, '$1 [redacted]')
     .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[redacted-email]')
     .replace(/\b(?:sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,})\b/g, '[redacted-secret]')
     .replace(/(api[_-]?key|token|secret|password|authorization)\s*[:=]\s*\S+/gi, '$1=[redacted]')

@@ -9,11 +9,12 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CASES, CASE_ORDER, evaluateCase, isM1Idle, silenceWav, synthesizeCase, synthesizeM1, syntheticSegments } from './evaluate.mjs'
 import {
   assertEvidenceDir,
+  prepareEvidenceDir,
   assertFreeBytes,
   assertNoOtherMetisInstances,
   assertOutAllow,
@@ -25,6 +26,7 @@ import {
 } from './guards.mjs'
 import {
   alignEnergy,
+  assertKeystoreReady,
   buildChildEnv,
   canDeleteProfile,
   createIsolatedProfile,
@@ -33,6 +35,7 @@ import {
   copyLogsSnapshot,
   hashFile,
   hashTree,
+  hashUnpacked,
   launchArgs,
   lookupProcess,
   lsofListenArgs,
@@ -55,13 +58,14 @@ import {
 } from './launch.mjs'
 import { assertListenerOwned, assertPortFree, connectCdp, pageProbeExpression, readHeap, saveDraftExpression } from './cdp.mjs'
 import { OwnedSet, signalOwned } from './guards.mjs'
-import { publishStatus, writeCaseDir, writeReport } from './report.mjs'
+import { publishStatus, writeCaseDir, writeReport, writeText } from './report.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO_METIS = join(HERE, '..', '..')
 export const PACK_SHA256 = 'b025a90570b4bea41f5e8709b8adcb57fef23c118219e4ad5d037527ee7e2865'
 export const PREREQUISITE = '514c24b9709f603daed313ab0f88ca4288e068b9'
 export const SHORT_SOAK_DEFAULT_MS = 10 * 60 * 1000
+export const BLOCK_BEFORE_LAUNCH = Object.freeze(['M2', 'M3', 'M4', 'M5', 'M6', 'M7'])
 
 const HELP = `Metis desktop stress harness
 
@@ -77,7 +81,10 @@ Options:
   --short-soak [10m]    Bounded smoke. Default 10 minutes. Not M1-complete
   --out <dir>           Evidence directory. Default: a new directory under the temp dir
   --seed <text>         Fixture seed. Default metis-stress-v1
-  --dry-run             Do not launch an app. Works on Linux. Results are DRY_RUN, not passes
+  --app-commit <sha>    Commit of the app under test. Required for a live run
+  --allow-unsafe-keystore
+                        Live override when the app is older than 7.1.0 and the commit is not allowlisted. Logged in env.json
+  --dry-run             Do not launch an app. Works on Linux. Results are not_measured, not passes
   --help
 `
 
@@ -95,6 +102,7 @@ export function parseArgs(argv) {
     appCommit: null,
     substitute: false,
     devtoolsOk: false,
+    allowUnsafeKeystore: false,
     outAllow: []
   }
   for (let index = 0; index < argv.length; index += 1) {
@@ -130,6 +138,7 @@ export function parseArgs(argv) {
       index += 1
     } else if (arg === '--substitute') options.substitute = true
     else if (arg === '--devtools-ok') options.devtoolsOk = true
+    else if (arg === '--allow-unsafe-keystore') options.allowUnsafeKeystore = true
     else if (arg === '--out-allow') {
       options.outAllow.push(required(next, arg))
       index += 1
@@ -219,8 +228,8 @@ function selectOrder(cases) {
 }
 
 export async function runDry(options, deps = {}) {
-  const outDir = options.out || join(tmpdir(), `metis-stress-out-${Date.now()}`)
-  mkdirSync(outDir, { recursive: true })
+  const outDir = prepareEvidenceDir(options.out || join(tmpdir(), `metis-stress-out-${Date.now()}`))
+  options.out = outDir
   const commit = deps.sourceCommit || sourceCommit()
   const shared = {}
   const scenarios = []
@@ -318,7 +327,7 @@ function emptyMetrics() {
   return { peakRssBytes: null, rssGrowth: null, handleDelta: null, leaks: null, p95Ms: null, idleCpuPercent: null }
 }
 
-function buildReport({ options, scenarios, commit, mode, app = {} }) {
+export function buildReport({ options, scenarios, commit, mode, app = {} }) {
   return {
     schema: 'metis-stress-results-v1',
     mode,
@@ -335,13 +344,14 @@ function buildReport({ options, scenarios, commit, mode, app = {} }) {
       kind: app.kind || null,
       path: app.path || null,
       version: app.version || packageVersion(),
-      executableSha256: app.executableSha256 || null
+      executableSha256: app.executableSha256 || null,
+      bundleSha256: app.bundleSha256 || null
     },
     scenarios
   }
 }
 
-function environmentCapture(options, commit, exec = execFileSync) {
+export function environmentCapture(options, commit, exec = execFileSync) {
   const read = (command, args) => {
     if (process.platform !== 'darwin') return 'not captured'
     try {
@@ -361,7 +371,10 @@ function environmentCapture(options, commit, exec = execFileSync) {
     macosVersion: read('sw_vers', ['-productVersion']),
     hardwareModel: read('sysctl', ['-n', 'hw.model']),
     powerSource: read('pmset', ['-g', 'batt']),
-    electronLog: 'A copy of ~/Library/Logs/asktoto is taken before a live run. Nothing in that directory is deleted.'
+    freeGiB: Number.isFinite(options.freeBytes) ? options.freeBytes / 1024 ** 3 : null,
+    allowUnsafeKeystore: options.allowUnsafeKeystore === true,
+    keystoreGate: options.keystoreGate || null,
+    electronLog: 'A manifest of ~/Library/Logs/asktoto is written before a live run: name, size, mtime, sha256. File contents are not copied into the evidence and nothing there is deleted. A private backup, when kept, stays outside the evidence directory.'
   }
 }
 
@@ -394,7 +407,7 @@ export function exitCode(scenarios, { dryRun = false } = {}) {
   if (scenarios.some((scenario) => scenario.status === 'blocked')) return 3
   if (scenarios.some((scenario) => scenario.status === 'pass' && scenario.measured === true)) return 0
   if (scenarios.some((scenario) => scenario.status === 'M1-partial' && scenario.measured === true)) return 5
-  return 4
+  return 6
 }
 
 export async function runLive(options, deps = {}) {
@@ -413,23 +426,40 @@ export async function runLive(options, deps = {}) {
   if (target.kind === 'unpacked' && target.main && !existsSync(target.main)) {
     throw stressError('STRESS_PATH', `unpackaged build is missing ${target.main}. Run npm run build first.`)
   }
+  const version = readAppVersion(target.appPath)
+  const keystoreGate = assertKeystoreReady({
+    version,
+    commit: options.appCommit,
+    override: options.allowUnsafeKeystore === true
+  })
+  options.keystoreGate = keystoreGate
   const exec = deps.execFileSync || execFileSync
   const ps = exec('ps', ['-ax', '-o', 'pid=,command='], { encoding: 'utf8', timeout: 5_000 })
   assertNoOtherMetisInstances(ps, new Set([process.pid, process.ppid].filter(Boolean)))
-  const outDir = options.out || join(tmpdir(), `metis-stress-out-${Date.now()}`)
-  mkdirSync(outDir, { recursive: true })
-  copyLogsSnapshot(home, outDir)
+  const outDir = prepareEvidenceDir(options.out || join(tmpdir(), `metis-stress-out-${Date.now()}`))
+  options.out = outDir
+  const backupDir = join(dirname(outDir), `${basename(outDir)}.logs-backup`)
+  copyLogsSnapshot(home, outDir, { backupDir })
+  if (deps.freeBytes !== undefined) options.freeBytes = deps.freeBytes
+  else {
+    try { options.freeBytes = readFreeBytes(outDir, exec) } catch { options.freeBytes = null }
+  }
   const commit = deps.sourceCommit || sourceCommit()
+  const interrupt = new AbortController()
+  const releaseRunSignals = bindStopSignals(deps.signals || process, (name) => {
+    interrupt.abort(stressError('STRESS_INTERRUPTED', `interrupted by ${name}`))
+  })
   const scenarios = []
   const order = selectOrder(options.cases)
   const runIds = order.includes('M8') ? [...new Set([...order.filter((id) => id !== 'M8'), 'M1'])] : order
   let m1Observation = null
+  try {
   for (const id of CASE_ORDER) {
     if (!runIds.includes(id) && !(id === 'M1' && order.includes('M8'))) continue
     if (!order.includes(id) && id !== 'M1') continue
     const capMs = wallFor(id, options)
     const started = Date.now()
-    if (order.includes(id) && ['M2', 'M3', 'M4', 'M5', 'M6', 'M7'].includes(id)) {
+    if (order.includes(id) && BLOCK_BEFORE_LAUNCH.includes(id)) {
       const substitute = options.substitute === true
       const observation = substitute ? synthesizeCase(id, options.seed, {}) : null
       const evaluation = observation ? evaluateCase(id, observation) : null
@@ -465,9 +495,11 @@ export async function runLive(options, deps = {}) {
           home,
           outDir,
           attempt,
-          signal,
+          signal: AbortSignal.any([signal, interrupt.signal]),
           wallMs: capMs,
-          parentEnv: deps.env || process.env
+          parentEnv: deps.env || process.env,
+          io: deps.io || {},
+          trace: deps.trace || null
         }),
       { timeoutMs: capMs + 30_000 }
     )
@@ -525,13 +557,16 @@ export async function runLive(options, deps = {}) {
       kind: target.kind,
       path: target.appPath,
       executableSha256: hashFile(target.command),
-      bundleSha256: hashTree(target.kind === 'app' ? join(target.appPath, 'Contents') : target.appPath),
+      bundleSha256: target.kind === 'app' ? hashTree(join(target.appPath, 'Contents')) : hashUnpacked(target.appPath),
       version: readAppVersion(target.appPath) || packageVersion()
     }
   })
   writeFileSync(join(outDir, 'env.json'), `${JSON.stringify(environmentCapture(options, commit, deps.execFileSync || execFileSync), null, 2)}\n`)
   writeReport(outDir, report)
   return { code: exitCode(ordered), outDir, report }
+  } finally {
+    releaseRunSignals()
+  }
 }
 
 function liveM8(observation) {
@@ -550,8 +585,9 @@ function liveM8(observation) {
   }
 }
 
-export async function liveCase({ id, options, target, home, outDir, signal, parentEnv, wallMs, io = {}, signals = null }) {
+export async function liveCase({ id, options, target, home, outDir, signal, parentEnv, wallMs, io = {}, signals = null, trace = null }) {
   const profile = createIsolatedProfile(tmpdir())
+  if (trace) trace.profile = profile.root
   const owned = new OwnedSet()
   const wavPath = join(outDir, 'fixtures', 'synthetic.wav')
   mkdirSync(join(outDir, 'fixtures'), { recursive: true })
@@ -580,8 +616,15 @@ export async function liveCase({ id, options, target, home, outDir, signal, pare
   const energyPath = join(outDir, 'fixtures', `energy-${id}.txt`)
   if (id === 'M1') {
     try {
-      energyChild = (io.startEnergySampler || startEnergySampler)(child.pid, energyPath)
-      if (energyChild?.pid) owned.add(energyChild.pid)
+      let extra = []
+      try {
+        extra = (io.deps?.directChildren || directChildren)(child.pid).map((row) => row.pid)
+      } catch {
+        extra = []
+      }
+      energyChild = (io.startEnergySampler || startEnergySampler)([child.pid, ...extra], energyPath)
+      const samplers = energyChild?.children?.length ? energyChild.children : energyChild ? [energyChild] : []
+      for (const sampler of samplers) if (sampler?.pid) owned.add(sampler.pid)
     } catch {
       energyChild = null
     }
@@ -626,15 +669,21 @@ export async function liveCase({ id, options, target, home, outDir, signal, pare
         tracked,
         draftSaves: [],
         now: io.now,
+        epochNow: io.epochNow,
         sleep: io.sleep,
         deps: io.deps,
         ensureFree: io.ensureFree || (() => assertVolumesFree([profile.tmpRoot, outDir], (volume) => readFreeBytes(volume)))
       }
       await driveCase(id, runCtx)
+      if (runCtx.phaseRaw) {
+        mkdirSync(join(outDir, id), { recursive: true })
+        for (const [phase, raw] of Object.entries(runCtx.phaseRaw)) {
+          writeText(join(outDir, id, `leaks-${phase}.txt`), raw.leaks || '')
+          writeText(join(outDir, id, `footprint-${phase}.txt`), raw.footprint || '')
+        }
+      }
       try {
-        const parsed = energyChild?.rows?.length
-          ? energyChild.rows
-          : parseTopSample(readFileSync(energyPath, 'utf8'), child.pid).map((row) => ({ ...row, atMs: Date.now() }))
+        const parsed = energyChild?.rows?.length ? energyChild.rows : rowsFromEnergyLog(energyPath)
         const aligned = alignEnergy(samples, parsed)
         samples.splice(0, samples.length, ...aligned)
         samples.energyMeasured = parsed.length > 1
@@ -714,6 +763,9 @@ export async function liveCase({ id, options, target, home, outDir, signal, pare
     } catch (error) {
       stopError = stopError || error
     }
+    if (stopError) {
+      writeText(join(outDir, id, 'RESULT.md'), `# ${id} infra-error\n\nThe app stop failed: ${stopError.message}\nThis case is infra-error.\n`)
+    }
     const alive = child.exitCode == null && child.signalCode == null
     if (!canDeleteProfile({ handleAlive: alive, stopError })) {
       throw stopError || stressError('STRESS_PID', `pid ${launched.pid} is still alive; profile was not deleted`)
@@ -727,10 +779,37 @@ async function importShot(session) {
   return captureScreenshot(session).catch(() => null)
 }
 
+export const DRAFT_FAIL_MIN_SAVES = 100
+
+function throwIfAborted(signal) {
+  if (!signal?.aborted) return
+  if (signal.reason?.code === 'STRESS_INTERRUPTED') throw signal.reason
+  throw stressError('STRESS_TIMEOUT', 'M1 aborted')
+}
+
+function rowsFromEnergyLog(path) {
+  if (!existsSync(path)) return []
+  const rows = []
+  for (const line of readFileSync(path, 'utf8').split(/\r?\n/)) {
+    const match = line.match(/^(\d+)\s+(\d+)\s+(.*)$/)
+    if (!match) continue
+    const parsed = parseTopSample(`${match[3]}\n`, Number(match[2]))
+    for (const row of parsed) rows.push({ ...row, atMs: Number(match[1]), pid: Number(match[2]) })
+  }
+  return rows
+}
+
 export async function driveCase(id, ctx) {
   const spec = CASES[id]
   const now = () => (ctx.now ? ctx.now() : Date.now())
+  const epochNow = () => (ctx.epochNow ? ctx.epochNow() : Date.now())
   const wait = (ms) => (ctx.sleep ? ctx.sleep(ms) : sleep(ms))
+  const recordSleep = async (ms) => {
+    const before = now()
+    await wait(ms)
+    ctx.prevActualSleepMs = now() - before
+    throwIfAborted(ctx.signal)
+  }
   const childrenOf = ctx.deps?.directChildren || directChildren
   const sample = ctx.deps?.sampleProcess || sampleProcess
   const handlesOf = ctx.deps?.sampleOwnedHandles || sampleOwnedHandles
@@ -738,14 +817,17 @@ export async function driveCase(id, ctx) {
   const deadline = now() + (ctx.wallMs || spec.wallMs)
   if (id === 'M1') {
     const started = now()
-    ctx.leaks.t0 = readGatedLeaks(ctx)
+    capturePhase(ctx, 't0')
     const firstHeap = await readHeap(ctx.session).catch(() => null)
     if (firstHeap?.performance?.usedBytes) ctx.heap.push({ phase: 't0', usedBytes: firstHeap.performance.usedBytes })
     let sawWarmup = false
     while (now() < deadline) {
-      if (ctx.signal.aborted) throw stressError('STRESS_TIMEOUT', 'M1 aborted')
+      throwIfAborted(ctx.signal)
       if (ctx.ensureFree) ctx.ensureFree()
       const children = childrenOf(ctx.pid)
+      if (children.some((child) => basename(String(child.command || '')) === 'security')) {
+        throw stressError('STRESS_INTERRUPTED', 'security appeared in the app process tree')
+      }
       for (const child of children) {
         if (!ctx.tracked.some((row) => row.pid === child.pid)) ctx.tracked.push(child)
       }
@@ -767,7 +849,8 @@ export async function driveCase(id, ctx) {
       if (lsofOk) ctx.lsofFailures = 0
       const tMs = now() - started
       const gapMs = ctx.lastTick ? tMs - ctx.lastTick : 0
-      const plannedSleepMs = Math.min(spec.sampleMs, Math.max(0, deadline - now()))
+      const upcomingMs = Math.min(spec.sampleMs, Math.max(0, deadline - now()))
+      const plannedSleepMs = ctx.prevActualSleepMs || 0
       const probeStarted = Date.now()
       await ctx.session.send('Runtime.evaluate', { expression: '1', returnByValue: true }).catch(() => null)
       const unresponsiveMs = Date.now() - probeStarted
@@ -777,6 +860,7 @@ export async function driveCase(id, ctx) {
           ...main,
           rssBytes: totalRss,
           tMs,
+          atEpochMs: epochNow(),
           helperRssBytes,
           energyImpact: 0,
           idle: isM1Idle(tMs),
@@ -791,10 +875,10 @@ export async function driveCase(id, ctx) {
         sawWarmup = true
         const warmHeap = await readHeap(ctx.session).catch(() => null)
         if (warmHeap?.performance?.usedBytes) ctx.heap.push({ phase: 'warmup', usedBytes: warmHeap.performance.usedBytes })
-        ctx.leaks.warmup = readGatedLeaks(ctx)
+        capturePhase(ctx, 'warmup')
       }
       if (isM1Idle(tMs)) {
-        await wait(plannedSleepMs)
+        await recordSleep(upcomingMs)
         continue
       }
       const line = syntheticSegments(1)[0]
@@ -816,14 +900,14 @@ export async function driveCase(id, ctx) {
       if (saves.length === 1 && saves[0].applied !== true) {
         throw stressError('STRESS_BLOCKED', 'coach/draft API unavailable')
       }
-      if (saves.length > 0 && saves.filter((row) => row.applied !== true).length / saves.length > 0.01) {
+      if (saves.length >= DRAFT_FAIL_MIN_SAVES && saves.filter((row) => row.applied !== true).length / saves.length > 0.01) {
         throw stressError('STRESS_FAIL', 'draft saves failed on more than 1% of ticks')
       }
-      await wait(plannedSleepMs)
+      await recordSleep(upcomingMs)
     }
     const endHeap = await readHeap(ctx.session).catch(() => null)
     if (endHeap?.performance?.usedBytes) ctx.heap.push({ phase: 'end', usedBytes: endHeap.performance.usedBytes })
-    ctx.leaks.end = readGatedLeaks(ctx)
+    capturePhase(ctx, 'end')
     return
   }
   if (id === 'M4') {
@@ -881,12 +965,19 @@ function nativeTool(options, command, pid) {
   if (!options?.devtoolsOk) {
     return 'not-run: DevTools authorization was not confirmed, so leaks, footprint and sample were not invoked\n'
   }
-  return scrubLogText(toolText(command, [String(pid)]))
+  return scrubLogText(toolText(command, [String(pid)], options.toolExec))
 }
 
-function readGatedLeaks(ctx) {
-  if (!ctx.options?.devtoolsOk) return null
-  return parseLeakCount(nativeTool(ctx.options, 'leaks', ctx.pid))
+function capturePhase(ctx, phase) {
+  if (!ctx.options?.devtoolsOk) {
+    ctx.leaks[phase] = null
+    return
+  }
+  const leaks = nativeTool(ctx.options, 'leaks', ctx.pid)
+  const footprint = nativeTool(ctx.options, 'footprint', ctx.pid)
+  ctx.leaks[phase] = parseLeakCount(leaks)
+  ctx.phaseRaw = ctx.phaseRaw || {}
+  ctx.phaseRaw[phase] = { leaks, footprint }
 }
 
 function listenPids(port) {
@@ -956,7 +1047,10 @@ export async function main(argv, deps = {}) {
   }
   try {
     options.outAllow = options.outAllow.map((dir) => assertOutAllow(dir, { tmpRoot: tmpdir(), home: homedir() }))
-    if (options.out) assertEvidenceDir(options.out, { tmpRoot: tmpdir(), allow: options.outAllow })
+    if (options.out) {
+      options.out = prepareEvidenceDir(options.out)
+      assertEvidenceDir(options.out, { tmpRoot: tmpdir(), allow: options.outAllow })
+    }
     if (!options.dryRun && !options.appCommit) {
       throw stressError('STRESS_USAGE', 'a live run requires --app-commit <sha> for the app under test')
     }

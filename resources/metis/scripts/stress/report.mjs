@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { closeSync, constants, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, writeSync } from 'node:fs'
+import { closeSync, constants, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, writeSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { assertNoSymlinkAncestors, scrubLogText, stressError } from './guards.mjs'
 
@@ -64,7 +64,8 @@ export function writeChecksums(dir) {
       if (name === 'SHA256SUMS') continue
       const path = join(current, name)
       const relative = prefix ? `${prefix}/${name}` : name
-      const info = statSync(path)
+      const info = lstatSync(path)
+      if (info.isSymbolicLink()) continue
       if (info.isDirectory()) visit(path, relative)
       else files.push(relative)
     }

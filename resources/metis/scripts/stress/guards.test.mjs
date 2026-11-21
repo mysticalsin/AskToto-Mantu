@@ -1,8 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join, sep } from 'node:path'
 import {
   GIBIBYTE,
   MIN_FREE_BYTES,
@@ -33,7 +33,8 @@ import { assertListenerOwned, assertPortFree } from './cdp.mjs'
 import { assertExpressionSafe, clickLabelExpression, pageProbeExpression, saveDraftExpression } from './cdp.mjs'
 import { SHORT_SOAK_DEFAULT_MS, main, parseArgs, wallFor } from './run.mjs'
 import { CASES } from './evaluate.mjs'
-import { assertEvidenceDir, assertNoSymlinkAncestors, assertOutAllow, isMetisAppCommand, scrubLogText } from './guards.mjs'
+import { assertEvidenceDir, assertNoSymlinkAncestors, assertOutAllow, isMetisAppCommand, prepareEvidenceDir, scrubLogText, setEvidenceRoot } from './guards.mjs'
+import { writeText } from './report.mjs'
 import {
   assertNoUnmeasuredPass,
   countMeasuredPasses,
@@ -152,7 +153,8 @@ test('child env drops provider secrets and pins the isolated profile', () => {
     { PATH: '/usr/bin', OPENAI_API_KEY: 'sk-test', GITHUB_TOKEN: 'gh', HOME: HOME, ASKTOTO_ALLOW_NO_SSO: '1' },
     { userData: '/tmp/metis-stress-user', tmp: '/tmp/metis-stress-tmp' }
   )
-  assert.equal(env.PATH, '/usr/bin')
+  assert.equal(env.PATH.endsWith(`${delimiter}/usr/bin`) || env.PATH.endsWith('/usr/bin'), true)
+  assert.equal(env.PATH.split(delimiter)[0].endsWith(`${sep}bin`), true)
   assert.equal(env.OPENAI_API_KEY, undefined)
   assert.equal(env.GITHUB_TOKEN, undefined)
   assert.equal(env.ASKTOTO_ALLOW_NO_SSO, undefined)
@@ -447,4 +449,66 @@ test('loop 3 gates native tools, redaction, env, symlinks, allow paths and NFD',
   assert.equal(readFileSync(secret, 'utf8').includes('keep-me'), true)
   rmSync(out, { recursive: true, force: true })
   rmSync(outside, { recursive: true, force: true })
+})
+
+test('L-1 redacts Cookie headers', () => {
+  const text = scrubLogText('Cookie: session=cookie-secret-value; theme=dark')
+  assert.equal(text.includes('cookie-secret-value'), false)
+  assert.match(text, /Cookie: \[redacted\]/)
+})
+
+test('L-1 redacts Set-Cookie headers', () => {
+  const text = scrubLogText('Set-Cookie: id=set-cookie-secret; HttpOnly')
+  assert.equal(text.includes('set-cookie-secret'), false)
+})
+
+test('L-1 redacts JSON token fields', () => {
+  const text = scrubLogText('{"token":"json-token-secret","access_token":"json-access-secret","refresh_token":"json-refresh-secret"}')
+  assert.equal(text.includes('json-token-secret'), false)
+  assert.equal(text.includes('json-access-secret'), false)
+  assert.equal(text.includes('json-refresh-secret'), false)
+})
+
+test('L-1 redacts Authorization Basic', () => {
+  const text = scrubLogText('Authorization: Basic basic-secret-value')
+  assert.equal(text.includes('basic-secret-value'), false)
+})
+
+test('L-1 redacts JWT shapes', () => {
+  const text = scrubLogText('eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.jwt-signature-secret')
+  assert.equal(text.includes('jwt-signature-secret'), false)
+  assert.match(text, /\[redacted-jwt\]/)
+})
+
+test('L-1 redacts AWS AKIA keys', () => {
+  const text = scrubLogText('key AKIAIOSFODNN7EXAMPLE in the log')
+  assert.equal(text.includes('AKIAIOSFODNN7EXAMPLE'), false)
+})
+
+test('L-1 redacts console error text', () => {
+  const text = scrubLogText('console.error(\'console-error-secret\')\n[error] console-bracket-secret')
+  assert.equal(text.includes('console-error-secret'), false)
+  assert.equal(text.includes('console-bracket-secret'), false)
+})
+
+test('H-1 a symlinked TMPDIR ancestor is resolved once and a symlink below it is refused', () => {
+  const real = mkdtempSync(join(tmpdir(), 'metis-real-'))
+  const linkParent = mkdtempSync(join(tmpdir(), 'metis-link-'))
+  const varLink = join(linkParent, 'var')
+  symlinkSync(real, varLink)
+  const created = prepareEvidenceDir(join(varLink, 'run-out'))
+  try {
+    assert.equal(created.startsWith(real), true)
+    assert.equal(lstatSync(created).isSymbolicLink(), false)
+    writeText(join(created, 'note.txt'), 'evidence write')
+    assert.equal(readFileSync(join(created, 'note.txt'), 'utf8').includes('evidence write'), true)
+    const planted = join(created, 'planted')
+    symlinkSync(real, planted)
+    assert.throws(() => assertNoSymlinkAncestors(join(planted, 'leaks')), /symlink/)
+    assert.throws(() => writeText(join(planted, 'leaks'), 'nope'), /symlink/)
+  } finally {
+    setEvidenceRoot(null)
+    rmSync(real, { recursive: true, force: true })
+    rmSync(linkParent, { recursive: true, force: true })
+  }
 })
