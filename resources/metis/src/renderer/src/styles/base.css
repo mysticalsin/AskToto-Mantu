@@ -42,8 +42,8 @@
   color: var(--cl-foreground);
 }
 .cl-eyebrow {
-  font-size: 10px;
-  letter-spacing: 0.08em;
+  font-size: var(--text-caption);
+  letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--cl-muted-foreground);
 }

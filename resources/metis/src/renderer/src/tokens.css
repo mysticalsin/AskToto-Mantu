@@ -68,6 +68,14 @@
   --space-5: 20px;
   --space-6: 24px;
 
+  /* Type. Sizes only, matching the scale in docs/design/DESIGN.md. No new hue. */
+  --text-caption: 11px;
+  --text-label: 12px;
+  --text-body: 13px;
+  --text-title: 15px;
+  --text-section: 20px;
+  --text-display: 28px;
+
   /* Radius — concentric ladder: outer > card > control > pill */
   --radius-outer: 16px;   /* floating widget / window chrome */
   --radius-sm: 8px;
@@ -232,6 +240,19 @@
   .listening {
     --color-ink-2: #fff;
     --color-ink-3: rgba(255, 255, 255, 0.92);
+  }
+}
+
+/* Reduced transparency. Same rgb triples as prefers-contrast: more, flat 0.96 alpha, no new colour.
+   Blur is cleared on the glass surfaces from the component layer. */
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --glass-fill: rgb(34 14 60 / 0.96);
+    --glass-fill-elevated: rgb(42 20 72 / 0.96);
+    --glass-fill-strong: rgb(28 11 52 / 0.96);
+    --glass-scrim-bar: rgb(13 4 28 / 0.96);
+    --glass-fill-listening: rgb(20 8 40 / 0.96);
+    --glass-fill-strong-listening: rgb(16 6 34 / 0.96);
   }
 }
 

@@ -10,6 +10,7 @@ import { TextButton } from './ui'
 import { AgentStatus } from './AgentStatus'
 import { useFlash } from '../lib/useFlash'
 import { translationFor, useLiveTranslation, type TranslationEntry } from '../lib/live-translation'
+import { visualStateClass } from '../lib/visual-state'
 
 // Cap on how many transcript lines render live in the copilot panel — see the comment above transcriptRows.
 const TRANSCRIPT_RENDER_LIMIT = 150
@@ -37,7 +38,7 @@ const TranscriptRow = memo(function TranscriptRow({
     <div className={line.speaker === 'you' ? 'flex justify-end' : 'flex justify-start'}>
       <div
         className={[
-          'max-w-[82%] rounded-[var(--radius-xl)] px-3 py-1.5 text-[13px] leading-snug break-words',
+          'type-body max-w-[78%] rounded-[var(--radius-outer)] px-3 py-2 break-words',
           line.speaker === 'you'
             ? 'bg-[var(--color-accent-soft)] text-[color:var(--color-ink)]'
             : 'bg-white/[0.06] text-[color:var(--color-ink)]',
@@ -48,7 +49,7 @@ const TranscriptRow = memo(function TranscriptRow({
           line.provisional ? 'opacity-40' : ''
         ].join(' ')}
       >
-        <span className="mr-1.5 text-[10px] font-semibold uppercase text-[color:var(--color-ink-3)]">{label}</span>
+        <span className="type-caption mr-2">{label}</span>
         {line.text}
         {translation && (
           <div className="mt-0.5 text-[12px] italic text-[color:var(--color-ink-3)]">
@@ -265,7 +266,7 @@ export const Copilot = memo(function Copilot({
           loading tick must not hide an already-open transcript (matches the captureNotice/autosaveWarning
           siblings above). Markup for each block is unchanged; only the conditions were decoupled. */}
       {error && (
-        <div className="flex flex-col gap-1.5 text-[13px] text-[var(--color-danger)] break-words">
+        <div className={`${visualStateClass.error} stack-8 flex flex-col break-words`}>
           <span>{error}</span>
           {/* Make a screen-capture permission error actionable. On macOS the IPC opens the System
               Settings pane; on Windows it opens the relevant system privacy settings. */}
@@ -305,17 +306,18 @@ export const Copilot = memo(function Copilot({
       {/* Transcript — hidden during the call; shown only when the user opens it (bar → Transcript). */}
       {showTx && (
         <section>
-          <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-[color:var(--color-ink-3)]">
-            Transcript
-          </div>
+          <div className="type-caption mb-2 inline-8 flex items-center">Transcript</div>
           {truncated && (
             <div className="mb-1.5 text-[11px] text-[color:var(--color-ink-3)]">
               Earlier lines are in the Review transcript
             </div>
           )}
-          <div ref={scroller} className="scroll-thin flex max-h-[240px] flex-col gap-1.5 overflow-y-auto pr-1">
+          <div
+            ref={scroller}
+            className="copilot-transcript scroll-thin stack-8 flex max-h-[240px] flex-col overflow-y-auto pr-1"
+          >
             {lines.length === 0 ? (
-              <div className="py-2 text-[13px] text-[color:var(--color-ink-2)]">
+              <div className={`${visualStateClass.empty} py-2`}>
                 {listening ? 'Waiting for speech…' : 'No audio yet.'}
               </div>
             ) : (

@@ -4374,10 +4374,7 @@ export function App(): JSX.Element {
                   active. Copilot already renders the same `listen.error` text inline among its chips, so skip
                   it there to avoid showing the same note twice; every other view has no other place for it. */}
               {showWideMeetingChrome && liveError && view !== 'copilot' && (
-                <div
-                  title={liveError ?? undefined}
-                  className="fade-up rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-3 py-1.5 text-[11px] leading-snug text-[var(--color-danger)] line-clamp-2"
-                >
+                <div title={liveError ?? undefined} className="state-error fade-up line-clamp-2">
                   {liveError}
                 </div>
               )}
@@ -4385,7 +4382,7 @@ export function App(): JSX.Element {
                   click that triggered it can come from History, Settings' Mantu Intelligence list, or Review's
                   own Recent-meetings/Related panel. Dismissible since it's a one-off, not a recurring status. */}
               {openMeetingError && (
-                <div className="fade-up flex items-center justify-between gap-2 rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-3 py-1.5 text-[11px] leading-snug text-[var(--color-danger)]">
+                <div className="state-error fade-up flex items-center justify-between gap-2">
                   <span className="line-clamp-2">{openMeetingError}</span>
                   <button
                     type="button"
@@ -4401,7 +4398,7 @@ export function App(): JSX.Element {
                   (recapGenTarget stays set), but it exists nowhere else — say so while the user can still act
                   on it, instead of letting them navigate away and lose it. */}
               {recapSaveError && (
-                <div className="fade-up flex items-center justify-between gap-2 rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-3 py-1.5 text-[11px] leading-snug text-[var(--color-danger)]">
+                <div className="state-error fade-up flex items-center justify-between gap-2">
                   <span className="line-clamp-2">Couldn’t save this summary: {recapSaveError}</span>
                   <button
                     type="button"

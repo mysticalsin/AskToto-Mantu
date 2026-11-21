@@ -164,8 +164,8 @@
    widths change frame to frame while it resolves; everything else in the hero (tagline, byline, CTA)
    stays on the system font stack per the "one custom face, rest system" brief. */
 .hero-wordmark {
-  font-weight: 650;
-  font-size: 30px;
+  font-weight: 600;
+  font-size: var(--text-display);
   letter-spacing: 0.01em;
   color: var(--color-ink);
   min-height: 1.2em;
