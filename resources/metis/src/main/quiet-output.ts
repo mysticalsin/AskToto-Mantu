@@ -1,6 +1,12 @@
 import { Notification } from 'electron'
 import { startQuietMonitor } from './infra/scheduler/quiet-monitor'
-import { noteQuietSignals, onDeferredSessionEnded } from './features/session-context/deferred-quiet-card'
+import {
+  clearDeferredQuietCard,
+  noteQuietSignals,
+  onDeferredSessionEnded,
+  readDeferralState,
+  sessionEndReleased
+} from './features/session-context/deferred-quiet-card'
 import {
   createQuietOutputGate,
   evaluateQuietPolicy,
@@ -64,7 +70,22 @@ export function submitQuietOutput(
 
 /** Gate for an unsolicited ask turn: a deferred ambient turn is recorded so its release is announced. */
 export function quietActionForAsk(channel: QuietOutputChannel): QuietAction {
-  noteQuietSignals(quietCardSignals(currentQuietInput()))
+  const input = currentQuietInput()
+  // Session end already released this card. The share reader still returns unknown, which would
+  // hold the card again and drop the one replay. Judge that replay as a finished call.
+  if (sessionEndReleased()) {
+    const shown = readDeferralState().name === 'shown'
+    noteQuietSignals({ quiet: false, screenSharing: false })
+    const action = evaluateQuietPolicy({
+      ...input,
+      inCall: false,
+      screenShare: { available: true, state: 'not-sharing' }
+    })[channel]
+    if (action === 'allow' && shown) clearDeferredQuietCard()
+    else if (action === 'defer') submitQuietOutput(channel, false, () => {})
+    return action
+  }
+  noteQuietSignals(quietCardSignals(input))
   const action = readQuietPolicy()[channel]
   if (action === 'defer') submitQuietOutput(channel, false, () => {})
   return action

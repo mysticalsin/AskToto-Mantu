@@ -21,6 +21,8 @@ export interface AskContextDeps {
   readonly frame: FrameKey | null | undefined
   /** `settings.redactSensitive`: strip high-confidence secrets from captured speech before it leaves the device. */
   readonly redact: boolean
+  /** Signed-in owner when the meeting context has already closed. A live handle wins. */
+  readonly ownerId?: string | null
   /** G46: told which records went into the prompt (never their text), for the turn's context manifest. */
   readonly manifest?: { add(entry: ContextManifestEntry): void }
 }
@@ -52,7 +54,7 @@ export function applyAskContext(req: AskStart, deps: AskContextDeps, gate: AskCo
   if (req.outputIntent === 'ambient') {
     const deferred = consumeReleasedTrigger({
       sessionId: handle?.snapshot.scope.sessionId ?? null,
-      ownerId: handle?.snapshot.scope.userId ?? null
+      ownerId: handle?.snapshot.scope.userId ?? deps.ownerId ?? null
     })
     if (deferred && !transcript.trim()) {
       transcript = redact(deferred.transcript)
