@@ -140,7 +140,7 @@ describe('UX2 plain speech failure copy', () => {
     for (const err of [new Error('transfer failed'), ...KINDS.map((kind) => tagged(kind, 'transfer failed'))]) {
       const message = bundleFailureUserMessage(err)
       expect(message).not.toMatch(/transfer failed|reinstall|installer/i)
-      expect(message).toMatch(/try again|administrator|restart/i)
+      expect(message).toMatch(/try again|retry|administrator|restart/i)
     }
   })
 

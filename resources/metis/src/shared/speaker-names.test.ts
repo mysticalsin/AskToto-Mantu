@@ -22,8 +22,8 @@ import {
 
 describe('isReservedSpeakerName', () => {
   it('matches the stored operator key and its case, space, zero-width, and confusable forms', () => {
-    const source = readFileSync(join(__dirname, '../main/speaker-id.ts'), 'utf8')
-    expect(source).toMatch(/const OPERATOR_PROFILE_NAME = '__operator__'/)
+    const source = readFileSync(join(__dirname, '../main/speaker-voiceprint-store.ts'), 'utf8')
+    expect(source).toMatch(/export const OPERATOR_PROFILE_NAME = '__operator__'/)
     const bold = [...'operator'].map((ch) => String.fromCodePoint(0x1d41a + ch.charCodeAt(0) - 97)).join('')
     const reserved = [
       '__operator__',

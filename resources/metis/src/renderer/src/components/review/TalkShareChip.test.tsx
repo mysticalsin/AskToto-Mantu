@@ -6,23 +6,27 @@ import { TalkShareChip } from './TalkShareChip'
 
 const line = (speaker: TranscriptLine['speaker'], t: number, text: string): TranscriptLine =>
   ({ speaker, text, t }) as TranscriptLine
-const html = (lines: TranscriptLine[]): string => renderToStaticMarkup(createElement(TalkShareChip, { lines }))
+const html = (lines: TranscriptLine[], farSideCaptured?: boolean): string =>
+  renderToStaticMarkup(createElement(TalkShareChip, { lines, farSideCaptured }))
 
 describe('TalkShareChip', () => {
   it('renders nothing when there are no lines', () => {
     expect(html([])).toBe('')
   })
 
-  it('renders nothing when only you spoke, never "You spoke 100%"', () => {
-    const out = html([line('you', 1_000, 'one two three four'), line('you', 9_000, 'five six seven eight')])
-    expect(out).toBe('')
-    expect(out).not.toContain('You spoke')
+  it('says the other side was missing instead of "You spoke 100%" when it was not captured', () => {
+    const lines = [line('you', 1_000, 'one two three four'), line('you', 9_000, 'five six seven eight')]
+    const missing = html(lines, false)
+    expect(missing).toContain('data-talk-share="missing"')
+    expect(missing).toContain('wasn&#x27;t captured.')
+    expect(missing).not.toContain('You spoke')
+    expect(html(lines)).toContain('You spoke 100%')
   })
 
-  it('renders "You spoke N%" with the word counts in the title when both sides spoke', () => {
+  it('renders "You spoke N%" with each person counted in the title when both sides spoke', () => {
     const out = html([line('you', 1_000, 'one two three'), line('them', 5_000, 'four five six seven')])
     expect(out).toContain('You spoke 43%')
-    expect(out).toContain('3 of 7 words')
+    expect(out).toContain('You 3, Them 4 words')
   })
 
   it('turns amber from 70% up', () => {

@@ -543,6 +543,20 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     evidence: ['src/main/lifecycle/startup-reason']
   },
   {
+    id: 'cloudflare-seed-marker',
+    kind: 'app-component',
+    title: 'Company key seed marker',
+    reads: 'Nothing personal: an empty marker that a one-time company key seed already ran for this profile.',
+    storedAt: ON_THIS_MAC,
+    privacyClass: 'P0',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'Until you reset Métis or delete Métis app data.',
+    howToDelete: 'Delete Métis app data.',
+    userDataEntries: ['.cloudflare-key-seeded'],
+    evidence: ['src/main/embedded-cloudflare-key']
+  },
+  {
     id: 'app-components',
     kind: 'app-component',
     title: 'Speech and AI models',
