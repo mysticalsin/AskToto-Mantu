@@ -74,7 +74,7 @@ export interface ScreenPreprocessDeps {
   currentDisplayId: () => number
   /** True while Private View is on — dynamic, re-checked at every describe. */
   privateViewOn: () => boolean
-  /** Spin up / confirm the local sidecar for the configured model (from llm/local.ts). */
+  /** Spin up / confirm the local sidecar for the configured model; a no-op while no local runtime ships. */
   ensureLocalRuntimeStarted: (modelId: string, vision?: boolean, canStartSpeculatively?: () => boolean) => Promise<void>
   /** Optional pressure gate for unattended VLM work. On-device OCR remains eligible when this is false. */
   allowSpeculativeLocalWork?: () => boolean

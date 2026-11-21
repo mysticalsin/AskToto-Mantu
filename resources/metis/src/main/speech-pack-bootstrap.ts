@@ -1,11 +1,10 @@
-import { app } from 'electron'
+import { app, net } from 'electron'
 import { METIS_PACKAGE_PROFILE } from '@shared/package-profile'
 import { effectiveLocalSpeechPackPolicy, type LocalSpeechPackPolicy } from '@shared/model-policy'
 import { assertCloudOnlyAllowsEngine, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { SpeechPackActionRequestSchema, type SpeechPackActionResult } from '@shared/speech-pack'
 import { getPublishedSettingsObservation } from './settings-observation'
 import { registerHighTierAsrModelFetch } from './ipc/asr-model-download'
-import { registerExplicitLocalModelEnsure } from './ipc/local-model-provisioning'
 import {
   configureFreshLeanSpeechDefaults,
   getAdminLocalSpeechPackPolicy,
@@ -47,7 +46,7 @@ import {
 } from './features/components/speech-pack/speech-backup-state'
 import { publishSpeechBackupStatus, speechBackupStatus, speechBackupUsable } from './speech-backup-status'
 import { armOnce } from './infra/scheduler/speech-backup-schedule'
-import { localModelFactsFromMain, startComponentOffload } from './component-offload-bootstrap'
+import { startComponentOffload } from './component-offload-bootstrap'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { startSpeechPackPoll, waitForSpeechPackQuitFlush } from './infra/scheduler/speech-pack-poll'
@@ -57,43 +56,12 @@ export function registerOptionalModelProvisioningIpc(options: {
   ipcMain: Electron.IpcMain
   assertMainWindow: (event: Electron.IpcMainInvokeEvent) => void
   requireAuth: () => boolean
-  ensureLocalModel: (
-    modelId: string,
-    authorized: () => Promise<boolean>,
-    validateCurrent: () => boolean
-  ) => Promise<boolean>
-  captureActive: () => boolean
-  captureIdentity: () => string
-  localModelIdentity: () => string
-  currentModelPolicyIdentity: () => string
-  refreshScreenPreprocess: () => void
-  logProvisioningFailure: (error: unknown) => void
   auditAsrTransfer: () => void
 }): void {
   const packageRuntimeAvailable = async (): Promise<boolean> => {
     const contract = await getPackageRuntimeContract()
     return contract.status !== 'invalid' && contract.profile !== 'lean'
   }
-  const readSettings = async () => {
-    const authority = await readSettingsAtAuthorityBoundary()
-    return {
-      ...authority,
-      modelPolicy: getSpeechPolicyAuthorityStatus(authority.settings)
-    }
-  }
-  registerExplicitLocalModelEnsure({
-    ipcMain: options.ipcMain,
-    assertMainWindow: options.assertMainWindow,
-    runtimeAvailable: packageRuntimeAvailable,
-    captureActive: options.captureActive,
-    captureIdentity: options.captureIdentity,
-    localModelIdentity: options.localModelIdentity,
-    currentModelPolicyIdentity: options.currentModelPolicyIdentity,
-    readSettings,
-    ensure: options.ensureLocalModel,
-    onReady: options.refreshScreenPreprocess,
-    onFailure: options.logProvisioningFailure
-  })
   registerHighTierAsrModelFetch({
     ipcMain: options.ipcMain,
     assertMainWindow: options.assertMainWindow,
@@ -201,7 +169,6 @@ export function startSpeechPackDesktopFromMain(options: {
           return backup
         }
       : undefined,
-    localModelFacts: localModelFactsFromMain,
     offload: { receiptsPath: join(app.getPath('userData'), 'component-offload-receipts.json') },
     selectedEngine: () => getSettings().asrEngine,
     selectionIdentity: getSpeechPackSelectionIdentity,
@@ -315,11 +282,35 @@ export function startSpeechPackDesktop(options: {
     }
   }
   const backup = options.autoBackup?.(service) ?? null
+  if (!backup && typeof service.startDefaultProvisioning === 'function') {
+    // Lean keeps the backup scheduler. Every other package starts Parakeet here, in the background.
+    void service
+      .startDefaultProvisioning({
+        online: () => {
+          try {
+            return typeof net.isOnline === 'function' ? net.isOnline() : true
+          } catch {
+            return true
+          }
+        }
+      })
+      .catch(() => undefined)
+  }
   refresh()
   const unregisterSpeech = registerSpeechPackIpc({
     ...options,
     service,
-    backupAction: backup ? (value) => backupActionResult(backup, value) : undefined
+    backupAction: backup
+      ? async (value) => {
+          const result = await backupActionResult(backup, value)
+          const parsed = SpeechPackActionRequestSchema.safeParse(value)
+          if (result?.ok && parsed.success && typeof service.setProvisioningChoice === 'function') {
+            if (parsed.data.action === 'backup-disable') await service.setProvisioningChoice('decline')
+            if (parsed.data.action === 'backup-enable') await service.setProvisioningChoice('allow')
+          }
+          return result
+        }
+      : undefined
   })
   // The renderer's report that a meeting continued on the on-device backup (LS-2): audit plus the saved route.
   const unregisterRoute = registerSpeechRouteIpc({

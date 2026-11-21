@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { app } from 'electron'
 import type { StreamHandlers, StreamOptions, StreamHandle } from '../llm/shared'
-import { getSettings, setSettings, setApiKey } from '../store'
+import { getSettings, setSettings } from '../store'
 import { MeetingExtractionSchema, type MeetingExtraction } from '@shared/brain'
 import {
   ingestExtraction,
@@ -77,7 +77,7 @@ describe('resumeBackfillIfPending resumes an interrupted rebuild replay (Fix E)'
       return join(userData, name)
     })
     setSettings({ meetingsFolder })
-    setApiKey('anthropic', 'fake-test-key-not-real')
+    setSettings({ cliConnected: { 'claude-cli': true } })
   })
 
   afterEach(async () => {
@@ -182,7 +182,7 @@ describe('rebuild refuses / surfaces a corrupt-journal replay failure (review Fi
       return join(userData, name)
     })
     setSettings({ meetingsFolder })
-    setApiKey('anthropic', 'fake-test-key-not-real')
+    setSettings({ cliConnected: { 'claude-cli': true } })
   })
   afterEach(async () => {
     try {

@@ -1,15 +1,24 @@
 import { describe, expect, it } from 'vitest'
+import { buildWhatNextPrompt } from '@shared/quick-actions'
+import { routeTier } from '@shared/routing'
 import { AskContextRequestSchema } from '@shared/session-context-request'
+import { buildAskStart } from './ask-start'
 import {
   GUARD_LINE,
   LAST_THEM_SLOT,
   TRANSCRIPT_SLOT,
+  assistAsk,
   assistPrompt,
+  bookMeetingsAsk,
+  coldCallCoachingAsk,
+  emailRecapAsk,
   explainAsk,
   fieldContext,
+  fixedAction,
   noDecisionAsk,
   promptContext,
   screenRunContext,
+  typedCallAsk,
   withContext
 } from './ask-context'
 
@@ -102,7 +111,78 @@ describe('transcript-bearing asks carry slots and declarations, never transcript
     expect(generic.context).toBeUndefined()
   })
 
+  it('fixed coach actions carry an empty routeOn, so the scaffold text never raises their tier', () => {
+    expect(noDecisionAsk().routeOn).toBe('')
+    expect(explainAsk('x', false).routeOn).toBe('')
+    expect(explainAsk('', true).routeOn).toBe('')
+    expect(assistAsk().routeOn).toBe('')
+    expect(assistAsk()).toMatchObject({ prompt: assistPrompt(), redactPrompt: true })
+  })
+
+  it('a typed copilot question routes on its own words and keeps the transcript context', () => {
+    const ask = typedCallAsk('why?')
+    expect(ask.routeOn).toBe('why?')
+    expect(ask.prompt).toBe(withContext('why?'))
+    expect(ask.context).toEqual({ kind: 'manual', tailChars: 3000, requireTranscript: false })
+  })
+
   it('the last-THEM slot is a distinct token', () => {
     expect(LAST_THEM_SLOT).not.toBe(TRANSCRIPT_SLOT)
+  })
+})
+
+describe('fixed screen actions stay on the base tier (what the ask:start payload carries to routeTier)', () => {
+  const prompts = {
+    assist: assistPrompt(),
+    whatNext: buildWhatNextPrompt('', 'screen'),
+    explain: withContext('Explain what is on my screen in simple terms.'),
+    explainBare: 'Explain what is on my screen in simple terms.',
+    summarize: withContext('Summarize what is on my screen.')
+  }
+  const tierOf = (prompt: string, fixed: boolean): string => {
+    const opts = fixed ? fixedAction({ label: 'Viewed screen' }) : { label: 'Viewed screen' }
+    return routeTier(buildAskStart('a', { mode: 'vision', prompt, ...opts }), 'auto')
+  }
+
+  it.each(Object.entries(prompts))('%s: the fixed action routes base', (_name, prompt) => {
+    expect(tierOf(prompt, true)).toBe('base')
+  })
+
+  it('without the fixed action the same instruction text would raise the tier (the guard is what holds it)', () => {
+    expect(tierOf(prompts.explain, false)).not.toBe('base')
+    expect(tierOf(prompts.summarize, false)).not.toBe('base')
+  })
+
+  it('keeps every other option of the action untouched', () => {
+    expect(fixedAction({ label: 'x', redactPrompt: true })).toEqual({ label: 'x', redactPrompt: true, routeOn: '' })
+  })
+})
+
+describe('post-call coaching asks stay on the base tier with the real prompt builders', () => {
+  const asks = {
+    coldCallCoaching: coldCallCoachingAsk('THEM: not now.\nYOU: understood, thank you.'),
+    emailRecap: emailRecapAsk('Kickoff', 'We agreed on a pilot in March.', '\n\nRelevant proven wins: one'),
+    emailRecapNoTitle: emailRecapAsk(undefined, 'We agreed on a pilot in March.', ''),
+    bookMeetings: bookMeetingsAsk('People to invite or send to: Maria Silva')
+  }
+
+  it.each(Object.entries(asks))('%s: routes base in auto mode', (_name, ask) => {
+    expect(ask.routeOn).toBe('')
+    expect(routeTier(buildAskStart('a', ask), 'auto')).toBe('base')
+  })
+
+  it('the scaffold text alone would raise the tier, so the empty routeOn is what holds it', () => {
+    const { routeOn: _routeOn, ...bare } = asks.coldCallCoaching
+    expect(routeTier(buildAskStart('a', bare), 'auto')).not.toBe('base')
+  })
+
+  it('keeps the prompt content and the transcript redaction flag', () => {
+    expect(asks.coldCallCoaching.redactPrompt).toBe(true)
+    expect(asks.coldCallCoaching.prompt).toContain('THEM: not now.')
+    expect(asks.emailRecap.prompt).toContain('Meeting title: Kickoff')
+    expect(asks.emailRecap.prompt).toContain('Relevant proven wins: one')
+    expect(asks.emailRecapNoTitle.prompt).not.toContain('Meeting title')
+    for (const ask of [asks.emailRecap, asks.bookMeetings]) expect(ask).not.toHaveProperty('agentOverride')
+    expect(asks.bookMeetings.prompt).toContain('Coaching notes:\nPeople to invite or send to: Maria Silva')
   })
 })

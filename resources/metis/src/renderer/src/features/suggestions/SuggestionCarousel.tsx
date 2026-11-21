@@ -48,13 +48,28 @@ export function createOfferLatch(offer: () => void): { update(gate: 'show' | 'ho
 
 export interface SuggestionSource {
   list: ListResult | null
+  notice: string
   refetch: () => Promise<void>
 }
 
 /** Fetches the list on mount, when the window becomes visible, and every minute while mounted. */
 export function useSuggestionList(enabled = true): SuggestionSource {
   const [list, setList] = useState<ListResult | null>(null)
+  const [notice, setNotice] = useState('')
   const refetch = useCallback(async (): Promise<void> => {
+    try {
+      const status = await window.toto.authStatus()
+      if (!status.signedIn) {
+        setList(null)
+        setNotice('Sign in to enable')
+        return
+      }
+    } catch {
+      setList(null)
+      setNotice('Sign in to enable')
+      return
+    }
+    setNotice('')
     setList(await window.toto.suggestions.list())
   }, [])
   useEffect(() => {
@@ -70,7 +85,7 @@ export function useSuggestionList(enabled = true): SuggestionSource {
       document.removeEventListener('visibilitychange', onVisible)
     }
   }, [enabled, refetch])
-  return { list, refetch }
+  return { list, notice, refetch }
 }
 
 type Anchored = (card: CardView, anchor: HTMLElement) => void
@@ -223,7 +238,7 @@ export function SuggestionCarousel({
   source?: SuggestionSource
 }): JSX.Element | null {
   const own = useSuggestionList(!source)
-  const { list, refetch } = source ?? own
+  const { list, refetch, notice } = source ?? own
   // Read lazily: a held overlay never touches the bridge during render.
   const api = (): SuggestionsApi => window.toto.suggestions
   const gate = quietGate(mode, quietPolicy)
@@ -364,6 +379,7 @@ export function SuggestionCarousel({
     })()
   }
 
+  if (notice && !list) return <p role="status">{notice}</p>
   return (
     <>
       <SuggestionCarouselView

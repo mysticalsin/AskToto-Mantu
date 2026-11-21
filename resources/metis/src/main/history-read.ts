@@ -24,6 +24,7 @@ import {
   type RecallSearchResult
 } from '@shared/recall-search'
 import { ByteBudgetCache, READ_CACHE_MAX_BYTES } from './history-read-cache'
+import { measuredDurationMs } from '@shared/meeting-duration'
 import { readMeetingFields as frontmatter, stripMeetingFrontmatter } from './features/meetings/meeting-document'
 
 // `meeting-summary` is a first-class saved meeting under managed summary-only retention. Keep the accepted
@@ -33,6 +34,12 @@ const MEETING_DOCUMENT_TYPES = new Set(['meeting-transcript', 'meeting-summary']
 
 export function isMeetingDocumentType(type: string | undefined): boolean {
   return !type || MEETING_DOCUMENT_TYPES.has(type)
+}
+
+/** Whether History lists a file. Retention keeps the wider isMeetingDocumentType, so an untyped meeting is still
+ *  swept; History also needs Métis's timestamped name before it lists a file that carries no `type:`. */
+export function isListedMeetingFile(type: string | undefined, file: string): boolean {
+  return type ? isMeetingDocumentType(type) : STUB_FILENAME_TIMESTAMP.test(file)
 }
 
 export async function meetingFiles(folder: string, signal?: AbortSignal): Promise<string[]> {
@@ -269,7 +276,7 @@ async function readMeetingUncached(
       return stub ? { text: '', sum: stub } : null
     }
     const fm = frontmatter(text)
-    if (!isMeetingDocumentType(fm.type)) return null
+    if (!isListedMeetingFile(fm.type, file)) return null
     const topics = (fm.topics || '')
       .split(',')
       .map((s) => s.trim())
@@ -282,6 +289,9 @@ async function readMeetingUncached(
         date: fm.date || '',
         mode: fm.mode || 'general',
         durationMin: Number(fm.duration_min || 0),
+        ...(measuredDurationMs(fm.duration_ms === undefined ? undefined : Number(fm.duration_ms)) !== undefined
+          ? { durationMs: measuredDurationMs(Number(fm.duration_ms)) }
+          : {}),
         participants: (fm.participants || '')
           .split(',')
           .map((s) => s.trim())

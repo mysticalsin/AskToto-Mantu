@@ -1,4 +1,5 @@
 import { app, safeStorage } from 'electron'
+import { addWillQuitListener } from './lifecycle/will-quit-hub'
 import {
   readdirSync,
   readFileSync,
@@ -505,7 +506,7 @@ function trackDecryptedTemp(tmp: string): void {
   decryptedTemps.add(tmp)
   if (tempCleanupHooked) return
   tempCleanupHooked = true
-  app.on('will-quit', () => {
+  addWillQuitListener(() => {
     for (const path of decryptedTemps) {
       try {
         if (existsSync(path)) unlinkSync(path)

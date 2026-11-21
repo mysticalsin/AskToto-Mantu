@@ -3,15 +3,15 @@ import { componentBytes, componentDownloadBytes, PARAKEET_TDT_V3_INT8, WHISPER_B
 import type { SpeechPackComponentId } from './manifest'
 
 /**
- * The closed list of optional on-device components (G11, D-12). A lean installer ships none of them; each is a
- * model plus the runtime that runs it, offered only with the person's consent. This table is pure data so the
+ * The closed list of optional on-device components (G11, D-12). A lean installer ships none of them. Speech
+ * models download with a short disclosure. The local model still waits for consent. This table is pure data so the
  * runtime registry, the service snapshot and the offer surfaces all read one description of what each costs,
  * who supplies it and where it runs. Presence and availability are resolved from it in optional-components.ts.
  *
  * - Parakeet is offered at the first hold (D-12): the first time command speech is needed and no cloud route
  *   serves it. Whisper and the local LLM are offered from Settings.
- * - Sizes for the speech models come from the pinned manifests. The local LLM size is the reviewed compact model
- *   plus projector (src/main/llm/local-models.ts, qwen3.5-0.8b); a test fails if the two drift.
+ * - Sizes for the speech models come from the pinned manifests. The local LLM row is a retired shape that is
+ *   never listed or offered (see local-ai-removed.test.ts).
  */
 export interface OptionalComponentDescriptor {
   readonly id: OptionalComponentId
@@ -28,7 +28,7 @@ export interface OptionalComponentDescriptor {
   readonly localModelId: string | null
   /** Runtimes that must be ready, in order, before the model can run. */
   readonly runtimeIds: readonly SpeechRuntimeComponentId[]
-  readonly offer: { readonly surface: 'first-hold' | 'settings'; readonly consent: 'required' }
+  readonly offer: { readonly surface: 'first-hold' | 'settings'; readonly consent: 'required' | 'disclosed' }
 }
 
 const LOCAL_LLM_MODEL_ID = 'qwen3.5-0.8b'
@@ -62,7 +62,7 @@ export const OPTIONAL_COMPONENT_DESCRIPTORS: readonly OptionalComponentDescripto
     modelComponentId: WHISPER_BASE_Q8.id,
     localModelId: null,
     runtimeIds: ['runtime.asr-whisper-worker'],
-    offer: { surface: 'settings', consent: 'required' }
+    offer: { surface: 'settings', consent: 'disclosed' }
   },
   {
     id: 'parakeet',
@@ -76,7 +76,7 @@ export const OPTIONAL_COMPONENT_DESCRIPTORS: readonly OptionalComponentDescripto
     modelComponentId: PARAKEET_TDT_V3_INT8.id,
     localModelId: null,
     runtimeIds: ['runtime.asr-sherpa-onnx'],
-    offer: { surface: 'first-hold', consent: 'required' }
+    offer: { surface: 'first-hold', consent: 'disclosed' }
   }
 ]
 

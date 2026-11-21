@@ -1,6 +1,8 @@
-# Embedded product-key rotation
+# Embedded product-key retirement
 
-Installer-embedded `METIS_PROXY_KEY` (`src/main/embedded-cloudflare-key.ts`) is a **disclosed, scoped, revocable product key**. `npx asar extract` recovers it. That is the documented residual on audit item 2, not a hidden leak.
+Installers used to embed a `METIS_PROXY_KEY` (`src/main/embedded-cloudflare-key.ts`) as a **disclosed, scoped, revocable product key**; `npx asar extract` recovers it. New packages no longer embed one: the build step and the rotation command are removed, and `scripts/check-embedded-cloudflare-key.mjs` fails any package or staged `build/cloudflare-embed/key.json` that carries a key, with no opt-in.
+
+Installers that already shipped still carry the key until the Worker stops accepting it.
 
 It must never become:
 
@@ -10,16 +12,11 @@ It must never become:
 
 The Cahê pilot edition, which used to embed a Kimi key the same way, was retired on 2026-09-26 (ticket M2-0214) and removed from the repository entirely.
 
-## One command
+## Revoke the shipped key
 
-```sh
-npm run rotate:embedded-keys
-```
+This is an operator action outside the repository:
 
-That writes a new gitignored `build/cloudflare-embed/key.json` and prints the Worker update. Then:
+1. `cd cloudflare-proxy && npx wrangler@4 secret put METIS_PROXY_KEYS` — keep every other labeled key; drop only the `embedded-default:` entry.
+2. Old installers then stop at the Worker.
 
-1. `cd cloudflare-proxy && npx wrangler@4 secret put METIS_PROXY_KEYS` — keep every other labeled key; replace only the `embedded-default:` entry with the printed value.
-2. Drop the previous `embedded-default` entry. Old installers stop at the Worker. New installs get the new key.
-3. Rebuild the installer with `METIS_EMBED_CLOUDFLARE_KEY=1`.
-
-See `docs/CLOUDFLARE.md` and `scripts/rotate-embedded-keys.mjs`.
+See `docs/CLOUDFLARE.md`.

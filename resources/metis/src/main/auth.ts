@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 import type { ICachePlugin, PublicClientApplication, TokenCacheContext } from '@azure/msal-node'
 import type { AuthStatus, SignInResult } from '@shared/ipc'
-import { setSettings } from './store'
+import { getSettings, setSettings } from './store'
 import { auditLog, mainLog, setAuditActor } from './logger'
 import { useFileBackend, encryptSecret, decryptSecret } from './secrets'
 import { EMPTY_TOKEN_CACHE, tokenCacheHasEntries } from './auth-token-cache'
@@ -28,6 +28,7 @@ import {
   type AuthSession
 } from './auth-session-policy'
 import { SignInCancelled, armSignInCancel, beginSignIn, endSignIn, signInInFlight } from './auth-sign-in-attempt'
+import { addWillQuitListener } from './lifecycle/will-quit-hub'
 import { createSessionTenantResolver } from './auth-session-tenant'
 import { readSpeechAuthBoundary as readVerifiedSpeechAuthBoundary } from './auth-speech-boundary'
 import { isAdminManagedEnforced } from './auth-admin-policy'
@@ -286,6 +287,7 @@ export async function makePca(cfg: AzureConfig): Promise<PublicClientApplication
 /** Graph token preserving the difference between missing setup, interaction and outage (getGraphToken below is the legacy token-only form). */
 export async function getGraphTokenOutcome(scopes: string[]): Promise<GraphTokenOutcome> {
   try {
+    if (getSettings().microsoftAuth === 'skipped') return { ok: false, reason: 'not_configured' }
     const cfg = readConfig()
     if (!cfg) return { ok: false, reason: 'not_configured' }
     const pca = await makePca(cfg)
@@ -502,9 +504,9 @@ function ensureRevalidationTimer(): void {
   if (typeof revalidationTimer.unref === 'function') revalidationTimer.unref()
   // Clear the interval on app quit so it doesn't outlive the process.
   try {
-    app.on('will-quit', stopRevalidationTimer)
+    addWillQuitListener(stopRevalidationTimer)
   } catch {
-    /* app may be unavailable (e.g. tests) */
+    /* the hub is installed with the app; tests that never boot it skip the hook */
   }
 }
 

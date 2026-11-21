@@ -4,8 +4,9 @@ import { promisify } from 'node:util'
 import { readFileSync, readdirSync, existsSync, statSync, rmSync } from 'node:fs'
 import { join, basename, delimiter } from 'node:path'
 import { homedir } from 'node:os'
-import { getSettings, getApiKey, hasApiKey, getAllowedProviders } from './store'
+import { getSettings, getAllowedProviders } from './store'
 import { resolveMeetingsFolder } from './transcripts'
+import { onDeviceSendRefusal } from './on-device-intent'
 import { readConfidentialMeetings } from './brain/publish'
 import type { GraphStatus, GraphRelated, Settings } from '@shared/ipc'
 
@@ -17,8 +18,7 @@ const exec = promisify(execFile)
  * (graph.json + graph.html) under userData/graph. The graph is then surfaced in-app: "Open graph"
  * launches graph.html, and "Related notes" reads graph.json neighbours.
  *
- * Extraction reuses what the user already has — by default the local Claude Code CLI (`claude-cli`
- * backend, no API key), else their stored Claude/OpenAI key. No Gemini key required.
+ * Extraction reuses the local Claude Code CLI (`claude-cli` backend, no API key). No key is passed to the runner.
  */
 
 // macOS/Linux GUI apps launch with a minimal PATH (no ~/.local/bin). Augment it so `graphify`, the
@@ -66,19 +66,16 @@ function augmentedPath(): string {
   const merged = [...cur, ...EXTRA_BINS.filter((p) => !cur.includes(p) && existsSync(p))]
   return merged.join(delimiter)
 }
-const spawnEnv = (extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({
-  ...process.env,
-  PATH: augmentedPath(),
-  ...extra
-})
+// exported for unit tests (graphify.test.ts). A key in the app's own environment never reaches the runner.
+export const spawnEnv = (): NodeJS.ProcessEnv => {
+  const { GRAPHIFY_API_KEY: _personalKey, ...env } = process.env
+  return { ...env, PATH: augmentedPath() }
+}
 /** exec() options merger: always sets windowsHide (a console-subsystem child — `python`, `where`,
  *  `uv` — would otherwise flash a console window on Windows on every status poll/rebuild) alongside
  *  the PATH-augmented env from spawnEnv(). */
-function execOpts<T extends Record<string, unknown>>(
-  opts: T,
-  envExtra: Record<string, string> = {}
-): T & { env: NodeJS.ProcessEnv; windowsHide: true } {
-  return { ...opts, env: spawnEnv(envExtra), windowsHide: true }
+function execOpts<T extends Record<string, unknown>>(opts: T): T & { env: NodeJS.ProcessEnv; windowsHide: true } {
+  return { ...opts, env: spawnEnv(), windowsHide: true }
 }
 
 function runnerPath(): string {
@@ -183,31 +180,19 @@ async function hasClaudeCli(): Promise<boolean> {
   }
 }
 
-/** Pick the extraction backend + (optional) API key. Prefers the local Claude Code CLI (no key). */
-// exported for unit tests (graphify.test.ts) — the engine-choice routing is what MQA-058 regressed on
-export async function pickBackend(): Promise<{ backend: string; apiKey?: string } | null> {
-  const s = getSettings()
-  const pref = s.graphifyBackend
-  // Honor the org allowedProviders policy: graphify streams the full transcript to its backend, so a
-  // pinned data-residency policy must gate the backend choice the same way the interactive ask path does.
+/**
+ * Pick the extraction backend: the local Claude Code CLI, which holds its own sign-in. No key is ever read or
+ * passed. The engine setting still narrows it: 'openai' is the user's choice of another vendor, which the runner
+ * cannot reach here, so it yields no backend rather than sending the notes to Claude Code. A seat without Claude
+ * Code has no graph. Honors the org allowedProviders policy: graphify streams the full transcript to its backend,
+ * so a pinned data-residency policy gates it like the ask path.
+ */
+// exported for unit tests (graphify.test.ts)
+export async function pickBackend(): Promise<{ backend: string } | null> {
+  if (getSettings().graphifyBackend === 'openai') return null
   const allowed = getAllowedProviders()
-  const ok = (pid: string): boolean => !allowed || allowed.includes(pid)
-  // An explicit engine pick is exclusive, not a first preference — Settings offers 'auto' as the separate
-  // opt-in to the cascade below. Falling through when the pinned vendor is unusable (key deleted/revoked,
-  // or blocked by the org allowlist) would ship the whole meetings folder to a vendor the user never chose,
-  // silently: the auto-rebuild runs in the background and the engine name is never surfaced in the UI. Fail
-  // closed so buildGraph reports the actionable "No extraction backend." instead. (MQA-058)
-  if (pref === 'claude') {
-    return hasApiKey('anthropic') && ok('anthropic') ? { backend: 'claude', apiKey: getApiKey('anthropic') } : null
-  }
-  if (pref === 'openai') {
-    return hasApiKey('openai') && ok('openai') ? { backend: 'openai', apiKey: getApiKey('openai') } : null
-  }
-  // auto: local Claude Code → stored Claude key → stored OpenAI key
-  if (ok('claude-cli') && (await hasClaudeCli())) return { backend: 'claude-cli' }
-  if (hasApiKey('anthropic') && ok('anthropic')) return { backend: 'claude', apiKey: getApiKey('anthropic') }
-  if (hasApiKey('openai') && ok('openai')) return { backend: 'openai', apiKey: getApiKey('openai') }
-  return null
+  if (allowed && !allowed.includes('claude-cli')) return null
+  return (await hasClaudeCli()) ? { backend: 'claude-cli' } : null
 }
 
 // --- Status / build -------------------------------------------------------------------------------
@@ -334,6 +319,12 @@ export async function acquireGraphBuildFence(): Promise<() => void> {
 
 async function runGraphBuild(incremental: boolean): Promise<GraphStatus> {
   if (building) return graphifyStatus()
+  // The runner sends the notes to an AI backend: a profile that still holds an on-device choice builds nothing.
+  const onDevice = onDeviceSendRefusal('index')
+  if (onDevice) {
+    lastError = onDevice
+    return graphifyStatus()
+  }
   // When at-rest encryption is on with no plaintext substitute available, the saved notes are ciphertext
   // that graphify can't read — a manual Rebuild would produce a garbage graph. scheduleRebuild() already
   // skips for this reason; guard the shared entrypoint too so the Rebuild button can't bypass it.
@@ -360,33 +351,22 @@ async function runGraphBuild(incremental: boolean): Promise<GraphStatus> {
       if (!python) {
         lastError = 'graphify is not installed. Run: pip install graphifyy (or: uv tool install graphifyy).'
       } else if (!picked) {
-        lastError = 'No extraction backend. Install Claude Code, or add a Claude/OpenAI key in Settings → AI.'
+        lastError = 'No extraction backend. Install Claude Code to build the graph.'
       } else {
         const notes = graphifySourceDir(getSettings())
         // Graph extraction is explicitly exempt from the CLI/Anthropic interactive guardrail (see
         // shared/providers.ts applyInteractiveGuardrail) — it's a bounded, infrequent background job where
-        // extraction quality matters more than per-call cost, so it's allowed to reach for Opus. 'openai'
-        // gets no override (no Anthropic Opus equivalent) — unchanged, whatever graphifyy's own default is.
-        const modelArg =
-          picked.backend === 'claude-cli' ? 'opus' : picked.backend === 'claude' ? 'claude-opus-4-8' : undefined
-        const args = [
-          'build',
-          '--input',
-          notes,
-          '--out',
-          outDir(),
-          '--backend',
-          picked.backend,
-          ...(modelArg ? ['--model', modelArg] : [])
-        ]
+        // extraction quality matters more than per-call cost, so it's allowed to reach for Opus.
+        const modelArg = 'opus'
+        const args = ['build', '--input', notes, '--out', outDir(), '--backend', picked.backend, '--model', modelArg]
         if (incremental) args.push('--incremental')
+        // Read again after the last await: the choice may have been made while the probes ran.
+        const heldBeforeSend = onDeviceSendRefusal('index')
+        if (heldBeforeSend) throw new Error(heldBeforeSend)
         const { stdout } = await exec(
           python,
           [runnerPath(), ...args],
-          execOpts(
-            { timeout: 10 * 60_000, maxBuffer: 16 * 1024 * 1024 },
-            picked.apiKey ? { GRAPHIFY_API_KEY: picked.apiKey } : {}
-          )
+          execOpts({ timeout: 10 * 60_000, maxBuffer: 16 * 1024 * 1024 })
         )
         const line = stdout.trim().split('\n').filter(Boolean).pop() || '{}'
         const res = JSON.parse(line) as { ok: boolean; error?: string }

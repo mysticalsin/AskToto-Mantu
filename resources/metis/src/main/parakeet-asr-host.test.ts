@@ -104,6 +104,40 @@ describe('parakeet-asr-host native boundary', () => {
     expect(decodePort.sent[0]).toMatchObject({ type: 'error', id: 'g1:r2', message: 'decode failed' })
   })
 
+  it('does not hand Parakeet the 0.6s silent tail a live turn ends on', async () => {
+    // Parakeet TDT v3 decodes a short utterance plus ~400ms of trailing silence as no text
+    // (the live endpoint keeps ~0.6s). The samples that reach the recognizer must drop that tail.
+    const port = new FakePort()
+    let seen = 0
+    class Recognizer {
+      createStream() {
+        return {
+          acceptWaveform: ({ samples }: { samples: Float32Array }) => {
+            seen = samples.length
+          }
+        }
+      }
+      async decodeAsync() {}
+      getResult() {
+        return { text: seen > 0 ? 'kept' : '' }
+      }
+    }
+    attachParakeetHost(port, {
+      loadSherpa: () => ({ OfflineRecognizer: class { constructor() { return new Recognizer() } } }),
+      logError: vi.fn()
+    })
+    const rate = 16_000
+    const speech = rate
+    const tail = Math.round(rate * 0.6)
+    const samples = new Float32Array(speech + tail)
+    samples.fill(0.25, 0, speech)
+    port.emit('message', { data: { type: 'transcribe', id: 'g1:r9', files, pcm: samples.buffer } })
+    await waitForCount(port, 1)
+    expect(seen).toBeGreaterThanOrEqual(speech)
+    expect(seen).toBeLessThan(speech + Math.round(rate * 0.3))
+    expect(port.sent[0]).toMatchObject({ type: 'result', text: 'kept' })
+  })
+
   it('rejects malformed or oversized PCM at the child boundary', async () => {
     const port = new FakePort()
     attachParakeetHost(port, { loadSherpa: vi.fn(), logError: vi.fn() })

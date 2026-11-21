@@ -11,6 +11,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import ts from 'typescript'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { companyExhaustionCopy, companyFailureSkips } from '@shared/company-ai-copy'
 import { HedgeRace, type HedgeLeg } from './llm/hedge'
 import { ThinkStripper } from './llm/think-strip'
 import { classifyExhaustion } from './llm/exhaustion'
@@ -111,6 +112,11 @@ function setup(
     classifyExhaustion,
     isProxyOperatorFault,
     stripProxyFaultMarker,
+    companyExhaustionCopy,
+    companyFailureSkips,
+    // The company hop is not funded in these cases, so no failover skip applies.
+    operatorFundedProviders: () => [],
+    getApiKey: () => '',
     setTimeout,
     clearTimeout,
     MAX_TRANSIENT_RETRIES: 3,
@@ -310,25 +316,15 @@ describe('actual live completion outcomes', () => {
     expect(f.events('error')).toHaveLength(0)
     expect(f.qualifying).not.toHaveBeenCalled()
   })
-  it.each(['openai', 'local'])('surfaces empty incomplete %s when no permitted backup can answer', (provider) => {
-    const f = setup({ provider, failoverAvailable: provider === 'local' })
+  it('surfaces empty incomplete openai when no permitted backup can answer', () => {
+    const f = setup({ provider: 'openai' })
     f.handlers.onDone({}, { status: 'incomplete', reason: 'unexpected_eof' })
     expectFailed(f, '')
-    if (provider === 'local') expect(f.failover).not.toHaveBeenCalled()
   })
-  it.each(['openai', 'local'])('preserves the complete-but-empty safeguard for %s', (provider) => {
-    const f = setup({ provider })
+  it('preserves the complete-but-empty safeguard for openai', () => {
+    const f = setup({ provider: 'openai' })
     f.handlers.onDone({}, { status: 'complete', reason: 'stop' })
     expectFailed(f, '')
-  })
-  it('keeps local transient retry on-device and its backoff cancellable', () => {
-    const f = setup({ provider: 'local', failoverAvailable: true })
-    f.handlers.onError('Connection error.')
-    expect(f.failover).not.toHaveBeenCalled()
-    expect(f.events('done')).toHaveLength(0)
-    f.streams.get(id)!.abort()
-    vi.runAllTimers()
-    expect(f.retry).not.toHaveBeenCalled()
   })
   it('retains the existing bounded same-cloud-provider retry before visible output', () => {
     const f = setup({ failoverAvailable: true })

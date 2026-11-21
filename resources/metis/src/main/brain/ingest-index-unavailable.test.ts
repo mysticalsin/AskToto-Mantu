@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { createHash, randomBytes } from 'node:crypto'
 import { app, safeStorage } from 'electron'
 import type { StreamHandlers, StreamOptions, StreamHandle } from '../llm/shared'
-import { getSettings, setApiKey, setSettings } from '../store'
+import { getSettings, setSettings } from '../store'
 import {
   brainBackfillProgress,
   enqueueIngest,
@@ -44,19 +44,24 @@ describe('brain ingest — gated behind an unreadable index.json', () => {
   let sentinelPath: string
 
   const waitForIdle = async (): Promise<void> => {
-    await vi.waitFor(() => {
-      expect(brainBackfillProgress().running).toBe(false)
-    }, { timeout: 10_000 })
+    await vi.waitFor(
+      () => {
+        expect(brainBackfillProgress().running).toBe(false)
+      },
+      { timeout: 10_000 }
+    )
     await settleBrainWritesForTests()
   }
 
-  const respondJson = (json = '{}') => (opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
-    queueMicrotask(() => {
-      opts.handlers.onDelta(json)
-      opts.handlers.onDone({})
-    })
-    return { abort: () => {} }
-  }
+  const respondJson =
+    (json = '{}') =>
+    (opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
+      queueMicrotask(() => {
+        opts.handlers.onDelta(json)
+        opts.handlers.onDone({})
+      })
+      return { abort: () => {} }
+    }
 
   const sha256 = (buf: Buffer): string => createHash('sha256').update(buf).digest('hex')
 
@@ -74,7 +79,9 @@ describe('brain ingest — gated behind an unreadable index.json', () => {
     })
     ;(app as typeof app & { isPackaged?: boolean }).isPackaged = false
     ;(safeStorage.isEncryptionAvailable as ReturnType<typeof vi.fn>).mockReturnValue(true)
-    ;(safeStorage.encryptString as ReturnType<typeof vi.fn>).mockImplementation((value: string) => Buffer.from(`enc:${value}`))
+    ;(safeStorage.encryptString as ReturnType<typeof vi.fn>).mockImplementation((value: string) =>
+      Buffer.from(`enc:${value}`)
+    )
     ;(safeStorage.decryptString as ReturnType<typeof vi.fn>).mockImplementation(decryptElectronMockBuffer)
   }
 
@@ -110,12 +117,20 @@ describe('brain ingest — gated behind an unreadable index.json', () => {
     meetingsFolder = mkdtempSync(join(tmpdir(), 'metis-index-unavailable-meetings-'))
     restoreElectronMocks(userData)
     setSettings({ meetingsFolder })
-    setApiKey('anthropic', 'fake-anthropic-key')
+    setSettings({ cliConnected: { 'claude-cli': true } })
     createStreamMock.mockReset()
     createStreamMock.mockImplementation(respondJson())
 
-    writeFileSync(join(meetingsFolder, 'unreachable-a.md'), '---\ndate: 2026-01-01\n---\nAcme renewal call one.', 'utf8')
-    writeFileSync(join(meetingsFolder, 'unreachable-b.md'), '---\ndate: 2026-01-02\n---\nAcme renewal call two.', 'utf8')
+    writeFileSync(
+      join(meetingsFolder, 'unreachable-a.md'),
+      '---\ndate: 2026-01-01\n---\nAcme renewal call one.',
+      'utf8'
+    )
+    writeFileSync(
+      join(meetingsFolder, 'unreachable-b.md'),
+      '---\ndate: 2026-01-02\n---\nAcme renewal call two.',
+      'utf8'
+    )
 
     s = getSettings()
     primary = join(brainDir(s), 'index.json')
@@ -123,7 +138,16 @@ describe('brain ingest — gated behind an unreadable index.json', () => {
     sentinelPath = join(brainDir(s), 'entities', 'person', 'sentinel.json')
     writeFileSync(
       sentinelPath,
-      JSON.stringify({ schema_version: 2, id: 'sentinel', name: 'Sentinel', meetings: [], quotes: [], stance_trail: [], commitments: [], aliases: [] }),
+      JSON.stringify({
+        schema_version: 2,
+        id: 'sentinel',
+        name: 'Sentinel',
+        meetings: [],
+        quotes: [],
+        stance_trail: [],
+        commitments: [],
+        aliases: []
+      }),
       'utf8'
     )
     writeFileSync(primary, foreignKeyIndexBytes())
@@ -176,7 +200,11 @@ describe('brain ingest — gated behind an unreadable index.json', () => {
   it('I4: updateIndex and markBrainChanged resolve without persisting anything over an unreadable index', async () => {
     const beforeIndex = sha256(readFileSync(primary))
 
-    await expect(updateIndex(s, (idx) => { idx.warnings = ['should never persist'] })).resolves.toBeUndefined()
+    await expect(
+      updateIndex(s, (idx) => {
+        idx.warnings = ['should never persist']
+      })
+    ).resolves.toBeUndefined()
     await expect(markBrainChanged(s)).resolves.toBeUndefined()
 
     expect(sha256(readFileSync(primary))).toBe(beforeIndex)
@@ -237,7 +265,10 @@ describe('brain ingest — gated behind an unreadable index.json', () => {
 
   it("I7c: startRebuild refuses a 'corrupt-kept' index with recovery copy (no 'Update Métis') and keeps it byte-identical", async () => {
     for (let i = 0; i < 5; i++) {
-      writeFileSync(join(brainDir(s), `index.corrupt-auto-2026-09-2${i}T00-00-00-000Z-seed${i}.json`), `seed-snapshot-${i}`)
+      writeFileSync(
+        join(brainDir(s), `index.corrupt-auto-2026-09-2${i}T00-00-00-000Z-seed${i}.json`),
+        `seed-snapshot-${i}`
+      )
     }
     writeFileSync(primary, Buffer.from('{"ingested": tru', 'utf8'))
     expect(indexUnavailable(s)).toBe('corrupt-kept')
@@ -267,7 +298,8 @@ describe('brain ingest — gated behind an unreadable index.json', () => {
 
     expect(r).toEqual({
       queued: 0,
-      error: "Make sure this device can read the existing index (keychain/local key unlocked, file downloaded), then retry. The index was kept, so no data was lost. Nothing was changed."
+      error:
+        'Make sure this device can read the existing index (keychain/local key unlocked, file downloaded), then retry. The index was kept, so no data was lost. Nothing was changed.'
     })
     expect(r.error).toContain('keychain')
     expect(sha256(readFileSync(primary))).toBe(beforeIndex)

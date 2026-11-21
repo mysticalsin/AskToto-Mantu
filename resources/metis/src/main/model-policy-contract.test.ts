@@ -1,8 +1,9 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import vm from 'node:vm'
 import * as ts from 'typescript'
 import { describe, expect, it, vi } from 'vitest'
+import { DEFAULT_SETTINGS } from '@shared/ipc'
+import { askVisionForScreenCheck } from './screen-check-ask'
 
 /**
  * Structural proof (same "readFileSync + regex over the real source" pattern as
@@ -31,12 +32,10 @@ function src(relativePath: string): string {
 const MAIN_INDEX = ['src/main', 'index' + '.ts'].join('/')
 const LLM_ENTRYPOINT = ['src/main', 'llm' + '.ts'].join('/')
 
-const WIRED_CALL_SITES = [
-  MAIN_INDEX,
-  'src/main/import-recap.ts',
-  'src/main/brain/ingest.ts',
-  'src/main/brain/intelligence-pass-route.ts'
-]
+// Background AI (recap, ingest, Update Intelligence, polish, translation, screen check) picks its provider and
+// model in ONE place, llm/background-route.ts; the callers only stream what it returned.
+const BACKGROUND_ROUTE = 'src/main/llm/background-route.ts'
+const WIRED_CALL_SITES = [MAIN_INDEX, BACKGROUND_ROUTE]
 
 describe('M2-0412 — every real model call site resolves through the fleet policy module', () => {
   it.each(WIRED_CALL_SITES)('%s imports from model-policy-client', (path) => {
@@ -50,16 +49,16 @@ describe('M2-0412 — every real model call site resolves through the fleet poli
     expect(text).toContain("resolveManagedModel(s, 'askChat', provider, model)")
   })
 
-  it('import-recap.ts, brain/ingest.ts and intelligence-pass-route.ts all resolve the recap capability', () => {
-    for (const path of [
-      'src/main/import-recap.ts',
-      'src/main/brain/ingest.ts',
-      'src/main/brain/intelligence-pass-route.ts'
-    ]) {
+  it('import-recap.ts, brain/ingest.ts and intelligence-pass-route.ts all resolve the recap capability through the background route', () => {
+    for (const path of ['src/main/import-recap.ts', 'src/main/brain/intelligence-pass-route.ts']) {
       const text = src(path)
       expect(text, path).toContain("'recap'")
-      expect(text, path).toMatch(/narrowAllowedForCapability|resolveManagedModel/)
+      expect(text, path).toContain('pickBackgroundCandidates(')
     }
+    expect(src('src/main/brain/ingest.ts')).toContain('pickIntelligencePassCandidates(')
+    const route = src(BACKGROUND_ROUTE)
+    expect(route).toMatch(/narrowAllowedForCapability\(/)
+    expect(route).toMatch(/resolveManagedModel\(/)
   })
 
   it('the cloud STT session start narrows the provider through the stt policy entry', () => {
@@ -67,14 +66,6 @@ describe('M2-0412 — every real model call site resolves through the fleet poli
     expect(text).toMatch(
       /resolveCloudSttStartProvider\(\s*getActiveModelPolicy\(settings\),\s*profile,\s*settings\.cloudSttProvider\s*\)/
     )
-  })
-
-  it('the on-device readiness gate is installed from the localModel policy entry', () => {
-    expect(src(MAIN_INDEX)).toContain(
-      'setLocalModelGate((modelId) => localModelAllowedByPolicy(getActiveModelPolicy(getSettings()), modelId))'
-    )
-    const routing = src('src/main/llm/local-routing.ts')
-    expect(routing).toContain('if (!localModelGate(s.localLlm.modelId)) return false')
   })
 
   it('CLI providers and local are never narrowed by the fleet policy at any wired call site (own toggles govern them)', () => {
@@ -330,22 +321,12 @@ function policyBodyFor(site: CreateStreamSite): string {
 
 // A call site that only streams a candidate handed to it names the function that built the candidate;
 // that function must itself resolve through the policy.
-const CANDIDATE_BUILDERS: Record<string, string> = {
-  'src/main/brain/ingest.ts#runCompletionOnce': 'pickProviderCandidates',
-  'src/main/brain/ingest.ts#runCompletionOnce/new Promise': 'pickProviderCandidates'
-}
+const CANDIDATE_BUILDERS: Record<string, string> = {}
 
-function actualIndexFunction(name: string, globals: Record<string, unknown>): (...args: any[]) => any {
-  const sf = sourceFileFor(src(MAIN_INDEX))
-  const declaration = sf.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === name)
-  expect(declaration, `Actual source function ${name} was not found`).toBeDefined()
-  if (!declaration) return () => undefined
-  const compiled = ts.transpileModule(`${declaration.getText(sf)}\nglobalThis.result = ${name};`, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None }
-  }).outputText
-  const context = vm.createContext(globals)
-  vm.runInContext(compiled, context, { timeout: 1_000 })
-  return (context as { result: (...args: any[]) => any }).result
+// A site that spreads `backgroundStreamFields(candidate)` streams a candidate the background route chose,
+// so that route's picker is the function that must resolve through the policy.
+function streamsBackgroundCandidate(site: CreateStreamSite): boolean {
+  return [site.fn, ...site.fn.ancestors].some((fn) => fn.body.includes('backgroundStreamFields('))
 }
 
 describe('M2-0412 — every createStream( call site in src/main resolves through the fleet policy', () => {
@@ -356,8 +337,7 @@ describe('M2-0412 — every createStream( call site in src/main resolves through
   it('finds the known call sites (a scan that finds nothing must not pass vacuously)', () => {
     const found = new Set(sites.flatMap((s) => [s.fn, ...s.fn.ancestors].map((fn) => `${s.file}#${fn.name}`)))
     for (const expected of [
-      `${MAIN_INDEX}#runImportPolish`,
-      'src/main/index.ts#askVisionForScreenCheck',
+      'src/main/screen-check-ask.ts#askVisionForScreenCheck',
       'src/main/index.ts#registerIpc',
       'src/main/import-recap.ts#runTranscriptCompletion',
       'src/main/brain/ingest.ts#runCompletionOnce'
@@ -368,7 +348,11 @@ describe('M2-0412 — every createStream( call site in src/main resolves through
 
   it.each(sites.map((s) => [siteKey(s), s] as const))('%s resolves through the policy', (key, site) => {
     const builder = CANDIDATE_BUILDERS[key]
-    const body = builder ? namedFunction(site.text, builder) : policyBodyFor(site)
+    const body = streamsBackgroundCandidate(site)
+      ? namedFunction(src(BACKGROUND_ROUTE), 'pickBackgroundCandidates')
+      : builder
+        ? namedFunction(site.text, builder)
+        : policyBodyFor(site)
     expect(resolvesThroughPolicy(body), key).toBe(true)
   })
 
@@ -387,35 +371,21 @@ describe('M2-0412 — every createStream( call site in src/main resolves through
     expect(resolvesThroughPolicy(policyBodyFor(site))).toBe(false)
   })
 
-  it('gates the Settings local screen-check branch on the localModel policy before creating a stream', () => {
-    const ask = namedFunction(src(MAIN_INDEX), 'askVisionForScreenCheck')
-    const localBranch = ask.slice(ask.indexOf("if (backend === 'local')"), ask.indexOf('const provider = s.provider'))
-    expect(localBranch).toContain('localModelAllowedByPolicy(getActiveModelPolicy(s), s.localLlm.modelId)')
-    expect(localBranch.indexOf('localModelAllowedByPolicy')).toBeLessThan(localBranch.indexOf('createStream('))
-    expect(localBranch.indexOf('Promise.reject')).toBeLessThan(localBranch.indexOf('createStream('))
-    expect(localBranch).toContain('The selected provider is not allowed by the fleet model policy.')
-  })
-
-  it('rejects the Settings local screen-check branch with the policy error before any stream starts', async () => {
-    const policy = { version: 1 }
+  it('rejects the Settings local screen-check branch before any stream is created', async () => {
     const createStream = vi.fn()
-    const localModelAllowedByPolicy = vi.fn(() => false)
-    const askVisionForScreenCheck = actualIndexFunction('askVisionForScreenCheck', {
-      VISION_CHECK_PROMPT: 'Describe the screen.',
-      VISION_CHECK_SYSTEM: 'Answer briefly.',
-      getSettings: () => ({ localLlm: { modelId: 'blocked-local-model' } }),
-      getActiveModelPolicy: () => policy,
-      localModelAllowedByPolicy,
-      collectVisionStream: vi.fn(),
-      createStream,
-      PROVIDERS: { local: { label: 'Metis Local' } }
-    })
 
-    await expect(askVisionForScreenCheck('local', 'base64-image')).rejects.toMatchObject({
+    await expect(
+      askVisionForScreenCheck('local', 'base64-image', {
+        getSettings: () => DEFAULT_SETTINGS,
+        getAllowedProviders: () => null,
+        operatorFundedProviders: () => ['cloudflare'],
+        operatorAskTransport: () => ({ url: 'https://operator.example.test', secret: 'synthetic-secret' }),
+        createStream: createStream as never
+      })
+    ).rejects.toMatchObject({
       name: 'Error',
-      message: 'The selected provider is not allowed by the fleet model policy.'
+      message: 'No on-device model is available.'
     })
-    expect(localModelAllowedByPolicy).toHaveBeenCalledWith(policy, 'blocked-local-model')
     expect(createStream).not.toHaveBeenCalled()
   })
 })

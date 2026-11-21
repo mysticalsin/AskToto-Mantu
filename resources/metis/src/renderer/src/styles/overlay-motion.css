@@ -204,14 +204,15 @@
   color: var(--color-ink-2);
 }
 .agent-status--hero {
-  gap: 14px;
-  padding: 48px 32px;
+  gap: var(--space-4);
+  padding: var(--space-6) 32px;
 }
 .agent-status--hero .agent-status__word {
-  font-size: 15px;
+  font-size: var(--text-title);
+  font-weight: 500;
 }
 .agent-status--inline .agent-status__word {
-  font-size: 12px;
+  font-size: var(--text-label);
 }
 
 @keyframes asktoto-loading-pulse {

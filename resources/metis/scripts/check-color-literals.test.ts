@@ -201,11 +201,31 @@ describe('rendered parity with the pre-split stylesheet (Playwright Chromium)', 
     await browser?.close()
   })
 
-  // The split must not change a pixel: render the stylesheet as it was before the split (the parent of the
-  // commit that introduced tokens.css, read with `git show`) next to the split one, once per colour scheme,
-  // and require identical screenshots. Needs full history, so the CI checkout uses fetch-depth: 0.
+  // The split must not change a pixel. `git log --diff-filter=A` finds the commit that added
+  // tokens.css at this path. That parent blob (`git show <rev>:src/renderer/src/styles.css`) is the
+  // import shell: `--color-accent` lives in the sibling `./tokens.css`, which a single `git show` does
+  // not read. Flattening then deletes every `@import`, so the page paints an empty accent. Inline the
+  // shell's relative imports from that same revision (the cascade `readAppCss()` builds for the working
+  // tree) before comparing screenshots. Needs full history, so the CI checkout uses fetch-depth: 0.
   const git = (...args: string[]) =>
     execFileSync('git', args, { cwd: resolve(__dirname, '..'), encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+  const gitCssPath = (dir: string, spec: string) => {
+    const stack = dir.split('/').filter(Boolean)
+    for (const part of spec.split('/')) {
+      if (part === '' || part === '.') continue
+      if (part === '..') stack.pop()
+      else stack.push(part)
+    }
+    return stack.join('/')
+  }
+  // A fresh regexp per call: a shared /g regexp's lastIndex breaks while replace inlines nested imports.
+  const readGitCss = (rev: string, path: string): string => {
+    const css = git('show', `${rev}:${path}`).replace(/\r\n/g, '\n')
+    const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''
+    return css.replace(/^@import\s+['"](\.[^'"]+)['"];[ \t]*$/gm, (_match, spec: string) =>
+      readGitCss(rev, gitCssPath(dir, spec))
+    )
+  }
   const flatten = (css: string) =>
     css
       .replace(/^@import .*$/gm, '')
@@ -218,7 +238,15 @@ describe('rendered parity with the pre-split stylesheet (Playwright Chromium)', 
       .split('\n')
       .pop()
     expect(splitCommit, 'full git history is required to find the pre-split stylesheet').toBeTruthy()
-    const before = flatten(git('show', `${splitCommit}^:src/renderer/src/styles.css`).replace(/\r\n/g, '\n'))
+    const shell = git('show', `${splitCommit}^:src/renderer/src/styles.css`).replace(/\r\n/g, '\n')
+    expect(shell, 'history lookup must start from the import shell, then resolve tokens.css').toMatch(
+      /@import '\.\/tokens\.css'/
+    )
+    expect(shell, 'the shell blob itself does not declare the accent').not.toMatch(/--color-accent:/)
+    const before = flatten(readGitCss(`${splitCommit}^`, 'src/renderer/src/styles.css'))
+    expect(before, 'inlined historical tokens.css must still declare the Mantu accent').toContain(
+      '--color-accent: #7f00da;'
+    )
     const after = flatten(readAppCss())
     const page = (css: string) => `<!doctype html><html><head><style>${css}</style></head><body style="background:#111">
       <div class="glass" style="width:200px;height:60px;margin:8px">glass</div>

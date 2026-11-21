@@ -6,11 +6,11 @@ import { join } from 'node:path'
 describe('TTFC scheduling budget — Best must not wait on the 6s cap', () => {
   it('first partial is well under the live monologue cap', () => {
     expect(FIRST_PARTIAL_MS).toBeLessThan(LIVE_WINDOW_CAP_MS / 2)
-    expect(FIRST_PARTIAL_MS).toBe(1200)
+    expect(FIRST_PARTIAL_MS).toBe(640)
   })
 
   it('Best scheduling + a 400ms stub decode stays under 2s', () => {
-    expect(ttfcBudgetMs({ decodeMs: 400 })).toBe(1600)
+    expect(ttfcBudgetMs({ decodeMs: 400 })).toBe(1040)
     expect(bestQualityFeelsLive(400)).toBe(true)
   })
 

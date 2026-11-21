@@ -7,6 +7,7 @@ import ts from 'typescript'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { app } from 'electron'
 import { getSettings, setSettings } from './store'
+import { createSpeakerBackfill } from './speaker-backfill'
 import { createSpeakerId, type SpeakerId, type SpeakerIdDeps, type SpeakerLabel } from './speaker-id'
 import { createImportMeetingWriteAdapters } from './import-meeting-write-adapters'
 
@@ -21,16 +22,45 @@ const source = ts.createSourceFile(
 const liveSpeakerReceipts = new Map()
 const importSpeakerOwners = new Map()
 const warnSpeakerFailure = vi.fn()
-const speakerIdPolicyGlobals = { liveSpeakerReceipts, importSpeakerOwners }
+const sweepMeetingPrints = vi.fn()
+const speakerIdPolicyGlobals = { liveSpeakerReceipts, importSpeakerOwners, speakerWiring: { sweepMeetingPrints } }
+
+// The policy and label functions moved out of index.ts into lifecycle/speaker-feed.ts, where they read what index.ts
+// hands over through one `feed` object. The tests keep their old globals; this builds that object from them.
+const feedSource = ts.createSourceFile(
+  'speaker-feed.ts',
+  readFileSync(join(__dirname, 'lifecycle', 'speaker-feed.ts'), 'utf8'),
+  ts.ScriptTarget.Latest,
+  true
+)
+
+function feedOver(globals: Record<string, any>): Record<string, unknown> {
+  return {
+    getSettings: globals.getSettings,
+    setSettings: globals.setSettings,
+    publicSettings: globals.publicSettings,
+    speakerId: globals.getSpeakerId,
+    existingSpeakerId: () => globals.speakerIdInstance ?? null,
+    clearSpeakerOwners: () => {
+      globals.liveSpeakerReceipts?.clear()
+      globals.importSpeakerOwners?.clear()
+    },
+    sweepMeetingPrints: () => globals.speakerWiring?.sweepMeetingPrints(),
+    warn: globals.warnSpeakerFailure
+  }
+}
 
 function actualFunction(name: string, globals: Record<string, unknown>): (...args: any[]) => any {
-  const declaration = source.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === name)
+  const isNamed = (node: ts.Node): boolean => ts.isFunctionDeclaration(node) && node.name?.text === name
+  const fromFeed = feedSource.statements.find(isNamed)
+  const declaration = fromFeed ?? source.statements.find(isNamed)
   expect(declaration, `Actual source function ${name} was not found`).toBeDefined()
   if (!declaration) return () => undefined
-  const compiled = ts.transpileModule(`${declaration.getText(source)}\nglobalThis.result = ${name};`, {
+  const text = declaration.getText(fromFeed ? feedSource : source).replace(/^export\s+/, '')
+  const compiled = ts.transpileModule(`${text}\nglobalThis.result = ${name};`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None }
   }).outputText
-  const context = vm.createContext(globals)
+  const context = vm.createContext(fromFeed ? { ...globals, feed: feedOver(globals) } : globals)
   vm.runInContext(compiled, context, { timeout: 1_000 })
   return context.result
 }
@@ -193,6 +223,17 @@ describe('Speaker Intelligence hard off-switch wiring', () => {
     expect(applyAbsent(false)).toBe(false)
   })
 
+  it('every policy application sweeps the voice data kept from recent meetings', () => {
+    const apply = actualFunction('applySpeakerIdPolicy', {
+      speakerIdInstance: { discardSession: vi.fn() },
+      ...speakerIdPolicyGlobals
+    })
+    sweepMeetingPrints.mockClear()
+    apply(true)
+    apply(false)
+    expect(sweepMeetingPrints).toHaveBeenCalledTimes(2)
+  })
+
   it('a live label that completes after the setting turns off is not returned', async () => {
     const settings = { speakerId: { enabled: true } }
     let resolve!: (value: { name: string }) => void
@@ -233,7 +274,7 @@ describe('Speaker Intelligence hard off-switch wiring', () => {
 
   it('disabled live operator observation performs no speaker extraction', async () => {
     const settings = { speakerId: { enabled: false } }
-    const speakerId = { discardSession: vi.fn(), observeSessionOperatorWindow: vi.fn() }
+    const speakerId = { discardSession: vi.fn(), labelSessionMicWindow: vi.fn() }
     const applySpeakerIdPolicy = actualFunction('applySpeakerIdPolicy', {
       speakerIdInstance: speakerId,
       ...speakerIdPolicyGlobals
@@ -242,7 +283,7 @@ describe('Speaker Intelligence hard off-switch wiring', () => {
       getSettings: () => settings,
       applySpeakerIdPolicy
     })
-    const observe = actualFunction('observeOperatorAudio', {
+    const observe = actualFunction('labelMicAudio', {
       speakerIdProcessingEnabled,
       getSpeakerId: () => speakerId,
       liveSpeakerReceipts,
@@ -253,13 +294,72 @@ describe('Speaker Intelligence hard off-switch wiring', () => {
 
     await observe(Float32Array.from([0.1]))
 
-    expect(speakerId.observeSessionOperatorWindow).not.toHaveBeenCalled()
+    expect(speakerId.labelSessionMicWindow).not.toHaveBeenCalled()
+  })
+
+  it('speaker-feed extraction keeps the off-switch revocation behaviour', async () => {
+    const feed = await import('./lifecycle/speaker-feed')
+    const settings = { speakerId: { enabled: true } }
+    const speakerId = {
+      discardSession: vi.fn(),
+      labelSessionWindow: vi.fn(async () => ({ name: 'Speaker 1' })),
+      labelSessionMicWindow: vi.fn(async () => ({ name: 'Speaker 2' }))
+    }
+    const sweep = vi.fn()
+    feed.configureSpeakerFeed({
+      getSettings: () => settings,
+      setSettings: vi.fn() as never,
+      publicSettings: vi.fn() as never,
+      speakerId: () => speakerId as unknown as SpeakerId,
+      existingSpeakerId: () => speakerId as unknown as SpeakerId,
+      clearSpeakerOwners: vi.fn(),
+      sweepMeetingPrints: sweep,
+      warn: vi.fn(),
+      ownerLabel: () => 'You'
+    })
+    const samples = Float32Array.from([0.1])
+    await expect(feed.labelThemAudio(samples, 'live:1', 'live')).resolves.toMatchObject({ name: 'Speaker 1' })
+    await expect(feed.labelMicAudio(samples, 'live:1')).resolves.toMatchObject({ name: 'Speaker 2' })
+    settings.speakerId.enabled = false
+    await expect(feed.labelThemAudio(samples, 'live:1', 'live')).resolves.toBeNull()
+    await expect(feed.labelMicAudio(samples, 'live:1')).resolves.toBeNull()
+    expect(speakerId.labelSessionWindow).toHaveBeenCalledTimes(1)
+    expect(speakerId.labelSessionMicWindow).toHaveBeenCalledTimes(1)
+    expect(speakerId.discardSession).toHaveBeenCalled()
+    expect(sweep).toHaveBeenCalled()
+  })
+
+  it('a mic label that carries an owner change reaches the renderer as a relabel with the owner name', async () => {
+    const feed = await import('./lifecycle/speaker-feed')
+    const speakerId = {
+      labelSessionMicWindow: vi.fn(async () => ({
+        name: '',
+        source: 'cluster',
+        similarity: 1,
+        confidence: 'high',
+        speechMs: 5000,
+        ownerChange: { toOwner: 'Speaker 1', former: 'Speaker 2' }
+      }))
+    }
+    feed.configureSpeakerFeed({
+      getSettings: () => ({ speakerId: { enabled: true } }),
+      setSettings: vi.fn() as never,
+      publicSettings: vi.fn() as never,
+      speakerId: () => speakerId as unknown as SpeakerId,
+      existingSpeakerId: () => null,
+      clearSpeakerOwners: vi.fn(),
+      sweepMeetingPrints: vi.fn(),
+      warn: vi.fn(),
+      ownerLabel: () => 'Tony Ray'
+    })
+    const label = await feed.labelMicAudio(Float32Array.from([0.1]), 'live:1')
+    expect(label?.relabel).toEqual({ 'Speaker 1': 'Tony Ray', '': 'Speaker 2', 'Tony Ray': 'Speaker 2' })
   })
 
   it('disabled backfill preserves transcript naming but performs no enrollment', async () => {
-    const lines = [{ t: 1_000, text: 'Synthetic transcript text', name: 'Speaker 1', speaker: 'them' }]
+    const lines = [{ t: 1_000, text: 'Synthetic transcript text', name: 'Speaker 1', speaker: 'them' as const }]
     const settings = { speakerId: { enabled: false } }
-    const updateMeetingTranscript = vi.fn(async () => ({ ok: true }))
+    const updateMeetingTranscript = vi.fn(async (..._args: unknown[]) => ({ ok: true }))
     const speakerId = { discardSession: vi.fn(), autoEnrollFromLabeledWindows: vi.fn(() => 1) }
     const applySpeakerIdPolicy = actualFunction('applySpeakerIdPolicy', {
       speakerIdInstance: speakerId,
@@ -269,23 +369,26 @@ describe('Speaker Intelligence hard off-switch wiring', () => {
       getSettings: () => settings,
       applySpeakerIdPolicy
     })
-    const backfill = actualFunction('backfillSpeakerNames', {
+    const backfill = createSpeakerBackfill({
       requireAuth: () => true,
-      getSettings: () => settings,
-      speakerIdProcessingEnabled,
-      safeMeetingBasename: (file: string) => file,
+      getSettings: () => settings as never,
+      speakerEnabled: speakerIdProcessingEnabled,
+      safeMeetingBasename: (file) => file,
       recallRead: async () => ({ ok: true, lines, startedAt: 1_000 }),
-      fetchTeamsTranscriptForMeeting: async () => ({ entries: [] }),
-      authStatus: () => ({ name: 'Synthetic operator' }),
-      applySpeakerNames: () => ({ named: 1, lines: [{ ...lines[0], name: 'Resolved person' }] }),
-      clusterNamePairsFromAlignment: () => [{ clusterLabel: 'Speaker 1', name: 'Resolved person' }],
-      getSpeakerId: () => speakerId,
-      auditLog: vi.fn(),
-      updateMeetingTranscript,
+      fetchTeamsTranscript: async () => ({ entries: [{ name: 'Resolved person', text: lines[0].text, tSec: 1 }] }),
+      operatorName: () => 'Synthetic operator',
+      speakerId: () => speakerId as unknown as SpeakerId,
+      existingSpeakerId: () => speakerId as unknown as SpeakerId,
+      audit: vi.fn(),
+      // Like the real lane: the transform runs on the lines read at write time and its result is what is written.
+      updateTranscript: async (settingsArg, file, transform) => {
+        const next = transform(lines)
+        return next ? updateMeetingTranscript(settingsArg, file, next) : { ok: true }
+      },
+      meetingPath: (_settings, file) => join('/unused', file),
       enqueueIngest: async () => undefined,
-      resolveMeetingsFolder: () => '/unused',
-      join,
-      mainLog: { warn: vi.fn() }
+      warn: vi.fn(),
+      logFailure: vi.fn()
     })
 
     await expect(backfill('synthetic.md')).resolves.toEqual({ ok: true, named: 1 })
@@ -296,7 +399,7 @@ describe('Speaker Intelligence hard off-switch wiring', () => {
   })
 
   it('speaker backfill re-ingests that meeting only and never asks for a whole-brain rebuild (Q04b)', async () => {
-    const lines = [{ t: 1_000, text: 'Synthetic transcript text', name: 'Speaker 1', speaker: 'them' }]
+    const lines = [{ t: 1_000, text: 'Synthetic transcript text', name: 'Speaker 1', speaker: 'them' as const }]
     const settings = { speakerId: { enabled: false } }
     const enqueueIngest = vi.fn(async () => undefined)
     const speakerId = { discardSession: vi.fn(), autoEnrollFromLabeledWindows: vi.fn(() => 1) }
@@ -308,23 +411,22 @@ describe('Speaker Intelligence hard off-switch wiring', () => {
       getSettings: () => settings,
       applySpeakerIdPolicy
     })
-    const backfill = actualFunction('backfillSpeakerNames', {
+    const backfill = createSpeakerBackfill({
       requireAuth: () => true,
-      getSettings: () => settings,
-      speakerIdProcessingEnabled,
-      safeMeetingBasename: (file: string) => file,
+      getSettings: () => settings as never,
+      speakerEnabled: speakerIdProcessingEnabled,
+      safeMeetingBasename: (file) => file,
       recallRead: async () => ({ ok: true, lines, startedAt: 1_000 }),
-      fetchTeamsTranscriptForMeeting: async () => ({ entries: [] }),
-      authStatus: () => ({ name: 'Synthetic operator' }),
-      applySpeakerNames: () => ({ named: 1, lines: [{ ...lines[0], name: 'Resolved person' }] }),
-      clusterNamePairsFromAlignment: () => [{ clusterLabel: 'Speaker 1', name: 'Resolved person' }],
-      getSpeakerId: () => speakerId,
-      auditLog: vi.fn(),
-      updateMeetingTranscript: vi.fn(async () => ({ ok: true })),
+      fetchTeamsTranscript: async () => ({ entries: [{ name: 'Resolved person', text: lines[0].text, tSec: 1 }] }),
+      operatorName: () => 'Synthetic operator',
+      speakerId: () => speakerId as unknown as SpeakerId,
+      existingSpeakerId: () => speakerId as unknown as SpeakerId,
+      audit: vi.fn(),
+      updateTranscript: async (_settings, _file, transform) => (transform(lines), { ok: true }),
+      meetingPath: (_settings, file) => join('/unused', file),
       enqueueIngest,
-      resolveMeetingsFolder: () => '/unused',
-      join,
-      mainLog: { warn: vi.fn() }
+      warn: vi.fn(),
+      logFailure: vi.fn()
     })
 
     await backfill('synthetic.md')
@@ -353,7 +455,7 @@ describe('Speaker Intelligence hard off-switch wiring', () => {
   })
 })
 
-describe('Save voiceprints opt-in wiring', () => {
+describe('Owner voice consent wiring', () => {
   const OPERATOR_VOICE = 4
   let userData: string
   // Voiceprints are sealed at rest (SEC-M5): the store is voiceprints.bin, and no clear voiceprints.json is ever written.
@@ -379,9 +481,15 @@ describe('Save voiceprints opt-in wiring', () => {
     const getSpeakerId = actualFunction('getSpeakerId', {
       speakerIdInstance: null,
       getSettings,
+      // The policy gates index.ts takes from the wiring module, over the same real settings.
+      speakerPolicyGates: () => ({
+        ownerVoiceConsented: () => getSettings().speakerId.ownerVoice.consent === 'granted',
+        voiceMemoryOn: () => getSettings().speakerId.voiceMemory
+      }),
       createSpeakerId: (deps: SpeakerIdDeps = {}) =>
         createSpeakerId({
           ...deps,
+          modelSha: async () => 'a'.repeat(64),
           createExtractor: () => ({ compute: async (samples: Float32Array) => voice(samples[0]) })
         })
     })
@@ -399,7 +507,7 @@ describe('Save voiceprints opt-in wiring', () => {
     expect(id.createSession(key)).toBe(true)
     let label: SpeakerLabel | null = null
     for (let i = 0; i < 3; i++) {
-      await id.observeSessionOperatorWindow(key, windowFor(OPERATOR_VOICE), 'live')
+      await id.labelSessionMicWindow(key, windowFor(OPERATOR_VOICE), 'live')
       label = await id.labelSessionWindow(key, windowFor(theirVoice), 'live')
     }
     const snapshot = id.snapshotSession(key)
@@ -414,25 +522,37 @@ describe('Save voiceprints opt-in wiring', () => {
     expect(existsSync(voiceprints())).toBe(false)
   })
 
-  it('after the user turns Save voiceprints on, the next process names the voice it learned', async () => {
-    setSettings({ speakerId: { enabled: true, saveVoiceprints: true } })
-    expect((await holdMeeting(startApp(), 'live:1', 2, 'Jane Doe')).enrolled).toBe(1)
+  const speakerId = (consent: 'none' | 'granted' | 'revoked', at: number | null) => ({
+    enabled: true,
+    saveVoiceprints: false,
+    voiceMemory: false,
+    ownerVoice: { consent, at, textVersion: at === null ? null : '2026-11-19.1' }
+  })
+
+  it('after the owner consents, the next process recognises the owner and still names nobody else', async () => {
+    setSettings({ speakerId: speakerId('granted', 1_700_000_000_000) })
+    expect((await holdMeeting(startApp(), 'live:1', 2, 'Jane Doe')).enrolled).toBe(0)
 
     const restarted = startApp()
     expect(restarted.createSession('live:2')).toBe(true)
+    await expect(restarted.labelSessionWindow('live:2', windowFor(OPERATOR_VOICE), 'live')).resolves.toMatchObject({
+      echo: true,
+      isOwner: true
+    })
     await expect(restarted.labelSessionWindow('live:2', windowFor(2), 'live')).resolves.toMatchObject({
-      name: 'Jane Doe',
-      source: 'profile'
+      name: 'Speaker 1',
+      source: 'cluster'
     })
   })
 
-  it('turning Save voiceprints off stops the next write and keeps what was saved', async () => {
-    setSettings({ speakerId: { enabled: true, saveVoiceprints: true } })
+  it('withdrawing consent stops the next write and keeps what was saved', async () => {
+    setSettings({ speakerId: speakerId('granted', 1_700_000_000_000) })
     const id = startApp()
     await holdMeeting(id, 'live:1', 2, 'Jane Doe')
+    expect(existsSync(voiceprints())).toBe(true)
     const saved = readFileSync(voiceprints())
 
-    setSettings({ speakerId: { enabled: true, saveVoiceprints: false } })
+    setSettings({ speakerId: speakerId('revoked', 1_700_000_100_000) })
     expect((await holdMeeting(id, 'live:2', 5, 'Bob Smith')).enrolled).toBe(0)
     expect(readFileSync(voiceprints())).toEqual(saved)
     expect(existsSync(clearVoiceprints())).toBe(false)

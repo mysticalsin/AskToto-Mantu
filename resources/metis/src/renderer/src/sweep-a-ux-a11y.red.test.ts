@@ -31,3 +31,23 @@ describe('sweep A UX and WCAG 2.2 AA contracts', () => {
     expect(stay).toBeLessThan(drawerEnd)
   })
 })
+
+describe('sweep A speech and consent contracts', () => {
+  it('focuses Cancel when the pre-capture consent banner opens', () => {
+    const reminder = src('src/renderer/src/components/RecordingConsentReminder.tsx')
+    // Sentinel L-1 supersedes sweep A UX-A03: initial focus is Cancel, not Acknowledge.
+    expect(reminder).toMatch(/cancelRef\.current\?\.focus\(/)
+    expect(reminder).not.toMatch(/acknowledgeRef\.current\?\.focus\(/)
+  })
+
+  it('traps Tab inside the cloud speech dialog and cancels on Escape', () => {
+    const dialog = src('src/renderer/src/components/CloudSpeechConsentDialog.tsx')
+    expect(dialog).toMatch(/Escape/)
+    expect(dialog).toMatch(/Tab/)
+  })
+
+  it('does not say “system audio audio” in the cloud speech consent sentence', () => {
+    const dialog = src('src/renderer/src/components/CloudSpeechConsentDialog.tsx')
+    expect(dialog).not.toMatch(/trackNames\.join\(' and '\)\} audio/)
+  })
+})

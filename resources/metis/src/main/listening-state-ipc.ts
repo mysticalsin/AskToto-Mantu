@@ -1,5 +1,6 @@
 /** The small registration boundary that keeps the listening-stop IPC honest about native release. */
 import { ListeningStatePayloadSchema, type ListeningStatePayload } from '@shared/ipc'
+import { noteRecording } from './features/live-coach/recording-session'
 import { type MeetingStartAudit, recordMeetingStart } from './meeting-start-audit'
 
 interface ListeningStateDependencies<Event> {
@@ -16,6 +17,16 @@ interface ListeningStateDependencies<Event> {
   startAudit?: MeetingStartAudit
   releaseParakeet(): Promise<void>
   releaseSpeakerEmbedding(): Promise<unknown>
+}
+
+/**
+ * Main's listening state changing is the one thing that ends a recording, so the recording session follows it here.
+ * Returns the state it was given so the single place that holds the state can assign through it. A start is left to
+ * the accepted start below, which alone knows the meeting main admitted.
+ */
+export function noteListening(on: boolean): boolean {
+  if (!on) noteRecording(false)
+  return on
 }
 
 /** True when the raw payload asks to start listening (a bare `true`, or `{ on: true }`), however malformed the rest is. */
@@ -63,6 +74,7 @@ export function createListeningStateHandler<Event>(
     dependencies.setListeningActive(on)
     dependencies.setTrayRecording(on)
     dependencies.setRecordingPowerSaveBlock(on)
+    noteRecording(on, undefined, parsed.data.startedAt)
     if (on) {
       startAudit('transition', 'accepted')
       dependencies.onMeetingStart()

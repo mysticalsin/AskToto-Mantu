@@ -3,6 +3,8 @@ import { createSpeechPackBridge } from './speech-pack'
 import { createFeaturePreloadApis } from './feature-apis'
 import { PERMISSION_HELPER_IPC, type HelperKind } from '../shared/permission-helper'
 import type { CloudSttStartResult } from '../shared/cloud-stt-start'
+import type { SpeakerFeedLabel } from '../shared/speaker-label-wire'
+import type { OnDeviceKey } from '../shared/on-device-exit'
 import { OWNER_SESSION_IPC, type OwnerSessionStatus } from '../shared/contracts/owner-session'
 import {
   SETTINGS_OS_STATE_IPC,
@@ -231,6 +233,7 @@ const api = {
   /** How many saved meetings a retention window would delete, so Settings can ask before shortening it. */
   retentionPreview: (retentionDays: number): Promise<RetentionPreviewResult> =>
     ipcRenderer.invoke(SETTINGS_OS_STATE_IPC.retentionPreview, retentionDays),
+  onDeviceIntent: (): Promise<OnDeviceKey[]> => ipcRenderer.invoke(SETTINGS_OS_STATE_IPC.onDeviceIntent),
   /** M2-0429: reset only Métis's own Screen Recording entry, then relaunch (macOS). */
   repairScreenPermission: (): Promise<ScreenRepairResult> => ipcRenderer.invoke(IPC.permissionsRepairScreen),
   /** M2-0429: "It's already on" — record it and relaunch (macOS). */
@@ -328,6 +331,8 @@ const api = {
     ipcRenderer.invoke(IPC.brainEntityNames),
   authStatus: (): Promise<AuthStatus> => ipcRenderer.invoke(IPC.authStatus),
   signIn: (): Promise<SignInResult> => ipcRenderer.invoke(IPC.authSignIn),
+  skipMicrosoftSignIn: (name: string): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke(IPC.authSkip, name),
   signOut: (): Promise<void> => ipcRenderer.invoke(IPC.authSignOut),
   calendarToday: (tz: string): Promise<CalendarTodayResult> => ipcRenderer.invoke(IPC.calendarToday, tz),
   parakeetStatus: (): Promise<{ ready: boolean; addonError: string | null }> => ipcRenderer.invoke(IPC.parakeetStatus),
@@ -339,7 +344,7 @@ const api = {
     samples: Float32Array,
     speaker: string,
     startedAt?: number
-  ): Promise<string | { text: string; name?: string; echo?: boolean }> =>
+  ): Promise<string | ({ text: string } & SpeakerFeedLabel)> =>
     ipcRenderer.invoke(IPC.parakeetFeed, { samples, speaker, startedAt }),
   onParakeetProgress: (cb: (pct: number) => void): (() => void) => {
     const h = (_e: unknown, d: { pct: number }): void => cb(d.pct)
@@ -351,7 +356,7 @@ const api = {
     samples: Float32Array,
     speaker: string,
     startedAt?: number
-  ): Promise<string | { text: string; name?: string; echo?: boolean }> =>
+  ): Promise<string | ({ text: string } & SpeakerFeedLabel)> =>
     ipcRenderer.invoke(IPC.appleSpeechFeed, { samples, speaker, startedAt }),
   // Cloud STT live WS (main-side Nova-3 / Soniox). Credentials never enter the renderer.
   cloudSttStart: (opts: {
@@ -405,11 +410,7 @@ const api = {
   // Speaker Intelligence's engine-independent embedding tap (see IPC.speakerEmbed's own comment) — the
   // Whisper path's equivalent of the label ride-along parakeetFeed/appleSpeechFeed carry for free.
   // echo:true → renderer drops the already-committed THEM line (operator loopback bleed).
-  speakerEmbed: (
-    samples: Float32Array,
-    speaker: string,
-    startedAt?: number
-  ): Promise<{ name?: string; echo?: boolean }> =>
+  speakerEmbed: (samples: Float32Array, speaker: string, startedAt?: number): Promise<SpeakerFeedLabel> =>
     ipcRenderer.invoke(IPC.speakerEmbed, { samples, speaker, startedAt }),
 
   ask: (req: AskStart): Promise<void> => ipcRenderer.invoke(IPC.askStart, req),
@@ -422,7 +423,7 @@ const api = {
   // Fast-path for a screen-ask: ask main whether it already has a fresh, on-device description of the
   // current screen. Non-null → skip the capture and let main inject that context into a mode:'answer' ask.
   screenContext: (): Promise<ScreenContextResult> => ipcRenderer.invoke(IPC.screenContext),
-  armAudio: (on: boolean): Promise<void> => ipcRenderer.invoke(IPC.armAudio, on),
+  armAudio: (on: boolean): Promise<boolean> => ipcRenderer.invoke(IPC.armAudio, on),
   saveTranscript: (m: SaveMeeting): Promise<{ path: string }> => ipcRenderer.invoke(IPC.saveTranscript, m),
   // Periodic crash-recovery snapshot of an in-progress meeting — fire-and-forget, best-effort.
   saveDraftTranscript: (m: SaveMeeting): Promise<SaveDraftTranscriptResult> =>
@@ -595,6 +596,8 @@ const api = {
     if (on && !(await meetingStartActivationReady())) return false
     return ipcRenderer.invoke(IPC.listeningState, { on, startedAt })
   },
+  cancelMeetingStartActivation: (): Promise<boolean> =>
+    ipcRenderer.invoke(IPC.meetingStartActivationCancel).then((ok) => ok === true).catch(() => false),
   meetingMicAdmission: (startedAt: number): Promise<MeetingMicCaptureGrant | null> =>
     ipcRenderer.invoke(IPC.meetingMicAdmission, { startedAt }),
   confirmMeetingMicCapture: (captureId: string, startedAt: number): Promise<boolean> =>
@@ -629,7 +632,6 @@ const api = {
   // Métis Local (on-device LLM): readiness plus start/retry. Local AI `enabled` is routing only —
   // this does not require toggling it on.
   localModelsList: (): Promise<LocalModelSummary[]> => ipcRenderer.invoke(IPC.localModelsList),
-  localModelsEnsure: (): Promise<{ ok: boolean }> => ipcRenderer.invoke(IPC.localModelsEnsure),
   // MQA-247: the high-accuracy transcription model, fetched on demand rather than shipped (1.61 GB would
   // put the installer over GitHub's 2 GiB per-asset limit). Paths never cross this boundary — the renderer
   // gets readiness, a status word, a fraction, and the byte count it must show before asking for consent.
@@ -637,9 +639,6 @@ const api = {
     ipcRenderer.invoke(IPC.asrModelState),
   asrModelFetch: (): Promise<{ ok: boolean }> => ipcRenderer.invoke(IPC.asrModelFetch),
   asrModelRemove: (): Promise<{ ok: boolean }> => ipcRenderer.invoke(IPC.asrModelRemove),
-  // Fire-and-forget KV-cache warm (PLAN.md §4.4). With no text, main warms from its own live transcript ledger.
-  localPrewarm: (text?: string, purpose?: 'summary'): Promise<void> =>
-    ipcRenderer.invoke(IPC.localPrewarm, text === undefined ? { live: true } : purpose ? { text, purpose } : { text }),
   localAppleEngineStatus: (): Promise<AppleEngineStatus> => ipcRenderer.invoke(IPC.localAppleEngineStatus),
   // Content-free post-meeting latency span (M2-0430): a span name and a millisecond count, nothing else.
   reportWriteupSpan: (report: WriteupSpanPayload): Promise<void> => ipcRenderer.invoke(IPC.writeupSpan, report),

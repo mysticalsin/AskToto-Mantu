@@ -2,7 +2,10 @@ import { createHash } from 'node:crypto'
 import { readdir, readFile, lstat } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
 
+import { PACKAGE_INVENTORY_MAX_BYTES, PACKAGE_INVENTORY_MAX_FILES } from '../../src/shared/package-inventory-bounds.mjs'
+
 const HEX_SHA256 = /^[a-f0-9]{64}$/
+export { PACKAGE_INVENTORY_MAX_BYTES, PACKAGE_INVENTORY_MAX_FILES }
 
 export function packageInventoryPayload(inventory) {
   return {
@@ -96,6 +99,9 @@ export function validatePackageInventory(inventory) {
     throw new Error('Package inventory source commit is invalid')
   }
   if (!Array.isArray(inventory.coreFiles)) throw new Error('Package inventory coreFiles must be an array')
+  if (inventory.coreFiles.length > PACKAGE_INVENTORY_MAX_FILES) {
+    throw new Error('Package inventory coreFiles exceed the runtime file ceiling')
+  }
   let previous = ''
   for (const file of inventory.coreFiles) {
     if (

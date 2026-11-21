@@ -52,7 +52,7 @@ beforeEach(async () => {
   sink.audits.length = 0
   userData = mkdtempSync(join(tmpdir(), 'metis-denied-read-'))
   delete process.env.ASKTOTO_LOCAL_KEYSTORE
-  delete process.env.ANTHROPIC_API_KEY
+  delete process.env.DUST_API_KEY
   delete process.env.SONIOX_API_KEY
   await rearm()
 })
@@ -84,19 +84,19 @@ describe('G20 (c): classifying a denied read', () => {
 
   it('returns a typed refusal with fixed copy, logs and audits the code only, and dedupes repeats', async () => {
     const { noteCredentialReadDenied, lastCredentialReadRefusal } = await import('./credential-read-denial')
-    const refusal = noteCredentialReadDenied('provider-api-key', hostile(), { scope: 'anthropic', via: 'keychain' })
+    const refusal = noteCredentialReadDenied('provider-api-key', hostile(), { scope: 'dust', via: 'keychain' })
     expect(refusal).toEqual({
       ok: false,
       code: 'keychain-locked',
       credential: 'provider-api-key',
       message: CREDENTIAL_REFUSAL_COPY['keychain-locked']
     })
-    expect(lastCredentialReadRefusal('provider-api-key', 'anthropic')).toEqual(refusal)
+    expect(lastCredentialReadRefusal('provider-api-key', 'dust')).toEqual(refusal)
     expect(sink.audits).toEqual([
-      ['credential.read.denied', { credential: 'provider-api-key', scope: 'anthropic', code: 'keychain-locked' }]
+      ['credential.read.denied', { credential: 'provider-api-key', scope: 'dust', code: 'keychain-locked' }]
     ])
     // A hot read path asks again: same refusal back, no second log line or audit record.
-    noteCredentialReadDenied('provider-api-key', hostile(), { scope: 'anthropic', via: 'keychain' })
+    noteCredentialReadDenied('provider-api-key', hostile(), { scope: 'dust', via: 'keychain' })
     expect(sink.audits).toHaveLength(1)
     expect(everything()).not.toContain(SECRET)
     expect(everything()).not.toContain('keystore failure')
@@ -148,18 +148,18 @@ describe('G20 (c): the real readers refuse without leaking when the keystore den
 
   describe.each(cases)('when %s', (_label, code, arrange) => {
     it('provider key: getApiKey returns empty, the refusal is typed, and testApiKey says so without the secret', async () => {
-      writeFileSync(join(userData, 'key-anthropic.bin'), legacyBlob())
+      writeFileSync(join(userData, 'key-dust.bin'), legacyBlob())
       arrange()
       const store = await import('./store')
       const { lastCredentialReadRefusal } = await import('./credential-read-denial')
-      expect(store.getApiKey('anthropic')).toBe('')
-      expect(lastCredentialReadRefusal('provider-api-key', 'anthropic')).toEqual({
+      expect(store.getApiKey('dust')).toBe('')
+      expect(lastCredentialReadRefusal('provider-api-key', 'dust')).toEqual({
         ok: false,
         code,
         credential: 'provider-api-key',
         message: CREDENTIAL_REFUSAL_COPY[code]
       })
-      const tested = await store.testApiKey('anthropic', '')
+      const tested = await store.testApiKey('dust', '')
       expect(tested).toEqual({ ok: false, error: CREDENTIAL_REFUSAL_COPY[code] })
       expect(everything()).not.toContain(SECRET)
       expect(everything()).not.toContain('legacy-ciphertext')
@@ -208,16 +208,16 @@ describe('G20 (c): the real readers refuse without leaking when the keystore den
 
   it('a wrapped profile key this build cannot unlock refuses with the keychain code and the fixed copy only', async () => {
     const store = await import('./store')
-    store.setApiKey('anthropic', SECRET)
-    expect(store.getApiKey('anthropic')).toBe(SECRET)
+    store.setApiKey('dust', SECRET)
+    expect(store.getApiKey('dust')).toBe(SECRET)
     // Replace the raw file key with bytes that look like a keychain-wrapped key (not 32 bytes, not empty).
     writeFileSync(join(userData, 'secret-key.bin'), Buffer.alloc(48, 7))
     await rearm()
     sink.audits.length = 0
     const fresh = await import('./store')
     const { lastCredentialReadRefusal } = await import('./credential-read-denial')
-    expect(fresh.getApiKey('anthropic')).toBe('')
-    expect(lastCredentialReadRefusal('provider-api-key', 'anthropic')).toMatchObject({
+    expect(fresh.getApiKey('dust')).toBe('')
+    expect(lastCredentialReadRefusal('provider-api-key', 'dust')).toMatchObject({
       ok: false,
       code: 'keychain-locked'
     })
@@ -227,14 +227,14 @@ describe('G20 (c): the real readers refuse without leaking when the keystore den
 
   it('a profile with no file key refuses with profile-key-missing', async () => {
     const store = await import('./store')
-    store.setApiKey('anthropic', SECRET)
+    store.setApiKey('dust', SECRET)
     rmSync(join(userData, 'secret-key.bin'))
     await rearm()
     sink.audits.length = 0
     const fresh = await import('./store')
     const { lastCredentialReadRefusal } = await import('./credential-read-denial')
-    expect(fresh.getApiKey('anthropic')).toBe('')
-    expect(lastCredentialReadRefusal('provider-api-key', 'anthropic')).toMatchObject({
+    expect(fresh.getApiKey('dust')).toBe('')
+    expect(lastCredentialReadRefusal('provider-api-key', 'dust')).toMatchObject({
       ok: false,
       code: 'profile-key-missing'
     })
@@ -243,41 +243,41 @@ describe('G20 (c): the real readers refuse without leaking when the keystore den
 
   it('a corrupted blob refuses as unreadable and never echoes the blob', async () => {
     const store = await import('./store')
-    store.setApiKey('anthropic', SECRET)
+    store.setApiKey('dust', SECRET)
     const { readFileSync } = await import('node:fs')
-    const blob = readFileSync(join(userData, 'key-anthropic.bin'))
+    const blob = readFileSync(join(userData, 'key-dust.bin'))
     blob[blob.length - 1] ^= 0xff // break the GCM tag check
-    writeFileSync(join(userData, 'key-anthropic.bin'), blob)
+    writeFileSync(join(userData, 'key-dust.bin'), blob)
     await rearm()
     sink.audits.length = 0
     const fresh = await import('./store')
     const { lastCredentialReadRefusal } = await import('./credential-read-denial')
-    expect(fresh.getApiKey('anthropic')).toBe('')
-    expect(lastCredentialReadRefusal('provider-api-key', 'anthropic')).toMatchObject({ ok: false, code: 'unreadable' })
+    expect(fresh.getApiKey('dust')).toBe('')
+    expect(lastCredentialReadRefusal('provider-api-key', 'dust')).toMatchObject({ ok: false, code: 'unreadable' })
     expect(everything()).not.toContain(SECRET)
     expect(everything()).not.toContain(blob.toString('base64'))
   })
 
   it('removing the key, then saving a new one, clears the recorded refusal', async () => {
-    writeFileSync(join(userData, 'key-anthropic.bin'), legacyBlob())
+    writeFileSync(join(userData, 'key-dust.bin'), legacyBlob())
     lockKeychain()
     const store = await import('./store')
     const { lastCredentialReadRefusal } = await import('./credential-read-denial')
-    expect(store.getApiKey('anthropic')).toBe('')
-    expect(lastCredentialReadRefusal('provider-api-key', 'anthropic')).not.toBeNull()
+    expect(store.getApiKey('dust')).toBe('')
+    expect(lastCredentialReadRefusal('provider-api-key', 'dust')).not.toBeNull()
     // Saving beside an unreadable blob is refused on purpose (it could orphan the only copy), so the user removes it first.
-    store.clearApiKey('anthropic')
-    expect(lastCredentialReadRefusal('provider-api-key', 'anthropic')).toBeNull()
-    store.setApiKey('anthropic', SECRET)
-    expect(store.getApiKey('anthropic')).toBe(SECRET)
-    expect(lastCredentialReadRefusal('provider-api-key', 'anthropic')).toBeNull()
+    store.clearApiKey('dust')
+    expect(lastCredentialReadRefusal('provider-api-key', 'dust')).toBeNull()
+    store.setApiKey('dust', SECRET)
+    expect(store.getApiKey('dust')).toBe(SECRET)
+    expect(lastCredentialReadRefusal('provider-api-key', 'dust')).toBeNull()
   })
 
   it('an absent key is absent, not a refusal', async () => {
     const store = await import('./store')
     const { lastCredentialReadRefusal } = await import('./credential-read-denial')
-    expect(store.getApiKey('anthropic')).toBe('')
-    expect(lastCredentialReadRefusal('provider-api-key', 'anthropic')).toBeNull()
+    expect(store.getApiKey('dust')).toBe('')
+    expect(lastCredentialReadRefusal('provider-api-key', 'dust')).toBeNull()
     expect(sink.audits).toEqual([])
   })
 })

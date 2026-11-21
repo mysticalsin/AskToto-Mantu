@@ -236,9 +236,16 @@ export type AuditEvent =
   | 'transcript.imported'
   // Speaker Intelligence (Phases A/B): a Teams-transcript name backfill actually resolved >=1 name.
   | 'transcript.speakers_backfilled'
-  // Speaker Intelligence (P2): the auto-enrollment flywheel folded >=1 session cluster's buffered
-  // embeddings into a permanent voiceprint under a Teams-VTT-resolved real name (see backfillSpeakerNames).
-  | 'speaker.auto_enrolled'
+  // Speaker Intelligence: the close-time merge relabelled >=1 line of a saved live meeting (a count, never a name).
+  | 'transcript.speakers_refined'
+  // Speaker identity: a speaker was renamed (lines changed and whether the voice was kept, as counts), and saved voices
+  // were deleted (a count). Never a name.
+  | 'speaker.renamed'
+  | 'speaker.voice_deleted'
+  // Voiceprint store (ids, decisions and counts only, never a name or a vector): a voice from an earlier version was
+  // moved to the per-person list or decided on, and the owner's own voiceprint was learned or deleted.
+  | 'voiceprint.migration'
+  | 'voiceprint.owner'
   | 'brain.commitment.settled'
   | 'brain.deal.outcome'
   | 'brain.deal.decision'
@@ -267,6 +274,7 @@ export type AuditEvent =
   | 'note.saved'
   | 'answer.feedback'
   | 'provider.request'
+  | 'ask.instant'
   | 'provider.failed'
   | 'provider.retry'
   | 'provider.failover'
@@ -398,22 +406,14 @@ export type AuditEvent =
   | 'mcp.push.dead_letter'
   | 'mcp.push.skipped_confidential'
   | 'mcp.push.operator_requeue'
-  | 'local.runtime.start'
-  | 'local.runtime.stop'
-  | 'local.runtime.crash'
-  | 'local.runtime.restart'
-  | 'local.runtime.missing'
   | 'sidecar.reaped'
   | 'sidecar.reap.skipped'
   // M2-0028: content-free markers from the packaged HK-M proof (main/qa-hk-m.ts), written only when
   // METIS_HK_M_SCENARIO selects a row on an isolated QA profile.
-  | 'hk-m.active-inference'
   | 'hk-m.ffmpeg-import'
   | 'hk-m.registry-write'
-  // M2-0460: a row's setup threw ({ row, error: <Error class name> }, never the message), and the advertised-RAM
-  // floor was lifted during an HK-M row ({ modelId, advertisedGB, requiredGB, totalmemBytes }).
+  // M2-0460: a row's setup threw ({ row, error: <Error class name> }, never the message).
   | 'hk-m.setup-failed'
-  | 'hk-m.ram-floor-override'
   // M2-0431: an overlay reveal parked within 2 s with no click or keypress (island/overlay-reveal-log.ts).
   // Projected to { visibleMs, zone, placement, layout } only (infra/observability/projection.ts).
   | 'overlay.flash'
@@ -425,15 +425,6 @@ export type AuditEvent =
   // outcome and args hash per dispatch. Never a path, an argument, a title or any speech.
   | 'qa.chord_fifo'
   | 'qa.desktop_action.dispatched'
-  // M2-0482: the packaged, isolated-profile QA gate (qa-hk-m.ts qaHostFloorOverride) first lifted a RAM floor in this
-  // process. Once per floor: { floor: "prewarm-available-ram" | "advertised-ram", hostTotalBytes, hostAvailableBytes }.
-  | 'local.host-floor-override'
-  | 'local.model.checksum_fail'
-  // First-run weight download (local-model-download.ts). The weights are no longer bundled, so these
-  // are the audit trail for the only network fetch installed code makes for model files.
-  | 'local.model.download_start'
-  | 'local.model.download_ok'
-  | 'local.model.download_fail'
   | 'screen.preprocess.describe'
   // M2-0429: the background screen reader stopped retrying a failing capture (one line per failure streak).
   | 'screen.preprocess.suspended'

@@ -32,21 +32,6 @@ export const LocalModelSummarySchema = z
   .strict()
 export type LocalModelSummary = z.infer<typeof LocalModelSummarySchema>
 
-/** Payload for local:prewarm — a debounced live-meeting transcript tail (PLAN.md §4.4's pre-warm path),
- *  sent fire-and-forget from the renderer's instant-suggestions effect so the sidecar's per-slot KV cache
- *  stays hot between real suggest requests. The renderer already clips this to the same ~6000-char tail
- *  the suggest mode itself sends (llm/shared.ts's `.slice(-6000)`) before it ever reaches IPC; the 24000
- *  cap here is defense-in-depth against a compromised/malfunctioning renderer, not the real bound.
- *  M2-0430: `purpose: 'summary'` is the Stop-time warm of the summary slot. It carries the whole meeting
- *  so far (the recap's own prefix), bounded by the 80,000-char local summary transcript cap. */
-export const LocalPrewarmPayloadSchema = z.union([
-  z.object({ text: z.string().min(1).max(24_000), purpose: z.literal('suggest').optional() }),
-  z.object({ text: z.string().min(1).max(80_000), purpose: z.literal('summary') }),
-  // A live-meeting warm names no text: main reads the tail from its own transcript ledger (G13).
-  z.object({ live: z.literal(true), purpose: z.literal('suggest').optional() })
-])
-export type LocalPrewarmPayload = z.infer<typeof LocalPrewarmPayloadSchema>
-
 /** Content-free post-meeting latency spans (M2-0430), measured in the renderer from the Stop click. */
 export const WRITEUP_SPANS = ['stop_to_transcript_saved', 'stop_to_first_recap_token', 'stop_to_recap_done'] as const
 export type WriteupSpan = (typeof WRITEUP_SPANS)[number]

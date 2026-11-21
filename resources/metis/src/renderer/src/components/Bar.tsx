@@ -644,19 +644,18 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
           >
             {props.capturing ? <InlineOrb kind="working" /> : <Image size={19} strokeWidth={ICON_STROKE} />}
           </IconTool>
-          {/* Spotlight Ref stays visible so users can discover it before configuring Dust. The
-                unavailable click path names the required setup instead of silently hiding the tool. */}
+          {/* Stays visible so users can find it before Dust is set up; the title names the setup needed. */}
           <IconTool
-            title={props.spotlightReady ? 'Spotlight Ref' : 'Spotlight Ref · Connect Dust in Settings'}
+            title={
+              props.spotlightReady ? 'Find similar past deals' : 'Find similar past deals · Connect Dust in Settings'
+            }
             onClick={() => props.onSpotlightRef?.()}
           >
             <FileSearch size={19} strokeWidth={ICON_STROKE} />
           </IconTool>
-          {/* Mode — click opens a popover (ModePicker) to switch directly, Cluely-style. The popover
-                itself renders OUTSIDE .aw-widget (see below `.aw-widget`'s closing tag) because this
-                widget has overflow:hidden for its rounded-corner blur backdrop, which would otherwise
-                clip the popover. The tooltip shows the CURRENT mode name (e.g. "General"), matching
-                Cluely's own hover behavior, rather than a generic description. */}
+          {/* Mode: click opens the ModePicker popover. It renders OUTSIDE .aw-widget (see its closing tag)
+                because the widget has overflow:hidden for the rounded blur backdrop, which would clip it.
+                The tooltip shows the CURRENT mode name. */}
           <div ref={modeRef}>
             <IconTool
               title={modeLabel(props.mode, props.customModes)}
@@ -669,10 +668,13 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
               <LayoutGrid size={19} strokeWidth={ICON_STROKE} />
             </IconTool>
           </div>
-          {/* Extra hard thinking — Sonnet for the coach and the top bar. Off is Haiku.
-                The spinning rainbow ring makes the "on" state unmistakable at a glance. */}
+          {/* Extra hard thinking — Sonnet for the coach and the top bar. Off is Haiku. */}
           <IconTool
-            title={props.thinkingOn ? 'Extra hard thinking on' : 'Extra hard thinking off'}
+            title={
+              props.thinkingOn
+                ? 'Extra hard thinking on: slower, more careful answers'
+                : 'Extra hard thinking off: quicker answers'
+            }
             onClick={() => props.onToggleThinking?.()}
             active={props.thinkingOn}
             rainbow={props.thinkingOn}

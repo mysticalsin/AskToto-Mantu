@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { app } from 'electron'
 import type { StreamHandlers, StreamOptions, StreamHandle } from '../llm/shared'
-import { getSettings, setSettings, setApiKey } from '../store'
+import { getSettings, setSettings } from '../store'
 import {
   startBackfill,
   requestBackfill,
@@ -83,7 +83,7 @@ describe('backfill progress bookkeeping across runs', () => {
       if (name.endsWith('_API_KEY')) vi.stubEnv(name, undefined)
     }
     setSettings({ meetingsFolder })
-    setApiKey('anthropic', 'fake-test-key-not-real')
+    setSettings({ cliConnected: { 'claude-cli': true } })
   })
 
   afterEach(async () => {

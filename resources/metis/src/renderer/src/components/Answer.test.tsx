@@ -93,6 +93,74 @@ describe('Answer error hints', () => {
   })
 })
 
+describe('Answer stopped by the person (PE-2, PE-3)', () => {
+  it('labels a stopped partial answer as partial, never "Answered by" (PE-2)', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="Alternate pl" streaming={false} error={null} provider="nvidia" completion="stopped" />
+    )
+    expect(html).toContain('Stopped. Partial answer.')
+    expect(html).not.toContain('Answered by')
+    expect(html).toContain('Copy')
+  })
+
+  it('says so when the byline has no provider to name (PE-2)', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="Alternate pl" streaming={false} error={null} completion="stopped" />
+    )
+    expect(html).toContain('Stopped. Partial answer.')
+  })
+
+  it('still names the provider on a finished answer (PE-2)', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="Done." streaming={false} error={null} provider="nvidia" completion="complete" />
+    )
+    expect(html).toContain('Answered by NVIDIA')
+    expect(html).not.toContain('Stopped')
+  })
+
+  it('shows "Stopped before an answer." when nothing arrived before the stop (PE-3)', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="" streaming={false} error={null} label="Second question" completion="stopped" />
+    )
+    expect(html).toContain('Stopped before an answer.')
+    expect(html).toContain('Second question')
+    expect(html).not.toContain('Ask a question')
+  })
+
+  it('keeps the error card for a failed run, not the stopped line (PE-3)', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="" streaming={false} error="The provider refused the request." completion="incomplete" />
+    )
+    expect(html).toContain('The provider refused the request.')
+    expect(html).not.toContain('Stopped')
+  })
+
+  it('announces a stopped run to screen readers with role="status"', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="Alternate pl" streaming={false} error={null} completion="stopped" />
+    )
+    expect(html).toContain('Stopped. Partial answer.')
+    expect(html).toMatch(/role="status"[^>]*>[^<]*Stopped\. Partial answer\./)
+  })
+
+  it('does not say the person stopped a run the app cancelled, and still says it is partial', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="Alternate pl" streaming={false} error={null} provider="nvidia" completion="incomplete" />
+    )
+    expect(html).not.toContain('Stopped')
+    expect(html).not.toContain('Answered by')
+    expect(html).toContain('Partial answer.')
+  })
+
+  it('shows the ordinary empty card, not a stop line, when the app cancelled before any output', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="" streaming={false} error={null} label="Second question" completion="incomplete" />
+    )
+    expect(html).not.toContain('Stopped')
+    expect(html).toContain('Ask a question')
+  })
+})
+
 describe('Answer error card (P5)', () => {
   const noop = (): void => {}
   /** The error card is the one element tagged data-answer-error: its opening tag and everything inside. */

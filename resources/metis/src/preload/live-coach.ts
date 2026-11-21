@@ -1,0 +1,186 @@
+import type { IpcRenderer } from 'electron'
+import {
+  CoachAnalyzeResultSchema,
+  CoachModelReadyReplySchema,
+  CoachOrgStatusSchema,
+  LIVE_COACH_IPC,
+  type CoachAnalyzeRequest,
+  type CoachAnalyzeResult
+} from '../shared/live-coach/analysis'
+import {
+  BRIEF_DUE_EVENT,
+  BriefInProgressReplySchema,
+  BriefResultSchema,
+  type BriefResult
+} from '../shared/live-coach/brief'
+import { ConsentReplySchema, type ConsentState } from '../shared/live-coach/consent'
+import {
+  COACH_QA_ARG,
+  QA_CHANNELS,
+  QA_EVENT_SOURCE,
+  type QaBrainFixture,
+  type QaEvent,
+  type QaLine,
+  type ShareSignal
+} from '../shared/live-coach/qa'
+
+/** Dev QA bridge: puts the page into a harness meeting and feeds it. It exists only when main answered the probe. */
+export interface LiveCoachQaApi {
+  start(): void
+  stop(): void
+  feed(lines: readonly QaLine[]): Promise<{ ok: boolean }>
+  share(signal: ShareSignal): Promise<{ ok: boolean }>
+  /** Writes a brain fixture into the profile the app was launched with. */
+  seedBrain(fixture: QaBrainFixture): Promise<{ ok: boolean }>
+  state(): Promise<unknown>
+}
+
+const QA_PROBES = 15
+const QA_PROBE_GAP_MS = 1000
+
+/**
+ * A meeting event reaches the coach hook as a window message, which crosses the preload boundary. Lines are
+ * delivered only after main validated and kept them, so the page never sees a line the harness refused.
+ */
+export function createLiveCoachQaApi(ipc: Pick<IpcRenderer, 'invoke'>, post: (event: QaEvent) => void): LiveCoachQaApi {
+  const reply = async (channel: string, arg: unknown): Promise<{ ok: boolean }> => {
+    const answer = (await ipc.invoke(channel, arg)) as { ok?: boolean } | undefined
+    return { ok: answer?.ok === true }
+  }
+  return {
+    start: () => post({ source: QA_EVENT_SOURCE, type: 'start' }),
+    stop: () => post({ source: QA_EVENT_SOURCE, type: 'stop' }),
+    async feed(lines) {
+      const result = await reply(QA_CHANNELS.feed, lines)
+      if (result.ok) post({ source: QA_EVENT_SOURCE, type: 'lines', lines })
+      return result
+    },
+    share: (signal) => reply(QA_CHANNELS.share, signal),
+    seedBrain: (fixture) => reply(QA_CHANNELS.seedBrain, fixture),
+    state: () => ipc.invoke(QA_CHANNELS.state)
+  }
+}
+
+/** True only when main started this window with the QA launch argument. A page cannot add to the launch arguments. */
+const coachQaFlagged = (argv: readonly string[]): boolean => argv.includes(COACH_QA_ARG)
+
+/**
+ * Without the launch argument this sends no probe, exposes nothing and starts no timer. With it, asks main whether the
+ * harness is on and exposes the bridge only on a yes.
+ */
+export async function exposeLiveCoachQa(
+  ipc: Pick<IpcRenderer, 'invoke'>,
+  expose: (api: LiveCoachQaApi) => void,
+  post: (event: QaEvent) => void,
+  wait: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  argv: readonly string[] = process.argv
+): Promise<void> {
+  if (!coachQaFlagged(argv)) return
+  for (let attempt = 0; attempt < QA_PROBES; attempt += 1) {
+    try {
+      const answer = (await ipc.invoke(QA_CHANNELS.enabled)) as { ok?: boolean } | undefined
+      if (answer?.ok === true) return expose(createLiveCoachQaApi(ipc, post))
+    } catch {
+      // No handler, or no owner yet: ask again shortly.
+    }
+    await wait(QA_PROBE_GAP_MS)
+  }
+}
+
+/**
+ * Live coach bridge. Replies are re-validated here; anything unexpected is a failed check, and the coach stays off.
+ * `qa` is the launch argument's answer, fixed when the preload runs: the page reads it through the bridge and cannot
+ * change it, which is what lets the page-side QA hook trust it.
+ */
+export function createLiveCoachPreloadApi(
+  ipc: Pick<IpcRenderer, 'invoke'> & Partial<Pick<IpcRenderer, 'on' | 'removeListener'>>,
+  argv: readonly string[] = process.argv
+): {
+  liveCoach: {
+    qa: boolean
+    analyze(request: CoachAnalyzeRequest): Promise<CoachAnalyzeResult>
+    /** Asks main whether the coach's model check could run now. Only a clear yes is a yes. */
+    modelReady(): Promise<boolean>
+    orgCoachingOff(): Promise<boolean>
+    consentGet(meetingKey: string): Promise<ConsentState>
+    consentSet(meetingKey: string, state: 'accepted' | 'refused'): Promise<ConsentState>
+    briefGet(meetingKey?: string): Promise<BriefResult>
+    briefRefresh(meetingKey?: string): Promise<BriefResult>
+    /** Asks main whether this meeting is the one under way. Only a clear yes is a yes. */
+    briefInProgress(meetingKey: string): Promise<boolean>
+    /** Main says a brief is ready for the next meeting. Returns the unsubscribe. */
+    onBriefDue(listener: (meetingKey: string) => void): () => void
+  }
+} {
+  /** An unreadable or malformed reply is `unavailable`: the brief shows nothing it could not read. */
+  const briefReply = async (channel: string, meetingKey: string | undefined): Promise<BriefResult> => {
+    try {
+      const parsed = BriefResultSchema.safeParse(
+        await ipc.invoke(channel, meetingKey === undefined ? {} : { meetingKey })
+      )
+      return parsed.success ? parsed.data : { kind: 'unavailable' }
+    } catch {
+      return { kind: 'unavailable' }
+    }
+  }
+  /** An unreadable or malformed reply is `unset`: no answer never counts as a yes. */
+  const consentReply = async (channel: string, request: unknown): Promise<ConsentState> => {
+    try {
+      const parsed = ConsentReplySchema.safeParse(await ipc.invoke(channel, request))
+      return parsed.success ? parsed.data.state : 'unset'
+    } catch {
+      return 'unset'
+    }
+  }
+  return {
+    liveCoach: {
+      qa: coachQaFlagged(argv),
+      async analyze(request) {
+        try {
+          const parsed = CoachAnalyzeResultSchema.safeParse(await ipc.invoke(LIVE_COACH_IPC.analyze, request))
+          return parsed.success ? parsed.data : { kind: 'failed' }
+        } catch {
+          return { kind: 'failed' }
+        }
+      },
+      async modelReady() {
+        try {
+          const parsed = CoachModelReadyReplySchema.safeParse(await ipc.invoke(LIVE_COACH_IPC.modelReady))
+          return parsed.success && parsed.data.ready
+        } catch {
+          return false
+        }
+      },
+      async orgCoachingOff() {
+        try {
+          const parsed = CoachOrgStatusSchema.safeParse(await ipc.invoke(LIVE_COACH_IPC.orgStatus))
+          return parsed.success && parsed.data.coachingOff
+        } catch {
+          return false
+        }
+      },
+      consentGet: (meetingKey) => consentReply(LIVE_COACH_IPC.consentGet, { meetingKey }),
+      consentSet: (meetingKey, state) => consentReply(LIVE_COACH_IPC.consentSet, { meetingKey, state }),
+      briefGet: (meetingKey) => briefReply(LIVE_COACH_IPC.briefGet, meetingKey),
+      briefRefresh: (meetingKey) => briefReply(LIVE_COACH_IPC.briefRefresh, meetingKey),
+      async briefInProgress(meetingKey) {
+        try {
+          const parsed = BriefInProgressReplySchema.safeParse(
+            await ipc.invoke(LIVE_COACH_IPC.briefInProgress, { meetingKey })
+          )
+          return parsed.success && parsed.data.inProgress
+        } catch {
+          return false
+        }
+      },
+      onBriefDue(listener) {
+        const handler = (_event: unknown, payload: unknown): void => {
+          const key = (payload as { meetingKey?: unknown } | null)?.meetingKey
+          if (typeof key === 'string' && /^\d{1,16}$/.test(key)) listener(key)
+        }
+        ipc.on?.(BRIEF_DUE_EVENT, handler)
+        return () => void ipc.removeListener?.(BRIEF_DUE_EVENT, handler)
+      }
+    }
+  }
+}

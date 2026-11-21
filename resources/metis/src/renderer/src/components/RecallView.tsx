@@ -31,11 +31,12 @@ import { tabStopFile } from './history/list-keyboard'
 import { useRelistOnFocus } from './history/relist'
 import { useRowKeyboard } from './history/use-row-keyboard'
 import { armSlowNotice, degradedBanner, listBody, nextListPhase, type ListPhase } from './history/list-status'
+import { emptyHistoryCopy } from './history/list-status'
 import { RECALL_SEARCH_MAX_CHARS, searchCapNotice } from '@shared/recall-search'
 import type { MeetingSummary, RecallHit } from '@shared/ipc'
 import { useExportNotice } from '../features/export/ExportReceiptNotice'
 import {
-  formatDurationMin,
+  meetingLengthLabel,
   meetingIndexStatus,
   meetingTime,
   groupByLocalDate,
@@ -51,8 +52,7 @@ export {
   type MeetingIndexStatus
 } from './history/recall-view-helpers'
 
-// Cap the first paint to the most recent N: a daily user accumulates hundreds of meetings, and rendering all of
-// them on every keystroke (before the debounced search replaces `items`) stutters. "Show all" opts into the rest.
+// Cap the first paint to the most recent N: rendering hundreds of rows on every keystroke stutters. "Show all" opts in.
 const INITIAL_RENDER_CAP = 100
 
 // ---------------------------------------------------------------------------
@@ -236,7 +236,7 @@ export const MeetingRow = memo(function MeetingRow({
               <div className="ml-auto flex shrink-0 items-center gap-1.5">
                 {(m.durationMin > 0 || m.participants.length > 0) && (
                   <span className="rounded-full bg-white/[0.06] px-1.5 text-[10px] text-[color:var(--color-ink-3)]">
-                    {m.durationMin > 0 ? formatDurationMin(m.durationMin) : '<1m'}
+                    {meetingLengthLabel(m)}
                   </span>
                 )}
                 <span className="tabular-nums text-[11px] text-[color:var(--color-ink-3)]">{meetingTime(m.date)}</span>
@@ -838,9 +838,7 @@ export function RecallView({
             <AgentStatus kind="searching" size="inline" caption />
           </div>
         ) : body === 'blank' ? null : body === 'empty' ? (
-          <div className="py-2 text-[13px] text-[color:var(--color-ink-2)]">
-            {q.trim() ? 'No matching meetings.' : 'No meetings saved yet. Finish one with End & review.'}
-          </div>
+          <div className="py-2 text-[13px] text-[color:var(--color-ink-2)]">{emptyHistoryCopy(q)}</div>
         ) : (
           <>
             {capNotice && <div className="px-1 pt-2 text-[11px] text-[color:var(--color-ink-3)]">{capNotice}</div>}

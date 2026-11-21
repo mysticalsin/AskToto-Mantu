@@ -27,7 +27,6 @@ import type { NavigationGuardService } from '../lib/navigation-guard'
 import { isNonSpeechLine } from '@shared/transcript-filter'
 import { reviewDurationSeconds } from '@shared/meeting-duration'
 import { reviewSpeakerLabel } from '@shared/speaker-summary'
-import { talkStats } from '@shared/talkstats'
 import { Markdown } from './Markdown'
 import { Chip, TextButton, Spinner } from './ui'
 import { FollowupFooter } from './FollowupFooter'
@@ -41,12 +40,14 @@ import {
   clock,
   speakerDisplay,
   formatDuration,
-  formatDurationMin,
+  meetingLengthLabel,
   groupByDate,
   friendlyDate,
   meetingTime
 } from './review/review-format'
 import { ReviewTranscript } from './review/ReviewTranscript'
+import { TalkShareChip } from './review/TalkShareChip'
+import { EmptyMeetingNote, disregardHandler } from './review/empty-meeting'
 import {
   crmPushDone,
   crmPushKey,
@@ -63,6 +64,7 @@ import {
 } from '../lib/review-push-memory'
 import { PUSH_FAILED_COPY, REPLACE_EDITED_NOTES_CONFIRMATION } from './review/review-confirmations'
 import { ReviewClickupSection } from './review/ReviewClickupSection'
+import { ReviewCoachMount, type ReviewCoachInput } from './review/ReviewCoachMount'
 import { ReviewDebrief } from './review/ReviewDebrief'
 import { useClickupPush } from './review/useClickupPush'
 import { useConfirm } from '../ui/confirm-context'
@@ -94,17 +96,10 @@ export {
 export type { EditedRecap } from './review/review-recap'
 
 /**
- * MQA-092 — a push that landed before the meeting had a file yet.
- *
- * The push panel needs only `recapText`, not a saved path, and a LIVE meeting's `savedPath` stays null
- * until autosave lands — which can be deferred behind up to 5 retries with backoff. A push in that
- * window has nothing to stamp the marker onto, so without this it is remembered for the session and
- * forgotten at quit: the one case where the durable half would silently not apply.
- *
- * One slot, because only the live meeting can have a null savedPath and there is only ever one of those.
- * The flush below is guarded on the fingerprint matching the CURRENT payload, which makes writing it to
- * the wrong file impossible by construction: navigate to a different meeting and its payload hashes
- * differently, so nothing is written.
+ * MQA-092 — a push that landed before the meeting had a file yet. A LIVE meeting's `savedPath` stays null until
+ * autosave lands (up to 5 retries with backoff), so a push in that window has nothing to stamp the durable marker
+ * onto and would be forgotten at quit. One slot suffices: only the live meeting can have a null savedPath. The flush
+ * is guarded on the fingerprint matching the CURRENT payload, so writing to the wrong file is impossible.
  */
 let pendingCrmMarker: string | null = null
 
@@ -148,7 +143,9 @@ export const Review = memo(function Review({
   onDirtyChange,
   recapUnavailable,
   finishingTranscript,
-  coldCall
+  coldCall,
+  coach,
+  farSideCaptured
 }: {
   /** Built-in or custom mode: picks the recap section layout (sales vs recruiting vs meeting, etc.). */
   mode?: string
@@ -186,8 +183,7 @@ export const Review = memo(function Review({
   followupDraft?: AnswerState | null
   onOpenFolder: () => void
   onSave?: () => void
-  /** Discard this meeting instead of keeping it — deletes the saved file (main pops a native confirm)
-   *  then leaves the review. Sits next to Save so "keep" vs "throw away" is one clear choice. */
+  /** Discard this meeting: deletes the saved file (main confirms; an empty meeting confirms here), then leaves. */
   onDiscard?: () => void
   onDone?: () => void
   onResume?: () => void
@@ -217,22 +213,23 @@ export const Review = memo(function Review({
   /** Mirrors recapDirty (below) up to the owner (App) so its global Escape handler can gate on the same
    *  unsaved-edit check this component's own in-panel exits already run. Called with `false` on unmount. */
   onDirtyChange?: (dirty: boolean, save?: () => Promise<boolean>) => void
-  /** Live session only: the recap was deliberately skipped (no AI provider configured) instead of being
-   *  fired and left to fail with a red error. Shown in place of the "writing detailed notes…" spinner,
-   *  which would otherwise spin forever since no recap request was ever sent. */
+  /** Live session only: the recap was deliberately skipped (no AI provider configured) instead of failing with a
+   *  red error. Shown in place of the "writing detailed notes…" spinner, which would otherwise spin forever. */
   recapUnavailable?: { message: string; onOpenSettings?: () => void }
-  /** Live stop is still draining the last ASR windows — show "Finishing transcript…" instead of
-   *  pretending the LLM is already writing notes. */
+  /** Live stop is still draining the last ASR windows: show "Finishing transcript…", not "writing notes". */
   finishingTranscript?: boolean
-  /** Cold Calling Mode only (live session, see App.tsx maybeFireRecap): end-of-call coaching, fired
-   *  automatically alongside the recap, plus the manual "Book meetings" action drafted from it. Session-
-   *  only — not persisted, so a reopened past cold call never carries this. */
+  /** Cold Calling Mode only (live session, see App.tsx maybeFireRecap): end-of-call coaching, fired with the
+   *  recap, plus the manual "Book meetings" action drafted from it. Session-only: a reopened cold call has none. */
   coldCall?: {
     coaching: AnswerState | null
     onRetryCoaching?: () => void
     booking: AnswerState | null
     onBookMeetings: () => void
   }
+  /** Live Coach scorecard: whether it may show, and the coach's notes for a call just recorded (null when reopened). */
+  coach?: ReviewCoachInput
+  /** False when this live meeting never captured the other side. Absent for a saved meeting. */
+  farSideCaptured?: boolean
 }): JSX.Element {
   const askToConfirm = useConfirm()
   const [copied, flashCopied] = useFlash(1500)
@@ -241,9 +238,8 @@ export const Review = memo(function Review({
   const [exportError, setExportError] = useState<string | null>(null)
   const [transcriptOpen, setTranscriptOpen] = useState(!!showTranscript)
   useEffect(() => setTranscriptOpen(!!showTranscript), [showTranscript])
-  // Task MI-5 — confidential flag: excludes this meeting from every published wiki surface. Local state
-  // seeded from the `confidential` prop (the meeting's actual saved value for a reopened past meeting;
-  // false for a just-ended live one) and updated optimistically on toggle.
+  // Task MI-5 — confidential flag: excludes this meeting from every published wiki surface. Local state seeded
+  // from the `confidential` prop (the saved value for a reopened meeting, false for a live one), updated on toggle.
   const [confidentialFlag, setConfidentialFlag] = useState(!!confidential)
   const [confidentialBusy, setConfidentialBusy] = useState(false)
   // Q07 (D4-1): why the last change did not fully take, and the value a retry should aim for.
@@ -318,10 +314,8 @@ export const Review = memo(function Review({
   }, [savedPath])
   const recapText = displayedRecapText(editedRecap, recap?.text)
 
-  // True while the recap edit panel is open AND the draft actually differs from the saved/displayed
-  // text — i.e. there is something a navigation would silently throw away. Gated on editingRecap (not
-  // just a draft/text mismatch) because recapDraft is left holding its last value after Cancel/Save, so
-  // comparing the two alone would still read "dirty" once editingRecap is already false.
+  // True while the recap edit panel is open AND the draft differs from the displayed text, so a navigation
+  // would silently throw edits away. Gated on editingRecap: recapDraft keeps its value after Cancel/Save.
   const recapDirty = editingRecap && recapDraft !== recapText
   const startEditRecap = (): void => {
     recapEditIdentityRef.current.session += 1
@@ -425,6 +419,7 @@ export const Review = memo(function Review({
     return true
   }
 
+  const disregard = disregardHandler(navigationGuard, lines.length, onDiscard, savedPath)
   useEffect(() => {
     // Keyed on savedPath (not just mount): the meeting's own async save lands AFTER this screen mounts,
     // so a mount-only fetch never includes the meeting you just finished. Re-fetch when the save resolves.
@@ -540,6 +535,7 @@ export const Review = memo(function Review({
 
   const [mailError, setMailError] = useState<string | null>(null)
   const [outlook, setOutlook] = useState<{ signedIn: boolean; canDraft: boolean } | null>(null)
+  const [outlookNeedsSignIn, setOutlookNeedsSignIn] = useState(false)
   const recordedEmailIds = useRef(new Set<string>())
 
   // "Push to CRM" — manual, review-first: shows the exact payload before it ever leaves the app, then
@@ -832,12 +828,22 @@ export const Review = memo(function Review({
 
   useEffect(() => {
     let alive = true
-    void window.toto
-      .outlookWriteStatus()
-      .then((s) => {
+    void (async () => {
+      try {
+        const settings = await window.toto.getSettings()
+        const auth = await window.toto.authStatus()
+        if (!alive) return
+        if (settings.microsoftAuth === 'skipped' || !auth.signedIn) {
+          setOutlookNeedsSignIn(true)
+          setOutlook({ signedIn: false, canDraft: false })
+          return
+        }
+        const s = await window.toto.outlookWriteStatus()
         if (alive) setOutlook({ signedIn: s.signedIn, canDraft: s.canDraft })
-      })
-      .catch(() => {})
+      } catch {
+        /* a missed status read leaves the Connect Outlook action in place */
+      }
+    })()
     return () => {
       alive = false
     }
@@ -898,22 +904,10 @@ export const Review = memo(function Review({
             <span className="rounded-full bg-white/[0.06] px-2 py-0.5">Duration {formatDuration(durationSec)}</span>
           )}
           <span className="rounded-full bg-white/[0.06] px-2 py-0.5">{speakerCountLabel}</span>
-          {/* Talk ratio — word share over real speech lines. Amber past 70%: in a client meeting,
-              the one selling should not be the one talking. Details on hover. */}
-          {(() => {
-            const s = talkStats(lines.filter((l) => !isNonSpeechLine(l.text)))
-            if (s.youShare === null) return null
-            const pct = Math.round(s.youShare * 100)
-            return (
-              <span
-                className="rounded-full bg-white/[0.06] px-2 py-0.5"
-                title={`${s.youWords} of ${s.youWords + s.themWords} words · longest monologue ${formatDuration(s.longestMonologueSec)} · they asked ${s.themQuestions} question${s.themQuestions === 1 ? '' : 's'}`}
-                style={pct >= 70 ? { color: 'var(--color-warn)' } : undefined}
-              >
-                You spoke {pct}%
-              </span>
-            )
-          })()}
+          <TalkShareChip
+            lines={lines.filter((l) => !isNonSpeechLine(l.text))}
+            farSideCaptured={farSideCaptured}
+          />
         </div>
         <div className="flex items-center gap-1.5">
           {onResume && (
@@ -931,15 +925,15 @@ export const Review = memo(function Review({
               </Chip>
             </span>
           )}
+          {onSave && lines.length === 0 && !savedPath && <EmptyMeetingNote />}
           {onSave && (
-            // A missing recap must not block saving captured speech: keyless, cancelled-before-token and
-            // hollow-summary sessions still have an ASR transcript worth keeping.
+            // A missing recap must not block saving captured speech (keyless or cancelled sessions keep their ASR).
             <TextButton icon={Save} onClick={onSave} disabled={lines.length === 0 || !!savedPath || !!recap?.streaming}>
               Save
             </TextButton>
           )}
           {onDiscard && (
-            <TextButton icon={Trash2} onClick={onDiscard} title="Discard this meeting without keeping it">
+            <TextButton icon={Trash2} onClick={disregard} title="Discard this meeting without keeping it">
               Disregard
             </TextButton>
           )}
@@ -1040,9 +1034,16 @@ export const Review = memo(function Review({
           layout for anyone else; dismissible; blocks no other Review interaction. */}
       <ReviewEntityStrip file={savedPath} />
 
-      {/* 90-SECOND DEBRIEF: live reviews only, and never for a summary-only meeting (it keeps no transcript to
-          attach it to). */}
+      {/* 90-SECOND DEBRIEF: live reviews only, never for a summary-only meeting (no transcript to attach it to). */}
       {savedPath && !meetingMeta && !summaryOnly && <ReviewDebrief key={savedPath} savedPath={savedPath} />}
+      <ReviewCoachMount
+        lines={lines}
+        startedAt={startedAt ?? 0}
+        savedPath={savedPath}
+        meetingTitle={meetingMeta?.title ?? null}
+        coach={coach}
+        onOpenTranscript={() => setTranscriptOpen(true)}
+      />
 
       <section ref={summaryRef} tabIndex={-1} aria-live="polite" aria-atomic="false">
         <div className="mb-1.5 flex items-center justify-between">
@@ -1162,6 +1163,16 @@ export const Review = memo(function Review({
               Esc to cancel.
             </div>
           </div>
+        ) : recapUnavailable ? (
+          // No AI provider is connected. This state comes before a generic start failure.
+          <div className="flex flex-col gap-2">
+            <div className="text-[13px] text-[color:var(--color-ink-2)]">{recapUnavailable.message}</div>
+            {recapUnavailable.onOpenSettings && (
+              <div className="flex items-center gap-1.5">
+                <TextButton onClick={recapUnavailable.onOpenSettings}>Connect</TextButton>
+              </div>
+            )}
+          </div>
         ) : recap?.error ? (
           <div className="flex flex-col gap-2">
             {/* Substantial streamed notes stay visible — a trailing idle-timeout used to hide them
@@ -1213,18 +1224,6 @@ export const Review = memo(function Review({
           </div>
         ) : !recap && lines.length === 0 ? (
           <div className="text-[13px] text-[color:var(--color-ink-2)]">No speech was captured this session.</div>
-        ) : recapUnavailable ? (
-          // No AI provider configured — the recap was never requested (see App.tsx maybeFireRecap), so
-          // without this branch a transcript with no recap would fall through to the spinner below and
-          // spin forever. Neutral, not an error: transcription/recording still worked.
-          <div className="flex flex-col gap-2">
-            <div className="text-[13px] text-[color:var(--color-ink-2)]">{recapUnavailable.message}</div>
-            {recapUnavailable.onOpenSettings && (
-              <div className="flex items-center gap-1.5">
-                <TextButton onClick={recapUnavailable.onOpenSettings}>Open Settings</TextButton>
-              </div>
-            )}
-          </div>
         ) : finishingTranscript ? (
           <div className="flex items-center gap-2 py-1 text-[13px] text-[color:var(--color-ink-2)]">
             <Spinner size={13} /> finishing transcript…
@@ -1365,7 +1364,9 @@ export const Review = memo(function Review({
                 <TextButton onClick={openFollowupInMail} disabled={!followupText}>
                   <Mail size={11} /> Open in Mail
                 </TextButton>
-                {outlook?.signedIn && outlook.canDraft ? (
+                {outlookNeedsSignIn ? (
+                  <p className="m-0 text-[12px] text-[color:var(--color-ink-2)]">Sign in to enable</p>
+                ) : outlook?.signedIn && outlook.canDraft ? (
                   <TextButton
                     onClick={() => void createOutlookDraft()}
                     disabled={
@@ -1740,7 +1741,7 @@ export const Review = memo(function Review({
                       {meetingTime(item.date)}
                     </span>
                     <span className="shrink-0 rounded-full bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-[color:var(--color-ink-3)]">
-                      {formatDurationMin(item.durationMin)}
+                      {meetingLengthLabel(item)}
                     </span>
                   </button>
                 ))}

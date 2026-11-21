@@ -1,6 +1,6 @@
 import { contextRecord, neutralizeDelimiters, quoteAsData } from '@shared/context-authority'
 import type { AskStart } from '@shared/ipc'
-import type { ProviderKind, ProviderId } from '@shared/providers'
+import type { ModelTier, ProviderKind, ProviderId } from '@shared/providers'
 import type { StreamCacheUsage } from '@shared/operator'
 import { AUTO_CLARITY_DIRECTIVE, autoClarityDropCaveman } from '@shared/caveman-ask'
 
@@ -49,6 +49,8 @@ export interface StreamOptions {
   /** Revalidate main-owned request context before provider transports perform an internal retry/replay. */
   beforeProviderAttempt?: () => void | Promise<void>
   model: string
+  /** Routed model tier. The Operator hop sends it so a think or deep ask is not served the fast model. */
+  tier?: ModelTier
   temperature: number
   /** Per-tier/mode idle-timeout budget in ms (abort if no token arrives within it). Defaults to 120s. */
   idleMs?: number
@@ -81,13 +83,6 @@ export interface StreamOptions {
   systemCacheTtl?: '1h'
   req: AskStart
   handlers: StreamHandlers
-  /**
-   * llama-server-only per-slot prompt-cache pinning (PLAN.md §4.3/§4.4). Only main/llm/local.ts ever sets
-   * this; openai.ts copies EXACTLY these two keys into the request params when present (never a generic
-   * spread), so no caller can use it to smuggle extra fields into the request body. Every other provider
-   * leaves it undefined and its request body is byte-identical to before this field existed.
-   */
-  llamaSlotOptions?: { id_slot?: number; cache_prompt?: boolean }
   /**
    * OpenAI-compatible `response_format`. Set ONLY by brain/ingest.ts for the on-device extraction call
    * (MQA-100): llama-server turns it into a GBNF grammar and masks any token that would break JSON

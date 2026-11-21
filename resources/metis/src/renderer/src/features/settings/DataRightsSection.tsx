@@ -9,7 +9,13 @@ import { Download, ShieldAlert, Trash2 } from 'lucide-react'
 import type { ErasureReceipt } from '@shared/data-rights'
 import { Section } from '../../ui/Section'
 import { useConfirm } from '../../ui/confirm-context'
-import { erasureConfirmation, receiptSummary, refusalText } from './data-rights-copy'
+import {
+  erasureConfirmation,
+  receiptSummary,
+  refusalText,
+  signedOutEraseAudit,
+  signedOutEraseConfirmation
+} from './data-rights-copy'
 
 const BUTTON =
   'no-drag cl-focus flex shrink-0 items-center gap-1.5 rounded-[10px] border px-3 py-2 text-[12px] font-medium disabled:opacity-50'
@@ -35,6 +41,18 @@ export function DataRightsSection(): JSX.Element {
     setMessage(null)
     try {
       const preview = await window.toto.dataRights.preview()
+      if (!preview.ok && preview.reason === 'signed-out') {
+        // The sheet is a question, so it speaks in the present. The line left behind is the past result.
+        const sheet = signedOutEraseConfirmation()
+        const signIn = await askToConfirm(sheet)
+        if (!signIn) {
+          setMessage(signedOutEraseAudit().summary)
+          return
+        }
+        setMessage(null)
+        await window.toto.signIn()
+        return
+      }
       if (!preview.ok) return setMessage(refusalText(preview.reason))
       if (!(await askToConfirm(erasureConfirmation(preview)))) return setMessage('Cancelled. Nothing was erased.')
       const done = await window.toto.dataRights.confirm(preview.proposalId, preview.previewHash)

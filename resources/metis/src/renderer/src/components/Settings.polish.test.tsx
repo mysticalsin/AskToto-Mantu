@@ -388,8 +388,37 @@ describe('restored disclosures (review fixes)', () => {
     expect(brain.match(/Each rebuild is a model call/g)?.length).toBe(1)
   })
 
-  it('CLI Integration says a managed copy is installed when missing', () => {
-    expect(ai).toContain('Installs a managed copy if missing')
+  it('Claude Code card: one Connect button, no install note before setup', () => {
+    expect(ai).not.toContain('Installs a managed copy if missing')
+    expect(ai).not.toContain('Set up automatically')
+    expect(ai).toMatch(/<\/svg>Connect<\/button>/)
+  })
+
+  it('an active connected CLI shows Active only', () => {
+    const active = render('ai', { provider: 'claude-cli', cliConnected: { 'claude-cli': true } })
+    expect(active).toContain('Active')
+    expect(active).not.toContain('data-cli-setup-chip="connected"')
+  })
+
+  it('auto-rebuild says when it runs', () => {
+    expect(brain).toContain(
+      'Updates the graph shortly after you save a note. Turn this off to update only when you select Rebuild now.'
+    )
+  })
+
+  it('footer says Sign out of Métis', () => {
+    const html = render('personalize')
+    expect(html.slice(html.indexOf('<footer'))).toContain('Sign out of Métis')
+  })
+
+  it('the Appearance section names the bar rest picker How Métis rests', () => {
+    expect(render('personalize')).toContain('How Métis rests')
+  })
+
+  it('the graph Auto engine option no longer promises a fallback to a stored key', () => {
+    expect(brain).toContain('Graphify engine')
+    expect(brain).toContain('Auto · Claude Code on this device')
+    expect(brain).not.toContain('Auto · Claude Code, then your Claude or OpenAI key')
   })
 
   it('Batch toggle says it only batches extra extracts between the fixed slots', () => {

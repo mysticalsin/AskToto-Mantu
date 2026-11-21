@@ -60,7 +60,13 @@ const KNOWN_EXCEPTIONS = new Set<string>([
   // No transcript-import feature exists in src/main at all (grepped for any import-adjacent transcript
   // code) — this event predates or outlived a feature that is no longer in the tree.
   // index.ts's own comments say meeting-detect was removed from the app; this event is its last trace.
-  'meeting.detect.degraded'
+  'meeting.detect.degraded',
+  // Fired only by the sidecar supervisor, which went with the on-device runtime. The event stays declared because
+  // the observability projection and the packaged HK-M harness (scripts/qa/hk-m.mjs) still read it from logs.
+  'sidecar.unsupervised',
+  // Fired only by the import polish pass, which this branch deleted as dead code in the company app; the event
+  // stays declared for logs written by earlier versions. Checked: no auditLog('transcript.imported') call remains.
+  'transcript.imported'
 ])
 
 /** Tracked, non-test TypeScript source under src/main — the surface this scan checks for call sites. */
@@ -114,13 +120,6 @@ describe('AuditEvent coverage — every declared event has a real call site', ()
       hasCallSite(event),
       `'${event}' is declared in AuditEvent but no call site fires it — add a call site or move it to KNOWN_EXCEPTIONS with a reason`
     ).toBe(true)
-  })
-
-  // M2-0482: the QA host-floor override's once-per-floor record is declared and fired (qa-hk-m.ts hostFloorOverridden).
-  it("declares and fires 'local.host-floor-override'", () => {
-    expect(DECLARED_EVENTS).toContain('local.host-floor-override')
-    expect(KNOWN_EXCEPTIONS.has('local.host-floor-override')).toBe(false)
-    expect(hasCallSite('local.host-floor-override')).toBe(true)
   })
 
   it('no KNOWN_EXCEPTIONS entry has quietly grown a real call site (would mean it should be un-excepted)', () => {

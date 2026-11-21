@@ -39,6 +39,7 @@ const record = (name, value) => (...args) => {
 }
 const base = {
   authStatus: config.authStatus ?? { configured: true, signedIn: true, email: 'person@example.invalid', domain: 'example.invalid' },
+  signIn: config.signIn,
   settingsOsState: config.osState ?? { loginItem: { supported: true, enabled: false, requiresApproval: false }, notifications: { supported: true } },
   retentionPreview: config.retentionPreview ?? { ok: true, expired: 0 },
   pickFolder: config.pickFolder ?? { ok: false, reason: 'cancelled' },
@@ -302,6 +303,121 @@ describe('Settings HIG behaviour (C25)', () => {
     expect(await page.getByRole('switch', { name: 'Meeting alerts' }).getAttribute('aria-checked')).toBe('false')
   })
 
+  it('Auto record meetings shows the saved choice and turning it off saves false', async () => {
+    await mount({ section: 'calendar', settings: { ...SETTINGS, meetingAutoRecord: true } })
+    const toggle = page.getByRole('switch', { name: 'Auto record meetings' })
+    expect(await toggle.count()).toBe(1)
+    expect(await toggle.getAttribute('aria-checked')).toBe('true')
+    await toggle.click()
+    await expect.poll(async () => (await inspect()).patches).toEqual([{ meetingAutoRecord: false }])
+  })
+
+  it('without a Microsoft account both meeting switches are disabled, say why, and offer Connect Microsoft', async () => {
+    await mount({
+      section: 'calendar',
+      settings: SETTINGS,
+      authStatus: { configured: true, signedIn: false, domain: 'example.invalid' }
+    })
+    const reasons = page.getByText('Works once Microsoft is connected.')
+    await reasons.first().waitFor()
+    expect(await reasons.count()).toBe(2)
+    expect(await page.getByRole('switch', { name: 'Meeting alerts' }).isDisabled()).toBe(true)
+    expect(await page.getByRole('switch', { name: 'Auto record meetings' }).isDisabled()).toBe(true)
+    expect(await page.getByRole('switch', { name: 'Meeting alerts' }).getAttribute('aria-checked')).toBe('false')
+    expect(await page.getByRole('switch', { name: 'Auto record meetings' }).getAttribute('aria-checked')).toBe('false')
+    // One next to the switches, one in the Microsoft section: both say Connect Microsoft.
+    expect(await page.getByRole('button', { name: 'Connect Microsoft' }).count()).toBe(2)
+    await page.getByRole('switch', { name: 'Auto record meetings' }).click({ force: true })
+    expect((await inspect()).patches).toEqual([])
+  })
+
+  it('each disabled meeting switch has its own reason line, which the keyboard reaches', async () => {
+    await mount({
+      section: 'calendar',
+      settings: SETTINGS,
+      authStatus: { configured: true, signedIn: false, domain: 'example.invalid' }
+    })
+    const reasons = page.getByText('Works once Microsoft is connected.')
+    await reasons.first().waitFor()
+    const ids: string[] = []
+    for (const name of ['Meeting alerts', 'Auto record meetings']) {
+      const id = await page.getByRole('switch', { name }).getAttribute('aria-describedby')
+      expect(id).toBeTruthy()
+      const reason = page.locator(`[id="${id}"]`)
+      expect(await reason.textContent()).toBe('Works once Microsoft is connected.')
+      expect(await reason.evaluate((el) => (el as HTMLElement).tabIndex)).toBe(0)
+      ids.push(String(id))
+    }
+    expect(new Set(ids).size).toBe(2)
+  })
+
+  it('the Connect Microsoft button next to the switches signs in', async () => {
+    await mount({
+      section: 'calendar',
+      settings: SETTINGS,
+      authStatus: { configured: true, signedIn: false, domain: 'example.invalid' }
+    })
+    await page.getByRole('button', { name: 'Connect Microsoft' }).first().click()
+    await expect.poll(async () => (await inspect()).calls).toContain('signIn')
+  })
+
+  it('on a device with no IT configuration, a failed Connect Microsoft names both ways forward', async () => {
+    await mount({
+      section: 'calendar',
+      settings: SETTINGS,
+      authStatus: { configured: false, signedIn: false, email: '', domain: '' },
+      signIn: {
+        ok: false,
+        error: 'Microsoft sign-in is not configured on this device. Ask IT to deploy the Métis SSO configuration.'
+      }
+    })
+    await page.getByRole('button', { name: 'Connect Microsoft' }).click()
+    const alert = page.getByRole('alert')
+    await alert.waitFor()
+    const text = (await alert.textContent()) ?? ''
+    expect(text).toContain('IT setup')
+    expect(text).toContain('ask IT')
+    expect(text).not.toMatch(/sign-in|sign in/i)
+  })
+
+  it('with a Microsoft account the switches work and no reason is shown', async () => {
+    await mount({ section: 'calendar', settings: SETTINGS })
+    await page.getByRole('switch', { name: 'Meeting alerts' }).waitFor()
+    expect(await page.getByRole('switch', { name: 'Meeting alerts' }).isDisabled()).toBe(false)
+    expect(await page.getByRole('switch', { name: 'Auto record meetings' }).isDisabled()).toBe(false)
+    expect(await page.getByText('Works once Microsoft is connected.').count()).toBe(0)
+    expect(await page.getByRole('switch', { name: 'Meeting alerts' }).getAttribute('aria-checked')).toBe('true')
+    // Auto record is opt-in (off by default for every install).
+    expect(await page.getByRole('switch', { name: 'Auto record meetings' }).getAttribute('aria-checked')).toBe('false')
+  })
+
+  it('with managed Microsoft IDs the person only sees Connect Microsoft', async () => {
+    await mount({
+      section: 'calendar',
+      settings: { ...SETTINGS, managedKeys: ['azureClientId', 'azureTenantId', 'azureAllowedDomain'] },
+      authStatus: { configured: true, signedIn: false, domain: 'example.invalid' }
+    })
+    await page.getByRole('button', { name: 'Connect Microsoft' }).last().waitFor()
+    expect(await page.getByRole('button', { name: /Sign in/ }).count()).toBe(0)
+    expect(await page.getByLabel('Application (client) ID').count()).toBe(0)
+    expect(await page.getByLabel('Directory (tenant) ID').count()).toBe(0)
+    expect(await page.getByText('IT setup').count()).toBe(0)
+    expect(await page.getByRole('button', { name: 'Change IDs' }).count()).toBe(0)
+  })
+
+  it('without managed IDs the ID fields wait under an IT setup disclosure', async () => {
+    await mount({
+      section: 'calendar',
+      settings: SETTINGS,
+      authStatus: { configured: false, signedIn: false, email: '', domain: '' }
+    })
+    const summary = page.getByText('IT setup', { exact: true })
+    await summary.waitFor()
+    expect(await page.getByLabel('Application (client) ID').isVisible()).toBe(false)
+    await summary.click()
+    expect(await page.getByLabel('Application (client) ID').isVisible()).toBe(true)
+  })
+
   it('the custom endpoint is validated next to the field, never saved when invalid, saved at once when valid', async () => {
     await mount({ section: 'endpoint', settings: SETTINGS })
     const field = page.getByLabel('Custom endpoint URL')
@@ -469,6 +585,7 @@ describe('Settings HIG behaviour (C25)', () => {
       rejectPatch: true,
       authStatus: { configured: false, signedIn: false, email: '', domain: '' }
     })
+    await page.getByText('IT setup', { exact: true }).click()
     await page.getByLabel('Application (client) ID').fill('00000000-0000-0000-0000-000000000001')
     await page.getByLabel('Directory (tenant) ID').fill('00000000-0000-0000-0000-000000000002')
     await page.getByLabel('Allowed email domain').fill('example.invalid')

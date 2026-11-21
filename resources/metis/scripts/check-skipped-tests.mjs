@@ -51,32 +51,6 @@ const REASONS = [
     why: 'Reads the LGPL/GPL banner out of a real mac ffmpeg build. The licence check is the assertion, so a stubbed banner would assert nothing.'
   },
   {
-    match: 'local-runtime.test.ts',
-    why: 'Spawns a real mac llama-server against real weights. Its spawn-ARGUMENT contract is covered cross-platform by buildSpawnArgs tests in the same file, which is the part that regressed as `-c undefined`.'
-  },
-  {
-    match:
-      'llm/local-runtime.concurrency.test.ts :: uses one real supervisor wrapper and waits for forwarded health and registry receipt',
-    exact: true,
-    why: 'Drives the macOS supervisor wrapper (macSupervisorHelperPath, resolveBinaryPath for mac) with its exact spawn argv and registry receipt ordering. The wrapper is a macOS-only helper and this describe is gated to darwin; the cross-platform start(), generation-guard and Windows-fallback cancellation cases in the same file run on every platform.'
-  },
-  {
-    match:
-      'llm/local-runtime.concurrency.test.ts :: does not launch a direct fallback when stop precedes a supervised helper setup failure',
-    exact: true,
-    why: 'Exercises the macOS supervised-helper setup-failure path, which only exists where the macOS supervisor wrapper does. The Windows candidate-fallback cancellation cases in the same file run on every platform.'
-  },
-  {
-    match:
-      'llm/local-runtime.concurrency.test.ts :: keeps a healthy successor when the old supervised generation emits delayed output and exit',
-    exact: true,
-    why: 'Exercises generation ownership of delayed output and exit from a macOS supervised wrapper. The same generation guard is covered cross-platform for unsupervised sidecars by the G1 and detached-start cases in the same file.'
-  },
-  {
-    match: 'fetch-llama-server.test.ts',
-    why: 'Exercises Windows zip/bsdtar extraction of the llama-server release asset. On linux/darwin the platform-specific zip path is skipped; cross-platform unpack logic is covered by the same file’s non-skipped cases where tar is available.'
-  },
-  {
     match: 'cli-win.test.ts',
     why: 'Drives cmd.exe argument quoting on Windows only. Empty-arg delivery through cmd.exe has no equivalent on posix shells.'
   },
@@ -196,7 +170,8 @@ const hostedCi = process.env.CI === 'true' && process.env.GITHUB_ACTIONS === 'tr
 // G24 added four win32-only powershell.exe script cases (win-ax-helper.script.test.ts): +4 on darwin and linux.
 // CAP-30 added eleven win32-only custom-mcp spawn/transport cases (win-spawn, stdio-transport .win32 tests): +11 on
 // darwin and linux.
-const BASELINE = { win32: 51, darwin: hostedCi ? 49 : 24, linux: hostedCi ? 45 : 48 }
+// Retiring fetch-llama-server.test.ts removed its two win32-only extraction cases: -2 on darwin and linux.
+const BASELINE = { win32: 51, darwin: hostedCi ? 47 : 22, linux: hostedCi ? 43 : 46 }
 // windows/baseline.contract.test.ts skips its four pwsh-driven cases only off hosted CI on a host with no
 // `pwsh`; on hosted CI they must run, so the allowance never applies there.
 const PWSH_BASELINE_SKIPS = 4

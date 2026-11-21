@@ -1,6 +1,7 @@
 import { constants } from 'node:fs'
 import { lstat, open } from 'node:fs/promises'
 import { resolve } from 'node:path'
+import { packageResourceRejected } from './package-resource-guard'
 
 export type SpeechPackBuildProfile = 'full' | 'lean' | 'development'
 export type SpeechPackProfileRead = { profile: SpeechPackBuildProfile } | { profile: null; error: 'invalid-profile' }
@@ -29,6 +30,12 @@ export async function readSpeechPackProfile(
   isPackaged: boolean
 ): Promise<SpeechPackProfileRead> {
   if (!isPackaged) return { profile: 'development' }
+  let bundleUid: number
+  try {
+    bundleUid = (await lstat(resourcesRoot)).uid
+  } catch {
+    return { profile: null, error: 'invalid-profile' }
+  }
   const path = resolve(resourcesRoot, PROFILE_FILE)
   let stat: Awaited<ReturnType<typeof lstat>>
   try {
@@ -37,7 +44,14 @@ export async function readSpeechPackProfile(
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { profile: 'full' }
     return { profile: null, error: 'invalid-profile' }
   }
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > MAX_PROFILE_BYTES) {
+  // Ad-hoc signing can leave an extra hard link. Reject a symlink, a foreign owner, and a
+  // group- or world-writable file. The inode and size are checked again after the read.
+  if (
+    !stat.isFile() ||
+    stat.isSymbolicLink() ||
+    packageResourceRejected(stat, bundleUid) ||
+    stat.size > MAX_PROFILE_BYTES
+  ) {
     return { profile: null, error: 'invalid-profile' }
   }
   let handle: Awaited<ReturnType<typeof open>> | undefined
@@ -46,10 +60,11 @@ export async function readSpeechPackProfile(
     const opened = await handle.stat()
     if (
       !opened.isFile() ||
-      opened.nlink !== 1 ||
+      packageResourceRejected(opened, bundleUid) ||
       opened.size > MAX_PROFILE_BYTES ||
       opened.dev !== stat.dev ||
-      opened.ino !== stat.ino
+      opened.ino !== stat.ino ||
+      opened.size !== stat.size
     ) {
       return { profile: null, error: 'invalid-profile' }
     }
@@ -58,6 +73,7 @@ export async function readSpeechPackProfile(
     const afterPath = await lstat(path)
     if (
       !bytes ||
+      packageResourceRejected(afterPath, bundleUid) ||
       afterRead.dev !== opened.dev ||
       afterRead.ino !== opened.ino ||
       afterRead.size !== opened.size ||

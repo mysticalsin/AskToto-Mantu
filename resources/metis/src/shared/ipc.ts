@@ -8,6 +8,7 @@ import { TranscriptLineSchema, type TranscriptLine } from './transcript-line'
 import { CloudSpeechSettingsSchema, DEFAULT_CLOUD_SPEECH_SETTINGS } from './broker-speech-settings'
 import type { ProviderId } from './providers'
 import { LocalVisionEvidenceSchema } from './local-ai'
+import { DEFAULT_SPEAKER_ID_SETTINGS, SpeakerIdSettingsSchema } from './speaker-settings'
 import { AskContextRequestSchema } from './session-context-request'
 import { EntityKindSchema } from './brain'
 import { OPERATOR_LICENSE_MAX } from './operator-license'
@@ -135,6 +136,7 @@ export const IPC = {
   brainClearJournalCorruption: 'brain:clearJournalCorruption',
   authStatus: 'auth:status',
   authSignIn: 'auth:signIn',
+  authSkip: 'auth:skip',
   authSignOut: 'auth:signOut',
   calendarToday: 'calendar:today',
   parakeetStatus: 'parakeet:status',
@@ -319,18 +321,13 @@ export const IPC = {
   speechPackPlanPreview: 'speech-pack:plan-preview',
   speechPackInstallWithPlan: 'speech-pack:install-with-plan',
   speechPackProgress: 'speech-pack:progress',
-  // Métis Local (on-device LLM): readiness metadata plus a start/retry that does not require toggling
-  // Local AI (routing) on. Cancel/delete stay off the renderer — main owns the transfer.
+  // Métis Local (on-device LLM): readiness metadata only. No runtime ships, so the list is always empty.
   localModelsList: 'localModels:list',
-  localModelsEnsure: 'localModels:ensure',
   // MQA-247: the high-accuracy transcription model. Its own pair rather than folded into the LLM channel above:
   // different asset, different size, different consent, and a user may want one and not the other.
   asrModelState: 'asrModel:state',
   asrModelFetch: 'asrModel:fetch',
   asrModelRemove: 'asrModel:remove',
-  // Live-meeting pre-warm (PLAN.md §4.4): a debounced transcript tail, fire-and-forget, so the sidecar's
-  // per-slot KV cache stays hot between real suggest requests. See LocalPrewarmPayloadSchema.
-  localPrewarm: 'local:prewarm',
   // M2-0430: Apple engine status for Settings, and the renderer's content-free post-meeting spans.
   localAppleEngineStatus: 'local:appleEngineStatus',
   writeupSpan: 'writeup:span',
@@ -823,8 +820,8 @@ const AskStartBaseSchema = z.object({
   context: AskContextRequestSchema.optional(),
   /** 'deeper' = the user tapped "Go deeper" → re-ask for a fuller answer (injected per-turn, never cached) */
   depth: z.enum(['deeper']).optional(),
-  /** 'factcheck' = a verification ask → the router sends it to the strongest model (verifier path). */
-  kind: z.enum(['answer', 'factcheck']).optional(),
+  kind: z.enum(['answer', 'factcheck']).optional(), // 'factcheck' = a verification ask (think tier)
+  routeOn: z.string().optional(), // the user's own words, for tier routing only; '' = a fixed coach action
   /** When true, main redacts high-confidence secrets (as redactSecrets() does for the transcript) out of THIS
    *  request's `prompt` before it reaches a cloud model. Captured content only, never the user's typed text:
    *  "typed questions are never changed" depends on it staying unset there. Optional like the other flags. */
@@ -1024,13 +1021,12 @@ export const BaseSettingsSchema = z.object({
   encryptTranscripts: z.boolean().default(true),
   meetingSpeechWorker: z.boolean().default(true), // WP03 kill switch: off runs speech codecs inline, same output
   liveMeetingJournal: z.boolean().default(true), // WP03 kill switch: off = no live-journal I/O at all
-  // Task MI-5 — publish a plaintext markdown mirror (entity pages + per-meeting note cards + an
-  // llms.txt-shaped index) under `<meetingsFolder>/wiki/` so Dust/graphify/any agent can read the
-  // CRM-corrected brain even while encryptTranscripts keeps the raw transcripts locked. First-run
-  // default is derived from `!encryptTranscripts` (see main/store.ts's getSettings — computed once,
-  // only while the key has never been explicitly chosen); the schema default below only matters for a
-  // brand-new BaseSettingsSchema.parse() call site that doesn't go through that derivation (e.g. tests).
-  // Every publish.ts entry point re-checks this flag itself, so it's always safe to leave off.
+  // Task MI-5 — publish a plaintext markdown mirror (entity pages, per-meeting note cards, an llms.txt-shaped
+  // index) under `<meetingsFolder>/wiki/` so Dust/graphify/any agent can read the CRM-corrected brain even
+  // while encryptTranscripts keeps the raw transcripts locked. First-run default is derived from
+  // `!encryptTranscripts` (see main/store.ts's getSettings — computed once, only while the key has never been
+  // explicitly chosen); the schema default below only matters for a brand-new BaseSettingsSchema.parse() call
+  // site that doesn't go through that derivation (e.g. tests). Every publish.ts entry point re-checks it.
   publishBrainPages: z.boolean().default(false),
   // Auto-delete saved meetings older than N days (GDPR/CCPA storage-limitation control). 0 = off, keep
   // forever (the historical default — an explicit choice, not a silent one, since flipping this on is
@@ -1039,8 +1035,7 @@ export const BaseSettingsSchema = z.object({
   systemPrompt: z.string(),
   // Per-mode system prompts (pre-filled from DEFAULT_MODE_PROMPTS; user edits override). Plug-and-play.
   modePrompts: z.record(z.string(), z.string()).default({}),
-  // Imported reference documents (Cluely-style "add files for context"), keyed PER MODE so a doc
-  // attached for Interview never leaks into Sales/Meeting/General. Text-extracted client-side.
+  // Imported reference documents, keyed PER MODE so one attached for Interview never leaks elsewhere.
   contextDocs: z
     .record(z.string(), z.array(z.object({ name: z.string().max(200), text: z.string().max(120000) })).max(25))
     .default({}),
@@ -1049,8 +1044,9 @@ export const BaseSettingsSchema = z.object({
     .array(z.object({ id: z.string().min(1).max(60), label: z.string().min(1).max(60) }))
     .max(40)
     .default([]),
-  // Fire a native notification 1 minute before each calendar meeting starts (gated; off by default).
-  meetingNotifications: z.boolean().default(false),
+  // Fire a native notification 1 minute before each calendar meeting starts (gated; on by default, off stays off).
+  meetingNotifications: z.boolean().default(true),
+  meetingAutoRecord: z.boolean().default(false),
   temperature: z.number().min(0).max(1),
   // Hide the Métis WINDOW from screen capture & sharing (other apps can't see the overlay).
   // Purely about the window — it never blocks Métis's own screen capture.
@@ -1091,6 +1087,8 @@ export const BaseSettingsSchema = z.object({
   autoSaveTranscripts: z.boolean().default(false),
   launchAtLogin: z.boolean().default(false),
   onboardingDone: z.boolean().default(false),
+  /** Work-account sign-in choice. `skipped` leaves Graph and the Microsoft browser closed. */
+  microsoftAuth: z.enum(['signedOut', 'skipped', 'signedIn']).default('signedOut'),
   // When onboarding finished (ms). Anchors the 10-minute "Add your API key" nudge so it expires on a
   // wall clock instead of nagging forever, and survives relaunch (a per-session timer would reset it). 0
   // = never finished (or a legacy profile that predates this field; the app backfills it once on load).
@@ -1133,9 +1131,9 @@ export const BaseSettingsSchema = z.object({
   overlayRightEdgeAnchorByDisplay: z.record(z.string(), z.number().finite().min(0).max(1)).default({}), // handle centre (default 0.15); a lock on either key locks it
   showFullTranscriptInReview: z.boolean().default(false), // review = summary-first; transcript opt-in
   asrQuality: z.enum(['best', 'fast']).default('best'), // Best is default; Fast is a Settings power option (docs/asr/QUALITY.md)
-  // parakeet = conservative schema/legacy fallback. Fresh incomplete profiles with >8 GiB physical RAM
-  // prefer Whisper in main/store.ts; <=8 GiB or unknown RAM stays Parakeet. This is only a preference,
-  // not a runtime/language availability guarantee. apple = on-device Apple Speech
+  // parakeet = fresh default at every RAM size, and the conservative legacy fallback. A saved choice
+  // stays as stored. This is only a preference, not a runtime or language availability guarantee.
+  // apple = on-device Apple Speech
   // (SFSpeechRecognizer via the mac-helper sidecar), macOS 13+ only — see main/apple-speech.ts.
   // Completed sparse legacy profiles keep Parakeet; every explicit or managed engine remains authoritative.
   // NOTE: this zod default is effectively dead — store.ts layers DEFAULT_SETTINGS under the user file
@@ -1273,20 +1271,8 @@ export const BaseSettingsSchema = z.object({
       preferLocal: LocalAiOffSchema
     })
     .default({ enabled: true, maxPassesPerDay: 2, preferLocal: false }),
-  // Speaker Intelligence (docs/SPEAKER-INTELLIGENCE-PLAN.md): "who's speaking" labels on THEM transcript lines
-  // from on-device voice embeddings (sherpa-onnx, same addon as Parakeet).
-  // `enabled` (default on) gives session-local labels: "Speaker N" clusters held in memory for one meeting. The
-  // embedding model ships in every build and speaker-id.ts degrades to unlabeled lines when the extractor is
-  // unavailable, so this default costs nothing where it cannot work.
-  // `saveVoiceprints` (default off) is the explicit opt-in for anything that outlives a meeting: only while it is
-  // on does speaker-id.ts add to userData/voiceprints.json (named profiles and the operator's own echo-defense
-  // voiceprint). A stored speakerId written before this field existed parses with it off.
-  speakerId: z
-    .object({
-      enabled: z.boolean().default(true),
-      saveVoiceprints: z.boolean().default(false)
-    })
-    .default({ enabled: true, saveVoiceprints: false }),
+  // Speaker Intelligence settings and their policy: shared/speaker-settings.ts.
+  speakerId: SpeakerIdSettingsSchema,
   // Durable "time saved" usage counters (shared/time-saved.ts). Incremented ONCE when a meeting file is
   // first written (main/store.ts recordMeetingSummarized) — a rebuild/re-index never re-counts, and this
   // survives transcriptRetentionDays deleting the meetings a live sum would need, so the lifetime figure
@@ -1458,10 +1444,7 @@ export const PublicSettingsSchema = BaseSettingsSchema.extend({
    *  action routes to capture when this is true even if the active provider is text-only (e.g. Dust) —
    *  the main process fails over to the vision provider. Prevents the Dust-active screenshot dead-end. */
   visionAvailable: z.boolean().default(false),
-  /** Métis Local is enabled, the runtime binary and installer-owned model are present,
-   *  and the org allowlist (if any) permits 'local' — independent of any specific task. Derived by
-   *  main/llm/local-routing.ts's localBaseReady(), the single source of truth this mirrors (see also
-   *  localEligibleFor, which layers the per-request mode-scope check on top for live routing). */
+  /** Métis Local is enabled and ready. Always false while no local runtime ships. */
   localReady: z.boolean().default(false),
   /** localReady AND the user's "Live suggestions" use-for toggle is on. */
   localSuggestReady: z.boolean().default(false),
@@ -1510,8 +1493,7 @@ export const PublicSettingsSchema = BaseSettingsSchema.extend({
    *  an on-device reader (local model OR macOS Vision OCR helper) and a live OS foreground-window signal.
    *  Pair it with `localReady` to tell "no on-device reader" from "no window signal". */
   backgroundScreenReady: z.boolean().default(false),
-  /** Whether the llama-server sidecar is running RIGHT NOW, unlike `localReady` (eligibility to route there;
-   *  it starts lazily and idle-stops after 15 min, see local-runtime.ts). Drives the Local AI status line only. */
+  /** Whether a local sidecar is running RIGHT NOW. Always false while no local runtime ships. */
   localRuntimeRunning: z.boolean().default(false),
   /** Precise sidecar state: tells a normal idle 'stopped' from a session-long 'unavailable' lockout (restart
    *  budget exhausted, cleared only by relaunch). */
@@ -1607,7 +1589,8 @@ export const DEFAULT_SETTINGS: Settings = {
   modePrompts: {},
   contextDocs: {},
   customModes: [],
-  meetingNotifications: false,
+  meetingNotifications: true,
+  meetingAutoRecord: false,
   temperature: 0.4,
   contentProtection: true,
   privateView: false,
@@ -1625,6 +1608,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autoSaveTranscripts: false,
   launchAtLogin: false,
   onboardingDone: false,
+  microsoftAuth: 'signedOut',
   onboardingDoneAt: 0,
   recordingConsent: false,
   playListenChime: true,
@@ -1669,7 +1653,7 @@ export const DEFAULT_SETTINGS: Settings = {
     useFor: { suggest: false, summary: false, vision: false },
     fallback: false
   },
-  speakerId: { enabled: true, saveVoiceprints: false },
+  speakerId: DEFAULT_SPEAKER_ID_SETTINGS,
   brainConsolidation: { enabled: true, maxPassesPerDay: 2, preferLocal: false },
   usageStats: { meetingsSummarized: 0, conversationMinutes: 0, firstMeetingAt: 0 },
   timeSaved: { writeupRatio: 0.2, floorMin: 5, capMin: 30 },
@@ -1782,10 +1766,10 @@ export interface MeetingSummary {
   date: string
   mode: string
   durationMin: number
+  durationMs?: number
   participants: string[]
   topics?: string[]
-  /** Task MI-5: frontmatter `confidential: true` — excludes this meeting from every published wiki
-   *  surface (note card, entity timelines/current-facts, indexes). Undefined/false = not confidential. */
+  /** Frontmatter confidential: true excludes this meeting from published wiki surfaces. */
   confidential?: boolean
   /** Frontmatter `status: recovered` — this meeting was promoted from an interrupted autosave draft. */
   recovered?: boolean

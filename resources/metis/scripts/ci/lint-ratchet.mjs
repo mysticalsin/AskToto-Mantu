@@ -16,7 +16,7 @@
  * `npm run format:changed`). Exit 0 = pass; 1 = regression or (once blocking) unformatted file, listed on stderr.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -32,9 +32,26 @@ const LINTABLE = /\.(?:[cm]?[jt]s|[jt]sx)$/
 // Same exclusions as biome.json's files.includes: generated output is never hand-edited.
 const GENERATED = /(?:^|\/)[^/]*\.generated\.[cm]?[jt]s$/
 
-/** The changed paths Biome should look at. */
+/** The changed paths Biome should look at. Paths are package-relative (`src/`, `scripts/`, ...). */
 export function lintablePaths(paths) {
   return paths.filter((p) => ROOTS.some((root) => p.startsWith(root)) && LINTABLE.test(p) && !GENERATED.test(p))
+}
+
+/** `git rev-parse --show-prefix` for this checkout, with a trailing slash when it is not the repo root. */
+function gitPrefix() {
+  const prefix = git(['rev-parse', '--show-prefix']).replace(/\\/g, '/')
+  if (prefix && !prefix.endsWith('/')) return `${prefix}/`
+  return prefix
+}
+
+/**
+ * Git reports paths from the repo root (`resources/metis/src/a.ts`). The selectors and Biome are
+ * package-relative. An empty prefix leaves `src/` and `scripts/` inputs unchanged.
+ */
+export function toPackagePath(gitPath, prefix) {
+  const slash = gitPath.replace(/\\/g, '/')
+  if (prefix && slash.startsWith(prefix)) return slash.slice(prefix.length)
+  return slash
 }
 
 /** Whether an unformatted file fails the format check on `now` (a Date; UTC calendar day). */
@@ -65,6 +82,10 @@ function git(args, cwd = REPO_ROOT) {
   return execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).trim()
 }
 
+function gitZ(args, cwd = REPO_ROOT) {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+}
+
 function biome(args, cwd) {
   return spawnSync('npx', ['--yes', `@biomejs/biome@${BIOME_VERSION}`, ...args], {
     cwd,
@@ -82,14 +103,15 @@ function lintCounts(cwd, files) {
 }
 
 /** The base revision of each file, laid out under a scratch directory beside a config that ignores git. */
-function materialiseBase(mergeBase, files) {
+function materialiseBase(mergeBase, entries) {
   const dir = mkdtempSync(join(tmpdir(), 'lint-base-'))
   const config = JSON.parse(readFileSync(join(REPO_ROOT, 'biome.json'), 'utf8'))
   config.vcs = { enabled: false }
   writeFileSync(join(dir, 'biome.json'), JSON.stringify(config))
   const present = []
-  for (const file of files) {
-    const show = spawnSync('git', ['show', `${mergeBase}:${file}`], { cwd: REPO_ROOT, maxBuffer: 64 * 1024 * 1024 })
+  for (const { gitPath, file } of entries) {
+    // `git show rev:path` is repo-root relative. The file Biome lints is the package-relative path.
+    const show = spawnSync('git', ['show', `${mergeBase}:${gitPath}`], { cwd: REPO_ROOT, maxBuffer: 64 * 1024 * 1024 })
     if (show.status !== 0) continue // added on this branch
     mkdirSync(dirname(join(dir, file)), { recursive: true })
     writeFileSync(join(dir, file), show.stdout)
@@ -98,9 +120,25 @@ function materialiseBase(mergeBase, files) {
   return { dir, present }
 }
 
-function changedFiles(mergeBase) {
-  const out = git(['diff', '--name-only', '--diff-filter=ACMR', mergeBase, 'HEAD'])
-  return lintablePaths(out.split('\n').filter(Boolean)).filter((f) => existsSync(join(REPO_ROOT, f)))
+function changedEntries(mergeBase) {
+  const prefix = gitPrefix()
+  const out = gitZ(['diff', '-z', '--name-only', '--diff-filter=ACMR', mergeBase, 'HEAD'])
+  const entries = []
+  for (const raw of out.split('\0')) {
+    if (!raw) continue
+    const gitPath = raw.replace(/\\/g, '/')
+    const file = toPackagePath(gitPath, prefix)
+    if (!lintablePaths([file]).includes(file)) continue
+    const abs = join(REPO_ROOT, file)
+    let stat
+    try {
+      stat = lstatSync(abs)
+    } catch {
+      continue
+    }
+    entries.push({ gitPath, file, symlink: stat.isSymbolicLink() })
+  }
+  return entries
 }
 
 function main(argv) {
@@ -116,8 +154,21 @@ function main(argv) {
   }
   const baseFlag = argv.indexOf('--base')
   const baseRef = baseFlag === -1 ? 'origin/main' : argv[baseFlag + 1]
-  const mergeBase = git(['merge-base', baseRef, 'HEAD'])
-  const files = changedFiles(mergeBase)
+  let mergeBase
+  try {
+    mergeBase = git(['merge-base', '--end-of-options', baseRef, 'HEAD'])
+  } catch (error) {
+    const stderr = error && typeof error === 'object' && 'stderr' in error ? String(error.stderr).trim() : ''
+    console.error(stderr || `Base ref is not a commit: ${baseRef}`)
+    return 1
+  }
+  const entries = changedEntries(mergeBase)
+  const files = entries.map((entry) => entry.file)
+  const link = entries.find((entry) => entry.symlink)
+  if (link) {
+    console.error(`Refusing to lint a symlink: ${link.file}`)
+    return 1
+  }
   if (files.length === 0) {
     console.log(`No changed lintable files against ${baseRef}.`)
     return 0
@@ -161,7 +212,7 @@ function main(argv) {
   }
 
   const head = lintCounts(REPO_ROOT, files)
-  const { dir, present } = materialiseBase(mergeBase, files)
+  const { dir, present } = materialiseBase(mergeBase, entries)
   let base
   try {
     base = lintCounts(dir, present)

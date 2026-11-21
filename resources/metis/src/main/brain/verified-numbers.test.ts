@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { app } from 'electron'
 import type { Settings } from '@shared/ipc'
 import type { StreamHandlers, StreamOptions, StreamHandle } from '../llm/shared'
-import { setSettings, setApiKey } from '../store'
+import { setSettings } from '../store'
 import { MeetingExtractionSchema, type MeetingExtraction, type DealEntity } from '@shared/brain'
 import { buildMarsWeek, renderMarsMarkdown } from '@shared/mars'
 import {
@@ -503,7 +503,7 @@ describe('windowed extraction end-to-end (Task MI-4, kills D2 — mocked createS
       return join(userData, name)
     })
     setSettings({ meetingsFolder })
-    setApiKey('anthropic', 'fake-test-key-not-real')
+    setSettings({ cliConnected: { 'claude-cli': true } })
   })
 
   // MQA-007: settle the index-write lane before removing either profile dir — see the note on the

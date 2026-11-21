@@ -15,7 +15,7 @@ const TEST_FILE = '\\.(test|spec)\\.tsx?$'
 // electron.vite.config.ts (including the meeting speech worker), the scripts of src/renderer/{index,decoder,permission-helper,annotation,home,confirm-window}.html,
 // and the `new Worker(new URL(...))` target in listen.ts.
 const ENTRY_POINTS = [
-  '^src/main/(index|meeting-speech-worker|parakeet-asr-host|parakeet-extract-host|speaker-embedding-host|whisper-asr-host)\\.ts$',
+  '^src/main/(index|meeting-speech-worker|parakeet-asr-host|parakeet-extract-host|speaker-embedding-host|whisper-asr-host|vad-import-worker)\\.ts$',
   '^src/preload/(index|intelligence|import-decoder|permission-helper|annotation|home|confirm-window)\\.ts$',
   '^src/renderer/src/(main\\.tsx|import-decoder\\.ts|design-capture/main\\.tsx|permission-helper/main\\.tsx|annotation/main\\.tsx|home/main\\.tsx|confirm-window/main\\.tsx)$',
   '^src/renderer/src/lib/whisper\\.worker\\.ts$',

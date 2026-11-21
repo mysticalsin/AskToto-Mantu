@@ -1,12 +1,19 @@
 /* G45 walkthrough coach card in the sidecar (DESIGN.md "Transient pointers"). Tokens only. */
+/* The live coach on the overlay: an opaque surface, so its light text reads over any desktop behind the window. */
+.live-coach-surface {
+  padding: 8px;
+  border: 1px solid rgba(157, 82, 255, 0.27);
+  border-radius: 16px;
+  background: linear-gradient(180deg, var(--color-coach-surface-top) 0%, var(--color-coach-surface-bottom) 100%);
+}
 .coach-card {
   flex: 0 0 auto;
-  margin: 0 14px 8px;
+  margin: 0 var(--space-4) var(--space-2);
   border: 1px solid var(--color-hair);
-  border-left: 3px solid var(--color-accent-2);
-  border-radius: 10px;
-  padding: 9px 10px 9px 11px;
-  background: var(--color-hair-soft);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+  background: var(--glass-fill-strong);
+  box-shadow: var(--shadow-float);
   color: var(--color-ink-2);
   animation: coach-card-enter 180ms var(--ease-spring) both;
 }
@@ -19,40 +26,41 @@
 .coach-card__heading {
   margin: 0;
   color: var(--color-ink-3);
-  font-size: 11px;
-  font-weight: 650;
-  letter-spacing: 0.01em;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
   font-variant-numeric: tabular-nums;
 }
 .coach-card__instruction {
-  margin: 3px 0 0;
+  margin: var(--space-1) 0 0;
   color: var(--color-ink);
-  font-size: 13px;
+  font-size: var(--text-title);
   font-weight: 600;
   line-height: 1.35;
 }
 .coach-card__status,
 .coach-card__budget {
-  margin: 4px 0 0;
+  margin: var(--space-1) 0 0;
   color: var(--color-ink-3);
-  font-size: 11px;
+  font-size: var(--text-caption);
   line-height: 1.4;
 }
 .coach-card__controls {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 8px;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
 }
 .coach-card__control {
-  min-height: 24px;
+  min-height: 32px;
   border: 0;
-  border-radius: 7px;
-  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  padding: var(--space-1) var(--space-3);
   background: var(--color-hair);
   color: var(--color-ink);
-  font-size: 11px;
-  font-weight: 650;
+  font-size: var(--text-label);
+  font-weight: 600;
   cursor: pointer;
   transition: background var(--duration-hover) ease;
 }

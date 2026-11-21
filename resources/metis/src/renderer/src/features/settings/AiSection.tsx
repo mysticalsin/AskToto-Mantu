@@ -30,7 +30,7 @@ import {
   type ProviderId
 } from '@shared/providers'
 import { shouldUseBundledAsr } from '../../lib/asr-offline'
-import { cliSetupChip } from '@shared/cli-setup-status'
+import { cliDoneLine, cliSetupChip } from '@shared/cli-setup-status'
 import { AgentStatus, InlineOrb } from '../../components/AgentStatus'
 import { TextButton } from '../../components/ui'
 import { ctl } from '../../ui/ctl'
@@ -44,6 +44,7 @@ import { DustSetup } from './DustSetup'
 import { PROFILE_CREDENTIAL_STORE, apiKeyStorageNote, isProfileUnlockError } from './credential-store'
 import { prettyModel, providerLimitLabel } from './ai-section-labels'
 import { pickReadyProvider } from './provider-readiness'
+import { SpeakerVoicesSection } from './SpeakerVoicesSection'
 
 // Providers excluded from generic provider tiles because they have dedicated setup cards.
 // The retired on-device provider is also excluded wherever `selectable`/`keyEntrySection` is computed.
@@ -640,8 +641,8 @@ export function AiSection({
             </div>
             {provider === 'anthropic' && (
               <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                Locked: base always answers as Haiku, thinking as Sonnet, a cost guardrail. Hard/coding questions still
-                escalate to Opus automatically; that tier isn't shown here.
+                Locked: base always answers as Haiku, thinking as Sonnet, a cost guardrail. Hard questions use Sonnet
+                too, never a larger model.
               </p>
             )}
             <datalist id={`m-${provider}`}>
@@ -702,7 +703,7 @@ export function AiSection({
             Managed by your organization: Ask/chat uses{' '}
             <strong>{PROVIDERS[askChatPolicy.provider as ProviderId]?.label ?? askChatPolicy.provider}</strong> (
             {askChatPolicy.model}
-            ), set on the Operator portal.
+            ), set on the Operator portal. The policy picks the model; quick asks stay on the fast model.
           </span>
         </div>
       )}
@@ -764,7 +765,7 @@ export function AiSection({
 
       {provider === 'anthropic' && keyEntrySection}
 
-      <SpeakerIdSection settings={settings} patch={patch} />
+      <SpeakerVoicesSection settings={settings} patch={patch} />
 
       {/* Backups & limits — what happens when a provider runs out of tokens/credit (the resilience layer). */}
       <ResilienceSection settings={settings} patch={patch} />
@@ -1267,40 +1268,6 @@ export function AsrModelRow({ engine }: { engine: PublicSettings['asrEngine'] })
   )
 }
 
-/** Speaker identification. Its toggles lived inside the removed Local AI card; the feature is separate. */
-function SpeakerIdSection({
-  settings,
-  patch
-}: {
-  settings: PublicSettings
-  patch: (p: Partial<PublicSettings>) => void
-}): JSX.Element {
-  return (
-    <Section title="Speaker identification" icon={Cpu}>
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-col gap-0.5">
-          <ToggleRow
-            disabled={settings.managedKeys.includes('speakerId')}
-            label="Speaker identification (beta)"
-            desc="Label who's speaking in meetings using on-device voice recognition. Voice data never leaves this device."
-            on={settings.speakerId.enabled}
-            onChange={(v) => patch({ speakerId: { ...settings.speakerId, enabled: v } })}
-          />
-          {settings.speakerId.enabled && (
-            <ToggleRow
-              disabled={settings.managedKeys.includes('speakerId')}
-              label="Save voiceprints"
-              desc="Keep voiceprints on this device so Métis can name people in later meetings. Voiceprints saved by earlier versions are kept and still used."
-              on={settings.speakerId.saveVoiceprints}
-              onChange={(v) => patch({ speakerId: { ...settings.speakerId, saveVoiceprints: v } })}
-            />
-          )}
-        </div>
-      </div>
-    </Section>
-  )
-}
-
 // ---------------------------------------------------------------------------
 // CLI Integration section
 // ---------------------------------------------------------------------------
@@ -1417,6 +1384,9 @@ function CliIntegration({
       loginOpened: st.phase === 'waiting-for-login' || st.phase === 'setup-opened',
       error: st.phase === 'error' || st.phase === 'install-error' ? st.msg : null
     })
+    const doneLine = cliDoneLine({ msg: st.msg, version: st.version, chipLabel: chip.label })
+    const showChip =
+      chip.kind !== 'idle' && (chip.kind !== 'failed' || !st.msg) && !(isActive && chip.kind === 'connected')
     const allowed = isAllowed(id)
     const cardLocked = locked || !allowed
     const desc =
@@ -1425,8 +1395,8 @@ function CliIntegration({
         : 'Routes questions through your local OpenAI Codex CLI install. Uses your ChatGPT or API account.'
     const confirmMsg =
       id === 'claude-cli'
-        ? 'Make sure you are signed in to your Claude (Pro or Max) account on this device before continuing.'
-        : 'Make sure you are signed in to your ChatGPT or OpenAI account on this device before continuing.'
+        ? 'Sign in to your Claude Pro or Max account on this computer first. If Claude Code is not installed, Métis installs it.'
+        : 'Sign in to your ChatGPT or OpenAI account on this computer first. If Codex is not installed, Métis installs it.'
 
     return (
       <div
@@ -1456,7 +1426,7 @@ function CliIntegration({
           )}
         </div>
 
-        {chip.kind !== 'idle' && (chip.kind !== 'failed' || !st.msg) && (
+        {showChip && (
           <span
             data-cli-setup-chip={chip.kind}
             className={
@@ -1515,11 +1485,10 @@ function CliIntegration({
         {/* Connecting spinner */}
         {st.phase === 'connecting' && <AgentStatus kind="connecting" size="inline" caption />}
 
-        {/* Connected version info */}
-        {st.phase === 'done' && (st.version || st.msg) && (
+        {st.phase === 'done' && doneLine && (
           <span className="text-[11px] text-[color:var(--cl-success)]">
             <CircleCheck size={12} className="mr-1 inline" />
-            {st.msg || st.version}
+            {doneLine}
           </span>
         )}
 
@@ -1528,13 +1497,8 @@ function CliIntegration({
           <div className="flex gap-2">
             <button type="button" onClick={() => startSetup(id)} disabled={cardLocked} className={primaryBtn}>
               <Link2 size={12} />
-              {isConnected ? 'Reconnect' : 'Set up automatically'}
+              {isConnected ? 'Reconnect' : 'Connect'}
             </button>
-            {!isConnected && (
-              <span className="self-center text-[11px] text-[color:var(--cl-muted-foreground)]">
-                Installs a managed copy if missing
-              </span>
-            )}
             {isConnected && (
               <button
                 type="button"

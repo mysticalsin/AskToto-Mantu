@@ -24,7 +24,9 @@ import { Panel } from './components/Panel'
 import { FailoverChip } from './components/FailoverChip'
 import { ApiKeyPrompt } from './components/ApiKeyPrompt'
 import { startDraftAutosave } from './lib/draft-autosave'
+import { storedMeetingDurationMs } from '@shared/meeting-length'
 import { isOnboardingBoot, provisionalOnboardingSettings } from './lib/onboarding-boot'
+import { useBootSlow } from './lib/use-boot-slow'
 import { installOnboardingAudioLockHooks, lockOnboardingAudio } from './lib/onboarding-music'
 // Code-split views, their intent preloads and idle warm-ups: lib/lazy-views.ts. Every lazy surface loads
 // through LazyPanel (ui/PanelLoading.tsx); a close plays its exit first (lib/surface-exit.ts).
@@ -37,10 +39,15 @@ import { SignInWall } from './components/SignInWall'
 import { LicenseGate } from './components/LicenseGate'
 import type { VisibilityToastState } from './components/VisibilityToast'
 import { OverlayToasts } from './components/OverlayToasts'
+import { LiveCoachMount } from './components/live-coach/LiveCoachMount'
+import type { CoachState } from '@shared/live-coach/engine'
+import { coachEnabled, useLiveCoach } from './lib/live-coach/use-live-coach'
+import { useFarSideCaptured } from './lib/far-side-captured'
+import { useOrgCoachingOff } from './lib/live-coach/use-org-coaching'
 import { CloudSpeechConsentPrompt } from './components/CloudSpeechConsentPrompt'
 import { QuickActions, type QuickKind } from './components/QuickActions'
 import { ConfirmSheet } from './ui/ConfirmSheet'
-import { useAsk, useAutoResize, useSettings, useAuth, useQuietRelease, type AnswerState } from './state'
+import { answerEnding, useAsk, useAutoResize, useSettings, useAuth, useQuietRelease, type AnswerState } from './state'
 import { useConversationBridge } from './lib/use-conversation-bridge'
 import { VoiceActionsLayer } from './components/voice/VoiceActionsLayer'
 import { useWindowDrag } from './lib/window-drag'
@@ -96,6 +103,14 @@ import {
 } from './lib/overlay-motion'
 import { useListen, playListenChime, type AudioSource } from './lib/listen'
 import type { CloudSpeechConsentAcknowledgement } from './lib/cloud-speech-listen'
+import {
+  captureWaitsForConsent,
+  consentAbortsPending,
+  consentStartsCapture,
+  dropsMeetingStartGrant,
+  nextConsentPhase,
+  settingsAtConsentRelease
+} from './lib/consent'
 import { useCloudSpeechConsent } from './lib/cloud-speech-consent'
 import { freshMeetingPauseClock, setMeetingPaused } from './lib/meeting-clock'
 import { listenOperatorGateNotice, resolveListenEngine } from './lib/listen-startup-policy'
@@ -149,7 +164,9 @@ import { HOTKEY_ACTIONS } from '@shared/ipc'
 import { useTapControl } from './lib/tap/tap-control'
 import type { TapProfile } from './lib/tap/classify'
 import { PROVIDERS, isDustReady, isSpotlightRefReady, providerBaseUrl, requiresUserBaseUrl } from '@shared/providers'
-import { EMAIL_RECAP_PROMPT, COLD_CALL_COACHING_PROMPT, BOOK_MEETING_PROMPT } from '@shared/prompts'
+import { COLD_CALL_COACHING_PROMPT } from '@shared/prompts'
+import { coachNames, coachRequestPrompt } from './lib/coach-transcript'
+import { meetingStopPlan } from './lib/meeting-stop-plan'
 import { isScreenCapturePermissionError } from '@shared/screen-capture'
 import { detectNoDecisionEnding } from '@shared/wrapup'
 import { transcriptStateKey } from '@shared/hash'
@@ -168,6 +185,7 @@ import {
 import { micSpeakerLabel } from '@shared/speaker-names'
 import { useRevokedMeetingSave } from './lib/revoked-meeting-save'
 import { initialSettingsTabFromLaunch, initialViewFromLaunch, type OpenTab } from './lib/app-launch'
+import { afterMeetingCoachEnabled } from './lib/after-meeting-coach'
 import { useRecoveredDraftCount } from './lib/recovered-draft-count'
 import { DEMO, DEMO_ANSWER, DEMO_LINES, DEMO_SUG } from './lib/app-demo'
 import {
@@ -175,13 +193,17 @@ import {
   GUARD_LINE,
   SCREEN_CONTEXT_LOST_NOTICE,
   TRANSCRIPT_SLOT,
-  assistPrompt,
+  assistAsk,
+  bookMeetingsAsk,
+  emailRecapAsk,
   explainAsk,
   fieldContext,
+  fixedAction,
   hasDisplayMismatch,
   noDecisionAsk,
   promptContext,
   screenRunContext,
+  typedCallAsk,
   withContext
 } from './lib/ask-context'
 import { buildFactCheckRequest } from './lib/fact-check-request'
@@ -288,10 +310,15 @@ export function App(): JSX.Element {
   const auth = useAuth() // Azure AD gate (only enforces when configured)
   const bootError = settingsBootError ?? auth.bootError
   // FITO-185-X: mid-wait escape on the post-onboarding Loading strip (Tony: never forever Loading).
-  const [bootSlow, setBootSlow] = useState(false)
-
-  // ── License enforcement master switch. A managed-config licenseGateEnabled is inert while this is off.
-  // LICENSE_UI_ENABLED gates activation. Flipping this constant ALONE ships a brick.
+  // bootSlow comes from useBootSlow below.
+  // ── License enforcement master switch ──────────────────────────────────────────────────────────
+  // OFF for now: every copy is treated as valid and the activation gate never renders, regardless of
+  // the stored `licenseGateEnabled` setting — including a machine-wide managed-config that sets (and
+  // locks) licenseGateEnabled:true, which is completely inert while this is off. All the licensing code
+  // (main/license.ts, the LicenseGate component, the settings toggle, the heartbeat) is intact.
+  // Flipping this constant ALONE ships a brick: Settings.tsx's LICENSE_UI_ENABLED gates the only
+  // activation form in the app, and main's 12h heartbeat is gated on `licenseValid`, which nothing but a
+  // successful activation can set. Both switches move together, in one change, or not at all.
   const LICENSE_ENFORCEMENT = false
   const licenseEnforced = LICENSE_ENFORCEMENT && settings?.licenseGateEnabled === true
   const [licenseGate, setLicenseGate] = useState<LicenseGateVerdict | null>(null)
@@ -335,16 +362,12 @@ export function App(): JSX.Element {
   }, [refresh])
 
   // FITO-185-X: mid-wait Reload on post-onboarding Loading strip (hooks must stay above early returns).
-  useEffect(() => {
-    const pendingLicense = licenseEnforced && licenseGate == null
-    const onStrip = DEMO == null && !isOnboardingBoot(settings) && (auth.status == null || pendingLicense) && !bootError
-    if (!onStrip) {
-      setBootSlow(false)
-      return
-    }
-    const t = window.setTimeout(() => setBootSlow(true), 5000)
-    return () => window.clearTimeout(t)
-  }, [settings, auth.status, licenseEnforced, licenseGate, bootError])
+  const { bootSlow } = useBootSlow(
+    DEMO == null &&
+      !isOnboardingBoot(settings) &&
+      (auth.status == null || (licenseEnforced && licenseGate == null)) &&
+      !bootError
+  )
 
   const ask = useAsk() // answer view + recap
   const suggest = useAsk() // live copilot card
@@ -357,9 +380,8 @@ export function App(): JSX.Element {
   // snapshot now refreshes on the next natural window focus, so the dead-key notice still arrives — just
   // not as a stinger on the answer.
   const followup = useAsk() // Review screen's follow-up draft — must NOT reuse `ask`, which already holds the recap there
-  // Cold Calling Mode (see maybeFireRecap + generateBookMeetings below): end-of-call coaching, fired
-  // automatically alongside the recap, and the manual "Book meetings" outreach draft built from it.
-  // Separate instances so neither can clobber the recap or each other.
+  // After-meeting coach (see maybeFireRecap): on when a cloud coach is configured, including a cold call,
+  // plus the manual "Book meetings" draft built from its notes. Separate instances so neither clobbers the recap.
   const coaching = useAsk()
   const booking = useAsk()
   // Generates a recap for a SAVED meeting (an import just finished, or the retroactive "Generate recap"
@@ -396,9 +418,6 @@ export function App(): JSX.Element {
     setShowSpec(false)
     speculative.clear()
   }, [speculative.clear])
-  // Watermark for the Métis Local pre-warm ping (PLAN.md §4.4) — same {lineCount, at} idiom as
-  // specWatermarkRef above, on its own ~5s cadence independent of the 15s shadow-suggestion one below.
-  const prewarmWatermarkRef = useRef({ lineCount: 0, at: 0 })
 
   const onQuestionRef = useRef<(l: TranscriptLine) => void>(() => {})
   // Canonical people/account names for the ASR entity-casing bias (see lib/entity-casing.ts). Fetched
@@ -439,13 +458,10 @@ export function App(): JSX.Element {
   }, [listen.captureDegraded, patch])
 
   const [input, setInput] = useState('')
-  // Every view except the idle bar is a lazy chunk. A view switch inside a click handler renders on
-  // React 18's synchronous discrete lane — if the target chunk isn't loaded yet the component
-  // suspends DURING sync input and React throws #426 ("A component suspended while responding to
-  // synchronous input"), crashing to the error boundary ("Métis hit a snag") instead of showing
-  // the Suspense fallback. Reproduced physically on first "Start listening" (cold Copilot chunk).
-  // The documented fix: mark view switches as transitions — the old view stays up for the few ms the
-  // chunk needs, then the new one mounts. setView keeps a stable identity and records History transitions.
+  // Every view except the idle bar is a lazy chunk. A view switch in a click handler renders on React 18's
+  // synchronous lane: a cold chunk would suspend DURING sync input and throw #426 (error boundary, seen on first
+  // "Start listening"). Fix: view switches are transitions, so the old view stays up until the chunk mounts.
+  // setView keeps a stable identity and records History transitions.
   const [view, setViewNow, setViewRaw] = useTransitionView(initialViewFromLaunch)
   // Leaving Review is recorded when requested: the exit animation and the transition delay the commit.
   const [setView, afterSurfaceExit] = useSurfaceExitView(view, setViewNow, undefined, (from, to) => {
@@ -467,12 +483,24 @@ export function App(): JSX.Element {
   // own open state via onOpenChange, not by the raw `listening` flag — otherwise the pill stayed 500px wide
   // for the entire meeting.
   const [consentReminderOpen, setConsentReminderOpen] = useState(false)
+  const [countdownOpen, setCountdownOpen] = useState(false)
+  const [consentRequested, setConsentRequested] = useState(false)
+  const consentAckRef = useRef(false)
+  const consentReleaseRef = useRef<(() => void) | null>(null)
+  const settingsLiveRef = useRef(settings)
+  settingsLiveRef.current = settings
+  const startListenRef = useRef<
+    (
+      rescueExisting?: boolean,
+      acceptedCloudConsent?: CloudSpeechConsentAcknowledgement,
+      afterStart?: () => void
+    ) => void
+  >(() => undefined)
   const [capturing, setCapturing] = useState(false)
   // Synchronous in-flight guard for askScreen(): capturing (state) only flips true via startTransition, so
   // two fast triggers (double-click / hotkey-plus-click) both read the OLD `capturing` and both start a
-  // capture before the deferred state update ever commits — mirrors listen.ts's startingRef pattern. Read
-  // and set in askScreen before its first `await` (but after the early returns, which the `finally` that
-  // clears it doesn't cover); cleared in that `finally`. `capturing` (state) still drives the UI as before.
+  // capture before the deferred state update ever commits (mirrors listen.ts's startingRef pattern). Set in
+  // askScreen before its first `await`, after the early returns the `finally` doesn't cover; cleared there.
   const capturingRef = useRef(false)
   const [captureError, setCaptureError] = useState<string | null>(null)
   // Set true after consecutive autosave failures during a live meeting (disk full / permissions) so the
@@ -542,6 +570,24 @@ export function App(): JSX.Element {
     meetingStartRef,
     signedIn: !!auth.status?.signedIn
   })
+  const orgCoachingOff = useOrgCoachingOff()
+  const farSideCaptured = useFarSideCaptured(listen.captureDegraded, listen.listening)
+  const coach = useLiveCoach({
+    lines: listen.lines,
+    listening: listen.listening,
+    capturing: listen.capturing,
+    paused: listen.paused,
+    error: listen.error,
+    recognizerLive: listen.ready || listen.loading,
+    meetingStartMs: meetingStartRef.current,
+    captureDegraded: listen.captureDegraded,
+    settings,
+    orgCoachingOff
+  })
+  // The coach's last state while recording: Review reads it after the call ends.
+  const coachSnapshotRef = useRef<Pick<CoachState, 'checklist' | 'captures'> | null>(null)
+  if (listen.listening) coachSnapshotRef.current = coach.state
+  const coachOn = coachEnabled(settings, orgCoachingOff)
   const meetingPauseRef = useRef(freshMeetingPauseClock())
   // Exact live-recap ownership: only a run id paired with this meeting start may turn the carried-over answer text into saved notes.
   const liveRecapTargetRef = useRef<RecapPersistTarget | null>(null)
@@ -598,10 +644,9 @@ export function App(): JSX.Element {
   const [visibilityToast, setVisibilityToast] = useState<VisibilityToastState>(null)
 
   // ── Vibe-Island-style auto-hide overlay (MQA-274) ──────────────────────────────────────────────
-  // The overlay collapses to a slim top-center peek strip whenever it's idle and the pointer isn't over
-  // it, then reveals the full bar on hover or on an important event. Reveal/collapse are PURE content
-  // resizes of the always-on-top window (never show()/focus()), so the user's foreground app keeps focus
-  // — the non-activating notch contract. The pure state machine lives in lib/overlay-autohide.ts.
+  // The overlay collapses to a slim top-center peek strip when idle and the pointer is away, then reveals the
+  // full bar on hover or an important event. Both are PURE content resizes (never show()/focus()), so the
+  // foreground app keeps focus. The state machine lives in lib/overlay-autohide.ts.
   // D8b: the placement is main's (IPC.rightEdgeSurface), never the raw preference: a work area too small for
   // the right edge (RE-G09) renders top-center here exactly as main places it.
   const [rightEdgeSurface, setRightEdgeSurface] = useState<RightEdgeSurfaceState | null>(null)
@@ -646,7 +691,8 @@ export function App(): JSX.Element {
     overlayHoverForced({
       updateReady: updateReady.open,
       toast: newMeetingToast || consentReminderOpen || !!visibilityToast || !!openMeetingError || !!operatorGateNotice,
-      typedInput: input.trim().length > 0
+      typedInput: input.trim().length > 0,
+      countdown: countdownOpen
     }) ||
     rightEdgePins.length > 0 ||
     rightEdgeReaderWanted
@@ -1006,8 +1052,7 @@ export function App(): JSX.Element {
     async (): Promise<boolean> => confirmReviewNavigation(),
     [confirmReviewNavigation]
   )
-  // True for the current live-session Review when the recap was intentionally skipped because no AI
-  // provider is configured (rather than fired and left to fail with a red error) — see maybeFireRecap.
+  // True when the live Review's recap was intentionally skipped (no AI provider), not left to fail: see maybeFireRecap.
   const [recapSkipped, setRecapSkipped] = useState(false)
   // Ephemeral per-meeting live-transcript visibility, deliberately NOT settings.showLiveTranscript (the saved
   // default): seeded from it at each meeting start (see startListen) and never written back to disk.
@@ -1075,6 +1120,7 @@ export function App(): JSX.Element {
           mode,
           modesUsed: modesUsedFor(startedAt),
           startedAt,
+          durationMs: storedMeetingDurationMs(startedAt, lines, Date.now()),
           lines,
           recap: action?.text ?? '',
           ...(action ? { recapStatus: action.recapStatus } : {})
@@ -1201,6 +1247,7 @@ export function App(): JSX.Element {
             mode,
             modesUsed: modesUsedFor(startedAt),
             startedAt,
+            durationMs: storedMeetingDurationMs(startedAt, lines, Date.now()),
             lines,
             recap: action.text,
             recapStatus: action.recapStatus
@@ -1309,14 +1356,10 @@ export function App(): JSX.Element {
     if (listen.listening) honkedRef.current = false // new session re-arms the honk
   }, [listen.listening])
   useEffect(() => {
-    if (!listen.listening || honkedRef.current) return
-    // providerReady only — NOT localSuggestReady. The honk always fires suggest.run({ mode: 'answer', ... })
-    // (buildNoDecisionPrompt is deliberately answer-shaped, a free-form nudge, not a suggest-card prompt),
-    // and localSuggestReady is the suggest-mode opt-in, so it says nothing about whether answer mode can
-    // be served. Nor is this widened to localFallbackReady, which genuinely would serve it: the honk is
-    // the one request in the app the USER never asked for, and spending an unprompted multi-second
-    // sidecar inference on a machine small enough to be running the on-device model is a worse trade than
-    // staying quiet. Local answers what the user asks for; it does not volunteer.
+    // The live coach owns the wrap-up cue while it runs, so the user never gets two nudges.
+    if (!listen.listening || honkedRef.current || coach.state.status !== 'off') return
+    // providerReady only, not localSuggestReady or localFallbackReady: the honk is the one request the USER never
+    // asked for, so it never spends an unprompted sidecar inference on a small machine. Local answers; it does not volunteer.
     if (!(settings?.autoSuggest ?? true) || !settings?.providerReady) return
     if (suggest.answer?.streaming) return
     const verdict = detectNoDecisionEnding(listen.lines, meetingStartRef.current, Date.now())
@@ -1437,31 +1480,26 @@ export function App(): JSX.Element {
         kind?: 'answer' | 'factcheck'
         history?: ChatTurn[]
         record?: string
-        // The caller carries explicit user-typed content that stands on its own without the screen (a chat
-        // question, not a blank "look at my screen"). On a denied Screen Recording grant, answer it as a
-        // text-only ask WITH the capture notice still shown — so the user is never blocked out of chat by a
-        // permission they declined, and the degrade is announced (non-silent), not a hidden substitution.
+        // The caller carries typed content that stands on its own without the screen (a chat question, not a
+        // blank "look at my screen"). On a denied Screen Recording grant, answer it as a text-only ask WITH the
+        // capture notice still shown, so the user is never blocked out of chat by a permission they declined.
         allowTextFallback?: boolean
         // The prompt embeds captured transcript text rather than only typed text, so main redacts it.
         redactPrompt?: boolean
+        routeOn?: string
       }
     ): Promise<string | null> => {
       if (!requireProvider('vision')) return null
       // The ref, not `capturing` (state): see capturingRef's declaration. Reading the state here let a
       // double-click / hotkey-plus-click pair both see the pre-transition `false` and both run a capture
-      // + a billed vision request — and on the first screen-ask of a session the lazy <Answer> mount
-      // suspends the transition, so that stale window is the whole chunk-resolution time, not a frame.
+      // + a billed vision request, and on the first screen-ask the lazy <Answer> mount suspends the
+      // transition, so that stale window is the whole chunk-resolution time, not a frame.
       if (capturingRef.current) return null
       const epoch = meetingSessionRef.current.epoch // before setView: a boundary during the capture drops it
       const stale = (): boolean => meetingSessionRef.current.epoch !== epoch
-      // Mount the Answer view + the "capturing" busy state as ONE transition. `capturing` (not just
-      // `view`) drives the first mount of the lazy <Answer> chunk in the render branch below, and React
-      // ALWAYS suspends a lazy component's very first render — so a bare synchronous setCapturing(true)
-      // here suspended DURING discrete click input and threw #426 ("hit a snag") on the first screen-ask.
-      // setView is already a transition, but this sibling setCapturing(true) was not, so it mounted
-      // <Answer> on the synchronous lane and defeated that wrap. Batching all four in one startTransition
-      // keeps the mount on the transition lane: the prior UI holds for the ~1 tick the chunk needs, then
-      // Answer commits. (Only data-dependent because a keyless profile bails at requireProvider first.)
+      // Mount the Answer view + the "capturing" busy state as ONE transition. `capturing` drives the first mount
+      // of the lazy <Answer> chunk, and React ALWAYS suspends a lazy component's first render, so a bare
+      // synchronous setCapturing(true) threw #426 on the first screen-ask. One startTransition batches all four.
       startTransition(() => {
         setView('answer')
         setCollapsed(false)
@@ -1473,9 +1511,9 @@ export function App(): JSX.Element {
       capturingRef.current = true
       try {
         // Fast-path (M13): if background preprocessing already has a fresh, on-device description of the
-        // current window, answer from it WITHOUT capturing or uploading an image — main injects the cached
-        // description (+ recent audio) into a mode:'answer' ask. Needs an answer-capable provider, since
-        // mode:'answer' isn't local-scoped; a local-only setup falls through to the live vision path below.
+        // current window, answer from it WITHOUT capturing or uploading an image: main injects the cached
+        // description (+ recent audio) into a mode:'answer' ask. That needs an answer-capable provider, so a
+        // local-only setup falls through to the live vision path below.
         if ((settings?.backgroundScreenContext ?? false) && settings?.providerReady) {
           try {
             const ctx = await window.toto.screenContext()
@@ -1489,6 +1527,7 @@ export function App(): JSX.Element {
                 kind: opts?.kind,
                 history: opts?.history,
                 redactPrompt: opts?.redactPrompt,
+                routeOn: opts?.routeOn,
                 context: screenRunContext(prompt, 'screen', true), // main fuses the recent speech too
                 wantsScreenContext: true
               })
@@ -1511,6 +1550,7 @@ export function App(): JSX.Element {
           image: shot.image,
           prompt,
           redactPrompt: opts?.redactPrompt,
+          routeOn: opts?.routeOn,
           context: screenRunContext(prompt, 'screen'),
           label: opts?.label,
           kind: opts?.kind,
@@ -1521,14 +1561,12 @@ export function App(): JSX.Element {
         return id
       } catch (e) {
         // Screen capture failed (permission revoked, no display, Private View on, a transient
-        // ScreenCaptureKit hiccup) — fall back to a text-only answer instead of blocking the whole ask,
-        // BUT surface a non-terminal notice so the user knows WHY the screen wasn't seen (this used to
-        // degrade silently: captureError was declared but never set). usedScreen comes back false for a
-        // mode:'answer' run, so the UI never claims to have seen a screen it didn't.
+        // ScreenCaptureKit hiccup): fall back to a text-only answer instead of blocking the whole ask,
+        // BUT surface a non-terminal notice so the user knows WHY the screen wasn't seen. usedScreen comes
+        // back false for a mode:'answer' run, so the UI never claims to have seen a screen it didn't.
         // IPC flattens the custom PrivateViewBlockedError to a plain message string (its class/name is
-        // lost across the boundary), so we match on the message content, not `instanceof`.
-        // Errors cross the IPC boundary wrapped as "Error invoking remote method 'capture:screen': ..."
-        // — strip the plumbing before showing anything to the user.
+        // lost across the boundary), so we match on the message content, not `instanceof`. Errors also
+        // arrive wrapped as "Error invoking remote method 'capture:screen': ...", so strip that first.
         if (stale()) return null
         const raw = (e instanceof Error ? e.message : String(e)).replace(IPC_INVOKE_WRAPPER, '')
         const needsScreenPermission = isScreenCapturePermissionError(raw)
@@ -1555,6 +1593,7 @@ export function App(): JSX.Element {
           mode: 'answer',
           prompt,
           redactPrompt: opts?.redactPrompt,
+          routeOn: opts?.routeOn,
           context: screenRunContext(prompt, 'manual'),
           label: fallbackLabel,
           kind: opts?.kind,
@@ -1576,14 +1615,10 @@ export function App(): JSX.Element {
     setView('copilot')
     setCollapsed(false)
     setCaptureError(null)
-    const basePrompt = assistPrompt()
-    // NOT gated on visionReady (the ACTIVE provider's own vision support): askScreen/suggest.run → the
-    // main process fails over to a vision-capable provider when the active one can't read images (see the
-    // typed screen-ask path). Gating here made Assist silently skip capture whenever a non-vision provider
-    // (e.g. Dust) was active, even with a usable vision key configured. Also gated on visionAvailable (SOME
-    // configured provider can read images), mirroring the quick-action handlers below — without it, a fully
-    // vision-incapable setup (no provider anywhere supports images) still attempted a screen capture + vision
-    // ask that main can never route, hard-erroring instead of falling through to the text-only suggestion.
+    // NOT gated on visionReady (the ACTIVE provider's own vision support): main fails over to a vision-capable
+    // provider when the active one can't read images, so gating here made Assist silently skip capture on a
+    // non-vision provider (e.g. Dust) even with a usable vision key. Gated on visionAvailable (SOME provider
+    // can read images) like the quick actions below, else a vision-incapable setup hard-errors on the capture.
     const canUseScreen = Boolean((settings?.screenAsk ?? true) && settings?.visionAvailable)
     if (canUseScreen) {
       try {
@@ -1594,8 +1629,7 @@ export function App(): JSX.Element {
         if (hasDisplayMismatch(shot)) setCaptureError(CAPTURE_DISPLAY_MISMATCH_NOTICE)
         suggest.run({
           mode: 'vision',
-          prompt: basePrompt,
-          redactPrompt: true,
+          ...assistAsk(),
           context: promptContext('screen', 4000, false),
           image: shot.image,
           label: 'Viewed screen',
@@ -1621,8 +1655,7 @@ export function App(): JSX.Element {
     }
     suggest.run({
       mode: 'answer',
-      prompt: basePrompt,
-      redactPrompt: true,
+      ...assistAsk(),
       context: promptContext('manual', 4000, false),
       history: copilotHistoryRef.current
     })
@@ -1652,25 +1685,16 @@ export function App(): JSX.Element {
       suggest.run({
         mode: 'answer',
         inputOrigin: 'user-typed',
-        prompt: withContext(q),
-        context: promptContext('manual', 3000, false),
+        ...typedCallAsk(q),
         history: copilotHistoryRef.current
       })
     } else if (canUseScreen) {
       // Typed screen-ask: carry conversation memory + record the turn so follow-ups keep continuity.
-      // NOT gated on visionReady (the ACTIVE provider's own vision support) — askScreen → ask.run hits the
-      // main process, which fails over to a vision-capable provider when the active one can't read images
-      // (or returns a clear, actionable error if none is configured). Gating on visionReady here used to
-      // make blank Enter ("look at my screen") a silent no-op whenever a non-vision provider (e.g. Dust)
-      // was active, even with a usable vision key sitting right there. Gated on visionAvailable (SOME
-      // configured provider can read images) instead — without it, a fully vision-incapable setup (e.g.
-      // claude-cli/codex-cli/Grok only, all vision:false) hard-errored here instead of falling through to
-      // the plain-text else branch below.
-      // The stay-fast branch below answers a typed follow-up from HISTORY (no fresh capture) — the prior
-      // turn's text describes what was on screen. That premise only holds while follow-up memory is ON
-      // and main's fresh-question gate would still let the history through (same idle window). With
-      // memory off (the default) or the window expired, main wipes the history, which used to leave this
-      // branch answering with zero context (review blocker, 2026-08-04) — re-capture instead.
+      // NOT gated on visionReady (the ACTIVE provider's vision support): askScreen → ask.run hits main, which
+      // fails over to a vision-capable provider or returns an actionable error. Gating on it made blank Enter a
+      // silent no-op on a non-vision provider. Gated on visionAvailable (SOME provider reads images) instead.
+      // The stay-fast branch below answers a typed follow-up from HISTORY (the prior turn describes the screen).
+      // That only holds while follow-up memory is ON and main's gate lets history through; otherwise re-capture.
       const memoryLive =
         (settings?.askFollowUpMemory ?? false) && Date.now() - lastTurnAtRef.current <= ASK_MEMORY_IDLE_MS
       const priorAnswerOk = !!ask.answer?.text && !ask.answer.error && memoryLive
@@ -1845,75 +1869,6 @@ export function App(): JSX.Element {
       specWatermarkRef.current = { lineCount, at, key, meetingStart: meetingStartRef.current, runId, snapshot }
     }
   })
-  // 1b) Métis Local pre-warm (PLAN.md §4.4): while a meeting is live and local suggest is ready, send a
-  //     debounced (~5s) transcript tail over local:prewarm so the sidecar's per-slot KV cache stays hot —
-  //     independent of the shadow-suggestion cadence above (fires on ANY new line, not just after "them"
-  //     speaks, and does not require settings.instantSuggestions — prewarming benefits the real suggest
-  //     click either way). Gated on localSuggestReady specifically (NOT providerReady): this only ever
-  //     warms the on-device model, so a cloud-only setup has nothing to warm. Never fires while anything
-  //     visible is streaming — same guard the speculative run above uses. The renderer never learns the
-  //     sidecar's port/key, nor any transcript text: main warms from its own ledger.
-  useEffect(() => {
-    if (!listen.listening || !settings?.localSuggestReady) return
-    const lines = listen.lines
-    if (!lines.length) return
-    const w = prewarmWatermarkRef.current
-    if (lines.length === w.lineCount || Date.now() - w.at < 5_000) return
-    if (ask.answer?.streaming || suggest.answer?.streaming || speculative.answer?.streaming) return
-    prewarmWatermarkRef.current = { lineCount: lines.length, at: Date.now() }
-    void window.toto.localPrewarm() // no text: main warms from its own transcript ledger
-  }, [
-    listen.lines,
-    listen.listening,
-    settings?.localSuggestReady,
-    ask.answer?.streaming,
-    suggest.answer?.streaming,
-    speculative.answer?.streaming
-  ])
-  // 1b) TYPED-ask intent warms the on-device model too. The hedge starts a local leg at t=0 on every
-  //     interactive ask (index.ts's hedgeDelayMs), but the warm-up above only ever runs during a LIVE
-  //     meeting — so a typed question spawned that leg cold, made it load ~730 MB mid-request, and lost
-  //     the race it exists to win. The first keystroke is the earliest honest signal an ask is coming;
-  //     warming there means the race is real by the time Enter is pressed. Debounced to once per 30s and
-  //     suppressed while anything is streaming, so typing never fans out repeated spawns. Main re-checks
-  //     eligibility (localPrewarmEligible) and silently no-ops when local could not serve this install.
-  const typedPrewarmAtRef = useRef(0)
-  // Warm on FOCUS, not just on the first keystroke. The on-device model went from ~0.7 GB to ~2.7 GB
-  // when the 4B replaced the 0.8B, and its cold start rose with it — measured 41s cold against ~2s warm.
-  // Typing a question takes a few seconds, so a keystroke trigger alone still left most of that load in
-  // front of the answer. Bringing Métis to the front is the earliest honest signal that an ask is coming.
-  // Same 30s debounce and streaming guard as below; main re-checks eligibility and no-ops when local
-  // could not serve this install, so this never spawns a sidecar nothing would route to.
-  useEffect(() => {
-    const onFocus = (): void => {
-      if (listen.listening || !settings?.localFallbackReady) return
-      if (Date.now() - typedPrewarmAtRef.current < 30_000) return
-      typedPrewarmAtRef.current = Date.now()
-      void window.toto.localPrewarm('warm')
-    }
-    window.addEventListener('focus', onFocus)
-    return () => window.removeEventListener('focus', onFocus)
-  }, [listen.listening, settings?.localFallbackReady])
-  useEffect(() => {
-    if (!input.trim() || listen.listening) return
-    if (!settings?.localFallbackReady) return
-    if (ask.answer?.streaming || suggest.answer?.streaming || speculative.answer?.streaming) return
-    if (Date.now() - typedPrewarmAtRef.current < 30_000) return
-    typedPrewarmAtRef.current = Date.now()
-    // Send the real typed text, never '': LocalPrewarmPayloadSchema requires `text` min length 1, so an
-    // empty ping is rejected by safeParse and the handler returns silently — the warm-up looked wired but
-    // never fired (caught by watching for the sidecar process, not by reading the code). Capped well under
-    // the schema's 24k ceiling. The dominant cost being bought here is the ~730 MB model load, not an
-    // exact KV-cache prefix match, so the ask's own text is the right thing to warm on.
-    void window.toto.localPrewarm(input.trim().slice(0, 2000))
-  }, [
-    input,
-    listen.listening,
-    settings?.localFallbackReady,
-    ask.answer?.streaming,
-    suggest.answer?.streaming,
-    speculative.answer?.streaming
-  ])
   // 2) Any REAL suggest run replacing the card (new id), or the meeting ending, switches the copilot
   //    card back off the speculative answer.
   const liveSuggestId = suggest.answer?.id
@@ -1927,9 +1882,8 @@ export function App(): JSX.Element {
   //    question replaces it (liveSuggestId above, or a new user ask). Never auto-send.
 
   const whatNext = useCallback(() => {
-    // Gate on the suggest task: the dominant live-meeting route (transcript present) fires mode
-    // 'suggest', which Métis Local serves — a local-only setup must reach it. The rarer no-transcript
-    // text route fires mode 'answer' (cloud-only) and re-gates bare below before it can error out.
+    // Gate on the suggest task: the dominant live-meeting route fires mode 'suggest', which Métis Local
+    // serves. The rarer no-transcript text route fires mode 'answer' (cloud-only) and re-gates bare below.
     if (!requireProvider('suggest')) return
     const typed = input.trim()
     const transcript = listen.text()
@@ -1943,11 +1897,14 @@ export function App(): JSX.Element {
       return
     }
     if (route.transport === 'screen') {
-      void askScreen(buildWhatNextPrompt('', 'screen'), {
-        label: 'What to say next',
-        history: historyRef.current,
-        record: typed || 'What should I say next?'
-      })
+      void askScreen(
+        buildWhatNextPrompt('', 'screen'),
+        fixedAction({
+          label: 'What to say next',
+          history: historyRef.current,
+          record: typed || 'What should I say next?'
+        })
+      )
       return
     }
     // Text route fires mode 'answer' — Métis Local never serves it, so this branch needs a cloud
@@ -1968,6 +1925,7 @@ export function App(): JSX.Element {
     const id = ask.run({
       mode: 'answer',
       prompt: prompt + GUARD_LINE,
+      routeOn: '',
       redactPrompt: !typed,
       context: typed ? undefined : promptContext('manual', 3000),
       history: historyRef.current
@@ -2005,7 +1963,7 @@ export function App(): JSX.Element {
     // not dead-end a connected workspace. A failed/empty list is inconclusive — run the pin.
     void (async () => {
       if (!isDustReady(hasKeys, workspaceId, spotlightModels) || !refAgent) {
-        ask.fail(spotlightRefUnavailableMessage(), 'Spotlight Ref')
+        ask.fail(spotlightRefUnavailableMessage(), 'Find similar past deals')
         return
       }
       // Do not gate on the REST agent picker / view:list — a managed agent omitted from
@@ -2039,12 +1997,9 @@ export function App(): JSX.Element {
   // change, unlike spotlightRef/whatNext). Cascades into Dust whenever Dust is configured, regardless of
   // which provider is active for everyday Q&A (e.g. Kimi) — see isDustReady.
   //
-  // Deliberately NO agentOverride: unlike Spotlight Ref (which is pinned to a specialized managed agent
-  // that only Dust hosts), a follow-up is generic email drafting that the interactive speed pin already
-  // routes to the base Dust agent for a mode-'answer' ask with no agentOverride (index.ts's
-  // "provider === 'dust' && !req.agentOverride" model gate) — identical agent, but WITHOUT the agentOverride
-  // pin this keeps the designed Dust-down failover (allowCrossProviderFailover): if Dust is unreachable, a
-  // configured cloud provider can still draft the email rather than dead-ending on a reconnect message.
+  // Deliberately NO agentOverride: a follow-up is generic email drafting that the speed pin already routes to the
+  // base Dust agent (index.ts's "provider === 'dust' && !req.agentOverride" gate). Without the pin the designed
+  // Dust-down failover (allowCrossProviderFailover) still lets a cloud provider draft the email.
   // Whether to weave our wins / case studies (held by the Spotlight Ref agent) into a grounded summary.
   // On by default when Spotlight Ref is reachable — the user asked for wins surfaced by default while
   // still being able to turn them off. Ignored when Spotlight Ref is not connected (nothing to ground).
@@ -2088,19 +2043,11 @@ export function App(): JSX.Element {
           `one short line each, never invent):\n${wins}`
       }
     }
-    const baseDustReady = isDustReady(
-      settings?.hasKeys ?? {},
-      settings?.dustWorkspaceId ?? '',
-      settings?.providerModels ?? {}
-    )
-    const prompt =
-      EMAIL_RECAP_PROMPT +
-      '\n\nWrite the email in the SAME LANGUAGE as the summary below; do not translate it.' +
-      (title ? `\n\nMeeting title: ${title}` : '') +
-      `\n\nMeeting summary:\n${recapText}` +
-      winsBlock
-    if (baseDustReady) followup.run({ mode: 'answer', prompt, providerOverride: 'dust' })
-    else followup.run({ mode: 'answer', prompt })
+    const ready = isDustReady(settings?.hasKeys ?? {}, settings?.dustWorkspaceId ?? '', settings?.providerModels ?? {})
+    followup.run({
+      ...emailRecapAsk(title, recapText, winsBlock),
+      ...(ready ? { providerOverride: 'dust' as const } : {})
+    })
   }, [
     pastMeeting,
     ask.answer,
@@ -2113,9 +2060,8 @@ export function App(): JSX.Element {
     settings?.providerModels
   ])
 
-  // Cold Calling Mode "Book meetings": drafts outreach for everyone in the coaching notes' "People to invite or
-  // send to". Manual click only (Review's Book meetings / Redo chip): it can reach a real scheduling tool via
-  // Dust. Same base-Dust-agent routing as generateFollowup.
+  // Cold Calling Mode "Book meetings": drafts outreach for everyone in the coaching notes' "People to invite or send
+  // to". Manual click only (Review's Book meetings / Redo chip): it can reach a real scheduling tool via Dust.
   const generateBookMeetings = useCallback(() => {
     const notes = coaching.answer?.text ?? ''
     if (!notes.trim()) return
@@ -2124,9 +2070,7 @@ export function App(): JSX.Element {
       settings?.dustWorkspaceId ?? '',
       settings?.providerModels ?? {}
     )
-    const prompt = BOOK_MEETING_PROMPT + `\n\nCoaching notes:\n${notes}`
-    if (dustReady) booking.run({ mode: 'answer', prompt, providerOverride: 'dust' })
-    else booking.run({ mode: 'answer', prompt })
+    booking.run({ ...bookMeetingsAsk(notes), ...(dustReady ? { providerOverride: 'dust' as const } : {}) })
   }, [coaching.answer, booking.run, settings?.hasKeys, settings?.dustWorkspaceId, settings?.providerModels])
 
   const capture = useCallback(async () => {
@@ -2143,15 +2087,40 @@ export function App(): JSX.Element {
     void listen.setLanguage(settings?.asrLanguage ?? 'auto')
   }, [listen.listening, listen.setLanguage, settings?.asrLanguage])
 
+  const readRenderSettings = (): typeof settings => settings
   const startListen = useCallback(
     (rescueExisting = true, acceptedCloudConsent?: CloudSpeechConsentAcknowledgement, afterStart?: () => void) => {
       // PLAN.md P2.2b #2: Listen is Operator-gated, checked synchronously against the synced `settings` (no IPC
       // round trip, MQA-285): a refused seat never touches the mic; an unconfigured Operator is not gated.
+      // Re-read at call time so a consent release does not replay the snapshot from the request.
+      const settings = settingsLiveRef.current ?? readRenderSettings()
       const refusal = listenOperatorGateNotice(settings ?? {})
       if (refusal) {
         setOperatorGateNotice(refusal)
         return
       }
+      if (
+        !consentAckRef.current &&
+        captureWaitsForConsent({
+          acknowledged: false,
+          nowMs: Date.now(),
+          lastReminderAt: settings?.lastConsentReminderAt ?? 0,
+          requireIndicator: settings?.requireConsentIndicator ?? false
+        })
+      ) {
+        consentReleaseRef.current = () => {
+          const liveSettings = settingsAtConsentRelease(() => settingsLiveRef.current, settings)
+          if (!consentStartsCapture(nextConsentPhase('awaitingConsent', 'acknowledge'))) return
+          settingsLiveRef.current = liveSettings
+          consentAckRef.current = true
+          setConsentRequested(false)
+          startListenRef.current(rescueExisting, acceptedCloudConsent, afterStart)
+        }
+        setConsentRequested(true)
+        if (dropsMeetingStartGrant('consent-wait')) void window.toto.cancelMeetingStartActivation()
+        return
+      }
+      consentAckRef.current = false
       const source = settings?.audioSource ?? 'both'
       if (!cloudConsentFlow.authorizeSettingsStart(settings, rescueExisting, acceptedCloudConsent, afterStart)) return
       if (listen.listening && stopInProgress(meetingSessionRef.current)) {
@@ -2254,6 +2223,8 @@ export function App(): JSX.Element {
       cloudConsentFlow.authorizeSettingsStart,
       settings?.playListenChime,
       settings?.showLiveTranscript,
+      settings?.lastConsentReminderAt,
+      settings?.requireConsentIndicator,
       settings?.operatorUrl,
       settings?.operatorConfigured,
       settings?.operatorTier,
@@ -2261,19 +2232,18 @@ export function App(): JSX.Element {
       settings?.operatorEntitlementsAt
     ]
   )
+  startListenRef.current = startListen
 
   // Fires the deferred post-meeting recap once listen.stop() reaches its terminal drain state and
   // listen.listening flips false. Healthy queued windows have committed at that point; a no-progress
-  // expiry may instead leave listen.error reporting an incomplete transcript. Reading listen.text() any
-  // earlier (the old behavior) silently dropped work the drain machinery exists to preserve. Gated on
-  // the meeting session's `stopping` phase, so it is a no-op on every OTHER listen.listening flip.
-  // Cold Calling Mode — end-of-call coaching (what to improve, what worked, next steps, who to follow up
-  // with), fired automatically by maybeFireRecap below whenever mode === 'cold-call', and replayable from
-  // Review's Retry. Reads the live transcript fresh each call rather than taking it as an argument, so a
-  // retry click (still on the same, unstarted-over session) replays against the exact same text.
+  // expiry may instead leave listen.error reporting an incomplete transcript. Gated on the meeting
+  // session's `stopping` phase, so it is a no-op on every OTHER listen.listening flip.
+  // After-meeting coach. maybeFireRecap fires it when a cloud coach is set up, and Review can replay it.
+  const cloudCoachOn = afterMeetingCoachEnabled(settings)
+  // Reads the live transcript fresh each call, so a Retry on this session uses the same text.
   const generateColdCallCoaching = useCallback(() => {
-    const tx = listen.text()
-    if (!tx.trim()) return
+    const prompt = coachRequestPrompt(COLD_CALL_COACHING_PROMPT, listen.text(), coachNames(listen.lines))
+    if (!prompt) return
     const dustReady = isDustReady(
       settings?.hasKeys ?? {},
       settings?.dustWorkspaceId ?? '',
@@ -2281,11 +2251,11 @@ export function App(): JSX.Element {
     )
     coaching.run({
       mode: 'answer',
-      prompt: COLD_CALL_COACHING_PROMPT + `\n\nTranscript (THEM = the prospect, YOU = me):\n"""\n${tx}\n"""`,
-      redactPrompt: true, // the prompt embeds raw transcript text, not a typed question — see AskRequest's own doc comment
+      prompt,
+      redactPrompt: true,
       ...(dustReady ? { providerOverride: 'dust' as const } : {})
     })
-  }, [listen.text, coaching.run, settings?.hasKeys, settings?.dustWorkspaceId, settings?.providerModels])
+  }, [listen.text, listen.lines, coaching.run, settings?.hasKeys, settings?.dustWorkspaceId, settings?.providerModels])
 
   const maybeFireRecap = useCallback(() => {
     if (listen.listening) return
@@ -2302,27 +2272,22 @@ export function App(): JSX.Element {
       ask.clear()
       return
     }
-    // Transcription is free and works without any AI provider — but the recap is an LLM call. Firing it
-    // anyway here would always dead-end in a red "No API key"-style error on the Review screen, even
-    // though the user was explicitly told during onboarding that deciding on a provider later was fine.
-    // Skip it and let Review show a neutral "connect a provider" affordance instead (recapUnavailable).
-    // Local-summary readiness (and the fallback safety net) count too — import already honored them;
-    // live stop used to skip and leave Notes empty when only Métis Local was ready.
-    const canSummarize = !!settings?.providerReady || !!settings?.localSummaryReady || !!settings?.localFallbackReady
+    const stopPlan = meetingStopPlan({
+      providerReady: !!settings?.providerReady,
+      localSummaryReady: !!settings?.localSummaryReady,
+      localFallbackReady: !!settings?.localFallbackReady,
+      coachOn: cloudCoachOn
+    })
     const spans = writeupSpansRef.current
     const markSaved = (path: string | null): void => {
       if (path) spans.mark('stop_to_transcript_saved')
     }
+    const canSummarize = stopPlan.summarize
     if (!canSummarize) {
       setRecapSkipped(true)
       ask.clear()
-      // No recap means no recap-time auto-save fires — persist the transcript NOW (empty recap) so a
-      // keyless "Done" never discards the meeting. Through the LIVE saver, because this session is still
-      // on screen: the leave-path saver reports nothing, which left "Disregard" with no path to delete, so
-      // it silently kept a meeting the user threw away. Idempotent via savedRef (which the live saver pins),
-      // so the later leave-Review rescue won't double-save. (Matches the onboarding promise that
-      // transcripts are saved either way.)
       void saveLiveMeetingNowRef.current?.(listen.lines, meetingStartRef.current, '')?.then(markSaved)
+      if (stopPlan.coach) generateColdCallCoaching()
       return
     }
     // M2-0430: the transcript is saved the moment the drain completes, BEFORE the recap is requested, so
@@ -2358,9 +2323,9 @@ export function App(): JSX.Element {
       // A fresh meeting never inherits whatever ordinary answer happened to be visible before Stop.
       priorText: ''
     }
-    // Cold Calling Mode's end-of-call coaching rides the same trigger as the recap (a real, non-empty,
-    // provider-ready transcript) but is its own ask so a coaching failure can never blank the recap.
-    if (mode === 'cold-call') generateColdCallCoaching()
+    // The after-meeting coach shares the recap trigger and is its own ask, so a coaching failure
+    // cannot blank the recap. It runs when a cloud coach is configured, including a cold call.
+    if (cloudCoachOn) generateColdCallCoaching()
   }, [
     listen.listening,
     listen.text,
@@ -2373,7 +2338,7 @@ export function App(): JSX.Element {
     settings?.hasKeys,
     settings?.dustWorkspaceId,
     settings?.providerModels,
-    mode,
+    cloudCoachOn,
     generateColdCallCoaching
   ])
 
@@ -2386,13 +2351,9 @@ export function App(): JSX.Element {
   const endReview = useCallback(() => {
     if (!canStop(meetingSessionRef.current)) return
     advanceMeetingSession(meetingSessionRef, 'stop')
-    // MQA-285: recap/write must not block the Stop click. Warm the on-device sidecar in the background
-    // with the transcript we have now so drain + recap do not pay a cold model load. listen.stop() is
-    // itself a sync kickoff (drain is async); never await it here.
-    // M2-0430: warm the SUMMARY slot with the recap's own prefix (the meeting from its start), so the
-    // recap after the drain reuses it; 80,000 chars is the local summary transcript cap.
+    // MQA-285: recap/write must not block the Stop click. listen.stop() is itself a sync kickoff
+    // (drain is async); never await it here.
     writeupSpansRef.current.stop()
-    void window.toto.localPrewarm(listen.text().trim().slice(0, 80_000) || 'warm', 'summary')
     listen.stop()
     setView('review')
     setCollapsed(false)
@@ -2422,8 +2383,7 @@ export function App(): JSX.Element {
     [listen.listening, endReview, startListen, guardReviewNav, startWatchdog]
   )
 
-  // Persist a meeting's transcript immediately (used when a session is abandoned without a recap — e.g.
-  // "New meeting" or reset — so a started meeting is never lost). Idempotent per meeting via savedRef.
+  // Persist a meeting's transcript immediately when a session is abandoned without a recap.
   const saveMeetingNow = useCallback(
     async (
       lines: TranscriptLine[],
@@ -2432,14 +2392,10 @@ export function App(): JSX.Element {
       maxAttempts = MAX_SAVE_RETRIES,
       recapStatus?: RecapStatus
     ): Promise<string | null> => {
-      // Persist a meeting that's being LEFT (New meeting / reset / quit / logout) so a started meeting is never
-      // lost. Self-contained: retries with backoff until it lands, and deliberately does NOT write the live
-      // session's savedRef/savedPath — the meeting being saved is gone, and writing them here (async, after the
-      // next session has started) would pollute the new session's state. Idempotent against the recap auto-save
-      // (which DOES pin savedRef) via the read-only guard, and against ITSELF via claimedSavesRef, which closes
-      // the window between a save starting and savedRef being pinned. maxAttempts=0 on exit paths: a single
-      // best-effort try, so quitting is never blocked. Resolves to the path it wrote (null when it skipped or
-      // gave up) so a caller still on the live session can pin that state itself — see saveLiveMeetingNow.
+      // Persist a meeting being left. Retries until it lands, and does not write the live session's
+      // savedRef or savedPath, so a late write cannot pollute the next session. Idempotent against the
+      // recap auto-save and claimedSavesRef. maxAttempts=0 is one try so quitting is not blocked.
+      // Resolves to the path written, or null when skipped or given up, so a live caller can pin it.
       const id = String(started)
       if (discardPendingOwnerRef.current === id || discardedMeetingRef.current === id) return null
       if (meetingSaveIsRedundant(lines.length, id, savedRef.current, claimedSavesRef.current)) return null
@@ -2450,6 +2406,7 @@ export function App(): JSX.Element {
         mode,
         modesUsed: modesUsedFor(started),
         startedAt: started,
+        durationMs: storedMeetingDurationMs(started, lines, Date.now()),
         lines,
         recap: recapText,
         ...(recapStatus ? { recapStatus } : {})
@@ -2631,11 +2588,11 @@ export function App(): JSX.Element {
     // instead, so e.g. stopping Listen while a background Answer-view follow-up was still streaming during
     // a live copilot session could cancel the (invisible) copilot stream while the visible one kept going.
     if (view === 'copilot') {
-      if (suggest.answer?.streaming) suggest.cancel()
-      else if (ask.answer?.streaming) ask.cancel()
+      if (suggest.answer?.streaming) suggest.cancel('user')
+      else if (ask.answer?.streaming) ask.cancel('user')
     } else {
-      if (ask.answer?.streaming) ask.cancel()
-      else if (suggest.answer?.streaming) suggest.cancel()
+      if (ask.answer?.streaming) ask.cancel('user')
+      else if (suggest.answer?.streaming) suggest.cancel('user')
     }
   }, [view, ask.answer, ask.cancel, suggest.answer, suggest.cancel])
 
@@ -3147,11 +3104,9 @@ export function App(): JSX.Element {
     // while the user is stuck on the onboarding/sign-in screen. Mirror those exact two gates here and let
     // only 'hide' through while gated; every other action either needs the widget (which isn't usably
     // on-screen yet) or has a capture/LLM/recording side effect.
-    // Both gates must fail CLOSED while their backing state is still loading (before the first
-    // settings/authStatus reply) — otherwise action hotkeys fire during that window even though the
-    // render tree itself fails closed there (see the `settings == null || auth.status == null` loading
-    // return further down). onboardingGate now gates on `settings == null` too; signInGate gates on
-    // `auth.status == null` via authNotReady, same as the render tree's own loading check.
+    // Both gates fail CLOSED while their state is loading (before the first settings/authStatus reply), as the
+    // render tree does (see the `settings == null || auth.status == null` loading return below). onboardingGate
+    // gates on `settings == null`; signInGate on `auth.status == null` via authNotReady.
     const onboardingGate = DEMO == null && (settings == null || !settings.onboardingDone)
     const authNotReady = auth.status == null
     const signInGate =
@@ -3329,17 +3284,19 @@ export function App(): JSX.Element {
         if (route.transport === 'screen') {
           setView('answer')
           setCollapsed(false)
-          // Fold the live transcript into the vision prompt when one exists, so the screen-grounded
-          // answer is also aware of the conversation (reuses the same helper as in-meeting typed asks).
+          // Fold the live transcript into the vision prompt when one exists, so the answer knows the conversation.
           const screenPrompt = transcript.trim()
             ? withContext('Explain what is on my screen in simple terms.')
             : 'Explain what is on my screen in simple terms.'
-          void askScreen(screenPrompt, {
-            redactPrompt: true,
-            label: 'Explaining your screen',
-            history: historyRef.current,
-            record: typed || 'Explain what is on my screen in simple terms.'
-          })
+          void askScreen(
+            screenPrompt,
+            fixedAction({
+              redactPrompt: true,
+              label: 'Explaining your screen',
+              history: historyRef.current,
+              record: typed || 'Explain what is on my screen in simple terms.'
+            })
+          )
           return
         }
         const explain = explainAsk(typed, !!transcript.trim()) // the transcript-sourced prompt is redacted in main
@@ -3384,15 +3341,17 @@ export function App(): JSX.Element {
           return
         }
         if (route.transport === 'screen') {
-          // The bundled local model handles this image directly. Keep its prompt on the base tier and
-          // do not append transcript text that could escalate the request to a cloud-only tier. Cloud
-          // providers retain the richer transcript context they had before.
+          // The bundled local model handles this image directly: keep its prompt on the base tier with no
+          // transcript text that could escalate it to a cloud-only tier. Cloud providers keep the transcript.
           const screenPrompt = settings?.localVisionReady
             ? LOCAL_SCREEN_SUMMARY_PROMPT
             : transcript.trim()
               ? withContext('Summarize what is on my screen.')
               : 'Summarize what is on my screen.'
-          void askScreen(screenPrompt, { redactPrompt: true, label: 'Viewed screen', history: historyRef.current })
+          void askScreen(
+            screenPrompt,
+            fixedAction({ redactPrompt: true, label: 'Viewed screen', history: historyRef.current })
+          )
           return
         }
         // Cascade into Dust whenever it's configured, regardless of the active provider — same reasoning
@@ -3676,6 +3635,8 @@ export function App(): JSX.Element {
             : retryLiveRecap
         }
         mcpConnections={settings?.mcpConnections ?? []}
+        coach={{ enabled: coachOn, snapshot: pm ? null : coachSnapshotRef.current }}
+        farSideCaptured={pm ? undefined : farSideCaptured}
         finishingTranscript={listen.listening}
         onOpenFolder={async () => {
           // openMeetingsFolder resolves to a non-empty error string on failure (folder missing/moved,
@@ -3697,7 +3658,7 @@ export function App(): JSX.Element {
         recapUnavailable={
           !pm && recapSkipped
             ? {
-                message: 'Connect a provider to get an AI summary. Your transcript is saved either way.',
+                message: 'Connect an AI provider to summarize.',
                 onOpenSettings: () => openSettings('ai')
               }
             : undefined
@@ -3714,10 +3675,10 @@ export function App(): JSX.Element {
               }
             : reset
         }
-        // Live cold calls only — coaching/booking are session-only (never persisted), so a reopened past
-        // cold call has nothing to show here even when pm.mode would say 'cold-call'.
+        // Live sessions only. Coaching and booking are not persisted, so a reopened past meeting
+        // has nothing to show here. The panel follows a configured cloud coach, not cold-call mode.
         coldCall={
-          !pm && mode === 'cold-call'
+          !pm && cloudCoachOn
             ? {
                 coaching: coaching.answer,
                 onRetryCoaching: generateColdCallCoaching,
@@ -3753,12 +3714,15 @@ export function App(): JSX.Element {
     recapSkipped,
     openSettings,
     mode,
+    cloudCoachOn,
     coaching.answer,
     generateColdCallCoaching,
     booking.answer,
     generateBookMeetings,
     updateRecapManually,
-    navigationGuard
+    navigationGuard,
+    listen.listening,
+    coachOn
   ])
   const answerBody = useMemo(() => {
     if (!(capturing || captureError || ask.answer)) return null
@@ -3784,10 +3748,10 @@ export function App(): JSX.Element {
         usedScreen={ask.answer?.usedScreen}
         modeId={ask.answer?.modeId}
         provider={ask.answer?.provider}
+        completion={capturing ? undefined : answerEnding(ask.answer)}
         // ask.fail() (the quick-action "unavailable" paths) always sets prompt:'' — there's nothing for
         // retryAnswer to replay, so the button must not render at all instead of looking clickable and
-        // silently doing nothing (retryAnswer's own `if (!p) return` already knew this; the button just
-        // never checked).
+        // silently doing nothing.
         onRetry={capturing || !ask.answer?.prompt ? undefined : retryAnswer}
         onOpenSettings={() => openSettings('ai')}
         onGoDeeper={capturing ? undefined : goDeeper}
@@ -3926,7 +3890,9 @@ export function App(): JSX.Element {
   // sticky-configured — see AuthStatus.enforced) and the user isn't signed in. It must run before
   // onboarding once auth has resolved: main correctly refuses privileged settings writes while signed
   // out, and placing onboarding first made its final save look successful even when nothing persisted.
-  const signInRequired = (auth.status?.configured || auth.status?.enforced) && !auth.status?.signedIn
+  const skippedMicrosoft = settings?.microsoftAuth === 'skipped'
+  const signInRequired =
+    !skippedMicrosoft && (auth.status?.configured || auth.status?.enforced) && !auth.status?.signedIn
   const signInGate = (status: NonNullable<typeof auth.status>): JSX.Element => {
     // MQA-066: keep the Settings escape reachable when an organization has enforcement enabled but has
     // not supplied its Entra IDs. Main permits only the three bootstrap fields in this state.
@@ -3938,14 +3904,20 @@ export function App(): JSX.Element {
       )
     }
     return (
-      <div ref={setRoot} {...windowDrag} className="w-full p-1.5">
-        <SignInWall
-          status={status}
-          onSignIn={auth.signIn}
-          onOpenSettings={() =>
-            openSettings('meetings', 'Enter your organization’s Microsoft sign-in IDs here, then sign in.')
-          }
-        />
+      <div ref={setRoot} className="onboard-stage onboard-stage--portal-open onboard-exclusive-lock">
+        <div className="onboard-portal-content relative z-10 flex h-full min-h-0 w-full flex-col">
+          <SignInWall
+            status={status}
+            onSignIn={auth.signIn}
+            onSkip={async (name) => {
+              await window.toto.skipMicrosoftSignIn(name)
+              await refresh()
+            }}
+            onOpenSettings={() =>
+              openSettings('meetings', 'Enter your organization’s Microsoft sign-in IDs here, then sign in.')
+            }
+          />
+        </div>
       </div>
     )
   }
@@ -4115,12 +4087,9 @@ export function App(): JSX.Element {
     DEMO === 'copilot'
   // Screen-freshness chip when the active answer was grounded in a screenshot — Bar ticks its own label.
   const ctxCapturedAt = showingScreenChip ? screenCapturedAt : null
-  // Recording chrome (Heard live chip, timer, Pause/Stop, Transcript pill, Quick Actions,
-  // the consent reminder, the listening glass tint) must vanish the INSTANT Stop is initiated — it must not
-  // lag behind listen.listening, which stays true while listen.ts drains sealed audio toward a terminal
-  // success or explicit incomplete warning (see listen.ts stop()). endReview() flips `view` to 'review'
-  // synchronously, so gating the visible chrome on the view — not the raw listening flag — makes Review
-  // render clean immediately while the real drain safely finishes behind it.
+  // Recording chrome (Heard live chip, timer, Pause/Stop, Transcript pill, Quick Actions, the consent reminder,
+  // the listening glass tint) must vanish the INSTANT Stop is initiated, not lag behind listen.listening, which stays
+  // true while listen.ts drains sealed audio. endReview() flips `view` to 'review' synchronously, so gate on the view.
   const showListeningChrome = listen.listening && view !== 'review' && !stopInProgress(meetingSessionRef.current)
   // The right-edge native rest surface is only 52px wide. Never mount Bar-only meeting controls or
   // notices beside its rail: those normal-flow siblings are what leaked a clipped “Mic silent” message
@@ -4213,12 +4182,49 @@ export function App(): JSX.Element {
         operatorGateNotice={operatorGateNotice}
         onDismissOperatorGate={() => setOperatorGateNotice(null)}
         listening={showListeningChrome}
+        startFailed={!listen.listening && !consentRequested && listen.error != null}
+        consentRequested={consentRequested}
         lastConsentReminderAt={settings?.lastConsentReminderAt ?? 0}
         requireConsentIndicator={settings?.requireConsentIndicator ?? false}
         consentReminderOpen={consentReminderOpen}
         onConsentReminderOpenChange={setConsentReminderOpen}
-        onAckConsentReminder={() => void patch({ lastConsentReminderAt: Date.now() })}
+        onCountdownOpenChange={setCountdownOpen}
+        onAcknowledgeConsent={() => {
+          if (!consentStartsCapture(nextConsentPhase('awaitingConsent', 'acknowledge'))) return
+          void patch({ lastConsentReminderAt: Date.now() })
+          const release = consentReleaseRef.current
+          consentReleaseRef.current = null
+          release?.()
+        }}
+        onDeclineConsent={() => {
+          if (!consentAbortsPending(nextConsentPhase('awaitingConsent', 'decline'))) return
+          if (dropsMeetingStartGrant('decline')) void window.toto.cancelMeetingStartActivation()
+          consentReleaseRef.current = null
+          consentAckRef.current = false
+          setConsentRequested(false)
+        }}
+        onCancelConsent={() => {
+          if (!consentAbortsPending(nextConsentPhase('awaitingConsent', 'cancel'))) return
+          if (dropsMeetingStartGrant('cancel')) void window.toto.cancelMeetingStartActivation()
+          consentReleaseRef.current = null
+          consentAckRef.current = false
+          setConsentRequested(false)
+        }}
+        onConsentReminderSeen={() => {
+          if (dropsMeetingStartGrant('dismiss')) void window.toto.cancelMeetingStartActivation()
+          if (consentRequested) return
+          void patch({ lastConsentReminderAt: Date.now() })
+        }}
         onOpenShortcuts={() => openSettings('profile')}
+      />
+      <LiveCoachMount
+        coach={coach}
+        listening={listen.listening}
+        stopping={stopInProgress(meetingSessionRef.current)}
+        placement={rightEdgePresentation ? 'right' : 'top'}
+        minimized={minimized}
+        contentProtection={settings?.contentProtection ?? true}
+        onOpenPrivacySettings={() => void patch({ contentProtection: true })}
       />
       {showBarOrb ? (
         <div className="flex w-full justify-center">
@@ -4383,10 +4389,7 @@ export function App(): JSX.Element {
                   active. Copilot already renders the same `listen.error` text inline among its chips, so skip
                   it there to avoid showing the same note twice; every other view has no other place for it. */}
               {showWideMeetingChrome && liveError && view !== 'copilot' && (
-                <div
-                  title={liveError ?? undefined}
-                  className="fade-up rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-3 py-1.5 text-[11px] leading-snug text-[var(--color-danger)] line-clamp-2"
-                >
+                <div title={liveError ?? undefined} className="state-error fade-up line-clamp-2">
                   {liveError}
                 </div>
               )}
@@ -4394,7 +4397,7 @@ export function App(): JSX.Element {
                   click that triggered it can come from History, Settings' Mantu Intelligence list, or Review's
                   own Recent-meetings/Related panel. Dismissible since it's a one-off, not a recurring status. */}
               {openMeetingError && (
-                <div className="fade-up flex items-center justify-between gap-2 rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-3 py-1.5 text-[11px] leading-snug text-[var(--color-danger)]">
+                <div className="state-error fade-up flex items-center justify-between gap-2">
                   <span className="line-clamp-2">{openMeetingError}</span>
                   <button
                     type="button"
@@ -4410,7 +4413,7 @@ export function App(): JSX.Element {
                   (recapGenTarget stays set), but it exists nowhere else — say so while the user can still act
                   on it, instead of letting them navigate away and lose it. */}
               {recapSaveError && (
-                <div className="fade-up flex items-center justify-between gap-2 rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-3 py-1.5 text-[11px] leading-snug text-[var(--color-danger)]">
+                <div className="state-error fade-up flex items-center justify-between gap-2">
                   <span className="line-clamp-2">Couldn’t save this summary: {recapSaveError}</span>
                   <button
                     type="button"

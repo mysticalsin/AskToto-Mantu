@@ -35,6 +35,7 @@ import { decryptSecret, encryptSecret } from '../secrets'
 import type { SpeechDesktopHooks } from '../speech-desktop-boundary'
 import type { RendererResetSource } from '../features/meetings/session-closure'
 import { readQuietPolicy, showQuietNotification } from '../quiet-output'
+import { addWillQuitListener } from './will-quit-hub'
 import { bootstrapAssistants } from './assistants-wiring'
 import { bootstrapRoutines } from './routines-wiring'
 import { bootstrapConversations } from './conversations-wiring'
@@ -44,6 +45,8 @@ import { createProductionDataRights } from './data-rights-host'
 import { bootstrapDictationMemory } from './dictation-memory-wiring'
 import { bootstrapUserMemory } from './user-memory-wiring'
 import { bootstrapMeetingRecord } from './meeting-record-wiring'
+import { bootstrapLiveCoach } from './live-coach-wiring'
+import { readBrainRetentionPolicy } from '../brain/retention-stage'
 import { bootstrapSuggestions } from './suggestions-wiring'
 import { defaultResearchSources } from '../features/suggestions/default-sources'
 import {
@@ -111,7 +114,7 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     readWorkerEnabled: meetingSpeechWorkerEnabled,
     authGeneration: authSessionGeneration,
     audit: (event, record) => auditLog(event, record),
-    onWillQuit: (listener) => app.once('will-quit', listener)
+    onWillQuit: (listener) => addWillQuitListener(listener)
   })
   const ownerSession = createMainOwnerSessionAuthority(() => currentInputSessionContext().contextRevision)
   activeOwnerSession = ownerSession
@@ -130,7 +133,7 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     requireAuth: () => requireAuth(),
     ownerSession,
     userDataPath: () => app.getPath('userData'),
-    onWillQuit: (listener) => app.once('will-quit', listener),
+    onWillQuit: (listener) => addWillQuitListener(listener),
     sendToWebContents: (id, channel, state) => webContents.fromId(id)?.send(channel, state),
     createConfirmWindow: openConnectorConfirmWindow
   })
@@ -213,7 +216,7 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     audit: (event, record) => auditLog(event, { ...record }),
     auditRecovery: (record) => auditLog('meeting.journal.recovery', { ...record }),
     currentOwnerKey: () => ownerSession.currentOwnerKey(),
-    onWillQuit: (listener) => app.once('will-quit', listener)
+    onWillQuit: (listener) => addWillQuitListener(listener)
   })
   // G26 dictation memory: the encrypted segment journal (single recovery) and the owned-span personal dictionary.
   const dictationMemory = bootstrapDictationMemory({
@@ -225,7 +228,7 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     readSettings: getPublishedSettingsObservation,
     qaIdentity: QA_IDENTITY_BUILD,
     audit: (record) => auditLog('dictation.memory', { ...record }),
-    onWillQuit: (listener) => app.once('will-quit', listener)
+    onWillQuit: (listener) => addWillQuitListener(listener)
   })
   // G53: real files a turn produced, by artifactId; the registry is the seam producers (export, tools) register into.
   const artifacts = composeArtifacts({ ipcMain, assertMainWindow, requireAuth: () => requireAuth() })
@@ -258,7 +261,7 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     quietAction: () => readQuietPolicy().toast,
     notify: showQuietNotification,
     audit: (record) => auditLog('routine.engine', { ...record }),
-    onWillQuit: (listener) => app.once('will-quit', listener)
+    onWillQuit: (listener) => addWillQuitListener(listener)
   })
 
   // G49 conversations: sealed, owner- and tenant-scoped threads with dead-thread linkage, drafts and paged history.
@@ -302,6 +305,22 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     authorizeSender,
     requireAuth: () => requireAuth(),
     audit: (record) => auditLog('meeting.record', { ...record })
+  })
+  // Live coach: one routed model check, off when the organisation turned coaching off or its policy cannot be read.
+  bootstrapLiveCoach({
+    ipcMain,
+    authorizeSender,
+    requireAuth: () => requireAuth(),
+    providerDeps: deps.translationProviderDeps,
+    host: { app, ownerSession },
+    coachingAllowed: () => {
+      const published = getPublishedSettingsObservation()
+      return published?.readable === true && readBrainRetentionPolicy(published.settings).coaching
+    },
+    coachingOff: () => {
+      const published = getPublishedSettingsObservation()
+      return published?.readable === true && !readBrainRetentionPolicy(published.settings).coaching
+    }
   })
 
   // G67 suggestions: read-only research over already-granted sources; off until the owner turns it on, nudges only through the quiet gate.

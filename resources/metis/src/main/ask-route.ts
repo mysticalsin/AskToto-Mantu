@@ -19,23 +19,18 @@ import { PROVIDERS, type ModelTier, type ProviderId } from '@shared/providers'
 import { hasSavedKey } from './key-presence'
 import type { CounterMetricId } from '@shared/responsiveness-metrics'
 import { routeTier } from '@shared/routing'
+import { personalKeyAllowed } from './company-key-policy'
 import { getResponsivenessRecorder } from './infra/observability/responsiveness-recorder'
-import {
-  localAnswerFloorEligibleFor,
-  localFallbackEligibleFor,
-  localPrimaryEligibleFor,
-  localVisionPrivacyRequired
-} from './llm/local-routing'
+import { onDeviceAskRefusal, withOnDeviceGate } from './on-device-intent'
 
 /**
  * Precedence for an interactive ask:
- * 1. Screenshot on-device, Local-first, and an explicit provider override choose the processor.
+ * 1. An explicit provider override chooses the processor.
  * 2. CLI, then a saved Anthropic key, then the company provider, only inside that selected and allowed processor.
- * 3. An org model pin replaces a locked cloud model. It does not move a local or CLI seat onto another provider.
+ * 3. An org model pin replaces a locked cloud model. It does not move a CLI seat onto another provider.
+ * Speech loop 6 removed the on-device runtime, so screenshot-on-device and local-first have no engine left.
  */
 export const ASK_ROUTE_PRECEDENCE = [
-  'screenshot-on-device',
-  'local-first',
   'provider-override',
   'selected-processor-chain',
   'org-model-pin'
@@ -62,7 +57,7 @@ export interface AskPlanInput {
 
 export interface AskPlan {
   tier: ModelTier
-  /** The on-device model takes the first attempt (the old `localPrimaryEligibleFor` result at the final tier). */
+  /** No on-device model ships, so this is always false; the field stays for the plan's consumers. */
   localPrimaryEligible: boolean
   /** Why the request must not run, in words for the user; null when it may. */
   unavailable: string | null
@@ -75,6 +70,14 @@ export interface AskPlan {
   /** Set after one CLI-to-API retry so it cannot loop. */
   surfaceRetried?: boolean
 }
+
+/**
+ * The ask's context gate widened with the on-device refusal. askStart hands it to the brain dispatch, which checks
+ * it before and after its await for every provider and again in the provider-attempt hook, so the choice is read
+ * once more after the last await.
+ */
+export const gateWithOnDevice = (gate: { refusal(): string | null }): { refusal(): string | null } =>
+  withOnDeviceGate(gate)
 
 /** An organisation list that names the on-device model and nothing else is local-only. */
 export function isLocalOnlyOrg(orgAllowed: readonly string[] | null): boolean {
@@ -125,10 +128,20 @@ export function retrySurfaceAfterCli(
 export function planAsk(input: AskPlanInput): AskPlan {
   const { req, settings: s, allowed } = input
   const requestedTier = routeTier(req, s.thinkingMode)
-  const localFirst = localPrimaryEligibleFor(req, s, requestedTier, allowed)
-  const visionLocal = localVisionPrivacyRequired(req, s)
+  // A profile that chose on-device processing sends nothing to a cloud provider. The engine itself is gone.
+  const onDevice = onDeviceAskRefusal()
+  if (onDevice) {
+    return {
+      tier: requestedTier,
+      localPrimaryEligible: false,
+      unavailable: onDevice,
+      lockedModel: null,
+      surfaceProvider: null,
+      surfaceInput: null
+    }
+  }
   const override = typeof req.providerOverride === 'string' && req.providerOverride.length > 0
-  const held = visionLocal || localFirst || override || s.routingMode === 'local'
+  const held = override || s.routingMode === 'local'
   const seat = held ? null : surfaceInput(s, req, requestedTier)
   const coachLock = req.mode === 'suggest' && seat ? interactiveSurfaceModel(seat) : null
   const barLock = (req.mode === 'answer' || req.mode === 'vision') && seat ? interactiveSurfaceModel(seat) : null
@@ -137,10 +150,7 @@ export function planAsk(input: AskPlanInput): AskPlan {
   const lockedModel = surface?.ok === true ? surface.model : null
   const surfaceProvider = surface?.ok === true ? surface.provider : null
   let lockedError = surface && surface.ok === false ? surface.error : null
-  if (!lockedError && visionLocal && !localFirst) {
-    lockedError = 'Métis Local could not process this screenshot on this device. Nothing was sent to a cloud provider.'
-  }
-  if (!lockedError && s.routingMode === 'local' && !localFirst && !visionLocal) {
+  if (!lockedError && s.routingMode === 'local') {
     lockedError = 'The on-device model is required for this. Nothing was sent.'
   }
   const capability = askCapabilityOf(req)
@@ -157,7 +167,7 @@ export function planAsk(input: AskPlanInput): AskPlan {
   if (!capability) {
     return {
       tier: requestedTier,
-      localPrimaryEligible: localPrimaryEligibleFor(req, s, requestedTier, allowed),
+      localPrimaryEligible: false,
       unavailable: null,
       lockedModel,
       surfaceProvider,
@@ -170,9 +180,8 @@ export function planAsk(input: AskPlanInput): AskPlan {
     requestedTier,
     costCeiling,
     localOnly: isLocalOnlyOrg(input.orgAllowed),
-    localFirstAt: (tier) => localPrimaryEligibleFor(req, s, tier, allowed),
-    localLastResortAt: (tier) =>
-      localFallbackEligibleFor(req, s, tier, allowed) || localAnswerFloorEligibleFor(req, s, allowed),
+    localFirstAt: () => false,
+    localLastResortAt: () => false,
     policy: input.policy,
     orgAllowed: input.orgAllowed,
     cliReady: CLI_PROVIDER_IDS.some((id) => s.cliConnected[id] === true)
@@ -204,4 +213,52 @@ export function planAsk(input: AskPlanInput): AskPlan {
     surfaceProvider,
     surfaceInput: seat
   }
+}
+
+/**
+ * The provider an ask attempts first: an explicit providerOverride wins (Dust cascades, Spotlight Ref), else the
+ * CLI-priority primary, else the user's globally active provider.
+ */
+export function pickPrimaryProvider(
+  providerOverride: ProviderId | undefined,
+  cliPrimary: ProviderId | undefined,
+  activeProvider: ProviderId
+): ProviderId {
+  return providerOverride ?? cliPrimary ?? activeProvider
+}
+
+/**
+ * Whether a request may fail over to a DIFFERENT provider when its primary can't answer. A request pinned to a
+ * specific Dust agent (`agentOverride`) has no valid cross-provider target: that managed agent lives only in Dust,
+ * so answering from another provider would return a reply that never touched the agent. A plain
+ * `providerOverride: 'dust'` cascade without agentOverride is not pinned and still fails over.
+ */
+export function allowCrossProviderFailover(req: { agentOverride?: string }): boolean {
+  return !req.agentOverride
+}
+
+/**
+ * Whether a provider may answer on a company seat: a CLI the person connected, a provider the Operator funds, or the
+ * workspace sign-in (Dust). A personal key never makes a provider a candidate.
+ */
+export function isCompanyAskRoute(provider: ProviderId, kind: string, funded: readonly string[]): boolean {
+  return kind === 'cli' || funded.includes(provider) || personalKeyAllowed(provider)
+}
+
+/**
+ * The failover target when the primary cannot answer, in the company order: another working CLI first, then an
+ * Operator-funded provider. `usable` is the live verdict (not parked, budget left); `eligible` the static one.
+ * Null means neither route has a taker and the caller falls to its own last passes.
+ */
+export function pickCompanyFailover(input: {
+  cliOrder: readonly ProviderId[]
+  funded: readonly string[]
+  eligible: (p: ProviderId) => boolean
+  usable: (p: ProviderId) => boolean
+}): ProviderId | null {
+  const ok = (p: ProviderId): boolean => input.eligible(p) && input.usable(p)
+  const cli = input.cliOrder.find(ok)
+  if (cli) return cli
+  const funded = input.funded.find((p) => p in PROVIDERS && ok(p as ProviderId))
+  return funded ? (funded as ProviderId) : null
 }

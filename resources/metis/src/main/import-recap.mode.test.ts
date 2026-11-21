@@ -2,6 +2,12 @@ import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, type Settings } from '@shared/ipc'
 import { IMPORT_RECAP_SYSTEM_PREFIX, importRecapSystemPrefixFor, runImportedRecap } from './import-recap'
 
+// The stored-profile guard is covered against a real profile in on-device-fail-closed.test.ts.
+vi.mock('./on-device-intent', async () => {
+  const { intelligenceRequiresLocal } = await import('@shared/intelligence-pass')
+  return { onDeviceOnlyRequested: (s?: Settings) => s !== undefined && intelligenceRequiresLocal(s) }
+})
+
 const settings = (): Settings => ({
   ...DEFAULT_SETTINGS,
   provider: 'anthropic',
@@ -22,10 +28,12 @@ async function systemFor(mode: string | undefined): Promise<string> {
   await runImportedRecap(
     { jobId: 'j', lines: [{ name: 'A', speaker: 'unknown', text: 'hello', t: 1 }], ...(mode ? { mode } : {}) },
     {
+      // The personal-key lookups are inert fixtures: the route is the Operator, never the key.
+      ...{ getApiKey: () => 'sk-test', providerBaseUrl: () => '' },
       getSettings: settings,
-      getApiKey: () => 'sk-test',
       getAllowedProviders: () => null,
-      providerBaseUrl: () => '',
+      operatorFundedProviders: () => ['cloudflare'],
+      operatorAskTransport: () => ({ url: 'https://operator.example.test', secret: 'synthetic-secret' }),
       redactSecrets: (t) => t,
       createStream: createStream as never
     }

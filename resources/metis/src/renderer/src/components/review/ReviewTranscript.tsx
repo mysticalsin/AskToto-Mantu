@@ -2,11 +2,14 @@ import { Fragment, useState, useSyncExternalStore } from 'react'
 import { Check, ChevronDown, Copy, FileText } from 'lucide-react'
 import type { TranscriptLine } from '@shared/ipc'
 import type { RecordItem } from '@shared/meeting-record'
+import type { SpeakerScope } from '@shared/speaker-identity-ipc'
 import { speechRouteDivider, type SpeechRoute } from '@shared/speech-route'
 import { liveSpeechRoute } from '../../lib/speech-route-live'
 import { MeetingRecordPanel } from '../MeetingRecordPanel'
 import { TextButton } from '../ui'
-import { clock, clockMinutes, speakerDisplay } from './review-format'
+import { clock, clockMinutes, speakerConfirmationBadge } from './review-format'
+import { applySpeakerRename } from '../../lib/listen-speaker-lines'
+import { SpeakerChip } from '../speaker/SpeakerChip'
 
 /** The Review screen's transcript disclosure: a one-click "Show Transcript" button while collapsed,
  *  the full speech transcript with a Copy action once opened. Presentational only; Review owns the state. */
@@ -49,7 +52,7 @@ export function ReviewTranscript({
           onLoaded={(record) => setSaved({ file: savedFile, route: record.speechRoute, startedAt: record.startedAt })}
         />
       ) : null}
-      <TranscriptDisclosure {...props} divider={divider} />
+      <TranscriptDisclosure {...props} savedFile={savedFile} divider={divider} />
     </>
   )
 }
@@ -72,8 +75,13 @@ export function TranscriptDisclosure({
   copied,
   copyError,
   onCopy,
-  divider = null
-}: TranscriptProps & { divider?: { index: number; at: number } | null }): JSX.Element {
+  divider = null,
+  savedFile = null
+}: TranscriptProps & { divider?: { index: number; at: number } | null; savedFile?: string | null }): JSX.Element {
+  // Speakers renamed from a chip in this window, applied over the lines Review passed in until it loads the meeting again.
+  const [renames, setRenames] = useState<Array<{ from: string; to: string }>>([])
+  const lines = renames.reduce((acc, { from, to }) => applySpeakerRename(acc, from, to), speechLines)
+  const scope = savedFile ? (): SpeakerScope => ({ kind: 'saved', file: savedFile }) : undefined
   if (!open) {
     return (
       // Summary-first: the full transcript is hidden behind a one-click disclosure unless the user has
@@ -117,19 +125,29 @@ export function TranscriptDisclosure({
           <div className="text-[13px] text-[color:var(--color-ink-2)]">No transcript captured.</div>
         ) : (
           <>
-            {speechLines.map((l, i) => (
+            {lines.map((l, i) => (
               <Fragment key={i}>
                 {divider?.index === i ? <SpeechRouteDivider at={divider.at} /> : null}
                 <div data-t={l.t} className="flex gap-2 text-[13px] leading-snug">
                   <span className="shrink-0 font-mono text-[10px] text-[color:var(--color-ink-3)]">{clock(l.t)}</span>
-                  <span
+                  <SpeakerChip
+                    line={l}
                     className={
                       'shrink-0 text-[10px] font-semibold uppercase ' +
                       (l.speaker === 'them' ? 'text-[color:var(--color-ink-2)]' : 'text-[color:var(--color-ink-3)]')
                     }
-                  >
-                    {speakerDisplay(l)}
-                  </span>
+                    getScope={scope}
+                    onRenamed={(change) => setRenames((previous) => [...previous, change])}
+                  />
+                  {speakerConfirmationBadge(l) ? (
+                    <span
+                      data-speaker-badge="confirmed"
+                      className="ml-1 rounded-full px-1.5 py-px text-[9px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]"
+                      style={{ border: '1px solid var(--color-hair-soft)' }}
+                    >
+                      Confirmed
+                    </span>
+                  ) : null}
                   <span className="min-w-0 flex-1 break-words text-[color:var(--color-ink)]">{l.text}</span>
                 </div>
               </Fragment>

@@ -81,24 +81,26 @@ describe('applySpeakerNames', () => {
     expect(applySpeakerNames(lines, [])).toEqual({ lines, named: 0 })
   })
 
-  it.each(['you', 'them', 'unknown'] as const)(
-    'preserves an established %s name over automatic account or VTT suggestions (MQA-308)',
-    (speaker) => {
-      const lines = [{ ...line(speaker, 'I will send the report tomorrow', 10), name: 'Confirmed person' }]
-      const entries = [entry('Other person', 'I will send the report tomorrow', 10)]
-      const result = applySpeakerNames(lines, entries, { operatorName: 'Account owner' })
-      expect(result).toEqual({ lines, named: 0 })
-      expect(result.lines[0]).toBe(lines[0])
-    }
-  )
+  it.each([
+    'you',
+    'them',
+    'unknown'
+  ] as const)('preserves an established %s name over automatic account or VTT suggestions (MQA-308)', (speaker) => {
+    const lines = [{ ...line(speaker, 'I will send the report tomorrow', 10), name: 'Confirmed person' }]
+    const entries = [entry('Other person', 'I will send the report tomorrow', 10)]
+    const result = applySpeakerNames(lines, entries, { operatorName: 'Account owner' })
+    expect(result).toEqual({ lines, named: 0 })
+    expect(result.lines[0]).toBe(lines[0])
+  })
 
-  it.each(['Yes.', 'Thank you.', 'Oui oui oui.'])(
-    'does not infer an identity from the short acknowledgement %s',
-    (text) => {
-      const lines = [{ ...line('them', text, 10), name: 'Speaker 1' }]
-      expect(applySpeakerNames(lines, [entry('Alice', text, 10)])).toEqual({ lines, named: 0 })
-    }
-  )
+  it.each([
+    'Yes.',
+    'Thank you.',
+    'Oui oui oui.'
+  ])('does not infer an identity from the short acknowledgement %s', (text) => {
+    const lines = [{ ...line('them', text, 10), name: 'Speaker 1' }]
+    expect(applySpeakerNames(lines, [entry('Alice', text, 10)])).toEqual({ lines, named: 0 })
+  })
 
   it('rejects equal matches from different people regardless of cue ordering', () => {
     const lines = [{ ...line('them', 'We should send the report tomorrow', 10), name: 'Speaker 1' }]
@@ -119,6 +121,29 @@ describe('applySpeakerNames', () => {
     expect(applySpeakerNames(lines, entries)).toEqual({ lines, named: 0 })
   })
 
+  it('does not assign a reserved operator display name from a Teams cue', () => {
+    const text = 'We should send the report tomorrow'
+    const lines = [{ ...line('them', text, 10), name: 'Speaker 1' }]
+    for (const name of ['__operator__', '__OPERATOR__', ' __operator__ ', '__operator__\u200b', '__\u043eperator__']) {
+      expect(applySpeakerNames(lines, [entry(name, text, 10)]), name).toEqual({ lines, named: 0 })
+    }
+  })
+
+  it('does not label a you line with the reserved operator key', () => {
+    const lines = [line('you', 'so where are we on pricing', 0)]
+    expect(applySpeakerNames(lines, [], { operatorName: '__operator__' })).toEqual({ lines, named: 0 })
+    expect(applySpeakerNames(lines, [], { operatorName: ' __OPERATOR__\u200b' })).toEqual({ lines, named: 0 })
+  })
+
+  it('keeps a real Teams name when another cue uses the reserved operator key', () => {
+    const text = 'We should send the report tomorrow'
+    const lines = [{ ...line('them', text, 10), name: 'Speaker 1' }]
+    expect(applySpeakerNames(lines, [entry('__operator__', text, 9), entry('Alice', text, 11)])).toEqual({
+      lines: [{ ...lines[0], name: 'Alice', nameState: 'suggestion' }],
+      named: 1
+    })
+  })
+
   it('resolves an anonymous cluster when repeated qualifying cues agree on one person', () => {
     const lines = [{ ...line('them', 'We should send the report tomorrow', 10), name: 'Speaker 1' }]
     const entries = [
@@ -127,7 +152,7 @@ describe('applySpeakerNames', () => {
       entry('Bob', 'The client meeting has ended', 12)
     ]
     expect(applySpeakerNames(lines, entries)).toEqual({
-      lines: [{ ...lines[0], name: 'Alice' }],
+      lines: [{ ...lines[0], name: 'Alice', nameState: 'suggestion' }],
       named: 1
     })
   })
@@ -201,13 +226,29 @@ describe('clusterNamePairsFromAlignment', () => {
     ])
   })
 
-  it.each([' ', 'Speaker 2'])(
-    'never enrolls a blank or still-anonymous resolved label (%s) as a real person',
-    (name) => {
-      const before = [withName(line('them', 'An utterance', 0), 'Speaker 1')]
-      expect(clusterNamePairsFromAlignment(before, [withName(before[0], name)])).toEqual([])
+  it('does not suggest a voiceprint for a reserved operator display name', () => {
+    const before = [withName(line('them', 'An utterance with enough words', 0), 'Speaker 1')]
+    for (const name of ['__operator__', '__OPERATOR__', ' __operator__ ', '__operator__\u200b', '__\u043eperator__']) {
+      expect(clusterNamePairsFromAlignment(before, [withName(before[0], name)]), name).toEqual([])
     }
-  )
+  })
+
+  it('still suggests an agreed real name when another line tried the reserved key', () => {
+    const before = [
+      withName(line('them', 'First utterance today', 0), 'Speaker 1'),
+      withName(line('them', 'Second utterance today', 1), 'Speaker 1')
+    ]
+    const after = [withName(before[0], '__operator__'), withName(before[1], 'Alice')]
+    expect(clusterNamePairsFromAlignment(before, after)).toEqual([{ clusterLabel: 'Speaker 1', name: 'Alice' }])
+  })
+
+  it.each([
+    ' ',
+    'Speaker 2'
+  ])('never enrolls a blank or still-anonymous resolved label (%s) as a real person', (name) => {
+    const before = [withName(line('them', 'An utterance', 0), 'Speaker 1')]
+    expect(clusterNamePairsFromAlignment(before, [withName(before[0], name)])).toEqual([])
+  })
 
   it('handles multiple distinct clusters resolved in the same meeting', () => {
     const before = [withName(line('them', 'a', 0), 'Speaker 1'), withName(line('them', 'b', 1), 'Speaker 2')]
@@ -277,5 +318,39 @@ describe('parseTeamsVtt', () => {
     expect(parseTeamsVtt('')).toEqual([])
     expect(parseTeamsVtt('WEBVTT\n')).toEqual([])
     expect(parseTeamsVtt('NOTE this file intentionally has no cues\n')).toEqual([])
+  })
+})
+
+describe('SPK round 2 - a confirmed name is no longer a guess', () => {
+  it('applySpeakerNames keeps the unsure mark on a one-clue suggestion', () => {
+    const text = "Let's lock the Q3 roadmap today"
+    const guess: TranscriptLine = { ...line('them', text, 10), name: 'Speaker 1', unsure: true }
+    const { lines: out, named } = applySpeakerNames([guess], [entry('Alice Johnson', text, 10)])
+    expect(named).toBe(1)
+    expect(out[0].name).toBe('Alice Johnson')
+    expect(out[0].nameState).toBe('suggestion')
+    expect(out[0].unsure).toBe(true)
+  })
+
+  it('applySpeakerNames drops the unsure mark when an independent address confirms the name', () => {
+    const text = "Let's lock the Q3 roadmap today"
+    const guess: TranscriptLine = { ...line('them', text, 10), name: 'Speaker 1', unsure: true }
+    const greeting = line('you', 'Hi Alice', 9)
+    const { lines: out, named } = applySpeakerNames(
+      [greeting, guess],
+      [entry('Alice Johnson', text, 10)]
+    )
+    expect(named).toBe(1)
+    expect(out[1].name).toBe('Alice Johnson')
+    expect(out[1].nameState).toBe('confirmed')
+    expect('unsure' in out[1]).toBe(false)
+  })
+
+  it('applySpeakerNames leaves an unmatched guess exactly as it was', () => {
+    const text = 'Nothing in the invite matches this'
+    const guess: TranscriptLine = { ...line('them', text, 10), name: 'Speaker 1', unsure: true }
+    const { lines: out, named } = applySpeakerNames([guess], [])
+    expect(named).toBe(0)
+    expect(out[0]).toEqual(guess)
   })
 })

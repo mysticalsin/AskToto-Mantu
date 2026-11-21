@@ -20,7 +20,7 @@ import type { StreamHandle, StreamHandlers, StreamOptions } from '../llm/shared'
 import type { BackfillStartOptions } from './ingest'
 import { MAX_INGEST_ATTEMPTS } from '../infra/scheduler/policy'
 import { resetSecretKeyCache } from '../secrets'
-import { clearApiKey, getSettings, setApiKey, setSettings } from '../store'
+import { clearApiKey, getSettings, setSettings } from '../store'
 import {
   brainBackfillProgress,
   reconcileMeetingsInBackground,
@@ -143,7 +143,7 @@ describe('M2-0033 retry policy across backfill callers', () => {
       if (name.endsWith('_API_KEY')) vi.stubEnv(name, undefined)
     }
     setSettings({ meetingsFolder })
-    setApiKey('anthropic', 'fake-anthropic-key')
+    setSettings({ cliConnected: { 'claude-cli': true } })
   }
 
   const seedFiles = () => {

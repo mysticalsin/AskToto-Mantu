@@ -4,9 +4,14 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { app } from 'electron'
 import type { StreamHandlers, StreamOptions, StreamHandle } from '../llm/shared'
-import { getSettings, setSettings, setApiKey } from '../store'
+import { getSettings, setSettings } from '../store'
 import * as brainStore from './store'
-import { canConsolidateToday, recordConsolidationPass, runConsolidationIfDue, resetConsolidationLockForTests } from './consolidate'
+import {
+  canConsolidateToday,
+  recordConsolidationPass,
+  runConsolidationIfDue,
+  resetConsolidationLockForTests
+} from './consolidate'
 import { brainBackfillProgress } from './ingest'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
@@ -136,7 +141,7 @@ describe('runConsolidationIfDue', () => {
   })
 
   it('queues every not-yet-ingested meeting and records exactly one pass when something was found', async () => {
-    setApiKey('anthropic', 'fake-test-key-not-real')
+    setSettings({ cliConnected: { 'claude-cli': true } })
     writeFileSync(join(meetingsFolder, 'meeting-1.md'), '---\ndate: 2026-01-01\n---\nhello', 'utf8')
     writeFileSync(join(meetingsFolder, 'meeting-2.md'), '---\ndate: 2026-01-02\n---\nworld', 'utf8')
     const s = getSettings()
@@ -152,7 +157,7 @@ describe('runConsolidationIfDue', () => {
   })
 
   it('never spends the daily budget on a tick that finds nothing to do', async () => {
-    setApiKey('anthropic', 'fake-test-key-not-real')
+    setSettings({ cliConnected: { 'claude-cli': true } })
     // No meetings on disk at all.
     const s = getSettings()
     const r = await runConsolidationIfDue(s)

@@ -25,7 +25,7 @@ describe('G29: the capability router is the ask seam', () => {
   it('every tier decision reads the plan: no second routeTier call is left in the ask handler', () => {
     const body = askHandler()
     expect(body).not.toMatch(/routeTier\(req/)
-    expect(body).toMatch(/const localPrimaryEligible = route\.localPrimaryEligible/)
+    expect(body).not.toMatch(/localPrimaryEligible/)
     expect(body.match(/const tier = route\.tier/g)?.length).toBe(2)
   })
 
@@ -34,6 +34,7 @@ describe('G29: the capability router is the ask seam', () => {
     const gate = body.slice(body.indexOf('const hedgeEligible ='))
     expect(gate).toMatch(/s\.resilience\.hedge &&/)
     expect(gate).toMatch(/primary !== 'local' &&/)
+    expect(gate).toMatch(/canHedgePrimary\(primary\) &&/)
     expect(gate).toMatch(/route\.tier === 'base' &&/)
     expect(gate).toMatch(/\(req\.mode === 'answer' \|\| req\.mode === 'vision' \|\| req\.mode === 'suggest'\) &&/)
     expect(gate).toMatch(/allowCrossProviderFailover\(req\)/)

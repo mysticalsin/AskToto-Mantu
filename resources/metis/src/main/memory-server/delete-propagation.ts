@@ -1,3 +1,4 @@
+import { notifyMeetingDeleted } from '../meeting-deleted-listeners'
 import { editMeetingIndex, removeMeetingFile } from '../meeting-files'
 import { removeMeetingRecordEdits } from '../features/meeting-record'
 import { defaultRecordEditsDeps } from '../features/meeting-record/default-deps'
@@ -16,6 +17,7 @@ export async function deleteMeetingWithMemoryPropagation(
     return { ok: false, error: 'Could not delete meeting file.' }
   }
 
+  notifyMeetingDeleted(safeName) // voice data kept under this meeting's name goes with it
   await propagateMeetingMemoryDeletion(safeName)
   await removeMeetingRecordEdits(defaultRecordEditsDeps, folder, safeName)
   try {

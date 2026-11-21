@@ -35,7 +35,7 @@ There is **no** Postgres, Supabase, or multi-tenant SQL. Items 3, 4, and 13 are 
 | Worker account token | Wrangler secret | `cloudflare-proxy/src/index.ts` `Env.CLOUDFLARE_API_TOKEN` |
 | License model | Phone-home. No signing private key in the client | `src/main/license.ts`, `license-server/lib/license.mjs` |
 
-**Residual:** installer-embedded `METIS_PROXY_KEY` (`embedded-cloudflare-key.ts`) and Cahê Kimi (`cahe-embedded-key.ts`) are recoverable from `asar`. Documented, scoped, revocable. Not the operator's Cloudflare account token. Rotation: `npm run rotate:embedded-keys`.
+**Residual:** installer-embedded `METIS_PROXY_KEY` (`embedded-cloudflare-key.ts`) and Cahê Kimi (`cahe-embedded-key.ts`) are recoverable from `asar`. Documented, scoped, revocable. Not the operator's Cloudflare account token. New packages embed no key; revoking a shipped one is an operator action (`docs/security/EMBEDDED-KEY-ROTATION.md`).
 
 **Risk if missing:** Account-token theft from a DMG; renderer XSS reading keys.
 

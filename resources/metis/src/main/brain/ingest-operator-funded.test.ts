@@ -29,11 +29,6 @@ vi.mock('../operator-ingest', () => ({
   operatorFundedProviders: hosted.providers,
   operatorAskTransport: hosted.transport
 }))
-const localReady = vi.hoisted(() => vi.fn(() => false))
-vi.mock('../llm/local-routing', () => ({
-  localBaseReady: localReady,
-  resolveRoutingMode: (s: { routingMode?: string }) => s.routingMode ?? 'auto'
-}))
 const createStream = vi.hoisted(() =>
   vi.fn((opts: StreamOptions) => {
     queueMicrotask(() => {
@@ -62,7 +57,6 @@ describe('license-funded meeting extraction', () => {
     setSettings({ meetingsFolder: meetings, provider: 'cloudflare', redactSensitive: false })
     hosted.providers.mockReturnValue(['cloudflare'])
     hosted.transport.mockReturnValue({ url: 'https://operator.test', secret: 'synthetic-seat-license' })
-    localReady.mockReturnValue(false)
     createStream.mockClear()
   })
 
@@ -167,7 +161,8 @@ describe('license-funded meeting extraction', () => {
       apiKey: '',
       viaOperator: true,
       operatorTransport: { url: 'https://operator.test', secret: 'synthetic-seat-license' },
-      model: PORTAL_CF_DEEPSEEK_PRO
+      model: PORTAL_CF_DEEPSEEK_PRO,
+      tier: 'deep'
     })
     expect(getApiKey('cloudflare')).toBe('')
   })

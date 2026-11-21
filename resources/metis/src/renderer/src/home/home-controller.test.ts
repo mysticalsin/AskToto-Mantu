@@ -50,6 +50,19 @@ function fakeApi(over: Partial<HomeApi> = {}) {
 }
 
 describe('Home controller (G51)', () => {
+  it('does not read conversations while signed out and shows an explicit sign-in state', async () => {
+    const snapshot = vi.fn(async () => {
+      throw new Error('IPC refused: signed-out')
+    })
+    const signedIn = vi.fn(async () => false)
+    const api = { ...fakeApi({ snapshot }).api, signedIn }
+    const c = createHomeController(api as HomeApi)
+    await c.refresh()
+    expect(signedIn).toHaveBeenCalled()
+    expect(snapshot).not.toHaveBeenCalled()
+    expect(c.getState()).toMatchObject({ status: 'signed-out', notice: 'Sign in to enable' })
+  })
+
   it('reads main’s snapshot; signed out and malformed replies are states, not crashes', async () => {
     const t = fakeApi()
     const c = createHomeController(t.api)

@@ -5,6 +5,10 @@
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { renderToStaticMarkup } from 'react-dom/server'
+import type { TranscriptLine } from '@shared/ipc'
+import { RightEdgeReaderTranscript } from '../components/right-edge/RightEdgeReader'
+import type { RightEdgeStrings } from './right-edge/strings'
 import { describe, expect, it, vi } from 'vitest'
 import { CLI_SONNET } from '@shared/interactive-surface-model'
 import { PORTAL_CF_DEEPSEEK_PRO } from '@shared/ask-routing'
@@ -118,5 +122,31 @@ describe('sweep C red file', () => {
   it('does not skip, xfail, or todo', () => {
     const self = readFileSync(new URL(import.meta.url), 'utf8')
     expect(self).not.toMatch(/\b(?:it|test|describe)\.skip\b|\bxit\(|\bxdescribe\(|\bit\.todo\(|\.fails\(/)
+  })
+})
+
+describe('sweep C: a long meeting does not mount every line', () => {
+  it('the right-edge transcript windows a two-hour meeting', () => {
+    const started = Date.now()
+    const lines: TranscriptLine[] = Array.from({ length: 7_200 }, (_, i) => ({
+      speaker: i % 2 === 0 ? 'you' : 'them',
+      text: `Synthetic line ${i} about the roadmap.`,
+      t: 1_700_000_000_000 + i * 1000
+    }))
+    const html = renderToStaticMarkup(
+      <RightEdgeReaderTranscript lines={lines} strings={{} as RightEdgeStrings} youLabel="Synthetic" />
+    )
+    const nodes = html.split('re-reader__line').length - 1
+    const elapsed = Date.now() - started
+    expect(elapsed).toBeLessThan(30_000)
+    expect(nodes).toBeLessThanOrEqual(150)
+  })
+
+  it('live lines are capped, the way cloud segment ids already are', () => {
+    const listen = src('src/renderer/src/lib/listen.ts')
+    const at = listen.indexOf('const next = [...withoutStale, line]')
+    expect(at).toBeGreaterThan(-1)
+    const commit = listen.slice(at, listen.indexOf('setLines(next)', at))
+    expect(commit).toMatch(/MAX_LIVE_LINES|LINE_CAP|next\.slice\(/)
   })
 })

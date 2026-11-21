@@ -46,7 +46,16 @@ export function ForgetPerson({
       )
       const partial = r.found && !r.complete
       setStage(partial ? 'partial' : 'done')
-      await onDone()
+      // The erasure result is already decided. A failing refresh must not offer the confirm step again.
+      try {
+        await onDone()
+      } catch {
+        onError(
+          partial
+            ? 'Part of the erasure could not finish, but this page could not refresh. Reopen it.'
+            : 'Forgotten, but this page could not refresh. Reopen it.'
+        )
+      }
     } catch {
       onError('Could not forget this person.')
       setStage('confirm')

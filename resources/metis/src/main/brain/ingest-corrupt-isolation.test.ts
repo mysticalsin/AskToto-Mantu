@@ -13,7 +13,7 @@ import { app } from 'electron'
 import { PROVIDER_IDS } from '@shared/providers'
 import { BrainIndexSchema } from '@shared/brain'
 import type { StreamHandlers, StreamOptions, StreamHandle } from '../llm/shared'
-import { clearApiKey, getSettings, setApiKey, setSettings } from '../store'
+import { clearApiKey, getSettings, setSettings } from '../store'
 import { brainBackfillProgress, ingestFailureCounts, ingestFailureDetails, startBackfill } from './ingest'
 import { readIndex } from './store'
 import { saveMeeting } from '../transcripts'
@@ -92,7 +92,7 @@ describe('brain ingest isolates unusable meeting files (GATE-05, R-14)', () => {
       if (name.endsWith('_API_KEY')) vi.stubEnv(name, undefined)
     }
     setSettings({ meetingsFolder })
-    setApiKey('anthropic', 'synthetic-anthropic-key')
+    setSettings({ cliConnected: { 'claude-cli': true } })
     createStreamMock.mockReset()
     createStreamMock.mockImplementation(respondJson())
 

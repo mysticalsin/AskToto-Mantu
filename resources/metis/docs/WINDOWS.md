@@ -52,7 +52,7 @@ npm ci
 
 ## Provision Build Assets
 
-Métis bundles its ASR models, local-LLM weights, and native sidecars into the installer; none of them
+Métis bundles its ASR models and native sidecars into the installer (it carries no language model); none of them
 are downloaded at runtime. Provision them in this order — it mirrors `predist:win` in `package.json`:
 
 **1. ffmpeg sidecar — the one asset with no fetch script.** Every other sidecar below has a
@@ -78,26 +78,7 @@ node scripts/check-sherpa-platform.mjs win
 Verifies the native Parakeet ASR addon for win-x64, attempting an auto-provision
 (`npm install --force sherpa-onnx-win-x64@<version>`) first if it's missing.
 
-**3. Local-LLM sidecar runtime:**
-
-```bash
-node scripts/fetch-llama-server.mjs win
-node scripts/check-llama-sidecar.mjs win
-```
-
-Downloads both the Vulkan (GPU, preferred) and CPU (fallback) `llama-server.exe` builds. Windows
-packages need both — `local-runtime.ts` falls back to the CPU build once if Vulkan fails to spawn.
-
-**4. Local-LLM model weights:**
-
-```bash
-node scripts/fetch-local-model.mjs
-node scripts/check-local-model.mjs
-```
-
-The bundled Qwen3.5 0.8b GGUF chat model plus its vision projector.
-
-**5. ASR models:**
+**3. ASR models:**
 
 ```bash
 node scripts/fetch-models.mjs
@@ -119,8 +100,8 @@ node scripts/check-packaged-runtime.mjs win --post-sign
 `npm run build` also runs the `prebuild`/`postbuild` gates (`check-no-dynamic-import`,
 `check-offline-package`, `check-built-offline`) automatically. The electron-builder command above is the
 **standard** build — it embeds no key of any kind. `check-packaged-runtime.mjs --post-sign` is the same
-post-build gate the release scripts use: exact reviewed inventories for the Qwen/ASR/ORT/llama/FFmpeg/
-Sherpa payloads, plus the PE x64 executable-architecture check. Installers land in `release/`.
+post-build gate the release scripts use: exact reviewed inventories for the ASR/ORT/FFmpeg/
+Sherpa payloads, proof that no llama or local-model payload is present, plus the PE x64 executable-architecture check. Installers land in `release/`.
 
 ## Signing
 
@@ -143,10 +124,8 @@ the full credential list and the store-signing (Microsoft Store) path.
 | Issue | Symptom | Status |
 |---|---|---|
 | `app.asar` entries keyed with backslashes | An archive packed on Windows keys its entries with `\` instead of `/`. `check-packaged-runtime.mjs` used to look entries up with a hardcoded forward-slash path, so a Windows-packed archive failed dependency-pruning checks that a macOS-packed archive passed — per commit `cc99f8d`, the packaged-runtime gate threw `express-rate-limit/package.json not found`, even though the archive was fine. | **Fixed** (commit `cc99f8d`) — the script now normalizes `\` to `/` before lookup; still correct on macOS. |
-| `.gitattributes` didn't cover the moved license path | The Qwen model license moved from `resources/local-ai/licenses/` to `resources/local-llm/`, but `.gitattributes` still only pinned the old path. On a Windows checkout, `core.autocrlf` rewrote the license LF→CRLF, so it failed its exact byte-size/hash pin in `check-local-model.mjs`. | **Fixed** (commit `cc99f8d`) — added a `resources/local-llm/*.txt -text` rule. |
 | `fetch-models.mjs`'s Parakeet `.tar.bz2` extraction | `fetchParakeet()` used to shell out to plain `tar xjf`. Windows ships its own `tar.exe` (bsdtar, under `System32`), separate from Git for Windows' GNU tar under `Git\usr\bin`; whichever resolves first on `PATH` decided whether extraction worked. | **Fixed** — `scripts/tar-bz2-extract.mjs` inflates the archive in-process on Windows, so no external `tar` is involved. |
-| `fetch-llama-server.mjs`'s llama runtime `.zip` extraction | Same class, different container: `extractRuntime()` ran `execFileSync('tar', ['-xf', <archive>, …])` with a drive-letter path. GNU tar cannot read a `.zip` at all **and** parses the leading `D:` as `[user@]host:path` remote-tape syntax, failing with `tar: Cannot connect to D`. Node's spawn resolves a bare command name through `PATH` only — it does **not** fall back to `System32` — so the build was a coin flip decided by the operator's shell. | **Fixed** — `scripts/zip-extract.mjs` inflates the zip in-process with `node:zlib`; no external binary, no `PATH` dependency. |
 
-Both extractors are pure-Node and add no dependencies. If you are chasing a *new* extraction failure,
+The extractor is pure-Node and adds no dependencies. If you are chasing a *new* extraction failure,
 check that you are not reintroducing a bare `tar`/external-tool spawn: `scripts/` is expected to stay
 free of `PATH`-resolved archive tools on Windows.

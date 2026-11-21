@@ -18,6 +18,7 @@ export function buildAskStart(id: string, req: AskRequest): AskStart {
     context: req.context,
     depth: req.depth,
     kind: req.kind,
+    routeOn: req.routeOn,
     redactPrompt: req.redactPrompt,
     agentOverride: req.agentOverride,
     providerOverride: req.providerOverride,

@@ -28,25 +28,16 @@ const handler = blockAfter(indexSrc, 'ipcMain.handle(IPC.screenCaptureCheck')
 describe('screen-capture self-check wiring', () => {
   it('the second check is runScreenCaptureCheck(vision), not a second OS probe', () => {
     expect(handler).toMatch(/runScreenCaptureCheck\(parsed\.pass/)
-    expect(handler).toMatch(/askVision:\s*askVisionForScreenCheck/)
+    expect(handler).toMatch(/askVision:\s*\(backend, image\) => askVisionForScreenCheck\(backend, image, /)
     expect(handler).toMatch(/probe:\s*probeScreenCapture/)
     expect(handler).toMatch(/getScreenshot\('screen-check'\)/)
     // The handler must not treat vision as another probeScreenCapture-only path.
     expect(handler).not.toMatch(/if \(parsed\.pass === 'vision'\)[\s\S]{0,200}probeScreenCapture\(\)/)
   })
 
-  it('the vision ask goes through createStream (local or API), never askStart', () => {
-    expect(indexSrc).toMatch(/function askVisionForScreenCheck/)
-    const start = indexSrc.indexOf('Isolated vision ask for the Settings self-check')
-    const end = indexSrc.indexOf('// --- Background screen preprocessing', start)
-    expect(start).toBeGreaterThan(-1)
-    expect(end).toBeGreaterThan(start)
-    const ask = indexSrc.slice(start, end)
-    expect(ask).toMatch(/createStream\(/)
-    expect(ask).toMatch(/providerId: 'local'/)
-    expect(ask).toMatch(/freshConversation:\s*true/)
-    expect(ask).not.toMatch(/IPC\.askStart/)
-    expect(ask).not.toMatch(/mcp\.push|outlookCreate|timeSavedRecord/)
+  it('the vision ask never goes through askStart', () => {
+    // The ask itself (createStream only, local refused, fresh conversation, no teammate push) lives in
+    // screen-check-ask.ts and is run against a fake createStream in screen-check-ask.test.ts.
     expect(handler).not.toMatch(/IPC\.askStart|mcp\.push|outlookCreate/)
   })
 

@@ -17,6 +17,7 @@ import { composerAttachments } from './lib/composer-attachments'
 import { reportCardOutcomeAfterReceipt, reportDisplayReceiptWhenPainted } from './lib/display-receipt'
 import { lexicalDuplicateScore, SuggestionCardController } from './lib/duplicate-review'
 import { buildAskStart } from './lib/ask-start'
+import { submitApiKey } from './lib/submit-api-key'
 import { getActiveMode } from './lib/active-mode'
 import type { AnswerState, AskRequest } from './lib/ask-types'
 export { useQuietRelease } from './lib/quiet-release'
@@ -208,7 +209,7 @@ export function useAutoResize(): (el: HTMLElement | null) => void {
   }, [])
 }
 
-export type { AnswerState, AskRequest } from './lib/ask-types'
+export { answerEnding, type AnswerState, type AskRequest } from './lib/ask-types'
 
 /** Owns the streaming answer lifecycle over IPC. */
 export function useAsk(): {
@@ -218,7 +219,7 @@ export function useAsk(): {
   fail: (error: string, label?: string) => string
   retry: () => string
   deeper: () => string
-  cancel: () => AnswerState | null
+  cancel: (by?: 'user') => AnswerState | null
   clear: () => void
 } {
   const [answer, setAnswer] = useState<AnswerState | null>(null)
@@ -297,7 +298,7 @@ export function useAsk(): {
   }, [updateAnswer])
 
   const finishCurrent = useCallback(
-    (completion: 'complete' | 'incomplete', error: string | null, retainPrevious = false): AnswerState | null => {
+    (completion: 'complete' | 'incomplete', error: string | null, stoppedByUser = false): AnswerState | null => {
       const id = idRef.current
       if (!id) return answerRef.current
       flush() // includes current tokens that have not reached their animation frame or first paint
@@ -312,8 +313,9 @@ export function useAsk(): {
               streaming: false,
               completion,
               error,
-              text: noOutput && !retainPrevious ? '' : a.text,
-              usedScreen: noOutput && !retainPrevious ? false : a.usedScreen
+              ...(stoppedByUser ? { stoppedByUser } : {}),
+              text: noOutput ? '' : a.text,
+              usedScreen: noOutput ? false : a.usedScreen
             }
           : a
       )
@@ -367,7 +369,7 @@ export function useAsk(): {
     const offErr = window.toto.onError((e: StreamError) => {
       if (!idRef.current || e.id !== idRef.current) return
       // Cancellation detaches before IPC. A still-owned error is real even if it says "abort" or "cancel"; keep partial text, never swallow it.
-      finishCurrent('incomplete', e.message)
+      finishCurrent('incomplete', e.message || 'The request failed. Try again.')
     })
     return () => {
       offDelta()
@@ -479,15 +481,15 @@ export function useAsk(): {
     [resetBuffer, updateAnswer]
   )
 
-  const cancel = useCallback((): AnswerState | null => {
-    const id = idRef.current
-    if (!id) return answerRef.current
-    const mode = lastReqRef.current?.mode
-    const snapshot = finishCurrent('incomplete', null, mode !== 'recap' && mode !== 'summary')
-    // finishCurrent drains and detaches BEFORE IPC; there is no cancelled-ID set/timer to retain.
-    void window.toto.cancel(id)
-    return snapshot
-  }, [finishCurrent])
+  const cancel = useCallback(
+    (by?: 'user') => {
+      const id = idRef.current
+      const snapshot = finishCurrent('incomplete', null, by === 'user') // drains and detaches BEFORE IPC; nothing to retain
+      if (id) void window.toto.cancel(id)
+      return snapshot
+    },
+    [finishCurrent]
+  )
 
   const clear = useCallback((): void => {
     // Abort any in-flight stream first — clearing UI without cancel left main producing tokens for an
@@ -634,7 +636,7 @@ export function useSettings(): {
   }, [])
   const saveKey = useCallback(
     async (provider: ProviderId, k: string) => {
-      await window.toto.setApiKey(provider, k)
+      await submitApiKey(() => window.toto.setApiKey(provider, k))
       await refresh()
     },
     [refresh]

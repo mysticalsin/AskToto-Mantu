@@ -33,6 +33,8 @@ export type DataStoreId =
   | 'graph'
   | 'assistants'
   | 'user-memory'
+  | 'live-coach-consent'
+  | 'live-coach-brief'
   | 'onboarding-interview'
   | 'suggestions'
   | 'routines'
@@ -46,6 +48,7 @@ export type DataStoreId =
   | 'desktop-task-acks'
   | 'computer-control-receipts'
   | 'voiceprints'
+  | 'voiceprint-meetings'
   | 'artifacts-registry'
   | 'task-browser-profile'
   | 'operator-outbox'
@@ -392,6 +395,32 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     partitionPaths: ['user-memory/{pid}.um1']
   }),
   row({
+    id: 'live-coach-consent',
+    label: 'Live coach consent decisions',
+    dataClass: 'memory',
+    location: 'user-data',
+    encryptedAtRest: 'always',
+    scope: 'owner-partition',
+    phase: 3,
+    recreatedBy: ['live coach consent answer'],
+    names: ['live-coach'],
+    owner: 'features/live-coach/consent-store.ts',
+    partitionPaths: ['live-coach/{pid}.bin']
+  }),
+  row({
+    id: 'live-coach-brief',
+    label: 'Live coach pre-call briefs',
+    dataClass: 'memory',
+    location: 'user-data',
+    encryptedAtRest: 'always',
+    scope: 'owner-partition',
+    phase: 3,
+    recreatedBy: ['live coach pre-call brief'],
+    names: ['live-coach-brief'],
+    owner: 'features/live-coach/brief-cache-store.ts',
+    partitionPaths: ['live-coach-brief/{pid}.bin']
+  }),
+  row({
     id: 'context-snapshots',
     label: 'Context snapshots',
     dataClass: 'cache',
@@ -498,6 +527,20 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     owner: 'speaker-id.ts',
     // The sealed store, the pre-migration clear file and a half-written temp of either.
     paths: ['voiceprints.bin', 'voiceprints.bin.tmp', 'voiceprints.json', 'voiceprints.json.tmp']
+  }),
+  row({
+    id: 'voiceprint-meetings',
+    label: 'Voice prints kept from recent meetings',
+    dataClass: 'biometric',
+    location: 'user-data',
+    encryptedAtRest: 'always',
+    scope: 'device',
+    phase: 3,
+    recreatedBy: ['closing a live meeting with saving voiceprints on'],
+    names: ['voiceprint-meetings.bin'],
+    owner: 'features/speaker-identity/meeting-prints.ts',
+    // The sealed file and a half-written temp of it.
+    paths: ['voiceprint-meetings.bin', 'voiceprint-meetings.bin.tmp']
   }),
   row({
     id: 'artifacts-registry',

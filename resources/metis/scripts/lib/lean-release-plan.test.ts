@@ -69,7 +69,8 @@ describe('lean is the release profile (G11)', () => {
       const check = indexOf(lines, 'check-embedded-operator-enroll.mjs')
       expect(embed).toBeLessThan(pack)
       expect(check).toBeGreaterThan(pack)
-      expect(indexOf(lines, 'embed-cloudflare-key.mjs')).toBeLessThan(pack)
+      expect(lines.join('\n')).not.toContain('embed-cloudflare-key.mjs')
+      expect(lines.join('\n')).not.toContain('check-cloudflare-key-valid.mjs')
       expect(indexOf(lines, 'check-embedded-cloudflare-key.mjs')).toBeGreaterThan(pack)
       expect(lines[embed]).not.toContain('--qa')
     }

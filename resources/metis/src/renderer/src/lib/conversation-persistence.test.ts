@@ -67,6 +67,25 @@ beforeEach(() => vi.useFakeTimers())
 afterEach(() => vi.useRealTimers())
 
 describe('conversation persistence for the Ask surface (G49)', () => {
+  it('does not open a thread while signed out', async () => {
+    const open = vi.fn(async () => {
+      throw new Error('IPC refused: signed-out')
+    })
+    const a = rig({ open })
+    const signedOut = createConversationPersistence({
+      bridge: a.bridge,
+      getInput: () => a.state.input,
+      setInput: (text) => (a.state.input = text),
+      history: a.state.history,
+      lastTurnAt: a.state.lastTurnAt,
+      memoryEnabled: () => true,
+      onActiveId: () => undefined,
+      signedIn: async () => false
+    } as Parameters<typeof createConversationPersistence>[0])
+    await signedOut.start('sys-general')
+    expect(open).not.toHaveBeenCalled()
+  })
+
   it('restores the draft into an empty input, but never over what the person already typed', async () => {
     const a = rig()
     await a.controller.start('sys-general')

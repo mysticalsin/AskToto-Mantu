@@ -1,7 +1,6 @@
 /**
  * The named `speech-pack` flag: `--speech-pack=on|off` on argv or METIS_SPEECH_PACK=on|off in the
- * environment (argv wins; the last argv occurrence wins). Off by default, the same shape as `supervision`
- * in infra/process/supervisor.ts.
+ * environment (argv wins; the last argv occurrence wins). Off by default.
  */
 export function speechPackEnabled(
   env: NodeJS.ProcessEnv = process.env,

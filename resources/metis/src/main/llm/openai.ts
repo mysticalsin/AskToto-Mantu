@@ -2,7 +2,17 @@ import OpenAI from 'openai'
 import type { AskStart } from '@shared/ipc'
 import { isOpenAICloudCacheEligible, mapOpenAIUsage, unsupportedCacheUsage } from '@shared/operator'
 import { PROVIDERS, requiresUserBaseUrl, type ProviderId } from '@shared/providers'
-import { type StreamCompletion, type StreamOptions, type StreamHandle, errMsg, idleWatchdog, userText, imageMime, VISION_GUARD } from './shared'
+import {
+  type StreamCompletion,
+  type StreamOptions,
+  type StreamHandle,
+  errMsg,
+  idleWatchdog,
+  userText,
+  imageMime,
+  VISION_GUARD
+} from './shared'
+import { onDeviceSendRefusal } from '../on-device-intent'
 import { noteHeadroomFromHeaders, type HeaderBag } from './usage-headroom'
 
 /** Endpoints that 400'd on prompt-cache fields. Retry without them and stay stripped. */
@@ -21,7 +31,13 @@ function cacheEndpointKey(opts: StreamOptions): string {
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-function openaiMessages(req: AskStart, system: string, breakpoint = false, cachedPrefix?: string, volatile?: string): any[] {
+function openaiMessages(
+  req: AskStart,
+  system: string,
+  breakpoint = false,
+  cachedPrefix?: string,
+  volatile?: string
+): any[] {
   const systemContent =
     breakpoint && cachedPrefix !== undefined
       ? [
@@ -104,9 +120,7 @@ export function streamOpenAI(opts: StreamOptions): StreamHandle {
     // A synchronous onError re-enters attempt()/failover in index.ts and its streams.set would be
     // clobbered by this dummy handle, leaving Cancel/quit unable to abort the real fallback stream.
     queueMicrotask(() =>
-      opts.handlers.onError(
-        `No endpoint URL set for ${PROVIDERS[opts.providerId].label}. Open Settings and add one.`
-      )
+      opts.handlers.onError(`No endpoint URL set for ${PROVIDERS[opts.providerId].label}. Open Settings and add one.`)
     )
     return { abort: () => {} }
   }
@@ -138,8 +152,7 @@ export function streamOpenAI(opts: StreamOptions): StreamHandle {
     // Inner function: build params + run the streaming loop. `includeUsage` controls whether
     // stream_options.include_usage is sent — some providers 400 on it, triggering a retry without it.
     const wantCache =
-      isOpenAICloudCacheEligible(opts.providerId, opts.kind, !!opts.llamaSlotOptions) &&
-      !cacheUnsupported.has(cacheEndpointKey(opts))
+      isOpenAICloudCacheEligible(opts.providerId, opts.kind, false) && !cacheUnsupported.has(cacheEndpointKey(opts))
     const doStream = async (
       includeUsage: boolean,
       includeEffort: boolean,
@@ -183,15 +196,6 @@ export function streamOpenAI(opts: StreamOptions): StreamHandle {
         params.max_tokens = maxTokens
       }
       if (!fixedTemperature) params.temperature = opts.temperature
-      // llama-server per-slot prompt-cache pinning (PLAN.md §4.3) — an explicit two-key copy, never a
-      // spread, so this narrow carrier can never smuggle extra fields (messages/model/stream) through it.
-      // Only main/llm/local.ts ever sets llamaSlotOptions; every other caller leaves it undefined, so this
-      // is a no-op and their request bodies stay byte-identical to before this field existed.
-      if (opts.llamaSlotOptions) {
-        if (opts.llamaSlotOptions.id_slot !== undefined) params.id_slot = opts.llamaSlotOptions.id_slot
-        if (opts.llamaSlotOptions.cache_prompt !== undefined) params.cache_prompt = opts.llamaSlotOptions.cache_prompt
-      }
-
       type ChatStream = AsyncIterable<{
         choices?: { delta?: { content?: string; reasoning_content?: string }; finish_reason?: unknown }[]
         usage?: unknown
@@ -238,10 +242,12 @@ export function streamOpenAI(opts: StreamOptions): StreamHandle {
           finishReason = choice.finish_reason
         }
       }
-      const mapped = includePromptCache ? mapOpenAIUsage(usage) : unsupportedCacheUsage(
-        (usage as { prompt_tokens?: number } | undefined)?.prompt_tokens,
-        (usage as { completion_tokens?: number } | undefined)?.completion_tokens
-      )
+      const mapped = includePromptCache
+        ? mapOpenAIUsage(usage)
+        : unsupportedCacheUsage(
+            (usage as { prompt_tokens?: number } | undefined)?.prompt_tokens,
+            (usage as { completion_tokens?: number } | undefined)?.completion_tokens
+          )
       return {
         usage: mapped,
         sawReasoning,
@@ -253,6 +259,12 @@ export function streamOpenAI(opts: StreamOptions): StreamHandle {
       }
     }
 
+    // A retry sends the same messages again, a turn after dispatchStream checked: read the on-device choice again.
+    const retryStream: typeof doStream = (...args) => {
+      const refusal = onDeviceSendRefusal()
+      if (refusal) throw new Error(refusal)
+      return doStream(...args)
+    }
     try {
       let usageResult: {
         usage: ReturnType<typeof mapOpenAIUsage>
@@ -274,7 +286,7 @@ export function streamOpenAI(opts: StreamOptions): StreamHandle {
         if (!dropUsage && !dropEffort && !dropFormat && !dropCache) throw e1
         if (dropCache) cacheUnsupported.add(cacheEndpointKey(opts))
         try {
-          usageResult = await doStream(!dropUsage, !dropEffort, !dropFormat, wantCache && !dropCache)
+          usageResult = await retryStream(!dropUsage, !dropEffort, !dropFormat, wantCache && !dropCache)
         } catch (e2) {
           if (controller.signal.aborted) throw e2
           const dropCache2 = isPromptCacheRejection(e2)
@@ -286,7 +298,7 @@ export function streamOpenAI(opts: StreamOptions): StreamHandle {
             !dropCache2
           )
             throw e2
-          usageResult = await doStream(false, false, false, false)
+          usageResult = await retryStream(false, false, false, false)
         }
       }
       wd.clear()

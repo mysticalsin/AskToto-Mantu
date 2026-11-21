@@ -2,9 +2,22 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { readModuleSource } from '../test-helpers/module-source'
 import { mayLeaveDevice } from './contracts/privacy-class'
-import { DATA_DISCLOSURES, DataDisclosureSchema, LIVE_MEETING_JOURNAL_RETENTION_COPY } from './data-disclosure'
+import {
+  DATA_DISCLOSURES,
+  DISCLOSURE_KIND_LABEL,
+  DataDisclosureSchema,
+  LIVE_MEETING_JOURNAL_RETENTION_COPY
+} from './data-disclosure'
 
 const repoRoot = join(__dirname, '..', '..')
+
+describe('disclosure titles', () => {
+  it('the sign-in row is not titled with the internal kind label', () => {
+    const row = DATA_DISCLOSURES.find((r) => r.id === 'sign-in-and-keys')
+    expect(row?.title).not.toBe(DISCLOSURE_KIND_LABEL.secret)
+    expect(row?.title).toBe('Your sign-in, license and service keys')
+  })
+})
 
 describe('per-data-type disclosure table (G83)', () => {
   it('parses every row with the strict schema', () => {
@@ -43,6 +56,11 @@ describe('per-data-type disclosure table (G83)', () => {
       expect(row.privacyClass, row.id).toBe('P4')
       expect(row.howToDelete, row.id).toMatch(/Sign out|Disconnect/)
     }
+  })
+
+  it('says how long a live coach consent decision is kept, matching the 30 days the store prunes at', () => {
+    const row = DATA_DISCLOSURES.find((r) => r.id === 'live-coach-consent')
+    expect(row?.retention).toMatch(/30 days/)
   })
 
   it('never rows have empty detail; other rows explain where data goes', () => {

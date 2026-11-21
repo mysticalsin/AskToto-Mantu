@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
@@ -24,7 +25,8 @@ const policy = (proactiveSuggestion: QuietPolicy['proactiveSuggestion']): QuietP
   sound: 'allow',
   spokenReply: 'allow',
   proactiveSuggestion,
-  autoAnswerCard: 'allow'
+  autoAnswerCard: 'allow',
+  coachCue: 'allow'
 })
 const handlers = {
   onPrev: vi.fn(),
@@ -62,6 +64,13 @@ function suggestionsApi(over: Record<string, unknown> = {}) {
 }
 
 describe('suggestion carousel (G69)', () => {
+  it('checks auth before listing suggestions and can say sign in to enable', () => {
+    const src = readFileSync(new URL('./SuggestionCarousel.tsx', import.meta.url), 'utf8')
+    const hook = src.slice(src.indexOf('export function useSuggestionList'), src.indexOf('type Anchored'))
+    expect(hook).toMatch(/signedIn/)
+    expect(hook).toContain('Sign in to enable')
+  })
+
   it('overlay renders nothing and offers once when proactiveSuggestion is not allow', () => {
     expect(
       renderToStaticMarkup(createElement(SuggestionCarousel, { mode: 'overlay', quietPolicy: policy('defer') }))

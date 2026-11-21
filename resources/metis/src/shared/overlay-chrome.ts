@@ -123,9 +123,17 @@ export function overlayHoverIdle(input: {
   )
 }
 
-/** Toasts and typed input force the bar open. Listening and a standing answer do not. */
-export function overlayHoverForced(input: { updateReady: boolean; toast: boolean; typedInput: boolean }): boolean {
-  return input.updateReady || input.toast || input.typedInput
+/**
+ * Toasts and typed input force the bar open. Listening and a standing answer do not. The auto record countdown is
+ * the page half of main's countdown pin: it holds the bar open until the countdown ends.
+ */
+export function overlayHoverForced(input: {
+  updateReady: boolean
+  toast: boolean
+  typedInput: boolean
+  countdown?: boolean
+}): boolean {
+  return input.updateReady || input.toast || input.typedInput || !!input.countdown
 }
 
 /**

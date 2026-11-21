@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { app } from 'electron'
 import type { StreamHandlers, StreamOptions, StreamHandle } from '../llm/shared'
-import { getSettings, setApiKey, setSettings } from '../store'
+import { getSettings, setSettings } from '../store'
 import { MeetingExtractionSchema, type MeetingExtraction } from '@shared/brain'
 import { brainBackfillProgress, finishRebuildReplay, ingestExtraction, settleCommitment, startRebuild } from './ingest'
 import { mergeEntities, replayCorrections } from './corrections'
@@ -62,7 +62,7 @@ describe('human marks survive a rebuild (Q04 / D8-2)', () => {
       return join(userData, name)
     })
     setSettings({ meetingsFolder })
-    setApiKey('anthropic', 'fake-test-key-not-real')
+    setSettings({ cliConnected: { 'claude-cli': true } })
     streamJson.value = '{}'
   })
 

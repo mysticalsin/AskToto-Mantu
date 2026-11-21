@@ -4,7 +4,6 @@ import { describe, expect, it } from 'vitest'
 import { isProfileRecoveryFileName } from './profile-recovery-files'
 
 const STORE = readFileSync(join(__dirname, 'store.ts'), 'utf8')
-const SEED = readFileSync(join(__dirname, 'embedded-cloudflare-key.ts'), 'utf8')
 
 /**
  * MQA-260 — the profile-repair button produced a profile that could never hold the shipped key.
@@ -40,12 +39,5 @@ describe('MQA-260 — a rebuilt profile must be able to seed the embedded key ag
     expect(isProfileRecoveryFileName('settings.json')).toBe(true)
     expect(isProfileRecoveryFileName('key-openai.bin')).toBe(true)
     expect(isProfileRecoveryFileName('ordinary-user-file.txt')).toBe(false)
-  })
-
-  it('does NOT weaken the marker itself — a user key must still win on an ordinary launch', () => {
-    // The fix is scoped to profile REBUILD. Re-seeding on every launch would overwrite a key the user
-    // deliberately removed or replaced, which is the exact behaviour the marker exists to prevent.
-    expect(SEED).toMatch(/if \(existsSync\(marker\)\) return/)
-    expect(SEED).toMatch(/if \(getApiKey\('cloudflare'\)\) \{/)
   })
 })

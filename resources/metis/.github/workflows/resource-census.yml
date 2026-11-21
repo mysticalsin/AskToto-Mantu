@@ -186,14 +186,6 @@ jobs:
           manifest=$(sed -n 's/^\[census-profile\] manifest //p' census-output/trace-profile.log)
           test -n "$manifest"
           cp "$manifest" census-output/trace-profile-manifest.json
-      - name: Record local TTFT proof
-        # Hosted runners are CPU-only and slow for local inference: the proof's PASS/FAIL/TIMEOUT outcome is
-        # recorded in the census artifact but must never gate the resource census steps below.
-        continue-on-error: true
-        timeout-minutes: 20
-        env:
-          ASKTOTO_USERDATA: ${{ runner.temp }}/metis-census-profile
-        run: node scripts/prove-local-ttft.mjs > census-output/prove-local-ttft.log 2>&1
       - name: Measure hosted census states
         env:
           METIS_QA_PROFILE: ${{ runner.temp }}/metis-census-profile
@@ -206,10 +198,6 @@ jobs:
               --app "$RUNNER_TEMP/resource-census-install/Metis.app"
               --output "census-output/darwin-$state.json"
             )
-            # A proof that died before printing its header leaves nothing to record; the census still runs.
-            if grep -q 'prove-local-ttft: ' census-output/prove-local-ttft.log; then
-              args+=(--ttft-output census-output/prove-local-ttft.log)
-            fi
             node "${args[@]}"
           done
           METIS_QA_PROFILE="$RUNNER_TEMP/metis-census-parked-profile" node scripts/qa/census/run.mjs \

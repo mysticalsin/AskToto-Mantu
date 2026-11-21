@@ -1,4 +1,6 @@
 import { EventEmitter } from 'node:events'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import { formatCommand, formatStepResult, parseArgs, releasePlans, runPlan } from './orchestrate.mjs'
@@ -35,7 +37,7 @@ describe('M2-0054 release orchestrator', () => {
 
     expect(code).toBe(0)
     expect(log).toHaveLength(releasePlans.mac.length)
-    expect(log[0]).toContain('name="Embed Cloudflare key"')
+    expect(log[0]).toContain('name="Embed Operator enrolment token"')
     expect(log[0]).toContain('exitCode=not-run')
     expect(log[0]).toContain('durationMs=0')
     expect(log.join('\n')).toContain('verify-signing.mjs --require-notarized')
@@ -93,6 +95,57 @@ describe('M2-0054 release orchestrator', () => {
 })
 
 describe('release plan invariants', () => {
+  it('provisions, embeds and checks no Local AI runtime, local model or Cloudflare key in any plan', () => {
+    for (const target of Object.keys(releasePlans) as Array<keyof typeof releasePlans>) {
+      const joined = commandText(target).join('\n')
+      for (const removed of [
+        'fetch-llama-server',
+        'check-llama-sidecar',
+        'fetch-local-model',
+        'check-local-model',
+        'embed-cloudflare-key',
+        'check-cloudflare-key-valid'
+      ]) {
+        expect(joined, `${target} still runs ${removed}`).not.toContain(removed)
+      }
+      expect(releasePlans[target].map((step: { name: string }) => step.name).join('\n')).not.toMatch(
+        /llama|local model|Embed Cloudflare key|Validate embedded Cloudflare key/i
+      )
+    }
+  })
+
+  it('runs the embedded Cloudflare key gate after packaging in every release plan', () => {
+    for (const target of Object.keys(releasePlans) as Array<keyof typeof releasePlans>) {
+      const commands = commandText(target)
+      const gate = commands.findIndex((command) => command.includes('scripts/check-embedded-cloudflare-key.mjs'))
+      const pack = commands.findIndex((command) => command.includes('electron-builder'))
+      expect(gate, `${target} has no embedded key gate`).toBeGreaterThanOrEqual(0)
+      expect(gate, `${target} runs the embedded key gate before packaging`).toBeGreaterThan(pack)
+    }
+  })
+
+  it('runs the embedded Cloudflare key gate after packaging in every dist npm script', () => {
+    const scripts = JSON.parse(readFileSync(join(__dirname, '..', '..', 'package.json'), 'utf8')).scripts as Record<
+      string,
+      string
+    >
+    const packaging = Object.entries(scripts).filter(
+      ([name, command]) => /^dist(:|$)/.test(name) && command.includes('electron-builder')
+    )
+    expect(packaging.map(([name]) => name).sort()).toEqual([
+      'dist',
+      'dist:local',
+      'dist:qa-identity',
+      'dist:win',
+      'dist:win:appx'
+    ])
+    for (const [name, command] of packaging) {
+      const gate = command.lastIndexOf('scripts/check-embedded-cloudflare-key.mjs')
+      expect(gate, `${name} has no embedded key gate`).toBeGreaterThanOrEqual(0)
+      expect(gate, `${name} gates before packaging`).toBeGreaterThan(command.indexOf('electron-builder'))
+    }
+  })
+
   it('keeps mac release signing and launch checks after packaging', () => {
     const commands = commandText('mac')
     const pack = stepIndex(commands, 'electron-builder --mac --universal')
@@ -119,7 +172,6 @@ describe('release plan invariants', () => {
     const commands = commandText('win')
     const pack = stepIndex(commands, 'electron-builder --config electron-builder.win.yml --win nsis --x64')
     expect(stepIndex(commands, 'scripts/check-build-host.mjs win')).toBe(0)
-    expect(stepIndex(commands, 'scripts/check-cloudflare-key-valid.mjs')).toBeLessThan(pack)
     expect(stepIndex(commands, 'scripts/check-provisioned-secrets.mjs --profile release')).toBeLessThan(pack)
     expect(stepIndex(commands, 'scripts/verify-signing.mjs')).toBeGreaterThan(pack)
     expect(stepIndex(commands, 'scripts/check-packaged-launch.mjs release/win-unpacked/Metis.exe')).toBeGreaterThan(

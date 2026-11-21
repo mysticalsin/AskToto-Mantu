@@ -15,8 +15,15 @@ import { runLoopbackSelfTest } from '../lib/loopback-self-test'
 import { MEETING_AUDIO_SCREEN_WHY, runScreenRepair, screenPermissionCopy } from '../lib/screen-permission-copy'
 import { RELAUNCH_TITLE, openSettingsTitle, osSettingsWhere } from '../lib/os-settings-copy'
 
-/** The real loopback self-test behind the row (lib/loopback-self-test). */
-export type LoopbackCheck = 'idle' | 'running' | 'passed' | 'failed'
+/** The real loopback self-test behind the row (lib/loopback-self-test). A blocked result never ran a hearing check. */
+export type LoopbackCheck =
+  | 'idle'
+  | 'running'
+  | 'passed'
+  | 'failed'
+  | 'blocked-permission'
+  | 'blocked-not-armed'
+  | 'blocked-unavailable'
 type ScreenRowState = 'checking' | 'ready' | 'action' | 'blocked' | 'restart'
 
 function diagnosisState(perms: Pick<PlatformPermissions, 'screenRecording' | 'screenDiagnosis'>): string {
@@ -40,6 +47,12 @@ export function screenRowStatus(
     case 'granted':
       if (check === 'passed') return { state: 'ready', detail: 'meeting audio works' }
       if (check === 'failed') return { state: 'action', detail: 'meeting audio test failed' }
+      if (check === 'blocked-permission')
+        return { state: 'action', detail: 'screen recording is not available for this test' }
+      if (check === 'blocked-not-armed')
+        return { state: 'action', detail: 'the meeting audio test could not start' }
+      if (check === 'blocked-unavailable')
+        return { state: 'action', detail: 'the meeting audio test could not run' }
       return { state: 'checking', detail: 'testing meeting audio…' }
     case 'needs-relaunch':
       return { state: 'restart', detail: 'granted' }
@@ -114,7 +127,13 @@ export function useScreenSetup(onSetup: boolean) {
   useEffect(() => {
     if (!onSetup || isWindows || !captureReady || check !== 'idle') return
     setCheck('running')
-    void runLoopbackSelfTest().then((ok) => setCheck(ok ? 'passed' : 'failed'))
+    void runLoopbackSelfTest().then((result) => {
+      if (result.state === 'passed') setCheck('passed')
+      else if (result.state === 'failed') setCheck('failed')
+      else if (result.reason === 'permission') setCheck('blocked-permission')
+      else if (result.reason === 'not-armed') setCheck('blocked-not-armed')
+      else setCheck('blocked-unavailable')
+    })
   }, [onSetup, captureReady, check])
   const request = async (): Promise<void> => {
     // C32 Part D: the exact pane plus the guided helper (drag Métis into the list); the status poll follows.
@@ -176,10 +195,18 @@ export function ScreenSetupActions({
     <span className="text-[11px] leading-snug text-[color:var(--color-ink-3)]">{text}</span>
   )
   if (state === 'granted') {
-    if (check !== 'failed') return null
+    if (check !== 'failed' && !check.startsWith('blocked-')) return null
+    const hearing =
+      check === 'failed'
+        ? 'Métis could not hear system audio in the test. Check that sound plays on this Mac, then try again.'
+        : check === 'blocked-permission'
+          ? 'Screen Recording is not available for this test. Allow it for Métis, then try again.'
+          : check === 'blocked-not-armed'
+            ? 'The meeting audio test could not start. Sign in if this Mac requires it, then try again.'
+            : 'The meeting audio test could not run. Try again.'
     return (
       <div className="mt-1.5 flex flex-wrap items-center gap-2">
-        {note('Métis could not hear system audio in the test. Check that sound plays on this Mac, then try again.')}
+        {note(hearing)}
         <button type="button" onClick={onRecheck} className={SETUP_SOFT_BUTTON}>
           Try again
         </button>

@@ -92,7 +92,7 @@ describe('transcript line identity (utteranceId and revision)', () => {
 
   it('shares one key allow-list with the journal contracts, so the fields cross every durable boundary', () => {
     expect([...TRANSCRIPT_LINE_KEYS].sort()).toEqual(
-      ['lang', 'name', 'provisional', 'revision', 'speaker', 'speech', 't', 'text', 'utteranceId'].sort()
+      ['lang', 'name', 'nameState', 'provisional', 'revision', 'speaker', 'speech', 't', 'text', 'unsure', 'utteranceId'].sort()
     )
     const line = cloudLine(lineIdentityFromSpeech(speech()))
     const record = {
@@ -112,6 +112,32 @@ describe('transcript line identity (utteranceId and revision)', () => {
     expect(IncrementalMeetingRecordSchema.parse({ ...record, line: cloudLine() }).line).toEqual(cloudLine())
     expect(AppendMeetingJournalSchema.parse({ startedAt: 1_700_000_000_000, line }).line).toEqual(line)
     expect(AppendMeetingJournalSchema.safeParse({ startedAt: 1, line: { ...line, extra: 1 } }).success).toBe(false)
+  })
+
+  it('carries the "not sure" mark of a voice label through the line schema and the durable contracts', () => {
+    const line = {
+      ...cloudLine(lineIdentityFromSpeech(speech())),
+      speaker: 'them' as const,
+      name: 'Speaker 2',
+      unsure: true
+    }
+    expect(TranscriptLineSchema.parse(line).unsure).toBe(true)
+    expect(TranscriptLineSchema.safeParse({ ...line, unsure: 'yes' }).success).toBe(false)
+    expect(AppendMeetingJournalSchema.parse({ startedAt: 1_700_000_000_000, line }).line).toEqual(line)
+    const record = {
+      identity: {
+        kind: 'cloud',
+        captureId: CAPTURE,
+        captureGeneration: 7,
+        streamGeneration: 7,
+        track: 'microphone',
+        epoch: 2,
+        segmentIndex: 4
+      },
+      source: 'cloud-final',
+      line
+    }
+    expect(IncrementalMeetingRecordSchema.parse(record).line).toEqual(line)
   })
 
   it('maps delivered segments onto the ledger: replays are idempotent and a reconnect retires partials', () => {

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 
 vi.mock('electron')
+vi.mock('./on-device-intent', () => ({ onDeviceSendRefusal: () => null }))
 vi.mock('node:child_process', async (importOriginal) => ({
   ...(await importOriginal<typeof import('node:child_process')>()),
   spawn: vi.fn()

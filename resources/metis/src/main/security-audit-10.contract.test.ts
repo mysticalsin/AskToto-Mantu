@@ -385,11 +385,7 @@ describe('AUDIT-10 — outbound IPC caps sit in front of the network', () => {
 })
 
 describe('AUDIT-10 — remaining disk/network IPC is SSO-gated', () => {
-  it('localPrewarm, prewarmCapture, rendererCrash, and update channels require a session', () => {
-    const prewarm = sliceBetween('ipcMain.handle(IPC.localPrewarm', 'ipcMain.handle(IPC.captureScreen')
-    expect(prewarm).toMatch(/if \(!requireAuth\(\)\) return/)
-    expect(prewarm.indexOf('if (!requireAuth()) return')).toBeLessThan(prewarm.indexOf('LocalPrewarmPayloadSchema'))
-
+  it('prewarmCapture, rendererCrash, and update channels require a session', () => {
     const captureWarm = sliceBetween('ipcMain.handle(IPC.prewarmCapture', 'ipcMain.handle(IPC.screenContext')
     expect(captureWarm).toMatch(/if \(!requireAuth\(\)\) return/)
     expect(captureWarm.indexOf('if (!requireAuth()) return')).toBeLessThan(captureWarm.indexOf('prewarmCapture()'))
@@ -688,8 +684,13 @@ describe('AUDIT-10 extra — XSS / import / webhook', () => {
 
 describe('Q11 — account and credential hygiene in index.ts', () => {
   it('D9-1: pasting a non-empty Dust key takes the session off the OAuth refresh branch', () => {
-    const body = sliceBetween('ipcMain.handle(IPC.setApiKey', 'ipcMain.handle(IPC.restoreEmbeddedCloudflareKey')
-    expect(body).toMatch(/parsed\.provider === 'dust' && parsed\.key\.trim\(\)\)\s*retireDustOAuthSession\(\)/)
+    // The save handler lives in the company key IPC module.
+    const body = sliceBetween(
+      'ipcMain.handle(IPC.setApiKey',
+      'ipcMain.handle(IPC.restoreEmbeddedCloudflareKey',
+      ipcModuleSource('company-key-ipc')
+    )
+    expect(body).toMatch(/parsed\.provider === 'dust' && parsed\.key\.trim\(\)\)\s*deps\.retireDustOAuthSession\(\)/)
     expect(body.indexOf('setApiKey(parsed.provider, parsed.key)')).toBeLessThan(
       body.indexOf('retireDustOAuthSession()')
     )

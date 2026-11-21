@@ -330,6 +330,11 @@ function makeHarness() {
       authorizeSettingsStart: vi.fn(() => true)
     },
     listenOperatorGateNotice: vi.fn(() => null),
+    captureWaitsForConsent: () => false,
+    settingsLiveRef: { current: null },
+    consentAckRef: { current: false },
+    consentReleaseRef: { current: null },
+    setConsentRequested: vi.fn(),
     nextMeetingStart: (current: number) => current + 1,
     freshMeetingPauseClock: () => 0,
     resolveListenEngine: () => 'synthetic-engine',
@@ -339,6 +344,7 @@ function makeHarness() {
     retiringMeeting,
     window: { toto: { resetAskContext: vi.fn(() => Promise.resolve()) } }
   })
+  context.readRenderSettings = () => context.settings
   context.readySpeculative = callback<() => unknown>('readySpeculative', context)
   const tryAdoptSpeculative = callback<() => boolean>('tryAdoptSpeculative', context)
   context.tryAdoptSpeculative = tryAdoptSpeculative

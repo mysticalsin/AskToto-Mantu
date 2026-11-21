@@ -18,6 +18,7 @@ import {
   type HomeRow,
   type HomeSections
 } from './home-model'
+import { visualStateClass } from '../lib/visual-state'
 
 /**
  * The Home window (G51): role state cues across the top, the person's assistants and conversations on the left, the
@@ -157,7 +158,7 @@ function ConversationList({
 }): JSX.Element {
   const rows = rowsInOrder(sections)
   if (rows.length === 0) {
-    return <p className="home-empty">No conversations yet. Ask Métis from the bar and they appear here.</p>
+    return <p className={`home-empty ${visualStateClass.empty}`}>No conversations yet.</p>
   }
   const selectedIndex = rows.findIndex((r) => r.selected)
   const focusIndex = selectedIndex >= 0 ? selectedIndex : 0
@@ -211,7 +212,7 @@ function SearchResults({ state, handlers }: { state: HomeState; handlers: HomeHa
     const assistantId = names.get(conversationId)
     return state.snapshot?.assistants.find((a) => a.assistantId === assistantId)?.name ?? 'Conversation'
   }
-  if (hits.length === 0) return <p className="home-empty">No matches.</p>
+  if (hits.length === 0) return <p className={`home-empty ${visualStateClass.empty}`}>No matches.</p>
   return (
     <ul className="home-list" aria-label="Search results">
       {hits.map((hit) => (
@@ -303,7 +304,9 @@ function Detail({
           Load Earlier Messages
         </button>
       ) : null}
-      {history?.failed ? <p className="home-empty">Métis couldn't read this conversation. Try again.</p> : null}
+      {history?.failed ? (
+        <p className={`home-empty ${visualStateClass.error}`}>Métis couldn't read this conversation. Try again.</p>
+      ) : null}
       <ol className="home-turns" aria-label="Messages" aria-busy={history?.loading || undefined} ref={turnsRef}>
         {(history?.turns ?? []).map((turn) => (
           <li key={turn.id} className={`home-turn home-turn--${turn.role}`}>
@@ -317,12 +320,14 @@ function Detail({
 }
 
 function StatusPanel({ state, handlers }: { state: HomeState; handlers: HomeHandlers }): JSX.Element {
-  if (state.status === 'loading') return <p className="home-empty">Loading…</p>
+  if (state.status === 'loading') return <p className={`home-empty ${visualStateClass.loading}`}>Loading…</p>
   if (state.status === 'signed-out') {
-    return <p className="home-empty">Sign in to Métis from the bar to see your conversations.</p>
+    return (
+      <p className={`home-empty ${visualStateClass.empty}`}>Sign in to Métis from the bar to see your conversations.</p>
+    )
   }
   return (
-    <div className="home-empty">
+    <div className={`home-empty ${visualStateClass.error}`}>
       <p>Métis can't read your conversations right now.</p>
       <button type="button" className="home-button" onClick={handlers.retry}>
         Try Again

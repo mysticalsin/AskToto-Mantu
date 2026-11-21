@@ -551,23 +551,23 @@ describe('store', () => {
       const s = b.toString('utf8')
       return s.startsWith('B64:') ? Buffer.from(s.slice(4), 'base64').toString('utf8') : s
     })
-    const prev = process.env.MINIMAX_API_KEY
-    delete process.env.MINIMAX_API_KEY
+    const prev = process.env.DUST_API_KEY
+    delete process.env.DUST_API_KEY
     try {
-      const keyFile = join(userData, 'key-minimax.bin')
+      const keyFile = join(userData, 'key-dust.bin')
       writeFileSync(keyFile, Buffer.from('plain:sk-legacy-0001'))
 
       // First read returns the plaintext...
-      expect(getApiKey('minimax')).toBe('sk-legacy-0001')
+      expect(getApiKey('dust')).toBe('sk-legacy-0001')
       // ...and the file on disk is no longer the legacy plaintext marker, nor readable plaintext.
       const after = readFileSync(keyFile)
       expect(after.subarray(0, 6).toString('utf8')).not.toBe('plain:')
       expect(after.toString('utf8')).not.toContain('sk-legacy-0001')
       // Subsequent reads still return the same key (now via the decrypt path) — idempotent.
-      expect(getApiKey('minimax')).toBe('sk-legacy-0001')
+      expect(getApiKey('dust')).toBe('sk-legacy-0001')
     } finally {
-      if (prev === undefined) delete process.env.MINIMAX_API_KEY
-      else process.env.MINIMAX_API_KEY = prev
+      if (prev === undefined) delete process.env.DUST_API_KEY
+      else process.env.DUST_API_KEY = prev
     }
   })
 
@@ -603,14 +603,23 @@ describe('store', () => {
   })
 
   describe('RAM-aware fresh ASR default', () => {
-    it('selects Whisper for a fresh 16 GiB profile without writing settings and memoizes the hardware read', () => {
+    it('keeps a fresh verified lean package on Parakeet even at 16 GiB', async () => {
+      await configureFreshLeanSpeechDefaults('lean', verifiedLeanPackage())
+
+      expect(getSettings().asrEngine).toBe('parakeet')
+      const completed = setSettings({ onboardingDone: true, onboardingDoneAt: 123 })
+      expect(completed.asrEngine).toBe('parakeet')
+      expect(readPersisted(join(userData, 'settings.json')).asrEngine).toBeUndefined()
+    })
+
+    it('selects Parakeet for a fresh 16 GiB profile without writing settings and memoizes the hardware read', () => {
       const settingsFile = join(userData, 'settings.json')
 
-      expect(getSettings().asrEngine).toBe('whisper')
+      expect(getSettings().asrEngine).toBe('parakeet')
       expect(existsSync(settingsFile)).toBe(false)
       hardware.totalmem.mockReturnValue(4 * 1024 ** 3)
       resetSettingsCacheForTests()
-      expect(getSettings().asrEngine).toBe('whisper')
+      expect(getSettings().asrEngine).toBe('parakeet')
       expect(hardware.totalmem).toHaveBeenCalledTimes(1)
       expect(existsSync(settingsFile)).toBe(false)
     })
@@ -648,17 +657,16 @@ describe('store', () => {
       expect(getSettings().asrEngine).toBe('apple')
     })
 
-    it('persists the derived Whisper choice when a fresh setup completes', () => {
-      expect(getSettings().asrEngine).toBe('whisper')
+    it('keeps a fresh 16 GiB completion on Parakeet without writing an engine over the fallback', () => {
+      expect(getSettings().asrEngine).toBe('parakeet')
       expect(existsSync(join(userData, 'settings.json'))).toBe(false)
 
       const completed = setSettings({ onboardingDone: true, onboardingDoneAt: 123 })
 
-      expect(completed.asrEngine).toBe('whisper')
-      expect(readPersisted(join(userData, 'settings.json'))).toMatchObject({
+      expect(completed.asrEngine).toBe('parakeet')
+      expect(readPersisted(join(userData, 'settings.json'))).toEqual({
         onboardingDone: true,
-        onboardingDoneAt: 123,
-        asrEngine: 'whisper'
+        onboardingDoneAt: 123
       })
     })
 
@@ -673,7 +681,7 @@ describe('store', () => {
     it('does not persist a derived engine on unrelated writes while setup is incomplete', () => {
       const saved = setSettings({ temperature: 0.42 })
 
-      expect(saved.asrEngine).toBe('whisper')
+      expect(saved.asrEngine).toBe('parakeet')
       expect(readPersisted(join(userData, 'settings.json'))).toEqual({ temperature: 0.42 })
     })
 
@@ -1085,12 +1093,13 @@ describe('store', () => {
       expect(result.error).toBe('Cloudflare needs your Worker URL in Advanced settings first.')
     })
 
-    it('stores the METIS_PROXY_KEY through the same encrypted path as every other provider key', async () => {
-      // The per-user proxy key is a credential, so it must never land in settings.json next to the URL.
-      setApiKey('cloudflare', 'operator-issued-proxy-secret')
+    it('stores a provider key through the encrypted path, never in settings.json next to the URL', async () => {
+      // A key is a credential, so it must never land in settings.json beside the endpoint. Dust stands in:
+      // it is the only provider key the company app still reads back.
+      setApiKey('dust', 'operator-issued-proxy-secret')
       setSettings({ cloudflareBaseUrl: 'https://metis-ai.example.workers.dev/v1' })
 
-      expect(getApiKey('cloudflare')).toBe('operator-issued-proxy-secret')
+      expect(getApiKey('dust')).toBe('operator-issued-proxy-secret')
       const persisted = readPersisted(join(userData, 'settings.json'))
       expect(JSON.stringify(persisted)).not.toContain('operator-issued-proxy-secret')
       // The endpoint itself is not a secret and does belong in settings.
@@ -1198,16 +1207,16 @@ describe('store', () => {
   // test a freshly pasted key, never the one actually in use.
   describe('testApiKey falls back to the stored key when none is passed (MQA-060)', () => {
     it('tests the saved key on an empty argument instead of returning "No API key provided"', async () => {
-      setApiKey('openai', 'sk-stored-openai-key')
-      // A dummy allowlist-free env: the network call would run, so pin the allowlist to include openai and
+      setApiKey('dust', 'sk-stored-dust-key')
+      // A dummy allowlist-free env: the network call would run, so pin the allowlist to exclude dust and
       // assert we got PAST the empty-key floor (the org gate / network is what runs next, not the floor).
       const managed = join(userData, 'managed-config.json')
-      writeFileSync(managed, JSON.stringify({ allowedProviders: ['dust'] }), 'utf8') // excludes openai
-      const result = await testApiKey('openai', '   ') // empty/whitespace → should use the stored key
+      writeFileSync(managed, JSON.stringify({ allowedProviders: ['openai'] }), 'utf8') // excludes dust
+      const result = await testApiKey('dust', '   ') // empty/whitespace → should use the stored key
 
       // It reached the allowlist gate (proving the stored key was picked up), not the empty-key floor.
       expect(result.error).not.toBe('No API key provided.')
-      expect(result.error).toBe("GPT · OpenAI is not on your organization's approved provider list.")
+      expect(result.error).toBe("Dust · your agents is not on your organization's approved provider list.")
     })
 
     it('still returns the no-key error when the box is empty AND nothing is stored', async () => {

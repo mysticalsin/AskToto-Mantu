@@ -20,12 +20,9 @@ evidence using the [DPIA](dpia.md) and [recording policy](recording-policy.md).
 
 ## Local-model alternative to assess
 
-The Qwen3.5 0.8B default is bundled with its GGUF/projector pair (763,759,712 bytes).
-Optional Qwen3.5 4B requires explicit selection and a first-use download (3,584,533,344 bytes)
-into the profile. Local AI is off by default and existing selections are preserved; hardware capacity
-does not automatically select a larger model. Model downloads use commit-pinned upstream revisions
-and byte-size/SHA-256 checks to validate the payload. The compact default is available offline on supported hardware; optional
-4B offline use requires pre-placing verified files. A corrupt packaged default requires installer repair.
+Local AI is removed from the product, so an on-device language model is not an available alternative to
+assess. The installer carries no language model, no model runtime and no model licence payload, and no model is
+downloaded into the profile. Speech recognition still runs on device from installer-owned assets.
 These source contracts do not qualify any historical release bytes or rewritten source.
 
 ## Decision to record privately

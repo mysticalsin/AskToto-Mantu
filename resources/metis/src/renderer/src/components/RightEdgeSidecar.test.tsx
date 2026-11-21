@@ -370,7 +370,7 @@ describe('right-edge dock', () => {
     expect(e2eSmoke).toContain('right-edge Hide control parks the dock and keeps the draft')
   })
 
-  it('keeps Spotlight Ref discoverable without claiming Dust is connected', () => {
+  it('keeps Find similar past deals off the coach-only edge', () => {
     const markup = renderToStaticMarkup(
       <RightEdgeSidecar
         open

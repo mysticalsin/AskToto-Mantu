@@ -62,7 +62,7 @@ describe('audio import progress presentation', () => {
     it('treats decoding with no percent yet as an indeterminate engine warm-up', () => {
       expect(describeImportProgress({ state: 'decoding', cursor: 0, totalChunks: 0, pct: null })).toEqual({
         active: true,
-        detail: 'Loading the transcription engine. This can take a moment.',
+        detail: 'Preparing on-device engine',
         label: 'Preparing on-device engine…',
         percent: null,
         valueText: 'Preparing on-device engine',
@@ -76,7 +76,7 @@ describe('audio import progress presentation', () => {
     it('treats a literal 0% during decoding as the same warm-up state, not a dead determinate bar', () => {
       expect(describeImportProgress({ state: 'decoding', cursor: 0, totalChunks: 0, pct: 0 })).toEqual({
         active: true,
-        detail: 'Loading the transcription engine. This can take a moment.',
+        detail: 'Preparing on-device engine',
         label: 'Preparing on-device engine…',
         percent: null,
         valueText: 'Preparing on-device engine',
@@ -87,7 +87,7 @@ describe('audio import progress presentation', () => {
     it('treats a literal 0% right as transcribing begins as warm-up too', () => {
       expect(describeImportProgress({ state: 'transcribing', cursor: 0, totalChunks: 0, pct: 0 })).toEqual({
         active: true,
-        detail: 'Loading the transcription engine. This can take a moment.',
+        detail: 'Preparing on-device engine',
         label: 'Preparing on-device engine…',
         percent: null,
         valueText: 'Preparing on-device engine',
@@ -97,6 +97,25 @@ describe('audio import progress presentation', () => {
   })
 
   describe('phase 2: transcribing — a determinate 0–100% bar with one progress text', () => {
+    it('switches to the unchanged percent copy at the first real checkpoint', () => {
+      expect(describeImportProgress({ state: 'decoding', cursor: 0, totalChunks: 0, pct: 1 })).toEqual({
+        active: true,
+        detail: '1% transcribed · preparing the next audio segment',
+        label: 'Decoding audio',
+        percent: 1,
+        valueText: '1% transcribed',
+        pulseAtFull: false
+      })
+      expect(describeImportProgress({ state: 'transcribing', cursor: 0, totalChunks: 0, pct: 1 })).toEqual({
+        active: true,
+        detail: '1% transcribed',
+        label: 'Transcribing audio',
+        percent: 1,
+        valueText: '1% transcribed',
+        pulseAtFull: false
+      })
+    })
+
     it('shows the backend-reported transcription percentage and active chunk, without repeating the percent in the header label', () => {
       expect(
         describeImportProgress({

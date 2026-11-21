@@ -45,5 +45,8 @@
   },
   "javascript": {
     "formatter": { "quoteStyle": "single", "semicolons": "asNeeded", "trailingCommas": "none" }
+  },
+  "css": {
+    "parser": { "tailwindDirectives": true }
   }
 }

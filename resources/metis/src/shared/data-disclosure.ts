@@ -9,6 +9,7 @@ import { z } from 'zod'
 import { ROUTER_CAPABILITIES } from './capability-router'
 import { SpeechEngineIdSchema } from './contracts/capability'
 import { PrivacyClassSchema } from './contracts/privacy-class'
+import { COACH_CONSENT_RETENTION_DAYS } from './live-coach/consent'
 import { OPERATOR_REPORTING_DETAIL, OPERATOR_REPORTING_DISCLOSURE } from './operator'
 
 export const LEAVES_DEVICE = ['never', 'on-your-action', 'when-you-turn-it-on', 'synced-by-your-cloud-folder'] as const
@@ -120,7 +121,7 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     privacyClass: 'P2',
     leavesDevice: 'on-your-action',
     leavesDeviceDetail:
-      "Parakeet and Whisper run on this Mac. A cloud engine (Deepgram, Cloudflare, Soniox, or the Operator speech relay to a nova-3 engine) gets audio only after you accept its prompt. Apple speech uses macOS speech. When cloud speech isn't available and the on-device backup is ready, the meeting continues on this computer.",
+      "The speech model runs on this device. A cloud engine (Deepgram, Cloudflare, Soniox, or the Operator speech relay to a nova-3 engine) gets audio only after you accept its prompt. Apple speech uses the OS. When cloud speech isn't available and the on-device backup is ready, the meeting continues on this computer.",
     retention:
       'Operator relay: the Operator stores session metadata, not audio or text. Any cloud engine: kept by that provider under its own terms.',
     howToDelete:
@@ -176,7 +177,8 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     leavesDeviceDetail: '',
     retention: NOT_YET_STATED,
     howToDelete: 'Erase in Settings › Meetings › Your data deletes the voice signatures with the rest of your data.',
-    userDataEntries: ['voiceprints.bin', 'voiceprints.json'],
+    userDataEntries: ['voiceprints.bin', 'voiceprints.json', 'voiceprint-meetings.bin'],
+    // The voice prints kept from recent meetings (14 days, at most 20 meetings) sit beside the voiceprint store.
     evidence: ['src/main/speaker-id']
   },
   {
@@ -222,6 +224,34 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
       'Archive the assistant to stop using it. Erase in Settings › Meetings › Your data removes the assistants file.',
     userDataEntries: ['assistants'],
     evidence: ['src/main/lifecycle/assistants-wiring']
+  },
+  {
+    id: 'live-coach-consent',
+    kind: 'personal',
+    title: 'Live coach consent',
+    reads: 'Whether you accepted or refused the live coach for each meeting.',
+    storedAt: 'Métis app data on this Mac, sealed, one file for each signed-in owner.',
+    privacyClass: 'P2',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: `Each answer is kept for ${COACH_CONSENT_RETENTION_DAYS} days, then removed.`,
+    howToDelete: 'Erase in Settings › Meetings › Your data removes it together with the rest of your data.',
+    userDataEntries: ['live-coach'],
+    evidence: ['src/main/features/live-coach/consent-store']
+  },
+  {
+    id: 'live-coach-brief',
+    kind: 'personal',
+    title: 'Live coach pre-call brief',
+    reads: 'The last brief built for your next meetings: facts from your own meeting notes, each with its source.',
+    storedAt: 'Métis app data on this Mac, sealed, one file for each signed-in owner.',
+    privacyClass: 'P2',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'A brief is shown again for one minute at most; older ones are rebuilt. Removal: not yet stated.',
+    howToDelete: 'Erase in Settings › Meetings › Your data removes it together with the rest of your data.',
+    userDataEntries: ['live-coach-brief'],
+    evidence: ['src/main/features/live-coach/brief-cache-store']
   },
   {
     id: 'onboarding-interview',
@@ -457,7 +487,7 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
   {
     id: 'sign-in-and-keys',
     kind: 'secret',
-    title: 'Sign-in and keys',
+    title: 'Your sign-in, license and service keys',
     reads: 'Your sign-in session, license and the keys Métis uses to reach services.',
     storedAt: 'Métis app data on this Mac; the sign-in session is encrypted.',
     privacyClass: 'P4',
@@ -471,7 +501,6 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
       'auth-lkg-config.json',
       'auth-configured.flag',
       'license-cache.bin',
-      '.cloudflare-key-seeded',
       'machine-id.txt',
       'identity',
       'identity.json'
@@ -514,6 +543,20 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     evidence: ['src/main/lifecycle/startup-reason']
   },
   {
+    id: 'cloudflare-seed-marker',
+    kind: 'app-component',
+    title: 'Company key seed marker',
+    reads: 'Nothing personal: an empty marker that a one-time company key seed already ran for this profile.',
+    storedAt: ON_THIS_MAC,
+    privacyClass: 'P0',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'Until you reset Métis or delete Métis app data.',
+    howToDelete: 'Delete Métis app data.',
+    userDataEntries: ['.cloudflare-key-seeded'],
+    evidence: ['src/main/embedded-cloudflare-key']
+  },
+  {
     id: 'app-components',
     kind: 'app-component',
     title: 'Speech and AI models',
@@ -542,7 +585,6 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
       'src/main/features/components/speech-pack/auto-backup',
       'src/main/features/components/speech-pack/speech-backup-state',
       'src/main/asr-model-download',
-      'src/main/llm/local-models',
       'src/main/managed-node',
       'src/main/cli-installer',
       'src/main/infra/process/registry'

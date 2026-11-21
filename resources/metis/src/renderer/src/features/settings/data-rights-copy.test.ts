@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { DATA_STORES } from '@shared/data-store-inventory'
 import type { ErasureReceipt, PreviewResult } from '@shared/data-rights'
-import { erasureConfirmation, exceptionText, receiptSummary, refusalText } from './data-rights-copy'
+import {
+  erasureConfirmation,
+  exceptionText,
+  receiptSummary,
+  refusalText,
+  signedOutEraseAudit,
+  signedOutEraseConfirmation
+} from './data-rights-copy'
 
 const preview = (meetings?: number): Extract<PreviewResult, { ok: true }> => ({
   ok: true,
@@ -59,5 +66,45 @@ describe('data rights copy (G82)', () => {
   it('refusals are plain and carry no detail', () => {
     expect(refusalText('meeting-recording')).toContain('Stop the meeting')
     expect(refusalText('anything-else')).toBe("Couldn't do that. Try again.")
+  })
+
+  it('the signed-out sheet asks in the present, and the result after a cancelled attempt is past tense', () => {
+    const sheet = signedOutEraseConfirmation()
+    const result = signedOutEraseAudit().summary
+    expect(sheet).toEqual({
+      title: 'Sign in to erase?',
+      message:
+        "Nothing will be erased while you're signed out. Meetings, notes, memory, assistants and caches on this device stay until you sign in. Records your organisation keeps are handled by your organisation, not by this erase.",
+      confirmLabel: 'Sign in'
+    })
+    expect(sheet.destructive).toBeUndefined()
+    expect(sheet.message).not.toMatch(/was erased|were not removed/)
+    expect(sheet.message).not.toContain('keeps, stay until you sign in')
+    expect(result).toBe(
+      'Nothing was erased. Meetings, notes, memory, assistants and caches on this device stayed. Records your organisation keeps are handled by your organisation, not by this erase.'
+    )
+    expect(result).not.toContain('keeps, stayed')
+    expect(result).not.toBe(sheet.message)
+    expect(refusalText('signed-out')).toBe(
+      'Sign in to erase your data. Erasing is tied to your account so only you can do it.'
+    )
+    expect(refusalText('signed-out')).not.toContain('Nothing was erased')
+    expect(sheet.message + result).not.toContain('\u2014')
+    expect(sheet.message + result).not.toContain('\u2013')
+  })
+
+  it('organisation records are external, and the signed-out copy does not promise this erase handles them', () => {
+    const org = DATA_STORES.find((entry) => entry.id === 'operator-records')
+    expect(org).toMatchObject({ erase: 'external', reason: 'operator-endpoint-missing' })
+    const audit = signedOutEraseAudit()
+    const line = audit.lines.find((item) => item.what === 'Records your organisation keeps')
+    expect(line).toMatchObject({
+      outcome: 'external',
+      why: 'Your organisation handles these. This erase does not.'
+    })
+    expect(line?.why).not.toMatch(/sign in/i)
+    const text = `${signedOutEraseConfirmation().message} ${audit.summary}`
+    expect(text).toContain('handled by your organisation, not by this erase')
+    expect(exceptionText(org?.reason ?? '')).toContain('organisation')
   })
 })

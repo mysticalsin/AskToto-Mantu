@@ -8,7 +8,7 @@ Three modes in Settings (persist, no reinstall). Default on a fresh install is *
 
 1. **hide** (default). Fully hidden until the pointer approaches the **top edge** of the display (left, camera, or right), then reveal down. Leave that strip hides. Do not hunt tray Show/Hide. Windows: top edge of the display, **no fake notch**.
 2. **island**. The always-visible peek capsule (may sit in the island / notch). Hover the same top edge expands down. Leave that strip returns to the peek. Island must never minimize to a second disk.
-3. **bar**. Classic bar. Always visible. Idle rest is the **full bar plus a clickable Jarvis circle** (visible 41×41, tonys-jarvis particle orb, never a gray box, never CSS rings). The only layout that can collapse to that same circle. Hide and Island must never grow a minimize-to-circle control, and any minimize call while those layouts are active is a no-op (do not jump Hide → Bar). The circle is invisible whenever the bar is invisible. Contract: `docs/design/BAR-PILL.md`. Settings Appearance Bar rest: Full bar (default) or Circle (Jarvis particle). Persist may still say `obsidian`. Never label it Obsidian. That key never changes Hide or Island.
+3. **bar**. Classic bar. Always visible. Idle rest is the **full bar plus a clickable Jarvis circle** (visible 41×41, tonys-jarvis particle orb, never a gray box, never CSS rings). The only layout that can collapse to that same circle. Hide and Island must never grow a minimize-to-circle control, and any minimize call while those layouts are active is a no-op (do not jump Hide → Bar). The circle is invisible whenever the bar is invisible. Contract: `docs/design/BAR-PILL.md`. Settings Appearance Minimized bar look: Full bar (default) or Circle (Sparkle). Persist may still say `obsidian`. Never label it Obsidian. That key never changes Hide or Island.
 
 ### Bar sphere (thinking-orb, Bar only)
 
@@ -200,6 +200,81 @@ Home is the one window that composes the person's assistants, conversations and 
 - **Motion.** One 180 ms settle when a conversation opens (opacity and a 4 px rise, `--ease-spring`). Off under Reduce Motion.
 - **Honesty.** Opening a conversation in Home marks it read through its newest reply; following a selection made elsewhere does not. A source Home cannot read is said plainly (sign in, try again), never shown as empty.
 
+## Live coach
+
+Short private cues while the user records a call. The engine is pure and reads the transcript lines the overlay already holds; `src/shared/live-coach/copy.ts` is the single source of every string below.
+
+- **Placement.** Right-edge presentation: a dock panel on the right edge with the cue card, the next question and the follow-ups line. Top presentation: a one-line strip at the top, the chip and the line to say, that expands the same panel below it (`aria-expanded`); Used it and Skip appear once it is expanded. Both live inside the overlay window, so they follow Hide from screen capture. No new window, no new view.
+- **Consent.** Once per meeting, before anything else, the panel asks one question with two buttons, Accept and Refuse. They are the same element with the same classes and size, and neither is primary. While the question shows, nothing else renders and the coach does nothing: no tick, no cue, no model check. Refuse keeps the coach silent for that meeting; the next meeting asks again. Main enforces it, so a model check without a recorded Accept answers unavailable. The wording is a placeholder until the owner approves the legal text.
+- **Simplicity.** The checklist, the stage, the talk ratio and the captured items are never shown during a call. They pick the next line and feed the scorecard.
+- **One cue.** At most one cue card is visible: a chip, the line to say in quotes, and a short why. It lives 20 s, or until Used it or Skip. The gap between two cues depends on the level: Strict 10 s, Standard 30 s, Gentle 60 s. No level goes under 5 s or over 60 s, and a visible cue gives way when the next one is due. The model check runs every 5 s (Strict), 10 s (Standard) or 15 s (Gentle), never while the previous check is still running. Two Skips on one cue type mute that type for the meeting.
+- **Next question.** One fixed question for the first item the coach has checked and found still open, never an item it could not check and never the one the visible cue already asks. It shows under Then ask, or under Next question when no cue is visible.
+- **Follow-ups.** When a commitment was captured, a quiet line says how many are saved for after the call.
+- **States.** On, paused (transcript unavailable), paused (quiet), paused (user), off (setting or organisation). Each state has words and an icon, never colour alone. Pausing keeps what the coach has noted.
+- **Quiet.** Cues are allowed during a call. They are held when Quiet mode is Always, when a readable screen share is active, or when text Focus is on.
+- **Keyboard.** Card buttons are real buttons. Enter on the focused card means Used it, Escape means Skip. Nothing in the coach is modal and nothing takes focus on its own.
+- **Motion.** Reduced motion: no slide, fade only, and the 20 s progress hairline is static.
+- **Privacy line.** The panel says it is private while content protection is on, and warns (with a Hide it button) while it is off.
+- **Pre-call brief.** Before a call (never during one, never while stopping), in the same right-edge slot: a small Pre-call brief button that opens on a click, or by itself ten minutes before the next meeting. It lists the last meeting, what you promised, what they promised, the people and their roles, the concerns they raised, and up to five questions. Every line ends with `[meeting, date]`, and the card says when it was last refreshed (Refresh rebuilds it). It is built from the owner's own meeting notes with no model. Confidential meetings never appear, and a meeting the calendar marks private or confidential gets no brief. Nothing from document grants or the screen is used. Recent company news is a later round.
+
+Copy, English in this release:
+
+| Key | Text |
+|---|---|
+| Chips | Hand over (pace) / Keep it short (clarity) / Pin a date (commitment) / Go deeper (discovery) / Wrap up (close) |
+| Cue, pace, monologue | Say: What does that look like on your side? Why: You have talked for {n} min. |
+| Cue, pace, share | Say: What is your take on this? Why: You are doing most of the talking. |
+| Cue, clarity, long | Say: Let me put that more simply. Why: That question ran long. |
+| Cue, clarity, check | Say: What is your first reaction? Why: A short question lands better than asking if it was clear. |
+| Cue, commitment, you | Say: When do you need that from me? Why: You promised: {text} |
+| Cue, commitment, them | Say: When could you get that to me? Why: They promised: {text} |
+| Cue, close, timed | Say: Before we wrap up, who does what, and by when? Why: Five minutes left, no next step yet. |
+| Cue, close, untimed | Say: Before we wrap up, who does what, and by when? Why: The call is wrapping up, no next step yet. |
+| Question, context | Tell me about your team and what you do day to day. (Why: Their context has not come up yet.) |
+| Question, pain | What is the hardest part of this today? (Why: No pain point yet.) |
+| Question, impact | How many hours a week does this take? (Why: No number yet.) |
+| Question, tools | Which tools do you use for this today? (Why: Their current tools have not come up yet.) |
+| Question, stakeholders | Who else is involved in this decision? (Why: Nobody else has been named yet.) |
+| Question, timeline | When do you need this in place? (Why: No date yet.) |
+| Question, next step | What should we each do next, and by when? (Why: No next step yet.) |
+| Card buttons | Used it / Skip |
+| Question labels | Then ask (a cue is visible) / Next question (no cue) |
+| Follow-ups | {n} follow-ups saved for after the call / 1 follow-up saved for after the call |
+| Idle | Listening. I will speak up only when it helps. |
+| Paused, transcript | Coach paused: transcript unavailable. Cues come back when the transcript does. |
+| Paused, quiet | Cues are held while Quiet mode is on. |
+| Paused, user | Cues paused. (button: Resume) |
+| Consent (placeholder) | Use the live coach for this meeting? (buttons: Accept / Refuse) |
+| Pause control | Pause cues |
+| Model off | AI checks are off right now. Pace and clarity cues still work. |
+| Lock | Only you can see this. |
+| Unprotected | Others can see this if you share your screen. (button: Hide it) |
+| Organisation off | Your organisation has turned coaching off. |
+| Strip | The chip and the line to say, or the idle line (button: Open coach / Close coach) |
+| Settings title | Live coach |
+| Settings description | Short private cues while you record a call, one at a time. Short parts of the transcript go to your company AI to check things off. Nothing is shown to other people on the call. |
+| Settings toggle | Live coach |
+| Settings intensity label | How often |
+| Gentle | Gentle: a tip about every minute |
+| Standard | Standard: a tip about every 30 seconds |
+| Strict | Strict: a tip about every 10 seconds |
+| Brief | Before the call / Pre-call brief / Close brief / Refresh / Reading your notes. / Last refreshed {time} |
+| Brief sections | Last meeting / You promised / They promised / People / Concerns they raised / Questions to ask |
+| Brief empty | Nothing on file for this meeting yet. |
+| Brief unavailable | The brief is not available right now. |
+| Scorecard title | Call scorecard |
+| Scorecard dimensions | Framing / Discovery depth / Impact quantified / Listening / Stakeholder map / Next steps |
+| Scorecard levels | Strong / OK / Work on this / Not enough evidence |
+| Tip heading | One thing to try next time |
+| Actions heading | Commitments |
+| Action buttons | Draft email / Copy Teams message / Save as action / Copy for agenda (Copy email when Outlook cannot draft) |
+| Actions note | Nothing is sent until you click. |
+| Action done | Draft created in Outlook. / Copied. / Saved to actions. |
+| Action failed | That did not work. Try again. |
+| Scorecard row | Label, level as text and icon, the quote, and a time button (mm:ss) that jumps to the line. A row with no evidence says Not enough evidence and shows no quote. |
+
+The say line is set in the serif face, italic, 16 px, between typographic quotes. The chip is a small pill, and the why is 12 px in the secondary ink.
+
 ## Copy
 
 Métis voice. Do not clone Vibe Island strings.
@@ -207,3 +282,27 @@ Métis voice. Do not clone Vibe Island strings.
 ## Operator
 
 Cloudflare Access packed ops console plus client prompt cache: `docs/design/OPERATOR.md`. Map geo is `request.cf` only. Not overlay chrome. Not the Fly license-server.
+
+## Auto record (MAS)
+
+Métis starts recording by itself when a timed calendar meeting begins. It is off by default, for new and existing installs, and the owner turns it on in Settings > Calendar > Notifications.
+
+- **Setting row.** Label "Auto record meetings". Description "Start recording when a calendar meeting begins. Needs a connected Microsoft account."
+- **Trigger.** A calendar event with attendees or a join link, from 5 seconds before its start to 5 minutes after. All-day events never start it. It never starts while a recording or a dictation is running, and a meeting the owner stopped is not restarted.
+- **5 s to cancel.** Every automatic start is announced first, on a surface Métis controls: the overlay is revealed without taking focus and shows "Recording starts in N s" and the meeting subject, with a Cancel button. The subject is shown only while Hide from screen capture (content protection) is on and nothing is shared; otherwise the overlay leaves it out. The OS notification ("Recording starts in 5 s" with no subject; a Cancel button on macOS, "Click to cancel." elsewhere) is a second channel only: it can be off, or hidden by Focus or Do Not Disturb, so it never counts. The recording starts when the 5 s run out, and only if the overlay confirmed within 1 s that it rendered the countdown. The overlay confirms only while its window is visible (a locked screen or a reveal still pending gives no confirmation), and main only counts a countdown whose window it sees visible after the reveal. The end time shown comes from main, not from the overlay's own clock. If Settings is open the countdown shows on it and Settings stays open. Without a confirmation nothing starts, a warning is logged, the meeting is not marked handled (the next poll offers it again while it is inside its 5 minute window) and one quiet notice says "Métis did not record this meeting" (no subject). The meeting is offered once more, after 10 seconds or on the next poll; a second miss marks it handled without another notice. A seat with no keyboard or mouse input for 2 minutes (owner decision) counts as unattended like a locked screen, because a display that powered off without locking still looks visible to the window: no countdown starts for it (the meeting stays eligible), and a countdown ends as a Cancel if the idle time crosses 2 minutes during it. The overlay expands from the pill for a countdown. If the overlay reloads or crashes after confirming, the countdown ends the same way and nothing starts. Cancel (overlay or notification) starts nothing and the meeting counts as handled, so it is not offered again. A manual start, turning Auto record off, signing out, or the countdown running out also ends it, and the OS notification is closed with it, so no stale notice stays in the notification list. Cancel pressed after the 5 s stops that meeting's recording, including a Cancel on the overlay that reaches main just after the 5 s ran out: main keeps the countdown that just ended for 15 seconds, or until the next countdown, and routes that Cancel to it. The record shortcut pressed while an auto start is still coming up is also a Cancel. If the owner signed out, or the meeting is out of its start window when the 5 s end, nothing starts. OS notifications never carry the meeting subject, because screen-share detection is not wired: the countdown notice, the started notice ("Métis started recording", with a Stop button on macOS only) and the not-shown notice are neutral.
+- **Needs Microsoft.** While Microsoft is not connected, the Meeting alerts and Auto record switches are disabled and show off, whatever is stored. Each row has its own line "Works once Microsoft is connected." (the row's switch points to it by aria-describedby, and the line is focusable text, so the keyboard and a screen reader reach it although the disabled switch is skipped), and one "Connect Microsoft" button sits with the Auto record line. After connecting, each switch shows its stored value (Meeting alerts defaults on, Auto record off), so Meeting alerts turns on by itself if it was never switched off. The Microsoft section shows only "Connect Microsoft" when the app IDs are managed or already set; otherwise the ID fields sit under an "IT setup" disclosure, collapsed by default. This section says "Connect Microsoft" everywhere (never sign in). On a device with no IT configuration a failed Connect Microsoft says one thing: it needs the organization's app IDs, to enter them under IT setup or to ask IT to deploy the Métis configuration.
+- **Never silent.** The same start path as the record shortcut runs, so the consent reminder, the recording dot and the tray show it. One notification follows: title "Métis started recording", body "<meeting subject>. Click to open Métis.", with a Stop button on macOS and Windows. While the screen is being shared the body leaves out the meeting subject.
+- **No permission.** If microphone access (or screen access when system audio is on) is missing, nothing starts. One notification per app run: title "Métis could not auto record", body "Allow microphone access in System Settings to record meetings automatically." (Windows Settings on Windows.)
+- **Confirmed, not assumed.** The notification appears only once the recording is active. Until then a start is pending: no second auto start runs and a record shortcut toggle cancels it (it is not a second start and it is not swallowed). A start from the record button or a manual shortcut is also latched, from the click or the shortcut until the recording is active, so the auto path never stops a session the owner is starting. A start that is not active after 15 seconds is dropped with a warning and no notification. It is retried once while the meeting is still inside its 5 minute window, unless the shortcut already reached the window or the renderer's own start is under way (it may only be slow); the retry goes through a fresh 5 s countdown, never straight to a start. A slow start that becomes active after the 15 seconds still gets the started notice with Stop, and a late Cancel applies to it. A meeting the auto record path did not take (a countdown or start already running, a dictation, a missing permission) is offered again on the next poll while it is inside its 5 minute window. The Stop button ends only the recording that meeting started; after the owner stops it, or starts another one, it does nothing.
+- **Trusted grant.** The start mints the meeting start activation grant without a user gesture. That is deliberate: the grant proves the request came from a trusted source, and the main process is one (the same call the tray and the shortcut make), and the start only runs while the owner has Auto record on.
+- **QA trigger.** A QA identity build, packaged, on an isolated profile with METIS_QA_MEETING_COUNTDOWN=1, has one extra channel (meetingCountdown:qaTrigger, reached through the preload method meetingCountdownQaTrigger) that runs the real countdown path with a made-up meeting named "QA test meeting", so testers can see and cancel the countdown. It needs Auto record on and microphone access like any start. Without that guard the channel is never registered; shipping builds drop it.
+- **No auto stop.** The owner stops the recording.
+
+## Meeting alerts
+
+A notification one minute before a timed calendar meeting. On by default for a seat that never touched the toggle; an explicit off stays off. It can be turned off in Settings > Calendar > Notifications.
+
+- **Which meetings.** The same test as auto record: a timed event with attendees or a join link. All-day events and solo blocks with no link never alert.
+- **Copy.** Title is neutral, "Meeting starting soon", with no meeting subject (an OS notice could land on a shared screen). The "Starting now" alert is skipped only for a meeting the auto record path took. Body "Starts in 1 minute", or "Starting now" when 5 seconds or less remain.
+- **Click.** With a join link, the click opens the link (https only) and nothing else. Without one, or when the link does not open, the click reveals the overlay without taking focus. A click never starts a recording. Any https join link opens, the same as clicking it in the calendar app; there is no meeting host allow-list in this version.
+- **Quiet while recording.** No alert shows while a recording runs or within 2.5 seconds after it stops. A suppressed alert is dropped, not shown later.

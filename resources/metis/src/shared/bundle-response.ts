@@ -6,19 +6,52 @@
  * `.js` / `.onnx` / archive write is how login dies silent. Fail loud. Never adopt HTML.
  */
 
-export const BUNDLE_NETWORK =
-  'Could not get the files. Check your connection and try again.'
+export const BUNDLE_NETWORK = 'Could not get the files. Check your connection and try again.'
 
 export const BUNDLE_GOT_LOGIN_HTML =
   'Could not get the files. The download was a login page, not the real files. Try again.'
 
-export const BUNDLE_NOT_JS =
-  'Could not get the script. The download was not JavaScript. Try again.'
+export const BUNDLE_NOT_JS = 'Could not get the script. The download was not JavaScript. Try again.'
 
 export const BUNDLE_DISK = 'Could not save the files. Check disk space and try again.'
 
-/** A signed installation is immutable. A missing built-in payload needs a repaired installer, not a network retry. */
-export const BUNDLE_REPAIR = 'Built-in transcription files are missing or damaged. Repair or reinstall Métis from the official installer.'
+/** Shown when the pinned speech files cannot be fetched. No dash characters. */
+export const SPEECH_FILES_MESSAGE = 'Speech files did not download. Check your connection and retry.'
+
+/** Copilot's Retry button dispatches this. Listen starts the same fetch again. */
+export const SPEECH_FILES_RETRY_EVENT = 'metis-retry-speech-files'
+
+/** A signed installation is immutable, so a missing built-in payload is not a network retry. Plain words, one step. */
+export const BUNDLE_REPAIR =
+  'Speech files are damaged. Reinstall Métis from the official installer. Everything else still works.'
+
+/** The same repair state as a meeting banner: no restart promise, because a damaged install fails after every restart. */
+export const BUNDLE_REPAIR_MEETING =
+  'Speech is unavailable for this meeting. Reinstall Métis from the official installer. Everything else still works.'
+
+export const BUNDLE_SPEECH_STOPPED = 'Speech download stopped. Check your connection, then Try again.'
+const SPEECH_TAMPER = 'The speech files did not check out. Try again.'
+const SPEECH_POLICY = 'Speech setup is not allowed on this device right now. Ask your administrator.'
+const SPEECH_CANCELLED = 'Speech download was cancelled. Try again when you are ready.'
+
+/** Speech-pack failures reach the renderer as a kind, or as a bare Error once they cross IPC. */
+function speechPackKindMessage(err: unknown): string | null {
+  if (!(err instanceof Error) || err.name !== 'SpeechPackError') return null
+  switch ((err as Error & { kind?: unknown }).kind) {
+    case 'disk':
+      return BUNDLE_DISK
+    case 'captive':
+      return BUNDLE_GOT_LOGIN_HTML
+    case 'tamper':
+      return SPEECH_TAMPER
+    case 'policy':
+      return SPEECH_POLICY
+    case 'cancelled':
+      return SPEECH_CANCELLED
+    default:
+      return BUNDLE_SPEECH_STOPPED
+  }
+}
 
 export type BundleKind = 'js' | 'wasm' | 'onnx' | 'archive' | 'json' | 'binary'
 
@@ -26,8 +59,7 @@ export type BundleInspectOk = { ok: true }
 export type BundleInspectFail = { ok: false; message: string }
 export type BundleInspect = BundleInspectOk | BundleInspectFail
 
-const ACCESS_RE =
-  /cloudflareaccess|cf-access-jwt|cf_app_session|access\.cloudflare|cf-access/i
+const ACCESS_RE = /cloudflareaccess|cf-access-jwt|cf_app_session|access\.cloudflare|cf-access/i
 
 export function isHtmlContentType(contentType: string | null | undefined): boolean {
   const ct = (contentType || '').toLowerCase()
@@ -36,12 +68,7 @@ export function isHtmlContentType(contentType: string | null | undefined): boole
 
 export function isJavascriptContentType(contentType: string | null | undefined): boolean {
   const ct = (contentType || '').toLowerCase()
-  return (
-    ct.includes('javascript') ||
-    ct.includes('ecmascript') ||
-    ct.includes('text/js') ||
-    ct === 'application/wasm'
-  )
+  return ct.includes('javascript') || ct.includes('ecmascript') || ct.includes('text/js') || ct === 'application/wasm'
 }
 
 export function looksLikeAccessLoginHtml(text: string): boolean {
@@ -54,7 +81,10 @@ export function looksLikeAccessLoginHtml(text: string): boolean {
 }
 
 export function looksLikeHtml(text: string): boolean {
-  const t = text.replace(/^\uFEFF/, '').trimStart().slice(0, 512)
+  const t = text
+    .replace(/^\uFEFF/, '')
+    .trimStart()
+    .slice(0, 512)
   return /^(<!doctype html|<html[\s>]|<head[\s>]|<body[\s>])/i.test(t)
 }
 
@@ -131,10 +161,13 @@ export function bundleKindForUrl(url: string): BundleKind {
 
 export function isRepairRequiredBundleMessage(detail: string | null | undefined): boolean {
   const message = detail ?? ''
+  if (message === BUNDLE_REPAIR) return true
   return /\b(?:repair|reinstall)\b/i.test(message) && /\b(?:métis|installation|package|built-in)\b/i.test(message)
 }
 
 export function bundleFailureUserMessage(err: unknown): string {
+  const byKind = speechPackKindMessage(err)
+  if (byKind) return byKind
   const raw = err instanceof Error ? err.message : String(err ?? '')
   const trimmed = raw.trim()
   if (!trimmed) return BUNDLE_NETWORK
@@ -154,7 +187,9 @@ export function bundleFailureUserMessage(err: unknown): string {
   }
   if (/not javascript|not a script|HTTP not JS/i.test(trimmed)) return BUNDLE_NOT_JS
   if (/ENOSPC|no space|disk space|EACCES|EPERM|EROFS/i.test(trimmed)) return BUNDLE_DISK
+  if (/^transfer failed$/i.test(trimmed)) return SPEECH_FILES_MESSAGE
   if (/incomplete download|got \d+ of \d+ bytes/i.test(trimmed)) return BUNDLE_NETWORK
+  if (/^transfer failed$/i.test(trimmed)) return BUNDLE_SPEECH_STOPPED
   if (/HTTP \d+|network|fetch|ENOTFOUND|ECONN|ETIMEDOUT|timeout|abort|offline|socket|dns/i.test(trimmed)) {
     return BUNDLE_NETWORK
   }

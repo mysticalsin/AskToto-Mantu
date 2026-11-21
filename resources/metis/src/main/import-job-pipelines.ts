@@ -1,7 +1,7 @@
 import { estimateNoteTakingMinutes, wordsFromTexts } from '@shared/time-saved-events'
 import { meetingDurationMinutes } from '@shared/meeting-duration'
-import { vadWindowsFromPcm } from '@shared/vad'
 import { IMPORT_CHUNK_SECONDS } from '@shared/ipc'
+import { segmentImportVad } from './import-vad-segment'
 import { ImportRetentionBlockedError } from './import-retention-policy'
 import { StaleImportJobWriteError } from './import-job-retention-coordinator'
 import { isErasureFenced } from './memory-partition/erasure-fence'
@@ -115,8 +115,17 @@ export async function consumeVadPcm(
   job: ImportJob,
   attempt?: ImportJobPipelineAttempt
 ): Promise<boolean> {
-  const pcm = assembleVadPcmAndRelease(host.takePcm(job.jobId))
-  const windows = vadWindowsFromPcm(pcm, SAMPLE_RATE)
+  const slabs = host.takePcm(job.jobId)
+  let pcm: Float32Array
+  let windows: { start: number; end: number }[]
+  try {
+    const segmented = await segmentImportVad(slabs)
+    pcm = segmented.pcm
+    windows = segmented.windows
+  } catch {
+    await host.fail(job, 'This recording could not be prepared for transcription.')
+    return false
+  }
   job.durationMs = Math.round((pcm.length * 1000) / SAMPLE_RATE)
   if (windows.length === 0) {
     await host.fail(job, 'No speech was recognized in this recording.')

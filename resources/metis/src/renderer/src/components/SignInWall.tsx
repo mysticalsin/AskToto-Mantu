@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { ShieldCheck, AlertCircle } from 'lucide-react'
 import { AgentStatus, InlineOrb } from './AgentStatus'
 import type { AuthStatus, SignInResult } from '@shared/ipc'
+import { signInAccountPhrase } from '../lib/sign-in-account-label'
 import { MantuLogo } from './MantuLogo'
 
 function MsLogo({ size = 16 }: { size?: number }): JSX.Element {
@@ -39,7 +40,8 @@ function friendlyAuthError(raw: string, domainLabel: string): string {
 export function SignInWall({
   status,
   onSignIn,
-  onOpenSettings
+  onOpenSettings,
+  onSkip
 }: {
   status: AuthStatus
   onSignIn: () => Promise<SignInResult>
@@ -48,15 +50,19 @@ export function SignInWall({
    *  itself makes unreachable — and on a machine whose managed-config sets requireAuth with no tenant,
    *  that is the whole app. */
   onOpenSettings?: () => void
+  /** Leave the wall without a Microsoft round trip. The name is required. */
+  onSkip?: (name: string) => void
 }): JSX.Element {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  const [displayName, setDisplayName] = useState('')
   // Set alongside the not-configured error so the remedy is a button, not a sentence about a screen.
   const [showSetup, setShowSetup] = useState(false)
   // MQA-107 escape hatch. `idle` → show the subtle reset link; `confirm` → a one-line confirm; `busy` →
   // the reset is running. Kept separate from `busy` (sign-in) so a stuck sign-in and a reset never race.
   const [resetPhase, setResetPhase] = useState<'idle' | 'confirm' | 'busy'>('idle')
   const domainLabel = status.domain ? `@${status.domain}` : 'your organization'
+  const nameReady = displayName.trim().length > 0
   // The attempt that owns the wall. Cancel and the next click each start a new one, so a result that comes back for
   // an older attempt (the cancelled flow settling in main) is dropped instead of clearing busy or showing its error.
   const attempt = useRef(0)
@@ -134,7 +140,7 @@ export function SignInWall({
     }
   }
   return (
-    <div className="cl-root fade-up relative flex min-h-[360px] w-full flex-col items-center justify-center gap-7 overflow-hidden rounded-2xl border border-[var(--cl-border)] p-8 text-center">
+    <div className="signin-exclusive-fill cl-root fade-up relative flex min-h-[360px] w-full flex-col items-center justify-center gap-7 overflow-hidden rounded-2xl border border-[var(--cl-border)] p-8 text-center">
       {/* Soft brand glow behind the logo — premium, on-brand, purely decorative. */}
       <div
         aria-hidden="true"
@@ -148,13 +154,25 @@ export function SignInWall({
             Sign in to Métis
           </div>
           <p className="max-w-[420px] text-[13px] leading-relaxed text-[color:var(--cl-muted-foreground)]">
-            Your real-time meeting copilot. Sign in with your{' '}
-            <span className="font-medium text-[color:var(--cl-foreground)]">{domainLabel}</span> Microsoft account to
-            continue.
+            Your real-time meeting copilot. Sign in with{' '}
+            <span className="font-medium text-[color:var(--cl-foreground)]">{signInAccountPhrase(status.domain)}</span>{' '}
+            to continue.
           </p>
         </div>
 
         <div className="flex w-full flex-col items-center gap-2.5">
+          <label className="flex w-[280px] flex-col items-start gap-1 text-left">
+            <span className="text-[12px] font-medium text-[color:var(--cl-foreground)]">Name</span>
+            <input
+              type="text"
+              aria-label="Name"
+              required
+              value={displayName}
+              onChange={(e) => setDisplayName(e.target.value)}
+              autoComplete="name"
+              className="no-drag cl-focus w-full rounded-[12px] border border-[var(--cl-border)] bg-transparent px-3 py-2 text-[14px] text-[color:var(--cl-foreground)]"
+            />
+          </label>
           <button
             type="button"
             onClick={go}
@@ -163,6 +181,14 @@ export function SignInWall({
           >
             {busy ? <InlineOrb kind="connecting" /> : <MsLogo size={18} />}
             {busy ? 'Waiting for your browser…' : 'Sign in with Microsoft'}
+          </button>
+          <button
+            type="button"
+            disabled={!nameReady || busy}
+            onClick={() => onSkip?.(displayName.trim())}
+            className="no-drag cl-focus text-[11px] font-medium text-[color:var(--cl-muted-foreground)] underline underline-offset-2 transition hover:text-[color:var(--cl-foreground)] disabled:opacity-40"
+          >
+            Skip for now
           </button>
 
           {busy && (

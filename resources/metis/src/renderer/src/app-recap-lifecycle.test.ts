@@ -15,7 +15,9 @@ import { STOP_STILL_FINISHING_MSG } from './lib/listen-toggle'
 import { createSurfaceExit, createViewSetter, type ViewRequestListener } from './lib/surface-exit'
 import { openedMeetingStillWanted } from './lib/past-meeting'
 import { IDLE_SESSION, meetingSessionNext } from './lib/meeting-session'
+import { meetingStopPlan } from './lib/meeting-stop-plan'
 import { QUIT_DRAIN_CAP_MS, drainWithCap } from './lib/quit-flush'
+import { storedMeetingDurationMs } from '@shared/meeting-length'
 import {
   OwnedOperationGate,
   RecapWriteCoordinator,
@@ -321,6 +323,12 @@ function lifecycleHost(save: (payload: SaveMeeting) => Promise<{ path: string }>
     Error,
     Promise,
     Set,
+    Date: class extends Date {
+      static now(): number {
+        return 10_000
+      }
+    },
+    storedMeetingDurationMs,
     MAX_SAVE_RETRIES: 0,
     TITLE_BUDGET: 50,
     IPC_INVOKE_WRAPPER: /^Error invoking remote method '[^']*':\s*(?:Error:\s*)?/,
@@ -450,6 +458,7 @@ describe('actual App live recap lifecycle', () => {
       mode: 'meeting',
       modesUsed: ['meeting'],
       startedAt: 100,
+      durationMs: 9000,
       lines,
       recap: 'Current partial notes.',
       recapStatus: 'incomplete'
@@ -580,6 +589,7 @@ describe('actual App live recap lifecycle', () => {
         mode: 'meeting',
         modesUsed: ['meeting'],
         startedAt: 100,
+        durationMs: 9000,
         lines,
         recap: 'Current partial notes.',
         recapStatus: 'incomplete'
@@ -589,6 +599,7 @@ describe('actual App live recap lifecycle', () => {
         mode: 'meeting',
         modesUsed: ['meeting'],
         startedAt: 100,
+        durationMs: 9000,
         lines,
         recap: 'Current partial notes.',
         recapStatus: 'incomplete'
@@ -613,6 +624,7 @@ describe('actual App live recap lifecycle', () => {
       mode: 'meeting',
       modesUsed: ['meeting'],
       startedAt: 100,
+      durationMs: 9000,
       lines,
       recap: ''
     })
@@ -695,6 +707,7 @@ describe('actual App live recap lifecycle', () => {
     expect(h.saveTranscript).toHaveBeenCalledTimes(2)
     expect(h.saveTranscript.mock.calls[0]![0]).toMatchObject({
       startedAt: 100,
+      durationMs: 9000,
       lines,
       recap: 'Meeting A summary.',
       recapStatus: 'complete'
@@ -719,6 +732,7 @@ describe('actual App live recap lifecycle', () => {
       mode: 'meeting',
       modesUsed: ['meeting'],
       startedAt: 100,
+      durationMs: 9000,
       lines,
       recap: ''
     })
@@ -776,6 +790,7 @@ describe('actual App live recap lifecycle', () => {
         mode: 'meeting',
         modesUsed: ['meeting'],
         startedAt: 200,
+        durationMs: 9000,
         lines: h.context.listen.lines,
         recap: 'Meeting B notes.',
         recapStatus: 'incomplete'
@@ -827,6 +842,7 @@ describe('actual App live recap lifecycle', () => {
         mode: 'meeting',
         modesUsed: ['meeting'],
         startedAt: 100,
+        durationMs: 9000,
         lines,
         recap: ''
       })
@@ -2083,6 +2099,9 @@ function stopHost(settings: Record<string, unknown> = { providerReady: true, onb
     newMeetingWaitRef: ref(false),
     isDustReady: () => false,
     generateColdCallCoaching: vi.fn(),
+    meetingStopPlan,
+    // Closed over by maybeFireRecap. Default off so existing stops do not coach.
+    cloudCoachOn: settings.cloudCoachOn === true,
     setRecapSkipped: vi.fn(),
     setRecapSaveError: vi.fn(),
     setInput: vi.fn(),
@@ -2113,6 +2132,11 @@ function stopHost(settings: Record<string, unknown> = { providerReady: true, onb
     setOperatorGateNotice: vi.fn(),
     STOP_STILL_FINISHING_MSG,
     listenOperatorGateNotice: () => null,
+    captureWaitsForConsent: () => false,
+    settingsLiveRef: { current: null },
+    consentAckRef: { current: false },
+    consentReleaseRef: { current: null },
+    setConsentRequested: vi.fn(),
     cloudConsentFlow: { authorizeSettingsStart: () => true },
     playListenChime: vi.fn(),
     resolveListenEngine: () => 'on-device',
@@ -2125,6 +2149,9 @@ function stopHost(settings: Record<string, unknown> = { providerReady: true, onb
     promptContext: () => '',
     withContext: (q: string) => q,
     assistPrompt: () => 'assist',
+    assistAsk: () => ({ prompt: 'assist', redactPrompt: true, routeOn: '' }),
+    typedCallAsk: (q: string) => ({ prompt: q, routeOn: q, context: '' }),
+    fixedAction: <T extends object>(opts: T) => ({ ...opts, routeOn: '' }),
     isScreenCapturePermissionError: () => false,
     applyCaveman: (typed: string) => ({ changed: false, visiblePrompt: typed, next: false }),
     patch: vi.fn(),
@@ -2140,7 +2167,6 @@ function stopHost(settings: Record<string, unknown> = { providerReady: true, onb
       ...ctx.window,
       toto: {
         ...ctx.window.toto,
-        localPrewarm: vi.fn(async () => undefined),
         hide: vi.fn(),
         resetAskContext: vi.fn(async () => undefined),
         capture: vi.fn(),
@@ -2148,6 +2174,7 @@ function stopHost(settings: Record<string, unknown> = { providerReady: true, onb
       }
     }
   })
+  ctx.readRenderSettings = () => ctx.settings
   ctx.startListen = callback('startListen', ctx) // the real one: it is the meeting boundary under test
   // setView as App builds it: the surface exit holds a Review close back (150 ms in the app), and App's own
   // request listener, taken from its actual call, is what records the leave. `commitView` is the timer firing.
@@ -2291,6 +2318,20 @@ describe('leaving Review while Stop drains', () => {
     expect(recapRuns(s.askRun)).toEqual(['recap'])
     expect(s.h.saveTranscript).toHaveBeenCalledTimes(1)
     expect((s.h.saveTranscript.mock.calls[0]![0] as SaveMeeting).lines).toEqual([...lines, drainTail])
+  })
+
+  it('fires after-meeting coaching only when the cloud coach gate is on', async () => {
+    const off = stopHost({ providerReady: true, cloudCoachOn: false })
+    off.endReview()
+    off.finishDrain(drainTail)
+    await settle()
+    expect(off.ctx.generateColdCallCoaching).not.toHaveBeenCalled()
+
+    const on = stopHost({ providerReady: true, cloudCoachOn: true })
+    on.endReview()
+    on.finishDrain(drainTail)
+    await settle()
+    expect(on.ctx.generateColdCallCoaching).toHaveBeenCalledTimes(1)
   })
 })
 

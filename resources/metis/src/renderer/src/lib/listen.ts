@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { TranscriptLine } from '@shared/ipc'
-import { ensureWhisperWorkerProfile } from './whisper-profile-admission'
+import { ensureWhisperWorkerProfile, packagedListenEngine } from './whisper-profile-admission'
 import { collapseRepeatedPhrase, isNonSpeechLine, repeatKey } from '@shared/transcript-filter'
 import { detectLanguage, detectLanguages } from '@shared/lang-id'
 import { resolveEnterpriseLiveProfile, type EnterpriseLiveProfile } from '@shared/enterprise-live-profile'
@@ -14,6 +14,8 @@ import {
   type SonioxLanguageConfig
 } from '@shared/cloud-stt-language'
 import { canUpgradeSpeakerLabel } from '@shared/speaker-names'
+import { applySpeakerRelabel, attachSpeakerLabel, withoutLineAt, type SpeakerFeedLabel } from './listen-speaker-lines'
+import { useSpeakerRenames } from './use-speaker-renames'
 import { WHISPER_WORKLET_SRC } from './whisper-worklet-src'
 import { CLOUD_CAPTURE_WORKLET_SRC } from './cloud-capture-worklet-src'
 import { isWindows } from './keys'
@@ -52,13 +54,12 @@ import {
 } from './listen-capture-state'
 import type { CaptureDegraded, CaptureHealth, CaptureSelectionOutcome } from './listen-capture-state'
 import {
-  CLOUD_STT_FINALIZE_INCOMPLETE_MSG,
-  STOP_DRAIN_INCOMPLETE_MSG,
-  STOP_FLUSH_INCOMPLETE_MSG,
   settleStopCallbacks,
+  stopBannerError,
   type StopDrainCallback,
   type StopDrainOperation
 } from './listen-stop-drain'
+import { stopDrainNoProgressMs } from './stop-drain-policy'
 import {
   createListenAudioChannels,
   playListenChime,
@@ -112,7 +113,13 @@ import {
   revokedCaptureMessage
 } from './listen-notes'
 import { cloudTrackListeners, isCloudTrackNote, withoutCloudTrackNotes } from './listen-cloud-track'
-import { loadParakeet, noteAfterCapture, resolveStartEngine, whisperFallbackGate } from './listen-engine-fallback'
+import {
+  holdSpeechFiles,
+  loadParakeet,
+  noteAfterCapture,
+  resolveStartEngine,
+  whisperFallbackGate
+} from './listen-engine-fallback'
 import { createOnDeviceSwitch, legacyStartRefusal } from './listen-on-device-switch'
 import type { AudioSource, BrokerStartInput, ListenApi } from './listen-api-types'
 export type { AudioSource, ListenApi } from './listen-api-types'
@@ -157,11 +164,6 @@ const WINDOW_SEC = 6
 const MAX_QUEUE = 32
 const PARAKEET_FEED_TIMEOUT_MS = 5000 // a single Parakeet window shouldn't take longer than this to transcribe
 const STOP_FLUSH_ACK_TIMEOUT_MS = 4000
-const NATIVE_STOP_DRAIN_NO_PROGRESS_MS = PARAKEET_FEED_TIMEOUT_MS + 1000
-// Stop-only operational bound, aligned with main/whisper-import.ts's host request timeout. This is not a
-// decode-performance promise or proof that a worker is hung; it only keeps shutdown finite when sealed
-// outstanding work has made no progress for a prolonged period.
-const WHISPER_STOP_DRAIN_NO_PROGRESS_MS = 180_000
 // Cross-line half of the repetition-loop guard (intra-line half = collapseRepeatedPhrase): a looping
 // decoder returns the identical line for window after window; real speech repeats the same normalized
 // line at most once. Two consecutive copies stay, the rest of the run is dropped.
@@ -316,6 +318,7 @@ export function useListen(
   const queue = useRef<LiveAudioWindow[]>([])
   const busy = useRef(false)
   const readyRef = useRef(false)
+  const loadFailedRef = useRef(false) // the speech model failed to load for good: Stop must not wait for it
 
   // Exact text of the note a failed audio window put in the banner, so the next window that decodes can
   // retract THAT note and nothing else (see noteAfterDecodedWindow). Null whenever nothing is outstanding.
@@ -461,7 +464,7 @@ export function useListen(
   const pendingWhisperEpochRef = useRef(0)
   const pendingWhisperStartedAtRef = useRef<number | undefined>(undefined)
   // Cloud STT: last 'them' window audio kept so onCloudSttFinal can voiceprint after commit
-  // (mapCloudFinalToLine already stamps Speaker N / Unknown — attachSpeakerName upgrades it).
+  // (mapCloudFinalToLine already stamps Speaker N / Unknown, applyFeedLabel upgrades it).
   const lastThemEmbedRef = useRef<{
     audio: Float32Array
     startedAt?: number
@@ -499,10 +502,9 @@ export function useListen(
     linesRef.current = next
     setLines(next)
   }, [])
-  // Removes the provisional bubble (if any is still showing) — called at every point a window's decode
-  // has SETTLED, whether that produced a real line or not (silence, a dropped duplicate, a decode error),
-  // so the placeholder never lingers once there is nothing left to wait for. A no-op when clear()/stop()
-  // already wiped `lines` out from under it.
+  // Removes the provisional bubble (if any is still showing), called at every point a window's decode has SETTLED,
+  // whether that produced a real line or not (silence, a dropped duplicate, a decode error), so the placeholder never
+  // lingers once there is nothing left to wait for. A no-op when clear()/stop() already wiped `lines` out from under it.
   const clearProvisional = useCallback((): void => {
     const p = provisionalRef.current
     if (!p) return
@@ -512,21 +514,20 @@ export function useListen(
     linesRef.current = next
     setLines(next)
   }, [])
-  // Speaker Intelligence (1C.2) — attaches a name resolved AFTER the line committed to its line (by the `t`
-  // commitLine returned), here and in main's ledger. Upgrades placeholders; never overwrites a confirmed name.
-  const attachSpeakerName = useCallback((t: number, name: string): void => {
-    const idx = linesRef.current.findIndex((l) => l.t === t && l.speaker === 'them' && canUpgradeSpeakerLabel(l.name))
-    if (idx < 0) return
-    const next = linesRef.current.slice()
-    next[idx] = { ...next[idx], name }
+  // Speaker label from a feed: set on the line committed at `t`, merged voices moved, here and in main's ledger.
+  const applyFeedLabel = useCallback((t: number, label: SpeakerFeedLabel): void => {
+    const before = linesRef.current
+    const labelled = attachSpeakerLabel(before, t, label).lines
+    const next = label.relabel ? applySpeakerRelabel(labelled, label.relabel) : labelled
+    if (next === before) return
+    next.forEach((l, i) => l.name !== before[i].name && labelCommittedLine(sessionStartedAtRef.current, l))
     linesRef.current = next
-    labelCommittedLine(sessionStartedAtRef.current, next[idx])
     setLines(next)
   }, [])
   // Operator echo through loopback: drop the line here and in main's ledger.
   const dropCommittedLine = useCallback((t: number): void => {
     retractCommittedLine(sessionStartedAtRef.current, t)
-    const next = linesRef.current.filter((line) => line.t !== t)
+    const next = withoutLineAt(linesRef.current, t)
     linesRef.current = next
     setLines(next)
   }, [])
@@ -534,7 +535,7 @@ export function useListen(
   // Add a transcribed line + fire the auto-answer hook. Shared by the Whisper worker and Parakeet paths.
   // `name` is the optional Speaker Intelligence label (main-side voice embedding on THEM windows) — the
   // same additive field the Teams-VTT backfill writes. Returns the committed line's `t` (its identity for
-  // attachSpeakerName above) so a caller can attach a name once it resolves later — null on every path that
+  // applyFeedLabel above) so a caller can attach a name once it resolves later; null on every path that
   // did NOT commit a line (phantom text, a suppressed dupe run, a dead/stopped session), so a caller can
   // skip that follow-up work instead of resolving a name for a line that was never shown.
   const commitLine = useCallback(
@@ -600,9 +601,8 @@ export function useListen(
         return !(l.provisional && l.speaker === line.speaker)
       })
       const next = [...withoutStale, line]
-      // Update the ref BEFORE firing onQ, so text() (read in the handler) includes the triggering line.
-      linesRef.current = next
-      setLines(next)
+      linesRef.current = next.slice(-150)
+      setLines(next.slice(-150))
       if (options?.segmentId) {
         cloudSegmentLinesRef.current.set(options.segmentId, line.t)
         evictOldest(cloudSegmentLinesRef.current, 512)
@@ -770,10 +770,8 @@ export function useListen(
         .then((res) => {
           if (sessionEpochRef.current !== jobEpoch) return // meeting moved on — drop stale text
           clearProvisional() // settle the decode placeholder before a same-timestamp partial is committed
-          // Normalize both feed shapes: bare string (legacy/error paths) and {text, name?} (Speaker
-          // Intelligence labels THEM windows main-side — see SPEAKER-INTELLIGENCE-PLAN §3).
-          const text = typeof res === 'string' ? res : res.text
-          const speakerName = typeof res === 'string' ? undefined : res.name
+          // Both feed shapes: a bare string (legacy/error paths) or {text, ...speaker label} (SPEAKER-INTELLIGENCE-PLAN §3).
+          const [text, label] = typeof res === 'string' ? [res, undefined] : [res.text, res]
           parakeetFailures.current = 0 // success (even empty) resets the IPC-failure streak
           if (text === '') {
             // Echo-defense dropping operator bleed is intentional silence — never count it as an engine
@@ -792,7 +790,8 @@ export function useListen(
             }
           } else {
             parakeetEmptyRunRef.current = 0
-            commitLine(text, job.speaker, speakerName, !!job.partial)
+            const committedAt = commitLine(text, job.speaker, label?.name, !!job.partial)
+            if (committedAt !== null && label) applyFeedLabel(committedAt, label)
           }
         })
         .catch((err) => {
@@ -825,8 +824,7 @@ export function useListen(
         .then((res) => {
           if (sessionEpochRef.current !== jobEpoch) return
           clearProvisional() // settle the decode placeholder before a same-timestamp partial is committed
-          const text = typeof res === 'string' ? res : res.text
-          const speakerName = typeof res === 'string' ? undefined : res.name
+          const [text, label] = typeof res === 'string' ? [res, undefined] : [res.text, res]
           parakeetFailures.current = 0 // success (even empty) resets the IPC-failure streak
           if (text === '') {
             if (feedEmptyIsEcho(res)) {
@@ -840,7 +838,8 @@ export function useListen(
             }
           } else {
             parakeetEmptyRunRef.current = 0
-            commitLine(text, job.speaker, speakerName, !!job.partial)
+            const committedAt = commitLine(text, job.speaker, label?.name, !!job.partial)
+            if (committedAt !== null && label) applyFeedLabel(committedAt, label)
           }
         })
         .catch((err) => {
@@ -919,6 +918,7 @@ export function useListen(
         setState((s) => ({ ...s, loadingPct: (m as { pct?: number }).pct ?? null }))
       } else if (m.type === 'ready') {
         readyRef.current = true
+        loadFailedRef.current = false
         if (m.engine) console.info('[whisper] engine:', m.engine)
         // Clear the offline/reconnecting note on a successful recovery — but ONLY that exact note, so an
         // unrelated sticky message (THEM_SILENT_MSG, the Parakeet-fallback footnote) is never clobbered.
@@ -950,6 +950,7 @@ export function useListen(
           // the next successful window takes it back down; a LOAD failure (readyRef false) stays sticky,
           // because nothing is going to recover it on its own.
           if (readyRef.current) decodeNoteRef.current = note
+          else loadFailedRef.current = true
           setState((s) => ({ ...s, error: note, loading: false }))
         }
         clearProvisional() // this window has settled (with an error) — the placeholder's job is done
@@ -984,7 +985,7 @@ export function useListen(
                 dropCommittedLine(committedAt)
                 return
               }
-              if (res?.name) attachSpeakerName(committedAt, res.name)
+              if (res) applyFeedLabel(committedAt, res)
             })
             .catch(() => {})
         }
@@ -1066,6 +1067,11 @@ export function useListen(
       // CLOUD_ONLY: never silently swap to local Whisper — surface the honest refusal.
       console.warn('[listen] CLOUD_ONLY blocked local Whisper fallback')
       failAdmittedCapture(gate.error)
+      return
+    }
+    if (packagedListenEngine('whisper').engine !== 'whisper') {
+      console.warn('[listen] Whisper is not in this package; on-device speech stays not ready')
+      failAdmittedCapture('On-device speech is not ready.')
       return
     }
     console.warn(`[listen] ${failedEngine} failing repeatedly — switching to Whisper for the rest of this session`)
@@ -1461,7 +1467,7 @@ export function useListen(
           resolveEnterpriseLiveProfile(enterpriseLiveRef.current ?? {}),
           cloudSttProviderRef.current
         )
-        engine = startGate.engine
+        engine = packagedListenEngine(startGate.engine).engine
         if (!startGate.ok) {
           setState((s) => ({
             ...s,
@@ -1561,6 +1567,7 @@ export function useListen(
           readyRef.current = false
         }
         const myEpoch = ++sessionEpochRef.current
+        loadFailedRef.current = false
         meetingAdmittedRef.current = false
         micAcquisitionAbortRef.current?.abort()
         micAcquisitionAbortRef.current = new AbortController()
@@ -1611,6 +1618,7 @@ export function useListen(
         disarmNetworkRetry() // a fresh session supersedes any retry armed for the previous one
         crashedRef.current = false // fresh session — re-enable stop()'s teardown after any prior crash
         parakeetFailures.current = 0 // reset the failure streak so a new session gets a clean shot at Parakeet
+        loadFailedRef.current = false
         parakeetEmptyRunRef.current = 0 // clear the empty-window run counter for a fresh session
         engineRef.current = engine
         themRunRef.current = '' // fresh session → no carried-over 'them' question turn
@@ -1633,7 +1641,6 @@ export function useListen(
           captureHealth: null,
           noSpeechWarning: false,
           recognizerStatus: recognizerStatusFor(engine, null, language, null),
-          listening: true,
           capturing: false,
           paused: false,
           endedBy: null
@@ -1716,7 +1723,7 @@ export function useListen(
                         dropCommittedLine(committedAt)
                         return
                       }
-                      if (res?.name) attachSpeakerName(committedAt, res.name)
+                      if (res) applyFeedLabel(committedAt, res)
                     })
                     .catch(() => {})
                 }
@@ -1785,8 +1792,6 @@ export function useListen(
             return
           }
           if (engine === 'parakeet') {
-            // Parakeet runs in the MAIN process; free any warm Whisper worker, then require its bundled model.
-            // ANY failure falls back to Whisper so Listen always works.
             if (workerRef.current) {
               workerRef.current.terminate()
               workerRef.current = null
@@ -1797,18 +1802,36 @@ export function useListen(
             const loaded = await loadParakeet(
               window.toto,
               () => captureAdmissionIsOpen(myEpoch),
-              (pct) => setState((s) => ({ ...s, loadingPct: pct }))
+              (pct) => setState((s) => ({ ...s, loadingPct: pct > 0 ? pct : null }))
             )
             if (loaded === 'closed') return
             if (loaded === 'ready') {
               readyRef.current = true
               setState((s) => ({ ...s, ready: true, loading: false, loadingPct: null }))
               pump()
+            } else if (
+              holdSpeechFiles(loaded.failed, {
+                setState,
+                isOpen: () => captureAdmissionIsOpen(myEpoch),
+                bridge: window.toto,
+                onReady: () => {
+                  readyRef.current = true
+                  setState((s) => ({ ...s, ready: true, loading: false, loadingPct: null, error: null }))
+                  pump()
+                }
+              })
+            ) {
+              return
             } else {
               const whisperGate = whisperFallbackGate(enterpriseLiveRef.current)
               if (!whisperGate.ok) {
                 console.warn('[listen] parakeet unavailable; CLOUD_ONLY blocks Whisper fallback')
                 failAdmittedCapture(whisperGate.error)
+                return
+              }
+              if (packagedListenEngine('whisper').engine !== 'whisper') {
+                console.warn('[listen] parakeet unavailable and Whisper is not in this package')
+                failAdmittedCapture('On-device speech is not ready.')
                 return
               }
               console.warn('[listen] parakeet unavailable, using whisper:', loaded.failed.message)
@@ -2596,10 +2619,10 @@ export function useListen(
           (engineRef.current === 'cloud' ? (cloudSttPushesRef.current.get(myEpoch)?.size ?? 0) : 0)
         let leastOutstanding = outstandingWork()
         let lastProgressAt = Date.now()
-        let noProgressMs =
-          engineRef.current === 'parakeet' || engineRef.current === 'apple'
-            ? NATIVE_STOP_DRAIN_NO_PROGRESS_MS
-            : WHISPER_STOP_DRAIN_NO_PROGRESS_MS
+        let noProgressMs = stopDrainNoProgressMs({
+          engine: engineRef.current,
+          engineUnavailable: loadFailedRef.current
+        })
         const finishTeardown = (): void => {
           // A new start() ran while we were draining — it already owns the session; do not clobber it.
           if (
@@ -2638,16 +2661,8 @@ export function useListen(
             }
             if (ownedSession) void window.toto.setListeningState(false, startedAt).catch(() => {})
             setState((s) => {
-              const warnings = [
-                operation.flushIncomplete ? STOP_FLUSH_INCOMPLETE_MSG : null,
-                operation.drainIncomplete ? STOP_DRAIN_INCOMPLETE_MSG : null,
-                finalizeIncomplete ? CLOUD_STT_FINALIZE_INCOMPLETE_MSG : null
-              ].filter((warning): warning is string => warning !== null)
-              let error = s.error
-              for (const warning of warnings) {
-                if (!error) error = warning
-                else if (!error.includes(warning)) error = `${error} ${warning}`
-              }
+              // A speech failure ends with its meeting.
+              const error = stopBannerError(loadFailedRef.current ? null : s.error, operation, finalizeIncomplete)
               return {
                 ...s,
                 listening: false,
@@ -2688,13 +2703,17 @@ export function useListen(
             finishTeardown()
             return
           }
+          if (engineRef.current === 'whisper' && !readyRef.current && loadFailedRef.current) {
+            finishTeardown() // nothing will ever decode the queue: do not wait out the no-progress bound
+            return
+          }
           if (outstanding < leastOutstanding) {
             leastOutstanding = outstanding
             lastProgressAt = Date.now()
-            noProgressMs =
-              engineRef.current === 'parakeet' || engineRef.current === 'apple'
-                ? NATIVE_STOP_DRAIN_NO_PROGRESS_MS
-                : WHISPER_STOP_DRAIN_NO_PROGRESS_MS
+            noProgressMs = stopDrainNoProgressMs({
+              engine: engineRef.current,
+              engineUnavailable: loadFailedRef.current
+            })
           } else if (Date.now() - lastProgressAt >= noProgressMs) {
             operation.drainIncomplete = true
             queue.current = []
@@ -2798,9 +2817,6 @@ export function useListen(
 
   useEffect(() => {
     return () => {
-      // Unmount must release hardware synchronously -- stop()'s drain is asynchronously bounded
-      // and would keep running (and re-arm a new workerIdleTimer) after this instance is gone with nothing
-      // left able to cancel it. So this bypasses stop() entirely and tears everything down directly.
       const ownedSession = liveRef.current || stopDrainRef.current !== null
       const brokerCapture = activeBrokerSpeechRef.current?.transport === 'broker-v1'
       const cloudSession = (engineRef.current === 'cloud' || cloudSttFinalizingRef.current) && !brokerCapture
@@ -2847,15 +2863,7 @@ export function useListen(
     }
   }, [closeChannel, disarmNetworkRetry])
 
-  // MQA-285: once Settings has resolved a concrete Whisper choice, prewarm it immediately so Listen
-  // finds ASR already running. No 4s delay, requestIdleCallback, or idle-unload of that hot worker.
-  // Unknown must not guess: App's first render has settings=null, and guessing Whisper there used to
-  // load it before a <=8 GiB fresh profile resolved to Parakeet. Parakeet is intentionally cold until
-  // capture starts: its isolated recognizer is a large native allocation, while start() already begins
-  // capture before engine readiness and queues bounded worklet windows until pump() can consume them.
-  //
-  // MQA-270 (B7) still holds for engine gating: unknown/Parakeet/Apple must not pay for a Whisper worker
-  // at boot. The idle-release half applies only to the deliberately prewarmed concrete Whisper choice.
+  // MQA-285: once Settings has resolved a concrete Whisper choice, prewarm it immediately.
   useEffect(() => {
     if (asrEngine !== 'whisper') return
     // CLOUD_ONLY managed profiles must not boot a local Whisper worker even for prewarm.
@@ -2887,20 +2895,14 @@ export function useListen(
     }
   }, [ensureWorker, getAsrBundled, asrEngine, asrQuality, enterpriseLive])
 
-  // Mid-session spoken-language change (Settings → Audio while listening). The ref update covers every
-  // engine's future reads; only a live Whisper worker needs an explicit nudge — a warm re-init whose
-  // language lands before the worker's already-loaded early return (see whisper.worker.ts).
+  // Mid-session spoken-language change (Settings → Audio while listening).
   const setLanguage = useCallback(
     async (language: string): Promise<void> => {
       if (asrLanguageRef.current === language) return
       asrLanguageRef.current = language
       cloudSttNovaLangRef.current = resolveNova3LanguageQuery(language)
       cloudSttSonioxLangRef.current = resolveSonioxLanguageConfig(language)
-      // A real language change abandons any in-progress Parakeet probe/pin from the previous setting —
-      // mirrors whisper-import.ts's applyInitLanguage delta-reset (and whisper.worker.ts's own
-      // resetLanguageFollow, triggered below by the 'init' message reaching an unchanged-quality warm
-      // worker through its delta path). Applies whether the OLD or the NEW value was 'auto': a real
-      // language change either way must never inherit a stale pin.
+      // A real language change abandons any in-progress Parakeet probe/pin from the previous setting.
       probePinnedRef.current = false
       pinnedLangRef.current = null
       probeWindowCountRef.current = 0
@@ -2925,6 +2927,7 @@ export function useListen(
     },
     [getAsrBundled]
   )
+  useSpeakerRenames(linesRef, setLines, sessionStartedAtRef) // last, so earlier effect indexes stay put
 
   // Memoized so consumers (App.tsx passes this whole object around as a dependency) only see a new
   // identity when a real piece of it changes — start/stop/pause/resume/clear/text are already

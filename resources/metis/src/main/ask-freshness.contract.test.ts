@@ -175,9 +175,7 @@ describe('key-exhaustion failover classification (the "Kimi maxed out → next k
 
   it('the pre-token failover seam hands ANY exhausted-retry error to the next provider', () => {
     // F3 hedge: this call now also forwards the optional race context (undefined outside a hedged ask).
-    expect(indexSrc).toMatch(
-      /if \(!gotToken && provider !== 'local' && failover\(attempted\.concat\(provider\), undefined, race\)\) return/
-    )
+    expect(indexSrc).toMatch(/if \(!gotToken && failover\(attempted\.concat\(provider\), undefined, race\)\) return/)
   })
 
   it('the reasoning-only-no-answer case (Kimi burning its budget on thinking) stays pre-token → fails over', () => {

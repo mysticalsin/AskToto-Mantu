@@ -231,7 +231,7 @@ describe('G20: production cleanup against a real profile folder', () => {
     ])
       expect(present(kept), kept).toBe(true)
     const store = await import('./store')
-    expect(store.getApiKey('anthropic')).toBe(SECRET('anthropic'))
+    expect(store.getApiKey('dust')).toBe(SECRET('dust'))
     expect(store.getSettings().operatorLicenseToken).toBe(SECRET('operator-licence'))
     expect(store.getSettings().licenseKey).toBe(SECRET('member-key'))
     expect(existsSync(join(userData, 'meetings', 'a-meeting.md'))).toBe(true)
@@ -304,7 +304,7 @@ describe('G20: production cleanup against a real profile folder', () => {
 
     const store = await import('./store')
     const { getMcpApiKey } = await import('./mcp/mcpSecrets')
-    expect(store.getApiKey('anthropic')).toBe('') // the in-memory caches were cleared with the files
+    expect(store.getApiKey('dust')).toBe('') // the in-memory caches were cleared with the files
     expect(store.getSonioxApiKeyStored()).toBe('')
     expect(getMcpApiKey('plane')).toBe('')
     const s = store.getSettings()

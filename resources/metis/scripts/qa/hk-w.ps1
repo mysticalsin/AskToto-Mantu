@@ -3,8 +3,7 @@
   HK-W (M2-0029): does hard-killing only Metis.exe leave any of its descendants alive on Windows?
 
 .DESCRIPTION
-  For each cycle: launch the installed app on a fresh profile, wait for the renderer, optionally prewarm
-  the local LLM so llama-server.exe exists, snapshot the owned descendants (main plus its transitive
+  For each cycle: launch the installed app on a fresh profile, wait for the renderer, snapshot the owned descendants (main plus its transitive
   children, following a child only when its start time is at or after its parent's, the same rule as
   scripts/qa/owned-processes.mjs), kill ONLY the main pid with Stop-Process -Id, wait SettleSeconds, and
   record which snapshot identities (pid + GetProcessTimes start) are still alive or which new processes
@@ -22,10 +21,7 @@ param(
   [Parameter(Mandatory = $true)][string]$OutDir,
   [int]$Cycles = 20,
   [int]$SettleSeconds = 5,
-  # Optional node script that takes the CDP port and prewarms the local LLM (scripts/qa/hk-w-prewarm.mjs).
-  [string]$PrewarmScript = '',
-  [int]$ReadyTimeoutSeconds = 150,
-  [int]$LlamaTimeoutSeconds = 120
+  [int]$ReadyTimeoutSeconds = 150
 )
 
 $ErrorActionPreference = 'Stop'
@@ -144,21 +140,13 @@ for ($n = 1; $n -le $Cycles; $n++) {
   $env:METIS_DISABLE_APPLE_FM = '1'
   Get-ChildItem Env: | Where-Object { $_.Name -match '_API_KEY$' } | ForEach-Object { Remove-Item "Env:$($_.Name)" }
 
-  $record = [ordered]@{ cycle = $n; killed = $false; prewarmOk = $null; llamaObserved = $false; descendants = @(); survivors = @(); inJob = @() }
+  $record = [ordered]@{ cycle = $n; killed = $false; descendants = @(); survivors = @(); inJob = @() }
   $mainProc = Start-Process -FilePath $appPath -ArgumentList "--remote-debugging-port=$port" -PassThru
   $mainPid = $mainProc.Id
 
   $auditLog = Join-Path $profile 'logs\audit.log'
   $ready = Wait-Until { (Test-Path $auditLog) -and (Select-String -Path $auditLog -Pattern 'app.renderer.ready' -Quiet) } $ReadyTimeoutSeconds
   if ($ready) {
-    if ($PrewarmScript) {
-      try { & node $PrewarmScript $port | Out-Null; $record.prewarmOk = ($LASTEXITCODE -eq 0) } catch { $record.prewarmOk = $false }
-      if (-not $record.prewarmOk) { Write-Host "cycle ${n}: prewarm failed" }
-      $llama = Wait-Until {
-        Get-Owned (Get-ProcessTable) $mainPid $installRoot | Where-Object { $_.role -eq 'llama-server.exe' } | Select-Object -First 1
-      } $LlamaTimeoutSeconds
-      $record.llamaObserved = [bool]$llama
-    }
     Start-Sleep -Seconds 2
 
     $table = Get-ProcessTable
@@ -212,7 +200,7 @@ for ($n = 1; $n -le $Cycles; $n++) {
 
   Remove-Item -Recurse -Force -Path $profile -ErrorAction SilentlyContinue
   $records += [pscustomobject]$record
-  Write-Host ("cycle {0}: descendants={1} survivors={2} llama={3}" -f $n, @($record.descendants).Count, @($record.survivors).Count, $record.llamaObserved)
+  Write-Host ("cycle {0}: descendants={1} survivors={2}" -f $n, @($record.descendants).Count, @($record.survivors).Count)
 }
 
 [ordered]@{

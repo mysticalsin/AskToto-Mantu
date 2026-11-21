@@ -40,6 +40,7 @@ const anthropicTransport = vi.hoisted(() => {
 
 vi.mock('openai', () => ({ default: openaiTransport.ctor }))
 vi.mock('@anthropic-ai/sdk', () => ({ default: anthropicTransport.ctor }))
+vi.mock('../on-device-intent', () => ({ onDeviceSendRefusal: () => null }))
 
 import { streamAnthropic } from './anthropic'
 import { streamOpenAI } from './openai'
@@ -73,7 +74,10 @@ describe('provider completion metadata', () => {
   it('marks an OpenAI length finish as incomplete', async () => {
     const h = handlers()
     openaiTransport.state.chunks = [
-      { choices: [{ delta: { content: 'partial recap' }, finish_reason: 'length' }], usage: { completion_tokens: 8192 } }
+      {
+        choices: [{ delta: { content: 'partial recap' }, finish_reason: 'length' }],
+        usage: { completion_tokens: 8192 }
+      }
     ]
 
     streamOpenAI(opts('openai', h))
@@ -86,9 +90,7 @@ describe('provider completion metadata', () => {
 
   it('marks an OpenAI stop finish as complete', async () => {
     const h = handlers()
-    openaiTransport.state.chunks = [
-      { choices: [{ delta: { content: 'complete recap' }, finish_reason: 'stop' }] }
-    ]
+    openaiTransport.state.chunks = [{ choices: [{ delta: { content: 'complete recap' }, finish_reason: 'stop' }] }]
 
     streamOpenAI(opts('openai', h))
 

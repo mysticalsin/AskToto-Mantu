@@ -11,6 +11,14 @@
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 import { readModuleSource } from '../../test-helpers/module-source'
+import {
+  assistAsk,
+  bookMeetingsAsk,
+  coldCallCoachingAsk,
+  emailRecapAsk,
+  noDecisionAsk,
+  typedCallAsk
+} from './lib/ask-context'
 
 const appModule = readModuleSource(__dirname, './App')
 const file = ts.createSourceFile(appModule.path, appModule.text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
@@ -24,11 +32,42 @@ interface Site {
 }
 
 const TRANSCRIPT_TOKEN =
-  /listen\.text\(|\btx\b|\btranscript\b|transcriptToText\(|withContext\(|assistPrompt\(|TRANSCRIPT_SLOT|noDecisionAsk\(/
+  /listen\.text\(|\btx\b|\btranscript\b|transcriptToText\(|withContext\(|assistPrompt\(|assistAsk\(|typedCallAsk\(|TRANSCRIPT_SLOT|noDecisionAsk\(/
 
-/** Whether a call's object declares a `context`, directly or in a conditional spread. */
+/** The ask builders a `.run` spreads in for its prompt, called for real so the contract reads what they build. */
+const BUILT_ASKS = {
+  assistAsk: assistAsk(),
+  typedCallAsk: typedCallAsk('q'),
+  coldCallCoachingAsk: coldCallCoachingAsk('tx'),
+  emailRecapAsk: emailRecapAsk('t', 'summary', ''),
+  bookMeetingsAsk: bookMeetingsAsk('notes')
+}
+
+/** The builders that flag their own prompt `redactPrompt: true`; the first test below proves it for each. */
+const REDACTING_ASKS = ['assistAsk', 'coldCallCoachingAsk']
+
+const PROMPT_SPREADS = new RegExp(`^(${Object.keys(BUILT_ASKS).join('|')})\\(`)
+const REDACTING_SPREADS = new RegExp(`^(${REDACTING_ASKS.join('|')})\\(`)
+
+/** The text of the prompt-carrying builders a request object spreads in (`...assistAsk()`); '' when it spreads none. */
+function spreadPromptText(obj: ts.ObjectLiteralExpression): string {
+  return obj.properties
+    .flatMap((p) => (ts.isSpreadAssignment(p) && PROMPT_SPREADS.test(p.expression.getText(file)) ? [p.expression] : []))
+    .map((e) => e.getText(file))
+    .join('\n')
+}
+
+/** The options object of an askScreen call, looking through the fixedAction(...) wrapper that only adds `routeOn`. */
+function optionsObject(node: ts.Expression | undefined): ts.ObjectLiteralExpression | undefined {
+  if (node && ts.isCallExpression(node) && node.expression.getText(file) === 'fixedAction') {
+    return optionsObject(node.arguments[0])
+  }
+  return node && ts.isObjectLiteralExpression(node) ? node : undefined
+}
+
+/** Whether a call's object declares a `context`, directly, in a conditional spread, or through typedCallAsk(). */
 const declaresContext = (call: ts.Node | undefined): boolean =>
-  !!call && ts.isObjectLiteralExpression(call) && /\bcontext\s*:/.test(call.getText(file))
+  !!call && ts.isObjectLiteralExpression(call) && /\bcontext\s*:|\.\.\.typedCallAsk\(/.test(call.getText(file))
 
 function propOf(obj: ts.ObjectLiteralExpression, name: string): ts.ObjectLiteralElementLike | undefined {
   return obj.properties.find((p) => p.name !== undefined && p.name.getText(file) === name)
@@ -102,19 +141,20 @@ function collectSites(): Site[] {
       if (/\.run$/.test(callee) && node.arguments[0] && ts.isObjectLiteralExpression(node.arguments[0])) {
         const obj = node.arguments[0]
         const prompt = propOf(obj, 'prompt')
-        if (prompt) {
+        const spread = spreadPromptText(obj)
+        if (prompt || spread) {
           const flag = propOf(obj, 'redactPrompt')
           sites.push({
             fn: enclosingName(node),
             callee,
-            resolved: resolve(scope, propInitializerText(prompt)),
-            hasRedactFlag: !!flag && propInitializerText(flag) !== 'false',
+            resolved: resolve(scope, prompt ? propInitializerText(prompt) : spread),
+            hasRedactFlag: (!!flag && propInitializerText(flag) !== 'false') || REDACTING_SPREADS.test(spread),
             node
           })
         }
       } else if (callee === 'askScreen' && node.arguments[0]) {
-        const opts = node.arguments[1]
-        const flag = opts && ts.isObjectLiteralExpression(opts) ? propOf(opts, 'redactPrompt') : undefined
+        const opts = optionsObject(node.arguments[1])
+        const flag = opts ? propOf(opts, 'redactPrompt') : undefined
         sites.push({
           fn: enclosingName(node),
           callee,
@@ -134,6 +174,29 @@ const sites = collectSites()
 const derived = sites.filter((s) => TRANSCRIPT_TOKEN.test(s.resolved))
 
 describe('transcript-derived asks redact (Q01)', () => {
+  it('a builder counts as redacting only if it really sets redactPrompt: true', () => {
+    for (const [name, built] of Object.entries(BUILT_ASKS)) {
+      const flagged = (built as { redactPrompt?: boolean }).redactPrompt === true
+      expect([name, flagged]).toEqual([name, REDACTING_ASKS.includes(name)])
+    }
+    expect(noDecisionAsk().redactPrompt).toBe(true)
+  })
+
+  it('every .run takes an object literal (so the walks see it) or the redacting noDecisionAsk()', () => {
+    const blind: string[] = []
+    const seeRuns = (node: ts.Node): void => {
+      // The ask hooks take one request; the save gate's own `.run(id, fn, fn)` is not an ask.
+      if (ts.isCallExpression(node) && /\.run$/.test(node.expression.getText(file)) && node.arguments.length === 1) {
+        const arg = node.arguments[0]!
+        if (!ts.isObjectLiteralExpression(arg) && !/^noDecisionAsk\(/.test(arg.getText(file)))
+          blind.push(`${enclosingName(node)}: ${node.getText(file)}`)
+      }
+      ts.forEachChild(node, seeRuns)
+    }
+    seeRuns(file)
+    expect(blind).toEqual([])
+  })
+
   it('finds the ask call sites (the AST walk has not drifted)', () => {
     expect(sites.length).toBeGreaterThan(15)
   })
@@ -157,7 +220,9 @@ describe('transcript-derived asks redact (Q01)', () => {
 
   it('a prompt that embeds a transcript slot declares a context, so main can fill it', () => {
     const slotted = sites.filter(
-      (s) => s.callee !== 'askScreen' && /TRANSCRIPT_SLOT|withContext\(|assistPrompt\(/.test(s.resolved)
+      (s) =>
+        s.callee !== 'askScreen' &&
+        /TRANSCRIPT_SLOT|withContext\(|assistPrompt\(|assistAsk\(|typedCallAsk\(/.test(s.resolved)
     )
     expect(slotted.length).toBeGreaterThan(0)
     const missing = slotted.filter((s) => {

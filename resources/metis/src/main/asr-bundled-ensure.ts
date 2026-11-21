@@ -400,6 +400,20 @@ function publish(next: AsrAssetsProgress, onProgress?: AsrProgressReporter): voi
     onProgress?.(Math.round(next.progress * 100), next.label)
 }
 
+/** Move the shared status from downloading to error and return the message shown. */
+function publishTransferFailure(e: unknown, onProgress?: AsrProgressReporter): string {
+  const error = e instanceof Error ? e.message : String(e)
+  const message = error === ASR_PACKAGED_ASSETS_MISSING ? error : bundleFailureUserMessage(error) || ASR_ASSETS_MISSING
+  publish({ status: 'error', progress: state.progress, label: message, error: message }, onProgress)
+  mainLog.warn('[asr-assets] ensure failed:', message)
+  return message
+}
+
+/** A direct caller (live engine, import) fails outside runEnsure; without this the status stays on Getting. */
+function failDirectTransfer(e: unknown): void {
+  if (state.status === 'downloading') publishTransferFailure(e)
+}
+
 async function fetchParakeetToUserData(onProgress?: AsrProgressReporter): Promise<void> {
   const destDir = parakeetUserDir()
   if (await parakeetFilesReady(destDir)) return
@@ -505,10 +519,16 @@ export function ensureParakeetAssets(onProgress?: AsrProgressReporter): Promise<
     parakeetInFlight = operation
     const observed = observeParakeetEnsure(operation, onProgress)
     void runParakeetEnsure(operation, onProgress)
-      .then(() => {
-        reportParakeetEnsure(operation, 100)
-        resolveOperation()
-      }, rejectOperation)
+      .then(
+        () => {
+          reportParakeetEnsure(operation, 100)
+          resolveOperation()
+        },
+        (error: unknown) => {
+          failDirectTransfer(error)
+          rejectOperation(error)
+        }
+      )
       .finally(() => {
         if (parakeetInFlight === operation) parakeetInFlight = null
       })
@@ -570,10 +590,16 @@ export function ensureWhisperFloorAssets(onProgress?: AsrProgressReporter): Prom
     whisperInFlight = operation
     const observed = observeWhisperEnsure(operation, onProgress)
     void runWhisperEnsure(operation)
-      .then(() => {
-        reportWhisperEnsure(operation, 100)
-        resolveOperation()
-      }, rejectOperation)
+      .then(
+        () => {
+          reportWhisperEnsure(operation, 100)
+          resolveOperation()
+        },
+        (error: unknown) => {
+          failDirectTransfer(error)
+          rejectOperation(error)
+        }
+      )
       .finally(() => {
         if (whisperInFlight === operation) whisperInFlight = null
       })
@@ -627,11 +653,6 @@ async function runEnsure(onProgress?: (pct: number) => void): Promise<void> {
     publish({ status: 'ready', progress: 1, label: 'Transcription files ready' }, onProgress)
     mainLog.info('[asr-assets] Parakeet and Whisper floor ready')
   } catch (e) {
-    const error = e instanceof Error ? e.message : String(e)
-    const message =
-      error === ASR_PACKAGED_ASSETS_MISSING ? error : bundleFailureUserMessage(error) || ASR_ASSETS_MISSING
-    publish({ status: 'error', progress: state.progress, label: message, error: message }, onProgress)
-    mainLog.warn('[asr-assets] ensure failed:', message)
-    throw new Error(message)
+    throw new Error(publishTransferFailure(e, onProgress))
   }
 }

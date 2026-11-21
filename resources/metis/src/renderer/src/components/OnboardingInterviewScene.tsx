@@ -28,10 +28,14 @@ export function useInterviewAvailability(): { available: boolean; view: Intervie
   const [view, setView] = useState<InterviewView | null>(null)
   useEffect(() => {
     let live = true
-    void window.toto.onboardingInterview
-      ?.load()
+    void window.toto
+      .authStatus()
+      .then((status) => {
+        if (!live || !status.signedIn) return null
+        return window.toto.onboardingInterview?.load()
+      })
       .then((result) => {
-        if (live && result.ok) setView(result.view)
+        if (live && result?.ok) setView(result.view)
       })
       .catch(() => undefined)
     return () => {

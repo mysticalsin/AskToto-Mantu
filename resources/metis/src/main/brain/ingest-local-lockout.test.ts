@@ -4,34 +4,16 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { app } from 'electron'
 import { PROVIDER_IDS } from '@shared/providers'
+import { LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE } from '@shared/intelligence-pass'
 import type { StreamHandlers, StreamOptions, StreamHandle } from '../llm/shared'
-import { clearApiKey, getSettings, setSettings } from '../store'
-import { startBackfill, startRebuild } from './ingest'
+import { clearApiKey, getSettings } from '../store'
+import { hasUsableProvider, pickProviderCandidates, startBackfill, startRebuild } from './ingest'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
 import { installSpeechReadPolicy } from './__fixtures__/speech-read-policy'
+import { ON_DEVICE_CHOICES, writeStoredProfile, type OnDeviceChoice } from './__fixtures__/stored-on-device-profile'
 
 vi.mock('electron')
-
-const localBaseReadyMock = vi.hoisted(() => vi.fn(() => true))
-vi.mock('../llm/local-routing', () => ({ localBaseReady: localBaseReadyMock }))
-
-// The runtime's session-long lockout ('unavailable', set after the restart budget is exhausted) is the
-// exact condition under test. Mock getState so a test can put the runtime into that state deterministically
-// without spawning a real llama-server; activeStreams is only read by the yield heuristic (0 is inert here).
-const localRuntimeStateMock = vi.hoisted(() => vi.fn<() => string>(() => 'stopped'))
-vi.mock('../llm/local-runtime', () => ({
-  getState: localRuntimeStateMock,
-  activeStreams: () => 0
-}))
-
-// verifyIntegrity is the model re-hash localOnlyRebuildBlocked runs to authorize a purge when local is
-// the sole recourse. The fix makes the 'unavailable' branch return [] BEFORE startRebuild ever reaches
-// that guard, so asserting this mock is never called proves the early refusal fired ahead of the purge
-// path. Resolved (integrity OK) on purpose: without the fix the rebuild would sail past this check and
-// purge, so a passing integrity mock is exactly what would let the old bug wipe the brain.
-const verifyIntegrityMock = vi.hoisted(() => vi.fn(async () => {}))
-vi.mock('../llm/local-models', () => ({ verifyIntegrity: verifyIntegrityMock }))
 
 const createStreamMock = vi.hoisted(() =>
   vi.fn((opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
@@ -44,10 +26,20 @@ const createStreamMock = vi.hoisted(() =>
 )
 vi.mock('../llm', () => ({ createStream: createStreamMock }))
 
-describe('brain ingest — exclusive local summary vs runtime lockout (MQA-271, MQA-018 parity)', () => {
+describe('brain ingest: a profile that chose on-device processing never uploads (MQA-271, MQA-018 parity)', () => {
   let userData: string
   let meetingsFolder: string
   let restoreSpeechReadPolicy = (): void => {}
+
+  /** A connected CLI is present in every case: the refusal must come from the stored choice, not from a missing route. */
+  const storeProfile = (choice: OnDeviceChoice | null): void => {
+    writeStoredProfile(userData, {
+      meetingsFolder,
+      provider: 'claude-cli',
+      cliConnected: { 'claude-cli': true },
+      ...(choice ? ON_DEVICE_CHOICES[choice] : {})
+    })
+  }
 
   beforeEach(() => {
     restoreSpeechReadPolicy = installSpeechReadPolicy()
@@ -59,32 +51,18 @@ describe('brain ingest — exclusive local summary vs runtime lockout (MQA-271, 
       return join(userData, name)
     })
 
-    // Local-only profile: getApiKey() short-circuits on a provider's env var before it reads the temp
-    // profile, so sweep every real *_API_KEY the dev shell might export, or a cloud path could win.
+    // getApiKey() short-circuits on a provider's env var before it reads the temp profile, so sweep every
+    // real *_API_KEY the dev shell might export. The company route is the CLI the stored profile connects.
     for (const provider of PROVIDER_IDS) clearApiKey(provider)
     for (const name of Object.keys(process.env)) {
       if (name.endsWith('_API_KEY')) vi.stubEnv(name, undefined)
     }
-
-    setSettings({
-      meetingsFolder,
-      provider: 'anthropic',
-      localLlm: {
-        enabled: true,
-        modelId: 'qwen3.5-0.8b',
-        useFor: { suggest: true, summary: true, vision: true },
-        fallback: false
-      }
-    })
     writeFileSync(
       join(meetingsFolder, 'local-only.md'),
       '---\ndate: 2026-07-14\n---\nCustomer asked for an offline follow-up next Tuesday.',
       'utf8'
     )
     vi.clearAllMocks()
-    localBaseReadyMock.mockReturnValue(true)
-    localRuntimeStateMock.mockReturnValue('stopped')
-    verifyIntegrityMock.mockResolvedValue(undefined)
   })
 
   afterEach(async () => {
@@ -102,33 +80,41 @@ describe('brain ingest — exclusive local summary vs runtime lockout (MQA-271, 
     }
   })
 
-  it('refuses to rebuild (never purges) when the exclusive local runtime is in the unavailable lockout', async () => {
-    // Restart budget exhausted for the session: the model files are still on disk (localBaseReady true),
-    // but llama-server cannot run until relaunch. Before the fix this branch still returned a `local`
-    // candidate, so hasUsableProvider() authorized startRebuild's purge and every re-extraction then
-    // failed against the dead runtime — a wiped brain that could not rebuild.
-    localRuntimeStateMock.mockReturnValue('unavailable')
+  it('control: the same profile with a connected CLI and no on-device choice has a provider', () => {
+    storeProfile(null)
+
+    expect(hasUsableProvider(getSettings())).toBe(true)
+    expect(pickProviderCandidates(getSettings()).map((c) => c.provider)).toContain('claude-cli')
+  })
+
+  it.each(
+    Object.keys(ON_DEVICE_CHOICES) as OnDeviceChoice[]
+  )('a stored choice of %s leaves the provider list empty even with a connected CLI', (choice) => {
+    storeProfile(choice)
+
+    expect(pickProviderCandidates(getSettings())).toEqual([])
+    expect(hasUsableProvider(getSettings())).toBe(false)
+  })
+
+  it.each(
+    Object.keys(ON_DEVICE_CHOICES) as OnDeviceChoice[]
+  )('a rebuild for a stored choice of %s refuses with the plain copy and calls no provider', async (choice) => {
+    storeProfile(choice)
 
     const result = await startRebuild(getSettings())
 
     expect(result.queued).toBe(0)
-    expect(result.error).toMatch(/Métis Local|Connect an AI provider/)
-    // The fix returns [] so hasUsableProvider() is false and startRebuild refuses BEFORE the purge
-    // path: verifyIntegrity (the purge-authorization re-hash) is never reached, and no extraction runs.
-    // Without the fix, hasUsableProvider() would be true, verifyIntegrity would be called, and — since
-    // the model files are intact here — the rebuild would purge and re-queue against the dead runtime.
-    expect(verifyIntegrityMock).not.toHaveBeenCalled()
+    expect(result.error).toBe(LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE)
     expect(createStreamMock).not.toHaveBeenCalled()
   })
 
-  it('never falls through to a cloud provider when the local runtime is locked out (privacy invariant)', async () => {
-    // A configured cloud key must NOT rescue an exclusive-local-summary user whose runtime is down —
-    // that would silently upload a transcript the user chose to keep on-device.
-    localRuntimeStateMock.mockReturnValue('unavailable')
+  it('a backfill for a stored on-device choice queues nothing and calls no provider', async () => {
+    storeProfile('local summaries')
 
-    const result = await startRebuild(getSettings())
+    const result = await startBackfill(undefined, { trigger: 'user' })
 
     expect(result.queued).toBe(0)
+    expect(result.deferred).toBe('no-provider')
     expect(createStreamMock).not.toHaveBeenCalled()
   })
 })

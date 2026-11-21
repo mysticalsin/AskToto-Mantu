@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { shouldArmAutoBackup } from './auto-backup'
+import { packageResourceRejected } from './package-resource-guard'
 import {
   createPackageRuntimeContractProvider,
   readPackageRuntimeContract,
@@ -41,6 +43,12 @@ async function fixture(profile: 'full' | 'lean' = 'lean'): Promise<string> {
   const identity = createHash('sha256').update(JSON.stringify(payload), 'utf8').digest('hex')
   const inventory: PackageInventoryV1 = { ...payload, identity }
   await writeFile(join(root, 'package-inventory.json'), JSON.stringify(inventory) + '\n')
+  for (const file of coreFiles) {
+    if (file.path === 'speech-pack-profile.json') continue
+    const full = join(root, ...file.path.split('/'))
+    await mkdir(dirname(full), { recursive: true })
+    await writeFile(full, Buffer.alloc(file.bytes))
+  }
   return root
 }
 
@@ -78,6 +86,49 @@ describe('readPackageRuntimeContract', () => {
         electronVersion: '43.8.3'
       })
     ).resolves.toMatchObject({ status: 'legacy-full', profile: 'full', inventory: null })
+  })
+
+  const contractOptions = (root: string) => ({
+    resourcesRoot: root,
+    compiledProfile: 'lean' as const,
+    appVersion: '2.1.0',
+    platform: 'darwin' as const,
+    arch: 'arm64' as const,
+    electronVersion: '43.8.3'
+  })
+
+  it('rejects a symlinked profile, a world-writable file, and a mismatched owner', async () => {
+    const linked = await fixture()
+    const realProfile = join(linked, 'speech-pack-profile.json')
+    const moved = join(linked, 'speech-pack-profile.real')
+    await writeFile(moved, await readFile(realProfile))
+    await rm(realProfile)
+    await symlink(moved, realProfile)
+    await expect(readPackageRuntimeContract(contractOptions(linked))).resolves.toMatchObject({ status: 'invalid' })
+
+    const writable = await fixture()
+    await chmod(join(writable, 'speech-pack-profile.json'), 0o666)
+    await expect(readPackageRuntimeContract(contractOptions(writable))).resolves.toMatchObject({ status: 'invalid' })
+
+    expect(packageResourceRejected({ uid: 5, mode: 0o644 }, 1)).toBe(true)
+    expect(packageResourceRejected({ uid: 1, mode: 0o666 }, 1)).toBe(true)
+    expect(packageResourceRejected({ uid: 1, mode: 0o644 }, 1)).toBe(false)
+  })
+
+  it('verifies a lean inventory after an extra hard link, which is what lets the speech backup arm', async () => {
+    const root = await fixture()
+    await link(join(root, 'speech-pack-profile.json'), join(root, 'speech-pack-profile.linked'))
+    await link(join(root, 'package-inventory.json'), join(root, 'package-inventory.linked'))
+    const contract = await readPackageRuntimeContract({
+      resourcesRoot: root,
+      compiledProfile: 'lean',
+      appVersion: '2.1.0',
+      platform: 'darwin',
+      arch: 'arm64',
+      electronVersion: '43.8.3'
+    })
+    expect(contract).toMatchObject({ status: 'verified', profile: 'lean' })
+    expect(shouldArmAutoBackup(contract)).toBe(true)
   })
 
   it('accepts the actual lean staged inventory shape, including zero-byte .gitkeep entries', async () => {

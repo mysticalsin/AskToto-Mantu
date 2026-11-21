@@ -21,6 +21,10 @@ export const QA_SCREEN_MARKS_MARKER = 'METIS_QA_SCREEN_MARKS'
 export const QA_TLS_PROBE_MARKER = 'METIS_QA_TLS_PROBE'
 /** The channel only the QA mark bridge (src/preload/screen-marks.ts) puts into a PRELOAD bundle: window.toto.screenMarks. */
 export const QA_SCREEN_MARKS_BRIDGE_MARKER = 'screenMarks:qaPlace'
+/** The env name only the QA countdown trigger (src/main/ipc/meeting-countdown-qa.ts) puts into a main-process bundle. */
+export const QA_MEETING_COUNTDOWN_MARKER = 'METIS_QA_MEETING_COUNTDOWN'
+/** The channel only the QA countdown bridge (src/preload/meeting-countdown.ts) puts into a PRELOAD bundle. */
+export const QA_MEETING_COUNTDOWN_BRIDGE_MARKER = 'meetingCountdown:qaTrigger'
 /** Every QA-only hook whose presence must match the package identity, checked in this order. */
 const QA_HOOK_MARKERS = [
   { marker: QA_FAULT_MARKER, hook: 'QA fault hook' },
@@ -29,7 +33,9 @@ const QA_HOOK_MARKERS = [
   { marker: QA_DESKTOP_SINK_MARKER, hook: 'QA desktop sink hook' },
   { marker: QA_SCREEN_MARKS_MARKER, hook: 'QA screen marks hook' },
   { marker: QA_TLS_PROBE_MARKER, hook: 'QA TLS probe hook' },
-  { marker: QA_SCREEN_MARKS_BRIDGE_MARKER, hook: 'QA screen marks bridge', bundles: 'preload' }
+  { marker: QA_SCREEN_MARKS_BRIDGE_MARKER, hook: 'QA screen marks bridge', bundles: 'preload' },
+  { marker: QA_MEETING_COUNTDOWN_MARKER, hook: 'QA countdown trigger' },
+  { marker: QA_MEETING_COUNTDOWN_BRIDGE_MARKER, hook: 'QA countdown bridge', bundles: 'preload' }
 ]
 /** The packaged package.json name of the QA-identity variant (build/qa-identity.electron-builder.yml extraMetadata). */
 export const QA_IDENTITY_PACKAGE_NAME = 'asktoto-qa'

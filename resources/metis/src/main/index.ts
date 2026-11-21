@@ -51,10 +51,11 @@ import {
 import { captureActiveForWindowRestart as captureActiveForWindowRestartState } from './lifecycle/window-restart'
 import { InputSessionLifecycleController } from './lifecycle/input-session-lifecycle-controller'
 import { operatorVisionModel } from '@shared/operator-vision'
+import { COMPANY_AI_OFFLINE, companyExhaustionCopy, companyFailureSkips } from '@shared/company-ai-copy'
 import { createMainTranscriptSaveReceipts, type TranscriptSaveSideEffect } from './features/meetings/main-save-receipts'
 import { installInputMicPermissionHandlers } from './input-mic-permissions'
 import { MeetingMicCaptureAuthority } from './meeting-mic-capture-authority'
-import { MEETING_START_ACTION, MeetingStartActivationAuthority } from './meeting-start-activation-authority'
+import { MEETING_START_ACTION, MeetingStartActivationAuthority, monotonicGrantNow } from './meeting-start-activation-authority'
 import { CommandMicActivationAuthority, commandMicOwner } from './command-mic-activation-authority'
 import { CommandSpeechCapture } from './command-speech-capture'
 import { InputSessionStopRequestSchema } from '@shared/input-session'
@@ -67,7 +68,6 @@ import {
   CommandSpeechFinishSchema,
   CommandSpeechCancelSchema,
   AskStartSchema,
-  SetApiKeyPayloadSchema,
   ClearApiKeyPayloadSchema,
   TestApiKeyPayloadSchema,
   McpTestConnectionPayloadSchema,
@@ -86,7 +86,6 @@ import {
   ImportDecoderChunkSchema,
   ImportDecoderCompleteSchema,
   ImportDecoderFailedSchema,
-  LocalPrewarmPayloadSchema,
   ProviderIdSchema,
   DEFAULT_SHORTCUTS,
   ASK_MEMORY_IDLE_MS,
@@ -94,7 +93,6 @@ import {
   type ShortcutFailure,
   type PublicSettings,
   type Settings,
-  type AskStart,
   type ImportAssetsProgress,
   type ListeningStatePayload,
   type ScreenContextResult,
@@ -112,6 +110,7 @@ import {
   getEgressAllowlist,
   getEnvKeyProviders,
   getApiKey,
+  getCloudSttToken,
   setApiKey,
   testApiKey,
   hasApiKey,
@@ -121,7 +120,6 @@ import {
   dustSelectedAgentVision,
   recordMeetingSummarized,
   getAdminLocalSpeechPackPolicy,
-  getLocalModelProvisioningIdentity,
   readSettingsAtAuthorityBoundary,
   getSonioxApiKey,
   setSonioxApiKey,
@@ -143,6 +141,7 @@ import {
   resetProviderHealth,
   unhealthyProviders
 } from './llm/provider-health'
+import { markCliConnected, withParkReason } from './llm/provider-park'
 
 /** Wave 2 — session-scoped last successful failover hop for the one-shot UI chip. Never persisted. */
 let lastFailoverNotice: { from: string; to: string; at: number; reason: string } | null = null
@@ -152,20 +151,6 @@ export function peekLastFailoverNotice(): typeof lastFailoverNotice {
 export function dismissLastFailoverNotice(): void {
   lastFailoverNotice = null
 }
-import * as localRuntime from './llm/local-runtime'
-import {
-  localEligibleFor,
-  localFallbackEligibleFor,
-  localAnswerFloorEligibleFor,
-  localBaseReady,
-  setLocalModelGate,
-  localPrewarmEligible,
-  localVisionPrivacyRequired,
-  localPrimaryEligibleFor,
-  pickPrimaryProvider,
-  allowCrossProviderFailover,
-  resolveRoutingMode
-} from './llm/local-routing'
 import {
   CLI_PROVIDER_IDS,
   isCliProviderId,
@@ -178,17 +163,13 @@ import {
 } from '@shared/ask-routing'
 import {
   getActiveModelPolicy,
-  getSpeechPolicyAuthorityStatus,
   modelPolicyCapabilitiesForSettings,
   narrowAllowedForCapability,
   resolveLocalSpeechPackPolicy,
   resolveManagedModel
 } from './model-policy-client'
-import { localModelAllowedByPolicy } from '@shared/model-policy'
-import { ensureLocalRuntimeStarted, prewarmLocal } from './llm/local'
 import { registerWriteupIpc } from './ipc/writeup'
 import { registerDustLoginCancelIpc } from './ipc/dust-login-cancel-ipc'
-import * as fmRuntime from './llm/fm-runtime'
 import { macStallWatchCommand } from './mac-helper'
 import { diagnosticsIdentity, screenOcr } from './features/screen-ocr/host'
 import * as screenPerm from './capture-permissions/screen-permission-runtime'
@@ -204,8 +185,7 @@ import { reconcileLoginItem } from './lifecycle/login-item-reconcile'
 import { registerHistoryTraceIpc } from './ipc/history-trace-ipc'
 import { configureSidecarRegistry, createSidecarRegistry } from './infra/process/registry'
 import { runBootSidecarReaper } from './infra/process/reaper'
-import { startAvailableMemorySampler } from './infra/scheduler/memory-sampler'
-import { createSpeakerId, type SpeakerEnrollmentSnapshot, type SpeakerId, type SpeakerLabel } from './speaker-id'
+import { createSpeakerId, type SpeakerEnrollmentSnapshot, type SpeakerId } from './speaker-id'
 import { releaseSpeakerEmbedding, killSpeakerEmbeddingHostForQuit } from './speaker-embedding-client'
 import {
   clampAxis,
@@ -295,7 +275,7 @@ import { resolveOverlayPresentation } from '@shared/overlay-presentation'
 let speakerIdInstance: SpeakerId | null = null
 function getSpeakerId(): SpeakerId {
   if (!speakerIdInstance) {
-    speakerIdInstance = createSpeakerId({ canSaveVoiceprints: () => getSettings().speakerId.saveVoiceprints })
+    speakerIdInstance = createSpeakerId(speakerPolicyGates())
   }
   return speakerIdInstance
 }
@@ -352,21 +332,34 @@ function completeLiveSpeakerReceipt(startedAt: number): void {
   if (!receipt || receipt.closedAt === undefined || !receipt.savedFile) return
 
   // Delete before any fallible work: duplicate saves/stops cannot replay the capability or snapshot a
-  // replacement. snapshotSession flushes the qualified operator buffer only under the save-voiceprints opt-in,
-  // which speaker-id.ts enforces; encrypting that store remains Task 7-P3.
+  // replacement. snapshotSession learns the owner's print only with the owner's consent and a confirmed owner
+  // voice, which speaker-id.ts enforces.
   liveSpeakerReceipts.delete(startedAt)
   let snapshot: SpeakerEnrollmentSnapshot | null = null
+  let merged = new Map<string, string>()
+  let prints: ReturnType<SpeakerId['exportSessionPrints']> = []
   try {
-    if (speakerIdProcessingEnabled()) snapshot = speakerIdInstance?.snapshotSession(receipt.key) ?? null
-    else disposeSpeakerKey(receipt.key)
+    if (speakerIdProcessingEnabled()) {
+      // Close-time merge before the snapshot, so the enrolment buffers and the saved labels name the same voices.
+      try {
+        merged = speakerIdInstance?.finalizeLiveSessionByKey(receipt.key) ?? merged
+        prints = speakerIdInstance?.exportSessionPrints(receipt.key) ?? prints
+      } catch (error) {
+        warnSpeakerFailure('session finalize failed', error)
+      }
+      snapshot = speakerIdInstance?.snapshotSession(receipt.key) ?? null
+    } else disposeSpeakerKey(receipt.key)
   } catch (error) {
     warnSpeakerFailure('session snapshot failed', error)
     disposeSpeakerKey(receipt.key)
   }
 
-  void backfillSpeakerNames(receipt.savedFile, snapshot ?? undefined).catch((error) => {
-    warnSpeakerFailure('post-save speaker backfill failed', error)
-  })
+  void persistMeetingPrints(receipt.savedFile, prints) // the store is off: nothing is kept, and an old file is swept
+  // Both rewrite the saved file, so the name backfill starts only once the label refinement has settled.
+  void refineSavedSpeakerLabels(speakerRefineDeps, receipt.savedFile, merged)
+    .catch((error) => warnSpeakerFailure('post-save speaker refinement failed', error))
+    .then(() => backfillSpeakerNames(receipt.savedFile as string, snapshot ?? undefined))
+    .catch((error) => warnSpeakerFailure('post-save speaker backfill failed', error))
 }
 
 function closeLiveSpeakerReceipt(startedAt: number): void {
@@ -526,67 +519,22 @@ function disposeImportSpeakers(attempt: ImportSpeakerAttempt): void {
   disposeSpeakerKey(owner.key)
 }
 
-/** Apply the Speaker Intelligence privacy policy without constructing the lazy identifier. Turning the
- *  feature off invalidates every token/continuation and drops transient buffers without persisting them.
- *  The active recording identity remains solely so its later keyed Stop can release capture resources. */
-function applySpeakerIdPolicy(enabled: boolean): boolean {
-  if (!enabled) {
+configureSpeakerFeed({
+  getSettings,
+  setSettings,
+  publicSettings,
+  speakerId: getSpeakerId,
+  existingSpeakerId: () => speakerIdInstance,
+  clearSpeakerOwners: () => {
     liveSpeakerReceipts.clear()
     importSpeakerOwners.clear()
-    speakerIdInstance?.discardSession()
-  }
-  return enabled
-}
-
-function speakerIdProcessingEnabled(): boolean {
-  return applySpeakerIdPolicy(getSettings().speakerId.enabled)
-}
-
-/** Settings wrappers keep both renderer writes and managed-config reads on the same revocation path. */
-function setSettingsWithSpeakerPolicy(patch: Parameters<typeof setSettings>[0]): ReturnType<typeof setSettings> {
-  const settings = setSettings(patch)
-  applySpeakerIdPolicy(settings.speakerId.enabled)
-  return settings
-}
-
-function publicSettingsWithSpeakerPolicy(): ReturnType<typeof publicSettings> {
-  const settings = publicSettings()
-  applySpeakerIdPolicy(settings.speakerId.enabled)
-  return settings
-}
-
-/** Keyed Speaker Intelligence label lookup. A null/unadmitted key returns before settings/profile/native
- *  work, and every failure degrades to no name so transcription remains authoritative. */
-async function labelThemAudio(
-  samples: Float32Array,
-  key: string | null,
-  owner: 'live' | 'import'
-): Promise<SpeakerLabel | null> {
-  if (!key || !speakerIdProcessingEnabled()) return null
-  try {
-    const label = await getSpeakerId().labelSessionWindow(key, samples, owner)
-    return speakerIdProcessingEnabled() ? label : null
-  } catch (error) {
-    warnSpeakerFailure('labeling failed', error)
-    return null
-  }
-}
-
-/** Keyed operator observation; capture callers pass only an admitted live key. */
-async function observeOperatorAudio(samples: Float32Array, key: string | null): Promise<void> {
-  if (!key || !speakerIdProcessingEnabled()) return
-  try {
-    await getSpeakerId().observeSessionOperatorWindow(key, samples, 'live')
-    speakerIdProcessingEnabled()
-  } catch (error) {
-    warnSpeakerFailure('operator observation failed', error)
-  }
-}
+  },
+  sweepMeetingPrints: () => speakerWiring.sweepMeetingPrints(),
+  ownerLabel: () => ownerLabel(getSettings()),
+  warn: warnSpeakerFailure
+})
 
 // --- End speaker session ownership ---
-import { buildPrewarmMessages } from './llm/prewarm'
-import { listModels as listLocalModels, isDownloaded as localModelDownloaded } from './llm/local-models'
-import { ensureLocalModel, localModelDownloadState } from './llm/local-model-download'
 import { createScreenPreprocess, type ScreenPreprocess } from './screen-preprocess'
 import { startForegroundWatcher } from './foreground-watcher'
 import { createStopAll } from './infra/process/stop-all'
@@ -631,15 +579,12 @@ import { homeHandlesActivate, openHome, syncHomeAfterSettings } from './features
 import {
   writeIndex as writeBrainIndex,
   writeGraph as writeBrainGraph,
-  readPerson as readBrainPerson,
   writePerson as writeBrainPerson,
-  readAccount as readBrainAccount,
   writeAccount as writeBrainAccount,
-  writeDeal as writeBrainDeal,
-  listEntities as listBrainEntities
+  writeDeal as writeBrainDeal
 } from './brain/store'
 import { areBrainContextSourcesCurrent, buildBrainContextWithSources } from './brain/context'
-import { createBrainContextDispatch } from './brain/context-dispatch'
+import { contextWaitCapMs, createBrainContextDispatch, raceContextWait } from './brain/context-dispatch'
 import { createBrainContextOwner } from './brain/context-owner'
 import { followUpMemoryContinues, reconcileMemoryAccess } from './memory-partition/memory-access'
 import {
@@ -655,7 +600,8 @@ import {
   promptCacheKey as makePromptCacheKey,
   resolveOperatorBaseUrl
 } from '@shared/operator'
-import { cloudflareConnectTarget } from './cloudflare-connect'
+import { registerCompanyKeyIpc } from './ipc/company-key-ipc'
+import { runCompanyKeySweep } from './company-key-sweep'
 import { loadVerifiedSkill, setModeSkillsOverlayRoot, skillLockHashForMode } from './mode-skills'
 import {
   operatorAskTransport,
@@ -749,7 +695,7 @@ import {
   currentMeetingContexts,
   ownerSessionLifecycle
 } from './lifecycle/owner-session-wiring'
-import { applyAskContext, createAskContextGate, prewarmText } from './features/session-context/ask-context'
+import { applyAskContext, createAskContextGate } from './features/session-context/ask-context'
 import { askStartFailureMessage, createAskTurns } from './features/session-context/ask-turn'
 import { applyAmbientScreenContext, composeContextGrants, createManifestCollector } from './features/context-grants'
 import type { ContextGrants } from './features/context-grants'
@@ -757,7 +703,7 @@ import { recoverOrphanDrafts } from './features/meetings/draft-recovery'
 import { writeMeetingOnce } from './features/meetings/save-identity'
 import { holdAppSuspensionWhileVisible } from './lifecycle/overlay-suspension-hold'
 import { startRunObservability, timeBootStage, type RunObservability } from './infra/observability/run-observability'
-import { noteUserInput, runAsMaintenance, settlePriorExit, startMaintenanceGate } from './infra/scheduler/maintenance'
+import { noteUserInput, settlePriorExit, startMaintenanceGate } from './infra/scheduler/maintenance'
 import { createResponsivenessTracker } from './infra/observability/responsiveness-tracker'
 import { crashDetail, type CrashKind } from './infra/observability/crash-taxonomy'
 import { createRevealTrace } from './infra/observability/reveal-trace'
@@ -780,9 +726,11 @@ import {
 } from './auth'
 import { calendarToday } from './calendar'
 import { createMeetingAlert } from './calendar/meeting-alert'
+import { meetingAlertNotifier } from './calendar/meeting-alert-click'
+import { latchOverlayDismissal } from './calendar/countdown-dismissal'
+import { createMeetingAutoStartHost } from './calendar/meeting-autostart-host'
 import { createRendererCrashThrottle, pruneCrashLogs } from './crash-log-prune'
 import * as importJobsSnapshotIpc from './import-jobs-snapshot-ipc'
-import { fetchTeamsTranscriptForMeeting } from './graph-transcript'
 import {
   parakeetModelReady,
   ensureParakeetModel,
@@ -791,7 +739,7 @@ import {
   parakeetAddonError,
   killParakeetHostForQuit
 } from './parakeet'
-import { createListeningStateHandler } from './listening-state-ipc'
+import { createListeningStateHandler, noteListening } from './listening-state-ipc'
 import { appleSpeechLocale, appleSpeechTranscribe, sweepAppleSpeechTemp } from './apple-speech'
 import {
   startCloudSttLive,
@@ -811,7 +759,6 @@ import {
   whisperImportTranscribe,
   stopWhisperHost
 } from './whisper-import'
-import { buildPolishPrompt, parsePolishResponse, polishBatches, type PolishLine } from './polish'
 import { detectLanguage as detectTextLanguage } from '@shared/lang-id'
 import { assertBrokerSpeechSettingsPatch } from '@shared/broker-speech-settings'
 import { SpeechCaptureGrantRegistry } from './capture-permissions/speech-capture-grant'
@@ -878,8 +825,8 @@ import {
   noteScreenCaptureOutcome,
   windowsScreenStatus
 } from './platform-perms'
-import { collectVisionStream, runScreenCaptureCheck } from './screen-capture-check'
-import { VISION_CHECK_PROMPT, VISION_CHECK_SYSTEM } from '@shared/screen-capture-check'
+import { runScreenCaptureCheck } from './screen-capture-check'
+import { askVisionForScreenCheck } from './screen-check-ask'
 import { visionCheckContextFromSettings } from './screen-check-context'
 import {
   listMeetingsNeedingRecap,
@@ -887,7 +834,6 @@ import {
   deleteMeetingAndRetract as deleteMeeting,
   deleteMeetingAtPath,
   updateMeetingRecap,
-  updateMeetingTranscript,
   isMeetingConfidentialOnDisk,
   sweepExpiredMeetings
 } from './recall'
@@ -902,6 +848,7 @@ import { credentialLifecycle, disconnectProvider } from './lifecycle/credential-
 import { applySettingsSetGuards } from './settings/settings-set-guards'
 import { redactCredentialSettings } from '@shared/credential-inventory'
 import { abortAllAskStreams, askTiming, boundedAnswerAskId } from './ask-stream-registry'
+import { answerInstantly } from './instant-answer-ask'
 import {
   beginDustDeviceLogin,
   pollDustDeviceLoginOnce,
@@ -967,7 +914,7 @@ import {
   PLANE_MCP_PAT_ENDPOINT
 } from './mcp/planeOAuth'
 import { scheduleRebuild, purgeGraphArtifacts, acquireGraphBuildFence } from './graphify'
-import { SaveMeetingSchema, SaveNoteSchema, stripProvisionalLines, type TranscriptLine } from '@shared/ipc'
+import { SaveMeetingSchema, SaveNoteSchema, stripProvisionalLines } from '@shared/ipc'
 import {
   PROVIDERS,
   PROVIDER_IDS,
@@ -976,24 +923,41 @@ import {
   resolveModelTier,
   applyInteractiveGuardrail,
   holdTierClass,
+  pinsDustBaseAgent,
   reasoningEffortFor,
   type ProviderId,
   type ProviderDef
 } from '@shared/providers'
-import { askMetrics, planAsk, retrySurfaceAfterCli } from './ask-route'
+import { coachAskModel } from './llm/coach-ask-model'
+import {
+  allowCrossProviderFailover,
+  askMetrics,
+  gateWithOnDevice,
+  isCompanyAskRoute,
+  pickCompanyFailover,
+  pickPrimaryProvider,
+  planAsk,
+  retrySurfaceAfterCli
+} from './ask-route'
 import { setKeyPresence } from './key-presence'
-import { HedgeRace, HEDGE_DELAY_MS, HEDGE_DELAY_SUGGEST_MS, type HedgeLeg } from './llm/hedge'
+import { HedgeRace, HEDGE_DELAY_MS, HEDGE_DELAY_SUGGEST_MS, canHedgePrimary, type HedgeLeg } from './llm/hedge'
 import { ThinkStripper } from './llm/think-strip'
 import { redactSecrets } from '@shared/redact'
 import { isSafeAccelerator } from '@shared/accelerator'
 import { formatResetPhrase } from '@shared/reset-time'
-import { applySpeakerNames, clusterNamePairsFromAlignment } from '@shared/transcript-align'
-import { freezeAsciiUserAgent } from './app-user-agent'
+import { ownerLabel } from '@shared/owner-name'
+import { toSpeakerFeedLabel } from '@shared/speaker-label-wire'
 import {
-  importEmbeddedCloudflareKey,
-  embeddedCloudflareKeyAvailable,
-  restoreEmbeddedCloudflareKey
-} from './embedded-cloudflare-key'
+  configureSpeakerFeed,
+  labelMicAudio,
+  labelThemAudio,
+  publicSettingsWithSpeakerPolicy,
+  setSettingsWithSpeakerPolicy,
+  speakerIdProcessingEnabled
+} from './lifecycle/speaker-feed'
+import { createSpeakerIdentityWiring, speakerPolicyGates } from './lifecycle/speaker-identity-wiring'
+import { refineSavedSpeakerLabels } from './speaker-refine'
+import { freezeAsciiUserAgent } from './app-user-agent'
 
 /**
  * Builds the `refreshDustAuth` callback a Dust-routed stream/recap call hands to createStream — branches
@@ -1209,15 +1173,13 @@ function isRecentlyRetiredOverlaySender(event: Electron.IpcMainInvokeEvent): boo
     retiringOverlaySenders.delete(id)
     return false
   }
-  // A numeric WebContents ID is normally unique for the process, but keeping the object identity closes
-  // even a theoretical ID-reuse gap: a different renderer can never inherit a retiring overlay's grace.
+  // Object identity closes a WebContents ID-reuse gap: another renderer never inherits a retiring overlay's grace.
   if (event.sender !== sender.contents) {
     retiringOverlaySenders.delete(id)
     return false
   }
   const frame = event.senderFrame
-  // Match the same top-frame + exact URL constraint as assertMainWindow. A stale subframe or any other
-  // WebContents cannot borrow this grace record.
+  // Same top-frame + exact URL constraint as assertMainWindow: a stale subframe cannot borrow this grace record.
   return !!frame && frame.parent === null && frame.url === sender.url
 }
 
@@ -1253,10 +1215,24 @@ function invalidateCloudSttOwner(owner?: CloudSttWindowOwner<BrowserWindow, Elec
   void stopCloudSttLive()
 }
 // Fresh-question boundary state (written by IPC.listeningState / IPC.askResetContext / IPC.askStart, all
-// registered below). Module-level rather than closed over the IPC registration so the render-process-gone
-// recovery can re-sync it: main can never observe the listeningState(false) a dead renderer owed it, and a
-// stuck `listeningActive` disables the boundary for the rest of the app session (MQA-038).
+// registered below). Module-level so the render-process-gone recovery can re-sync it: main never observes the
+// listeningState(false) a dead renderer owed it, and a stuck `listeningActive` disables the boundary (MQA-038).
 let listeningActive = false
+const meetingAutoStart = createMeetingAutoStartHost({
+  isRecording: () => listeningActive,
+  isSpeechLeaseActive: () => inputSessionAuthority.activeLease !== null,
+  toggleListen: () => sendHotkey('toggle-listen'),
+  reveal: () => reveal('notification-click', { focus: false }),
+  surface: () =>
+    !win || win.isDestroyed() || !win.isVisible() || islandResting || isMinimized
+      ? 'hidden'
+      : settingsSurfaceOpen
+        ? 'settings'
+        : 'bar',
+  pin: { hold: (on) => rightEdgeSession.hold(on), held: () => rightEdgeSession.held() },
+  ipc: { ipcMain, assertMainWindow },
+  send: (channel, payload) => win?.webContents.send(channel, payload)
+})
 let speechPackDesktop: ReturnType<typeof startSpeechPackDesktopFromMain> | null = null
 let speechDesktop: ReturnType<typeof startSpeechDesktopBootstrap> | null = null
 
@@ -1283,8 +1259,9 @@ function setListeningActive(on: boolean): void {
     speechDesktop?.runtime.closeInput()
   }
   if (listeningActive === on) return
-  listeningActive = on
+  listeningActive = noteListening(on)
   if (!on) screenObservation.revoke('session-ended') // a stopped session cannot publish a late screen answer
+  meetingAutoStart.noteListening(on)
   speechPackCaptureRevision += 1
   speechPackDesktop?.refresh()
   rebuildTrayMenu()
@@ -1407,7 +1384,7 @@ const micGate = createCommandMicAvailability({ requireAuth, getSettings, modelRe
 const { availability: commandMicAvailability, refreshPresence } = micGate
 const commandLeaseCurrentAndAllowed = commandLeaseGuard(commandMicAvailability, inputSessionAuthority)
 const currentMainActivationFrame = mainActivationFrame(() => win)
-const meetingStartActivationAuthority = new MeetingStartActivationAuthority({
+const meetingStartActivationAuthority = new MeetingStartActivationAuthority({ now: monotonicGrantNow,
   state: () => {
     const frame = currentMainActivationFrame()
     return {
@@ -1939,157 +1916,13 @@ function detectImportLanguage(text: string): string | null {
   return detectTextLanguage(text).lang ?? null
 }
 
-/**
- * MQA-235: the Plaud-style polish pass over a finished import's lines — stutter/punctuation cleanup,
- * never a paraphrase, per-line, order-preserving (src/main/polish.ts owns the prompt + strict parsing).
- *
- * Redaction rule, decided not defaulted: with `redactSensitive` ON, a cloud polish would ship the raw
- * transcript off-device, and redacting first would write REDACTED text into the saved transcript (the
- * polish output replaces the lines — unlike the recap, which only derives from them). So under
- * redaction the pass runs on-device or not at all. Fail-open everywhere: any fault keeps the raw lines.
- */
-async function runImportPolish(lines: TranscriptLine[]): Promise<TranscriptLine[]> {
-  const settings = getSettings()
-  const allowed = narrowAllowedForCapability(settings, getAllowedProviders(), 'recap', [...CLI_PROVIDER_IDS, 'local'])
-  const localReady =
-    localEligibleFor({ mode: 'summary' }, settings, 'base', allowed) ||
-    localFallbackEligibleFor({ mode: 'summary' }, settings, 'base', allowed)
-  const cloudReady =
-    (!allowed || allowed.includes(settings.provider)) &&
-    (PROVIDERS[settings.provider]?.kind === 'cli'
-      ? !!settings.cliConnected[settings.provider]
-      : getApiKey(settings.provider).length > 0) &&
-    (!requiresUserBaseUrl(settings.provider) || !!providerBaseUrl(settings.provider, settings))
-  const candidates: ProviderId[] = settings.redactSensitive
-    ? localReady
-      ? (['local'] as ProviderId[])
-      : []
-    : [...(cloudReady ? [settings.provider] : []), ...(localReady ? (['local'] as ProviderId[]) : [])]
-  if (!candidates.length) return lines
-
-  const out = [...lines]
-  const asPolish = (l: TranscriptLine): PolishLine => ({
-    speaker: l.name || l.speaker,
-    t: new Date(l.t).toISOString().slice(11, 19),
-    text: l.text
-  })
-  // polishBatches slices are contiguous and ordered — track the running offset directly.
-  let offset = 0
-  // MQA-239: the org's known people/account names, so the polish can correct near-miss transcriptions
-  // ("Coer" -> "Cohere") — the decode-time alternative was spiked and rejected (it splices names into
-  // unrelated speech; see polish.ts). Capped small on purpose: a kitchen-sink list dilutes the rule.
-  const entityNames = (() => {
-    try {
-      const s2 = getSettings()
-      const people = listBrainEntities(s2, 'person').map((slug) => readBrainPerson(s2, slug)?.name)
-      const accounts = listBrainEntities(s2, 'account').map((slug) => readBrainAccount(s2, slug)?.name)
-      return Array.from(new Set([...people, ...accounts].filter((n): n is string => !!n))).slice(0, 60)
-    } catch {
-      return []
-    }
-  })()
-  // Batches of 8, not the module default 24: live runs showed a 24-line French batch's JSON answer
-  // (3000+ chars) frequently arrives truncated/malformed, and strict parsing rightly rejects it.
-  // Short outputs parse; a batch that still fails is split in half and each half retried once, and
-  // ONLY the finally-unparseable slice keeps its raw lines — one bad batch no longer costs the meeting.
-  const polishOne = async (batch: PolishLine[]): Promise<string[] | null> => {
-    const prompt = buildPolishPrompt(batch, entityNames)
-    for (const provider of candidates) {
-      const def = PROVIDERS[provider]
-      const local = provider === 'local'
-      const preManagedModel = local
-        ? settings.localLlm.modelId
-        : applyInteractiveGuardrail(
-            provider,
-            'base',
-            resolveModelTier(
-              provider,
-              settings.providerModels,
-              settings.providerModelsThinking,
-              'base',
-              settings.providerModelsDeep
-            ) || def.defaultModel
-          )
-      const model =
-        !local && def.kind !== 'cli'
-          ? resolveManagedModel(settings, 'recap', provider, preManagedModel)
-          : preManagedModel
-      try {
-        const raw = await new Promise<string>((resolvePolish, rejectPolish) => {
-          let text = ''
-          createStream({
-            providerId: provider,
-            kind: def.kind,
-            apiKey: local ? '' : getApiKey(provider),
-            baseURL: local ? undefined : providerBaseUrl(provider, settings),
-            workspaceId: settings.dustWorkspaceId,
-            model,
-            temperature: 0,
-            idleMs: 120_000,
-            freshConversation: true,
-            system:
-              'You clean up raw speech-to-text transcript lines. Follow the instructions in the user message exactly and output only the JSON array.',
-            // mode 'answer', deliberately: 'summary' makes userText() build a summarize-the-transcript
-            // scaffold and DISCARD the prompt — both candidates answered an empty summary request
-            // (cloudflare: "[", local: '["Summarize it as instructed."]'). 'answer' passes the prompt
-            // through verbatim, which is the whole job here.
-            req: { id: `import-polish-${Date.now()}`, mode: 'answer', prompt, history: [] },
-            handlers: {
-              onDelta: (delta) => {
-                text += delta
-              },
-              onDone: () => resolvePolish(text),
-              onError: (error) => rejectPolish(new Error(String(error)))
-            }
-          })
-        })
-        const cleaned = parsePolishResponse(raw, batch.length)
-        if (cleaned) return cleaned
-        mainLog.warn(
-          `[polish] ${provider} answered but the response did not parse (len ${raw.length}): ${raw.slice(0, 160)}`
-        )
-      } catch (e) {
-        mainLog.warn(`[polish] ${provider} failed: ${e instanceof Error ? e.message : String(e)}`)
-      }
-    }
-    return null
-  }
-  const applyCleaned = (cleaned: string[], at: number, count: number): void => {
-    for (let i = 0; i < count; i++) {
-      const next = cleaned[i]?.trim()
-      if (next) out[at + i] = { ...out[at + i], text: next }
-    }
-  }
-  for (const batch of polishBatches(lines.map(asPolish), 8)) {
-    const cleaned = await polishOne(batch)
-    if (cleaned) {
-      applyCleaned(cleaned, offset, batch.length)
-    } else if (batch.length > 1) {
-      const mid = Math.ceil(batch.length / 2)
-      const first = await polishOne(batch.slice(0, mid))
-      if (first) applyCleaned(first, offset, mid)
-      const second = await polishOne(batch.slice(mid))
-      if (second) applyCleaned(second, offset + mid, batch.length - mid)
-      if (!first || !second) mainLog.warn('[polish] a split batch still failed — its lines stay raw')
-    } else {
-      mainLog.warn('[polish] single-line batch unparseable — line stays raw')
-    }
-    offset += batch.length
-  }
-  auditLog('transcript.imported', { polished: true, lines: out.length })
-  return out
-}
-
 const transcriptProviderDeps = () => ({
   getSettings,
-  getApiKey,
   getAllowedProviders,
   operatorFundedProviders,
   operatorAskTransport,
-  providerBaseUrl,
   redactSecrets,
   createStream,
-  refreshDustAuth: makeRefreshDustAuth,
   logWarn: (message: string) => mainLog.warn(message),
   getPolicy: () => getActiveModelPolicy(getSettings())
 })
@@ -2426,22 +2259,6 @@ function publicSettings(): PublicSettings {
       allowed,
       fundedProviders: operatorFundedProviders()
     }).tier !== 'fail'
-  // Métis Local readiness (PLAN.md §4.3) — task-independent base, then one per in-scope task. Derived by
-  // local-routing.ts's localBaseReady() so this snapshot and the live routing decision (attempt()/
-  // pickFailover below) can never drift apart.
-  const localReady = localBaseReady(s, allowed)
-  // routingMode:'local' is a standing opt-in for every in-scope mode (see localPrimaryEligibleFor) —
-  // the per-task useFor toggles are only required under 'auto'. Without this, Settings → Routing mode
-  // → Local left the readiness chips and requireProvider() gates claiming Local was off.
-  const routingLocal = resolveRoutingMode(s) === 'local'
-  const localSuggestReady = localReady && (s.localLlm.useFor.suggest || routingLocal)
-  const localSummaryReady = localReady && (s.localLlm.useFor.summary || routingLocal)
-  const localVisionReady = localReady && (s.localLlm.useFor.vision || routingLocal)
-  // "Local as safety net" is live: with zero cloud/CLI configured, meeting indexing and — through the
-  // absolute floor — asks of ANY mode still run on-device (askStart's fallback seams + brain/ingest.ts's
-  // last-resort candidate). Surfaced so renderer readiness gates match what routing will actually do:
-  // this one flag is what tells the renderer not to demand an API key it does not need (MQA-242).
-  const localFallbackReady = localReady && s.localLlm.fallback
   return {
     ...redactCredentialSettings(s), // every secret in the inventory is blanked; presence flags follow below
     operatorConfigured: operatorManaged(s),
@@ -2454,55 +2271,44 @@ function publicSettings(): PublicSettings {
     contentProtection: contentProtectionOn(),
     // Same rule for the stronger switch: the Privacy toggle must show what capture actually obeys.
     privateView: privateViewOn(),
-    // MQA-261: does a shipped key exist to fall back on? The renderer pairs this with
-    // hasKeys.cloudflare to decide whether to offer a restore — available AND not currently stored.
-    embeddedCloudflareKeyAvailable: embeddedCloudflareKeyAvailable(),
+    embeddedCloudflareKeyAvailable: false, // the company app restores no shipped key, so the card offers no restore
     providerReady,
-    // gates screen-ask so shots never hit a non-vision model — ORs localVisionReady so a local-only setup
-    // (no cloud provider configured at all) still counts as vision-ready. localFallbackReady counts too:
-    // askStart's zero-config safety net routes a keyless vision ask to the on-device model.
-    visionReady: (providerReady && providerVisionReady(s.provider)) || localVisionReady || localFallbackReady,
+    // gates screen-ask so shots never hit a non-vision model
+    visionReady: providerReady && providerVisionReady(s.provider),
     // "Some configured provider can read images" — not necessarily the ACTIVE one. Mirrors the failover
     // candidate test (~1287): a keyed/CLI-connected provider with vision. Lets the renderer route a
     // screen-ask/quick-action to capture even when the active provider (e.g. Dust) is text-only, because
     // the main process transparently fails the vision turn over to this provider instead of dead-ending.
-    // ORs localVisionReady for the same local-only-setup reason as visionReady above.
     // Dust's vision capability depends on the selected agent's underlying model, not the static
     // PROVIDERS.dust.vision flag (same distinction askStart's providerVisionOk makes) — consult
     // dustSelectedAgentVision for Dust so a vision-capable Dust agent isn't hidden behind a stale flag.
-    visionAvailable:
-      (Object.keys(PROVIDERS) as ProviderId[]).some(
-        (p) =>
-          providerVisionReady(p) &&
-          (!allowed || allowed.includes(p)) &&
-          (PROVIDERS[p].kind === 'cli' ? !!s.cliConnected[p] : hasApiKey(p) || operatorFundedProviders().includes(p)) &&
-          // A key alone is not reachability. Cloudflare (and custom) answer at an endpoint the operator
-          // supplies, so a stored METIS_PROXY_KEY with no Worker URL yet is a provider that can never be
-          // reached — and advertising vision on it makes the app CAPTURE THE USER'S SCREEN, and prewarm
-          // more captures, for a request that cannot be sent. Same gate providerReady already applies.
-          (managedVisionReady(p) || !requiresUserBaseUrl(p) || !!providerBaseUrl(p, s))
-      ) ||
-      localVisionReady ||
-      localFallbackReady,
-    localReady,
-    localSuggestReady,
-    localSummaryReady,
-    localVisionReady,
-    localFallbackReady,
+    visionAvailable: (Object.keys(PROVIDERS) as ProviderId[]).some(
+      (p) =>
+        providerVisionReady(p) &&
+        (!allowed || allowed.includes(p)) &&
+        (PROVIDERS[p].kind === 'cli' ? !!s.cliConnected[p] : hasApiKey(p) || operatorFundedProviders().includes(p)) &&
+        // A key alone is not reachability. Cloudflare (and custom) answer at an endpoint the operator
+        // supplies, so a stored METIS_PROXY_KEY with no Worker URL yet is a provider that can never be
+        // reached — and advertising vision on it makes the app CAPTURE THE USER'S SCREEN, and prewarm
+        // more captures, for a request that cannot be sent. Same gate providerReady already applies.
+        (managedVisionReady(p) || !requiresUserBaseUrl(p) || !!providerBaseUrl(p, s))
+    ),
+    // No on-device model ships: the shared readiness fields stay in the settings shape and are always false.
+    localReady: false,
+    localSuggestReady: false,
+    localSummaryReady: false,
+    localVisionReady: false,
+    localFallbackReady: false,
     // MQA-004: the honest counterpart to providerReady — which providers actually REJECTED their
     // credentials recently, so the UI can say "your key stopped working" instead of claiming ready.
     unhealthyProviders: unhealthyProviders(),
-    lastFailover: lastFailoverNotice,
+    lastFailover: withParkReason(lastFailoverNotice),
     // Background on-device screen pre-analysis can actually run. Asked of the ENGINE, never recomputed
     // here: the old `s.backgroundScreenContext && localReady` copy missed the macOS OCR engine (Settings
     // said "not running" while it captured every 6s) and could not see a dead foreground watcher at all.
     backgroundScreenReady: screenPreprocess.canRun(),
-    // Live sidecar process state (distinct from localReady's eligibility check) — drives the Local AI
-    // card's status line only. localRuntimeState is the precise tri-state (stopped/starting/running/
-    // unavailable) so the card can distinguish a normal idle stop from a session-long 'unavailable'
-    // lockout; localRuntimeRunning is kept for existing boolean consumers.
-    localRuntimeRunning: localRuntime.isRunning(),
-    localRuntimeState: localRuntime.getState(),
+    localRuntimeRunning: false,
+    localRuntimeState: 'stopped',
     hasKeys: hasKeysMap(),
     ...encryptionView(),
     resolvedMeetingsFolder: resolveMeetingsFolder(s),
@@ -3203,6 +3009,11 @@ function createWindow(targetDisplay?: Electron.Display): void {
     }
     commandControl.onWindowHidden(win === self)
   })
+  // The one latch for a dismissed countdown: every hide, minimize, park or collapse of this window, as it happens.
+  latchOverlayDismissal(self, {
+    rested: () => win === self && (islandResting || isMinimized),
+    dismissed: () => win === self && meetingAutoStart.noteCountdownHidden()
+  })
   const revalidateInputSessionAfterShow = (): void => {
     // A renderer must fetch a fresh context after becoming visible; no pre-hide lease can be revived.
     if (win === self) {
@@ -3298,13 +3109,9 @@ function createWindow(targetDisplay?: Electron.Display): void {
     // A dead/reloading renderer cannot receive final STT messages or issue Stop. Force-close the live
     // socket before reload so provider callbacks cannot bleed into the new renderer session.
     invalidateCloudSttOwner(selfOwner)
-    // MQA-038: recovery reloads the SAME window, so createWindow()'s crash/recovery guard above never
-    // runs and the renderer-OWNED module state survives the renderer that set it. The remounted renderer
-    // starts idle and never sends the listeningState(false) it owed us, so `listeningActive` would stay
-    // true for the rest of the session — permanently suspending the fresh-question boundary, so every
-    // later plain ask keeps the dead meeting's Dust conversation and its replayed history. The tray dot
-    // and the power-save block would likewise stay stuck on "meeting in progress" (before-quit reads
-    // them as exactly that). Reset the whole set here, mirroring the meeting-start boundary.
+    // MQA-038: recovery reloads the SAME window, so the renderer-OWNED module state survives and the remounted
+    // renderer never sends the listeningState(false) it owed us: `listeningActive` would stay true for the session
+    // (boundary suspended, tray dot and power-save block stuck on "meeting in progress"). Reset the whole set here.
     resetDustConversation()
     discardActiveLiveSpeakerSession()
     setListeningActive(false)
@@ -3486,9 +3293,8 @@ function resizeTo(height: number): void {
     applyExclusiveOnboardingStage(win)
     return
   }
-  // MQA-286 — Settings hug reports ~325px. Never keep park / bar height while Settings is open.
-  // Circle rest must not take this branch: settingsSurfaceOpen leftover + isMinimized was the
-  // 880×1017 gray Settings sheet under the Ask bar.
+  // MQA-286: Settings hug reports ~325px; never keep park / bar height while Settings is open. Circle rest must not
+  // take this branch (a leftover settingsSurfaceOpen with isMinimized was the 880×1017 sheet under the Ask bar).
   if (settingsSurfaceOpen && !isMinimized) {
     const display = screen.getDisplayMatching(win.getBounds())
     const open = settingsOpenRect(getDisplayMetrics(display), ISLAND_TOP_MARGIN)
@@ -3511,8 +3317,7 @@ function resizeTo(height: number): void {
   // laptop + external monitor of different heights, a streaming answer clamps to the wrong monitor and the
   // window jumps vertically while the cursor sits on the other screen.
   const { workArea } = display
-  // OverlayPeek can still report 2–20px after restoreBarWidth. clampHeight would floor that
-  // to BAR_MIN_HEIGHT 44 (880×44 Show Métis). Revealed Hide/Island stays the Ask bar.
+  // OverlayPeek can still report 2–20px after restoreBarWidth; clampHeight would floor that to 44. Revealed stays the Ask bar.
   const circleRest = circleRestAt(isMinimized, layout, getSettings().overlayOrbStyle, currentWidth)
   const lifted = overlayRevealedContentHeight({
     islandResting,
@@ -3531,8 +3336,7 @@ function resizeTo(height: number): void {
     return // idempotent — skip a no-op setBounds (belt-and-braces with the renderer-side resize dedup)
   }
   if (!isMinimized && !islandResting) lastBarHeight = rememberBarContentHeight(h, lastBarHeight)
-  // Resting hide/island stay at hoverRestTop (island hit). Revealed chrome sits at islandSafeTop
-  // (below the notch). Do not fight macOS by writing y=0 on the full bar every tick. A dragged Bar keeps userAnchorY.
+  // Resting hide/island stay at hoverRestTop; revealed chrome sits at islandSafeTop (below the notch). A dragged Bar keeps userAnchorY.
   const y = resizeTopFor(display, layout, islandResting, h)
   // When the width changes (collapse to / expand from the mini-pill), recenter around the old midpoint
   // so the overlay stays put; otherwise keep the left edge. Clamp x into the work area either way.
@@ -3760,9 +3564,8 @@ function tickOverlayCursorWatch(): void {
     overlayCursorWatchEnteredAt = null
     return
   }
-  // A parked Settings-tall ghost heals here. If the heal was refused because the
-  // pointer is in the top-edge strip, fall through: that pointer is a hover, so
-  // reveal instead of stalling on the ghost until the mouse leaves.
+  // A parked Settings-tall ghost heals here. A heal refused because the pointer is in the top-edge strip falls
+  // through: that pointer is a hover, so it reveals instead of stalling on the ghost.
   if (healHideGhostSlab()) return noteOverlay('cursor-watch')
   if (settingsSurfaceOpen) {
     overlayCursorWatchEnteredAt = null
@@ -3825,8 +3628,7 @@ function tickOverlayCursorWatch(): void {
     cancelOverlayLeavePark()
     notifyOverlayCursorHover(true)
   } else if (step.action === 'park') {
-    // Renderer spring may park first. Main parks at OVERLAY_LEAVE_PARK_MS so a
-    // missed overlayParkAfterHide cannot leave 880×120 up (Ultron c74e389).
+    // The renderer spring may park first; main parks at OVERLAY_LEAVE_PARK_MS so a missed one cannot leave 880×120 up.
     notifyOverlayCursorHover(false)
     if (placement !== 'right-edge' || rightEdgeSession.parkAllowed('pointer-leave')) scheduleOverlayLeavePark()
     mainLog.info(
@@ -3926,14 +3728,14 @@ function healHideGhostSlab(): boolean {
 function parkOverlayAfterHideSpring(force = false): boolean {
   if (!win || win.isDestroyed() || onboardingExclusiveLive()) return false
   if (settingsSurfaceOpen) return false
-  // Do not refuse park because the hover latch is stuck. If the pointer is
-  // still on the bar or the top-edge strip, stay. An explicit dock close is the exception: its cursor
-  // remains inside the disappearing drawer until after the exit spring, so refusing to park would leave
-  // a 360px transparent hit target on screen despite the renderer showing only the 52px rail.
+  // A pointer still on the bar or top-edge strip stays (the hover latch never blocks a park). An explicit dock close
+  // parks anyway: its cursor is inside the drawer until the exit spring ends, and refusing leaves a 360px dead target.
   if (!force && pointerInIslandOrBar()) return false
+  // The countdown pin holds in either placement; the page's pins only on the right edge.
   if (
     !islandResting &&
-    resolvedOverlayPlacementForDisplay(screen.getDisplayMatching(win.getBounds())) === 'right-edge' &&
+    (rightEdgeSession.held() ||
+      resolvedOverlayPlacementForDisplay(screen.getDisplayMatching(win.getBounds())) === 'right-edge') &&
     !rightEdgeSession.parkAllowed(force ? 'explicit' : 'pointer-leave')
   )
     return false
@@ -3945,6 +3747,7 @@ function parkOverlayAfterHideSpring(force = false): boolean {
   const park = parkedOverlayBounds(layout, display)
   currentWidth = park.width
   islandResting = true
+  if (force) rightEdgeSession.hold(false) // a committed explicit Hide is the owner's Cancel of a countdown
   try {
     win.setMinimumSize(1, 1)
   } catch {
@@ -4019,8 +3822,7 @@ function anchorTopCenter(): void {
     applyExclusiveOnboardingStage(win)
     return
   }
-  // Hide/island already parked: re-apply the rest rect. Do not slide a hide rest down to
-  // islandSafeTop (~39) — that was the 560×103 stub at Y=39.
+  // Hide/island already parked: re-apply the rest rect, never slide it down to islandSafeTop (~39).
   if (islandResting && overlayUsesHover(liveOverlayLayout())) {
     overlayCursorWatchHovering = false
     parkOverlayAfterHideSpring()
@@ -4041,8 +3843,7 @@ function anchorTopCenter(): void {
  *  safe Y. Leave collapse is the inverse (resizeTo with peek height, same Y). */
 function restoreBarWidth(): void {
   if (!win || onboardingExclusiveLive()) return
-  // Do not un-park Hide just to bounce off Settings. That left islandResting
-  // false on a 880×1017 slab so mouse-away could not park 8×2.
+  // Never un-park Hide just to bounce off Settings: it left an 880×1017 slab that mouse-away could not park.
   if (settingsSurfaceOpen) return
   cancelOverlayLeavePark()
   overlayParkLatched = false
@@ -4063,8 +3864,7 @@ function restoreBarWidth(): void {
     rightEdgeAnchors.noteReveal(null)
     next = applyRightEdgeBounds('open', display)
   } else {
-    // Hide/Island reveal keeps the 120 Ask floor. Never Math.max a leftover Settings 800+ slab
-    // (Ultron 880×1017 Expand Métis). Bar idle hugs the bar.
+    // Hide/Island reveal keeps the 120 Ask floor; never Math.max a leftover Settings slab. Bar idle hugs the bar.
     let revealedHeight = overlayUsesHover(layout)
       ? askRevealHeight({ currentHeight: b.height, lastBarHeight, minReveal: ASK_REVEAL_MIN_HEIGHT_PX })
       : rememberBarContentHeight(Math.max(lastBarHeight, BAR_HEIGHT), BAR_IDLE_HEIGHT_PX)
@@ -4103,10 +3903,7 @@ function repairOverlayBoundsForReveal(): void {
   win.setBounds({ ...b, x, y, height }, false)
 }
 
-/**
- * MQA-286 — tray / dock / IPC Settings must use a full Settings window, never Hide 8×2 or Island peek.
- * Closing Settings calls leaveSettingsSurface then setWindowMode, which re-parks Hide/Island.
- */
+/** MQA-286: tray, dock and IPC Settings use a full Settings window, never Hide 8×2 or Island peek. */
 function applySettingsSurface(): void {
   if (!win || win.isDestroyed() || onboardingExclusiveLive()) return
   settingsSurfaceOpen = true
@@ -4235,10 +4032,10 @@ function applyRightEdgeReaderBounds(reader: boolean): void {
   if (resolvedOverlayPlacementForDisplay(display) === 'right-edge') applyRightEdgeBounds('open', display)
 }
 
-/** A window blur parks an open Reader, like an explicit Hide. A tray click blurs the window first, so the tray
+/** A window blur parks an open Reader, like an explicit Hide (not while a countdown pin holds). A tray click blurs the window first, so the tray
  *  toggle that follows within RE_BLUR_TOGGLE_GRACE_MS is that Hide (toggleOverlayVisibility). */
 function parkRightEdgeReaderOnBlur(): void {
-  if (!win || win.isDestroyed() || islandResting || !rightEdgeSession.readerPending()) return
+  if (!win || win.isDestroyed() || islandResting || rightEdgeSession.held() || !rightEdgeSession.readerPending()) return
   if (!parkOverlayAfterHideSpring(true)) return
   rightEdgeSession.noteBlurPark(performance.now())
   startOverlayCursorWatch()
@@ -4289,13 +4086,11 @@ function noteOverlay(cause: OverlayTransitionCause): void {
 }
 
 /**
- * The ONE deliberate, user-initiated focus grab in this file (MQA-275 / Phase 1d of the island rebuild:
- * "never steals focus" except a deliberate ask). `show()` (unlike `showInactive()`) activates the window
- * on both macOS and Windows, stealing focus from whatever app the user was typing in — acceptable ONLY
- * when the user just explicitly asked to type into the overlay (the `ask` hotkey, or the show/hide
- * toggle's reveal, which always opens `ask` immediately after). Every other reveal in this file must call
- * `showInactive()` instead — enforced by `no-show-steals-focus.contract.test.ts`, which greps this file
- * for bare `.show()` calls and fails on any occurrence outside this function.
+ * The ONE deliberate, user-initiated focus grab in this file (MQA-275: never steal focus except a deliberate ask).
+ * `show()` (unlike `showInactive()`) activates the window and steals focus from the app the user was typing in, so
+ * it is for when they just asked to type into the overlay (the `ask` hotkey, or the show/hide toggle's reveal,
+ * which opens `ask` right after). Every other reveal calls `showInactive()`: `no-show-steals-focus.contract.test.ts`
+ * fails on a bare `.show()` outside this function.
  */
 function showForAsk(w: BrowserWindow): void {
   w.show()
@@ -4335,6 +4130,7 @@ function showForExclusiveOnboarding(w: BrowserWindow): void {
 function sendHotkey(action: HotkeyAction): void {
   const w = ensureWindow()
   if (!w) return
+  if (action === 'toggle-listen' && !listeningActive && !meetingAutoStart.acceptToggle()) return
   if (action === 'settings') applySettingsSurface()
   if (action === 'settings') {
     if (!w.isVisible()) w.showInactive()
@@ -4343,9 +4139,7 @@ function sendHotkey(action: HotkeyAction): void {
     return
   }
   if (action === 'toggle-listen' && !listeningActive && !w.isVisible()) {
-    // Showing/restoring synchronously advances the input context and revokes unused grants. Mint only
-    // after that lifecycle callback has run; otherwise a hidden-window shortcut could invalidate its
-    // own start grant before the renderer consumes it.
+    // Showing/restoring revokes unused grants synchronously: mint only after that, or the start grant is lost.
     let routed = false
     let timeout: ReturnType<typeof setTimeout> | null = null
     const routeAfterShow = (): void => {
@@ -4359,6 +4153,7 @@ function sendHotkey(action: HotkeyAction): void {
       const frame = currentMainActivationFrame()
       if (!frame || !meetingStartActivationAuthority.mint(frame, MEETING_START_ACTION)) return
       w.webContents.send(IPC.hotkey, action)
+      meetingAutoStart.noteDelivered()
     }
     w.once('show', routeAfterShow)
     w.once('restore', routeAfterShow)
@@ -4381,6 +4176,7 @@ function sendHotkey(action: HotkeyAction): void {
     const frame = currentMainActivationFrame()
     if (frame) meetingStartActivationAuthority.mint(frame, MEETING_START_ACTION)
   }
+  if (action === 'toggle-listen') meetingAutoStart.noteDelivered()
   w.webContents.send(IPC.hotkey, action)
 }
 
@@ -4681,83 +4477,6 @@ function prewarmCapture(): void {
   })
 }
 
-/** Isolated vision ask for the Settings self-check. Never askStart, never overlay chat, never a teammate push. */
-function askVisionForScreenCheck(backend: 'local' | 'api', image: string): Promise<{ text: string; label: string }> {
-  const s = getSettings()
-  const req: AskStart = {
-    id: `screen-check-${Date.now()}`,
-    mode: 'vision',
-    prompt: VISION_CHECK_PROMPT,
-    image,
-    history: []
-  }
-  if (backend === 'local') {
-    if (!localModelAllowedByPolicy(getActiveModelPolicy(s), s.localLlm.modelId)) {
-      return Promise.reject(new Error('The selected provider is not allowed by the fleet model policy.'))
-    }
-    return collectVisionStream((handlers) =>
-      createStream({
-        providerId: 'local',
-        kind: 'local',
-        apiKey: '',
-        model: s.localLlm.modelId,
-        temperature: 0,
-        idleMs: 90_000,
-        maxOutputTokens: 80,
-        system: VISION_CHECK_SYSTEM,
-        req,
-        handlers: {
-          onDelta: handlers.onDelta,
-          onDone: () => handlers.onDone(),
-          onError: handlers.onError
-        }
-      })
-    ).then((text) => ({ text, label: PROVIDERS.local.label }))
-  }
-  const provider = s.provider
-  if (provider === 'local') {
-    return Promise.reject(new Error('No API provider is selected.'))
-  }
-  const def = PROVIDERS[provider]
-  const key = def.kind === 'cli' ? '' : getApiKey(provider)
-  const allowed = narrowAllowedForCapability(s, getAllowedProviders(), 'askChat', [...CLI_PROVIDER_IDS, 'local'])
-  if (allowed && !allowed.includes(provider)) {
-    return Promise.reject(new Error('The selected provider is not allowed by the fleet model policy.'))
-  }
-  const preManagedModel =
-    provider === 'dust'
-      ? (s.providerModels['dust'] || '').trim() || def.defaultModel
-      : applyInteractiveGuardrail(
-          provider,
-          'base',
-          resolveModelTier(provider, s.providerModels, s.providerModelsThinking, 'base', s.providerModelsDeep) ||
-            def.fastModel
-        )
-  const model = def.kind === 'cli' ? preManagedModel : resolveManagedModel(s, 'askChat', provider, preManagedModel)
-  return collectVisionStream((handlers) =>
-    createStream({
-      providerId: provider,
-      kind: def.kind,
-      apiKey: key,
-      baseURL: providerBaseUrl(provider, s),
-      workspaceId: s.dustWorkspaceId,
-      refreshDustAuth: provider === 'dust' ? makeRefreshDustAuth(s) : undefined,
-      model,
-      temperature: 0,
-      idleMs: 45_000,
-      maxOutputTokens: 80,
-      freshConversation: true,
-      system: VISION_CHECK_SYSTEM,
-      req,
-      handlers: {
-        onDelta: handlers.onDelta,
-        onDone: () => handlers.onDone(),
-        onError: handlers.onError
-      }
-    })
-  ).then((text) => ({ text, label: def.label }))
-}
-
 // --- Background screen preprocessing (M13) ---------------------------------------------------------------
 // On-device pre-analysis of the screen on window/content change, so a "what's on my screen" ask answers from
 // a pre-computed description instead of a cold capture + image round trip. All the privacy/cost guardrails
@@ -4768,19 +4487,20 @@ const screenPreprocess: ScreenPreprocess = createScreenPreprocess({
     const s = getSettings()
     return { backgroundScreenContext: s.backgroundScreenContext, localLlm: s.localLlm }
   },
-  localReady: () => localBaseReady(getSettings(), getAllowedProviders()),
+  // No on-device model ships: the caption path never runs, OCR is the whole engine.
+  localReady: () => false,
   authorized: requireAuth,
   currentDisplayId: () => screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id,
   privateViewOn,
-  ensureLocalRuntimeStarted,
+  ensureLocalRuntimeStarted: async () => undefined,
   allowSpeculativeLocalWork: speculativeLocalWorkAllowed,
   runtime: {
-    baseURL: () => localRuntime.baseURL(),
-    sessionKey: () => localRuntime.sessionKey(),
-    markActivity: () => localRuntime.markActivity(),
-    beginStream: () => localRuntime.beginStream(),
-    endStream: () => localRuntime.endStream(),
-    activeStreams: () => localRuntime.activeStreams()
+    baseURL: () => '',
+    sessionKey: () => '',
+    markActivity: () => undefined,
+    beginStream: () => undefined,
+    endStream: () => undefined,
+    activeStreams: () => 0
   },
   startWatcher: (onChange) =>
     startForegroundWatcher(onChange, {
@@ -5055,9 +4775,7 @@ const stopAllSidecars = createStopAll(
     { name: 'parakeet-host', stop: () => killParakeetHostForQuit() },
     { name: 'speaker-embedding-host', stop: () => killSpeakerEmbeddingHostForQuit() },
     { name: 'voice-chord', stop: () => voiceActions?.dispose() },
-    { name: 'command-confirm', stop: () => commandConfirm.dispose() },
-    { name: 'local-runtime', stop: () => localRuntime.stop() },
-    { name: 'fm-runtime', stop: () => fmRuntime.stop() }
+    { name: 'command-confirm', stop: () => commandConfirm.dispose() }
   ],
   (name, error) => mainLog.warn(`[stop-all] ${name} failed to stop`, error)
 )
@@ -5163,38 +4881,30 @@ function registerShortcuts(): void {
 
 let notifTimer: ReturnType<typeof setInterval> | null = null
 
-// Long-lived background intervals (Dust token refresh, license heartbeat, brain reconcile, retention
-// sweep) each do network/DNS or disk work on a timer. If one fires exactly as the process is torn down
-// — an OS quit, or an abrupt kill of a dev/driven instance — a resolve-in-flight can trip a SIGTRAP on
-// a blocking-pool thread (the shutdown-race crash class). Tracked here so will-quit cancels them ALL
-// before the rest of teardown, closing that race for good.
+// Long-lived background timers (token refresh, heartbeat, reconcile, sweep) do network or disk work; will-quit cancels ALL.
 const backgroundTimers: Array<ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>> = []
 const trackTimer = <T extends ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>>(t: T): T => {
   backgroundTimers.push(t)
   return t
 }
 
-/**
- * Native notification scheduler: fires a system notification ~1 minute before each calendar event.
- * Polls every 30 s; calendar/meeting-alert.ts owns the cache, edge trigger, dedupe and the 5-minute
- * back-off after an unavailable calendar. Gated on the meetingNotifications setting.
- */
+/** Meeting notifier: a 30 s poll (calendar/meeting-alert.ts) for the 60 s alert and the auto record start. */
 function startMeetingNotifier(): void {
   if (notifTimer) return
   const tick = createMeetingAlert({
     now: Date.now,
     enabled: () => !!getSettings().meetingNotifications && Notification.isSupported(),
     requireAuth,
+    sessionEpoch: authSessionGeneration,
     denyIfLimited: () => denyIfLimited('graph-calendar'),
     timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
     fetchToday: calendarToday,
-    notify: (title, body) => {
-      try {
-        showQuietNotification({ title, body, onClick: () => reveal('notification-click', { focus: false }) })
-      } catch {
-        /* notifications may be blocked by the OS */
-      }
-    },
+    notify: meetingAlertNotifier({
+      show: showQuietNotification,
+      openExternal: (url) => shell.openExternal(url),
+      reveal: () => reveal('notification-click', { focus: false })
+    }),
+    ...meetingAutoStart.alertWiring,
     warn: (message, error) => mainLog.warn(message, error)
   })
   notifTimer = setInterval(() => {
@@ -5355,75 +5065,14 @@ function setTrayRecording(on: boolean): void {
   rebuildTrayMenu()
 }
 
-/**
- * Speaker Intelligence (Phases A/B) — best-effort backfill of resolved human names onto a saved
- * meeting's transcript lines, from the Microsoft Teams transcript of the SAME online meeting (when one
- * exists — see graph-transcript.ts's own doc comment for the tenant prerequisites). Runs fire-and-forget
- * right after a live meeting's normal save (IPC.saveTranscript below); recall:backfillSpeakers has no screen yet, so a
- * first attempt that finds nothing is NOT retried from Review. The Teams transcript can take a few minutes to finish
- * processing after the meeting ends, so that first attempt often legitimately finds nothing yet.
- *
- * Every failure path degrades to a quiet, non-throwing result: a missing Graph permission, a meeting with
- * no Teams transcript, no text/time overlap, or being signed out must never surface as an error to the
- * user or touch the saved file. `named: 0` is a normal outcome, not a failure.
- */
-async function backfillSpeakerNames(
-  file: string,
-  snapshot?: SpeakerEnrollmentSnapshot
-): Promise<{ ok: boolean; named?: number; error?: string }> {
-  try {
-    if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
-    const settings = getSettings()
-    const safeName = safeMeetingBasename(file)
-    if (!safeName) return { ok: false, error: 'Invalid meeting file name.' }
-    const read = await recallRead(safeName)
-    if (!read.ok || !read.lines) return { ok: false, error: read.error || 'Meeting file not found.' }
-    if (!read.startedAt) return { ok: false, error: 'This meeting has no recorded start time.' }
-
-    const endedAt = read.lines.length ? read.lines[read.lines.length - 1].t : read.startedAt
-    const fetched = await fetchTeamsTranscriptForMeeting({ startedAt: read.startedAt, endedAt })
-    if (!fetched) return { ok: true, named: 0 } // no Teams transcript available yet — quiet no-op
-
-    const operatorName = authStatus().name
-    const { lines, named } = applySpeakerNames(read.lines, fetched.entries, { operatorName })
-    if (named === 0) return { ok: true, named: 0 }
-
-    const clusterNamePairs = clusterNamePairsFromAlignment(read.lines, lines)
-    const result = await updateMeetingTranscript(settings, safeName, lines)
-    if (!result.ok) return { ok: false, error: result.error }
-
-    // Enrollment is authorized only by the one-shot snapshot from this exact closed+saved live owner,
-    // and only after the renamed transcript is durable. Manual/no-token backfill may still improve text
-    // names but can never persist a voiceprint from legacy or another meeting's buffers.
-    if (snapshot && clusterNamePairs.length && speakerIdProcessingEnabled()) {
-      try {
-        const enrolled = getSpeakerId().enrollFromSnapshot(snapshot, clusterNamePairs)
-        if (enrolled) auditLog('speaker.auto_enrolled', { enrolled })
-      } catch (error) {
-        warnSpeakerFailure('auto-enroll failed', error)
-      }
-    }
-
-    auditLog('transcript.speakers_backfilled', { named })
-    // Re-run extraction now that the saved transcript names real speakers — the brain prompt already
-    // attributes commitments to "you"/"them"/a name when the speaker is clear (see shared/brain.ts).
-    await enqueueIngest(join(resolveMeetingsFolder(settings), safeName), { force: true, reingest: true })
-    return { ok: true, named }
-  } catch (e) {
-    mainLog.warn('[speaker-backfill] failed:', e instanceof Error ? e.message : String(e))
-    return { ok: false, error: 'Could not backfill speaker names.' }
-  } finally {
-    // enrollFromSnapshot is one-shot. An empty attempt consumes it on every early return/failure and is
-    // harmless after a successful enrollment already consumed the capability.
-    if (snapshot) {
-      try {
-        speakerIdInstance?.enrollFromSnapshot(snapshot, [])
-      } catch (error) {
-        warnSpeakerFailure('snapshot cleanup failed', error)
-      }
-    }
-  }
-}
+/** Name backfill, label refinement, kept voice prints and the rename channels: see speaker-identity-wiring.ts. */
+const speakerWiring = createSpeakerIdentityWiring({
+  speakerId: getSpeakerId,
+  existingSpeakerId: () => speakerIdInstance,
+  speakerEnabled: speakerIdProcessingEnabled,
+  warn: warnSpeakerFailure
+})
+const { backfillSpeakerNames, speakerRefineDeps, persistMeetingPrints, registerSpeakerIdentityIpc } = speakerWiring
 
 /** Snapshot of the getSettings()-derived values that drive live side effects OUTSIDE settingsSet (window
  *  content protection, global shortcuts, tray labels). getSettings() already refreshes live from
@@ -5638,7 +5287,7 @@ function registerIpc(): void {
         const shot = await getScreenshot('screen-check')
         return { image: shot.image }
       },
-      askVision: askVisionForScreenCheck,
+      askVision: (backend, image) => askVisionForScreenCheck(backend, image, transcriptProviderDeps()),
       context: visionCheckContextFromSettings()
     })
     auditLog('capture.check', {
@@ -6007,6 +5656,7 @@ function registerIpc(): void {
     assertMainWindow(e)
     return activateOperatorLicenseFromIpc(payload)
   })
+  registerSpeakerIdentityIpc({ ipcMain, assertMainWindow })
   registerOperatorReportingIpc({
     ipcMain,
     assertMainWindow,
@@ -6062,13 +5712,6 @@ function registerIpc(): void {
     const urlLocked = getLockedKeys().includes('licenseServerUrl')
     const serverUrl = urlLocked ? getSettings().licenseServerUrl || parsed.data.serverUrl : parsed.data.serverUrl
     return activateLicenseForRenderer(serverUrl, parsed.data.licenseKey)
-  })
-  ipcMain.handle(IPC.cloudflareConnect, (e) => {
-    assertMainWindow(e)
-    const target = cloudflareConnectTarget(getSettings())
-    if (!target.ok) return target
-    void shell.openExternal(target.href)
-    return target
   })
   // Read-only, local settings only — never touches the network. Mirrors metricsRead's pattern of
   // returning a safe empty/default shape (rather than throwing) when signed out.
@@ -6179,41 +5822,16 @@ function registerIpc(): void {
   })
 
   // --- Provider API keys ---
-  ipcMain.handle(IPC.setApiKey, (e, payload: unknown) => {
-    assertMainWindow(e)
-    // Trust boundary is main, not the renderer — block persisting an attacker-supplied credential for an
-    // unauthenticated caller when auth is enforced. Return the current (unchanged) hasKeys map so the
-    // shape matches the normal success return exactly; no key is written.
-    if (!requireAuth()) return { hasKeys: hasKeysMap() }
-    const parsed = SetApiKeyPayloadSchema.parse(payload)
-    setApiKey(parsed.provider, parsed.key)
-    if (parsed.provider === 'dust' && parsed.key.trim()) retireDustOAuthSession() // a pasted key must outlive OAuth refresh
-    // MQA-003/MQA-004: the recorded "this key is broken" verdict was about the OLD credential. Clearing
-    // it here is what makes pasting a working key feel like it fixed the problem immediately, instead of
-    // the provider staying demoted and flagged until the cooldown happened to expire.
-    resetProviderHealth(parsed.provider)
-    resetHeadroom(parsed.provider) // the old key's remaining-budget snapshot is meaningless for a new key
-    // setApiKey() silently treats an empty/whitespace key as "clear the saved key" (store.ts) — audit the
-    // actual effect, not just the channel name, so a credential removal is never mislabeled as a set.
-    auditLog(parsed.key.trim() ? 'key.set' : 'key.removed', { provider: parsed.provider })
-    return { hasKeys: hasKeysMap() }
-  })
-
-  // MQA-261: put the shipped Cloudflare key back. Main-window-gated like every other credential write —
-  // the Intelligence window's reader preload must never reach a key mutation.
-  //
-  // resetProviderHealth is not incidental: the reason a user reaches for this is usually that asks started
-  // failing, and a recorded auth verdict against 'cloudflare' would otherwise keep the restored key
-  // demoted until it happened to succeed. Same pairing setApiKey and clearApiKey already use.
-  ipcMain.handle(IPC.restoreEmbeddedCloudflareKey, (e) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return { ok: false, error: 'Unlock Metis first.', hasKeys: hasKeysMap() }
-    const result = restoreEmbeddedCloudflareKey()
-    if (result.ok) {
-      resetProviderHealth('cloudflare')
-      resetHeadroom('cloudflare')
-    }
-    return { ...result, hasKeys: hasKeysMap() }
+  registerCompanyKeyIpc({
+    ipcMain,
+    assertMainWindow,
+    requireAuth,
+    hasKeysMap,
+    setApiKey,
+    retireDustOAuthSession,
+    resetProviderHealth,
+    resetHeadroom,
+    auditLog
   })
 
   ipcMain.handle(IPC.clearApiKey, async (e, payload: unknown) => {
@@ -6399,12 +6017,7 @@ function registerIpc(): void {
     // Zero-token session probe. A billed testCli turn would treat Claude's weekly cap as "not
     // connected" and auto-send a prompt — Connect must never do that. Weekly-limit is ok: true.
     const r = await connectCliSession(p)
-    if (r.ok) {
-      const s = getSettings()
-      const next: Partial<typeof s> = { cliConnected: { ...s.cliConnected, [p]: true } }
-      if (isCliProviderId(p)) next.lastClickedCli = p
-      setSettings(next)
-    }
+    if (r.ok) markCliConnected(p)
     return r
   })
   // MQA-062: the Settings AI tab calls this on open, the way Settings already live-checks Dust. Gated
@@ -6908,6 +6521,13 @@ function registerIpc(): void {
   ipcMain.handle(IPC.authSignIn, async (e) => {
     assertMainWindow(e)
     const status = await authSignIn()
+    if (status.ok && status.configured !== false) {
+      try {
+        setSettings({ microsoftAuth: 'signedIn' })
+      } catch {
+        /* same store guard as sign-out */
+      }
+    }
     if (status.ok && status.configured) await credentialLifecycle.onSignedIn(enrollmentOnSignedIn) // account-switch check first
     // MQA-236: no prewarmCapture() here anymore — it takes a REAL frame, and signing in is not screen
     // intent. The warm rides hovering the Capture button (Bar.tsx), the moment intent is signalled.
@@ -6921,7 +6541,20 @@ function registerIpc(): void {
     hardStopInputSession('sign-out')
     speechDesktop?.invalidate('auth-signout')
     authSignOut()
+    try {
+      setSettings({ microsoftAuth: 'signedOut' })
+    } catch {
+      /* The settings store can be unavailable while the process is already tearing down. */
+    }
     await importJobs?.cancelAll()
+  })
+  ipcMain.handle(IPC.authSkip, async (e, name: unknown) => {
+    assertMainWindow(e)
+    const trimmed = typeof name === 'string' ? name.trim() : ''
+    if (!trimmed) return { ok: false, error: 'Name is required.' }
+    const current = getSettings()
+    setSettings({ microsoftAuth: 'skipped', profile: { ...current.profile, name: trimmed } })
+    return { ok: true }
   })
   // --- Calendar ---
   ipcMain.handle(IPC.timeSavedRead, (e) => {
@@ -6944,6 +6577,7 @@ function registerIpc(): void {
   })
   ipcMain.handle(IPC.outlookWriteStatus, async (e) => {
     assertMainWindow(e)
+    if (getSettings().microsoftAuth === 'skipped') return { signedIn: false, canDraft: false, canEvent: false }
     if (!requireAuth()) return { signedIn: false, canDraft: false, canEvent: false }
     return outlookWriteStatus()
   })
@@ -6974,6 +6608,7 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.calendarToday, async (e, tz: unknown) => {
     assertMainWindow(e)
+    if (getSettings().microsoftAuth === 'skipped') return { ok: false, needsConsent: true }
     if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
     if (denyIfLimited('graph-calendar')) return { ok: false, error: RATE_LIMIT_USER_MESSAGE }
     return calendarToday(typeof tz === 'string' ? tz : 'UTC')
@@ -7070,9 +6705,10 @@ function registerIpc(): void {
       // P2 echo defense: this window is the operator's OWN voice bleeding through the loopback —
       // drop the transcribed text rather than mislabel the operator's words as THEM.
       if (label?.echo) return { text: '', echo: true }
-      if (text && label) return { text, name: label.name }
+      if (text && label) return { text, ...toSpeakerFeedLabel(label) }
     } else if (p.speaker === 'you') {
-      await observeOperatorAudio(p.samples, speakerKey)
+      const label = await labelMicAudio(p.samples, speakerKey) // another voice in the room; null for the owner
+      if (text && label) return { text, ...toSpeakerFeedLabel(label) }
     }
     return { text }
   })
@@ -7095,15 +6731,13 @@ function registerIpc(): void {
     if (p.speaker === 'them') {
       const label = await labelThemAudio(p.samples, speakerKey, 'live')
       if (label?.echo) return { text: '', echo: true } // see parakeetFeed's identical echo-defense comment above
-      if (text && label) return { text, name: label.name }
+      if (text && label) return { text, ...toSpeakerFeedLabel(label) }
     } else if (p.speaker === 'you') {
-      await observeOperatorAudio(p.samples, speakerKey)
+      const label = await labelMicAudio(p.samples, speakerKey)
+      if (text && label) return { text, ...toSpeakerFeedLabel(label) }
     }
     return { text }
   })
-
-  // M2-0412: every on-device readiness decision consults the fleet policy's `localModel` entry.
-  setLocalModelGate((modelId) => localModelAllowedByPolicy(getActiveModelPolicy(getSettings()), modelId))
 
   // --- Cloud STT live WebSocket (Nova-3 / Soniox): main holds Operator/CF credentials; the renderer streams PCM ---
   ipcMain.handle(IPC.cloudSttStart, async (e, payload: unknown) => {
@@ -7142,7 +6776,7 @@ function registerIpc(): void {
             meetingId: p.meetingId,
             captureId,
             managedProfile: legacyDirectTokenGated(settings),
-            cloudflareToken: readLegacyCloudflareToken(legacyDirectTokenGated(settings), () => getApiKey('cloudflare')),
+            cloudflareToken: readLegacyCloudflareToken(legacyDirectTokenGated(settings), getCloudSttToken),
             cloudflareBaseUrl: settings.cloudflareBaseUrl,
             cloudflareAccountId: settings.cloudflareAccountId,
             gatewayId: resolveCloudSttGatewayId(settings.cfAiGatewayId),
@@ -7246,22 +6880,19 @@ function registerIpc(): void {
       const label = await labelThemAudio(p.samples, speakerKey, 'live')
       // Echo bleed: Whisper already committed the line — return echo:true so the renderer can drop it.
       if (label?.echo) return { echo: true as const }
-      if (label) return { name: label.name }
+      if (label) return toSpeakerFeedLabel(label)
     } else if (p.speaker === 'you') {
-      await observeOperatorAudio(p.samples, speakerKey)
+      const label = await labelMicAudio(p.samples, speakerKey)
+      if (label) return toSpeakerFeedLabel(label)
     }
     return {}
   })
 
-  // --- Métis Local (on-device LLM): model readiness metadata ---
-  // Paths stay in main; the renderer only learns whether the weights are usable, and — since they are
-  // fetched on first run rather than shipped — whether that fetch is running, failed, or never started
-  // (MQA-187). Folded into this one channel deliberately: no second push channel to keep in sync, and
-  // nothing new crosses the boundary beyond a status word and a fraction.
+  // No on-device model ships, so the registry listing is empty; the channel stays for the preload surface.
   ipcMain.handle(IPC.localModelsList, (e) => {
     if (isRecentlyRetiredOverlaySender(e)) return []
     assertMainWindow(e)
-    return listLocalModels(localModelDownloadState())
+    return []
   })
   // MQA-247: the high-accuracy transcription model. Same shape as the LLM weights above — paths stay in
   // main, the renderer learns only readiness, a status word and a fraction.
@@ -7276,13 +6907,6 @@ function registerIpc(): void {
     ipcMain,
     assertMainWindow,
     requireAuth,
-    ensureLocalModel: (modelId, authorized, validateCurrent) => ensureLocalModel(modelId, authorized, validateCurrent),
-    captureActive: captureActiveForWindowRestart,
-    captureIdentity: () => `capture:${speechPackCaptureRevision}`,
-    localModelIdentity: getLocalModelProvisioningIdentity,
-    currentModelPolicyIdentity: () => getSpeechPolicyAuthorityStatus(getSettings()).identity,
-    refreshScreenPreprocess,
-    logProvisioningFailure: (error) => mainLog.warn('[localModels:ensure] provisioning failed:', error),
     auditAsrTransfer: () => auditLog('asr.model.fetch_requested', { bytes: asrModelBytes() })
   })
   ipcMain.handle(IPC.asrModelRemove, (e) => {
@@ -7293,42 +6917,6 @@ function registerIpc(): void {
     return { ok: true }
   })
 
-  // Live-meeting pre-warm (PLAN.md §4.4): a debounced transcript tail from the renderer's
-  // instant-suggestions effect, fire-and-forget, so the sidecar's per-slot KV cache stays hot between
-  // real suggest requests. Best-effort by design — NEVER throws to the renderer; a failed prewarm just
-  // means the next real suggest pays full cost (same fallback local-runtime.ts's own prewarm() already
-  // assumes). No audit event: this isn't a new lifecycle transition, and ensureLocalRuntimeStarted already
-  // routes through local-runtime.ts's own start()/audit calls when it actually spins the sidecar up.
-  ipcMain.handle(IPC.localPrewarm, (e, payload: unknown) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return
-    const parsed = LocalPrewarmPayloadSchema.safeParse(payload)
-    if (!parsed.success) return
-    const s = getSettings()
-    // publicSettings().providerReady is the same "can a cloud/CLI provider actually answer" test the ask
-    // path uses — when it is false, local is what will serve the next suggest, so it is worth warming.
-    const purpose = parsed.data.purpose ?? 'suggest'
-    const text = prewarmText(parsed.data, { registry: owners.meetingContexts, frame: e.senderFrame })
-    if (!text) return
-    if (
-      !speculativeLocalWorkAllowed() ||
-      !localPrewarmEligible(s, getAllowedProviders(), publicSettings().providerReady, undefined, purpose)
-    )
-      return
-    // Warm the EXACT [system, user] prefix a real suggest sends (F4), built by the same helper (llm/prewarm.ts) a
-    // unit test cross-checks. prewarmLocal (llm/local.ts) is engine-aware: it warms whichever engine
-    // pickLocalEngine would give the next real suggest (fm serve on macOS 27+, llama-server otherwise).
-    const warmFailed = (err: unknown): void =>
-      mainLog.warn('[local-prewarm] failed', err instanceof Error ? err.message : String(err))
-    if (purpose === 'summary') {
-      // M2-0430: the Stop-time warm targets the summary slot with the recap's own prefix, so the recap
-      // that follows the drain starts on a loaded model instead of queueing behind a cold start.
-      const summaryMessages = buildPrewarmMessages(text, s, 'summary')
-      void prewarmLocal(s.localLlm.modelId, summaryMessages, speculativeLocalWorkAllowed, 'summary').catch(warmFailed)
-      return
-    }
-    void prewarmLocal(s.localLlm.modelId, buildPrewarmMessages(text, s), speculativeLocalWorkAllowed).catch(warmFailed)
-  })
   registerWriteupIpc(assertMainWindow)
 
   // --- Screen capture ---
@@ -7389,7 +6977,7 @@ function registerIpc(): void {
         req,
         streams,
         onError: failAskStart,
-        gate: contextGate,
+        gate: gateWithOnDevice(contextGate),
         onRefused: (message) => askTurns.fail(req.id, message),
         onApplied: (text, sources) => contextGrants?.manifests.setMemory(req.id, text, sources),
         research: { question: contextGate.researchQuestion, gather: owners.research.gather, skip: privateViewOn }
@@ -7441,10 +7029,8 @@ function registerIpc(): void {
         }
       }
       // Fresh-question boundary (see the state block above): a plain interactive ask outside a live meeting
-      // starts clean unless the user opted into follow-up memory — and even then the memory expires after
-      // ASK_MEMORY_IDLE_MS of inactivity. Pinned/cascaded requests (agentOverride / providerOverride —
-      // Spotlight Ref, follow-up drafting, recap cascades) and mid-meeting asks keep their deliberate
-      // continuity; recap/suggest/summary modes never carried ad-hoc chat history to begin with.
+      // starts clean unless the user opted into follow-up memory (expires after ASK_MEMORY_IDLE_MS idle).
+      // Pinned/cascaded requests and mid-meeting asks keep their continuity; other modes carried no chat history.
       if (
         (req.mode === 'answer' || req.mode === 'vision') &&
         !req.agentOverride &&
@@ -7470,44 +7056,37 @@ function registerIpc(): void {
       // G14: a live-meeting ask takes its turn on the meeting's SessionQueue; `turn.send` drops stale output.
       const turn = await askTurns.begin({ id: req.id, mode: req.mode, handle: contextGate.handle(), ask: req })
       if (!turn) return
+      if (answerInstantly(req, turn, s)) return
       // screenContext is a MAIN-ONLY field (like brainContext): never trust a value the renderer sent. Clear
       // it unconditionally after parse, then set it below strictly from main's own on-device screen cache.
       req.screenContext = undefined
       // req.redactPrompt marks a prompt that is itself transcript-derived rather than user-typed (e.g. the fact-check
       // fallback): redact it too. Typed-claim asks never set it, so typed prompts are untouched.
       if (s.redactSensitive && req.redactPrompt) req.prompt = redactSecrets(req.prompt)
-      // Overlap local sidecar start with the brain stamp below — when local will serve (or hedge),
-      // kicking ensure NOW hides cold-load behind Receipt Mode work instead of serializing after it. This
-      // overlap remains optional and defers under import pressure; the later user-requested route is ungated.
-      if (
-        speculativeLocalWorkAllowed() &&
-        localPrewarmEligible(s, getAllowedProviders(), publicSettings().providerReady)
-      ) {
-        void ensureLocalRuntimeStarted(s.localLlm.modelId, req.mode === 'vision', speculativeLocalWorkAllowed).catch(
-          (err) => mainLog.warn('[local] early ensure failed', err instanceof Error ? err.message : String(err))
-        )
-      }
       // Receipt Mode: ground a typed answer in the user's own past meetings. Match the brain against the
       // question (which already carries the live transcript tail via the renderer's withContext) and inject
       // the relevant, meeting-cited slice per-turn. Answer mode only — never the latency-critical spoken
-      // suggest line or the screen-only vision turn. Best-effort: a brain read must never block an answer.
+      // suggest line or the screen-only vision turn. Best-effort: a CLI answer waits at most contextWaitCapMs.
       // Excludes fact-check (mode:'answer', kind:'factcheck'): personas.ts strips GROUNDING_RAIL for it
       // (its contract is a VERDICT-only response), so injecting brainContext here would add citable
       // material with no citation/anti-fabrication guardrail attached — gate identically to the rail.
       if (req.mode === 'answer' && req.kind !== 'factcheck') {
-        let owner: BrainContextOwner | undefined
+        let held: BrainContextOwner | undefined
         // The brain proofs are async; a cancel arriving meanwhile must still stop this ask before dispatch.
         const hold = brain.hold()
         try {
-          owner = currentBrainContextOwner(s)
-          const hit = await buildBrainContextWithSources(s, `${req.prompt}\n${req.transcript ?? ''}`)
-          brain.set(
-            !hit.matched || (await areBrainContextSourcesCurrent(s, hit.sourceReferences))
+          const owner = (held = currentBrainContextOwner(s))
+          const cli = !req.providerOverride && pickWorkingCliPrimary({ ...s, allowed: getAllowedProviders() })
+          const proofs = (async () => {
+            const hit = await buildBrainContextWithSources(s, `${req.prompt}\n${req.transcript ?? ''}`)
+            return !hit.matched || (await areBrainContextSourcesCurrent(s, hit.sourceReferences))
               ? createBrainContextEnvelope(owner, hit)
               : unavailableBrainContextEnvelope(owner)
-          )
+          })()
+          const wait = contextWaitCapMs(cli ? 'cli' : '', req.mode) // also when local outranks the CLI: see its doc
+          brain.set((await raceContextWait(proofs, wait)) ?? unavailableBrainContextEnvelope(owner))
         } catch (err) {
-          if (owner) brain.set(unavailableBrainContextEnvelope(owner))
+          if (held) brain.set(unavailableBrainContextEnvelope(held))
           console.warn('[brain] context assembly failed', err)
         }
         if (hold.release()) return
@@ -7554,8 +7133,7 @@ function registerIpc(): void {
       // allowlist blocks — following the advice dead-ended on the approved-provider-list error. Prefer a
       // target that is already keyed/CLI-connected (immediately actionable), else any allowed vision-capable
       // provider; when the policy leaves none at all, say THAT instead of advising an impossible switch.
-      // 'local' is excluded as a switch target: when it was eligible, the fallback path already answered
-      // before this message could surface, so naming it here would always be advice that just failed.
+      // 'local' is excluded as a switch target: it is never a candidate.
       const visionSwitchAdvice = (blocked: ProviderId): string => {
         const candidates = (Object.keys(PROVIDERS) as ProviderId[]).filter(
           (p) => p !== blocked && p !== 'local' && providerVisionOk(p) && (!allowed || allowed.includes(p))
@@ -7618,14 +7196,8 @@ function registerIpc(): void {
           if (tried.includes(p)) return false
           // Dust is retrieval only. Never a general-chat failover unless this ask was pinned to Dust.
           if (isDustChatForbidden(p, req.providerOverride === 'dust')) return false
-          // Métis Local: routingMode-aware primary eligibility (localPrimaryEligibleFor) so Routing mode
-          // → Local can fail over / serve without per-mode useFor toggles. 'api' mode keeps local out of
-          // the healthy mid-walk (fallback/floor still catch last-resort below). Out-of-scope modes
-          // (answer/recap) stay ineligible here — same PLAN.md §4.3 both-gates contract.
-          if (p === 'local') {
-            if (resolveRoutingMode(s) === 'api') return false
-            return localPrimaryEligibleFor(req, s, tier, allowed)
-          }
+          // No on-device model ships ('local' is never a candidate); a personal key never makes one a candidate.
+          if (p === 'local' || !isCompanyAskRoute(p, PROVIDERS[p].kind, operatorFundedProviders())) return false
           return (
             (!allowed || allowed.includes(p)) &&
             (PROVIDERS[p].kind === 'cli'
@@ -7652,41 +7224,21 @@ function registerIpc(): void {
         // is about to 429 (usage-headroom.ts). Fail-open — unknown headroom never demotes — and folded into
         // the `healthy` filter ONLY, so a budget-blocked provider is still reachable as the last resort below.
         const budgetBlocked = (p: ProviderId): boolean => s.resilience.budgetPreempt && isBudgetExhausted(p)
-        // OPERATOR.md order 2: the other connected CLI is next after last-clicked quota / rate limit.
-        const cliNext = workingCliOrder({
-          cliConnected: s.cliConnected,
-          lastClickedCli: s.lastClickedCli,
-          allowed
-        }).find((p) => eligible(p) && !isCoolingDown(p) && !budgetBlocked(p))
-        if (cliNext) return cliNext
-        const fundedNext = operatorFundedProviders().find(
-          (p) =>
-            p in PROVIDERS &&
-            eligible(p as ProviderId) &&
-            !isCoolingDown(p as ProviderId) &&
-            !budgetBlocked(p as ProviderId)
-        )
-        if (fundedNext) return fundedNext as ProviderId
+        // OPERATOR.md order 2: the other connected CLI is next after last-clicked quota / rate limit, then Operator.
+        const companyNext = pickCompanyFailover({
+          cliOrder: workingCliOrder({ cliConnected: s.cliConnected, lastClickedCli: s.lastClickedCli, allowed }),
+          funded: operatorFundedProviders(),
+          eligible,
+          usable: (p) => !isCoolingDown(p) && !budgetBlocked(p)
+        })
+        if (companyNext) return companyNext
         // MQA-003: prefer a provider whose credentials have NOT just been rejected and that has budget left.
         const healthy = order.find((p) => eligible(p) && !isCoolingDown(p) && !budgetBlocked(p))
         if (healthy) return healthy
-        // MQA-113: the on-device fallback is preferred over a provider that is currently cooling down. The
-        // first unhealthy provider is skipped above, but a SECOND (or Nth) simultaneously-cooling cloud
-        // provider used to be returned by the old "?? order.find(eligible)" last resort — so every ask
-        // re-walked a known-dead provider (deepseek down AND nvidia down → nvidia retried forever) instead
-        // of going straight to local. Local is the honest next hop when all cloud is cooling.
-        if (!tried.includes('local') && localFallbackEligibleFor(req, s, tier, allowed)) return 'local'
-        // Near-last resort: a cooling cloud/CLI provider is still better than dead-ending with an error when
-        // local cannot serve this request in-scope. A cooling provider is demoted, never removed — one
-        // revoked key must not lock a user out of their only provider, and a rate-limit may recover mid-walk.
-        const coolingResort = order.find(eligible)
-        if (coolingResort) return coolingResort
-        // The ABSOLUTE floor (the "worst case, no API needed" guarantee): on-device answers even an
-        // out-of-scope mode (answer/recap) when literally nothing else can — every cloud/CLI route exhausted
-        // or unconfigured, and the request is outside local's normal suggest/summary/vision scope. Dead last,
-        // AFTER even a cooling cloud provider that might recover, so it never preempts a real answer.
-        if (!tried.includes('local') && localAnswerFloorEligibleFor(req, s, allowed)) return 'local'
-        return null
+        // Last resort: a cooling cloud/CLI provider is still better than dead-ending with an error. A cooling
+        // provider is demoted, never removed: one revoked key must not lock a user out of their only provider,
+        // and a rate-limit may recover mid-walk.
+        return order.find(eligible) ?? null
       }
       // F3 hedge: which race (if any) this call is part of, and which of the two legs it is. See hedge.ts's
       // HedgeRace doc comment for the full contract.
@@ -7752,7 +7304,8 @@ function registerIpc(): void {
         // Retries, failovers and hedged legs may start after an account/profile/context boundary changed.
         // Revalidate at every provider dispatch and fail closed by omitting anything no longer current. The
         // file proofs are async, so the attempt re-enters itself (`refreshed`) once they settle.
-        if (!refreshed) return brain.dispatch(race?.gate, () => attempt(provider, attempted, retryCount, race, true))
+        const again = (): void => attempt(provider, attempted, retryCount, race, true)
+        if (!refreshed) return brain.dispatch(race?.gate, again, contextWaitCapMs(PROVIDERS[provider].kind, req.mode))
         const def = PROVIDERS[provider]
         if (allowed && !allowed.includes(provider)) {
           auditLog('provider.blocked', { provider })
@@ -7785,17 +7338,11 @@ function registerIpc(): void {
           }
           return
         }
-        // Métis Local is keyless: its per-session sidecar key lives only in local-runtime.ts memory, never
-        // on disk (getApiKey('local') always resolves empty, by design — see store.ts's ENV_VAR entry).
-        // Operator-funded providers are also keyless on the seat — the Worker holds the raw LLM key.
-        const key = provider === 'local' ? localRuntime.sessionKey() : getApiKey(provider)
-        const viaOperator =
-          provider !== 'local' && def.kind !== 'cli' && !key && operatorFundedProviders().includes(provider)
+        // Operator-funded providers are keyless on the seat: the Worker holds the raw LLM key.
+        const key = getApiKey(provider)
+        const viaOperator = def.kind !== 'cli' && !key && operatorFundedProviders().includes(provider)
         const operatorTransport = viaOperator ? operatorAskTransport(s) : null
         const tier = route.tier
-        // Métis Local's "model" is the local-models.ts manifest id the sidecar loads — settings.localLlm.
-        // modelId, NOT the generic per-provider tier resolution (which would otherwise fall back to
-        // PROVIDERS.local.fastModel regardless of the installer-owned model selected in settings).
         let model = route.lockedModel && provider === route.surfaceProvider
           ? route.lockedModel
           : provider === 'local'
@@ -7807,25 +7354,19 @@ function registerIpc(): void {
           model = portalFundedCloudflareModel(tier)
         }
         if (!route.lockedModel && viaOperator && req.image) model = operatorVisionModel(provider, model) ?? model
-        // Guardrail (per Tony): CLI is Sonnet-only, Anthropic base/think are pinned to Haiku/Sonnet — both
-        // regardless of what routeTier or a user's providerModels override picked. Opus stays reachable only
-        // through the Graph pipeline (brain/ingest.ts, graphify.ts), which never calls this function.
         if (!route.lockedModel) model = applyInteractiveGuardrail(provider, tier, model)
-        // M2-0412: once the guardrail's own hard pins are applied, let the fleet policy pin the final
-        // model for a provider it governs (cloud API providers only — CLI kind and 'local' pass through
-        // unchanged, see narrowAllowedForCapability above for why).
         if (def.kind !== 'cli' && provider !== 'local') {
           model = holdTierClass(provider, tier, model, resolveManagedModel(s, 'askChat', provider, model), viaOperator)
         }
+        if (!route.lockedModel) model = coachAskModel(provider, tier, model, req.prompt, s)
         // Dust interactive speed pin: think/deep Dust AGENTS run server-side orchestration before their
         // first token (measured 6.6-28.3s TTFT vs ~2.6s for the base agent) — unusable mid-conversation.
-        // Interactive asks (chat/vision/suggest) always use the base agent; recaps, summaries, background
+        // Suggest/vision and base-tier chat use the base agent; think/deep chat, recaps, summaries, background
         // jobs, and explicit agentOverride (Spotlight Ref) keep the think/deep agents where depth > speed.
         if (
           !route.lockedModel &&
           provider === 'dust' &&
-          !req.agentOverride &&
-          (req.mode === 'answer' || req.mode === 'vision' || req.mode === 'suggest')
+          pinsDustBaseAgent({ mode: req.mode, tier, agentOverride: req.agentOverride })
         ) {
           model = (s.providerModels['dust'] || '').trim() || model
         }
@@ -7834,21 +7375,9 @@ function registerIpc(): void {
         // built-in. Resolved BEFORE the eligibility chain because a missing user endpoint is an eligibility
         // failure, not a stream failure.
         const baseURL = providerBaseUrl(provider, s)
-        // Métis Local: accept localPrimaryEligibleFor (routingMode-aware) plus the unchanged fallback/floor
-        // nets. Opted-in vision stays local at every tier so prompt complexity cannot silently turn a
-        // screenshot into a cloud upload.
         const ineligible =
           provider === 'local'
-            ? localPrimaryEligibleFor(req, s, tier, allowed) ||
-              localFallbackEligibleFor(req, s, tier, allowed) ||
-              // The answer-mode floor: pickFailover routes here when every cloud/CLI route is exhausted for an
-              // out-of-scope mode (answer/recap). attempt() must accept it too, or the floor pickFailover
-              // offered would be bounced right back with the "uses your cloud provider" message.
-              localAnswerFloorEligibleFor(req, s, allowed)
-              ? ''
-              : localVisionRequired
-                ? 'Métis Local could not process this screenshot on this device. Nothing was sent to a cloud provider. Open Settings → AI → Local AI to see whether the on-device model is ready.'
-                : 'Métis Local handles live suggestions, summaries and screenshots — this request type uses your cloud provider.'
+            ? 'On-device models are not available. Pick a cloud provider in Settings.'
             : def.kind === 'cli' && !s.cliConnected[provider]
               ? `${def.label} is not connected. Open Settings → CLI Integration to set it up.`
               : viaOperator && !operatorTransport
@@ -7877,47 +7406,6 @@ function registerIpc(): void {
           const visionGap = req.mode === 'vision' && !providerVisionOk(provider)
           if (visionGap && !localVisionRequired && failover(attempted.concat(provider), undefined, race)) return
           if (attempted.length === 0) {
-            // Zero-config safety net (localLlm.fallback): the very FIRST provider can't even start — no
-            // key, CLI not connected, Dust half-configured. Historically this surfaced the setup error
-            // immediately (no failover on a first-attempt ineligibility, unlike runtime failures). With a
-            // provisioned on-device model and fallback on, answer the in-scope ask locally instead: a
-            // fresh zero-API-key install gets a working assistant, and Settings still shows the real
-            // setup state. Out-of-scope modes (answer/recap) fail exactly as before —
-            // localFallbackEligibleFor enforces the same v1 mode scope as every other local gate.
-            // allowCrossProviderFailover: a request pinned to one managed Dust agent (agentOverride) has
-            // no honest substitute — same suppression pickFailover applies at the other two seams. Today's
-            // sole agentOverride caller uses mode:'answer' (out of local scope anyway), but the pinned
-            // contract must hold at THIS seam by construction, not by coincidence of that caller's mode.
-            if (
-              !route.lockedModel &&
-              provider !== 'local' &&
-              allowCrossProviderFailover(req) &&
-              localFallbackEligibleFor(req, s, tier, allowed)
-            ) {
-              attempt('local', attempted.concat(provider), 0, race)
-              return
-            }
-            // Out-of-scope modes (answer, recap) used to stop right here and surface "No API key for X.
-            // Open Settings (gear) and add it." — even with a provisioned on-device model and the safety
-            // net on. That is the single most common thing anyone asks Métis (type a question), so a user
-            // who had deliberately turned the local model ON and added no key was told the app could not
-            // answer, while the model that could sat idle on their disk. The absolute floor
-            // (localAnswerFloorEligibleFor) exists precisely for this case and attempt()'s own eligibility
-            // chain above already accepts it — only this seam never offered it.
-            //
-            // Routed through failover() rather than jumping straight to 'local' so the floor keeps its
-            // rank: pickFailover places it DEAD LAST, after every keyed provider and even a cooling one,
-            // so a user whose ACTIVE provider is merely misconfigured still gets their other key (or the
-            // actionable setup error), not a silently weaker on-device answer. Gated on the floor being
-            // genuinely available so an install without local behaves exactly as it did before.
-            if (
-              provider !== 'local' &&
-              allowCrossProviderFailover(req) &&
-              localAnswerFloorEligibleFor(req, s, allowed) &&
-              failover(attempted.concat(provider), undefined, race)
-            ) {
-              return
-            }
             if (!race || race.gate.markDead(race.leg) === 'surface') {
               turn.send(IPC.streamError, { id: req.id, message: ineligible })
             }
@@ -7954,26 +7442,8 @@ function registerIpc(): void {
         // then black-holes packets) that compounds into N x the base budget of blank spinner before the user
         // sees any error. Retries (attempted.length > 0) get a much shorter cap: a healthy provider still
         // answers well inside it, while a silent-drop network surfaces the "Connection error." in seconds.
-        // MQA-037: the cap is a NETWORK diagnostic, so it must never apply to Métis Local — a 127.0.0.1
-        // sidecar cannot be a silent-drop victim, and the zero-config safety net always reaches it with
-        // attempted.length >= 1 (the preceding step was an in-memory config check that never opened a
-        // socket). Without this exemption a warm-sidecar summary/vision fallback got 20s of prefill budget
-        // for the same work the identical useFor-driven request gets 120s/60s for, and local has no
-        // failover to rescue it.
         const RETRY_IDLE_CAP_MS = 20_000
-        // MQA-006: a COLD Métis Local request must first load ~730 MB of GGUF weights off disk before it can
-        // emit a token — routinely longer than the 15s suggest budget and longer than the retry cap, so the
-        // first on-device answer after launch (exactly what a zero-API-key install gets) died with "Stream
-        // timed out" while the model was still loading correctly. The floor applies only while the sidecar
-        // is not yet running: once warm, local is fast and keeps the normal, tighter budgets. This is a
-        // load allowance, not a licence to hang — a genuinely stuck sidecar still aborts, just later.
-        const LOCAL_COLD_START_IDLE_MS = 90_000
-        const localColdStart = provider === 'local' && !localRuntime.isRunning()
-        const idleMs = localColdStart
-          ? Math.max(baseIdleMs, LOCAL_COLD_START_IDLE_MS)
-          : attempted.length > 0 && provider !== 'local'
-            ? Math.min(baseIdleMs, RETRY_IDLE_CAP_MS)
-            : baseIdleMs
+        const idleMs = attempted.length > 0 ? Math.min(baseIdleMs, RETRY_IDLE_CAP_MS) : baseIdleMs
         const startedAt = Date.now()
         let gotToken = false
         let ttftMs: number | undefined
@@ -8018,8 +7488,7 @@ function registerIpc(): void {
           // credit key demotes for ~1h instead of being re-tried as primary every ask, and a spent
           // subscription window demotes until its reset. This is the OmniRoute integration: the circuit
           // breaker now remembers token/credit exhaustion, not only credential rejections.
-          const exhaustion: ExhaustionSignal | null =
-            !gotToken && provider !== 'local' ? classifyExhaustion(message) : null
+          const exhaustion: ExhaustionSignal | null = !gotToken ? classifyExhaustion(message) : null
           if (exhaustion) {
             if (exhaustion.kind === 'rate-limit') recordRateLimited(provider, exhaustion.retryAfterMs)
             else
@@ -8036,17 +7505,9 @@ function registerIpc(): void {
           // "does not have a valid authenticated credential" phrasing carries no 401 digits, so the
           // generic isAuthFailure misses it — the circuit breaker never trips for a genuinely dead Dust
           // session. dust.ts already maintains the broadened matcher for exactly this; use it for Dust.
-          // Gated on !exhaustion so a "403 insufficient_quota" is not double-counted as a dead key, AND on
-          // provider !== 'local' — the on-device model has no credentials to reject, and a local runtime
-          // error whose text happens to match isAuthFailure (e.g. an EACCES "permission denied" from a
-          // file lock re-hashing the model) must NOT cool 'local' down. If it did, the skip-cooling-primary
-          // fast path would swap a privacy-pinned local vision request onto a cloud provider — uploading a
-          // screenshot the user pinned to on-device-only. Local failures are handled by local-runtime.ts's
-          // own restart budget, never by this credential breaker.
+          // Gated on !exhaustion so a "403 insufficient_quota" is not double-counted as a dead key.
           const isCredentialRejection =
-            !exhaustion &&
-            provider !== 'local' &&
-            (provider === 'dust' ? isDustAuthError({ message }) : isAuthFailure(message))
+            !exhaustion && (provider === 'dust' ? isDustAuthError({ message }) : isAuthFailure(message))
           if (!gotToken && isCredentialRejection) recordAuthFailure(provider, String(message))
           // Do NOT retire a CLI for a usage-cap: a spent Claude Pro / Codex window is a TEMPORARY lockout
           // that refills at a known time, not a dead login — retiring it would force a needless re-login.
@@ -8058,12 +7519,7 @@ function registerIpc(): void {
           // Waterfall: when another configured provider can take over (e.g. Dust down but a Claude/GPT key
           // is set), cap same-provider retries at ONE so the API answers in seconds instead of after the
           // full ~30s of retrying a dead primary. With nowhere to fall over to, keep the full retry budget.
-          // A request routed to Métis Local stays on-device. Cloud providers may waterfall into another
-          // configured provider, but a local failure must be surfaced to the user instead of silently
-          // uploading the transcript/screenshot they explicitly chose to process locally.
-          // (pickFailover may also name 'local' here — a sole cloud provider that transport-fails now
-          // retries once and then answers on-device instead of burning the full ~30s retry budget.)
-          const hasFailoverTarget = provider !== 'local' && !!pickFailover(attempted.concat(provider))
+          const hasFailoverTarget = !!pickFailover(attempted.concat(provider))
           const retryBudget = hasFailoverTarget ? 1 : MAX_TRANSIENT_RETRIES
           // A rate-limit is retryable IN PLACE only if the server's window is short enough to wait inside
           // a live ask — a 5-minute Retry-After means "go to the backup now", not "freeze the UI". A hard
@@ -8101,48 +7557,51 @@ function registerIpc(): void {
             attempt(cliNext.provider as ProviderId, attempted.concat(provider), 0, race)
             return
           }
-          if (!gotToken && provider !== 'local' && failover(attempted.concat(provider), preferFree, race)) return
+          const tried = attempted.concat(provider, companyFailureSkips(message, operatorFundedProviders(), getApiKey))
+          if (!gotToken && provider !== 'local' && failover(tried, preferFree, race)) return
           // Replace raw client transport strings ("Unexpected network error from DustAPI: fetch failed")
           // with a clean message; keep the Dust-auth one-click reconnect path; else pass the message.
-          // Reaching here means failover found NO backup — so an exhaustion message names the limit and
-          // the fix (add a provider / add credit / wait for the reset) instead of a misleading
-          // "Connection issue" (the old bug: a 429 was reported as a network fault) or a raw provider
-          // string like "Claude AI usage limit reached|1754160000".
-          const friendly = exhaustion
-            ? exhaustion.kind === 'rate-limit'
-              ? `${def.label} is rate-limited right now and no backup is configured. Add another provider in Settings → AI, or wait a moment and try again.`
-              : exhaustion.kind === 'usage-cap'
-                ? `${def.label} hit its usage limit${
-                    exhaustion.resetAt ? ` (${formatResetPhrase(exhaustion.resetAt)})` : ''
-                  }. Add another provider in Settings → AI to keep going.`
-                : `${def.label} is out of credit. Add credit or switch providers in Settings → AI.`
-            : // A gateway between Métis and the model can fail for a reason only its OPERATOR can
-              // clear — a dead account token, a half-deployed Worker. Those arrive as a 502/503, which
-              // matches isTransient below, so without this branch the user is told to check their
-              // network while the real cause is a secret on the proxy. The proxy marks exactly those
-              // (and deliberately NOT its transient upstream blips, which SHOULD retry), so the marker
-              // is the signal that this sentence is already the actionable one — pass it through
-              // rather than replacing it. Ahead of isTransient because 502 matches both.
-              isProxyOperatorFault(message)
-              ? stripProxyFaultMarker(message)
-              : isTransient(message)
-                ? "Connection issue — couldn't reach the provider after retrying. Check your network and try again."
-                : // MQA-101: use dust.ts's maintained matcher, not a second copy of the phrasing regex —
-                  // the inline copy missed the current "authenticated credential" wording, so a dead Dust
-                  // session surfaced its raw 401 instead of this reconnect prompt.
-                  provider === 'dust' && isDustAuthError({ message })
-                  ? 'Your Dust session expired and could not refresh automatically. Open Settings and reconnect Dust once.'
-                  : // MQA-062: a CLI provider has no API key to "re-enter" — sending the user to Settings →
-                    // AI for a key that does not exist is an actively wrong remedy. Name the real fix: sign
-                    // the CLI back in and reconnect it (retireCli has already retired the stale flag).
-                    def.kind === 'cli' && isAuthFailure(message)
-                    ? `${def.label} is no longer signed in. Sign in to the CLI again, then reconnect it in Settings → CLI Integration.`
-                    : // MQA-005: a credential rejection used to fall through as the provider's raw string —
-                      // users saw literally "403 status code (no body)", which names neither the problem nor
-                      // the fix. Say which provider failed and where to go, matching the no-key path's copy.
-                      isAuthFailure(message)
-                      ? `${def.label} rejected your API key (it may have been revoked, expired, or disabled). Open Settings → AI to re-enter it.`
-                      : message
+          // Reaching here means failover found NO backup — so an exhaustion message names the limit and the fix (add a
+          // provider / add credit / wait for the reset) instead of a misleading "Connection issue" (the old bug: a 429
+          // was reported as a network fault) or a raw provider string like "Claude AI usage limit reached|1754160000".
+          // The company hop never says "add a provider": it has none to add (companyExhaustionCopy).
+          const friendly =
+            exhaustion && viaOperator
+              ? companyExhaustionCopy(String(message), exhaustion.resetAt)
+              : exhaustion
+                ? exhaustion.kind === 'rate-limit'
+                  ? `${def.label} is rate-limited right now and no backup is configured. Add another provider in Settings → AI, or wait a moment and try again.`
+                  : exhaustion.kind === 'usage-cap'
+                    ? `${def.label} hit its usage limit${
+                        exhaustion.resetAt ? ` (${formatResetPhrase(exhaustion.resetAt)})` : ''
+                      }. Add another provider in Settings → AI to keep going.`
+                    : `${def.label} is out of credit. Add credit or switch providers in Settings → AI.`
+                : // A gateway failure only its OPERATOR can clear (a dead account token, a half-deployed Worker)
+                  // arrives as a 502/503, which matches isTransient below. The proxy marks exactly those (not
+                  // its transient blips, which SHOULD retry), so the marker means this sentence is already
+                  // the actionable one: pass it through. Ahead of isTransient because 502 matches both.
+                  isProxyOperatorFault(message)
+                  ? stripProxyFaultMarker(message)
+                  : isTransient(message)
+                    ? viaOperator
+                      ? COMPANY_AI_OFFLINE
+                      : "Connection issue — couldn't reach the provider after retrying. Check your network and try again."
+                    : // MQA-101: use dust.ts's maintained matcher, not a second copy of the phrasing regex —
+                      // the inline copy missed the current "authenticated credential" wording, so a dead Dust
+                      // session surfaced its raw 401 instead of this reconnect prompt.
+                      provider === 'dust' && isDustAuthError({ message })
+                      ? 'Your Dust session expired and could not refresh automatically. Open Settings and reconnect Dust once.'
+                      : // MQA-062: a CLI provider has no API key to "re-enter" — sending the user to Settings →
+                        // AI for a key that does not exist is an actively wrong remedy. Name the real fix: sign
+                        // the CLI back in and reconnect it (retireCli has already retired the stale flag).
+                        def.kind === 'cli' && isAuthFailure(message)
+                        ? `${def.label} is no longer signed in. Sign in to the CLI again, then reconnect it in Settings → CLI Integration.`
+                        : // MQA-005: a credential rejection used to fall through as the provider's raw string —
+                          // users saw literally "403 status code (no body)", which names neither the problem nor
+                          // the fix. Say which provider failed and where to go, matching the no-key path's copy.
+                          isAuthFailure(message)
+                          ? `${def.label} rejected your API key (it may have been revoked, expired, or disabled). Open Settings → AI to re-enter it.`
+                          : message
           if (!race || race.gate.markDead(race.leg) === 'surface') {
             // Terminal for the whole race, so release the COMBINED abort registration too. The non-race
             // path already deleted its entry at the top of onError; without this the map kept the
@@ -8178,10 +7637,10 @@ function registerIpc(): void {
           refreshDustAuth: provider === 'dust' ? makeRefreshDustAuth(s) : undefined,
           beforeProviderAttempt: brain.refresh,
           model,
+          tier,
           temperature: s.temperature,
-          // Reasoning-by-default models (Kimi, DeepSeek V4) burn hidden tokens and stall a 15s live-suggest
-          // budget unless told otherwise — providers.ts reasoningEffortFor decides per provider AND tier;
-          // undefined for every other provider, so their request bodies stay byte-identical.
+          // Reasoning-by-default models (Kimi, DeepSeek V4) stall a 15s live-suggest budget unless told
+          // otherwise: reasoningEffortFor decides per provider AND tier, undefined (body unchanged) elsewhere.
           reasoningEffort: reasoningEffortFor(provider, tier, s.thinkingMode === 'always'),
           idleMs,
           systemParts,
@@ -8217,16 +7676,14 @@ function registerIpc(): void {
               // success. The known instance was claude-cli settling an `is_error: true` terminal line as
               // success (fixed at source in llm/cli.ts), but ANY strategy that reaches onDone pre-token has
               // the same effect, so treat it as a pre-token failure here and let the normal failover run.
-              // Only for cloud/CLI: a local no-output must surface rather than silently upload the request.
-              if (!gotToken && provider !== 'local' && failover(attempted.concat(provider), undefined, race)) return
+              if (!gotToken && failover(attempted.concat(provider), undefined, race)) return
               // …and when that failover finds NOTHING left to try, this leg is finished without ever having
               // answered. Falling through to the success path below would be wrong twice over: under a race
               // it deletes the COMBINED abort registration (see the hedge dispatch) while the other leg is
               // still streaming — orphaning it past a user cancel, since askCancel then finds no entry — and
               // it ends the ask with a blank streamDone, the very MQA-020 empty bubble the branch above
-              // exists to prevent. Die quietly if the other leg can still answer; otherwise surface a real
-              // error, exactly as the local branch below does.
-              if (!gotToken && provider !== 'local') {
+              // exists to prevent. Die quietly if the other leg can still answer; otherwise surface a real error.
+              if (!gotToken) {
                 if (race && race.gate.markDead(race.leg) !== 'surface') return
                 if (race) streams.delete(req.id)
                 turn.send(IPC.streamError, {
@@ -8234,22 +7691,6 @@ function registerIpc(): void {
                   message:
                     'That provider returned an empty answer, and there was no other provider to try. Check your providers in Settings.'
                 })
-                return
-              }
-              // MQA-102: the cloud/CLI branch above is deliberately gated `provider !== 'local'`, so a LOCAL
-              // completion with zero content deltas used to fall straight through to streamDone — the exact
-              // blank-bubble MQA-020 fixed for cloud/CLI, still live for the on-device last resort (the
-              // "my key died" end state, where local is what answers). Surface it as an actionable error
-              // instead. No failover: a local failure must never silently upload the request to cloud.
-              if (!gotToken && provider === 'local') {
-                if (!race || race.gate.markDead(race.leg) === 'surface') {
-                  if (race) streams.delete(req.id) // terminal for the race — same release as the error path
-                  turn.send(IPC.streamError, {
-                    id: req.id,
-                    message:
-                      'Métis Local produced no answer — try again, or add a cloud provider in Settings for longer questions.'
-                  })
-                }
                 return
               }
               // Latency + token telemetry (metadata only) — feeds the p50/p95 latency + cost evals (H/D/F).
@@ -8339,16 +7780,13 @@ function registerIpc(): void {
         !cliPrimary && operatorRoute.tier === 'operator' && operatorRoute.provider in PROVIDERS
           ? (operatorRoute.provider as ProviderId)
           : s.provider
-      const localPrimaryEligible = route.localPrimaryEligible
-      const localVisionRequired = localVisionPrivacyRequired(req, s)
-      const picked = pickPrimaryProvider(req.providerOverride, localPrimaryEligible, cliPrimary, routedActive, localVisionRequired)
+      const picked = pickPrimaryProvider(req.providerOverride, cliPrimary, routedActive)
       const chainOk =
         !!route.surfaceProvider &&
-        !localVisionRequired &&
-        !localPrimaryEligible &&
         !req.providerOverride &&
         (allowed == null || allowed.includes(route.surfaceProvider))
       const primary = chainOk ? (route.surfaceProvider as ProviderId) : picked
+      // MQA-003: a rejected or spent primary starts at the next eligible provider. A pinned Dust agent is not substituted.
       const primaryUnavailable = isCoolingDown(primary) || (s.resilience.budgetPreempt && isBudgetExhausted(primary))
       const skipDeadPrimary = primaryUnavailable ? pickFailover([primary]) : null
 
@@ -8356,21 +7794,18 @@ function registerIpc(): void {
         !route.lockedModel &&
         s.resilience.hedge &&
         !skipDeadPrimary &&
-        // MQA-147: never race a LOCAL primary. A screenshot pinned to on-device was posted to a keyed cloud provider, and a
-        // local no-output silently uploaded the request instead of surfacing. This one conjunct subsumes the
-        // vision pin (pickPrimaryProvider returns 'local' whenever it is set) and closes the same hole for an
-        // in-scope local suggest. Without a race, the local leg's own terminals run un-suppressed, so the
-        // "Nothing was sent to a cloud provider" message is actually delivered rather than markDead-swallowed.
+        // Never race a local primary: its own terminal has to reach the user.
         primary !== 'local' &&
+        canHedgePrimary(primary) &&
         route.tier === 'base' &&
         (req.mode === 'answer' || req.mode === 'vision' || req.mode === 'suggest') &&
         allowCrossProviderFailover(req)
       if (hedgeEligible) {
         const race = new HedgeRace()
-        // This early pick decides the DELAY only: startHedgeLeg re-picks the provider at fire time against
+        // HEDGE_DELAY_MS stops a merely-slow paid primary being billed twice. The winner is the first token.
+        // startHedgeLeg re-picks the provider at fire time against
         // the live primaryChain, so a primary that fails over in the meantime is still excluded correctly.
-        const hedgeDelayMs =
-          pickFailover([primary]) === 'local' ? 0 : req.mode === 'suggest' ? HEDGE_DELAY_SUGGEST_MS : HEDGE_DELAY_MS
+        const hedgeDelayMs = req.mode === 'suggest' ? HEDGE_DELAY_SUGGEST_MS : HEDGE_DELAY_MS
         let hedgeTimer: NodeJS.Timeout | null = setTimeout(() => {
           hedgeTimer = null
           startHedgeLeg()
@@ -8433,9 +7868,10 @@ function registerIpc(): void {
   // --- Audio capture arming ---
   ipcMain.handle(IPC.armAudio, (e, on: boolean) => {
     assertMainWindow(e)
-    if (!requireAuth()) return
-    if (!takeHotPath('arm-audio')) return
+    if (!requireAuth()) return false
+    if (!takeHotPath('arm-audio')) return false
     setAudioArmed(!!on)
+    return true
   })
 
   // --- Transcript, notes & feedback persistence ---
@@ -8823,7 +8259,8 @@ function registerIpc(): void {
     isMainWindowVisible: () => !!win && !win.isDestroyed() && win.isVisible(),
     activationFrameFromEvent,
     activation: meetingStartActivationAuthority,
-    capture: meetingMicCaptureAuthority
+    capture: meetingMicCaptureAuthority,
+    onStartRequested: meetingAutoStart.noteStartRequested
   })
   ipcMain.handle(
     IPC.listeningState,
@@ -8841,9 +8278,7 @@ function registerIpc(): void {
       releaseParakeet: parakeetRelease,
       releaseSpeakerEmbedding: () => releaseSpeakerEmbedding('live'),
       onMeetingStart: () => {
-        if (speakerIdProcessingEnabled()) {
-          speakerIdInstance?.resetSession()
-        }
+        if (speakerIdProcessingEnabled()) speakerIdInstance?.resetSession()
         // A new meeting starting is the one clean boundary for Dust conversation continuity — everything
         // from here until the NEXT meeting starts shares one conversation (see resetDustConversation).
         resetDustConversation()
@@ -9045,13 +8480,10 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       const bootWork = createBootWork() // M2-0031: non-first-paint fs work starts after the first show, under the pool cap
       bootWorkGate = bootWork
       configureSidecarRegistry(createSidecarRegistry(app.getPath('userData')))
-      // M2-0518: child processes first paint does not need; the reaper spares this launch's own sidecars, the memory gate reads freemem() meanwhile.
+      // M2-0518: child processes first paint does not need; the reaper spares this launch's own sidecars.
       bootWork.run('runBootSidecarReaper', () => runBootSidecarReaper(app.getPath('userData')))
-      bootWork.run('startAvailableMemorySampler', () => {
-        startAvailableMemorySampler()
-      }) // M2-0430: vm_stat reading for the local-model memory gate
       // M2-0033: unattended model work waits for the maintenance gate.
-      startMaintenanceGate({ interactiveActive: () => localRuntime.activeStreams() + fmRuntime.activeStreams() > 0 })
+      startMaintenanceGate({ interactiveActive: () => false })
       app.on('web-contents-created', (_event, contents) => {
         contents.on('input-event', (_inputEvent, input) => {
           noteUserInput(input.type)
@@ -9059,10 +8491,27 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
           if (win && !win.isDestroyed() && contents === win.webContents) overlayRevealLog.input(input.type)
         })
       })
-      // FITO-185-Z / AA: exclusive Act1 must appear ≤300ms from process start. Do not await
-      // proxy/CLI/key seeding before first paint — hoist IPC+window for wiped-profile exclusive (tray: M2-0422).
-      // Call registerIpc/createWindow directly (runStep/clearBootWatchOnce are declared later in this whenReady callback — "used before declaration").
-      // Later boot still runs createWindow idempotently (early return if win exists).
+      const startSpeechPackForBoot = (): void => {
+        if (speechPackDesktop) return
+        speechPackDesktop = startSpeechPackDesktopFromMain({
+          resourcesRoot,
+          packaged: app.isPackaged,
+          rootDir: userDataSpeechPackRoot(),
+          fixtureWavPath: join(resourcesRoot, 'speech-pack-fixtures', 'en.wav'),
+          packageRuntimeContract,
+          verifiedPackageContract,
+          captureActive: captureActiveForWindowRestart,
+          captureIdentity: () => `capture:${speechPackCaptureRevision}`,
+          ipcMain,
+          assertMainWindow,
+          sendProgress: (progress) => {
+            if (win && !win.isDestroyed()) win.webContents.send(IPC.speechPackProgress, progress)
+          },
+          quitTrace
+        })
+      }
+      // Speech-pack IPC must exist before the first window. Onboarding asks on first paint.
+      startSpeechPackForBoot()
       if (onboardingExclusiveLive()) {
         try {
           registerIpc()
@@ -9093,13 +8542,10 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
           void verifyCliSessions()
         }
       })
-      // Seed an optional installer-embedded Cloudflare proxy key, once per profile, so a fresh install of
-      // the default provider can answer with zero paste-a-key setup when the operator chose to embed one.
-      // See embedded-cloudflare-key.ts — a no-op when no bundle was packaged.
-      // M2-0518: the first-launch seed decrypts the bundle and writes the keystore, so it starts behind the first show;
-      // the renderer then re-reads settings, so a seeded provider shows as ready without a relaunch.
-      bootWork.run('importEmbeddedCloudflareKey', () => {
-        importEmbeddedCloudflareKey()
+      // Company upgrade: remove personal LLM keys and the old on-device models left by an earlier build. Idempotent,
+      // silent once nothing is left; the renderer re-reads settings because the stored-key flags may have changed.
+      bootWork.run('runCompanyKeySweep', async () => {
+        await runCompanyKeySweep()
         notifySettingsChanged()
       })
       {
@@ -9115,28 +8561,6 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         if (!boot.operatorIngestSecret && process.env.METIS_OPERATOR_INGEST_SECRET) {
           setSettings({ operatorIngestSecret: process.env.METIS_OPERATOR_INGEST_SECRET })
         }
-      }
-      // Local AI boot is readiness-only. We may warm an already-downloaded selected model after policy and
-      // memory checks, but startup never provisions a model on the user's behalf.
-      {
-        // Warm only an eligible, downloaded model. Re-read opt-in and policy because either can change
-        // while provisioning is in flight. Startup never waits for this optional work.
-        const warmLocalIfReady = (): void => {
-          try {
-            const cur = getSettings()
-            if (!speculativeLocalWorkAllowed()) return
-            if (!localPrewarmEligible(cur, getAllowedProviders(), publicSettings().providerReady)) return
-            if (!localModelDownloaded(cur.localLlm.modelId)) return
-            void prewarmLocal(
-              cur.localLlm.modelId,
-              buildPrewarmMessages('warm', cur),
-              speculativeLocalWorkAllowed
-            ).catch((e) => mainLog.warn('[boot] local prewarm failed:', e instanceof Error ? e.message : String(e)))
-          } catch (e) {
-            mainLog.warn('[boot] local prewarm skipped:', e instanceof Error ? e.message : String(e))
-          }
-        }
-        void runAsMaintenance(warmLocalIfReady)
       }
       // Windows toast attribution: a process's AppUserModelID must match the installed shortcut's AUMID
       // (electron-builder sets it to appId) or Windows silently drops native Notifications — which breaks
@@ -9336,25 +8760,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         })
       })
 
-      // Register ASR IPC before protocol.handle/createWindow; the bundled-status probe is primed after first show.
-      runStep('speechPackIpc', () => {
-        speechPackDesktop = startSpeechPackDesktopFromMain({
-          resourcesRoot,
-          packaged: app.isPackaged,
-          rootDir: userDataSpeechPackRoot(),
-          fixtureWavPath: join(resourcesRoot, 'speech-pack-fixtures', 'en.wav'),
-          packageRuntimeContract,
-          verifiedPackageContract,
-          captureActive: captureActiveForWindowRestart,
-          captureIdentity: () => `capture:${speechPackCaptureRevision}`,
-          ipcMain,
-          assertMainWindow,
-          sendProgress: (progress) => {
-            if (win && !win.isDestroyed()) win.webContents.send(IPC.speechPackProgress, progress)
-          },
-          quitTrace
-        })
-      })
+      runStep('speechPackIpc', startSpeechPackForBoot)
       runStep('asrAssetsIpc', () => {
         const asrAssetsIpc = registerAsrAssetsIpc({
           ipcMain,

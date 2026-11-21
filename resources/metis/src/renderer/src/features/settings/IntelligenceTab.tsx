@@ -503,7 +503,11 @@ export function GraphSection({
             label="Auto-rebuild after each note"
             on={settings.graphifyAutoRebuild}
             onChange={(v) => patch({ graphifyAutoRebuild: v })}
-          />
+          >
+            <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+              Updates the graph shortly after you save a note. Turn this off to update only when you select Rebuild now.
+            </div>
+          </ToggleRow>
           <div className="flex items-center gap-2">
             <span className="shrink-0 text-[12px] text-[color:var(--cl-muted-foreground)]">Engine</span>
             <select
@@ -512,7 +516,7 @@ export function GraphSection({
               aria-label="Graphify engine"
               className={'flex-1 ' + ctl}
             >
-              <option value="auto">Auto · Claude Code, then your Claude or OpenAI key</option>
+              <option value="auto">Auto · Claude Code on this device</option>
               <option value="claude">Claude · uses your Anthropic key</option>
               <option value="openai">OpenAI · uses your OpenAI key</option>
             </select>

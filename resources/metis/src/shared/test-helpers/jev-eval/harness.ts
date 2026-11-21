@@ -78,7 +78,8 @@ const ALLOW_ALL: QuietPolicy = {
   sound: 'allow',
   spokenReply: 'allow',
   proactiveSuggestion: 'allow',
-  autoAnswerCard: 'allow'
+  autoAnswerCard: 'allow',
+  coachCue: 'allow'
 }
 
 /** Outcomes that put a card in front of the user. */

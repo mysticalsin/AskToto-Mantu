@@ -1,4 +1,6 @@
 import type { MeetingSummary, TranscriptLine } from '@shared/ipc'
+
+export { meetingLengthLabel } from '@shared/meeting-length'
 import { transcriptDisplayName } from '@shared/speaker-names'
 
 /** Display formatting helpers for the Review surface (times, durations, local-day grouping). */
@@ -23,6 +25,11 @@ export function clockMinutes(t: number): string {
  *  profile youLabel when provided; else honest You/Them/Unknown (never invent people). */
 export function speakerDisplay(l: TranscriptLine, youLabel?: string | null): string {
   return transcriptDisplayName(l, { youLabel })
+}
+
+/** Review badge for a name two independent clues confirmed. A suggestion has no badge. */
+export function speakerConfirmationBadge(line: Pick<TranscriptLine, 'nameState'>): 'Confirmed' | null {
+  return line.nameState === 'confirmed' ? 'Confirmed' : null
 }
 
 export function formatDuration(sec: number): string {

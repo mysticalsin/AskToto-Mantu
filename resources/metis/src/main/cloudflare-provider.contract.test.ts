@@ -18,7 +18,9 @@ import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import ts from 'typescript'
 import { readModuleSource } from '../test-helpers/module-source'
 import { sourceIndexOf } from '../../scripts/lib/source-layout'
+import { DEFAULT_SETTINGS } from '@shared/ipc'
 import { PROVIDERS } from '@shared/providers'
+import { backgroundStreamFields, pickBackgroundCandidates } from './llm/background-route'
 import { providerEnvironmentVariable } from './secrets'
 import {
   COOLDOWN_MS,
@@ -81,7 +83,7 @@ function encryptedProxyKeyRoute(store: string, secrets: string): boolean {
     file.statements.find(
       (node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === name
     )?.body
-  const getter = functionBody(source, 'getApiKey')
+  const getter = functionBody(source, 'readStoredKey') // getApiKey is the policy gate over this reader
   const setter = functionBody(source, 'setApiKey')
   const lookup = functionBody(secretSource, 'providerEnvironmentVariable')
   if (
@@ -249,20 +251,28 @@ describe('every request seam resolves the endpoint through providerBaseUrl', () 
     expect(indexSource).not.toMatch(/provider === 'custom' \? s\.customBaseUrl/)
   })
 
-  it('the import-recap path resolves the same way', () => {
-    expect(indexSource).toMatch(/baseURL: local \? undefined : providerBaseUrl\(provider, settings\)/)
+  // Background work has no personal endpoint: every request takes the route's stream fields, which carry no key,
+  // go through the Operator for a funded provider and never resolve a user base URL.
+  it('the import-recap path takes its request fields from the background route', () => {
+    const fields = backgroundStreamFields({
+      provider: 'cloudflare',
+      kind: 'operator',
+      model: 'synthetic-model',
+      tier: 'base',
+      operatorTransport: { url: 'https://operator.example.test', secret: 'synthetic-secret' }
+    })
+    expect(fields.apiKey).toBe('')
+    expect(fields.viaOperator).toBe(true)
+    expect(fields).not.toHaveProperty('baseURL')
   })
 
-  it('brain ingest sends BYOK to its endpoint and managed requests only through Operator', () => {
+  it('brain ingest sends only the route fields: no personal key, no user endpoint', () => {
     const start = ingestSource.indexOf('function runCompletionOnce(')
-    const end = ingestSource.indexOf('workspaceId:', start)
+    const end = ingestSource.indexOf('handlers:', start)
     expect(start).toBeGreaterThan(-1)
     expect(end).toBeGreaterThan(start)
-    const request = ingestSource.slice(start, end)
-    expect(request).toMatch(/baseURL: picked\.operatorTransport \? undefined : providerBaseUrl\(provider, s\)/)
-    expect(request).toMatch(/apiKey: picked\.operatorTransport \? '' : key/)
-    expect(request).toMatch(/viaOperator: !!picked\.operatorTransport/)
-    expect(request).toMatch(/operatorTransport: picked\.operatorTransport/)
+    expect(ingestSource.slice(start, end)).toMatch(/\.\.\.backgroundStreamFields\(picked\)/)
+    expect(ingestSource).not.toMatch(/providerBaseUrl/)
     expect(ingestSource).not.toMatch(/provider === 'custom' \? s\.customBaseUrl/)
   })
 
@@ -302,7 +312,7 @@ describe('an unconfigured endpoint is a routing decision, never a silent redirec
     // Without this gate a stored METIS_PROXY_KEY and no Worker URL — the ordinary state between the
     // operator sending the key and sending the URL — lights up the screen-ask affordances and prewarms
     // REAL captures (App.tsx canPrewarm → Bar.tsx onFocus → prewarmCapture) for an unsendable request.
-    expect(sliceFrom('visionAvailable:', '|| localVisionReady')).toMatch(
+    expect(sliceFrom('visionAvailable:', 'localReady: false,')).toMatch(
       /\(managedVisionReady\(p\) \|\| !requiresUserBaseUrl\(p\) \|\| !!providerBaseUrl\(p, s\)\)/
     )
     const managed = sliceFrom('const managedVisionReady =', 'const providerVisionReady =')
@@ -318,13 +328,18 @@ describe('an unconfigured endpoint is a routing decision, never a silent redirec
   })
 
   it('the brain ingest candidate walk applies the same rule, so no transcript is misrouted', () => {
-    expect(ingestSource).toMatch(/const transport = operatorAskTransport\(s\)/)
-    expect(ingestSource).toMatch(
-      /const operatorTransport = !key && def\.kind !== 'cli' && funded\.includes\(p\) \? transport : null/
-    )
-    expect(ingestSource).toMatch(
-      /if \(!operatorTransport && requiresUserBaseUrl\(p\) && !providerBaseUrl\(p, s\)\) continue/
-    )
+    // The walk is the background route: a hosted provider is a candidate only behind an Operator link that funds
+    // it, so a provider without a user endpoint is never handed to the SDK default base URL.
+    const transport = { url: 'https://operator.example.test', secret: 'synthetic-secret' }
+    const pick = (funded: string[], link: typeof transport | null) =>
+      pickBackgroundCandidates(
+        { ...DEFAULT_SETTINGS, cliConnected: {} },
+        { capability: 'recap', tier: 'deep' },
+        { getAllowedProviders: () => null, operatorFundedProviders: () => funded, operatorAskTransport: () => link }
+      )
+    expect(pick(['cloudflare'], null)).toEqual([])
+    expect(pick([], transport)).toEqual([])
+    expect(pick(['cloudflare'], transport).map((c) => c.kind)).toEqual(['operator'])
   })
 
   it('streamOpenAI still refuses as the last line of defence', () => {
@@ -339,8 +354,6 @@ describe('Settings offers Cloudflare connect, not a paste happy path', () => {
     expect(settingsSource).toMatch(/data-cf-aig-connect/)
     expect(settingsSource).toMatch(/Log in to Cloudflare/)
     expect(settingsSource).toMatch(/id === 'cloudflare' \? connectCloudflare/)
-    expect(indexSource).toMatch(/cloudflareConnectTarget\(getSettings\(\)\)/)
-    expect(indexSource).toMatch(/shell\.openExternal\(target\.href\)/)
   })
 
   it('auto-opens Advanced for every provider that needs a URL, not just Custom by name', () => {

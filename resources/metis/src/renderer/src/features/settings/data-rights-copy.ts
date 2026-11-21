@@ -1,6 +1,61 @@
 import type { ErasureReceipt, PreviewResult } from '@shared/data-rights'
 import type { ConfirmActionInput } from '../../lib/navigation-guard'
 
+/** One line of the signed-out erase result: what happened to that data, and why. No path and no account id. */
+export interface SignedOutEraseAuditLine {
+  readonly what: string
+  readonly outcome: 'erased' | 'kept' | 'external'
+  readonly why: string
+}
+
+const SIGNED_OUT_WHY = 'You are signed out.'
+
+/** Asked before anything happens. Present tense: the erase has not run. */
+const SIGNED_OUT_PROMPT = [
+  "Nothing will be erased while you're signed out.",
+  'Meetings, notes, memory, assistants and caches on this device stay until you sign in.',
+  'Records your organisation keeps are handled by your organisation, not by this erase.'
+].join(' ')
+
+/** Shown after the sheet is cancelled or dismissed. Past tense for this device. Organisation records are not this erase. */
+const SIGNED_OUT_RESULT = [
+  'Nothing was erased.',
+  'Meetings, notes, memory, assistants and caches on this device stayed.',
+  'Records your organisation keeps are handled by your organisation, not by this erase.'
+].join(' ')
+
+/**
+ * What a signed-out erase did. Nothing is removed. The summary is the result line after the sheet closes,
+ * not the question on the sheet.
+ */
+export function signedOutEraseAudit(): {
+  readonly lines: readonly SignedOutEraseAuditLine[]
+  readonly summary: string
+} {
+  const lines: readonly SignedOutEraseAuditLine[] = [
+    {
+      what: 'Meetings, notes, memory, assistants and caches on this device',
+      outcome: 'kept',
+      why: SIGNED_OUT_WHY
+    },
+    {
+      what: 'Records your organisation keeps',
+      outcome: 'external',
+      why: 'Your organisation handles these. This erase does not.'
+    }
+  ]
+  return { lines, summary: SIGNED_OUT_RESULT }
+}
+
+/** The confirm sheet for a signed-out erase. Sign in is not destructive: it does not delete anything. */
+export function signedOutEraseConfirmation(): ConfirmActionInput {
+  return {
+    title: 'Sign in to erase?',
+    message: SIGNED_OUT_PROMPT,
+    confirmLabel: 'Sign in'
+  }
+}
+
 /** What the person is told about each closed code a receipt can carry. No path, no error text: only these sentences. */
 const EXCEPTION_COPY: Readonly<Record<string, string>> = {
   'cloud-sync-recycle-bin':
@@ -46,7 +101,7 @@ export function refusalText(reason: string): string {
     case 'expired':
       return 'That took too long. Try again.'
     case 'signed-out':
-      return 'Sign in first.'
+      return 'Sign in to erase your data. Erasing is tied to your account so only you can do it.'
     default:
       return "Couldn't do that. Try again."
   }

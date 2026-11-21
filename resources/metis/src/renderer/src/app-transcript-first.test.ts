@@ -4,6 +4,8 @@ import vm from 'node:vm'
 import ts from 'typescript'
 import { describe, expect, it, vi } from 'vitest'
 import type { TranscriptLine, WriteupSpanPayload } from '@shared/ipc'
+import { coachNames, coachRequestPrompt } from './lib/coach-transcript'
+import { meetingStopPlan } from './lib/meeting-stop-plan'
 import { WriteupSpans } from './lib/writeup-spans'
 import * as meetingSession from './lib/meeting-session'
 
@@ -83,7 +85,10 @@ function host(settings: Record<string, unknown>) {
     isDustReady: () => false,
     setRecapSkipped: vi.fn(),
     setRecapSaveError: vi.fn(),
-    generateColdCallCoaching: vi.fn()
+    generateColdCallCoaching: vi.fn(),
+    meetingStopPlan,
+    // The callback closes over this boolean; the harness has to supply it.
+    cloudCoachOn: settings.cloudCoachOn === true
   })
   const maybeFireRecap = evaluate<() => void>(callbackSource('maybeFireRecap'), context)
   return {
@@ -126,6 +131,51 @@ describe('M2-0430: the transcript is saved when the drain completes, never gated
     h.context.listen.listening = true
     h.maybeFireRecap()
     expect(h.events).toEqual([])
+  })
+
+  it('sends the coach the spoken words only, with no speaker labels or person names', () => {
+    const coaching = { run: vi.fn() }
+    const generateColdCallCoaching = evaluate<() => void>(
+      callbackSource('generateColdCallCoaching'),
+      vm.createContext({
+        listen: { text: () => 'THEM (Alice): I will send the report.\nYOU (Bob): I will review it.' },
+        settings: { hasKeys: {}, dustWorkspaceId: '', providerModels: {} },
+        isDustReady: () => false,
+        coaching,
+        coachNames,
+        coachRequestPrompt,
+        COLD_CALL_COACHING_PROMPT: 'Coach from the transcript alone.'
+      })
+    )
+    generateColdCallCoaching()
+    const prompt = String(coaching.run.mock.calls[0]?.[0]?.prompt ?? '')
+    const transcript = prompt.slice(prompt.indexOf('"""'))
+    expect(transcript).toContain('I will send the report.')
+    expect(transcript).toContain('I will review it.')
+    expect(transcript).not.toMatch(/Alice|Bob|THEM|YOU|prospect/)
+  })
+
+  it('runs a configured coach when no summary path is ready', () => {
+    const h = host({
+      providerReady: false,
+      localSummaryReady: false,
+      localFallbackReady: false,
+      cloudCoachOn: true
+    })
+    h.maybeFireRecap()
+    expect(h.context.generateColdCallCoaching).toHaveBeenCalledTimes(1)
+    expect(h.events.some((event) => event.startsWith('recap:'))).toBe(false)
+  })
+
+  it('fires after-meeting coaching only when cloudCoachOn is true', () => {
+    const ready = { localSummaryReady: true, providerReady: false }
+    const off = host({ ...ready, cloudCoachOn: false })
+    off.maybeFireRecap()
+    expect(off.context.generateColdCallCoaching).not.toHaveBeenCalled()
+
+    const on = host({ ...ready, cloudCoachOn: true })
+    on.maybeFireRecap()
+    expect(on.context.generateColdCallCoaching).toHaveBeenCalledTimes(1)
   })
 })
 

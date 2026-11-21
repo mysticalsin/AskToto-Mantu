@@ -1,7 +1,20 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it, expect, vi } from 'vitest'
-import { HedgeRace } from './hedge'
+import { HedgeRace, canHedgePrimary } from './hedge'
+
+describe('canHedgePrimary', () => {
+  it('never starts a backup leg for a CLI primary', () => {
+    expect(canHedgePrimary('claude-cli')).toBe(false)
+    expect(canHedgePrimary('codex-cli')).toBe(false)
+  })
+
+  it('still lets a backup leg race a keyed cloud primary', () => {
+    expect(canHedgePrimary('anthropic')).toBe(true)
+    expect(canHedgePrimary('openai')).toBe(true)
+    expect(canHedgePrimary('dust')).toBe(true)
+  })
+})
 
 describe('HedgeRace', () => {
   it('is undecided until a leg declares a winner', () => {
@@ -252,21 +265,19 @@ describe('MQA-134: a zero-token leg with nowhere left to fail over must not end 
   it('gates that terminal path through markDead instead of falling into streamDone', () => {
     // The shared failure closure can precede onDone; locate this completion-specific path after
     // its actual flush, not the first (error-path) failover expression elsewhere in the attempt.
-    const at = indexSrc.indexOf(
-      "if (!gotToken && provider !== 'local' && failover(",
-      indexSrc.indexOf('paint(think.flush())')
-    )
+    const at = indexSrc.indexOf('if (!gotToken && failover(', indexSrc.indexOf('paint(think.flush())'))
     expect(at, 'the zero-token failover attempt was not found').toBeGreaterThan(-1)
-    // Immediately after the failover attempt, before the local branch and before any success handling.
+    // Immediately after the failover attempt, before any success handling.
     const body = indexSrc.slice(at, at + 1400)
-    expect(body).toMatch(/if \(!gotToken && provider !== 'local'\) \{/)
+    expect(body).toMatch(/if \(!gotToken\) \{/)
     expect(body).toMatch(/race\.gate\.markDead\(race\.leg\) !== 'surface'\) return/)
     // When it IS terminal the user gets a real error, never a blank "done".
     expect(body).toMatch(/IPC\.streamError/)
   })
 
   it('only surrenders the shared streams entry once the race is genuinely over', () => {
-    const at = indexSrc.indexOf("if (!gotToken && provider !== 'local') {")
+    const at = indexSrc.indexOf('if (!gotToken) {', indexSrc.indexOf('if (!gotToken && failover('))
+    expect(at, 'the zero-token dead end was not found').toBeGreaterThan(-1)
     const body = indexSrc.slice(at, at + 700)
     // The markDead bail-out precedes the delete, so a suppressed leg never touches the combined handle.
     expect(body.indexOf('markDead')).toBeLessThan(body.indexOf('streams.delete(req.id)'))
@@ -296,9 +307,9 @@ describe('MQA-143/144: the race reports the right provider and releases its hand
   // MQA-144: the combined abort registration is installed once, before either leg starts. Every terminal
   // path has to release it or the HedgeRace and both handles stay reachable for the life of the process.
   it('MQA-144: every terminal path under a race deletes the combined streams entry', () => {
-    // Success, the raced error, and both zero-token dead ends.
+    // Success, the raced error, and the zero-token dead end.
     const deletes = [...indexSrc.matchAll(/if \(race\) streams\.delete\(req\.id\)/g)]
-    expect(deletes.length).toBeGreaterThanOrEqual(4)
+    expect(deletes.length).toBeGreaterThanOrEqual(3)
     const err = indexSrc.indexOf('turn.send(IPC.streamError, { id: req.id, message: friendly })')
     expect(err).toBeGreaterThan(-1)
     // Looking further back: the keep-substantial-answer branch (plus the Act 5 trial hook it also fires,
