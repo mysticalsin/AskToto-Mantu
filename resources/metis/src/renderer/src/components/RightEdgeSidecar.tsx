@@ -515,20 +515,11 @@ export function RightEdgeSidecar({
           ) : null}
 
           {body !== undefined && body !== null ? (
-          <section
-            aria-label="Métis response"
-            aria-live="polite"
-            className="right-edge-sidecar__body"
-            tabIndex={0}
-          >
-            <div className="right-edge-sidecar__answer">{body}</div>
-          </section>
+            <section aria-label="Métis response" aria-live="polite" className="right-edge-sidecar__body" tabIndex={0}>
+              <div className="right-edge-sidecar__answer">{body}</div>
+            </section>
           ) : meetingCue || coach ? null : (
-          <section
-            aria-label="Métis ready"
-            aria-live="polite"
-            className="right-edge-sidecar__body"
-          >
+            <section aria-label="Métis ready" aria-live="polite" className="right-edge-sidecar__body">
               <div className="right-edge-sidecar__empty">
                 <span className="right-edge-sidecar__empty-mark">
                   <MantuMark size={22} round />
@@ -536,7 +527,7 @@ export function RightEdgeSidecar({
                 <p>{busy ? 'Working on it…' : 'The coach is here'}</p>
                 <span>{busy ? 'The note will appear here.' : 'Live coaching stays on this side.'}</span>
               </div>
-          </section>
+            </section>
           )}
 
           <div className="right-edge-sidecar__actions" aria-label="Métis actions">
