@@ -98,8 +98,28 @@ class MiniNode {
     this.ownerDocument.activeElement = this
   }
 
+  set title(value: string) {
+    this.setAttribute('title', value)
+  }
+
+  get title(): string {
+    return this.getAttribute('title') ?? ''
+  }
+
   click(): void {
     this.dispatch('click')
+  }
+
+  press(key: string): void {
+    const event = new MiniEvent('keydown', this)
+    event.key = key
+    let node: MiniNode | null = this
+    while (node) {
+      event.currentTarget = node
+      for (const fn of [...(node.listeners.get('keydown') ?? [])]) fn(event)
+      if (event.stopped) break
+      node = node.parentNode
+    }
   }
 
   dispatch(type: string): void {
@@ -338,5 +358,88 @@ describe('recording consent across two capture sessions', () => {
     })
     expect(doc.activeElement?.getAttribute('title')).toBe('Start listening')
     expect(host.textContent).not.toContain('Métis is listening')
+  })
+
+  it('Escape dismisses a non-required reminder and moves focus to Start listening', async () => {
+    const doc = installDocument()
+    const host = doc.createElement('div')
+    doc.body.appendChild(host)
+    root = createRoot(host as unknown as Element)
+    await act(async () => {
+      root?.render(
+        createElement(
+          'div',
+          null,
+          createElement('button', { type: 'button', title: 'Start listening' }, 'Listen'),
+          createElement(RecordingConsentReminder, {
+            listening: true,
+            requested: false,
+            requireIndicator: false,
+            lastReminderAt: 0,
+            ...handlers
+          })
+        )
+      )
+    })
+    const dismiss = host.query('Dismiss')
+    expect(dismiss).toBeTruthy()
+    await act(async () => {
+      dismiss?.press('Escape')
+    })
+    expect(doc.activeElement?.getAttribute('title')).toBe('Start listening')
+    expect(host.textContent).not.toContain('Métis is listening')
+    expect(host.textContent).not.toContain('Recording')
+  })
+
+  async function renderRequired(doc: MiniDoc, host: MiniNode): Promise<void> {
+    root = createRoot(host as unknown as Element)
+    await act(async () => {
+      root?.render(
+        createElement(
+          'div',
+          null,
+          createElement(RecordingConsentReminder, {
+            listening: true,
+            requested: false,
+            requireIndicator: true,
+            lastReminderAt: 0,
+            ...handlers
+          })
+        )
+      )
+    })
+    void doc
+  }
+
+  it('collapses the required indicator from its control and keeps a compact recording mark', async () => {
+    const doc = installDocument()
+    const host = doc.createElement('div')
+    doc.body.appendChild(host)
+    await renderRequired(doc, host)
+    const collapse = host.query('Collapse')
+    expect(collapse).toBeTruthy()
+    expect(host.query('Dismiss')).toBeNull()
+    collapse?.focus()
+    expect(doc.activeElement?.getAttribute('aria-label')).toBe('Collapse')
+    await act(async () => {
+      collapse?.click()
+    })
+    expect(host.textContent).toContain('Recording')
+    expect(host.textContent).not.toContain('Métis is listening')
+    expect(doc.activeElement?.getAttribute('aria-label')).toBe('Recording')
+  })
+
+  it('collapses the required indicator from Escape and keeps focus on the compact mark', async () => {
+    const doc = installDocument()
+    const host = doc.createElement('div')
+    doc.body.appendChild(host)
+    await renderRequired(doc, host)
+    expect(host.textContent).toContain('Métis is listening')
+    await act(async () => {
+      host.query('Collapse')?.press('Escape')
+    })
+    expect(host.textContent).toContain('Recording')
+    expect(host.textContent).not.toContain('Métis is listening')
+    expect(doc.activeElement?.getAttribute('aria-label')).toBe('Recording')
   })
 })
