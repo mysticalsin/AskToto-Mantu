@@ -92,7 +92,7 @@ describe('transcript line identity (utteranceId and revision)', () => {
 
   it('shares one key allow-list with the journal contracts, so the fields cross every durable boundary', () => {
     expect([...TRANSCRIPT_LINE_KEYS].sort()).toEqual(
-      ['lang', 'name', 'provisional', 'revision', 'speaker', 'speech', 't', 'text', 'unsure', 'utteranceId'].sort()
+      ['lang', 'name', 'nameState', 'provisional', 'revision', 'speaker', 'speech', 't', 'text', 'unsure', 'utteranceId'].sort()
     )
     const line = cloudLine(lineIdentityFromSpeech(speech()))
     const record = {

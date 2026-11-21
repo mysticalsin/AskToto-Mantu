@@ -7,7 +7,7 @@ import { speechRouteDivider, type SpeechRoute } from '@shared/speech-route'
 import { liveSpeechRoute } from '../../lib/speech-route-live'
 import { MeetingRecordPanel } from '../MeetingRecordPanel'
 import { TextButton } from '../ui'
-import { clock, clockMinutes } from './review-format'
+import { clock, clockMinutes, speakerConfirmationBadge } from './review-format'
 import { applySpeakerRename } from '../../lib/listen-speaker-lines'
 import { SpeakerChip } from '../speaker/SpeakerChip'
 
@@ -139,6 +139,15 @@ export function TranscriptDisclosure({
                     getScope={scope}
                     onRenamed={(change) => setRenames((previous) => [...previous, change])}
                   />
+                  {speakerConfirmationBadge(l) ? (
+                    <span
+                      data-speaker-badge="confirmed"
+                      className="ml-1 rounded-full px-1.5 py-px text-[9px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]"
+                      style={{ border: '1px solid var(--color-hair-soft)' }}
+                    >
+                      Confirmed
+                    </span>
+                  ) : null}
                   <span className="min-w-0 flex-1 break-words text-[color:var(--color-ink)]">{l.text}</span>
                 </div>
               </Fragment>

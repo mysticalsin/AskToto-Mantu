@@ -152,7 +152,7 @@ describe('applySpeakerNames', () => {
       entry('Bob', 'The client meeting has ended', 12)
     ]
     expect(applySpeakerNames(lines, entries)).toEqual({
-      lines: [{ ...lines[0], name: 'Alice' }],
+      lines: [{ ...lines[0], name: 'Alice', nameState: 'suggestion' }],
       named: 1
     })
   })

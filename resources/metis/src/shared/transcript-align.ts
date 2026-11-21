@@ -1,5 +1,14 @@
 import type { TranscriptLine } from './ipc'
 import { clearUnsure, isReservedSpeakerName } from './speaker-names'
+import { addressCandidates, transcriptSpeakerKey } from './speaker-name-clues'
+import {
+  addressIsIndependent,
+  correctSpeakerName,
+  lifecycleFromLine,
+  persistedNameState,
+  suggestionNameWasReplaced,
+  transitionSpeakerName
+} from './speaker-name-confirmation'
 
 /**
  * Speaker Intelligence (Phases A/B) — pure helpers for turning a Microsoft Teams meeting transcript into
@@ -146,11 +155,11 @@ function matchScore(a: Set<string>, b: Set<string>): number {
  * trustworthy (assigned live from which audio channel captured the line) and comes back exactly as
  * given. `name` is purely additive:
  *
- *  - An existing non-cluster name is preserved. Automatic matching must not overwrite an established
- *    identity or a user's correction; the transcript does not currently store naming provenance.
+ *  - An existing non-cluster name is preserved, unless it is still a one-clue suggestion. Automatic
+ *    matching must not overwrite an established identity or a user's correction.
  *  - An unnamed 'you' line gets `opts.operatorName` directly, with no text matching at all, whenever it's
- *    provided (the signed-in account's own display name — see main/auth.ts's authStatus().name). This
- *    retains the existing microphone/operator convention; it is not voice verification and cannot
+ *    provided (the signed-in account's own display name, see main/auth.ts's authStatus().name). Local-mic
+ *    audio is attributed to the operator. That attribution is not a two-clue confirmation and cannot
  *    override an already named person.
  *  - Every other line (and 'you' lines when no operatorName was given) is matched against `entries` by
  *    normalized-token overlap within a generous time window (see MATCH_WINDOW_MS/MATCH_THRESHOLD above).
@@ -158,6 +167,12 @@ function matchScore(a: Set<string>, b: Set<string>): number {
  *    name. Competing names fail closed, regardless of cue order or a slightly higher overlap score.
  *    A cue with an empty/blank name never assigns a name, since there is nothing informative to add.
  *    A cue whose display name folds to the reserved operator voiceprint is treated the same way.
+ *  - One agreeing Teams name is a suggestion (`nameState: 'suggestion'`). It becomes `confirmed`, and
+ *    may show a review badge, only when a different speaker addresses that name on an adjacent turn
+ *    (see speaker-name-confirmation.ts). Two Teams cues are still one kind of clue. A greeting the
+ *    matched speaker says, a far greeting, or a surname on its own stays a suggestion.
+ *  - A line marked `corrected-by-user`, or a saved suggestion whose name no longer matches the Teams
+ *    cue, is a manual correction. Automatic matching does not replace it.
  *  - A line with no qualifying candidate is returned completely untouched — not even a `name: undefined`
  *    key is added — which is the common case for a line whose Teams counterpart wasn't transcribed, or
  *    for a meeting that has no Teams transcript at all (entries === []).
@@ -235,13 +250,18 @@ export function applySpeakerNames(
     return postings
   }
 
-  const result = lines.map((line) => {
-    const existingName = line.name?.trim()
-    if (existingName && !CLUSTER_LABEL_RE.test(existingName)) return line
+  const result = lines.map((line, index) => {
+    const lifecycle = lifecycleFromLine(line)
+    if (lifecycle === 'corrected-by-user') return line
+
+    const existingName = line.name?.trim() ?? ''
+    if (existingName && !CLUSTER_LABEL_RE.test(existingName) && lifecycle !== 'suggested') return line
 
     if (line.speaker === 'you' && operatorName) {
       named++
-      return { ...line, name: operatorName }
+      if (line.nameState === undefined) return { ...line, name: operatorName }
+      const { nameState: _drop, ...rest } = line
+      return { ...rest, name: operatorName }
     }
 
     let matchedName: string | null = null
@@ -296,8 +316,30 @@ export function applySpeakerNames(
       if (conflict) return line
     }
     if (!matchedName) return line
+    if (
+      lifecycle === 'suggested' &&
+      existingName &&
+      !CLUSTER_LABEL_RE.test(existingName) &&
+      suggestionNameWasReplaced(existingName, matchedName)
+    ) {
+      named++
+      return correctSpeakerName(line, existingName)
+    }
     named++
-    return clearUnsure({ ...line, name: matchedName }) // a confirmed name is no longer a guess
+    const independentAddress = addressIsIndependent(
+      matchedName,
+      transcriptSpeakerKey(line),
+      addressCandidates(lines, index)
+    )
+    const next = transitionSpeakerName(lifecycle === 'suggested' ? 'suggested' : 'unknown', {
+      type: 'observe',
+      displayName: true,
+      independentAddress
+    })
+    const state = persistedNameState(next)
+    const namedLine = { ...line, name: matchedName, ...(state ? { nameState: state } : {}) }
+    // A confirmed person name is no longer a voice guess. A one-clue suggestion keeps the unsure mark.
+    return state === 'confirmed' ? clearUnsure(namedLine) : namedLine
   })
 
   return { lines: result, named }
@@ -317,8 +359,8 @@ export function applySpeakerNames(
  * call (same length, same order — applySpeakerNames never reorders or drops lines). Restricted to
  * `speaker === 'them'`: 'you' lines get the operator's name directly (no clustering ever happened for
  * them), so a 'you' line's pre-existing name is never a cluster label. A cluster contributes one pairing
- * only when all resolved names agree. Conflicting evidence must never become a permanent voiceprint.
- * A resolved name that folds to the reserved operator voiceprint is not a suggestion.
+ * only when all resolved names agree. A one-clue suggestion, a manual correction, a reserved operator
+ * name, or conflicting evidence must never become a permanent voiceprint.
  */
 export function clusterNamePairsFromAlignment(
   before: readonly TranscriptLine[],
@@ -333,7 +375,14 @@ export function clusterNamePairsFromAlignment(
     const priorLabel = prior.name
     if (!priorLabel || !CLUSTER_LABEL_RE.test(priorLabel)) continue
     const name = next.name?.trim()
-    if (!name || CLUSTER_LABEL_RE.test(name) || isReservedSpeakerName(name)) continue
+    if (
+      !name ||
+      CLUSTER_LABEL_RE.test(name) ||
+      isReservedSpeakerName(name) ||
+      next.nameState === 'suggestion' ||
+      next.nameState === 'corrected-by-user'
+    )
+      continue
     if (!resolved.has(priorLabel)) resolved.set(priorLabel, name)
     else if (resolved.get(priorLabel) !== name) resolved.set(priorLabel, null)
   }

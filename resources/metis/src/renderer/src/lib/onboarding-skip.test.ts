@@ -8,6 +8,7 @@ function deps(over: Partial<OnboardingSkipDeps> = {}): { calls: string[]; deps: 
     deps: {
       scene: 'interview',
       consent: true,
+      operatorName: 'Ada',
       abortMic: () => calls.push('abort-mic'),
       discardInterview: async () => {
         calls.push('discard-interview')
@@ -59,6 +60,12 @@ describe('onboarding skip cleanup (G56, D-27)', () => {
     })
     await expect(createOnboardingSkip().run(d)).resolves.toBe('skipped')
     expect(calls).toEqual(['abort-mic', 'silence-audio', 'save-then-exit'])
+  })
+
+  it('refuses to skip setup when the operator has not typed a name', async () => {
+    const { calls, deps: d } = deps()
+    await expect(createOnboardingSkip().run({ ...d, operatorName: '   ' })).resolves.toBe('refused')
+    expect(calls).toEqual([])
   })
 
   it('a double click runs the cleanup once', async () => {

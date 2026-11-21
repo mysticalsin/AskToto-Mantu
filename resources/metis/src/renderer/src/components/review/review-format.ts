@@ -27,6 +27,11 @@ export function speakerDisplay(l: TranscriptLine, youLabel?: string | null): str
   return transcriptDisplayName(l, { youLabel })
 }
 
+/** Review badge for a name two independent clues confirmed. A suggestion has no badge. */
+export function speakerConfirmationBadge(line: Pick<TranscriptLine, 'nameState'>): 'Confirmed' | null {
+  return line.nameState === 'confirmed' ? 'Confirmed' : null
+}
+
 export function formatDuration(sec: number): string {
   const m = Math.floor(sec / 60)
   const s = Math.floor(sec % 60)

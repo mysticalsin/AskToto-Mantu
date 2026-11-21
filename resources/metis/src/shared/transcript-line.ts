@@ -9,6 +9,7 @@ export const TRANSCRIPT_LINE_KEYS: ReadonlySet<string> = new Set([
   'text',
   't',
   'name',
+  'nameState',
   'unsure',
   'lang',
   'provisional',
@@ -30,6 +31,11 @@ export const TranscriptLineSchema = z
     // you/unknown) is never inferred or changed by this. Optional so every previously saved meeting, and
     // any line no name was ever resolved for, still parses unchanged.
     name: z.string().optional(),
+    // Tony's two-clue rule. `suggestion` is one clue (a Teams display name, or nothing stronger).
+    // `confirmed` is that display name plus an independent address. `corrected-by-user` is a manual
+    // correction; automatic matching must not replace it. Absent on operator-mic attribution and on
+    // every line saved before this field existed.
+    nameState: z.enum(['suggestion', 'confirmed', 'corrected-by-user']).optional(),
     // True when the voice-derived `name` ("Speaker 2") is a best guess: more than one voice shared the window, there
     // was little speech, or the match was thin. Display adds "(not sure)"; a confirmed person name clears it.
     unsure: z.boolean().optional(),

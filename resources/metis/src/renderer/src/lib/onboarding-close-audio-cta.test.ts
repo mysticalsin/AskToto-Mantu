@@ -83,7 +83,7 @@ describe('closing onboarding hard-stops the Goldberg Aria', () => {
     expect(finish.indexOf('haltAllOnboardingAudio()')).toBeLessThan(
       finish.indexOf('onDone({ mode: modeTouchedRef.current ? mode : undefined, recordingConsent: true, destination })')
     )
-    expect(experience).toMatch(/canMarkOnboardingDone\(\{ scene, asrReady, consent \}\)/)
+    expect(experience).toMatch(/canMarkOnboardingDone\(\{ scene, asrReady, consent, operatorName \}\)/)
     expect(experience).toMatch(/return \(\) => \{\s*haltAllOnboardingAudio\(\)/)
     expect(experience).not.toMatch(/if \(!bedRef\.current && typeof Audio/)
 
