@@ -1150,8 +1150,7 @@ export function OnboardingExperience({
             </div>
           )}
 
-          {scene === 'reveal' &&
-            (guided ? (
+          {scene === 'reveal' && (guided ? (
               <OnboardingSetMeUp patch={patch} onFinished={() => finishGuidedSetup({ setMode, setAppearance, setPlacement, setGuided, setScene })} />
             ) : (
             <Suspense

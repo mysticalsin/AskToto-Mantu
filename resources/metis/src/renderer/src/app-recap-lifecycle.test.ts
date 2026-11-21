@@ -18,6 +18,7 @@ import { IDLE_SESSION, meetingSessionNext } from './lib/meeting-session'
 import { meetingStopPlan } from './lib/meeting-stop-plan'
 import { QUIT_DRAIN_CAP_MS, drainWithCap } from './lib/quit-flush'
 import { storedMeetingDurationMs } from '@shared/meeting-length'
+import { appSignInBlocked } from '@shared/temporary-sso-skip'
 import {
   OwnedOperationGate,
   RecapWriteCoordinator,
@@ -2156,7 +2157,7 @@ function stopHost(settings: Record<string, unknown> = { providerReady: true, onb
     applyCaveman: (typed: string) => ({ changed: false, visiblePrompt: typed, next: false }),
     patch: vi.fn(),
     input: 'What did they just say?',
-    DEMO: null,
+    DEMO: null, appSignInBlocked,
     DEFAULT_ASK_CAVEMAN: false,
     auth: { status: { signedIn: true, configured: false, enforced: false } },
     ASK_MEMORY_IDLE_MS: 60_000,

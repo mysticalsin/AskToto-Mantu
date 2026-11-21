@@ -3875,7 +3875,8 @@ export function App(): JSX.Element {
     )
   }
 
-  // Azure AD gate. Skip is admitted only while ALLOW_TEMP_SSO_SKIP is on and no org lock wins.
+  // Azure AD gate — blocks all use when SSO is configured OR enforced.
+  // Skip is admitted only while ALLOW_TEMP_SSO_SKIP is on and no org lock wins.
   const signInRequired = appSignInBlocked(DEMO != null, auth.status, settings?.microsoftAuth)
   const signInGate = (status: NonNullable<typeof auth.status>): JSX.Element => {
     // MQA-066: keep the Settings escape reachable when an organization has enforcement enabled but has
