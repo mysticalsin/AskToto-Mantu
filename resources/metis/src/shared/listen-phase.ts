@@ -24,7 +24,9 @@ export function bannerClaimsListening(phase: ListenPhase): boolean {
 }
 
 export function consentBannerTitle(phase: ListenPhase): string {
-  return bannerClaimsListening(phase) ? 'Métis is listening' : 'Recording consent'
+  if (phase === 'listening') return 'Métis is listening'
+  if (phase === 'failed') return 'Métis did not start listening'
+  return 'Recording consent'
 }
 
 export function consentBannerDetail(phase: ListenPhase): string {

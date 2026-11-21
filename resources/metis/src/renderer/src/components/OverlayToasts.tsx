@@ -47,6 +47,8 @@ export interface OverlayToastsProps {
   onDismissOperatorGate: () => void
   /** Recording chrome is showing (the consent reminder only arms while it is). */
   listening: boolean
+  /** The last start was refused, so the reminder must not say Métis is listening. */
+  startFailed?: boolean
   /** Start is waiting for the consent banner before capture opens. */
   consentRequested?: boolean
   lastConsentReminderAt: number
@@ -150,6 +152,7 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
       />
       <RecordingConsentReminder
         listening={props.listening}
+        startFailed={props.startFailed}
         requested={props.consentRequested}
         lastReminderAt={props.lastConsentReminderAt}
         requireIndicator={props.requireConsentIndicator}

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Mic, X } from 'lucide-react'
-import { bannerClaimsListening, deriveListenPhase } from '@shared/listen-phase'
+import { bannerClaimsListening, consentBannerTitle, deriveListenPhase } from '@shared/listen-phase'
 import {
   AUTO_DISMISS_MS,
   PRE_CAPTURE_CONSENT_BODY,
@@ -22,6 +22,8 @@ export interface RecordingConsentReminderProps {
   onCancel: () => void
   /** Hide a reminder that is already showing during capture. Does not start capture. */
   onReminderSeen?: () => void
+  /** The start was refused. The banner must not say that Métis is listening. */
+  startFailed?: boolean
   /** Reports whether the banner is currently on-screen, so the parent can size the window to fit it
    *  only while it is actually visible (it auto-dismisses, or stays for the whole session). */
   onOpenChange?: (open: boolean) => void
@@ -36,14 +38,16 @@ export function RecordingConsentReminder({
   onDecline,
   onCancel,
   onReminderSeen,
-  onOpenChange
+  onOpenChange,
+  startFailed = false
 }: RecordingConsentReminderProps): JSX.Element | null {
-  const [open, setOpen] = useState(false)
+  const preCapture = requested && !listening
+  const failed = startFailed && !listening && !requested
+  const [open, setOpen] = useState(preCapture || failed)
   const seenRef = useRef(onReminderSeen)
   seenRef.current = onReminderSeen
   const openChangeRef = useRef(onOpenChange)
   openChangeRef.current = onOpenChange
-  const preCapture = requested && !listening
   // Mirror the banner's visibility up to the parent whenever it flips (drives the minimized-pill widen).
   // useLayoutEffect (not useEffect) so the parent's width state updates before paint, avoiding a
   // squeeze-then-snap flicker when the banner appears while minimized to the control pill.
@@ -52,8 +56,12 @@ export function RecordingConsentReminder({
   }, [open])
 
   useEffect(() => {
-    if (!listening && !requested) {
+    if (!listening && !requested && !failed) {
       setOpen(false)
+      return
+    }
+    if (failed) {
+      setOpen(true)
       return
     }
     // Before capture the banner stays until Acknowledge, Decline, or Cancel. The timer must not
@@ -74,14 +82,14 @@ export function RecordingConsentReminder({
       }, AUTO_DISMISS_MS)
       return () => clearTimeout(t)
     }
-  }, [listening, requested, preCapture, lastReminderAt, requireIndicator])
+  }, [listening, requested, preCapture, failed, lastReminderAt, requireIndicator])
 
   if (!open) return null
   const phase = deriveListenPhase({
-    consentPending: requested && !listening,
+    consentPending: preCapture,
     admitting: false,
     admitted: listening,
-    failed: false
+    failed
   })
   return (
     <div
@@ -96,7 +104,7 @@ export function RecordingConsentReminder({
         </div>
         <div className="min-w-0 flex-1">
           <div className="truncate text-[13px] font-medium text-[color:var(--color-ink)]">
-            {bannerClaimsListening(phase) ? 'Métis is listening' : PRE_CAPTURE_CONSENT_TITLE}
+            {phase === 'awaiting-consent' ? PRE_CAPTURE_CONSENT_TITLE : consentBannerTitle(phase)}
           </div>
           <div className="text-[11px] leading-snug text-[color:var(--color-ink-2)]">
             {bannerClaimsListening(phase)
