@@ -29,7 +29,9 @@ describe('C30 contract: the resting Bar orb has no unconditional per-vsync loop'
 
   it('BrandThinkingOrb paints through the budgeted frame loop, never its own requestAnimationFrame chain', () => {
     expect(orb).toMatch(/createFrameLoop\(/)
-    expect(orb).toMatch(/orbFrameBudget\(\{ resting, engaged: engaged \|\| pointerInside \}\)/)
+    expect(orb).toMatch(
+      /orbFrameBudget\(\{ resting, engaged: engaged \|\| pointerInside, away: resting && !engaged && !pointerInside \}\)/
+    )
     expect(orb).toMatch(/const resting = state === ORB_STATE\.idle/)
     expect(orb).not.toMatch(/requestAnimationFrame\(/)
   })
