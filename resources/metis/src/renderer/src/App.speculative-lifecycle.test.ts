@@ -344,6 +344,7 @@ function makeHarness() {
     retiringMeeting,
     window: { toto: { resetAskContext: vi.fn(() => Promise.resolve()) } }
   })
+  context.readRenderSettings = () => context.settings
   context.readySpeculative = callback<() => unknown>('readySpeculative', context)
   const tryAdoptSpeculative = callback<() => boolean>('tryAdoptSpeculative', context)
   context.tryAdoptSpeculative = tryAdoptSpeculative

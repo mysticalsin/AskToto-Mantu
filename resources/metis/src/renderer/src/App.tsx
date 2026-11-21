@@ -277,7 +277,7 @@ export function App(): JSX.Element {
   const windowDrag = useWindowDrag(onWindowDragStart, { noTouch: true })
 
   const {
-    settings: loadedSettings,
+    settings,
     bootError: settingsBootError,
     patch,
     saveKey,
@@ -286,7 +286,6 @@ export function App(): JSX.Element {
     testKey,
     refresh
   } = useSettings()
-  let settings = loadedSettings
   const latestSettingsRef = useRef(settings)
   latestSettingsRef.current = settings
   const [commandState, setCommandState] = useState<MetisCommandState>({ proposalId: null })
@@ -2179,12 +2178,13 @@ export function App(): JSX.Element {
     void listen.setLanguage(settings?.asrLanguage ?? 'auto')
   }, [listen.listening, listen.setLanguage, settings?.asrLanguage])
 
+  const readRenderSettings = (): typeof settings => settings
   const startListen = useCallback(
     (rescueExisting = true, acceptedCloudConsent?: CloudSpeechConsentAcknowledgement, afterStart?: () => void) => {
       // PLAN.md P2.2b #2: Listen is Operator-gated, checked synchronously against the synced `settings` (no IPC
       // round trip, MQA-285): a refused seat never touches the mic; an unconfigured Operator is not gated.
       // Re-read at call time so a consent release does not replay the snapshot from the request.
-      settings = settingsLiveRef.current ?? settings
+      const settings = settingsLiveRef.current ?? readRenderSettings()
       const refusal = listenOperatorGateNotice(settings ?? {})
       if (refusal) {
         setOperatorGateNotice(refusal)

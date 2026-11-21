@@ -2153,6 +2153,7 @@ function stopHost(settings: Record<string, unknown> = { providerReady: true, onb
       }
     }
   })
+  ctx.readRenderSettings = () => ctx.settings
   ctx.startListen = callback('startListen', ctx) // the real one: it is the meeting boundary under test
   // setView as App builds it: the surface exit holds a Review close back (150 ms in the app), and App's own
   // request listener, taken from its actual call, is what records the leave. `commitView` is the timer firing.
