@@ -32,6 +32,11 @@ export function dismissConsentReminder(session: ConsentReminderSession): Consent
   return session.dismissed ? session : { dismissed: true }
 }
 
+/** A new pre-capture wait is a new capture session. The previous dismissal does not carry over. */
+export function beginPreCaptureWait(session: ConsentReminderSession): ConsentReminderSession {
+  return session.dismissed ? { dismissed: false } : session
+}
+
 /** A dismissal in this session keeps the reminder closed, including a failed start, until a new pre-capture wait. */
 export function consentReminderOpen(session: ConsentReminderSession, view: ConsentReminderView): boolean {
   if (view.preCapture) return true
@@ -113,7 +118,3 @@ export function settingsAtConsentRelease<T>(readLatest: () => T | null | undefin
 }
 
 
-// RED-STUB: returns the same session, so a dismissal survives the next pre-capture wait.
-export function beginPreCaptureWait(session: ConsentReminderSession): ConsentReminderSession {
-  return session
-}
