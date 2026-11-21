@@ -25,7 +25,10 @@ describe('coach panel is docked on the screen, not in the top bar', () => {
     expect(app).not.toContain('data-overlay-stage="chat-and-coach"')
     expect(stage()).not.toContain('<RightEdgeSidecar')
     expect(app).toContain('data-coach-dock="screen-right"')
-    const dock = app.slice(app.indexOf('data-coach-dock="screen-right"'), app.indexOf('data-coach-dock="screen-right"') + 800)
+    const dock = app.slice(
+      app.indexOf('data-coach-dock="screen-right"'),
+      app.indexOf('data-coach-dock="screen-right"') + 800
+    )
     expect(dock).toContain('<RightEdgeSidecar')
     expect(dock).not.toContain('<Bar')
   })

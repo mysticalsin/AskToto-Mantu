@@ -62,8 +62,8 @@ describe('loop 5 sentinel', () => {
   })
 
   it('CC-1 applies content protection to the coach window on settings save', () => {
-    const save = index.slice(index.indexOf('if (\'launchAtLogin\' in p)'))
-    const before = index.slice(0, index.indexOf('if (\'launchAtLogin\' in p)'))
+    const save = index.slice(index.indexOf("if ('launchAtLogin' in p)"))
+    const before = index.slice(0, index.indexOf("if ('launchAtLogin' in p)"))
     const guard = before.lastIndexOf('win?.setContentProtection(contentProtectionOn())')
     expect(before.slice(guard, guard + 220)).toContain('syncCoachContentProtection')
     expect(save.length).toBeGreaterThan(0)

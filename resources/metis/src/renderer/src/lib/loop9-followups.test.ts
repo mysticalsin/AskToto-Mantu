@@ -65,7 +65,10 @@ describe('I-3 model label matches the seat', () => {
 
 describe('I-4 the current meeting is not called a past meeting', () => {
   it('labels the live line as this meeting', () => {
-    const coach = appSrc.slice(appSrc.indexOf('if (coachSurface)'), appSrc.indexOf('const body:', appSrc.indexOf('if (coachSurface)')))
+    const coach = appSrc.slice(
+      appSrc.indexOf('if (coachSurface)'),
+      appSrc.indexOf('const body:', appSrc.indexOf('if (coachSurface)'))
+    )
     expect(coach).not.toMatch(/prior=\{listen\.lines/)
     expect(coach).not.toMatch(/priorMeeting=\{listen\.lines/)
     const card = coachNextFrom({ mode: 'sales', current: 'We need a shorter pilot.' })

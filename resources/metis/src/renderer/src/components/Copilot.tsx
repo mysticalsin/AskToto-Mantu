@@ -251,9 +251,7 @@ export const Copilot = memo(function Copilot({
             {listening ? (
               'Pick an action below, or type a question.'
             ) : (
-              <>
-                Press Start listening in the toolbar to start listening to your call.
-              </>
+              <>Press Start listening in the toolbar to start listening to your call.</>
             )}
           </div>
         )}

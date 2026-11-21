@@ -29,35 +29,47 @@ describe('interactive route table', () => {
     })
     expect(route({ cliConnected: true, tier: 'think' })).toMatchObject({ model: CLI_SONNET, tier: 'heavier' })
     expect(route({ cliConnected: true, tier: 'deep' })).toMatchObject({ model: CLI_SONNET, tier: 'heavier' })
-    expect(route({ cliConnected: true, mode: 'summary', prompt: 'ok' })).toMatchObject({ model: CLI_SONNET, tier: 'heavier' })
-    expect(route({ cliConnected: true, prompt: 'Draft the proposal for the bid.' })).toMatchObject({ model: CLI_SONNET, tier: 'heavier' })
-    expect(route({ cliConnected: true, extraHardThinking: true, prompt: 'hi' })).toMatchObject({ model: CLI_SONNET, tier: 'heavier' })
+    expect(route({ cliConnected: true, mode: 'summary', prompt: 'ok' })).toMatchObject({
+      model: CLI_SONNET,
+      tier: 'heavier'
+    })
+    expect(route({ cliConnected: true, prompt: 'Draft the proposal for the bid.' })).toMatchObject({
+      model: CLI_SONNET,
+      tier: 'heavier'
+    })
+    expect(route({ cliConnected: true, extraHardThinking: true, prompt: 'hi' })).toMatchObject({
+      model: CLI_SONNET,
+      tier: 'heavier'
+    })
   })
 
-  it.each(['missing', 'logged-out', 'exit', 'timeout', 'rate-limit'] as CliFailure[])(
-    'CLI failure %s keeps the tier and moves to the API',
-    (cliFailure) => {
-      expect(route({ cliConnected: true, cliFailure, hasAnthropicKey: true, prompt: 'hi' })).toMatchObject({
-        route: 'anthropic',
-        provider: 'anthropic',
-        model: API_HAIKU,
-        tier: 'regular'
-      })
-      expect(route({ cliConnected: true, cliFailure, hasAnthropicKey: true, tier: 'deep' })).toMatchObject({
-        model: API_SONNET,
-        tier: 'heavier'
-      })
-      expect(route({ cliConnected: true, cliFailure, hasAnthropicKey: true, extraHardThinking: true })).toMatchObject({
-        model: API_SONNET,
-        tier: 'heavier'
-      })
-      expect(route({ cliConnected: true, cliFailure, ...company, prompt: 'hi' })).toMatchObject({
-        route: 'company',
-        provider: 'cloudflare',
-        model: FLASH
-      })
-    }
-  )
+  it.each([
+    'missing',
+    'logged-out',
+    'exit',
+    'timeout',
+    'rate-limit'
+  ] as CliFailure[])('CLI failure %s keeps the tier and moves to the API', (cliFailure) => {
+    expect(route({ cliConnected: true, cliFailure, hasAnthropicKey: true, prompt: 'hi' })).toMatchObject({
+      route: 'anthropic',
+      provider: 'anthropic',
+      model: API_HAIKU,
+      tier: 'regular'
+    })
+    expect(route({ cliConnected: true, cliFailure, hasAnthropicKey: true, tier: 'deep' })).toMatchObject({
+      model: API_SONNET,
+      tier: 'heavier'
+    })
+    expect(route({ cliConnected: true, cliFailure, hasAnthropicKey: true, extraHardThinking: true })).toMatchObject({
+      model: API_SONNET,
+      tier: 'heavier'
+    })
+    expect(route({ cliConnected: true, cliFailure, ...company, prompt: 'hi' })).toMatchObject({
+      route: 'company',
+      provider: 'cloudflare',
+      model: FLASH
+    })
+  })
 
   it('no CLI uses the company provider, including default Cloudflare', () => {
     expect(route({ ...company, prompt: 'What time is it?' })).toMatchObject({

@@ -29,8 +29,7 @@ const settings = (over: Record<string, unknown> = {}): AskPlanInput['settings'] 
     ...over
   }) as unknown as AskPlanInput['settings']
 
-const HARD =
-  'Explain why we should rewrite the architecture and compare the trade-offs in detail before the proposal.'
+const HARD = 'Explain why we should rewrite the architecture and compare the trade-offs in detail before the proposal.'
 
 function planFor(mode: 'answer' | 'suggest', over: Record<string, unknown> = {}) {
   return planAsk({
@@ -80,7 +79,10 @@ describe('sweep C: coach scenarios', () => {
 describe('sweep C: the coach window shows the live coach', () => {
   it('the coach surface mounts the live cue panel', () => {
     const app = src('src/renderer/src/App.tsx')
-    const block = app.slice(app.indexOf('if (coachSurface)'), app.indexOf('const body:', app.indexOf('if (coachSurface)')))
+    const block = app.slice(
+      app.indexOf('if (coachSurface)'),
+      app.indexOf('const body:', app.indexOf('if (coachSurface)'))
+    )
     expect(block).toContain('LiveCoachMount')
   })
 })
