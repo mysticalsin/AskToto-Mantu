@@ -54,7 +54,7 @@ describe('t825u Set me up', () => {
 })
 
 describe('t825u close', () => {
-  it('labels the close control and keeps a signed-out person on the wall when skip is off', () => {
+  it('labels the close control and keeps a signed-out person on the wall when skip is off', async () => {
     const experience = src('src/renderer/src/components/OnboardingExperience.tsx')
     const closeSrc = src('src/renderer/src/components/OnboardingClose.tsx')
     expect(experience).toContain('<OnboardingClose')
@@ -70,6 +70,19 @@ describe('t825u close', () => {
     const close = wall.one((el) => el.type === 'button' && el.props['aria-label'] === 'Close onboarding', 'close')
     close.props.onClick()
     expect(skipped).not.toHaveBeenCalled()
+    const admitted = mountComponent(SignInWall, {
+      status: { configured: true, signedIn: false, enforced: true, domain: 'example.com', orgLock: false },
+      onSignIn: async () => ({ ok: false, configured: true }),
+      onSkip: skipped
+    } as never)
+    const named = admitted.one((el) => el.type === 'input' && el.props['aria-label'] === 'Name', 'name')
+    named.props.onChange({ target: { value: 'Ada Example' } })
+    await admitted.settle()
+    admitted.one((el) => el.type === 'button' && el.props['aria-label'] === 'Close onboarding', 'close').props.onClick()
+    expect(skipped).not.toHaveBeenCalled()
+    const wallSrc = src('src/renderer/src/components/SignInWall.tsx')
+    const escape = wallSrc.slice(wallSrc.indexOf("event.key === 'Escape'"), wallSrc.indexOf("event.key === 'Escape'") + 80)
+    expect(escape).not.toMatch(/skip\(/)
     expect(ALLOW_TEMP_SSO_SKIP).toBe(true)
   })
 })

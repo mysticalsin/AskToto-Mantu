@@ -3158,8 +3158,7 @@ export function App(): JSX.Element {
       void runQuitFlush(flushLiveMeeting, () => window.toto.quitFlushDone())
       return
     }
-    // Hotkeys mirror the sign-in and onboarding gates, including a temporary skip.
-    // Settings still fail closed while they load. Sign-in uses the same predicate as the wall.
+    // Hotkeys stay blocked until auth has resolved. A skipped seat is admitted only after that.
     const onboardingGate = DEMO == null && (settings == null || !settings.onboardingDone)
     const signInGate = appSignInBlocked(DEMO != null, auth.status, settings?.microsoftAuth)
     // MQA-066: 'settings' joins 'hide' as an action allowed through the sign-in gate. It is the one action

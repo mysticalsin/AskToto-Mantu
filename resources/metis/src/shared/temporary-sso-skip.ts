@@ -24,7 +24,8 @@ export function appSignInBlocked(
   auth: { configured?: boolean; enforced?: boolean; signedIn?: boolean; orgLock?: boolean } | null,
   microsoftAuth?: string
 ): boolean {
-  if (demo || !auth) return false
+  if (demo) return false
+  if (!auth) return true
   return signInWallRequired(skipWallInput(microsoftAuth, auth))
 }
 export function skipWallInput(

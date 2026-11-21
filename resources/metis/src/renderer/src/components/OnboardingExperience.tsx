@@ -38,8 +38,6 @@ import { createOnboardingSkip, type OnboardingSkipOutcome } from '../lib/onboard
 export { licenseErrorMessage } from './OnboardingLicenseScene'
 import { HeroWelcome, OnboardingHeroVideo, prefersReducedMotion } from './OnboardingWelcomeScene'
 import { prefetchOnboardingDemoChunks } from '../lib/onboarding-demo-prefetch'
-// Keep the scripted demo ready when the user reaches Reveal; its heavy Answer/Copilot
-// children remain lazy inside the demo scene.
 import { OnboardingDemoScene } from './OnboardingDemoScene'
 import { OnboardingClose } from './OnboardingClose'
 import { OnboardingSetMeUp } from './OnboardingSetMeUp'
@@ -180,9 +178,6 @@ const PROBLEM_STORY: string[] = [
   '…and the moment passes.'
 ]
 
-// 'license' is deliberately NOT in GUIDED_SCENES. It only appears after personalize when
-// settings.licenseGateEnabled is true. Dots track the guided acts Example walks:
-// problem → reveal → appearance → setup → personalize. See onboarding-flow.ts.
 type Scene = OnboardingScene
 
 // Hero and Ready are the bookends. Dots track the guided acts in between.
@@ -1514,7 +1509,26 @@ export function OnboardingV2({
   signedIn?: boolean
 }): JSX.Element {
   const [confirmed, setConfirmed] = useState(false)
-  const profileStep = signedInProfileStep({ confirmed, setConfirmed, settings, accountName, signedIn, patch })
+  const finish: OnboardingExperienceProps['onDone'] = async ({ mode, recordingConsent, destination }) => {
+    lockOnboardingAudio()
+    haltAllOnboardingAudio()
+    await persistOnboardingCompletion({
+      settingsPatch: { ...(mode ? { mode } : {}), recordingConsent, onboardingDone: true, onboardingDoneAt: Date.now() },
+      patch,
+      onCompleted: onDone
+    })
+    void window.toto.onboardingInterview?.setupEnded().catch(() => undefined)
+    window.toto.onboardingExit(destination)
+  }
+  const profileStep = signedInProfileStep({
+    confirmed,
+    setConfirmed,
+    settings,
+    accountName,
+    signedIn,
+    patch,
+    onClose: () => void finish({ recordingConsent: false, destination: 'answer' })
+  })
   if (profileStep) return profileStep
   return (
     <OnboardingExperience
@@ -1523,25 +1537,7 @@ export function OnboardingV2({
       recoverEncryptedProfile={recoverEncryptedProfile}
       onOpenAiSettings={onOpenAiSettings}
       authReady={authReady}
-      onDone={async ({ mode, recordingConsent, destination }) => {
-        lockOnboardingAudio()
-        haltAllOnboardingAudio()
-        await persistOnboardingCompletion({
-          settingsPatch: {
-            ...(mode ? { mode } : {}),
-            recordingConsent,
-            onboardingDone: true,
-            onboardingDoneAt: Date.now()
-          },
-          patch,
-          onCompleted: onDone
-        })
-        // G56: the first finish or skip starts normal allowance; main sets it once and a replay never moves it.
-        void window.toto.onboardingInterview?.setupEnded().catch(() => undefined)
-        // This is deliberately after the awaited invoke above. `onboardingExit` rebuilds the window,
-        // so issuing it before the response is received recreates the exact Act 6 Saving freeze.
-        window.toto.onboardingExit(destination)
-      }}
+      onDone={finish}
     />
   )
 }

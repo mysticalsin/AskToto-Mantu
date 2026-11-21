@@ -48,6 +48,9 @@ describe('saved skipped profile', () => {
     const shared = readFileSync(join(__dirname, 'temporary-sso-skip.ts'), 'utf8')
     expect(shared).toContain('return signInWallRequired(skipWallInput')
     expect(
+      appSignInBlocked(false, null, 'skipped')
+    ).toBe(true)
+    expect(
       appSignInBlocked(false, { configured: false, signedIn: false, enforced: true, orgLock: false }, 'skipped')
     ).toBe(false)
     expect(

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { PublicSettings } from '@shared/ipc'
 import { ssoProfileDraft } from '../lib/onboarding-profile-confirm'
+import { OnboardingClose } from './OnboardingClose'
 
 /** Confirm the signed-in name. Title starts empty unless the caller already has one. */
 export function OnboardingProfileConfirm({
@@ -57,12 +58,14 @@ export function signedInProfileStep(input: {
   accountName?: string
   signedIn?: boolean
   patch: (p: Partial<PublicSettings>) => Promise<PublicSettings>
+  onClose?: () => void
 }): JSX.Element | null {
   const named = (input.settings?.profile?.name || '').trim()
   if (!input.signedIn || input.confirmed || named) return null
   const draft = ssoProfileDraft({ accountName: input.accountName })
   return (
-    <div className="flex h-full w-full items-center justify-center px-8">
+    <div className="relative flex h-full w-full items-center justify-center px-8">
+      {input.onClose && <OnboardingClose onClose={input.onClose} />}
       <OnboardingProfileConfirm
         name={draft.name}
         title={draft.role}

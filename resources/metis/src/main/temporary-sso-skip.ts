@@ -13,9 +13,7 @@ export function applyTemporarySsoSkip(name: unknown): { ok: true } | { ok: false
   const current = getSettings()
   setSettings({
     microsoftAuth: 'skipped',
-    profile: { ...current.profile, name: trimmed },
-    onboardingDone: true,
-    onboardingDoneAt: Date.now()
+    profile: { ...current.profile, name: trimmed }
   })
   auditLog('auth.skip', { attribution: 'skipped-sso' })
   return { ok: true }

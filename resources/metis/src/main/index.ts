@@ -6911,7 +6911,7 @@ function registerIpc(): void {
     const status = await authSignIn()
     if (status.ok && status.configured !== false) {
       try {
-        setSettings({ microsoftAuth: 'signedIn' })
+        setSettings({ microsoftAuth: 'signedIn', profile: { ...getSettings().profile, name: authStatus().name?.trim() || getSettings().profile.name } })
       } catch {
         /* same store guard as sign-out */
       }

@@ -744,7 +744,7 @@ export async function signIn(): Promise<SignInResult> {
         }
         res.writeHead(200, { 'Content-Type': 'text/html' })
         res.end(
-          `<html><body style="font-family:system-ui;background:#1a0033;color:#fff;display:grid;place-items:center;height:100vh;margin:0"><div style="text-align:center"><h2>Métis</h2><p>${c ? 'Signed in — you can close this window.' : 'Sign-in failed.'}</p></div></body></html>`
+          `<html><body style="font-family:system-ui;background:#1a0033;color:#fff;display:grid;place-items:center;height:100vh;margin:0"><div style="text-align:center"><h2>Métis</h2><p>${c ? 'Signed in. You can close this window.' : 'Sign-in failed.'}</p></div></body></html>`
         )
         clearTimeout(timer)
         server.close()

@@ -72,14 +72,17 @@ export function SignInWall({
     const result = await onSkip?.(displayName.trim())
     if (result && result.ok === false) setErr(result.error || 'Could not skip sign-in.')
   }
+  const dismiss = (): void => {
+    if (resetPhase === 'confirm') setResetPhase('idle')
+  }
   useEffect(() => {
     if (typeof window === 'undefined') return
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') void skip()
+      if (event.key === 'Escape') dismiss()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [showSkip, displayName, onSkip])
+  }, [resetPhase])
   // The attempt that owns the wall. Cancel and the next click each start a new one, so a result that comes back for
   // an older attempt (the cancelled flow settling in main) is dropped instead of clearing busy or showing its error.
   const attempt = useRef(0)
@@ -162,7 +165,7 @@ export function SignInWall({
         type="button"
         aria-label="Close onboarding"
         className="absolute left-4 top-4 z-20 rounded-full p-2 text-[color:var(--cl-foreground)]"
-        onClick={() => void skip()}
+        onClick={dismiss}
       >
         <X size={18} aria-hidden="true" />
       </button>

@@ -77,7 +77,7 @@ describe('temporary SSO skip', () => {
 
     expect(signIn).not.toHaveBeenCalled()
     expect(getSettings().microsoftAuth).toBe('skipped')
-    expect(getSettings().onboardingDone).toBe(true)
+    expect(getSettings().onboardingDone).toBe(false)
     expect(getSettings().profile.name).toBe('Ada Example')
     expect(getSettings().profile.role).toBe('')
     expect(authStatus().signedIn).toBe(false)
@@ -88,6 +88,17 @@ describe('temporary SSO skip', () => {
     steps.push('problem', sceneAfterReveal(), sceneAfterAppearance(), sceneAfterSetup())
     steps.push(sceneAfterPersonalize(false, false))
     expect(steps[steps.length - 1]).toBe('ready')
+    expect(
+      canMarkOnboardingDone({
+        scene: 'ready',
+        asrReady: false,
+        consent: false,
+        operatorName: getSettings().profile.name
+      })
+    ).toBe(false)
+    expect(
+      canMarkOnboardingDone({ scene: 'ready', asrReady: false, consent: true, operatorName: '' })
+    ).toBe(false)
     expect(
       canMarkOnboardingDone({
         scene: 'ready',

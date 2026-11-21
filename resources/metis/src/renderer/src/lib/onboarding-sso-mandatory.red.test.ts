@@ -85,6 +85,17 @@ describe('SSO name and title prefill', () => {
     expect(confirm).toMatch(/aria-label="Your name"/)
     expect(confirm).toMatch(/aria-label="Job title"/)
     expect(confirm).toMatch(/role: title/)
+    const signIn = sliceBetween(src('src/main/index.ts'), 'ipcMain.handle(IPC.authSignIn', 'prewarmCli()')
+    expect(signIn).toMatch(/profile:/)
+    expect(signIn).toMatch(/authStatus\(\)\.name/)
+  })
+
+  it('keeps job title empty until a claim the app already holds can fill it', () => {
+    const session = src('src/main/auth-session-policy.ts')
+    const auth = src('src/main/auth.ts')
+    expect(session).toMatch(/jobTitle/)
+    expect(auth).toMatch(/jobTitle/)
+    expect(src('src/main/features/m365/graph-read.ts')).not.toMatch(/path:\s*'\/me'/)
   })
 
   it('keeps a confirmed name mandatory for local microphone labels', () => {
@@ -111,6 +122,7 @@ describe('onboarding controls', () => {
     const wall = src('src/renderer/src/components/SignInWall.tsx')
     const close = src('src/renderer/src/components/OnboardingClose.tsx')
     expect(experience).toContain('<OnboardingClose')
+    expect(src('src/renderer/src/components/OnboardingProfileConfirm.tsx')).toContain('<OnboardingClose')
     expect(experience).not.toMatch(/skipMicrosoftSignIn/)
     expect(close).toMatch(/aria-label="Close onboarding"/)
     expect(wall).toMatch(/if \(!showSkip\) return/)
