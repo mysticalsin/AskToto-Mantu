@@ -168,6 +168,35 @@ describe('quiet card release property', () => {
     }
   })
 
+  it('an explicit objection does not fall through to the question default', () => {
+    expect(
+      quietReleaseAsk(batch(['proactiveSuggestion', 'autoAnswerCard']), {
+        listening: false,
+        settings: settings(),
+        suggestAnswer: null,
+        kind: 'objection'
+      })
+    ).toBeNull()
+    expect(
+      quietReleaseAsk(batch(['proactiveSuggestion']), {
+        listening: false,
+        settings: settings(),
+        suggestAnswer: null,
+        kind: 'question',
+        screenSharing: true
+      })
+    ).toBeNull()
+    expect(
+      quietReleaseAsk(batch(['proactiveSuggestion']), {
+        listening: false,
+        settings: settings(),
+        suggestAnswer: null,
+        kind: 'question',
+        screenSharing: false
+      })
+    ).toMatchObject({ mode: 'suggest' })
+  })
+
   it('a deferred objection must not reach answer cards', () => {
     const trigger = { id: 'objection', prompt: '', transcript: 'held', kind: 'objection' } as DeferredTrigger
     const queued = stepDeferral(initialDeferral(), {
