@@ -17,9 +17,11 @@ function sliceFrom(text: string, start: string, length: number): string {
 }
 
 describe('sweep A speech and consent contracts', () => {
-  it('focuses Acknowledge when the pre-capture consent banner opens', () => {
+  it('focuses Cancel when the pre-capture consent banner opens', () => {
     const reminder = src('src/renderer/src/components/RecordingConsentReminder.tsx')
-    expect(reminder).toMatch(/\.focus\(/)
+    // Sentinel L-1 supersedes sweep A UX-A03: initial focus is Cancel, not Acknowledge.
+    expect(reminder).toMatch(/cancelRef\.current\?\.focus\(/)
+    expect(reminder).not.toMatch(/acknowledgeRef\.current\?\.focus\(/)
   })
 
   it('traps Tab inside the cloud speech dialog and cancels on Escape', () => {

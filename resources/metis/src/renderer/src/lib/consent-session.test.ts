@@ -2,9 +2,14 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { InfrastructureError, withInfraRetry } from '../../../main/features/components/speech-pack/packaged-verifier-harness'
 import {
+  REMINDER_TTL_MS,
+  consentEnterAction,
   consentReminderOpen,
+  consentStartsCapture,
   dismissConsentReminder,
   freshConsentReminderSession,
+  initialConsentFocus,
+  nextConsentPhase,
   type ConsentReminderView
 } from './consent'
 
@@ -13,7 +18,7 @@ const view = (over: Partial<ConsentReminderView> = {}): ConsentReminderView => (
   requested: false,
   failed: false,
   preCapture: false,
-  nowMs: 5_000,
+  nowMs: REMINDER_TTL_MS + 5_000,
   lastReminderAt: 0,
   requireIndicator: false,
   ...over
@@ -36,12 +41,21 @@ describe('consent reminder session dismissal', () => {
     expect(calls).toBe(2)
   })
 
+  it('Enter on the opening focus does not start or acknowledge capture', () => {
+    const action = consentEnterAction('Enter', initialConsentFocus())
+    expect(action).toBe('cancel')
+    expect(consentStartsCapture(nextConsentPhase('awaitingConsent', action))).toBe(false)
+    expect(consentEnterAction('Enter', 'dialog')).not.toBe('acknowledge')
+  })
+
   it('stays dismissed for a later check in the same session', () => {
     const open = freshConsentReminderSession()
     expect(consentReminderOpen(open, view())).toBe(true)
     const dismissed = dismissConsentReminder(open)
     expect(consentReminderOpen(dismissed, view())).toBe(false)
     expect(consentReminderOpen(dismissed, view({ nowMs: 9_000, lastReminderAt: 0 }))).toBe(false)
+    expect(consentReminderOpen(dismissed, view({ listening: false, failed: true }))).toBe(false)
+    expect(consentReminderOpen(open, view({ listening: false, failed: true }))).toBe(true)
   })
 
   it('keeps the boundary between a fresh session and a dismissed one', () => {
