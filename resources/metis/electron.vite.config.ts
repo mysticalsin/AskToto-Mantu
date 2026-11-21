@@ -114,7 +114,8 @@ export default defineConfig({
     root: 'src/renderer',
     define: {
       __METIS_FEEDBACK_EMAIL__: JSON.stringify(FEEDBACK_EMAIL),
-      __METIS_PACKAGE_PROFILE__: JSON.stringify(PACKAGE_PROFILE)
+      __METIS_PACKAGE_PROFILE__: JSON.stringify(PACKAGE_PROFILE),
+      __METIS_INTERNAL_PREVIEW__: JSON.stringify(/^(1|true|yes)$/i.test(process.env.METIS_INTERNAL_PREVIEW || ''))
     },
     assetsInclude: ['**/*.mp4'],
     resolve: {

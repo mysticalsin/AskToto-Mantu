@@ -23,7 +23,13 @@ const ENABLE = 'Sign in to enable'
 const SKIP = 'Skip for now'
 const SETTINGS_ENTRY = 'Sign in with Microsoft'
 
-const SKIPPED_AUTH: AuthStatus = { configured: true, signedIn: false, enforced: true, domain: 'example.com' }
+const SKIPPED_AUTH: AuthStatus = {
+  configured: true,
+  signedIn: false,
+  enforced: true,
+  domain: 'example.com',
+  orgLock: false
+}
 
 function button(root: ReturnType<typeof mountComponent>, label: string): El {
   return root.one((el) => el.type === 'button' && textOf(el.props.children).includes(label), label)
@@ -47,6 +53,18 @@ describe('Sign in wall Skip for now', () => {
     expect(name.props.required).toBe(true)
     expect(button(wall, SKIP).props.disabled).toBe(true)
     expect(onSignIn).not.toHaveBeenCalled()
+  })
+
+  it('hides Skip when the organization lock is on', () => {
+    const onSkip = vi.fn()
+    const wall = mountComponent(SignInWall, {
+      status: { ...SKIPPED_AUTH, orgLock: true },
+      onSignIn: async () => ({ ok: false as const, error: 'blocked' }),
+      onSkip
+    } as never)
+    expect(wall.text()).not.toContain(SKIP)
+    wall.one((el) => el.type === 'button' && el.props['aria-label'] === 'Close onboarding', 'close').props.onClick()
+    expect(onSkip).not.toHaveBeenCalled()
   })
 
   it('Skip for now does not call Microsoft and continues once a name is present', () => {
@@ -219,9 +237,7 @@ describe('main does not call Microsoft while skipped', () => {
 
   it('the sign-in wall does not block onboarding after Skip for now', () => {
     const app = read('../App.tsx')
-    expect(app).toContain("settings?.microsoftAuth === 'skipped'")
-    expect(app).toContain(
-      '!skippedMicrosoft && (auth.status?.configured || auth.status?.enforced) && !auth.status?.signedIn'
-    )
+    expect(app).toContain('appSignInBlocked')
+    expect(app).not.toContain('authNotReady ||')
   })
 })

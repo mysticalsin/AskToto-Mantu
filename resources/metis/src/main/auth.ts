@@ -10,7 +10,7 @@ import { auditLog, mainLog, setAuditActor } from './logger'
 import { useFileBackend, encryptSecret, decryptSecret } from './secrets'
 import { EMPTY_TOKEN_CACHE, tokenCacheHasEntries } from './auth-token-cache'
 import { adminManagedConfigPath, readTrustedAdminManaged } from './win-security'
-import { authEnforced, noSsoAccessAllowed, temporarySkipAdmits } from './auth-enforcement'
+import { authEnforced, noSsoAccessAllowed, orgRequireAuthBeatsSkip, temporarySkipAdmits } from './auth-enforcement'
 import {
   azureFromManagedContent,
   leaseEnforced,
@@ -639,18 +639,16 @@ export function authStatus(): AuthStatus {
     email: session?.email,
     name: session?.name,
     domain: cfg?.allowedDomain,
-    // Lets the renderer gate the SignInWall even when `configured` is false (e.g. sticky-configured
-    // survives a cleared Settings azure block, or a packaged build has no SSO at all) — mirrors
-    // requireAuth()'s own enforcement check exactly, so the wall and the IPC gate can never disagree
-    // about whether sign-in is required.
-    enforced: authEnforced() || isStickyConfigured() || (!cfg && !noSsoAccessAllowed())
+    // Packaged with no SSO is enforced too. orgLock is the part that beats temporary Skip.
+    enforced: authEnforced() || isStickyConfigured() || (!cfg && !noSsoAccessAllowed()),
+    orgLock: orgRequireAuthBeatsSkip() || isStickyConfigured() || !!cfg
   }
 }
 
-/** Main-process trust gate. A temporary SSO skip is admitted until that switch is removed. */
+/** Main-process trust gate. Skip admits only while no org lock wins. */
 export function requireAuth(): boolean {
-  if (temporarySkipAdmits(getSettings().microsoftAuth)) return true
   const s = authStatus()
+  if (temporarySkipAdmits(getSettings().microsoftAuth) && !s.orgLock) return true
   if (authEnforced() || isStickyConfigured() || s.configured) return s.signedIn
   return noSsoAccessAllowed() || s.signedIn
 }

@@ -45,7 +45,7 @@ export function parseLeanReleaseArgs(argv) {
 
 /**
  * @param {{ target: 'mac'|'win', arch: 'arm64'|'x64', qaIdentity?: boolean, hostArch?: string }} options
- * @returns {{ outputDir: string, appDir: string, steps: object[] }}
+ * @returns {{ outputDir: string, appDir: string, steps: Array<{ name: string, command: string, args: string[], env?: Record<string, string> }> }}
  */
 export function leanReleasePlan({ target, arch, qaIdentity = false, hostArch = process.arch }) {
   parseLeanReleaseArgs([target, arch, ...(qaIdentity ? ['--qa-identity'] : [])])
@@ -95,6 +95,7 @@ export function leanReleasePlan({ target, arch, qaIdentity = false, hostArch = p
       ]
 
   const steps = [
+    node('Refuse temporary SSO skip on customer installers', 'scripts/check-temporary-sso-skip.mjs'),
     node(
       'Embed the Operator enrolment blob (when a token is provided)',
       'scripts/embed-operator-enroll-token.mjs',

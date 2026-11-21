@@ -196,6 +196,7 @@ function loadChainTip(): void {
 // infra/observability/projection.ts (tsc enforces it) and is written without an actor.
 export type AuditEvent =
   | 'auth.signin'
+  | 'auth.skip'
   | 'auth.signout'
   | 'auth.expired'
   | 'auth.refresh_failed'

@@ -278,12 +278,14 @@ export function OnboardingDemoScene({
   mode,
   onSetMode,
   onContinue,
-  onPlayVideo: playOptionalVideo
+  onPlayVideo: playOptionalVideo,
+  onSetMeUp
 }: {
   mode: string
   onSetMode: (mode: BuiltinMode) => void
   onContinue: () => void
   onPlayVideo?: () => void
+  onSetMeUp?: () => void
 }): JSX.Element {
   const wrapRef = useRef<HTMLDivElement>(null)
   const {
@@ -491,7 +493,7 @@ export function OnboardingDemoScene({
           >
             Next
           </button>
-          <button type="button" onClick={onContinue} className="onboard-cta no-drag focus-ring">
+          <button type="button" onClick={() => onSetMeUp?.()} className="onboard-cta no-drag focus-ring">
             Set me up
           </button>
         </div>
