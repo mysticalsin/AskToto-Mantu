@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createQuietOutputGate, evaluateQuietPolicy, quietCardSignals, type QuietPolicyInput } from './quiet-policy'
+import { initialDeferral, stepDeferral } from '../shared/intervention-deferral'
+import {
+  createQuietOutputGate,
+  evaluateQuietPolicy,
+  quietCardSignals,
+  screenShareActive,
+  type QuietPolicyInput
+} from './quiet-policy'
 
 const input = (overrides: Partial<QuietPolicyInput> = {}): QuietPolicyInput => ({
   quietMode: 'calls-and-screen-sharing',
@@ -77,6 +84,26 @@ describe('G68 quiet output policy', () => {
     const gate = createQuietOutputGate({ now: () => 100, onReleased: vi.fn() })
     expect(gate.offer('spokenReply', input({ quietMode: 'always' }), true, deliver)).toBe('allow')
     expect(deliver).toHaveBeenCalledOnce()
+  })
+
+  it('keeps a held card from re-showing when the share signal is unknown', () => {
+    const unknown = { available: false, state: 'unknown' as const }
+    expect(screenShareActive(unknown)).toBe(true)
+    expect(screenShareActive({ available: true, state: 'unknown' })).toBe(true)
+    expect(evaluateQuietPolicy(input({ inCall: false, screenShare: unknown })).autoAnswerCard).toBe('defer')
+    const signals = quietCardSignals(input({ inCall: false, screenShare: unknown }))
+    expect(signals).toEqual({ quiet: true, screenSharing: true })
+    const held = stepDeferral(initialDeferral(), {
+      type: 'trigger',
+      trigger: { id: 'q', prompt: '', transcript: 'THEM: what is the budget', kind: 'question' },
+      budgetOk: true,
+      quiet: true,
+      screenSharing: true
+    }).state
+    const next = stepDeferral(held, { type: 'quiet-end', screenSharing: signals.screenSharing })
+    expect(next.admit).not.toBe('run')
+    expect(next.state.name).not.toBe('shown')
+    expect(next.state.name).not.toBe('released')
   })
 
   it('reports the card signals the deferral machine steps on', () => {
