@@ -144,7 +144,8 @@ export const Review = memo(function Review({
   recapUnavailable,
   finishingTranscript,
   coldCall,
-  coach
+  coach,
+  farSideCaptured
 }: {
   /** Built-in or custom mode: picks the recap section layout (sales vs recruiting vs meeting, etc.). */
   mode?: string
@@ -227,6 +228,8 @@ export const Review = memo(function Review({
   }
   /** Live Coach scorecard: whether it may show, and the coach's notes for a call just recorded (null when reopened). */
   coach?: ReviewCoachInput
+  /** False when this live meeting never captured the other side. Absent for a saved meeting. */
+  farSideCaptured?: boolean
 }): JSX.Element {
   const askToConfirm = useConfirm()
   const [copied, flashCopied] = useFlash(1500)
@@ -901,7 +904,10 @@ export const Review = memo(function Review({
             <span className="rounded-full bg-white/[0.06] px-2 py-0.5">Duration {formatDuration(durationSec)}</span>
           )}
           <span className="rounded-full bg-white/[0.06] px-2 py-0.5">{speakerCountLabel}</span>
-          <TalkShareChip lines={lines.filter((l) => !isNonSpeechLine(l.text))} />
+          <TalkShareChip
+            lines={lines.filter((l) => !isNonSpeechLine(l.text))}
+            farSideCaptured={farSideCaptured}
+          />
         </div>
         <div className="flex items-center gap-1.5">
           {onResume && (

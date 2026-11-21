@@ -6,6 +6,8 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+import { trimParakeetEndpointTail } from './parakeet-pcm'
+
 const SAMPLE_RATE = 16_000
 const MAX_SAMPLES = SAMPLE_RATE * 30
 
@@ -72,7 +74,8 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
     }
     const native = addon()
     recognizer = new native.OfflineRecognizer({
-      featConfig: { sampleRate: SAMPLE_RATE, featureDim: 80 },
+      // Sherpa overwrites featureDim from the encoder metadata (128 for the bundled TDT v3 pack).
+      featConfig: { sampleRate: SAMPLE_RATE, featureDim: 128 },
       modelConfig: {
         transducer: { encoder: files.encoder, decoder: files.decoder, joiner: files.joiner },
         tokens: files.tokens,
@@ -108,11 +111,14 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
       if (!(pcm instanceof ArrayBuffer) || pcm.byteLength % Float32Array.BYTES_PER_ELEMENT !== 0) {
         throw new Error('Parakeet PCM must be an aligned Float32 buffer.')
       }
-      const samples = new Float32Array(pcm)
-      if (samples.length > MAX_SAMPLES) throw new Error('Parakeet PCM is too large.')
-      for (const sample of samples) {
+      const raw = new Float32Array(pcm)
+      if (raw.length > MAX_SAMPLES) throw new Error('Parakeet PCM is too large.')
+      for (const sample of raw) {
         if (!Number.isFinite(sample)) throw new Error('Parakeet PCM samples must be finite.')
       }
+      // Copy: a subarray still shares the original buffer, and the recognizer must not see the trimmed tail.
+      const trimmed = trimParakeetEndpointTail(raw)
+      const samples = trimmed.length === raw.length ? trimmed : new Float32Array(trimmed)
       const rec = getRecognizer(request.files)
       const stream = rec.createStream()
       stream.acceptWaveform({ samples, sampleRate: SAMPLE_RATE })
