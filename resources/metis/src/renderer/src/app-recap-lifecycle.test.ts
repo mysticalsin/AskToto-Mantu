@@ -2114,6 +2114,7 @@ function stopHost(settings: Record<string, unknown> = { providerReady: true, onb
     STOP_STILL_FINISHING_MSG,
     listenOperatorGateNotice: () => null,
     captureWaitsForConsent: () => false,
+    settingsLiveRef: { current: null },
     consentAckRef: { current: false },
     consentReleaseRef: { current: null },
     setConsentRequested: vi.fn(),

@@ -93,7 +93,13 @@ import {
 } from './lib/overlay-motion'
 import { useListen, playListenChime, type AudioSource } from './lib/listen'
 import type { CloudSpeechConsentAcknowledgement } from './lib/cloud-speech-listen'
-import { captureWaitsForConsent } from './lib/consent'
+import {
+  captureWaitsForConsent,
+  consentAbortsPending,
+  consentStartsCapture,
+  nextConsentPhase,
+  settingsAtConsentRelease
+} from './lib/consent'
 import { useCloudSpeechConsent } from './lib/cloud-speech-consent'
 import { freshMeetingPauseClock, setMeetingPaused } from './lib/meeting-clock'
 import { listenOperatorGateNotice, resolveListenEngine } from './lib/listen-startup-policy'
@@ -487,6 +493,15 @@ export function App(): JSX.Element {
   const [consentRequested, setConsentRequested] = useState(false)
   const consentAckRef = useRef(false)
   const consentReleaseRef = useRef<(() => void) | null>(null)
+  const settingsLiveRef = useRef(settings)
+  settingsLiveRef.current = settings
+  const startListenRef = useRef<
+    (
+      rescueExisting?: boolean,
+      acceptedCloudConsent?: CloudSpeechConsentAcknowledgement,
+      afterStart?: () => void
+    ) => void
+  >(() => undefined)
   const [capturing, setCapturing] = useState(false)
   // Synchronous in-flight guard for askScreen(): capturing (state) only flips true via startTransition, so
   // two fast triggers (double-click / hotkey-plus-click) both read the OLD `capturing` and both start a
@@ -2167,7 +2182,8 @@ export function App(): JSX.Element {
     (rescueExisting = true, acceptedCloudConsent?: CloudSpeechConsentAcknowledgement, afterStart?: () => void) => {
       // PLAN.md P2.2b #2: Listen is Operator-gated, checked synchronously against the synced `settings` (no IPC
       // round trip, MQA-285): a refused seat never touches the mic; an unconfigured Operator is not gated.
-      const refusal = listenOperatorGateNotice(settings ?? {})
+      const activeSettings = settingsLiveRef.current ?? settings
+      const refusal = listenOperatorGateNotice(activeSettings ?? {})
       if (refusal) {
         setOperatorGateNotice(refusal)
         return
@@ -2177,21 +2193,25 @@ export function App(): JSX.Element {
         captureWaitsForConsent({
           acknowledged: false,
           nowMs: Date.now(),
-          lastReminderAt: settings?.lastConsentReminderAt ?? 0,
-          requireIndicator: settings?.requireConsentIndicator ?? false
+          lastReminderAt: activeSettings?.lastConsentReminderAt ?? 0,
+          requireIndicator: activeSettings?.requireConsentIndicator ?? false
         })
       ) {
         consentReleaseRef.current = () => {
+          const liveSettings = settingsAtConsentRelease(() => settingsLiveRef.current, settings)
+          if (!consentStartsCapture(nextConsentPhase('awaitingConsent', 'acknowledge'))) return
+          settingsLiveRef.current = liveSettings
           consentAckRef.current = true
           setConsentRequested(false)
-          startListen(rescueExisting, acceptedCloudConsent, afterStart)
+          startListenRef.current(rescueExisting, acceptedCloudConsent, afterStart)
         }
         setConsentRequested(true)
         return
       }
       consentAckRef.current = false
-      const source = settings?.audioSource ?? 'both'
-      if (!cloudConsentFlow.authorizeSettingsStart(settings, rescueExisting, acceptedCloudConsent, afterStart)) return
+      const source = activeSettings?.audioSource ?? 'both'
+      if (!cloudConsentFlow.authorizeSettingsStart(activeSettings, rescueExisting, acceptedCloudConsent, afterStart))
+        return
       if (listen.listening && stopInProgress(meetingSessionRef.current)) {
         // Starting now would abort the drain and drop its tail. One rule for every caller: join the drain, save the
         // meeting being left with its drained lines (unless a reset or quit hand-off already saves it), start once.
@@ -2253,15 +2273,15 @@ export function App(): JSX.Element {
       // A new meeting always starts the LIVE transcript panel from the persisted default — this only seeds
       // the ephemeral per-session state (transcriptShown), it never writes back to settings.showLiveTranscript
       // (see that state's own comment for why: it's a saved preference, not per-session state).
-      setTranscriptShown(settings?.showLiveTranscript ?? false)
-      if (settings?.playListenChime ?? true) playListenChime()
+      setTranscriptShown(activeSettings?.showLiveTranscript ?? false)
+      if (activeSettings?.playListenChime ?? true) playListenChime()
       {
-        const engine = resolveListenEngine(settings)
+        const engine = resolveListenEngine(activeSettings)
         void listen.start(
           source,
-          settings?.asrQuality ?? 'best',
+          activeSettings?.asrQuality ?? 'best',
           engine,
-          settings?.asrLanguage ?? 'auto',
+          activeSettings?.asrLanguage ?? 'auto',
           meetingStartRef.current,
           acceptedCloudConsent
         )
@@ -2301,6 +2321,7 @@ export function App(): JSX.Element {
       settings?.operatorEntitlementsAt
     ]
   )
+  startListenRef.current = startListen
 
   // Fires the deferred post-meeting recap once listen.stop() reaches its terminal drain state and
   // listen.listening flips false. Healthy queued windows have committed at that point; a no-progress
@@ -4213,11 +4234,28 @@ export function App(): JSX.Element {
         requireConsentIndicator={settings?.requireConsentIndicator ?? false}
         consentReminderOpen={consentReminderOpen}
         onConsentReminderOpenChange={setConsentReminderOpen}
-        onAckConsentReminder={() => {
+        onAcknowledgeConsent={() => {
+          if (!consentStartsCapture(nextConsentPhase('awaitingConsent', 'acknowledge'))) return
           void patch({ lastConsentReminderAt: Date.now() })
           const release = consentReleaseRef.current
           consentReleaseRef.current = null
           release?.()
+        }}
+        onDeclineConsent={() => {
+          if (!consentAbortsPending(nextConsentPhase('awaitingConsent', 'decline'))) return
+          consentReleaseRef.current = null
+          consentAckRef.current = false
+          setConsentRequested(false)
+        }}
+        onCancelConsent={() => {
+          if (!consentAbortsPending(nextConsentPhase('awaitingConsent', 'cancel'))) return
+          consentReleaseRef.current = null
+          consentAckRef.current = false
+          setConsentRequested(false)
+        }}
+        onConsentReminderSeen={() => {
+          if (consentRequested) return
+          void patch({ lastConsentReminderAt: Date.now() })
         }}
         onOpenShortcuts={() => openSettings('profile')}
       />

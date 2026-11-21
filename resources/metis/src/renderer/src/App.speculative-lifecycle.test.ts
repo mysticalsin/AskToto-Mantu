@@ -331,6 +331,7 @@ function makeHarness() {
     },
     listenOperatorGateNotice: vi.fn(() => null),
     captureWaitsForConsent: () => false,
+    settingsLiveRef: { current: null },
     consentAckRef: { current: false },
     consentReleaseRef: { current: null },
     setConsentRequested: vi.fn(),
