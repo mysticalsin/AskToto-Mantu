@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { AskStartSchema, IPC, type AskStart } from '@shared/ipc'
 import { TRANSCRIPT_SLOT, askContext } from '@shared/session-context-request'
 import type { AskGoal } from './ask-handoff'
+import type { ContextHandle } from './meeting-context-registry'
 import { applyAskContext, createAskContextGate } from './ask-context'
 import { createAskTurns } from './ask-turn'
 import {
@@ -222,13 +223,8 @@ describe('deferred automatic card context', () => {
     endDeferredSession('meeting-1')
     expect(readDeferralState().name).toBe('released')
     expect(readDeferralState().screenSharing).toBe(false)
-    const suggest = replay('suggest', '', askContext('conversation', { field: true }))
-    applyAskContext(
-      suggest,
-      { registry: { acquire: () => null }, frame: { processId: 1, routingId: 1 }, redact: false },
-      createAskContextGate()
-    )
-    expect(suggest.transcript).toBe('OLD transcript')
+    expect(consumeReleasedTrigger({ sessionId: 'meeting-1', ownerId: null })?.transcript).toBe('OLD transcript')
+    expect(readDeferralState().trigger).toBeNull()
   })
 
   it('the next quiet-end does not replay a question after its session ended', () => {
@@ -268,23 +264,81 @@ describe('deferred automatic card context', () => {
     clearDeferredQuietCard()
     queueDeferredTrigger({ prompt: 'Draft', transcript: 'SHOWN ONCE', kind: 'question', sessionId: 'meeting-1' })
     noteQuietSignals({ quiet: false, screenSharing: false })
-    const suggest = replay('suggest', '', askContext('conversation', { field: true }))
-    applyAskContext(
-      suggest,
-      { registry: { acquire: () => null }, frame: { processId: 1, routingId: 1 }, redact: false },
-      createAskContextGate()
-    )
-    expect(suggest.transcript).toBe('SHOWN ONCE')
+    expect(consumeReleasedTrigger({ sessionId: 'meeting-1', ownerId: null })?.transcript).toBe('SHOWN ONCE')
     expect(readDeferralState().name).toBe('shown')
     expect(readDeferralState().trigger).toBeNull()
     endDeferredSession('meeting-1')
-    const again = replay('suggest', '', askContext('conversation', { field: true }))
-    applyAskContext(
-      again,
-      { registry: { acquire: () => null }, frame: { processId: 1, routingId: 1 }, redact: false },
-      createAskContextGate()
+    expect(consumeReleasedTrigger({ sessionId: 'meeting-1', ownerId: null })).toBeNull()
+  })
+
+  it("the matching account's ask receives the deferred question and another account does not", async () => {
+    clearDeferredQuietCard()
+    const turns = createAskTurns({
+      send: () => undefined,
+      streams: new Map(),
+      quietAction: () => 'defer'
+    })
+    const owned = {
+      snapshot: {
+        scope: { tenantId: 'tenant-a', userId: 'owner-a', sessionId: 'meeting-9' },
+        transcript: { segments: [], interim: [] }
+      }
+    } as unknown as ContextHandle
+    await turns.begin({
+      id: 'owned-read',
+      mode: 'suggest',
+      handle: owned,
+      outputIntent: 'ambient',
+      ask: askWith('ACCOUNT A QUESTION')
+    })
+    noteQuietSignals({ quiet: false, screenSharing: false })
+    const readAs = (userId: string): string => {
+      const suggest = replay('suggest', '', askContext('conversation', { field: true }))
+      applyAskContext(
+        suggest,
+        {
+          registry: {
+            acquire: () =>
+              ({
+                snapshot: {
+                  scope: { tenantId: 'tenant-a', userId, sessionId: 'meeting-9' },
+                  transcript: { segments: [], interim: [] }
+                }
+              }) as unknown as ContextHandle
+          },
+          frame: { processId: 1, routingId: 1 },
+          redact: false
+        },
+        createAskContextGate()
+      )
+      return suggest.transcript ?? ''
+    }
+    expect(readAs('owner-b')).not.toContain('ACCOUNT A QUESTION')
+    expect(readAs('owner-a')).toContain('ACCOUNT A QUESTION')
+  })
+
+  it("account A's question queued by an ask cannot reach account B", async () => {
+    clearDeferredQuietCard()
+    const turns = createAskTurns({
+      send: () => undefined,
+      streams: new Map(),
+      quietAction: () => 'defer'
+    })
+    const handle = {
+      snapshot: { scope: { tenantId: 'tenant-a', userId: 'owner-a', sessionId: 'meeting-9' } }
+    } as unknown as ContextHandle
+    await turns.begin({
+      id: 'owned',
+      mode: 'suggest',
+      handle,
+      outputIntent: 'ambient',
+      ask: askWith('ACCOUNT A QUESTION')
+    })
+    noteQuietSignals({ quiet: false, screenSharing: false })
+    expect(consumeReleasedTrigger({ sessionId: 'meeting-9', ownerId: 'owner-b' })).toBeNull()
+    expect(consumeReleasedTrigger({ sessionId: 'meeting-9', ownerId: 'owner-a' })?.transcript).toBe(
+      'ACCOUNT A QUESTION'
     )
-    expect(again.transcript ?? '').not.toContain('SHOWN ONCE')
   })
 
   it("account A's question cannot reach account B's ask", () => {

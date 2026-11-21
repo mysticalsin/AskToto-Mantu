@@ -268,7 +268,8 @@ export function createAskTurns(deps: AskTurnsDeps): AskTurns {
         if (quiet === 'defer') {
           queueDeferredTrigger({
             ...deferredCardOf(request.ask),
-            sessionId: request.handle?.snapshot.scope.sessionId
+            sessionId: request.handle?.snapshot.scope.sessionId,
+            ownerId: request.handle?.snapshot.scope.userId
           })
         }
         deps.send(IPC.streamDone, { id })
