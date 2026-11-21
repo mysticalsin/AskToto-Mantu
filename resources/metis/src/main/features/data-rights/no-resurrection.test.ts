@@ -137,6 +137,7 @@ describe('no resurrection (G82)', () => {
       clearTaskBrowserProfile: async () => true,
       purgeOperatorQueue: () => undefined,
       clearMainLog: async () => undefined,
+      clearRendererStorage: async () => undefined,
       runCredentialCleanup: async () => ({ failed: 0 })
     }
     const receipt = await runErasure({

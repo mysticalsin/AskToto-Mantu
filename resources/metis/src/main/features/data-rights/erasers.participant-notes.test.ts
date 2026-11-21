@@ -37,6 +37,7 @@ function setup(remote?: () => Promise<'erased' | 'nothing' | 'failed' | 'not-con
     clearTaskBrowserProfile: noop,
     purgeOperatorQueue: noop,
     clearMainLog: async () => undefined,
+    clearRendererStorage: async () => undefined,
     runCredentialCleanup: noop,
     ...(remote ? { eraseOperatorMeetingData: remote } : {})
   } as unknown as ErasureHost

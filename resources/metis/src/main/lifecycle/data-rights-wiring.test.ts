@@ -64,6 +64,7 @@ function setup() {
     clearTaskBrowserProfile: async () => true,
     purgeOperatorQueue: () => undefined,
     clearMainLog: async () => undefined,
+    clearRendererStorage: async () => undefined,
     runCredentialCleanup: async () => ({ failed: 0 })
   }
   for (const pid of [A, B]) {

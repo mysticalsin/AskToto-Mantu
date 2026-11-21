@@ -6,6 +6,7 @@ import { join, dirname, basename, extname } from 'node:path'
 import { createHash } from 'node:crypto'
 import { rm, stat } from 'node:fs/promises'
 import { existsSync, readFileSync, readdirSync, renameSync, unlinkSync } from 'node:fs'
+import { fsyncSyncFileAndDirectory } from './infra/storage/durable-replace'
 import {
   isObservabilityEvent,
   projectEvent,
@@ -116,6 +117,7 @@ try {
   audit.transports.file.format = '{text}' // we format the whole line as JSON ourselves
   audit.transports.file.resolvePathFn = auditFilePath
   audit.transports.file.writeOptions = { ...audit.transports.file.writeOptions, mode: 0o600 }
+  audit.transports.file.sync = true
   // Generational archives instead of electron-log's single-`.old` overwrite: rotation renames the full
   // file to `audit-<epoch-ms>.log` beside it and prunes past AUDIT_ARCHIVE_GENERATIONS. The hash chain
   // below runs UNBROKEN across generations (seq/prev never reset on rotation), so the verifier walks the
@@ -154,12 +156,20 @@ let chainLoaded = false
 
 function lastAuditLine(p: string): string | null {
   try {
-    // electron-log writes CRLF on Windows — resume from the logical line, never with a trailing \r.
+    // electron-log writes CRLF on Windows. A torn last line is not the tip.
     const lines = readFileSync(p, 'utf8')
       .split('\n')
       .map((l) => l.replace(/\r$/, ''))
       .filter((l) => l.length > 0)
-    return lines.length ? lines[lines.length - 1] : null
+    for (let i = lines.length - 1; i >= 0; i--) {
+      try {
+        const parsed = JSON.parse(lines[i] as string) as { seq?: unknown }
+        if (typeof parsed.seq === 'number' && Number.isFinite(parsed.seq)) return lines[i] as string
+      } catch {
+        /* truncated or not a record */
+      }
+    }
+    return null
   } catch {
     return null
   }
@@ -186,9 +196,7 @@ function loadChainTip(): void {
       chainPrev = sha256(tip)
     }
   } catch {
-    // An unreadable/corrupt tip must never block auditing — the verifier will surface the discontinuity.
-    chainSeq = 0
-    chainPrev = 'GENESIS'
+    // An unreadable tip is not a new chain. Leave the in-memory tip; do not restart at GENESIS.
   }
 }
 
@@ -560,21 +568,22 @@ export function auditLog<E extends AuditEvent>(event: E, detail?: AuditDetail<E>
       }
     }
     if (!chainLoaded) loadChainTip()
-    chainSeq += 1
+    const nextSeq = chainSeq + 1
     const line = JSON.stringify({
       ts: new Date().toISOString(),
-      seq: chainSeq,
+      seq: nextSeq,
       prev: chainPrev,
       event,
       ...(actor ? { actor } : {}),
       ...fields
     })
-    // Advance the tip BEFORE handing the line to the transport: audit.info is synchronous here
-    // (file transport sync:true), but the chain must stay correct even if a future transport buffers.
-    chainPrev = sha256(line)
     audit.info(line)
+    if (lastAuditLine(auditFilePath()) !== line) return
+    fsyncSyncFileAndDirectory(auditFilePath(), dirname(auditFilePath()))
+    chainSeq = nextSeq
+    chainPrev = sha256(line)
   } catch {
-    /* never let auditing break the app */
+    /* a failed append leaves the tip on the last line that is actually on disk */
   }
 }
 

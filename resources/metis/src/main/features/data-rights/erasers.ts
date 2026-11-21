@@ -16,6 +16,9 @@ import { basename, dirname, join } from 'node:path'
 import { DATA_STORES, type DataStoreEntry, type DataStoreId } from '@shared/data-store-inventory'
 import type { EraserOutcome, StoreEraser } from './erasure-orchestrator'
 import { resetVoiceprintCaches } from '../../speaker-id-cache'
+import { VOICEPRINT_QUARANTINE } from '../../speaker-voiceprint-store'
+import { MEETING_PRINTS_QUARANTINE } from '../speaker-identity'
+import { RENDERER_LOCAL_KEYS } from './renderer-local-keys'
 
 export interface ErasureHost {
   userData(): string
@@ -38,6 +41,8 @@ export interface ErasureHost {
   /** CAP-41 data rights: asks the Operator to erase this person's meeting claims, deliveries and audit rows. Absent in a host with none. */
   eraseOperatorMeetingData?(): Promise<EraserOutcome>
   clearMainLog(): Promise<void>
+  /** Clears Chromium Local Storage for the default session, including the renderer flag keys. */
+  clearRendererStorage?(): Promise<void>
   /** True while the rotated main.old.log is on disk (G95 P-06). Absent in a host with no rotated log to report. */
   rotatedMainLogPresent?(): Promise<boolean>
   /** G20 `accountSwitch` cleanup. */
@@ -184,10 +189,12 @@ async function minidumps(host: ErasureHost): Promise<string[]> {
 /** The voiceprint file plus the in-memory decrypted list: clearing only the file lets the next enrollment re-save every erased profile. */
 function voiceprintEraser(entry: DataStoreEntry, host: Pick<ErasureHost, 'userData' | 'partitionId'>): StoreEraser {
   const inner = pathEraser(entry, host, resetVoiceprintCaches)
+  const quarantines = [VOICEPRINT_QUARANTINE, MEETING_PRINTS_QUARANTINE]
   return {
     ...inner,
     async erase() {
       resetVoiceprintCaches()
+      await removeAll(quarantines.map((name) => join(host.userData(), name)))
       return inner.erase()
     }
   }
@@ -325,6 +332,13 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
     'desktop-task-acks': pathEraser(entry('desktop-task-acks'), host),
     'computer-control-receipts': pathEraser(entry('computer-control-receipts'), host),
     voiceprints: voiceprintEraser(entry('voiceprints'), host),
+    'renderer-local': {
+      async erase() {
+        if (!host.clearRendererStorage) return { outcome: 'failed' }
+        await host.clearRendererStorage()
+        return { outcome: 'erased', count: RENDERER_LOCAL_KEYS.length }
+      }
+    },
     'artifacts-registry': hook(() => host.clearArtifacts()),
     'task-browser-profile': {
       async erase() {
