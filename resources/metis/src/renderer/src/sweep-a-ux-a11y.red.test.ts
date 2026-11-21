@@ -1,0 +1,35 @@
+/**
+ * Sweep A red tests (UX polish, motion, WCAG 2.2 AA).
+ * Each case describes the release contract and fails on preview-v5.
+ * Do not skip, xfail, or weaken these assertions.
+ */
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+
+const ROOT = join(__dirname, '../../..')
+const src = (rel: string): string => readFileSync(join(ROOT, rel), 'utf8')
+
+function sliceFrom(text: string, start: string, length: number): string {
+  const at = text.indexOf(start)
+  expect(at, start).toBeGreaterThan(-1)
+  return text.slice(at, at + length)
+}
+
+describe('sweep A speech and consent contracts', () => {
+  it('focuses Acknowledge when the pre-capture consent banner opens', () => {
+    const reminder = src('src/renderer/src/components/RecordingConsentReminder.tsx')
+    expect(reminder).toMatch(/\.focus\(/)
+  })
+
+  it('traps Tab inside the cloud speech dialog and cancels on Escape', () => {
+    const dialog = src('src/renderer/src/components/CloudSpeechConsentDialog.tsx')
+    expect(dialog).toMatch(/Escape/)
+    expect(dialog).toMatch(/Tab/)
+  })
+
+  it('does not say “system audio audio” in the cloud speech consent sentence', () => {
+    const dialog = src('src/renderer/src/components/CloudSpeechConsentDialog.tsx')
+    expect(dialog).not.toMatch(/trackNames\.join\(' and '\)\} audio/)
+  })
+})
