@@ -38,6 +38,7 @@ export type DeferralEvent =
       readonly screenSharing: boolean
     }
   | { readonly type: 'budget-exhausted' }
+  | { readonly type: 'session-end' }
 
 /** `run` is the only admit that may put a card on screen, and only when the screen is not shared. */
 export type DeferralAdmit = 'run' | 'defer' | 'drop'
@@ -75,6 +76,14 @@ function refuseBudget(state: DeferralState): DeferralState {
 function onQuietStart(state: DeferralState, event: { readonly screenSharing: boolean }): DeferralState {
   const held = state.name === 'released' || state.name === 'shown' ? 'deferred' : state.name
   return { ...state, name: held, quiet: true, screenSharing: event.screenSharing }
+}
+
+/** A meeting ending releases a held question even while a share is known, then forgets the transcript. */
+function onSessionEnd(state: DeferralState): DeferralState {
+  if (isAnswerQuestion(state.trigger) && state.name !== 'idle' && state.name !== 'dropped-by-budget') {
+    return { ...state, name: 'released', quiet: false, screenSharing: false, trigger: null }
+  }
+  return { ...initialDeferral(), listening: state.listening }
 }
 
 function onQuietEnd(state: DeferralState, event: { readonly screenSharing: boolean }): DeferralState {
@@ -134,35 +143,40 @@ const TABLE: Table = {
     'quiet-end': onQuietEnd,
     'listening-stop': stopListening,
     trigger: onTrigger,
-    'budget-exhausted': refuseBudget
+    'budget-exhausted': refuseBudget,
+    'session-end': onSessionEnd
   },
   deferred: {
     'quiet-start': onQuietStart,
     'quiet-end': onQuietEnd,
     'listening-stop': stopListening,
     trigger: onTrigger,
-    'budget-exhausted': refuseBudget
+    'budget-exhausted': refuseBudget,
+    'session-end': onSessionEnd
   },
   released: {
     'quiet-start': onQuietStart,
     'quiet-end': onQuietEnd,
     'listening-stop': stopListening,
     trigger: onTrigger,
-    'budget-exhausted': refuseBudget
+    'budget-exhausted': refuseBudget,
+    'session-end': onSessionEnd
   },
   shown: {
     'quiet-start': onQuietStart,
     'quiet-end': onQuietEnd,
     'listening-stop': stopListening,
     trigger: onTrigger,
-    'budget-exhausted': refuseBudget
+    'budget-exhausted': refuseBudget,
+    'session-end': onSessionEnd
   },
   'dropped-by-budget': {
     'quiet-start': onQuietStart,
     'quiet-end': onQuietEnd,
     'listening-stop': stopListening,
     trigger: onTrigger,
-    'budget-exhausted': refuseBudget
+    'budget-exhausted': refuseBudget,
+    'session-end': onSessionEnd
   }
 }
 
@@ -183,6 +197,8 @@ function apply(state: DeferralState, event: DeferralEvent): DeferralState {
       return TABLE[state.name].trigger(state, event)
     case 'budget-exhausted':
       return TABLE[state.name]['budget-exhausted'](state, event)
+    case 'session-end':
+      return TABLE[state.name]['session-end'](state, event)
   }
 }
 

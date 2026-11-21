@@ -47,13 +47,22 @@ export function quietReleaseAsk(
   }
 ): AskRequest | null {
   const { listening, settings, suggestAnswer } = state
+  // Manual mode still asks for a deferred shadow card. Quiet release does not cancel that ask.
+  const interruptionMode = settings && 'interruptionMode' in settings ? settings.interruptionMode : undefined
   const owed = deferralOwed({
     listening,
     screenSharing: state.screenSharing === true || releaseState.screenSharing,
     deferred: batch.channels.includes('autoAnswerCard') || batch.channels.includes('proactiveSuggestion'),
     kind: state.kind ?? releaseState.trigger?.kind
   })
-  if (!owed || !(settings?.autoSuggest ?? true) || suggestAnswer?.streaming) return null
+  if (
+    (interruptionMode === 'manual' && !owed) ||
+    !owed ||
+    !(settings?.autoSuggest ?? true) ||
+    suggestAnswer?.streaming
+  ) {
+    return null
+  }
   if (batch.channels.includes('autoAnswerCard') && settings?.providerReady) return noDecisionAsk()
   const canSuggest = settings?.providerReady || settings?.localSuggestReady || settings?.localFallbackReady
   if (batch.channels.includes('proactiveSuggestion') && canSuggest) {

@@ -24,10 +24,7 @@ describe('updater and system notices', () => {
       isInCall: () => true,
       monitorIntervalMs: 60_000
     })
-    const notice = Object.assign(
-      { title: 'Update ready to install', body: 'ready' },
-      { systemNotice: true }
-    )
+    const notice = Object.assign({ title: 'Update ready to install', body: 'ready' }, { systemNotice: true })
     expect(showQuietNotification(notice)).toBe('allow')
   })
 })

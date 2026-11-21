@@ -336,7 +336,8 @@ function idleTick(): void {
   if (before === 'install-deferred') {
     showQuietNotification({
       title: 'Update ready to install',
-      body: `${app.name} can restart into version ${lifecycle.version ?? 'the new version'} now. Nothing was closed.`
+      body: `${app.name} can restart into version ${lifecycle.version ?? 'the new version'} now. Nothing was closed.`,
+      systemNotice: true
     })
   } else if (before === 'available-deferred' && updaterRef) {
     void beginDownload(updaterRef).catch(() => {
@@ -440,7 +441,8 @@ export async function reconcileAfterUpdate(deps: ReconcileDeps): Promise<void> {
   }
   showQuietNotification({
     title: 'Métis needs a closer look',
-    body: 'Helper check failed after update. Open Settings to reinstall the previous version.'
+    body: 'Helper check failed after update. Open Settings to reinstall the previous version.',
+    systemNotice: true
   })
 }
 
@@ -594,7 +596,8 @@ async function onUpdateDownloaded(
   if (!downloadInFlight && Notification.isSupported())
     showQuietNotification({
       title: 'A new update is ready to install',
-      body: `${app.name} version ${i?.version} is downloaded and verified. It installs when you choose Install and relaunch, or when you quit.`
+      body: `${app.name} version ${i?.version} is downloaded and verified. It installs when you choose Install and relaunch, or when you quit.`,
+      systemNotice: true
     })
 }
 

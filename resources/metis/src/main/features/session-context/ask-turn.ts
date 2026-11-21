@@ -265,7 +265,12 @@ export function createAskTurns(deps: AskTurnsDeps): AskTurns {
       if (quiet !== 'allow') {
         // Close the renderer turn so nothing is on screen while quiet. Defer queues the question in the
         // deferral machine. Drop does not. The machine releases it when quiet ends, unless a share is on.
-        if (quiet === 'defer') queueDeferredTrigger(deferredCardOf(request.ask))
+        if (quiet === 'defer') {
+          queueDeferredTrigger({
+            ...deferredCardOf(request.ask),
+            sessionId: request.handle?.snapshot.scope.sessionId
+          })
+        }
         deps.send(IPC.streamDone, { id })
         ledger.settle(id, 'ended')
         return Promise.resolve(null)

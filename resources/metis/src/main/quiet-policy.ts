@@ -29,11 +29,13 @@ const ALL_QUIET: QuietPolicy = {
 }
 
 /**
- * Unknown keeps a held card quiet. Only an explicit not-sharing reading releases it.
- * Availability does not turn unknown into not-sharing: a dropped reader mid-share must not re-show the card.
+ * A share holds only on an explicit sharing reading.
+ * Unknown is not a share. The only reader returns unknown, so treating it as sharing
+ * keeps a card after the call and defers updater notices. A live call still defers.
+ * A known share still holds until the session ends.
  */
 export function screenShareActive(screenShare: QuietPolicyInput['screenShare']): boolean {
-  return screenShare.state !== 'not-sharing'
+  return screenShare.state === 'sharing'
 }
 
 /** What the deferral machine needs from the quiet policy: whether a card is held, and whether a share is on. */
@@ -118,7 +120,7 @@ export function readOsFocusSignal(): { voice: QuietFocusSignal; text: QuietFocus
   return { voice: 'unknown', text: 'unknown' }
 }
 
-/** No cross-app sharing signal is wired on either OS. Unknown stays a hold, not a not-sharing reading. */
+/** No cross-app sharing signal is wired on either OS. Unknown is not an explicit share. */
 export function readScreenShareSignal(): QuietPolicyInput['screenShare'] {
   return { available: false, state: 'unknown' }
 }
