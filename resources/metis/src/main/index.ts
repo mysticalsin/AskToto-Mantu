@@ -3071,8 +3071,7 @@ function createWindow(targetDisplay?: Electron.Display): void {
     hasShadow: false, // panel paints its own shadow; window shadow would box the transparent area
     resizable: false,
     movable: !onboardingLive,
-    // Windows sign-in and onboarding need a taskbar button. The Mac overlay stays out of the Dock.
-    skipTaskbar: !(process.platform === 'win32' && onboardingLive),
+    skipTaskbar: true,
     fullscreenable: chrome.fullscreenable,
     maximizable: false,
     minimizable: false,
