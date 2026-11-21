@@ -55,15 +55,20 @@ export function consentEnterAction(
   return 'cancel'
 }
 
-/** Capture stays closed until the consent banner has been acknowledged for this reminder. */
+/**
+ * Capture stays closed until this meeting is acknowledged. The 24 hour reminder is only a nag
+ * for a later manual click; it does not open the microphone on its own.
+ */
 export function captureWaitsForConsent(input: {
   acknowledged: boolean
   nowMs: number
   lastReminderAt: number
   requireIndicator: boolean
 }): boolean {
-  if (input.acknowledged) return false
-  return shouldShowConsentReminder(input.nowMs, input.lastReminderAt, input.requireIndicator)
+  void input.nowMs
+  void input.lastReminderAt
+  void input.requireIndicator
+  return input.acknowledged === false
 }
 
 /** Shown before capture opens. It must not claim that recording has already started. */

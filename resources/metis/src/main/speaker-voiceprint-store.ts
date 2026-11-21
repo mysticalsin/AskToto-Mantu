@@ -1,17 +1,14 @@
 /**
- * The sealed voiceprint store (userData/voiceprints.bin), version 2: at most one print of the owner, and the voices
- * kept from earlier versions as per-person legacy entries. Nobody else is ever added.
- *
- * Every print carries the stamp of the voice model that made it (speaker-model-stamp.ts) and its vector length, and is
- * usable only while both match. A store of an earlier version (the sealed list of version 1, or the clear
- * voiceprints.json before that) is moved here once: each profile becomes a legacy entry with decision `pending`,
- * stamped with the model stamp of that moment, and the file is rewritten atomically. If sealing or the read-back
- * check fails the earlier file stays, so no voice is ever lost. Plaintext is never written.
+ * Sealed voiceprint store (userData/voiceprints.bin). A file that cannot be decrypted or parsed is copied
+ * to voiceprints.bin.corrupt and is never replaced. A save that throws leaves the previous bytes in place
+ * and reports failure, including when the disk is full.
  */
-import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { readFileSync, unlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { writeSyncedExclusive } from './infra/storage/durable-replace'
 
-/** Reserved name of the operator's own echo-defense profile in a store of an earlier version. */
+export const VOICEPRINT_FILE = 'voiceprints.bin'
+export const VOICEPRINT_QUARANTINE = 'voiceprints.bin.corrupt'
 export const OPERATOR_PROFILE_NAME = '__operator__'
 export const LEGACY_OPERATOR_ID = 'legacy-operator'
 const LEGACY_OPERATOR_LABEL = 'Your own voice (earlier version)'
@@ -34,12 +31,9 @@ export interface VoiceprintStoreV2 {
 }
 
 export interface VoiceprintStoreDeps {
-  /** The earlier clear-JSON store. The sealed store sits beside it as voiceprints.bin. */
   path(): string
   seal: { encrypt: (text: string) => Buffer; decrypt: (buf: Buffer) => string }
-  /** The stamp of the installed voice model, null when there is none. */
   modelSha(): Promise<string | null>
-  /** Ids, decisions and counts only: never a label or a vector. */
   audit(event: 'voiceprint.migration' | 'voiceprint.owner', data: Record<string, string | number>): void
   warn?(message: string, error: unknown): void
 }
@@ -47,13 +41,9 @@ export interface VoiceprintStoreDeps {
 export interface VoiceprintStore {
   load(): VoiceprintStoreV2
   setOwner(print: StoredPrint | null): void
-  /** Keep or delete one legacy voice. False for an unknown id. */
   decideLegacy(id: string, decision: 'keep' | 'delete'): boolean
-  /** Remove the owner's print and every legacy voice. */
   forgetAll(): void
-  /** Forget the in-memory copy so the next read comes from disk (an erasure removed the file). */
   invalidate(): void
-  /** Resolves once the model stamp is known and an earlier store has been moved. */
   ready(): Promise<void>
 }
 
@@ -67,31 +57,18 @@ const emptyStore = (): VoiceprintStoreV2 => ({ version: 2, owner: null, legacy: 
 
 const isPrint = (p: unknown): p is StoredPrint => {
   const v = p as Partial<StoredPrint> | null
-  return (
-    !!v &&
-    Array.isArray(v.centroid) &&
-    typeof v.samples === 'number' &&
-    typeof v.modelSha === 'string' &&
-    typeof v.dim === 'number'
-  )
+  return !!v && Array.isArray(v.centroid) && typeof v.samples === 'number' && typeof v.modelSha === 'string' && typeof v.dim === 'number'
 }
 
-/** The parsed sealed text: the current shape, or the profiles of an earlier version. */
 function parseStored(text: string): VoiceprintStoreV2 | EarlierProfile[] {
-  const parsed = JSON.parse(text) as {
-    version?: number
-    profiles?: EarlierProfile[]
-    owner?: unknown
-    legacy?: unknown
-  }
+  const parsed = JSON.parse(text) as { version?: number; profiles?: EarlierProfile[]; owner?: unknown; legacy?: unknown }
   if (parsed.version === 2) {
     const legacy = Array.isArray(parsed.legacy) ? parsed.legacy : []
     return {
       version: 2,
       owner: isPrint(parsed.owner) ? parsed.owner : null,
       legacy: legacy.filter(
-        (p): p is LegacyPrint =>
-          isPrint(p) && typeof (p as LegacyPrint).id === 'string' && typeof (p as LegacyPrint).label === 'string'
+        (p): p is LegacyPrint => isPrint(p) && typeof (p as LegacyPrint).id === 'string' && typeof (p as LegacyPrint).label === 'string'
       )
     }
   }
@@ -101,14 +78,12 @@ function parseStored(text: string): VoiceprintStoreV2 | EarlierProfile[] {
 }
 
 export function createVoiceprintStore(deps: VoiceprintStoreDeps): VoiceprintStore {
-  const sealedPath = (): string => join(dirname(deps.path()), 'voiceprints.bin')
+  const sealedPath = (): string => join(dirname(deps.path()), VOICEPRINT_FILE)
   let stamp: string | null | undefined
   const stampReady = deps.modelSha().then(
     (sha) => void (stamp = sha),
     () => void (stamp = null)
   )
-
-  /** The file's bytes, or null when it is absent or unreadable. */
   const readBytes = (path: string): Buffer | null => {
     try {
       return readFileSync(path)
@@ -120,18 +95,19 @@ export function createVoiceprintStore(deps: VoiceprintStoreDeps): VoiceprintStor
     try {
       unlinkSync(path)
     } catch {
-      /* absent, or retried at the next start */
+      /* absent */
     }
   }
-  /** Atomic write of the sealed store. Throws when sealing fails: plaintext is never the fallback. */
-  const writeSealed = (data: VoiceprintStoreV2): void => {
-    const p = sealedPath()
-    const tmp = `${p}.tmp`
-    writeFileSync(tmp, deps.seal.encrypt(JSON.stringify(data)), { mode: 0o600 }) // userData always exists
-    renameSync(tmp, p)
+  const quarantine = (path: string, bytes: Buffer): void => {
+    try {
+      writeSyncedExclusive(`${path}.corrupt`, bytes)
+    } catch {
+      /* the unreadable file stays */
+    }
   }
-
-  /** Every profile of an earlier version becomes a legacy entry, undecided, stamped with the model of this moment. */
+  const writeSealed = (data: VoiceprintStoreV2): void => {
+    writeSyncedExclusive(sealedPath(), deps.seal.encrypt(JSON.stringify(data)))
+  }
   const migrated = (profiles: readonly EarlierProfile[], modelSha: string): VoiceprintStoreV2 => ({
     version: 2,
     owner: null,
@@ -150,29 +126,32 @@ export function createVoiceprintStore(deps: VoiceprintStoreDeps): VoiceprintStor
   })
 
   let cache: VoiceprintStoreV2 | null = null
+  let unreadable = false
   const load = (): VoiceprintStoreV2 => {
+    if (unreadable) return emptyStore()
     if (cache) return cache
     const sealedBytes = readBytes(sealedPath())
     const clearBytes = sealedBytes ? null : readBytes(deps.path())
-    if (sealedBytes) removeFile(deps.path()) // a clear file left beside a sealed store (a crash between two steps)
+    if (sealedBytes) removeFile(deps.path())
     let stored: VoiceprintStoreV2 | EarlierProfile[]
     try {
       if (sealedBytes) stored = parseStored(deps.seal.decrypt(sealedBytes))
       else if (clearBytes) stored = parseStored(clearBytes.toString('utf8'))
       else return (cache = emptyStore())
     } catch {
-      return (cache = emptyStore())
+      if (sealedBytes) quarantine(sealedPath(), sealedBytes)
+      else if (clearBytes) quarantine(deps.path(), clearBytes)
+      unreadable = true
+      return emptyStore()
     }
     if (!Array.isArray(stored)) return (cache = stored)
-    if (stamp === undefined) return migrated(stored, '') // the stamp is not known yet: nothing is written or cached
+    if (stamp === undefined) return migrated(stored, '')
     const data = migrated(stored, stamp ?? '')
     try {
       writeSealed(data)
       const back = readBytes(sealedPath())
       const check = back ? parseStored(deps.seal.decrypt(back)) : null
-      if (!check || Array.isArray(check) || check.legacy.length !== data.legacy.length) {
-        throw new Error('sealed copy does not match')
-      }
+      if (!check || Array.isArray(check) || check.legacy.length !== data.legacy.length) throw new Error('sealed copy does not match')
       removeFile(deps.path())
       deps.audit('voiceprint.migration', { decision: 'pending', count: data.legacy.length })
     } catch (e) {
@@ -180,10 +159,11 @@ export function createVoiceprintStore(deps: VoiceprintStoreDeps): VoiceprintStor
     }
     return (cache = data)
   }
-
   const save = (data: VoiceprintStoreV2): boolean => {
+    if (unreadable) return false
     try {
       writeSealed(data)
+      cache = data
       return true
     } catch (e) {
       deps.warn?.('voiceprint save failed', e)
@@ -195,34 +175,42 @@ export function createVoiceprintStore(deps: VoiceprintStoreDeps): VoiceprintStor
     load,
     setOwner: (print) => {
       const data = load()
+      if (unreadable) return
       const had = data.owner !== null
-      data.owner = print
-      if (!save(data)) return
+      const next = { ...data, owner: print }
+      if (!save(next)) return
       if (print) deps.audit('voiceprint.owner', { action: 'learned' })
       else if (had) deps.audit('voiceprint.owner', { action: 'deleted' })
     },
     decideLegacy: (id, decision) => {
       const data = load()
+      if (unreadable) return false
       const index = data.legacy.findIndex((p) => p.id === id)
       if (index < 0) return false
-      if (decision === 'keep') data.legacy[index].decision = 'keep'
-      else data.legacy.splice(index, 1)
-      if (save(data)) deps.audit('voiceprint.migration', { decision, id })
+      const next: VoiceprintStoreV2 = {
+        ...data,
+        legacy: data.legacy.map((p, i) => (i === index ? { ...p } : p))
+      }
+      if (decision === 'keep') next.legacy[index] = { ...next.legacy[index], decision: 'keep' }
+      else next.legacy.splice(index, 1)
+      if (!save(next)) return false
+      deps.audit('voiceprint.migration', { decision, id })
       return true
     },
     forgetAll: () => {
       const data = load()
+      if (unreadable) return
       const had = data.owner !== null
-      data.owner = null
-      data.legacy = []
-      if (save(data) && had) deps.audit('voiceprint.owner', { action: 'deleted' })
+      if (save({ version: 2, owner: null, legacy: [] }) && had) deps.audit('voiceprint.owner', { action: 'deleted' })
     },
     invalidate: () => {
       cache = null
+      unreadable = false
     },
     ready: async () => {
       await stampReady
       cache = null
+      unreadable = false
       load()
     }
   }

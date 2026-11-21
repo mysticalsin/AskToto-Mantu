@@ -5779,6 +5779,7 @@ function registerIpc(): void {
   })
   ipcMain.handle(IPC.memberLicenseActivate, async (e, payload: unknown) => {
     assertMainWindow(e)
+    if (!requireAuth()) return { ok: false, error: 'invalid', status: memberLicenseStatus() }
     const parsed = MemberActivatePayloadSchema.safeParse(payload)
     if (!parsed.success) {
       const status = memberLicenseStatus()
@@ -5788,6 +5789,7 @@ function registerIpc(): void {
   })
   ipcMain.handle(IPC.memberLicenseDeactivate, (e) => {
     assertMainWindow(e)
+    if (!requireAuth()) return memberLicenseStatus()
     return deactivateMemberLicense()
   })
   ipcMain.handle(IPC.memberLicenseStatus, (e) => {
@@ -5800,6 +5802,7 @@ function registerIpc(): void {
   })
   ipcMain.handle(IPC.memberLicenseImportFile, async (e) => {
     assertMainWindow(e)
+    if (!requireAuth()) return { ok: false, error: 'invalid', status: memberLicenseStatus() }
     const win = BrowserWindow.fromWebContents(e.sender)
     const picked = win
       ? await dialog.showOpenDialog(win, {
@@ -5921,12 +5924,8 @@ function registerIpc(): void {
     return { ok: true, workspaceId: s.workspaceId, baseUrl: s.baseUrl }
   })
 
-  // Read-only session probe for the Settings-open live check. CRITICALLY this does NOT call
-  // refreshDustCliSession: that runs `dust status`, which rotates the single-use OAuth token, and firing
-  // it on mount races the concurrent agent-list load onto a token the rotation just invalidated (a 401
-  // cascade). importDustCliSession only READS the keychain — no rotation, no persist — and returns
-  // booleans only (the token never crosses to the renderer). A present-but-expired token reports ok:true
-  // (it is refreshable on the ask/list path); only a genuinely absent session reports ok:false.
+  // Read-only probe. importDustCliSession reads the keychain and returns booleans only, with no token rotation.
+
   ipcMain.handle(IPC.dustInstallCli, async (e) => {
     assertMainWindow(e)
     if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
@@ -5950,6 +5949,7 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.dustProbeSession, async (e) => {
     assertMainWindow(e)
+    if (!requireAuth()) return { ok: false }
     const s = await importDustCliSession()
     return { ok: s.ok, accessDenied: s.accessDenied, incomplete: s.incomplete }
   })

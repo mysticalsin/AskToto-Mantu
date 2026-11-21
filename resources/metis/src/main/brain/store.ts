@@ -46,6 +46,7 @@ import { migrateAccount, migrateDeal, migratePerson } from './entity-migrate'
 import { HUMAN_MARKS_FILE, recordDealOutcomeMark } from './human-marks'
 import { DEAL_DECISIONS_FILE, clearDealDecisionOnOutcomeChange, type DealKeyResolver } from './deal-decisions'
 import { brainDir, brainPreservedRelDir, brainRelDir, FORGOTTEN_FILE } from './brain-root'
+import { quarantineThenWriteExtraction } from './extraction-guard'
 import { assertMemoryOpen, noteStorePurge } from '../memory-partition/memory-access'
 export {
   MAX_BRAIN_ENTITY_SNAPSHOT_BYTES,
@@ -68,7 +69,6 @@ export {
   slugify
 } from './entity-values'
 export type { SupersededEntry } from './entity-values'
-
 /** Brain store — JSON under the partition root (`.brain/` for the adopting owner) in the meetings folder, same encryption policy. */
 export { brainDir }
 
@@ -621,7 +621,7 @@ export const loadMeetingExtraction = async (s: Settings, fileSlug: string): Prom
   return loaded.status === 'ok' ? loaded.value : null
 }
 export const writeMeetingExtraction = (s: Settings, fileSlug: string, v: MeetingExtraction): Promise<void> =>
-  writeJson(s, join('meetings', `${fileSlug}.json`), v)
+  quarantineThenWriteExtraction(join(brainDir(s), 'meetings', `${fileSlug}.json`), (value) => MeetingExtractionSchema.safeParse(value).success, () => writeJson(s, join('meetings', `${fileSlug}.json`), v))
 
 export const readPerson = (s: Settings, slug: string): PersonEntity | null =>
   readJson(s, join('entities', 'person', `${slug}.json`), (v) => migratePerson(PersonEntitySchema.parse(v), slug))

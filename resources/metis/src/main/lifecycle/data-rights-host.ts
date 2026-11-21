@@ -1,9 +1,9 @@
-import { app, BrowserWindow, dialog } from 'electron'
+import { app, BrowserWindow, dialog, session } from 'electron'
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DATA_STORES } from '@shared/data-store-inventory'
 import type { DataExportDeps, ErasureHost } from '../features/data-rights'
-import type { ExtraRecord } from '../features/data-rights/data-export'
+import { sourceIdOf, type ExtraRecord } from '../features/data-rights/data-export'
 import type { AssistantService } from '../features/assistants'
 import type { ArtifactRegistry } from '../features/artifacts'
 import type { DictationMemory } from '../features/dictation'
@@ -29,6 +29,7 @@ import { deleteAllMeetings } from '../recall'
 import { getSettings, setSettings } from '../store'
 import { taskBrowserRuntime } from '../task-browser/task-browser-runtime'
 import { resolveMeetingsFolder } from '../transcripts'
+import { RENDERER_LOCAL_KEYS } from '../features/data-rights/renderer-local-keys'
 import { collectExtraRecords, type ExportedEntity } from './data-rights-export-records'
 
 /** What the Operator holds about this person in the meeting tables (metadata only), as one export record; none when unreachable. */
@@ -154,6 +155,7 @@ export function createProductionDataRights(parts: ProductionDataRightsParts): {
     purgeOperatorQueue: () => purgeOperatorQueue(app.getPath('userData')),
     eraseOperatorMeetingData: () => getMeetingParticipantService().eraseServerData(),
     clearMainLog: () => clearMainLogFile(),
+    clearRendererStorage: () => session.defaultSession.clearStorageData(),
     rotatedMainLogPresent: () => mainLogRotatedPresent(),
     async runCredentialCleanup() {
       const receipt = await runCredentialCleanup('accountSwitch', productionClearers())
@@ -183,6 +185,14 @@ export function createProductionDataRights(parts: ProductionDataRightsParts): {
       }
     },
     extraRecords: async () => [
+      {
+        store: 'renderer-local',
+        name: 'renderer-local-keys',
+        sourceId: sourceIdOf('renderer-local-keys'),
+        origin: 'user-typed',
+        modifiedAt: Date.now(),
+        text: RENDERER_LOCAL_KEYS.join('\n')
+      },
       ...(await collectExtraRecords({
         async assistants() {
           const listed = await parts.assistants.list()

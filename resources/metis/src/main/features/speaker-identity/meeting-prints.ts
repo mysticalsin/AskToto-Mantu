@@ -1,43 +1,38 @@
 /**
- * Voice embeddings kept from recent meetings, so a speaker renamed in Review can still become a saved voice after the
- * live session is gone. A biometric at-rest file, so it is as guarded as the voiceprint store: written only while
- * speaker identification and "save voiceprints" are both on, sealed, capped at 20 meetings, expired after 14 days
- * (checked when read or written and pruned from disk at startup, no timer), dropped with its meeting when that is
- * deleted, and removed by forget-all, the off switch sweep and the data-rights eraser.
+ * Sealed per-meeting voice embeddings. A file that cannot be decrypted or parsed is copied to a
+ * sibling whose name contains "corrupt" and is never replaced or deleted.
  */
-import { readFile, rename, rm, writeFile } from 'node:fs/promises'
-import type { SpeakerSessionPrint } from '../../speaker-id-types'
+import { randomBytes } from 'node:crypto'
+import { open, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { dirname } from 'node:path'
 
 export const MEETING_PRINTS_FILE = 'voiceprint-meetings.bin'
+export const MEETING_PRINTS_QUARANTINE = 'voiceprint-meetings.bin.corrupt'
 export const MEETING_PRINTS_MAX_MEETINGS = 20
 export const MEETING_PRINTS_TTL_MS = 14 * 24 * 60 * 60 * 1000
 
 export interface MeetingPrintsDeps {
-  /** Absolute path of the sealed file. */
   path(): string
   seal: { encrypt(text: string): Buffer; decrypt(buf: Buffer): string }
-  /** True only while speaker identification and saving voiceprints are both on. Asked at every read and write. */
   enabled(): boolean
   now(): number
   warn?(message: string): void
 }
 
+interface SessionPrint {
+  label: string
+  windows: number
+  embeddings: Float32Array[]
+}
+
 export interface MeetingPrintsStore {
-  /** Keep what a live session heard, keyed by the saved meeting's file name. False when nothing was written. */
-  put(meeting: string, prints: readonly SpeakerSessionPrint[]): Promise<boolean>
-  /** The meeting's prints, or null when absent, expired, or while the feature is off (which also removes the file). */
-  get(meeting: string): Promise<SpeakerSessionPrint[] | null>
-  /** Drop one label of a meeting once it has been used. */
+  put(meeting: string, prints: readonly SessionPrint[]): Promise<boolean>
+  get(meeting: string): Promise<SessionPrint[] | null>
   consume(meeting: string, label: string): Promise<void>
-  /** A label of a meeting was renamed in its transcript: keep the stored voice data under the same name. */
   relabel(meeting: string, from: string, to: string): Promise<void>
-  /** Forget one meeting (it was deleted). */
   drop(meeting: string): Promise<void>
-  /** Remove expired entries from disk, or the whole file while the feature is off. Run once at startup. */
   prune(): Promise<void>
-  /** Remove the file if the feature is off right now. Cheap enough to call on every settings read. */
   sweep(): Promise<void>
-  /** Remove the file. */
   clear(): Promise<void>
 }
 
@@ -51,6 +46,7 @@ interface StoredMeeting {
   at: number
   prints: StoredPrint[]
 }
+type ReadState = { malformed: true } | { malformed: false; meetings: StoredMeeting[] }
 
 const encodeVector = (v: Float32Array): string => Buffer.from(v.buffer, v.byteOffset, v.byteLength).toString('base64')
 
@@ -79,8 +75,23 @@ function isStoredMeeting(value: unknown): value is StoredMeeting {
   )
 }
 
+async function syncFileAndDir(file: string): Promise<void> {
+  const handle = await open(file, 'r+')
+  try {
+    await handle.sync()
+  } finally {
+    await handle.close()
+  }
+  if (process.platform === 'win32') return
+  const directory = await open(dirname(file), 'r')
+  try {
+    await directory.sync()
+  } finally {
+    await directory.close()
+  }
+}
+
 export function createMeetingPrintsStore(deps: MeetingPrintsDeps): MeetingPrintsStore {
-  // Writers run one after another, so a put and a consume can never interleave their read-modify-write.
   let chain: Promise<unknown> = Promise.resolve()
   const serial = <T>(task: () => Promise<T>): Promise<T> => {
     const run = chain.then(task, task)
@@ -88,49 +99,60 @@ export function createMeetingPrintsStore(deps: MeetingPrintsDeps): MeetingPrints
     return run
   }
 
-  const read = async (): Promise<StoredMeeting[]> => {
+  const quarantine = async (bytes: Buffer): Promise<void> => {
+    const dest = `${deps.path()}.corrupt`
+    const tmp = `${dest}.${randomBytes(4).toString('hex')}.tmp`
+    await writeFile(tmp, bytes, { mode: 0o600 })
+    await syncFileAndDir(tmp)
+    await rename(tmp, dest)
+    await syncFileAndDir(dest)
+  }
+
+  const read = async (): Promise<ReadState> => {
     let bytes: Buffer
     try {
       bytes = await readFile(deps.path())
     } catch {
-      return []
+      return { malformed: false, meetings: [] }
     }
     try {
       const parsed = JSON.parse(deps.seal.decrypt(bytes)) as { meetings?: unknown }
       const fresh = deps.now() - MEETING_PRINTS_TTL_MS
-      return Array.isArray(parsed.meetings) ? parsed.meetings.filter(isStoredMeeting).filter((m) => m.at >= fresh) : []
+      const meetings = Array.isArray(parsed.meetings) ? parsed.meetings.filter(isStoredMeeting).filter((m) => m.at >= fresh) : []
+      return { malformed: false, meetings }
     } catch {
-      return [] // unreadable is the same as empty: the next write replaces it
+      await quarantine(bytes)
+      return { malformed: true }
     }
   }
 
   const write = async (meetings: StoredMeeting[]): Promise<void> => {
     const path = deps.path()
-    const tmp = `${path}.tmp`
-    await writeFile(tmp, deps.seal.encrypt(JSON.stringify({ version: 1, meetings })), { mode: 0o600 })
+    const tmp = `${path}.${randomBytes(4).toString('hex')}.tmp`
+    const bytes = deps.seal.encrypt(JSON.stringify({ version: 1, meetings }))
+    await writeFile(tmp, bytes, { mode: 0o600 })
+    await syncFileAndDir(tmp)
     await rename(tmp, path)
+    await syncFileAndDir(path)
   }
 
   const remove = async (): Promise<void> => {
     await rm(deps.path(), { force: true })
-    await rm(`${deps.path()}.tmp`, { force: true })
   }
 
   return {
     put: (meeting, prints) =>
       serial(async () => {
+        const state = await read()
+        if (state.malformed) return false
         const kept = prints.filter((p) => p.embeddings.length > 0)
         if (!deps.enabled() || !meeting || kept.length === 0) return false
         try {
-          const others = (await read()).filter((m) => m.meeting !== meeting)
+          const others = state.meetings.filter((m) => m.meeting !== meeting)
           const entry: StoredMeeting = {
             meeting,
             at: deps.now(),
-            prints: kept.map((p) => ({
-              label: p.label,
-              windows: p.windows,
-              embeddings: p.embeddings.map(encodeVector)
-            }))
+            prints: kept.map((p) => ({ label: p.label, windows: p.windows, embeddings: p.embeddings.map(encodeVector) }))
           }
           await write([...others, entry].slice(-MEETING_PRINTS_MAX_MEETINGS))
           return true
@@ -141,24 +163,23 @@ export function createMeetingPrintsStore(deps: MeetingPrintsDeps): MeetingPrints
       }),
     get: (meeting) =>
       serial(async () => {
+        const state = await read()
+        if (state.malformed) return null
         if (!deps.enabled()) {
-          await remove().catch(() => undefined)
+          await remove()
           return null
         }
-        const found = (await read()).find((m) => m.meeting === meeting)
+        const found = state.meetings.find((m) => m.meeting === meeting)
         return found
-          ? found.prints.map((p) => ({
-              label: p.label,
-              windows: p.windows,
-              embeddings: p.embeddings.map(decodeVector)
-            }))
+          ? found.prints.map((p) => ({ label: p.label, windows: p.windows, embeddings: p.embeddings.map(decodeVector) }))
           : null
       }),
     consume: (meeting, label) =>
       serial(async () => {
+        const state = await read()
+        if (state.malformed) return
         try {
-          const meetings = await read()
-          const next = meetings.flatMap((m) => {
+          const next = state.meetings.flatMap((m) => {
             if (m.meeting !== meeting) return [m]
             const prints = m.prints.filter((p) => p.label !== label)
             return prints.length > 0 ? [{ ...m, prints }] : []
@@ -171,49 +192,45 @@ export function createMeetingPrintsStore(deps: MeetingPrintsDeps): MeetingPrints
       }),
     relabel: (meeting, from, to) =>
       serial(async () => {
-        try {
-          let changed = false
-          const next = (await read()).map((m) =>
-            m.meeting !== meeting
-              ? m
-              : {
-                  ...m,
-                  prints: m.prints.map((p) => {
-                    if (p.label !== from) return p
-                    changed = true
-                    return { ...p, label: to }
-                  })
-                }
-          )
-          if (changed && deps.enabled()) await write(next)
-        } catch (error) {
-          deps.warn?.(`meeting prints not updated: ${error instanceof Error ? error.message : String(error)}`)
-        }
+        const state = await read()
+        if (state.malformed || !deps.enabled()) return
+        let changed = false
+        const next = state.meetings.map((m) =>
+          m.meeting !== meeting
+            ? m
+            : {
+                ...m,
+                prints: m.prints.map((p) => {
+                  if (p.label !== from) return p
+                  changed = true
+                  return { ...p, label: to }
+                })
+              }
+        )
+        if (changed) await write(next)
       }),
     drop: (meeting) =>
       serial(async () => {
-        try {
-          const meetings = await read()
-          const next = meetings.filter((m) => m.meeting !== meeting)
-          if (next.length === meetings.length) return
-          if (next.length === 0) await remove()
-          else await write(next)
-        } catch (error) {
-          deps.warn?.(`meeting prints not updated: ${error instanceof Error ? error.message : String(error)}`)
-        }
+        const state = await read()
+        if (state.malformed) return
+        const next = state.meetings.filter((m) => m.meeting !== meeting)
+        if (next.length === state.meetings.length) return
+        if (next.length === 0) await remove()
+        else await write(next)
       }),
     prune: () =>
       serial(async () => {
-        try {
-          if (!deps.enabled()) return await remove()
-          const meetings = await read() // expired entries are already filtered out
-          if (meetings.length === 0) await remove()
-          else await write(meetings)
-        } catch (error) {
-          deps.warn?.(`meeting prints not pruned: ${error instanceof Error ? error.message : String(error)}`)
-        }
+        const state = await read()
+        if (state.malformed) return
+        if (!deps.enabled() || state.meetings.length === 0) await remove()
+        else await write(state.meetings)
       }),
-    sweep: () => serial(() => (deps.enabled() ? Promise.resolve() : remove()).catch(() => undefined)),
-    clear: () => serial(() => remove().catch(() => undefined))
+    sweep: () =>
+      serial(async () => {
+        if (deps.enabled()) return
+        const state = await read()
+        if (!state.malformed) await remove()
+      }),
+    clear: () => serial(() => remove())
   }
 }

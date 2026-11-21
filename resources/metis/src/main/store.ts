@@ -11,7 +11,8 @@ import {
   mkdtempSync,
   unlinkSync
 } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fsyncSyncFileAndDirectory, writeSyncedExclusive } from './infra/storage/durable-replace'
 import { totalmem as physicalTotalMemory } from 'node:os'
 import {
   DEFAULT_SETTINGS,
@@ -126,7 +127,6 @@ export function resetAdminManagedCache(): void {
 export const resetAdminManagedCacheForTests = resetAdminManagedCache
 const settingsPath = () => join(dir(), 'settings.json')
 const keyPath = (provider: ProviderId) => join(dir(), `key-${provider}.bin`)
-
 /** Package facts and pre-initialization absence are bound once before the first settings read. */
 export const configureFreshLeanSpeechDefaults = (compiledProfile: 'full' | 'lean', contract: PackageRuntimeContract) =>
   freshLeanSpeechAuthority.configure(compiledProfile, contract, dir())
@@ -296,7 +296,7 @@ function tryParseSettingsBuffer(buf: Buffer): Record<string, unknown> | null {
 function preserveUnreadableSettings(buf: Buffer, reason: string): void {
   const recoveredPath = `${settingsPath()}.recovered`
   try {
-    writeFileSync(recoveredPath, buf, { mode: 0o600 })
+    writeSyncedExclusive(recoveredPath, buf)
   } catch {
     /* best-effort — if we can't even write the backup, there's nothing more we can do here */
   }
@@ -394,7 +394,7 @@ function readUserRawDecoded(): Record<string, unknown> | null {
           const p = settingsPath()
           const tmp = `${p}.tmp`
           writeFileSync(tmp, serializeUserRaw(parsed), { mode: 0o600 })
-          renameSync(tmp, p)
+          fsyncSyncFileAndDirectory(tmp, dirname(p)); renameSync(tmp, p); fsyncSyncFileAndDirectory(p, dirname(p))
         } catch {
           /* migration is best-effort; old format still works */
         }
@@ -796,13 +796,13 @@ export function setSettings(patch: Partial<Settings>): Settings {
     const derived = freshSetupAsrEngine()
     if (derived === 'whisper') next.asrEngine = derived
   }
-  // Atomic write: a crash mid-write must not corrupt settings.json and wipe every setting + context doc.
-  // Encrypted at rest (context docs + profile PII never hit disk as plaintext).
   const p = settingsPath()
   const tmp = `${p}.tmp`
   try {
     writeFileSync(tmp, serializeUserRaw(next), { mode: 0o600 })
+    fsyncSyncFileAndDirectory(tmp, dirname(p))
     renameSync(tmp, p)
+    fsyncSyncFileAndDirectory(p, dirname(p))
   } catch (e) {
     try {
       if (existsSync(tmp)) rmSync(tmp) // don't leave an orphaned .tmp behind

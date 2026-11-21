@@ -49,6 +49,7 @@ export type DataStoreId =
   | 'computer-control-receipts'
   | 'voiceprints'
   | 'voiceprint-meetings'
+  | 'renderer-local'
   | 'artifacts-registry'
   | 'task-browser-profile'
   | 'operator-outbox'
@@ -527,8 +528,21 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     recreatedBy: ['speaker enrolment'],
     names: ['voiceprints.json', 'voiceprints.bin'],
     owner: 'speaker-id.ts',
-    // The sealed store, the pre-migration clear file and a half-written temp of either.
-    paths: ['voiceprints.bin', 'voiceprints.bin.tmp', 'voiceprints.json', 'voiceprints.json.tmp']
+    // The sealed store, the pre-migration clear file, a half-written temp, meeting embeddings and quarantines.
+    paths: ['voiceprints.bin', 'voiceprints.bin.tmp', 'voiceprints.json', 'voiceprints.json.tmp', 'voiceprints.bin.corrupt', 'voiceprint-meetings.bin', 'voiceprint-meetings.bin.corrupt']
+  }),
+  row({
+    id: 'renderer-local',
+    label: 'Renderer local flags',
+    dataClass: 'cache',
+    location: 'user-data',
+    encryptedAtRest: 'never',
+    scope: 'device',
+    phase: 4,
+    exportable: true,
+    recreatedBy: ['settings pane', 'coach', 'onboarding'],
+    names: ['metis.coach.enabled', 'metis.onboarding.resumeSetup', 'metis.settings.lastPane'],
+    owner: 'features/data-rights/renderer-local-keys.ts'
   }),
   row({
     id: 'voiceprint-meetings',
@@ -769,8 +783,9 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     scope: 'device',
     erase: 'retain',
     reason: 'reset-is-profile-recovery',
-    names: ['settings.json'],
-    owner: 'store.ts'
+    names: ['settings.json', 'settings.json.recovered'],
+    owner: 'store.ts',
+    paths: ['settings.json', 'settings.json.recovered']
   }),
   row({
     id: 'settings-profile',

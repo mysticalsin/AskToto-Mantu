@@ -8,8 +8,8 @@ import {
   writeFileSync,
   appendFileSync,
   unlinkSync,
-  renameSync
 } from 'node:fs'
+import { fsyncSyncVerifiedBackup } from './infra/storage/durable-replace'
 import { unlink } from 'node:fs/promises'
 import { performance } from 'node:perf_hooks'
 import { join, basename, dirname } from 'node:path'
@@ -322,15 +322,13 @@ function decryptEnvelopeV2(buf: Buffer, allowKeychainRecovery = false, filePath?
   // and makes it a no-op wherever safeStorage is the writer.
   if (unwrapped.keychainRecovery && filePath && useFileBackend()) {
     const tmp = `${filePath}.${randomBytes(6).toString('hex')}.tmp`
+    const bytes = Buffer.concat([ENC_MARKER_V2, Buffer.from(JSON.stringify({ ...env, kLocal: wrapContentKeyWithFileBackend(contentKey) }), 'utf8')])
     try {
-      const updated: EnvelopeV2 = { ...env, kLocal: wrapContentKeyWithFileBackend(contentKey) }
-      writeFileSync(tmp, Buffer.concat([ENC_MARKER_V2, Buffer.from(JSON.stringify(updated), 'utf8')]), {
-        mode: 0o600
-      })
-      renameSync(tmp, filePath)
+      writeFileSync(tmp, bytes, { mode: 0o600 })
+      fsyncSyncVerifiedBackup(tmp, filePath, bytes)
     } catch {
       try {
-        if (existsSync(tmp)) unlinkSync(tmp) // don't leave an orphaned .tmp behind on a failed rewrap
+        if (existsSync(tmp)) unlinkSync(tmp)
       } catch {
         /* best-effort cleanup */
       }
