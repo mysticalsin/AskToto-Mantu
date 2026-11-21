@@ -61,7 +61,10 @@ export function parseTeamsVtt(vtt: string): VttEntry[] {
     if (!m) continue
     const tSec = timestampToSeconds(m[1], m[2], m[3], m[4])
 
-    const payload = lines.slice(tsIndex + 1).join(' ').trim()
+    const payload = lines
+      .slice(tsIndex + 1)
+      .join(' ')
+      .trim()
     if (!payload) continue
 
     const voiceMatch = VOICE_TAG_CLOSED_RE.exec(payload) || VOICE_TAG_OPEN_RE.exec(payload)
@@ -81,6 +84,11 @@ export function parseTeamsVtt(vtt: string): VttEntry[] {
  *  cue's is Teams' own transcription pipeline — the two can legitimately drift tens of seconds apart on
  *  the very same utterance without either being "wrong". */
 const MATCH_WINDOW_MS = 45_000
+// A line only needs cues from its own 45s bucket and the buckets on either side.
+// Past this many candidates the nested scan stops being the cheap path, so the
+// bucket is scored through a token posting list instead. The acceptance rule
+// does not change: same window, same overlap, same fail-closed name conflict.
+const DIRECT_CANDIDATE_LIMIT = 48
 
 /** Minimum normalized token-overlap (Jaccard) for a candidate to count as a real match. */
 const MATCH_THRESHOLD = 0.5
@@ -91,9 +99,33 @@ const CLUSTER_LABEL_RE = /^Speaker \d+$/
 
 /** Lowercased, punctuation-stripped word set. Unicode-aware (\p{L}/\p{N}) because Métis transcribes any
  *  spoken language, not just English (see ipc.ts's outputLanguage setting). */
+function isWordChar(text: string, index: number): { word: boolean; width: number } {
+  const code = text.charCodeAt(index)
+  // ASCII letters and digits are the common case. Everything else still uses the
+  // same Unicode letter/number classes as the old regular expression.
+  if (code < 128) return { word: (code >= 48 && code <= 57) || (code >= 97 && code <= 122), width: 1 }
+  const point = text.codePointAt(index) ?? code
+  const width = point > 0xffff ? 2 : 1
+  return { word: /\p{L}|\p{N}/u.test(String.fromCodePoint(point)), width }
+}
+
 function tokenize(text: string): Set<string> {
-  const cleaned = text.toLowerCase().replace(/[^\p{L}\p{N}\s]+/gu, ' ')
-  return new Set(cleaned.split(/\s+/).filter(Boolean))
+  const lower = text.toLowerCase()
+  const out = new Set<string>()
+  let start = -1
+  for (let i = 0; i < lower.length; ) {
+    const char = isWordChar(lower, i)
+    if (char.word) {
+      if (start < 0) start = i
+      i += char.width
+      continue
+    }
+    if (start >= 0) out.add(lower.slice(start, i))
+    start = -1
+    i += char.width
+  }
+  if (start >= 0) out.add(lower.slice(start))
+  return out
 }
 
 /** Jaccard similarity, but no qualifying identity match without enough shared distinct words. */
@@ -138,7 +170,66 @@ export function applySpeakerNames(
   const operatorName = opts?.operatorName?.trim() || ''
   let named = 0
 
-  const tokenizedEntries = entries.map((e) => ({ entry: e, tokens: tokenize(e.text) }))
+  const items = entries.map((entry) => {
+    const tokens = tokenize(entry.text)
+    return { entry, tokens, size: tokens.size, name: entry.name.trim(), tMs: entry.tSec * 1000 }
+  })
+  const buckets = new Map<number, number[]>()
+  for (let index = 0; index < items.length; index++) {
+    const key = Math.floor((items[index]!.entry.tSec * 1000) / MATCH_WINDOW_MS)
+    const list = buckets.get(key)
+    if (list) list.push(index)
+    else buckets.set(key, [index])
+  }
+  const tokenId = new Map<string, number>()
+  const intern = (token: string): number => {
+    let id = tokenId.get(token)
+    if (id === undefined) tokenId.set(token, (id = tokenId.size))
+    return id
+  }
+  const itemIds: number[][] = []
+  const idsOf = (index: number): number[] => {
+    const cached = itemIds[index]
+    if (cached) return cached
+    const ids: number[] = []
+    for (const token of items[index]!.tokens) ids.push(intern(token))
+    itemIds[index] = ids
+    return ids
+  }
+  const postingCache = new Map<number, number[][]>()
+  const counts = new Uint16Array(items.length)
+  const touched = new Int32Array(items.length)
+
+  const nearby = (lineBucket: number): number[] => {
+    const out: number[] = []
+    for (const key of [lineBucket - 1, lineBucket, lineBucket + 1]) {
+      const list = buckets.get(key)
+      if (list) out.push(...list)
+    }
+    return out
+  }
+
+  const postingsFor = (lineBucket: number): number[][] => {
+    const cached = postingCache.get(lineBucket)
+    if (cached) return cached
+    const postings: number[][] = []
+    for (const key of [lineBucket - 1, lineBucket, lineBucket + 1]) {
+      const list = buckets.get(key)
+      if (!list) continue
+      for (let n = 0; n < list.length; n++) {
+        const index = list[n]!
+        const ids = idsOf(index)
+        for (let t = 0; t < ids.length; t++) {
+          const id = ids[t]!
+          let arr = postings[id]
+          if (!arr) postings[id] = arr = []
+          arr.push(index)
+        }
+      }
+    }
+    postingCache.set(lineBucket, postings)
+    return postings
+  }
 
   const result = lines.map((line) => {
     const existingName = line.name?.trim()
@@ -151,14 +242,53 @@ export function applySpeakerNames(
 
     let matchedName: string | null = null
     const lineTokens = tokenize(line.text)
-    for (const { entry, tokens } of tokenizedEntries) {
-      if (Math.abs(entry.tSec * 1000 - line.t) > MATCH_WINDOW_MS) continue
-      const name = entry.name.trim()
-      if (!name) continue // nothing informative to assign even on a perfect text match
-      const score = matchScore(lineTokens, tokens)
-      if (score < MATCH_THRESHOLD) continue
-      if (matchedName && name !== matchedName) return line
-      matchedName = name
+    const lineBucket = Math.floor(line.t / MATCH_WINDOW_MS)
+    const candidates = nearby(lineBucket)
+    const accept = (index: number, score: number): boolean => {
+      if (score < MATCH_THRESHOLD) return false
+      const item = items[index]!
+      if (!item.name) return false // nothing informative to assign even on a perfect text match
+      if (Math.abs(item.tMs - line.t) > MATCH_WINDOW_MS) return false
+      if (matchedName && item.name !== matchedName) return true
+      matchedName = item.name
+      return false
+    }
+
+    if (candidates.length <= DIRECT_CANDIDATE_LIMIT) {
+      for (const index of candidates) {
+        if (accept(index, matchScore(lineTokens, items[index]!.tokens))) return line
+      }
+    } else {
+      const postings = postingsFor(lineBucket)
+      const lineIds: number[] = []
+      for (const token of lineTokens) lineIds.push(intern(token))
+      let nTouch = 0
+      for (let t = 0; t < lineIds.length; t++) {
+        const list = postings[lineIds[t]!]
+        if (!list) continue
+        for (let p = 0; p < list.length; p++) {
+          const index = list[p]!
+          if (counts[index]++ === 0) touched[nTouch++] = index
+        }
+      }
+      let conflict = false
+      const lineSize = lineTokens.size
+      for (let i = 0; i < nTouch; i++) {
+        const index = touched[i]!
+        const intersection = counts[index] ?? 0
+        counts[index] = 0
+        if (conflict || intersection < MIN_MATCH_TOKENS) continue
+        const item = items[index]!
+        const union = lineSize + item.size - intersection
+        if (union === 0 || intersection / union < MATCH_THRESHOLD) continue
+        if (!item.name || Math.abs(item.tMs - line.t) > MATCH_WINDOW_MS) continue
+        if (matchedName && item.name !== matchedName) {
+          conflict = true
+          continue
+        }
+        matchedName = item.name
+      }
+      if (conflict) return line
     }
     if (!matchedName) return line
     named++
