@@ -10,8 +10,7 @@
  *       Packaged: seeds a fresh ASKTOTO_USERDATA profile and meetings folder under the runner temp with the five
  *       ledger states, launches the installed app at least 3 times, samples the owned-process table through each
  *       boot, quits each launch through the app's own quit path (quit-app.mjs), and checks the ledger after every
- *       quit. A positive control then starts the bundled model on demand, so a census that saw no llama-server is
- *       shown to mean something on this runner.
+ *       quit. Local AI is removed, so no model is started and the census only asserts that no llama-server runs.
  *
  * Both modes run in GitHub Actions only (owner decision D-28). Exit 0 PASS, 1 FAIL, 2 PRECONDITION. The packaged
  * report is content-free: state names, counts and timings; never a path, a file name or transcript text.
@@ -57,15 +56,12 @@ export const SETTLE_TIMEOUT_MS = 60_000
 export const LEDGER_QUIET_MS = 5_000
 export const QUIT_TIMEOUT_MS = 30_000
 export const OWNED_EXIT_TIMEOUT_MS = 15_000
-export const CONTROL_ASK_TIMEOUT_MS = 120_000
-/** PREWARM_MIN_FREE_RAM_GB (src/main/llm/local-routing.ts); recorded as evidence only. */
-export const PREWARM_MIN_FREE_RAM_GB = 4
 
 /** Every wait the packaged run can make, at its bound: the job timeout must cover it. */
 export function worstCaseRunMs(launches) {
   const perLaunch =
     Math.max(READY_TIMEOUT_MS, LAUNCH_MIN_MS) + SETTLE_TIMEOUT_MS + QUIT_TIMEOUT_MS + OWNED_EXIT_TIMEOUT_MS
-  return launches * perLaunch + CONTROL_ASK_TIMEOUT_MS
+  return launches * perLaunch
 }
 
 /** The five ledger states and the synthetic source each one is seeded on. Only the state names reach the report. */
@@ -366,24 +362,11 @@ export function bootVerdict(boots) {
   return { failures, preconditions }
 }
 
-/** The outcome in one place: any FAIL is 1; a precondition, or a control that could not start the model, is 2. */
-export function verdict({ failures, preconditions, control }) {
+/** The outcome in one place: any FAIL is 1; a precondition is 2. */
+export function verdict({ failures, preconditions }) {
   if (failures.length) return { result: 'FAIL', exitCode: 1 }
-  if (preconditions.length || control?.status !== 'PASS') return { result: 'PRECONDITION', exitCode: 2 }
+  if (preconditions.length) return { result: 'PRECONDITION', exitCode: 2 }
   return { result: 'PASS', exitCode: 0 }
-}
-
-/** The control's report block when no app path started the model on this runner. */
-export function blockedControl(refused, detail = {}) {
-  return {
-    status: 'BLOCKED_EXTERNAL',
-    path: null,
-    refused,
-    censusMeaningful: false,
-    note: 'No app path started llama-server on this runner, so the 120-s census could not be shown to be meaningful.',
-    unblock: 'Run on a host where a local suggest request starts the bundled model.',
-    ...detail
-  }
 }
 
 /** Both modes run in GitHub Actions only (D-28). */
@@ -501,11 +484,7 @@ function hostMemory() {
     availableBytes = null
   }
   const available = availableBytes ?? freemem()
-  return {
-    totalmemBytes: totalmem(),
-    availableBytes: available,
-    prewarmFloorPasses: available / 1024 ** 3 >= PREWARM_MIN_FREE_RAM_GB
-  }
+  return { totalmemBytes: totalmem(), availableBytes: available }
 }
 
 async function withTotoPage(port, timeoutMs, fn) {
@@ -576,73 +555,9 @@ async function quitCleanly({ port, child, exit, installRoot }) {
   return quit
 }
 
-/**
- * After the last census window: start the bundled model through an explicit local suggest request.
- */
-async function positiveControl({ port, mainPid, installRoot, profile, auditFrom }) {
-  const memory = hostMemory()
-  const running = () => {
-    const table = listProcesses('darwin')
-    return ownedProcesses(table, { mainPid, installRoot, platform: 'darwin' }).some(
-      (entry) => entry.role === 'llama-server'
-    )
-  }
-  const alreadyRunning = running()
-  const refused = []
-  const paths = [
-    {
-      name: 'window.toto.ask (suggest, local route)',
-      timeoutMs: CONTROL_ASK_TIMEOUT_MS,
-      start: (page) =>
-        page.evaluate(() => {
-          window.toto
-            .ask({
-              id: `ex-suite-control-${Date.now()}`,
-              mode: 'suggest',
-              prompt: '',
-              transcript: 'THEM: hello there',
-              history: []
-            })
-            .catch(() => undefined)
-        })
-    }
-  ]
-  const localAudit = () => {
-    const records = readAudit(profile).slice(auditFrom)
-    const count = (event) => records.filter((record) => record?.event === event).length
-    return {
-      localRuntimeStart: count('local.runtime.start'),
-      localRuntimeMissing: count('local.runtime.missing'),
-      hostFloorOverride: count('local.host-floor-override')
-    }
-  }
-  for (const path of paths) {
-    const startedAt = Date.now()
-    const attached = await withTotoPage(port, 30_000, (page) => path.start(page).catch(() => undefined))
-    if (!attached.reached) {
-      refused.push(`${path.name} (bridge unreachable)`)
-      continue
-    }
-    if (await waitFor(running, path.timeoutMs, 500)) {
-      return {
-        status: 'PASS',
-        path: path.name,
-        refused,
-        censusMeaningful: true,
-        alreadyRunning,
-        llamaObservedMs: Date.now() - startedAt,
-        memory,
-        audit: localAudit()
-      }
-    }
-    refused.push(path.name)
-  }
-  return blockedControl(refused, { alreadyRunning, memory, audit: localAudit() })
-}
-
 const EXITED_EARLY = 'the app exited before it was quit'
 
-async function runLaunch({ boot, last, executable, installRoot, profile, meetingsFolder, meetingsReal }) {
+async function runLaunch({ boot, executable, installRoot, profile, meetingsFolder, meetingsReal }) {
   const port = await freeLoopbackPort()
   const auditFrom = readAudit(profile).length
   const spawnedAt = Date.now()
@@ -664,16 +579,7 @@ async function runLaunch({ boot, last, executable, installRoot, profile, meeting
   }
   sample()
   const timer = setInterval(sample, SAMPLE_INTERVAL_MS)
-  const result = {
-    boot,
-    readyMs: null,
-    durationMs: null,
-    settleMs: null,
-    census: null,
-    audit: null,
-    quit: null,
-    control: null
-  }
+  const result = { boot, readyMs: null, durationMs: null, settleMs: null, census: null, audit: null, quit: null }
   // The same object the finally block completes (census, audit), so an early return still reports both.
   const fail = (failure) => Object.assign(result, { failure })
   const bootRecords = () => readAudit(profile).slice(auditFrom)
@@ -729,7 +635,6 @@ async function runLaunch({ boot, last, executable, installRoot, profile, meeting
     if (exit.settled) return fail(EXITED_EARLY)
 
     stopCensus()
-    if (last) result.control = await positiveControl({ port, mainPid: child.pid, installRoot, profile, auditFrom })
     result.durationMs = Date.now() - spawnedAt
     result.quit = await quitCleanly({ port, child, exit, installRoot })
     return result
@@ -754,7 +659,6 @@ async function runPackaged({ appPath, reportPath, launches }) {
     boots: [],
     ledger: null,
     scheduler: null,
-    control: null,
     failures: [],
     preconditions: [],
     result: 'PRECONDITION',
@@ -782,19 +686,7 @@ async function runPackaged({ appPath, reportPath, launches }) {
     report.host = hostMemory()
     const snapshots = []
     for (let boot = 1; boot <= launches; boot++) {
-      const launch = await runLaunch({
-        boot,
-        last: boot === launches,
-        executable,
-        installRoot,
-        profile,
-        meetingsFolder,
-        meetingsReal
-      })
-      if (launch.control) {
-        report.control = launch.control
-        delete launch.control
-      }
+      const launch = await runLaunch({ boot, executable, installRoot, profile, meetingsFolder, meetingsReal })
       report.boots.push(launch)
       snapshots.push(readLedger(meetingsFolder))
       console.log(
@@ -809,12 +701,10 @@ async function runPackaged({ appPath, reportPath, launches }) {
     report.scheduler = { scans: scheduler.scans }
     report.failures = [...boots.failures, ...ledger.failures, ...scheduler.failures]
     report.preconditions = boots.preconditions
-    if (!report.control) report.control = blockedControl([], { note: 'The run ended before the control ran.' })
   } catch (error) {
     // A harness error is a FAIL, recorded by class only: its message can carry a path.
     if (error instanceof Precondition) report.preconditions.push(error.message)
     else report.failures.push(`harness error (${error?.name ?? 'Error'})`)
-    report.control ??= blockedControl([], { note: 'The run ended before the control ran.' })
   } finally {
     Object.assign(report, verdict(report))
     write()
@@ -834,7 +724,6 @@ async function main() {
   const report = await runPackaged(args)
   if (report.exitCode !== 0) {
     const reasons = [...report.failures, ...report.preconditions]
-    if (report.control?.status !== 'PASS') reasons.push(`positive control ${report.control?.status}`)
     console.error(`[ex-suite] ${report.result}: ${reasons.join('; ')}`)
   }
   return report.exitCode

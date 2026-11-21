@@ -1061,11 +1061,11 @@ describe('resource census GitHub Actions lane', () => {
     expect(workflow).toContain('resource-census-profile.json')
     expect(workflow).toContain('settled-idle')
     expect(workflow).toContain('--seconds 300')
-    expect(workflow).toContain('node scripts/prove-local-ttft.mjs')
+    expect(workflow).not.toContain('prove-local-ttft')
     expect(workflow).toContain('actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2')
   })
 
-  it('reads the profile manifest from the path profile.mjs prints and never gates the census on the TTFT proof', () => {
+  it('reads the profile manifest from the path profile.mjs prints and runs no TTFT proof step', () => {
     expect(workflow.match(/sed -n 's\/\^\\\[census-profile\\\] manifest \/\/p'/g)).toHaveLength(5)
     expect(workflow).not.toContain('cp "$RUNNER_TEMP/metis-census-profile/resource-census-profile.json"')
     const representativeRun = workflow.slice(
@@ -1073,11 +1073,7 @@ describe('resource census GitHub Actions lane', () => {
       workflow.indexOf('METIS_QA_PROFILE="$RUNNER_TEMP/metis-census-trace-profile"')
     )
     expect(representativeRun).not.toContain('--trace-scenario')
-    const ttftStep = workflow.slice(
-      workflow.indexOf('- name: Record local TTFT proof'),
-      workflow.indexOf('- name: Measure hosted census states')
-    )
-    expect(ttftStep).toContain('continue-on-error: true')
+    expect(workflow).not.toContain('Record local TTFT proof')
     expect(workflow.slice(workflow.indexOf('- name: Measure hosted census states'))).not.toMatch(
       /^\s+if:\s.*(success|failure)/m
     )

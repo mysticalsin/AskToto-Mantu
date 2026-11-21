@@ -103,8 +103,6 @@ if (requestedTargets.includes('win') && verifyWindowsSignature && !process.env.W
 if (existsSync(outDir)) rmSync(outDir, { recursive: true, force: true })
 
 run('node', ['scripts/check-no-dynamic-import.mjs'])
-run('node', ['scripts/embed-cloudflare-key.mjs'])
-run('node', ['scripts/check-cloudflare-key-valid.mjs'])
 run('node', ['scripts/embed-operator-enroll-token.mjs'])
 if (requestedTargets.includes('mac')) run('node', ['scripts/check-xcode-tools.mjs'])
 for (const target of requestedTargets) {
@@ -119,8 +117,6 @@ for (const target of requestedTargets) {
   }
 }
 if (requestedTargets.includes('mac')) run('node', ['scripts/provision-electron-dist.mjs'])
-for (const target of requestedTargets) run('node', ['scripts/fetch-llama-server.mjs', target])
-for (const target of requestedTargets) run('node', ['scripts/check-llama-sidecar.mjs', target])
 for (const target of requestedTargets) run('node', ['scripts/fetch-managed-node.mjs', target])
 // metis-mac-helper Swift sidecar — must exist before a mac package or electron-builder only WARNS about
 // the missing extraResources dir and ships a silently degraded app (no Vision OCR, no frontmost watcher).
@@ -128,8 +124,6 @@ if (requestedTargets.includes('mac')) {
   run('node', ['scripts/build-mac-helper.mjs'])
   run('node', ['scripts/check-mac-helper.mjs', 'mac'])
 }
-run('node', ['scripts/fetch-local-model.mjs'])
-run('node', ['scripts/check-local-model.mjs'])
 run('node', ['scripts/fetch-speaker-model.mjs'])
 run('node', ['scripts/fetch-models.mjs'])
 run('npm', ['run', 'build:intelligence'])

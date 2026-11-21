@@ -95,13 +95,11 @@ export function leanReleasePlan({ target, arch, qaIdentity = false, hostArch = p
       ]
 
   const steps = [
-    node('Embed the Cloudflare key (when authorised)', 'scripts/embed-cloudflare-key.mjs'),
     node(
       'Embed the Operator enrolment blob (when a token is provided)',
       'scripts/embed-operator-enroll-token.mjs',
       qaIdentity ? ['--qa'] : []
     ),
-    node('Validate the embedded Cloudflare key', 'scripts/check-cloudflare-key-valid.mjs'),
     ...(mac
       ? [
           node('Check the reviewed FFmpeg decoder', 'scripts/check-ffmpeg-sidecar.mjs', ['mac', arch]),

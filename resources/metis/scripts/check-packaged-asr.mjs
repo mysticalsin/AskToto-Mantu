@@ -2,7 +2,7 @@
 /**
  * Release-gate proof that the PACKAGED app can decode real audio through its real on-device ASR
  * engines — Whisper/transformers and Parakeet/sherpa, each with its bundled model. Other ASR checks
- * (check-sherpa-platform, check-local-model) inspects FILES — the right binary is present for the
+ * (check-sherpa-platform) inspects FILES — the right binary is present for the
  * right arch, the right model files exist on disk — but none of them actually decode audio through
  * the native addon inside a packaged Electron process. That gap is exactly the shape of the 1.2.0 DOA
  * class of failure: everything present, nothing proven to run together.

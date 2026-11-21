@@ -9,7 +9,6 @@ import {
   QUIET_PERIOD_MS,
   STATE_FILES,
   UNACKED_SLUG,
-  blockedControl,
   bootAudit,
   bootVerdict,
   censusStep,
@@ -255,7 +254,7 @@ describe('the llama-server census', () => {
     expect(census).toMatchObject({ mainSeen: true, firstLlamaStartMs: 90_000, maxGapMs: 1_000 })
     const result = bootVerdict([{ boot: 1, census, audit: bootAudit([], bootMs), quit: { outcome: 'clean' } }])
     expect(result.failures).toEqual(['boot 1: llama-server started 90 s after boot'])
-    expect(verdict({ ...result, control: { status: 'PASS' } })).toEqual({ result: 'FAIL', exitCode: 1 })
+    expect(verdict(result)).toEqual({ result: 'FAIL', exitCode: 1 })
   })
 
   it('passes a boot whose only llama-server starts after the quiet period', () => {
@@ -352,24 +351,20 @@ describe('schedulerVerdict', () => {
   })
 })
 
-describe('verdict and the positive control', () => {
-  it('is PRECONDITION (exit 2), never PASS, when no app path started the model', () => {
-    const control = blockedControl(['window.toto.ask (suggest, local route)'])
-    expect(control).toMatchObject({ status: 'BLOCKED_EXTERNAL', censusMeaningful: false })
-    expect(control.note).toMatch(/120-s census could not be shown to be meaningful/)
-    expect(verdict({ failures: [], preconditions: [], control })).toEqual({ result: 'PRECONDITION', exitCode: 2 })
-    expect(verdict({ failures: [], preconditions: [], control: null })).toEqual({ result: 'PRECONDITION', exitCode: 2 })
+describe('verdict', () => {
+  it('is PASS with no failure and no precondition, and needs no model-start control', () => {
+    expect(verdict({ failures: [], preconditions: [] })).toEqual({ result: 'PASS', exitCode: 0 })
   })
 
-  it('is PASS only with no failure, no precondition and a control that observed llama-server', () => {
-    const control = { status: 'PASS', path: 'window.toto.ask (suggest, local route)' }
-    expect(verdict({ failures: [], preconditions: [], control })).toEqual({ result: 'PASS', exitCode: 0 })
-    expect(
-      verdict({ failures: [], preconditions: ['boot 1: the census never saw the main process'], control })
-    ).toEqual({ result: 'PRECONDITION', exitCode: 2 })
-    expect(
-      verdict({ failures: ['boot 1: the exhausted record changed'], preconditions: [], control: blockedControl([]) })
-    ).toEqual({ result: 'FAIL', exitCode: 1 })
+  it('is PRECONDITION (exit 2) on a precondition and FAIL (exit 1) on a failure', () => {
+    expect(verdict({ failures: [], preconditions: ['boot 1: the census never saw the main process'] })).toEqual({
+      result: 'PRECONDITION',
+      exitCode: 2
+    })
+    expect(verdict({ failures: ['boot 1: the exhausted record changed'], preconditions: [] })).toEqual({
+      result: 'FAIL',
+      exitCode: 1
+    })
   })
 
   it('keeps the report content-free: state names and counts, never a source file name', () => {
@@ -377,8 +372,7 @@ describe('verdict and the positive control', () => {
       ledger: ledgerVerdict(seeded(), [
         { index: indexAfter({ ...unackedOk, ...eligibleOk }), extractionSha256: 'a'.repeat(64) }
       ]),
-      boots: bootVerdict([{ boot: 1, census: initialCensus(NOW), audit: null, quit: { outcome: 'clean' } }]),
-      control: blockedControl(['window.toto.ask (suggest, local route)'])
+      boots: bootVerdict([{ boot: 1, census: initialCensus(NOW), audit: null, quit: { outcome: 'clean' } }])
     })
     for (const file of [...Object.values(STATE_FILES), UNACKED_SLUG]) expect(report).not.toContain(file)
   })
@@ -417,7 +411,7 @@ describe('command line', () => {
   })
 
   it('bounds the whole packaged run so a job timeout can cover it', () => {
-    // 3 launches of at least 130 s each, plus boot, settle, quit and the control, stay under 20 minutes.
+    // 3 launches of at least 130 s each, plus boot, settle, and quit, stay under 20 minutes.
     expect(worstCaseRunMs(3)).toBeGreaterThanOrEqual(3 * 130_000)
     expect(worstCaseRunMs(3)).toBeLessThan(20 * 60_000)
   })

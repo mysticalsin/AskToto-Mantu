@@ -344,7 +344,7 @@ Capture / ASR still never call `denyIfLimited`. Overflow on the live path is `ta
 | Admin bearer in `localStorage` | `POST/GET/DELETE /admin/session` sets `metis_admin_session` httpOnly, SameSite=strict, Secure on HTTPS, 12h. `requireAdmin` accepts cookie **or** Bearer. Admin UI uses `credentials: 'same-origin'` only | `license-server/server.test.mjs` |
 | Worker limiter per-isolate | Best-effort Cache API (`caches.default`) with in-memory fallback; injectable cache for Node tests | `cloudflare-proxy/src/index.test.ts` |
 | Raw IPs in attack logs | License-server stderr uses `ip_hash=` (SHA-256 prefix). No tokens / serials / keys | `license-server/server.test.mjs` |
-| asar-embedded product keys | Still residual, not a FAIL. One-command rotation: `npm run rotate:embedded-keys` | `scripts/rotate-embedded-keys.test.ts`, `docs/security/EMBEDDED-KEY-ROTATION.md` |
+| asar-embedded product keys | Residual only for installers that already shipped; new packages embed no key and the gate refuses one. Revocation is an operator action on the Worker | `scripts/check-embedded-cloudflare-key.test.ts`, `docs/security/EMBEDDED-KEY-ROTATION.md` |
 
 Packaged DevTools remain off (`devEnv` returns undefined when packaged). No change to overlay / onboarding / identity / Intelligence / latency / ASR engines.
 
@@ -355,7 +355,7 @@ Packaged DevTools remain off (`devEnv` returns undefined when packaged). No chan
 | # | Control | Status |
 |---|---|---|
 | 1 | Rate limiting | **Present** — license `/activate` `/heartbeat` `/deactivate`; Worker per-key + unauth-IP (memory + Cache API); desktop outbound `denyIfLimited`; live path `takeHotPath` (non-blocking). Residual: license limiter is in-process (single Fly instance). Worker cache is colo-local, not a global store. |
-| 2 | Secrets server-side only | **Present** — residual: disclosed, revocable asar-embedded product keys. Rotation is `npm run rotate:embedded-keys`. Not operator live secrets. |
+| 2 | Secrets server-side only | **Present** — residual: disclosed, revocable asar-embedded product keys. New packages embed no key; revoking a shipped one is an operator action (`docs/security/EMBEDDED-KEY-ROTATION.md`). Not operator live secrets. |
 | 3 | RLS / local access control | **N/A** |
 | 4 | Env files not committed | **Present** |
 | 5 | Input validation | **Present** — Zod + `safeMeetingBasename` + MCP scheme/SSRF + Shiki allow-list. Residual: sanitizer is Shiki-shaped, not a general HTML rewriter. No SQL exists. |

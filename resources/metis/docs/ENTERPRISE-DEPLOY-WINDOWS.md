@@ -6,12 +6,10 @@ MQA-068: `LICENSE_ENFORCEMENT = false` and `LICENSE_UI_ENABLED = false`; the dev
 
 ## Local-model source inputs
 
-The Qwen3.5 0.8B default is bundled with its GGUF/projector pair (763,759,712 bytes).
-Optional Qwen3.5 4B requires explicit selection and a first-use download (3,584,533,344 bytes)
-into the profile. Local AI is off by default and existing selections are preserved; hardware capacity
-does not automatically select a larger model. Model downloads use commit-pinned upstream revisions
-and byte-size/SHA-256 checks to validate the payload. The compact default is available offline on supported hardware; optional
-4B offline use requires pre-placing verified files. A corrupt packaged default requires installer repair.
+Local AI is removed from the product. The installer carries no language model, no model runtime and no model
+licence payload, and no model is downloaded into the profile. Speech recognition (Parakeet, Whisper, ONNX Runtime)
+and FFmpeg remain installer-owned assets. Release checks fail a package that contains a `llama/`, `local-llm/` or
+`local-ai/` tree or any `.gguf` file.
 These source contracts do not qualify any historical release bytes or rewritten source.
 
 Verify installation, existing-profile encrypted data preservation, recovery, rollback and lifecycle behavior on supported hardware. Signing status and unsigned manual installation are distinct acceptance tracks.

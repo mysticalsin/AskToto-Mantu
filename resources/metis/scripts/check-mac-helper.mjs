@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Guard: the metis-mac-helper sidecar must exist (and be executable) before a mac package is built —
 // a mac build without it silently ships a degraded product (no event-driven screen context, no Vision
-// OCR). Mirrors check-llama-sidecar.mjs: loud exit 1 with the fix, no partial pass.
+// OCR). Loud exit 1 with the fix, no partial pass.
 // Usage: node scripts/check-mac-helper.mjs <mac|win>   (win exits 0 — the helper is mac-only)
 import { accessSync, constants, existsSync } from 'node:fs'
 import { execFileSync, spawnSync } from 'node:child_process'

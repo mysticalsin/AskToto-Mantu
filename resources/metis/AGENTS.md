@@ -96,7 +96,7 @@ npx tsc --noEmit -p tsconfig.tests.json
 gh run view
 ```
 
-Never run `dist*`, `release*`, `installers*`, `deploy:operator`, `migrate:operator` or `embed-cloudflare-key`
+Never run `dist*`, `release*`, `installers*`, `deploy:operator` or `migrate:operator`
 scripts unless the ticket explicitly authorizes it: they embed keys, sign binaries, deploy or migrate.
 Pushing a `v*` tag triggers the public release pipeline — never push tags.
 

@@ -57,6 +57,16 @@ describe('MQA-302 local installer verification parity', () => {
     expect(commands).toContain('node scripts/check-embedded-operator-enroll.mjs fixture-installers')
     expect(commands.indexOf('node scripts/embed-operator-enroll-token.mjs')).toBeGreaterThanOrEqual(0)
     expect(commands.indexOf('node scripts/embed-operator-enroll-token.mjs')).toBeLessThan(pack)
+    for (const removed of [
+      'fetch-llama-server',
+      'check-llama-sidecar',
+      'fetch-local-model',
+      'check-local-model',
+      'embed-cloudflare-key',
+      'check-cloudflare-key-valid'
+    ]) {
+      expect(commands.join('\n')).not.toContain(removed)
+    }
   })
 
   it('launches and transcribes through the actual Windows output before reporting success', async () => {
