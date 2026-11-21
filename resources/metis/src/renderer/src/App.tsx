@@ -2845,8 +2845,8 @@ export function App(): JSX.Element {
   }, [listen.listening, listen.paused, listen.resume, listen.pause])
   const onSetMode = useCallback((m: ConversationMode) => void patch({ mode: m }), [patch])
   const onToggleThinking = useCallback(() => {
-    void patch({ thinkingMode: settings?.thinkingMode === 'always' ? 'auto' : 'always' })
-  }, [patch, settings?.thinkingMode])
+    void patch({ extraHardThinking: settings?.extraHardThinking === true ? false : true })
+  }, [patch, settings?.extraHardThinking])
   // History/Settings toggle open↔closed on repeat clicks. setView is a startTransition (required to
   // avoid #426 — see its definition above), so a genuinely rapid double-click can fire both toggles
   // before the first even commits: open, then immediately close, netting a visible no-op — "History
@@ -4265,7 +4265,7 @@ export function App(): JSX.Element {
                   onNewMeeting={newMeeting}
                   customModes={settings?.customModes}
                   canPrewarm={!!settings?.visionAvailable && (settings?.screenAsk ?? true)}
-                  thinkingOn={settings?.thinkingMode === 'always'}
+                  thinkingOn={settings?.extraHardThinking === true}
                   onToggleThinking={onToggleThinking}
                   onSpotlightRef={spotlightRef}
                   spotlightReady={isSpotlightRefReady(

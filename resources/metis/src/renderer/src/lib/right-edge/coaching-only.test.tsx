@@ -174,9 +174,11 @@ describe('Coach settings and onboarding', () => {
     expect(html).toContain('Auto-answer')
     expect(html).toContain('Instant suggestions')
     expect(html).toContain('Quiet mode')
+    expect(html).toContain('Extra hard thinking')
     expect(html).toContain('Cloud coach')
-    expect(html).toContain('@cf/meta/llama-4-scout-17b-16e-instruct')
+    expect(html).toContain('claude-haiku-4-5-20251001')
     expect(html).not.toMatch(/claude-opus/i)
+    expect(html).not.toMatch(/parakeet|whisper/i)
   })
 
   it('onboarding explains the coach and does not render a right-side option', () => {

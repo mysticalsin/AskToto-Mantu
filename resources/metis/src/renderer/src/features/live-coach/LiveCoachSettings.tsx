@@ -1,29 +1,16 @@
 import { useId } from 'react'
 import { MessageSquare } from 'lucide-react'
 import type { PublicSettings } from '@shared/ipc'
-import { PROVIDERS, applyInteractiveGuardrail, resolveModelTier } from '@shared/providers'
-import { routeTier } from '@shared/routing'
+import { interactiveSurfaceModel } from '@shared/interactive-surface-model'
 import { ctl } from '../../ui/ctl'
 import { ManagedChip } from '../../ui/ManagedChip'
 import { ToggleRow } from '../../ui/Toggle'
 import { registerCoachSettings, type CoachSettingsProps } from '../settings/coach-settings-slot'
 
-/** The model the live coach actually calls. Suggest stays on the fast tier, never Opus. */
+/** The model the live coach and the top bar share. Haiku, or Sonnet when extra hard thinking is on. */
 export function cloudCoachModel(settings: PublicSettings): string {
-  const tier = routeTier({ mode: 'suggest' }, settings.thinkingMode)
-  const guarded = applyInteractiveGuardrail(
-    settings.provider,
-    tier,
-    resolveModelTier(
-      settings.provider,
-      settings.providerModels,
-      settings.providerModelsThinking,
-      tier,
-      settings.providerModelsDeep
-    )
-  )
-  if (/opus/i.test(guarded)) return PROVIDERS[settings.provider].fastModel ?? ''
-  return guarded
+  const picked = interactiveSurfaceModel(settings.extraHardThinking)
+  return picked.ok ? picked.model : picked.error
 }
 
 export function LiveCoachSettings({ settings, patch }: CoachSettingsProps): JSX.Element {
@@ -31,6 +18,13 @@ export function LiveCoachSettings({ settings, patch }: CoachSettingsProps): JSX.
   const quietHelpId = useId()
   return (
     <div className="flex flex-col gap-2">
+      <ToggleRow
+        label="Extra hard thinking"
+        desc="Uses Sonnet for the coach and top bar. Slower, deeper answers."
+        on={settings.extraHardThinking}
+        onChange={(v) => patch({ extraHardThinking: v })}
+        disabled={settings.managedKeys.includes('extraHardThinking')}
+      />
       <ToggleRow
         label="Auto-answer"
         desc="Draft a reply the moment they ask a question."
@@ -86,7 +80,7 @@ export function LiveCoachSettings({ settings, patch }: CoachSettingsProps): JSX.
       </label>
       <p className="m-0 px-1 text-[13px] text-[color:var(--cl-foreground)]">Cloud coach</p>
       <p className="m-0 px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">
-        {PROVIDERS[settings.provider].label} · {cloudCoachModel(settings)}
+        Anthropic · {cloudCoachModel(settings)}
       </p>
     </div>
   )

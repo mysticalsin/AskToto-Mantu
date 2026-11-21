@@ -76,7 +76,12 @@ describe('legacy parity: the router changes nothing for an ordinary ask', () => 
     local.primary.mockReturnValue(true)
     const req = ask({ mode })
     const { plan, counts } = run({ req })
-    expect(plan).toEqual({ tier: routeTier(req, 'auto'), localPrimaryEligible: true, unavailable: null })
+    expect(plan).toEqual({
+      tier: routeTier(req, 'auto'),
+      localPrimaryEligible: true,
+      unavailable: null,
+      lockedModel: null
+    })
     expect(counts).toEqual([])
   })
 
@@ -88,6 +93,37 @@ describe('legacy parity: the router changes nothing for an ordinary ask', () => 
       'base',
       null
     )
+  })
+})
+
+describe('coach and top bar share one model', () => {
+  const hard = 'Explain why we should rewrite the architecture and compare the trade-offs in detail'
+
+  it('stays on Haiku when extra hard thinking is off, even if the question is hard', () => {
+    const answer = run({
+      req: ask({ mode: 'answer', prompt: hard }),
+      settings: settings({ thinkingMode: 'always', extraHardThinking: false })
+    })
+    const coach = run({
+      req: ask({ mode: 'suggest', prompt: hard }),
+      settings: settings({ thinkingMode: 'always', extraHardThinking: false })
+    })
+    expect(answer.plan.lockedModel).toBe('claude-haiku-4-5-20251001')
+    expect(coach.plan.lockedModel).toBe('claude-haiku-4-5-20251001')
+    expect(answer.plan.unavailable).toBeNull()
+  })
+
+  it('uses Sonnet for both surfaces when extra hard thinking is on', () => {
+    const answer = run({
+      req: ask({ mode: 'answer', prompt: hard }),
+      settings: settings({ thinkingMode: 'always', extraHardThinking: true })
+    })
+    const coach = run({
+      req: ask({ mode: 'vision', prompt: hard }),
+      settings: settings({ extraHardThinking: true })
+    })
+    expect(answer.plan.lockedModel).toBe('claude-sonnet-4-6')
+    expect(coach.plan.lockedModel).toBe('claude-sonnet-4-6')
   })
 })
 

@@ -11,6 +11,7 @@
  */
 import { CLI_PROVIDER_IDS } from '@shared/ask-routing'
 import { askCapabilityOf, routeCapability, type CostClass } from '@shared/capability-router'
+import { interactiveSurfaceModel } from '@shared/interactive-surface-model'
 import type { AskStart, Settings } from '@shared/ipc'
 import type { ModelPolicyDocument } from '@shared/model-policy'
 import type { ModelTier } from '@shared/providers'
@@ -44,6 +45,8 @@ export interface AskPlan {
   localPrimaryEligible: boolean
   /** Why the request must not run, in words for the user; null when it may. */
   unavailable: string | null
+  /** Coach and top bar: Haiku or Sonnet. Null for recap, summary, and other modes. */
+  lockedModel: string | null
 }
 
 /** An organisation list that names the on-device model and nothing else is local-only. */
@@ -53,13 +56,23 @@ export function isLocalOnlyOrg(orgAllowed: readonly string[] | null): boolean {
 
 export function planAsk(input: AskPlanInput): AskPlan {
   const { req, settings: s, allowed } = input
+  const coachLock = req.mode === 'suggest' ? interactiveSurfaceModel(s.extraHardThinking === true) : null
+  const barLock =
+    req.mode === 'answer' || req.mode === 'vision' ? interactiveSurfaceModel(s.extraHardThinking === true) : null
+  const surface = coachLock ?? barLock
+  const lockedModel = surface?.ok === true ? surface.model : null
+  const lockedError = surface && surface.ok === false ? surface.error : null
   const requestedTier = routeTier(req, s.thinkingMode)
   const capability = askCapabilityOf(req)
+  if (lockedError) {
+    return { tier: requestedTier, localPrimaryEligible: false, unavailable: lockedError, lockedModel: null }
+  }
   if (!capability) {
     return {
       tier: requestedTier,
       localPrimaryEligible: localPrimaryEligibleFor(req, s, requestedTier, allowed),
-      unavailable: null
+      unavailable: null,
+      lockedModel
     }
   }
   const costCeiling: CostClass | null = s.thinkingMode === 'never' ? 'low' : null
@@ -84,8 +97,8 @@ export function planAsk(input: AskPlanInput): AskPlan {
   }
   if (decision.kind === 'unavailable') {
     count('router_unavailable')
-    return { tier: requestedTier, localPrimaryEligible: false, unavailable: decision.message }
+    return { tier: requestedTier, localPrimaryEligible: false, unavailable: decision.message, lockedModel: null }
   }
   count(decision.localFirst ? 'router_local_first' : 'router_cloud_first')
-  return { tier: decision.tier, localPrimaryEligible: decision.localFirst, unavailable: null }
+  return { tier: decision.tier, localPrimaryEligible: decision.localFirst, unavailable: null, lockedModel }
 }

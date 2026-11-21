@@ -7572,6 +7572,7 @@ function registerIpc(): void {
       // Dust) can't answer. Pure (no side effect) so the retry gate can cheaply ask "is there anywhere to
       // fall over to?" before deciding how long to keep retrying a dead primary.
       const pickFailover = (tried: ProviderId[], preferFree = false): ProviderId | null => {
+        if (route.lockedModel) return null
         // A request pinned to a specific Dust agent (Spotlight Ref) has NO valid failover target — no other
         // provider hosts that managed agent, so falling over would silently answer from the active generic
         // provider (e.g. Kimi) with a reply that never touched the agent. Returning null here suppresses
@@ -7700,6 +7701,7 @@ function registerIpc(): void {
       // `race`, when present, is forwarded unchanged — a hedged leg's own failover cascade stays part of the
       // SAME leg (see AttemptRace's doc comment on attempt() below).
       const failover = (tried: ProviderId[], preferFree = false, race?: AttemptRace): boolean => {
+        if (route.lockedModel) return false
         const next = pickFailover(tried, preferFree)
         if (!next) return false
         // Wave 2 — record the hop for the one-shot UI chip (docs/PROVIDER-ROUTING-POLICY.md). Only fire
@@ -7789,24 +7791,25 @@ function registerIpc(): void {
         // Métis Local's "model" is the local-models.ts manifest id the sidecar loads — settings.localLlm.
         // modelId, NOT the generic per-provider tier resolution (which would otherwise fall back to
         // PROVIDERS.local.fastModel regardless of the installer-owned model selected in settings).
-        let model =
-          provider === 'local'
+        let model = route.lockedModel
+          ? route.lockedModel
+          : provider === 'local'
             ? s.localLlm.modelId
             : req.agentOverride && provider === 'dust'
               ? req.agentOverride
               : resolveModelTier(provider, s.providerModels, s.providerModelsThinking, tier, s.providerModelsDeep)
-        if (viaOperator && provider === 'cloudflare') {
+        if (!route.lockedModel && viaOperator && provider === 'cloudflare') {
           model = portalFundedCloudflareModel(tier)
         }
-        if (viaOperator && req.image) model = operatorVisionModel(provider, model) ?? model
+        if (!route.lockedModel && viaOperator && req.image) model = operatorVisionModel(provider, model) ?? model
         // Guardrail (per Tony): CLI is Sonnet-only, Anthropic base/think are pinned to Haiku/Sonnet — both
         // regardless of what routeTier or a user's providerModels override picked. Opus stays reachable only
         // through the Graph pipeline (brain/ingest.ts, graphify.ts), which never calls this function.
-        model = applyInteractiveGuardrail(provider, tier, model)
+        if (!route.lockedModel) model = applyInteractiveGuardrail(provider, tier, model)
         // M2-0412: once the guardrail's own hard pins are applied, let the fleet policy pin the final
         // model for a provider it governs (cloud API providers only — CLI kind and 'local' pass through
         // unchanged, see narrowAllowedForCapability above for why).
-        if (def.kind !== 'cli' && provider !== 'local') {
+        if (!route.lockedModel && def.kind !== 'cli' && provider !== 'local') {
           model = resolveManagedModel(s, 'askChat', provider, model)
         }
         // Dust interactive speed pin: think/deep Dust AGENTS run server-side orchestration before their
@@ -7814,6 +7817,7 @@ function registerIpc(): void {
         // Interactive asks (chat/vision/suggest) always use the base agent; recaps, summaries, background
         // jobs, and explicit agentOverride (Spotlight Ref) keep the think/deep agents where depth > speed.
         if (
+          !route.lockedModel &&
           provider === 'dust' &&
           !req.agentOverride &&
           (req.mode === 'answer' || req.mode === 'vision' || req.mode === 'suggest')
@@ -8325,13 +8329,9 @@ function registerIpc(): void {
       // evaluates localPrimaryEligibleFor (routingMode-aware) at the tier the request really runs at.
       const localPrimaryEligible = route.localPrimaryEligible
       const localVisionRequired = localVisionPrivacyRequired(req, s)
-      const primary = pickPrimaryProvider(
-        req.providerOverride,
-        localPrimaryEligible,
-        cliPrimary,
-        routedActive,
-        localVisionRequired
-      )
+      const primary = route.lockedModel
+        ? 'anthropic'
+        : pickPrimaryProvider(req.providerOverride, localPrimaryEligible, cliPrimary, routedActive, localVisionRequired)
       // MQA-003: when the primary's credentials were just rejected — OR its live budget is nearly spent
       // (resilience.budgetPreempt) — start at the next eligible provider instead of re-paying its round trip
       // on every ask (measured 6.5–9.3s wasted against a 15s live-suggest budget). It stays in `attempted` so
@@ -8346,6 +8346,7 @@ function registerIpc(): void {
       // (never a preempted-primary substitution) and to requests that could actually fail over at all
       // (a pinned Dust-agent ask has nothing valid to race against).
       const hedgeEligible =
+        !route.lockedModel &&
         s.resilience.hedge &&
         !skipDeadPrimary &&
         // MQA-147: never race a LOCAL primary. The hedge leg is a fresh dispatch, not a failover out of the
@@ -8361,14 +8362,6 @@ function registerIpc(): void {
         allowCrossProviderFailover(req)
       if (hedgeEligible) {
         const race = new HedgeRace()
-        // TRUE RACE (Tony's call): ANY cloud/CLI provider — Cloudflare or otherwise — and the on-device
-        // model start TOGETHER and
-        // the fastest answer wins. HEDGE_DELAY_MS exists to stop a merely-slow PAID primary being billed
-        // twice for one ask, but an on-device backup has no per-request cost and no quota, so that head
-        // start would be pure latency whenever the cloud turns out to be the slower of the two. Quality is
-        // preserved because HedgeRace declares the winner on FIRST TOKEN, not on start order — a healthy
-        // cloud provider that answers faster still wins and still serves its answer; local only takes the
-        // ask when it genuinely gets there first, which is the cloud-is-slow / cloud-is-down case.
         // This early pick decides the DELAY only: startHedgeLeg re-picks the provider at fire time against
         // the live primaryChain, so a primary that fails over in the meantime is still excluded correctly.
         const hedgeDelayMs =

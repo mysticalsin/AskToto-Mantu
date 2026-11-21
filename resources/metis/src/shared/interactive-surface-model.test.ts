@@ -82,6 +82,6 @@ describe('interactive surface model', () => {
     const index = readFileSync(join(__dirname, '../main/index.ts'), 'utf8')
     expect(index).not.toMatch(/interactiveSurfaceModel\(/)
     expect(index).toMatch(/if \(route\.lockedModel\) return false/)
-    expect(index).toMatch(/route\.lockedModel \? 'anthropic'/)
+    expect(index).toMatch(/route\.lockedModel\s*\?\s*'anthropic'/)
   })
 })
