@@ -12,6 +12,7 @@ import {
   shouldStopOnboardingMusicOnEvent,
   unlockOnboardingAudio
 } from './onboarding-music'
+import { setWindowUserVisible } from './ui-sound-gate'
 import { ONBOARDING_AUDIO_LOCK_EVENT } from '@shared/onboarding-audio'
 
 const experience = readFileSync(join(__dirname, '../components/OnboardingExperience.tsx'), 'utf8')
@@ -143,6 +144,7 @@ describe('closing onboarding hard-stops the Goldberg Aria', () => {
 
   it('after finish lock, music cannot play or restart', () => {
     vi.stubGlobal('Audio', FakeAudio)
+    setWindowUserVisible(true)
     const bed = createOnboardingMusicBed()
     bed.start()
     expect(bed.element.play).toHaveBeenCalledTimes(1)

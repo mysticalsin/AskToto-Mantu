@@ -7,6 +7,8 @@ type QuitLifecycleApp = {
   on(event: 'before-quit', listener: (event: BeforeQuitEvent) => void): unknown
   on(event: 'will-quit', listener: () => void): unknown
   quit(): void
+  /** Skips before-quit. Used when a handler would preventDefault forever. */
+  exit?(code?: number): void
   isReady(): boolean
   getPath(name: 'userData'): string
 }
@@ -15,13 +17,8 @@ type SpeechPackQuit = {
   beforeQuit(event: BeforeQuitEvent, quit: () => void, meetingFlushPending: boolean): void
 } | null
 
-/** Hard ceiling on how long quit waits for the renderer to flush a live meeting. The ack ends the wait early. */
+/** Flush wait. The hard stop is QUIT_DEADLINE_MS, which is the same 3000 as QUIT_BUDGET_MS. */
 export const QUIT_FLUSH_CEILING_MS = 2_000
-
-/**
- * Every before-quit deferral, including a pack shutdown that never resumes, must finish by this bound.
- * B1's QUIT_BUDGET_MS is this same 3000. The flush ceiling stays 2000.
- */
 export const QUIT_DEADLINE_MS = QUIT_BUDGET_MS
 export { QUIT_BUDGET_MS }
 
@@ -81,9 +78,11 @@ export function installAppQuitLifecycle(
         forcing = true
         deps.markQuitFlushDone()
         resolveQuitFlush = null
-        app.quit()
+        if (app.exit) app.exit(0)
+        else app.quit()
       }, QUIT_DEADLINE_MS)
     }
+    if (forcing) return
     if (!inputShutdownBegun) {
       inputShutdownBegun = true
       deps.beginInputShutdown()
