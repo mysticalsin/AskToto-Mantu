@@ -5,17 +5,26 @@ import { isOverlapSpeakerLabel, transcriptDisplayName } from '@shared/speaker-na
 import { SPEAKER_COPY } from './speaker-copy'
 import { SpeakerRenamePopover } from './SpeakerRenamePopover'
 
-/** Whether a line's speaker label can be renamed: a voice-derived or person name on a THEM line. Never the operator. */
-export function isRenamableSpeaker(
-  line: { speaker: string; name?: string; overlap?: boolean },
-  _youLabel?: string | null
-): boolean {
-  return line.speaker === 'them' && !!line.name?.trim() && !line.overlap && !isOverlapSpeakerLabel(line.name)
+/** Whether a line is the owner's own: a mic line with no name, or one that carries the onboarding name. */
+export function isOwnerLine(line: { speaker: string; name?: string }, youLabel?: string | null): boolean {
+  if (line.speaker !== 'you') return false
+  const name = line.name?.trim() ?? ''
+  if (!name || name === 'You') return true
+  const you = youLabel?.trim() ?? ''
+  if (!you) return false
+  if (name === you) return true
+  const head = you.split(' · ')[0]?.trim() ?? ''
+  return head.length > 0 && name === head
 }
 
-/** Whether a line is the owner's own: a mic line with no name, or one that carries the owner's name. */
-export function isOwnerLine(_line: { speaker: string; name?: string }, _youLabel?: string | null): boolean {
-  return false
+/** Whether a line's speaker label can be renamed: a named room voice, including one heard on the mic. */
+export function isRenamableSpeaker(
+  line: { speaker: string; name?: string; overlap?: boolean },
+  youLabel?: string | null
+): boolean {
+  if (line.overlap || isOverlapSpeakerLabel(line.name) || !line.name?.trim()) return false
+  if (line.speaker === 'them') return true
+  return line.speaker === 'you' && !isOwnerLine(line, youLabel)
 }
 
 /**
@@ -29,7 +38,7 @@ export function SpeakerChip({
   className,
   getScope,
   onRenamed,
-  onRelabel: _onRelabel
+  onRelabel
 }: {
   line: TranscriptLine
   youLabel?: string | null
@@ -43,7 +52,8 @@ export function SpeakerChip({
   const label = transcriptDisplayName(line, { youLabel })
   const button = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState<SpeakerScope | null>(null)
-  if (!getScope || !isRenamableSpeaker(line)) return <span className={className}>{label}</span>
+  const ownerLine = isOwnerLine(line, youLabel)
+  if (!getScope || (!ownerLine && !isRenamableSpeaker(line, youLabel))) return <span className={className}>{label}</span>
   const close = (): void => {
     setOpen(null)
     button.current?.focus()
@@ -53,15 +63,28 @@ export function SpeakerChip({
       <button
         ref={button}
         type="button"
-        title={SPEAKER_COPY.chipTooltip}
+        title={ownerLine ? SPEAKER_COPY.ownerChipTooltip : SPEAKER_COPY.chipTooltip}
         aria-haspopup="dialog"
         aria-expanded={open !== null}
-        onClick={() => setOpen(open ? null : getScope())}
+        onClick={() => {
+          const scope = getScope()
+          setOpen(open || !scope ? null : scope)
+        }}
         className={`${className ?? ''} no-drag focus-ring cursor-pointer rounded px-0.5 hover:bg-white/10 hover:text-[color:var(--color-ink)]`}
       >
         {label}
       </button>
-      {open && <SpeakerRenamePopover scope={open} from={line.name as string} onClose={close} onRenamed={onRenamed} />}
+      {open && (
+        <SpeakerRenamePopover
+          scope={open}
+          from={line.name?.trim() || label}
+          mic={line.speaker === 'you' && !ownerLine}
+          owner={ownerLine}
+          onClose={close}
+          onRenamed={onRenamed}
+          onRelabel={onRelabel}
+        />
+      )}
     </span>
   )
 }

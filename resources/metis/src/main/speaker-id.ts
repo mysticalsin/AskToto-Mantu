@@ -45,6 +45,17 @@ import {
 import { modelStamp } from './speaker-model-stamp'
 import { dominantSpeaker, labelConfidence, UNSURE, type SpeakerWindowAnalysis } from './speaker-turns'
 import { isEchoBleed, pickVoice, type PickedVoice } from './speaker-voice-pick'
+import { createMicOwnerTracker, type ActiveSystemVoice, type MicOwnerTracker, type OwnerChange } from './speaker-mic-owner'
+import {
+  MIC_ACTIVE_MS,
+  MIC_BLEED_THRESHOLD,
+  assignRoomVoice,
+  clusterLabelShown,
+  micSpeechMs,
+  micVerdictLabel,
+  rememberSystemVoice,
+  shownOwnerChange
+} from './speaker-mic-session'
 import {
   LIVE_MERGE_EVERY,
   LIVE_MERGE_THRESHOLD,
@@ -139,6 +150,9 @@ interface MicState extends MergeableSession {
 interface SpeakerSessionState extends RenamableSession {
   operatorBuffer: Float32Array[]
   mic: MicState
+  /** Loopback voices heard lately, so a microphone window of one of them is bleed. */
+  systemActive: ActiveSystemVoice[]
+  micOwner: MicOwnerTracker
   lastWindowAt: number
   /** Labelled THEM windows so far, for the live merge cadence. */
   windows: number
@@ -236,16 +250,28 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     return extractor
   }
 
-  const newSessionState = (clusterer: SpeakerClusterer = createSpeakerClusterer()): SpeakerSessionState => ({
-    clusterer,
-    clusterEmbeddings: new Map(),
-    merged: new Map(),
-    ...newRenameState(),
-    operatorBuffer: [],
-    mic: { clusterer: createSpeakerClusterer(), clusterEmbeddings: new Map(), merged: new Map(), weight: new Map() },
-    lastWindowAt: 0,
-    windows: 0
-  })
+  const newSessionState = (clusterer: SpeakerClusterer = createSpeakerClusterer()): SpeakerSessionState => {
+    const session: SpeakerSessionState = {
+      clusterer,
+      clusterEmbeddings: new Map(),
+      merged: new Map(),
+      ...newRenameState(),
+      operatorBuffer: [],
+      mic: { clusterer: createSpeakerClusterer(), clusterEmbeddings: new Map(), merged: new Map(), weight: new Map() },
+      systemActive: [],
+      micOwner: null as unknown as MicOwnerTracker,
+      lastWindowAt: 0,
+      windows: 0
+    }
+    session.micOwner = createMicOwnerTracker({
+      threshold: ID_THRESHOLD,
+      bleedThreshold: MIC_BLEED_THRESHOLD,
+      activeMs: MIC_ACTIVE_MS,
+      now,
+      roomLabel: (embedding) => assignRoomVoice(session, embedding, EMBED_BUFFER_K)
+    })
+    return session
+  }
   let legacySession = newSessionState(legacyClusterer)
   const sessions = new Map<string, SpeakerSessionState>()
   const snapshots = new Map<SpeakerEnrollmentSnapshot, EnrollmentSnapshotState>()
@@ -363,6 +389,8 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     session.mic.clusterEmbeddings.clear()
     session.mic.merged.clear()
     session.mic.weight.clear()
+    session.systemActive.length = 0
+    session.micOwner.reset()
     session.lastWindowAt = 0
     session.windows = 0
   }
@@ -385,7 +413,7 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
   /** The one way a voiceprint is learned: at the end of a meeting, with consent, from the confirmed owner voice only. */
   const learnOwner = (session: SpeakerSessionState): void => {
     if (!ownerVoiceConsented() || !stamp) return
-    const windows = soloOwnerWindows(session)
+    const windows = session.micOwner.ownerWindows() ?? soloOwnerWindows(session)
     const centroid = windows ? meanEmbedding(windows) : null
     if (!windows || !centroid) return
     const prior = store.load().owner
@@ -486,6 +514,7 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
         ? mergeSessionClusters(session, LIVE_MERGE_THRESHOLD, EMBED_BUFFER_K)
         : new Map<string, string>()
     const moves = carryNamesOver(session, absorbed) // a name the user gave an absorbed voice moves with it
+    rememberSystemVoice(session.systemActive, named.name, voice.embedding, t)
     const confidence = voice.forceLow
       ? 'low'
       : labelConfidence({
@@ -651,11 +680,36 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
       if (!validSessionKey(sessionKey)) return null
       const session = sessions.get(sessionKey)
       if (!session) return null
-      await observeInSession(session, () => sessions.get(sessionKey) === session, samples, owner)
-      return null
+      const isCurrent = (): boolean => sessions.get(sessionKey) === session
+      const ex = getExtractor()
+      if (!ex) return null
+      const epoch = policyEpoch
+      const embedding = await compute(ex, samples, owner)
+      await stampPending
+      if (!embedding || epoch !== policyEpoch || !isCurrent()) return null
+      let change: OwnerChange | null = null
+      session.micOwner.onOwnerFixed((next) => {
+        change = next
+      })
+      const speechMs = micSpeechMs(samples.length, SPEAKER_SAMPLE_RATE)
+      const verdict = session.micOwner.observe(embedding, speechMs, session.systemActive, ownerPrint())
+      if (!isCurrent()) return null
+      if (verdict.kind === 'owner') pushCapped(session.operatorBuffer, embedding)
+      const shown = change ? shownOwnerChange(session, change) : null
+      return micVerdictLabel(verdict, shown, speechMs, (label) => displayName(session, label))
     },
-    markSessionOwner: () => ({ ok: false, reason: 'unknown-speaker' }),
-    markSessionNotOwner: () => ({ ok: false, reason: 'unknown-speaker' }),
+    markSessionOwner: (sessionKey, label) => {
+      const session = keyed(sessionKey)
+      if (!session) return { ok: false, reason: 'unknown-speaker' }
+      const change = session.micOwner.setOwner(clusterLabelShown(session, label))
+      return change ? { ok: true, change: shownOwnerChange(session, change) } : { ok: false, reason: 'unknown-speaker' }
+    },
+    markSessionNotOwner: (sessionKey) => {
+      const session = keyed(sessionKey)
+      if (!session) return { ok: false, reason: 'unknown-speaker' }
+      const change = session.micOwner.notOwner()
+      return change ? { ok: true, change: shownOwnerChange(session, change) } : { ok: false, reason: 'unknown-speaker' }
+    },
     finalizeSessionByKey: (sessionKey) => {
       if (!validSessionKey(sessionKey)) return new Map()
       return sessions.get(sessionKey)?.clusterer.mergePass() ?? new Map()

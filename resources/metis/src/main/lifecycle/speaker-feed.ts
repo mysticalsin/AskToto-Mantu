@@ -6,6 +6,7 @@
 import type { PublicSettings } from '@shared/ipc'
 import { setSettings } from '../store'
 import type { SpeakerId, SpeakerLabel } from '../speaker-id-types'
+import { ownerChangeRelabel } from '../speaker-mic-owner'
 
 export interface SpeakerFeedDeps {
   getSettings(): { speakerId: { enabled: boolean } }
@@ -82,7 +83,12 @@ export async function labelMicAudio(samples: Float32Array, key: string | null): 
   if (!key || !speakerIdProcessingEnabled()) return null
   try {
     const label = await feed.speakerId().labelSessionMicWindow(key, samples, 'live')
-    return speakerIdProcessingEnabled() ? label : null
+    if (!label || !speakerIdProcessingEnabled()) return null
+    if (!label.ownerChange) return label
+    return {
+      ...label,
+      relabel: { ...label.relabel, ...ownerChangeRelabel(label.ownerChange, feed.ownerLabel()) }
+    }
   } catch (error) {
     feed.warn('operator observation failed', error)
     return null

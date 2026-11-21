@@ -5,6 +5,7 @@
  *
  * Audit events carry counts only, never a name. Suggestions are returned to the window and never written anywhere.
  */
+import { applyShownSpeakerRelabel, savedNotMeRelabel, savedThisIsMeRelabel } from '@shared/owner-line-relabel'
 import { splitUnsureSuffix, remapTranscriptSpeakerNames } from '@shared/speaker-names'
 import {
   validateSpeakerName,
@@ -21,6 +22,7 @@ import {
 } from '@shared/speaker-identity-ipc'
 import type { TranscriptLine } from '@shared/transcript-line'
 import type { SpeakerId } from '../../speaker-id-types'
+import { ownerChangeRelabel } from '../../speaker-mic-owner'
 import type { MeetingPrintsStore } from './meeting-prints'
 
 export interface SpeakerIdentityDeps {
@@ -107,9 +109,12 @@ export function createSpeakerIdentityService(deps: SpeakerIdentityDeps): Speaker
     if (!file) return { ok: false, reason: 'invalid' }
     let renamedLines = 0
     const written = await deps.updateTranscript(file, (lines) => {
-      const renamed = lines.map((line) =>
-        line.speaker === 'you' ? line : remapTranscriptSpeakerNames([line], { [from]: to })[0]
-      )
+      const owner = deps.ownerLabel()
+      const renamed = lines.map((line) => {
+        const shown = line.name?.trim() ?? ''
+        if (line.speaker === 'you' && (!shown || shown === owner || shown === 'You')) return line
+        return remapTranscriptSpeakerNames([line], { [from]: to })[0]
+      })
       renamedLines = renamed.filter((line, index) => line !== lines[index]).length
       return renamedLines === 0 ? null : renamed
     })
@@ -142,12 +147,60 @@ export function createSpeakerIdentityService(deps: SpeakerIdentityDeps): Speaker
       }
     },
 
-    async thisIsMe() {
-      return { ok: false, reason: 'unavailable' }
+    async thisIsMe(request) {
+      if (!deps.speakerEnabled()) return { ok: false, reason: 'unavailable' }
+      try {
+        if (request.scope.kind === 'live') {
+          const id = deps.existingSpeakerId()
+          if (!id) return { ok: false, reason: 'unknown-speaker' }
+          const outcome = id.markSessionOwner(`live:${request.scope.startedAt}`, request.label)
+          if (!outcome.ok) return { ok: false, reason: 'unknown-speaker' }
+          return { ok: true, relabel: ownerChangeRelabel(outcome.change, deps.ownerLabel()) }
+        }
+        const file = deps.safeMeetingBasename(request.scope.file)
+        if (!file) return { ok: false, reason: 'invalid' }
+        let relabel: Record<string, string> | null = null
+        const written = await deps.updateTranscript(file, (lines) => {
+          relabel = savedThisIsMeRelabel(lines, request.label, deps.ownerLabel())
+          if (!relabel) return null
+          const next = applyShownSpeakerRelabel(lines, relabel)
+          return next === lines ? null : next
+        })
+        if (!relabel) return { ok: false, reason: 'unknown-speaker' }
+        if (!written.ok) return { ok: false, reason: 'failed' }
+        await deps.afterTranscriptRewrite(file).catch(() => undefined)
+        return { ok: true, relabel }
+      } catch {
+        return { ok: false, reason: 'failed' }
+      }
     },
 
-    async notMe() {
-      return { ok: false, reason: 'unavailable' }
+    async notMe(request) {
+      if (!deps.speakerEnabled()) return { ok: false, reason: 'unavailable' }
+      try {
+        if (request.scope.kind === 'live') {
+          const id = deps.existingSpeakerId()
+          if (!id) return { ok: false, reason: 'unknown-speaker' }
+          const outcome = id.markSessionNotOwner(`live:${request.scope.startedAt}`)
+          if (!outcome.ok) return { ok: false, reason: 'unknown-speaker' }
+          return { ok: true, relabel: ownerChangeRelabel(outcome.change, deps.ownerLabel()) }
+        }
+        const file = deps.safeMeetingBasename(request.scope.file)
+        if (!file) return { ok: false, reason: 'invalid' }
+        let relabel: Record<string, string> | null = null
+        const written = await deps.updateTranscript(file, (lines) => {
+          relabel = savedNotMeRelabel(lines, deps.ownerLabel())
+          if (!relabel) return null
+          const next = applyShownSpeakerRelabel(lines, relabel)
+          return next === lines ? null : next
+        })
+        if (!relabel) return { ok: false, reason: 'unknown-speaker' }
+        if (!written.ok) return { ok: false, reason: 'failed' }
+        await deps.afterTranscriptRewrite(file).catch(() => undefined)
+        return { ok: true, relabel }
+      } catch {
+        return { ok: false, reason: 'failed' }
+      }
     },
 
     async suggestions(scope) {

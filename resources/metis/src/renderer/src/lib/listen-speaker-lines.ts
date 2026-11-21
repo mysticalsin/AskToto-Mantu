@@ -1,4 +1,5 @@
 /** Pure line-array transforms behind the live transcript's speaker labels (extracted from listen.ts). */
+import { applyShownSpeakerRelabel } from '@shared/owner-line-relabel'
 import { canUpgradeSpeakerLabel, remapTranscriptSpeakerNames } from '@shared/speaker-names'
 import type { SpeakerFeedLabel } from '@shared/speaker-label-wire'
 import type { TranscriptLine } from '@shared/transcript-line'
@@ -15,7 +16,9 @@ export function attachSpeakerLabel<T extends TranscriptLine>(
   t: number,
   label: SpeakerFeedLabel
 ): { lines: T[]; index: number } {
-  const index = lines.findIndex((l) => l.t === t && l.speaker === 'them' && canUpgradeSpeakerLabel(l.name))
+  const index = lines.findIndex(
+    (l) => l.t === t && (l.speaker === 'them' || l.speaker === 'you') && canUpgradeSpeakerLabel(l.name)
+  )
   if (index < 0) return { lines: lines as T[], index }
   const { unsure: wasUnsure, ...line } = lines[index]
   const name = label.name ?? line.name
@@ -27,30 +30,22 @@ export function attachSpeakerLabel<T extends TranscriptLine>(
   return { lines: next, index }
 }
 
-/** Move THEM lines from an absorbed label to its survivor (`relabel`: absorbed -> surviving). The "not sure" mark
- *  stays; operator lines are never touched; the same array comes back when nothing changes. */
+/** Move lines whose shown name is in `relabel`. An empty key is an owner mic line with no name. Them lines with no
+ *  name are left alone. The "not sure" mark stays. The same array comes back when nothing changes. */
 export function applySpeakerRelabel<T extends TranscriptLine>(
   lines: readonly T[],
   relabel: Record<string, string>
 ): T[] {
-  const moves = new Map(Object.entries(relabel))
-  if (moves.size === 0) return lines as T[]
-  let changed = false
-  const out = lines.map((line) => {
-    const to = line.speaker === 'them' && line.name ? moves.get(line.name) : undefined
-    if (!to || to === line.name) return line
-    changed = true
-    return { ...line, name: to }
-  })
-  return changed ? out : (lines as T[])
+  return applyShownSpeakerRelabel(lines, relabel)
 }
 
-/** The user renamed a speaker: THEM lines named `from` take the new name and lose their "not sure" mark, since a name
- *  the user chose is not a guess. Operator lines are never touched; the same array comes back when nothing changes. */
+/** The user renamed a speaker: lines named `from` take the new name and lose their "not sure" mark, since a name
+ *  the user chose is not a guess. An owner mic line with no name is not a room voice. The same array comes back
+ *  when nothing changes. */
 export function applySpeakerRename<T extends TranscriptLine>(lines: readonly T[], from: string, to: string): T[] {
   let changed = false
   const out = lines.map((line) => {
-    if (line.speaker !== 'them' || line.name !== from) return line
+    if (line.name !== from || (line.speaker !== 'them' && line.speaker !== 'you')) return line
     const [renamed] = remapTranscriptSpeakerNames([line], { [from]: to })
     changed ||= renamed !== line
     return renamed
