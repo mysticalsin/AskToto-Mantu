@@ -3,6 +3,9 @@ import { readdir, readFile, lstat } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
 
 const HEX_SHA256 = /^[a-f0-9]{64}$/
+/** Keep this equal to PACKAGE_INVENTORY_MAX_FILES in package-contract.ts. The runtime rejects a larger document. */
+export const PACKAGE_INVENTORY_MAX_FILES = 8192
+export const PACKAGE_INVENTORY_MAX_BYTES = 2 * 1024 * 1024
 
 export function packageInventoryPayload(inventory) {
   return {
@@ -96,6 +99,9 @@ export function validatePackageInventory(inventory) {
     throw new Error('Package inventory source commit is invalid')
   }
   if (!Array.isArray(inventory.coreFiles)) throw new Error('Package inventory coreFiles must be an array')
+  if (inventory.coreFiles.length > PACKAGE_INVENTORY_MAX_FILES) {
+    throw new Error('Package inventory coreFiles exceed the runtime file ceiling')
+  }
   let previous = ''
   for (const file of inventory.coreFiles) {
     if (

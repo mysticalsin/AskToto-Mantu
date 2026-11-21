@@ -29,7 +29,7 @@ describe('runLoopbackSelfTest', () => {
     const audio = fakeTrack('live')
     const video = fakeTrack('live')
     const { armAudio } = install(async () => stream([audio], [video]))
-    await expect(runLoopbackSelfTest()).resolves.toBe(true)
+    await expect(runLoopbackSelfTest()).resolves.toEqual({ state: 'passed' })
     expect(audio.stop).toHaveBeenCalled()
     expect(video.stop).toHaveBeenCalled()
     expect(armAudio.mock.calls.map((c) => c[0])).toEqual([true, false])
@@ -67,19 +67,19 @@ describe('runLoopbackSelfTest', () => {
     expect(listeners.size).toBeGreaterThan(0)
     audios = [audio]
     for (const listener of listeners) listener()
-    await expect(pending).resolves.toBe(true)
+    await expect(pending).resolves.toEqual({ state: 'passed' })
   })
 
   it('fails when the grant came back without a live audio track', async () => {
     const audio = fakeTrack('ended')
     install(async () => stream([audio]))
-    await expect(runLoopbackSelfTest()).resolves.toBe(false)
+    await expect(runLoopbackSelfTest()).resolves.toEqual({ state: 'failed', reason: 'no-system-audio' })
     expect(audio.stop).toHaveBeenCalled()
   })
 
   it('fails (never throws) when main denies the capture, and still disarms', async () => {
     const { armAudio } = install(async () => Promise.reject(new DOMException('Permission denied', 'NotAllowedError')))
-    await expect(runLoopbackSelfTest()).resolves.toBe(false)
+    await expect(runLoopbackSelfTest()).resolves.toEqual({ state: 'blocked', reason: 'permission' })
     expect(armAudio).toHaveBeenLastCalledWith(false)
   })
 })
