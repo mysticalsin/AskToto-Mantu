@@ -28,6 +28,7 @@ import {
   type AuthSession
 } from './auth-session-policy'
 import { SignInCancelled, armSignInCancel, beginSignIn, endSignIn, signInInFlight } from './auth-sign-in-attempt'
+import { addWillQuitListener } from './lifecycle/will-quit-hub'
 import { createSessionTenantResolver } from './auth-session-tenant'
 import { readSpeechAuthBoundary as readVerifiedSpeechAuthBoundary } from './auth-speech-boundary'
 import { isAdminManagedEnforced } from './auth-admin-policy'
@@ -503,9 +504,9 @@ function ensureRevalidationTimer(): void {
   if (typeof revalidationTimer.unref === 'function') revalidationTimer.unref()
   // Clear the interval on app quit so it doesn't outlive the process.
   try {
-    app.on('will-quit', stopRevalidationTimer)
+    addWillQuitListener(stopRevalidationTimer)
   } catch {
-    /* app may be unavailable (e.g. tests) */
+    /* the hub is installed with the app; tests that never boot it skip the hook */
   }
 }
 

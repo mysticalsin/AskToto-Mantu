@@ -7,7 +7,11 @@ import { MutationResultSchema, SearchResultSchema, type SearchHit } from '../../
 import { HistoryResultSchema, HISTORY_PAGE_MAX, type TurnView } from '../../../shared/conversations'
 import { HomeSnapshotSchema, type HomeSnapshotOk } from '../../../shared/home'
 
+export const SIGN_IN_TO_ENABLE = 'Sign in to enable'
+
 export interface HomeApi {
+  /** When present, a signed-out session does not call the owner channels. */
+  signedIn?(): Promise<boolean>
   snapshot(): Promise<unknown>
   select(conversationId: string | null): Promise<unknown>
   markRead(conversationId: string, throughTurnId: string): Promise<unknown>
@@ -95,6 +99,9 @@ export function createHomeController(api: HomeApi): HomeController {
   }
 
   const refresh = async (): Promise<void> => {
+    if (api.signedIn && !(await api.signedIn())) {
+      return set({ status: 'signed-out', snapshot: null, history: null, notice: SIGN_IN_TO_ENABLE })
+    }
     const seq = ++snapshotSeq
     let raw: unknown
     try {

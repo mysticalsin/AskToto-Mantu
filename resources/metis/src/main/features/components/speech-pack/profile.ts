@@ -37,7 +37,8 @@ export async function readSpeechPackProfile(
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { profile: 'full' }
     return { profile: null, error: 'invalid-profile' }
   }
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > MAX_PROFILE_BYTES) {
+  // Ad-hoc signing can leave an extra hard link. Reject symlinks and a vanished file, not that link.
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink < 1 || stat.size > MAX_PROFILE_BYTES) {
     return { profile: null, error: 'invalid-profile' }
   }
   let handle: Awaited<ReturnType<typeof open>> | undefined
@@ -46,7 +47,7 @@ export async function readSpeechPackProfile(
     const opened = await handle.stat()
     if (
       !opened.isFile() ||
-      opened.nlink !== 1 ||
+      opened.nlink < 1 ||
       opened.size > MAX_PROFILE_BYTES ||
       opened.dev !== stat.dev ||
       opened.ino !== stat.ino

@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { QUIT_FLUSH_CEILING_MS, installAppQuitLifecycle } from './app-quit-lifecycle'
+import { QUIT_DEADLINE_MS, QUIT_FLUSH_CEILING_MS, installAppQuitLifecycle } from './app-quit-lifecycle'
 import { createQuitTrace } from './quit-trace'
 
 class TestApp extends EventEmitter {
@@ -165,7 +165,7 @@ describe('app quit lifecycle', () => {
     ])
   })
 
-  describe('before-quit waits for the renderer flush ack, with a 12 s ceiling', () => {
+  describe('before-quit waits for the renderer flush ack, inside the 3 s quit deadline', () => {
     function flushHarness() {
       vi.useFakeTimers()
       const app = new TestApp()
@@ -200,7 +200,7 @@ describe('app quit lifecycle', () => {
               counts.requests += 1
               flushMessages.push({ channel, args })
               expect(flushDone).toBe(true)
-              expect(vi.getTimerCount()).toBe(0)
+              expect(vi.getTimerCount()).toBe(1)
               flushEvents.push('send')
             }
           }
@@ -232,10 +232,8 @@ describe('app quit lifecycle', () => {
       expect(flushMessages).toEqual([{ channel: 'hotkey', args: ['quit-flush'] }])
       expect(flushEvents).toEqual(['done:false', 'pending', 'mark', 'send'])
       expect(counts.shutdown).toBe(0)
-      expect(vi.getTimerCount()).toBe(1)
-      await vi.advanceTimersByTimeAsync(2000)
-      expect(app.quits).toBe(1)
-      await vi.advanceTimersByTimeAsync(QUIT_FLUSH_CEILING_MS - 2001)
+      expect(vi.getTimerCount()).toBe(2)
+      await vi.advanceTimersByTimeAsync(QUIT_FLUSH_CEILING_MS - 1)
       expect(app.quits).toBe(1)
       expect(counts.shutdown).toBe(0)
     })
@@ -256,9 +254,11 @@ describe('app quit lifecycle', () => {
       expect(counts.shutdown).toBe(1)
     })
 
-    it('quits at the 12 s ceiling when the renderer never acks', async () => {
+    it('quits at the flush ceiling when the renderer never acks, still inside the 3 s deadline', async () => {
       const { app, counts, lifecycle } = flushHarness()
-      expect(QUIT_FLUSH_CEILING_MS).toBe(12_000)
+      expect(QUIT_FLUSH_CEILING_MS).toBe(2_000)
+      expect(QUIT_DEADLINE_MS).toBe(3_000)
+      expect(QUIT_FLUSH_CEILING_MS).toBeLessThan(QUIT_DEADLINE_MS)
       app.quit()
       await vi.advanceTimersByTimeAsync(QUIT_FLUSH_CEILING_MS - 1)
       expect(app.quits).toBe(1)
@@ -344,5 +344,51 @@ describe('app quit lifecycle', () => {
       'power:cleanup',
       'watch:cleanup'
     ])
+  })
+
+  it('finishes quit within 3s when pack shutdown and the renderer flush never resume', async () => {
+    vi.useFakeTimers()
+    const app = new TestApp()
+    let cleaned = false
+    installAppQuitLifecycle(app, {
+      speechPackDesktop: () => ({
+        beforeQuit(event) {
+          event.preventDefault()
+        }
+      }),
+      beginInputShutdown: () => undefined,
+      quitTrace: createQuitTrace(false, () => undefined),
+      isQuitFlushDone: () => false,
+      markQuitFlushDone: () => undefined,
+      meetingFlushPending: () => true,
+      window: () => ({
+        isDestroyed: () => false,
+        webContents: { send: () => undefined }
+      }),
+      hotkeyChannel: 'hotkey',
+      speechDesktop: () => ({
+        dispose: () => new Promise(() => undefined)
+      }),
+      invalidateCloudSttOwner: () => undefined,
+      shutdownInputSessions: () => {
+        cleaned = true
+      },
+      setBootPowerSaveBlock: () => undefined,
+      endBootWatch: () => undefined,
+      globalShortcut: { unregisterAll: () => undefined },
+      notifTimer: () => null,
+      backgroundTimers: [],
+      observability: () => null,
+      uptime: () => 1,
+      wrapLifecycleListener: (_name, listener) => listener,
+      warn: () => undefined
+    })
+
+    app.quit()
+    await vi.advanceTimersByTimeAsync(2_999)
+    expect(cleaned).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(cleaned).toBe(true)
+    expect(app.quits).toBeGreaterThan(1)
   })
 })

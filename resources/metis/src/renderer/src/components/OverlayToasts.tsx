@@ -47,6 +47,8 @@ export interface OverlayToastsProps {
   onDismissOperatorGate: () => void
   /** Recording chrome is showing (the consent reminder only arms while it is). */
   listening: boolean
+  /** Start is waiting for the consent banner before capture opens. */
+  consentRequested?: boolean
   lastConsentReminderAt: number
   requireConsentIndicator: boolean
   /** Mirrors the consent banner's own open state; the caller keeps it for its auto-hide rules. */
@@ -145,6 +147,7 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
       />
       <RecordingConsentReminder
         listening={props.listening}
+        requested={props.consentRequested}
         lastReminderAt={props.lastConsentReminderAt}
         requireIndicator={props.requireConsentIndicator}
         onOpenChange={props.onConsentReminderOpenChange}

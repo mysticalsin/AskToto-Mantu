@@ -26,6 +26,8 @@ export interface ConversationPersistenceDeps {
   /** Whether Ask follow-up memory is on: turns are only persisted and replayed while the person has it on. */
   memoryEnabled(): boolean
   onActiveId(id: string | null): void
+  /** When present, a signed-out session does not open or write a thread. */
+  signedIn?(): Promise<boolean>
   debounceMs?: number
   seedTurns?: number
 }
@@ -111,6 +113,7 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
 
   return {
     async start(assistantId) {
+      if (deps.signedIn && !(await deps.signedIn())) return
       cancelSave()
       epoch += 1
       remembered = ''
@@ -229,7 +232,14 @@ export function useConversationPersistence(options: {
         }
       },
       memoryEnabled: () => latest.current.memoryEnabled,
-      onActiveId: setActiveConversationId
+      onActiveId: setActiveConversationId,
+      signedIn: async () => {
+        try {
+          return (await window.toto.authStatus()).signedIn === true
+        } catch {
+          return false
+        }
+      }
     } as ConversationPersistenceDeps)
   }
   const persistence = controller.current

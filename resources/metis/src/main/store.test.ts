@@ -603,6 +603,15 @@ describe('store', () => {
   })
 
   describe('RAM-aware fresh ASR default', () => {
+    it('keeps a fresh verified lean package on Parakeet even at 16 GiB', async () => {
+      await configureFreshLeanSpeechDefaults('lean', verifiedLeanPackage())
+
+      expect(getSettings().asrEngine).toBe('parakeet')
+      const completed = setSettings({ onboardingDone: true, onboardingDoneAt: 123 })
+      expect(completed.asrEngine).toBe('parakeet')
+      expect(readPersisted(join(userData, 'settings.json')).asrEngine).toBeUndefined()
+    })
+
     it('selects Parakeet for a fresh 16 GiB profile without writing settings and memoizes the hardware read', () => {
       const settingsFile = join(userData, 'settings.json')
 
