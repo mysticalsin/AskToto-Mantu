@@ -29,7 +29,7 @@ export function registerDataRightsIpc(deps: DataRightsIpcDependencies): void {
         allowedFrames: 'main-window-top'
       })
     } catch (error) {
-      // Signed out is an answer the renderer can explain; every other refusal (wrong window, subframe) still throws.
+      // Signed out is an answer the screen can explain. A wrong window or a subframe still throws.
       if (error instanceof SenderRefusal && error.reason === 'signed-out') return false
       throw error
     }

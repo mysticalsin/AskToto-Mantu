@@ -1,127 +1,126 @@
 /**
- * Behaviour test for the erase flow in Settings. The suite runs in a node environment with no DOM, so the component
- * is driven through a tiny hook harness: useState keeps its slot between renders, effects never run, and the
- * returned element tree is searched for the button a person would press.
+ * Erase in Settings. The suite runs in node with no DOM, so the section is driven through the hook runtime:
+ * press the Erase button, then read the confirm sheet the section asked for.
  */
-import { isValidElement, type ReactElement, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ConfirmActionInput } from '../../lib/navigation-guard'
+import { mountComponent, provideContext, resetContexts, textOf, type El } from '../../test-helpers/hook-runtime'
+import { ConfirmContext } from '../../ui/confirm-context'
 import { DataRightsSection } from './DataRightsSection'
-import { refusalText } from './data-rights-copy'
+import { refusalText, signedOutEraseAudit, signedOutEraseConfirmation } from './data-rights-copy'
 
-const hooks = vi.hoisted(() => ({
-  slots: new Map<number, { current: unknown }>(),
-  next: 0,
-  confirm: (async () => true) as (input: { title: string; message: string; confirmLabel: string }) => Promise<boolean>
-}))
+vi.mock('react', async (original) =>
+  (await import('../../test-helpers/hook-runtime')).installHookRuntime(await original<typeof import('react')>())
+)
 
-vi.mock('react', async (importOriginal) => {
-  const react = await importOriginal<typeof import('react')>()
-  return {
-    ...react,
-    useEffect: () => {},
-    useContext: () => hooks.confirm,
-    useState: (init: unknown) => {
-      const key = hooks.next++
-      if (!hooks.slots.has(key)) hooks.slots.set(key, { current: init })
-      const slot = hooks.slots.get(key) as { current: unknown }
-      return [
-        slot.current,
-        (next: unknown) => {
-          slot.current = typeof next === 'function' ? (next as (prev: unknown) => unknown)(slot.current) : next
-        }
-      ]
-    }
-  }
-})
+const asked: ConfirmActionInput[] = []
+let decide = true
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type El = ReactElement<Record<string, any>>
-
-function elements(node: ReactNode, out: El[] = []): El[] {
-  if (Array.isArray(node)) node.forEach((n) => elements(n, out))
-  else if (isValidElement(node)) {
-    out.push(node as El)
-    elements((node as El).props.children, out)
-  }
-  return out
+const toto = {
+  dataRights: {
+    preview: vi.fn(async () => ({ ok: false as const, reason: 'signed-out' as const })),
+    confirm: vi.fn(async () => ({ ok: false as const, reason: 'signed-out' as const })),
+    exportData: vi.fn(async () => ({ ok: false as const, reason: 'signed-out' as const })),
+    lastReceipt: vi.fn(async () => ({ ok: true as const, receipt: null }))
+  },
+  signIn: vi.fn(async () => ({ ok: true as const }))
 }
-
-function textOf(node: ReactNode): string {
-  if (typeof node === 'string' || typeof node === 'number') return String(node)
-  if (Array.isArray(node)) return node.map(textOf).join('')
-  if (isValidElement(node)) return textOf((node as El).props.children)
-  return ''
-}
-
-function mount() {
-  hooks.slots.clear()
-  const view = (): { all: El[]; text: string } => {
-    hooks.next = 0
-    const tree = DataRightsSection()
-    return { all: elements(tree), text: textOf(tree) }
-  }
-  return {
-    view,
-    pressErase: (): void => {
-      const button = view().all.find((e) => e.type === 'button' && /^\s*Erase$/.test(textOf(e.props.children)))
-      if (!button) throw new Error('no Erase button')
-      button.props.onClick()
-    }
-  }
-}
-
-const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
-
-type Toto = {
-  dataRights: { preview: ReturnType<typeof vi.fn>; confirm: ReturnType<typeof vi.fn> }
-  signIn: ReturnType<typeof vi.fn>
-}
-let toto: Toto
 
 beforeEach(() => {
-  toto = {
-    dataRights: {
-      preview: vi.fn(async () => ({ ok: false, reason: 'signed-out' })),
-      confirm: vi.fn(async () => ({ ok: false, reason: 'signed-out' }))
-    },
-    signIn: vi.fn(async () => ({ ok: true }))
-  }
+  asked.length = 0
+  decide = false
+  toto.dataRights.preview.mockReset()
+  toto.dataRights.preview.mockResolvedValue({ ok: false, reason: 'signed-out' })
+  toto.dataRights.confirm.mockClear()
+  toto.signIn.mockClear()
+  provideContext(ConfirmContext, async (input: ConfirmActionInput) => {
+    asked.push(input)
+    return decide
+  })
   vi.stubGlobal('window', { toto })
-  hooks.confirm = async () => false
 })
-afterEach(() => vi.unstubAllGlobals())
 
-describe('DataRightsSection', () => {
-  it('signed out erase shows the sheet with the reason', async () => {
-    const asked: Array<{ title: string; message: string; confirmLabel: string }> = []
-    hooks.confirm = async (input) => (asked.push(input), false)
-    const section = mount()
-    section.pressErase()
-    await flush()
-    expect(asked).toHaveLength(1)
-    expect(asked[0].message).toBe(refusalText('signed-out'))
-    expect(asked[0].confirmLabel).toBe('Sign in')
+afterEach(() => {
+  resetContexts()
+  vi.unstubAllGlobals()
+})
+
+function pressErase(): ReturnType<typeof mountComponent> {
+  const mounted = mountComponent(DataRightsSection, {})
+  const button = mounted.one((element: El) => {
+    const label = textOf(element)
+    return element.type === 'button' && label.includes('Erase') && !label.includes('Erasing')
+  }, 'Erase button')
+  button.props.onClick()
+  return mounted
+}
+
+function pressExport(): ReturnType<typeof mountComponent> {
+  const mounted = mountComponent(DataRightsSection, {})
+  const button = mounted.one((element: El) => element.type === 'button' && textOf(element).includes('Export'), 'Export')
+  button.props.onClick()
+  return mounted
+}
+
+describe('DataRightsSection export while signed out', () => {
+  it('says sign in first and does not show the erase result', async () => {
+    const mounted = pressExport()
+    await mounted.settle()
+    expect(asked).toEqual([])
+    expect(mounted.text()).toContain('Sign in first.')
+    expect(mounted.text()).not.toContain('Nothing was erased.')
+    expect(toto.dataRights.confirm).not.toHaveBeenCalled()
+  })
+})
+
+describe('DataRightsSection erase while signed out', () => {
+  it('asks with a non-destructive sheet, then reports the cancelled attempt in the past tense', async () => {
+    const mounted = pressErase()
+    await mounted.settle()
+    const sheet = signedOutEraseConfirmation()
+    expect(asked).toEqual([sheet])
+    expect(sheet.destructive).toBeUndefined()
+    expect(sheet.message).toContain('will be erased')
     expect(toto.dataRights.confirm).not.toHaveBeenCalled()
     expect(toto.signIn).not.toHaveBeenCalled()
+    expect(mounted.text()).toContain(signedOutEraseAudit().summary)
+    expect(mounted.text()).toContain('Nothing was erased.')
+    expect(mounted.text()).not.toContain('will be erased')
   })
 
-  it('choosing Sign in on that sheet starts sign-in and erases nothing', async () => {
-    hooks.confirm = async () => true
-    const section = mount()
-    section.pressErase()
-    await flush()
+  it('Sign in on that sheet starts sign-in and does not leave the cancelled result', async () => {
+    decide = true
+    const mounted = pressErase()
+    await mounted.settle()
     expect(toto.signIn).toHaveBeenCalledTimes(1)
+    expect(toto.dataRights.confirm).not.toHaveBeenCalled()
+    expect(mounted.text()).not.toContain('Nothing was erased.')
+    expect(mounted.text()).not.toContain('will be erased')
+  })
+
+  it('any other refusal stays a plain message and does not open the sheet', async () => {
+    toto.dataRights.preview.mockResolvedValue({ ok: false, reason: 'busy' })
+    const mounted = pressErase()
+    await mounted.settle()
+    expect(asked).toEqual([])
+    expect(mounted.text()).toContain(refusalText('busy'))
     expect(toto.dataRights.confirm).not.toHaveBeenCalled()
   })
 
-  it('any other refusal stays a plain message with no sheet', async () => {
-    toto.dataRights.preview.mockResolvedValue({ ok: false, reason: 'busy' })
-    const asked: unknown[] = []
-    hooks.confirm = async (input) => (asked.push(input), false)
-    const section = mount()
-    section.pressErase()
-    await flush()
-    expect(asked).toEqual([])
-    expect(section.view().text).toContain(refusalText('busy'))
+  it('a signed-in erase asks with the destructive sheet before anything is erased', async () => {
+    toto.dataRights.preview.mockResolvedValue({
+      ok: true,
+      proposalId: 'a'.repeat(32),
+      previewHash: 'b'.repeat(64),
+      expiresAt: 1,
+      items: [{ store: 'meetings', label: 'Meetings', policy: 'delete', count: 2 }]
+    })
+    const mounted = pressErase()
+    await mounted.settle()
+    expect(asked).toHaveLength(1)
+    expect(asked[0]?.destructive).toBe(true)
+    expect(asked[0]?.title).toBe('Erase all my Métis data?')
+    expect(toto.dataRights.confirm).not.toHaveBeenCalled()
+    expect(mounted.text()).toContain('Cancelled. Nothing was erased.')
   })
 })

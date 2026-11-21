@@ -63,7 +63,7 @@ describe('data rights IPC (G82)', () => {
     expect(t.calls).toEqual([])
   })
 
-  it('a signed out erase preview answers signed-out instead of failing', async () => {
+  it('a signed-out erase answers signed-out instead of failing closed as an error', async () => {
     const t = setup({ senderRefusal: 'signed-out' })
     for (const channel of Object.values(DATA_RIGHTS_IPC)) {
       await expect(t.call(channel, undefined), channel).resolves.toEqual({ ok: false, reason: 'signed-out' })
@@ -71,6 +71,20 @@ describe('data rights IPC (G82)', () => {
     expect(t.calls).toEqual([])
     const wrongWindow = setup({ allowSender: false })
     await expect(wrongWindow.call(DATA_RIGHTS_IPC.preview, undefined)).rejects.toThrow()
+  })
+
+  it('a signed-out confirm body is refused on every dataRights channel and the service is not called', async () => {
+    const body = { proposalId: 'a'.repeat(32), previewHash: 'b'.repeat(64) }
+    for (const mode of ['signed-in flag', 'sender refusal'] as const) {
+      const t = mode === 'signed-in flag' ? setup({ signedIn: false }) : setup({ senderRefusal: 'signed-out' })
+      for (const channel of Object.values(DATA_RIGHTS_IPC)) {
+        await expect(t.call(channel, body), `${mode} ${channel}`).resolves.toEqual({
+          ok: false,
+          reason: 'signed-out'
+        })
+      }
+      expect(t.calls, mode).toEqual([])
+    }
   })
 
   it('a valid confirm reaches the service', async () => {
