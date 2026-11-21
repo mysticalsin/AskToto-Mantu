@@ -21,3 +21,23 @@ export function speechPackInvocationPrecedesBootWindow(source: string): boolean 
   const firstWindow = Math.min(...windows)
   return Math.min(...calls) < firstWindow
 }
+
+
+// RED-STUB: records nothing and rejects every order. The following fix walks the real boot path.
+export type SpeechBootEvent = { phase: 'call' | 'await-start' | 'await-end'; name: string }
+
+export async function runSpeechPackBoot(_deps: {
+  startSpeechPack: () => void
+  registerIpc: () => void
+  yieldBeforeBootWindow: () => Promise<void>
+  createWindow: () => void
+  exclusive: () => boolean
+  onExclusiveError: (error: unknown) => void
+  trace: SpeechBootEvent[]
+}): Promise<void> {
+  return
+}
+
+export function speechBootTraceAllowsWindow(_trace: readonly SpeechBootEvent[]): boolean {
+  return true
+}

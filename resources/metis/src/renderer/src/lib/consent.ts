@@ -17,3 +17,34 @@ export function dropsMeetingStartGrant(
 ): boolean {
   return false
 }
+
+
+// RED-STUB: a fresh session is dismissed, and the open check stays closed.
+export interface ConsentReminderSession {
+  readonly dismissed: boolean
+}
+
+export interface ConsentReminderView {
+  listening: boolean
+  requested: boolean
+  failed: boolean
+  preCapture: boolean
+  nowMs: number
+  lastReminderAt: number
+  requireIndicator: boolean
+}
+
+export function freshConsentReminderSession(): ConsentReminderSession {
+  return { dismissed: true }
+}
+
+export function dismissConsentReminder(session: ConsentReminderSession): ConsentReminderSession {
+  return session
+}
+
+export function consentReminderOpen(
+  _session: ConsentReminderSession,
+  _view: ConsentReminderView
+): boolean {
+  return false
+}
