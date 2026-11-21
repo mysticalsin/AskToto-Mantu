@@ -3,11 +3,12 @@
  * The welcome screen with the woman also has no speech-model message.
  * This fails while any product name is still in onboarding copy, i18n, or a rendered step.
  */
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { createElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
+import { readText } from '../test-helpers/read-text'
 import { CloudSpeechCapabilitySchema } from '@shared/cloud-speech'
 import { HeroWelcome } from '../components/OnboardingWelcomeScene'
 import { OnboardingDemoScene } from '../components/OnboardingDemoScene'
@@ -68,7 +69,7 @@ describe('onboarding copy does not name a speech engine', () => {
     const hits: string[] = []
     for (const file of [...copyFiles, ...i18nFiles]) {
       const rel = relative(ROOT, file).replaceAll('\\', '/')
-      quotedStrings(readFileSync(file, 'utf8')).forEach((text, index) => {
+      quotedStrings(readText(file, 'utf8')).forEach((text, index) => {
         if (ENGINE.test(text)) hits.push(`${rel} string ${index}: ${text}`)
       })
     }

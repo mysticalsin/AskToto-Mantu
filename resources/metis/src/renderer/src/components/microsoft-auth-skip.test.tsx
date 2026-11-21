@@ -2,9 +2,9 @@
  * Skip Microsoft sign-in for now: the wall can be left without a browser round trip, the choice
  * reloads as `skipped`, and every account surface says "Sign in to enable" without calling Microsoft.
  */
-import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { readText } from '../test-helpers/read-text'
 import { DEFAULT_SETTINGS, SettingsSchema, type AuthStatus, type PublicSettings } from '@shared/ipc'
 import { AgendaView } from './AgendaView'
 import { SignInWall } from './SignInWall'
@@ -193,7 +193,7 @@ describe('account features while skipped', () => {
 })
 
 describe('main does not call Microsoft while skipped', () => {
-  const read = (path: string): string => readFileSync(join(__dirname, path), 'utf8')
+  const read = (path: string): string => readText(join(__dirname, path), 'utf8')
 
   it('Graph token acquisition returns before any silent Microsoft call', () => {
     const src = read('../../../main/auth.ts')

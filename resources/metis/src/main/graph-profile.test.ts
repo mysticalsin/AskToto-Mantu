@@ -125,7 +125,7 @@ describe('Graph job title read', () => {
     clearRememberedAccount()
     const dir = mkdtempSync(join(tmpdir(), 'metis-account-'))
     try {
-      writeSignedInAccount(dir, 'ada@example.com')
+      await writeSignedInAccount(dir, 'ada@example.com')
       clearRememberedAccount()
       const saved = await applySignedInProfile({ profile: { ...profile, role: 'Typed title' } }, 'Bea', {
         accountEmail: 'bea@example.com',

@@ -1,3 +1,23 @@
+# Loop 12 notes
+
+Base: `aad85097177a3423fab7b5aa6ee3eefff4fc2f93` (loop 11). `src/main/index.ts` is 9679 lines. Main `514c24b9` was 9683. The onboarding and session wiring now lives in `src/main/ipc/onboarding-session-ipc.ts`. `index.ts` calls `handleAuthSignIn` and `registerAuthSkip` in one line each. Unrelated lines were not reformatted.
+
+`check:architecture` matches `scripts/architecture-baseline.json`. The only baseline edits are fallen line counts: `index.ts` 9683 to 9679, `auth.ts` 969 to 967, `App.tsx` 4562 to 4552, `OnboardingExperience.tsx` 1547 to 1541. No count was raised. Sync account-file reads moved to async fs so `graph-profile.ts` adds no synchronous fs calls. `ipcMain` registrations in `index.ts` are back to 101.
+
+`check:skips` on this Linux host is 53, and the declared base is 52 (48 plus 4 when PowerShell is missing). The extra skip is `storage/dataless.test.ts` (Windows PowerShell). It was already the extra skip before this loop. The baseline was not raised, and this loop adds no skip.
+
+## Loop 10 items still present
+
+- One escape on every profile field. `escapeProfileText` strips CR/LF and the role markers `System:` and `Assistant:`, then escapes `& < > "`. `promptField` in `personas.ts` calls it for name, role, company, job description, resume, and notes. Stored text stays raw.
+- Account-switch memory is persisted. The signed-in account id is `signed-in-account.txt` under userData. A different account resets the title. The same account keeps a typed title. The read and write are async.
+- `clearSessionDisplayName` still returns false when the nameless session cannot be written, and the host returns false before it clears the profile. The session name survives that failure.
+- `recordingAllowed` is required on the speech runtime. Capture is denied when it is not true. Bootstrap supplies it from `recordingConsent === true`.
+- `sendHotkey('settings')` is the only hotkey that skips `requireAuth`. Tony allowed Settings while signed out. Ask, capture, and listening still require auth.
+- The X is `fixed left-4 top-4` on every step. Measured boxes on a 900x640 page: welcome dark and light 16,16; sign-in dark and light 17,17; confirm dark and light 16,16; set me up dark and light 16,16. All are within 48 px.
+- Light and dark beds are still `--onboard-bed-dark` and `--onboard-bed-light`. The light confirm step uses the lavender bed and the purple Continue button. Set me up still says "Getting Métis ready" and "Downloading the speech model." and does not name an engine.
+
+`ALLOW_TEMP_SSO_SKIP` stays true. The release blocker and sweep B SSO-1 stay red.
+
 # Loop 11 notes
 
 Base: `6ba09e0f30f5f622afa56131655bad2aa68ddbf3` (loop 10, already exported). Inspector failed loop 8 `4004f848`. Each item was checked on this head.

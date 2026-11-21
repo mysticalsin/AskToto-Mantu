@@ -168,7 +168,7 @@ export function createProductionDataRights(parts: ProductionDataRightsParts): {
         return false
       }
       setSettings({ profile: { name: '', role: '', company: '', resume: '', jobDescription: '', notes: '' } })
-      clearRememberedAccount(app.getPath('userData'))
+      void clearRememberedAccount(app.getPath('userData'))
       return !(authStatus().name || '').trim()
     },
     settingsProfilePresent() {

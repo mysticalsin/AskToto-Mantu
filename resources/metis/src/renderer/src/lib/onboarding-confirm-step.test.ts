@@ -1,11 +1,11 @@
-import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { readText } from '../test-helpers/read-text'
 import type { PublicSettings } from '@shared/ipc'
 import { signedInProfileStep } from '../components/OnboardingProfileConfirm'
 
-const experience = readFileSync(join(__dirname, '../components/OnboardingExperience.tsx'), 'utf8')
-const wall = readFileSync(join(__dirname, '../components/SignInWall.tsx'), 'utf8')
+const experience = readText(join(__dirname, '../components/OnboardingExperience.tsx'), 'utf8')
+const wall = readText(join(__dirname, '../components/SignInWall.tsx'), 'utf8')
 
 const profile = { name: 'Ada Example', role: 'Guide', company: '', resume: '', jobDescription: '', notes: '' }
 
@@ -25,7 +25,7 @@ describe('signed-in people always confirm the SSO name and title', () => {
   it('close keeps the draft and does not mark onboarding done', () => {
     const v2 = experience.slice(experience.indexOf('export function OnboardingV2'))
     expect(v2).not.toMatch(/onClose: \(\) => void finish\(\{ recordingConsent: false/)
-    const confirm = readFileSync(join(__dirname, '../components/OnboardingProfileConfirm.tsx'), 'utf8')
+    const confirm = readText(join(__dirname, '../components/OnboardingProfileConfirm.tsx'), 'utf8')
     expect(confirm).toMatch(/displayName\.trim\(\) \|\| name/)
     expect(experience).toMatch(/ALLOW_TEMP_SSO_SKIP \? <OnboardingClose bindEscape=\{false\}/)
     expect(experience).toMatch(/onDone=\{async \(\{ mode, recordingConsent, destination \}\) => \{/)

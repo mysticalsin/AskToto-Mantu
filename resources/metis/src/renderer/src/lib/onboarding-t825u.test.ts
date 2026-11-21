@@ -2,9 +2,9 @@
  * t825u: confirm the signed-in name and title, Set me up walks the recommended setup,
  * and the top-left close does not bypass sign-in.
  */
-import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+import { readText } from '../test-helpers/read-text'
 import { OnboardingProfileConfirm } from '../components/OnboardingProfileConfirm'
 import { SignInWall } from '../components/SignInWall'
 import { mountComponent, textOf, type El } from '../test-helpers/hook-runtime'
@@ -17,7 +17,7 @@ vi.mock('react', async (original) =>
 )
 
 const ROOT = join(__dirname, '../../../..')
-const src = (rel: string): string => readFileSync(join(ROOT, rel), 'utf8')
+const src = (rel: string): string => readText(join(ROOT, rel), 'utf8')
 
 function button(root: ReturnType<typeof mountComponent>, label: string): El {
   return root.one((el) => el.type === 'button' && textOf(el.props.children).includes(label), label)

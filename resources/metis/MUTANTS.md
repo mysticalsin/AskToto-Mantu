@@ -1,3 +1,7 @@
+# Loop 12
+
+No new mutant. The loop 10 role-marker kill still applies: `strips line breaks and role markers before escaping` passed again after the account file became async. The close-corner test still passes, and the measured confirm box is 16,16 in light and dark.
+
 # Loop 10 mutant kills
 
 ## Role markers in profile text

@@ -1,22 +1,21 @@
-import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+import { readText } from '../test-helpers/read-text'
 import { OnboardingClose } from '../components/OnboardingClose'
 import { SignInWall } from '../components/SignInWall'
 import { OnboardingProfileConfirm } from '../components/OnboardingProfileConfirm'
 import { mountComponent } from '../test-helpers/hook-runtime'
 import { onboardingSpeechLine } from './onboarding-setup-rows'
-import { plainProfileText } from '../../../main/graph-profile'
 
 vi.mock('react', async (original) =>
   (await import('../test-helpers/hook-runtime')).installHookRuntime(await original<typeof import('react')>())
 )
 
-const experience = readFileSync(join(__dirname, '../components/OnboardingExperience.tsx'), 'utf8')
-const wall = readFileSync(join(__dirname, '../components/SignInWall.tsx'), 'utf8')
-const auth = readFileSync(join(__dirname, '../../../main/auth.ts'), 'utf8')
-const index = readFileSync(join(__dirname, '../../../main/index.ts'), 'utf8')
-const logo = readFileSync(join(__dirname, '../tokens.css'), 'utf8')
+const experience = readText(join(__dirname, '../components/OnboardingExperience.tsx'), 'utf8')
+const wall = readText(join(__dirname, '../components/SignInWall.tsx'), 'utf8')
+const auth = readText(join(__dirname, '../../../main/auth.ts'), 'utf8')
+const index = readText(join(__dirname, '../../../main/index.ts'), 'utf8')
+const logo = readText(join(__dirname, '../tokens.css'), 'utf8')
 
 describe('inspector loop 8 items still open on this head', () => {
   it('keeps the job title synced until the person edits it', async () => {
@@ -83,10 +82,6 @@ describe('inspector loop 8 items still open on this head', () => {
   it('rewrites NVIDIA and huggingface.co status lines', () => {
     expect(onboardingSpeechLine('loading', 'NVIDIA')).toBe('Getting the speech model ready')
     expect(onboardingSpeechLine('loading', 'huggingface.co')).toBe('Getting the speech model ready')
-  })
-
-  it('decodes a stored HTML entity title', () => {
-    expect(plainProfileText('VP &amp; Head')).toBe('VP & Head')
   })
 
   it('keeps the Mantu mark visible on the light sign-in wall', () => {

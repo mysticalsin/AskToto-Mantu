@@ -3,9 +3,9 @@
  * A Mac capture moved to the demo by itself after about 40 seconds. This test
  * fails if a timer on the welcome path calls onBegin or setScene.
  */
-import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { readText } from '../test-helpers/read-text'
 import { HeroWelcome } from '../components/OnboardingWelcomeScene'
 import { mountComponent } from '../test-helpers/hook-runtime'
 
@@ -32,10 +32,10 @@ describe('welcome does not advance by itself', () => {
   })
 
   it('does not call onBegin after about 40 seconds without a click', () => {
-    const welcome = readFileSync(join(ROOT, 'src/renderer/src/components/OnboardingWelcomeScene.tsx'), 'utf8')
-    const experience = readFileSync(join(ROOT, 'src/renderer/src/components/OnboardingExperience.tsx'), 'utf8')
+    const welcome = readText(join(ROOT, 'src/renderer/src/components/OnboardingWelcomeScene.tsx'), 'utf8')
+    const experience = readText(join(ROOT, 'src/renderer/src/components/OnboardingExperience.tsx'), 'utf8')
     const hero = slice(experience, "{scene === 'hero' && (", "{scene === 'problem' && (")
-    const boot = readFileSync(join(ROOT, 'src/renderer/public/act1-boot.js'), 'utf8')
+    const boot = readText(join(ROOT, 'src/renderer/public/act1-boot.js'), 'utf8')
 
     expect(welcome).not.toMatch(/setTimeout\([\s\S]{0,240}onBegin/)
     expect(welcome).not.toMatch(/setInterval\(/)

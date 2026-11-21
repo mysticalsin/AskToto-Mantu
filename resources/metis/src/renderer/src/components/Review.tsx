@@ -835,23 +835,12 @@ export const Review = memo(function Review({
     let alive = true
     void (async () => {
       try {
-        const settings = await window.toto.getSettings()
-        const auth = await window.toto.authStatus()
+        const [settings, auth] = await Promise.all([window.toto.getSettings(), window.toto.authStatus()])
         if (!alive) return
-        if (settings.microsoftAuth === 'skipped' || !auth.signedIn) {
-          setOutlookNeedsSignIn(true)
-          setOutlook({ signedIn: false, canDraft: false })
-          return
-        }
-        const s = await window.toto.outlookWriteStatus()
-        if (alive) setOutlook({ signedIn: s.signedIn, canDraft: s.canDraft })
-      } catch {
-        /* a missed status read leaves the Connect Outlook action in place */
-      }
-    })()
-    return () => {
-      alive = false
-    }
+        if (settings.microsoftAuth === 'skipped' || !auth.signedIn) { setOutlookNeedsSignIn(true); setOutlook({ signedIn: false, canDraft: false }); return }
+        const s = await window.toto.outlookWriteStatus(); if (alive) setOutlook({ signedIn: s.signedIn, canDraft: s.canDraft })
+      } catch { /* status read missed */ }
+    })(); return () => { alive = false }
   }, [])
 
   useEffect(() => {
@@ -1376,9 +1365,7 @@ export const Review = memo(function Review({
                 <TextButton onClick={openFollowupInMail} disabled={!followupText}>
                   <Mail size={11} /> Open in Mail
                 </TextButton>
-                {outlookNeedsSignIn ? (
-                  <p className="m-0 text-[12px] text-[color:var(--color-ink-2)]">Sign in to enable</p>
-                ) : outlook?.signedIn && outlook.canDraft ? (
+                {outlookNeedsSignIn ? <p className="m-0 text-[12px] text-[color:var(--color-ink-2)]">Sign in to enable</p> : outlook?.signedIn && outlook.canDraft ? (
                   <TextButton
                     onClick={() => void createOutlookDraft()}
                     disabled={

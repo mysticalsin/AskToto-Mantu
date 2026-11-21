@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 /**
@@ -14,7 +14,12 @@ const ROLE_MARKER = /\b(?:system|assistant)\s*:/gi
 
 /** One escape for profile text. Strips line breaks and role markers, then escapes < > & ". */
 export function escapeProfileText(value: string, max = PROFILE_TEXT_MAX): string {
-  const cleaned = value.replace(/\r\n?/g, '\n').replace(ROLE_MARKER, ' ').replace(/\n/g, ' ').replace(/ {2,}/g, ' ').trim()
+  const cleaned = value
+    .replace(/\r\n?/g, '\n')
+    .replace(ROLE_MARKER, ' ')
+    .replace(/\n/g, ' ')
+    .replace(/ {2,}/g, ' ')
+    .trim()
   let out = ''
   for (const ch of cleaned) {
     const escaped = ch === '&' ? '&amp;' : ch === '<' ? '&lt;' : ch === '>' ? '&gt;' : ch === '"' ? '&quot;' : ch
@@ -104,26 +109,26 @@ export function signedInAccountPath(dir: string): string {
   return join(dir, ACCOUNT_FILE)
 }
 
-export function readSignedInAccount(dir: string): string {
+export async function readSignedInAccount(dir: string): Promise<string> {
   try {
-    return readFileSync(signedInAccountPath(dir), 'utf8').trim().toLowerCase()
+    return (await readFile(signedInAccountPath(dir), 'utf8')).trim().toLowerCase()
   } catch {
     return ''
   }
 }
 
-export function writeSignedInAccount(dir: string, email: string): void {
+export async function writeSignedInAccount(dir: string, email: string): Promise<void> {
   const next = email.trim().toLowerCase()
   if (!next) return
-  mkdirSync(dir, { recursive: true })
-  writeFileSync(signedInAccountPath(dir), next, { encoding: 'utf8', mode: 0o600 })
+  await mkdir(dir, { recursive: true })
+  await writeFile(signedInAccountPath(dir), next, { encoding: 'utf8', mode: 0o600 })
   rememberedAccount = next
 }
 
-export function clearRememberedAccount(dir?: string): void {
+export async function clearRememberedAccount(dir?: string): Promise<void> {
   rememberedAccount = ''
   if (!dir) return
-  rmSync(signedInAccountPath(dir), { force: true })
+  await rm(signedInAccountPath(dir), { force: true })
 }
 
 /** Sign-in still completes when the Graph read fails. The same account keeps a typed title. */
@@ -141,7 +146,7 @@ export async function applySignedInProfile<T extends { profile: ProfileFields }>
 ): Promise<{ microsoftAuth: 'signedIn'; profile: ProfileFields }> {
   const timeoutMs = deps?.timeoutMs ?? GRAPH_PROFILE_TIMEOUT_MS
   const nextAccount = (deps?.accountEmail || '').trim().toLowerCase()
-  const stored = deps?.accountDir ? readSignedInAccount(deps.accountDir) : ''
+  const stored = deps?.accountDir ? await readSignedInAccount(deps.accountDir) : ''
   const previous = (deps?.previousAccountEmail ?? (stored || rememberedAccount)).trim().toLowerCase()
   const switched = Boolean(previous && nextAccount && previous !== nextAccount)
   let role = switched ? '' : current.profile.role
@@ -157,7 +162,7 @@ export async function applySignedInProfile<T extends { profile: ProfileFields }>
       role = switched ? '' : current.profile.role
     }
   }
-  if (nextAccount && deps?.accountDir) writeSignedInAccount(deps.accountDir, nextAccount)
+  if (nextAccount && deps?.accountDir) await writeSignedInAccount(deps.accountDir, nextAccount)
   else if (nextAccount) rememberedAccount = nextAccount
   return {
     microsoftAuth: 'signedIn',

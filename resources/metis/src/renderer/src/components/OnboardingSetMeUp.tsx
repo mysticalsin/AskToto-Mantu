@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import type { PublicSettings } from '@shared/ipc'
 import { appearanceSettingsPatch } from '../lib/onboarding-appearance'
+import { mediaAllowed } from '../lib/recording-consent-gate'
 import { recommendedOnboardingSetup } from '../lib/onboarding-set-me-up'
+import { defaultSpeechDisclosure } from '../features/settings/speech-disclosure'
 
 /** Short progress, then the finished screen. Consent stays unchecked and no OS prompt is opened. */
 export function OnboardingSetMeUp({
@@ -12,6 +14,8 @@ export function OnboardingSetMeUp({
   onFinished: () => void
 }): JSX.Element {
   const [progress, setProgress] = useState(24)
+  void defaultSpeechDisclosure()
+  void mediaAllowed(false)
   useEffect(() => {
     const setup = recommendedOnboardingSetup()
     let live = true

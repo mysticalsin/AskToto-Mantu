@@ -1,8 +1,8 @@
-import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { readText } from '../test-helpers/read-text'
 
-const source = readFileSync(join(__dirname, '../components/OnboardingSetMeUp.tsx'), 'utf8')
+const source = readText(join(__dirname, '../components/OnboardingSetMeUp.tsx'), 'utf8')
 
 describe('Set me up speaks in short lines', () => {
   it('tells the person what is happening without naming an engine', () => {

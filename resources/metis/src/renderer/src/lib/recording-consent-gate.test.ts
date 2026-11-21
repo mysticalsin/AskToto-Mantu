@@ -1,11 +1,11 @@
-import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { readText } from '../test-helpers/read-text'
 import { mediaAllowed } from './recording-consent-gate'
 
-const app = readFileSync(join(__dirname, '../App.tsx'), 'utf8')
-const settings = readFileSync(join(__dirname, '../features/settings/SettingsRoot.tsx'), 'utf8')
-const main = readFileSync(join(__dirname, '../../../main/listening-state-ipc.ts'), 'utf8')
+const app = readText(join(__dirname, '../App.tsx'), 'utf8')
+const settings = readText(join(__dirname, '../features/settings/SettingsRoot.tsx'), 'utf8')
+const main = readText(join(__dirname, '../../../main/listening-state-ipc.ts'), 'utf8')
 
 describe('recording stays off until consent', () => {
   it('startListen is the shared gate for the toggle, a new meeting, and resume', () => {
@@ -20,8 +20,8 @@ describe('recording stays off until consent', () => {
     expect(resume).toMatch(/startListen\(true/)
     expect(main.indexOf('recordingAllowed()')).toBeLessThan(main.indexOf('setListeningActive(on)'))
     expect(main).toMatch(/no-recording-consent/)
-    const voice = readFileSync(join(__dirname, '../../../main/voice/voice-actions-runtime.ts'), 'utf8')
-    const speech = readFileSync(join(__dirname, '../../../main/speech-desktop-runtime.ts'), 'utf8')
+    const voice = readText(join(__dirname, '../../../main/voice/voice-actions-runtime.ts'), 'utf8')
+    const speech = readText(join(__dirname, '../../../main/speech-desktop-runtime.ts'), 'utf8')
     expect(voice).toMatch(/recordingConsent !== true/)
     expect(speech).toMatch(/recordingAllowed\(\) !== true/)
     expect(settings).toMatch(/I will inform participants before recording/)

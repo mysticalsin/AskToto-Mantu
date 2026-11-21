@@ -3,13 +3,13 @@
  * METIS_INTERNAL_PREVIEW=1 is the only exception, and that build stamps About.
  */
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { readText } from './lib/read-text'
 import { formatCommand, releasePlans } from './release/orchestrate.mjs'
 
 const root = join(__dirname, '..')
-const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { scripts: Record<string, string> }
+const pkg = JSON.parse(readText(join(root, 'package.json'), 'utf8')) as { scripts: Record<string, string> }
 const GUARD = 'scripts/check-temporary-sso-skip.mjs'
 const INSTALLER_SCRIPTS = [
   'dist',
@@ -35,7 +35,7 @@ function runGuard(env: Record<string, string | undefined>): ReturnType<typeof sp
 describe('installer builds refuse a temporary SSO skip', () => {
   it('runs the skip guard among the pre-packaging guards, before any build step', () => {
     expect(pkg.scripts['dist:lean']).toBe('node scripts/lean-release.mjs')
-    const leanSource = readFileSync(join(root, 'scripts/lean-release.mjs'), 'utf8')
+    const leanSource = readText(join(root, 'scripts/lean-release.mjs'), 'utf8')
     const guardAt = leanSource.indexOf('check-temporary-sso-skip.mjs')
     const planAt = leanSource.indexOf('plan.steps')
     expect(guardAt).toBeGreaterThan(-1)
@@ -70,8 +70,8 @@ describe('installer builds refuse a temporary SSO skip', () => {
     const preview = runGuard({ METIS_INTERNAL_PREVIEW: '1' })
     expect(preview.status).toBe(0)
 
-    const about = readFileSync(join(root, 'src/renderer/src/features/settings/AboutTab.tsx'), 'utf8')
-    const vite = readFileSync(join(root, 'electron.vite.config.ts'), 'utf8')
+    const about = readText(join(root, 'src/renderer/src/features/settings/AboutTab.tsx'), 'utf8')
+    const vite = readText(join(root, 'electron.vite.config.ts'), 'utf8')
     expect(about).toContain('Internal preview')
     expect(about).toContain('__METIS_INTERNAL_PREVIEW__')
     expect(vite).toContain('METIS_INTERNAL_PREVIEW')

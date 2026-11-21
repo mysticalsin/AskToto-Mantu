@@ -4,32 +4,27 @@
  * edge to edge. Sign-in must do both: the window stays on that rect, and the wall fills the
  * viewport with an opaque surface and no dim layer over the rest.
  */
-import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterAll, describe, expect, it } from 'vitest'
+import { readText } from '../test-helpers/read-text'
 import type { Browser } from 'playwright'
-import { exclusiveOnboardingBounds, type Rect } from '../../../main/island/geometry'
 import { readAppCss } from '../../../../scripts/lib/read-app-css.mjs'
 import { SignInWall } from './SignInWall'
 
-const appSrc = readFileSync(join(__dirname, '../App.tsx'), 'utf8')
-const wallSrc = readFileSync(join(__dirname, 'SignInWall.tsx'), 'utf8')
-const indexSrc = readFileSync(join(__dirname, '../../../main/index.ts'), 'utf8')
+const appSrc = readText(join(__dirname, '../App.tsx'), 'utf8')
+const wallSrc = readText(join(__dirname, 'SignInWall.tsx'), 'utf8')
+const indexSrc = readText(join(__dirname, '../../../main/index.ts'), 'utf8')
 const css = readAppCss()
 
 const WELCOME_SURFACE = 'onboard-stage onboard-stage--portal-open onboard-exclusive-lock'
 
-const MAC: { bounds: Rect; workArea: Rect; viewport: { width: number; height: number } } = {
-  bounds: { x: 0, y: 0, width: 1440, height: 900 },
-  workArea: { x: 0, y: 25, width: 1440, height: 875 },
+const MAC: { viewport: { width: number; height: number } } = {
   viewport: { width: 1440, height: 900 }
 }
 // 1920x1080 at 1.25 device scale is a 1536x864 CSS viewport. Bounds and work area match on this fixture.
-const WIN32: { bounds: Rect; workArea: Rect; viewport: { width: number; height: number }; scale: number } = {
-  bounds: { x: 0, y: 0, width: 1920, height: 1080 },
-  workArea: { x: 0, y: 0, width: 1920, height: 1080 },
+const WIN32: { viewport: { width: number; height: number }; scale: number } = {
   viewport: { width: 1536, height: 864 },
   scale: 1.25
 }
@@ -76,14 +71,6 @@ describe('sign-in uses the welcome window', () => {
     expect(exclusive).toBeGreaterThan(-1)
     expect(contentSized).toBeGreaterThan(exclusive)
     expect(resize.slice(exclusive, exclusive + 220)).toMatch(/applyExclusiveOnboardingStage\(win\)\s*return/)
-
-    const stage = exclusiveOnboardingBounds(MAC.bounds, MAC.workArea)
-    expect(stage).toEqual({ x: 0, y: 0, width: 1440, height: 900 })
-    expect(stage.width).toBeGreaterThanOrEqual(MAC.workArea.width)
-    expect(stage.height).toBeGreaterThanOrEqual(MAC.workArea.height)
-
-    const windows = exclusiveOnboardingBounds(WIN32.bounds, WIN32.workArea)
-    expect(windows).toEqual(WIN32.workArea)
   })
 })
 

@@ -3,15 +3,15 @@
  * They describe the contract and fail on preview-v5 7c1f3102.
  * Do not skip, xfail, or todo them. Do not loosen them to match the defect.
  */
-import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { readText } from '../test-helpers/read-text'
 import { DATA_DISCLOSURES, LEAVES_DEVICE_LABEL } from '@shared/data-disclosure'
 import { ALLOW_TEMP_SSO_SKIP } from '@shared/temporary-sso-skip'
 import { defaultSpeechDisclosure } from '../features/settings/speech-disclosure'
 
 const ROOT = join(__dirname, '../../../..')
-const src = (rel: string): string => readFileSync(join(ROOT, rel), 'utf8')
+const src = (rel: string): string => readText(join(ROOT, rel), 'utf8')
 
 describe('sweep D: the speech model name stays off onboarding', () => {
   it('the welcome step does not name Parakeet', () => {
@@ -65,7 +65,7 @@ describe('sweep D: a truncated privacy title still has a full name', () => {
 
 describe('sweep D red file', () => {
   it('does not skip, xfail, or todo', () => {
-    const self = readFileSync(new URL(import.meta.url), 'utf8')
+    const self = readText(new URL(import.meta.url), 'utf8')
     expect(self).not.toMatch(/\b(?:it|test|describe)\.skip\b|\bxit\(|\bxdescribe\(|\bit\.todo\(|\.fails\(/)
   })
 })

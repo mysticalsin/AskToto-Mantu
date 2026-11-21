@@ -3,14 +3,15 @@
  * These assertions describe the release contract. They fail on the current tree.
  * The release-blocker test must run. Do not skip, xfail, or todo it.
  */
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { readText } from '../test-helpers/read-text'
 import { asrAssetsRowStatus } from './onboarding-setup-rows'
 import { LEAN_BACKUP_NOTE } from './product-speech-onboarding'
 
 const ROOT = join(__dirname, '../../../..')
-const src = (rel: string): string => readFileSync(join(ROOT, rel), 'utf8')
+const src = (rel: string): string => readText(join(ROOT, rel), 'utf8')
 
 function sliceBetween(text: string, start: string, end: string): string {
   const from = text.indexOf(start)
@@ -30,10 +31,11 @@ describe('RELEASE BLOCKER t826u: no unauthenticated path reaches the app', () =>
     const wall = src('src/renderer/src/components/SignInWall.tsx')
     const app = src('src/renderer/src/App.tsx')
     const main = src('src/main/index.ts')
+    const sessionIpc = src('src/main/ipc/onboarding-session-ipc.ts')
     const enforcement = src('src/main/auth-enforcement.ts')
     const skipImpl = src('src/main/temporary-sso-skip.ts')
     const flagFile = src('src/shared/temporary-sso-skip.ts')
-    const tree = [wall, app, main, enforcement, skipImpl, flagFile].join('\n')
+    const tree = [wall, app, main, sessionIpc, enforcement, skipImpl, flagFile].join('\n')
     const open: string[] = []
 
     if (temporarySsoSkipOn(tree) && wall.includes('Skip for now')) {
@@ -44,8 +46,8 @@ describe('RELEASE BLOCKER t826u: no unauthenticated path reaches the app', () =>
     if (temporarySsoSkipOn(tree) && app.includes("settings?.microsoftAuth === 'skipped'")) {
       open.push('App.tsx:3898 microsoftAuth skipped drops the sign-in gate.')
     }
-    if (temporarySsoSkipOn(tree) && main.includes("microsoftAuth: 'skipped'")) {
-      open.push('index.ts:6943 IPC authSkip writes microsoftAuth skipped and a typed name.')
+    if (temporarySsoSkipOn(tree) && (main.includes("microsoftAuth: 'skipped'") || sessionIpc.includes('IPC.authSkip'))) {
+      open.push('authSkip still registers while ALLOW_TEMP_SSO_SKIP is on.')
     }
     const noSso = sliceBetween(enforcement, 'export function noSsoAccessAllowed', 'export function')
     const envAt = noSso.indexOf('ASKTOTO_ALLOW_NO_SSO')
@@ -85,9 +87,10 @@ describe('SSO name and title prefill', () => {
     expect(confirm).toMatch(/aria-label="Your name"/)
     expect(confirm).toMatch(/aria-label="Job title"/)
     expect(confirm).toMatch(/role: title/)
-    const signIn = sliceBetween(src('src/main/index.ts'), 'ipcMain.handle(IPC.authSignIn', 'prewarmCli()')
+    const signIn = src('src/main/ipc/onboarding-session-ipc.ts')
     expect(signIn).toMatch(/profile:/)
     expect(signIn).toMatch(/authStatus\(\)\.name/)
+    expect(src('src/main/index.ts')).toMatch(/handleAuthSignIn\(/)
   })
 
   it('keeps job title empty until a claim the app already holds can fill it', () => {
@@ -184,7 +187,7 @@ function modelCopyHits(): string[] {
     const rel = relative(ROOT, file).replaceAll('\\', '/')
     const base = rel.split('/').pop() ?? ''
     if (!base.startsWith('Onboarding') && !base.startsWith('onboarding-') && base !== 'product-speech-onboarding.ts') continue
-    const lines = blankComments(readFileSync(file, 'utf8')).split('\n')
+    const lines = blankComments(readText(file, 'utf8')).split('\n')
     lines.forEach((line, index) => {
       const namesModel = /\bParakeet\b/.test(line)
       const tellsInstall =

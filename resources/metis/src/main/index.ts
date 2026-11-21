@@ -127,7 +127,6 @@ import {
   clearSonioxApiKey,
   migrateSettingsFileOnBoot
 } from './store'
-import { applySignedInProfile } from './graph-profile'
 import { encryptionView } from './secrets'
 import { createStream } from './llm'
 import { isProxyOperatorFault, isTransient, nextBackoff, stripProxyFaultMarker } from './llm/retry'
@@ -186,6 +185,7 @@ import {
 } from './model-policy-client'
 import { localModelAllowedByPolicy } from '@shared/model-policy'
 import { ensureLocalRuntimeStarted, prewarmLocal } from './llm/local'
+import { handleAuthSignIn, markMicrosoftSignedOut, registerAuthSkip } from './ipc/onboarding-session-ipc'
 import { registerWriteupIpc } from './ipc/writeup'
 import { registerDustLoginCancelIpc } from './ipc/dust-login-cancel-ipc'
 import * as fmRuntime from './llm/fm-runtime'
@@ -778,7 +778,6 @@ import {
   completeSpeechAuthProfileReset,
   ssoBootstrapAllowed
 } from './auth'
-import { applyTemporarySsoSkip } from './temporary-sso-skip'
 import { calendarToday } from './calendar'
 import { createMeetingAlert } from './calendar/meeting-alert'
 import { createRendererCrashThrottle, pruneCrashLogs } from './crash-log-prune'
@@ -6908,38 +6907,16 @@ function registerIpc(): void {
     assertMainWindow(e)
     return authStatus()
   })
-  ipcMain.handle(IPC.authSignIn, async (e) => {
-    assertMainWindow(e)
-    const status = await authSignIn()
-    if (status.ok && status.configured !== false) {
-      try {
-        setSettings(await applySignedInProfile(getSettings(), authStatus().name, { accountEmail: authStatus().email, accountDir: app.getPath('userData') })) // profile: name and jobTitle
-      } catch {
-        /* same store guard as sign-out */
-      }
-    }
-    if (status.ok && status.configured) await credentialLifecycle.onSignedIn(enrollmentOnSignedIn) // account-switch check first
-    prewarmCli() // warm the CLI binary cache so the first CLI ask doesn't stall on a login-shell lookup
-    refreshScreenPreprocess() // start background screen pre-analysis if eligible now that we're signed in
-    voiceActions?.onSignedIn()
-    return status
-  })
+  ipcMain.handle(IPC.authSignIn, (e) => handleAuthSignIn(e, { assertMainWindow, authSignIn, onSignedIn: () => credentialLifecycle.onSignedIn(enrollmentOnSignedIn), prewarmCli, refreshScreenPreprocess, onVoiceSignedIn: () => voiceActions?.onSignedIn() }))
   ipcMain.handle(IPC.authSignOut, async (e) => {
     assertMainWindow(e)
     hardStopInputSession('sign-out')
     speechDesktop?.invalidate('auth-signout')
     authSignOut()
-    try {
-      setSettings({ microsoftAuth: 'signedOut' })
-    } catch {
-      /* The settings store can be unavailable while the process is already tearing down. */
-    }
+    markMicrosoftSignedOut()
     await importJobs?.cancelAll()
   })
-  ipcMain.handle(IPC.authSkip, async (e, name: unknown) => {
-    assertMainWindow(e)
-    return applyTemporarySsoSkip(name)
-  })
+  registerAuthSkip(ipcMain, assertMainWindow)
   // --- Calendar ---
   ipcMain.handle(IPC.timeSavedRead, (e) => {
     assertMainWindow(e)
