@@ -519,7 +519,7 @@ export function App(): JSX.Element {
   // keeps showing the generated text (recapGenTarget stays set), but without this the refusal was
   // invisible and the user only discovered it on reopening the meeting, by which point it was gone.
   const [recapSaveError, setRecapSaveError] = useState<string | null>(null)
-  // Which Settings tab to open on (e.g. the bar's mode icon → 'personalize', calendar CTA → 'calendar').
+  // Which Settings tab to open on (e.g. the bar's mode icon → 'personalize', calendar CTA → 'meetings').
   const [settingsInitialTab, setSettingsInitialTab] = useState<OpenTab | undefined>(initialSettingsTabFromLaunch)
   // Shown as a banner inside Settings — set when we redirect the user there for a specific reason
   // (e.g. no provider configured) so the redirect explains itself instead of looking broken.
@@ -3563,7 +3563,7 @@ export function App(): JSX.Element {
         }}
         onBack={() => setView('answer')}
         onConnectCalendar={() => {
-          setSettingsInitialTab('calendar')
+          setSettingsInitialTab('meetings')
           setSettingsNotice(undefined)
           setView('settings')
           setCollapsed(false)
@@ -3912,7 +3912,7 @@ export function App(): JSX.Element {
           status={status}
           onSignIn={auth.signIn}
           onOpenSettings={() =>
-            openSettings('calendar', 'Enter your organization’s Microsoft sign-in IDs here, then sign in.')
+            openSettings('meetings', 'Enter your organization’s Microsoft sign-in IDs here, then sign in.')
           }
         />
       </div>
