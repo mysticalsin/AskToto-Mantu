@@ -90,12 +90,20 @@ export function asrAssetsRowStatus(
 }
 
 /** Onboarding never names the speech engine. A status line that does is replaced. */
+const SPEECH_ENGINE_NAME =
+  /\bparakeet\b|\bwhisper\b|apple speech|\bnemo\b|\btdt\b|\bdeepgram\b|nova-3|\bsoniox\b|\bsherpa\b/i
+
+export function onboardingSpeechLine(state: string, detail: string): string {
+  if (!SPEECH_ENGINE_NAME.test(detail)) return detail
+  return state === 'ready' ? 'The speech model is ready.' : 'Getting the speech model ready'
+}
+
 export function speechModelVisibleDetail(
   label: string | null | undefined,
   fallback = 'Getting the speech model ready'
 ): string {
   const text = (label || '').trim()
-  if (!text || /parakeet|nvidia|nemo|tdt/i.test(text)) return fallback
+  if (!text || SPEECH_ENGINE_NAME.test(text)) return fallback
   return text
 }
 

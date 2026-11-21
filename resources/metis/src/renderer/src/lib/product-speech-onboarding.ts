@@ -1,6 +1,7 @@
 import type { CloudSpeechCapability } from '@shared/cloud-speech'
 import { cloudSpeechRowStatus, type CloudSpeechRowStatus } from './cloud-speech-readiness'
 import type { ProductPackageMode } from './package-profile-readiness'
+import { onboardingSpeechLine } from './onboarding-setup-rows'
 import { speechPackAllowsEnsure, type LocalSpeechPackSetting } from './local-speech-pack-policy'
 
 export type OnboardingPackageMode = ProductPackageMode | 'pending'
@@ -20,5 +21,6 @@ export function leanCloudRow(
   policy: LocalSpeechPackSetting
 ): CloudSpeechRowStatus {
   const status = cloudSpeechRowStatus(capability, undefined, checkFailed)
-  return speechPackAllowsEnsure(policy) ? { ...status, detail: `${status.detail} ${LEAN_BACKUP_NOTE}` } : status
+  const detail = onboardingSpeechLine(status.state, status.detail)
+  return speechPackAllowsEnsure(policy) ? { ...status, detail: `${detail} ${LEAN_BACKUP_NOTE}` } : { ...status, detail }
 }
