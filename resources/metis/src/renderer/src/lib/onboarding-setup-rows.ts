@@ -49,7 +49,7 @@ export const IDLE_ASR_STATUS: AsrAssetsStatus = {
   ready: false,
   status: 'idle',
   progress: 0,
-  label: 'Getting transcription files…'
+  label: 'Getting the speech model ready'
 }
 
 /** The setup scan waited ASR_SETUP_FAIL_OPEN_MS and the files are still arriving. This is a slow download,
@@ -59,7 +59,7 @@ export function asrStatusWhileStillDownloading(prev?: AsrAssetsStatus | null): A
     ready: false,
     status: 'downloading',
     progress: prev?.progress || 0,
-    label: 'Transcription files are still downloading. You can continue and finish them in Settings.'
+    label: 'The speech model is still downloading. You can continue and finish it in Settings.'
   }
 }
 
@@ -68,35 +68,35 @@ export function asrAssetsRowStatus(
   input: AsrAssetsStatus | null | undefined,
   engine?: PublicSettings['asrEngine']
 ): { state: SetupRowState; detail: string; progress?: number } {
+  void engine
   const s = input ?? IDLE_ASR_STATUS
   if (s.ready || s.status === 'ready') {
-    const selected =
-      engine === 'parakeet'
-        ? 'Parakeet'
-        : engine === 'whisper'
-          ? 'Whisper base'
-          : engine === 'apple'
-            ? 'Apple Speech'
-            : null
-    return {
-      state: 'ready',
-      detail: `Parakeet + Whisper base files ready.${selected ? ` Selected for live meetings: ${selected}.` : ''}`
-    }
+    return { state: 'ready', detail: 'The speech model is ready.' }
   }
   if (s.status === 'error') {
     return {
       state: 'action',
-      detail: s.error || s.label || 'Could not get the transcription files. Try again.'
+      detail: speechModelVisibleDetail(s.error || s.label, 'Could not get the speech model. Try again.')
     }
   }
   if (s.status === 'downloading' || s.status === 'idle') {
     return {
       state: 'loading',
-      detail: s.label || 'Getting transcription files…',
+      detail: speechModelVisibleDetail(s.label),
       progress: s.progress
     }
   }
-  return { state: 'loading', detail: s.label || 'Getting transcription files…', progress: s.progress }
+  return { state: 'loading', detail: speechModelVisibleDetail(s.label), progress: s.progress }
+}
+
+/** Onboarding never names the speech engine. A status line that does is replaced. */
+export function speechModelVisibleDetail(
+  label: string | null | undefined,
+  fallback = 'Getting the speech model ready'
+): string {
+  const text = (label || '').trim()
+  if (!text || /parakeet|nvidia|nemo|tdt/i.test(text)) return fallback
+  return text
 }
 
 /** AgentStatus percent is 0–100. Only a real open interval (0, 1) becomes a determinate %. */

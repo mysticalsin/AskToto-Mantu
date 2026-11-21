@@ -106,6 +106,7 @@ describe('temporary SSO skip', () => {
       onCompleted: () => undefined
     })
     expect(getSettings().onboardingDone).toBe(true)
+    expect(getSettings().microsoftAuth).toBe('skipped')
 
     expect(() => assertAdmitted('listen')).not.toThrow()
     expect(() => assertAdmitted('transcript')).not.toThrow()

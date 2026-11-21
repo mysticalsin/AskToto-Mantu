@@ -311,12 +311,12 @@ describe('Act 3 — transcription files never skip', () => {
     state
   })
 
-  it('marks Parakeet + Whisper base files ready when assets are present', () => {
+  it('marks the speech model ready without naming it', () => {
     expect(
-      asrAssetsRowStatus({ ready: true, status: 'ready', progress: 1, label: 'Transcription files ready' })
+      asrAssetsRowStatus({ ready: true, status: 'ready', progress: 1, label: 'Transcription files ready' }, 'parakeet')
     ).toEqual({
       state: 'ready',
-      detail: 'Parakeet + Whisper base files ready.'
+      detail: 'The speech model is ready.'
     })
   })
 
@@ -329,7 +329,7 @@ describe('Act 3 — transcription files never skip', () => {
     })
     expect(row.state).toBe('loading')
     expect(row.state).not.toBe('action')
-    expect(row.detail).toMatch(/Getting transcription files/)
+    expect(row.detail).toMatch(/Getting transcription files|Getting the speech model ready/)
     expect(row.progress).toBe(0.42)
     expect(row.detail).not.toMatch(/missing in this build/i)
     expect(row.detail).not.toMatch(/reinstall/i)
@@ -391,7 +391,7 @@ describe('Act 3 — transcription files never skip', () => {
   it('idle-and-missing still means getting files, never skipped or needed', () => {
     expect(asrAssetsRowStatus({ ready: false, status: 'idle', progress: 0, label: '' }).state).toBe('loading')
     expect(asrAssetsRowStatus({ ready: false, status: 'idle', progress: 0, label: '' }).state).not.toBe('action')
-    expect(asrAssetsRowStatus(null).detail).toMatch(/Getting transcription files/)
+    expect(asrAssetsRowStatus(null).detail).toMatch(/Getting the speech model ready/)
   })
 
   it('blocks Continue until the asr row is ready, including while loading', () => {
