@@ -20,6 +20,7 @@ import {
 } from './update/update-lifecycle'
 import { clearInstallReceipt, readInstallReceipt, writeInstallReceipt } from './update/update-receipt'
 import { isNewerVersion } from './update/version-compare'
+import { addWillQuitListener } from './lifecycle/will-quit-hub'
 // Via logger.ts, never `electron-log` directly: logger.ts is where the app's logging policy lives,
 // including the redirect that keeps a non-app process (a vitest worker) out of the installed app's
 // %APPDATA%/asktoto/logs/main.log. That redirect is a module-load side effect, so a module that reaches
@@ -698,10 +699,6 @@ export function initAutoUpdate(getWin: () => BrowserWindow | null, deps?: Partia
     autoUpdater.on('update-downloaded', (i: DownloadedEvent) => {
       void onUpdateDownloaded(i, autoUpdater, getWin)
     })
-    app.on('will-quit', () => {
-      stopIdlePoll?.()
-      stopIdlePoll = null
-    })
     // Stream download progress to the renderer so the update UI can show a "Downloading… X%" state rather
     // than a silent wait before the ready toast appears.
     autoUpdater.on('download-progress', (p: { percent?: number }) => {
@@ -731,7 +728,11 @@ export function initAutoUpdate(getWin: () => BrowserWindow | null, deps?: Partia
     // Cleared on will-quit: an update check resolving over the network mid-teardown is exactly the
     // shutdown-race that can SIGTRAP a killed/driven process (see backgroundTimers in index.ts).
     const recheck = setInterval(check, 6 * 60 * 60 * 1000)
-    app.on('will-quit', () => clearInterval(recheck))
+    addWillQuitListener(() => {
+      stopIdlePoll?.()
+      stopIdlePoll = null
+      clearInterval(recheck)
+    })
   } catch (e) {
     log.warn('[updater] init failed', e)
   }

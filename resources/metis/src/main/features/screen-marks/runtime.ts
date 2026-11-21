@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { app, screen } from 'electron'
+import { addWillQuitListener } from '../../lifecycle/will-quit-hub'
 import { devEnv } from '../../dev-env'
 import { QA_IDENTITY_BUILD } from '../../qa-identity'
 import { qaScreenMarksEnabled, registerScreenMarksQaIpc } from '../../ipc/screen-marks-qa-ipc'
@@ -34,7 +35,7 @@ export function createScreenMarksRuntime(
     screen.on('display-removed', () => core.displaysChanged())
     screen.on('display-metrics-changed', () => core.displaysChanged())
   })
-  app.once('will-quit', () => core.destroy('quit'))
+  addWillQuitListener(() => core.destroy('quit'))
   if (
     QA_IDENTITY_BUILD &&
     qaScreenMarksEnabled({ qaIdentity: QA_IDENTITY_BUILD, packaged: app.isPackaged, env: process.env })

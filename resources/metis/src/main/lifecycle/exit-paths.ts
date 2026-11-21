@@ -8,6 +8,8 @@
  * process must never hang on one.
  */
 
+import { addWillQuitListener, installWillQuitHub } from './will-quit-hub'
+
 /** The part of Electron's `app` the exit paths drive. */
 export interface ExitApp {
   on(event: 'will-quit', listener: () => void): unknown
@@ -42,7 +44,8 @@ const EMERGENCY_FORCE_QUIT_GRACE_MS = 4000
  * level, so this will-quit listener is the first: a throwing listener registered later cannot skip it.
  */
 export function installExitPaths(app: ExitApp, { stopAll, closeBootWatch, warn }: ExitPathDeps): ExitPaths {
-  app.on('will-quit', () => stopAll())
+  installWillQuitHub(app)
+  addWillQuitListener(() => stopAll())
 
   const hardExit = (): void => {
     stopAll()
