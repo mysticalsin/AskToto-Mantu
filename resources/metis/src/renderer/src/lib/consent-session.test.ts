@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { InfrastructureError, withInfraRetry } from '../../../main/features/components/speech-pack/packaged-verifier-harness'
 import {
@@ -6,6 +7,7 @@ import {
   consentEnterAction,
   consentReminderOpen,
   consentStartsCapture,
+  beginCaptureSession,
   beginPreCaptureWait,
   dismissConsentReminder,
   freshConsentReminderSession,
@@ -72,6 +74,57 @@ describe('consent reminder session dismissal', () => {
     expect(consentReminderOpen(session, required)).toBe(true)
     session = dismissConsentReminder(session)
     expect(consentReminderOpen(session, required)).toBe(false)
+  })
+
+  it('leaves the reminder hidden when the pre-capture reset is discarded or not awaited', async () => {
+    const dismissed = dismissConsentReminder(freshConsentReminderSession())
+    const required = view({ requireIndicator: true })
+    const pending = beginPreCaptureWait(dismissed)
+    expect(pending).toBeInstanceOf(Promise)
+    expect(consentReminderOpen(dismissed, required)).toBe(false)
+    void pending
+    await Promise.resolve()
+    expect(consentReminderOpen(dismissed, required)).toBe(false)
+    const kept = await pending
+    expect(consentReminderOpen(kept, required)).toBe(true)
+  })
+
+  it('shows the listening indicator immediately after consent, with no extra pre-capture frame', () => {
+    const afterConsent = beginCaptureSession(dismissConsentReminder(freshConsentReminderSession()))
+    expect(
+      consentReminderOpen(
+        afterConsent,
+        view({ listening: true, requested: false, preCapture: false, requireIndicator: true })
+      )
+    ).toBe(true)
+  })
+
+  it('opens Speech settings rather than Identity from the failed reminder', () => {
+    const root = join(__dirname, '../../../..')
+    const overlay = readFileSync(join(root, 'src/renderer/src/components/OverlayToasts.tsx'), 'utf8')
+    const at = overlay.indexOf('onOpenSettings=')
+    expect(overlay.slice(at, at + 60)).toContain('onOpenSpeechSettings')
+    expect(overlay.slice(at, at + 60)).not.toContain('onOpenShortcuts')
+    const app = readFileSync(join(root, 'src/renderer/src/App.tsx'), 'utf8')
+    expect(app).toContain("onOpenSpeechSettings={() => openSettings('audio')}")
+  })
+
+  it('hides a failed reminder after a remount when the saved time is still fresh', () => {
+    const now = 10_000
+    expect(
+      consentReminderOpen(
+        freshConsentReminderSession(),
+        view({
+          listening: false,
+          failed: true,
+          requested: false,
+          preCapture: false,
+          requireIndicator: true,
+          lastReminderAt: now,
+          nowMs: now
+        })
+      )
+    ).toBe(false)
   })
 
   it('keeps the boundary between a fresh session and a dismissed one', () => {

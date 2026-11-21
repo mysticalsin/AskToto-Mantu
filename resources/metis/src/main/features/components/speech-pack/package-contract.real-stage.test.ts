@@ -71,4 +71,19 @@ describe('real staged package files', () => {
       reason: 'inventory-invalid'
     })
   })
+
+  it('rejects an unlisted app.asar or signed binary in the resources root', async () => {
+    const asar = await stageReal()
+    await writeFile(join(asar, 'app.asar'), 'packed-app')
+    await expect(readPackageRuntimeContract(options(asar))).resolves.toMatchObject({
+      status: 'invalid',
+      reason: 'inventory-invalid'
+    })
+    const binary = await stageReal()
+    await writeFile(join(binary, 'ffmpeg'), 'signed-binary')
+    await expect(readPackageRuntimeContract(options(binary))).resolves.toMatchObject({
+      status: 'invalid',
+      reason: 'inventory-invalid'
+    })
+  })
 })
