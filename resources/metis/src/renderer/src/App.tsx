@@ -153,6 +153,9 @@ import { HOTKEY_ACTIONS } from '@shared/ipc'
 import { useTapControl } from './lib/tap/tap-control'
 import type { TapProfile } from './lib/tap/classify'
 import { PROVIDERS, isDustReady, isSpotlightRefReady, providerBaseUrl, requiresUserBaseUrl } from '@shared/providers'
+import { COLD_CALL_COACHING_PROMPT } from '@shared/prompts'
+import { coachNames, coachRequestPrompt } from './lib/coach-transcript'
+import { meetingStopPlan } from './lib/meeting-stop-plan'
 import { isScreenCapturePermissionError } from '@shared/screen-capture'
 import { detectNoDecisionEnding } from '@shared/wrapup'
 import { transcriptStateKey } from '@shared/hash'
@@ -171,6 +174,7 @@ import {
 import { micSpeakerLabel } from '@shared/speaker-names'
 import { useRevokedMeetingSave } from './lib/revoked-meeting-save'
 import { initialSettingsTabFromLaunch, initialViewFromLaunch, type OpenTab } from './lib/app-launch'
+import { afterMeetingCoachEnabled } from './lib/after-meeting-coach'
 import { useRecoveredDraftCount } from './lib/recovered-draft-count'
 import { DEMO, DEMO_ANSWER, DEMO_LINES, DEMO_SUG } from './lib/app-demo'
 import {
@@ -180,7 +184,6 @@ import {
   TRANSCRIPT_SLOT,
   assistAsk,
   bookMeetingsAsk,
-  coldCallCoachingAsk,
   emailRecapAsk,
   explainAsk,
   fieldContext,
@@ -378,8 +381,8 @@ export function App(): JSX.Element {
   // snapshot now refreshes on the next natural window focus, so the dead-key notice still arrives — just
   // not as a stinger on the answer.
   const followup = useAsk() // Review screen's follow-up draft — must NOT reuse `ask`, which already holds the recap there
-  // Cold Calling Mode (see maybeFireRecap + generateBookMeetings below): end-of-call coaching, fired with the recap,
-  // and the manual "Book meetings" outreach draft built from it. Separate instances so neither clobbers the recap.
+  // After-meeting coach (see maybeFireRecap): on when a cloud coach is configured, including a cold call,
+  // plus the manual "Book meetings" draft built from its notes. Separate instances so neither clobbers the recap.
   const coaching = useAsk()
   const booking = useAsk()
   // Generates a recap for a SAVED meeting (an import just finished, or the retroactive "Generate recap"
@@ -2192,21 +2195,28 @@ export function App(): JSX.Element {
     ]
   )
 
-  // Fires the deferred post-meeting recap once listen.stop() reaches its terminal drain state and listen.listening
-  // flips false (a no-progress expiry may leave listen.error reporting an incomplete transcript). Gated on the meeting
+  // Fires the deferred post-meeting recap once listen.stop() reaches its terminal drain state and
+  // listen.listening flips false. Healthy queued windows have committed at that point; a no-progress
+  // expiry may instead leave listen.error reporting an incomplete transcript. Gated on the meeting
   // session's `stopping` phase, so it is a no-op on every OTHER listen.listening flip.
-  // Cold Calling Mode end-of-call coaching, fired by maybeFireRecap when mode === 'cold-call' and replayable from
-  // Review's Retry, which reads the live transcript fresh.
+  // After-meeting coach. maybeFireRecap fires it when a cloud coach is set up, and Review can replay it.
+  const cloudCoachOn = afterMeetingCoachEnabled(settings)
+  // Reads the live transcript fresh each call, so a Retry on this session uses the same text.
   const generateColdCallCoaching = useCallback(() => {
-    const tx = listen.text()
-    if (!tx.trim()) return
+    const prompt = coachRequestPrompt(COLD_CALL_COACHING_PROMPT, listen.text(), coachNames(listen.lines))
+    if (!prompt) return
     const dustReady = isDustReady(
       settings?.hasKeys ?? {},
       settings?.dustWorkspaceId ?? '',
       settings?.providerModels ?? {}
     )
-    coaching.run({ ...coldCallCoachingAsk(tx), ...(dustReady ? { providerOverride: 'dust' as const } : {}) })
-  }, [listen.text, coaching.run, settings?.hasKeys, settings?.dustWorkspaceId, settings?.providerModels])
+    coaching.run({
+      mode: 'answer',
+      prompt,
+      redactPrompt: true,
+      ...(dustReady ? { providerOverride: 'dust' as const } : {})
+    })
+  }, [listen.text, listen.lines, coaching.run, settings?.hasKeys, settings?.dustWorkspaceId, settings?.providerModels])
 
   const maybeFireRecap = useCallback(() => {
     if (listen.listening) return
@@ -2223,27 +2233,22 @@ export function App(): JSX.Element {
       ask.clear()
       return
     }
-    // Transcription is free and works without any AI provider — but the recap is an LLM call. Firing it
-    // anyway here would always dead-end in a red "No API key"-style error on the Review screen, even
-    // though the user was explicitly told during onboarding that deciding on a provider later was fine.
-    // Skip it and let Review show a neutral "connect a provider" affordance instead (recapUnavailable).
-    // Local-summary readiness (and the fallback safety net) count too — import already honored them;
-    // live stop used to skip and leave Notes empty when only Métis Local was ready.
-    const canSummarize = !!settings?.providerReady || !!settings?.localSummaryReady || !!settings?.localFallbackReady
+    const stopPlan = meetingStopPlan({
+      providerReady: !!settings?.providerReady,
+      localSummaryReady: !!settings?.localSummaryReady,
+      localFallbackReady: !!settings?.localFallbackReady,
+      coachOn: cloudCoachOn
+    })
     const spans = writeupSpansRef.current
     const markSaved = (path: string | null): void => {
       if (path) spans.mark('stop_to_transcript_saved')
     }
+    const canSummarize = stopPlan.summarize
     if (!canSummarize) {
       setRecapSkipped(true)
       ask.clear()
-      // No recap means no recap-time auto-save fires — persist the transcript NOW (empty recap) so a
-      // keyless "Done" never discards the meeting. Through the LIVE saver, because this session is still
-      // on screen: the leave-path saver reports nothing, which left "Disregard" with no path to delete, so
-      // it silently kept a meeting the user threw away. Idempotent via savedRef (which the live saver pins),
-      // so the later leave-Review rescue won't double-save. (Matches the onboarding promise that
-      // transcripts are saved either way.)
       void saveLiveMeetingNowRef.current?.(listen.lines, meetingStartRef.current, '')?.then(markSaved)
+      if (stopPlan.coach) generateColdCallCoaching()
       return
     }
     // M2-0430: the transcript is saved the moment the drain completes, BEFORE the recap is requested, so
@@ -2279,8 +2284,9 @@ export function App(): JSX.Element {
       // A fresh meeting never inherits whatever ordinary answer happened to be visible before Stop.
       priorText: ''
     }
-    // Cold Calling end-of-call coaching rides the recap's trigger but is its own ask, so a failure never blanks the recap.
-    if (mode === 'cold-call') generateColdCallCoaching()
+    // The after-meeting coach shares the recap trigger and is its own ask, so a coaching failure
+    // cannot blank the recap. It runs when a cloud coach is configured, including a cold call.
+    if (cloudCoachOn) generateColdCallCoaching()
   }, [
     listen.listening,
     listen.text,
@@ -2293,7 +2299,7 @@ export function App(): JSX.Element {
     settings?.hasKeys,
     settings?.dustWorkspaceId,
     settings?.providerModels,
-    mode,
+    cloudCoachOn,
     generateColdCallCoaching
   ])
 
@@ -3630,10 +3636,10 @@ export function App(): JSX.Element {
               }
             : reset
         }
-        // Live cold calls only — coaching/booking are session-only (never persisted), so a reopened past
-        // cold call has nothing to show here even when pm.mode would say 'cold-call'.
+        // Live sessions only. Coaching and booking are not persisted, so a reopened past meeting
+        // has nothing to show here. The panel follows a configured cloud coach, not cold-call mode.
         coldCall={
-          !pm && mode === 'cold-call'
+          !pm && cloudCoachOn
             ? {
                 coaching: coaching.answer,
                 onRetryCoaching: generateColdCallCoaching,
@@ -3669,6 +3675,7 @@ export function App(): JSX.Element {
     recapSkipped,
     openSettings,
     mode,
+    cloudCoachOn,
     coaching.answer,
     generateColdCallCoaching,
     booking.answer,

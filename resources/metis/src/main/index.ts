@@ -927,6 +927,7 @@ import {
   type ProviderId,
   type ProviderDef
 } from '@shared/providers'
+import { coachAskModel } from './llm/coach-ask-model'
 import {
   allowCrossProviderFailover,
   askMetrics,
@@ -7343,14 +7344,15 @@ function registerIpc(): void {
           model = portalFundedCloudflareModel(tier)
         }
         if (viaOperator && req.image) model = operatorVisionModel(provider, model) ?? model
-        // Guardrail (per Tony): base is the fastest model, think and deep one tier up, never Opus here. The fleet
-        // policy picks the model but the tier class holds (holdTierClass); Operator-funded asks keep the policy pick.
+        // Guardrail first: base is the fastest model, think and deep one tier up, never Opus here. The fleet
+        // policy picks the model but the tier class holds. A coach ask then uses coachAskModel, which never sends Opus.
         model = applyInteractiveGuardrail(provider, tier, model)
         // Fleet policy pins the model after the guardrail. Local is not a fleet model. holdTierClass
         // keeps the tier class on that pick.
         if (def.kind !== 'cli' && provider !== 'local') {
           model = holdTierClass(provider, tier, model, resolveManagedModel(s, 'askChat', provider, model), viaOperator)
         }
+        model = coachAskModel(provider, tier, model, req.prompt, s)
         // Dust interactive speed pin: think/deep Dust AGENTS run server-side orchestration before their
         // first token (measured 6.6-28.3s TTFT vs ~2.6s for the base agent) — unusable mid-conversation.
         // Suggest/vision and base-tier chat use the base agent; think/deep chat, recaps, summaries, background

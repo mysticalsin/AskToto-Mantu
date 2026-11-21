@@ -15,6 +15,7 @@ import { STOP_STILL_FINISHING_MSG } from './lib/listen-toggle'
 import { createSurfaceExit, createViewSetter, type ViewRequestListener } from './lib/surface-exit'
 import { openedMeetingStillWanted } from './lib/past-meeting'
 import { IDLE_SESSION, meetingSessionNext } from './lib/meeting-session'
+import { meetingStopPlan } from './lib/meeting-stop-plan'
 import { QUIT_DRAIN_CAP_MS, drainWithCap } from './lib/quit-flush'
 import { storedMeetingDurationMs } from '@shared/meeting-length'
 import {
@@ -2098,6 +2099,9 @@ function stopHost(settings: Record<string, unknown> = { providerReady: true, onb
     newMeetingWaitRef: ref(false),
     isDustReady: () => false,
     generateColdCallCoaching: vi.fn(),
+    meetingStopPlan,
+    // Closed over by maybeFireRecap. Default off so existing stops do not coach.
+    cloudCoachOn: settings.cloudCoachOn === true,
     setRecapSkipped: vi.fn(),
     setRecapSaveError: vi.fn(),
     setInput: vi.fn(),
@@ -2308,6 +2312,20 @@ describe('leaving Review while Stop drains', () => {
     expect(recapRuns(s.askRun)).toEqual(['recap'])
     expect(s.h.saveTranscript).toHaveBeenCalledTimes(1)
     expect((s.h.saveTranscript.mock.calls[0]![0] as SaveMeeting).lines).toEqual([...lines, drainTail])
+  })
+
+  it('fires after-meeting coaching only when the cloud coach gate is on', async () => {
+    const off = stopHost({ providerReady: true, cloudCoachOn: false })
+    off.endReview()
+    off.finishDrain(drainTail)
+    await settle()
+    expect(off.ctx.generateColdCallCoaching).not.toHaveBeenCalled()
+
+    const on = stopHost({ providerReady: true, cloudCoachOn: true })
+    on.endReview()
+    on.finishDrain(drainTail)
+    await settle()
+    expect(on.ctx.generateColdCallCoaching).toHaveBeenCalledTimes(1)
   })
 })
 
