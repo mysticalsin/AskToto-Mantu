@@ -503,7 +503,11 @@ export function GraphSection({
             label="Auto-rebuild after each note"
             on={settings.graphifyAutoRebuild}
             onChange={(v) => patch({ graphifyAutoRebuild: v })}
-          />
+          >
+            <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+              Updates the graph shortly after you save a note. Turn this off to update only when you select Rebuild now.
+            </div>
+          </ToggleRow>
           <div className="flex items-center gap-2">
             <span className="shrink-0 text-[12px] text-[color:var(--cl-muted-foreground)]">Engine</span>
             <select

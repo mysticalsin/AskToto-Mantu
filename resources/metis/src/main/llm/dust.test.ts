@@ -624,7 +624,7 @@ describe('streamDust surfaces a stale-agent error as an actionable re-pick messa
     managedDustChat.mockResolvedValue({
       ok: false,
       kind: 'missing-agent',
-      error: 'The Spotlight Ref agent is not in this workspace.'
+      error: 'The past deals agent is not in this workspace.'
     })
     const opts = baseOpts({ model: DUST_SPOTLIGHT_REF_AGENT_ID })
     streamDust(opts)
@@ -633,7 +633,7 @@ describe('streamDust surfaces a stale-agent error as an actionable re-pick messa
     }
     expect(opts.handlers.onError).toHaveBeenCalledTimes(1)
     const msg = String(mockOf(opts.handlers.onError).mock.calls[0][0])
-    expect(msg).toContain('Spotlight Ref')
+    expect(msg).toContain('past deals agent')
     expect(msg.toLowerCase()).toContain('not in this workspace')
     expect(msg.toLowerCase()).not.toContain('reconnect')
     expect(msg).not.toContain('Failed to retrieve agent message')

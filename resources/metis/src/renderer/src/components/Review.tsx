@@ -47,6 +47,7 @@ import {
 } from './review/review-format'
 import { ReviewTranscript } from './review/ReviewTranscript'
 import { TalkShareChip } from './review/TalkShareChip'
+import { EmptyMeetingNote, disregardHandler } from './review/empty-meeting'
 import {
   crmPushDone,
   crmPushKey,
@@ -181,8 +182,7 @@ export const Review = memo(function Review({
   followupDraft?: AnswerState | null
   onOpenFolder: () => void
   onSave?: () => void
-  /** Discard this meeting instead of keeping it — deletes the saved file (main pops a native confirm)
-   *  then leaves the review. Sits next to Save so "keep" vs "throw away" is one clear choice. */
+  /** Discard this meeting: deletes the saved file (main confirms; an empty meeting confirms here), then leaves. */
   onDiscard?: () => void
   onDone?: () => void
   onResume?: () => void
@@ -311,10 +311,8 @@ export const Review = memo(function Review({
   }, [savedPath])
   const recapText = displayedRecapText(editedRecap, recap?.text)
 
-  // True while the recap edit panel is open AND the draft actually differs from the saved/displayed
-  // text — i.e. there is something a navigation would silently throw away. Gated on editingRecap (not
-  // just a draft/text mismatch) because recapDraft is left holding its last value after Cancel/Save, so
-  // comparing the two alone would still read "dirty" once editingRecap is already false.
+  // True while the recap edit panel is open AND the draft differs from the displayed text, so a navigation
+  // would silently throw edits away. Gated on editingRecap: recapDraft keeps its value after Cancel/Save.
   const recapDirty = editingRecap && recapDraft !== recapText
   const startEditRecap = (): void => {
     recapEditIdentityRef.current.session += 1
@@ -418,6 +416,7 @@ export const Review = memo(function Review({
     return true
   }
 
+  const disregard = disregardHandler(navigationGuard, lines.length, onDiscard, savedPath)
   useEffect(() => {
     // Keyed on savedPath (not just mount): the meeting's own async save lands AFTER this screen mounts,
     // so a mount-only fetch never includes the meeting you just finished. Re-fetch when the save resolves.
@@ -920,15 +919,15 @@ export const Review = memo(function Review({
               </Chip>
             </span>
           )}
+          {onSave && lines.length === 0 && !savedPath && <EmptyMeetingNote />}
           {onSave && (
-            // A missing recap must not block saving captured speech: keyless, cancelled-before-token and
-            // hollow-summary sessions still have an ASR transcript worth keeping.
+            // A missing recap must not block saving captured speech (keyless or cancelled sessions keep their ASR).
             <TextButton icon={Save} onClick={onSave} disabled={lines.length === 0 || !!savedPath || !!recap?.streaming}>
               Save
             </TextButton>
           )}
           {onDiscard && (
-            <TextButton icon={Trash2} onClick={onDiscard} title="Discard this meeting without keeping it">
+            <TextButton icon={Trash2} onClick={disregard} title="Discard this meeting without keeping it">
               Disregard
             </TextButton>
           )}

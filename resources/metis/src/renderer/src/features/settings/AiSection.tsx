@@ -30,7 +30,7 @@ import {
   type ProviderId
 } from '@shared/providers'
 import { shouldUseBundledAsr } from '../../lib/asr-offline'
-import { cliSetupChip } from '@shared/cli-setup-status'
+import { cliDoneLine, cliSetupChip } from '@shared/cli-setup-status'
 import { AgentStatus, InlineOrb } from '../../components/AgentStatus'
 import { TextButton } from '../../components/ui'
 import { ctl } from '../../ui/ctl'
@@ -1384,6 +1384,9 @@ function CliIntegration({
       loginOpened: st.phase === 'waiting-for-login' || st.phase === 'setup-opened',
       error: st.phase === 'error' || st.phase === 'install-error' ? st.msg : null
     })
+    const doneLine = cliDoneLine({ msg: st.msg, version: st.version, chipLabel: chip.label })
+    const showChip =
+      chip.kind !== 'idle' && (chip.kind !== 'failed' || !st.msg) && !(isActive && chip.kind === 'connected')
     const allowed = isAllowed(id)
     const cardLocked = locked || !allowed
     const desc =
@@ -1392,8 +1395,8 @@ function CliIntegration({
         : 'Routes questions through your local OpenAI Codex CLI install. Uses your ChatGPT or API account.'
     const confirmMsg =
       id === 'claude-cli'
-        ? 'Make sure you are signed in to your Claude (Pro or Max) account on this device before continuing.'
-        : 'Make sure you are signed in to your ChatGPT or OpenAI account on this device before continuing.'
+        ? 'Sign in to your Claude Pro or Max account on this computer first. If Claude Code is not installed, Métis installs it.'
+        : 'Sign in to your ChatGPT or OpenAI account on this computer first. If Codex is not installed, Métis installs it.'
 
     return (
       <div
@@ -1423,7 +1426,7 @@ function CliIntegration({
           )}
         </div>
 
-        {chip.kind !== 'idle' && (chip.kind !== 'failed' || !st.msg) && (
+        {showChip && (
           <span
             data-cli-setup-chip={chip.kind}
             className={
@@ -1482,11 +1485,10 @@ function CliIntegration({
         {/* Connecting spinner */}
         {st.phase === 'connecting' && <AgentStatus kind="connecting" size="inline" caption />}
 
-        {/* Connected version info */}
-        {st.phase === 'done' && (st.version || st.msg) && (
+        {st.phase === 'done' && doneLine && (
           <span className="text-[11px] text-[color:var(--cl-success)]">
             <CircleCheck size={12} className="mr-1 inline" />
-            {st.msg || st.version}
+            {doneLine}
           </span>
         )}
 
@@ -1495,13 +1497,8 @@ function CliIntegration({
           <div className="flex gap-2">
             <button type="button" onClick={() => startSetup(id)} disabled={cardLocked} className={primaryBtn}>
               <Link2 size={12} />
-              {isConnected ? 'Reconnect' : 'Set up automatically'}
+              {isConnected ? 'Reconnect' : 'Connect'}
             </button>
-            {!isConnected && (
-              <span className="self-center text-[11px] text-[color:var(--cl-muted-foreground)]">
-                Installs a managed copy if missing
-              </span>
-            )}
             {isConnected && (
               <button
                 type="button"

@@ -487,7 +487,7 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
   {
     id: 'sign-in-and-keys',
     kind: 'secret',
-    title: 'Sign-in and keys',
+    title: 'Your sign-in, license and service keys',
     reads: 'Your sign-in session, license and the keys Métis uses to reach services.',
     storedAt: 'Métis app data on this Mac; the sign-in session is encrypted.',
     privacyClass: 'P4',

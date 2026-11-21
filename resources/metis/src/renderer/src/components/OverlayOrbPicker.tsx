@@ -37,7 +37,7 @@ export function OverlayOrbPicker({
 }): JSX.Element {
   const selected = overlayOrbPickerSelected(parseOverlayOrbStyle(value))
   return (
-    <div role="radiogroup" aria-label="Bar rest" className="overlay-chrome-grid overlay-chrome-grid--two">
+    <div role="radiogroup" aria-label="Minimized bar look" className="overlay-chrome-grid overlay-chrome-grid--two">
       {OVERLAY_ORB_PICKER_CARDS.map((id) => {
         const on = selected === id
         return (

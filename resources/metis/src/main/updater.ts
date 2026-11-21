@@ -198,8 +198,7 @@ export function parseLatestRelease(payload: unknown, current: string): UpdateChe
     return {
       ok: false,
       current,
-      error:
-        'The latest release is not yet fully published for this platform. Please try again after the next release upload.'
+      error: "The newest version isn't ready for this computer yet. Check again later."
     }
   }
   return {

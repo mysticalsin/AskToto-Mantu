@@ -223,7 +223,7 @@ describe('parseLatestRelease — GitHub latest-release payload → UpdateCheckRe
         expect(result.url).toBe('https://github.com/mysticalsin/Metis-Releases/releases/latest')
       } else {
         expect(result.available).toBeUndefined()
-        expect(result.error).toMatch(/not yet fully published for this platform/)
+        expect(result.error).toMatch(/isn't ready for this computer yet/)
       }
     } finally {
       restore()

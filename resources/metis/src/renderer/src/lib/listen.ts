@@ -54,10 +54,8 @@ import {
 } from './listen-capture-state'
 import type { CaptureDegraded, CaptureHealth, CaptureSelectionOutcome } from './listen-capture-state'
 import {
-  CLOUD_STT_FINALIZE_INCOMPLETE_MSG,
-  STOP_DRAIN_INCOMPLETE_MSG,
-  STOP_FLUSH_INCOMPLETE_MSG,
   settleStopCallbacks,
+  stopBannerError,
   type StopDrainCallback,
   type StopDrainOperation
 } from './listen-stop-drain'
@@ -921,6 +919,7 @@ export function useListen(
         setState((s) => ({ ...s, loadingPct: (m as { pct?: number }).pct ?? null }))
       } else if (m.type === 'ready') {
         readyRef.current = true
+        loadFailedRef.current = false
         if (m.engine) console.info('[whisper] engine:', m.engine)
         // Clear the offline/reconnecting note on a successful recovery — but ONLY that exact note, so an
         // unrelated sticky message (THEM_SILENT_MSG, the Parakeet-fallback footnote) is never clobbered.
@@ -1564,6 +1563,7 @@ export function useListen(
           readyRef.current = false
         }
         const myEpoch = ++sessionEpochRef.current
+        loadFailedRef.current = false
         meetingAdmittedRef.current = false
         micAcquisitionAbortRef.current?.abort()
         micAcquisitionAbortRef.current = new AbortController()
@@ -2653,16 +2653,8 @@ export function useListen(
             }
             if (ownedSession) void window.toto.setListeningState(false, startedAt).catch(() => {})
             setState((s) => {
-              const warnings = [
-                operation.flushIncomplete ? STOP_FLUSH_INCOMPLETE_MSG : null,
-                operation.drainIncomplete ? STOP_DRAIN_INCOMPLETE_MSG : null,
-                finalizeIncomplete ? CLOUD_STT_FINALIZE_INCOMPLETE_MSG : null
-              ].filter((warning): warning is string => warning !== null)
-              let error = s.error
-              for (const warning of warnings) {
-                if (!error) error = warning
-                else if (!error.includes(warning)) error = `${error} ${warning}`
-              }
+              // A speech failure ends with its meeting.
+              const error = stopBannerError(loadFailedRef.current ? null : s.error, operation, finalizeIncomplete)
               return {
                 ...s,
                 listening: false,
@@ -2701,6 +2693,10 @@ export function useListen(
           const outstanding = outstandingWork()
           if (outstanding === 0) {
             finishTeardown()
+            return
+          }
+          if (engineRef.current === 'whisper' && !readyRef.current && loadFailedRef.current) {
+            finishTeardown() // nothing will ever decode the queue: do not wait out the no-progress bound
             return
           }
           if (outstanding < leastOutstanding) {
