@@ -4,11 +4,10 @@ Read-only agenda and to-dos from the Mac or Windows machine Métis is running on
 Tony's ask (t1990u): pull to-dos from Microsoft To Do on his Mac, and the agenda from Outlook on his Mac,
 without connecting to Microsoft Entra ID, and do the same for Métis.
 
-"MITSIS" in the spoken ask is treated as Métis (AskToto-Mantu), the app in this repository. There is no
-second product tree here. If MITSIS is a different app, that is an open question at the end of this spec.
+"MITSIS" in the spoken ask is this Métis app. It was a voice typo, not a second product.
 
-This is phase 1. The reader, the consent toggle, the state copy, the tests, and this mock-up are in the
-tree. The live coach panel is not. Those files belong to another worker (bc-b379405d).
+Phase 2 registers the reader at boot and locks the Outlook scripts to read-only verbs. The live coach
+panel is still not mounted. Those files belong to another worker (bc-b379405d).
 
 ## What the person gets
 
@@ -133,12 +132,14 @@ New, all under the 800-line cap:
 | `src/preload/feature-apis.ts` | Adds the preload bridge. `src/preload/index.ts` is 795 lines and was left alone. |
 | `src/renderer/src/features/settings/SensitiveDataSection.tsx` | Mounts the toggle under Privacy. `SettingsRoot.tsx` is 961 lines and was left alone. |
 | `tsconfig.web.json` | The web project lists preload files one by one. `local-pim.ts` had to be named or the project would not typecheck. |
+| `src/main/lifecycle/owner-session-wiring.ts` | Phase 2. `registerIpc` already calls this registrar, so the local PIM handlers are installed at boot without adding a line to `index.ts`. |
 
 ### Not touched, on purpose
 
-- `src/main/index.ts` (9683 lines). `registerLocalPimIpc` is exported and tested. It is not called from
-  `registerIpc`. Installing it is a one-line call once a composition file under 800 lines owns it.
-  Until then, turning the toggle on stores consent and the live window does not start a read.
+- `src/main/index.ts` (still 9683 lines). `registerIpc` already calls `createOwnerSessionWiring`.
+  That registrar calls `registerLocalPimIpc`. The toggle still defaults off, so boot installs the
+  handlers and does not start a read. A timeout, a refusal, or a missing app still returns the static
+  message and drops any partial titles.
 - `src/shared/ipc.ts`, `SettingsRoot.tsx`, `CalendarTab.tsx` (that tab is the Entra calendar sign-in).
 - Coach panel files, onboarding and auth, speech and consent, and the quit/flush path.
 - No app database, cache, SQLite file, `.olk` file, group container, or session file.
@@ -157,11 +158,10 @@ still open.
 
 ## Open questions
 
-1. If MITSIS is a product other than Métis, it is not in this repository. Say which tree it lives in.
-2. When the coach files are free to edit, confirm the slot: next event on the top bar, lists in the right panel, as the mock-up shows.
-3. On a Mac, does the EventKit prompt name Métis or `osascript`? The copy tells the person to allow whichever name macOS shows. Someone has to watch the prompt once.
-4. The JXA EventKit script and the classic Outlook AppleScript are the intended calls. They need one run on a Mac with a fixture account before anyone calls them verified.
-5. From October 2026, Exchange Online may stop serving EWS to Apple's Internet Accounts until an admin allow-lists Apple, or until macOS 27 moves those accounts to Graph. This phase does not call EWS or Graph. EventKit can only show what is already on the Mac.
-6. Legacy Outlook for Mac reaches end of support in October 2026. The AppleScript route is transitional. New Outlook will not grow a dictionary (roadmap 88537, cancelled).
-7. Flagged mail stays out. Say if a later phase should show it. It is mail, so it needs its own field decision.
-8. Extra To Do lists on Windows are read only as immediate subfolders of the Tasks folder. Some lists may not appear there. A classic-Outlook mailbox has to confirm the mapping.
+1. When the coach files are free to edit, confirm the slot: next event on the top bar, lists in the right panel, as the mock-up shows.
+2. On a Mac, does the EventKit prompt name Métis or `osascript`? The copy tells the person to allow whichever name macOS shows. Someone has to watch the prompt once.
+3. The JXA EventKit script and the classic Outlook AppleScript need one run on a Mac with a fixture account before anyone calls them verified. The AppleScript is limited to get, count, and properties.
+4. From October 2026, Exchange Online may stop serving EWS to Apple's Internet Accounts until an admin allow-lists Apple, or until macOS 27 moves those accounts to Graph. This phase does not call EWS or Graph. EventKit can only show what is already on the Mac.
+5. Legacy Outlook for Mac reaches end of support in October 2026. The AppleScript route is transitional. New Outlook will not grow a dictionary (roadmap 88537, cancelled).
+6. Flagged mail stays out. Say if a later phase should show it. It is mail, so it needs its own field decision.
+7. Extra To Do lists on Windows are read only as immediate subfolders of the Tasks folder. Some lists may not appear there. A classic-Outlook mailbox has to confirm the mapping.

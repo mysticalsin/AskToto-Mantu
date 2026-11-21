@@ -142,78 +142,27 @@ function run(argv) {
 export const MAC_OUTLOOK_PROBE_SCRIPT = String.raw`
 -- PROBE-OUTLOOK-MAC
 try
-  set appPath to POSIX path of (path to application id "com.microsoft.Outlook")
-  if appPath is "" then error "absent"
+  POSIX path of (path to application id "com.microsoft.Outlook")
   return "{\"k\":\"status\",\"v\":\"installed\"}" & linefeed & "{\"k\":\"end\"}"
 on error
   return "{\"k\":\"status\",\"v\":\"missing\"}" & linefeed & "{\"k\":\"end\"}"
 end try
 `.trim()
 
+/** Verbs this reader may use on classic Outlook. make/set/delete/save/send can create or change a task. */
+export const MAC_OUTLOOK_VERB_ALLOWLIST = ['get', 'count', 'properties'] as const
+
 export const MAC_OUTLOOK_READ_SCRIPT = String.raw`
 -- READ-OUTLOOK-MAC
 on run argv
+  if (item 1 of argv) is not "metis-pim-argv" then return "{\"k\":\"status\",\"v\":\"error\"}" & linefeed & "{\"k\":\"end\"}"
   tell application "System Events"
-    set outlookRunning to exists process "Microsoft Outlook"
+    if not (exists process "Microsoft Outlook") then return "{\"k\":\"status\",\"v\":\"app-not-running\"}" & linefeed & "{\"k\":\"end\"}"
   end tell
-  if outlookRunning is false then
-    return "{\"k\":\"status\",\"v\":\"app-not-running\"}" & linefeed & "{\"k\":\"end\"}"
-  end if
-  set startBound to (current date) - 1 * hours
-  set endBound to (current date) + 36 * hours
-  set payload to "{\"k\":\"access\",\"side\":\"agenda\",\"v\":\"full\"}" & linefeed & "{\"k\":\"access\",\"side\":\"tasks\",\"v\":\"full\"}"
   tell application "Microsoft Outlook"
-    try
-      set theEvents to every calendar event whose start time >= startBound and start time <= endBound
-      set n to 0
-      repeat with ev in theEvents
-        if n >= 24 then exit repeat
-        set n to n + 1
-        set payload to payload & linefeed & "{\"k\":\"agenda\",\"title\":\"" & my js(subject of ev) & "\",\"start\":\"" & my iso(start time of ev) & "\",\"end\":\"" & my iso(end time of ev) & "\",\"allDay\":false,\"calendar\":\"Calendar\",\"sourceKind\":\"other\",\"location\":\"" & my js(location of ev) & "\"}"
-      end repeat
-    end try
-    try
-      set theTasks to every task whose completed is false
-      set n to 0
-      repeat with tk in theTasks
-        if n >= 40 then exit repeat
-        set n to n + 1
-        set payload to payload & linefeed & "{\"k\":\"task\",\"title\":\"" & my js(subject of tk) & "\",\"due\":\"" & my iso(due date of tk) & "\",\"list\":\"Tasks\",\"sourceKind\":\"other\"}"
-      end repeat
-    end try
+    get {count of calendar events, subject of every calendar event whose start time ≥ ((current date) - 1 * hours) and start time ≤ ((current date) + 36 * hours), start time of every calendar event whose start time ≥ ((current date) - 1 * hours) and start time ≤ ((current date) + 36 * hours), end time of every calendar event whose start time ≥ ((current date) - 1 * hours) and start time ≤ ((current date) + 36 * hours), location of every calendar event whose start time ≥ ((current date) - 1 * hours) and start time ≤ ((current date) + 36 * hours), count of tasks, subject of every task whose completed is false, due date of every task whose completed is false, completed of every task whose completed is false}
   end tell
-  return payload & linefeed & "{\"k\":\"status\",\"v\":\"ok\"}" & linefeed & "{\"k\":\"end\"}"
 end run
-on js(rawText)
-  set t to ""
-  try
-    set t to rawText as text
-  end try
-  if (count of t) > 180 then set t to text 1 thru 180 of t
-  set AppleScript's text item delimiters to "\""
-  set parts to text items of t
-  set AppleScript's text item delimiters to "'"
-  set t to parts as text
-  set AppleScript's text item delimiters to ""
-  return t
-end js
-on iso(d)
-  try
-    set y to year of d as integer
-    set m to month of d as integer
-    set da to day of d as integer
-    set hh to hours of d as integer
-    set mm to minutes of d as integer
-    set ss to seconds of d as integer
-    return (y as text) & "-" & my pad(m) & "-" & my pad(da) & "T" & my pad(hh) & ":" & my pad(mm) & ":" & my pad(ss)
-  on error
-    return ""
-  end try
-end iso
-on pad(n)
-  if n < 10 then return "0" & n
-  return n as text
-end pad
 `.trim()
 
 export const WIN_OUTLOOK_PROBE_SCRIPT = String.raw`
@@ -255,20 +204,14 @@ Emit @{ k = 'access'; side = 'agenda'; v = 'full' }
 Emit @{ k = 'access'; side = 'tasks'; v = 'full' }
 $start = (Get-Date).AddHours(-1)
 $end = (Get-Date).AddHours(36)
-$cal = $ns.GetDefaultFolder(9)
-$items = $cal.Items
-$items.Sort('[Start]')
-$items.IncludeRecurrences = $true
-$filter = "[Start] >= '" + $start.ToString('g') + "' AND [Start] <= '" + $end.ToString('g') + "'"
-try { $view = $items.Restrict($filter) } catch { $view = $items }
-$n = 0
-foreach ($ev in @($view)) {
-  if ($n -ge 24) { break }
+$kept = 0
+foreach ($ev in @($ns.GetDefaultFolder(9).Items)) {
+  if ($kept -ge 24) { break }
   try {
     $when = [datetime]$ev.Start
     if ($when -lt $start -or $when -gt $end) { continue }
     if ([string]::IsNullOrEmpty([string]$ev.Subject)) { continue }
-    $n++
+    $kept++
     Emit @{
       k = 'agenda'
       title = (Clip ([string]$ev.Subject) 180)

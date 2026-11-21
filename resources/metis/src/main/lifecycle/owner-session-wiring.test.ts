@@ -31,6 +31,7 @@ import { DICTATION_MEMORY_IPC } from '@shared/dictation-memory'
 import { USER_MEMORY_IPC } from '@shared/user-memory'
 import { MEETING_RECORD_IPC } from '@shared/meeting-record'
 import { SUGGESTION_IPC } from '@shared/suggestions'
+import { LOCAL_PIM_IPC } from '@shared/local-pim'
 import { IPC } from '@shared/ipc'
 import { SESSION_CONTEXT_IPC } from '@shared/session-context-request'
 import { ARTIFACT_IPC } from '@shared/artifact'
@@ -139,7 +140,8 @@ describe('owner session wiring', () => {
       ...Object.values(USER_MEMORY_IPC),
       ...Object.values(MEETING_RECORD_IPC),
       ...Object.values(SUGGESTION_IPC),
-      ...Object.values(DATA_RIGHTS_IPC)
+      ...Object.values(DATA_RIGHTS_IPC),
+      ...Object.values(LOCAL_PIM_IPC)
     ])
     expect(ipcMain.on.mock.calls.map((call) => call[0])).toEqual([ARTIFACT_IPC.dragStart])
   })
@@ -210,7 +212,8 @@ describe('owner session wiring', () => {
             Object.values(USER_MEMORY_IPC).length +
             Object.values(MEETING_RECORD_IPC).length +
             Object.values(SUGGESTION_IPC).length +
-            Object.values(DATA_RIGHTS_IPC).length
+            Object.values(DATA_RIGHTS_IPC).length +
+            Object.values(LOCAL_PIM_IPC).length
         },
         () => true
       )

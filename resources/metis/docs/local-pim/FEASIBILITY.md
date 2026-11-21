@@ -49,10 +49,17 @@ OBSERVED in `src/main/local-pim/scripts.ts` and pinned by `scripts.test.ts`.
   invokes it. `requestLocalPimAccess` invokes it only after `confirmed: true`, and only on macOS.
 - The Mac Outlook probe asks Launch Services for the application path. It does not `tell` Outlook, so
   it does not launch it. The read script checks `exists process "Microsoft Outlook"` before any `tell`.
+  Inside that tell, the only verbs are `get`, `count`, and `properties` (`MAC_OUTLOOK_VERB_ALLOWLIST`).
+  `make`, `set`, `delete`, `save`, and `send` fail `scripts-readonly.test.ts`. The script is a fixed
+  literal. Titles are not interpolated into it. Zeus's matrix (PR 163) is right that this dictionary
+  can create tasks; this reader does not use those verbs. EventKit remains the route that was verified
+  as read-only by that matrix. This AppleScript path is constrained, and it has still not been run on a Mac.
 - The Windows probe uses `GetTypeFromProgID('Outlook.Application')` and `Get-AppxPackage` for
   `Microsoft.OutlookForWindows`. Neither reads a mailbox. The read uses `GetActiveObject` and
-  `GetDefaultFolder(9)` / `GetDefaultFolder(13)`. It does not use `New-Object -ComObject`, which would
-  launch Outlook. It does not read a message body.
+  `GetDefaultFolder(9)` / `GetDefaultFolder(13)`, then property reads only (`Subject`, `Start`, `End`,
+  `AllDayEvent`, `Location`, `Complete`, `DueDate`, `Name`, `Items`, `Folders`). It does not call
+  `Save`, `Send`, `Delete`, or `Move`, and it does not assign an Outlook property. It does not use
+  `New-Object -ComObject`, which would launch Outlook. It does not read a message body.
 - Every process is `execFile` with `shell: false` and a fixed executable: `/usr/bin/osascript`, or
   `System32\WindowsPowerShell\v1.0\powershell.exe`. There is no `ExecutionPolicy Bypass`.
 
