@@ -1,5 +1,5 @@
 import type { TranscriptLine } from './ipc'
-import { clearUnsure } from './speaker-names'
+import { clearUnsure, isReservedSpeakerName } from './speaker-names'
 
 /**
  * Speaker Intelligence (Phases A/B) — pure helpers for turning a Microsoft Teams meeting transcript into
@@ -128,6 +128,7 @@ function matchScore(a: Set<string>, b: Set<string>): number {
  *    A match requires at least three shared distinct words, and all qualifying cues must agree on one
  *    name. Competing names fail closed, regardless of cue order or a slightly higher overlap score.
  *    A cue with an empty/blank name never assigns a name, since there is nothing informative to add.
+ *    A cue whose display name folds to the reserved operator voiceprint is treated the same way.
  *  - A line with no qualifying candidate is returned completely untouched — not even a `name: undefined`
  *    key is added — which is the common case for a line whose Teams counterpart wasn't transcribed, or
  *    for a meeting that has no Teams transcript at all (entries === []).
@@ -139,7 +140,9 @@ export function applySpeakerNames(
   entries: VttEntry[],
   opts?: { operatorName?: string }
 ): { lines: TranscriptLine[]; named: number } {
-  const operatorName = opts?.operatorName?.trim() || ''
+  const requestedOperator = opts?.operatorName ?? ''
+  const operatorName =
+    requestedOperator.trim() && !isReservedSpeakerName(requestedOperator) ? requestedOperator.trim() : ''
   let named = 0
 
   const tokenizedEntries = entries.map((e) => ({ entry: e, tokens: tokenize(e.text) }))
@@ -158,7 +161,7 @@ export function applySpeakerNames(
     for (const { entry, tokens } of tokenizedEntries) {
       if (Math.abs(entry.tSec * 1000 - line.t) > MATCH_WINDOW_MS) continue
       const name = entry.name.trim()
-      if (!name) continue // nothing informative to assign even on a perfect text match
+      if (!name || isReservedSpeakerName(name)) continue // blank, or the reserved operator key
       const score = matchScore(lineTokens, tokens)
       if (score < MATCH_THRESHOLD) continue
       if (matchedName && name !== matchedName) return line
@@ -187,6 +190,7 @@ export function applySpeakerNames(
  * `speaker === 'them'`: 'you' lines get the operator's name directly (no clustering ever happened for
  * them), so a 'you' line's pre-existing name is never a cluster label. A cluster contributes one pairing
  * only when all resolved names agree. Conflicting evidence must never become a permanent voiceprint.
+ * A resolved name that folds to the reserved operator voiceprint is not a suggestion.
  */
 export function clusterNamePairsFromAlignment(
   before: readonly TranscriptLine[],
@@ -201,7 +205,7 @@ export function clusterNamePairsFromAlignment(
     const priorLabel = prior.name
     if (!priorLabel || !CLUSTER_LABEL_RE.test(priorLabel)) continue
     const name = next.name?.trim()
-    if (!name || CLUSTER_LABEL_RE.test(name)) continue
+    if (!name || CLUSTER_LABEL_RE.test(name) || isReservedSpeakerName(name)) continue
     if (!resolved.has(priorLabel)) resolved.set(priorLabel, name)
     else if (resolved.get(priorLabel) !== name) resolved.set(priorLabel, null)
   }
