@@ -156,9 +156,7 @@ export const MAC_OUTLOOK_READ_SCRIPT = String.raw`
 -- READ-OUTLOOK-MAC
 on run argv
   if (item 1 of argv) is not "metis-pim-argv" then return "{\"k\":\"status\",\"v\":\"error\"}" & linefeed & "{\"k\":\"end\"}"
-  tell application "System Events"
-    if not (exists process "Microsoft Outlook") then return "{\"k\":\"status\",\"v\":\"app-not-running\"}" & linefeed & "{\"k\":\"end\"}"
-  end tell
+  if not (application "Microsoft Outlook" is running) then return "{\"k\":\"status\",\"v\":\"app-not-running\"}" & linefeed & "{\"k\":\"end\"}"
   tell application "Microsoft Outlook"
     get {count of calendar events, subject of every calendar event whose start time ≥ ((current date) - 1 * hours) and start time ≤ ((current date) + 36 * hours), start time of every calendar event whose start time ≥ ((current date) - 1 * hours) and start time ≤ ((current date) + 36 * hours), end time of every calendar event whose start time ≥ ((current date) - 1 * hours) and start time ≤ ((current date) + 36 * hours), location of every calendar event whose start time ≥ ((current date) - 1 * hours) and start time ≤ ((current date) + 36 * hours), count of tasks, subject of every task whose completed is false, due date of every task whose completed is false, completed of every task whose completed is false}
   end tell

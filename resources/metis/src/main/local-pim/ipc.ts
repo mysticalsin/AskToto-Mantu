@@ -33,7 +33,12 @@ export function registerLocalPimIpc(ipcMain: Pick<IpcMain, 'handle'>, deps: Loca
     async (event: IpcMainInvokeEvent, raw: unknown): Promise<LocalPimAccessResult> => {
       deps.assertMainWindow(event)
       const confirmed = Boolean(raw && typeof raw === 'object' && (raw as { confirmed?: unknown }).confirmed === true)
-      return requestLocalPimAccess({ platform: hostPlatform(deps.platform), exec: deps.exec, confirmed })
+      return requestLocalPimAccess({
+        platform: hostPlatform(deps.platform),
+        exec: deps.exec,
+        confirmed,
+        enabled: deps.enabled()
+      })
     }
   )
 }

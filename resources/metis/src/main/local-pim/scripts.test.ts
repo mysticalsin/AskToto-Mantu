@@ -60,10 +60,11 @@ describe('local PIM scripts stay on the supported read-only interfaces', () => {
   it('checks that classic Outlook is already running before talking to it', () => {
     expect(MAC_OUTLOOK_PROBE_SCRIPT).toContain('PROBE-OUTLOOK-MAC')
     expect(MAC_OUTLOOK_PROBE_SCRIPT).not.toContain('tell application "Microsoft Outlook"')
-    const running = MAC_OUTLOOK_READ_SCRIPT.indexOf('exists process "Microsoft Outlook"')
+    const running = MAC_OUTLOOK_READ_SCRIPT.indexOf('application "Microsoft Outlook" is running')
     const tell = MAC_OUTLOOK_READ_SCRIPT.indexOf('tell application "Microsoft Outlook"')
     expect(running).toBeGreaterThan(-1)
     expect(tell).toBeGreaterThan(running)
+    expect(MAC_OUTLOOK_READ_SCRIPT).not.toContain('System Events')
     expect(MAC_OUTLOOK_READ_SCRIPT).toContain('calendar event')
     expect(MAC_OUTLOOK_READ_SCRIPT).toContain('every task')
   })

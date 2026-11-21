@@ -7,7 +7,7 @@ import {
   type LocalPimTaskItem,
   type LocalPimVia
 } from '@shared/local-pim'
-import { parseLocalPimStdout, type ParsedAgenda, type ParsedLocalPim, type ParsedTask } from './parse'
+import { parseLocalPimStdout, parseOutlookGetResult, type ParsedAgenda, type ParsedLocalPim, type ParsedTask } from './parse'
 import {
   MAC_EVENTKIT_READ_SCRIPT,
   MAC_EVENTKIT_REQUEST_SCRIPT,
@@ -88,6 +88,10 @@ function pieceFrom(result: LocalPimExecResult, via: LocalPimVia): Piece {
   })
   if (result.timedOut) return blank('timeout')
   const parsed: ParsedLocalPim = parseLocalPimStdout(result.stdout)
+  if (!parsed.ok && via === 'outlook-mac') {
+    const shaped = parseOutlookGetResult(result.stdout)
+    if (shaped) return { ...shaped, via }
+  }
   if (!parsed.ok) return blank(refused(result.stderr) ? 'permission-denied' : 'error')
   return {
     status: parsed.status,
@@ -195,7 +199,11 @@ async function readMac(exec: LocalPimExec, now: Date, systemRoot: string | undef
   if (probe.status === 'installed') {
     pieces.push(
       pieceFrom(
-        await run(exec, { file: OSASCRIPT, args: ['-e', MAC_OUTLOOK_READ_SCRIPT], timeoutMs: READ_MS }, systemRoot),
+        await run(
+          exec,
+          { file: OSASCRIPT, args: ['-s', 's', '-e', MAC_OUTLOOK_READ_SCRIPT, MARKER], timeoutMs: READ_MS },
+          systemRoot
+        ),
         'outlook-mac'
       )
     )
@@ -232,9 +240,11 @@ export async function requestLocalPimAccess(input: {
   platform: ReadLocalPimInput['platform']
   exec: LocalPimExec
   confirmed: boolean
+  /** The privacy toggle. Off refuses the prompt and starts no process. */
+  enabled: boolean
 }): Promise<{ agenda: Exclude<LocalPimAccess, 'unknown'>; tasks: Exclude<LocalPimAccess, 'unknown'> }> {
   const denied = { agenda: 'denied' as const, tasks: 'denied' as const }
-  if (!input.confirmed || input.platform !== 'darwin') return denied
+  if (!input.enabled || !input.confirmed || input.platform !== 'darwin') return denied
   const result = await run(
     input.exec,
     { file: OSASCRIPT, args: ['-l', 'JavaScript', '-e', MAC_EVENTKIT_REQUEST_SCRIPT, MARKER], timeoutMs: REQUEST_MS },

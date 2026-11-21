@@ -190,6 +190,28 @@ describe('readLocalPim', () => {
     expect(calls.some((call) => call.id === 'outlook-win')).toBe(false)
   })
 
+  it('passes the marker into classic Outlook and parses the AppleScript get result', async () => {
+    const shaped = [
+      '{1, {"Design, review"}, {date "Saturday, November 21, 2026 at 3:00:00 PM"},',
+      '{date "Saturday, November 21, 2026 at 3:30:00 PM"}, {"Room 4"}, 1, {"Send the notes"},',
+      '{date "Saturday, November 21, 2026 at 6:00:00 PM"}, {false}}'
+    ].join(' ')
+    const { exec, calls } = harness({
+      'probe-mac': { stdout: fixture('probe-installed.txt') },
+      eventkit: { stdout: fixture('eventkit-empty.txt') },
+      'outlook-mac': { stdout: shaped }
+    })
+    const snapshot = await readLocalPim({ enabled: true, platform: 'darwin', exec, now: NOW })
+    const outlook = calls.find((call) => call.id === 'outlook-mac')
+    expect(outlook?.args).toContain('metis-pim-argv')
+    expect(snapshot.agenda.map((item) => item.title)).toEqual(['Design, review'])
+    expect(snapshot.agenda[0]?.location).toBe('Room 4')
+    expect(snapshot.agenda[0]?.via).toBe('outlook-mac')
+    expect(snapshot.agenda[0]?.start).toMatch(/^2026-11-21T/)
+    expect(snapshot.tasks.map((item) => item.title)).toEqual(['Send the notes'])
+    expect(snapshot.state).toBe('ready')
+  })
+
   it('turns a thrown runner into an error snapshot', async () => {
     const { exec } = harness({}, true)
     const snapshot = await readLocalPim({ enabled: true, platform: 'darwin', exec, now: NOW })
@@ -199,12 +221,19 @@ describe('readLocalPim', () => {
 })
 
 describe('requestLocalPimAccess', () => {
+  it('does not prompt while the toggle is off, even after an explicit confirmation', async () => {
+    const { exec, calls } = harness({})
+    const access = await requestLocalPimAccess({ platform: 'darwin', exec, confirmed: true, enabled: false })
+    expect(calls).toEqual([])
+    expect(access).toEqual({ agenda: 'denied', tasks: 'denied' })
+  })
+
   it('does not prompt unless the person confirmed, and never prompts off the Mac', async () => {
     const quiet = harness({})
-    await requestLocalPimAccess({ platform: 'darwin', exec: quiet.exec, confirmed: false })
+    await requestLocalPimAccess({ platform: 'darwin', exec: quiet.exec, confirmed: false, enabled: true })
     expect(quiet.calls).toEqual([])
     const windows = harness({})
-    await requestLocalPimAccess({ platform: 'win32', exec: windows.exec, confirmed: true })
+    await requestLocalPimAccess({ platform: 'win32', exec: windows.exec, confirmed: true, enabled: true })
     expect(windows.calls).toEqual([])
   })
 
@@ -212,7 +241,7 @@ describe('requestLocalPimAccess', () => {
     const { exec, calls } = harness({
       request: { stdout: '{"k":"status","v":"ok"}\n{"k":"access","side":"agenda","v":"full"}\n{"k":"access","side":"tasks","v":"denied"}\n{"k":"end"}' }
     })
-    const access = await requestLocalPimAccess({ platform: 'darwin', exec, confirmed: true })
+    const access = await requestLocalPimAccess({ platform: 'darwin', exec, confirmed: true, enabled: true })
     expect(calls.map((call) => call.id)).toEqual(['request'])
     expect(calls[0]?.file).toBe('/usr/bin/osascript')
     expect(access).toEqual({ agenda: 'full', tasks: 'denied' })

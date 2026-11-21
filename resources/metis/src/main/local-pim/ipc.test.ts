@@ -58,6 +58,19 @@ describe('registerLocalPimIpc', () => {
     expect(calls).toEqual([])
   })
 
+  it('refuses an access request while the toggle is off', async () => {
+    const { ipc, invoke, exec, calls } = host()
+    registerLocalPimIpc(ipc, {
+      assertMainWindow: () => undefined,
+      enabled: () => false,
+      platform: 'darwin',
+      exec
+    })
+    const access = await invoke(LOCAL_PIM_IPC.requestAccess, {}, { confirmed: true })
+    expect(access).toEqual({ agenda: 'denied', tasks: 'denied' })
+    expect(calls).toEqual([])
+  })
+
   it('refuses an access request that the person did not confirm', async () => {
     const { ipc, invoke, exec, calls } = host()
     registerLocalPimIpc(ipc, {

@@ -111,7 +111,9 @@ The copy lives in `src/shared/local-pim.ts` and is what the panel renders.
 An Automation refusal (`-1743` or "not authorized") on stderr is `permission-denied`. The stderr text
 itself is not copied into the snapshot. The denied mock-up and `LocalPimPanel` both show that static
 sentence and no Allow access button once any side has been refused. Allow access is only while every
-side is still not determined.
+side is still not determined, and only while the privacy toggle is on. The classic Outlook running
+check is Standard Additions (`application "Microsoft Outlook" is running`). It does not tell System
+Events, so it does not ask for a second Automation grant.
 
 ## Where the code lives
 
