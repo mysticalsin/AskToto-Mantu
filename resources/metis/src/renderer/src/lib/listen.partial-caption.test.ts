@@ -410,3 +410,75 @@ describe('whisper restart error ownership', () => {
     expect(api.text()).toBe(`THEM (Alice): ${laterText}`)
   })
 })
+
+function bufferEngineText(text: string): void {
+  engineResponsePromises = Array.from({ length: 6 }, () => Promise.resolve({ text, name: 'Riley' }))
+}
+
+describe.each(['parakeet', 'apple', 'whisper'] as const)('%s questions-only trigger', (engine) => {
+  it('does not hand an objection to the question callback', async () => {
+    const text = 'This is too expensive for us'
+    bufferEngineText(text)
+    const onQuestion = vi.fn()
+    await startSession(engine, onQuestion)
+    await emitCaption(engine, text, false)
+    render(onQuestion, engine)
+    expect(onQuestion).not.toHaveBeenCalled()
+  })
+})
+
+describe('questions-only trigger boundaries (whisper)', () => {
+  it('still hands a complete question to the question callback', async () => {
+    const text = 'What is the price for this'
+    bufferEngineText(text)
+    const onQuestion = vi.fn()
+    await startSession('whisper', onQuestion)
+    await emitCaption('whisper', text, false)
+    render(onQuestion, 'whisper')
+    expect(onQuestion).toHaveBeenCalledTimes(1)
+    expect(onQuestion).toHaveBeenCalledWith(
+      expect.objectContaining({ text }),
+      expect.objectContaining({ kind: 'question' })
+    )
+  })
+
+  it('fires a one-word terminal question and ignores a two-word opener', async () => {
+    bufferEngineText('Ready?')
+    const onQuestion = vi.fn()
+    await startSession('whisper', onQuestion)
+    await emitCaption('whisper', 'Ready?', false)
+    expect(onQuestion).toHaveBeenCalledTimes(1)
+    expect(onQuestion).toHaveBeenLastCalledWith(
+      expect.objectContaining({ text: 'Ready?' }),
+      expect.objectContaining({ kind: 'question', cue: 'terminal-mark' })
+    )
+
+    await emitCaption('whisper', 'what is', false)
+    render(onQuestion, 'whisper')
+    expect(onQuestion).toHaveBeenCalledTimes(1)
+  })
+
+  it('skips an objection in French, Portuguese and Spanish', async () => {
+    const texts = ['C’est trop cher pour nous', 'Isso é muito caro para nós', 'Es demasiado caro para nosotros']
+    bufferEngineText(texts[0])
+    const onQuestion = vi.fn()
+    await startSession('whisper', onQuestion)
+    for (const text of texts) await emitCaption('whisper', text, false)
+    render(onQuestion, 'whisper')
+    expect(onQuestion).not.toHaveBeenCalled()
+  })
+
+  it('consumes an objection and still answers the following question once', async () => {
+    bufferEngineText('This is too expensive for us')
+    const onQuestion = vi.fn()
+    await startSession('whisper', onQuestion)
+    await emitCaption('whisper', 'This is too expensive for us', false)
+    await emitCaption('whisper', 'What is the price for this', false)
+    render(onQuestion, 'whisper')
+    expect(onQuestion).toHaveBeenCalledTimes(1)
+    expect(onQuestion).toHaveBeenCalledWith(
+      expect.objectContaining({ text: 'What is the price for this' }),
+      expect.objectContaining({ kind: 'question' })
+    )
+  })
+})
