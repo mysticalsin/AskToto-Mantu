@@ -155,8 +155,7 @@ export function AgendaView(): JSX.Element {
   } else if (notConfigured) {
     body = (
       <div className="px-1 py-5 text-[12px] leading-relaxed text-[color:var(--color-ink-2)]">
-        This needs your org’s Microsoft sign-in configured first (Azure AD client &amp; tenant). Ask your IT admin to
-        turn it on, then connect here.
+        This needs your org’s Microsoft sign-in configured first.
       </div>
     )
   } else if (needsSignIn) {
@@ -169,7 +168,7 @@ export function AgendaView(): JSX.Element {
     body = (
       <div className="flex flex-col items-center gap-3 px-1 py-5 text-center">
         <p className="text-[12px] leading-relaxed text-[color:var(--color-ink-2)]">
-          Connect your Outlook calendar to see today’s meetings. Read-only: Métis never changes your calendar.
+          Read-only. Métis never changes your calendar.
         </p>
         <button
           type="button"
