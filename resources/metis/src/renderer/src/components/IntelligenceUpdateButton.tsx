@@ -1,5 +1,25 @@
 import { RefreshCw } from 'lucide-react'
+import { LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE } from '@shared/intelligence-pass'
 import { InlineOrb } from './AgentStatus'
+
+/** An Intelligence error line. The on-device refusal gets a link to Settings, where the way out lives. */
+export function RefusalMessage({
+  message,
+  onOpenSettings
+}: {
+  message: string
+  onOpenSettings?: () => void
+}): JSX.Element {
+  if (!onOpenSettings || !message.includes(LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE)) return <>{message}</>
+  return (
+    <>
+      {message}{' '}
+      <button type="button" onClick={onOpenSettings} className="no-drag focus-ring font-semibold underline">
+        Open Settings
+      </button>
+    </>
+  )
+}
 
 /**
  * Update Intelligence control. Shows Updating + a working orb the instant the click is in flight.

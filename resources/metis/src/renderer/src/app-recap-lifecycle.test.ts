@@ -2158,7 +2158,6 @@ function stopHost(settings: Record<string, unknown> = { providerReady: true, onb
       ...ctx.window,
       toto: {
         ...ctx.window.toto,
-        localPrewarm: vi.fn(async () => undefined),
         hide: vi.fn(),
         resetAskContext: vi.fn(async () => undefined),
         capture: vi.fn(),

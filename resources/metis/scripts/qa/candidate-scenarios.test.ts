@@ -793,7 +793,7 @@ describe('the scenario registry', () => {
     )
   })
 
-  it('declares sidecar-boot-reaper on the promotable mac DMG (real llama-server required) and the win Setup', () => {
+  it('declares sidecar-boot-reaper on the promotable mac DMG (legacy-orphan row required) and the win Setup', () => {
     const scenario = SCENARIOS['sidecar-boot-reaper']
     expect(scenario.ticket).toBe('M2-0027')
     expect(scenario.qaOnlyHook).toBe(false)
@@ -819,7 +819,7 @@ describe('the scenario registry', () => {
     expect(VARIANTS.mac.assets('1.0.0')).toContain('Metis-1.0.0.dmg')
     expect(VARIANTS.win.assets('1.0.0')).toContain('Metis-Setup-1.0.0.exe')
     expect('notCovered' in mac).toBe(false)
-    expect(win.notCovered.map(({ row }) => row)).toEqual(['realLlama', 'legacyOrphan'])
+    expect(win.notCovered.map(({ row }) => row)).toEqual(['legacyOrphan'])
   })
 
   it('requires both the DMG and the Setup sha256 for sidecar-boot-reaper and switches both jobs on', () => {
@@ -1603,13 +1603,9 @@ describe('lane.json', () => {
       command: `node scripts/qa/sidecar-boot-reaper.mjs ${app} candidate-scenario/sidecar-boot-reaper.json`,
       outcome: 'PASS',
       report: 'sidecar-boot-reaper.json',
-      not_covered: [
-        { row: 'realLlama', reason: expect.stringMatching(/macOS only/) },
-        { row: 'legacyOrphan', reason: expect.stringMatching(/macOS only/) }
-      ]
+      not_covered: [{ row: 'legacyOrphan', reason: expect.stringMatching(/macOS only/) }]
     })
     const summary = laneSummary(win)
-    expect(summary).toContain('| not covered: realLlama |')
     expect(summary).toContain('| not covered: legacyOrphan |')
     expect(contentProblems(JSON.stringify(win), { account: 'runneradmin' })).toEqual([])
     expect('not_covered' in lane(0)).toBe(false)

@@ -425,6 +425,21 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
     }
   }
 
+  /**
+   * The provider-attempt hook for a provider that sends after its own await (Dust posts right after it): refresh,
+   * then throw when the gate no longer allows a send, so nothing is posted.
+   */
+  const refreshForSend = (): void | Promise<void> => {
+    const refuse = (): void => {
+      const message = deps.gate?.refusal()
+      if (!message) return
+      refusedByGate()
+      throw new Error(message)
+    }
+    const pending = refresh()
+    return pending ? pending.then(refuse) : refuse()
+  }
+
   return {
     set: (next: BrainContextEnvelope): void => {
       envelope = next
@@ -434,12 +449,13 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
       readStartedAt ??= Date.now()
       return holdForCancel(deps.streams, deps.req.id, race, abortResearch)
     },
-    refresh: (): void | Promise<void> => refresh(),
+    refresh: refreshForSend,
     /**
      * Refresh, then run `dispatch`; skipped when the ask was cancelled while the proof was in flight. With
      * `maxWaitMs` (see contextWaitCapMs) the dispatch goes out without the context once that long has passed,
      * and the late result is dropped rather than attached to a request that already left. Time the brain read
      * already spent under `hold` is deducted, so the read and this wait together stay within one cap.
+     * `refreshForSend` still refuses a send the gate no longer allows.
      */
     dispatch: (
       race: { addCleanup(fn: () => void): void } | undefined,

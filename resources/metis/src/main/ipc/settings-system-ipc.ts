@@ -20,6 +20,8 @@ import {
   type SystemSettingsPane
 } from '@shared/contracts/settings-os-state'
 import { countExpiredMeetings } from '../recall'
+import { onDeviceKeysHeldNow } from '../on-device-intent'
+import type { OnDeviceKey } from '@shared/on-device-exit'
 import { configureQuietOutput, readQuietPolicy, submitQuietOutput, type QuietOutputDependencies } from '../quiet-output'
 import { QUIET_IPC } from '@shared/quiet-ipc'
 import { QuietOutputChannelSchema, type QuietAction, type QuietPolicy } from '@shared/quiet-mode-settings'
@@ -135,6 +137,11 @@ export function registerSettingsSystemIpc(deps: SettingsSystemIpcDependencies): 
   ipcMain.handle(SETTINGS_OS_STATE_IPC.osState, (e): SettingsOsState => {
     assertMainWindow(e)
     return readSettingsOsState(os, refreshLoginItem)
+  })
+
+  ipcMain.handle(SETTINGS_OS_STATE_IPC.onDeviceIntent, (e): OnDeviceKey[] => {
+    assertMainWindow(e)
+    return onDeviceKeysHeldNow()
   })
 
   ipcMain.handle(SETTINGS_OS_STATE_IPC.openSystemSettings, async (e, pane: unknown): Promise<void> => {

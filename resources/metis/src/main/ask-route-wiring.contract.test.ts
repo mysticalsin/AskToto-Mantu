@@ -25,7 +25,7 @@ describe('G29: the capability router is the ask seam', () => {
   it('every tier decision reads the plan: no second routeTier call is left in the ask handler', () => {
     const body = askHandler()
     expect(body).not.toMatch(/routeTier\(req/)
-    expect(body).toMatch(/const localPrimaryEligible = route\.localPrimaryEligible/)
+    expect(body).not.toMatch(/localPrimaryEligible/)
     expect(body.match(/const tier = route\.tier/g)?.length).toBe(2)
   })
 

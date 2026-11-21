@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { decideActionDisambiguate } from './metis-decide-client'
 
+vi.mock('./on-device-intent', () => ({ onDeviceSendRefusal: () => null }))
+
 describe('Cap2 decide disambiguate client', () => {
   it('caps remote decision transcript context at 512 characters', async () => {
     let transcript = ''
@@ -63,7 +65,6 @@ describe('Cap2 decide disambiguate client', () => {
     expect(r.ok).toBe(false)
   })
 })
-
 
 import { decideIntelClassify, isJevIntelLabel } from './metis-decide-client'
 

@@ -13,7 +13,6 @@ const REPO = join(__dirname, '..', '..')
 const read = (rel: string): string => readFileSync(join(REPO, rel), 'utf8').replace(/\r\n/g, '\n')
 
 const builder = read('electron-builder.yml')
-const manifest = read('src/main/llm/local-models.ts')
 
 /** True when the builder copies the weights directory rather than only the licence file. */
 const weightsArePackaged = /^\s*-\s*from:\s*resources\/local-llm\/models\s*$/m.test(builder)
@@ -22,12 +21,6 @@ describe('MQA-146/319 — local-model provenance follows the actual installer', 
   it('requires the compact weights and license in the builder rather than skipping disclosure checks', () => {
     expect(weightsArePackaged).toBe(true)
     expect(builder).toMatch(/resources\/local-llm\/LICENSE\.QWEN3\.5-APACHE-2\.0\.txt/)
-  })
-
-  it('the runtime half the doc still claims is true — the URL is commit-pinned, not a mutable tag', () => {
-    // resolve/<40-hex-commit>/ rather than resolve/main/, which is what makes "immutable" true.
-    expect(manifest).toMatch(/huggingface\.co\/unsloth\/Qwen[^'"]*\/resolve\/[0-9a-f]{40}\//)
-    expect(manifest).not.toMatch(/huggingface\.co\/unsloth\/Qwen[^'"]*\/resolve\/(main|master)\//)
   })
 
   it('the sidecar genuinely IS bundled, so that half of the claim stays true', () => {
@@ -75,36 +68,4 @@ describe('MQA-243/319 — live documents distinguish the bundled default and opt
       expect(doc).toMatch(/offline|air-gapped|no outbound internet/i)
     })
   }
-
-  /**
-   * The size figures are the part an enterprise provisions against, so they have to come from the
-   * manifest rather than from whoever last edited the prose. Default installer capacity and optional
-   * 4B download capacity are separate figures; hardware does not silently select a larger download.
-   */
-  it('every quoted model size agrees with the immutable registry', () => {
-    const declared = [...manifest.matchAll(/bytes:\s*(\d{6,})/g)].map((m) => Number(m[1]))
-    expect(declared.length, 'manifest byte lengths not found').toBeGreaterThanOrEqual(4)
-    expect(declared.length % 2, 'every model must declare both a gguf and an mmproj length').toBe(0)
-
-    const downloads = new Set<number>()
-    for (let i = 0; i < declared.length; i += 2) {
-      downloads.add(declared[i] + declared[i + 1])
-      downloads.add(declared[i])
-    }
-
-    for (const rel of ['docs/compliance/data-flow-onepager.md', 'docs/ENTERPRISE-DEPLOY-WINDOWS.md']) {
-      const quoted = [...read(rel).matchAll(/([\d,]{9,})\s*bytes/g)].map((m) => Number(m[1].replace(/,/g, '')))
-      expect(quoted.length, `${rel} quotes no byte figure at all`).toBeGreaterThan(0)
-      for (const q of quoted) {
-        expect(
-          [...downloads],
-          `${rel} quotes ${q.toLocaleString('en-US')} bytes, which is not a reviewed model payload`
-        ).toContain(q)
-      }
-    }
-
-    // Enterprise tooling still needs the larger optional download size, without calling it the default.
-    const biggest = Math.max(...[...downloads])
-    expect(read('docs/ENTERPRISE-DEPLOY-WINDOWS.md').replace(/,/g, '')).toContain(String(biggest))
-  })
 })

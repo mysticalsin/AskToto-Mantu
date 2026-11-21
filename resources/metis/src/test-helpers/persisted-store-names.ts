@@ -181,7 +181,6 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
     store('diagnostics')
   ],
   ['infra/process/registry.ts::sidecars-${sessionId}.json', store('run')],
-  ['infra/process/supervisor.ts::package.json', skip(MANIFEST)],
   ['license/install.ts::identity.json', store('identity.json')],
   ['license/secret-store.ts::license-cache.bin', store('license-cache.bin')],
   ['license.ts::machine-id.txt', store('machine-id.txt')],
@@ -191,7 +190,6 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['lifecycle/onboarding-interview-wiring.ts::${partitionId}.bin', store('onboarding')],
   ['lifecycle/routines-wiring.ts::${partitionId}.bin', store('routines')],
   ['lifecycle/suggestions-wiring.ts::${partitionId}.bin', store('suggestions')],
-  ['llm/local-runtime.ts::package.json', skip(MANIFEST)],
   ['logger.ts::audit.log', store('logs')],
   ['logger.ts::main.log', store('logs')],
   ['metrics.ts::audit.log', store('logs')],

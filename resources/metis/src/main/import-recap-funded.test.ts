@@ -1,18 +1,18 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, type Settings, type TranscriptLine } from '@shared/ipc'
 import { PORTAL_CF_DEEPSEEK_FLASH } from '@shared/ask-routing'
 import { PROVIDERS, type ProviderId } from '@shared/providers'
 import { redactSecrets } from '@shared/redact'
 import type { StreamOptions } from './llm/shared'
-import { IMPORT_RECAP_SYSTEM_PREFIX, pickImportRecapCandidates, runImportedRecap } from './import-recap'
+import { pickImportRecapCandidates, runImportedRecap } from './import-recap'
 import { ImportJobManager } from './import-jobs'
 
-const localReady = vi.hoisted(() => vi.fn(() => false))
-vi.mock('./llm/local-routing', () => ({
-  localPrimaryEligibleFor: localReady,
-  localFallbackEligibleFor: () => false,
-  resolveRoutingMode: (s: Settings) => s.routingMode ?? 'auto'
-}))
+// These cases model the choice on the Settings object they pass in. The stored-profile guard is covered
+// against a real profile in on-device-fail-closed.test.ts.
+vi.mock('./on-device-intent', async () => {
+  const { intelligenceRequiresLocal } = await import('@shared/intelligence-pass')
+  return { onDeviceOnlyRequested: (s?: Settings) => s !== undefined && intelligenceRequiresLocal(s) }
+})
 
 describe('MQA-297 automatic summaries with a Métis license', () => {
   const transport = { url: 'https://operator.test', secret: 'synthetic-seat-license' }
@@ -31,8 +31,6 @@ describe('MQA-297 automatic summaries with a Métis license', () => {
   const lines: TranscriptLine[] = [
     { name: 'Speaker 1', speaker: 'unknown', t: 0, text: 'Send the checklist tomorrow.' }
   ]
-
-  beforeEach(() => localReady.mockReturnValue(false))
 
   it('accepts license-funded AI without a device API key or a direct provider endpoint', () => {
     expect(pickImportRecapCandidates(settings(), gate)).toEqual(['cloudflare'])
@@ -225,98 +223,11 @@ describe('MQA-297 automatic summaries with a Métis license', () => {
           createStream
         }
       )
-    ).rejects.toThrow(/local.only.*not ready/i)
+    ).rejects.toThrow(/on-device processing is no longer available/i)
     expect(createStream).not.toHaveBeenCalled()
   })
 
-  it('does not fall through to funded cloud when an opted-in local summary fails', async () => {
-    localReady.mockReturnValue(true)
-    const s = settings({
-      localLlm: {
-        ...DEFAULT_SETTINGS.localLlm,
-        enabled: true,
-        useFor: { suggest: false, summary: true, vision: false }
-      }
-    })
-    const createStream = vi.fn((opts: StreamOptions) => {
-      opts.handlers.onError('Local runtime unavailable')
-      return { abort: () => {} }
-    })
-    await expect(
-      runImportedRecap(
-        { jobId: 'local-failure', mode: 'meeting', lines },
-        {
-          ...gate,
-          getSettings: () => s,
-          redactSecrets,
-          createStream
-        }
-      )
-    ).rejects.toThrow(/Local runtime unavailable/)
-    expect(createStream.mock.calls.map(([opts]) => opts.providerId)).toEqual(['local'])
-  })
-
-  it.each([
-    'missing metadata',
-    'missing sections',
-    'template echo'
-  ] as const)('MQA-327 rejects local %s without falling through to configured licensed cloud', async (failure) => {
-    localReady.mockReturnValue(true)
-    const s = settings({ routingMode: 'local' })
-    const valid = [...IMPORT_RECAP_SYSTEM_PREFIX.matchAll(/^## ([^:]+):/gm)]
-      .map((match) => `## ${match[1]}\nA synthetic note.`)
-      .join('\n')
-    const output =
-      failure === 'missing sections'
-        ? '## Overview\nAn incomplete document.'
-        : failure === 'template echo'
-          ? IMPORT_RECAP_SYSTEM_PREFIX
-          : valid
-    const createStream = vi.fn((opts: StreamOptions) => {
-      opts.handlers.onDelta(output)
-      opts.handlers.onDone({}, failure === 'missing metadata' ? undefined : { status: 'complete', reason: 'stop' })
-      return { abort: () => {} }
-    })
-    await expect(
-      runImportedRecap(
-        { jobId: 'malformed-local', mode: 'meeting', lines },
-        {
-          ...gate,
-          getSettings: () => s,
-          redactSecrets,
-          createStream
-        }
-      )
-    ).rejects.toThrow(/local ai.*complete.*structured.*retry/i)
-    expect(createStream.mock.calls.map(([opts]) => opts.providerId)).toEqual(['local'])
-  })
-
-  it('MQA-327 accepts a complete structured local result without changing its text', async () => {
-    localReady.mockReturnValue(true)
-    const output = [...IMPORT_RECAP_SYSTEM_PREFIX.matchAll(/^## ([^:]+):/gm)]
-      .map((match) => `## ${match[1]}\nA synthetic note.`)
-      .join('\n')
-    const createStream = vi.fn((opts: StreamOptions) => {
-      opts.handlers.onDelta(output)
-      opts.handlers.onDone({}, { status: 'complete', reason: 'stop' })
-      return { abort: () => {} }
-    })
-    await expect(
-      runImportedRecap(
-        { jobId: 'complete-local', mode: 'meeting', lines },
-        {
-          ...gate,
-          getSettings: () => settings({ routingMode: 'local' }),
-          redactSecrets,
-          createStream
-        }
-      )
-    ).resolves.toBe(output)
-    expect(createStream.mock.calls.map(([opts]) => opts.providerId)).toEqual(['local'])
-  })
-
-  it('MQA-327 preserves and indexes the transcript without saving or crediting a malformed local recap', async () => {
-    localReady.mockReturnValue(true)
+  it('MQA-327 preserves and indexes the transcript without saving or crediting a recap no provider can make', async () => {
     const createStream = vi.fn((opts: StreamOptions) => {
       opts.handlers.onDelta('A normally stopped but unrelated response.')
       opts.handlers.onDone({}, { status: 'complete', reason: 'stop' })
@@ -359,12 +270,12 @@ describe('MQA-297 automatic summaries with a Métis license', () => {
     expect(manager.get('contained-local')).toMatchObject({
       state: 'done',
       file: 'synthetic-import.md',
-      recapError: expect.stringMatching(/local ai.*structured/i)
+      recapError: expect.stringMatching(/on-device processing is no longer available/i)
     })
     expect(manager.get('contained-local')?.recapError).not.toMatch(/transcript saved/i)
     expect(updateRecap).not.toHaveBeenCalled()
     expect(recordMeetingSummarized).not.toHaveBeenCalled()
     expect(enqueueIngest).toHaveBeenCalledWith('synthetic-import.md', undefined, expect.any(Function))
-    expect(createStream.mock.calls.map(([opts]) => opts.providerId)).toEqual(['local'])
+    expect(createStream).not.toHaveBeenCalled()
   })
 })

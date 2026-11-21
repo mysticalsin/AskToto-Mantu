@@ -7,8 +7,8 @@ import { readModuleSource } from '../test-helpers/module-source'
 // the managed Dust agent and must NEVER be answered by whatever generic provider (e.g. Kimi) happens to be
 // active. index.ts's attempt()/pickFailover are nested closures over the per-request IPC handler and are
 // never unit-tested directly (there is no index.test.ts anywhere in this repo — same rationale that split
-// out local-routing.ts and local-cloud-boundary.contract.test.ts), so the invariant is pinned here against
-// the actual source. The behavioral half lives in local-routing.test.ts (allowCrossProviderFailover). This
+// out ask-route.ts and local-cloud-boundary.contract.test.ts), so the invariant is pinned here against
+// the actual source. The behavioral half lives in ask-route.test.ts (allowCrossProviderFailover). This
 // file guarantees index.ts is still WIRED to that predicate, and that the renderer still pins Spotlight Ref
 // while leaving the generic follow-up cascade able to fail over — on every version.
 const indexSrc = readFileSync(join(__dirname, 'index.ts'), 'utf8')
@@ -28,7 +28,7 @@ function sliceCall(source: string, marker: string, call: string): string {
 
 describe('pinned Dust-agent requests never fail over to a generic provider', () => {
   it('index.ts imports the failover-suppression predicate', () => {
-    expect(indexSrc).toMatch(/import\s*\{[\s\S]*allowCrossProviderFailover[\s\S]*\}\s*from '\.\/llm\/local-routing'/)
+    expect(indexSrc).toMatch(/import\s*\{[\s\S]*allowCrossProviderFailover[\s\S]*\}\s*from '\.\/ask-route'/)
   })
 
   it('pickFailover early-returns null for a pinned (agentOverride) request', () => {
@@ -46,23 +46,10 @@ describe('pinned Dust-agent requests never fail over to a generic provider', () 
     // hasFailoverTarget sizes the transient-retry budget from pickFailover; the pre-token failover line
     // does the actual hand-off. Both consult pickFailover, so a pinned request is suppressed at both
     // without the two being able to drift apart.
-    expect(indexSrc).toMatch(
-      /hasFailoverTarget = provider !== 'local' && !!pickFailover\(attempted\.concat\(provider\)\)/
-    )
+    expect(indexSrc).toMatch(/hasFailoverTarget = !!pickFailover\(attempted\.concat\(provider\)\)/)
     // F3 hedge: this call now also forwards the optional race context (undefined outside a hedged ask) —
     // the pin is on the provider/preferFree args pickFailover-vs-failover parity actually depends on.
-    expect(indexSrc).toMatch(/provider !== 'local' && failover\(attempted\.concat\(provider\), preferFree, race\)/)
-  })
-
-  it('the first-attempt local-fallback seam suppresses pinned requests too (not only pickFailover)', () => {
-    // The zero-config safety net (first-attempt ineligibility → attempt('local')) bypasses pickFailover
-    // entirely, so it must carry its own allowCrossProviderFailover guard: a pinned (agentOverride)
-    // request must surface the reconnect-Dust message, never a substitute local answer. Today's only
-    // agentOverride caller happens to use mode:'answer' (out of local scope), but the contract holds by
-    // construction, not by that coincidence.
-    expect(indexSrc).toMatch(
-      /provider !== 'local' &&\s*\n\s*allowCrossProviderFailover\(req\) &&\s*\n\s*localFallbackEligibleFor\(req, s, tier, allowed\)/
-    )
+    expect(indexSrc).toMatch(/!gotToken && failover\(attempted\.concat\(provider\), preferFree, race\)/)
   })
 })
 

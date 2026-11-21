@@ -85,7 +85,6 @@ import {
   ImportDecoderChunkSchema,
   ImportDecoderCompleteSchema,
   ImportDecoderFailedSchema,
-  LocalPrewarmPayloadSchema,
   ProviderIdSchema,
   DEFAULT_SHORTCUTS,
   ASK_MEMORY_IDLE_MS,
@@ -120,7 +119,6 @@ import {
   dustSelectedAgentVision,
   recordMeetingSummarized,
   getAdminLocalSpeechPackPolicy,
-  getLocalModelProvisioningIdentity,
   readSettingsAtAuthorityBoundary,
   getSonioxApiKey,
   setSonioxApiKey,
@@ -152,20 +150,6 @@ export function peekLastFailoverNotice(): typeof lastFailoverNotice {
 export function dismissLastFailoverNotice(): void {
   lastFailoverNotice = null
 }
-import * as localRuntime from './llm/local-runtime'
-import {
-  localEligibleFor,
-  localFallbackEligibleFor,
-  localAnswerFloorEligibleFor,
-  localBaseReady,
-  setLocalModelGate,
-  localPrewarmEligible,
-  localVisionPrivacyRequired,
-  localPrimaryEligibleFor,
-  pickPrimaryProvider,
-  allowCrossProviderFailover,
-  resolveRoutingMode
-} from './llm/local-routing'
 import {
   CLI_PROVIDER_IDS,
   isCliProviderId,
@@ -178,17 +162,13 @@ import {
 } from '@shared/ask-routing'
 import {
   getActiveModelPolicy,
-  getSpeechPolicyAuthorityStatus,
   modelPolicyCapabilitiesForSettings,
   narrowAllowedForCapability,
   resolveLocalSpeechPackPolicy,
   resolveManagedModel
 } from './model-policy-client'
-import { localModelAllowedByPolicy } from '@shared/model-policy'
-import { ensureLocalRuntimeStarted, prewarmLocal } from './llm/local'
 import { registerWriteupIpc } from './ipc/writeup'
 import { registerDustLoginCancelIpc } from './ipc/dust-login-cancel-ipc'
-import * as fmRuntime from './llm/fm-runtime'
 import { macStallWatchCommand } from './mac-helper'
 import { diagnosticsIdentity, screenOcr } from './features/screen-ocr/host'
 import * as screenPerm from './capture-permissions/screen-permission-runtime'
@@ -204,7 +184,6 @@ import { reconcileLoginItem } from './lifecycle/login-item-reconcile'
 import { registerHistoryTraceIpc } from './ipc/history-trace-ipc'
 import { configureSidecarRegistry, createSidecarRegistry } from './infra/process/registry'
 import { runBootSidecarReaper } from './infra/process/reaper'
-import { startAvailableMemorySampler } from './infra/scheduler/memory-sampler'
 import { createSpeakerId, type SpeakerEnrollmentSnapshot, type SpeakerId } from './speaker-id'
 import { releaseSpeakerEmbedding, killSpeakerEmbeddingHostForQuit } from './speaker-embedding-client'
 import {
@@ -555,9 +534,6 @@ configureSpeakerFeed({
 })
 
 // --- End speaker session ownership ---
-import { buildPrewarmMessages } from './llm/prewarm'
-import { listModels as listLocalModels, isDownloaded as localModelDownloaded } from './llm/local-models'
-import { ensureLocalModel, localModelDownloadState } from './llm/local-model-download'
 import { createScreenPreprocess, type ScreenPreprocess } from './screen-preprocess'
 import { startForegroundWatcher } from './foreground-watcher'
 import { createStopAll } from './infra/process/stop-all'
@@ -720,7 +696,7 @@ import {
   currentMeetingContexts,
   ownerSessionLifecycle
 } from './lifecycle/owner-session-wiring'
-import { applyAskContext, createAskContextGate, prewarmText } from './features/session-context/ask-context'
+import { applyAskContext, createAskContextGate } from './features/session-context/ask-context'
 import { askStartFailureMessage, createAskTurns } from './features/session-context/ask-turn'
 import { applyAmbientScreenContext, composeContextGrants, createManifestCollector } from './features/context-grants'
 import type { ContextGrants } from './features/context-grants'
@@ -728,7 +704,7 @@ import { recoverOrphanDrafts } from './features/meetings/draft-recovery'
 import { writeMeetingOnce } from './features/meetings/save-identity'
 import { holdAppSuspensionWhileVisible } from './lifecycle/overlay-suspension-hold'
 import { startRunObservability, timeBootStage, type RunObservability } from './infra/observability/run-observability'
-import { noteUserInput, runAsMaintenance, settlePriorExit, startMaintenanceGate } from './infra/scheduler/maintenance'
+import { noteUserInput, settlePriorExit, startMaintenanceGate } from './infra/scheduler/maintenance'
 import { createResponsivenessTracker } from './infra/observability/responsiveness-tracker'
 import { crashDetail, type CrashKind } from './infra/observability/crash-taxonomy'
 import { createRevealTrace } from './infra/observability/reveal-trace'
@@ -951,7 +927,7 @@ import {
   type ProviderId,
   type ProviderDef
 } from '@shared/providers'
-import { askMetrics, planAsk } from './ask-route'
+import { allowCrossProviderFailover, askMetrics, gateWithOnDevice, pickPrimaryProvider, planAsk } from './ask-route'
 import { HedgeRace, HEDGE_DELAY_MS, HEDGE_DELAY_SUGGEST_MS, canHedgePrimary, type HedgeLeg } from './llm/hedge'
 import { ThinkStripper } from './llm/think-strip'
 import { redactSecrets } from '@shared/redact'
@@ -1931,21 +1907,14 @@ function detectImportLanguage(text: string): string | null {
  */
 async function runImportPolish(lines: TranscriptLine[]): Promise<TranscriptLine[]> {
   const settings = getSettings()
-  const allowed = narrowAllowedForCapability(settings, getAllowedProviders(), 'recap', [...CLI_PROVIDER_IDS, 'local'])
-  const localReady =
-    localEligibleFor({ mode: 'summary' }, settings, 'base', allowed) ||
-    localFallbackEligibleFor({ mode: 'summary' }, settings, 'base', allowed)
+  const allowed = narrowAllowedForCapability(settings, getAllowedProviders(), 'recap', [...CLI_PROVIDER_IDS])
   const cloudReady =
     (!allowed || allowed.includes(settings.provider)) &&
     (PROVIDERS[settings.provider]?.kind === 'cli'
       ? !!settings.cliConnected[settings.provider]
       : getApiKey(settings.provider).length > 0) &&
     (!requiresUserBaseUrl(settings.provider) || !!providerBaseUrl(settings.provider, settings))
-  const candidates: ProviderId[] = settings.redactSensitive
-    ? localReady
-      ? (['local'] as ProviderId[])
-      : []
-    : [...(cloudReady ? [settings.provider] : []), ...(localReady ? (['local'] as ProviderId[]) : [])]
+  const candidates: ProviderId[] = settings.redactSensitive ? [] : cloudReady ? [settings.provider] : []
   if (!candidates.length) return lines
 
   const out = [...lines]
@@ -1977,32 +1946,27 @@ async function runImportPolish(lines: TranscriptLine[]): Promise<TranscriptLine[
     const prompt = buildPolishPrompt(batch, entityNames)
     for (const provider of candidates) {
       const def = PROVIDERS[provider]
-      const local = provider === 'local'
-      const preManagedModel = local
-        ? settings.localLlm.modelId
-        : applyInteractiveGuardrail(
-            provider,
-            'base',
-            resolveModelTier(
-              provider,
-              settings.providerModels,
-              settings.providerModelsThinking,
-              'base',
-              settings.providerModelsDeep
-            ) || def.defaultModel
-          )
+      const preManagedModel = applyInteractiveGuardrail(
+        provider,
+        'base',
+        resolveModelTier(
+          provider,
+          settings.providerModels,
+          settings.providerModelsThinking,
+          'base',
+          settings.providerModelsDeep
+        ) || def.defaultModel
+      )
       const model =
-        !local && def.kind !== 'cli'
-          ? resolveManagedModel(settings, 'recap', provider, preManagedModel)
-          : preManagedModel
+        def.kind !== 'cli' ? resolveManagedModel(settings, 'recap', provider, preManagedModel) : preManagedModel
       try {
         const raw = await new Promise<string>((resolvePolish, rejectPolish) => {
           let text = ''
           createStream({
             providerId: provider,
             kind: def.kind,
-            apiKey: local ? '' : getApiKey(provider),
-            baseURL: local ? undefined : providerBaseUrl(provider, settings),
+            apiKey: getApiKey(provider),
+            baseURL: providerBaseUrl(provider, settings),
             workspaceId: settings.dustWorkspaceId,
             model,
             temperature: 0,
@@ -2407,22 +2371,6 @@ function publicSettings(): PublicSettings {
       allowed,
       fundedProviders: operatorFundedProviders()
     }).tier !== 'fail'
-  // Métis Local readiness (PLAN.md §4.3) — task-independent base, then one per in-scope task. Derived by
-  // local-routing.ts's localBaseReady() so this snapshot and the live routing decision (attempt()/
-  // pickFailover below) can never drift apart.
-  const localReady = localBaseReady(s, allowed)
-  // routingMode:'local' is a standing opt-in for every in-scope mode (see localPrimaryEligibleFor) —
-  // the per-task useFor toggles are only required under 'auto'. Without this, Settings → Routing mode
-  // → Local left the readiness chips and requireProvider() gates claiming Local was off.
-  const routingLocal = resolveRoutingMode(s) === 'local'
-  const localSuggestReady = localReady && (s.localLlm.useFor.suggest || routingLocal)
-  const localSummaryReady = localReady && (s.localLlm.useFor.summary || routingLocal)
-  const localVisionReady = localReady && (s.localLlm.useFor.vision || routingLocal)
-  // "Local as safety net" is live: with zero cloud/CLI configured, meeting indexing and — through the
-  // absolute floor — asks of ANY mode still run on-device (askStart's fallback seams + brain/ingest.ts's
-  // last-resort candidate). Surfaced so renderer readiness gates match what routing will actually do:
-  // this one flag is what tells the renderer not to demand an API key it does not need (MQA-242).
-  const localFallbackReady = localReady && s.localLlm.fallback
   return {
     ...redactCredentialSettings(s), // every secret in the inventory is blanked; presence flags follow below
     operatorConfigured: operatorManaged(s),
@@ -2439,37 +2387,32 @@ function publicSettings(): PublicSettings {
     // hasKeys.cloudflare to decide whether to offer a restore — available AND not currently stored.
     embeddedCloudflareKeyAvailable: embeddedCloudflareKeyAvailable(),
     providerReady,
-    // gates screen-ask so shots never hit a non-vision model — ORs localVisionReady so a local-only setup
-    // (no cloud provider configured at all) still counts as vision-ready. localFallbackReady counts too:
-    // askStart's zero-config safety net routes a keyless vision ask to the on-device model.
-    visionReady: (providerReady && providerVisionReady(s.provider)) || localVisionReady || localFallbackReady,
+    // gates screen-ask so shots never hit a non-vision model
+    visionReady: providerReady && providerVisionReady(s.provider),
     // "Some configured provider can read images" — not necessarily the ACTIVE one. Mirrors the failover
     // candidate test (~1287): a keyed/CLI-connected provider with vision. Lets the renderer route a
     // screen-ask/quick-action to capture even when the active provider (e.g. Dust) is text-only, because
     // the main process transparently fails the vision turn over to this provider instead of dead-ending.
-    // ORs localVisionReady for the same local-only-setup reason as visionReady above.
     // Dust's vision capability depends on the selected agent's underlying model, not the static
     // PROVIDERS.dust.vision flag (same distinction askStart's providerVisionOk makes) — consult
     // dustSelectedAgentVision for Dust so a vision-capable Dust agent isn't hidden behind a stale flag.
-    visionAvailable:
-      (Object.keys(PROVIDERS) as ProviderId[]).some(
-        (p) =>
-          providerVisionReady(p) &&
-          (!allowed || allowed.includes(p)) &&
-          (PROVIDERS[p].kind === 'cli' ? !!s.cliConnected[p] : hasApiKey(p) || operatorFundedProviders().includes(p)) &&
-          // A key alone is not reachability. Cloudflare (and custom) answer at an endpoint the operator
-          // supplies, so a stored METIS_PROXY_KEY with no Worker URL yet is a provider that can never be
-          // reached — and advertising vision on it makes the app CAPTURE THE USER'S SCREEN, and prewarm
-          // more captures, for a request that cannot be sent. Same gate providerReady already applies.
-          (managedVisionReady(p) || !requiresUserBaseUrl(p) || !!providerBaseUrl(p, s))
-      ) ||
-      localVisionReady ||
-      localFallbackReady,
-    localReady,
-    localSuggestReady,
-    localSummaryReady,
-    localVisionReady,
-    localFallbackReady,
+    visionAvailable: (Object.keys(PROVIDERS) as ProviderId[]).some(
+      (p) =>
+        providerVisionReady(p) &&
+        (!allowed || allowed.includes(p)) &&
+        (PROVIDERS[p].kind === 'cli' ? !!s.cliConnected[p] : hasApiKey(p) || operatorFundedProviders().includes(p)) &&
+        // A key alone is not reachability. Cloudflare (and custom) answer at an endpoint the operator
+        // supplies, so a stored METIS_PROXY_KEY with no Worker URL yet is a provider that can never be
+        // reached — and advertising vision on it makes the app CAPTURE THE USER'S SCREEN, and prewarm
+        // more captures, for a request that cannot be sent. Same gate providerReady already applies.
+        (managedVisionReady(p) || !requiresUserBaseUrl(p) || !!providerBaseUrl(p, s))
+    ),
+    // No on-device model ships: the shared readiness fields stay in the settings shape and are always false.
+    localReady: false,
+    localSuggestReady: false,
+    localSummaryReady: false,
+    localVisionReady: false,
+    localFallbackReady: false,
     // MQA-004: the honest counterpart to providerReady — which providers actually REJECTED their
     // credentials recently, so the UI can say "your key stopped working" instead of claiming ready.
     unhealthyProviders: unhealthyProviders(),
@@ -2478,12 +2421,8 @@ function publicSettings(): PublicSettings {
     // here: the old `s.backgroundScreenContext && localReady` copy missed the macOS OCR engine (Settings
     // said "not running" while it captured every 6s) and could not see a dead foreground watcher at all.
     backgroundScreenReady: screenPreprocess.canRun(),
-    // Live sidecar process state (distinct from localReady's eligibility check) — drives the Local AI
-    // card's status line only. localRuntimeState is the precise tri-state (stopped/starting/running/
-    // unavailable) so the card can distinguish a normal idle stop from a session-long 'unavailable'
-    // lockout; localRuntimeRunning is kept for existing boolean consumers.
-    localRuntimeRunning: localRuntime.isRunning(),
-    localRuntimeState: localRuntime.getState(),
+    localRuntimeRunning: false,
+    localRuntimeState: 'stopped',
     hasKeys: hasKeysMap(),
     ...encryptionView(),
     resolvedMeetingsFolder: resolveMeetingsFolder(s),
@@ -4675,29 +4614,7 @@ function askVisionForScreenCheck(backend: 'local' | 'api', image: string): Promi
     image,
     history: []
   }
-  if (backend === 'local') {
-    if (!localModelAllowedByPolicy(getActiveModelPolicy(s), s.localLlm.modelId)) {
-      return Promise.reject(new Error('The selected provider is not allowed by the fleet model policy.'))
-    }
-    return collectVisionStream((handlers) =>
-      createStream({
-        providerId: 'local',
-        kind: 'local',
-        apiKey: '',
-        model: s.localLlm.modelId,
-        temperature: 0,
-        idleMs: 90_000,
-        maxOutputTokens: 80,
-        system: VISION_CHECK_SYSTEM,
-        req,
-        handlers: {
-          onDelta: handlers.onDelta,
-          onDone: () => handlers.onDone(),
-          onError: handlers.onError
-        }
-      })
-    ).then((text) => ({ text, label: PROVIDERS.local.label }))
-  }
+  if (backend === 'local') return Promise.reject(new Error('No on-device model is available.'))
   const provider = s.provider
   if (provider === 'local') {
     return Promise.reject(new Error('No API provider is selected.'))
@@ -4755,19 +4672,20 @@ const screenPreprocess: ScreenPreprocess = createScreenPreprocess({
     const s = getSettings()
     return { backgroundScreenContext: s.backgroundScreenContext, localLlm: s.localLlm }
   },
-  localReady: () => localBaseReady(getSettings(), getAllowedProviders()),
+  // No on-device model ships: the caption path never runs, OCR is the whole engine.
+  localReady: () => false,
   authorized: requireAuth,
   currentDisplayId: () => screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id,
   privateViewOn,
-  ensureLocalRuntimeStarted,
+  ensureLocalRuntimeStarted: async () => undefined,
   allowSpeculativeLocalWork: speculativeLocalWorkAllowed,
   runtime: {
-    baseURL: () => localRuntime.baseURL(),
-    sessionKey: () => localRuntime.sessionKey(),
-    markActivity: () => localRuntime.markActivity(),
-    beginStream: () => localRuntime.beginStream(),
-    endStream: () => localRuntime.endStream(),
-    activeStreams: () => localRuntime.activeStreams()
+    baseURL: () => '',
+    sessionKey: () => '',
+    markActivity: () => undefined,
+    beginStream: () => undefined,
+    endStream: () => undefined,
+    activeStreams: () => 0
   },
   startWatcher: (onChange) =>
     startForegroundWatcher(onChange, {
@@ -5042,9 +4960,7 @@ const stopAllSidecars = createStopAll(
     { name: 'parakeet-host', stop: () => killParakeetHostForQuit() },
     { name: 'speaker-embedding-host', stop: () => killSpeakerEmbeddingHostForQuit() },
     { name: 'voice-chord', stop: () => voiceActions?.dispose() },
-    { name: 'command-confirm', stop: () => commandConfirm.dispose() },
-    { name: 'local-runtime', stop: () => localRuntime.stop() },
-    { name: 'fm-runtime', stop: () => fmRuntime.stop() }
+    { name: 'command-confirm', stop: () => commandConfirm.dispose() }
   ],
   (name, error) => mainLog.warn(`[stop-all] ${name} failed to stop`, error)
 )
@@ -7046,9 +6962,6 @@ function registerIpc(): void {
     return { text }
   })
 
-  // M2-0412: every on-device readiness decision consults the fleet policy's `localModel` entry.
-  setLocalModelGate((modelId) => localModelAllowedByPolicy(getActiveModelPolicy(getSettings()), modelId))
-
   // --- Cloud STT live WebSocket (Nova-3 / Soniox): main holds Operator/CF credentials; the renderer streams PCM ---
   ipcMain.handle(IPC.cloudSttStart, async (e, payload: unknown) => {
     assertMainWindow(e)
@@ -7198,15 +7111,11 @@ function registerIpc(): void {
     return {}
   })
 
-  // --- Métis Local (on-device LLM): model readiness metadata ---
-  // Paths stay in main; the renderer only learns whether the weights are usable, and — since they are
-  // fetched on first run rather than shipped — whether that fetch is running, failed, or never started
-  // (MQA-187). Folded into this one channel deliberately: no second push channel to keep in sync, and
-  // nothing new crosses the boundary beyond a status word and a fraction.
+  // No on-device model ships, so the registry listing is empty; the channel stays for the preload surface.
   ipcMain.handle(IPC.localModelsList, (e) => {
     if (isRecentlyRetiredOverlaySender(e)) return []
     assertMainWindow(e)
-    return listLocalModels(localModelDownloadState())
+    return []
   })
   // MQA-247: the high-accuracy transcription model. Same shape as the LLM weights above — paths stay in
   // main, the renderer learns only readiness, a status word and a fraction.
@@ -7221,13 +7130,6 @@ function registerIpc(): void {
     ipcMain,
     assertMainWindow,
     requireAuth,
-    ensureLocalModel: (modelId, authorized, validateCurrent) => ensureLocalModel(modelId, authorized, validateCurrent),
-    captureActive: captureActiveForWindowRestart,
-    captureIdentity: () => `capture:${speechPackCaptureRevision}`,
-    localModelIdentity: getLocalModelProvisioningIdentity,
-    currentModelPolicyIdentity: () => getSpeechPolicyAuthorityStatus(getSettings()).identity,
-    refreshScreenPreprocess,
-    logProvisioningFailure: (error) => mainLog.warn('[localModels:ensure] provisioning failed:', error),
     auditAsrTransfer: () => auditLog('asr.model.fetch_requested', { bytes: asrModelBytes() })
   })
   ipcMain.handle(IPC.asrModelRemove, (e) => {
@@ -7238,42 +7140,6 @@ function registerIpc(): void {
     return { ok: true }
   })
 
-  // Live-meeting pre-warm (PLAN.md §4.4): a debounced transcript tail from the renderer's
-  // instant-suggestions effect, fire-and-forget, so the sidecar's per-slot KV cache stays hot between
-  // real suggest requests. Best-effort by design — NEVER throws to the renderer; a failed prewarm just
-  // means the next real suggest pays full cost (same fallback local-runtime.ts's own prewarm() already
-  // assumes). No audit event: this isn't a new lifecycle transition, and ensureLocalRuntimeStarted already
-  // routes through local-runtime.ts's own start()/audit calls when it actually spins the sidecar up.
-  ipcMain.handle(IPC.localPrewarm, (e, payload: unknown) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return
-    const parsed = LocalPrewarmPayloadSchema.safeParse(payload)
-    if (!parsed.success) return
-    const s = getSettings()
-    // publicSettings().providerReady is the same "can a cloud/CLI provider actually answer" test the ask
-    // path uses — when it is false, local is what will serve the next suggest, so it is worth warming.
-    const purpose = parsed.data.purpose ?? 'suggest'
-    const text = prewarmText(parsed.data, { registry: owners.meetingContexts, frame: e.senderFrame })
-    if (!text) return
-    if (
-      !speculativeLocalWorkAllowed() ||
-      !localPrewarmEligible(s, getAllowedProviders(), publicSettings().providerReady, undefined, purpose)
-    )
-      return
-    // Warm the EXACT [system, user] prefix a real suggest sends (F4), built by the same helper (llm/prewarm.ts) a
-    // unit test cross-checks. prewarmLocal (llm/local.ts) is engine-aware: it warms whichever engine
-    // pickLocalEngine would give the next real suggest (fm serve on macOS 27+, llama-server otherwise).
-    const warmFailed = (err: unknown): void =>
-      mainLog.warn('[local-prewarm] failed', err instanceof Error ? err.message : String(err))
-    if (purpose === 'summary') {
-      // M2-0430: the Stop-time warm targets the summary slot with the recap's own prefix, so the recap
-      // that follows the drain starts on a loaded model instead of queueing behind a cold start.
-      const summaryMessages = buildPrewarmMessages(text, s, 'summary')
-      void prewarmLocal(s.localLlm.modelId, summaryMessages, speculativeLocalWorkAllowed, 'summary').catch(warmFailed)
-      return
-    }
-    void prewarmLocal(s.localLlm.modelId, buildPrewarmMessages(text, s), speculativeLocalWorkAllowed).catch(warmFailed)
-  })
   registerWriteupIpc(assertMainWindow)
 
   // --- Screen capture ---
@@ -7334,7 +7200,7 @@ function registerIpc(): void {
         req,
         streams,
         onError: failAskStart,
-        gate: contextGate,
+        gate: gateWithOnDevice(contextGate),
         onRefused: (message) => askTurns.fail(req.id, message),
         onApplied: (text, sources) => contextGrants?.manifests.setMemory(req.id, text, sources),
         research: { question: contextGate.researchQuestion, gather: owners.research.gather, skip: privateViewOn }
@@ -7420,21 +7286,13 @@ function registerIpc(): void {
       // req.redactPrompt marks a prompt that is itself transcript-derived rather than user-typed (e.g. the fact-check
       // fallback): redact it too. Typed-claim asks never set it, so typed prompts are untouched.
       if (s.redactSensitive && req.redactPrompt) req.prompt = redactSecrets(req.prompt)
-      // Overlap local sidecar start with the brain stamp below — when local will serve (or hedge),
-      // kicking ensure NOW hides cold-load behind Receipt Mode work instead of serializing after it. This
-      // overlap remains optional and defers under import pressure; the later user-requested route is ungated.
-      if (
-        speculativeLocalWorkAllowed() &&
-        localPrewarmEligible(s, getAllowedProviders(), publicSettings().providerReady)
-      ) {
-        void ensureLocalRuntimeStarted(s.localLlm.modelId, req.mode === 'vision', speculativeLocalWorkAllowed).catch(
-          (err) => mainLog.warn('[local] early ensure failed', err instanceof Error ? err.message : String(err))
-        )
-      }
-      // Receipt Mode: ground a typed answer in the user's own past meetings. Match the brain against the question
-      // (which already carries the live transcript tail) and inject the relevant, meeting-cited slice per-turn.
-      // Answer mode only, never the latency-critical suggest line or the vision turn. Best-effort: a CLI answer
-      // waits at most contextWaitCapMs. Excludes fact-check: personas.ts strips GROUNDING_RAIL for it (VERDICT-only).
+      // Receipt Mode: ground a typed answer in the user's own past meetings. Match the brain against the
+      // question (which already carries the live transcript tail via the renderer's withContext) and inject
+      // the relevant, meeting-cited slice per-turn. Answer mode only — never the latency-critical spoken
+      // suggest line or the screen-only vision turn. Best-effort: a CLI answer waits at most contextWaitCapMs.
+      // Excludes fact-check (mode:'answer', kind:'factcheck'): personas.ts strips GROUNDING_RAIL for it
+      // (its contract is a VERDICT-only response), so injecting brainContext here would add citable
+      // material with no citation/anti-fabrication guardrail attached — gate identically to the rail.
       if (req.mode === 'answer' && req.kind !== 'factcheck') {
         let held: BrainContextOwner | undefined
         // The brain proofs are async; a cancel arriving meanwhile must still stop this ask before dispatch.
@@ -7496,8 +7354,7 @@ function registerIpc(): void {
       // allowlist blocks — following the advice dead-ended on the approved-provider-list error. Prefer a
       // target that is already keyed/CLI-connected (immediately actionable), else any allowed vision-capable
       // provider; when the policy leaves none at all, say THAT instead of advising an impossible switch.
-      // 'local' is excluded as a switch target: when it was eligible, the fallback path already answered
-      // before this message could surface, so naming it here would always be advice that just failed.
+      // 'local' is excluded as a switch target: it is never a candidate.
       const visionSwitchAdvice = (blocked: ProviderId): string => {
         const candidates = (Object.keys(PROVIDERS) as ProviderId[]).filter(
           (p) => p !== blocked && p !== 'local' && providerVisionOk(p) && (!allowed || allowed.includes(p))
@@ -7559,14 +7416,8 @@ function registerIpc(): void {
           if (tried.includes(p)) return false
           // Dust is retrieval only. Never a general-chat failover unless this ask was pinned to Dust.
           if (isDustChatForbidden(p, req.providerOverride === 'dust')) return false
-          // Métis Local: routingMode-aware primary eligibility (localPrimaryEligibleFor) so Routing mode
-          // → Local can fail over / serve without per-mode useFor toggles. 'api' mode keeps local out of
-          // the healthy mid-walk (fallback/floor still catch last-resort below). Out-of-scope modes
-          // (answer/recap) stay ineligible here — same PLAN.md §4.3 both-gates contract.
-          if (p === 'local') {
-            if (resolveRoutingMode(s) === 'api') return false
-            return localPrimaryEligibleFor(req, s, tier, allowed)
-          }
+          // No on-device model ships: the 'local' id is never a candidate.
+          if (p === 'local') return false
           return (
             (!allowed || allowed.includes(p)) &&
             (PROVIDERS[p].kind === 'cli'
@@ -7611,23 +7462,10 @@ function registerIpc(): void {
         // MQA-003: prefer a provider whose credentials have NOT just been rejected and that has budget left.
         const healthy = order.find((p) => eligible(p) && !isCoolingDown(p) && !budgetBlocked(p))
         if (healthy) return healthy
-        // MQA-113: the on-device fallback is preferred over a provider that is currently cooling down. The
-        // first unhealthy provider is skipped above, but a SECOND (or Nth) simultaneously-cooling cloud
-        // provider used to be returned by the old "?? order.find(eligible)" last resort — so every ask
-        // re-walked a known-dead provider (deepseek down AND nvidia down → nvidia retried forever) instead
-        // of going straight to local. Local is the honest next hop when all cloud is cooling.
-        if (!tried.includes('local') && localFallbackEligibleFor(req, s, tier, allowed)) return 'local'
-        // Near-last resort: a cooling cloud/CLI provider is still better than dead-ending with an error when
-        // local cannot serve this request in-scope. A cooling provider is demoted, never removed — one
-        // revoked key must not lock a user out of their only provider, and a rate-limit may recover mid-walk.
-        const coolingResort = order.find(eligible)
-        if (coolingResort) return coolingResort
-        // The ABSOLUTE floor (the "worst case, no API needed" guarantee): on-device answers even an
-        // out-of-scope mode (answer/recap) when literally nothing else can — every cloud/CLI route exhausted
-        // or unconfigured, and the request is outside local's normal suggest/summary/vision scope. Dead last,
-        // AFTER even a cooling cloud provider that might recover, so it never preempts a real answer.
-        if (!tried.includes('local') && localAnswerFloorEligibleFor(req, s, allowed)) return 'local'
-        return null
+        // Last resort: a cooling cloud/CLI provider is still better than dead-ending with an error. A cooling
+        // provider is demoted, never removed: one revoked key must not lock a user out of their only provider,
+        // and a rate-limit may recover mid-walk.
+        return order.find(eligible) ?? null
       }
       // F3 hedge: which race (if any) this call is part of, and which of the two legs it is. See hedge.ts's
       // HedgeRace doc comment for the full contract.
@@ -7725,23 +7563,15 @@ function registerIpc(): void {
           }
           return
         }
-        // Métis Local is keyless: its per-session sidecar key lives only in local-runtime.ts memory, never
-        // on disk (getApiKey('local') always resolves empty, by design — see store.ts's ENV_VAR entry).
-        // Operator-funded providers are also keyless on the seat — the Worker holds the raw LLM key.
-        const key = provider === 'local' ? localRuntime.sessionKey() : getApiKey(provider)
-        const viaOperator =
-          provider !== 'local' && def.kind !== 'cli' && !key && operatorFundedProviders().includes(provider)
+        // Operator-funded providers are keyless on the seat: the Worker holds the raw LLM key.
+        const key = getApiKey(provider)
+        const viaOperator = def.kind !== 'cli' && !key && operatorFundedProviders().includes(provider)
         const operatorTransport = viaOperator ? operatorAskTransport(s) : null
         const tier = route.tier
-        // Métis Local's "model" is the local-models.ts manifest id the sidecar loads — settings.localLlm.
-        // modelId, NOT the generic per-provider tier resolution (which would otherwise fall back to
-        // PROVIDERS.local.fastModel regardless of the installer-owned model selected in settings).
         let model =
-          provider === 'local'
-            ? s.localLlm.modelId
-            : req.agentOverride && provider === 'dust'
-              ? req.agentOverride
-              : resolveModelTier(provider, s.providerModels, s.providerModelsThinking, tier, s.providerModelsDeep)
+          req.agentOverride && provider === 'dust'
+            ? req.agentOverride
+            : resolveModelTier(provider, s.providerModels, s.providerModelsThinking, tier, s.providerModelsDeep)
         if (viaOperator && provider === 'cloudflare') {
           model = portalFundedCloudflareModel(tier)
         }
@@ -7749,6 +7579,8 @@ function registerIpc(): void {
         // Guardrail (per Tony): base is the fastest model, think and deep one tier up, never Opus here. The fleet
         // policy picks the model but the tier class holds (holdTierClass); Operator-funded asks keep the policy pick.
         model = applyInteractiveGuardrail(provider, tier, model)
+        // Fleet policy pins the model after the guardrail. Local is not a fleet model. holdTierClass
+        // keeps the tier class on that pick.
         if (def.kind !== 'cli' && provider !== 'local') {
           model = holdTierClass(provider, tier, model, resolveManagedModel(s, 'askChat', provider, model), viaOperator)
         }
@@ -7764,21 +7596,9 @@ function registerIpc(): void {
         // built-in. Resolved BEFORE the eligibility chain because a missing user endpoint is an eligibility
         // failure, not a stream failure.
         const baseURL = providerBaseUrl(provider, s)
-        // Métis Local: accept localPrimaryEligibleFor (routingMode-aware) plus the unchanged fallback/floor
-        // nets. Opted-in vision stays local at every tier so prompt complexity cannot silently turn a
-        // screenshot into a cloud upload.
         const ineligible =
           provider === 'local'
-            ? localPrimaryEligibleFor(req, s, tier, allowed) ||
-              localFallbackEligibleFor(req, s, tier, allowed) ||
-              // The answer-mode floor: pickFailover routes here when every cloud/CLI route is exhausted for an
-              // out-of-scope mode (answer/recap). attempt() must accept it too, or the floor pickFailover
-              // offered would be bounced right back with the "uses your cloud provider" message.
-              localAnswerFloorEligibleFor(req, s, allowed)
-              ? ''
-              : localVisionRequired
-                ? 'Métis Local could not process this screenshot on this device. Nothing was sent to a cloud provider. Open Settings → AI → Local AI to see whether the on-device model is ready.'
-                : 'Métis Local handles live suggestions, summaries and screenshots — this request type uses your cloud provider.'
+            ? 'On-device models are not available. Pick a cloud provider in Settings.'
             : def.kind === 'cli' && !s.cliConnected[provider]
               ? `${def.label} is not connected. Open Settings → CLI Integration to set it up.`
               : viaOperator && !operatorTransport
@@ -7807,46 +7627,6 @@ function registerIpc(): void {
           const visionGap = req.mode === 'vision' && !providerVisionOk(provider)
           if (visionGap && failover(attempted.concat(provider), undefined, race)) return
           if (attempted.length === 0) {
-            // Zero-config safety net (localLlm.fallback): the very FIRST provider can't even start — no
-            // key, CLI not connected, Dust half-configured. Historically this surfaced the setup error
-            // immediately (no failover on a first-attempt ineligibility, unlike runtime failures). With a
-            // provisioned on-device model and fallback on, answer the in-scope ask locally instead: a
-            // fresh zero-API-key install gets a working assistant, and Settings still shows the real
-            // setup state. Out-of-scope modes (answer/recap) fail exactly as before —
-            // localFallbackEligibleFor enforces the same v1 mode scope as every other local gate.
-            // allowCrossProviderFailover: a request pinned to one managed Dust agent (agentOverride) has
-            // no honest substitute — same suppression pickFailover applies at the other two seams. Today's
-            // sole agentOverride caller uses mode:'answer' (out of local scope anyway), but the pinned
-            // contract must hold at THIS seam by construction, not by coincidence of that caller's mode.
-            if (
-              provider !== 'local' &&
-              allowCrossProviderFailover(req) &&
-              localFallbackEligibleFor(req, s, tier, allowed)
-            ) {
-              attempt('local', attempted.concat(provider), 0, race)
-              return
-            }
-            // Out-of-scope modes (answer, recap) used to stop right here and surface "No API key for X.
-            // Open Settings (gear) and add it." — even with a provisioned on-device model and the safety
-            // net on. That is the single most common thing anyone asks Métis (type a question), so a user
-            // who had deliberately turned the local model ON and added no key was told the app could not
-            // answer, while the model that could sat idle on their disk. The absolute floor
-            // (localAnswerFloorEligibleFor) exists precisely for this case and attempt()'s own eligibility
-            // chain above already accepts it — only this seam never offered it.
-            //
-            // Routed through failover() rather than jumping straight to 'local' so the floor keeps its
-            // rank: pickFailover places it DEAD LAST, after every keyed provider and even a cooling one,
-            // so a user whose ACTIVE provider is merely misconfigured still gets their other key (or the
-            // actionable setup error), not a silently weaker on-device answer. Gated on the floor being
-            // genuinely available so an install without local behaves exactly as it did before.
-            if (
-              provider !== 'local' &&
-              allowCrossProviderFailover(req) &&
-              localAnswerFloorEligibleFor(req, s, allowed) &&
-              failover(attempted.concat(provider), undefined, race)
-            ) {
-              return
-            }
             if (!race || race.gate.markDead(race.leg) === 'surface') {
               turn.send(IPC.streamError, { id: req.id, message: ineligible })
             }
@@ -7883,26 +7663,8 @@ function registerIpc(): void {
         // then black-holes packets) that compounds into N x the base budget of blank spinner before the user
         // sees any error. Retries (attempted.length > 0) get a much shorter cap: a healthy provider still
         // answers well inside it, while a silent-drop network surfaces the "Connection error." in seconds.
-        // MQA-037: the cap is a NETWORK diagnostic, so it must never apply to Métis Local — a 127.0.0.1
-        // sidecar cannot be a silent-drop victim, and the zero-config safety net always reaches it with
-        // attempted.length >= 1 (the preceding step was an in-memory config check that never opened a
-        // socket). Without this exemption a warm-sidecar summary/vision fallback got 20s of prefill budget
-        // for the same work the identical useFor-driven request gets 120s/60s for, and local has no
-        // failover to rescue it.
         const RETRY_IDLE_CAP_MS = 20_000
-        // MQA-006: a COLD Métis Local request must first load ~730 MB of GGUF weights off disk before it can
-        // emit a token — routinely longer than the 15s suggest budget and longer than the retry cap, so the
-        // first on-device answer after launch (exactly what a zero-API-key install gets) died with "Stream
-        // timed out" while the model was still loading correctly. The floor applies only while the sidecar
-        // is not yet running: once warm, local is fast and keeps the normal, tighter budgets. This is a
-        // load allowance, not a licence to hang — a genuinely stuck sidecar still aborts, just later.
-        const LOCAL_COLD_START_IDLE_MS = 90_000
-        const localColdStart = provider === 'local' && !localRuntime.isRunning()
-        const idleMs = localColdStart
-          ? Math.max(baseIdleMs, LOCAL_COLD_START_IDLE_MS)
-          : attempted.length > 0 && provider !== 'local'
-            ? Math.min(baseIdleMs, RETRY_IDLE_CAP_MS)
-            : baseIdleMs
+        const idleMs = attempted.length > 0 ? Math.min(baseIdleMs, RETRY_IDLE_CAP_MS) : baseIdleMs
         const startedAt = Date.now()
         let gotToken = false
         let ttftMs: number | undefined
@@ -7947,8 +7709,7 @@ function registerIpc(): void {
           // credit key demotes for ~1h instead of being re-tried as primary every ask, and a spent
           // subscription window demotes until its reset. This is the OmniRoute integration: the circuit
           // breaker now remembers token/credit exhaustion, not only credential rejections.
-          const exhaustion: ExhaustionSignal | null =
-            !gotToken && provider !== 'local' ? classifyExhaustion(message) : null
+          const exhaustion: ExhaustionSignal | null = !gotToken ? classifyExhaustion(message) : null
           if (exhaustion) {
             if (exhaustion.kind === 'rate-limit') recordRateLimited(provider, exhaustion.retryAfterMs)
             else
@@ -7965,17 +7726,9 @@ function registerIpc(): void {
           // "does not have a valid authenticated credential" phrasing carries no 401 digits, so the
           // generic isAuthFailure misses it — the circuit breaker never trips for a genuinely dead Dust
           // session. dust.ts already maintains the broadened matcher for exactly this; use it for Dust.
-          // Gated on !exhaustion so a "403 insufficient_quota" is not double-counted as a dead key, AND on
-          // provider !== 'local' — the on-device model has no credentials to reject, and a local runtime
-          // error whose text happens to match isAuthFailure (e.g. an EACCES "permission denied" from a
-          // file lock re-hashing the model) must NOT cool 'local' down. If it did, the skip-cooling-primary
-          // fast path would swap a privacy-pinned local vision request onto a cloud provider — uploading a
-          // screenshot the user pinned to on-device-only. Local failures are handled by local-runtime.ts's
-          // own restart budget, never by this credential breaker.
+          // Gated on !exhaustion so a "403 insufficient_quota" is not double-counted as a dead key.
           const isCredentialRejection =
-            !exhaustion &&
-            provider !== 'local' &&
-            (provider === 'dust' ? isDustAuthError({ message }) : isAuthFailure(message))
+            !exhaustion && (provider === 'dust' ? isDustAuthError({ message }) : isAuthFailure(message))
           if (!gotToken && isCredentialRejection) recordAuthFailure(provider, String(message))
           // Do NOT retire a CLI for a usage-cap: a spent Claude Pro / Codex window is a TEMPORARY lockout
           // that refills at a known time, not a dead login — retiring it would force a needless re-login.
@@ -7987,12 +7740,7 @@ function registerIpc(): void {
           // Waterfall: when another configured provider can take over (e.g. Dust down but a Claude/GPT key
           // is set), cap same-provider retries at ONE so the API answers in seconds instead of after the
           // full ~30s of retrying a dead primary. With nowhere to fall over to, keep the full retry budget.
-          // A request routed to Métis Local stays on-device. Cloud providers may waterfall into another
-          // configured provider, but a local failure must be surfaced to the user instead of silently
-          // uploading the transcript/screenshot they explicitly chose to process locally.
-          // (pickFailover may also name 'local' here — a sole cloud provider that transport-fails now
-          // retries once and then answers on-device instead of burning the full ~30s retry budget.)
-          const hasFailoverTarget = provider !== 'local' && !!pickFailover(attempted.concat(provider))
+          const hasFailoverTarget = !!pickFailover(attempted.concat(provider))
           const retryBudget = hasFailoverTarget ? 1 : MAX_TRANSIENT_RETRIES
           // A rate-limit is retryable IN PLACE only if the server's window is short enough to wait inside
           // a live ask — a 5-minute Retry-After means "go to the backup now", not "freeze the UI". A hard
@@ -8020,9 +7768,9 @@ function registerIpc(): void {
             return
           }
           // Retries exhausted or non-transient: fall over to another provider (pre-token only). When the
-          // just-failed provider ran OUT (credit/tokens/usage-cap), prefer a free-tier backup or local.
+          // just-failed provider ran OUT (credit/tokens/usage-cap), prefer a free-tier backup.
           const preferFree = exhaustion != null && s.resilience.preferFreeOnExhaustion
-          if (!gotToken && provider !== 'local' && failover(attempted.concat(provider), preferFree, race)) return
+          if (!gotToken && failover(attempted.concat(provider), preferFree, race)) return
           // Replace raw client transport strings ("Unexpected network error from DustAPI: fetch failed")
           // with a clean message; keep the Dust-auth one-click reconnect path; else pass the message.
           // Reaching here means failover found NO backup — so an exhaustion message names the limit and
@@ -8138,16 +7886,14 @@ function registerIpc(): void {
               // success. The known instance was claude-cli settling an `is_error: true` terminal line as
               // success (fixed at source in llm/cli.ts), but ANY strategy that reaches onDone pre-token has
               // the same effect, so treat it as a pre-token failure here and let the normal failover run.
-              // Only for cloud/CLI: a local no-output must surface rather than silently upload the request.
-              if (!gotToken && provider !== 'local' && failover(attempted.concat(provider), undefined, race)) return
+              if (!gotToken && failover(attempted.concat(provider), undefined, race)) return
               // …and when that failover finds NOTHING left to try, this leg is finished without ever having
               // answered. Falling through to the success path below would be wrong twice over: under a race
               // it deletes the COMBINED abort registration (see the hedge dispatch) while the other leg is
               // still streaming — orphaning it past a user cancel, since askCancel then finds no entry — and
               // it ends the ask with a blank streamDone, the very MQA-020 empty bubble the branch above
-              // exists to prevent. Die quietly if the other leg can still answer; otherwise surface a real
-              // error, exactly as the local branch below does.
-              if (!gotToken && provider !== 'local') {
+              // exists to prevent. Die quietly if the other leg can still answer; otherwise surface a real error.
+              if (!gotToken) {
                 if (race && race.gate.markDead(race.leg) !== 'surface') return
                 if (race) streams.delete(req.id)
                 turn.send(IPC.streamError, {
@@ -8155,22 +7901,6 @@ function registerIpc(): void {
                   message:
                     'That provider returned an empty answer, and there was no other provider to try. Check your providers in Settings.'
                 })
-                return
-              }
-              // MQA-102: the cloud/CLI branch above is deliberately gated `provider !== 'local'`, so a LOCAL
-              // completion with zero content deltas used to fall straight through to streamDone — the exact
-              // blank-bubble MQA-020 fixed for cloud/CLI, still live for the on-device last resort (the
-              // "my key died" end state, where local is what answers). Surface it as an actionable error
-              // instead. No failover: a local failure must never silently upload the request to cloud.
-              if (!gotToken && provider === 'local') {
-                if (!race || race.gate.markDead(race.leg) === 'surface') {
-                  if (race) streams.delete(req.id) // terminal for the race — same release as the error path
-                  turn.send(IPC.streamError, {
-                    id: req.id,
-                    message:
-                      'Métis Local produced no answer — try again, or add a cloud provider in Settings for longer questions.'
-                  })
-                }
                 return
               }
               // Latency + token telemetry (metadata only) — feeds the p50/p95 latency + cost evals (H/D/F).
@@ -8260,17 +7990,7 @@ function registerIpc(): void {
         !cliPrimary && operatorRoute.tier === 'operator' && operatorRoute.provider in PROVIDERS
           ? (operatorRoute.provider as ProviderId)
           : s.provider
-      // Métis Local outranks cliPrimary (never providerOverride) when eligible: see pickPrimaryProvider. The router
-      // evaluates localPrimaryEligibleFor (routingMode-aware) at the tier the request really runs at.
-      const localPrimaryEligible = route.localPrimaryEligible
-      const localVisionRequired = localVisionPrivacyRequired(req, s)
-      const primary = pickPrimaryProvider(
-        req.providerOverride,
-        localPrimaryEligible,
-        cliPrimary,
-        routedActive,
-        localVisionRequired
-      )
+      const primary = pickPrimaryProvider(req.providerOverride, cliPrimary, routedActive)
       // MQA-003: when the primary's credentials were just rejected — OR its live budget is nearly spent
       // (resilience.budgetPreempt) — start at the next eligible provider instead of re-paying its round trip
       // on every ask (measured 6.5–9.3s wasted against a 15s live-suggest budget). It stays in `attempted` so
@@ -8287,13 +8007,6 @@ function registerIpc(): void {
       const hedgeEligible =
         s.resilience.hedge &&
         !skipDeadPrimary &&
-        // MQA-147: never race a LOCAL primary. The hedge leg is a fresh dispatch, not a failover out of the
-        // local leg, so neither `provider !== 'local'` failover guard ever sees it — a screenshot the user
-        // pinned to on-device (localVisionPrivacyRequired) was POSTed to a keyed cloud provider 3s in, and a
-        // local no-output silently uploaded the request instead of surfacing. This one conjunct subsumes the
-        // vision pin (pickPrimaryProvider returns 'local' whenever it is set) and closes the same hole for an
-        // in-scope local suggest. Without a race, the local leg's own terminals run un-suppressed, so the
-        // "Nothing was sent to a cloud provider" message is actually delivered rather than markDead-swallowed.
         primary !== 'local' &&
         canHedgePrimary(primary) &&
         route.tier === 'base' &&
@@ -8301,16 +8014,10 @@ function registerIpc(): void {
         allowCrossProviderFailover(req)
       if (hedgeEligible) {
         const race = new HedgeRace()
-        // TRUE RACE (Tony's call): ANY cloud provider (never a CLI one, see canHedgePrimary) and the on-device
-        // model start TOGETHER and the fastest answer wins. HEDGE_DELAY_MS exists to stop a merely-slow PAID
-        // primary being billed twice for one ask, but an on-device backup has no per-request cost or quota, so
-        // that head start would be pure latency whenever the cloud is the slower of the two. Quality is kept
-        // because HedgeRace declares the winner on FIRST TOKEN, not on start order: a healthy cloud provider
-        // that answers faster still wins; local only takes the ask when it genuinely gets there first.
-        // This early pick decides the DELAY only: startHedgeLeg re-picks the provider at fire time against
+        // HEDGE_DELAY_MS stops a merely-slow PAID primary being billed twice for one ask. HedgeRace declares the
+        // winner on FIRST TOKEN, not on start order. startHedgeLeg re-picks the provider at fire time against
         // the live primaryChain, so a primary that fails over in the meantime is still excluded correctly.
-        const hedgeDelayMs =
-          pickFailover([primary]) === 'local' ? 0 : req.mode === 'suggest' ? HEDGE_DELAY_SUGGEST_MS : HEDGE_DELAY_MS
+        const hedgeDelayMs = req.mode === 'suggest' ? HEDGE_DELAY_SUGGEST_MS : HEDGE_DELAY_MS
         let hedgeTimer: NodeJS.Timeout | null = setTimeout(() => {
           hedgeTimer = null
           startHedgeLeg()
@@ -8983,13 +8690,10 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       const bootWork = createBootWork() // M2-0031: non-first-paint fs work starts after the first show, under the pool cap
       bootWorkGate = bootWork
       configureSidecarRegistry(createSidecarRegistry(app.getPath('userData')))
-      // M2-0518: child processes first paint does not need; the reaper spares this launch's own sidecars, the memory gate reads freemem() meanwhile.
+      // M2-0518: child processes first paint does not need; the reaper spares this launch's own sidecars.
       bootWork.run('runBootSidecarReaper', () => runBootSidecarReaper(app.getPath('userData')))
-      bootWork.run('startAvailableMemorySampler', () => {
-        startAvailableMemorySampler()
-      }) // M2-0430: vm_stat reading for the local-model memory gate
       // M2-0033: unattended model work waits for the maintenance gate.
-      startMaintenanceGate({ interactiveActive: () => localRuntime.activeStreams() + fmRuntime.activeStreams() > 0 })
+      startMaintenanceGate({ interactiveActive: () => false })
       app.on('web-contents-created', (_event, contents) => {
         contents.on('input-event', (_inputEvent, input) => {
           noteUserInput(input.type)
@@ -9053,28 +8757,6 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         if (!boot.operatorIngestSecret && process.env.METIS_OPERATOR_INGEST_SECRET) {
           setSettings({ operatorIngestSecret: process.env.METIS_OPERATOR_INGEST_SECRET })
         }
-      }
-      // Local AI boot is readiness-only. We may warm an already-downloaded selected model after policy and
-      // memory checks, but startup never provisions a model on the user's behalf.
-      {
-        // Warm only an eligible, downloaded model. Re-read opt-in and policy because either can change
-        // while provisioning is in flight. Startup never waits for this optional work.
-        const warmLocalIfReady = (): void => {
-          try {
-            const cur = getSettings()
-            if (!speculativeLocalWorkAllowed()) return
-            if (!localPrewarmEligible(cur, getAllowedProviders(), publicSettings().providerReady)) return
-            if (!localModelDownloaded(cur.localLlm.modelId)) return
-            void prewarmLocal(
-              cur.localLlm.modelId,
-              buildPrewarmMessages('warm', cur),
-              speculativeLocalWorkAllowed
-            ).catch((e) => mainLog.warn('[boot] local prewarm failed:', e instanceof Error ? e.message : String(e)))
-          } catch (e) {
-            mainLog.warn('[boot] local prewarm skipped:', e instanceof Error ? e.message : String(e))
-          }
-        }
-        void runAsMaintenance(warmLocalIfReady)
       }
       // Windows toast attribution: a process's AppUserModelID must match the installed shortcut's AUMID
       // (electron-builder sets it to appId) or Windows silently drops native Notifications — which breaks

@@ -32,12 +32,6 @@ const SOURCE_REFERENCE_EXPECTATIONS = Object.freeze([
   },
   {
     reference_commit: 'bf38b0bc74c91a7cf35b22829a0aac85746034e8',
-    reference_path: 'src/main/llm/prewarm.ts',
-    expected_sha256: '10f3e540fd0d463a507fa316d450325c23d8aad4c01d176afa3991d9a3310c22',
-    hash_policy: SOURCE_REFERENCE_HASH_POLICY
-  },
-  {
-    reference_commit: 'bf38b0bc74c91a7cf35b22829a0aac85746034e8',
     reference_path: 'src/main/brain/publish-provenance.ts',
     expected_sha256: '9f349c962bff0daf6e715a15ff8f8c3fcf9d534d263168b4996707ae530752b4',
     hash_policy: SOURCE_REFERENCE_HASH_POLICY
@@ -72,7 +66,6 @@ const SOURCE_REFERENCE_LIMIT =
 const reviewedScopes = [
   { path: 'src/main/brain/corrections.ts', axis: 'brain-corrections' },
   { path: 'src/main/brain/publish.ts', axis: 'brain-publish' },
-  { path: 'src/main/llm/prewarm.ts', axis: 'local-model-prewarm' },
   { path: 'src/main/brain/publish-provenance.ts', axis: 'brain-publish' },
   { path: 'src/main/index.ts', axis: 'local-model-prewarm' },
   { path: 'src/main/infra/scheduler/maintenance.ts', axis: 'scheduler-policy' },

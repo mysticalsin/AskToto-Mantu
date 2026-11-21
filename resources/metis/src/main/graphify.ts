@@ -6,6 +6,7 @@ import { join, basename, delimiter } from 'node:path'
 import { homedir } from 'node:os'
 import { getSettings, getApiKey, hasApiKey, getAllowedProviders } from './store'
 import { resolveMeetingsFolder } from './transcripts'
+import { onDeviceSendRefusal } from './on-device-intent'
 import { readConfidentialMeetings } from './brain/publish'
 import type { GraphStatus, GraphRelated, Settings } from '@shared/ipc'
 
@@ -334,6 +335,12 @@ export async function acquireGraphBuildFence(): Promise<() => void> {
 
 async function runGraphBuild(incremental: boolean): Promise<GraphStatus> {
   if (building) return graphifyStatus()
+  // The runner sends the notes to an AI backend: a profile that still holds an on-device choice builds nothing.
+  const onDevice = onDeviceSendRefusal('index')
+  if (onDevice) {
+    lastError = onDevice
+    return graphifyStatus()
+  }
   // When at-rest encryption is on with no plaintext substitute available, the saved notes are ciphertext
   // that graphify can't read — a manual Rebuild would produce a garbage graph. scheduleRebuild() already
   // skips for this reason; guard the shared entrypoint too so the Rebuild button can't bypass it.
@@ -380,6 +387,9 @@ async function runGraphBuild(incremental: boolean): Promise<GraphStatus> {
           ...(modelArg ? ['--model', modelArg] : [])
         ]
         if (incremental) args.push('--incremental')
+        // Read again after the last await: the choice may have been made while the probes ran.
+        const heldBeforeSend = onDeviceSendRefusal('index')
+        if (heldBeforeSend) throw new Error(heldBeforeSend)
         const { stdout } = await exec(
           python,
           [runnerPath(), ...args],

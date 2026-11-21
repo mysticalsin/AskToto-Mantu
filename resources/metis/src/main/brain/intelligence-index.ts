@@ -6,7 +6,8 @@
  */
 import { z } from 'zod'
 import type { Settings } from '@shared/ipc'
-import { intelligenceNoProviderMessage, LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE } from '@shared/intelligence-pass'
+import { LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE } from '@shared/intelligence-pass'
+import { noProviderMessage } from '../on-device-intent'
 import { getSettings } from '../store'
 import { indexUnavailableAsync as indexUnavailable, loadJson, readJson, writeJson } from './store'
 import { requestBackfillRun, type BackfillStartResult, type BackfillCompletion } from './ingest'
@@ -89,7 +90,7 @@ export function backfillCompletionError(outcome: BackfillCompletion, s?: Setting
   if (outcome.ok) return undefined
   return outcome.error === 'no-provider'
     ? s
-      ? intelligenceNoProviderMessage(s, NO_PROVIDER_INDEX_COPY)
+      ? noProviderMessage(s, NO_PROVIDER_INDEX_COPY)
       : NO_PROVIDER_INDEX_COPY
     : INCOMPLETE_INDEX_COPY
 }
@@ -368,9 +369,7 @@ export async function runIntelligenceIndex(
         })()
     const result = {
       ...run.result,
-      ...(run.result.deferred === 'no-provider'
-        ? { error: intelligenceNoProviderMessage(settings, NO_PROVIDER_INDEX_COPY) }
-        : {}),
+      ...(run.result.deferred === 'no-provider' ? { error: noProviderMessage(settings, NO_PROVIDER_INDEX_COPY) } : {}),
       lastIndexedAt: await lastIndexedAtAsync(settings)
     }
     // Attach the terminal handler before returning to IPC. The lock stays owned until every stage

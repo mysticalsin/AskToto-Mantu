@@ -321,18 +321,13 @@ export const IPC = {
   speechPackPlanPreview: 'speech-pack:plan-preview',
   speechPackInstallWithPlan: 'speech-pack:install-with-plan',
   speechPackProgress: 'speech-pack:progress',
-  // Métis Local (on-device LLM): readiness metadata plus a start/retry that does not require toggling
-  // Local AI (routing) on. Cancel/delete stay off the renderer — main owns the transfer.
+  // Métis Local (on-device LLM): readiness metadata only. No runtime ships, so the list is always empty.
   localModelsList: 'localModels:list',
-  localModelsEnsure: 'localModels:ensure',
   // MQA-247: the high-accuracy transcription model. Its own pair rather than folded into the LLM channel above:
   // different asset, different size, different consent, and a user may want one and not the other.
   asrModelState: 'asrModel:state',
   asrModelFetch: 'asrModel:fetch',
   asrModelRemove: 'asrModel:remove',
-  // Live-meeting pre-warm (PLAN.md §4.4): a debounced transcript tail, fire-and-forget, so the sidecar's
-  // per-slot KV cache stays hot between real suggest requests. See LocalPrewarmPayloadSchema.
-  localPrewarm: 'local:prewarm',
   // M2-0430: Apple engine status for Settings, and the renderer's content-free post-meeting spans.
   localAppleEngineStatus: 'local:appleEngineStatus',
   writeupSpan: 'writeup:span',
@@ -1451,10 +1446,7 @@ export const PublicSettingsSchema = BaseSettingsSchema.extend({
    *  action routes to capture when this is true even if the active provider is text-only (e.g. Dust) —
    *  the main process fails over to the vision provider. Prevents the Dust-active screenshot dead-end. */
   visionAvailable: z.boolean().default(false),
-  /** Métis Local is enabled, the runtime binary and installer-owned model are present,
-   *  and the org allowlist (if any) permits 'local' — independent of any specific task. Derived by
-   *  main/llm/local-routing.ts's localBaseReady(), the single source of truth this mirrors (see also
-   *  localEligibleFor, which layers the per-request mode-scope check on top for live routing). */
+  /** Métis Local is enabled and ready. Always false while no local runtime ships. */
   localReady: z.boolean().default(false),
   /** localReady AND the user's "Live suggestions" use-for toggle is on. */
   localSuggestReady: z.boolean().default(false),
@@ -1503,8 +1495,7 @@ export const PublicSettingsSchema = BaseSettingsSchema.extend({
    *  an on-device reader (local model OR macOS Vision OCR helper) and a live OS foreground-window signal.
    *  Pair it with `localReady` to tell "no on-device reader" from "no window signal". */
   backgroundScreenReady: z.boolean().default(false),
-  /** Whether the llama-server sidecar is running RIGHT NOW, unlike `localReady` (eligibility to route there;
-   *  it starts lazily and idle-stops after 15 min, see local-runtime.ts). Drives the Local AI status line only. */
+  /** Whether a local sidecar is running RIGHT NOW. Always false while no local runtime ships. */
   localRuntimeRunning: z.boolean().default(false),
   /** Precise sidecar state: tells a normal idle 'stopped' from a session-long 'unavailable' lockout (restart
    *  budget exhausted, cleared only by relaunch). */

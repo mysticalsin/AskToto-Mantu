@@ -5,6 +5,7 @@
  */
 
 import { isDesktopAdapterId, type DesktopAdapterId } from '@shared/desktop-actions'
+import { onDeviceSendRefusal } from './on-device-intent'
 
 export type DecideDisambiguateInput = {
   operatorBaseUrl: string
@@ -23,15 +24,15 @@ export type DecideDisambiguateResult =
   | { ok: true; adapterId: DesktopAdapterId; confidence: number | null }
   | { ok: false; error: string; timedOut?: boolean }
 
-export async function decideActionDisambiguate(
-  input: DecideDisambiguateInput
-): Promise<DecideDisambiguateResult> {
+export async function decideActionDisambiguate(input: DecideDisambiguateInput): Promise<DecideDisambiguateResult> {
   const base = input.operatorBaseUrl.replace(/\/$/, '')
   if (!base || !/^https:\/\//i.test(base)) {
     return { ok: false, error: 'operator_url_missing' }
   }
   if (!input.candidates.length) return { ok: false, error: 'no_candidates' }
 
+  // The spoken command goes to a company AI service: a profile that still holds an on-device choice sends none.
+  if (onDeviceSendRefusal()) return { ok: false, error: 'on_device_choice_held' }
   const deadlineMs = Math.max(250, Math.min(input.deadlineMs ?? 1500, 3000))
   const ctrl = new AbortController()
   const fetchImpl = input.fetchImpl ?? fetch
@@ -46,11 +47,9 @@ export async function decideActionDisambiguate(
         reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))
         return
       }
-      ctrl.signal.addEventListener(
-        'abort',
-        () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })),
-        { once: true }
-      )
+      ctrl.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })), {
+        once: true
+      })
     })
     const timedOut = new Promise<never>((_, reject) => {
       timeout = setTimeout(() => {
@@ -108,15 +107,8 @@ export async function decideActionDisambiguate(
   }
 }
 
-
 /** Cap3 Jev classification labels — portal /v1/decide intel_rank | intel_score only. */
-export const JEV_INTEL_LABELS = [
-  'on track',
-  'needs attention',
-  'blocked',
-  'stale',
-  'insufficient'
-] as const
+export const JEV_INTEL_LABELS = ['on track', 'needs attention', 'blocked', 'stale', 'insufficient'] as const
 export type JevIntelLabel = (typeof JEV_INTEL_LABELS)[number]
 
 export function isJevIntelLabel(v: unknown): v is JevIntelLabel {
@@ -151,6 +143,7 @@ export async function decideIntelClassify(input: DecideIntelInput): Promise<Deci
   if (!base || !/^https:\/\//i.test(base)) {
     return { ok: false, error: 'operator_url_missing', assistUnavailable: true }
   }
+  if (onDeviceSendRefusal()) return { ok: false, error: 'on_device_choice_held', assistUnavailable: true }
   const template = input.template ?? 'intel_score'
   const deadlineMs = Math.max(250, Math.min(input.deadlineMs ?? 2500, 5000))
   const ctrl = new AbortController()

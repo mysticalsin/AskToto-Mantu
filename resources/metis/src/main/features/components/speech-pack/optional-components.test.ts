@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from 'vitest'
-import { LOCAL_MODELS } from '../../../llm/local-models'
 import type { PackageInventoryV1, PackageRuntimeContract } from './package-contract'
 import { OPTIONAL_COMPONENT_DESCRIPTORS, descriptorFor } from './optional-component-descriptors'
 import { resolveOptionalComponents, type OptionalComponentId } from './optional-components'
@@ -82,12 +81,6 @@ describe('optional component descriptors (G11)', () => {
     expect(descriptorFor('parakeet').downloadBytes).toBe(componentDownloadBytes(PARAKEET_TDT_V3_INT8))
     expect(descriptorFor('whisper').modelComponentId).toBe(WHISPER_BASE_Q8.id)
     expect(descriptorFor('parakeet').modelComponentId).toBe(PARAKEET_TDT_V3_INT8.id)
-  })
-
-  it('pins the local LLM to the reviewed compact model and projector sizes', () => {
-    const entry = LOCAL_MODELS.find((model) => model.id === descriptorFor('local-llm').localModelId)
-    expect(entry).toBeDefined()
-    expect(descriptorFor('local-llm').downloadBytes).toBe((entry?.gguf.bytes ?? 0) + (entry?.mmproj.bytes ?? 0))
   })
 
   it('is the single source for which runtimes an engine or the local LLM needs', () => {

@@ -33,50 +33,23 @@ function sliceBetween(from: string, to: string, source = indexSrc): string {
   return source.slice(start, end)
 }
 
-describe('MQA-037 — the retry idle cap is a network diagnostic and must not shrink a local attempt', () => {
-  // Lift the real idleMs expression out of index.ts and run it: the defect was a wrong VALUE (20s of
-  // time-to-first-token for an on-device prefill budgeted at 120s), not a wrong-looking line.
-  type IdleBudget = (
-    localColdStart: boolean,
-    attempted: string[],
-    provider: string,
-    baseIdleMs: number,
-    coldMs: number,
-    capMs: number
-  ) => number
+describe('MQA-037: the retry idle cap is a network diagnostic for a cross-provider retry', () => {
+  // Lift the real idleMs expression out of index.ts and run it: the defect was a wrong VALUE, not a
+  // wrong-looking line.
+  type IdleBudget = (attempted: string[], baseIdleMs: number, capMs: number) => number
   const idleBudget = (): IdleBudget => {
-    const expr = sliceBetween('const idleMs = localColdStart', 'const startedAt = Date.now()')
+    const expr = sliceBetween('const idleMs =', 'const startedAt = Date.now()')
       .replace(/^const idleMs =/, '')
       .trim()
-    return new Function(
-      'localColdStart',
-      'attempted',
-      'provider',
-      'baseIdleMs',
-      'LOCAL_COLD_START_IDLE_MS',
-      'RETRY_IDLE_CAP_MS',
-      `return (${expr})`
-    ) as IdleBudget
+    return new Function('attempted', 'baseIdleMs', 'RETRY_IDLE_CAP_MS', `return (${expr})`) as IdleBudget
   }
 
-  it('gives a WARM local fallback summary its full mode budget, not the 20s retry cap', () => {
-    // The zero-config safety net dispatches attempt('local', attempted.concat(provider)), so a local
-    // attempt ALWAYS arrives with attempted.length >= 1 even though the preceding step was a pure
-    // in-memory config check that never opened a socket.
-    expect(idleBudget()(false, ['anthropic'], 'local', 120_000, 90_000, 20_000)).toBe(120_000)
+  it('caps a genuine cross-provider network retry (the case the cap exists for)', () => {
+    expect(idleBudget()(['anthropic'], 120_000, 20_000)).toBe(20_000)
   })
 
-  it('gives a WARM local fallback vision ask its full mode budget too', () => {
-    expect(idleBudget()(false, ['dust'], 'local', 60_000, 90_000, 20_000)).toBe(60_000)
-  })
-
-  it('still caps a genuine cross-provider network retry (the case the cap exists for)', () => {
-    expect(idleBudget()(false, ['anthropic'], 'openai', 120_000, 90_000, 20_000)).toBe(20_000)
-  })
-
-  it('leaves the first attempt and the cold-start floor untouched', () => {
-    expect(idleBudget()(false, [], 'anthropic', 45_000, 90_000, 20_000)).toBe(45_000)
-    expect(idleBudget()(true, ['anthropic'], 'local', 15_000, 90_000, 20_000)).toBe(90_000)
+  it('leaves the first attempt untouched', () => {
+    expect(idleBudget()([], 45_000, 20_000)).toBe(45_000)
   })
 })
 
@@ -123,26 +96,20 @@ describe('MQA-051 / MQA-054 — the Dust keep-warm runs on every platform', () =
   })
 })
 
-describe('MQA-056 — imported-recap falls back to the on-device model as a last resort', () => {
+describe('MQA-056: imported-recap candidates are connected APIs only', () => {
   const recapSrc = readFileSync(join(__dirname, 'import-recap.ts'), 'utf8')
   const pick = recapSrc.slice(
     recapSrc.indexOf('export function pickImportRecapCandidates'),
     recapSrc.indexOf('export function importRecapModel')
   )
 
-  it('consults the fallback gate, not only the useFor.summary gate', () => {
-    expect(pick).toMatch(/localFallbackEligibleFor\(\{ mode: 'summary' \}, settings, IMPORT_RECAP_TIER, allowed\)/)
-    expect(pick).toMatch(/const localFallbackReady =/)
+  it('never offers the on-device model: a profile that requires it gets no candidate', () => {
+    expect(pick).toMatch(/if \(importRecapRequiresLocal\(settings\)\) return \[\]/)
+    expect(pick).not.toMatch(/\['local'\] as ProviderId\[\]/)
   })
 
-  it('uses a connected API first and keeps explicit local-only summaries on-device', () => {
-    expect(pick).toMatch(/if \(importRecapRequiresLocal\(settings\)\) return localReady/)
-    expect(pick).toMatch(/if \(api\.length\) return api/)
-    expect(pick).toMatch(/return localReady \? \(\['local'\] as ProviderId\[\]\) : \[\]/)
-  })
-
-  it('admits local under either the summary or fallback gate', () => {
-    expect(pick).toMatch(/const localReady = localSummaryReady \|\| localFallbackReady/)
+  it('returns the connected API providers in order', () => {
+    expect(pick).toMatch(/return \[\.\.\.new Set\(ordered\)\]\.filter\(apiOk\)/)
   })
 })
 
@@ -163,9 +130,7 @@ describe('MQA-062 — a dead CLI session stops reporting itself as connected', (
     // Now gated on !exhaustion too: a usage-cap (a spent Claude Pro / Codex window) is a temporary lockout,
     // not a dead login, so it must NOT retire the CLI — only a genuine auth failure does.
     expect(body).toMatch(/if \(!gotToken && !exhaustion\) retireCli\(provider, message\)/)
-    expect(body.indexOf('retireCli(provider, message)')).toBeLessThan(
-      body.indexOf("if (!gotToken && provider !== 'local' && failover(")
-    )
+    expect(body.indexOf('retireCli(provider, message)')).toBeLessThan(body.indexOf('if (!gotToken && failover('))
   })
 
   it('clears cliConnected only for a CLI provider whose credentials were rejected, and only when set', () => {

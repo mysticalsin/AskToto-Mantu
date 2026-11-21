@@ -2,6 +2,15 @@ import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, type Settings } from '@shared/ipc'
 import { createTranslateFn, parseTranslatorReply, translationSystemPrompt } from './translation-call'
 
+// These cases run real send code with no profile store. The stored-profile guard is covered against a real
+// profile in on-device-fail-closed.test.ts.
+vi.mock('../../on-device-intent', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../on-device-intent')>()),
+  onDeviceSendRefusal: () => null,
+  onDeviceAskRefusal: () => null,
+  onDeviceOnlyRequested: () => false
+}))
+
 const settings = (partial: Partial<Settings> = {}): Settings => ({
   ...DEFAULT_SETTINGS,
   provider: 'anthropic',

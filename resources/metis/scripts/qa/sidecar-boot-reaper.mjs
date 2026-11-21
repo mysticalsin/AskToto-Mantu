@@ -3,12 +3,9 @@
  * Packaged proof for M2-0233. Runs on hosted macOS and Windows QA lanes against an installed packaged
  * app and fresh ASKTOTO_USERDATA profiles. The required proof registers a live stand-in sidecar with the
  * same append-only identity contract as llama-server, hard-kills the app, relaunches, and requires the
- * old sidecar pid to disappear within 5 s of boot with a sidecar.reaped safe-ownership audit. A real
- * llama-server variant is also reported; missing model assets are BLOCKED_EXTERNAL evidence, not a red
- * smoke lane. The real llama-server launches set METIS_QA_HOST_FLOOR_OVERRIDE=1 (M2-0482) so a 7 GiB hosted runner
- * is not refused by the bundled model's RAM floors; the report records that and the host memory figures.
+ * old sidecar pid to disappear within 5 s of boot with a sidecar.reaped safe-ownership audit.
  *
- * On macOS a third row (M2-0468) isolates the reaper's legacy rule: the harness seeds a sha256-verified copy of
+ * On macOS a second row (M2-0468) isolates the reaper's legacy rule: the harness seeds a sha256-verified copy of
  * the bundled pinned model into <profile>/local-llm, starts the bundle's own llama-server on it as a launchd
  * orphan before the app, and requires sidecar.reaped {reason: 'legacy-orphan'} for that pid within 5 s of boot.
  * A second orphan of the same binary whose -m stays on the bundled model is the negative control: it must
@@ -18,7 +15,7 @@
  *   node scripts/qa/sidecar-boot-reaper.mjs <installed app> <report.json> [--require-real-llama]
  *
  * Exit 0 PASS or PASS-with-BLOCKED_EXTERNAL · 1 FAIL · 2 usage/precondition, and with --require-real-llama
- * also 2 when the real llama-server or legacy-orphan row is BLOCKED_EXTERNAL. The report is content-free: pids, counts,
+ * also 2 when the legacy-orphan row is BLOCKED_EXTERNAL. The report is content-free: pids, counts,
  * timings and audit event counts only; no paths, command lines, profile locations or user content.
  */
 
@@ -31,18 +28,15 @@ import {
   existsSync,
   mkdtempSync,
   mkdirSync,
-  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
   writeFileSync
 } from 'node:fs'
-import { freemem, tmpdir, totalmem } from 'node:os'
+import { tmpdir } from 'node:os'
 import { basename, dirname, join, win32 } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { chromium } from 'playwright'
 import { LOCAL_MODEL_ASSETS, LOCAL_MODEL_ID } from '../local-model-assets.mjs'
-import { LOCAL_LLM_SETTINGS } from './lib/local-llm-settings.mjs'
 import { listProcesses, ownedProcesses, roleCounts } from './owned-processes.mjs'
 import { sha256File } from './provenance.mjs'
 
@@ -50,7 +44,6 @@ const READY_TIMEOUT_MS = 150_000
 const LLAMA_TIMEOUT_MS = 120_000
 const REAPER_BOUND_MS = 5_000
 const POLL_MS = 250
-const REAL_LLAMA_UNBLOCK = 'Seed the packaged local model assets.'
 const LEGACY_ORPHAN_UNBLOCK = 'Seed the packaged llama-server and local model assets.'
 const LEGACY_ORPHAN_OFF_MAC_UNBLOCK = 'Run the legacy-orphan proof on a macOS hosted runner; it is macOS-only.'
 // The reaper reads process start times from ps lstart, which has one-second resolution, and requires the
@@ -119,17 +112,6 @@ export function parseSidecarRegistry(text) {
 
 export function registryHasSpawnedPid(records, pid) {
   return records.some((record) => record?.kind === 'spawned' && record.pid === pid)
-}
-
-function readSidecarRegistry(profile) {
-  const runDir = join(profile, 'run')
-  try {
-    return readdirSync(runDir)
-      .filter((file) => /^sidecars-[a-zA-Z0-9-]+\.json$/.test(file))
-      .flatMap((file) => parseSidecarRegistry(readFileSync(join(runDir, file), 'utf8')))
-  } catch {
-    return []
-  }
 }
 
 function eventCounts(records) {
@@ -340,31 +322,6 @@ function recordSpawnedStandIn(profile, sessionId, name, child, executable, args,
   return identity
 }
 
-function classify(command, bundle) {
-  if (command.includes(`${bundle}/Contents/Resources/llama/`)) return 'llama-server'
-  if (command.includes(`${bundle}/Contents/MacOS/`) && !command.includes('--type=')) return 'main'
-  return 'other'
-}
-
-function descendantsOf(processes, rootPid) {
-  const byPpid = new Map()
-  for (const proc of processes) {
-    const group = byPpid.get(proc.ppid) ?? []
-    group.push(proc)
-    byPpid.set(proc.ppid, group)
-  }
-  const found = []
-  const queue = [rootPid]
-  while (queue.length > 0) {
-    const pid = queue.shift()
-    for (const child of byPpid.get(pid) ?? []) {
-      found.push(child)
-      queue.push(child.pid)
-    }
-  }
-  return found
-}
-
 function processAlive(pid) {
   try {
     process.kill(pid, 0)
@@ -373,11 +330,6 @@ function processAlive(pid) {
     return false
   }
 }
-
-// The real llama-server proof needs the sidecar to become a launchd orphan after SIGKILL of main. With supervision
-// on (the shipped default) the helper kills it within about 2 s, so that proof asks for supervision off, which
-// also emulates a legacy unsupervised orphan.
-const REAL_LLAMA_SUPERVISION = 'off'
 
 /**
  * The app's launch env. Only the real llama-server proof asks for the QA RAM-floor override (M2-0482): a 7 GiB hosted
@@ -399,20 +351,6 @@ function launch(executable, profile, port, options) {
   })
 }
 
-/** Host memory as the runner reports it: hw.memsize (macOS), os.totalmem and os.freemem, in bytes. */
-function hostMemoryFacts() {
-  let hwMemsizeBytes = null
-  if (process.platform === 'darwin') {
-    try {
-      const value = Number(execFileSync('/usr/sbin/sysctl', ['-n', 'hw.memsize'], { encoding: 'utf8' }).trim())
-      hwMemsizeBytes = Number.isSafeInteger(value) ? value : null
-    } catch {
-      /* unreadable: reported as null */
-    }
-  }
-  return { hwMemsizeBytes, totalmemBytes: totalmem(), freememBytes: freemem() }
-}
-
 /** The app's content-free local.host-floor-override records: floor and host figures only, never other fields. */
 export function hostFloorOverrides(records) {
   return records
@@ -422,11 +360,6 @@ export function hostFloorOverrides(records) {
       hostTotalBytes: Number.isFinite(hostTotalBytes) ? hostTotalBytes : null,
       hostAvailableBytes: Number.isFinite(hostAvailableBytes) ? hostAvailableBytes : null
     }))
-}
-
-function seedLocalLlmSettings(profile) {
-  mkdirSync(profile, { recursive: true, mode: 0o700 })
-  writeFileSync(join(profile, 'settings.json'), JSON.stringify(LOCAL_LLM_SETTINGS, null, 2))
 }
 
 async function waitFor(predicate, timeoutMs, intervalMs = POLL_MS) {
@@ -480,54 +413,8 @@ export async function waitForRegisteredSpawn({
   }
 }
 
-async function connectAndFindTotoPage(port) {
-  return waitFor(
-    async () => {
-      let browser
-      try {
-        browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`)
-        for (const context of browser.contexts()) {
-          for (const page of context.pages()) {
-            try {
-              if (await page.evaluate(() => typeof window.toto !== 'undefined')) return { browser, page }
-            } catch {
-              /* page navigated or is not the app page */
-            }
-          }
-        }
-        await browser.close()
-      } catch {
-        if (browser) await browser.close().catch(() => {})
-      }
-      return undefined
-    },
-    READY_TIMEOUT_MS,
-    500
-  )
-}
-
 async function waitForRendererReady(profile) {
   return waitFor(() => readAudit(profile).some((record) => record.event === 'app.renderer.ready'), READY_TIMEOUT_MS)
-}
-
-async function prewarmAndFindLlama(port, mainPid, bundle) {
-  const found = await connectAndFindTotoPage(port)
-  if (!found) throw new Precondition('renderer bridge was not reachable over CDP')
-  try {
-    await found.page.evaluate(() => window.toto.localPrewarm('M2-0027 sidecar boot reaper proof'))
-  } finally {
-    await found.browser.close().catch(() => {})
-  }
-  return waitFor(
-    () => {
-      const descendants = descendantsOf(psRows(), mainPid).filter(
-        (proc) => classify(proc.command, bundle) === 'llama-server'
-      )
-      return descendants[0]
-    },
-    LLAMA_TIMEOUT_MS,
-    500
-  )
 }
 
 function killBestEffort(pid) {
@@ -577,15 +464,6 @@ function initialObservation(kind) {
     hostMemory: null,
     hostFloorOverrides: []
   }
-}
-
-function initialRealLlamaObservation() {
-  const observation = initialObservation('real-llama-server')
-  observation.supervision = REAL_LLAMA_SUPERVISION
-  observation.timingsMs.llamaStarted = null
-  observation.timingsMs.registryWrite = null
-  observation.pids.orphan = null
-  return observation
 }
 
 export function summarizeProof(report) {
@@ -752,137 +630,6 @@ async function runStandInProof({ installRoot, executable }) {
     await waitFor(() => !first?.pid || !processAlive(first.pid), 5_000, POLL_MS)
     await waitFor(() => !second?.pid || !processAlive(second.pid), 5_000, POLL_MS)
     await waitFor(() => !standIn?.pid || !processAlive(standIn.pid), 5_000, POLL_MS)
-    removeProfileBestEffort(profile)
-  }
-  return summarizeProof(observation)
-}
-
-async function runRealLlamaProof({ installRoot, executable }) {
-  if (process.platform !== 'darwin') {
-    return {
-      ...summarizeProof({
-        ...initialRealLlamaObservation(),
-        result: 'BLOCKED_EXTERNAL',
-        failures: ['real llama-server proof runs on macOS packaged smoke only'],
-        unblock: REAL_LLAMA_UNBLOCK,
-        hostMemory: hostMemoryFacts()
-      })
-    }
-  }
-
-  const profile = mkdtempSync(join(tmpdir(), 'metis-sidecar-reaper-real-'))
-  seedLocalLlmSettings(profile)
-  let first = null
-  let second = null
-  const observation = initialRealLlamaObservation()
-  // M2-0482: both launches of this proof ask for the QA RAM-floor override; the report records it and the host.
-  const launchOptions = { hostFloorOverride: true, extraEnv: { METIS_SUPERVISION: REAL_LLAMA_SUPERVISION } }
-  observation.hostFloorOverride = true
-  observation.hostMemory = hostMemoryFacts()
-
-  try {
-    const busy = ownedProcesses(listProcesses(process.platform), {
-      mainPid: null,
-      installRoot,
-      platform: process.platform
-    })
-    if (busy.length > 0) throw new Precondition('install root already has resident processes')
-
-    const firstPort = await freeLoopbackPort()
-    const firstStartedAt = Date.now()
-    first = launch(executable, profile, firstPort, launchOptions)
-    observation.pids.firstMain = first.pid ?? null
-    if (!first.pid) throw new Failure('first main pid was unavailable')
-    if (!(await waitForRendererReady(profile))) throw new Failure('first launch did not reach renderer ready')
-    observation.timingsMs.firstReady = Date.now() - firstStartedAt
-
-    const llamaStartedAt = Date.now()
-    const firstLlama = await prewarmAndFindLlama(firstPort, first.pid, installRoot)
-    if (!firstLlama) throw new Precondition(REAL_LLAMA_UNBLOCK)
-    observation.pids.sidecar = firstLlama.pid
-    observation.pids.orphan = firstLlama.pid
-    observation.timingsMs.llamaStarted = Date.now() - llamaStartedAt
-    observation.timingsMs.sidecarStarted = observation.timingsMs.llamaStarted
-    const registry = await waitForRegisteredSpawn({
-      readRegistry: () => readSidecarRegistry(profile),
-      livePids: () =>
-        descendantsOf(psRows(), first.pid)
-          .filter((proc) => classify(proc.command, installRoot) === 'llama-server')
-          .map((proc) => proc.pid),
-      timeoutMs: LLAMA_TIMEOUT_MS,
-      intervalMs: POLL_MS
-    })
-    observation.timingsMs.registryWrite = registry.waitedMs
-    if (!registry.found) throw new Failure('llama-server spawned identity registry did not land before hard kill')
-    const llama = { pid: registry.pid }
-    observation.pids.sidecar = llama.pid
-    observation.pids.orphan = llama.pid
-    observation.processes.beforeKill = roleCounts(
-      ownedProcesses(listProcesses(process.platform), { mainPid: first.pid, installRoot, platform: process.platform })
-    )
-
-    killBestEffort(first.pid)
-    await waitFor(() => !processAlive(first.pid), 10_000, POLL_MS)
-    const orphaned = await waitFor(
-      () => psRows().some((proc) => proc.pid === llama.pid && proc.ppid === 1),
-      5_000,
-      POLL_MS
-    )
-    if (!orphaned) throw new Failure('llama-server did not become a launchd orphan after SIGKILL')
-
-    const secondPort = await freeLoopbackPort()
-    second = launch(executable, profile, secondPort, launchOptions)
-    observation.pids.secondMain = second.pid ?? null
-    if (!second.pid) throw new Failure('second main pid was unavailable')
-
-    const secondBoot = await waitFor(
-      () => {
-        const audit = readAudit(profile)
-        const reason = observedReapedOrphan(audit, llama.pid)
-        if (reason) {
-          observation.reapedReason = reason
-          return { alreadyReaped: true }
-        }
-        if (hasAtLeastEvent(audit, 'app.started', 2)) return { alreadyReaped: false }
-        return false
-      },
-      READY_TIMEOUT_MS,
-      POLL_MS
-    )
-    if (!secondBoot) throw new Failure('second launch did not record app.started before the boot timeout')
-
-    const reaperStartedAt = Date.now()
-    const reaped =
-      secondBoot.alreadyReaped ||
-      (await waitFor(
-        () => {
-          const reason = observedReapedOrphan(readAudit(profile), llama.pid)
-          if (!reason) return false
-          observation.reapedReason = reason
-          return true
-        },
-        REAPER_BOUND_MS,
-        POLL_MS
-      ))
-    observation.timingsMs.reaped = reaped ? (secondBoot.alreadyReaped ? 0 : Date.now() - reaperStartedAt) : null
-    observation.events = eventCounts(readAudit(profile))
-    observation.processes.afterReaper = roleCounts(
-      ownedProcesses(listProcesses(process.platform), { mainPid: second.pid, installRoot, platform: process.platform })
-    )
-
-    if (!reaped) throw new Failure('llama-server orphan was not reaped within 5 s of second boot')
-    observation.result = 'pass'
-  } catch (error) {
-    observation.result = error instanceof Precondition ? 'BLOCKED_EXTERNAL' : 'fail'
-    observation.failures.push(failureLabel(error))
-    if (error instanceof Precondition) observation.unblock = REAL_LLAMA_UNBLOCK
-    observation.events = eventCounts(readAudit(profile))
-  } finally {
-    cleanOwned(first, installRoot)
-    cleanOwned(second, installRoot)
-    await waitFor(() => !first?.pid || !processAlive(first.pid), 5_000, POLL_MS)
-    await waitFor(() => !second?.pid || !processAlive(second.pid), 5_000, POLL_MS)
-    observation.hostFloorOverrides = hostFloorOverrides(readAudit(profile))
     removeProfileBestEffort(profile)
   }
   return summarizeProof(observation)
@@ -1066,14 +813,14 @@ async function runLegacyOrphanProof({ installRoot, executable }) {
   return summarizeProof(observation)
 }
 
-export function combinedReport(standIn, realLlama, legacyOrphan) {
-  const proofs = [standIn, realLlama, ...(legacyOrphan ? [legacyOrphan] : [])]
+export function combinedReport(standIn, legacyOrphan) {
+  const proofs = [standIn, ...(legacyOrphan ? [legacyOrphan] : [])]
   const failed = proofs.filter((proof) => proof.result === 'fail')
   return {
     schema: 3,
     ticket: 'M2-0233',
     result: failed.length === 0 && standIn.result === 'pass' ? 'pass' : 'fail',
-    proofs: { standIn, realLlama, ...(legacyOrphan ? { legacyOrphan } : {}) },
+    proofs: { standIn, ...(legacyOrphan ? { legacyOrphan } : {}) },
     externalBlockers: proofs
       .filter((proof) => proof.result === 'BLOCKED_EXTERNAL')
       .map((proof) => ({ kind: proof.kind, unblock: proof.unblock }))
@@ -1082,12 +829,12 @@ export function combinedReport(standIn, realLlama, legacyOrphan) {
 
 /** Rows that run the bundle's real llama-server and are required under --require-real-llama. */
 export function requiredRealLlamaRows(report) {
-  return [report.proofs.realLlama, report.proofs.legacyOrphan ?? { kind: 'legacy-orphan', result: 'BLOCKED_EXTERNAL' }]
+  return [report.proofs.legacyOrphan ?? { kind: 'legacy-orphan', result: 'BLOCKED_EXTERNAL' }]
 }
 
 /**
- * 0 PASS · 1 FAIL · 2 PRECONDITION: only --require-real-llama turns a BLOCKED_EXTERNAL real-llama or
- * legacy-orphan row (or a missing legacy-orphan row) into 2, so a macOS candidate exits 0 only when both pass.
+ * 0 PASS · 1 FAIL · 2 PRECONDITION: only --require-real-llama turns a BLOCKED_EXTERNAL legacy-orphan row
+ * (or a missing one) into 2, so a macOS candidate exits 0 only when it passes.
  */
 export function exitCodeFor(report, { requireRealLlama = false } = {}) {
   if (report.result !== 'pass') return 1
@@ -1131,9 +878,8 @@ async function main() {
 
   const targetInfo = resolveTarget(target)
   const standIn = await runStandInProof(targetInfo)
-  const realLlama = await runRealLlamaProof(targetInfo)
   const legacyOrphan = await runLegacyOrphanProof(targetInfo)
-  const report = combinedReport(standIn, realLlama, legacyOrphan)
+  const report = combinedReport(standIn, legacyOrphan)
   mkdirSync(dirname(reportPath), { recursive: true })
   writeFileSync(reportPath, JSON.stringify(report, null, 2))
   console.log(JSON.stringify(report, null, 2))

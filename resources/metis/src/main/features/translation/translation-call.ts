@@ -21,8 +21,6 @@ import {
   runTranscriptCompletion,
   type RunImportedRecapDeps
 } from '../../import-recap'
-import { localAnswerFloorEligibleFor, localFallbackEligibleFor, localPrimaryEligibleFor } from '../../llm/local-routing'
-import { narrowAllowedForCapability } from '../../model-policy-client'
 import type { TranslateOutcome, TranslateRequest } from './translation-channel'
 
 export interface TranslationCallDeps extends RunImportedRecapDeps {
@@ -78,17 +76,13 @@ export function createTranslateFn(
     try {
       const settings = deps.getSettings()
       const orgAllowed = deps.getAllowedProviders()
-      const allowed = narrowAllowedForCapability(settings, orgAllowed, 'recap', [...CLI_PROVIDER_IDS, 'local'])
-      const probe = { mode: 'summary' } as const
       const decision = routeCapability({
         capability: 'translate',
         requestedTier: IMPORT_RECAP_TIER,
         costCeiling: null,
         localOnly: isLocalOnlyOrg(orgAllowed),
-        localFirstAt: (tier) => localPrimaryEligibleFor(probe, settings, tier, allowed),
-        localLastResortAt: (tier) =>
-          localFallbackEligibleFor(probe, settings, tier, allowed) ||
-          localAnswerFloorEligibleFor(probe, settings, allowed),
+        localFirstAt: () => false,
+        localLastResortAt: () => false,
         policy: deps.getPolicy(),
         orgAllowed,
         cliReady: CLI_PROVIDER_IDS.some((id) => settings.cliConnected[id] === true)

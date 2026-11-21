@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, realpathSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { realpath, unlink } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { basename, join, posix, resolve, win32 } from 'node:path'
@@ -7,7 +7,6 @@ import type { ExecFileOptions } from 'node:child_process'
 import { promisify } from 'node:util'
 import { app } from 'electron'
 import { auditLog, mainLog } from '../../logger'
-import { resolveBinaryPath } from '../../llm/local-runtime'
 import { WINDOWS_POWERSHELL } from '../../win-security'
 import {
   activeSidecarRegistry,
@@ -51,7 +50,8 @@ export interface ReaperAdapters {
 export interface ReaperOptions {
   readonly userData: string
   readonly currentMain: ProcessIdentity
-  readonly llamaServerRealpath: string
+  /** Binary of a bundled model server, when one exists; without it legacy orphans are not identifiable. */
+  readonly llamaServerRealpath?: string
   /** This launch's registry session. The reaper runs after the first show (M2-0518), when this launch may
    *  already have spawned and registered sidecars; its own records are never reap candidates. */
   readonly currentSessionId?: string
@@ -233,6 +233,7 @@ async function reapLegacyLlamaOrphans(
   adapters: ReaperAdapters,
   registryPids: ReadonlySet<number>
 ): Promise<void> {
+  if (!options.llamaServerRealpath) return
   const modelRoot = normalizeModelRoot(options.userData)
   const procs = await adapters.listProcesses()
   for (const proc of procs) {
@@ -347,12 +348,10 @@ export function readRegistryRecords(runDir: string): SidecarRecord[] {
 export async function runBootSidecarReaper(userData = app.getPath('userData')): Promise<void> {
   try {
     const currentMain = await getProductionProcessInfo(process.pid)
-    const llama = productionLlamaRealpath()
-    if (!currentMain || !llama) return
+    if (!currentMain) return
     await reapBootSidecars({
       userData,
       currentMain,
-      llamaServerRealpath: llama,
       currentSessionId: activeSidecarRegistry()?.sessionId
     })
   } catch (error) {
@@ -499,17 +498,6 @@ function splitCommand(command: string): string[] {
   let match: RegExpExecArray | null
   while ((match = re.exec(command))) out.push(match[1] ?? match[2] ?? match[3])
   return out
-}
-
-function productionLlamaRealpath(): string | null {
-  for (const candidate of resolveBinaryPath()) {
-    try {
-      return realpathSync(candidate.path)
-    } catch {
-      /* try next candidate */
-    }
-  }
-  return null
 }
 
 function errorMessage(error: unknown): string {

@@ -25,7 +25,7 @@ import {
   rmSync,
   writeFileSync
 } from 'node:fs'
-import { arch, freemem, tmpdir, totalmem } from 'node:os'
+import { arch, tmpdir, totalmem } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { listProcesses, ownedProcesses, roleCounts, survivors as computeSurvivors } from './owned-processes.mjs'
@@ -33,26 +33,17 @@ import { listProcesses, ownedProcesses, roleCounts, survivors as computeSurvivor
 const READY_TIMEOUT_MS = 150_000
 const SURVIVOR_BOUND_MS = 5_000
 const POLL_MS = 250
-const SCENARIOS = Object.freeze(['idle', 'model-starting', 'active-inference', 'ffmpeg-import', 'registry-write'])
+export const SCENARIOS = Object.freeze(['idle', 'ffmpeg-import', 'registry-write'])
+// Roles of runtimes an older build may have left behind: none may be alive after a relaunch.
 const LOCAL_MODEL_ROLES = Object.freeze(['llama-server', 'fm'])
-const LOCAL_MODEL_AUDIT_NAMES = Object.freeze(['llama-server', 'fm-serve'])
 const UNRELATED_SAME_NAME_ROLE = 'llama-server'
-const SUPERVISOR_HELPER_ROLE = 'metis-mac-helper'
 const SCENARIO_TIMEOUT_MS = 240_000
 const RELAUNCH_SETTLE_MS = 3_000
 // The same-name fixture is an independent `sleep` that must outlive the slowest row: ready wait, scenario wait, the
-// survivor bound and the relaunch check, plus a margin. A shorter fixture expires mid-row on a slow model load and
-// masquerades as a process Métis killed (model rows: unrelated_same_name_fixture_died_before_kill).
+// survivor bound and the relaunch check, plus a margin. A shorter fixture expires mid-row on a slow row and
+// masquerades as a process Métis killed (unrelated_same_name_fixture_died_before_kill).
 export const UNRELATED_FIXTURE_LIFETIME_MS =
   READY_TIMEOUT_MS + SCENARIO_TIMEOUT_MS + SURVIVOR_BOUND_MS + READY_TIMEOUT_MS + RELAUNCH_SETTLE_MS + 60_000
-const MODEL_SCENARIOS = Object.freeze(['model-starting', 'active-inference'])
-const GIB = 1024 ** 3
-// minTotalRamGB of the model HK-M loads (qwen3.5-0.8b in src/main/llm/local-models.ts): assertRamOk refuses when
-// ceil(totalmem / GiB) is below it. hk-m.test.ts fails if this and the app's value diverge.
-export const HK_M_MODEL_MIN_TOTAL_RAM_GB = 8
-// PREWARM_MIN_FREE_RAM_GB (exported by src/main/llm/local-routing.ts, pinned by hk-m.test.ts): window.toto.localPrewarm starts nothing below this much
-// available memory. Recorded as evidence only; the harness never changes that floor.
-export const PREWARM_MIN_FREE_RAM_GB = 4
 
 function usage() {
   console.error(
@@ -142,10 +133,6 @@ function readRegistry(profile) {
   }
 }
 
-function hasEvent(records, event) {
-  return records.some((record) => record.event === event)
-}
-
 function countEvent(records, event, predicate = () => true) {
   return records.filter((record) => record.event === event && predicate(record)).length
 }
@@ -158,13 +145,9 @@ function summarizeEvidence(records, registry, sidecars) {
   return {
     audit: {
       sidecarSpawn: countEvent(records, 'sidecar.spawn'),
-      localRuntimeStart: countEvent(records, 'local.runtime.start'),
-      hkActiveInference: countEvent(records, 'hk-m.active-inference'),
       hkFfmpegImport: countEvent(records, 'hk-m.ffmpeg-import'),
       hkRegistryWrite: countEvent(records, 'hk-m.registry-write'),
-      localRuntimeMissing: countEvent(records, 'local.runtime.missing'),
-      hkSetupFailed: countEvent(records, 'hk-m.setup-failed'),
-      hkRamFloorOverride: countEvent(records, 'hk-m.ram-floor-override')
+      hkSetupFailed: countEvent(records, 'hk-m.setup-failed')
     },
     registry: {
       intent: registry.filter((record) => record.kind === 'intent').length,
@@ -176,53 +159,20 @@ function summarizeEvidence(records, registry, sidecars) {
 
 export function scenarioEvidence(scenario, { records, registry, sidecars }) {
   const evidence = summarizeEvidence(records, registry, sidecars)
-  const modelRole = hasRole(sidecars, LOCAL_MODEL_ROLES)
-  const modelStartAudit =
-    countEvent(records, 'local.runtime.start') > 0 ||
-    countEvent(records, 'sidecar.spawn', (record) => LOCAL_MODEL_AUDIT_NAMES.includes(record.name)) > 0
-
   if (scenario === 'idle') return { ok: true, evidence }
-  if (scenario === 'model-starting') {
-    if (!modelStartAudit) {
-      return {
-        ok: false,
-        status: 'BLOCKED_EXTERNAL',
-        failure: 'scenario_not_triggered',
-        unblock:
-          'The app never reached a local model start for this row (no local.runtime.start or model sidecar.spawn) and ' +
-          "reported no hk-m.setup-failed: compare this run's host facts and localRuntimeMissing count with a passing run.",
-        evidence
-      }
-    }
-    if (!modelRole) return { ok: false, status: 'FAIL', failure: 'expected_model_sidecar_absent', evidence }
-    return { ok: true, evidence }
-  }
-  if (scenario === 'active-inference') {
-    if (countEvent(records, 'hk-m.active-inference') === 0) {
-      return {
-        ok: false,
-        status: 'BLOCKED_EXTERNAL',
-        failure: 'scenario_not_triggered',
-        unblock:
-          'The app never reported a live completion (hk-m.active-inference) and reported no hk-m.setup-failed: ' +
-          "compare this run's host facts and localRuntimeMissing count with a passing run.",
-        evidence
-      }
-    }
-    if (!modelRole) return { ok: false, status: 'FAIL', failure: 'expected_model_sidecar_absent', evidence }
-    return { ok: true, evidence }
-  }
   if (scenario === 'ffmpeg-import') {
     if (countEvent(records, 'hk-m.ffmpeg-import') === 0) {
       return {
         ok: false,
         status: 'BLOCKED_EXTERNAL',
         failure: 'scenario_not_triggered',
-        unblock: 'The app never reported a held ffmpeg decode (hk-m.ffmpeg-import): confirm the reviewed ffmpeg sidecar is packaged.',
+        unblock:
+          'The app never reported a held ffmpeg decode (hk-m.ffmpeg-import): confirm the reviewed ffmpeg sidecar is packaged.',
         evidence
       }
     }
-    if (!hasRole(sidecars, ['ffmpeg'])) return { ok: false, status: 'FAIL', failure: 'expected_ffmpeg_sidecar_absent', evidence }
+    if (!hasRole(sidecars, ['ffmpeg']))
+      return { ok: false, status: 'FAIL', failure: 'expected_ffmpeg_sidecar_absent', evidence }
     return { ok: true, evidence }
   }
   if (scenario === 'registry-write') {
@@ -245,16 +195,12 @@ export function scenarioEvidence(scenario, { records, registry, sidecars }) {
 
 /**
  * "Relaunch does not duplicate runtimes": after the SIGKILL cycle the app is started again on the same
- * profile. Each runtime role must have at most one process; a row that starts a model must end with exactly one.
+ * profile. No row starts a model any more, so no runtime role may have more than one process.
  */
-export function runtimeRoleVerdict(sidecars, expectRuntime) {
+export function runtimeRoleVerdict(sidecars) {
   const counts = roleCounts(sidecars.filter((entry) => LOCAL_MODEL_ROLES.includes(entry.role)))
   const duplicated = Object.keys(counts).filter((role) => counts[role] > 1)
   if (duplicated.length > 0) return { ok: false, failure: 'duplicate_runtime_after_relaunch', counts }
-  if (expectRuntime) {
-    const total = Object.values(counts).reduce((sum, count) => sum + count, 0)
-    if (total !== 1) return { ok: false, failure: total === 0 ? 'runtime_missing_after_relaunch' : 'multiple_runtime_roles_after_relaunch', counts }
-  }
   return { ok: true, counts }
 }
 
@@ -276,7 +222,10 @@ export function unreapedDeadRegistryCount({ registry, records, table }) {
   )
   return registry.filter(
     (record) =>
-      record.kind === 'spawned' && typeof record.pid === 'number' && !livePids.has(record.pid) && !accountedDeadPids.has(record.pid)
+      record.kind === 'spawned' &&
+      typeof record.pid === 'number' &&
+      !livePids.has(record.pid) &&
+      !accountedDeadPids.has(record.pid)
   ).length
 }
 
@@ -300,23 +249,6 @@ export function sharedProfileRelaunchVerdict({ owned, registry, records, table, 
 export function finalSigtermVerdict(survivors) {
   if (survivors.length === 0) return { ok: true, survivors: {} }
   return { ok: false, failure: 'final_sigterm_owned_processes_survived', survivors: roleCounts(survivors) }
-}
-
-/**
- * The codesign/entitlement criterion, observed live: the packaged llama-server cold-started as a child of the
- * supervise wrapper (so the shipped entitlements allowed the helper to spawn it) and never fell back to a
- * direct spawn. `requireHealthy` additionally demands that it reached health.
- */
-export function supervisedColdStartVerdict({ records, sidecars, table, requireHealthy }) {
-  const runtime = sidecars.find((entry) => entry.role === 'llama-server')
-  if (!runtime) return { ok: false, failure: 'supervised_runtime_absent' }
-  const parent = table.find((entry) => entry.pid === runtime.ppid)
-  if (!parent || parent.role !== SUPERVISOR_HELPER_ROLE) return { ok: false, failure: 'runtime_not_supervised' }
-  if (hasEvent(records, 'sidecar.unsupervised')) return { ok: false, failure: 'sidecar_unsupervised_fallback' }
-  if (requireHealthy && countEvent(records, 'local.runtime.start') === 0) {
-    return { ok: false, failure: 'supervised_cold_start_unhealthy' }
-  }
-  return { ok: true }
 }
 
 function macExecutable(appPath) {
@@ -346,7 +278,11 @@ function terminalRow(scenario, cycle, status, detail = {}) {
   return { scenario, cycle, status, ...detail }
 }
 
-export function createProfilePlan({ profileMode, makeProfile = () => mkdtempSync(join(tmpdir(), 'metis-hk-m-')), remove = removeTempDir }) {
+export function createProfilePlan({
+  profileMode,
+  makeProfile = () => mkdtempSync(join(tmpdir(), 'metis-hk-m-')),
+  remove = removeTempDir
+}) {
   if (!PROFILE_MODES.includes(profileMode)) throw new Error(`unsupported HK-M profile mode: ${profileMode}`)
   let sharedProfile = null
   return {
@@ -468,10 +404,9 @@ async function startUnrelatedSameNameFixture() {
   }
 }
 
-// A row's proof is still "coming" while its marker has not landed, or the marker landed a beat before the
-// sidecar process became visible. Any other failure is final.
+// A row's proof is still "coming" while its marker has not landed. Any other failure is final.
 export function scenarioStillStarting(proof) {
-  return !proof.ok && (proof.status === 'BLOCKED_EXTERNAL' || proof.failure === 'expected_model_sidecar_absent')
+  return !proof.ok && proof.status === 'BLOCKED_EXTERNAL'
 }
 
 /**
@@ -481,33 +416,13 @@ export function scenarioStillStarting(proof) {
 export function setupFailure(records) {
   const record = records.find((entry) => entry.event === 'hk-m.setup-failed')
   if (!record) return null
-  const errorClass = typeof record.error === 'string' && /^[A-Za-z_$][\w$]{0,63}$/.test(record.error) ? record.error : 'Error'
+  const errorClass =
+    typeof record.error === 'string' && /^[A-Za-z_$][\w$]{0,63}$/.test(record.error) ? record.error : 'Error'
   return `setup_failed:${errorClass}`
 }
 
 export function keepWaitingForScenario(proof, records) {
   return scenarioStillStarting(proof) && setupFailure(records) === null
-}
-
-/** Available bytes from `vm_stat` (free + inactive + speculative + purgeable pages) as the app reads them; null if unparsable. */
-export function availableBytesFromVmStat(output) {
-  const pageSize = /page size of (\d+) bytes/.exec(output)
-  if (!pageSize) return null
-  let pages = 0
-  for (const kind of ['free', 'inactive', 'speculative', 'purgeable']) {
-    const line = new RegExp(`^Pages ${kind}:\\s+(\\d+)\\.?\\s*$`, 'm').exec(output)
-    if (!line) return null
-    pages += Number(line[1])
-  }
-  return pages * Number(pageSize[1])
-}
-
-export function advertisedRamFloorRefuses(totalmemBytes) {
-  return Math.ceil(totalmemBytes / GIB) < HK_M_MODEL_MIN_TOTAL_RAM_GB
-}
-
-export function prewarmFreeRamFloorPasses(availableBytes) {
-  return availableBytes / GIB >= PREWARM_MIN_FREE_RAM_GB
 }
 
 function commandOutput(file, args) {
@@ -531,54 +446,18 @@ function hostFacts() {
     hwMemsizeBytes: numberOrNull(commandOutput('/usr/sbin/sysctl', ['-n', 'hw.memsize'])),
     hwNcpu: numberOrNull(commandOutput('/usr/sbin/sysctl', ['-n', 'hw.ncpu'])),
     macosVersion: commandOutput('/usr/bin/sw_vers', ['-productVersion']),
-    arch: arch(),
-    advertisedRamGB: Math.ceil(totalmemBytes / GIB),
-    modelMinTotalRamGB: HK_M_MODEL_MIN_TOTAL_RAM_GB,
-    advertisedRamFloorRefuses: advertisedRamFloorRefuses(totalmemBytes)
-  }
-}
-
-/** Memory at a row's start, and whether the localPrewarm free-memory floor would let that path start the model. */
-function rowStartMemory() {
-  const freememBytes = freemem()
-  const vmStat = commandOutput('/usr/bin/vm_stat', [])
-  const vmStatAvailableBytes = vmStat === null ? null : availableBytesFromVmStat(vmStat)
-  return {
-    freememBytes,
-    vmStatAvailableBytes,
-    prewarmFreeRamFloorPasses: prewarmFreeRamFloorPasses(vmStatAvailableBytes ?? freememBytes)
-  }
-}
-
-/**
- * Run-level memory evidence: how many rows started the model under the HK-M-only RAM-floor override (with the host
- * memory it was applied on), and how many rows began below the localPrewarm free-memory floor.
- */
-export function runMemorySummary(host, rows) {
-  const sampled = rows.filter((row) => row.memoryAtStart)
-  return {
-    ramFloorOverride: {
-      rows: rows.filter((row) => (row.evidence?.audit?.hkRamFloorOverride ?? 0) > 0).length,
-      totalmemBytes: host?.totalmemBytes ?? null,
-      hwMemsizeBytes: host?.hwMemsizeBytes ?? null,
-      advertisedRamGB: host?.advertisedRamGB ?? null
-    },
-    prewarmFloor: {
-      minFreeRamGB: PREWARM_MIN_FREE_RAM_GB,
-      rowsSampled: sampled.length,
-      rowsRefused: sampled.filter((row) => !row.memoryAtStart.prewarmFreeRamFloorPasses).length
-    }
+    arch: arch()
   }
 }
 
 /**
  * Starts the app again on the profile the killed instance used, then requires at most one process per runtime
- * role (exactly one when the row had started a model) and nothing owned left over after this instance is killed.
+ * role and nothing owned left over after this instance is killed.
  */
-async function relaunchAndCountRuntimes({ executable, installRoot, profile, env, expectRuntime, sharedProfileState = null }) {
+async function relaunchAndCountRuntimes({ executable, installRoot, profile, env, sharedProfileState = null }) {
   const readyBaseline = countEvent(readAudit(profile), 'app.renderer.ready')
   const child = spawn(executable, [], {
-    env: { ...env, METIS_HK_M_SCENARIO: expectRuntime ? 'model-starting' : 'idle' },
+    env: { ...env, METIS_HK_M_SCENARIO: 'idle' },
     stdio: 'ignore'
   })
   let exited = false
@@ -589,28 +468,23 @@ async function relaunchAndCountRuntimes({ executable, installRoot, profile, env,
     exited = true
   })
   const owned = () => ownedProcesses(listProcesses('darwin'), { mainPid: child.pid, installRoot, platform: 'darwin' })
-  const sidecars = () => owned().filter((entry) => entry.pid !== child.pid)
   let ownedAtKill = []
   try {
     const readyDeadline = boundedDeadline(READY_TIMEOUT_MS)
-    while (!exited && Date.now() < readyDeadline && countEvent(readAudit(profile), 'app.renderer.ready') <= readyBaseline) {
+    while (
+      !exited &&
+      Date.now() < readyDeadline &&
+      countEvent(readAudit(profile), 'app.renderer.ready') <= readyBaseline
+    ) {
       await sleep(POLL_MS)
     }
     if (exited || countEvent(readAudit(profile), 'app.renderer.ready') <= readyBaseline) {
       return { ok: false, failure: budgetSpent() ? 'budget_exhausted' : 'relaunch_not_ready' }
     }
-    if (expectRuntime) {
-      const runtimeDeadline = boundedDeadline(SCENARIO_TIMEOUT_MS)
-      while (!exited && Date.now() < runtimeDeadline && !hasRole(sidecars(), LOCAL_MODEL_ROLES)) await sleep(POLL_MS)
-      if (!hasRole(sidecars(), LOCAL_MODEL_ROLES) && budgetSpent()) return { ok: false, failure: 'budget_exhausted' }
-    }
     // A duplicate start would have spawned its second runtime by now.
     await sleep(RELAUNCH_SETTLE_MS)
     ownedAtKill = owned()
-    const verdict = runtimeRoleVerdict(
-      ownedAtKill.filter((entry) => entry.pid !== child.pid),
-      expectRuntime
-    )
+    const verdict = runtimeRoleVerdict(ownedAtKill.filter((entry) => entry.pid !== child.pid))
     if (!verdict.ok) return verdict
     if (sharedProfileState) {
       const shared = sharedProfileRelaunchVerdict({
@@ -638,7 +512,16 @@ async function relaunchAndCountRuntimes({ executable, installRoot, profile, env,
   }
 }
 
-async function runCycle({ executable, installRoot, scenario, cycle, timings, supervisionMode, profileLease = null, sharedProfileState = null }) {
+async function runCycle({
+  executable,
+  installRoot,
+  scenario,
+  cycle,
+  timings,
+  supervisionMode,
+  profileLease = null,
+  sharedProfileState = null
+}) {
   const rootResidents = ownedProcesses(listProcesses('darwin'), { mainPid: null, installRoot, platform: 'darwin' })
   if (rootResidents.length > 0) {
     return terminalRow(scenario, cycle, 'FAIL', { failure: 'install_root_busy', before: roleCounts(rootResidents) })
@@ -697,10 +580,17 @@ async function runCycle({ executable, installRoot, scenario, cycle, timings, sup
       const table = listProcesses('darwin')
       const owned = ownedProcesses(table, { mainPid: child.pid, installRoot, platform: 'darwin' })
       const sidecars = owned.filter((entry) => entry.pid !== child.pid)
-      return { records, registry, table, owned, sidecars, proof: scenarioEvidence(scenario, { records, registry, sidecars }) }
+      return {
+        records,
+        registry,
+        table,
+        owned,
+        sidecars,
+        proof: scenarioEvidence(scenario, { records, registry, sidecars })
+      }
     }
-    // The app stamps each row's marker once its work is genuinely in flight (a model can take a while to load),
-    // so wait for it rather than killing main on a fixed timer.
+    // The app stamps each row's marker once its work is genuinely in flight, so wait for it rather than killing
+    // main on a fixed timer.
     let snap = snapshot()
     const scenarioDeadline = boundedDeadline(SCENARIO_TIMEOUT_MS)
     while (keepWaitingForScenario(snap.proof, snap.records) && Date.now() < scenarioDeadline && !exitInfo.settled) {
@@ -751,19 +641,6 @@ async function runCycle({ executable, installRoot, scenario, cycle, timings, sup
         ...(scenarioProof.unblock ? { unblock: scenarioProof.unblock } : {})
       })
     }
-    if (MODEL_SCENARIOS.includes(scenario)) {
-      const coldStart = supervisedColdStartVerdict({
-        records: recordsAtKill,
-        sidecars: sidecarsAtKill,
-        table: snap.table,
-        requireHealthy: scenario === 'active-inference'
-      })
-      if (!coldStart.ok) {
-        hardKill(child.pid)
-        return terminalRow(scenario, cycle, 'FAIL', { failure: coldStart.failure, evidence: scenarioProof.evidence })
-      }
-    }
-
     const killedAt = Date.now()
     hardKill(child.pid)
     let survivors = []
@@ -783,11 +660,11 @@ async function runCycle({ executable, installRoot, scenario, cycle, timings, sup
           installRoot,
           profile,
           env,
-          expectRuntime: MODEL_SCENARIOS.includes(scenario),
           sharedProfileState
         })
         if (!relaunch.ok) {
-          if (relaunch.failure === 'budget_exhausted') return terminalRow(scenario, cycle, 'NOT_RUN', { failure: 'budget_exhausted' })
+          if (relaunch.failure === 'budget_exhausted')
+            return terminalRow(scenario, cycle, 'NOT_RUN', { failure: 'budget_exhausted' })
           return terminalRow(scenario, cycle, 'FAIL', {
             failure: relaunch.failure,
             relaunch: { runtimes: relaunch.counts ?? {} },
@@ -833,7 +710,11 @@ async function finalSigtermCheck({ executable, installRoot, profile, supervision
   const owned = () => ownedProcesses(listProcesses('darwin'), { mainPid: child.pid, installRoot, platform: 'darwin' })
   try {
     const readyDeadline = boundedDeadline(READY_TIMEOUT_MS)
-    while (!exited && Date.now() < readyDeadline && countEvent(readAudit(profile), 'app.renderer.ready') <= readyBaseline) {
+    while (
+      !exited &&
+      Date.now() < readyDeadline &&
+      countEvent(readAudit(profile), 'app.renderer.ready') <= readyBaseline
+    ) {
       await sleep(POLL_MS)
     }
     if (exited || countEvent(readAudit(profile), 'app.renderer.ready') <= readyBaseline) {
@@ -857,7 +738,10 @@ async function finalSigtermCheck({ executable, installRoot, profile, supervision
     }
     for (const entry of left) hardKill(entry.pid)
     const verdict = finalSigtermVerdict(left)
-    return terminalRow('final-sigterm', 0, 'FAIL', { failure: verdict.failure, processes: { survivors: verdict.survivors } })
+    return terminalRow('final-sigterm', 0, 'FAIL', {
+      failure: verdict.failure,
+      processes: { survivors: verdict.survivors }
+    })
   } finally {
     if (child.pid && !exited) hardKill(child.pid)
   }
@@ -908,7 +792,6 @@ async function main() {
     }
     ensureSharedFinalSigtermRow(report.rows, profileMode, reason)
     report.result = reportResultForRows(report.rows)
-    Object.assign(report, runMemorySummary(report.host, report.rows))
     writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`)
   }
   for (const signal of ['SIGTERM', 'SIGINT']) {
@@ -928,7 +811,6 @@ async function main() {
       for (const scenario of SCENARIOS) {
         if (budgetSpent()) break
         const timings = {}
-        const memoryAtStart = rowStartMemory()
         const row = await runCycle({
           executable,
           installRoot,
@@ -940,7 +822,6 @@ async function main() {
           sharedProfileState
         })
         if (timings.ready !== undefined) row.timingsMs = { ...timings, ...row.timingsMs }
-        row.memoryAtStart = memoryAtStart
         report.rows.push(row)
         console.log(progressLine(row))
       }

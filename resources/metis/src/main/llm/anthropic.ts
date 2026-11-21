@@ -1,7 +1,17 @@
 import Anthropic from '@anthropic-ai/sdk'
 import type { AskStart } from '@shared/ipc'
 import { mapAnthropicUsage, type CacheTtl } from '@shared/operator'
-import { type StreamCompletion, type StreamOptions, type StreamHandle, errMsg, idleWatchdog, userText, imageMime, VISION_GUARD } from './shared'
+import { onDeviceSendRefusal } from '../on-device-intent'
+import {
+  type StreamCompletion,
+  type StreamOptions,
+  type StreamHandle,
+  errMsg,
+  idleWatchdog,
+  userText,
+  imageMime,
+  VISION_GUARD
+} from './shared'
 
 function anthropicMessages(req: AskStart): Anthropic.MessageParam[] {
   const msgs: Anthropic.MessageParam[] = req.history.map((t) => ({ role: t.role, content: t.content }))
@@ -21,7 +31,8 @@ function anthropicMessages(req: AskStart): Anthropic.MessageParam[] {
 }
 
 function isTtlRejection(e: unknown): boolean {
-  const blob = `${e instanceof Error ? e.message : String(e)} ${JSON.stringify((e as { error?: unknown })?.error ?? '')}`.toLowerCase()
+  const blob =
+    `${e instanceof Error ? e.message : String(e)} ${JSON.stringify((e as { error?: unknown })?.error ?? '')}`.toLowerCase()
   return (
     (blob.includes('400') || blob.includes('invalid')) &&
     (blob.includes('ttl') || blob.includes('cache_control') || blob.includes('1h'))
@@ -35,9 +46,7 @@ function systemBlocks(opts: StreamOptions, ttl: CacheTtl): Anthropic.TextBlockPa
     ttl === '1h'
       ? ({ type: 'ephemeral', ttl: '1h' } as Anthropic.TextBlockParam['cache_control'] & { ttl: '1h' })
       : ({ type: 'ephemeral' } as Anthropic.TextBlockParam['cache_control'])
-  const blocks: Anthropic.TextBlockParam[] = [
-    { type: 'text', text: cached, cache_control: cacheControl }
-  ]
+  const blocks: Anthropic.TextBlockParam[] = [{ type: 'text', text: cached, cache_control: cacheControl }]
   if (volatile) blocks.push({ type: 'text', text: volatile })
   return blocks
 }
@@ -74,6 +83,17 @@ export function streamAnthropic(opts: StreamOptions): StreamHandle {
     return stream
   }
 
+  // The restart sends the same transcript again, a turn after dispatchStream checked: read the on-device choice again.
+  const restartOn5m = (): void => {
+    wd.clear()
+    const refusal = onDeviceSendRefusal()
+    if (refusal) {
+      fail(new Error(refusal))
+      return
+    }
+    attach(start('5m'))
+  }
+
   const attach = (stream: ReturnType<Anthropic['messages']['stream']>): void => {
     wd = idleWatchdog(() => {
       if (settled) return
@@ -89,8 +109,7 @@ export function streamAnthropic(opts: StreamOptions): StreamHandle {
     stream.on('error', (e: unknown) => {
       if (settled || aborted) return
       if (usedTtl === '1h' && isTtlRejection(e)) {
-        wd.clear()
-        attach(start('5m'))
+        restartOn5m()
         return
       }
       fail(e)
@@ -111,8 +130,7 @@ export function streamAnthropic(opts: StreamOptions): StreamHandle {
       .catch((e: unknown) => {
         if (settled || aborted) return
         if (usedTtl === '1h' && isTtlRejection(e)) {
-          wd.clear()
-          attach(start('5m'))
+          restartOn5m()
           return
         }
         fail(e)

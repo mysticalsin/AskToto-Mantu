@@ -24,43 +24,6 @@ vi.mock('./opportunity-pass', () => ({ runOpportunityPass: async (_port: unknown
 
 vi.mock('electron')
 
-// Same disk-free stand-in ingest-index-fallback.test.ts uses: mirrors the real localBaseReady's two
-// settings-driven checks (localLlm.enabled, the org allowlist) and skips its binary-on-disk /
-// model-downloaded checks, which no test environment here can satisfy. local-routing.test.ts owns the
-// real function's logic; this suite is only responsible for what ingest.ts does with the answer.
-const localBaseReadyMock = vi.hoisted(() =>
-  vi.fn((s: { localLlm: { enabled: boolean } }, allowed: string[] | null) => {
-    if (!s.localLlm.enabled) return false
-    if (allowed && !allowed.includes('local')) return false
-    return true
-  })
-)
-vi.mock('../llm/local-routing', () => ({
-  localBaseReady: localBaseReadyMock,
-  resolveRoutingMode: (s: { routingMode?: string }) => s.routingMode ?? 'auto'
-}))
-
-// The sidecar's live lifecycle state. Real llama-server latches 'unavailable' for the rest of the session
-// once its restart budget is exhausted (local-runtime.ts) — the condition MQA-018 is about. Only getState
-// is replaced; everything else stays real so nothing else in the graph changes shape.
-const localRuntimeStateMock = vi.hoisted(() =>
-  vi.fn<() => 'stopped' | 'starting' | 'running' | 'unavailable'>(() => 'stopped')
-)
-vi.mock('../llm/local-runtime', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../llm/local-runtime')>()),
-  getState: localRuntimeStateMock
-}))
-
-// The model-load precheck the destructive rebuild path runs when local is the ONLY candidate (MQA-018).
-// The real one re-hashes both GGUFs against the manifest and checks the RAM floor; no test environment
-// here ships those files, so it stands in for "the model would load" the same way localBaseReadyMock
-// stands in for the on-disk provisioning checks. local-models.ts owns the real implementation.
-const verifyIntegrityMock = vi.hoisted(() => vi.fn<(id: string) => Promise<void>>(async () => {}))
-vi.mock('../llm/local-models', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../llm/local-models')>()),
-  verifyIntegrity: verifyIntegrityMock
-}))
-
 const createStreamMock = vi.hoisted(() => vi.fn())
 vi.mock('../llm', () => ({ createStream: createStreamMock }))
 
@@ -153,15 +116,6 @@ describe('brain ingest — provider-degradation paths', () => {
     })
     held.length = 0
     createStreamMock.mockReset()
-    localRuntimeStateMock.mockReturnValue('stopped')
-    verifyIntegrityMock.mockReset()
-    verifyIntegrityMock.mockResolvedValue(undefined)
-    localBaseReadyMock.mockClear()
-    localBaseReadyMock.mockImplementation((s: { localLlm: { enabled: boolean } }, allowed: string[] | null) => {
-      if (!s.localLlm.enabled) return false
-      if (allowed && !allowed.includes('local')) return false
-      return true
-    })
   })
 
   afterEach(async () => {
@@ -250,7 +204,7 @@ describe('brain ingest — provider-degradation paths', () => {
 
   // ── MQA-018 ────────────────────────────────────────────────────────────────
 
-  it('MQA-018: a keyed cloud provider rebuilds without paying for the local model precheck', async () => {
+  it('MQA-018: a keyed cloud provider can rebuild the brain', async () => {
     writeFileSync(join(meetingsFolder, 'cloud.md'), '---\ndate: 2026-02-08\n---\nAcme call.', 'utf8')
     allowProviders(['anthropic', 'local'])
     setApiKey('anthropic', 'fake-anthropic-key')
@@ -258,16 +212,11 @@ describe('brain ingest — provider-degradation paths', () => {
     expect(await startBackfill()).toEqual({ queued: 1 })
     await waitForIdle()
 
-    // A corrupt local model is irrelevant when a cloud candidate can recreate the brain — and re-hashing
-    // gigabytes to discover that would be pure cost on the common path.
-    verifyIntegrityMock.mockRejectedValue(new Error('Local model "qwen3.5-0.8b" (gguf) failed its checksum check.'))
-
     const result = await startRebuild(getSettings())
     await waitForIdle()
 
     expect(result.error).toBeUndefined()
     expect(result.queued).toBe(1)
-    expect(verifyIntegrityMock).not.toHaveBeenCalled()
   })
 
   // ── MQA-023 ────────────────────────────────────────────────────────────────

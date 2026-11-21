@@ -420,9 +420,6 @@ export function App(): JSX.Element {
     setShowSpec(false)
     speculative.clear()
   }, [speculative.clear])
-  // Watermark for the Métis Local pre-warm ping (PLAN.md §4.4) — same {lineCount, at} idiom as
-  // specWatermarkRef above, on its own ~5s cadence independent of the 15s shadow-suggestion one below.
-  const prewarmWatermarkRef = useRef({ lineCount: 0, at: 0 })
 
   const onQuestionRef = useRef<(l: TranscriptLine) => void>(() => {})
   // Canonical people/account names for the ASR entity-casing bias (see lib/entity-casing.ts). Fetched
@@ -1859,75 +1856,6 @@ export function App(): JSX.Element {
       specWatermarkRef.current = { lineCount, at, key, meetingStart: meetingStartRef.current, runId, snapshot }
     }
   })
-  // 1b) Métis Local pre-warm (PLAN.md §4.4): while a meeting is live and local suggest is ready, send a
-  //     debounced (~5s) transcript tail over local:prewarm so the sidecar's per-slot KV cache stays hot —
-  //     independent of the shadow-suggestion cadence above (fires on ANY new line, not just after "them"
-  //     speaks, and does not require settings.instantSuggestions — prewarming benefits the real suggest
-  //     click either way). Gated on localSuggestReady specifically (NOT providerReady): this only ever
-  //     warms the on-device model, so a cloud-only setup has nothing to warm. Never fires while anything
-  //     visible is streaming — same guard the speculative run above uses. The renderer never learns the
-  //     sidecar's port/key, nor any transcript text: main warms from its own ledger.
-  useEffect(() => {
-    if (!listen.listening || !settings?.localSuggestReady) return
-    const lines = listen.lines
-    if (!lines.length) return
-    const w = prewarmWatermarkRef.current
-    if (lines.length === w.lineCount || Date.now() - w.at < 5_000) return
-    if (ask.answer?.streaming || suggest.answer?.streaming || speculative.answer?.streaming) return
-    prewarmWatermarkRef.current = { lineCount: lines.length, at: Date.now() }
-    void window.toto.localPrewarm() // no text: main warms from its own transcript ledger
-  }, [
-    listen.lines,
-    listen.listening,
-    settings?.localSuggestReady,
-    ask.answer?.streaming,
-    suggest.answer?.streaming,
-    speculative.answer?.streaming
-  ])
-  // 1b) TYPED-ask intent warms the on-device model too. The hedge starts a local leg at t=0 on every
-  //     interactive ask (index.ts's hedgeDelayMs), but the warm-up above only ever runs during a LIVE
-  //     meeting — so a typed question spawned that leg cold, made it load ~730 MB mid-request, and lost
-  //     the race it exists to win. The first keystroke is the earliest honest signal an ask is coming;
-  //     warming there means the race is real by the time Enter is pressed. Debounced to once per 30s and
-  //     suppressed while anything is streaming, so typing never fans out repeated spawns. Main re-checks
-  //     eligibility (localPrewarmEligible) and silently no-ops when local could not serve this install.
-  const typedPrewarmAtRef = useRef(0)
-  // Warm on FOCUS, not just on the first keystroke. The on-device model went from ~0.7 GB to ~2.7 GB
-  // when the 4B replaced the 0.8B, and its cold start rose with it — measured 41s cold against ~2s warm.
-  // Typing a question takes a few seconds, so a keystroke trigger alone still left most of that load in
-  // front of the answer. Bringing Métis to the front is the earliest honest signal that an ask is coming.
-  // Same 30s debounce and streaming guard as below; main re-checks eligibility and no-ops when local
-  // could not serve this install, so this never spawns a sidecar nothing would route to.
-  useEffect(() => {
-    const onFocus = (): void => {
-      if (listen.listening || !settings?.localFallbackReady) return
-      if (Date.now() - typedPrewarmAtRef.current < 30_000) return
-      typedPrewarmAtRef.current = Date.now()
-      void window.toto.localPrewarm('warm')
-    }
-    window.addEventListener('focus', onFocus)
-    return () => window.removeEventListener('focus', onFocus)
-  }, [listen.listening, settings?.localFallbackReady])
-  useEffect(() => {
-    if (!input.trim() || listen.listening) return
-    if (!settings?.localFallbackReady) return
-    if (ask.answer?.streaming || suggest.answer?.streaming || speculative.answer?.streaming) return
-    if (Date.now() - typedPrewarmAtRef.current < 30_000) return
-    typedPrewarmAtRef.current = Date.now()
-    // Send the real typed text, never '': LocalPrewarmPayloadSchema requires `text` min length 1, so an
-    // empty ping is rejected by safeParse and the handler returns silently — the warm-up looked wired but
-    // never fired (caught by watching for the sidecar process, not by reading the code). Capped well under
-    // the schema's 24k ceiling. The dominant cost being bought here is the ~730 MB model load, not an
-    // exact KV-cache prefix match, so the ask's own text is the right thing to warm on.
-    void window.toto.localPrewarm(input.trim().slice(0, 2000))
-  }, [
-    input,
-    listen.listening,
-    settings?.localFallbackReady,
-    ask.answer?.streaming,
-    suggest.answer?.streaming,
-    speculative.answer?.streaming
-  ])
   // 2) Any REAL suggest run replacing the card (new id), or the meeting ending, switches the copilot
   //    card back off the speculative answer.
   const liveSuggestId = suggest.answer?.id
@@ -2379,13 +2307,9 @@ export function App(): JSX.Element {
   const endReview = useCallback(() => {
     if (!canStop(meetingSessionRef.current)) return
     advanceMeetingSession(meetingSessionRef, 'stop')
-    // MQA-285: recap/write must not block the Stop click. Warm the on-device sidecar in the background
-    // with the transcript we have now so drain + recap do not pay a cold model load. listen.stop() is
-    // itself a sync kickoff (drain is async); never await it here.
-    // M2-0430: warm the SUMMARY slot with the recap's own prefix (the meeting from its start), so the
-    // recap after the drain reuses it; 80,000 chars is the local summary transcript cap.
+    // MQA-285: recap/write must not block the Stop click. listen.stop() is itself a sync kickoff
+    // (drain is async); never await it here.
     writeupSpansRef.current.stop()
-    void window.toto.localPrewarm(listen.text().trim().slice(0, 80_000) || 'warm', 'summary')
     listen.stop()
     setView('review')
     setCollapsed(false)

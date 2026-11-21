@@ -4,7 +4,7 @@ import { TextButton } from '../ui'
 import { InlineOrb } from '../AgentStatus'
 import { WorkProgressMeter } from '../WorkProgressMeter'
 import { describeMeetingIndexProgress } from '../work-progress'
-import { IntelligenceUpdateButton } from '../IntelligenceUpdateButton'
+import { IntelligenceUpdateButton, RefusalMessage } from '../IntelligenceUpdateButton'
 import { runIntelligenceUpdateClick } from '../../lib/intelligence-update'
 import { brainStatusError, brainStatusIsWorking } from '../brain-status-refresh'
 import { INTELLIGENCE_STATUS_UNAVAILABLE } from '@shared/intelligence-pass'
@@ -108,7 +108,9 @@ export function GraphBar({
           <div className="flex items-center gap-1.5">
             <Network size={12} className="shrink-0 text-[var(--color-accent)]" />
             {displayError ? (
-              <span className="text-[var(--color-danger)]">{displayError}</span>
+              <span className="text-[var(--color-danger)]">
+                <RefusalMessage message={displayError} onOpenSettings={onOpenSettings} />
+              </span>
             ) : updating ? (
               <span aria-atomic="true" aria-live="polite">
                 {backfilling && indexProgress

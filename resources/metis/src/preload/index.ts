@@ -4,6 +4,7 @@ import { createFeaturePreloadApis } from './feature-apis'
 import { PERMISSION_HELPER_IPC, type HelperKind } from '../shared/permission-helper'
 import type { CloudSttStartResult } from '../shared/cloud-stt-start'
 import type { SpeakerFeedLabel } from '../shared/speaker-label-wire'
+import type { OnDeviceKey } from '../shared/on-device-exit'
 import { OWNER_SESSION_IPC, type OwnerSessionStatus } from '../shared/contracts/owner-session'
 import {
   SETTINGS_OS_STATE_IPC,
@@ -232,6 +233,7 @@ const api = {
   /** How many saved meetings a retention window would delete, so Settings can ask before shortening it. */
   retentionPreview: (retentionDays: number): Promise<RetentionPreviewResult> =>
     ipcRenderer.invoke(SETTINGS_OS_STATE_IPC.retentionPreview, retentionDays),
+  onDeviceIntent: (): Promise<OnDeviceKey[]> => ipcRenderer.invoke(SETTINGS_OS_STATE_IPC.onDeviceIntent),
   /** M2-0429: reset only Métis's own Screen Recording entry, then relaunch (macOS). */
   repairScreenPermission: (): Promise<ScreenRepairResult> => ipcRenderer.invoke(IPC.permissionsRepairScreen),
   /** M2-0429: "It's already on" — record it and relaunch (macOS). */
@@ -628,7 +630,6 @@ const api = {
   // Métis Local (on-device LLM): readiness plus start/retry. Local AI `enabled` is routing only —
   // this does not require toggling it on.
   localModelsList: (): Promise<LocalModelSummary[]> => ipcRenderer.invoke(IPC.localModelsList),
-  localModelsEnsure: (): Promise<{ ok: boolean }> => ipcRenderer.invoke(IPC.localModelsEnsure),
   // MQA-247: the high-accuracy transcription model, fetched on demand rather than shipped (1.61 GB would
   // put the installer over GitHub's 2 GiB per-asset limit). Paths never cross this boundary — the renderer
   // gets readiness, a status word, a fraction, and the byte count it must show before asking for consent.
@@ -636,9 +637,6 @@ const api = {
     ipcRenderer.invoke(IPC.asrModelState),
   asrModelFetch: (): Promise<{ ok: boolean }> => ipcRenderer.invoke(IPC.asrModelFetch),
   asrModelRemove: (): Promise<{ ok: boolean }> => ipcRenderer.invoke(IPC.asrModelRemove),
-  // Fire-and-forget KV-cache warm (PLAN.md §4.4). With no text, main warms from its own live transcript ledger.
-  localPrewarm: (text?: string, purpose?: 'summary'): Promise<void> =>
-    ipcRenderer.invoke(IPC.localPrewarm, text === undefined ? { live: true } : purpose ? { text, purpose } : { text }),
   localAppleEngineStatus: (): Promise<AppleEngineStatus> => ipcRenderer.invoke(IPC.localAppleEngineStatus),
   // Content-free post-meeting latency span (M2-0430): a span name and a millisecond count, nothing else.
   reportWriteupSpan: (report: WriteupSpanPayload): Promise<void> => ipcRenderer.invoke(IPC.writeupSpan, report),

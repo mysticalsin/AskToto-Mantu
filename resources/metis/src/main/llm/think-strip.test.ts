@@ -111,7 +111,7 @@ describe('wiring — the strip runs at the one provider-agnostic choke point', (
   it('flushes on done BEFORE the empty-answer failover judges the leg content-less', () => {
     const at = source.indexOf('paint(think.flush())')
     expect(at).toBeGreaterThan(-1)
-    const emptyCheck = source.indexOf('if (!gotToken && provider !==', at)
+    const emptyCheck = source.indexOf('if (!gotToken && failover(', at)
     expect(emptyCheck).toBeGreaterThan(at)
   })
 
@@ -126,7 +126,8 @@ describe('other reasoning dialects', () => {
   })
 
   it('strips a harmony analysis channel and keeps the final channel (gpt-oss / CF deep tier)', () => {
-    const raw = '<|channel|>analysis<|message|>SECRET working out 17x4<|end|><|start|>assistant<|channel|>final<|message|>68'
+    const raw =
+      '<|channel|>analysis<|message|>SECRET working out 17x4<|end|><|start|>assistant<|channel|>final<|message|>68'
     const out = stripThinking(raw)
     expect(out).toContain('68')
     expect(out).not.toContain('SECRET')
@@ -158,8 +159,7 @@ describe('other reasoning dialects', () => {
 
 describe('reflection-tuned models (NVIDIA NIM and similar)', () => {
   it('strips the <thinking>/<reflection> pair and unwraps <output>', () => {
-    const raw =
-      '<thinking>SECRET working</thinking><reflection>SECRET second-guessing</reflection><output>68</output>'
+    const raw = '<thinking>SECRET working</thinking><reflection>SECRET second-guessing</reflection><output>68</output>'
     expect(stripThinking(raw)).toBe('68')
   })
 

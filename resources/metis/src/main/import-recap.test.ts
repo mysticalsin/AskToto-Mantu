@@ -14,6 +14,13 @@ import {
   runImportedRecap
 } from './import-recap'
 
+// These cases model the choice on the Settings object they pass in. The stored-profile guard is covered
+// against a real profile in on-device-fail-closed.test.ts.
+vi.mock('./on-device-intent', async () => {
+  const { intelligenceRequiresLocal } = await import('@shared/intelligence-pass')
+  return { onDeviceOnlyRequested: (s?: Settings) => s !== undefined && intelligenceRequiresLocal(s) }
+})
+
 function settings(partial: Partial<Settings> = {}): Settings {
   return {
     ...DEFAULT_SETTINGS,

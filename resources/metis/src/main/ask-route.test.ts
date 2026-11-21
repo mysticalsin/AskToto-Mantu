@@ -1,22 +1,12 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { CounterMetricId } from '@shared/responsiveness-metrics'
 import { emptyModelPolicyEntry, MODEL_POLICY_CAPABILITIES, type ModelPolicyDocument } from '@shared/model-policy'
 import { AskStartSchema } from '@shared/ipc'
 import { routeTier } from '@shared/routing'
+import { allowCrossProviderFailover, pickPrimaryProvider, planAsk, type AskPlanInput } from './ask-route'
 
-const local = vi.hoisted(() => ({
-  primary: vi.fn(() => false),
-  fallback: vi.fn(() => false),
-  floor: vi.fn(() => false)
-}))
-
-vi.mock('./llm/local-routing', () => ({
-  localPrimaryEligibleFor: local.primary,
-  localFallbackEligibleFor: local.fallback,
-  localAnswerFloorEligibleFor: local.floor
-}))
-
-import { planAsk, type AskPlanInput } from './ask-route'
+// The on-device guard reads the profile from disk; its own test (ask-route-on-device.test.ts) covers it.
+vi.mock('./on-device-intent', () => ({ onDeviceAskRefusal: () => null }))
 
 const settings = (over: Record<string, unknown> = {}): AskPlanInput['settings'] =>
   ({
@@ -53,42 +43,24 @@ function run(over: Partial<AskPlanInput> & { req: AskPlanInput['req'] }) {
 const ask = (over: Partial<AskPlanInput['req']> = {}): AskPlanInput['req'] =>
   ({ id: 'a', mode: 'answer', prompt: 'What is the plan?', history: [], ...over }) as AskPlanInput['req']
 
-beforeEach(() => {
-  local.primary.mockReset().mockReturnValue(false)
-  local.fallback.mockReset().mockReturnValue(false)
-  local.floor.mockReset().mockReturnValue(false)
-})
-
 describe('legacy parity: the router changes nothing for an ordinary ask', () => {
   it.each([
     'suggest',
     'answer',
     'vision'
-  ] as const)('%s keeps the heuristic tier and the local first decision', (mode) => {
-    local.primary.mockReturnValue(true)
+  ] as const)('%s keeps the heuristic tier and never plans an on-device first attempt', (mode) => {
     const req = ask({ mode, prompt: 'Explain the trade-offs of this architecture in depth, step by step.' })
     const { plan } = run({ req })
     expect(plan.unavailable).toBeNull()
     expect(plan.tier).toBe(routeTier(req, 'auto'))
-    expect(plan.localPrimaryEligible).toBe(true)
+    expect(plan.localPrimaryEligible).toBe(false)
   })
 
   it.each(['recap', 'summary'] as const)('%s is not routed: heuristic tier, no counts, no refusal', (mode) => {
-    local.primary.mockReturnValue(true)
     const req = ask({ mode })
     const { plan, counts } = run({ req })
-    expect(plan).toEqual({ tier: routeTier(req, 'auto'), localPrimaryEligible: true, unavailable: null })
+    expect(plan).toEqual({ tier: routeTier(req, 'auto'), localPrimaryEligible: false, unavailable: null })
     expect(counts).toEqual([])
-  })
-
-  it('evaluates local eligibility against the final tier and the settings it was given', () => {
-    run({ req: ask({ mode: 'suggest' }) })
-    expect(local.primary).toHaveBeenCalledWith(
-      expect.objectContaining({ mode: 'suggest' }),
-      expect.anything(),
-      'base',
-      null
-    )
   })
 })
 
@@ -128,10 +100,6 @@ describe('deeper', () => {
 })
 
 describe('decisions are counted, counts only', () => {
-  it('on-device first', () => {
-    local.primary.mockReturnValue(true)
-    expect(run({ req: ask({ mode: 'suggest' }) }).counts).toEqual(['router_local_first'])
-  })
   it('provider first', () => {
     expect(run({ req: ask() }).counts).toEqual(['router_cloud_first'])
   })
@@ -163,14 +131,14 @@ describe('organisation limits', () => {
     expect(plan.unavailable).toMatch(/Nothing was sent to a cloud provider/)
   })
 
-  it('local-only is served when the on-device model can take it, on the base tier', () => {
-    local.primary.mockImplementation(() => true)
+  it('an admin allowlist of on-device only refuses even a suggest, since no on-device model ships', () => {
     const { plan } = run({
       req: ask({ mode: 'suggest', prompt: 'Explain the trade-offs of this architecture in depth.' }),
       orgAllowed: ['local'],
       allowed: ['local']
     })
-    expect(plan).toMatchObject({ tier: 'base', localPrimaryEligible: true, unavailable: null })
+    expect(plan.unavailable).toMatch(/Nothing was sent to a cloud provider/)
+    expect(plan.localPrimaryEligible).toBe(false)
   })
 
   it('a managed fleet whose approved models were all narrowed away, with nothing else able to answer, refuses honestly', () => {
@@ -186,5 +154,41 @@ describe('organisation limits', () => {
       settings: settings({ cliConnected: { 'claude-cli': true } })
     })
     expect(plan.unavailable).toBeNull()
+  })
+})
+
+describe('pickPrimaryProvider: first-attempt precedence', () => {
+  it('providerOverride always wins', () => {
+    expect(pickPrimaryProvider('dust', 'claude-cli', 'anthropic')).toBe('dust')
+  })
+
+  it('cliPrimary wins when there is no override', () => {
+    expect(pickPrimaryProvider(undefined, 'claude-cli', 'anthropic')).toBe('claude-cli')
+  })
+
+  it('falls back to the globally active provider when neither override nor cliPrimary apply', () => {
+    expect(pickPrimaryProvider(undefined, undefined, 'anthropic')).toBe('anthropic')
+  })
+})
+
+// Regression lock (2026-07-15): Spotlight Ref forces providerOverride:'dust' + agentOverride:<agent>. When the locked
+// Dust agent could not answer, the generic failover waterfall used to hand the request to the active provider,
+// silently answering the sales-reference prompt from a model that never touched the managed agent.
+describe('allowCrossProviderFailover: pinned-agent requests must never fail over', () => {
+  it('a request pinned to a specific Dust agent (Spotlight Ref) has NO valid failover target', () => {
+    expect(allowCrossProviderFailover({ agentOverride: 'GOr913Zr5V' })).toBe(false)
+  })
+
+  it('any non-empty agentOverride suppresses failover regardless of the exact agent id', () => {
+    expect(allowCrossProviderFailover({ agentOverride: 'some-base-agent-sId' })).toBe(false)
+  })
+
+  it('a generic providerOverride cascade WITHOUT agentOverride (recap/summary) keeps the failover waterfall', () => {
+    expect(allowCrossProviderFailover({})).toBe(true)
+    expect(allowCrossProviderFailover({ agentOverride: undefined })).toBe(true)
+  })
+
+  it('an empty-string agentOverride is not a pin (falsy), so failover stays allowed', () => {
+    expect(allowCrossProviderFailover({ agentOverride: '' })).toBe(true)
   })
 })

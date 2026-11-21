@@ -53,7 +53,7 @@ import {
 import { createBrainRefresh } from './brain-refresh'
 import { INTELLIGENCE_STATUS_UNAVAILABLE, startIntelligenceUpdateFromClick } from '@shared/intelligence-pass'
 import { describeMeetingIndexProgress } from './work-progress'
-import { IntelligenceUpdateButton } from './IntelligenceUpdateButton'
+import { IntelligenceUpdateButton, RefusalMessage } from './IntelligenceUpdateButton'
 import { NO_PROVIDER_INDEX_COPY, runIntelligenceUpdateClick } from '../lib/intelligence-update'
 
 /**
@@ -545,7 +545,7 @@ export function BrainView({
 
       {visibleError && (
         <div className="rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-3 py-1.5 text-[11px] text-[var(--color-danger)]">
-          {visibleError}
+          <RefusalMessage message={visibleError} onOpenSettings={onOpenSettings} />
         </div>
       )}
 

@@ -390,14 +390,13 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
       'Runs a small Qwen model on this machine. Instant, free, private; handles live suggestions, summaries and screenshots.',
     kind: 'local',
     tier: 'featured',
-    baseUrl: '', // sidecar's baseURL is a per-session ephemeral loopback port — resolved at request time
-    // by main/llm/local.ts (localRuntime.baseURL()), never a fixed constant here.
+    baseUrl: '', // no runtime ships, so there is no endpoint to resolve
     models: ['qwen3.5-0.8b'],
     defaultModel: 'qwen3.5-0.8b',
     fastModel: 'qwen3.5-0.8b',
     keyHint: '', // keyless — the sidecar's per-session api key is generated and injected in-process
     keyPattern: '',
-    vision: true, // mmproj ships with every manifest model (main/llm/local-models.ts)
+    vision: true,
     keyUrl: ''
   },
   custom: {

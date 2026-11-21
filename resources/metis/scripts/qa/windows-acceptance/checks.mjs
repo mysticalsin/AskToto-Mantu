@@ -694,9 +694,7 @@ async function orphanProcesses() {
       '-OutDir',
       hkDir,
       '-Cycles',
-      '2',
-      '-PrewarmScript',
-      path.join(REPO, 'scripts', 'qa', 'hk-w-prewarm.mjs')
+      '2'
     ],
     { timeout: 1_200_000, stdio: 'ignore' }
   )

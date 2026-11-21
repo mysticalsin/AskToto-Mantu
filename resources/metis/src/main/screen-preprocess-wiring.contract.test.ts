@@ -35,16 +35,14 @@ describe('MQA-178 — the engine is armed at boot, not only when some other sett
     expect(boot).toContain('refreshScreenPreprocess')
   })
 
-  it('MQA-178 — explicit model installation re-arms it when weights land mid-session', () => {
-    // The owned IPC registration moved into speech-pack-bootstrap.ts; its admitted/denied onReady behavior
-    // is exercised at that helper's actual registration boundary.
+  it('MQA-178: no on-device model can land mid-session, so installation no longer re-arms it', () => {
     const registration = sliceBetween(
       indexSrc,
       'registerOptionalModelProvisioningIpc({',
       'ipcMain.handle(IPC.asrModelRemove'
     )
-    expect(registration).toContain('refreshScreenPreprocess,')
-    expect(registration).toContain('registerOptionalModelProvisioningIpc({')
+    expect(registration).not.toContain('refreshScreenPreprocess')
+    expect(registration).not.toContain('ensureLocalModel')
   })
 })
 

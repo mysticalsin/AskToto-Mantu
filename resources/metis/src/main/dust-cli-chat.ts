@@ -17,6 +17,7 @@ import { dustAgentUnavailableMessage } from '@shared/quick-actions'
 import { installManagedCli, managedCliEntry, type CliInstallProgress } from './cli-installer'
 import { ensureManagedNode, resolveManagedNode, vcredistExePath, vcredistQuietArgs } from './managed-node'
 import { killWindowsProcessTree } from './cli'
+import { onDeviceSendRefusal } from './on-device-intent'
 
 export const DUST_SPOTLIGHT_REF_AGENT_NAME = 'Spotlight Ref'
 export const DUST_MANAGED_CLI_ID = 'dust' as const
@@ -331,6 +332,10 @@ export async function runManagedDustChat(opts: {
   }
 
   if (opts.signal?.aborted) return { ok: false, kind: 'error', error: 'Dust chat canceled.' }
+  // The CLI install and the session seed above can take a while: read the on-device choice again right before
+  // the spawn that carries the message.
+  const onDevice = onDeviceSendRefusal()
+  if (onDevice) return { ok: false, kind: 'error', error: onDevice }
   return new Promise((resolve) => {
     const child = spawn(plan.command, plan.args, {
       env,

@@ -8,7 +8,6 @@ const auth = vi.hoisted(() => ({ signedIn: true }))
 vi.mock('../auth', () => ({ requireAuth: () => auth.signedIn }))
 const auditLogMock = vi.hoisted(() => vi.fn())
 vi.mock('../logger', () => ({ auditLog: auditLogMock }))
-vi.mock('../llm/local', () => ({ appleEngineStatus: async () => 'unlicensed' }))
 
 type Handler = Parameters<typeof ipcMain.handle>[1]
 const event = { sender: 'main-window' } as unknown as Electron.IpcMainInvokeEvent
@@ -44,13 +43,29 @@ describe('M2-0430: write-up IPC', () => {
     expect(auditLogMock).not.toHaveBeenCalled()
   })
 
+  it('reports the Apple engine as unsupported off macOS and unavailable on it', async () => {
+    const original = Object.getOwnPropertyDescriptor(process, 'platform')!
+    try {
+      for (const [platform, status] of [
+        ['win32', 'unsupported'],
+        ['linux', 'unsupported'],
+        ['darwin', 'unavailable']
+      ] as const) {
+        Object.defineProperty(process, 'platform', { value: platform })
+        await expect(register().get(IPC.localAppleEngineStatus)!(event)).resolves.toBe(status)
+      }
+    } finally {
+      Object.defineProperty(process, 'platform', original)
+    }
+  })
+
   it('rejects a sender that is not the main window before doing anything', async () => {
-    const denied = vi.fn(() => { throw new Error('IPC denied') })
+    const denied = vi.fn(() => {
+      throw new Error('IPC denied')
+    })
     const handlers = register(denied)
     expect(() => handlers.get(IPC.writeupSpan)!(event, { span: 'stop_to_recap_done', ms: 1 })).toThrow('IPC denied')
     expect(() => handlers.get(IPC.localAppleEngineStatus)!(event)).toThrow('IPC denied')
     expect(auditLogMock).not.toHaveBeenCalled()
-    const allowed = register()
-    await expect(allowed.get(IPC.localAppleEngineStatus)!(event)).resolves.toBe('unlicensed')
   })
 })
