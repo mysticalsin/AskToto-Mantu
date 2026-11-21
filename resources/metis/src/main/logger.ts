@@ -278,6 +278,7 @@ export type AuditEvent =
   | 'provider.failed'
   | 'provider.retry'
   | 'provider.failover'
+  | 'ask.route'
   | 'provider.blocked'
   | 'net.proxy'
   // Managed egressAllowlist (net/egress-guard.ts): policy armed at boot, and each host it refused (once
