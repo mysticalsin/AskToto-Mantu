@@ -1782,10 +1782,10 @@ export interface MeetingSummary {
   date: string
   mode: string
   durationMin: number
+  durationMs?: number
   participants: string[]
   topics?: string[]
-  /** Task MI-5: frontmatter `confidential: true` — excludes this meeting from every published wiki
-   *  surface (note card, entity timelines/current-facts, indexes). Undefined/false = not confidential. */
+  /** Frontmatter confidential: true excludes this meeting from published wiki surfaces. */
   confidential?: boolean
   /** Frontmatter `status: recovered` — this meeting was promoted from an interrupted autosave draft. */
   recovered?: boolean
