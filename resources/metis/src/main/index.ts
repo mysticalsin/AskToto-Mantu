@@ -3380,13 +3380,7 @@ function createWindow(targetDisplay?: Electron.Display): void {
   // FITO-185-N: stamp exclusiveOnboarding on BOTH packaged file:// and dev ELECTRON_RENDERER_URL.
   // The same helper is used by crash recovery, so the parser-time Act 1 shell cannot disappear there.
   const rendererUrl = overlayRendererUrl()
-  attachCoachWindow(
-    win,
-    rendererUrl,
-    contentProtectionOn(),
-    join(__dirname, '../preload/index.js'),
-    () => lastBarHeight
-  )
+  attachCoachWindow(win, rendererUrl, contentProtectionOn(), join(__dirname, '../preload/index.js'), () => lastBarHeight)
   postOnboardingDestination = 'answer'
   navigateWindow(
     deferFirstShow,
@@ -7537,8 +7531,7 @@ function registerIpc(): void {
       const orgAllowed = getAllowedProviders()
       setKeyPresence((id) => getApiKey(id as ProviderId).length > 0)
       const route = planAsk({ req, settings: s, allowed, orgAllowed, policy: getActiveModelPolicy(s) })
-      if (route.surfaceProvider && route.lockedModel)
-        auditLog('ask.route', { provider: route.surfaceProvider, model: route.lockedModel, tier: route.tier })
+      if (route.surfaceProvider && route.lockedModel) auditLog('ask.route', { provider: route.surfaceProvider, model: route.lockedModel, tier: route.tier })
       if (route.unavailable) return askTurns.fail(req.id, route.unavailable)
 
       // Screen-vision capability. Static per provider, EXCEPT Dust: its ability to read a screenshot depends
@@ -7802,14 +7795,13 @@ function registerIpc(): void {
         // Métis Local's "model" is the local-models.ts manifest id the sidecar loads — settings.localLlm.
         // modelId, NOT the generic per-provider tier resolution (which would otherwise fall back to
         // PROVIDERS.local.fastModel regardless of the installer-owned model selected in settings).
-        let model =
-          route.lockedModel && provider === route.surfaceProvider
-            ? route.lockedModel
-            : provider === 'local'
-              ? s.localLlm.modelId
-              : req.agentOverride && provider === 'dust'
-                ? holdTierClass(provider, tier, req.agentOverride, req.agentOverride)
-                : resolveModelTier(provider, s.providerModels, s.providerModelsThinking, tier, s.providerModelsDeep)
+        let model = route.lockedModel && provider === route.surfaceProvider
+          ? route.lockedModel
+          : provider === 'local'
+            ? s.localLlm.modelId
+            : req.agentOverride && provider === 'dust'
+              ? holdTierClass(provider, tier, req.agentOverride, req.agentOverride)
+              : resolveModelTier(provider, s.providerModels, s.providerModelsThinking, tier, s.providerModelsDeep)
         if (!route.lockedModel && viaOperator && provider === 'cloudflare') {
           model = portalFundedCloudflareModel(tier)
         }
@@ -7822,14 +7814,7 @@ function registerIpc(): void {
         // model for a provider it governs (cloud API providers only — CLI kind and 'local' pass through
         // unchanged, see narrowAllowedForCapability above for why).
         if (def.kind !== 'cli' && provider !== 'local') {
-          model = holdTierClass(
-            provider,
-            tier,
-            model,
-            resolveManagedModel(s, 'askChat', provider, model),
-            viaOperator,
-            s.extraHardThinking === true
-          )
+          model = holdTierClass(provider, tier, model, resolveManagedModel(s, 'askChat', provider, model), viaOperator, s.extraHardThinking === true)
         }
         // Dust interactive speed pin: think/deep Dust AGENTS run server-side orchestration before their
         // first token (measured 6.6-28.3s TTFT vs ~2.6s for the base agent) — unusable mid-conversation.
@@ -8105,18 +8090,12 @@ function registerIpc(): void {
             return
           }
           const preferFree = exhaustion != null && s.resilience.preferFreeOnExhaustion
-          const cliNext =
-            !gotToken && provider === 'claude-cli' ? retrySurfaceAfterCli(route.surfaceInput, message) : null
+          const cliNext = !gotToken && provider === 'claude-cli' ? retrySurfaceAfterCli(route.surfaceInput, message) : null
           if (cliNext?.ok && !route.surfaceRetried) {
             route.surfaceRetried = true
             route.lockedModel = cliNext.model
             lastFailoverNotice = { from: provider, to: cliNext.provider, at: Date.now(), reason: 'failover' }
-            auditLog('ask.route', {
-              provider: cliNext.provider,
-              model: cliNext.model,
-              tier: cliNext.tier,
-              fallback: 'cli'
-            })
+            auditLog('ask.route', { provider: cliNext.provider, model: cliNext.model, tier: cliNext.tier, fallback: 'cli' })
             auditLog('provider.failover', { from: provider, to: cliNext.provider, reason: 'failover' })
             attempt(cliNext.provider as ProviderId, attempted.concat(provider), 0, race)
             return
@@ -8361,15 +8340,7 @@ function registerIpc(): void {
           : s.provider
       const localPrimaryEligible = route.localPrimaryEligible
       const localVisionRequired = localVisionPrivacyRequired(req, s)
-      const primary = selectAskPrimary({
-        surfaceProvider: route.surfaceProvider,
-        localPrimaryEligible,
-        localVisionRequired,
-        providerOverride: req.providerOverride,
-        allowed,
-        cliPrimary,
-        activeProvider: routedActive
-      })
+      const primary = selectAskPrimary({ surfaceProvider: route.surfaceProvider, localPrimaryEligible, localVisionRequired, providerOverride: req.providerOverride, allowed, cliPrimary, activeProvider: routedActive })
       const primaryUnavailable = isCoolingDown(primary) || (s.resilience.budgetPreempt && isBudgetExhausted(primary))
       const skipDeadPrimary = primaryUnavailable ? pickFailover([primary]) : null
 

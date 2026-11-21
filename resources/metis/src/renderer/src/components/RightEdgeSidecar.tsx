@@ -313,7 +313,7 @@ function coachCard(item: CoachCard): JSX.Element {
       data-coach-card={item.role}
       data-coach-source={item.source}
     >
-      <p>{item.role === 'ask' ? 'Ask' : 'Know'}</p>
+      <p className="coach-card-label">{item.role === 'ask' ? 'Ask' : 'Know'}</p>
       <p>{item.text}</p>
       <p className="coach-source">{sourceChipLabel(item.source)}</p>
     </article>
@@ -514,15 +514,21 @@ export function RightEdgeSidecar({
             </div>
           ) : null}
 
+          {body !== undefined && body !== null ? (
           <section
-            aria-label={body !== undefined && body !== null ? 'Métis response' : 'Métis ready'}
+            aria-label="Métis response"
             aria-live="polite"
             className="right-edge-sidecar__body"
-            tabIndex={body !== undefined && body !== null ? 0 : undefined}
+            tabIndex={0}
           >
-            {body !== undefined && body !== null ? (
-              <div className="right-edge-sidecar__answer">{body}</div>
-            ) : (
+            <div className="right-edge-sidecar__answer">{body}</div>
+          </section>
+          ) : meetingCue || coach ? null : (
+          <section
+            aria-label="Métis ready"
+            aria-live="polite"
+            className="right-edge-sidecar__body"
+          >
               <div className="right-edge-sidecar__empty">
                 <span className="right-edge-sidecar__empty-mark">
                   <MantuMark size={22} round />
@@ -530,8 +536,8 @@ export function RightEdgeSidecar({
                 <p>{busy ? 'Working on it…' : 'The coach is here'}</p>
                 <span>{busy ? 'The note will appear here.' : 'Live coaching stays on this side.'}</span>
               </div>
-            )}
           </section>
+          )}
 
           <div className="right-edge-sidecar__actions" aria-label="Métis actions">
             <div className="right-edge-sidecar__action-rail" data-right-edge-action-rail="true">
