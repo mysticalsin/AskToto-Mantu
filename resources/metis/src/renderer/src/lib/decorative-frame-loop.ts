@@ -22,6 +22,8 @@
 export const REST_ORB_FPS_ENGAGED = 60
 /** Resting orb cadence while the user works in another app (the overlay is only in peripheral view). */
 export const REST_ORB_FPS_AMBIENT = 30
+/** No frames while the resting orb is idle: the user is in another app and the pointer is not here. */
+export const IDLE_ORB_FPS = 0
 /** A frame that arrives up to this early still counts as on time (half a 120 Hz vsync). */
 export const FRAME_SLACK_MS = 4
 /** The timer wakes just before the frame is due, so the rAF it hands to lands on the first due vsync. */
@@ -30,8 +32,9 @@ export const TIMER_LEAD_MS = 1
 export const MIN_TIMER_WAIT_MS = 17
 
 /** Frames per second for the resting orb, or null (every vsync) for any state that is animating for a reason. */
-export function orbFrameBudget(input: { resting: boolean; engaged: boolean }): number | null {
+export function orbFrameBudget(input: { resting: boolean; engaged: boolean; away?: boolean }): number | null {
   if (!input.resting) return null
+  if (input.away) return IDLE_ORB_FPS
   return input.engaged ? REST_ORB_FPS_ENGAGED : REST_ORB_FPS_AMBIENT
 }
 
@@ -81,7 +84,15 @@ export function createFrameLoop(
   let lastPaintAt = Number.NEGATIVE_INFINITY
 
   const schedule = (): void => {
-    const wait = frameWaitMs(deps.now(), lastPaintAt, fps())
+    const budget = fps()
+    if (budget === 0) {
+      timer = deps.setTimer(() => {
+        timer = null
+        if (running) schedule()
+      }, 1000)
+      return
+    }
+    const wait = frameWaitMs(deps.now(), lastPaintAt, budget)
     if (wait > 0) {
       timer = deps.setTimer(() => {
         timer = null
