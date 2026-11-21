@@ -25,12 +25,23 @@ export function escapeProfileText(value: string, max = PROFILE_TEXT_MAX): string
 }
 
 /** Stored text is raw. The cap counts code points and also keeps the escaped form within 128. */
+function decodeProfileEntities(value: string): string {
+  return value.replace(/&(?:amp|lt|gt|quot|#39|apos);/g, (entity) => {
+    if (entity === '&amp;') return '&'
+    if (entity === '&lt;') return '<'
+    if (entity === '&gt;') return '>'
+    if (entity === '&quot;') return '"'
+    return "'"
+  })
+}
+
 export function plainProfileText(value: unknown, max = PROFILE_TEXT_MAX): string {
   if (typeof value !== 'string') return ''
+  const decoded = decodeProfileEntities(value)
   let raw = ''
   let escaped = 0
   let points = 0
-  for (const ch of value.trim()) {
+  for (const ch of decoded.trim()) {
     const next = ch === '&' ? '&amp;' : ch === '<' ? '&lt;' : ch === '>' ? '&gt;' : ch === '"' ? '&quot;' : ch
     if (points + 1 > max || escaped + next.length > max) break
     raw += ch

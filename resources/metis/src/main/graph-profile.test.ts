@@ -39,6 +39,17 @@ describe('Graph job title read', () => {
     expect(saved.profile.name).toBe('Ada Example')
   })
 
+  it.each([401, 403, 500])('status %s leaves an empty title empty and does not keep the error body', async (status) => {
+    const fetchImpl = vi.fn(async () => jsonResponse(status, { jobTitle: 'Secret' }))
+    const saved = await applySignedInProfile({ profile }, 'Ada', {
+      getToken: async () => 'secret-token',
+      fetchImpl: fetchImpl as typeof fetch
+    })
+    expect(saved.microsoftAuth).toBe('signedIn')
+    expect(saved.profile.role).toBe('')
+    expect(fetchImpl).toHaveBeenCalled()
+  })
+
   it.each([401, 403, 500])('status %s leaves the title empty and sign-in still completes', async (status) => {
     const fetchImpl = vi.fn(async () => jsonResponse(status, { jobTitle: 'Secret' }))
     const saved = await applySignedInProfile({ profile: { ...profile, role: 'Old' } }, 'Ada', {
@@ -137,6 +148,7 @@ describe('Graph job title read', () => {
       getToken: async () => 'secret-token',
       fetchImpl: fetchImpl as typeof fetch
     })
+    expect(plainProfileText('VP &amp; Head')).toBe('VP & Head')
     expect(saved.profile.role).toBe('VP & Head')
     expect(escapeProfileText(saved.profile.role)).toBe('VP &amp; Head')
   })

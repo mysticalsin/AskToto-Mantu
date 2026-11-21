@@ -171,7 +171,7 @@ export function SignInWall({
         <button
           type="button"
           aria-label="Close onboarding"
-          className="onboard-close fixed left-4 top-4 z-40 rounded-full p-2 text-[color:var(--cl-foreground)]"
+          className="onboard-close focus-ring fixed left-4 top-4 z-40 rounded-full p-2 text-[color:var(--cl-foreground)]"
           onClick={() => {
             if (!showSkip) return
             dismiss()
@@ -200,6 +200,7 @@ export function SignInWall({
         </div>
 
         <div className="flex w-full flex-col items-center gap-2.5">
+          {showSkip && (
           <label className="flex w-[280px] flex-col items-start gap-1 text-left">
             <span className="text-[12px] font-medium text-[color:var(--cl-foreground)]">Name</span>
             <input
@@ -212,6 +213,7 @@ export function SignInWall({
               className="no-drag cl-focus w-full rounded-[12px] border border-[var(--cl-border)] bg-transparent px-3 py-2 text-[14px] text-[color:var(--cl-foreground)]"
             />
           </label>
+          )}
           <button
             type="button"
             onClick={go}

@@ -13,7 +13,7 @@ export function OnboardingClose({
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return
     const onKey = (event: KeyboardEvent): void => {
-      if (bindEscape && event.key === 'Escape') onClose()
+      if (bindEscape && event.key === 'Escape' && !event.altKey) onClose()
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'w') onClose()
     }
     window.addEventListener('keydown', onKey)

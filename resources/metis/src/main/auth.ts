@@ -598,7 +598,7 @@ function saveSession(s: Session): void {
   // Without encryption neither was written before; we continue to prefer safeStorage in prod for
   // defence-in-depth, but the file backend removes the "must have keychain" blocker for dev/CI.
   try {
-    const json = JSON.stringify(s)
+    const json = JSON.stringify({ ...s, name: undefined })
     const blob = useFileBackend()
       ? encryptSecret(json)
       : safeStorage.isEncryptionAvailable()

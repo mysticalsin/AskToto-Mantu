@@ -7157,7 +7157,7 @@ function registerIpc(): void {
             provider,
             asrLanguage: p.asrLanguage ?? settings.asrLanguage,
             pinnedLang: p.pinnedLang,
-            profile: { name: settings.profile?.name, role: settings.profile?.role },
+            profile: { name: '', role: '' },
             meetingId: p.meetingId,
             captureId,
             managedProfile: legacyDirectTokenGated(settings),

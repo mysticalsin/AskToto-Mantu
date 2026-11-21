@@ -11,13 +11,7 @@ import logoUrl from '../assets/mantu-logo-tagline.png'
  * instead. A proper long-term fix would be a mark-only transparent asset (no baked caption)
  * plus the brand's actual tagline typeface, which we don't have on hand here.
  */
-export function MantuLogo({
-  size = 120,
-  tagline = true
-}: {
-  size?: number
-  tagline?: boolean
-}): JSX.Element {
+export function MantuLogo({ size = 120, tagline = true }: { size?: number; tagline?: boolean }): JSX.Element {
   const markHeight = size * (105 / 330)
   return (
     <div className="flex select-none flex-col items-center" style={{ width: size }}>
@@ -29,7 +23,8 @@ export function MantuLogo({
           // was effectively invisible ("the logo doesn't appear"). White it out for guaranteed
           // contrast: brightness(0) flattens the letterforms to black, invert(1) lifts them to white —
           // exact brand shapes, always readable on the dark theme.
-          style={{ width: size, height: 'auto', filter: 'brightness(0) invert(1)', opacity: 0.92 }}
+          className="mantu-mark"
+          style={{ width: size, height: 'auto' }}
           draggable={false}
         />
       </div>

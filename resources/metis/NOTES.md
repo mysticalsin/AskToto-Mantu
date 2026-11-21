@@ -1,24 +1,25 @@
-# Loop 10 notes
+# Loop 11 notes
 
-Base: `3a1fa937efcb924d9d178ecc6073d81ce63014a1`. Sentinel AGREED loop 9 at 0.78. `ALLOW_TEMP_SSO_SKIP` stays true. SSO-1 and the release blocker stay red. Merge order is coach, then onboarding, then PIM.
+Base: `6ba09e0f30f5f622afa56131655bad2aa68ddbf3` (loop 10, already exported). Inspector failed loop 8 `4004f848`. Each item was checked on this head.
 
-## Screenshot review
+## High
 
-- Confirm close sat beside the title. fixed-in-sha eb0884b682425d14f3741bffa11d53b0a017dde0. `.onboard-close` is `fixed` at 16 px from the top and left. The placement test requires that box within 48 px on welcome, confirm, Set me up, and the sign-in wall. Measured at 16,16 on a 900x640 window.
-- Set me up read like a status dump. fixed-in-sha eb0884b682425d14f3741bffa11d53b0a017dde0. The lines are "Getting Métis ready", "Downloading the speech model.", the hidden-top and right-edge coach line, and the consent line. A progress bar is on the card. No engine name.
-- Confirm and Set me up were flat black. fixed-in-sha eb0884b682425d14f3741bffa11d53b0a017dde0. Both sit on `onboard-bed`, a purple gradient in the dark theme and a light lavender gradient in the light theme. Light inputs and the Continue button keep contrast.
+- Job title read only on first render. already-closed-with-evidence. `OnboardingProfileConfirm` keeps the field synced from the title prop until the person edits it. An early `Guide` updates when a later title arrives. Test: `keeps the job title synced until the person edits it`.
+- Erasure cleared only name and role. already-closed-with-evidence on the host since loop 9 (`company`, `resume`, `jobDescription`, `notes`, and the session display name). The cited test now uses that real host. fixed-in-sha pending-loop11.
+- Tour Close finished onboarding with recording consent off. fixed-in-sha pending-loop11. Close hides the window and does not call `onDone`. Escape on the welcome tour is not bound to Close, so it does not finish either.
 
-## Sentinel on loop 9
+## Medium
 
-- F-1/L-1 one escape for every profile field. fixed-in-sha eb0884b682425d14f3741bffa11d53b0a017dde0. `escapeProfileText` strips CR/LF and `System:` / `Assistant:`, then escapes `< > & "`. The prompt uses it for name, role, company, résumé, job description, and notes. Stored text stays raw.
-- F-2/L-2 account memory survives a restart. fixed-in-sha eb0884b682425d14f3741bffa11d53b0a017dde0. The account id is written to `signed-in-account.txt` in the user data folder and read back before a later sign-in.
-- L-3 session name clear must not hide a write failure. fixed-in-sha eb0884b682425d14f3741bffa11d53b0a017dde0. `clearSessionDisplayName` writes first and returns false when it cannot. Erasure returns false if the name is still there.
-- I-1 `recordingAllowed` is required on the speech runtime. fixed-in-sha eb0884b682425d14f3741bffa11d53b0a017dde0. Bootstrap supplies `recordingConsent === true`.
-- I-2 Settings while signed out. already-closed-with-evidence. Tony allowed Settings while signed out, so `sendHotkey('settings')` is the one hotkey that does not call `requireAuth`. Ask, capture, and listening still do.
-- F-3 existing seats default recording consent to false. Known limit. Release note: recording stays off until the person grants it in Settings.
+- `settings-profile.eraser.test.ts` used a fake clearer. fixed-in-sha pending-loop11. It now calls `createProductionDataRights` and checks every profile field.
+- Session display name was persisted, and live cloud speech copied name and role. fixed-in-sha pending-loop11. `saveSession` writes `name: undefined`. The cloud speech start passes an empty profile. `index.ts` stayed at 9702 lines.
+- Alt-only Escape mutant. fixed-in-sha pending-loop11. Plain Escape closes. Alt by itself does not.
+- Mantu mark disappeared on the light sign-in wall. fixed-in-sha pending-loop11. The white filter is removed under `prefers-color-scheme: light` inside `.signin-exclusive-fill`.
+- Bare NVIDIA and huggingface.co lines. fixed-in-sha pending-loop11. Those lines become "Getting the speech model ready."
+- 401/403/500, saved-role overwrite, and length-cap mutants. fixed-in-sha pending-loop11. An empty role stays empty on those statuses, a typed role is kept for the same account, and the 128 cap still holds.
 
-## Devin leftovers
+## Low
 
-- Skip stays on. already-closed-with-evidence. It is the merge blocker. SSO-1 still fails.
-- Sign-in cancel does not call `addEventListener` on the stub window. already-closed-with-evidence.
-- Biome 2.3.10 formatted the files this loop edited. `tokens.css` was left alone because Biome's CSS parser rejects `@theme`. App.tsx was not reformatted, so the coach rebase stays additive.
+- HTML entities such as `VP &amp; Head`. fixed-in-sha pending-loop11. `plainProfileText` decodes them before storing the raw title.
+- Close had no visible focus ring on the sign-in wall. fixed-in-sha pending-loop11. The button uses `focus-ring`.
+
+`ALLOW_TEMP_SSO_SKIP` stays true. The release blocker and sweep B SSO-1 stay red.

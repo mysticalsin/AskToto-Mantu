@@ -1080,7 +1080,7 @@ export function OnboardingExperience({
         onPointerDown={music.start}
       >
         {shouldMountKineticGrid(scene) && <KineticGrid />}
-        {ALLOW_TEMP_SSO_SKIP ? <OnboardingClose bindEscape={false} onClose={() => void onDone({ recordingConsent: false, destination: 'answer' })} /> : null}
+        {ALLOW_TEMP_SSO_SKIP ? <OnboardingClose bindEscape={false} onClose={() => { if (typeof window !== 'undefined') void window.toto?.hide?.() }} /> : null}
         <button
           type="button"
           className="onboard-mute no-drag focus-ring"
