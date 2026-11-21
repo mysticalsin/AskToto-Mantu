@@ -1099,10 +1099,7 @@ export class SpeechSessionDurableObject {
     for (const socket of this.sockets(attachment.streamId)) closeSocket(socket)
   }
 
-  /**
-   * Confirms a stream closed. A confirmation D1 refuses is queued in storage and retried by the alarm: no other
-   * path ever sets close_confirmed_at, and an unconfirmed attempted stream holds a tenant concurrency slot.
-   */
+  /** Queues a close D1 refused. The alarm retries it; nothing else sets close_confirmed_at. */
   private async persistClose(
     streamId: string,
     closedAt: number,
@@ -1124,7 +1121,7 @@ export class SpeechSessionDurableObject {
     return false
   }
 
-  /** Retries due pending close confirmations; returns when the next one is due (Infinity when none remain). */
+  /** Retries due pending closes. A close queued during the D1 await still arms the next alarm. */
   private async retryPendingCloses(): Promise<number> {
     let pending: Map<string, PendingClose> | undefined
     try {
@@ -1141,25 +1138,16 @@ export class SpeechSessionDurableObject {
         nextAt = Math.min(nextAt, entry.nextAttemptAt)
         continue
       }
-      const confirmed = await confirmSpeechStreamClosed(
-        this.env.DB,
-        streamId,
-        entry.closedAt,
-        entry.reason,
-        entry.counters
-      )
+      const confirmed = await confirmSpeechStreamClosed(this.env.DB, streamId, entry.closedAt, entry.reason, entry.counters)
       try {
-        // D1 was awaited: re-read so an entry persistClose replaced meanwhile is never dropped or overwritten.
+        // Re-read after D1 so a row persistClose replaced is not dropped or overwritten.
         const current = await this.state.storage.get<PendingClose>(key)
         if (!current) continue
-        if (JSON.stringify(current) !== JSON.stringify(entry)) {
-          nextAt = Math.min(nextAt, current.nextAttemptAt)
-        } else if (confirmed) {
+        if (JSON.stringify(current) !== JSON.stringify(entry)) nextAt = Math.min(nextAt, current.nextAttemptAt)
+        else if (confirmed) await this.state.storage.delete?.(key)
+        else if (entry.attempts + 1 >= PENDING_CLOSE_MAX_ATTEMPTS) {
           await this.state.storage.delete?.(key)
-        } else if (entry.attempts + 1 >= PENDING_CLOSE_MAX_ATTEMPTS) {
-          await this.state.storage.delete?.(key)
-          const attempts = entry.attempts + 1
-          console.warn(JSON.stringify({ t: 'speech-close-confirm', ok: false, streamId, attempts, gaveUp: true }))
+          console.warn(JSON.stringify({ t: 'speech-close-confirm', ok: false, streamId, attempts: entry.attempts + 1, gaveUp: true }))
         } else {
           const retry = { ...entry, attempts: entry.attempts + 1, nextAttemptAt: now + PENDING_CLOSE_RETRY_MS }
           await this.state.storage.put(key, retry)
@@ -1168,6 +1156,13 @@ export class SpeechSessionDurableObject {
       } catch {
         nextAt = Math.min(nextAt, Date.now() + PENDING_CLOSE_RETRY_MS)
       }
+    }
+    // The snapshot missed a close queued while D1 was in flight. Arm for whatever is stored now.
+    try {
+      const queued = await this.state.storage.list?.<PendingClose>({ prefix: PENDING_CLOSE_PREFIX })
+      if (queued) for (const entry of queued.values()) nextAt = Math.min(nextAt, entry.nextAttemptAt)
+    } catch {
+      nextAt = Math.min(nextAt, Date.now() + PENDING_CLOSE_RETRY_MS)
     }
     return nextAt
   }

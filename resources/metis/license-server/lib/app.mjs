@@ -17,7 +17,7 @@ import { licenseEventView } from './webhooks.mjs'
 import { toCsv } from './csv.mjs'
 import { signLease } from './lease.mjs'
 import { resolveLicenseGateConfig } from './license-gate.mjs'
-import { decideAdminAccess, makeAdminLockout } from './admin-gate.mjs'
+import { decideAdminAccess, isEmptySessionProbe, makeAdminLockout } from './admin-gate.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -424,7 +424,7 @@ export function createApp(store, auditLog, options = {}) {
         disabledBody,
         ip,
         lockout: adminLockout,
-        tokenOk: isValidAdminToken(req)
+        tokenOk: isValidAdminToken(req), emptyProbe: isEmptySessionProbe(req)
       })
     }
   }

@@ -24,9 +24,10 @@ import { checkEgressUrl, isBlockedHostname, isIpLiteral, normalizeHost } from '.
 export interface ProbeDeps {
   fetch: typeof globalThis.fetch
   /**
-   * Node-only pin. When set, the probe resolves and connects to that address.
-   * If the fetch URL host is not the classified address, the probe refuses
-   * instead of fetching the name. Workers omit this: fetch would re-resolve.
+   * Optional DNS pin. The pin is dormant: production callers do not pass
+   * `resolve`, and it must not be wired. Workers re-resolve at connect time.
+   * Tests may set it. When the pin cannot be applied, the probe refuses
+   * instead of fetching the name.
    */
   resolve?: (hostname: string) => Promise<readonly string[]>
 }
@@ -57,7 +58,7 @@ const MCP_PROTOCOL_VERSION = '2025-06-18'
 const MCP_PROTOCOL_VERSION_FALLBACK = '2025-03-26'
 const WRITE_NAME_RE = /^(create|update|delete|remove|send|post|write|set|add|push|archive|move|assign|close|merge)/i
 
-// Lexical half of the SSRF guard. DNS resolution lives in `./egress` and runs before any fetch.
+// Lexical host check only. The DNS pin is dormant and must not be wired; see `ProbeDeps.resolve`.
 
 export function isUnsafeProbeHost(hostname: string): boolean {
   return isBlockedHostname(hostname)
