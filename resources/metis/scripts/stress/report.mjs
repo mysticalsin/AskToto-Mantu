@@ -51,12 +51,59 @@ export function writeChecksums(dir) {
   return files
 }
 
+/**
+ * Published status for one case.
+ * measured:false never returns pass. Dry-run is DRY_RUN. Any other unmeasured
+ * or incomplete short soak is NOT_MEASURED. A live block stays blocked.
+ */
+export function publishStatus({
+  measured,
+  dryRun = false,
+  shortSoak = false,
+  evaluatorStatus,
+  blocked = false,
+  infra = false,
+  hardFail = false
+}) {
+  if (infra) return 'infra-error'
+  if (blocked) return 'blocked'
+  if (hardFail) return 'fail'
+  if (measured !== true || dryRun) return dryRun ? 'DRY_RUN' : 'NOT_MEASURED'
+  if (shortSoak) return 'NOT_MEASURED'
+  if (evaluatorStatus === 'pass') return 'pass'
+  if (evaluatorStatus === 'fail') return 'fail'
+  return 'NOT_MEASURED'
+}
+
+export function isMeasuredPass(scenario) {
+  return scenario?.measured === true && scenario?.status === 'pass' && scenario?.m1Complete !== false
+}
+
+export function countMeasuredPasses(scenarios) {
+  return (scenarios || []).filter((scenario) => isMeasuredPass(scenario)).length
+}
+
+export function displayedStatus(scenario) {
+  if (scenario?.measured !== true && (scenario?.status === 'pass' || scenario?.status === 'PASS')) return 'NOT_MEASURED'
+  return scenario?.status
+}
+
+export function assertNoUnmeasuredPass(scenarios) {
+  for (const scenario of scenarios || []) {
+    if (scenario?.measured !== true && (scenario?.status === 'pass' || scenario?.status === 'PASS')) {
+      throw new Error(`refuse to report pass for unmeasured case ${scenario.id || ''}`)
+    }
+  }
+}
+
 export function resultMarkdown(scenario) {
   const metrics = scenario.metrics || {}
+  const status = displayedStatus(scenario)
   const lines = [
-    `# ${scenario.id} ${scenario.status.toUpperCase()}`,
+    `# ${scenario.id} ${label(status)}`,
     '',
     `Mode: ${scenario.measured ? 'live' : 'dry-run (synthetic, not a Metis measurement)'}`,
+    `M1-complete: ${scenario.m1Complete === true ? 'yes' : 'no'}`,
     `Attempts: ${scenario.timings?.attempts ?? 1}`,
     `Elapsed ms: ${scenario.timings?.elapsedMs ?? ''}`,
     `Cap ms: ${scenario.timings?.capMs ?? ''}`,
@@ -83,23 +130,30 @@ export function resultMarkdown(scenario) {
 }
 
 export function summaryMarkdown(report) {
+  const scenarios = report.scenarios || []
+  const measuredPasses = countMeasuredPasses(scenarios.map((scenario) => ({ ...scenario, status: displayedStatus(scenario) })))
   const lines = [
     '# Metis desktop stress summary',
     '',
     report.mode === 'dry-run'
-      ? 'Mode: dry-run. Each result is a harness self-check on synthetic samples. It is not a measurement of a built Metis app.'
-      : 'Mode: live. Figures come from the launched app under test.',
+      ? 'Mode: dry-run. Rows are DRY_RUN. They are not measurements and they are not passes.'
+      : 'Mode: live. Only a measured pass is counted below.',
     '',
+    report.shortSoak
+      ? `Soak: short-soak ${report.shortSoak.ms} ms. M1-complete: no. This is not the 2 h 15 min case.`
+      : 'Soak: full case caps. M1-complete only when a live M1 pass is measured.',
+    '',
+    `Measured passes: ${measuredPasses}`,
     `Source commit: ${report.sourceCommit}`,
     `Prerequisite: ${report.prerequisite}`,
     '',
     '| case | head | result | peak RSS | RSS growth | handle delta | leaks | p95 | idle CPU |',
     '| --- | --- | --- | --- | --- | --- | --- | --- | --- |'
   ]
-  for (const scenario of report.scenarios) {
+  for (const scenario of scenarios) {
     const metrics = scenario.metrics || {}
     lines.push(
-      `| ${scenario.id} | ${report.head} | ${label(scenario.status)} | ${show(metrics.peakRssBytes)} | ${show(metrics.rssGrowth)} | ${show(metrics.handleDelta)} | ${show(metrics.leaks)} | ${show(metrics.p95Ms)} | ${show(metrics.idleCpuPercent)} |`
+      `| ${scenario.id} | ${report.head} | ${label(displayedStatus(scenario))} | ${show(metrics.peakRssBytes)} | ${show(metrics.rssGrowth)} | ${show(metrics.handleDelta)} | ${show(metrics.leaks)} | ${show(metrics.p95Ms)} | ${show(metrics.idleCpuPercent)} |`
     )
   }
   lines.push('')
@@ -121,6 +175,7 @@ function label(status) {
   if (status === 'fail') return 'FAIL'
   if (status === 'blocked') return 'BLOCKED'
   if (status === 'infra-error') return 'INFRA-ERROR'
+  if (status === 'DRY_RUN' || status === 'NOT_MEASURED') return status
   return status
 }
 
@@ -131,6 +186,7 @@ function show(value) {
 }
 
 export function writeReport(outDir, report) {
+  assertNoUnmeasuredPass(report.scenarios)
   ensureDir(outDir)
   writeText(join(outDir, 'results.json'), `${JSON.stringify(report, null, 2)}\n`)
   writeText(join(outDir, 'SUMMARY.md'), summaryMarkdown(report))
@@ -146,6 +202,8 @@ export function writeReport(outDir, report) {
       `appKind: ${report.app.kind ?? ''}`,
       `executableSha256: ${report.app.executableSha256 ?? ''}`,
       `mode: ${report.mode}`,
+      `shortSoak: ${report.shortSoak ? report.shortSoak.label : 'no'}`,
+      `m1Complete: ${report.shortSoak ? 'no' : 'only a measured live M1 pass'}`,
       ''
     ].join('\n')
   )

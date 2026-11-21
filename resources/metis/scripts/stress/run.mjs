@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { CASES, CASE_ORDER, evaluateCase, isM1Idle, silenceWav, synthesizeCase, syntheticSegments } from './evaluate.mjs'
+import { CASES, CASE_ORDER, evaluateCase, isM1Idle, silenceWav, synthesizeCase, synthesizeM1, syntheticSegments } from './evaluate.mjs'
 import {
   assertFreeBytes,
   assertNoOtherMetisInstances,
@@ -40,12 +40,13 @@ import {
 } from './launch.mjs'
 import { connectCdp, pageProbeExpression, readHeap, saveDraftExpression } from './cdp.mjs'
 import { OwnedSet, signalOwned } from './guards.mjs'
-import { writeCaseDir, writeReport } from './report.mjs'
+import { publishStatus, writeCaseDir, writeReport } from './report.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO_METIS = join(HERE, '..', '..')
 export const PACK_SHA256 = 'b025a90570b4bea41f5e8709b8adcb57fef23c118219e4ad5d037527ee7e2865'
 export const PREREQUISITE = '514c24b9709f603daed313ab0f88ca4288e068b9'
+export const SHORT_SOAK_DEFAULT_MS = 10 * 60 * 1000
 
 const HELP = `Metis desktop stress harness
 
@@ -57,10 +58,11 @@ Options:
   --app <Metis.app>     Packaged app. Refuses /Applications, ~/Developer/Metis* and ~/dev/*
   --unpacked [root]     electron-vite build. Defaults to resources/metis
   --port <9461|9462>    Remote debugging port. Default 9461. 9334, 9341-9342 and 9351-9354 are refused
-  --case M1,M2          Cases to run. Default M1 through M8. M8 is sampled during M1
+  --cases M1            Cases to run. Default M1 through M8. M8 is sampled during M1
+  --short-soak [10m]    Bounded smoke. Default 10 minutes. Not M1-complete
   --out <dir>           Evidence directory. Default: a new directory under the temp dir
   --seed <text>         Fixture seed. Default metis-stress-v1
-  --dry-run             Do not launch an app. Works on Linux
+  --dry-run             Do not launch an app. Works on Linux. Results are DRY_RUN, not passes
   --help
 `
 
@@ -73,7 +75,8 @@ export function parseArgs(argv) {
     unpacked: null,
     out: null,
     cases: [...CASE_ORDER],
-    seed: 'metis-stress-v1'
+    seed: 'metis-stress-v1',
+    shortSoakMs: null
   }
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
@@ -97,12 +100,17 @@ export function parseArgs(argv) {
     } else if (arg === '--seed') {
       options.seed = required(next, '--seed')
       index += 1
-    } else if (arg === '--case') {
-      options.cases = required(next, '--case')
+    } else if (arg === '--cases' || arg === '--case') {
+      options.cases = required(next, arg)
         .split(',')
         .map((item) => item.trim())
         .filter(Boolean)
       index += 1
+    } else if (arg === '--short-soak') {
+      if (next && !next.startsWith('--')) {
+        options.shortSoakMs = parseDuration(next)
+        index += 1
+      } else options.shortSoakMs = SHORT_SOAK_DEFAULT_MS
     } else throw stressError('STRESS_USAGE', `unknown argument ${arg}`)
   }
   for (const id of options.cases) {
@@ -114,6 +122,22 @@ export function parseArgs(argv) {
 function required(value, flag) {
   if (!value || value.startsWith('--')) throw stressError('STRESS_USAGE', `${flag} needs a value`)
   return value
+}
+
+export function parseDuration(value) {
+  const match = String(value).trim().match(/^(\d+)(ms|s|m)?$/)
+  if (!match) throw stressError('STRESS_USAGE', `duration ${value} is not Nm, Ns, or milliseconds`)
+  const count = Number(match[1])
+  const unit = match[2] || 'ms'
+  const ms = unit === 'm' ? count * 60 * 1000 : unit === 's' ? count * 1000 : count
+  if (!Number.isSafeInteger(ms) || ms <= 0) throw stressError('STRESS_USAGE', `duration ${value} is not a positive length`)
+  return ms
+}
+
+export function wallFor(id, options) {
+  const full = id === 'M8' ? CASES.M1.wallMs : CASES[id].wallMs
+  if (!options?.shortSoakMs) return full
+  return Math.min(full, options.shortSoakMs)
 }
 
 function sourceCommit() {
@@ -178,18 +202,30 @@ export async function runDry(options, deps = {}) {
   if (needed.has('M8')) needed.add('M1')
   for (const id of CASE_ORDER) {
     if (!needed.has(id)) continue
-    const capMs = id === 'M8' ? CASES.M1.wallMs : CASES[id].wallMs
+    const capMs = wallFor(id, options)
     const started = Date.now()
     const outcome = await runWithForgeTimeout(
       () => {
-        const observation = id === 'M1' || id === 'M8' ? shared.M1 || (shared.M1 = synthesizeCase('M1', options.seed)) : synthesizeCase(id, options.seed, shared)
-        if (id === 'M8') return { observation: synthesizeCase('M8', options.seed, shared), evaluation: evaluateCase('M8', synthesizeCase('M8', options.seed, shared)) }
-        const evaluation = evaluateCase(id, observation)
-        return { observation, evaluation }
+        if (id === 'M1' || id === 'M8') {
+          if (!shared.M1) shared.M1 = synthesizeM1(options.seed, { wallMs: wallFor('M1', options) })
+        }
+        if (id === 'M8') {
+          const observation = synthesizeCase('M8', options.seed, shared)
+          return { observation, evaluation: evaluateCase('M8', observation) }
+        }
+        const observation = id === 'M1' ? shared.M1 : synthesizeCase(id, options.seed, shared)
+        return { observation, evaluation: evaluateCase(id, observation) }
       },
       { timeoutMs: deps.dryTimeoutMs || 10_000 }
     )
-    const scenario = scenarioFromOutcome(id, outcome, { started, capMs, commit, measured: false })
+    const scenario = scenarioFromOutcome(id, outcome, {
+      started,
+      capMs,
+      commit,
+      measured: false,
+      dryRun: true,
+      shortSoak: Boolean(options.shortSoakMs)
+    })
     if (order.includes(id)) {
       scenarios.push(scenario)
       const observation = outcome.result?.observation || {}
@@ -208,40 +244,36 @@ export async function runDry(options, deps = {}) {
   return { code: exitCode(scenarios), outDir, report }
 }
 
-function scenarioFromOutcome(id, outcome, { started, capMs, commit, measured }) {
-  const elapsedMs = Date.now() - started
-  if (outcome.outcome === 'infra-error') {
-    return {
-      id,
-      status: 'infra-error',
-      measured,
-      reasons: [outcome.error?.message || 'timeout'],
-      repro: { case: id, seed: null, round: null, timestamp: new Date().toISOString() },
-      metrics: emptyMetrics(),
-      timings: { attempts: outcome.attempt, elapsedMs, capMs, timedOut: true }
-    }
-  }
-  if (outcome.outcome === 'error') {
-    const blocked = outcome.error?.code === 'STRESS_BLOCKED'
-    return {
-      id,
-      status: blocked ? 'blocked' : 'fail',
-      measured,
-      reasons: [outcome.error?.message || 'error'],
-      repro: blocked ? null : { case: id, seed: null, round: null, timestamp: new Date().toISOString() },
-      metrics: emptyMetrics(),
-      timings: { attempts: outcome.attempt, elapsedMs, capMs, timedOut: false }
-    }
-  }
-  const evaluation = outcome.result.evaluation
+function scenarioFromOutcome(id, outcome, ctx) {
+  const elapsedMs = Date.now() - ctx.started
+  const infra = outcome.outcome === 'infra-error'
+  const blocked = outcome.outcome === 'error' && outcome.error?.code === 'STRESS_BLOCKED'
+  const hardFail = outcome.outcome === 'error' && outcome.error?.code === 'STRESS_FAIL'
+  const evaluation = outcome.result?.evaluation
+  const status = publishStatus({
+    measured: ctx.measured,
+    dryRun: ctx.dryRun,
+    shortSoak: ctx.shortSoak,
+    evaluatorStatus: evaluation?.status,
+    blocked,
+    infra,
+    hardFail: hardFail || (outcome.outcome === 'error' && !blocked)
+  })
+  let reasons = evaluation?.reasons ? [...evaluation.reasons] : []
+  if (infra || (outcome.outcome === 'error' && !evaluation)) reasons = [outcome.error?.message || 'error']
+  if (status === 'DRY_RUN') reasons = ['dry-run, not a measurement', ...reasons]
+  if (status === 'NOT_MEASURED') reasons = ['not measured', ...(ctx.shortSoak ? ['short soak, not M1-complete'] : []), ...reasons]
+  const m1Complete = (id === 'M1' || id === 'M8') && ctx.measured === true && !ctx.shortSoak && status === 'pass'
   return {
     id,
-    status: evaluation.status,
-    measured,
-    reasons: evaluation.reasons,
-    repro: evaluation.repro,
-    metrics: { ...evaluation.metrics, head: commit.slice(0, 12) },
-    timings: { attempts: outcome.attempt, elapsedMs, capMs, timedOut: false }
+    status,
+    measured: ctx.measured === true,
+    m1Complete,
+    shortSoak: Boolean(ctx.shortSoak),
+    reasons,
+    repro: status === 'fail' ? evaluation?.repro || { case: id, seed: null, round: null, timestamp: new Date().toISOString() } : null,
+    metrics: evaluation?.metrics ? { ...evaluation.metrics, head: ctx.commit.slice(0, 12) } : emptyMetrics(),
+    timings: { attempts: outcome.attempt, elapsedMs, capMs: ctx.capMs, timedOut: infra }
   }
 }
 
@@ -260,6 +292,7 @@ function buildReport({ options, scenarios, commit, mode, app = {} }) {
     packSha256: PACK_SHA256,
     seed: options.seed,
     port: resolvePort(options.port),
+    shortSoak: options.shortSoakMs ? { ms: options.shortSoakMs, m1Complete: false, label: 'short-soak, not M1-complete' } : null,
     app: {
       kind: app.kind || null,
       path: app.path || null,
@@ -305,23 +338,53 @@ export async function runLive(options, deps = {}) {
   for (const id of CASE_ORDER) {
     if (!runIds.includes(id) && !(id === 'M1' && order.includes('M8'))) continue
     if (!order.includes(id) && id !== 'M1') continue
-    const capMs = CASES[id].wallMs
+    const capMs = wallFor(id, options)
     const started = Date.now()
     const outcome = await runWithForgeTimeout(
-      ({ signal, attempt }) => liveCase({ id, options, target, home, outDir, attempt, signal, parentEnv: deps.env || process.env }),
+      ({ signal, attempt }) =>
+        liveCase({
+          id,
+          options,
+          target,
+          home,
+          outDir,
+          attempt,
+          signal,
+          wallMs: capMs,
+          parentEnv: deps.env || process.env
+        }),
       { timeoutMs: capMs + 30_000 }
     )
     if (id === 'M1' && outcome.result?.observation) m1Observation = outcome.result.observation
     if (!order.includes(id)) continue
-    scenarios.push(scenarioFromOutcome(id, outcome, { started, capMs, commit, measured: true }))
+    scenarios.push(
+      scenarioFromOutcome(id, outcome, {
+        started,
+        capMs,
+        commit,
+        measured: true,
+        dryRun: false,
+        shortSoak: Boolean(options.shortSoakMs)
+      })
+    )
   }
   if (order.includes('M8')) {
     const started = Date.now()
+    const capMs = wallFor('M8', options)
     const observation = m1Observation ? liveM8(m1Observation) : null
     const outcome = observation
       ? { outcome: 'completed', attempt: 1, result: { observation, evaluation: evaluateCase('M8', observation) } }
       : { outcome: 'error', attempt: 1, error: stressError('STRESS_BLOCKED', 'M8 is sampled during M1, and M1 did not produce samples') }
-    scenarios.push(scenarioFromOutcome('M8', outcome, { started, capMs: CASES.M1.wallMs, commit, measured: true }))
+    scenarios.push(
+      scenarioFromOutcome('M8', outcome, {
+        started,
+        capMs,
+        commit,
+        measured: true,
+        dryRun: false,
+        shortSoak: Boolean(options.shortSoakMs)
+      })
+    )
   }
   const ordered = selectOrder(options.cases).map((id) => scenarios.find((scenario) => scenario.id === id)).filter(Boolean)
   const report = buildReport({
@@ -351,7 +414,7 @@ function liveM8(observation) {
   }
 }
 
-async function liveCase({ id, options, target, home, outDir, signal, parentEnv }) {
+async function liveCase({ id, options, target, home, outDir, signal, parentEnv, wallMs }) {
   const profile = createIsolatedProfile(tmpdir())
   const owned = new OwnedSet()
   const wavPath = join(outDir, 'fixtures', 'synthetic.wav')
@@ -389,7 +452,7 @@ async function liveCase({ id, options, target, home, outDir, signal, parentEnv }
       const probe = await session.send('Runtime.evaluate', { expression: pageProbeExpression(), returnByValue: true })
       const page = probe?.result?.value || {}
       if (page.osPermission) throw stressError('STRESS_BLOCKED', 'an OS permission prompt is visible; the case is blocked and was not granted')
-      await driveCase(id, { session, page, options, signal, samples, handles, heap, leaks, pid: child.pid, profile })
+      await driveCase(id, { session, page, options, signal, samples, handles, heap, leaks, pid: child.pid, profile, wallMs })
       if (energyChild?.pid) {
         try {
           const sampler = lookupProcess(energyChild.pid)
@@ -429,7 +492,7 @@ async function liveCase({ id, options, target, home, outDir, signal, parentEnv }
         reasons: evaluation.reasons,
         repro: evaluation.repro,
         metrics: evaluation.metrics,
-        timings: { attempts: 1, elapsedMs: 0, capMs: CASES[id].wallMs, timedOut: false }
+        timings: { attempts: 1, elapsedMs: 0, capMs: wallMs, timedOut: false }
       }, {
         ...caseExtras(id, observation),
         footprint: toolText('footprint', [String(child.pid)]),
@@ -462,7 +525,7 @@ async function importShot(session) {
 
 async function driveCase(id, ctx) {
   const spec = CASES[id]
-  const deadline = Date.now() + spec.wallMs
+  const deadline = Date.now() + (ctx.wallMs || spec.wallMs)
   if (id === 'M1') {
     const started = Date.now()
     ctx.leaks.t0 = parseLeakCount(toolText('leaks', [String(ctx.pid)]))

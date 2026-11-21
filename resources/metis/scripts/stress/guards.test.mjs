@@ -30,7 +30,15 @@ import {
 } from './guards.mjs'
 import { buildChildEnv, launchArgs, parseTopSample } from './launch.mjs'
 import { assertExpressionSafe, clickLabelExpression, pageProbeExpression, saveDraftExpression } from './cdp.mjs'
-import { main } from './run.mjs'
+import { SHORT_SOAK_DEFAULT_MS, main, parseArgs, wallFor } from './run.mjs'
+import { CASES } from './evaluate.mjs'
+import {
+  assertNoUnmeasuredPass,
+  countMeasuredPasses,
+  publishStatus,
+  summaryMarkdown,
+  writeReport
+} from './report.mjs'
 
 const HOME = '/Users/tony'
 
@@ -256,8 +264,12 @@ test('dry-run writes results for M1 through M8 without launching', async () => {
     assert.equal(report.mode, 'dry-run')
     assert.equal(report.measured, false)
     assert.deepEqual(report.scenarios.map((scenario) => scenario.id), ['M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8'])
-    assert.equal(report.scenarios.every((scenario) => scenario.status === 'pass'), true)
-    assert.equal(readFileSync(join(out, 'SUMMARY.md'), 'utf8').includes('not a measurement'), true)
+    assert.equal(report.scenarios.every((scenario) => scenario.status === 'DRY_RUN'), true)
+    assert.equal(report.scenarios.some((scenario) => scenario.status === 'pass'), false)
+    assert.equal(countMeasuredPasses(report.scenarios), 0)
+    const summary = readFileSync(join(out, 'SUMMARY.md'), 'utf8')
+    assert.equal(summary.includes('Measured passes: 0'), true)
+    assert.equal(summary.includes('| PASS |'), false)
     assert.equal(readFileSync(join(out, 'M1', 'screenshots', 'not-captured.txt'), 'utf8').includes('no CDP'), true)
   } finally {
     rmSync(out, { recursive: true, force: true })
@@ -277,4 +289,73 @@ test('the CLI refuses a reserved port and a forbidden app path before launch', a
   assert.equal(pathCode, 2)
   const diskCode = await main(['--dry-run', '--out', join(tmpdir(), 'unused-disk')], { freeBytes: 1024, log() {} })
   assert.equal(diskCode, 2)
+})
+
+test('a measured:false case cannot produce pass', () => {
+  assert.notEqual(publishStatus({ measured: false, dryRun: true, evaluatorStatus: 'pass' }), 'pass')
+  assert.equal(publishStatus({ measured: false, dryRun: true, evaluatorStatus: 'pass' }), 'DRY_RUN')
+  assert.equal(publishStatus({ measured: false, dryRun: false, evaluatorStatus: 'pass' }), 'NOT_MEASURED')
+  assert.equal(publishStatus({ measured: false, dryRun: true, evaluatorStatus: 'fail' }), 'DRY_RUN')
+  assert.equal(publishStatus({ measured: true, blocked: true, evaluatorStatus: 'pass' }), 'blocked')
+  assert.equal(publishStatus({ measured: true, shortSoak: true, evaluatorStatus: 'pass' }), 'NOT_MEASURED')
+  assert.equal(publishStatus({ measured: true, evaluatorStatus: 'pass' }), 'pass')
+  assert.throws(() => assertNoUnmeasuredPass([{ id: 'M1', measured: false, status: 'pass' }]), /cannot be pass|unmeasured/)
+  assert.equal(countMeasuredPasses([{ id: 'M1', measured: false, status: 'pass', m1Complete: false }]), 0)
+  const summary = summaryMarkdown({
+    mode: 'dry-run',
+    sourceCommit: 'abc',
+    head: 'abc',
+    prerequisite: 'def',
+    scenarios: [{ id: 'M1', status: 'pass', measured: false, metrics: {} }]
+  })
+  assert.equal(summary.includes('| PASS |'), false)
+  assert.equal(summary.includes('NOT_MEASURED'), true)
+  assert.equal(summary.includes('Measured passes: 0'), true)
+  const out = mkdtempSync(join(tmpdir(), 'metis-stress-refuse-'))
+  try {
+    assert.throws(
+      () =>
+        writeReport(out, {
+          sourceCommit: 'abc',
+          head: 'abc',
+          prerequisite: 'def',
+          packSha256: 'abc',
+          mode: 'dry-run',
+          app: {},
+          scenarios: [{ id: 'M1', status: 'pass', measured: false, metrics: {}, reasons: [], timings: {} }]
+        }),
+      /unmeasured/
+    )
+  } finally {
+    rmSync(out, { recursive: true, force: true })
+  }
+})
+
+test('--cases runs one case and --short-soak is not M1-complete', async () => {
+  const parsed = parseArgs(['--cases', 'M1', '--short-soak', '10m'])
+  assert.deepEqual(parsed.cases, ['M1'])
+  assert.equal(parsed.shortSoakMs, SHORT_SOAK_DEFAULT_MS)
+  assert.equal(wallFor('M1', parsed), 10 * 60 * 1000)
+  assert.ok(wallFor('M1', parsed) < CASES.M1.wallMs)
+  assert.equal(parseArgs(['--short-soak']).shortSoakMs, 10 * 60 * 1000)
+  const out = mkdtempSync(join(tmpdir(), 'metis-stress-short-'))
+  try {
+    const code = await main(['--dry-run', '--cases', 'M1', '--short-soak', '--out', out], { freeBytes: 8 * GIBIBYTE, log() {} })
+    assert.equal(code, 0)
+    const { readFileSync } = await import('node:fs')
+    const report = JSON.parse(readFileSync(join(out, 'results.json'), 'utf8'))
+    assert.deepEqual(report.scenarios.map((scenario) => scenario.id), ['M1'])
+    assert.equal(report.scenarios[0].status, 'DRY_RUN')
+    assert.equal(report.scenarios[0].measured, false)
+    assert.equal(report.scenarios[0].m1Complete, false)
+    assert.equal(report.scenarios[0].status === 'pass', false)
+    assert.equal(report.shortSoak.m1Complete, false)
+    assert.equal(report.shortSoak.ms, 10 * 60 * 1000)
+    const summary = readFileSync(join(out, 'SUMMARY.md'), 'utf8')
+    assert.equal(summary.includes('not M1-complete') || summary.includes('M1-complete: no'), true)
+    assert.equal(summary.includes('Measured passes: 0'), true)
+    assert.equal(countMeasuredPasses(report.scenarios), 0)
+  } finally {
+    rmSync(out, { recursive: true, force: true })
+  }
 })

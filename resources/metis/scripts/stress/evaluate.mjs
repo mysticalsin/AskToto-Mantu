@@ -161,14 +161,14 @@ export function isM1Idle(tMs, spec = CASES.M1) {
   return (tMs - spec.warmupMs) % (10 * 60 * 1000) < 60 * 1000
 }
 
-export function synthesizeM1(seed = 1) {
-  const spec = CASES.M1
+export function synthesizeM1(seed = 1, overrides = {}) {
+  const spec = { ...CASES.M1, ...overrides }
   const samples = []
   const handles = []
   let index = 0
   for (let tMs = 0; tMs <= spec.wallMs; tMs += spec.sampleMs) {
     const warmed = tMs >= spec.warmupMs
-    const warmSpan = spec.wallMs - spec.warmupMs
+    const warmSpan = Math.max(spec.sampleMs, spec.wallMs - spec.warmupMs)
     const warmFraction = warmed ? (tMs - spec.warmupMs) / warmSpan : 0
     const rssBytes = Math.round(400 * 1024 * 1024 * (warmed ? 1.1 * (1 + 0.04 * warmFraction) : 1 + 0.1 * (tMs / spec.warmupMs)))
     const handle = 100 + (index % 5 === 0 ? 4 : index % 2 === 0 ? 1 : 3)
