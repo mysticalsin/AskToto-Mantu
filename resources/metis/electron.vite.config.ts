@@ -71,7 +71,9 @@ export default defineConfig({
           // main — the whole point is that transformers/onnxruntime-node load ONLY in the child.
           'whisper-asr-host': resolve(__dirname, 'src/main/whisper-asr-host.ts'),
           // Large bounded meeting speech codec/AES work runs in this dedicated worker thread.
-          'meeting-speech-worker': resolve(__dirname, 'src/main/meeting-speech-worker.ts')
+          'meeting-speech-worker': resolve(__dirname, 'src/main/meeting-speech-worker.ts'),
+          // Whole-recording import VAD. The main process only transfers 12s slabs.
+          'vad-import-worker': resolve(__dirname, 'src/main/vad-import-worker.ts')
         }
       }
     },
