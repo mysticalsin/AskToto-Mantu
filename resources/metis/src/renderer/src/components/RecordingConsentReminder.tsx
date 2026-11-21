@@ -1,6 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Mic, X } from 'lucide-react'
-import { AUTO_DISMISS_MS, shouldShowConsentReminder } from '../lib/consent'
+import {
+  AUTO_DISMISS_MS,
+  PRE_CAPTURE_CONSENT_BODY,
+  PRE_CAPTURE_CONSENT_TITLE,
+  shouldShowConsentReminder
+} from '../lib/consent'
 
 export interface RecordingConsentReminderProps {
   listening: boolean
@@ -8,7 +13,14 @@ export interface RecordingConsentReminderProps {
   requested?: boolean
   lastReminderAt: number
   requireIndicator: boolean
-  onAck: () => void
+  /** Explicit yes. This is the only control that may start capture. */
+  onAcknowledge: () => void
+  /** Explicit no. Aborts the pending start. */
+  onDecline: () => void
+  /** Leave the pending start without recording. */
+  onCancel: () => void
+  /** Hide a reminder that is already showing during capture. Does not start capture. */
+  onReminderSeen?: () => void
   /** Reports whether the banner is currently on-screen, so the parent can size the window to fit it
    *  only while it is actually visible (it auto-dismisses, or stays for the whole session). */
   onOpenChange?: (open: boolean) => void
@@ -19,14 +31,18 @@ export function RecordingConsentReminder({
   requested = false,
   lastReminderAt,
   requireIndicator,
-  onAck,
+  onAcknowledge,
+  onDecline,
+  onCancel,
+  onReminderSeen,
   onOpenChange
 }: RecordingConsentReminderProps): JSX.Element | null {
   const [open, setOpen] = useState(false)
-  const ackRef = useRef(onAck)
-  ackRef.current = onAck
+  const seenRef = useRef(onReminderSeen)
+  seenRef.current = onReminderSeen
   const openChangeRef = useRef(onOpenChange)
   openChangeRef.current = onOpenChange
+  const preCapture = requested && !listening
   // Mirror the banner's visibility up to the parent whenever it flips (drives the minimized-pill widen).
   // useLayoutEffect (not useEffect) so the parent's width state updates before paint, avoiding a
   // squeeze-then-snap flicker when the banner appears while minimized to the control pill.
@@ -39,20 +55,25 @@ export function RecordingConsentReminder({
       setOpen(false)
       return
     }
+    // Before capture the banner stays until Acknowledge, Decline, or Cancel. The timer must not
+    // start recording, and it must not run at all while the start is still waiting.
+    if (preCapture) {
+      setOpen(true)
+      return
+    }
     if (shouldShowConsentReminder(Date.now(), lastReminderAt, requireIndicator)) {
       setOpen(true)
       // In "require indicator" mode the banner is meant to stay up for the whole session. Do NOT arm the
-      // auto-dismiss/onAck timer: onAck patches lastReminderAt, which re-runs this effect and re-arms the
-      // timer — an unbounded settings-write loop (~every 6s) that also re-registers global shortcuts.
-      // Before capture, require-indicator still waits for an explicit acknowledgement.
+      // auto-dismiss timer: hiding it would patch lastReminderAt, which re-runs this effect and re-arms
+      // the timer, an unbounded settings-write loop (~every 6s) that also re-registers global shortcuts.
       if (requireIndicator && listening) return
       const t = setTimeout(() => {
         setOpen(false)
-        ackRef.current()
+        seenRef.current?.()
       }, AUTO_DISMISS_MS)
       return () => clearTimeout(t)
     }
-  }, [listening, requested, lastReminderAt, requireIndicator])
+  }, [listening, requested, preCapture, lastReminderAt, requireIndicator])
 
   if (!open) return null
 
@@ -68,26 +89,65 @@ export function RecordingConsentReminder({
           <Mic size={14} className="text-[var(--color-danger)]" />
         </div>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[13px] font-medium text-[color:var(--color-ink)]">Métis is listening</div>
+          <div className="truncate text-[13px] font-medium text-[color:var(--color-ink)]">
+            {preCapture ? PRE_CAPTURE_CONSENT_TITLE : 'Métis is listening'}
+          </div>
           <div className="text-[11px] leading-snug text-[color:var(--color-ink-2)]">
-            You’re recording other participants. Make sure everyone has consented.
+            {preCapture
+              ? PRE_CAPTURE_CONSENT_BODY
+              : 'You’re recording other participants. Make sure everyone has consented.'}
           </div>
         </div>
-        {/* No manual dismiss in require-indicator mode — it must stay visible for the whole session
-            (and a dismiss would patch settings, re-triggering the effect). */}
-        {(!requireIndicator || !listening) && (
-          <button
-            type="button"
-            aria-label="Dismiss"
-            title="Dismiss"
-            onClick={() => {
-              setOpen(false)
-              onAck()
-            }}
-            className="no-drag focus-ring grid h-[30px] w-[30px] shrink-0 place-items-center rounded-full text-[color:var(--color-ink-2)] hover:bg-white/10 hover:text-[color:var(--color-ink)]"
-          >
-            <X size={14} />
-          </button>
+        {preCapture ? (
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false)
+                onAcknowledge()
+              }}
+              className="no-drag focus-ring rounded-full bg-[var(--color-accent)] px-2.5 py-1 text-[11px] text-white"
+            >
+              Acknowledge
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false)
+                onDecline()
+              }}
+              className="no-drag focus-ring rounded-full px-2.5 py-1 text-[11px] text-[color:var(--color-ink)] hover:bg-white/10"
+            >
+              Decline
+            </button>
+            <button
+              type="button"
+              aria-label="Cancel"
+              title="Cancel"
+              onClick={() => {
+                setOpen(false)
+                onCancel()
+              }}
+              className="no-drag focus-ring grid h-[30px] w-[30px] place-items-center rounded-full text-[color:var(--color-ink-2)] hover:bg-white/10 hover:text-[color:var(--color-ink)]"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        ) : (
+          !requireIndicator && (
+            <button
+              type="button"
+              aria-label="Dismiss"
+              title="Dismiss"
+              onClick={() => {
+                setOpen(false)
+                onReminderSeen?.()
+              }}
+              className="no-drag focus-ring grid h-[30px] w-[30px] shrink-0 place-items-center rounded-full text-[color:var(--color-ink-2)] hover:bg-white/10 hover:text-[color:var(--color-ink)]"
+            >
+              <X size={14} />
+            </button>
+          )
         )}
       </div>
     </div>
