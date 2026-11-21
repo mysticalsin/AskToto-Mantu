@@ -51,14 +51,11 @@ describe('G68 quiet output policy', () => {
     })
   })
 
-  it('treats an unknown share signal as not sharing and still defers a live call', () => {
-    expect(evaluateQuietPolicy(input({ screenShare: { available: false, state: 'unknown' } })).toast).toBe('allow')
-    expect(evaluateQuietPolicy(input({ screenShare: { available: true, state: 'unknown' } })).toast).toBe('allow')
-    expect(
-      evaluateQuietPolicy(input({ inCall: true, screenShare: { available: false, state: 'unknown' } })).toast
-    ).toBe('defer')
-    expect(evaluateQuietPolicy(input({ screenShare: { available: true, state: 'sharing' } })).toast).toBe('defer')
+  it('keeps holding on an unknown share signal and allows only an explicit not-sharing reading', () => {
+    expect(evaluateQuietPolicy(input({ screenShare: { available: false, state: 'unknown' } })).toast).toBe('defer')
+    expect(evaluateQuietPolicy(input({ screenShare: { available: true, state: 'unknown' } })).toast).toBe('defer')
     expect(evaluateQuietPolicy(input({ screenShare: { available: true, state: 'not-sharing' } })).toast).toBe('allow')
+    expect(evaluateQuietPolicy(input({ screenShare: { available: false, state: 'not-sharing' } })).toast).toBe('allow')
   })
 
   it('uses separate text and voice Focus signals', () => {
@@ -119,30 +116,10 @@ describe('G68 quiet output policy', () => {
     expect(ended.state.trigger).toBeNull()
   })
 
-  it('releases a card when the call ends and the only share reading is unknown', () => {
-    const unknown = { available: false, state: 'unknown' as const }
-    expect(screenShareActive(unknown)).toBe(false)
-    expect(screenShareActive({ available: true, state: 'sharing' })).toBe(true)
-    expect(evaluateQuietPolicy(input({ inCall: false, screenShare: unknown })).autoAnswerCard).toBe('allow')
-    expect(evaluateQuietPolicy(input({ inCall: false, screenShare: unknown })).toast).toBe('allow')
-    expect(evaluateQuietPolicy(input({ inCall: true, screenShare: unknown })).autoAnswerCard).toBe('defer')
-    expect(evaluateQuietPolicy(input({ inCall: true, screenShare: { available: true, state: 'sharing' } })).toast).toBe(
-      'defer'
-    )
-    expect(quietCardSignals(input({ inCall: false, screenShare: unknown }))).toEqual({
-      quiet: false,
-      screenSharing: false
-    })
-    expect(quietCardSignals(input({ inCall: false, screenShare: { available: true, state: 'sharing' } }))).toEqual({
-      quiet: true,
-      screenSharing: true
-    })
-  })
-
   it('does not release a held card on quiet-end while a share is known', () => {
     const sharing = { available: true, state: 'sharing' as const }
     expect(screenShareActive(sharing)).toBe(true)
-    expect(screenShareActive({ available: false, state: 'unknown' })).toBe(false)
+    expect(screenShareActive({ available: true, state: 'not-sharing' })).toBe(false)
     const signals = quietCardSignals(input({ inCall: false, screenShare: sharing }))
     expect(signals).toEqual({ quiet: true, screenSharing: true })
     const held = stepDeferral(initialDeferral(), {

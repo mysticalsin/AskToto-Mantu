@@ -78,8 +78,10 @@ function onQuietStart(state: DeferralState, event: { readonly screenSharing: boo
   return { ...state, name: held, quiet: true, screenSharing: event.screenSharing }
 }
 
-/** A meeting ending releases a held question even while a share is known, then forgets the transcript. */
+/** A meeting ending releases a still-deferred question even while a share is known, then forgets the transcript.
+ *  A card already shown is not released again. */
 function onSessionEnd(state: DeferralState): DeferralState {
+  if (state.name === 'shown') return { ...initialDeferral(), listening: state.listening }
   if (isAnswerQuestion(state.trigger) && state.name !== 'idle' && state.name !== 'dropped-by-budget') {
     return { ...state, name: 'released', quiet: false, screenSharing: false, trigger: null }
   }

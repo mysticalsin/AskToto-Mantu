@@ -138,6 +138,15 @@ describe('intervention deferral table', () => {
     expect(shown.state.trigger).toEqual(question('budget'))
   })
 
+  it('session end does not show a card that was already shown', () => {
+    const shown = { ...at('shown'), trigger: question('budget'), screenSharing: true }
+    const ended = stepDeferral(shown, { type: 'session-end' })
+    expect(ended.state.name).not.toBe('released')
+    expect(ended.state.name).not.toBe('shown')
+    expect(ended.state.trigger).toBeNull()
+    expect(ended.admit).not.toBe('run')
+  })
+
   it('session end releases a deferred question while sharing is known, then forgets the transcript', () => {
     const held = stepDeferral(initialDeferral(), {
       type: 'trigger',

@@ -75,8 +75,8 @@ describe('quiet card boundaries', () => {
       ['share off, call on', policyInput({ inCall: true, screenShare: share('not-sharing') }), 'defer'],
       ['share on, call on', policyInput({ inCall: true, screenShare: share('sharing') }), 'defer'],
       ['share off, call off', policyInput({ screenShare: share('not-sharing') }), 'allow'],
-      ['unknown share signal, call off', policyInput({ screenShare: share('unknown', false) }), 'allow'],
-      ['unreadable live share', policyInput({ screenShare: share('unknown') }), 'allow']
+      ['unknown share signal, call off', policyInput({ screenShare: share('unknown', false) }), 'defer'],
+      ['unreadable live share', policyInput({ screenShare: share('unknown') }), 'defer']
     ]
     for (const [name, input, action] of cases) {
       const policy = evaluateQuietPolicy(input)
@@ -222,12 +222,12 @@ describe('quiet card release property', () => {
     expect(ask).toBeNull()
   })
 
-  it('default mode defers a card exactly when a call or a known share is active', () => {
+  it('default mode defers a card when a call is on or the share is not explicitly off', () => {
     for (const inCall of [false, true]) {
       for (const available of [false, true]) {
         for (const state of ['sharing', 'not-sharing', 'unknown'] as const) {
           const policy = evaluateQuietPolicy(policyInput({ inCall, screenShare: { available, state } }))
-          const shareActive = state === 'sharing'
+          const shareActive = state !== 'not-sharing'
           const deferred = inCall || shareActive
           expect(policy.proactiveSuggestion).toBe(deferred ? 'defer' : 'allow')
           expect(policy.autoAnswerCard).toBe(deferred ? 'defer' : 'allow')

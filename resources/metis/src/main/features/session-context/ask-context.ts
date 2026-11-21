@@ -50,7 +50,10 @@ export function applyAskContext(req: AskStart, deps: AskContextDeps, gate: AskCo
   // The deferral machine hands back the queued question only once quiet has released it.
   // A live transcript wins. Consuming either way moves that card to shown so it cannot leak.
   if (req.outputIntent === 'ambient') {
-    const deferred = consumeReleasedTrigger()
+    const deferred = consumeReleasedTrigger({
+      sessionId: handle?.snapshot.scope.sessionId ?? null,
+      ownerId: handle?.snapshot.scope.userId ?? null
+    })
     if (deferred && !transcript.trim()) {
       transcript = redact(deferred.transcript)
       const prompt = req.prompt ?? ''

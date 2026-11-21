@@ -1,7 +1,7 @@
 import type { OwnerSessionRevokeReason } from '@shared/contracts/owner-session'
 import type { InputSessionStopReason } from '@shared/input-session'
 import type { OwnerSessionAuthority } from '../../lifecycle/owner-session-authority'
-import { endDeferredSession } from '../session-context/deferred-quiet-card'
+import { clearDeferredQuietCard, endDeferredSession } from '../session-context/deferred-quiet-card'
 import type { TranscriptRevisionStore } from './transcript-revision-store'
 
 /** Structural subset of Electron WebContents needed to observe renderer resets (keeps electron out of this module). */
@@ -31,6 +31,7 @@ export function bindOwnerRevocationClosure(
 ): () => void {
   return ownerSession.onRevoked((ref, reason) => {
     try {
+      clearDeferredQuietCard()
       store.closeOwnedBy(ref.sessionId, STOP_REASON_FOR_REVOCATION[reason] ?? 'auth-revoked')
     } catch {
       // closure is best effort and never reaches the authority
@@ -58,6 +59,7 @@ export function bindMeetingEndClosure(
 export function bindRendererResetClosure(contents: RendererResetSource, onReset: () => void): void {
   const reset = (): void => {
     try {
+      clearDeferredQuietCard()
       onReset()
     } catch {
       // a reset callback never throws into the emitter
