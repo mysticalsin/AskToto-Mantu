@@ -9,3 +9,11 @@ export function shouldShowConsentReminder(
   if (requireIndicator) return true
   return nowMs - lastReminderAt > REMINDER_TTL_MS
 }
+
+
+// RED-STUB: wrong on purpose. The following fix returns true for every consent reason.
+export function dropsMeetingStartGrant(
+  _reason: 'consent-wait' | 'decline' | 'cancel' | 'dismiss'
+): boolean {
+  return false
+}
