@@ -104,6 +104,7 @@ import {
   captureWaitsForConsent,
   consentAbortsPending,
   consentStartsCapture,
+  dropsMeetingStartGrant,
   nextConsentPhase,
   settingsAtConsentRelease
 } from './lib/consent'
@@ -2125,6 +2126,7 @@ export function App(): JSX.Element {
           startListenRef.current(rescueExisting, acceptedCloudConsent, afterStart)
         }
         setConsentRequested(true)
+        if (dropsMeetingStartGrant('consent-wait')) void window.toto.cancelMeetingStartActivation()
         return
       }
       consentAckRef.current = false
@@ -4136,6 +4138,7 @@ export function App(): JSX.Element {
         operatorGateNotice={operatorGateNotice}
         onDismissOperatorGate={() => setOperatorGateNotice(null)}
         listening={showListeningChrome}
+        startFailed={!listen.listening && !consentRequested && listen.error != null}
         consentRequested={consentRequested}
         lastConsentReminderAt={settings?.lastConsentReminderAt ?? 0}
         requireConsentIndicator={settings?.requireConsentIndicator ?? false}
@@ -4151,17 +4154,20 @@ export function App(): JSX.Element {
         }}
         onDeclineConsent={() => {
           if (!consentAbortsPending(nextConsentPhase('awaitingConsent', 'decline'))) return
+          if (dropsMeetingStartGrant('decline')) void window.toto.cancelMeetingStartActivation()
           consentReleaseRef.current = null
           consentAckRef.current = false
           setConsentRequested(false)
         }}
         onCancelConsent={() => {
           if (!consentAbortsPending(nextConsentPhase('awaitingConsent', 'cancel'))) return
+          if (dropsMeetingStartGrant('cancel')) void window.toto.cancelMeetingStartActivation()
           consentReleaseRef.current = null
           consentAckRef.current = false
           setConsentRequested(false)
         }}
         onConsentReminderSeen={() => {
+          if (dropsMeetingStartGrant('dismiss')) void window.toto.cancelMeetingStartActivation()
           if (consentRequested) return
           void patch({ lastConsentReminderAt: Date.now() })
         }}

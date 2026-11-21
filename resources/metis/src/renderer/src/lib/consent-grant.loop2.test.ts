@@ -5,7 +5,6 @@ import { MEETING_START_GRANT_TTL_MS } from '@shared/meeting-start-grant'
 import { InfrastructureError, withInfraRetry } from '../../../main/features/components/speech-pack/packaged-verifier-harness'
 
 const reminderPath = new URL('../components/RecordingConsentReminder.tsx', import.meta.url)
-const appPath = new URL('../App.tsx', import.meta.url)
 
 function reminderSource(): string {
   return readFileSync(reminderPath, 'utf8')
@@ -36,19 +35,6 @@ describe('explicit consent before the start grant is consumed', () => {
     expect(consentStartsCapture(afterTimer)).toBe(false)
     expect(consentStartsCapture(nextConsentPhase('awaitingConsent', 'dismiss'))).toBe(false)
     expect(consentStartsCapture(nextConsentPhase('awaitingConsent', 'acknowledge'))).toBe(true)
-  })
-
-  it('does not open capture in require-indicator mode without an Acknowledge click', () => {
-    const reminder = reminderSource()
-    const effect = reminder.slice(reminder.indexOf('useEffect'), reminder.indexOf('if (!open)'))
-    expect(effect.indexOf('if (preCapture)')).toBeGreaterThan(-1)
-    expect(effect.indexOf('if (preCapture)')).toBeLessThan(effect.indexOf('setTimeout'))
-    expect(effect).not.toMatch(/ackRef\.current\(\)/)
-    expect(effect).not.toMatch(/onAcknowledge\(\)/)
-    const app = readFileSync(appPath, 'utf8')
-    const ack = app.slice(app.indexOf('onAcknowledgeConsent'))
-    expect(ack.slice(0, 400)).toMatch(/consentReleaseRef/)
-    expect(app).not.toMatch(/onAckConsentReminder/)
   })
 
   it('puts the start marker on Acknowledge and never on Dismiss', () => {

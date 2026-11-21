@@ -48,6 +48,11 @@ export function consentAbortsPending(phase: ConsentPhase): boolean {
   return phase === 'declined' || phase === 'cancelled'
 }
 
+/** The Start click's grant must not survive the consent wait, a decline, a cancel, or a dismiss. */
+export function dropsMeetingStartGrant(reason: 'consent-wait' | 'decline' | 'cancel' | 'dismiss'): boolean {
+  return reason === 'consent-wait' || reason === 'decline' || reason === 'cancel' || reason === 'dismiss'
+}
+
 /** The release uses whatever settings are current, and falls back only when that read is empty. */
 export function settingsAtConsentRelease<T>(readLatest: () => T | null | undefined, captured: T): T {
   const latest = readLatest()
