@@ -3,8 +3,8 @@
  *
  * Only the operator voiceprint is kept across meetings, on this device, sealed, and deletable one
  * person at a time. Everyone else starts fresh each meeting. A voiceprint already on disk is not
- * deleted in bulk. Legacy non-operator prints stay listed for a per-person ask and are never
- * matched. A remote display name that folds to the operator key never writes or merges that print.
+ * deleted in bulk. A legacy print stays listed until someone keeps or deletes it; a kept print
+ * names that person only while Voice memory is on. A remote display name that folds to the operator key never writes or merges that print.
  * Only the local microphone path may write it.
  *
  * Synthetic voices only: an axis index becomes a fixed embedding. No meeting audio.
@@ -24,6 +24,7 @@ vi.mock('./logger', () => ({
 
 const OPERATOR = '__operator__'
 const ID_THRESHOLD = 0.55
+const TEST_SHA = 'c'.repeat(64)
 
 interface StoredProfile {
   name: string
@@ -82,24 +83,51 @@ function makeId(
     }),
     storePath: () => join(dir, 'voiceprints.json'),
     seal: testSeal,
-    canSaveVoiceprints: typeof save === 'function' ? save : () => save
+    ownerVoiceConsented: typeof save === 'function' ? save : () => save,
+    voiceMemoryOn: typeof save === 'function' ? save : () => save,
+    modelSha: async () => TEST_SHA
   })
 }
 
 function seed(dir: string, profiles: StoredProfile[]): void {
-  writeFileSync(join(dir, 'voiceprints.json'), JSON.stringify({ version: 1, profiles }))
+  const legacy = profiles
+    .filter((profile) => profile.name !== OPERATOR)
+    .map((profile, index) => ({
+      id: `legacy-${index + 1}`,
+      label: profile.name,
+      decision: 'pending' as const,
+      centroid: profile.centroid,
+      samples: profile.samples,
+      modelSha: TEST_SHA,
+      dim: profile.centroid.length
+    }))
+  const owner = profiles.find((profile) => profile.name === OPERATOR)
+  const data = {
+    version: 2,
+    owner: owner
+      ? { centroid: owner.centroid, samples: owner.samples, modelSha: TEST_SHA, dim: owner.centroid.length }
+      : null,
+    legacy
+  }
+  writeFileSync(join(dir, 'voiceprints.bin'), testSeal.encrypt(JSON.stringify(data)))
 }
 
 function profilesOnDisk(dir: string): StoredProfile[] {
   const sealed = join(dir, 'voiceprints.bin')
-  const clear = join(dir, 'voiceprints.json')
-  const text = existsSync(sealed)
-    ? testSeal.decrypt(readFileSync(sealed))
-    : existsSync(clear)
-      ? readFileSync(clear, 'utf8')
-      : '{"profiles":[]}'
-  const parsed = JSON.parse(text) as { profiles?: StoredProfile[] }
-  return Array.isArray(parsed.profiles) ? parsed.profiles : []
+  if (!existsSync(sealed)) return []
+  const parsed = JSON.parse(testSeal.decrypt(readFileSync(sealed))) as {
+    owner?: { centroid: number[]; samples: number } | null
+    legacy?: Array<{ label: string; centroid: number[]; samples: number }>
+  }
+  const people = (parsed.legacy ?? []).map((profile) => ({
+    name: profile.label,
+    centroid: profile.centroid,
+    samples: profile.samples
+  }))
+  if (parsed.owner) {
+    people.push({ name: OPERATOR, centroid: parsed.owner.centroid, samples: parsed.owner.samples })
+  }
+  return people
 }
 
 function peopleOnDisk(dir: string): StoredProfile[] {
@@ -144,8 +172,8 @@ const OTHER_NAMES = [
 
 describe("voice memory stores and matches only under Tony's rule", () => {
   it('the reserved operator name in source is the only profile the property allows', () => {
-    const source = readFileSync(join(__dirname, 'speaker-id.ts'), 'utf8')
-    expect(source).toMatch(/const OPERATOR_PROFILE_NAME = '__operator__'/)
+    const source = readFileSync(join(__dirname, 'speaker-voiceprint-store.ts'), 'utf8')
+    expect(source).toMatch(/export const OPERATOR_PROFILE_NAME = '__operator__'/)
   })
 
   it('property: every display name is refused, including the operator key, and profiles already on disk stay', async () => {
@@ -308,7 +336,31 @@ describe("voice memory stores and matches only under Tony's rule", () => {
     expect(id.deleteProfile('Jane Doe')).toBe(false)
   })
 
-  it('legacy non-operator prints stay listed, are never matched, and are not bulk-deleted', async () => {
+  it('a kept legacy print is named while voice memory is on, and stays a cluster label while it is off', async () => {
+    const dir = freshDir()
+    const data = {
+      version: 2,
+      owner: null,
+      legacy: [
+        {
+          id: 'legacy-1',
+          label: 'Jane Doe',
+          decision: 'keep',
+          centroid: voice(2),
+          samples: 4,
+          modelSha: TEST_SHA,
+          dim: 8
+        }
+      ]
+    }
+    writeFileSync(join(dir, 'voiceprints.bin'), testSeal.encrypt(JSON.stringify(data)))
+    const on = makeId(dir, true)
+    expect(await on.labelWindow(windowFor(2))).toMatchObject({ source: 'profile', name: 'Jane Doe' })
+    const off = makeId(dir, false)
+    expect(await off.labelWindow(windowFor(2))).toMatchObject({ source: 'cluster', name: 'Speaker 1' })
+  })
+
+  it('legacy non-operator prints stay listed, are never matched until kept, and are not bulk-deleted', async () => {
     const dir = freshDir()
     seed(dir, [jane(), bob()])
     const id = makeId(dir, true)

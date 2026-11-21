@@ -74,9 +74,7 @@ function build(
   })
   const analyze = createCoachAnalyzeFn({
     getSettings: () => settings(partial),
-    getApiKey: () => 'k',
     getAllowedProviders: () => allowed,
-    providerBaseUrl: () => '',
     operatorFundedProviders: () => funded,
     operatorAskTransport: () => TRANSPORT,
     redactSecrets: (t) => t.replace(/sk-[a-z0-9]+/g, '[redacted]'),
@@ -290,9 +288,7 @@ describe('createCoachAnalyzeFn', () => {
   it('never throws: a provider error is a failed result', async () => {
     const analyze = createCoachAnalyzeFn({
       getSettings: () => settings(),
-      getApiKey: () => 'k',
       getAllowedProviders: () => null,
-      providerBaseUrl: () => '',
       redactSecrets: (t) => t,
       createStream: (() => {
         throw new Error('network')
@@ -321,12 +317,9 @@ describe('createCoachAnalyzeFn', () => {
 })
 
 describe('coachModelReady', () => {
-  const noKey = (): string => ''
   const deps = (partial: Partial<Settings>, over: Partial<CoachCallDeps> = {}): CoachCallDeps => ({
     getSettings: () => settings(partial),
-    getApiKey: noKey,
     getAllowedProviders: () => null,
-    providerBaseUrl: () => '',
     redactSecrets: (t) => t,
     createStream: (() => ({ abort: () => {} })) as never,
     operatorFundedProviders: () => [],
@@ -351,27 +344,23 @@ describe('coachModelReady', () => {
     expect(coachModelReady(funded)).toBe(true)
   })
 
-  it('stays false when the only credential is a personal key', () => {
-    expect(coachModelReady(deps({}, { getApiKey: () => 'k' }))).toBe(false)
-  })
-
   it('is false when nothing is connected and nothing is funded', () => {
     expect(coachModelReady(deps({}))).toBe(false)
   })
 
   it('is false when only the on-device model is available', () => {
     vi.mocked(pickImportRecapCandidates).mockReturnValueOnce([candidate('local')])
-    expect(coachModelReady(deps({}, { getApiKey: () => 'k' }))).toBe(false)
+    expect(coachModelReady(deps({}))).toBe(false)
   })
 
   it('is false for an organisation that allows only the on-device model', () => {
-    expect(coachModelReady(deps({}, { getApiKey: () => 'k', getAllowedProviders: () => ['local'] }))).toBe(false)
+    expect(coachModelReady(deps({}, { getAllowedProviders: () => ['local'] }))).toBe(false)
   })
 
   it('is false when the router refuses', () => {
     const entry = { provider: 'anthropic', model: 'synthetic-model', fallbacks: [] }
     const policy = { capabilities: new Proxy({}, { get: () => entry }) } as unknown as ModelPolicyDocument
-    const refused = deps({}, { getApiKey: () => 'k', getAllowedProviders: () => ['dust'], getPolicy: () => policy })
+    const refused = deps({}, { getAllowedProviders: () => ['dust'], getPolicy: () => policy })
     expect(coachModelReady(refused)).toBe(false)
   })
 })
