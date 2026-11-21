@@ -3909,18 +3909,20 @@ export function App(): JSX.Element {
       )
     }
     return (
-      <div ref={setRoot} {...windowDrag} className="w-full p-1.5">
-        <SignInWall
-          status={status}
-          onSignIn={auth.signIn}
-          onSkip={async (name) => {
-            await window.toto.skipMicrosoftSignIn(name)
-            await refresh()
-          }}
-          onOpenSettings={() =>
-            openSettings('calendar', 'Enter your organization’s Microsoft sign-in IDs here, then sign in.')
-          }
-        />
+      <div ref={setRoot} className="onboard-stage onboard-stage--portal-open onboard-exclusive-lock">
+        <div className="onboard-portal-content relative z-10 flex h-full min-h-0 w-full flex-col">
+          <SignInWall
+            status={status}
+            onSignIn={auth.signIn}
+            onSkip={async (name) => {
+              await window.toto.skipMicrosoftSignIn(name)
+              await refresh()
+            }}
+            onOpenSettings={() =>
+              openSettings('calendar', 'Enter your organization’s Microsoft sign-in IDs here, then sign in.')
+            }
+          />
+        </div>
       </div>
     )
   }

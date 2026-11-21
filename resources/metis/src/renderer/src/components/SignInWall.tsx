@@ -139,7 +139,7 @@ export function SignInWall({
     }
   }
   return (
-    <div className="cl-root fade-up relative flex min-h-[360px] w-full flex-col items-center justify-center gap-7 overflow-hidden rounded-2xl border border-[var(--cl-border)] p-8 text-center">
+    <div className="signin-exclusive-fill cl-root fade-up relative flex min-h-[360px] w-full flex-col items-center justify-center gap-7 overflow-hidden rounded-2xl border border-[var(--cl-border)] p-8 text-center">
       {/* Soft brand glow behind the logo — premium, on-brand, purely decorative. */}
       <div
         aria-hidden="true"
