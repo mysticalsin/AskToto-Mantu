@@ -236,7 +236,7 @@ export function evaluateM1(observation, spec = CASES.M1) {
     reasons.push(`renderer heap growth after GC is ${heapGrowth}, cap is ${spec.heapGrowthMax}`)
   }
   if (leakDelta > 0) reasons.push(`new leaks: ${leakDelta}`)
-  if (samples.some((sample) => (sample.unresponsiveMs || 0) > spec.unresponsiveMaxMs || (sample.gapMs || 0) > spec.unresponsiveMaxMs)) {
+  if (samples.some((sample) => stallExceeded(sample, spec))) {
     reasons.push('main process unresponsive for more than 5 s')
   }
   if (peakRssBytes > spec.rssCapBytes) reasons.push('RSS exceeded the 2 GiB cap')
@@ -249,6 +249,12 @@ export function evaluateM1(observation, spec = CASES.M1) {
     p95Ms: null,
     idleCpuPercent: null
   })
+}
+
+export function stallExceeded(sample, spec = CASES.M1) {
+  if ((sample.unresponsiveMs || 0) > spec.unresponsiveMaxMs) return true
+  const extraGap = (sample.gapMs || 0) - (sample.plannedSleepMs || 0)
+  return extraGap > spec.unresponsiveMaxMs
 }
 
 export function coachEvents(spec = CASES.M2) {

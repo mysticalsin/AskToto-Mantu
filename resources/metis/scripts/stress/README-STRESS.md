@@ -72,4 +72,4 @@ node scripts/stress/run.mjs --dry-run --out "$TMPDIR/metis-stress-dry-run"
 
 `$OUT/results.json` has one entry per case: `pass` only for a measured live case, otherwise `DRY_RUN`, `NOT_MEASURED`, `fail`, `infra-error`, or `blocked`. `$OUT/SUMMARY.md` counts measured passes only. Each `$OUT/<case>/` directory holds `metrics.csv`, `handles.csv`, `footprint`, `leaks`, `app-log-excerpt.txt`, `RESULT.md`, `screenshots/` and `SHA256SUMS`.
 
-Exit 0 means every selected live case passed. Exit 1 is a product fail. Exit 2 is a guard or infrastructure error. Exit 3 is blocked and nothing failed. Exit 4 is a dry-run or a run with nothing measured.
+Exit 0 means every selected live case passed. Exit 1 is a product fail. Exit 2 is a guard or infrastructure error, including a harness stop or network abort. Exit 3 is blocked and nothing failed. Exit 4 is a dry-run. Exit 5 is a measured M1-partial run, printed as `RESULT: M1-PARTIAL`. It is not a dry-run and it is not a full meeting pass.

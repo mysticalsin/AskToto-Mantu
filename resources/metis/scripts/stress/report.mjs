@@ -248,6 +248,7 @@ export function writeCaseDir(outDir, scenario, extras) {
   writeText(join(dir, 'app-log-excerpt.txt'), extras.logExcerpt)
   writeText(join(dir, 'RESULT.md'), resultMarkdown(scenario))
   if (extras.energy) writeText(join(dir, 'energy.csv'), extras.energy)
+  if (extras.heap) writeText(join(dir, 'heap.json'), `${JSON.stringify(extras.heap, null, 2)}\n`)
   ensureDir(join(dir, 'screenshots'))
   if (extras.screenshots?.length) {
     for (const shot of extras.screenshots) writePrivateFile(join(dir, 'screenshots', shot.name), shot.bytes)

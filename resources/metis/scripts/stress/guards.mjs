@@ -222,6 +222,12 @@ export function assertOutAllow(dir, { tmpRoot, home }) {
   if (lstatSync(dir).isSymbolicLink()) {
     throw stressError('STRESS_PATH', `--out-allow ${dir} is a symlink`)
   }
+  if (foldPath(real) === '/' || foldPath(real) === foldPath(home)) {
+    throw stressError('STRESS_PATH', '--out-allow must be under the temp directory or the home directory, not the root or the home itself')
+  }
+  if (pathHasProfileTree(real) || isForbiddenLaunchPath(real, home)) {
+    throw stressError('STRESS_PATH', `--out-allow ${real} is a forbidden tree`)
+  }
   if (!isUnderPath(real, tmpRoot) && !isUnderPath(real, home)) {
     throw stressError('STRESS_PATH', '--out-allow must be under the temp directory or the home directory')
   }
@@ -309,7 +315,12 @@ export function signalOwned(pid, signal, owned, kill) {
   if (signal !== 'SIGTERM' && signal !== 'SIGKILL') {
     throw stressError('STRESS_PID', `refuse signal ${signal}; only SIGTERM and SIGKILL are used`)
   }
-  kill(pid, signal)
+  try {
+    kill(pid, signal)
+  } catch (error) {
+    if (error?.code === 'ESRCH') return
+    throw error
+  }
 }
 
 const DENIED_BASENAMES = new Set([

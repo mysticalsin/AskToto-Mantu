@@ -30,12 +30,15 @@ import {
   createIsolatedProfile,
   deleteIsolatedProfile,
   directChildren,
+  copyLogsSnapshot,
   hashFile,
+  hashTree,
   launchArgs,
   lookupProcess,
   lsofListenArgs,
   parseListenPids,
   parseTopSample,
+  readAppVersion,
   readFreeBytes,
   resolveTarget,
   sampleEndpoints,
@@ -269,24 +272,26 @@ export async function runDry(options, deps = {}) {
   return { code: exitCode(scenarios, { dryRun: true }), outDir, report }
 }
 
-function scenarioFromOutcome(id, outcome, ctx) {
+export function scenarioFromOutcome(id, outcome, ctx) {
   const elapsedMs = Date.now() - ctx.started
   const infra = outcome.outcome === 'infra-error'
   const blocked = outcome.outcome === 'error' && outcome.error?.code === 'STRESS_BLOCKED'
   const hardFail = outcome.outcome === 'error' && outcome.error?.code === 'STRESS_FAIL'
   const evaluation = outcome.result?.evaluation
-  const network = outcome.error?.code === 'STRESS_NETWORK' || outcome.error?.code === 'STRESS_SAMPLE'
+  const network = outcome.error?.code === 'STRESS_NETWORK'
+  const productFail = hardFail
+  const otherError = outcome.outcome === 'error' && !blocked && !productFail && !network
   const status = publishStatus({
     measured: ctx.producedSamples === true,
     dryRun: ctx.dryRun,
     shortSoak: ctx.shortSoak,
     evaluatorStatus: evaluation?.status,
     blocked,
-    infra,
+    infra: infra || network || otherError,
     network,
-    hardFail: (hardFail || (outcome.outcome === 'error' && !blocked)) && !network,
+    hardFail: productFail,
     substitute: ctx.substitute === true,
-    partial: ctx.partial === true
+    partial: ctx.partial === true && !productFail
   })
   let reasons = evaluation?.reasons ? [...evaluation.reasons] : []
   if ((infra || network || outcome.outcome === 'error') && !evaluation) reasons = [outcome.error?.message || 'error']
@@ -296,7 +301,7 @@ function scenarioFromOutcome(id, outcome, ctx) {
   return {
     id,
     status,
-    measured: status === 'pass',
+    measured: ctx.producedSamples === true && status !== 'fail' && status !== 'blocked' && status !== 'infra-error',
     m1Complete: false,
     derivedFrom: id === 'M8' ? 'M1' : null,
     label: ctx.partial ? 'M1-partial' : null,
@@ -336,7 +341,15 @@ function buildReport({ options, scenarios, commit, mode, app = {} }) {
   }
 }
 
-function environmentCapture(options, commit) {
+function environmentCapture(options, commit, exec = execFileSync) {
+  const read = (command, args) => {
+    if (process.platform !== 'darwin') return 'not captured'
+    try {
+      return exec(command, args, { encoding: 'utf8', timeout: 3_000 }).trim() || 'not captured'
+    } catch {
+      return 'not captured'
+    }
+  }
   return {
     node: process.version,
     platform: process.platform,
@@ -345,7 +358,27 @@ function environmentCapture(options, commit) {
     seed: options.seed,
     harnessCommit: commit,
     appCommit: options.appCommit || null,
-    electronLog: 'Packaged app electron-log stays at ~/Library/Logs/asktoto on macOS. The harness does not read or redirect it.'
+    macosVersion: read('sw_vers', ['-productVersion']),
+    hardwareModel: read('sysctl', ['-n', 'hw.model']),
+    powerSource: read('pmset', ['-g', 'batt']),
+    electronLog: 'A copy of ~/Library/Logs/asktoto is taken before a live run. Nothing in that directory is deleted.'
+  }
+}
+
+export function bindStopSignals(emitter, cleanup) {
+  const names = ['SIGINT', 'SIGTERM', 'SIGHUP']
+  const handlers = []
+  for (const name of names) {
+    const handler = () => {
+      Promise.resolve(cleanup(name)).catch((error) => {
+        console.error(error?.message || error)
+      })
+    }
+    emitter.on(name, handler)
+    handlers.push({ name, handler })
+  }
+  return () => {
+    for (const item of handlers) emitter.removeListener?.(item.name, item.handler)
   }
 }
 
@@ -354,12 +387,13 @@ function reportHead(options, commit) {
   return options.appCommit.slice(0, 12)
 }
 
-function exitCode(scenarios, { dryRun = false } = {}) {
+export function exitCode(scenarios, { dryRun = false } = {}) {
   if (dryRun) return 4
   if (scenarios.some((scenario) => scenario.status === 'infra-error')) return 2
   if (scenarios.some((scenario) => scenario.status === 'fail' || scenario.status === 'SUBSTITUTE-FAIL')) return 1
   if (scenarios.some((scenario) => scenario.status === 'blocked')) return 3
   if (scenarios.some((scenario) => scenario.status === 'pass' && scenario.measured === true)) return 0
+  if (scenarios.some((scenario) => scenario.status === 'M1-partial' && scenario.measured === true)) return 5
   return 4
 }
 
@@ -384,6 +418,7 @@ export async function runLive(options, deps = {}) {
   assertNoOtherMetisInstances(ps, new Set([process.pid, process.ppid].filter(Boolean)))
   const outDir = options.out || join(tmpdir(), `metis-stress-out-${Date.now()}`)
   mkdirSync(outDir, { recursive: true })
+  copyLogsSnapshot(home, outDir)
   const commit = deps.sourceCommit || sourceCommit()
   const scenarios = []
   const order = selectOrder(options.cases)
@@ -394,7 +429,7 @@ export async function runLive(options, deps = {}) {
     if (!order.includes(id) && id !== 'M1') continue
     const capMs = wallFor(id, options)
     const started = Date.now()
-    if (order.includes(id) && ['M2', 'M3', 'M5', 'M6', 'M7'].includes(id)) {
+    if (order.includes(id) && ['M2', 'M3', 'M4', 'M5', 'M6', 'M7'].includes(id)) {
       const substitute = options.substitute === true
       const observation = substitute ? synthesizeCase(id, options.seed, {}) : null
       const evaluation = observation ? evaluateCase(id, observation) : null
@@ -458,8 +493,7 @@ export async function runLive(options, deps = {}) {
     const outcome = observation
       ? { outcome: 'completed', attempt: 1, result: { observation, evaluation: evaluateCase('M8', observation) } }
       : { outcome: 'error', attempt: 1, error: stressError('STRESS_BLOCKED', 'M8 is sampled during M1, and M1 did not produce samples') }
-    scenarios.push(
-      scenarioFromOutcome('M8', outcome, {
+    const m8 = scenarioFromOutcome('M8', outcome, {
         started,
         capMs,
         commit,
@@ -469,7 +503,17 @@ export async function runLive(options, deps = {}) {
         shortSoak: Boolean(options.shortSoakMs),
         producedSamples: Boolean(observation?.samples?.length || observation?.idleSamples)
       })
-    )
+    scenarios.push(m8)
+    writeCaseDir(outDir, m8, {
+      metrics: observation?.samples || [{ tMs: 0, rssBytes: observation?.peakRssBytes, cpuPercent: observation?.idleCpuPercent, energyImpact: observation?.idleEnergyImpact }],
+      metricHeaders: ['tMs', 'rssBytes', 'cpuPercent', 'energyImpact'],
+      handles: [],
+      footprint: 'derived from M1; footprint was not run again\n',
+      leaks: 'derived from M1; leaks were not run again\n',
+      logExcerpt: 'M8 derived from M1, same run\n',
+      screenshotNote: 'M8 uses the M1 session\n',
+      energy: observation ? `tMs,cpuPercent,energyImpact,idle\n0,${observation.idleCpuPercent},${observation.idleEnergyImpact},true\n` : null
+    })
   }
   const ordered = selectOrder(options.cases).map((id) => scenarios.find((scenario) => scenario.id === id)).filter(Boolean)
   const report = buildReport({
@@ -477,8 +521,15 @@ export async function runLive(options, deps = {}) {
     scenarios: ordered,
     commit,
     mode: 'live',
-    app: { kind: target.kind, path: target.appPath, executableSha256: hashFile(target.command), version: packageVersion() }
+    app: {
+      kind: target.kind,
+      path: target.appPath,
+      executableSha256: hashFile(target.command),
+      bundleSha256: hashTree(target.kind === 'app' ? join(target.appPath, 'Contents') : target.appPath),
+      version: readAppVersion(target.appPath) || packageVersion()
+    }
   })
+  writeFileSync(join(outDir, 'env.json'), `${JSON.stringify(environmentCapture(options, commit, deps.execFileSync || execFileSync), null, 2)}\n`)
   writeReport(outDir, report)
   return { code: exitCode(ordered), outDir, report }
 }
@@ -499,27 +550,37 @@ function liveM8(observation) {
   }
 }
 
-async function liveCase({ id, options, target, home, outDir, signal, parentEnv, wallMs }) {
+export async function liveCase({ id, options, target, home, outDir, signal, parentEnv, wallMs, io = {}, signals = null }) {
   const profile = createIsolatedProfile(tmpdir())
   const owned = new OwnedSet()
   const wavPath = join(outDir, 'fixtures', 'synthetic.wav')
   mkdirSync(join(outDir, 'fixtures'), { recursive: true })
   writeFileSync(wavPath, silenceWav())
   const port = resolvePort(options.port)
-  assertPortFree(listenPids(port), port)
+  assertPortFree((io.listenPids || listenPids)(port), port)
   const args = launchArgs({ userData: profile.userData, port, wavPath, argsApp: target.argsApp })
   const env = buildChildEnv(parentEnv, profile)
-  const child = spawnApp({ command: target.command, args, env, cwd: target.cwd })
+  const child = (io.spawnApp || spawnApp)({ command: target.command, args, env, cwd: target.cwd })
   if (!Number.isInteger(child.pid) || child.pid <= 0) {
     throw stressError('STRESS_PID', 'launch did not return a pid from the child handle')
   }
   const launched = { pid: child.pid, command: target.command, startedAt: Date.now(), fromHandle: true }
   owned.add(child.pid)
+  const releaseSignals = signals
+    ? bindStopSignals(signals, async (name) => {
+        console.error(`${name}: stopping owned pid ${child.pid}`)
+        for (const pid of owned.pids) {
+          try { (io.kill || ((next, sig) => process.kill(next, sig)))(pid, 'SIGTERM') } catch (error) {
+            if (error?.code !== 'ESRCH') throw error
+          }
+        }
+      })
+    : () => {}
   let energyChild = null
   const energyPath = join(outDir, 'fixtures', `energy-${id}.txt`)
   if (id === 'M1') {
     try {
-      energyChild = startEnergySampler(child.pid, energyPath)
+      energyChild = (io.startEnergySampler || startEnergySampler)(child.pid, energyPath)
       if (energyChild?.pid) owned.add(energyChild.pid)
     } catch {
       energyChild = null
@@ -538,9 +599,9 @@ async function liveCase({ id, options, target, home, outDir, signal, parentEnv, 
   const leaks = {}
   const tracked = []
   try {
-    const session = await connectCdp(port, {
+    const session = await (io.connectCdp || connectCdp)(port, {
         timeoutMs: 60_000,
-        listenerPids: await waitForListener(port, launched.pid),
+        listenerPids: io.listenPids ? [launched.pid] : await waitForListener(port, launched.pid),
         ownedPids: [launched.pid]
       })
     try {
@@ -550,7 +611,7 @@ async function liveCase({ id, options, target, home, outDir, signal, parentEnv, 
       if (id === 'M1' && page.coach !== true) {
         throw stressError('STRESS_BLOCKED', 'coach is not active at start')
       }
-      await driveCase(id, {
+      const runCtx = {
         session,
         page,
         options,
@@ -563,13 +624,17 @@ async function liveCase({ id, options, target, home, outDir, signal, parentEnv, 
         profile,
         wallMs,
         tracked,
-        ensureFree: () => assertVolumesFree([profile.tmpRoot, outDir], (volume) => readFreeBytes(volume))
-      })
+        draftSaves: [],
+        now: io.now,
+        sleep: io.sleep,
+        deps: io.deps,
+        ensureFree: io.ensureFree || (() => assertVolumesFree([profile.tmpRoot, outDir], (volume) => readFreeBytes(volume)))
+      }
+      await driveCase(id, runCtx)
       try {
-        const parsed = parseTopSample(readFileSync(energyPath, 'utf8'), child.pid).map((row, index) => ({
-          ...row,
-          atMs: index * 5000
-        }))
+        const parsed = energyChild?.rows?.length
+          ? energyChild.rows
+          : parseTopSample(readFileSync(energyPath, 'utf8'), child.pid).map((row) => ({ ...row, atMs: Date.now() }))
         const aligned = alignEnergy(samples, parsed)
         samples.splice(0, samples.length, ...aligned)
         samples.energyMeasured = parsed.length > 1
@@ -586,29 +651,32 @@ async function liveCase({ id, options, target, home, outDir, signal, parentEnv, 
         leaks,
         energyMeasured: samples.energyMeasured === true
       })
+      observation.draftSaves = runCtx.draftSaves
       const evaluation = evaluateCase(id, observation)
-      writeCaseDir(outDir, {
-        id,
-        status: evaluation.status,
-        measured: true,
-        reasons: evaluation.reasons,
-        repro: evaluation.repro,
-        metrics: evaluation.metrics,
-        timings: { attempts: 1, elapsedMs: 0, capMs: wallMs, timedOut: false }
-      }, {
+      const scenario = scenarioFromOutcome(id, { outcome: 'completed', attempt: 1, result: { observation, evaluation } }, {
+        started: Date.now(),
+        capMs: wallMs,
+        commit: 'live',
+        appCommit: options.appCommit,
+        dryRun: false,
+        partial: id === 'M1',
+        producedSamples: samples.length > 0
+      })
+      writeCaseDir(outDir, scenario, {
         ...caseExtras(id, observation),
         footprint: nativeTool(options, 'footprint', child.pid),
         leaks: nativeTool(options, 'leaks', child.pid),
         logExcerpt: scrubLogText(log || 'no app stdout\n'),
         screenshots: shot ? [{ name: 'end.png', bytes: shot }] : [],
         screenshotNote: 'CDP capture failed\n',
-        energy: id === 'M1' ? caseExtras('M1', observation).energy : null
+        energy: id === 'M1' ? caseExtras('M1', observation).energy : null,
+        heap
       })
-      return { observation, evaluation }
+      return { observation, evaluation, scenario }
     } catch (error) {
       writeCaseDir(outDir, {
         id,
-        status: error.code === 'STRESS_BLOCKED' ? 'blocked' : error.code === 'STRESS_NETWORK' || error.code === 'STRESS_SAMPLE' ? 'infra-error' : 'fail',
+        status: error.code === 'STRESS_BLOCKED' ? 'blocked' : error.code === 'STRESS_FAIL' ? 'fail' : 'infra-error',
         measured: false,
         reasons: [error.message],
         repro: null,
@@ -627,18 +695,19 @@ async function liveCase({ id, options, target, home, outDir, signal, parentEnv, 
       session.close()
     }
   } finally {
+    releaseSignals()
     let stopError = null
     try {
-      if (energyChild) stopEnergySampler(energyChild, { owned, lookup: lookupProcess, kill: (pid, sig) => process.kill(pid, sig) })
+      if (energyChild) (io.stopEnergySampler || stopEnergySampler)(energyChild, { owned, lookup: io.lookupProcess || lookupProcess, kill: io.kill || ((pid, sig) => process.kill(pid, sig)) })
     } catch (error) {
       stopError = error
     }
     try {
-      await stopLaunched(launched, owned, {
-        kill: (pid, sig) => process.kill(pid, sig),
-        listChildren: (pid) => directChildren(pid),
+      await (io.stopLaunched || stopLaunched)(launched, owned, {
+        kill: io.kill || ((pid, sig) => process.kill(pid, sig)),
+        listChildren: (pid) => (io.deps?.directChildren || directChildren)(pid),
         trackedChildren: [...tracked],
-        lookup: (pid) => lookupProcess(pid),
+        lookup: (pid) => (io.lookupProcess || lookupProcess)(pid),
         sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
         handleAlive: () => child.exitCode == null && child.signalCode == null
       })
@@ -658,30 +727,37 @@ async function importShot(session) {
   return captureScreenshot(session).catch(() => null)
 }
 
-async function driveCase(id, ctx) {
+export async function driveCase(id, ctx) {
   const spec = CASES[id]
-  const deadline = Date.now() + (ctx.wallMs || spec.wallMs)
+  const now = () => (ctx.now ? ctx.now() : Date.now())
+  const wait = (ms) => (ctx.sleep ? ctx.sleep(ms) : sleep(ms))
+  const childrenOf = ctx.deps?.directChildren || directChildren
+  const sample = ctx.deps?.sampleProcess || sampleProcess
+  const handlesOf = ctx.deps?.sampleOwnedHandles || sampleOwnedHandles
+  const endpointsOf = ctx.deps?.sampleOwnedEndpoints || sampleOwnedEndpoints
+  const deadline = now() + (ctx.wallMs || spec.wallMs)
   if (id === 'M1') {
-    const started = Date.now()
+    const started = now()
     ctx.leaks.t0 = readGatedLeaks(ctx)
     const firstHeap = await readHeap(ctx.session).catch(() => null)
     if (firstHeap?.performance?.usedBytes) ctx.heap.push({ phase: 't0', usedBytes: firstHeap.performance.usedBytes })
     let sawWarmup = false
-    while (Date.now() < deadline) {
+    while (now() < deadline) {
       if (ctx.signal.aborted) throw stressError('STRESS_TIMEOUT', 'M1 aborted')
       if (ctx.ensureFree) ctx.ensureFree()
-      const children = directChildren(ctx.pid)
+      const children = childrenOf(ctx.pid)
       for (const child of children) {
         if (!ctx.tracked.some((row) => row.pid === child.pid)) ctx.tracked.push(child)
       }
-      const main = sampleProcess(ctx.pid)
+      const main = sample(ctx.pid)
       let helperRssBytes = 0
-      for (const child of children) helperRssBytes += sampleProcess(child.pid)?.rssBytes || 0
+      for (const child of children) helperRssBytes += sample(child.pid)?.rssBytes || 0
+      const totalRss = (main?.rssBytes || 0) + helperRssBytes
       const ownedPids = [ctx.pid, ...children.map((child) => child.pid)]
-      const handleCount = sampleOwnedHandles(ownedPids)
+      const handleCount = handlesOf(ownedPids)
       let lsofOk = true
       try {
-        sampleOwnedEndpoints(ownedPids)
+        endpointsOf(ownedPids)
       } catch (error) {
         if (error.code === 'STRESS_NETWORK') throw error
         lsofOk = false
@@ -689,8 +765,9 @@ async function driveCase(id, ctx) {
         if (ctx.lsofFailures >= 3) throw stressError('STRESS_SAMPLE', 'lsof failed closed after repeated errors')
       }
       if (lsofOk) ctx.lsofFailures = 0
-      const tMs = Date.now() - started
+      const tMs = now() - started
       const gapMs = ctx.lastTick ? tMs - ctx.lastTick : 0
+      const plannedSleepMs = Math.min(spec.sampleMs, Math.max(0, deadline - now()))
       const probeStarted = Date.now()
       await ctx.session.send('Runtime.evaluate', { expression: '1', returnByValue: true }).catch(() => null)
       const unresponsiveMs = Date.now() - probeStarted
@@ -698,16 +775,17 @@ async function driveCase(id, ctx) {
       if (main && Number.isFinite(handleCount)) {
         ctx.samples.push({
           ...main,
-          rssBytes: (main.rssBytes || 0) + helperRssBytes,
+          rssBytes: totalRss,
           tMs,
           helperRssBytes,
           energyImpact: 0,
           idle: isM1Idle(tMs),
           gapMs,
+          plannedSleepMs,
           unresponsiveMs
         })
         ctx.handles.push({ tMs, handles: handleCount })
-        if (main && (main.rssBytes || 0) + helperRssBytes > spec.rssCapBytes) throw stressError('STRESS_FAIL', 'RSS exceeded the case cap')
+        if (totalRss > spec.rssCapBytes) throw stressError('STRESS_FAIL', 'RSS exceeded the case cap')
       }
       if (!sawWarmup && tMs >= spec.warmupMs) {
         sawWarmup = true
@@ -716,16 +794,32 @@ async function driveCase(id, ctx) {
         ctx.leaks.warmup = readGatedLeaks(ctx)
       }
       if (isM1Idle(tMs)) {
-        await sleep(Math.min(spec.sampleMs, Math.max(0, deadline - Date.now())))
+        await wait(plannedSleepMs)
         continue
       }
       const line = syntheticSegments(1)[0]
-      await ctx.session.send('Runtime.evaluate', {
-        expression: saveDraftExpression({ title: 'synthetic', mode: 'general', startedAt: 1, lines: [{ ...line, t: tMs }] }),
-        awaitPromise: true,
-        returnByValue: true
-      }).catch(() => {})
-      await sleep(Math.min(spec.sampleMs, Math.max(0, deadline - Date.now())))
+      let applied = false
+      try {
+        const raw = await ctx.session.send('Runtime.evaluate', {
+          expression: saveDraftExpression({ title: 'synthetic', mode: 'general', startedAt: 1, lines: [{ ...line, t: tMs }] }),
+          awaitPromise: true,
+          returnByValue: true
+        })
+        applied = raw?.result?.value?.applied === true
+        ctx.draftSaves = ctx.draftSaves || []
+        ctx.draftSaves.push({ tMs, applied, result: raw?.result?.value || null })
+      } catch (error) {
+        ctx.draftSaves = ctx.draftSaves || []
+        ctx.draftSaves.push({ tMs, applied: false, result: { reason: String(error.message || error) } })
+      }
+      const saves = ctx.draftSaves || []
+      if (saves.length === 1 && saves[0].applied !== true) {
+        throw stressError('STRESS_BLOCKED', 'coach/draft API unavailable')
+      }
+      if (saves.length > 0 && saves.filter((row) => row.applied !== true).length / saves.length > 0.01) {
+        throw stressError('STRESS_FAIL', 'draft saves failed on more than 1% of ticks')
+      }
+      await wait(plannedSleepMs)
     }
     const endHeap = await readHeap(ctx.session).catch(() => null)
     if (endHeap?.performance?.usedBytes) ctx.heap.push({ phase: 'end', usedBytes: endHeap.performance.usedBytes })
@@ -875,11 +969,12 @@ export async function main(argv, deps = {}) {
   try {
     const result = options.dryRun ? await runDry(options, deps) : await runLive(options, deps)
     if (options.dryRun) log('DRY-RUN: NOT MEASURED')
+    if (result.code === 5) log('RESULT: M1-PARTIAL')
     log(`${options.dryRun ? 'dry-run' : 'live'} wrote ${result.outDir}`)
     return result.code
   } catch (error) {
     log(error.message)
-    return error.code === 'STRESS_BLOCKED' ? 1 : 2
+    return error.code === 'STRESS_BLOCKED' ? 3 : 2
   }
 }
 

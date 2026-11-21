@@ -158,6 +158,7 @@ test('child env drops provider secrets and pins the isolated profile', () => {
   assert.equal(env.ASKTOTO_ALLOW_NO_SSO, undefined)
   assert.equal(env.ASKTOTO_USERDATA, '/tmp/metis-stress-user')
   assert.equal(env.HOME, '/tmp/metis-stress-tmp')
+  assert.equal(env.ASKTOTO_LOCAL_KEYSTORE, '1')
   assert.equal(env.TMPDIR, '/tmp/metis-stress-tmp')
   const scrubbed = scrubEnv({ AWS_SECRET_ACCESS_KEY: 'x', LANG: 'en_US.UTF-8' })
   assert.equal(scrubbed.AWS_SECRET_ACCESS_KEY, undefined)

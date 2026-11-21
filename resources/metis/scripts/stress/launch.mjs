@@ -7,7 +7,7 @@
  */
 import { spawn, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { closeSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import {
@@ -86,6 +86,7 @@ export function buildChildEnv(parent, { userData, tmp }) {
   env.TMP = tmp
   env.HOME = tmp
   env.USERPROFILE = tmp
+  env.ASKTOTO_LOCAL_KEYSTORE = '1'
   return env
 }
 
@@ -269,6 +270,8 @@ export function sampleEndpoints(pid, exec = execFileSync) {
     stdout = exec('lsof', args, { encoding: 'utf8', timeout: 5_000 })
   } catch (error) {
     if (error?.code === 'STRESS_NETWORK') throw error
+    const stdout = `${error?.stdout || ''}`
+    if (error?.status === 1 && stdout.trim() === '') return []
     const failure = stressError('STRESS_SAMPLE', `lsof failed for pid ${pid}`)
     failure.cause = error
     throw failure
@@ -332,8 +335,26 @@ export function startEnergySampler(pid, outFile, spawnImpl = spawn) {
   const args = ['-l', '0', '-s', '5', '-pid', String(pid), '-stats', 'pid,cpu,mem,power']
   assertArgvAllowed(['top', ...args])
   const fd = openSync(outFile, 'a')
-  const child = spawnImpl('top', args, { stdio: ['ignore', fd, 'ignore'], detached: true })
+  const child = spawnImpl('top', args, { stdio: ['ignore', 'pipe', 'ignore'], detached: true })
   if (!child?.pid) throw stressError('STRESS_PID', 'energy sampler did not return a pid')
+  child.rows = []
+  let pending = ''
+  child.stdout?.on('data', (chunk) => {
+    pending += chunk.toString()
+    const lines = pending.split('\n')
+    pending = lines.pop() || ''
+    for (const line of lines) {
+      const parsed = parseTopSample(`${line}\n`, pid)
+      const atMs = Date.now()
+      for (const row of parsed) child.rows.push({ ...row, atMs })
+      try {
+        writeSync(fd, `${atMs} ${line}\n`)
+      } catch {
+        // The evidence file is best-effort. The in-memory rows keep the wall clock.
+      }
+    }
+  })
+  child.fd = fd
   activeSamplerPid = child.pid
   return child
 }
@@ -345,8 +366,60 @@ export function stopEnergySampler(sampler, { owned, lookup, kill } = {}) {
     const executable = current?.command?.split(/\s+/)[0]?.split('/').pop()
     if (!current || executable === 'top') signalOwned(sampler.pid, 'SIGKILL', owned, kill)
   } finally {
+    if (sampler?.fd != null) {
+      try { closeSync(sampler.fd) } catch { /* already closed */ }
+    }
     if (!sampler || sampler.pid === activeSamplerPid) activeSamplerPid = null
   }
+}
+
+export function hashTree(root) {
+  if (!root || !existsSync(root)) return null
+  const files = []
+  const walk = (dir, prefix) => {
+    for (const name of readdirSync(dir).sort()) {
+      const path = join(dir, name)
+      const relative = prefix ? `${prefix}/${name}` : name
+      const info = lstatSync(path)
+      if (info.isSymbolicLink()) continue
+      if (info.isDirectory()) walk(path, relative)
+      else files.push(relative)
+    }
+  }
+  walk(root, '')
+  const hash = createHash('sha256')
+  for (const relative of files) {
+    hash.update(relative)
+    hash.update('\0')
+    hash.update(readFileSync(join(root, relative)))
+    hash.update('\n')
+  }
+  return hash.digest('hex')
+}
+
+export function readAppVersion(appPath) {
+  const plist = join(appPath || '', 'Contents', 'Info.plist')
+  if (!existsSync(plist)) return null
+  const text = readFileSync(plist, 'utf8')
+  const match = text.match(/<key>CFBundleShortVersionString<\/key>\s*<string>([^<]*)<\/string>/)
+  return match ? match[1] : null
+}
+
+export function copyLogsSnapshot(home, outDir) {
+  const source = join(home, 'Library', 'Logs', 'asktoto')
+  const dest = join(outDir, 'before-run', 'Library-Logs-asktoto')
+  mkdirSync(dest, { recursive: true })
+  if (!existsSync(source)) {
+    writeSyncSafe(join(dest, 'ABSENT.txt'), 'source was not present; nothing was deleted\n')
+    return { copied: false, deleted: false }
+  }
+  cpSync(source, dest, { recursive: true, dereference: false })
+  return { copied: existsSync(source), deleted: false }
+}
+
+function writeSyncSafe(path, text) {
+  const fd = openSync(path, 'w')
+  try { writeSync(fd, text) } finally { closeSync(fd) }
 }
 
 export function readLogExcerpt(profile, maxBytes = 64 * 1024) {
