@@ -59,12 +59,14 @@ async function readBoundedFile(path: string, maxBytes: number): Promise<Buffer |
   let handle: Awaited<ReturnType<typeof open>> | undefined
   try {
     const before = await lstat(path)
-    if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 || before.size > maxBytes) return null
+    // nlink may be greater than 1 after an ad-hoc codesign pass adds a link. The inode checks below
+    // still reject a file that is replaced while it is read. A symlink stays rejected.
+    if (!before.isFile() || before.isSymbolicLink() || before.nlink < 1 || before.size > maxBytes) return null
     handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
     const opened = await handle.stat()
     if (
       !opened.isFile() ||
-      opened.nlink !== 1 ||
+      opened.nlink < 1 ||
       opened.size > maxBytes ||
       opened.dev !== before.dev ||
       opened.ino !== before.ino
