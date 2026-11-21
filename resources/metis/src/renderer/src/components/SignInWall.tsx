@@ -4,14 +4,14 @@ import { AgentStatus, InlineOrb } from './AgentStatus'
 import type { AuthStatus, SignInResult } from '@shared/ipc'
 import { MantuLogo } from './MantuLogo'
 
-function MsLogo({ size = 16 }: { size?: number }): JSX.Element {
-  const g = size / 2 - 1
+/** Official four-square mark at 21 by 21. Tiles are 10 px with a 1 px gap. */
+function MsLogo(): JSX.Element {
   return (
-    <svg width={size} height={size} viewBox="0 0 21 21" aria-hidden="true">
-      <rect x="0" y="0" width={g} height={g} fill="#F25022" />
-      <rect x={g + 2} y="0" width={g} height={g} fill="#7FBA00" />
-      <rect x="0" y={g + 2} width={g} height={g} fill="#00A4EF" />
-      <rect x={g + 2} y={g + 2} width={g} height={g} fill="#FFB900" />
+    <svg width={21} height={21} viewBox="0 0 21 21" aria-hidden="true" className="shrink-0">
+      <rect x="0" y="0" width="10" height="10" fill="#F25022" />
+      <rect x="11" y="0" width="10" height="10" fill="#7FBA00" />
+      <rect x="0" y="11" width="10" height="10" fill="#00A4EF" />
+      <rect x="11" y="11" width="10" height="10" fill="#FFB900" />
     </svg>
   )
 }
@@ -134,7 +134,8 @@ export function SignInWall({
     }
   }
   return (
-    <div className="cl-root fade-up relative flex min-h-[360px] w-full flex-col items-center justify-center gap-7 overflow-hidden rounded-2xl border border-[var(--cl-border)] p-8 text-center">
+    <div className="flex min-h-screen w-full items-center justify-center px-6 py-8">
+    <div className="cl-root fade-up relative flex w-full max-w-[440px] flex-col items-center justify-center gap-7 overflow-hidden rounded-2xl border border-[var(--cl-border)] p-8 text-center">
       {/* Soft brand glow behind the logo — premium, on-brand, purely decorative. */}
       <div
         aria-hidden="true"
@@ -159,9 +160,10 @@ export function SignInWall({
             type="button"
             onClick={go}
             disabled={busy}
-            className="no-drag cl-focus flex w-[280px] items-center justify-center gap-2.5 rounded-[12px] bg-[var(--cl-primary)] px-5 py-3 text-[14px] font-semibold text-white shadow-[0_6px_24px_-8px_var(--cl-primary)] transition hover:brightness-110 disabled:opacity-60"
+            className="no-drag cl-focus inline-flex h-[41px] max-w-[260px] shrink-0 items-center justify-center gap-3 whitespace-nowrap rounded-[2px] bg-[rgb(47,47,47)] px-3 text-[15px] font-semibold leading-none text-white disabled:opacity-60"
+            style={{ fontFamily: '"Segoe UI", system-ui, sans-serif', height: 41 }}
           >
-            {busy ? <InlineOrb kind="connecting" /> : <MsLogo size={18} />}
+            {busy ? <InlineOrb kind="connecting" /> : <MsLogo />}
             {busy ? 'Waiting for your browser…' : 'Sign in with Microsoft'}
           </button>
 
@@ -256,6 +258,7 @@ export function SignInWall({
         <ShieldCheck size={12} className="text-[color:var(--color-accent-text)]" />
         Only your Mantu Microsoft account can sign in. Transcription runs on your device.
       </div>
+    </div>
     </div>
   )
 }
