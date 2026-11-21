@@ -595,6 +595,8 @@ const api = {
     if (on && !(await meetingStartActivationReady())) return false
     return ipcRenderer.invoke(IPC.listeningState, { on, startedAt })
   },
+  cancelMeetingStartActivation: (): Promise<boolean> =>
+    ipcRenderer.invoke(IPC.meetingStartActivationCancel).then((ok) => ok === true).catch(() => false),
   meetingMicAdmission: (startedAt: number): Promise<MeetingMicCaptureGrant | null> =>
     ipcRenderer.invoke(IPC.meetingMicAdmission, { startedAt }),
   confirmMeetingMicCapture: (captureId: string, startedAt: number): Promise<boolean> =>
