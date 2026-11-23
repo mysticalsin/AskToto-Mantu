@@ -71,6 +71,17 @@ export function buildProductReport(draft: ProductReportDraft): ProductReportPayl
   return payload
 }
 
+/** Operator base URL plus the admin report route. Empty unless that base is an explicit https URL. */
+export function operatorReportIntakeUrl(operatorUrl: string | null | undefined): string {
+  const base = configuredIntakeUrl(operatorUrl)
+  if (!base) return ''
+  const url = new URL(base)
+  url.pathname = '/v1/product-reports'
+  url.search = ''
+  url.hash = ''
+  return url.toString()
+}
+
 export function configuredIntakeUrl(raw: string | null | undefined): string {
   const trimmed = (raw ?? '').trim()
   if (!trimmed) return ''

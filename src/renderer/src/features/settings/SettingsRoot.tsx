@@ -954,7 +954,7 @@ export function Settings({
               </div>
             )}
 
-            {tab === 'about' && <AboutTab />}
+            {tab === 'about' && <AboutTab operatorUrl={settings.operatorUrl} />}
           </div>
         </TabIconContext.Provider>
       </main>

@@ -1,15 +1,13 @@
 import { useState } from 'react'
 import { Bug } from 'lucide-react'
 import appPackage from '../../../../../package.json'
-import { canSendReport, configuredIntakeUrl, sendProductReport, type ProductReportKind } from '@shared/product-report'
+import { canSendReport, operatorReportIntakeUrl, sendProductReport, type ProductReportKind } from '@shared/product-report'
 import { Section } from '../../ui/Section'
 import { ctl } from '../../ui/ctl'
 import { primaryBtnStyle } from './ProductConnections'
 
-declare const __METIS_PRODUCT_REPORT_URL__: string
-
-function intakeUrl(): string {
-  return configuredIntakeUrl(typeof __METIS_PRODUCT_REPORT_URL__ === 'string' ? __METIS_PRODUCT_REPORT_URL__ : '')
+function intakeUrl(operatorUrl: string | undefined): string {
+  return operatorReportIntakeUrl(operatorUrl)
 }
 
 function diagnostic() {
@@ -21,7 +19,7 @@ function diagnostic() {
 }
 
 /** Settings → About. One compact report form. Success is shown only after intake accepts it. */
-export function ProductReportSection(): JSX.Element {
+export function ProductReportSection({ operatorUrl }: { operatorUrl?: string }): JSX.Element {
   const [kind, setKind] = useState<ProductReportKind>('bug')
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')
@@ -43,7 +41,7 @@ export function ProductReportSection(): JSX.Element {
           note,
           diagnostic: kind === 'bug' ? diagnostic() : undefined
         },
-        { intakeUrl: intakeUrl() }
+        { intakeUrl: intakeUrl(operatorUrl) }
       )
       setStatus(result.ok && result.sent ? 'Sent.' : 'Not sent.')
     } finally {
