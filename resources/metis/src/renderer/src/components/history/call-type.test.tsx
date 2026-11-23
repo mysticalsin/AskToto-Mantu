@@ -11,7 +11,7 @@ import {
   menuKey,
   needsFilterLabel
 } from '@shared/call-type-menu'
-import { changeCallType, getCallTypes, resetCallTypes } from './call-type-store'
+import { changeCallType, getCallTypes, refreshCallTypes, resetCallTypes } from './call-type-store'
 
 const MAP: CallTypeListResult = {
   'a.md': { category: 'sales', subtype: 'negotiation', source: 'calendar' },
@@ -141,5 +141,41 @@ describe('changing a call type from the renderer', () => {
     expect(getCallTypes().notes['a.md']).toContain('AI provider')
     set.mockRejectedValueOnce(new Error('boom'))
     expect(await changeCallType('a.md', 'sales')).toBe('Could not change the call type.')
+  })
+
+  it('keeps the chosen type on the row while the brain re-extracts it, then takes the list once it has the row', async () => {
+    const { 'a.md': _dropped, ...without } = MAP
+    list.mockResolvedValue(without)
+    set.mockResolvedValue({ ok: true, changed: true })
+    expect(await changeCallType('a.md', 'recruiting/screening')).toBeNull()
+    expect(getCallTypes().map['a.md']).toEqual({ category: 'recruiting', subtype: 'screening', source: 'user' })
+    expect(getCallTypes().map['b.md']).toEqual(MAP['b.md'])
+    const html = renderToStaticMarkup(<CallTypeControl file="a.md" />)
+    expect(html).toContain('Recruiting · Screening')
+    expect(html).toContain('set by you')
+    await refreshCallTypes()
+    expect(getCallTypes().map['a.md']).toEqual({ category: 'recruiting', subtype: 'screening', source: 'user' })
+    list.mockResolvedValue(MAP)
+    await refreshCallTypes()
+    expect(getCallTypes().map['a.md']).toEqual(MAP['a.md'])
+    list.mockResolvedValue(without)
+    await refreshCallTypes()
+    expect(getCallTypes().map['a.md']).toBeUndefined()
+  })
+
+  it('a failed or unchanged change adds nothing; a deferred change keeps its note with the chip', async () => {
+    const { 'a.md': _dropped, ...without } = MAP
+    list.mockResolvedValue(without)
+    set.mockResolvedValueOnce({ ok: false, error: 'Could not save the call type.' })
+    await changeCallType('a.md', 'personal')
+    expect(getCallTypes().map['a.md']).toBeUndefined()
+    set.mockResolvedValueOnce({ ok: true, changed: false })
+    await changeCallType('a.md', 'sales')
+    expect(getCallTypes().map['a.md']).toBeUndefined()
+    set.mockResolvedValueOnce({ ok: true, changed: true, deferred: true })
+    await changeCallType('a.md', 'sales')
+    const html = renderToStaticMarkup(<CallTypeControl file="a.md" />)
+    expect(html).toContain('Sales')
+    expect(html).toContain('AI provider')
   })
 })
