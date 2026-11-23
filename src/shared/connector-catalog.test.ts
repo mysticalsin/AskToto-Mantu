@@ -32,6 +32,14 @@ const PINNED: Record<number, string> = {
     'outlook.calendar.today|outlook|read|read|Calendars.Read|tz|events',
     'outlook.draft.create|outlook|create|reversible_write|Mail.ReadWrite|body,subject|id',
     'outlook.event.create|outlook|create|reversible_write|Calendars.ReadWrite|body,endIso,startIso,subject|endIso,id,startIso,verified'
+  ].join('\n'),
+  6: [
+    'apple.calendar.event.create|apple_calendar|create|reversible_write|EventKit.FullAccess|body,endIso,startIso,subject|endIso,id,startIso,verified',
+    'github.mcp.connect|github|read|read|read:user|token|tools',
+    'odoo.session.authenticate|odoo|read|read|jsonrpc|baseUrl,db,login,password|uid',
+    'outlook.calendar.today|outlook|read|read|Calendars.Read|tz|events',
+    'outlook.draft.create|outlook|create|reversible_write|Mail.ReadWrite|body,subject|id',
+    'outlook.event.create|outlook|create|reversible_write|Calendars.ReadWrite|body,endIso,startIso,subject|endIso,id,startIso,verified'
   ].join('\n')
 }
 
@@ -68,7 +76,7 @@ describe('connector catalog', () => {
 
   it('every catalog op declares an effectClass allowed for its effect', () => {
     for (const op of CONNECTOR_CATALOG) expect(allowedClassesFor(op.effect)).toContain(op.effectClass)
-    expect(CONNECTOR_CATALOG_REVISION).toBe(5)
+    expect(CONNECTOR_CATALOG_REVISION).toBe(6)
   })
 
   it('Apple Calendar create is a reversible write: the owner can delete the event in Calendar', () => {
@@ -80,8 +88,19 @@ describe('connector catalog', () => {
     for (const op of CONNECTOR_CATALOG) expect(op.scopes.length).toBeGreaterThan(0)
     expect(CONNECTOR_CATALOG.filter((op) => !isWriteEffect(op.effect)).map((op) => op.opId)).toEqual([
       'outlook.calendar.today',
-      'odoo.session.authenticate'
+      'odoo.session.authenticate',
+      'github.mcp.connect'
     ])
+  })
+
+  it('lists github.mcp.connect as a read that requires a token', () => {
+    const op = CONNECTOR_CATALOG.find((o) => o.opId === 'github.mcp.connect')
+    expect(op?.kind).toBe('github')
+    expect(op && isWriteEffect(op.effect)).toBe(false)
+    expect(op?.input.safeParse({}).success).toBe(false)
+    expect(op?.input.safeParse({ token: 'ghp-secret' }).success).toBe(true)
+    expect(op?.output.safeParse({ tools: ['get_file_contents'] }).success).toBe(true)
+    expect(op?.output.safeParse({}).success).toBe(false)
   })
 
   it('lists odoo.session.authenticate as a read that requires url, database, login, and password', () => {

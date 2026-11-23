@@ -305,6 +305,49 @@ describe('probeConnection - Odoo JSON-RPC', () => {
   })
 })
 
+describe('probeConnection - GitHub MCP', () => {
+  it('fails closed when the personal access token is missing and does not call fetch', async () => {
+    const entry = entryFor('github')
+    const fetchImpl = (async () => {
+      throw new Error('fetch must never be called without a token')
+    }) as ProbeDeps['fetch']
+    const result = await probeConnection(entry, { credential: '   ', config: {} }, { fetch: fetchImpl })
+    expect(result.ok).toBe(false)
+    expect(result.error?.code).toBe('missing-credentials')
+  })
+
+  it('succeeds only when the mocked handshake returns a tools list', async () => {
+    const entry = entryFor('github')
+    let seenAuth = ''
+    const fetchImpl = (async (_url, init) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>
+      seenAuth = headers.authorization ?? ''
+      const payload = JSON.parse(String(init?.body ?? '{}')) as { method?: string }
+      if (payload.method === 'initialize') return jsonResponse({ jsonrpc: '2.0', id: 1, result: { protocolVersion: '2025-06-18' } })
+      if (payload.method === 'notifications/initialized') return new Response(null, { status: 202 })
+      if (payload.method === 'tools/list') {
+        return jsonResponse({ jsonrpc: '2.0', id: 2, result: { tools: [{ name: 'get_file_contents' }] } })
+      }
+      throw new Error(`unexpected ${payload.method}`)
+    }) as ProbeDeps['fetch']
+    const result = await probeConnection(entry, { credential: 'ghp-secret', config: {} }, { fetch: fetchImpl })
+    expect(seenAuth).toBe('Bearer ghp-secret')
+    expect(result.ok).toBe(true)
+    expect(result.tools?.map((tool) => tool.name)).toEqual(['get_file_contents'])
+    expect(JSON.stringify(result)).not.toContain('ghp-secret')
+
+    const noTools = (async (_url, init) => {
+      const payload = JSON.parse(String(init?.body ?? '{}')) as { method?: string }
+      if (payload.method === 'initialize') return jsonResponse({ jsonrpc: '2.0', id: 1, result: { protocolVersion: '2025-06-18' } })
+      if (payload.method === 'notifications/initialized') return new Response(null, { status: 202 })
+      if (payload.method === 'tools/list') return jsonResponse({ jsonrpc: '2.0', id: 2, error: { code: -32600, message: 'no session' } })
+      throw new Error(`unexpected ${payload.method}`)
+    }) as ProbeDeps['fetch']
+    const rejected = await probeConnection(entry, { credential: 'ghp-secret', config: {} }, { fetch: noTools })
+    expect(rejected.ok).toBe(false)
+  })
+})
+
 describe('probeConnection - MCP (Streamable HTTP)', () => {
   function mcpFetch(handlers: { initialize?: () => Response; toolsList?: () => Response }): ProbeDeps['fetch'] {
     return (async (_url, init) => {

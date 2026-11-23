@@ -101,6 +101,66 @@ describe('connector catalog <-> handler contract', () => {
     )
     expect(rejected.ok).toBe(false)
   })
+
+  it('fails GitHub MCP connect when the token is missing', async () => {
+    let called = false
+    const githubHandlers = createBuiltinHandlers({
+      fetch: (async () => {
+        called = true
+        return new Response('{}', { status: 200 })
+      }) as typeof fetch
+    })
+    const result = await githubHandlers['github.mcp.connect']({ token: '   ' } as never, {} as never)
+    expect(result.ok).toBe(false)
+    expect(called).toBe(false)
+  })
+
+  it('treats a mocked GitHub tools/list as the only success path', async () => {
+    const githubHandlers = createBuiltinHandlers({
+      fetch: (async (_url, init) => {
+        const payload = JSON.parse(String(init?.body ?? '{}')) as { method?: string }
+        const headers = init?.headers as Record<string, string>
+        expect(headers.authorization).toBe('Bearer ghp-secret')
+        if (payload.method === 'initialize') {
+          return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { protocolVersion: '2025-06-18' } }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' }
+          })
+        }
+        if (payload.method === 'notifications/initialized') return new Response(null, { status: 202 })
+        if (payload.method === 'tools/list') {
+          return new Response(JSON.stringify({ jsonrpc: '2.0', id: 2, result: { tools: [{ name: 'get_file_contents' }] } }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' }
+          })
+        }
+        return new Response('{}', { status: 500 })
+      }) as typeof fetch
+    })
+    const ok = await githubHandlers['github.mcp.connect']({ token: 'ghp-secret' } as never, {} as never)
+    expect(ok).toEqual({ ok: true, output: { tools: ['get_file_contents'] } })
+
+    const noTools = createBuiltinHandlers({
+      fetch: (async (_url, init) => {
+        const payload = JSON.parse(String(init?.body ?? '{}')) as { method?: string }
+        if (payload.method === 'initialize') {
+          return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { protocolVersion: '2025-06-18' } }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' }
+          })
+        }
+        if (payload.method === 'tools/list') {
+          return new Response(JSON.stringify({ jsonrpc: '2.0', id: 2, result: { username: 'ada' } }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' }
+          })
+        }
+        return new Response(null, { status: 202 })
+      }) as typeof fetch
+    })
+    const rejected = await noTools['github.mcp.connect']({ token: 'ghp-secret' } as never, {} as never)
+    expect(rejected.ok).toBe(false)
+  })
 })
 
 describe('write paths cannot bypass the ActionGuard', () => {

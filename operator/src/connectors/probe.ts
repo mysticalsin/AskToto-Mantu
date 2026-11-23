@@ -709,6 +709,17 @@ export async function probeConnection(entry: ConnectorCatalogEntry, input: Probe
   }
   // Odoo is not the generic REST probe: missing url/db/login/password fails closed, and HTTP 200
   // without a uid is a failed login. The catalog spec only records the endpoint.
+  // GitHub's hosted MCP server is the same Streamable HTTP bearer transport, but a missing PAT must
+  // not open a handshake. Success stays inside probeMcp, which requires a real tools/list result.
+  const githubToken = typeof input.credential === 'string' ? input.credential.trim() : ''
+  if (entry.kind === 'github' && !githubToken) {
+    return {
+      ok: false,
+      latencyMs: 0,
+      summary: 'GitHub needs a personal access token.',
+      error: { code: 'missing-credentials', message: 'A personal access token is required.' }
+    }
+  }
   const result =
     entry.kind === 'odoo'
       ? await probeOdoo(entry, input, deps, startedAt)

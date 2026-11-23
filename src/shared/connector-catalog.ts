@@ -11,7 +11,7 @@ import type { ConnectorEffectClass } from './connector-effects'
  */
 
 /** Connector kinds that have fixed, built-in operations. */
-export const CONNECTOR_KINDS = ['outlook', 'apple_calendar', 'odoo'] as const
+export const CONNECTOR_KINDS = ['outlook', 'apple_calendar', 'odoo', 'github'] as const
 export type ConnectorKind = (typeof CONNECTOR_KINDS)[number]
 
 /** Kinds the executor can run. `custom-mcp` (G63) is registered by the owner at runtime, so it is not in CONNECTOR_KINDS. */
@@ -59,6 +59,11 @@ const AppleEventInput = z.object({
   startIso: z.string().max(40),
   endIso: z.string().max(40)
 })
+const GithubConnectInput = z.object({
+  token: z.string().min(1).max(500)
+})
+/** Tool names come from the server's tools/list result, never from a local stand-in. */
+const GithubConnectOutput = z.object({ tools: z.array(z.string()) })
 const OdooSessionInput = z.object({
   baseUrl: z.string().min(1).max(2_000),
   db: z.string().min(1).max(200),
@@ -130,6 +135,16 @@ export const CONNECTOR_CATALOG: readonly ConnectorOperation[] = Object.freeze([
     scopes: ['jsonrpc'],
     input: OdooSessionInput,
     output: OdooSessionOutput
+  },
+  {
+    opId: 'github.mcp.connect',
+    kind: 'github',
+    effect: 'read',
+    effectClass: 'read',
+    summary: 'Connect to the GitHub MCP server and list its tools',
+    scopes: ['read:user'],
+    input: GithubConnectInput,
+    output: GithubConnectOutput
   }
 ])
 
@@ -138,7 +153,7 @@ export const CONNECTOR_CATALOG: readonly ConnectorOperation[] = Object.freeze([
  * effect, scopes or input shape changed). `CONNECTOR_CATALOG_DIGEST` is pinned by a test so a change without a
  * bump fails CI.
  */
-export const CONNECTOR_CATALOG_REVISION = 5
+export const CONNECTOR_CATALOG_REVISION = 6
 
 /** Stable description of the parts of an operation a plan depends on. */
 export function describeOperation(op: ConnectorOperation): string {
