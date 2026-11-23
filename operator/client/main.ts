@@ -17,6 +17,7 @@ import { renderRealtime } from '../src/render/pages/realtime'
 import { renderSessions } from '../src/render/pages/sessions'
 import { renderSettings } from '../src/render/pages/settings'
 import { api } from './api'
+import { initConnectors } from './connectors'
 import { initRouter } from './router'
 import { initTheme } from './theme'
 import { initGeoCountryFilter, paintShoeyMap } from './map'
@@ -177,6 +178,7 @@ export function currentPage(): string {
   initMobileRail()
   initRailGenerate()
   initRailAddConnector()
+  initConnectors()
   initCloudflareConnectResult()
   startLivePolling()
   bindMotion(document.body)

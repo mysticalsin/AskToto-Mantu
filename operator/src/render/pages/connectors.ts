@@ -1,14 +1,17 @@
 /**
- * Connectors page. One catalog tile per publicConnectorCatalog() entry. needs-oauth tiles stay
- * inert. Ready tiles are not marked connected and this page does not claim a connection succeeded.
+ * Connectors page. One catalog tile per publicConnectorCatalog() entry, plus a hidden test
+ * drawer. needs-oauth tiles stay inert. Ready tiles are not marked connected. The drawer can
+ * test a credential; it does not save a connection.
  */
 import type { DashboardPayload } from '../../dashboard'
 import { publicConnectorCatalog } from '../../connectors/catalog'
+import { connectionDrawer } from '../detail-drawer'
 import { pageHeader, type RenderCtx } from '../index'
 import { catalogTile } from '../primitives'
 
 export function renderConnectors(_data: DashboardPayload, _ctx: RenderCtx): string {
-  const tiles = publicConnectorCatalog()
+  const catalog = publicConnectorCatalog()
+  const tiles = catalog
     .map((entry) =>
       catalogTile({
         kind: entry.kind,
@@ -18,6 +21,22 @@ export function renderConnectors(_data: DashboardPayload, _ctx: RenderCtx): stri
       })
     )
     .join('')
+  const catalogJson = JSON.stringify(
+    catalog.map((entry) => ({
+      kind: entry.kind,
+      label: entry.label,
+      docsUrl: entry.docsUrl,
+      auth: entry.auth,
+      availability: entry.availability,
+      fields: entry.fields
+    }))
+  ).replace(/</g, '\\u003c')
+  const drawer = connectionDrawer(
+    { kind: 'connector', label: 'Connector' },
+    { footer: '<button type="button" class="btn" id="connection-drawer-test">Test</button>' }
+  )
   return `${pageHeader({ title: 'Connectors', subtitle: 'CRMs, work tools and MCP servers Métis can reach through the Operator.' })}
-    <div class="catalog-grid">${tiles}</div>`
+    <div class="catalog-grid">${tiles}</div>
+    ${drawer}
+    <script type="application/json" id="connector-catalog">${catalogJson}</script>`
 }
