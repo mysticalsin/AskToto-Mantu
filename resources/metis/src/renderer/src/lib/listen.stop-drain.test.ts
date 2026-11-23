@@ -148,6 +148,9 @@ let getDisplayMediaImpl: () => Promise<MediaStream>
 let getPermissionsImpl: () => Promise<{ screenRecording?: string; screenDiagnosis?: ScreenDiagnosis }>
 let failWorkletConstructor = false
 let failWorkletConnect = false
+/** Native Whisper/ORT constructor stand-in. No microphone and no real addon. */
+let failNativeWhisper = false
+const WHISPER_RUNTIME_MISSING = 'The optional Whisper runtime is not configured for this package.'
 type MediaDeviceListener = () => void
 let mediaDeviceListeners = new Map<string, Set<MediaDeviceListener>>()
 let cloudSpeechListeners = new Set<(event: CloudSpeechEvent) => void>()
@@ -333,6 +336,7 @@ class FakeWorker {
   postMessage = vi.fn()
   terminate = vi.fn()
   constructor() {
+    if (failNativeWhisper) throw new Error(WHISPER_RUNTIME_MISSING)
     workers.push(this)
   }
   emit(message: {
@@ -469,6 +473,7 @@ beforeEach(() => {
   startedTasks = new Set()
   failWorkletConstructor = false
   failWorkletConnect = false
+  failNativeWhisper = false
   vi.useFakeTimers()
   vi.setSystemTime(1_700_000_000_000)
 
@@ -3496,5 +3501,41 @@ describe('on-device fallback after cloud speech fails (LS-2)', () => {
     expect(render('cloud').error).toBe(cloudSpeechStartMessage('CONNECT', { state: 'ready', pct: 100 }))
     expect(window.toto.parakeetStatus).not.toHaveBeenCalled()
     expect(reports()).toEqual([])
+  })
+})
+
+describe('METIS-MAC-LISTEN-CRASH missing Whisper runtime', () => {
+  it('fails the Listen start closed when the native sidecar and Whisper runtime are missing', async () => {
+    failNativeWhisper = true
+    vi.mocked(window.toto.parakeetStatus).mockResolvedValue({ ready: false, addonError: 'native addon unavailable' })
+    vi.mocked(window.toto.parakeetEnsure).mockResolvedValue({
+      ok: false,
+      error: 'native helper exited during decode (code 1)'
+    })
+    const crashes: unknown[] = []
+    const onCrash = (reason: unknown): void => {
+      crashes.push(reason)
+    }
+    process.on('unhandledRejection', onCrash)
+    try {
+      const api = render('parakeet')
+      await api.start('mic', 'fast', 'parakeet', 'English', 42)
+      await settle()
+      const seen = render('parakeet')
+      expect(crashes).toEqual([])
+      expect(workers).toHaveLength(0)
+      expect(seen.listening).toBe(false)
+      expect(seen.capturing).toBe(false)
+      expect(seen.loading).toBe(false)
+      expect(seen.error).toBe(WHISPER_RUNTIME_MISSING)
+      expect(window.toto.parakeetEnsure).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(window.toto.setListeningState).mock.calls.filter(([on]) => on === false)).toHaveLength(1)
+      await settle()
+      expect(crashes).toEqual([])
+      expect(workers).toHaveLength(0)
+      expect(window.toto.parakeetEnsure).toHaveBeenCalledTimes(1)
+    } finally {
+      process.off('unhandledRejection', onCrash)
+    }
   })
 })
