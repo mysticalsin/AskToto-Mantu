@@ -8,7 +8,7 @@ import type {
   SpokenReplyStatusInput
 } from '../voice/activity-pill-model'
 import { pickBridge, totoMembers, watchStateBridge, type StateBridge, type Unsub } from '../voice/use-bridge-state'
-import { nextCalendarItem, pendingBadge, PEEK_SOON_MS, peekView, type PeekView } from './peek-model'
+import { peekClockReading, peekClockRuns, pendingBadge, peekView, type PeekView } from './peek-model'
 
 /**
  * The Island peek's glyph row (G52) and the read-only sources behind it. Every source is an existing `window.toto`
@@ -110,10 +110,16 @@ export function usePeekView(
   const [bridges] = useState<PeekBridges>(() => provided ?? livePeekBridges())
   const [sources, setSources] = useState<PeekSources>({})
   const [now, setNow] = useState(() => Date.now())
-  useEffect(() => watchPeekSources(bridges, (patch) => setSources((prev) => ({ ...prev, ...patch }))), [bridges])
-  const next = nextCalendarItem(sources.calendar ?? null, now)
-  // The minute label only needs a clock while a meeting is near or running; otherwise there is no ticker at all.
-  const ticking = !!next && (next.inProgress || next.startsAt - now <= PEEK_SOON_MS)
+  useEffect(() => {
+    return watchPeekSources(bridges, (patch) => {
+      const wall = Date.now()
+      setNow((reading) => peekClockReading(patch, reading, wall))
+      setSources((prev) => ({ ...prev, ...patch }))
+    })
+  }, [bridges])
+  // The label only needs a clock while a meeting is upcoming or running; otherwise there is no ticker at all. The
+  // reading is fresh whenever this gate can open, because every calendar patch refreshes it above.
+  const ticking = peekClockRuns(sources.calendar ?? null, now)
   useEffect(() => {
     if (!ticking) return
     const t = window.setInterval(() => setNow(Date.now()), PEEK_NOW_TICK_MS)

@@ -68,6 +68,23 @@ export function nextCalendarItem(
   return best
 }
 
+/**
+ * Whether the peek needs a running clock. Any upcoming item counts, not only one inside the soon window: the hook
+ * reads this with the clock it already has, so a gate that waits for "soon" never opens while that clock stands still.
+ */
+export function peekClockRuns(calendar: CalendarTodayResult | null, now: number): boolean {
+  return nextCalendarItem(calendar, now) !== null
+}
+
+/**
+ * The hook's clock reading after a source patch. A calendar reload reads the wall clock, so new events are never
+ * judged against a reading left behind when the clock last stopped (overnight, or a day's first item beyond the
+ * horizon). Every other patch keeps the reading: the 15 s quiet poll must not become a second clock.
+ */
+export function peekClockReading(patch: object, reading: number, wall: number): number {
+  return 'calendar' in patch ? wall : reading
+}
+
 function minutesUntil(startsAt: number, now: number): number {
   return Math.max(1, Math.ceil((startsAt - now) / 60_000))
 }
