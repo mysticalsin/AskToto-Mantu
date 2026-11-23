@@ -89,7 +89,7 @@ import { applyCorrections, readAliasMap, replayCorrections, readCorrectionsJourn
 import { mergeExtraction } from './merge-extraction'
 import { applyHumanMarks } from './human-marks-apply'
 import { lintBrain } from './lint'
-import { enqueueJobs, isJobAdmissionOpen, runJobInPartition, settleJobCallbacks } from './ingest-job-hooks'
+import { closeJob, enqueueJobs, isJobAdmissionOpen, runJobInPartition, settleJobCallbacks } from './ingest-job-hooks'
 import { preserveQuarantinedBeforeRebuild } from './rebuild-quarantine'
 import { publishForExtraction, publishIndexes, publishAll } from './publish'
 import { pruneWarnings, resumePendingRetractions, retractMeeting } from './retract-meeting'
@@ -1184,9 +1184,9 @@ async function runExtractionStage(job: Job): Promise<JobResult> {
  *  through store.ts's withEntityLock (never directly) so two of these never run concurrently. */
 async function finishJob(result: JobResult): Promise<void> {
   const { job, s } = result
-  if ((result.ok === false && result.aborted) || !isJobAdmissionOpen(job)) return
   let failed = false
   try {
+    if ((result.ok === false && result.aborted) || !isJobAdmissionOpen(job)) return
     try {
       if (!result.ok) throw result.error
       await ingestExtraction(
@@ -1261,7 +1261,7 @@ async function finishJob(result: JobResult): Promise<void> {
     throw error
   } finally {
     if (backfillObserver?.sources.has(jobKey(job))) backfillObserver.sources.set(jobKey(job), failed)
-    // A failed ledger write is still terminal work. Always advance here, in the serial entity lane,
+    // A failed ledger write or a closed job is still terminal work. Always advance here, in the serial entity lane,
     // without allowing a live job to change the separate historical-batch progress counters.
     if (job.origin === 'backfill') {
       backfillDone = Math.min(backfillTotal, backfillDone + 1)
@@ -1969,12 +1969,12 @@ async function performStartRebuild(
   return { queued: r.queued }
 }
 
-/**
- * The provider-free half of deleting ONE meeting (MQA-230, BRAIN-S1): retract everything derived from it (retract-meeting.ts)
- * while its extraction still names it, then drop the extraction and the ledger row. No LLM; the refresh is optional.
- */
+/** The provider-free half of deleting ONE meeting (MQA-230, BRAIN-S1): close any job still queued or extracting for it,
+ *  retract everything derived from it while its extraction still names it, then drop the extraction and the ledger row. */
 export async function exciseDeletedMeeting(s: Settings, file: string): Promise<{ gone: boolean }> {
   const key = basename(file)
+  // Closed before the lock wait: a job past the lock lands its writes first, and the retraction below removes them.
+  for (const job of [...queue, ...inFlightJobs]) if (jobKey(job) === key) closeJob(job)
   const retraction = await retractMeeting(s, key)
   const removed = removeMeetingExtraction(s, extractionSlug(key))
   await updateIndex(s, (idx) => {
