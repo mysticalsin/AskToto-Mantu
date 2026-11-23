@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import {
   MAX_STYLESHEET_LINES,
@@ -211,6 +211,34 @@ describe('rendered parity with the pre-split stylesheet (Playwright Chromium)', 
       .replace(/^@import .*$/gm, '')
       .replace(/^@(source|custom-variant) .*$/gm, '')
       .replace('@theme {', ':root {')
+  // A layout move leaves the pre-split sheet as an import shell. Inline those relative imports from the
+  // same revision so the comparison still sees the tokens, instead of stripping them.
+  const stylesheetAt = (rev: string, path: string, seen = new Set<string>()): string => {
+    const key = `${rev}:${path}`
+    if (seen.has(key)) return ''
+    seen.add(key)
+    let css = ''
+    try {
+      css = git('show', `${rev}:${path}`).replace(/\r\n/g, '\n')
+    } catch {
+      return ''
+    }
+    return css.replace(/^@import\s+['"](\.[^'"]+)['"];[ \t]*$/gm, (_match, target: string) => {
+      const dir = path.slice(0, Math.max(0, path.lastIndexOf('/')))
+      return stylesheetAt(rev, `${dir}/${target}`.replace(/\/\.\//g, '/'), seen)
+    })
+  }
+  const preSplitStylesheet = (parent: string): string => {
+    const top = git('rev-parse', '--show-toplevel').trim()
+    const prefix = relative(top, resolve(__dirname, '..')).replaceAll('\\', '/')
+    const paths = ['src/renderer/src/styles.css']
+    if (prefix) paths.push(`${prefix}/src/renderer/src/styles.css`)
+    for (const path of paths) {
+      const css = flatten(stylesheetAt(parent, path))
+      if (css.includes('--color-accent:') && css.includes('.aw-widget {')) return css
+    }
+    return ''
+  }
 
   it('paints the same pixels as the pre-split stylesheet under dark and light emulation', async () => {
     const splitCommit = git('log', '--diff-filter=A', '--format=%H', '--', 'src/renderer/src/tokens.css')
@@ -218,7 +246,8 @@ describe('rendered parity with the pre-split stylesheet (Playwright Chromium)', 
       .split('\n')
       .pop()
     expect(splitCommit, 'full git history is required to find the pre-split stylesheet').toBeTruthy()
-    const before = flatten(git('show', `${splitCommit}^:src/renderer/src/styles.css`).replace(/\r\n/g, '\n'))
+    const before = preSplitStylesheet(`${splitCommit}^`)
+    expect(before, 'pre-split stylesheet did not inline --color-accent').toContain('--color-accent:')
     const after = flatten(readAppCss())
     const page = (css: string) => `<!doctype html><html><head><style>${css}</style></head><body style="background:#111">
       <div class="glass" style="width:200px;height:60px;margin:8px">glass</div>
