@@ -119,6 +119,7 @@ import { savedRecapMode, useModesUsed } from './lib/modes-used'
 import { useAppSoundCues } from './lib/app-sound-cues'
 import { useAddKeyNudgeExpired } from './lib/add-key-nudge'
 import { toggleScreenShareVisibility } from './lib/screen-share-visibility'
+import { hiddenFromScreenShare } from '@shared/screen-share-visibility'
 import { resolveReviewRecap } from './lib/review-recap'
 import { engineFallbackPatch, useWebgpuFallbackNote } from './lib/asr-fallback-notes'
 import { useEscapeKeyListener, useSettingsShortcut, useSettingsWindowMode } from './lib/overlay-window-effects'
@@ -2880,13 +2881,12 @@ export function App(): JSX.Element {
       setCircleRestSpring('collapse')
     })()
   }, [overlayLayout, commitCircleRestMinimize, confirmReviewNavigation, setViewNow])
-  // The bar's eye button is the visible/invisible toggle: whether the Métis window shows up on a
-  // screen you share or record (contentProtection). Hidden by default — the invisible-copilot identity.
-  // This is the intuitive meaning of an eye icon and what users reach for to "make it visible / hide it".
-  // It does NOT touch privateView (whether Métis captures YOUR screen for screen questions) — that's a
-  // separate, less-frequent switch in Settings → Privacy, kept off the bar to avoid conflating the two.
+  // The bar's eye button opts the overlay out of screen capture (contentProtection). It defaults
+  // off, so onboarding and the bar stay in a share. Turning the eye on hides them. It does NOT touch
+  // privateView (whether Métis captures YOUR screen for screen questions) — that's a separate,
+  // less-frequent switch in Settings → Privacy, kept off the bar to avoid conflating the two.
   const onToggleStealth = useCallback(() => {
-    void toggleScreenShareVisibility(settings?.contentProtection ?? true, patch, setVisibilityToast)
+    void toggleScreenShareVisibility(hiddenFromScreenShare(settings?.contentProtection), patch, setVisibilityToast)
   }, [patch, settings?.contentProtection])
   const onTogglePanel = useCallback(() => {
     void (async () => {
@@ -4141,7 +4141,7 @@ export function App(): JSX.Element {
             ? 'p-0'
             : overlayShowsSettingsSheet(view, minimized)
               ? 'p-1.5'
-              : (settings?.contentProtection ?? true) && !minimized
+              : hiddenFromScreenShare(settings?.contentProtection) && !minimized
                 ? 'p-5 stealth-glow'
                 : 'p-1.5',
         showListeningChrome ? 'listening' : ''
@@ -4196,7 +4196,7 @@ export function App(): JSX.Element {
           rest={overlayRestsHidden(overlayLayout) ? 'hide' : 'island'}
           listening={!showListeningChrome ? 'off' : listen.captureDegraded ? 'degraded' : 'on'}
           onReveal={revealOverlay}
-          stealth={settings?.contentProtection ?? true}
+          stealth={hiddenFromScreenShare(settings?.contentProtection)}
         />
       ) : (
         <>
@@ -4315,7 +4315,7 @@ export function App(): JSX.Element {
                   factcheck: ask.answer?.kind === 'factcheck' && !!ask.answer?.streaming,
                   thinking: !!(ask.answer?.streaming || suggest.answer?.streaming)
                 })}
-                stealth={settings?.contentProtection ?? true}
+                stealth={hiddenFromScreenShare(settings?.contentProtection)}
                 onToggleStealth={onToggleStealth}
                 stealthLocked={stealthLocked}
                 startedAt={meetingStartRef.current}

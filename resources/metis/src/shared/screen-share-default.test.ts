@@ -34,7 +34,8 @@ describe('t1171u screen-share default', () => {
   it('presses the eye only while hide-from-share is on', () => {
     const bar = read('../renderer/src/components/Bar.tsx')
     expect(bar).not.toMatch(/active=\{!props\.stealth\}/)
-    expect(bar).toMatch(/aria-pressed=\{props\.stealth\}/)
+    expect(bar).toMatch(/ariaPressed=\{props\.stealth\}/)
+    expect(bar).toMatch(/aria-pressed=\{ariaPressed\}/)
     expect(bar).toMatch(/active=\{props\.stealth\}/)
   })
 })

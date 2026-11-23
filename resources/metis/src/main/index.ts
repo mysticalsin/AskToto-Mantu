@@ -1131,17 +1131,18 @@ const PILL_WIDTH = 220 // narrow width for the collapsed control mini-pill (so i
 /** Content protection hides the window from screen capture. Disable via env for dev-only inspection ONLY —
  *  devEnv() gates it to unpackaged builds so a packaged process can never have capture protection
  *  stripped by `setx ASKTOTO_DISABLE_CP 1` + relaunch (see dev-env.ts).
- * Onboarding is part of the user-visible app and receives the same protection decision; release
- * diagnostics prove readiness from bounded metadata rather than by making setup capturable. */
+ * Onboarding is part of the user-visible app and receives the same protection decision. The setting
+ * defaults off, so setup stays in a screen share until the user turns the eye on. Release
+ * diagnostics prove readiness from bounded metadata rather than by forcing setup capturable. */
 function contentProtectionOn(): boolean {
   if (devEnv('ASKTOTO_DISABLE_CP')) return false
   return getSettings().contentProtection
 }
 
-// Private View — the user's "don't look at my screen" switch (bar eye button / Settings → Privacy).
-// Distinct from contentProtection above, which only hides the WINDOW from other apps' capture:
-// contentProtection defaults ON (the overlay should be invisible in screen-shares), so using it to
-// also gate our own capture killed screen-asks on every fresh install.
+// Private View — the user's "don't look at my screen" switch (Settings → Privacy).
+// Distinct from contentProtection above, which only hides the WINDOW from other apps' capture.
+// The two promises used to share one flag. While that flag defaulted ON it also killed screen-asks
+// on every fresh install, which is why they were split. contentProtection now defaults OFF.
 // Private View is the STRONGER of the two promises — it stops us capturing at all — so the same
 // dev-only env gate applies (MQA-148): this is the single authority behind getScreenshot()'s pre- and
 // post-capture checks and screen-preprocess's describe pass, so an ungated `setx ASKTOTO_DISABLE_CP 1`

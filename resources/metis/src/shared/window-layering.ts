@@ -7,7 +7,8 @@
  * src/main/window-layering.contract.test.ts holds the real `new BrowserWindow` creation sites to it, so a window
  * added later cannot appear without a decision here.
  *
- * Policy: every window that reaches the screen follows the one `contentProtection` setting (default ON), so with it
+ * Policy: every window that reaches the screen follows the one `contentProtection` setting. That setting
+ * defaults OFF, so onboarding and the bar stay in a screen share until the user turns the eye on. With it
  * on, Métis's own UI is excluded from other apps' capture, from its own screen asks and from screen recordings.
  * With the user's setting OFF the window is capturable on purpose. Hidden worker windows are never composited.
  */

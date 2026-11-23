@@ -461,7 +461,7 @@ describe('store', () => {
     expect(s.provider).toBe('openai') // user wins
     expect(s.temperature).toBe(0.9) // user wins over managed
     expect(s.suggestEverySec).toBe(30) // managed wins over default
-    expect(s.contentProtection).toBe(true) // untouched default
+    expect(s.contentProtection).toBe(false) // untouched default: visible in a screen share
   })
 
   it('reads localSpeechPack as a raw MDM policy key, not a user setting', () => {
