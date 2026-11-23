@@ -75,7 +75,8 @@ describe('inspector layout and labels', () => {
       app.indexOf('if (coachSurface)'),
       app.indexOf('const body:', app.indexOf('if (coachSurface)'))
     )
-    expect(coach).toContain('<LiveCoachMount')
+    expect(coach).not.toContain('LiveCoachMount')
+    expect(coach).toContain('currentMeeting=')
     expect(css).toMatch(/not\(\.right-edge-sidecar--open\)[\s\S]{0,220}visibility:\s*hidden/)
     expect(css).not.toMatch(/\.coach-consent-stay \{[^}]*visibility:\s*visible/)
   })

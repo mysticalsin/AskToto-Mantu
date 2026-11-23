@@ -83,7 +83,8 @@ describe('sweep C: the coach window shows the live coach', () => {
       app.indexOf('if (coachSurface)'),
       app.indexOf('const body:', app.indexOf('if (coachSurface)'))
     )
-    expect(block).toContain('LiveCoachMount')
+    expect(block).not.toContain('LiveCoachMount')
+    expect(block).toContain('currentMeeting=')
   })
 })
 

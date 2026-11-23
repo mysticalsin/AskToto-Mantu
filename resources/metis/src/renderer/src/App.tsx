@@ -5,7 +5,6 @@ import { OnboardingV2 } from './components/OnboardingExperience'
 import { ControlPill } from './components/ControlPill'
 import { OverlayPeek } from './components/OverlayPeek'
 import { RightEdgeAnswerSummary, RightEdgeSidecar, type SidecarReaderTarget } from './components/RightEdgeSidecar'
-import { LiveCoachMount } from './features/live-coach/LiveCoachMount'
 import { cloudCoachModel, processorLabel } from './features/live-coach/LiveCoachSettings'
 import { useCoachPanel } from './lib/right-edge/use-coach-panel'
 import { CommandSpeechPanel } from './components/CommandSpeechPanel'
@@ -3895,7 +3894,6 @@ export function App(): JSX.Element {
             fallbackNote={settings?.lastFailover ? `Using ${processorLabel(settings.lastFailover.to)}` : ''}
           />
         )}
-        <LiveCoachMount mode={mode} current={listen.lines.find((line) => line.speaker === 'them')?.text ?? ''} />
       </div>
     )
   }
