@@ -331,3 +331,33 @@ describe('rendered parity with the pre-split stylesheet (Playwright Chromium)', 
     }
   }, 60_000)
 })
+
+function gitText(args: string[]): string {
+  return execFileSync('git', args, {
+    cwd: resolve(__dirname, '..'),
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024
+  })
+}
+
+function flattenBrowserCss(css: string): string {
+  return css
+    .replace(/^@import .*$/gm, '')
+    .replace(/^@(source|custom-variant) .*$/gm, '')
+    .replace('@theme {', ':root {')
+}
+
+describe('pre-split @theme tokens survive into the parity page', () => {
+  it('still carries the accent after @theme becomes a rule the browser applies', () => {
+    const splitCommit = gitText(['log', '--diff-filter=A', '--format=%H', '--', 'src/renderer/src/tokens.css'])
+      .trim()
+      .split('\n')
+      .pop()
+    const before = flattenBrowserCss(
+      gitText(['show', `${splitCommit}^:src/renderer/src/styles.css`]).replace(/\r\n/g, '\n')
+    )
+    expect(before).toContain('--color-accent: #7f00da')
+    expect(before).toContain('--radius-outer: 16px')
+    expect(before).not.toContain('@theme')
+  })
+})
