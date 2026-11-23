@@ -10,7 +10,6 @@ import {
   type ReactNode
 } from 'react'
 import { confirmAction, type NavigationGuardService } from '../../lib/navigation-guard'
-import { TapControlCard } from '../../components/TapCalibration'
 import { PersonalizeModes } from './PersonalizeModes'
 import { IntelligenceTab } from './IntelligenceTab'
 import { OperatorLicenseCard } from './OperatorLicenseCard'
@@ -745,12 +744,7 @@ export function Settings({
             )}
 
             {tab === 'audio' && (
-              <AudioTab
-                settings={settings}
-                patch={reportedPatch}
-                refreshSettings={refreshSettings}
-                tapControl={<TapControlCard settings={settings} patch={reportedPatch} />}
-              />
+              <AudioTab settings={settings} patch={reportedPatch} refreshSettings={refreshSettings} />
             )}
 
             {tab === 'privacy' && (
