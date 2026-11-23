@@ -79,14 +79,18 @@ export function isCardStale(state: CarouselState, card: CardView): boolean {
 
 export const refOf = (card: CardView): CardRef => ({ id: card.id, revision: card.revision, nonce: card.nonce })
 
-/** Acks `shown` once per card revision for the life of one mount. */
+/**
+ * Mirrors main's single `shown` slot: a card is acked when it is not the one acked last, so a card shown again after
+ * Next and Previous, or after the card before it was accepted, is acked again. An immediate repeat of the same card
+ * and revision sends nothing.
+ */
 export function createShownTracker(): { shouldAck(card: Pick<CardView, 'id' | 'revision'>): boolean } {
-  const seen = new Set<string>()
+  let last: string | null = null
   return {
     shouldAck(card) {
       const k = key(card)
-      if (seen.has(k)) return false
-      seen.add(k)
+      if (k === last) return false
+      last = k
       return true
     }
   }

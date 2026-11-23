@@ -69,4 +69,12 @@ describe('carousel model (G69)', () => {
     expect(tracker.shouldAck(card(1))).toBe(false)
     expect(tracker.shouldAck(card(1, { revision: 2 }))).toBe(true)
   })
+
+  it('shown tracker acks a card again once another card was acked', () => {
+    const tracker = createShownTracker()
+    expect(tracker.shouldAck(card(1))).toBe(true)
+    expect(tracker.shouldAck(card(2))).toBe(true)
+    expect(tracker.shouldAck(card(1))).toBe(true)
+    expect(tracker.shouldAck(card(1))).toBe(false)
+  })
 })
