@@ -80,13 +80,12 @@ describe('KineticGrid file + Mantu colors + pointer-events none + no stage slide
 describe('starfield is not mounted after the lady beat', () => {
   it('April 29 lady+universe keep-alive through problem/reveal; KineticGrid owns post-lady acts', () => {
     // Runtime bed is the packaged local lady+planet asset; CloudFront id stays on the remote mirror.
-    // FITO-185-P: video stays mounted on hero|problem|reveal (not hero-only).
+    // Lady video is hero-only. After Next, KineticGrid is the only bed.
     expect(ONBOARDING_HERO_VIDEO_SRC).toMatch(/onboarding-hero-lady-planet/)
     expect(ONBOARDING_HERO_VIDEO_SRC).not.toMatch(/hf_20260319_055001/)
     expect(ONBOARDING_HERO_VIDEO_REMOTE_SRC).toMatch(/hf_20260429_115139_0fc6bd3d/)
-    expect(experience).toMatch(
-      /\(scene === 'hero' \|\| scene === 'problem' \|\| scene === 'reveal'\) && \(\s*<OnboardingHeroVideo/
-    )
+    expect(experience).toMatch(/scene === 'hero' && <OnboardingHeroVideo/)
+    expect(experience).not.toMatch(/scene === 'hero' \|\| scene === 'problem' \|\| scene === 'reveal'/)
     expect(KINETIC_GRID_SCENES).toEqual(['problem', 'reveal', 'appearance', 'setup', 'personalize', 'license', 'ready'])
     expect(shouldMountKineticGrid('hero')).toBe(false)
     expect(shouldMountStarfield('hero')).toBe(false)

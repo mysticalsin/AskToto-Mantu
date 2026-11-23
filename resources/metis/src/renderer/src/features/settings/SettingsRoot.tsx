@@ -90,6 +90,7 @@ import { PermissionsSection, screenRecordingJustGranted } from './PermissionsSec
 import { AudioTab } from './AudioTab'
 import { AUDIO_TAB_KEYWORDS } from './audio-tab-keywords'
 import { AiSection } from './AiSection'
+import { CoachingSection } from './CoachingSection'
 import { PROFILE_CREDENTIAL_STORE, isProfileUnlockError } from './credential-store'
 import { pickReadyProvider } from './provider-readiness'
 import { haltAllOnboardingAudio, unlockOnboardingAudio } from '../../lib/onboarding-music'
@@ -162,7 +163,7 @@ const TABS: {
     id: 'personalize',
     label: 'Modes & Display',
     icon: Wand2,
-    keywords: ['appearance', 'transparency', 'opacity', 'glass', 'modes', 'language', 'custom instructions', 'prompt']
+    keywords: ['appearance', 'transparency', 'opacity', 'glass', 'modes', 'language', 'custom instructions', 'prompt', 'Coaching']
   },
   {
     id: 'ai',
@@ -611,6 +612,7 @@ export function Settings({
                 <Section title="Modes" icon={Wand2}>
                   <PersonalizeModes settings={settings} patch={reportedPatch} />
                 </Section>
+                <CoachingSection />
                 <Section title="Appearance" icon={Sparkles}>
                   <label className="flex items-center justify-between gap-3 px-1 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
                     <span className="flex items-center gap-2">
@@ -633,9 +635,6 @@ export function Settings({
                       ].join(' ')}
                     />
                   </label>
-                  {/* Live preview: --overlay-opacity-scale is set on <html> by App.tsx the instant patch()
-                      round-trips, and .glass-strong already reads that var — so this swatch reflects the
-                      slider with zero extra plumbing, not a simulated approximation. */}
                   <div className="glass-strong mt-1 flex items-center gap-2 rounded-[12px] px-3 py-2.5">
                     <MetisMark size={16} />
                     <span className="text-[12px] text-[color:var(--color-ink)]">

@@ -37,6 +37,7 @@ import { OnboardingSkip } from './OnboardingSkip'
 import { createOnboardingSkip, type OnboardingSkipOutcome } from '../lib/onboarding-skip'
 export { licenseErrorMessage } from './OnboardingLicenseScene'
 import { HeroWelcome, OnboardingHeroVideo, prefersReducedMotion } from './OnboardingWelcomeScene'
+import { OnboardingCodeSection } from './OnboardingCodeSection'
 import { prefetchOnboardingDemoChunks } from '../lib/onboarding-demo-prefetch'
 // Keep the scripted demo ready when the user reaches Reveal; its heavy Answer/Copilot
 // children remain lazy inside the demo scene.
@@ -1087,10 +1088,7 @@ export function OnboardingExperience({
 
   return (
     <>
-      {/* FITO-185-P: keep lady bed through problem/reveal — unmounting on Next killed atmosphere. */}
-      {(scene === 'hero' || scene === 'problem' || scene === 'reveal') && (
-        <OnboardingHeroVideo videoRef={heroVideoRef} />
-      )}
+      {scene === 'hero' && <OnboardingHeroVideo videoRef={heroVideoRef} />}
       <div
         className="onboard-root relative z-10 flex h-full w-full select-none flex-col items-center overflow-hidden px-10 text-center"
         onPointerDown={music.start}
@@ -1341,6 +1339,7 @@ export function OnboardingExperience({
                   </div>
                 ))}
               </div>
+              {settings && patch ? <OnboardingCodeSection settings={settings} patch={patch} /> : null}
               {allReady && (
                 <p className="fade-up m-0 text-[14px] font-medium text-[color:var(--color-ink)]">
                   Everything’s ready. Nothing to configure.

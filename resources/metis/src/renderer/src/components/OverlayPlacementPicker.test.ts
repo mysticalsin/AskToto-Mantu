@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { OVERLAY_PLACEMENTS } from '@shared/overlay-placement'
+import { CHAT_OVERLAY_PLACEMENTS, OVERLAY_PLACEMENTS } from '@shared/overlay-placement'
 import { resolveOverlayPresentation } from '@shared/overlay-presentation'
 
 const picker = readFileSync(join(__dirname, './OverlayPlacementPicker.tsx'), 'utf8')
@@ -12,11 +12,13 @@ const experience = readFileSync(join(__dirname, './OnboardingExperience.tsx'), '
 describe('overlay physical placement controls', () => {
   it('keeps physical placement separate from chrome and exposes exactly the supported positions', () => {
     expect(OVERLAY_PLACEMENTS).toEqual(['top-center', 'right-edge'])
+    expect(CHAT_OVERLAY_PLACEMENTS).toEqual(['top-center'])
     expect(picker).toMatch(/aria-label="Overlay position"/)
-    expect(picker).toMatch(/OVERLAY_PLACEMENTS\.map/)
+    expect(picker).toMatch(/CHAT_OVERLAY_PLACEMENTS\.map/)
+    expect(picker).not.toMatch(/Right edge/)
     expect(picker).toMatch(/parseOverlayPlacement/)
     expect(picker).toMatch(/overlay-placement-diagram--\$\{id\}/)
-    expect(picker).toMatch(/Drag it up or down/)
+    expect(picker).not.toMatch(/Drag it up or down/)
     expect(picker).not.toMatch(/overlayLayout/)
     expect(resolveOverlayPresentation({ placement: 'top-center', layout: 'bar' }).layout).toBe('bar')
     expect(resolveOverlayPresentation({ placement: 'right-edge', layout: 'bar' }).layout).toBe('island')

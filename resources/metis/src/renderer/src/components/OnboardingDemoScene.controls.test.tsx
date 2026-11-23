@@ -26,10 +26,9 @@ function renderDemo(): string {
 
 function playbackControls(html: string): string {
   const start = html.indexOf('aria-label="Demo playback"')
-  const end = html.indexOf('aria-label="Continue onboarding"')
   expect(start).toBeGreaterThan(-1)
-  expect(end).toBeGreaterThan(start)
-  return html.slice(start, end)
+  const end = html.indexOf('aria-label="Continue onboarding"')
+  return end > start ? html.slice(start, end) : html.slice(start)
 }
 
 describe('OnboardingDemoScene — initial controls before any effect has run', () => {
@@ -38,14 +37,17 @@ describe('OnboardingDemoScene — initial controls before any effect has run', (
     while (restoreWindow.length) restoreWindow.pop()?.()
   })
 
-  it('opens on step 1 of 4 with Previous disabled and Pause ready but not pressed', () => {
+  it('OB-FOOT-1 opens on step 1 of 4 with Previous, Replay the step, and Next only', () => {
     const html = renderDemo()
     expect(html).toContain('Step 1 of 4')
     const controls = playbackControls(html)
     expect(controls).toMatch(/<button[^>]*disabled=""[^>]*>\s*Previous\s*<\/button>/)
-    expect(controls).toMatch(
-      /<button[^>]*aria-pressed="false"[^>]*aria-controls="[^"]+"[^>]*>\s*Pause demo\s*<\/button>/
-    )
+    expect(controls).toContain('Replay the step')
+    expect(controls).toContain('Next')
+    expect(controls).not.toContain('Pause demo')
+    expect(controls).not.toContain('Resume demo')
+    expect(html).not.toContain('Set me up')
+    expect(html).not.toContain('Continue onboarding')
   })
 
   it('hides the Pause control entirely under reduced motion', () => {

@@ -187,7 +187,7 @@ export function OnboardingAppearance({
           <div className="flex w-full flex-col gap-2">
             <p className="m-0 text-center text-[12px] font-medium text-white">Position</p>
             <p className="m-0 text-center text-[11px] leading-snug text-white/70">
-              Right edge stays beside your meeting. Drag it up or down anytime.
+              Chat stays at the top center. The right edge is reserved for Coaching.
             </p>
             <OverlayPlacementPicker value={placement} locked={placementLocked || saving} onChange={onPlacementChange} />
           </div>
