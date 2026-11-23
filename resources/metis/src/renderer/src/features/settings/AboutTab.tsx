@@ -67,6 +67,17 @@ export function AboutTab(): JSX.Element {
           </a>
           , for the support and belief that made this possible.
         </p>
+        <p className="mt-2.5 text-[12px] leading-relaxed text-[color:var(--cl-muted-foreground)]">
+          By{' '}
+          <a
+            href="https://www.linkedin.com/in/tonywalteur/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="no-drag font-medium text-[color:var(--cl-primary)] transition-colors hover:underline"
+          >
+            Tony Walteur
+          </a>
+        </p>
       </Section>
       {/* Model/library license attributions live in THIRD_PARTY_NOTICES.md, shipped in the
                     app's install directory (electron-builder extraFiles) — kept out of the UI on
