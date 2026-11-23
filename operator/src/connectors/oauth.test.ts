@@ -281,6 +281,24 @@ describe('refreshOAuthToken', () => {
     expect(fetchImpl).not.toHaveBeenCalled()
   })
 
+  it('strips a refresh token the token endpoint echoes into the stored error', async () => {
+    const refresh = 'refresh-super-secret-value'
+    const fetchImpl = vi.fn(async () => new Response(`invalid_grant ${refresh}`, { status: 400 }))
+    const result = await refreshOAuthToken(
+      'googledrive',
+      { accessToken: 'old-access', refreshToken: refresh, expiresAt: NOW },
+      {},
+      { OAUTH_GOOGLEDRIVE_CLIENT_ID: 'id', OAUTH_GOOGLEDRIVE_CLIENT_SECRET: 'client-secret-xyz' },
+      { fetch: fetchImpl as unknown as typeof fetch },
+      getConnectorCatalogEntry
+    )
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.error.message).not.toContain(refresh)
+      expect(result.error.message).not.toContain('client-secret-xyz')
+    }
+  })
+
   it('a failing refresh (upstream rejects) returns a typed failure - the caller decides to mark last_test_json, never to delete the row (refreshOAuthToken has no store access at all)', async () => {
     const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ error: 'invalid_grant' }), { status: 400 }))
     const result = await refreshOAuthToken(

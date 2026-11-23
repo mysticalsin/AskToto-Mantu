@@ -268,18 +268,19 @@ export type OAuthTokenResult = { ok: true; payload: OAuthTokenPayload } | { ok: 
  *  on its own (a vendor-issued secret rarely matches a generic "looks like a token" shape), so the known
  *  secret value is stripped by exact substring first - the same belt-and-suspenders `probe.ts`'s
  *  `scrubCredential` uses. */
-function sanitizeTokenErrorText(raw: string, clientSecret: string): string {
-  return redactUpstreamSnippet(raw, clientSecret.length >= 4 ? [clientSecret] : [])
+function sanitizeTokenErrorText(raw: string, secrets: readonly string[]): string {
+  const known = secrets.map((secret) => secret.trim()).filter((secret) => secret.length >= 4)
+  return redactUpstreamSnippet(raw, known)
 }
 
 interface TokenRequestParams {
   url: string
   body: URLSearchParams
-  clientSecret: string
+  secrets: readonly string[]
   deps: ProbeDeps
 }
 
-async function postTokenRequest({ url, body, clientSecret, deps }: TokenRequestParams): Promise<OAuthTokenResult> {
+async function postTokenRequest({ url, body, secrets, deps }: TokenRequestParams): Promise<OAuthTokenResult> {
   let parsed: URL
   try {
     parsed = new URL(url)
@@ -318,7 +319,7 @@ async function postTokenRequest({ url, body, clientSecret, deps }: TokenRequestP
     json = null
   }
   if (!fetched.res.ok || !json || typeof json !== 'object' || typeof (json as Record<string, unknown>).access_token !== 'string') {
-    return { ok: false, error: { code: 'upstream-error', message: sanitizeTokenErrorText(bodyRead.text || `HTTP ${fetched.res.status}`, clientSecret) } }
+    return { ok: false, error: { code: 'upstream-error', message: sanitizeTokenErrorText(bodyRead.text || `HTTP ${fetched.res.status}`, secrets) } }
   }
   const body2 = json as Record<string, unknown>
   const accessToken = body2.access_token as string
@@ -358,7 +359,12 @@ export async function exchangeAuthorizationCode(
     client_secret: credentials.clientSecret
   })
   if (oauth.pkce && input.codeVerifier) body.set('code_verifier', input.codeVerifier)
-  return postTokenRequest({ url, body, clientSecret: credentials.clientSecret, deps })
+  return postTokenRequest({
+    url,
+    body,
+    secrets: [credentials.clientSecret, input.code, input.codeVerifier ?? ''],
+    deps
+  })
 }
 
 // ── refresh ────────────────────────────────────────────────────────────────────────────────────────
@@ -413,7 +419,12 @@ export async function refreshOAuthToken(
     client_id: credentials.clientId,
     client_secret: credentials.clientSecret
   })
-  const result = await postTokenRequest({ url, body, clientSecret: credentials.clientSecret, deps })
+  const result = await postTokenRequest({
+    url,
+    body,
+    secrets: [credentials.clientSecret, currentPayload.refreshToken],
+    deps
+  })
   if (!result.ok) return result
   // Most vendors omit refresh_token on a refresh response (the old one stays valid); keep it rather than
   // silently dropping the connection's ability to refresh again next time.

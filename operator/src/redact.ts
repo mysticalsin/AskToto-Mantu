@@ -27,6 +27,8 @@ const SECRET_KEYS = new Set([
 
 const TOKEN_RE = [
   /bearer\s+[a-z0-9._\-+/=]{8,}/i,
+  /\bglpat-[a-z0-9_-]{20,}/i,
+  /\bprivate-token\s*[:=]\s*\S+/i,
   /\bsk-[a-z0-9_-]{10,}/i,
   /\bsk-ant-[a-z0-9_-]{8,}/i,
   /\bsk-proj-[a-z0-9_-]{8,}/i,

@@ -682,11 +682,19 @@ async function probeMcp(entry: ConnectorCatalogEntry, input: ProbeInput, deps: P
  * form-encoded error body, which the raw substring scrub below would miss. */
 function scrubCredential(result: ProbeResult, credential: string): ProbeResult {
   if (!credential) return result
-  const encoded = encodeURIComponent(credential)
-  const scrub = (s: string): string => {
-    const raw = s.split(credential).join('[redacted]')
-    return encoded !== credential ? raw.split(encoded).join('[redacted]') : raw
+  // Probes send the trimmed credential. An exact scrub of the raw value misses an echoed token
+  // when the stored secret had surrounding whitespace, and a percent-encoded echo of that trimmed
+  // value misses the same way.
+  const variants: string[] = []
+  const add = (value: string): void => {
+    if (value.length < 4 || variants.includes(value)) return
+    variants.push(value)
+    const encoded = encodeURIComponent(value)
+    if (encoded !== value && !variants.includes(encoded)) variants.push(encoded)
   }
+  add(credential)
+  add(credential.trim())
+  const scrub = (s: string): string => variants.reduce((out, variant) => out.split(variant).join('[redacted]'), s)
   return {
     ...result,
     summary: scrub(result.summary),

@@ -70,6 +70,7 @@ export function redactSecrets(input: string): string {
     /\bsk-[A-Za-z0-9_-]{20,}\b/g, // OpenAI + generic sk- keys, flat or dash-prefixed
     /\bgh[posru]_[A-Za-z0-9]{20,}\b/g, // GitHub tokens (ghp_/gho_/ghs_/ghr_/ghu_)
     /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, // GitHub fine-grained PAT
+    /\bglpat-[A-Za-z0-9_-]{20,}\b/g, // GitLab personal access tokens
     /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, // Slack tokens
     /\bAKIA[0-9A-Z]{16}\b/g, // AWS access key id
     /\bAIza[0-9A-Za-z_-]{35}\b/g, // Google API key
@@ -80,6 +81,12 @@ export function redactSecrets(input: string): string {
   // the generic shapes above. Order does not matter — every rule replaces with the same marker — but the
   // derived set is what guarantees a newly added provider is never silently uncovered.
   for (const re of [...PROVIDER_KEY_PATTERNS, ...keyPatterns]) text = text.replace(re, '[redacted key]')
+
+  // GitLab's connector sends this header. A token that is not glpat-shaped still must not reach a log line.
+  text = text.replace(
+    /\bPRIVATE-TOKEN(\s*[:=]\s*)(["']?)([^\s"']+)\2/gi,
+    (_m, sep: string) => `PRIVATE-TOKEN${sep}[redacted]`
+  )
 
   // 3. Generic "secret: <value>" assignments — only when a secret-ish label precedes the value, so we don't
   // nuke ordinary numbers/words. Keeps the label, redacts the value.

@@ -409,6 +409,14 @@ describe('probeConnection - GitLab current user', () => {
     expect(result.summary).toContain('ada')
     expect(JSON.stringify(result)).not.toContain('glpat-secret')
 
+    const echoed = (async () => new Response('bad token glpat-secret', { status: 401 })) as ProbeDeps['fetch']
+    const leaked = await probeConnection(
+      entry,
+      { credential: '  glpat-secret  ', config: { baseUrl: 'https://gitlab.example.com' } },
+      { fetch: echoed }
+    )
+    expect(JSON.stringify(leaked)).not.toContain('glpat-secret')
+
     const noName = (async () => jsonResponse({ id: 7 })) as ProbeDeps['fetch']
     const rejected = await probeConnection(entry, { credential: 'glpat-secret', config: { baseUrl: 'https://gitlab.example.com' } }, { fetch: noName })
     expect(rejected.ok).toBe(false)
