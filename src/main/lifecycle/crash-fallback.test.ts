@@ -1,10 +1,26 @@
 import { describe, expect, it } from 'vitest'
-import { buildCrashPayload, decideCrashRestart, deliverCrashReport } from './crash-fallback'
+import { buildCrashPayload, countCrashesInWindow, decideCrashRestart, deliverCrashReport } from './crash-fallback'
 
 describe('crash fallback', () => {
   it('restarts once, then stays on the fallback', () => {
     expect(decideCrashRestart({ crashesInWindow: 1 })).toBe('restart')
     expect(decideCrashRestart({ crashesInWindow: 2 })).toBe('fallback')
+  })
+
+  it('counts crash logs inside 60s and ignores older or unrelated files', () => {
+    const now = 120_000
+    expect(countCrashesInWindow([{ name: 'crash-1.log', mtimeMs: now - 1_000 }], now)).toBe(1)
+    expect(
+      countCrashesInWindow(
+        [
+          { name: 'crash-1.log', mtimeMs: now - 1_000 },
+          { name: 'crash-2.log', mtimeMs: now - 2_000 }
+        ],
+        now
+      )
+    ).toBe(2)
+    expect(countCrashesInWindow([{ name: 'crash-old.log', mtimeMs: now - 60_001 }], now)).toBe(0)
+    expect(countCrashesInWindow([{ name: 'notes.txt', mtimeMs: now - 1_000 }], now)).toBe(0)
   })
 
   it('omits secrets and does not claim delivery when intake rejects', () => {

@@ -16,7 +16,8 @@ type FatalDialogOptions = {
 export function createFatalHandler(deps: {
   quitTrace: QuitTrace
   platform: string
-  crashesInWindow?: number
+  crashesInWindow?: number | (() => number)
+  appVersion?: string | (() => string)
   operatorUrl?: string | null | (() => string | null | undefined)
   isOrphanScreenSourcesRejection(error: unknown, platform: string): boolean
   persistCrash(kind: FatalKind, detail: string, shortMessage: string): void
@@ -42,7 +43,8 @@ export function createFatalHandler(deps: {
       if (traceDuringQuit) deps.quitTrace.mark('FATAL_DIALOG_CALL_RETURNED')
       const { response } = await dialogPromise
       if (traceDuringQuit) deps.quitTrace.mark('FATAL_DIALOG_SETTLED')
-      const decision = decideCrashRestart({ crashesInWindow: deps.crashesInWindow ?? 1 })
+      const crashes = typeof deps.crashesInWindow === 'function' ? deps.crashesInWindow() : (deps.crashesInWindow ?? 1)
+      const decision = decideCrashRestart({ crashesInWindow: crashes })
       if (response === 0 && decision === 'restart') deps.exitAndRelaunch()
     } catch {
       if (traceDuringQuit) deps.quitTrace.mark('FATAL_DIALOG_REJECTED')
@@ -61,8 +63,9 @@ export function createFatalHandler(deps: {
     deps.persistCrash(kind, detail, error instanceof Error ? error.message : String(error))
     const errorName = error instanceof Error ? error.name : 'Error'
     const configured = typeof deps.operatorUrl === 'function' ? deps.operatorUrl() : deps.operatorUrl
+    const version = typeof deps.appVersion === 'function' ? deps.appVersion() : deps.appVersion
     void deliverCrashReport({
-      version: 'app',
+      version: version || 'app',
       os: deps.platform,
       errorName,
       stack: detail,

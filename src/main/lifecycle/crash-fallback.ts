@@ -4,6 +4,20 @@ export function decideCrashRestart(input: { crashesInWindow: number }): 'restart
   return input.crashesInWindow <= 1 ? 'restart' : 'fallback'
 }
 
+export function countCrashesInWindow(
+  entries: { name: string; mtimeMs: number }[],
+  now: number,
+  windowMs = 60_000
+): number {
+  return entries.filter(
+    (entry) =>
+      entry.name.startsWith('crash-') &&
+      entry.name.endsWith('.log') &&
+      now >= entry.mtimeMs &&
+      now - entry.mtimeMs <= windowMs
+  ).length
+}
+
 export function buildCrashPayload(input: {
   version: string
   os: string
