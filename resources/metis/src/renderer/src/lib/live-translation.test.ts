@@ -1,14 +1,30 @@
 import { describe, expect, it } from 'vitest'
 import {
+  createLiveTranslationStore,
   EMPTY_LIVE_TRANSLATION,
   reduceLiveTranslation,
   translationFor,
+  type LiveTranslationAction,
   type LiveTranslationState
 } from './live-translation'
 
 const M = 1_700_000_000_000
 const segment = (utteranceId: string, revision: number, text = 'Hello', lowConfidence = false) =>
   ({ kind: 'segment', meetingStartedAt: M, utteranceId, revision, text, lowConfidence }) as const
+
+function fakeBridge() {
+  let listen: ((event: LiveTranslationAction) => void) | null = null
+  const counts = { attached: 0, detached: 0 }
+  const bridge = (cb: (event: LiveTranslationAction) => void): (() => void) => {
+    counts.attached += 1
+    listen = cb
+    return () => {
+      counts.detached += 1
+      listen = null
+    }
+  }
+  return { bridge, counts, push: (event: LiveTranslationAction): void => listen?.(event) }
+}
 
 describe('live translation renderer state (G73)', () => {
   it('shows only when line.revision equals translation revision', () => {
@@ -54,5 +70,28 @@ describe('live translation renderer state (G73)', () => {
     state = reduceLiveTranslation(state, { ...segment('u3', 1), meetingStartedAt: M + 1 })
     expect([...state.entries.keys()]).toEqual(['u3'])
     expect(state.meetingStartedAt).toBe(M + 1)
+  })
+})
+
+describe('live translation store outlives the live view (T29)', () => {
+  it('keeps earlier translations and takes new ones while the live view is away', () => {
+    const b = fakeBridge()
+    const store = createLiveTranslationStore(() => b.bridge)
+    const leave = store.subscribe(() => {})
+    b.push(segment('u1', 1, 'One'))
+    leave()
+    b.push(segment('u2', 1, 'Two'))
+    store.subscribe(() => {})
+    const state = store.getSnapshot()
+    expect(translationFor(state, { t: 1, utteranceId: 'u1', revision: 1 })?.text).toBe('One')
+    expect(translationFor(state, { t: 2, utteranceId: 'u2', revision: 1 })?.text).toBe('Two')
+  })
+
+  it('attaches to the bridge once for the window, not once per mount', () => {
+    const b = fakeBridge()
+    const store = createLiveTranslationStore(() => b.bridge)
+    store.subscribe(() => {})()
+    store.subscribe(() => {})()
+    expect(b.counts).toEqual({ attached: 1, detached: 0 })
   })
 })
