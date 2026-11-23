@@ -178,7 +178,8 @@ const CONNECTOR_LABELS: Readonly<Record<ExecutorConnectorKind, string>> = {
   apple_calendar: 'Apple Calendar',
   odoo: 'Odoo',
   github: 'GitHub',
-  slack: 'Slack'
+  slack: 'Slack',
+  gitlab: 'GitLab'
 }
 
 /**

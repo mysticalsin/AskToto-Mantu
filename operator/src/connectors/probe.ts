@@ -773,6 +773,79 @@ async function probeSlack(
   return { ok: true, status: res.status, latencyMs, summary: `Reached ${entry.label} workspace ${team}` }
 }
 
+function gitlabUsername(parsed: unknown): string | undefined {
+  if (!parsed || typeof parsed !== 'object') return undefined
+  const username = (parsed as Record<string, unknown>).username
+  return typeof username === 'string' && username.trim() ? username.trim() : undefined
+}
+
+async function probeGitlab(entry: ConnectorCatalogEntry, input: ProbeInput, deps: ProbeDeps, startedAt: number): Promise<ProbeResult> {
+  const deadlineAt = startedAt + PROBE_TIMEOUT_MS
+  const token = typeof input.credential === 'string' ? input.credential.trim() : ''
+  const configured = (input.config.baseUrl ?? '').trim().replace(/\/$/, '')
+  const fallback = entry.fields.find((field) => field.key === 'baseUrl')?.default?.trim().replace(/\/$/, '') ?? ''
+  const baseUrl = configured || fallback
+  if (!token || !baseUrl) {
+    return {
+      ok: false,
+      latencyMs: Date.now() - startedAt,
+      summary: 'GitLab needs a server URL and a personal access token.',
+      error: { code: 'missing-credentials', message: 'A server URL and a personal access token are required.' }
+    }
+  }
+  const check = safeProbeUrl(`${baseUrl}/api/v4/user`)
+  if (!check.ok || !check.url) {
+    return { ok: false, latencyMs: Date.now() - startedAt, summary: check.error!.message, error: check.error }
+  }
+  const { res, timedOut, networkError } = await boundedFetch(
+    deps.fetch,
+    check.url.toString(),
+    {
+      method: 'GET',
+      headers: { accept: 'application/json', 'PRIVATE-TOKEN': token }
+    },
+    deadlineAt
+  )
+  const latencyMs = Date.now() - startedAt
+  if (timedOut) return { ok: false, latencyMs, summary: 'The connection attempt timed out.', error: { code: 'timeout', message: TIMEOUT_RESULT_MESSAGE } }
+  if (networkError || !res) {
+    return { ok: false, latencyMs, summary: 'The connection attempt failed.', error: { code: 'network', message: 'Network error reaching the provider.' } }
+  }
+  if (res.status >= 300 && res.status < 400) {
+    return { ok: false, status: res.status, latencyMs, summary: 'The provider returned a redirect.', error: { code: 'redirect', message: 'Redirects are not followed.' } }
+  }
+  const bodyRead = await readCapped(res, deadlineAt)
+  if (bodyRead.timedOut) {
+    return { ok: false, status: res.status, latencyMs: Date.now() - startedAt, summary: 'The connection attempt timed out.', error: { code: 'timeout', message: TIMEOUT_RESULT_MESSAGE } }
+  }
+  if (res.status < 200 || res.status >= 300) {
+    return {
+      ok: false,
+      status: res.status,
+      latencyMs,
+      summary: `The provider responded with status ${res.status}.`,
+      error: { code: 'bad-status', message: redactUpstreamText(bodyRead.text) || `HTTP ${res.status}` }
+    }
+  }
+  let parsed: unknown = null
+  try {
+    parsed = bodyRead.text ? JSON.parse(bodyRead.text) : null
+  } catch {
+    parsed = null
+  }
+  const username = gitlabUsername(parsed)
+  if (!username) {
+    return {
+      ok: false,
+      status: res.status,
+      latencyMs,
+      summary: 'The provider rejected the credential.',
+      error: { code: 'rejected', message: 'GitLab did not return a username.' }
+    }
+  }
+  return { ok: true, status: res.status, latencyMs, summary: `Reached ${entry.label} as ${username}` }
+}
+
 // ── entry point ──────────────────────────────────────────────────────────────────────────────────────
 
 export async function probeConnection(entry: ConnectorCatalogEntry, input: ProbeInput, deps: ProbeDeps): Promise<ProbeResult> {
@@ -807,13 +880,24 @@ export async function probeConnection(entry: ConnectorCatalogEntry, input: Probe
       error: { code: 'missing-credentials', message: 'A bot token is required.' }
     }
   }
+  const gitlabToken = typeof input.credential === 'string' ? input.credential.trim() : ''
+  if (entry.kind === 'gitlab' && !gitlabToken) {
+    return {
+      ok: false,
+      latencyMs: 0,
+      summary: 'GitLab needs a personal access token.',
+      error: { code: 'missing-credentials', message: 'A personal access token is required.' }
+    }
+  }
   const result =
     entry.kind === 'odoo'
       ? await probeOdoo(entry, input, deps, startedAt)
       : entry.kind === 'slack' && entry.probe.kind === 'rest'
         ? await probeSlack(entry, entry.probe, input, deps, startedAt)
-        : entry.probe.kind === 'mcp'
-          ? await probeMcp(entry, input, deps, startedAt)
-          : await probeRest(entry, entry.probe, input, deps, startedAt)
+        : entry.kind === 'gitlab' && entry.probe.kind === 'rest'
+          ? await probeGitlab(entry, input, deps, startedAt)
+          : entry.probe.kind === 'mcp'
+            ? await probeMcp(entry, input, deps, startedAt)
+            : await probeRest(entry, entry.probe, input, deps, startedAt)
   return scrubCredential(result, input.credential)
 }

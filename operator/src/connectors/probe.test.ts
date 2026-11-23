@@ -382,6 +382,40 @@ describe('probeConnection - Slack auth.test', () => {
   })
 })
 
+describe('probeConnection - GitLab current user', () => {
+  it('fails closed when the token is missing and does not call fetch', async () => {
+    const entry = entryFor('gitlab')
+    const fetchImpl = (async () => {
+      throw new Error('fetch must never be called without a token')
+    }) as ProbeDeps['fetch']
+    const result = await probeConnection(entry, { credential: '   ', config: { baseUrl: 'https://gitlab.com' } }, { fetch: fetchImpl })
+    expect(result.ok).toBe(false)
+    expect(result.error?.code).toBe('missing-credentials')
+  })
+
+  it('succeeds only when the current-user response includes a username', async () => {
+    const entry = entryFor('gitlab')
+    let seenUrl = ''
+    let seenToken = ''
+    const fetchImpl = (async (url, init) => {
+      seenUrl = String(url)
+      seenToken = ((init?.headers ?? {}) as Record<string, string>)['PRIVATE-TOKEN'] ?? ''
+      return jsonResponse({ id: 7, username: 'ada' })
+    }) as ProbeDeps['fetch']
+    const result = await probeConnection(entry, { credential: 'glpat-secret', config: { baseUrl: 'https://gitlab.example.com/' } }, { fetch: fetchImpl })
+    expect(seenUrl).toBe('https://gitlab.example.com/api/v4/user')
+    expect(seenToken).toBe('glpat-secret')
+    expect(result.ok).toBe(true)
+    expect(result.summary).toContain('ada')
+    expect(JSON.stringify(result)).not.toContain('glpat-secret')
+
+    const noName = (async () => jsonResponse({ id: 7 })) as ProbeDeps['fetch']
+    const rejected = await probeConnection(entry, { credential: 'glpat-secret', config: { baseUrl: 'https://gitlab.example.com' } }, { fetch: noName })
+    expect(rejected.ok).toBe(false)
+    expect(rejected.error?.code).toBe('rejected')
+  })
+})
+
 describe('probeConnection - MCP (Streamable HTTP)', () => {
   function mcpFetch(handlers: { initialize?: () => Response; toolsList?: () => Response }): ProbeDeps['fetch'] {
     return (async (_url, init) => {

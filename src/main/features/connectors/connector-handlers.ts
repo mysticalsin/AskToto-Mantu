@@ -189,6 +189,40 @@ export function createBuiltinHandlers(deps: BuiltinHandlerDeps = {}): ConnectorH
       return { ok: false, error: 'Slack auth.test failed.' }
     }
   }
+  const gitlabUser: ConnectorHandler = async (input: { baseUrl?: unknown; token?: unknown }): Promise<HandlerOutcome> => {
+    const token = typeof input?.token === 'string' ? input.token.trim() : ''
+    const baseUrl = typeof input?.baseUrl === 'string' ? input.baseUrl.trim().replace(/\/$/, '') : ''
+    if (!token || !baseUrl) return { ok: false, error: 'GitLab needs a server URL and a personal access token.' }
+    let endpoint: URL
+    try {
+      endpoint = new URL(`${baseUrl}/api/v4/user`)
+    } catch {
+      return { ok: false, error: 'GitLab server URL is not valid.' }
+    }
+    if (endpoint.protocol !== 'https:') return { ok: false, error: 'GitLab server URL must be https.' }
+    const fetchImpl = deps.fetch ?? globalThis.fetch
+    try {
+      const res = await fetchImpl(endpoint.toString(), {
+        method: 'GET',
+        redirect: 'manual',
+        headers: { accept: 'application/json', 'PRIVATE-TOKEN': token }
+      })
+      if (res.status < 200 || res.status >= 300) return { ok: false, error: 'GitLab current-user lookup failed.' }
+      let parsed: unknown = null
+      try {
+        parsed = await res.json()
+      } catch {
+        parsed = null
+      }
+      const username = parsed && typeof parsed === 'object' && typeof (parsed as { username?: unknown }).username === 'string'
+        ? (parsed as { username: string }).username.trim()
+        : ''
+      if (!username) return { ok: false, error: 'GitLab did not return a username.' }
+      return { ok: true, output: { username } }
+    } catch {
+      return { ok: false, error: 'GitLab current-user lookup failed.' }
+    }
+  }
   return {
     'outlook.calendar.today': today,
     'outlook.draft.create': draft,
@@ -196,6 +230,7 @@ export function createBuiltinHandlers(deps: BuiltinHandlerDeps = {}): ConnectorH
     'apple.calendar.event.create': createAppleEventCreateHandler(deps.eventKit ?? productionEventKit()),
     'odoo.session.authenticate': odooAuthenticate,
     'github.mcp.connect': githubConnect,
-    'slack.auth.test': slackAuth
+    'slack.auth.test': slackAuth,
+    'gitlab.user.current': gitlabUser
   }
 }

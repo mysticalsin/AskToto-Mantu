@@ -203,6 +203,55 @@ describe('connector catalog <-> handler contract', () => {
     const rejected = await noWorkspace['slack.auth.test']({ token: 'xoxb-secret' } as never, {} as never)
     expect(rejected.ok).toBe(false)
   })
+
+  it('fails GitLab current-user when the URL or token is missing', async () => {
+    let called = false
+    const gitlabHandlers = createBuiltinHandlers({
+      fetch: (async () => {
+        called = true
+        return new Response('{}', { status: 200 })
+      }) as typeof fetch
+    })
+    const run = gitlabHandlers['gitlab.user.current']
+    expect((await run({ baseUrl: '   ', token: 'glpat-secret' } as never, {} as never)).ok).toBe(false)
+    expect((await run({ baseUrl: 'https://gitlab.com', token: '   ' } as never, {} as never)).ok).toBe(false)
+    expect(called).toBe(false)
+  })
+
+  it('treats a mocked GitLab username as the only success path', async () => {
+    let seenUrl = ''
+    let seenToken = ''
+    const gitlabHandlers = createBuiltinHandlers({
+      fetch: (async (url, init) => {
+        seenUrl = String(url)
+        seenToken = ((init?.headers ?? {}) as Record<string, string>)['PRIVATE-TOKEN'] ?? ''
+        return new Response(JSON.stringify({ id: 7, username: 'ada' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' }
+        })
+      }) as typeof fetch
+    })
+    const ok = await gitlabHandlers['gitlab.user.current'](
+      { baseUrl: 'https://gitlab.example.com/', token: 'glpat-secret' } as never,
+      {} as never
+    )
+    expect(ok).toEqual({ ok: true, output: { username: 'ada' } })
+    expect(seenUrl).toBe('https://gitlab.example.com/api/v4/user')
+    expect(seenToken).toBe('glpat-secret')
+
+    const noName = createBuiltinHandlers({
+      fetch: (async () =>
+        new Response(JSON.stringify({ id: 7 }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' }
+        })) as typeof fetch
+    })
+    const rejected = await noName['gitlab.user.current'](
+      { baseUrl: 'https://gitlab.example.com', token: 'glpat-secret' } as never,
+      {} as never
+    )
+    expect(rejected.ok).toBe(false)
+  })
 })
 
 describe('write paths cannot bypass the ActionGuard', () => {

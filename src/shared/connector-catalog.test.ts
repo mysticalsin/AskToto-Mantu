@@ -49,6 +49,16 @@ const PINNED: Record<number, string> = {
     'outlook.draft.create|outlook|create|reversible_write|Mail.ReadWrite|body,subject|id',
     'outlook.event.create|outlook|create|reversible_write|Calendars.ReadWrite|body,endIso,startIso,subject|endIso,id,startIso,verified',
     'slack.auth.test|slack|read|read|auth.test|token|team'
+  ].join('\n'),
+  8: [
+    'apple.calendar.event.create|apple_calendar|create|reversible_write|EventKit.FullAccess|body,endIso,startIso,subject|endIso,id,startIso,verified',
+    'github.mcp.connect|github|read|read|read:user|token|tools',
+    'gitlab.user.current|gitlab|read|read|read_user|baseUrl,token|username',
+    'odoo.session.authenticate|odoo|read|read|jsonrpc|baseUrl,db,login,password|uid',
+    'outlook.calendar.today|outlook|read|read|Calendars.Read|tz|events',
+    'outlook.draft.create|outlook|create|reversible_write|Mail.ReadWrite|body,subject|id',
+    'outlook.event.create|outlook|create|reversible_write|Calendars.ReadWrite|body,endIso,startIso,subject|endIso,id,startIso,verified',
+    'slack.auth.test|slack|read|read|auth.test|token|team'
   ].join('\n')
 }
 
@@ -85,7 +95,7 @@ describe('connector catalog', () => {
 
   it('every catalog op declares an effectClass allowed for its effect', () => {
     for (const op of CONNECTOR_CATALOG) expect(allowedClassesFor(op.effect)).toContain(op.effectClass)
-    expect(CONNECTOR_CATALOG_REVISION).toBe(7)
+    expect(CONNECTOR_CATALOG_REVISION).toBe(8)
   })
 
   it('Apple Calendar create is a reversible write: the owner can delete the event in Calendar', () => {
@@ -99,8 +109,20 @@ describe('connector catalog', () => {
       'outlook.calendar.today',
       'odoo.session.authenticate',
       'github.mcp.connect',
-      'slack.auth.test'
+      'slack.auth.test',
+      'gitlab.user.current'
     ])
+  })
+
+  it('lists gitlab.user.current as a read that requires a server URL and a token', () => {
+    const op = CONNECTOR_CATALOG.find((o) => o.opId === 'gitlab.user.current')
+    expect(op?.kind).toBe('gitlab')
+    expect(op && isWriteEffect(op.effect)).toBe(false)
+    expect(op?.input.safeParse({}).success).toBe(false)
+    expect(op?.input.safeParse({ baseUrl: 'https://gitlab.com' }).success).toBe(false)
+    expect(op?.input.safeParse({ baseUrl: 'https://gitlab.com', token: 'glpat-secret' }).success).toBe(true)
+    expect(op?.output.safeParse({ username: 'ada' }).success).toBe(true)
+    expect(op?.output.safeParse({}).success).toBe(false)
   })
 
   it('lists slack.auth.test as a read that requires a bot token', () => {

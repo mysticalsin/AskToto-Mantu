@@ -11,7 +11,7 @@ import type { ConnectorEffectClass } from './connector-effects'
  */
 
 /** Connector kinds that have fixed, built-in operations. */
-export const CONNECTOR_KINDS = ['outlook', 'apple_calendar', 'odoo', 'github', 'slack'] as const
+export const CONNECTOR_KINDS = ['outlook', 'apple_calendar', 'odoo', 'github', 'slack', 'gitlab'] as const
 export type ConnectorKind = (typeof CONNECTOR_KINDS)[number]
 
 /** Kinds the executor can run. `custom-mcp` (G63) is registered by the owner at runtime, so it is not in CONNECTOR_KINDS. */
@@ -59,6 +59,12 @@ const AppleEventInput = z.object({
   startIso: z.string().max(40),
   endIso: z.string().max(40)
 })
+const GitlabUserInput = z.object({
+  baseUrl: z.string().min(1).max(2_000),
+  token: z.string().min(1).max(500)
+})
+/** A username is returned only when GitLab's current-user call included one. */
+const GitlabUserOutput = z.object({ username: z.string().min(1) })
 const SlackAuthInput = z.object({
   token: z.string().min(1).max(500)
 })
@@ -160,6 +166,16 @@ export const CONNECTOR_CATALOG: readonly ConnectorOperation[] = Object.freeze([
     scopes: ['auth.test'],
     input: SlackAuthInput,
     output: SlackAuthOutput
+  },
+  {
+    opId: 'gitlab.user.current',
+    kind: 'gitlab',
+    effect: 'read',
+    effectClass: 'read',
+    summary: 'Read the current GitLab user',
+    scopes: ['read_user'],
+    input: GitlabUserInput,
+    output: GitlabUserOutput
   }
 ])
 
@@ -168,7 +184,7 @@ export const CONNECTOR_CATALOG: readonly ConnectorOperation[] = Object.freeze([
  * effect, scopes or input shape changed). `CONNECTOR_CATALOG_DIGEST` is pinned by a test so a change without a
  * bump fails CI.
  */
-export const CONNECTOR_CATALOG_REVISION = 7
+export const CONNECTOR_CATALOG_REVISION = 8
 
 /** Stable description of the parts of an operation a plan depends on. */
 export function describeOperation(op: ConnectorOperation): string {
