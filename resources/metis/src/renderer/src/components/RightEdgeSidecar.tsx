@@ -393,6 +393,8 @@ export function RightEdgeSidecar({
     current: currentMeeting,
     spotlight: spotlightWin
   })
+  const knowQuotesMeeting =
+    nextCard?.cards.some((card) => card.role === 'know' && card.source === 'this-meeting') ?? false
   const pendingCancel = usePendingCommandCancel(commandState)
   const coachRef = useRef<HTMLElement>(null)
   const returnFocusRef = useRef<HTMLElement | null>(null)
@@ -613,7 +615,9 @@ export function RightEdgeSidecar({
             tabIndex={-1}
             className="right-edge-sidecar__coach"
             aria-label="Live coach"
-            data-coach-state={liveNotice ? 'error' : busy ? 'loading' : coach ? 'tips' : 'empty'}
+            data-coach-state={
+              liveNotice ? 'error' : busy ? 'loading' : coach || knowQuotesMeeting ? 'tips' : 'empty'
+            }
           >
             <header className="coach-edge-head">
               <span className="coach-live-dot" data-coach-live />
@@ -623,7 +627,9 @@ export function RightEdgeSidecar({
               <article className="coach-tip" data-coach-now>
                 {liveNotice ? <p role="alert">{liveNotice}</p> : null}
                 {!liveNotice && busy ? <p>Preparing a tip.</p> : null}
-                {!liveNotice && !busy && !coach ? <p>The coach is ready when the meeting starts.</p> : null}
+                {!liveNotice && !busy && !coach && !knowQuotesMeeting ? (
+                  <p>The coach is ready when the meeting starts.</p>
+                ) : null}
                 {coach}
               </article>
               {nextCard?.scenario === 'sales' ? (
