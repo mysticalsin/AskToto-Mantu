@@ -560,13 +560,20 @@ export function auditLog<E extends AuditEvent>(event: E, detail?: AuditDetail<E>
     }
     if (!chainLoaded) loadChainTip()
     chainSeq += 1
+    // Detail is spread after the envelope. A caller that passes `seq` or `prev` would replace the
+    // chain links, and the next record would no longer verify. Those two keys stay with the envelope.
+    const payload: Record<string, unknown> = {}
+    for (const [key, value] of Object.entries(fields)) {
+      if (key === 'seq' || key === 'prev') continue
+      payload[key] = value
+    }
     const line = JSON.stringify({
       ts: new Date().toISOString(),
       seq: chainSeq,
       prev: chainPrev,
       event,
       ...(actor ? { actor } : {}),
-      ...fields
+      ...payload
     })
     // Advance the tip BEFORE handing the line to the transport: audit.info is synchronous here
     // (file transport sync:true), but the chain must stay correct even if a future transport buffers.
