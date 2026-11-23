@@ -96,7 +96,6 @@ import {
 } from './listen-language-probe'
 import {
   ADMISSION_DENIED_MSG,
-  CLOUD_LANGUAGE_NEXT_START_MSG,
   DROPPED_MSG,
   LOADING_DROPPED_MSG,
   MIC_LOST_MSG,
@@ -2905,15 +2904,13 @@ export function useListen(
       pinnedLangRef.current = null
       probeWindowCountRef.current = 0
       probeSwitchRunRef.current = null
-      // A live cloud session cannot switch language on its open sockets, so the running session keeps its
-      // status and the banner says when the change lands (D2-2). Main's reconnect reads the updated options.
+      // Cloud retargets the open sockets. The recognizer status follows; Listen stays up.
       const cloudLive = engineRef.current === 'cloud' && liveRef.current
       if (cloudLive)
         void window.toto.cloudSttUpdateLang(language, null, cloudCaptureIdRef.current ?? undefined).catch(() => {})
       setState((state) => ({
         ...state,
-        error: cloudLive ? (state.error ?? CLOUD_LANGUAGE_NEXT_START_MSG) : state.error,
-        recognizerStatus: statusAfterLanguageChange(state.recognizerStatus, engineRef.current, language, cloudLive)
+        recognizerStatus: statusAfterLanguageChange(state.recognizerStatus, engineRef.current, language)
       }))
       if (engineRef.current !== 'whisper' || !workerRef.current || !liveRef.current) return
       try {

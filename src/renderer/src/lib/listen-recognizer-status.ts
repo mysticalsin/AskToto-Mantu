@@ -37,17 +37,14 @@ export function recognizerStatusFor(
 }
 
 /**
- * Status after a Settings language change while a session is running. A live cloud session keeps the status
- * it was opened with (Q03/D2-2): the provider socket is not reopened, so claiming the new language would
- * report something the recognizer is not doing.
+ * Status after a Settings language change while a session is running. Cloud included: the open
+ * sockets are retargeted, so the status names the language just applied.
  */
 export function statusAfterLanguageChange(
   current: RecognizerStatus | null,
   engine: RecognizerStatus['engine'],
-  language: string,
-  cloudLive: boolean
+  language: string
 ): RecognizerStatus | null {
-  if (cloudLive) return current
   if (current?.engine !== engine) return recognizerStatusFor(engine, null, language, null)
   const requestedLanguage = language === 'auto' ? null : language
   return engine === 'parakeet'

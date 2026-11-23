@@ -795,7 +795,8 @@ import {
   killParakeetHostForQuit
 } from './parakeet'
 import { createListeningStateHandler } from './listening-state-ipc'
-import { appleSpeechLocale, appleSpeechTranscribe, sweepAppleSpeechTemp } from './apple-speech'
+import { appleSpeechTranscribe, sweepAppleSpeechTemp } from './apple-speech'
+import { appleSpeechLocaleForWindow, noteAppleSpeechTranscript, resetAppleSpeechLanguage } from './apple-speech-language'
 import {
   startCloudSttLive,
   stopCloudSttLive,
@@ -1284,6 +1285,7 @@ function setListeningActive(on: boolean): void {
   }
   if (listeningActive === on) return
   listeningActive = on
+  if (on) resetAppleSpeechLanguage()
   if (!on) screenObservation.revoke('session-ended') // a stopped session cannot publish a late screen answer
   speechPackCaptureRevision += 1
   speechPackDesktop?.refresh()
@@ -7106,8 +7108,10 @@ function registerIpc(): void {
     // Same defensive cap as parakeetFeed — see its own comment for why.
     if (p.samples.length > 16_000 * 30) return ''
     const speakerKey = captureLiveSpeakerKey(p.startedAt)
-    // Spoken-language hint (Settings → Audio) pins the recognizer locale; 'auto' keeps system locale.
-    const text = await appleSpeechTranscribe(p.samples, appleSpeechLocale(getSettings().asrLanguage))
+    // Explicit Settings language stays pinned. Auto follows the transcript, two windows at a time.
+    const settingsLanguage = getSettings().asrLanguage
+    const text = await appleSpeechTranscribe(p.samples, appleSpeechLocaleForWindow(settingsLanguage))
+    if (text) noteAppleSpeechTranscript(settingsLanguage, text)
     if (p.speaker === 'them') {
       const label = await labelThemAudio(p.samples, speakerKey, 'live')
       if (label?.echo) return { text: '', echo: true } // see parakeetFeed's identical echo-defense comment above

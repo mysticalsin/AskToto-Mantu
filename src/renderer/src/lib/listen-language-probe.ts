@@ -5,8 +5,8 @@
 // takes no `language` option, so its output reflects what was actually said. Probe early/periodic 'them'
 // or 'you' windows through window.toto.parakeetFeed (main-side, bundled on both platforms) alongside the
 // whisper decode — fire-and-forget, never blocking — and once shared/lang-id.ts confidently identifies the
-// audio, post the worker a 'pinLanguage' message (see whisper.worker.ts's block comment for the invariants
-// that message latches: never un-pin once pinned; explicit settings languages are never probed at all).
+// audio, post the worker a 'pinLanguage' message. A later confirmed probe posts it again with the new
+// language. Explicit settings languages are never probed at all.
 export const PROBE_WINDOW_BUDGET = 5 // probe EVERY one of the opening windows this densely, then drop to PROBE_EVERY
 export const PROBE_MIN_WORDS = 8 // a near-empty window ("Hello") can only mislead — wait for real substance
 // 1B.2c — shouldProbeLanguageWindow already keeps probing forever past PROBE_WINDOW_BUDGET when no pin
@@ -59,12 +59,12 @@ export function advanceLanguageProbe(args: {
   pinnedLang: string | null
   switchRun: { lang: string; count: number } | null
   switchAfter?: number
-  /** Window itself contains the new language alongside another — counts as stronger switch evidence. */
+  /** Bilingual window. Counted as one confirmation, the same as a monoglot window. */
   mixed?: boolean
 }): { pinnedLang: string | null; switchRun: { lang: string; count: number } | null; shouldPin: boolean } {
   const switchAfter = args.switchAfter ?? SWITCH_AFTER
-  // Mixed evidence only accelerates a MID-meeting switch — first pin still needs SWITCH_AFTER.
-  const step = args.mixed && args.pinnedLang !== null && args.detected !== args.pinnedLang ? 2 : 1
+  // One sentence, mixed or not, is one step. SWITCH_AFTER of them move the pin.
+  const step = 1
   if (args.pinnedLang === null) {
     const run =
       args.switchRun && args.switchRun.lang === args.detected

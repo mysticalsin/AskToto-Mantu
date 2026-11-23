@@ -112,6 +112,11 @@ export class CloudSttLiveSession {
     CloudSttLineSpeaker,
     { timer: ReturnType<typeof setTimeout>; resolve: (fired: boolean) => void }
   >()
+  /** Hint list last sent on the open tracks. Empty until start() succeeds. */
+  private appliedHints = ''
+  /** Latest hint list a retarget should apply. Null when none is waiting. */
+  private desiredHints: string[] | null = null
+  private retargetQueue: Promise<void> = Promise.resolve()
 
   constructor(opts: CloudSttLiveStartOpts, handlers: CloudSttLiveHandlers) {
     this.opts = opts
@@ -142,6 +147,7 @@ export class CloudSttLiveSession {
     try {
       await Promise.all([this.openTrack('you', false), this.openTrack('them', true)])
       this.handlers.onStatus?.('open')
+      this.appliedHints = this.languageHintKey(this.currentLanguageHints())
       return { ok: true }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
@@ -158,6 +164,65 @@ export class CloudSttLiveSession {
   updateLanguage(asrLanguage: string | null | undefined, pinnedLang: string | null | undefined): void {
     this.opts.asrLanguage = asrLanguage
     this.opts.pinnedLang = pinnedLang
+    if (this.closed || this.closing || !this.creds || this.tracks.size === 0) return
+    const hints = this.currentLanguageHints()
+    if (this.languageHintKey(hints) === this.appliedHints && this.desiredHints === null) return
+    this.desiredHints = hints
+    this.retargetQueue = this.retargetQueue.then(() => this.retargetOpenTracks()).catch(() => {
+      /* retargetOpenTracks reports its own failure */
+    })
+  }
+
+  private currentLanguageHints(): string[] {
+    return buildSonioxStartConfig({
+      asrLanguage: this.opts.asrLanguage,
+      pinnedLang: this.opts.pinnedLang,
+      enableSpeakerDiarization: false
+    }).language_hints
+  }
+
+  private languageHintKey(hints: readonly string[]): string {
+    return hints.join('\0')
+  }
+
+  /**
+   * Reopen healthy tracks so a detected switch reaches the provider without stopping Listen.
+   * The old socket is marked as replaced first, so its close is not treated as a drop.
+   */
+  private async retargetOpenTracks(): Promise<void> {
+    const hints = this.desiredHints
+    this.desiredHints = null
+    if (!hints || this.closed || this.closing || !this.creds) return
+    const key = this.languageHintKey(hints)
+    if (key === this.appliedHints) return
+    const plan: Array<[CloudSttLineSpeaker, boolean]> = [
+      ['you', false],
+      ['them', true]
+    ]
+    for (const [channel, diarize] of plan) {
+      if (this.closed || this.closing) return
+      const old = this.tracks.get(channel)
+      if (!old) continue
+      old.transportFailureReported = true
+      this.tracks.delete(channel)
+      try {
+        old.ws.close()
+      } catch {
+        /* the replacement socket is the one that matters */
+      }
+      try {
+        await this.openTrack(channel, diarize)
+      } catch {
+        if (!this.closed && !this.closing) {
+          this.handlers.onError?.(`Cloud STT could not switch language (${channel}).`, {
+            channel,
+            recovering: false
+          })
+        }
+        return
+      }
+    }
+    if (!this.desiredHints && !this.closed) this.appliedHints = key
   }
 
   pushFloat32(channel: CloudSttLineSpeaker, samples: Float32Array): void {

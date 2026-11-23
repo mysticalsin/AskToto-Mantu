@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   ADMISSION_DENIED_MSG,
-  CLOUD_LANGUAGE_NEXT_START_MSG,
   LOADING_DROPPED_MSG,
   ON_DEVICE_FALLBACK_NOTE,
   MIC_RECOVERY_FAILED_MSG,
@@ -169,7 +168,6 @@ describe('Q03 fixed notes', () => {
     expect(MIC_RECOVERY_FAILED_MSG).toBe(
       'Microphone input stopped and could not reconnect. Connect or choose a microphone, and Métis will try again.'
     )
-    expect(CLOUD_LANGUAGE_NEXT_START_MSG).toBe('The new speech language applies the next time you start listening.')
     expect(LOADING_DROPPED_MSG).toBe('The speech model is still loading, so early audio was skipped.')
   })
 

@@ -15,6 +15,7 @@ import { utilityProcess, type UtilityProcess } from 'electron'
 import { freemem as physicalFreeMemory, totalmem as physicalTotalMemory } from 'node:os'
 import { join } from 'node:path'
 import { detectLanguage, LANGUAGE_NAMES } from '@shared/lang-id'
+import { observeMeetingLanguage } from '@shared/meeting-language-adaptation'
 import { collapseRepeatedPhrase } from '@shared/transcript-filter'
 import { hasHighMemoryWhisperImportHeadroom } from '@shared/asr-hardware-preference'
 import { mainLog } from './logger'
@@ -456,20 +457,23 @@ export async function reprobeForSwitch(samples: Float32Array, probe?: LanguagePr
   }
   if (text.trim().split(/\s+/).filter(Boolean).length < PROBE_MIN_WORDS) return
   const detected = detectLanguage(text).lang
-  if (!detected || detected === activeLang) {
-    reprobeRun = null // pin re-confirmed (or no signal) — false alarm
-    return
+  // Uncertain keeps the last language and the in-progress confirmation. Clearing the run here
+  // left the import on the first language whenever one unclear window sat between two real ones.
+  const next = observeMeetingLanguage(
+    {
+      language: activeLang,
+      pending: reprobeRun ? { language: reprobeRun.lang, count: reprobeRun.count } : null
+    },
+    { detected }
+  )
+  const previous = activeLang
+  activeLang = next.state.language
+  reprobeRun = next.state.pending
+    ? { lang: next.state.pending.language, count: next.state.pending.count }
+    : null
+  if (next.changed && activeLang && activeLang !== previous) {
+    mainLog.info(`[whisper-import] language switch: '${previous}' -> '${activeLang}' at window ${windowCount}`)
   }
-  if (reprobeRun && reprobeRun.lang === detected) {
-    reprobeRun.count += 1
-    if (reprobeRun.count >= SWITCH_AFTER) {
-      mainLog.info(`[whisper-import] language switch: '${activeLang}' -> '${detected}' at window ${windowCount}`)
-      activeLang = detected
-      reprobeRun = null
-    }
-    return
-  }
-  reprobeRun = { lang: detected, count: 1 }
 }
 
 /** Collapses an intra-window decoder loop (the same runaway-repeat guard live Listen's worker applies —
