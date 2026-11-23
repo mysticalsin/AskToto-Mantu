@@ -48,7 +48,7 @@
     "src/main/transcripts.ts": 968,
     "src/renderer/src/App.tsx": 4562,
     "src/renderer/src/components/Bar.tsx": 942,
-    "src/renderer/src/components/BrainRecordPage.tsx": 810,
+    "src/renderer/src/components/BrainRecordPage.tsx": 807,
     "src/renderer/src/components/BrainView.tsx": 1229,
     "src/renderer/src/components/OnboardingExperience.tsx": 1547,
     "src/renderer/src/components/RecallView.tsx": 931,
