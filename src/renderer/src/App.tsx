@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, startTransition } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, startTransition } from 'react'
 import { Bar } from './components/Bar'
 /** FITO-185-J: sync OnboardingV2 — exclusive Act 1 must not wait on a lazy chunk (DemoScene stays lazy inside Experience). */
 import { OnboardingV2 } from './components/OnboardingExperience'
@@ -29,8 +29,8 @@ import { surfaceLabel, useLazyViewWarmup, useViewIntentPreload } from './lib/laz
 import { LazyPanel, SettingsSheet } from './ui/PanelLoading'
 import { useSurfaceExitView } from './lib/surface-exit'
 import { AgentStatus } from './components/AgentStatus'
-import { SignInWall } from './components/SignInWall'
-import { LicenseGate } from './components/LicenseGate'
+const SignInWall = lazy(() => import('./components/SignInWall').then((m) => ({ default: m.SignInWall })))
+const LicenseGate = lazy(() => import('./components/LicenseGate').then((m) => ({ default: m.LicenseGate })))
 import type { VisibilityToastState } from './components/VisibilityToast'
 import { OverlayToasts } from './components/OverlayToasts'
 import { CloudSpeechConsentPrompt } from './components/CloudSpeechConsentPrompt'
@@ -3889,7 +3889,7 @@ export function App(): JSX.Element {
     return (
       <div ref={setRoot} {...windowDrag} className="flex w-full flex-col gap-2 p-1.5">
         <Panel>
-          <LicenseGate settings={settings} reason={licenseGate.reason} onRecheck={recheckLicenseGate} />
+          <Suspense fallback={<AgentStatus kind="loading" size="hero" />}><LicenseGate settings={settings} reason={licenseGate.reason} onRecheck={recheckLicenseGate} /></Suspense>
         </Panel>
       </div>
     )
@@ -3912,13 +3912,13 @@ export function App(): JSX.Element {
     }
     return (
       <div ref={setRoot} {...windowDrag} className="w-full p-1.5">
-        <SignInWall
+        <Suspense fallback={<AgentStatus kind="loading" size="hero" />}><SignInWall
           status={status}
           onSignIn={auth.signIn}
           onOpenSettings={() =>
             openSettings('calendar', 'Enter your organization’s Microsoft sign-in IDs here, then sign in.')
           }
-        />
+        /></Suspense>
       </div>
     )
   }
