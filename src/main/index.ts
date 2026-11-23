@@ -20,6 +20,7 @@ import {
   powerMonitor,
   systemPreferences
 } from 'electron'
+import { settleFireAndForget } from './ipc/settle-promise'
 import { join, dirname, resolve } from 'node:path'
 import {
   readFileSync,
@@ -6011,7 +6012,7 @@ function registerIpc(): void {
   ipcMain.handle(IPC.operatorOpen, (e) => {
     assertMainWindow(e)
     const url = resolveOperatorBaseUrl(getSettings())
-    if (url) void shell.openExternal(url)
+    if (url) settleFireAndForget(shell.openExternal(url))
   })
   // A candidate licence is verified by the service before it replaces a working credential (operator-license-service.ts).
   ipcMain.handle(IPC.operatorLicenseActivate, async (e, payload: unknown) => {
@@ -6078,7 +6079,7 @@ function registerIpc(): void {
     assertMainWindow(e)
     const target = cloudflareConnectTarget(getSettings())
     if (!target.ok) return target
-    void shell.openExternal(target.href)
+    settleFireAndForget(shell.openExternal(target.href))
     return target
   })
   // Read-only, local settings only — never touches the network. Mirrors metricsRead's pattern of
@@ -9015,7 +9016,7 @@ function registerIpc(): void {
       ? rawBody.slice(0, MAX_BODY) + '\n\n[Truncated — full text copied to your clipboard.]'
       : rawBody
     if (truncated) clipboard.writeText(rawBody)
-    void shell.openExternal(`mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`)
+    settleFireAndForget(shell.openExternal(`mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`))
     return { truncated }
   })
 }

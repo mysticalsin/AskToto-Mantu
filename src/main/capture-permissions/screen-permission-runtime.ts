@@ -8,6 +8,7 @@
  * first use, which the boot sequence forces early so the launch-time status is the real one.
  */
 import { app, desktopCapturer, shell, systemPreferences } from 'electron'
+import { settleFireAndForget } from '../ipc/settle-promise'
 import { getSettings, setSettings } from '../store'
 import { auditLog, mainLog } from '../logger'
 import { getBundleCopies, getCodeIdentity } from '../mac-helper'
@@ -87,6 +88,6 @@ export function resumeScreenRepairOnBoot(): void {
   void resumeScreenRepair({
     takePending: () => screenPermission().takePendingRepair(),
     probe: probeScreenWithHistory,
-    openScreenRecordingPane: () => void shell.openExternal(SCREEN_RECORDING_PANE)
+    openScreenRecordingPane: () => settleFireAndForget(shell.openExternal(SCREEN_RECORDING_PANE))
   })
 }

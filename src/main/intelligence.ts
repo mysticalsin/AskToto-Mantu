@@ -1,4 +1,5 @@
 import { BrowserWindow, screen, shell, app } from 'electron'
+import { settleFireAndForget } from './ipc/settle-promise'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { existsSync } from 'node:fs'
@@ -155,7 +156,7 @@ export function openIntelligenceWindow(avoid?: {
   })
   // Same discipline as the overlay: external links open in the real browser, never in-window.
   intelWin.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https:\/\//i.test(url)) void shell.openExternal(url)
+    if (/^https:\/\//i.test(url)) settleFireAndForget(shell.openExternal(url))
     return { action: 'deny' }
   })
   // The dashboard is a single bundled document and never legitimately navigates. Deny every renderer-
