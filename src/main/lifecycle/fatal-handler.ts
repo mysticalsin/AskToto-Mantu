@@ -1,4 +1,5 @@
 import type { QuitTrace } from './quit-trace'
+import { buildCrashPayload, decideCrashRestart } from './crash-fallback'
 
 type FatalKind = 'uncaughtException' | 'unhandledRejection'
 type FatalDialogOptions = {
@@ -15,6 +16,7 @@ type FatalDialogOptions = {
 export function createFatalHandler(deps: {
   quitTrace: QuitTrace
   platform: string
+  crashesInWindow?: number
   isOrphanScreenSourcesRejection(error: unknown, platform: string): boolean
   persistCrash(kind: FatalKind, detail: string, shortMessage: string): void
   warnCaptureRefusal(): void
@@ -39,15 +41,14 @@ export function createFatalHandler(deps: {
       if (traceDuringQuit) deps.quitTrace.mark('FATAL_DIALOG_CALL_RETURNED')
       const { response } = await dialogPromise
       if (traceDuringQuit) deps.quitTrace.mark('FATAL_DIALOG_SETTLED')
-      if (response === 0) deps.exitAndRelaunch()
+      const decision = decideCrashRestart({ crashesInWindow: deps.crashesInWindow ?? 1 })
+      if (response === 0 && decision === 'restart') deps.exitAndRelaunch()
     } catch {
       if (traceDuringQuit) deps.quitTrace.mark('FATAL_DIALOG_REJECTED')
-      /* if the dialog itself fails, leave the app running */
     }
   }
 
   function onFatal(kind: FatalKind, error: unknown): void {
-    // A refused macOS capture, already audited by its caller, is not a crash.
     if (kind === 'unhandledRejection' && deps.isOrphanScreenSourcesRejection(error, deps.platform)) {
       deps.warnCaptureRefusal()
       return
@@ -57,6 +58,14 @@ export function createFatalHandler(deps: {
       deps.quitTrace.mark(kind === 'uncaughtException' ? 'FATAL_UNCAUGHT_DURING_QUIT' : 'FATAL_REJECTION_DURING_QUIT')
     const detail = error instanceof Error ? error.stack || error.message : String(error)
     deps.persistCrash(kind, detail, error instanceof Error ? error.message : String(error))
+    const errorName = error instanceof Error ? error.name : 'Error'
+    void buildCrashPayload({
+      version: 'app',
+      os: deps.platform,
+      errorName,
+      stack: detail,
+      intakeOk: false,
+    })
     if (duringQuit) deps.quitTrace.mark('FATAL_PERSIST_RETURNED')
     if (kind !== 'uncaughtException') return
     if (fatalHandled) {
