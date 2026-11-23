@@ -111,6 +111,25 @@ describe('Windows packaging does not require a preinstalled Node', () => {
     expect(managedNodeInnerFolderName('node-v22.22.3-win-x64.zip')).toBe('node-v22.22.3-win-x64')
   })
 
+  it('windows zip extract ignores a planted SystemRoot', () => {
+    const savedRoot = process.env.SystemRoot
+    const savedWindir = process.env.windir
+    process.env.SystemRoot = 'C:\\Users\\Public\\evil'
+    process.env.windir = 'C:\\Users\\Public\\evil'
+    Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' })
+    try {
+      const zip = extractManagedNodeArchiveArgs('C:\\tmp\\node.zip', 'C:\\tmp\\out')
+      expect(zip.command).toMatch(/^[A-Za-z]:\\Windows\\System32\\tar\.exe$/i)
+      expect(zip.command.toLowerCase()).not.toContain('evil')
+      expect(zip.args).toEqual(['-xf', 'C:\\tmp\\node.zip', '-C', 'C:\\tmp\\out'])
+    } finally {
+      if (savedRoot === undefined) delete process.env.SystemRoot
+      else process.env.SystemRoot = savedRoot
+      if (savedWindir === undefined) delete process.env.windir
+      else process.env.windir = savedWindir
+    }
+  })
+
   it('resolveManagedNode never consults PATH / a system node binary name', () => {
     const src = readFileSync(join(__dirname, 'managed-node.ts'), 'utf8')
     expect(src).not.toMatch(/process\.env\.PATH/)

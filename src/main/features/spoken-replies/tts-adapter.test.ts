@@ -180,6 +180,17 @@ describe('Windows adapter (G27, BLOCKED: PowerShell is not run here)', () => {
     expect(child.spec.env).toEqual({ METIS_TTS_VOICE: 'Microsoft Zira Desktop', METIS_TTS_RATE: '5' })
   })
 
+  it('ignores a planted system root and still runs System32 powershell', () => {
+    const fake = createFakeTtsPort()
+    createWindowsTtsAdapter({ port: fake.port, systemRoot: 'C:\\Users\\Public\\evil' }).speak(
+      { text: 'hello', voiceId: 'Microsoft Zira Desktop', rate: 1 },
+      recorder().handlers
+    )
+    expect(fake.children[0]?.spec.command).toBe(
+      'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
+    )
+  })
+
   it('the script reads the text from stdin and never contains a text placeholder, and prints the playback lines', () => {
     expect(WINDOWS_SPEAK_SCRIPT).toContain('[Console]::In.ReadToEnd()')
     expect(WINDOWS_SPEAK_SCRIPT).toContain('System.Speech')

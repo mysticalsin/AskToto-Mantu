@@ -316,6 +316,24 @@ describe('isCmdShim / cmdShimSpawn / resolveSpawnTarget — Windows shim launch 
     else process.env.SystemRoot = savedSystemRoot
   })
 
+  it('ignores a planted SystemRoot and still pins cmd.exe under \\Windows\\System32', () => {
+    const savedComSpec = process.env.ComSpec
+    const savedSystemRoot = process.env.SystemRoot
+    const savedWindir = process.env.windir
+    delete process.env.ComSpec
+    process.env.SystemRoot = 'C:\\Users\\Public\\evil'
+    process.env.windir = 'C:\\Users\\Public\\evil'
+    const command = cmdShimSpawn('C:\\npm\\claude.cmd', []).command
+    expect(command).toMatch(/^[A-Za-z]:\\Windows\\System32\\cmd\.exe$/i)
+    expect(command.toLowerCase()).not.toContain('evil')
+    if (savedComSpec !== undefined) process.env.ComSpec = savedComSpec
+    else delete process.env.ComSpec
+    if (savedSystemRoot === undefined) delete process.env.SystemRoot
+    else process.env.SystemRoot = savedSystemRoot
+    if (savedWindir === undefined) delete process.env.windir
+    else process.env.windir = savedWindir
+  })
+
   it('falls back to the System32 path when ComSpec is set but not absolute (untrustworthy relative name)', () => {
     const savedComSpec = process.env.ComSpec
     const savedSystemRoot = process.env.SystemRoot

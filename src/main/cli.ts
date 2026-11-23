@@ -41,6 +41,7 @@ import { PROVIDERS } from '@shared/providers'
 import type { CliActionResult, CliInstallResult, CliSessionVerdict } from '@shared/ipc'
 import { managedCliEntry, managedCliCommand, installManagedCli, requireManagedNodePath } from './cli-installer'
 import { classifyExhaustion } from './llm/exhaustion'
+import { windowsUnderRoot } from './windows-system-root'
 
 const execFileAsync = promisify(execFile)
 
@@ -74,7 +75,8 @@ export function idleWatchdog(
 function system32(name: string): string {
   // Explicit backslashes, not join(): these paths are only ever consumed by Windows CreateProcess, and
   // host-native join() would emit '/' separators when the win32 branch runs under a platform-pinned test.
-  return `${process.env.SystemRoot || 'C:\\Windows'}\\System32\\${name}`
+  // The directory is the validated Windows root (loader, else a checked SystemRoot), never the raw variable.
+  return windowsUnderRoot(['System32', name])
 }
 
 /** cmd.exe target for cmdShimSpawn/installCli: prefer a valid absolute ComSpec (the user's real shell)

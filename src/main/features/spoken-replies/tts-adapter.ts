@@ -14,6 +14,7 @@
  * the owner's audio checklist.
  */
 import { win32 as winPath } from 'node:path'
+import { resolveWindowsSystemRoot, windowsUnderRoot } from '../../windows-system-root'
 import type { TtsVoice } from '@shared/spoken-replies'
 import { clampSpeechRate } from '@shared/spoken-replies-settings'
 import type { TtsProcessPort, TtsProcessSpec } from '../../infra/process/tts-process-host'
@@ -172,13 +173,11 @@ export const WINDOWS_VOICES_SCRIPT = [
 const encodePowerShell = (script: string): string => Buffer.from(script, 'utf16le').toString('base64')
 
 export function createWindowsTtsAdapter(deps: { port: TtsProcessPort; systemRoot?: string }): TtsAdapter {
-  const powershell = winPath.join(
-    deps.systemRoot ?? process.env.SystemRoot ?? 'C:\\Windows',
-    'System32',
-    'WindowsPowerShell',
-    'v1.0',
-    'powershell.exe'
-  )
+  // An injected root is still only a hint: a planted folder falls back to C:\Windows. With no
+  // injection, the loader-reported directory is authoritative (a real D:\Windows install).
+  const root =
+    deps.systemRoot === undefined ? windowsUnderRoot([]) : resolveWindowsSystemRoot({ SystemRoot: deps.systemRoot })
+  const powershell = winPath.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
   const argsFor = (script: string): string[] => [
     '-NoLogo',
     '-NoProfile',

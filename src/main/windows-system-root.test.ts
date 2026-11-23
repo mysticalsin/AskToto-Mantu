@@ -4,7 +4,8 @@ import {
   osReportedDrive,
   resolveWindowsSystemRoot,
   resolveWindowsSystemRootForHost,
-  WINDOWS_SYSTEM_ROOT_FALLBACK
+  WINDOWS_SYSTEM_ROOT_FALLBACK,
+  windowsUnderRoot
 } from './windows-system-root'
 
 /** W4: the Windows system directory never comes from a planted SystemRoot/windir alone. */
@@ -103,5 +104,26 @@ describe('resolveWindowsSystemRootForHost (PR633 review: Windows on D: with the 
     expect(
       loaderReportedSystemRoot(['C:\\Windows\\System32\\ntdll.dll', 'D:\\Windows\\System32\\ntdll.dll'])
     ).toBeUndefined()
+  })
+})
+
+describe('windowsUnderRoot', () => {
+  const home = 'C:\\Users\\someone'
+  const planted = { SystemRoot: 'C:\\Users\\Public\\evil', windir: 'C:\\Users\\Public\\evil' }
+
+  it('follows D:\\Windows from ntdll when SystemRoot is planted and the profile is on C:', () => {
+    expect(
+      windowsUnderRoot(['System32', 'cmd.exe'], planted, 'C:\\Users\\someone', ['D:\\Windows\\System32\\ntdll.dll'])
+    ).toBe('D:\\Windows\\System32\\cmd.exe')
+  })
+
+  it('refuses a planted root when the loader has no answer', () => {
+    expect(windowsUnderRoot(['System32', 'tar.exe'], planted, home, [])).toBe(
+      'C:\\Windows\\System32\\tar.exe'
+    )
+  })
+
+  it('returns the directory itself when no segments are asked for', () => {
+    expect(windowsUnderRoot([], { SystemRoot: 'C:\\Windows' }, home, [])).toBe('C:\\Windows')
   })
 })
