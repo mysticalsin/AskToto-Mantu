@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { join, posix, resolve } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import {
   MAX_STYLESHEET_LINES,
@@ -233,7 +233,7 @@ describe('rendered parity with the pre-split stylesheet (Playwright Chromium)', 
       .replace('@theme {', ':root {')
 
   it('paints the same pixels as the pre-split stylesheet under dark and light emulation', async () => {
-    const splitCommit = git('log', '--diff-filter=A', '--format=%H', '--', 'src/renderer/src/tokens.css')
+    const splitCommit = gitText(['log', '--diff-filter=A', '--format=%H', '--', 'src/renderer/src/tokens.css'])
       .trim()
       .split('\n')
       .pop()
@@ -344,7 +344,17 @@ function flattenBrowserCss(css: string): string {
   return css
     .replace(/^@import .*$/gm, '')
     .replace(/^@(source|custom-variant) .*$/gm, '')
-    .replace('@theme {', ':root {')
+    .replaceAll('@theme {', ':root {')
+}
+
+function inlineRevision(rev: string, path: string, seen = new Set<string>()): string {
+  if (seen.has(path)) throw new Error(`stylesheet import cycle at ${path}`)
+  seen.add(path)
+  const css = gitText(['show', `${rev}:${path}`]).replace(/\r\n/g, '\n')
+  return css.replace(/^@import\s+['"](\.[^'"]+)['"];[ \t]*$/gm, (_match, rel) => {
+    const target = posix.normalize(posix.join(posix.dirname(path), rel))
+    return inlineRevision(rev, target, seen)
+  })
 }
 
 describe('pre-split @theme tokens survive into the parity page', () => {
@@ -353,9 +363,7 @@ describe('pre-split @theme tokens survive into the parity page', () => {
       .trim()
       .split('\n')
       .pop()
-    const before = flattenBrowserCss(
-      gitText(['show', `${splitCommit}^:src/renderer/src/styles.css`]).replace(/\r\n/g, '\n')
-    )
+    const before = flattenBrowserCss(inlineRevision(`${splitCommit}^`, 'src/renderer/src/styles.css'))
     expect(before).toContain('--color-accent: #7f00da')
     expect(before).toContain('--radius-outer: 16px')
     expect(before).not.toContain('@theme')
