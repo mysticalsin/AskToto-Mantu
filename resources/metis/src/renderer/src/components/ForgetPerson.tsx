@@ -46,7 +46,15 @@ export function ForgetPerson({
       )
       const partial = r.found && !r.complete
       setStage(partial ? 'partial' : 'done')
-      await onDone()
+      try {
+        await onDone()
+      } catch {
+        // The erasure already finished. A rejected refresh must not offer it again.
+        if (!partial) return
+        onError('Could not forget this person.')
+        setStage('confirm')
+      }
+      return
     } catch {
       onError('Could not forget this person.')
       setStage('confirm')
