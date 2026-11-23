@@ -2588,6 +2588,14 @@ async function consumeDailyBackfillRun(s: Settings): Promise<boolean> {
   return true
 }
 
+/** Sole release of the request latch; a joined run copies this flag, so every exit past the latch ends here. */
+function releaseBackfillPreparing(): void {
+  backfillPreparing = false
+  pendingBackfillTrigger = 'automatic'
+  if (backfillObserver) backfillObserver.preparing = false
+  maybeFinishDrain()
+}
+
 async function requestBackfillAsync(options: BackfillStartOptions = {}): Promise<BackfillStartResult> {
   const s = getSettings()
   if (options.trigger === 'user') promoteQueuedBackfill()
@@ -2615,23 +2623,19 @@ async function requestBackfillAsync(options: BackfillStartOptions = {}): Promise
   }
   backfillPreparing = true
   pendingBackfillTrigger = options.trigger ?? 'automatic'
-  // Named 06:00 / 12:00 / 18:00 America/Toronto slots and an explicit Update Intelligence click
-  // bypass the old 3-per-day reconcile budget. queued:0 + upToDate is illegal when meetings
-  // exist but have not been extracted.
+  // Named 06:00 / 12:00 / 18:00 America/Toronto slots and an explicit Update Intelligence click bypass the old
+  // 3-per-day reconcile budget. queued:0 + upToDate is illegal when meetings exist but have not been extracted.
   if (!options.force && !(await consumeDailyBackfillRun(s))) {
     const unextracted = await hasUnextractedMeetings(s)
-    backfillPreparing = false
-    pendingBackfillTrigger = 'automatic'
-    if (unextracted) return { queued: 0, preparing: true }
-    return { queued: 0, upToDate: true }
+    releaseBackfillPreparing()
+    return unextracted ? { queued: 0, preparing: true } : { queued: 0, upToDate: true }
   }
 
   let idx: BrainIndex
   try {
     idx = await readIndexAsync(s)
   } catch (error) {
-    backfillPreparing = false
-    pendingBackfillTrigger = 'automatic'
+    releaseBackfillPreparing()
     throw error
   }
   if (!idx.backfillRequested)
@@ -2644,12 +2648,7 @@ async function requestBackfillAsync(options: BackfillStartOptions = {}): Promise
         mainLog.error('[brain] deferred backfill scan failed:', error)
         completionError('scan-failed')
       })
-      .finally(() => {
-        backfillPreparing = false
-        pendingBackfillTrigger = 'automatic'
-        if (backfillObserver) backfillObserver.preparing = false
-        maybeFinishDrain()
-      })
+      .finally(releaseBackfillPreparing)
   })
   return { queued: 0, preparing: true }
 }
