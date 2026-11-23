@@ -50,7 +50,11 @@ export const RecapPdfPayloadSchema = z
   .strict()
 
 export const OpenMailDraftPayloadSchema = z
-  .object({ subject: z.string().max(2_000), body: z.string().max(1_000_000) })
+  .object({
+    subject: z.string().max(2_000),
+    body: z.string().max(1_000_000),
+    meetingId: z.string().max(300).optional()
+  })
   .strict()
 
 export const WindowResizePayloadSchema = z.object({ height: AnyNumber, width: AnyNumber.optional() }).strict()

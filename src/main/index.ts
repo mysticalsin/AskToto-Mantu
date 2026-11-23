@@ -20,7 +20,7 @@ import {
   powerMonitor,
   systemPreferences
 } from 'electron'
-import { join, dirname, resolve } from 'node:path'
+import { join, dirname, resolve, basename } from 'node:path'
 import {
   readFileSync,
   existsSync,
@@ -831,8 +831,26 @@ import {
 } from './import-jobs'
 import {
   runImportedRecap as runImportedRecapJob,
-  importedTranscriptText as formatImportedTranscriptText
+  importedTranscriptText as formatImportedTranscriptText,
+  pickImportRecapCandidates
 } from './import-recap'
+import {
+  aliasMeetingSend,
+  armMeetingSend,
+  armedMeetingSendIds,
+  declineArmedMeetingSends,
+  ensureMeetingSendConsentFile,
+  flushConsentedImports,
+  holdImportUntilAgree,
+  meetingSendAgreed,
+  meetingSendChoice,
+  meetingSendDeclined,
+  noteIngestWaiting,
+  setMeetingSendChoice,
+  takeConsentedIngestPaths,
+  MeetingSendConsentReadSchema,
+  MeetingSendConsentWriteSchema
+} from './meeting-send-consent'
 import {
   scheduleIntelligenceIndex,
   catchUpIntelligenceIndexIfNeeded,
@@ -2093,8 +2111,40 @@ const transcriptProviderDeps = () => ({
   logWarn: (message: string) => mainLog.warn(message),
   getPolicy: () => getActiveModelPolicy(getSettings())
 })
+function importMeetingSendId(job: ImportJob): string {
+  if (job.file) return basename(job.file)
+  if (job.jobId.startsWith('index-')) return job.jobId.slice('index-'.length)
+  return `import:${job.jobId}`
+}
+
+function notifyMeetingSendNeeded(id: string): void {
+  if (!id) return
+  ensureMeetingSendConsentFile(join(app.getPath('userData'), 'meeting-send-consent.json'))
+  armMeetingSend(id)
+  if (win && !win.isDestroyed()) win.webContents.send(IPC.meetingSendConsentNeeded, { id })
+}
+
+async function finishHeldImportRecap(job: ImportJob, id: string): Promise<void> {
+  const deps = { ...transcriptProviderDeps(), meetingSendAgreed, meetingId: id }
+  const recap = await runImportedRecapJob(job, deps)
+  if (recap?.trim() && job.file) await updateMeetingRecap(getSettings(), job.file, recap, 'complete')
+  if (job.file && meetingSendAgreed(id)) await enqueueIngest(job.file, { deferred: true })
+}
+
 async function runImportedRecap(job: ImportJob): Promise<string | undefined> {
-  return runImportedRecapJob(job, transcriptProviderDeps())
+  ensureMeetingSendConsentFile(join(app.getPath('userData'), 'meeting-send-consent.json'))
+  const id = importMeetingSendId(job)
+  const deps = { ...transcriptProviderDeps(), meetingSendAgreed, meetingId: id }
+  const candidates = pickImportRecapCandidates(deps.getSettings(), deps)
+  const cloud = candidates.some((candidate) => candidate !== 'local')
+  if (cloud && !meetingSendAgreed(id)) {
+    if (!meetingSendDeclined(id)) {
+      holdImportUntilAgree(id, () => finishHeldImportRecap(job, id))
+      notifyMeetingSendNeeded(id)
+    }
+    throw new Error('Waiting for you to agree before sending this meeting.')
+  }
+  return runImportedRecapJob(job, deps)
 }
 
 function wireIntelligenceIndexWork(): void {
@@ -2110,7 +2160,10 @@ function wireIntelligenceIndexWork(): void {
           } as ImportJob),
         save: (file, recap, status) => updateMeetingRecap(getSettings(), file, recap, status),
         backfill: requestBackfillRun,
-        logFailure: (error) => mainLog.error('[intelligence-index] recap failed:', error)
+        logFailure: (error) => mainLog.error('[intelligence-index] recap failed:', error),
+        meetingSendAgreed,
+        meetingSendDeclined,
+        onConsentNeeded: (file) => notifyMeetingSendNeeded(file)
       },
       reason
     )
@@ -2239,6 +2292,8 @@ function initializeImportJobs(): void {
       if (mins > 0) appendTimeSavedEvent({ kind: 'note-taking', estimatedMinutes: mins, ids: { meeting: file } })
     },
     generateRecap: runImportedRecap,
+    meetingSendAgreed,
+    onMeetingSendNeeded: (id) => notifyMeetingSendNeeded(id),
     onChange: publishImportJob,
     onCancel: closeImportDecoder,
     personaMode: () => getSettings().mode,
@@ -3214,6 +3269,9 @@ function createWindow(targetDisplay?: Electron.Display): void {
   }
   win.on('show', revalidateInputSessionAfterShow)
   win.on('restore', revalidateInputSessionAfterShow)
+  win.on('close', () => {
+    if (win === self) declineArmedMeetingSends()
+  })
   win.on('closed', () =>
     observeClosedCleanup(quitTrace, () => {
       clearCompletedOnboardingExitFallback(self)
@@ -6754,6 +6812,10 @@ function registerIpc(): void {
     if (!conn.tools.includes(toolName)) {
       return { ok: false, error: `Unknown ${conn.label} tool.` }
     }
+    const consentId = parsed.data.meetingId || meetingFile || ''
+    if (!meetingSendAgreed(consentId)) {
+      return { ok: false, error: 'Agree to send this meeting first. Nothing was sent.' }
+    }
     const started = Date.now()
     // G64: classified, confirmed on the owner's card and ActionGuard-approved before anything leaves. The ClickUp /
     // Plane 401 refresh-and-retry lives inside the transport and reuses that one approval.
@@ -6801,7 +6863,7 @@ function registerIpc(): void {
       })
     }
     // Wave 4: a FAILURE also goes into the durable retry queue. Idempotent enqueue.
-    if (!r.ok) {
+    if (!r.ok && meetingSendAgreed(consentId)) {
       pushQueue.enqueue({
         id: crmId,
         kind: conn.kind,
@@ -6968,6 +7030,9 @@ function registerIpc(): void {
     if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
     const parsed = OutlookDraftPayloadSchema.safeParse(payload)
     if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid draft.' }
+    if (!meetingSendAgreed(parsed.data.meetingId ?? '')) {
+      return { ok: false, error: 'Agree to send this meeting first. Nothing was sent.' }
+    }
     return runConnectorWrite('outlook.draft.create', parsed.data, { ownerWebContentsId: e.sender.id })
   })
   ipcMain.handle(IPC.outlookCreateEvent, async (e, payload: unknown) => {
@@ -8569,6 +8634,12 @@ function registerIpc(): void {
           assertSaveAdmission()
           // Retry a failed ingest against the durable path without repeating transcript completion effects.
           // Preserve the first attempt's consolidation policy across retries.
+          // Brain ingest is an outbound model pass. The local transcript is already saved above; the
+          // extraction waits for Agree and is dropped on Don't send.
+          ensureMeetingSendConsentFile(join(app.getPath('userData'), 'meeting-send-consent.json'))
+          const startedId = String(m.startedAt)
+          const fileId = basename(savedTranscriptPath)
+          aliasMeetingSend(startedId, fileId)
           receipt.deferredIngest ??= saveSettings.brainConsolidation.enabled
           let settleIngest!: () => void
           const ingestSettled = new Promise<void>((resolve) => {
@@ -8578,12 +8649,20 @@ function registerIpc(): void {
             ? Promise.all([receipt.backgroundWork, ingestSettled]).then(() => undefined)
             : ingestSettled
           try {
-            await enqueueIngest(
-              savedTranscriptPath,
-              { deferred: receipt.deferredIngest },
-              assertSaveAdmission,
-              settleIngest
-            )
+            if (meetingSendAgreed(fileId) || meetingSendAgreed(startedId)) {
+              await enqueueIngest(
+                savedTranscriptPath,
+                { deferred: receipt.deferredIngest },
+                assertSaveAdmission,
+                settleIngest
+              )
+            } else if (!meetingSendDeclined(fileId) && !meetingSendDeclined(startedId)) {
+              noteIngestWaiting(fileId, savedTranscriptPath)
+              noteIngestWaiting(startedId, savedTranscriptPath)
+              settleIngest()
+            } else {
+              settleIngest()
+            }
           } catch (error) {
             settleIngest()
             throw error
@@ -8997,6 +9076,39 @@ function registerIpc(): void {
   })
   // Auto-update: check, download, install (deferred while capture or a task runs) and the lifecycle push; see update-ipc.ts.
   registerUpdateIpc({ ipcMain, assertMainWindow, requireAuth, getWindow: () => win, ...updater })
+  ipcMain.handle(IPC.meetingSendConsentRead, (e, raw: unknown) => {
+    assertMainWindow(e)
+    ensureMeetingSendConsentFile(join(app.getPath('userData'), 'meeting-send-consent.json'))
+    const parsed = MeetingSendConsentReadSchema.safeParse(raw)
+    if (!parsed.success) return null
+    return meetingSendChoice(parsed.data.id)
+  })
+  ipcMain.handle(IPC.meetingSendConsentPending, (e) => {
+    assertMainWindow(e)
+    ensureMeetingSendConsentFile(join(app.getPath('userData'), 'meeting-send-consent.json'))
+    return armedMeetingSendIds()
+  })
+  ipcMain.handle(IPC.meetingSendConsentWrite, async (e, raw: unknown) => {
+    assertMainWindow(e)
+    ensureMeetingSendConsentFile(join(app.getPath('userData'), 'meeting-send-consent.json'))
+    const parsed = MeetingSendConsentWriteSchema.safeParse(raw)
+    if (!parsed.success) return { ok: false, ids: [] as string[] }
+    const ids = setMeetingSendChoice(parsed.data.id, parsed.data.choice)
+    if (parsed.data.choice === 'agree') {
+      const paths = new Set(takeConsentedIngestPaths())
+      for (const id of ids) {
+        if (!id.endsWith('.md') || id.includes('/') || id.includes('\\')) continue
+        const full = join(resolveMeetingsFolder(getSettings()), id)
+        if (existsSync(full)) paths.add(full)
+      }
+      for (const file of paths) await enqueueIngest(file, { deferred: true })
+      await flushConsentedImports()
+      void runIntelligenceIndex('schedule').catch((error) =>
+        mainLog.error('[intelligence-index] consent pass failed:', error)
+      )
+    }
+    return { ok: true, ids }
+  })
   // --- Mail draft ---
   // mailto: fallback for the follow-up draft (Phase 1) — opens the user's own default mail client with
   // a prefilled draft; sending stays entirely manual. No attachments possible via mailto (real Outlook
@@ -9007,6 +9119,9 @@ function registerIpc(): void {
     assertMainWindow(e)
     if (!requireAuth()) throw new Error('Not signed in.')
     const input = parseIpcPayload(PAYLOAD.openMailDraft, raw)
+    if (!meetingSendAgreed(input?.meetingId ?? '')) {
+      throw new Error('Agree to send this meeting first. Nothing was sent.')
+    }
     const subject = input?.subject ?? ''
     const rawBody = input?.body ?? ''
     const MAX_BODY = 1500
@@ -9056,6 +9171,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       const bootWork = createBootWork() // M2-0031: non-first-paint fs work starts after the first show, under the pool cap
       bootWorkGate = bootWork
       configureSidecarRegistry(createSidecarRegistry(app.getPath('userData')))
+      ensureMeetingSendConsentFile(join(app.getPath('userData'), 'meeting-send-consent.json'))
       // M2-0518: child processes first paint does not need; the reaper spares this launch's own sidecars, the memory gate reads freemem() meanwhile.
       bootWork.run('runBootSidecarReaper', () => runBootSidecarReaper(app.getPath('userData')))
       bootWork.run('startAvailableMemorySampler', () => {
@@ -9676,6 +9792,7 @@ const quitLifecycle = installAppQuitLifecycle(app, {
   invalidateCloudSttOwner,
   shutdownInputSessions: () => {
     // Final will-quit, after any prevented before-quit flush: revoke grants, captures, owner sessions; close admission.
+    declineArmedMeetingSends()
     hardStopInputSession('shutdown')
     inputSessionAuthority.shutdown()
     voiceActions?.dispose()

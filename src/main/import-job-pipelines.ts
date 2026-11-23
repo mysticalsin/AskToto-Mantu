@@ -291,7 +291,12 @@ export async function finalizeImportJob(
     }
     if (await host.abandonIfCancelled(job, file)) return
     if (await host.stopIfPolicyHeld(job, attempt)) return
-    await host.deps.enqueueIngest(file, undefined, writeAllowed)
+    const consentId = file.split(/[/\\]/).pop() || file
+    if (host.deps.meetingSendAgreed && !host.deps.meetingSendAgreed(consentId)) {
+      host.deps.onMeetingSendNeeded?.(consentId)
+    } else {
+      await host.deps.enqueueIngest(file, undefined, writeAllowed)
+    }
     if (await host.abandonIfCancelled(job, file)) return
     if (await host.stopIfPolicyHeld(job, attempt)) return
 

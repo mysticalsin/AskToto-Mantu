@@ -23,6 +23,7 @@ import {
 import type { TranscriptLine, MeetingSummary, McpConnection, RecapExport } from '@shared/ipc'
 import type { RecapStatus } from '@shared/recap-status'
 import type { AnswerState } from '../state'
+import { meetingFileId, meetingSendAgreed, requestMeetingSendCard } from '../lib/meeting-send-consent'
 import type { NavigationGuardService } from '../lib/navigation-guard'
 import { isNonSpeechLine } from '@shared/transcript-filter'
 import { reviewDurationSeconds } from '@shared/meeting-duration'
@@ -513,8 +514,13 @@ export const Review = memo(function Review({
   const [followupCopied, flashFollowupCopied] = useFlash(1500)
   const [outlookDraftLocalError, setOutlookDraftLocalError] = useState<string | null>(null)
   const outlookDraftIntentSnapshot = useMemo(
-    () => outlookDraftIntent(outlookDraftMeeting, { subject: outlookDraftSubject, body: followupText }),
-    [outlookDraftMeeting, outlookDraftSubject, followupText]
+    () =>
+      outlookDraftIntent(outlookDraftMeeting, {
+        subject: outlookDraftSubject,
+        body: followupText,
+        meetingId: meetingFileId(savedPath, startedAt)
+      }),
+    [outlookDraftMeeting, outlookDraftSubject, followupText, savedPath, startedAt]
   )
   const outlookDraftSession = useSyncExternalStore(
     (listener) => outlookDraftLifecycle.subscribe(outlookDraftIntentSnapshot, listener),
@@ -605,6 +611,12 @@ export const Review = memo(function Review({
       setPushState({ phase: 'error', error: 'This meeting is marked confidential. CRM push is blocked.' })
       return
     }
+    const meetingId = meetingFileId(savedPath, startedAt)
+    if (!meetingSendAgreed(meetingId)) {
+      requestMeetingSendCard(meetingId)
+      setPushState({ phase: 'error', error: 'Agree to send this meeting first.' })
+      return
+    }
     // Remember the payload that was actually sent — recapText can move on (an edit, a regeneration) while
     // the call is in flight, and the CRM holds what left here, not what the screen shows when it lands.
     const payload = crmPayload
@@ -616,6 +628,7 @@ export const Review = memo(function Review({
         connectionId: 'bidstack',
         toolName: pushTool,
         args: { ...payload, confidential: confidentialFlag },
+        meetingId,
         ...(file ? { meetingFile: file.split(/[/\\]/).pop() || file } : {})
       })
     } catch {
@@ -648,6 +661,7 @@ export const Review = memo(function Review({
   const clickup = useClickupPush({
     clickupConn,
     savedPath,
+    startedAt,
     confidentialFlag,
     payload: crmPayload,
     clickupPushedKey
@@ -767,6 +781,12 @@ export const Review = memo(function Review({
       setNextStepsFetchError('This meeting is marked confidential. Task push is blocked.')
       return
     }
+    const meetingId = meetingFileId(savedPath, startedAt)
+    if (!meetingSendAgreed(meetingId)) {
+      requestMeetingSendCard(meetingId)
+      setNextStepsFetchError('Agree to send this meeting first.')
+      return
+    }
     const items = nextStepsData.map((it, i) => ({ item: it, i })).filter(({ i }) => itemChecked[i])
     const conns = taskConnections.filter((c) => connChecked[c.id] ?? true)
     for (const { item, i } of items) {
@@ -783,6 +803,7 @@ export const Review = memo(function Review({
             connectionId: conn.id,
             toolName: tool,
             args: { ...args, confidential: confidentialFlag },
+            meetingId,
             ...(savedPath ? { meetingFile: savedPath.split(/[/\\]/).pop() || savedPath } : {})
           })
         } catch {
@@ -824,9 +845,15 @@ export const Review = memo(function Review({
   // attachments are a separate, later phase gated on Microsoft Graph scope consent.
   const openFollowupInMail = (): void => {
     setMailError(null)
+    const meetingId = meetingFileId(savedPath, startedAt)
+    if (!meetingSendAgreed(meetingId)) {
+      requestMeetingSendCard(meetingId)
+      setMailError('Agree to send this meeting first.')
+      return
+    }
     const subject = meetingMeta?.title ? `Follow-up: ${meetingMeta.title}` : 'Follow-up'
     window.toto
-      .openMailDraft({ subject, body: followupText })
+      .openMailDraft({ subject, body: followupText, meetingId })
       .catch((e) => setMailError(`Couldn't open your mail app: ${e instanceof Error ? e.message : String(e)}`))
   }
 
@@ -853,6 +880,12 @@ export const Review = memo(function Review({
 
   const createOutlookDraft = async (): Promise<void> => {
     if (!followupText.trim()) return
+    const meetingId = meetingFileId(savedPath, startedAt)
+    if (!meetingSendAgreed(meetingId)) {
+      requestMeetingSendCard(meetingId)
+      setOutlookDraftLocalError('Agree to send this meeting first.')
+      return
+    }
     if (!outlook?.signedIn || !outlook.canDraft) {
       setOutlookDraftLocalError(
         outlook?.signedIn

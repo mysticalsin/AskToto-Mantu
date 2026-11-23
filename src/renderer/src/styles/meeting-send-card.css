@@ -1,0 +1,90 @@
+/* End-of-meeting consent. Tokens only. One primary, one quiet secondary, pop in from the right edge. */
+.meeting-send-card {
+  position: fixed;
+  top: var(--space-5);
+  right: var(--space-4);
+  z-index: 80;
+  width: min(280px, calc(100vw - var(--space-6)));
+  padding: var(--space-5) var(--space-4) var(--space-3);
+  border: 1px solid var(--color-hair);
+  border-radius: var(--radius-lg);
+  background: var(--glass-fill);
+  color: var(--color-ink);
+  box-shadow: var(--shadow-panel);
+  backdrop-filter: blur(var(--blur-bar)) saturate(var(--blur-saturate));
+  -webkit-backdrop-filter: blur(var(--blur-bar)) saturate(var(--blur-saturate));
+  animation: meeting-send-pop var(--duration-panel) var(--ease-spring) both;
+}
+
+@keyframes meeting-send-pop {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.meeting-send-card__title {
+  margin: 0;
+  color: var(--color-ink);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.meeting-send-card__copy {
+  margin: var(--space-2) 0 0;
+  color: var(--color-ink-2);
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.meeting-send-card__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: var(--space-4);
+}
+
+.meeting-send-card__primary,
+.meeting-send-card__quiet {
+  font: inherit;
+  cursor: pointer;
+}
+
+.meeting-send-card__primary {
+  height: 36px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--color-ink);
+  color: var(--glass-fill-strong);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.meeting-send-card__quiet {
+  height: 32px;
+  border: 0;
+  background: transparent;
+  color: var(--color-ink-2);
+  font-size: 13px;
+}
+
+.meeting-send-card__quiet:hover {
+  color: var(--color-ink);
+}
+
+.meeting-send-card__primary:focus-visible,
+.meeting-send-card__quiet:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .meeting-send-card {
+    animation: none;
+  }
+}

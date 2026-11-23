@@ -178,6 +178,9 @@ export interface RunImportedRecapDeps extends ImportRecapProviderGate {
     settings: Settings
   ) => (() => Promise<{ apiKey: string; workspaceId?: string; baseURL?: string } | null>) | undefined
   logWarn?: (message: string) => void
+  /** When set, a cloud recap waits for this meeting's Agree. Absent in unit tests, which keep today's send. */
+  meetingSendAgreed?: (meetingId: string) => boolean
+  meetingId?: string
 }
 
 export interface TranscriptCompletionRequest {
@@ -332,6 +335,8 @@ export async function runImportedRecap(
 
   const rawText = importedTranscriptText(job.lines)
   const transcript = settings.redactSensitive ? deps.redactSecrets(rawText) : rawText
+  const cloudRecap = candidates.some((candidate) => candidate !== 'local')
+  if (cloudRecap && deps.meetingSendAgreed && !deps.meetingSendAgreed(deps.meetingId ?? job.jobId)) return undefined
   const prefix = importRecapSystemPrefixFor(job.mode)
   const systemTail =
     importRecapSpeakerNote(importRecapHasSpeakerNames(job.lines)) +

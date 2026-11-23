@@ -69,7 +69,10 @@ function host(settings: Record<string, unknown>) {
     isDustReady: () => false,
     setRecapSkipped: vi.fn(),
     setRecapSaveError: vi.fn(),
-    generateColdCallCoaching: vi.fn()
+    generateColdCallCoaching: vi.fn(),
+    meetingSendAgreed: () => true,
+    requestMeetingSendCard: vi.fn(),
+    recapHeldForConsentRef: ref(false)
   })
   const maybeFireRecap = evaluate<() => void>(callbackSource('maybeFireRecap'), context)
   return { context, events, save, spans, maybeFireRecap, tick: (ms: number) => { clock += ms } }
@@ -96,6 +99,14 @@ describe('M2-0430: the transcript is saved when the drain completes, never gated
     const h = host({ localSummaryReady: false, providerReady: false, localFallbackReady: false })
     h.maybeFireRecap()
     expect(h.events).toEqual(['clear', 'save:100:1:""'])
+  })
+
+  it('saves a cloud recap locally and does not send it until the meeting is agreed', () => {
+    const h = host({ localSummaryReady: false, providerReady: true, localFallbackReady: false })
+    h.context.meetingSendAgreed = () => false
+    h.maybeFireRecap()
+    expect(h.events).toEqual(['save:100:1:""'])
+    expect(h.context.requestMeetingSendCard).toHaveBeenCalledWith('100')
   })
 
   it('does nothing until the drain has completed', () => {
