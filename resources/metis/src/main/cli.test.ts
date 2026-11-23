@@ -458,6 +458,91 @@ describe('runCliStream — kill-on-result settles without waiting for child exit
     expect(onError).toHaveBeenCalledTimes(1)
     expect(onDone).not.toHaveBeenCalled()
   })
+
+  // One emit gate: lines already buffered in readline when the result line settles the stream must
+  // not reach onDelta after onDone.
+  it('a delta line buffered behind the result line never reaches onDelta after onDone', async () => {
+    h.execFileImpl.mockResolvedValue({ stdout: '/usr/local/bin/claude\n', stderr: '' })
+    const { child, stdout } = fakeChild()
+    h.spawnImpl.mockReturnValue(child)
+    const onDelta = vi.fn()
+    const onDone = vi.fn()
+    liveStream = runCliStream({
+      providerId: 'claude-cli',
+      model: 'opus',
+      system: '',
+      prompt: 'hi',
+      handlers: { onDelta, onDone, onError: vi.fn() }
+    })
+    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalled())
+
+    const delta = JSON.stringify({ type: 'stream_event', event: { delta: { type: 'text_delta', text: 'late' } } })
+    // Single chunk: readline splits it and delivers both lines in the same turn.
+    stdout.write(`${JSON.stringify({ type: 'result' })}\n${delta}\n`)
+    await vi.waitFor(() => expect(onDone).toHaveBeenCalledTimes(1))
+    await tick()
+    expect(onDelta).not.toHaveBeenCalled()
+  })
+
+  it('a delta line arriving after an idle-timeout failure never reaches onDelta', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      h.execFileImpl.mockResolvedValue({ stdout: '/usr/local/bin/claude\n', stderr: '' })
+      const { child, stdout } = fakeChild()
+      h.spawnImpl.mockReturnValue(child)
+      const onDelta = vi.fn()
+      const onError = vi.fn()
+      liveStream = runCliStream({
+        providerId: 'claude-cli',
+        model: 'opus',
+        system: '',
+        prompt: 'hi',
+        idleMs: 1000,
+        handlers: { onDelta, onDone: vi.fn(), onError }
+      })
+      await tick(6)
+      expect(h.spawnImpl).toHaveBeenCalled()
+      vi.advanceTimersByTime(1000)
+      expect(onError).toHaveBeenCalledTimes(1)
+
+      const delta = JSON.stringify({ type: 'stream_event', event: { delta: { type: 'text_delta', text: 'late' } } })
+      stdout.write(`${delta}\n`)
+      await tick()
+      expect(onDelta).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // A caller abort is a terminal too: nothing the child prints or does after it reaches a handler.
+  it('after the caller aborts, a late delta, a result line and a close reach no handler', async () => {
+    h.execFileImpl.mockResolvedValue({ stdout: '/usr/local/bin/claude\n', stderr: '' })
+    const { child, stdout } = fakeChild()
+    h.spawnImpl.mockReturnValue(child)
+    const onDelta = vi.fn()
+    const onDone = vi.fn()
+    const onError = vi.fn()
+    const stream = runCliStream({
+      providerId: 'claude-cli',
+      model: 'opus',
+      system: '',
+      prompt: 'hi',
+      handlers: { onDelta, onDone, onError }
+    })
+    liveStream = stream
+    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalled())
+
+    stream.abort()
+    const delta = JSON.stringify({ type: 'stream_event', event: { delta: { type: 'text_delta', text: 'late' } } })
+    stdout.write(`${delta}\n${JSON.stringify({ type: 'result' })}\n`)
+    await tick()
+    child.emit('close', 1)
+    await tick()
+
+    expect(onDelta).not.toHaveBeenCalled()
+    expect(onDone).not.toHaveBeenCalled()
+    expect(onError).not.toHaveBeenCalled()
+  })
 })
 
 describe('runCliStream — Windows .cmd-shim teardown ordering', () => {

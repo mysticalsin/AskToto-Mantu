@@ -185,6 +185,8 @@ export function superviseComputerControl(deps: SupervisorDeps): SupervisedComput
   let streak = 0
   let retryAt: number | null = null
   let cache: Cached | null = null
+  /** Bumped by every release. A call captures it on entry and drops what it would write after an await if it moved. */
+  let epoch = 0
   const pending = new Map<string, Pending>()
 
   const audit = (metadata: Record<string, string>): void => {
@@ -232,7 +234,10 @@ export function superviseComputerControl(deps: SupervisorDeps): SupervisedComput
   const snapshot = async (grant: ComputerWindowGrant): Promise<ComputerSnapshotResult> => {
     if (held()) return { status: 'refused', reason: 'helper_unavailable' }
     cache = null
+    const at = epoch
     const out = await inner.snapshot(grant)
+    // Released while the port was answering: the answer belongs to the old grant and touches no health or cache.
+    if (epoch !== at) return out
     if (out.status === 'refused') {
       if (out.reason === 'helper_unavailable') lost()
       return out
@@ -253,6 +258,7 @@ export function superviseComputerControl(deps: SupervisorDeps): SupervisedComput
   ): Promise<ComputerActResult> => {
     if (held()) return refusedAct('helper_unavailable')
     const key = request.envelope.idempotencyKey
+    const at = epoch
     const target = cache?.elements.get(request.token)
     const grant = cache?.grant ?? null
     let began: 'ok' | 'duplicate'
@@ -264,27 +270,38 @@ export function superviseComputerControl(deps: SupervisorDeps): SupervisedComput
     }
     // The key is already on record, here or before a restart: it was dispatched, so it is never sent again as is.
     if (began === 'duplicate') return refusedAct('replay_blocked')
-
-    const out = await inner.act(request)
-    if (!out.attempted) {
+    const dropReceipt = async (): Promise<void> => {
       try {
         await receipts.drop(key)
       } catch {
         // The entry stays `dispatching` and reads back as interrupted: cautious, never wrong.
       }
-      if (out.reason === 'helper_unavailable') lost()
+    }
+    // Released while the receipt was being written: nothing was sent, so nothing is sent now.
+    if (epoch !== at) {
+      await dropReceipt()
+      return refusedAct('helper_unavailable')
+    }
+
+    const out = await inner.act(request)
+    if (!out.attempted) {
+      await dropReceipt()
+      if (epoch === at && out.reason === 'helper_unavailable') lost()
       return out
     }
-    cache = null
+    // An answer that lands after a release is evidence for the receipt log only: no health, cache or pending writes.
+    if (epoch === at) cache = null
     const settled = out.outcome === 'refused' ? 'failed' : out.outcome
     try {
       await receipts.settle(key, settled, deps.now())
     } catch {
       // See above.
     }
-    if (out.outcome === 'uncertain') lost()
-    else answered()
-    if ((out.outcome === 'uncertain' || out.outcome === 'unverified') && target && grant) {
+    if (epoch === at) {
+      if (out.outcome === 'uncertain') lost()
+      else answered()
+    }
+    if ((out.outcome === 'uncertain' || out.outcome === 'unverified') && target && grant && epoch === at) {
       const sent = request.action === 'set-value' ? (request.value ?? null) : null
       const visible = sent !== null && cleanApplicationText(sent, COMPUTER_LIMITS.maxValueChars) === sent
       pending.set(key, {
@@ -352,7 +369,9 @@ export function superviseComputerControl(deps: SupervisorDeps): SupervisedComput
   return {
     status: async (): Promise<ComputerControlStatus> => {
       if (held()) return { available: false, reason: 'helper_unavailable' }
+      const at = epoch
       const out = await inner.status()
+      if (epoch !== at) return out
       if (!out.available && out.reason === 'helper_unavailable') lost()
       else if (out.available) answered()
       return out
@@ -377,7 +396,9 @@ export function superviseComputerControl(deps: SupervisorDeps): SupervisedComput
       } else if (request.value !== undefined) {
         return { replayed: false, verdict: 'unknown', basis: 'value_mismatch' }
       }
+      const at = epoch
       const { report, found } = await reconcileEntry(key, entry)
+      if (epoch !== at) return { replayed: false, verdict: 'unknown', basis: 'unknown_act' }
       if (report.verdict !== 'not_applied' || !found) return { replayed: false, ...report }
       // Spent before the dispatch, so a crash mid-replay cannot leave a second one available.
       entry.replays += 1
@@ -409,6 +430,7 @@ export function superviseComputerControl(deps: SupervisorDeps): SupervisedComput
     },
 
     release(reason: ComputerReleaseReason) {
+      epoch += 1
       cache = null
       pending.clear()
       inner.release(reason)

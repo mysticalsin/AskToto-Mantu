@@ -362,6 +362,21 @@ describe('an ask with no live meeting behind it', () => {
     need(await begin(w, 'meeting'))
   })
 
+  it('cancel ends a handle-less turn: nothing it sends afterwards reaches the renderer, and its stream is aborted', async () => {
+    const w = world()
+    const turn = need(await w.turns.begin({ id: 'typed', mode: 'answer', handle: null }))
+    const abort = w.stream('typed')
+    expect(turn.send(IPC.streamDelta, { id: 'typed', text: 'before' })).toBe(true)
+
+    w.turns.cancel('typed')
+
+    expect(abort).toHaveBeenCalledOnce()
+    expect(turn.send(IPC.streamDelta, { id: 'typed', text: 'after' })).toBe(false)
+    expect(turn.send(IPC.streamDone, { id: 'typed' })).toBe(false)
+    expect(w.delivered('typed', IPC.streamDelta)).toBe(1)
+    expect(w.delivered('typed', IPC.streamDone)).toBe(0)
+  })
+
   it('cancel and fail of an unknown id are harmless', () => {
     const w = world()
     expect(() => w.turns.cancel('nope')).not.toThrow()
