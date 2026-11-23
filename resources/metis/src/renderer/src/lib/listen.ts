@@ -1860,13 +1860,26 @@ export function useListen(
             } else {
               // resetFollow: a fresh session must never inherit the previous meeting's converged
               // language-follow state from a warm worker (see whisper.worker.ts's init handler).
-              ensureWorker().postMessage({
-                type: 'init',
-                quality,
-                bundled,
-                language: asrLanguageRef.current,
-                resetFollow: true
-              })
+              // A missing Whisper runtime throws from the worker constructor. That rejection used to
+              // escape this unawaited start and reach the crash reporter while Listen stayed on.
+              // Fail this start once and do not construct the worker again.
+              try {
+                ensureWorker().postMessage({
+                  type: 'init',
+                  quality,
+                  bundled,
+                  language: asrLanguageRef.current,
+                  resetFollow: true
+                })
+              } catch (error) {
+                if (!captureSessionIsOpen(myEpoch)) return
+                const message =
+                  error instanceof Error && error.message
+                    ? error.message
+                    : 'The optional Whisper runtime is not configured for this package.'
+                failAdmittedCapture(message)
+                return
+              }
             }
             if (readyRef.current) pump() // warm worker already ready → drain immediately
           }
