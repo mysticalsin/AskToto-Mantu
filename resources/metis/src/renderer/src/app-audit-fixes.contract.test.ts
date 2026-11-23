@@ -226,18 +226,12 @@ describe('MQA-083 / MQA-158 — a mic change no longer kills Desk Tap Control si
     expect(tapProfileMismatch(undefined, 'usb')).toBe(false)
   })
 
-  it('MQA-158 — the banner reads that derivation instead of a latched flag', () => {
-    expect(source).toMatch(/const tapMismatch = tapProfileMismatch\(tapCfg, settings\?\.micDeviceId\)/)
-    // Nothing left to clear out of band — the setState a routine settings re-fetch reset is gone, and with
-    // it the need for a "matched again" callback the hook never had.
+  it('MQA-158 — Desk Tap Control is no longer armed from the overlay', () => {
+    expect(source).not.toMatch(/useTapControl\(/)
+    expect(source).not.toMatch(/Desk Tap Control is paused/)
+    expect(source).not.toMatch(/const tapMismatch = tapProfileMismatch/)
     expect(source).not.toMatch(/setTapMismatch/)
     expect(source).not.toMatch(/onProfileMismatch/)
-  })
-
-  it('renders a recalibrate prompt naming where to do it', () => {
-    expect(source).toMatch(/\{tapMismatch && view !== 'settings' && \(/)
-    expect(source).toMatch(/Desk Tap Control is paused/)
-    expect(source).toMatch(/Recalibrate it in\s+Settings →\s*Audio\./)
   })
 })
 
