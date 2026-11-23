@@ -43,7 +43,7 @@ describe('pinWindowOnAllWorkspaces', () => {
     expect(overlay.setVisibleOnAllWorkspaces).not.toHaveBeenCalled()
 
     shown = true
-    onShow?.()
+    if (onShow) (onShow as () => void)()
     expect(overlay.setVisibleOnAllWorkspaces).toHaveBeenCalledTimes(1)
     expect(overlay.setVisibleOnAllWorkspaces).toHaveBeenCalledWith(true, WORKSPACE_PIN_OPTIONS)
   })
