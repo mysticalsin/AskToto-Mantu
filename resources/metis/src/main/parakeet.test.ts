@@ -42,6 +42,11 @@ import {
   type AsrEnsureTestHooks
 } from './asr-bundled-ensure'
 
+/** A chunk with speech-level energy: an all-zero one is skipped before it reaches the host. */
+function speechChunk(length = 16): Float32Array {
+  return new Float32Array(length).fill(0.1)
+}
+
 function withTestResources(hooks: Omit<AsrEnsureTestHooks, 'bundledResourceRoot'> = {}): AsrEnsureTestHooks {
   return { ...hooks, bundledResourceRoot: () => paths.resources }
 }
@@ -129,7 +134,7 @@ describe('bundled Parakeet runtime', () => {
       return pathPending
     })
     try {
-      const pending = parakeetTranscribe(new Float32Array(16))
+      const pending = parakeetTranscribe(speechChunk())
       await pathStarted
       await parakeetRelease()
       releasePath('/tmp/obsolete-model-path')
@@ -165,6 +170,12 @@ describe('bundled Parakeet runtime', () => {
       ready.mockRestore()
       ensure.mockRestore()
     }
+  })
+
+  it('resolves an all-zero chunk with empty text and never reaches the host', async () => {
+    writeParakeet(join(paths.resources, 'asr', 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8'))
+    await expect(parakeetTranscribe(new Float32Array(16_000))).resolves.toBe('')
+    expect(nativeHost.fork).not.toHaveBeenCalled()
   })
 
   it('a development fetch failure stays an honest connection error', async () => {
