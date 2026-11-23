@@ -2,11 +2,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PublicSettings } from '@shared/ipc'
 import { TextButton } from '../../components/ui'
-import { parseAsrCorrections, sameAsrCorrections, serializeAsrCorrections } from '../../lib/asr-corrections'
+import {
+  parseAsrCorrections,
+  sameAsrCorrections,
+  serializeAsrCorrections,
+  splitAsrCorrections,
+  suggestedAsrNames
+} from '../../lib/asr-corrections'
 
 type AsrCorrection = PublicSettings['asrCorrections'][number]
 
-/** Keeps in-progress typing intact while lossy correction parsing round-trips through settings. */
+/**
+ * Keeps in-progress typing intact while lossy correction parsing round-trips through settings. A pair over 80
+ * characters on a side is refused by the settings schema; it stays in the box with a line under the field
+ * instead of main dropping the whole list.
+ */
 export function VocabCorrectionsTextarea({
   corrections,
   onCommit,
@@ -46,16 +56,27 @@ export function VocabCorrectionsTextarea({
     commit(local)
   }
 
+  const overLong = splitAsrCorrections(local).overLong
+
   return (
-    <textarea
-      value={local}
-      disabled={disabled}
-      placeholder={placeholder}
-      onChange={(e) => onChange(e.target.value)}
-      onBlur={onBlur}
-      rows={3}
-      className={className}
-    />
+    <>
+      <textarea
+        value={local}
+        disabled={disabled}
+        placeholder={placeholder}
+        onChange={(e) => onChange(e.target.value)}
+        onBlur={onBlur}
+        rows={3}
+        className={className}
+      />
+      {overLong.length > 0 && (
+        <span role="alert" className="text-[11px] text-[color:var(--cl-destructive)]">
+          {overLong.length === 1
+            ? `Line ${overLong[0]} is over 80 characters on one side and is not saved.`
+            : `Lines ${overLong.join(', ')} are over 80 characters on one side and are not saved.`}
+        </span>
+      )}
+    </>
   )
 }
 /**
@@ -64,6 +85,7 @@ export function VocabCorrectionsTextarea({
  * Settings open), then shows names not already covered by an existing correction (same `from`, folded to
  * lowercase) or already present byte-identical as a correction's `to`. Clicking a chip appends
  * `<lowercased name> => <Canonical Name>`, respecting the same 100-entry cap the textarea itself enforces.
+ * Chips are also limited to names that fit the 80-character pair rule, so every chip can be saved.
  */
 export function VocabSuggestions({
   settings,
@@ -95,8 +117,7 @@ export function VocabSuggestions({
     )
   }
 
-  const covered = new Set(settings.asrCorrections.flatMap((c) => [c.from.trim().toLowerCase(), c.to.trim()]))
-  const suggestions = names.filter((n) => !covered.has(n.toLowerCase()) && !covered.has(n))
+  const suggestions = suggestedAsrNames(names, settings.asrCorrections)
   const atCap = settings.asrCorrections.length >= 100
 
   if (suggestions.length === 0) {
