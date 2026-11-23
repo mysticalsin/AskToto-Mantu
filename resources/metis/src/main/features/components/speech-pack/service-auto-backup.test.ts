@@ -117,6 +117,15 @@ describe('admitAutoBackup', () => {
     expect((await service.snapshot()).progress).toMatchObject({ componentId: PARAKEET.id, state: 'queued' })
   })
 
+  it('releases the lease and answers busy when the engine declines the enqueue, so the next attempt is admitted', async () => {
+    const { service, engine } = setup()
+    vi.mocked(engine.enqueue).mockImplementationOnce(() => undefined)
+    await expect(service.admitAutoBackup(request())).resolves.toEqual({ ok: false, reason: 'busy' })
+    expect((await service.snapshot()).progress?.state).not.toBe('queued')
+    await expect(service.admitAutoBackup(request())).resolves.toEqual({ ok: true })
+    expect(engine.enqueue).toHaveBeenCalledTimes(2)
+  })
+
   it('refuses every other component, a wrong manifest identity and a malformed request', async () => {
     const { service, engine } = setup()
     await expect(service.admitAutoBackup(request({ componentId: WHISPER_BASE_Q8.id }))).resolves.toEqual({

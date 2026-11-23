@@ -183,6 +183,32 @@ describe('explicit speech-pack service boundary', () => {
     expect(await service.evictSpeechComponent(WHISPER_BASE_Q8.id)).toEqual({ ok: false, reason: 'busy' })
   })
 
+  it.each([
+    'install',
+    'repair'
+  ] as const)('releases the lease and answers busy when the engine declines a %s, instead of staying busy until restart', async (action) => {
+    const { service, engine, update } = setup()
+    // The engine believes the pack is in place while the resolver finds nothing on disk (deleted outside the app).
+    if (action === 'install') update(WHISPER_BASE_Q8.id, { status: 'ready' })
+    // A declined enqueue changes no state and creates no job, as in the real engine.
+    vi.mocked(engine.enqueue).mockImplementationOnce(() => undefined)
+    vi.mocked(engine.repair).mockImplementationOnce(() => undefined)
+    await expect(install(service, WHISPER_BASE_Q8, action)).resolves.toEqual({ ok: false, reason: 'busy' })
+    expect((await service.snapshot()).progress?.state).not.toBe('queued')
+    await expect(service.evictSpeechComponent(WHISPER_BASE_Q8.id)).resolves.toEqual({ ok: true, bytesFreed: 7 })
+    await expect(install(service, WHISPER_BASE_Q8, action)).resolves.toEqual({ ok: true })
+    expect(vi.mocked(action === 'install' ? engine.enqueue : engine.repair)).toHaveBeenCalledTimes(2)
+  })
+
+  it('admits an install the idle engine starts at once, when its state is already downloading on return', async () => {
+    const { service, engine, update } = setup()
+    vi.mocked(engine.enqueue).mockImplementationOnce((ids) => {
+      for (const id of ids) update(id, { status: 'downloading', bytesDone: 0, bytesTotal: 1 })
+    })
+    await expect(install(service, WHISPER_BASE_Q8)).resolves.toEqual({ ok: true })
+    await expect(service.evictSpeechComponent(WHISPER_BASE_Q8.id)).resolves.toEqual({ ok: false, reason: 'busy' })
+  })
+
   it('reports every optional component absent and blocked on a lean package, and never as installable (G11)', async () => {
     const { service } = setup({
       packageRuntimeContract: async () => ({
