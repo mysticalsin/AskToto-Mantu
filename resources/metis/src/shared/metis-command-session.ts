@@ -96,7 +96,8 @@ export function reduceMetisCommandSession(
   event: MetisCommandEvent
 ): MetisCommandSessionState {
   if (event.type === 'stop' || event.type === 'cancel') {
-    if (!prev.active && prev.phase === 'idle') return { ...prev, chime: 'none' }
+    // Nothing to stop: idle, or already deactivating (the chime already played).
+    if (!prev.active) return { ...prev, chime: 'none' }
     return {
       ...idleMetisCommandSession(),
       phase: 'deactivating',
@@ -120,6 +121,8 @@ export function reduceMetisCommandSession(
   if (!mayProposeActions(commandChannelRecord(event.channel, event.text))) return prev
 
   if (transcriptContainsEndPhrase(event.text)) {
+    // "Thanks" with no session open ends nothing: no phase change, no chime.
+    if (!prev.active) return { ...prev, chime: 'none' }
     return {
       ...idleMetisCommandSession(),
       phase: 'deactivating',

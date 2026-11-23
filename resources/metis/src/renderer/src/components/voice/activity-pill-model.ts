@@ -13,6 +13,8 @@ export interface DictationStatusInput {
   /** Main's fixed copy for a refusal or failure, when it has one. */
   readonly message?: string | null
   readonly enabled: boolean
+  /** Main's push order; a new revision of the same terminal state is a new occurrence. */
+  readonly revision?: number
 }
 
 export interface ConversationStatusInput {
@@ -23,6 +25,7 @@ export interface ConversationStatusInput {
   readonly maxExpiresAt: number | null
   readonly message: string | null
   readonly enabled: boolean
+  readonly revision?: number
 }
 
 export interface SpokenReplyStatusInput {
@@ -33,10 +36,15 @@ export type ActivityGlyph = 'listening' | 'working' | 'speaking' | 'done' | 'inf
 export type ActivitySource = 'dictation' | 'conversation' | 'spoken-reply'
 export type ActivityAction = 'stop-conversation' | 'stop-reply'
 
+/** What each source builds; `activityPillView` adds the occurrence. */
+type PillContent = Omit<ActivityPillView, 'occurrence'>
+
 export interface ActivityPillView {
   source: ActivitySource
   /** Identity for transitions: source plus its state. */
   key: string
+  /** Identity of one showing: the key plus the snapshot revision it came from. Dismissal is per occurrence. */
+  occurrence: string
   glyph: ActivityGlyph
   title: string
   detail: string | null
@@ -60,10 +68,22 @@ export interface ActivityInputs {
 }
 
 export function activityPillView(inputs: ActivityInputs): ActivityPillView | null {
-  return dictationView(inputs.dictation) ?? conversationView(inputs.conversation, inputs.now) ?? replyView(inputs)
+  const view = dictationView(inputs.dictation) ?? conversationView(inputs.conversation, inputs.now) ?? replyView(inputs)
+  return view && { ...view, occurrence: occurrenceId(view, inputs) }
 }
 
-function dictationView(d: DictationStatusInput | null | undefined): ActivityPillView | null {
+/** The key plus the revision of the snapshot that produced the view, so a re-sent terminal state is a new showing. */
+function occurrenceId(view: PillContent, inputs: ActivityInputs): string {
+  const revision =
+    view.source === 'dictation'
+      ? inputs.dictation?.revision
+      : view.source === 'conversation'
+        ? inputs.conversation?.revision
+        : undefined
+  return revision === undefined ? view.key : `${view.key}@${revision}`
+}
+
+function dictationView(d: DictationStatusInput | null | undefined): PillContent | null {
   if (!d?.enabled) return null
   const base = { source: 'dictation' as const, key: `dictation:${d.state}`, action: null }
   switch (d.state) {
@@ -89,7 +109,7 @@ function dictationView(d: DictationStatusInput | null | undefined): ActivityPill
   }
 }
 
-function conversationView(c: ConversationStatusInput | null | undefined, now: number): ActivityPillView | null {
+function conversationView(c: ConversationStatusInput | null | undefined, now: number): PillContent | null {
   if (!c?.enabled) return null
   if (!c.active) {
     // An ended session says why once (main's fixed copy), then leaves.
@@ -131,7 +151,28 @@ export function conversationCountdown(c: ConversationStatusInput, now: number): 
   return `Ends in ${minutes} min`
 }
 
-function replyView(inputs: ActivityInputs): ActivityPillView | null {
+/**
+ * Which terminal view the person has already seen leave. The key names a state, not an occurrence, so the dismissal
+ * must be dropped once the view moves off that terminal state; otherwise the next "done" or failure with the same
+ * key would stay hidden.
+ */
+export type PillDismissal = string | null
+
+/** The hold timer fired: that terminal view leaves. */
+export function dismissTerminal(view: ActivityPillView): PillDismissal {
+  return view.occurrence
+}
+
+/** Carries a dismissal across a view change. */
+export function reconcileDismissal(dismissed: PillDismissal, view: ActivityPillView | null): PillDismissal {
+  return view && view.holdMs !== null ? dismissed : null
+}
+
+export function isPillDismissed(dismissed: PillDismissal, view: ActivityPillView): boolean {
+  return dismissed === view.occurrence
+}
+
+function replyView(inputs: ActivityInputs): PillContent | null {
   // A reply inside a live conversation is already shown as "Answering…" by the conversation row.
   if (inputs.conversation?.active) return null
   if (inputs.spokenReply?.playback !== 'reply') return null
