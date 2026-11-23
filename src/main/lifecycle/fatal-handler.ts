@@ -1,5 +1,5 @@
 import type { QuitTrace } from './quit-trace'
-import { buildCrashPayload, decideCrashRestart } from './crash-fallback'
+import { decideCrashRestart, deliverCrashReport } from './crash-fallback'
 
 type FatalKind = 'uncaughtException' | 'unhandledRejection'
 type FatalDialogOptions = {
@@ -17,6 +17,7 @@ export function createFatalHandler(deps: {
   quitTrace: QuitTrace
   platform: string
   crashesInWindow?: number
+  operatorUrl?: string | null
   isOrphanScreenSourcesRejection(error: unknown, platform: string): boolean
   persistCrash(kind: FatalKind, detail: string, shortMessage: string): void
   warnCaptureRefusal(): void
@@ -59,12 +60,12 @@ export function createFatalHandler(deps: {
     const detail = error instanceof Error ? error.stack || error.message : String(error)
     deps.persistCrash(kind, detail, error instanceof Error ? error.message : String(error))
     const errorName = error instanceof Error ? error.name : 'Error'
-    void buildCrashPayload({
+    void deliverCrashReport({
       version: 'app',
       os: deps.platform,
       errorName,
       stack: detail,
-      intakeOk: false,
+      operatorUrl: deps.operatorUrl
     })
     if (duringQuit) deps.quitTrace.mark('FATAL_PERSIST_RETURNED')
     if (kind !== 'uncaughtException') return

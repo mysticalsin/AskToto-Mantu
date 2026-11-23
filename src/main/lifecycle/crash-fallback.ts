@@ -1,3 +1,5 @@
+import { operatorReportIntakeUrl, sendProductReport } from '../../shared/product-report'
+
 export function decideCrashRestart(input: { crashesInWindow: number }): 'restart' | 'fallback' {
   return input.crashesInWindow <= 1 ? 'restart' : 'fallback'
 }
@@ -16,4 +18,28 @@ export function buildCrashPayload(input: {
     stack: input.stack,
     delivered: input.intakeOk === true,
   }
+}
+
+export async function deliverCrashReport(input: {
+  version: string
+  os: string
+  errorName: string
+  stack: string
+  operatorUrl?: string | null
+  fetchImpl?: typeof fetch
+}): Promise<boolean> {
+  const result = await sendProductReport(
+    {
+      kind: 'bug',
+      title: input.errorName || 'Crash',
+      body: input.stack || input.errorName || 'Crash',
+      diagnostic: {
+        version: input.version,
+        os: input.os,
+        lines: [input.errorName, input.stack].filter((line) => line.trim().length > 0)
+      }
+    },
+    { intakeUrl: operatorReportIntakeUrl(input.operatorUrl), fetchImpl: input.fetchImpl }
+  )
+  return result.ok === true && result.sent === true
 }
