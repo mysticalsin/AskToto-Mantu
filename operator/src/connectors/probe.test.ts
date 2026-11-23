@@ -251,6 +251,60 @@ describe('probeConnection - REST', () => {
   })
 })
 
+describe('probeConnection - Odoo JSON-RPC', () => {
+  const complete = { credential: 'secret', config: { baseUrl: 'https://odoo.example.com', db: 'prod', login: 'ada' } }
+
+  it('fails closed when url, database, login, or password is missing and does not call fetch', async () => {
+    const entry = entryFor('odoo')
+    const fetchImpl = (async () => {
+      throw new Error('fetch must never be called when credentials are missing')
+    }) as ProbeDeps['fetch']
+    const cases = [
+      { credential: '', config: { baseUrl: 'https://odoo.example.com', db: 'prod', login: 'ada' } },
+      { credential: 'secret', config: { db: 'prod', login: 'ada' } },
+      { credential: 'secret', config: { baseUrl: 'https://odoo.example.com', login: 'ada' } },
+      { credential: 'secret', config: { baseUrl: 'https://odoo.example.com', db: 'prod' } },
+      { credential: '   ', config: { baseUrl: '  ', db: '', login: 'ada' } }
+    ]
+    for (const input of cases) {
+      const result = await probeConnection(entry, input, { fetch: fetchImpl })
+      expect(result.ok).toBe(false)
+      expect(result.error?.code).toBe('missing-credentials')
+    }
+  })
+
+  it('succeeds only when the mocked authenticate response contains a uid', async () => {
+    const entry = entryFor('odoo')
+    let seenUrl = ''
+    let seenBody = ''
+    const fetchImpl = (async (url, init) => {
+      seenUrl = String(url)
+      seenBody = String(init?.body ?? '')
+      return jsonResponse({ jsonrpc: '2.0', id: null, result: { uid: 7, username: 'ada' } })
+    }) as ProbeDeps['fetch']
+    const result = await probeConnection(entry, complete, { fetch: fetchImpl })
+    expect(seenUrl).toBe('https://odoo.example.com/web/session/authenticate')
+    expect(JSON.parse(seenBody)).toEqual({
+      jsonrpc: '2.0',
+      method: 'call',
+      params: { db: 'prod', login: 'ada', password: 'secret' }
+    })
+    expect(result.ok).toBe(true)
+    expect(result.summary).toContain('7')
+    expect(JSON.stringify(result)).not.toContain('secret')
+
+    const withoutUid = (async () => jsonResponse({ jsonrpc: '2.0', id: null, result: { username: 'ada' } })) as ProbeDeps['fetch']
+    const rejected = await probeConnection(entry, complete, { fetch: withoutUid })
+    expect(rejected.ok).toBe(false)
+    expect(rejected.error?.code).toBe('rejected')
+
+    const falseUid = (async () => jsonResponse({ jsonrpc: '2.0', id: null, result: { uid: false } })) as ProbeDeps['fetch']
+    const denied = await probeConnection(entry, complete, { fetch: falseUid })
+    expect(denied.ok).toBe(false)
+    expect(denied.error?.code).toBe('rejected')
+  })
+})
+
 describe('probeConnection - MCP (Streamable HTTP)', () => {
   function mcpFetch(handlers: { initialize?: () => Response; toolsList?: () => Response }): ProbeDeps['fetch'] {
     return (async (_url, init) => {

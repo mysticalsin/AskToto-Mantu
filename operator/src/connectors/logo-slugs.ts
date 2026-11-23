@@ -33,6 +33,7 @@ export const LOGO_SLUGS: Record<ConnectorKind, string | null> = {
   dynamics365: 'dynamics365',
   attio: 'attio',
   close: 'close',
+  odoo: 'odoo',
   clickup: 'clickup',
   jira: 'jira',
   linear: 'linear',

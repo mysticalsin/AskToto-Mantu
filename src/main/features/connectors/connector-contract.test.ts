@@ -45,6 +45,62 @@ describe('connector catalog <-> handler contract', () => {
     expect(op && isWriteEffect(op.effect)).toBe(true)
     expect(Object.keys(handlers)).toContain('apple.calendar.event.create')
   })
+
+  it('fails Odoo authenticate when url, database, login, or password is missing', async () => {
+    let called = false
+    const odooHandlers = createBuiltinHandlers({
+      fetch: (async () => {
+        called = true
+        return new Response('{}', { status: 200 })
+      }) as typeof fetch
+    })
+    const run = odooHandlers['odoo.session.authenticate']
+    const base = { baseUrl: 'https://odoo.example.com', db: 'prod', login: 'ada', password: 'secret' }
+    for (const key of ['baseUrl', 'db', 'login', 'password'] as const) {
+      const result = await run({ ...base, [key]: '' } as never, {} as never)
+      expect(result.ok).toBe(false)
+    }
+    expect(called).toBe(false)
+  })
+
+  it('treats a mocked Odoo authenticate response with a uid as the only success path', async () => {
+    let seenUrl = ''
+    let seenBody = ''
+    const odooHandlers = createBuiltinHandlers({
+      fetch: (async (url, init) => {
+        seenUrl = String(url)
+        seenBody = String(init?.body ?? '')
+        return new Response(JSON.stringify({ jsonrpc: '2.0', id: null, result: { uid: 7 } }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' }
+        })
+      }) as typeof fetch
+    })
+    const ok = await odooHandlers['odoo.session.authenticate'](
+      { baseUrl: 'https://odoo.example.com/', db: 'prod', login: 'ada', password: 'secret' } as never,
+      {} as never
+    )
+    expect(ok).toEqual({ ok: true, output: { uid: 7 } })
+    expect(seenUrl).toBe('https://odoo.example.com/web/session/authenticate')
+    expect(JSON.parse(seenBody)).toEqual({
+      jsonrpc: '2.0',
+      method: 'call',
+      params: { db: 'prod', login: 'ada', password: 'secret' }
+    })
+
+    const noUid = createBuiltinHandlers({
+      fetch: (async () =>
+        new Response(JSON.stringify({ jsonrpc: '2.0', result: { username: 'ada' } }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' }
+        })) as typeof fetch
+    })
+    const rejected = await noUid['odoo.session.authenticate'](
+      { baseUrl: 'https://odoo.example.com', db: 'prod', login: 'ada', password: 'secret' } as never,
+      {} as never
+    )
+    expect(rejected.ok).toBe(false)
+  })
 })
 
 describe('write paths cannot bypass the ActionGuard', () => {

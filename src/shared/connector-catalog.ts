@@ -11,7 +11,7 @@ import type { ConnectorEffectClass } from './connector-effects'
  */
 
 /** Connector kinds that have fixed, built-in operations. */
-export const CONNECTOR_KINDS = ['outlook', 'apple_calendar'] as const
+export const CONNECTOR_KINDS = ['outlook', 'apple_calendar', 'odoo'] as const
 export type ConnectorKind = (typeof CONNECTOR_KINDS)[number]
 
 /** Kinds the executor can run. `custom-mcp` (G63) is registered by the owner at runtime, so it is not in CONNECTOR_KINDS. */
@@ -59,6 +59,14 @@ const AppleEventInput = z.object({
   startIso: z.string().max(40),
   endIso: z.string().max(40)
 })
+const OdooSessionInput = z.object({
+  baseUrl: z.string().min(1).max(2_000),
+  db: z.string().min(1).max(200),
+  login: z.string().min(1).max(200),
+  password: z.string().min(1).max(200)
+})
+/** A session is returned only when authenticate included a real numeric uid. */
+const OdooSessionOutput = z.object({ uid: z.number().int().positive() })
 const CreatedId = z.object({ id: z.string().min(1) })
 /** A created event is returned only after the provider has read it back as requested (G65). */
 const CreatedEvent = z.object({
@@ -112,6 +120,16 @@ export const CONNECTOR_CATALOG: readonly ConnectorOperation[] = Object.freeze([
     scopes: ['EventKit.FullAccess'],
     input: AppleEventInput,
     output: CreatedEvent
+  },
+  {
+    opId: 'odoo.session.authenticate',
+    kind: 'odoo',
+    effect: 'read',
+    effectClass: 'read',
+    summary: 'Authenticate an Odoo JSON-RPC session',
+    scopes: ['jsonrpc'],
+    input: OdooSessionInput,
+    output: OdooSessionOutput
   }
 ])
 
@@ -120,7 +138,7 @@ export const CONNECTOR_CATALOG: readonly ConnectorOperation[] = Object.freeze([
  * effect, scopes or input shape changed). `CONNECTOR_CATALOG_DIGEST` is pinned by a test so a change without a
  * bump fails CI.
  */
-export const CONNECTOR_CATALOG_REVISION = 4
+export const CONNECTOR_CATALOG_REVISION = 5
 
 /** Stable description of the parts of an operation a plan depends on. */
 export function describeOperation(op: ConnectorOperation): string {

@@ -8,6 +8,16 @@ import type { ConnectorHandler, ConnectorHandlers, HandlerOutcome } from './conn
 export interface BuiltinHandlerDeps {
   /** Test seam; production talks to the bundled mac helper and is unavailable off macOS. */
   eventKit?: EventKitHost
+  /** Test seam for Odoo JSON-RPC. Production uses the global fetch. */
+  fetch?: typeof globalThis.fetch
+}
+
+function odooSessionUid(parsed: unknown): number | undefined {
+  if (!parsed || typeof parsed !== 'object') return undefined
+  const record = parsed as Record<string, unknown>
+  const result = record.result
+  const candidate = result && typeof result === 'object' ? (result as Record<string, unknown>).uid : record.uid
+  return typeof candidate === 'number' && Number.isInteger(candidate) && candidate > 0 ? candidate : undefined
 }
 
 /** The one production EventKit host: the handler and the Apple Calendar IPC both talk to the bundled mac helper through it. */
@@ -62,10 +72,55 @@ export function createBuiltinHandlers(deps: BuiltinHandlerDeps = {}): ConnectorH
           ...(r.healthSignal ? { healthSignal: r.healthSignal } : {})
         }
   }
+  const odooAuthenticate: ConnectorHandler = async (input: {
+    baseUrl?: unknown
+    db?: unknown
+    login?: unknown
+    password?: unknown
+  }): Promise<HandlerOutcome> => {
+    const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
+    const baseUrl = text(input?.baseUrl).replace(/\/$/, '')
+    const db = text(input?.db)
+    const login = text(input?.login)
+    const password = text(input?.password)
+    if (!baseUrl || !db || !login || !password) {
+      return { ok: false, error: 'Odoo needs a server URL, database, login, and password.' }
+    }
+    let endpoint: URL
+    try {
+      endpoint = new URL(`${baseUrl}/web/session/authenticate`)
+    } catch {
+      return { ok: false, error: 'Odoo server URL is not valid.' }
+    }
+    if (endpoint.protocol !== 'https:') return { ok: false, error: 'Odoo server URL must be https.' }
+    const fetchImpl = deps.fetch ?? globalThis.fetch
+    let res: Response
+    try {
+      res = await fetchImpl(endpoint.toString(), {
+        method: 'POST',
+        redirect: 'manual',
+        headers: { accept: 'application/json', 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', method: 'call', params: { db, login, password } })
+      })
+    } catch {
+      return { ok: false, error: 'Odoo authentication failed.' }
+    }
+    if (res.status < 200 || res.status >= 300) return { ok: false, error: 'Odoo authentication failed.' }
+    let parsed: unknown = null
+    try {
+      parsed = await res.json()
+    } catch {
+      parsed = null
+    }
+    const uid = odooSessionUid(parsed)
+    if (uid === undefined) return { ok: false, error: 'Odoo authentication failed.' }
+    return { ok: true, output: { uid } }
+  }
   return {
     'outlook.calendar.today': today,
     'outlook.draft.create': draft,
     'outlook.event.create': event,
-    'apple.calendar.event.create': createAppleEventCreateHandler(deps.eventKit ?? productionEventKit())
+    'apple.calendar.event.create': createAppleEventCreateHandler(deps.eventKit ?? productionEventKit()),
+    'odoo.session.authenticate': odooAuthenticate
   }
 }

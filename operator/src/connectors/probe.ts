@@ -420,6 +420,90 @@ async function probeRest(entry: ConnectorCatalogEntry, spec: RestProbeSpec, inpu
   return { ok: true, status: res.status, latencyMs, summary }
 }
 
+/** Odoo puts the user id on `result.uid`. `false`, `0`, and a missing id are failed logins, not sessions. */
+function odooSessionUid(parsed: unknown): number | undefined {
+  if (!parsed || typeof parsed !== 'object') return undefined
+  const record = parsed as Record<string, unknown>
+  const result = record.result
+  const candidate = result && typeof result === 'object' ? (result as Record<string, unknown>).uid : record.uid
+  return typeof candidate === 'number' && Number.isInteger(candidate) && candidate > 0 ? candidate : undefined
+}
+
+async function probeOdoo(entry: ConnectorCatalogEntry, input: ProbeInput, deps: ProbeDeps, startedAt: number): Promise<ProbeResult> {
+  const deadlineAt = startedAt + PROBE_TIMEOUT_MS
+  const baseUrl = (input.config.baseUrl ?? '').trim().replace(/\/$/, '')
+  const db = (input.config.db ?? '').trim()
+  const login = (input.config.login ?? '').trim()
+  const password = typeof input.credential === 'string' ? input.credential.trim() : ''
+  if (!baseUrl || !db || !login || !password) {
+    return {
+      ok: false,
+      latencyMs: Date.now() - startedAt,
+      summary: 'Odoo needs a server URL, database, login, and password.',
+      error: { code: 'missing-credentials', message: 'Server URL, database, login, and password are required.' }
+    }
+  }
+
+  const check = safeProbeUrl(`${baseUrl}/web/session/authenticate`)
+  if (!check.ok || !check.url) {
+    return { ok: false, latencyMs: Date.now() - startedAt, summary: check.error!.message, error: check.error }
+  }
+
+  const { res, timedOut, networkError } = await boundedFetch(
+    deps.fetch,
+    check.url.toString(),
+    {
+      method: 'POST',
+      headers: { accept: 'application/json', 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', method: 'call', params: { db, login, password } })
+    },
+    deadlineAt
+  )
+  const latencyMs = Date.now() - startedAt
+  if (timedOut) return { ok: false, latencyMs, summary: 'The connection attempt timed out.', error: { code: 'timeout', message: TIMEOUT_RESULT_MESSAGE } }
+  if (networkError || !res) {
+    return { ok: false, latencyMs, summary: 'The connection attempt failed.', error: { code: 'network', message: 'Network error reaching the provider.' } }
+  }
+  if (res.status >= 300 && res.status < 400) {
+    return { ok: false, status: res.status, latencyMs, summary: 'The provider returned a redirect.', error: { code: 'redirect', message: 'Redirects are not followed.' } }
+  }
+  if (res.status < 200 || res.status >= 300) {
+    const bodyRead = await readCapped(res, deadlineAt)
+    if (bodyRead.timedOut) {
+      return { ok: false, status: res.status, latencyMs: Date.now() - startedAt, summary: 'The connection attempt timed out.', error: { code: 'timeout', message: TIMEOUT_RESULT_MESSAGE } }
+    }
+    return {
+      ok: false,
+      status: res.status,
+      latencyMs,
+      summary: `The provider responded with status ${res.status}.`,
+      error: { code: 'bad-status', message: redactUpstreamText(bodyRead.text) || `HTTP ${res.status}` }
+    }
+  }
+
+  const bodyRead = await readCapped(res, deadlineAt)
+  if (bodyRead.timedOut) {
+    return { ok: false, status: res.status, latencyMs: Date.now() - startedAt, summary: 'The connection attempt timed out.', error: { code: 'timeout', message: TIMEOUT_RESULT_MESSAGE } }
+  }
+  let parsed: unknown = null
+  try {
+    parsed = bodyRead.text ? JSON.parse(bodyRead.text) : null
+  } catch {
+    parsed = null
+  }
+  const uid = odooSessionUid(parsed)
+  if (uid === undefined) {
+    return {
+      ok: false,
+      status: res.status,
+      latencyMs,
+      summary: 'The provider rejected the credential.',
+      error: { code: 'rejected', message: 'Odoo authenticate did not return a uid.' }
+    }
+  }
+  return { ok: true, status: res.status, latencyMs, summary: `Reached ${entry.label} as uid ${uid}.` }
+}
+
 function buildSummary(entry: ConnectorCatalogEntry, spec: RestProbeSpec, parsed: unknown, status: number): string {
   if (spec.summary && parsed && typeof parsed === 'object') {
     const value = getByPath(parsed, spec.summary.path)
@@ -623,6 +707,13 @@ export async function probeConnection(entry: ConnectorCatalogEntry, input: Probe
       error: { code: 'no-probe', message: 'No probe available for this kind yet.' }
     }
   }
-  const result = entry.probe.kind === 'mcp' ? await probeMcp(entry, input, deps, startedAt) : await probeRest(entry, entry.probe, input, deps, startedAt)
+  // Odoo is not the generic REST probe: missing url/db/login/password fails closed, and HTTP 200
+  // without a uid is a failed login. The catalog spec only records the endpoint.
+  const result =
+    entry.kind === 'odoo'
+      ? await probeOdoo(entry, input, deps, startedAt)
+      : entry.probe.kind === 'mcp'
+        ? await probeMcp(entry, input, deps, startedAt)
+        : await probeRest(entry, entry.probe, input, deps, startedAt)
   return scrubCredential(result, input.credential)
 }

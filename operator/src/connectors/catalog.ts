@@ -419,6 +419,33 @@ export const CONNECTOR_CATALOG: Record<ConnectorKind, ConnectorCatalogEntry> = {
       }
     }
   ),
+  odoo: entry(
+    'odoo',
+    [
+      {
+        key: 'baseUrl',
+        label: 'Server URL',
+        type: 'url',
+        placeholder: 'https://mycompany.odoo.com',
+        required: true
+      },
+      { key: 'db', label: 'Database', type: 'text', required: true },
+      { key: 'login', label: 'Login', type: 'text', required: true },
+      CREDENTIAL_FIELD('Password', { help: 'Sent only in the JSON-RPC authenticate body, never in a header or the summary.' })
+    ],
+    {
+      // JSON-RPC POST {baseUrl}/web/session/authenticate. probe.ts owns the body and the uid check:
+      // a 2xx without result.uid is a failure, and a missing URL, database, login, or password never
+      // leaves this Worker.
+      probe: {
+        kind: 'rest',
+        method: 'POST',
+        url: '{baseUrl}/web/session/authenticate',
+        expectedStatus: 200,
+        summary: { path: 'result.uid', template: 'Reached Odoo as uid {value}' }
+      }
+    }
+  ),
   clickup: entry(
     'clickup',
     [CREDENTIAL_FIELD('Personal API token', { placeholder: 'pk_...', help: 'Settings > Apps > API Token' })],

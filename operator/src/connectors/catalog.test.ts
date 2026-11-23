@@ -44,6 +44,19 @@ describe('every host-positioned auth-code tenant field has allowedValues (CRITIC
   })
 })
 
+describe('odoo', () => {
+  it('collects a server URL, database, and login, and probes JSON-RPC authenticate', () => {
+    const entry = CONNECTOR_CATALOG.odoo
+    expect(entry.fields.map((field) => field.key)).toEqual(['baseUrl', 'db', 'login', 'credential'])
+    expect(entry.fields.every((field) => field.required)).toBe(true)
+    expect(entry.probe).toMatchObject({
+      kind: 'rest',
+      method: 'POST',
+      url: '{baseUrl}/web/session/authenticate'
+    })
+  })
+})
+
 describe('tenantFieldPosition', () => {
   it('classifies a Microsoft-style tenant id (path-positioned, client-credentials tokenUrl) as path', () => {
     for (const kind of ['dynamics365', 'sharepoint', 'microsoftteams'] as const) {
