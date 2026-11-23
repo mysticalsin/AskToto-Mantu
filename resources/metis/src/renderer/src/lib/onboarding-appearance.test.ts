@@ -350,7 +350,8 @@ describe('onboarding appearance — live preview, no lag', () => {
     )
     const placementOptions = [...markup.matchAll(/<button[^>]*role="radio"[^>]*>/g)].map((match) => match[0])
     const continueButton = markup.match(/<button[^>]*data-onboard-placement-continue="1"[^>]*>/)?.[0]
-    expect(placementOptions).toHaveLength(2)
+    expect(placementOptions).toHaveLength(1)
+    expect(markup).not.toContain('Right edge')
     expect(placementOptions.every((option) => /\sdisabled(?:=|\s|>)/.test(option))).toBe(true)
     expect(continueButton).toBeDefined()
     expect(continueButton).not.toMatch(/\sdisabled(?:=|\s|>)/)

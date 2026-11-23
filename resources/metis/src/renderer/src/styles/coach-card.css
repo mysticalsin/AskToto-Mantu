@@ -1,4 +1,19 @@
-/* G45 walkthrough coach card in the sidecar (DESIGN.md "Transient pointers"). Tokens only. */
+/* G45 walkthrough coach. The dock sits on the right, not at the top of the chat sidecar. */
+.coach-dock {
+  position: fixed;
+  right: 12px;
+  top: 50%;
+  z-index: 40;
+  width: min(280px, 32vw);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.coach-dock .coach-card {
+  margin: 0;
+  pointer-events: auto;
+}
+
+/* G45 walkthrough coach card (DESIGN.md "Transient pointers"). Tokens only. */
 .coach-card {
   flex: 0 0 auto;
   margin: 0 14px 8px;

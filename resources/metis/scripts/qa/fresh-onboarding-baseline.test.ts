@@ -616,6 +616,7 @@ describe('fresh onboarding baseline flow', () => {
     expect(actions.filter((action) => action.startsWith('click:'))).toEqual([
       'click:Next',
       'click:Continue',
+      'click:Next',
       'click:Set me up',
       'click:right-edge',
       'click:Continue to appearance'

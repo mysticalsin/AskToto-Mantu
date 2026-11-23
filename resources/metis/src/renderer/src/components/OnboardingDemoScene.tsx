@@ -448,53 +448,89 @@ export function OnboardingDemoScene({
       </div>
 
       <div className="flex w-full shrink-0 flex-col items-center gap-3">
-        <div
-          role="group"
-          aria-label="Demo playback"
-          className="flex max-w-[880px] flex-wrap items-center justify-center gap-2"
-        >
-          <button
-            type="button"
-            className="onboard-cta no-drag focus-ring"
-            disabled={beat === 0}
-            aria-controls={previewId}
-            onClick={previous}
+        {beat === 0 ? (
+          <div
+            role="group"
+            aria-label="Demo playback"
+            className="flex max-w-[880px] flex-wrap items-center justify-center gap-2"
           >
-            Previous
-          </button>
-          {!reducedMotion && (
+            {/* OB-FOOT first page */}
             <button
               type="button"
               className="onboard-cta no-drag focus-ring"
-              disabled={phase === 'held'}
-              aria-pressed={paused}
+              disabled
               aria-controls={previewId}
-              onClick={togglePaused}
+              onClick={previous}
             >
-              {paused ? 'Resume demo' : 'Pause demo'}
+              Previous
             </button>
-          )}
-          <button type="button" className="onboard-cta no-drag focus-ring" aria-controls={previewId} onClick={replay}>
-            Replay this step
-          </button>
-        </div>
-        <div role="group" aria-label="Continue onboarding" className="flex flex-wrap justify-center gap-3">
-          <button
-            type="button"
-            aria-describedby={statusId}
-            onClick={() => {
-              onPlayVideo?.()
-              if (demoNextLeavesTour(beat)) onContinue()
-              else advance()
-            }}
-            className="onboard-cta no-drag focus-ring"
-          >
-            Next
-          </button>
-          <button type="button" onClick={onContinue} className="onboard-cta no-drag focus-ring">
-            Set me up
-          </button>
-        </div>
+            <button type="button" className="onboard-cta no-drag focus-ring" aria-controls={previewId} onClick={replay}>
+              Replay the step
+            </button>
+            <button
+              type="button"
+              aria-describedby={statusId}
+              onClick={() => {
+                onPlayVideo?.()
+                advance()
+              }}
+              className="onboard-cta no-drag focus-ring"
+            >
+              Next
+            </button>
+          </div>
+        ) : (
+          <>
+            {/* OB-FOOT later beats */}
+            <div
+              role="group"
+              aria-label="Demo playback"
+              className="flex max-w-[880px] flex-wrap items-center justify-center gap-2"
+            >
+              <button
+                type="button"
+                className="onboard-cta no-drag focus-ring"
+                disabled={beat === 0}
+                aria-controls={previewId}
+                onClick={previous}
+              >
+                Previous
+              </button>
+              {!reducedMotion && (
+                <button
+                  type="button"
+                  className="onboard-cta no-drag focus-ring"
+                  disabled={phase === 'held'}
+                  aria-pressed={paused}
+                  aria-controls={previewId}
+                  onClick={togglePaused}
+                >
+                  {paused ? 'Resume demo' : 'Pause demo'}
+                </button>
+              )}
+              <button type="button" className="onboard-cta no-drag focus-ring" aria-controls={previewId} onClick={replay}>
+                Replay this step
+              </button>
+            </div>
+            <div role="group" aria-label="Continue onboarding" className="flex flex-wrap justify-center gap-3">
+              <button
+                type="button"
+                aria-describedby={statusId}
+                onClick={() => {
+                  onPlayVideo?.()
+                  if (demoNextLeavesTour(beat)) onContinue()
+                  else advance()
+                }}
+                className="onboard-cta no-drag focus-ring"
+              >
+                Next
+              </button>
+              <button type="button" onClick={onContinue} className="onboard-cta no-drag focus-ring">
+                Set me up
+              </button>
+            </div>
+          </>
+        )}
       </div>
     </div>
   )

@@ -5,6 +5,7 @@ import { OnboardingV2 } from './components/OnboardingExperience'
 import { ControlPill } from './components/ControlPill'
 import { OverlayPeek } from './components/OverlayPeek'
 import { RightEdgeAnswerSummary, RightEdgeSidecar, type SidecarReaderTarget } from './components/RightEdgeSidecar'
+import { WalkthroughCoachDock } from './components/WalkthroughCoachDock'
 import { CommandSpeechPanel } from './components/CommandSpeechPanel'
 import { CommandProposalHost } from './components/CommandProposalHost'
 import {
@@ -4147,6 +4148,7 @@ export function App(): JSX.Element {
       ].join(' ')}
     >
       <ConfirmSheet guard={navigationGuard} request={navigationGuardRequest} />
+      {overlayShowsSettingsSheet(view, minimized) ? null : <WalkthroughCoachDock />}
       <CommandProposalHost state={commandState} />
       <CloudSpeechConsentPrompt flow={cloudConsentFlow} onStart={startListen} />
       <OverlayToasts

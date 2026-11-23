@@ -994,6 +994,10 @@ export async function runFreshOnboardingBaselineFlow(ctx) {
   await ctx.call(() => problemContinue.waitFor({ state: 'visible', timeout: ctx.timeoutMs }))
   await ctx.call(() => problemContinue.click({ timeout: ctx.timeoutMs }))
 
+  const revealNext = ctx.win.getByRole('button', { name: 'Next', exact: true })
+  await ctx.call(() => revealNext.waitFor({ state: 'visible', timeout: ctx.timeoutMs }))
+  await ctx.call(() => revealNext.click({ timeout: ctx.timeoutMs }))
+
   const revealSetup = ctx.win.getByRole('button', { name: 'Set me up', exact: true })
   await ctx.call(() => revealSetup.waitFor({ state: 'visible', timeout: ctx.timeoutMs }))
   await ctx.call(() => revealSetup.click({ timeout: ctx.timeoutMs }))
@@ -1007,7 +1011,7 @@ export async function runFreshOnboardingBaselineFlow(ctx) {
         const rect = element.getBoundingClientRect()
         const style = getComputedStyle(element)
         return (
-          (element.textContent || '').trim().toLocaleLowerCase().startsWith('right edge') &&
+          (element.textContent || '').trim().toLocaleLowerCase().startsWith('top center') &&
           style.visibility !== 'hidden' &&
           style.display !== 'none' &&
           style.opacity !== '0' &&
@@ -1027,7 +1031,7 @@ export async function runFreshOnboardingBaselineFlow(ctx) {
   const persisted = await waitForFreshBaselineCondition(ctx, () =>
     ctx.win.evaluate(async () => {
       const settings = await window.toto.getSettings()
-      return settings.overlayLayout === 'hide' && settings.overlayPlacement === 'right-edge'
+      return settings.overlayPlacement === 'top-center'
     })
   )
   require('right-edge-persisted', persisted)
