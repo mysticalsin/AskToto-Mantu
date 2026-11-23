@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Calendar, Video, RefreshCw, ExternalLink, Users } from 'lucide-react'
 import type { CalendarEvent, CalendarTodayResult } from '@shared/ipc'
+import { SIGN_IN_TO_ENABLE } from '@shared/sso-onboarding'
 import { safeHref } from '@shared/safe-url'
 import { AgentStatus, InlineOrb } from './AgentStatus'
 
@@ -59,6 +60,12 @@ export function AgendaView(): JSX.Element {
   const load = useCallback(async (): Promise<void> => {
     setLoading(true)
     setNotConfigured(false)
+    const settings = await window.toto.getSettings().catch(() => null)
+    if (settings?.microsoftAuth === 'skipped') {
+      setRes({ ok: false, error: SIGN_IN_TO_ENABLE })
+      setLoading(false)
+      return
+    }
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
     try {
       setRes(await window.toto.calendarToday(tz))

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Calendar, RefreshCw } from 'lucide-react'
 import { InlineOrb } from './AgentStatus'
 import type { CalendarEvent, CalendarTodayResult } from '@shared/ipc'
+import { SIGN_IN_TO_ENABLE } from '@shared/sso-onboarding'
 
 // ---------------------------------------------------------------------------
 // History's upcoming calendar section (moved unchanged out of RecallView.tsx)
@@ -45,6 +46,12 @@ export function UpcomingSection({
 
   const load = useCallback(async (): Promise<void> => {
     setLoading(true)
+    const settings = await window.toto.getSettings().catch(() => null)
+    if (settings?.microsoftAuth === 'skipped') {
+      setRes({ ok: false, error: SIGN_IN_TO_ENABLE })
+      setLoading(false)
+      return
+    }
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
     try {
       setRes(await window.toto.calendarToday(tz))
@@ -80,7 +87,9 @@ export function UpcomingSection({
           </button>
         )}
       </div>
-      {showConnect ? (
+      {res?.error === SIGN_IN_TO_ENABLE ? (
+        <p className="px-2 py-1.5 text-[12px] text-[color:var(--color-ink-2)]">{SIGN_IN_TO_ENABLE}</p>
+      ) : showConnect ? (
         <button
           type="button"
           onClick={onConnectCalendar}
