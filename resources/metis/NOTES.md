@@ -1,3 +1,9 @@
+# Loop 13 notes
+
+Base: `6d29b90c727205e3b1d06733c0c4760805833daa` (loop 12). `ALLOW_TEMP_SSO_SKIP` is false for release. `applyTemporarySsoSkip` refuses with "Sign in with your Mantu account." A customer installer guard exits 0. The guard still exits 1 if the flag is turned back on, unless `METIS_INTERNAL_PREVIEW=1`.
+
+Release tests that were red, now green: `refuses Skip for now when the app is packaged`, `RELEASE BLOCKER: signed-out people cannot reach the app`, `ALLOW_TEMP_SSO_SKIP is off`. Sweep D copy tests that name Mac or Parakeet were already red and were not changed.
+
 # Loop 12 notes
 
 Base: `aad85097177a3423fab7b5aa6ee3eefff4fc2f93` (loop 11). `src/main/index.ts` is 9679 lines. Main `514c24b9` was 9683. The onboarding and session wiring now lives in `src/main/ipc/onboarding-session-ipc.ts`. `index.ts` calls `handleAuthSignIn` and `registerAuthSkip` in one line each. Unrelated lines were not reformatted.

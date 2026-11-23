@@ -1,6 +1,6 @@
 /**
- * MB-1: customer installer paths must fail while ALLOW_TEMP_SSO_SKIP is on.
- * METIS_INTERNAL_PREVIEW=1 is the only exception, and that build stamps About.
+ * MB-1: a customer installer passes when ALLOW_TEMP_SSO_SKIP is false.
+ * The guard still exits 1 if that flag is turned back on, unless METIS_INTERNAL_PREVIEW=1 stamps About.
  */
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
@@ -64,11 +64,14 @@ describe('installer builds refuse a temporary SSO skip', () => {
     expect(win[1]).toContain(GUARD)
   })
 
-  it('fails a customer build while Skip is on, and passes only an internal preview that stamps About', () => {
-    const blocked = runGuard({})
-    expect(blocked.status).toBe(1)
+  it('passes a customer build when Skip is off, and an internal preview still stamps About', () => {
+    const customer = runGuard({})
+    expect(customer.status).toBe(0)
     const preview = runGuard({ METIS_INTERNAL_PREVIEW: '1' })
     expect(preview.status).toBe(0)
+    const guard = readText(join(root, GUARD), 'utf8')
+    expect(guard).toContain('ALLOW_TEMP_SSO_SKIP is on')
+    expect(guard).toContain('process.exit(1)')
 
     const about = readText(join(root, 'src/renderer/src/features/settings/AboutTab.tsx'), 'utf8')
     const vite = readText(join(root, 'electron.vite.config.ts'), 'utf8')

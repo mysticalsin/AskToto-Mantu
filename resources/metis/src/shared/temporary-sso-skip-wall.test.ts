@@ -9,7 +9,7 @@ import { ALLOW_TEMP_SSO_SKIP, appSignInBlocked, signInWallRequired } from './tem
 
 describe('saved skipped profile', () => {
   it('hits the sign-in wall once the temporary flag is false', () => {
-    expect(ALLOW_TEMP_SSO_SKIP).toBe(true)
+    expect(ALLOW_TEMP_SSO_SKIP).toBe(false)
     expect(
       signInWallRequired({
         allowTempSkip: false,
@@ -52,7 +52,7 @@ describe('saved skipped profile', () => {
     ).toBe(true)
     expect(
       appSignInBlocked(false, { configured: false, signedIn: false, enforced: true, orgLock: false }, 'skipped')
-    ).toBe(false)
+    ).toBe(true)
     expect(
       appSignInBlocked(false, { configured: true, signedIn: false, enforced: true, orgLock: true }, 'skipped')
     ).toBe(true)

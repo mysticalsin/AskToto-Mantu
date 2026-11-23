@@ -34,6 +34,7 @@ describe('temporary SSO skip on the sign-in wall', () => {
     const wall = mountComponent(SignInWall, {
       status: { configured: true, signedIn: false, enforced: true, domain: 'mantu.com', orgLock: false },
       onSignIn: signIn,
+      allowSkip: true,
       onSkip
     } as never)
 

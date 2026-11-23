@@ -1,9 +1,9 @@
 /**
  * MB-2: an admin or env requireAuth, or a configured tenant, wins over Skip.
- * A skipped seat still writes an audit line attributed as skipped-sso.
+ * With the release flag off, Skip does not write a skipped-sso audit line.
  * A saved skipped profile hits the sign-in wall once the temporary flag is false.
  */
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -81,16 +81,15 @@ describe('temporary skip loses to an org lock', () => {
     expect(auth.requireAuth()).toBe(false)
   })
 
-  it('writes an audit event attributed as skipped-sso', async () => {
+  it('does not write a skipped-sso audit event while the release flag is off', async () => {
     const { skip } = await load(false)
-    expect(skip.applyTemporarySsoSkip('Ada Example')).toEqual({ ok: true })
-    const lines = readFileSync(auditLogPath(), 'utf8')
-      .split('\n')
-      .filter((line) => line.includes('skipped-sso'))
-    expect(lines.length).toBeGreaterThan(0)
-    const record = JSON.parse(lines[lines.length - 1]) as { event: string; attribution?: string }
-    expect(record.event).toBe('auth.skip')
-    expect(record.attribution).toBe('skipped-sso')
+    expect(skip.applyTemporarySsoSkip('Ada Example')).toEqual({
+      ok: false,
+      error: 'Sign in with your Mantu account.'
+    })
+    const path = auditLogPath()
+    const raw = existsSync(path) ? readFileSync(path, 'utf8') : ''
+    expect(raw.includes('skipped-sso')).toBe(false)
   })
 })
 

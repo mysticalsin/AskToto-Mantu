@@ -1,5 +1,5 @@
-/** TEMPORARY per Tony t826u, must be removed before release. */
-export const ALLOW_TEMP_SSO_SKIP = true
+/** Release builds keep the temporary SSO skip off. Tony t826u. */
+export const ALLOW_TEMP_SSO_SKIP = false
 
 export interface SignInWallInput {
   allowTempSkip: boolean

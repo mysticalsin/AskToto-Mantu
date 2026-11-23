@@ -1,7 +1,7 @@
 /**
  * METIS-MACV2-L2 / B14: Skip for now was a 66x17 control, disabled with no hint.
- * The temporary skip stays behind ALLOW_TEMP_SSO_SKIP. This test locks the target,
- * the disabled hint, and the accessible name while that flag is on.
+ * The temporary skip stays behind ALLOW_TEMP_SSO_SKIP, which is off for release.
+ * This test admits skip explicitly to lock the target, the disabled hint, and the accessible name.
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -27,6 +27,7 @@ describe('METIS-MACV2-L2 Skip for now target', () => {
     const wall = mountComponent(SignInWall, {
       status: STATUS,
       onSignIn: async () => ({ ok: false, configured: true }),
+      allowSkip: true,
       onSkip: () => undefined
     } as never)
     const skip = skipButton(wall)

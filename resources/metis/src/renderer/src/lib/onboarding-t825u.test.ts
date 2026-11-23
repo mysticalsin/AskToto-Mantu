@@ -95,6 +95,6 @@ describe('t825u close', () => {
     const wallSrc = src('src/renderer/src/components/SignInWall.tsx')
     const escape = wallSrc.slice(wallSrc.indexOf("event.key === 'Escape'"), wallSrc.indexOf("event.key === 'Escape'") + 80)
     expect(escape).not.toMatch(/skip\(/)
-    expect(ALLOW_TEMP_SSO_SKIP).toBe(true)
+    expect(ALLOW_TEMP_SSO_SKIP).toBe(false)
   })
 })
