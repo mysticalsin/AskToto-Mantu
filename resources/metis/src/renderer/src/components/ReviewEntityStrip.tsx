@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Check, Pencil, X } from 'lucide-react'
 import type { BrainRead, Confidence, EntityKind, MeetingExtraction } from '@shared/brain'
 import { Chip, TextButton } from './ui'
@@ -115,9 +115,13 @@ export function ReviewEntityStrip({ file }: { file: string | null }): JSX.Elemen
   const [alsoFixAsr, setAlsoFixAsr] = useState(true)
   const [saving, setSaving] = useState(false)
   const [note, setNote] = useState<string | null>(null)
+  // The meeting the strip shows right now. The strip instance is reused across meetings (Review renders it
+  // unkeyed), so a rename that resolves after the user opened another meeting must not paint onto it.
+  const fileRef = useRef(file)
 
   // Poll for the meeting's extraction once a save lands — every 2s, up to 60s, silent stop.
   useEffect(() => {
+    fileRef.current = file
     setChips(null)
     setDismissed(false)
     setEditing(null)
@@ -171,9 +175,12 @@ export function ReviewEntityStrip({ file }: { file: string | null }): JSX.Elemen
     const chip = chips[editing]
     const newName = draft.trim()
     if (!chip.id || !newName || newName === chip.name || saving) return
+    const forFile = file
     setSaving(true)
     try {
       const r = await window.toto.brainEntityRename(chip.kind, chip.id, newName, alsoFixAsr)
+      // The rename landed on disk; the strip has moved to another meeting, so leave its chips alone.
+      if (fileRef.current !== forFile) return
       if (r.ok) {
         setChips(chips.map((c, i) => (i === editing ? { ...c, name: newName } : c)))
         setEditing(null)
