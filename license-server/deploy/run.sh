@@ -64,7 +64,16 @@ if [ ! -f ".env" ]; then
 fi
 
 # --- Step 4: warn if the admin token still looks like the placeholder ------
-if grep -q '^LICENSE_ADMIN_TOKEN=change-me-to-a-long-random-secret' .env; then
+# .env may quote the value. Strip one matching pair and surrounding space so
+# LICENSE_ADMIN_TOKEN="change-me-to-a-long-random-secret" still warns.
+admin_token_raw="$(grep '^LICENSE_ADMIN_TOKEN=' .env | head -n 1 | cut -d '=' -f2- || true)"
+admin_token_value="${admin_token_raw#"${admin_token_raw%%[![:space:]]*}"}"
+admin_token_value="${admin_token_value%"${admin_token_value##*[![:space:]]}"}"
+case "$admin_token_value" in
+  \"*\") admin_token_value="${admin_token_value#\"}"; admin_token_value="${admin_token_value%\"}" ;;
+  \'*\') admin_token_value="${admin_token_value#\'}"; admin_token_value="${admin_token_value%\'}" ;;
+esac
+if [ "$admin_token_value" = "change-me-to-a-long-random-secret" ]; then
   echo "WARNING: LICENSE_ADMIN_TOKEN in deploy/.env still looks like the placeholder value."
   echo "         Anyone who finds it could mint or revoke licenses on your server."
   echo "         Edit deploy/.env and set a real secret (e.g. openssl rand -hex 24)."
