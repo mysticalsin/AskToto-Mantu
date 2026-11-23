@@ -57,9 +57,11 @@ describe('ResponsivenessRows', () => {
 })
 
 describe('Settings wiring', () => {
-  it('renders the responsiveness panel inside the Usage and diagnostics section, fed by the main report', () => {
+  it('keeps About usage metrics and does not mount the responsiveness panel', () => {
     const section = readModuleSource(__dirname, './DiagnosticsSection').text
-    expect(section).toMatch(/<ResponsivenessPanel \/>/)
+    expect(section).not.toMatch(/ResponsivenessPanel/)
+    expect(section).not.toMatch(/First partial transcript/)
+    expect(section).not.toMatch(/Queue depth peak/)
     const panel = readModuleSource(__dirname, './ResponsivenessPanel').text
     expect(panel).toMatch(/window\.toto\s*\.readResponsiveness\(\)/)
     expect(panel).toMatch(/Retry/)

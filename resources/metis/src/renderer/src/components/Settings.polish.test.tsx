@@ -407,10 +407,10 @@ describe('restored disclosures (review fixes)', () => {
     expect(brain).not.toContain('Batch index (1')
   })
 
-  it('the Meetings data card is not also called Your data', () => {
+  it('the Meetings data card is not called Your data, and Privacy does not leave that table open', () => {
     expect(meetings).toContain('Export or erase')
     expect(meetings).not.toContain('>Your data<')
-    expect(privacy).toContain('>Your data<')
+    expect(privacy).not.toContain('>Your data<')
   })
 
   it('Cloudflare copy is plain words, with no em dash in the AI tab or provider blurbs', () => {
