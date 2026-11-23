@@ -47,12 +47,20 @@ export function isHardQuestion(text: string): boolean {
   if (technical.test(lower)) return true
 
   // Math / formal-reasoning signals.
-  if (/\b(prove|theorem|proof|derivative|integral|calculus|matrix|eigen|equation|optimi[sz]ation problem|np-hard|combinatori)\w*/.test(lower)) {
+  if (
+    /\b(prove|theorem|proof|derivative|integral|calculus|matrix|eigen|equation|optimi[sz]ation problem|np-hard|combinatori)\w*/.test(
+      lower
+    )
+  ) {
     return true
   }
 
   // Explicit "think harder" cues from the user.
-  if (/\b(think (?:hard|harder|deeply|step)|step[ -]?by[ -]?step|reason through|walk me through|analy[sz]e (?:deeply|in depth)|in depth|thoroughly|rigorous)\b/.test(lower)) {
+  if (
+    /\b(think (?:hard|harder|deeply|step)|step[ -]?by[ -]?step|reason through|walk me through|analy[sz]e (?:deeply|in depth)|in depth|thoroughly|rigorous)\b/.test(
+      lower
+    )
+  ) {
     return true
   }
 
@@ -90,7 +98,7 @@ export function isHeavyQuestion(text: string): boolean {
  *  auto → base (Haiku) for basic, think (Sonnet) for heavier, deep (Opus) for coding/deep reasoning.
  */
 export function routeTier(
-  req: { mode: RoutableMode; prompt?: string; transcript?: string; kind?: string },
+  req: { mode: RoutableMode; prompt?: string; routeOn?: string; transcript?: string; kind?: string },
   mode: ThinkingMode
 ): ModelTier {
   // Live suggestions must be instant — never escalate.
@@ -106,7 +114,7 @@ export function routeTier(
   if (req.mode === 'recap') return 'think' // the post-meeting document — Sonnet's depth is plenty
   if (req.mode === 'summary') return 'base' // quick recap of a transcript — base is fine
   // chat / vision → 3-way escalation by difficulty.
-  const prompt = req.prompt || ''
+  const prompt = req.routeOn ?? req.prompt ?? ''
   if (isHardQuestion(prompt)) return 'deep'
   if (isHeavyQuestion(prompt)) return 'think'
   return 'base'

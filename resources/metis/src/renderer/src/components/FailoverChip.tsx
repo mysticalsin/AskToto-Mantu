@@ -1,4 +1,5 @@
 import type { PublicSettings } from '@shared/ipc'
+import { failoverLine } from '@shared/failover-line'
 import { PROVIDERS } from '@shared/providers'
 
 /**
@@ -30,8 +31,7 @@ export function FailoverChip({
       }}
       className="no-drag focus-ring fade-up flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-white/15 bg-white/[0.06] px-3 py-1.5 text-[11px] font-medium text-[color:var(--color-ink-2)]"
     >
-      Switched from {fromLabel} to {toLabel}
-      {hop.reason === 'exhausted' ? ' (quota)' : ''}. Tap to dismiss.
+      {failoverLine(fromLabel, toLabel, hop.reason)} Tap to dismiss.
     </button>
   )
 }
