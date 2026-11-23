@@ -199,6 +199,13 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
     if (boundIdentity === undefined) rollbackMarkerIdentity.set(authority, identity)
     return rollbackMarkerIdentity.get(authority) === identity ? authority : null
   }
+  // The one release of a transaction's lease: the engine's settled jobs and the admissions the engine declined.
+  const settleTransaction = (id: SpeechPackComponentId, transaction: symbol): void => {
+    if (rollbackAuthority.get(id)?.transaction !== transaction) return
+    rollbackAuthority.delete(id)
+    activity.delete(id)
+    activeAuthority.delete(id)
+  }
   let observedSelectionIdentity = currentSelectionIdentity()
   let observedPolicyIdentity = currentPolicyIdentity()
 
@@ -259,12 +266,7 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
       },
       authorizeRollbackCurrent: (id, marker, transaction) =>
         rollbackTicket(id, marker, transaction) !== null && (options.rollbackAuthorityCurrent?.() ?? true),
-      onTransactionSettled: (id, transaction) => {
-        if (rollbackAuthority.get(id)?.transaction !== transaction) return
-        rollbackAuthority.delete(id)
-        activity.delete(id)
-        activeAuthority.delete(id)
-      }
+      onTransactionSettled: settleTransaction
     })
     unsubscribe = engine.subscribe(({ id, state, freshlyVerified }) => {
       const manifestIdentity = componentManifestIdentity(byId.get(id) as SpeechPackComponent)
@@ -638,6 +640,16 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
       selectionIdentity: record.selectionIdentity,
       captureIdentity: record.captureIdentity
     })
+    const before = instance.getState(component.id)
+    if (request.action === 'repair') instance.repair(component.id, transaction)
+    else instance.enqueue([component.id], component.id, transaction)
+    // The engine stores a new state for every component it admits (queued, or already downloading when its queue
+    // was idle) and nothing for one it leaves alone (ready in memory, moving, or being evicted): that one has no
+    // job and never settles, so its lease is released here instead of at restart.
+    if (instance.getState(component.id) === before) {
+      settleTransaction(component.id, transaction)
+      return SpeechPackActionResultSchema.parse({ ok: false, reason: 'busy' })
+    }
     currentProgress = {
       componentId: component.id,
       manifestIdentity: record.plan.missingComponents[0].manifestIdentity,
@@ -645,8 +657,6 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
       bytesTotal: componentDownloadBytes(component),
       state: 'queued'
     }
-    if (request.action === 'repair') instance.repair(component.id, transaction)
-    else instance.enqueue([component.id], component.id, transaction)
     return SpeechPackActionResultSchema.parse({ ok: true })
   }
 
@@ -676,6 +686,7 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
     component: () => byId.get(AUTO_BACKUP_COMPONENT_ID),
     rootDir: options.rootDir,
     closing: () => closing,
+    settleTransaction,
     pendingAdmissions,
     activity,
     activeAuthority,

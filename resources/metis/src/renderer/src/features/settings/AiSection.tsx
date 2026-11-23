@@ -12,21 +12,13 @@ import {
   Lock,
   Network,
   RotateCcw,
-  Route,
   Search,
   ShieldCheck,
   Sparkles,
   Trash2,
   X
 } from 'lucide-react'
-import type {
-  AppleEngineStatus,
-  LocalModelSummary,
-  ProfileRecoveryResult,
-  PublicSettings,
-  TestKeyResponse
-} from '@shared/ipc'
-import { MODEL_POLICY_CAPABILITY_LABELS } from '@shared/model-policy'
+import type { ProfileRecoveryResult, PublicSettings, TestKeyResponse } from '@shared/ipc'
 import {
   PROVIDERS,
   PROVIDER_IDS,
@@ -38,7 +30,7 @@ import {
   type ProviderId
 } from '@shared/providers'
 import { shouldUseBundledAsr } from '../../lib/asr-offline'
-import { canShowConnected, cliSetupChip, nextCliSetupStep } from '@shared/cli-setup-status'
+import { cliSetupChip } from '@shared/cli-setup-status'
 import { AgentStatus, InlineOrb } from '../../components/AgentStatus'
 import { TextButton } from '../../components/ui'
 import { ctl } from '../../ui/ctl'
@@ -46,6 +38,7 @@ import { LazyInput } from '../../ui/LazyText'
 import { ManagedChip, managedChipCls } from '../../ui/ManagedChip'
 import { ExpandableSection, Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
+import { createCliCardFlow, type CliCardFlow, type CliCardState } from './cli-card-flow'
 import { CustomEndpointField } from './CustomEndpointField'
 import { DustSetup } from './DustSetup'
 import { PROFILE_CREDENTIAL_STORE, apiKeyStorageNote, isProfileUnlockError } from './credential-store'
@@ -53,7 +46,7 @@ import { prettyModel, providerLimitLabel } from './ai-section-labels'
 import { pickReadyProvider } from './provider-readiness'
 
 // Providers excluded from generic provider tiles because they have dedicated setup cards.
-// Métis Local is also excluded wherever `selectable`/`keyEntrySection` is computed.
+// The retired on-device provider is also excluded wherever `selectable`/`keyEntrySection` is computed.
 const CLI_PROVIDERS = new Set<ProviderId>(['dust', 'claude-cli', 'codex-cli'])
 
 /** Drives the small "Best pick" badge on a provider tile. */
@@ -364,7 +357,7 @@ export function AiSection({
   const hint = detectHint(key, provider, settings.allowedProviders)
   const q = filter.trim().toLowerCase()
   // Dust + CLI providers have dedicated UI sections; Anthropic has its own always-visible card below;
-  // Métis Local (kind === 'local') has its own dedicated LocalAiSection card, rendered separately below —
+  // The retired on-device provider (kind === 'local') is never offered either —
   // exclude all three from the generic tiles grid. The remainder splits by `tier`: 'featured' (GPT, Grok,
   // Kimi, Gemini) gets its own always-visible grid right under Anthropic's card, matching the CLI
   // cards' prominence; 'more' (Qwen, OpenRouter, Groq, Mistral, Grok, Gemini, Dust, custom) stays tucked
@@ -394,7 +387,7 @@ export function AiSection({
   // The "{provider} key" card — shown for whichever raw provider is currently active. Rendered at the
   // top level when that's Anthropic or a featured provider (the primary flows), or inside "Experience:
   // more models" otherwise. null for CLI providers (Dust/Claude Code/Codex have their own dedicated
-  // cards, no generic key box) and for Métis Local (keyless — its dedicated card never offers one either).
+  // cards, no generic key box) and for the retired on-device provider (keyless, never offered).
   // An env-var key always wins over an in-app one (getApiKey() resolves the env value first) — a pasted
   // key here would silently never be used until the env var is removed. Lock the field instead of letting
   // Save claim it's "valid and working" for a key that will never actually be read.
@@ -647,8 +640,8 @@ export function AiSection({
             </div>
             {provider === 'anthropic' && (
               <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                Locked: base always answers as Haiku, thinking as Sonnet, a cost guardrail. Hard/coding questions still
-                escalate to Opus automatically; that tier isn't shown here.
+                Locked: base always answers as Haiku, thinking as Sonnet, a cost guardrail. Hard questions use Sonnet
+                too, never a larger model.
               </p>
             )}
             <datalist id={`m-${provider}`}>
@@ -691,8 +684,6 @@ export function AiSection({
       </Section>
     ) : null
 
-  const localModelPolicy = settings.modelPolicyCapabilities.localModel
-
   return (
     <div className="flex min-w-0 max-w-full flex-col gap-5">
       {Object.keys(settings.modelPolicyCapabilities).length === 0 && (
@@ -711,16 +702,7 @@ export function AiSection({
             Managed by your organization: Ask/chat uses{' '}
             <strong>{PROVIDERS[askChatPolicy.provider as ProviderId]?.label ?? askChatPolicy.provider}</strong> (
             {askChatPolicy.model}
-            ), set on the Operator portal.
-          </span>
-        </div>
-      )}
-      {localModelPolicy && (
-        <div className="flex items-center gap-2 rounded-[10px] border border-[var(--cl-primary)]/30 bg-[var(--cl-primary-soft)] p-3 text-[12px] text-[color:var(--cl-foreground)]">
-          <ShieldCheck size={14} className="shrink-0 text-[color:var(--cl-primary)]" />
-          <span>
-            Managed by your organization: {MODEL_POLICY_CAPABILITY_LABELS.localModel} uses{' '}
-            <strong>{localModelPolicy.provider}</strong> ({localModelPolicy.model}), set on the Operator portal.
+            ), set on the Operator portal. The policy picks the model; quick asks stay on the fast model.
           </span>
         </div>
       )}
@@ -782,9 +764,7 @@ export function AiSection({
 
       {provider === 'anthropic' && keyEntrySection}
 
-      {/* Métis Local — on-device, keyless, task-scoped (suggest/summary/vision only). Its own dedicated
-          card, same prominence as Anthropic/CLI above; never appears in the generic tiles below. */}
-      <LocalAiSection settings={settings} patch={patch} />
+      <SpeakerIdSection settings={settings} patch={patch} />
 
       {/* Backups & limits — what happens when a provider runs out of tokens/credit (the resilience layer). */}
       <ResilienceSection settings={settings} patch={patch} />
@@ -1000,16 +980,10 @@ export function AiSection({
   )
 }
 
-// ---------------------------------------------------------------------------
-// Métis Local is installer-owned. This card can read readiness and enable routing, but it cannot download,
-// replace, or remove the model at runtime.
-// ---------------------------------------------------------------------------
-
 /**
- * Backups & limits — the resilience layer (main/llm/exhaustion.ts + provider-health.ts). Shows any provider
- * currently demoted because it ran out (rate limit / credit / usage-cap) with its reset, and exposes the two
- * routing policies. The on-device answer floor itself is governed by Local AI's "safety net" toggle above,
- * so it is described here but toggled there — one control, not two that can disagree.
+ * Backups & limits: the resilience layer (main/llm/exhaustion.ts + provider-health.ts). Shows any provider
+ * currently demoted because it ran out (rate limit / credit / usage-cap) with its reset, and exposes the
+ * backup order and the resilience toggles.
  */
 function ResilienceSection({
   settings,
@@ -1022,53 +996,10 @@ function ResilienceSection({
   return (
     <Section
       title="Backups & limits"
-      desc="When a provider runs out of tokens or credit, Métis falls back to a free provider, then to the on-device model."
+      desc="When a provider runs out of tokens or credit, Métis falls back to a free provider."
       icon={ShieldCheck}
     >
       <div className="flex flex-col gap-3">
-        {/* Wave 2 (docs/PROVIDER-ROUTING-POLICY.md): the top-level policy, separate from Local AI's own
-            "use for suggestions/summaries/screenshots" toggles above, which stay how 'auto' picks a mode. */}
-        <div className="flex flex-col gap-1.5">
-          <div className="flex items-center gap-1.5 text-[13px] text-[color:var(--cl-foreground)]">
-            <Route size={14} className="shrink-0 text-[color:var(--cl-muted-foreground)]" />
-            Routing mode
-          </div>
-          <div className="flex gap-1.5">
-            {(
-              [
-                ['local', 'Local'],
-                ['auto', 'Auto'],
-                ['api', 'API']
-              ] as const
-            ).map(([m, label]) => {
-              const on = settings.routingMode === m
-              return (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => patch({ routingMode: m })}
-                  aria-pressed={on}
-                  className={[
-                    'no-drag cl-focus flex-1 rounded-[8px] border px-2.5 py-1.5 text-[12px] font-medium transition-colors',
-                    on
-                      ? 'border-[var(--cl-primary)] bg-[var(--cl-primary-soft)] text-[color:var(--cl-foreground)]'
-                      : 'border-[var(--cl-border)] bg-white/[0.02] text-[color:var(--cl-muted-foreground)] hover:bg-white/[0.05]'
-                  ].join(' ')}
-                >
-                  {label}
-                </button>
-              )
-            })}
-          </div>
-          <span className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-            {settings.routingMode === 'local'
-              ? 'Prefer Métis Local for every eligible ask (live suggestions, summaries, screenshots) and escalate to your cloud provider only on a hard failure.'
-              : settings.routingMode === 'api'
-                ? "Use your configured provider / backup order below. The on-device model still answers as the last resort when it's enabled as a safety net and everything else is exhausted."
-                : 'Auto (default): health, headroom, free-tier exhaustion and each task\u2019s Local AI toggle below decide, per ask.'}
-          </span>
-        </div>
-
         <div className="rounded-[10px] border border-[var(--cl-border)] bg-white/[0.02] p-3">
           {limited.length === 0 ? (
             <div className="flex items-center gap-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
@@ -1112,14 +1043,6 @@ function ResilienceSection({
           on={settings.resilience.hedge}
           onChange={(v) => patch({ resilience: { ...settings.resilience, hedge: v } })}
         />
-
-        <div className="flex items-start gap-2 rounded-[8px] border border-[var(--cl-border)] bg-white/[0.02] px-3 py-2 text-[11px] text-[color:var(--cl-muted-foreground)]">
-          <Cpu size={13} className="mt-0.5 shrink-0" />
-          <span>
-            Worst case, the on-device model answers with no API at all, controlled by{' '}
-            <b>Local AI → use as a safety net</b> above.
-          </span>
-        </div>
       </div>
     </Section>
   )
@@ -1148,7 +1071,7 @@ function FallbackOrderEditor({
   const configured = (Object.keys(PROVIDERS) as ProviderId[]).filter((p) => {
     if (allowed && !allowed.includes(p)) return false
     if (PROVIDERS[p].kind === 'cli') return !!settings.cliConnected?.[p]
-    if (p === 'local') return settings.localReady
+    if (PROVIDERS[p].kind === 'local') return false
     return !!settings.hasKeys?.[p]
   })
   // A stale chain entry (key since removed, org policy tightened) is display-filtered the same way the
@@ -1344,291 +1267,17 @@ export function AsrModelRow({ engine }: { engine: PublicSettings['asrEngine'] })
   )
 }
 
-/** M2-0430: Apple's on-device model is present but unusable until the owner accepts the Foundation Models
- *  CLI terms. Only that state renders: every other status needs no action, or none the user can take. */
-export function AppleEngineNotice({ status }: { status: AppleEngineStatus }): JSX.Element | null {
-  if (status !== 'unlicensed') return null
-  return (
-    <div className="flex items-start gap-2 rounded-[8px] border border-[var(--cl-border)] bg-white/[0.02] px-3 py-2 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-      <Cpu size={13} className="mt-[1px] shrink-0" />
-      <span>
-        Apple Intelligence is available on this Mac, but its Foundation Models tool is waiting for a one-time license
-        acceptance. To enable it, open Terminal, run <code>sudo fm license</code> and accept the terms, then restart
-        Métis. Métis then prefers Apple&apos;s model for suggestions and summaries that fit it.
-      </span>
-    </div>
-  )
-}
-
-export function LocalAiSection({
+/** Speaker identification. Its toggles lived inside the removed Local AI card; the feature is separate. */
+function SpeakerIdSection({
   settings,
   patch
 }: {
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => void
 }): JSX.Element {
-  const [models, setModels] = useState<LocalModelSummary[] | null>(null)
-  const [retrying, setRetrying] = useState(false)
-  const [appleEngine, setAppleEngine] = useState<AppleEngineStatus>('unsupported')
-  useEffect(() => {
-    let mounted = true
-    void window.toto.localAppleEngineStatus().then(
-      (status) => {
-        if (mounted) setAppleEngine(status)
-      },
-      () => {}
-    )
-    return () => {
-      mounted = false
-    }
-  }, [])
-  // Optional models may still be downloading when this card opens. Poll while one is running OR has not
-  // started yet so a late boot fetch (or a fetch that failed before the first read) cannot freeze the
-  // card on "Not downloaded yet" (MQA-187).
-  useEffect(() => {
-    let mounted = true
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const read = (): void => {
-      void window.toto.localModelsList().then(
-        (list) => {
-          if (!mounted) return
-          setModels(list)
-          const moving = list.some(
-            (m) => m.unavailableReason === 'downloading' || m.unavailableReason === 'not-downloaded'
-          )
-          if (moving) timer = setTimeout(read, 1500)
-        },
-        () => {
-          if (mounted) {
-            setModels([])
-            timer = setTimeout(read, 1500)
-          }
-        }
-      )
-    }
-    read()
-    return () => {
-      mounted = false
-      if (timer) clearTimeout(timer)
-    }
-  }, [])
-
-  const model =
-    models?.find((m) => m.id === settings.localLlm.modelId) ??
-    models?.find((m) => m.unavailableReason === 'downloading') ??
-    models?.find((m) => m.unavailableReason === 'insufficient-disk' || m.unavailableReason === 'download-failed') ??
-    models?.[0]
-  const downloading = model?.unavailableReason === 'downloading'
-  const canRetry =
-    model?.unavailableReason === 'download-failed' ||
-    model?.unavailableReason === 'not-downloaded' ||
-    model?.unavailableReason === 'insufficient-disk' ||
-    model?.unavailableReason === 'insufficient-ram'
-  const percent = Math.round((model?.downloadProgress ?? 0) * 100)
-  const retryFetch = (): void => {
-    if (retrying) return
-    setRetrying(true)
-    void window.toto
-      .localModelsEnsure()
-      .catch(() => {})
-      .finally(() => {
-        setRetrying(false)
-        void window.toto.localModelsList().then(setModels, () => {})
-      })
-  }
-  // Download failures and damaged installed resources need different recovery actions. Neither one
-  // should direct a user to write into the signed app bundle.
-  const downloadFailedText =
-    'Could not download the on-device model. Select Retry, or Métis retries on the next launch while Local AI is enabled. Check that huggingface.co is reachable from this network.'
-  const notDownloadedText =
-    'Not downloaded yet. Enable Local AI to start, or select Retry to download without enabling it.'
-  const invalidBundleText =
-    model?.downloadError ??
-    'The included local model is missing or damaged. Repair or reinstall Métis from the latest official installer.'
-
   return (
-    <Section title="Local AI" icon={Cpu}>
+    <Section title="Speaker identification" icon={Cpu}>
       <div className="flex flex-col gap-3">
-        <ToggleRow
-          disabled={settings.managedKeys.includes('localLlm')}
-          label="Enable Métis Local"
-          on={settings.localLlm.enabled}
-          onChange={(v) =>
-            patch({
-              localLlm: {
-                ...settings.localLlm,
-                enabled: v,
-                // Arm the safety net with the opt-in so a just-enabled Local install can still answer
-                // when every cloud provider is exhausted.
-                ...(v ? { fallback: true } : {})
-              }
-            })
-          }
-        >
-          <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-            Cloudflare and your API keys stay primary.
-          </div>
-        </ToggleRow>
-
-        <div className="flex items-center gap-2 rounded-[8px] border border-[var(--cl-border)] bg-white/[0.02] px-3 py-2 text-[11px] text-[color:var(--cl-muted-foreground)]">
-          <Cpu size={13} className="shrink-0" />
-          {models === null
-            ? 'Checking the on-device model...'
-            : model?.unavailableReason === 'invalid-bundle'
-              ? invalidBundleText
-              : model?.unavailableReason === 'insufficient-ram'
-                ? `Unavailable: the on-device model needs at least ${model.minTotalRamGB} GB RAM.`
-                : model?.unavailableReason === 'insufficient-disk'
-                  ? model.downloadError
-                    ? `Could not download the on-device model: ${model.downloadError}`
-                    : 'Unavailable: not enough free disk space for the on-device model. Free up space and tap Retry.'
-                  : model?.unavailableReason === 'downloading'
-                    ? `Downloading the on-device model... ${percent}%`
-                    : model?.unavailableReason === 'download-failed'
-                      ? model.downloadError
-                        ? `Could not download the on-device model: ${model.downloadError}`
-                        : downloadFailedText
-                      : model?.unavailableReason === 'not-downloaded'
-                        ? notDownloadedText
-                        : !model?.ready
-                          ? 'Unavailable: Métis could not read the on-device model status.'
-                          : !settings.localLlm.enabled
-                            ? 'Available on this device. Local AI is off. Enable it to use this model.'
-                            : settings.localRuntimeState === 'running'
-                              ? `Running: ${model?.label ?? settings.localLlm.modelId}`
-                              : settings.localRuntimeState === 'starting'
-                                ? 'Starting the on-device model...'
-                                : settings.localRuntimeState === 'unavailable'
-                                  ? 'Unavailable: the on-device model stopped responding this session. Restart Métis to re-enable it.'
-                                  : 'Ready: starts automatically on the next local request.'}
-        </div>
-
-        <AppleEngineNotice status={appleEngine} />
-
-        {models === null ? (
-          <div className="flex items-center gap-2 text-[11px] text-[color:var(--cl-muted-foreground)]">
-            <AgentStatus kind="loading-model" size="inline" caption />
-          </div>
-        ) : model ? (
-          <div
-            className={[
-              'flex flex-col gap-2 rounded-[10px] border p-3',
-              model.ready
-                ? 'border-[var(--cl-primary)] bg-[var(--cl-primary-soft)]/40'
-                : // A running download is a normal state, not a fault: it must not be dressed
-                  // as one while it is working (MQA-187).
-                  downloading
-                  ? 'border-[var(--cl-border)] bg-white/[0.02]'
-                  : 'border-[var(--cl-destructive)]/30 bg-[var(--cl-destructive)]/5'
-            ].join(' ')}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex flex-col gap-0.5">
-                <span className="text-[12px] font-medium text-[color:var(--cl-foreground)]">{model.label}</span>
-                <span className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                  {model.source === 'bundled'
-                    ? 'Included with Métis.'
-                    : 'Optional download after enabling Local AI or selecting Retry.'}{' '}
-                  Needs {model.minTotalRamGB} GB RAM.
-                </span>
-              </div>
-              <span
-                className={[
-                  'flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium',
-                  model.ready
-                    ? 'bg-[var(--cl-primary-soft)] text-[color:var(--cl-primary)]'
-                    : downloading
-                      ? 'bg-white/[0.06] text-[color:var(--cl-muted-foreground)]'
-                      : 'bg-[var(--cl-destructive)]/10 text-[color:var(--cl-destructive)]'
-                ].join(' ')}
-              >
-                {model.ready ? (
-                  <CircleCheck size={12} />
-                ) : downloading ? (
-                  <InlineOrb kind="loading-model" />
-                ) : (
-                  <AlertCircle size={12} />
-                )}
-                {model.ready ? 'Ready' : downloading ? `Downloading ${percent}%` : 'Unavailable'}
-              </span>
-            </div>
-            {downloading && (
-              <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.08]">
-                <div
-                  className="h-full rounded-full bg-[var(--cl-primary)] transition-[width] duration-500 ease-out"
-                  style={{ width: `${percent}%` }}
-                />
-              </div>
-            )}
-            {!model.ready && !downloading && (
-              <p className="text-[11px] leading-snug text-[color:var(--cl-destructive)]">
-                {model.unavailableReason === 'invalid-bundle'
-                  ? invalidBundleText
-                  : model.unavailableReason === 'insufficient-ram'
-                    ? `This model needs at least ${model.minTotalRamGB} GB RAM.`
-                    : model.unavailableReason === 'insufficient-disk'
-                      ? model.downloadError
-                        ? `Could not download the on-device model: ${model.downloadError}`
-                        : 'Not enough free disk space for the on-device model. Free up space and tap Retry.'
-                      : model.unavailableReason === 'download-failed'
-                        ? model.downloadError
-                          ? `Could not download the on-device model: ${model.downloadError}`
-                          : downloadFailedText
-                        : notDownloadedText}
-              </p>
-            )}
-            {canRetry && (
-              <TextButton icon={RotateCcw} onClick={retryFetch} disabled={retrying}>
-                {retrying ? 'Retrying…' : 'Retry'}
-              </TextButton>
-            )}
-          </div>
-        ) : (
-          <div className="flex items-start gap-1.5 text-[11px] text-[color:var(--cl-destructive)]">
-            <AlertCircle size={13} className="mt-px shrink-0" />
-            <span>Unavailable: Métis could not read the on-device model status. Restart Métis if this persists.</span>
-          </div>
-        )}
-
-        <div className="flex flex-col gap-0.5">
-          <span className="text-[12px] font-medium text-[color:var(--cl-foreground)]">Use for</span>
-          <ToggleRow
-            disabled={settings.managedKeys.includes('localLlm')}
-            label="Live suggestions"
-            on={settings.localLlm.useFor.suggest}
-            onChange={(v) =>
-              patch({ localLlm: { ...settings.localLlm, useFor: { ...settings.localLlm.useFor, suggest: v } } })
-            }
-          />
-          <ToggleRow
-            disabled={settings.managedKeys.includes('localLlm')}
-            label="Summaries"
-            on={settings.localLlm.useFor.summary}
-            onChange={(v) =>
-              patch({ localLlm: { ...settings.localLlm, useFor: { ...settings.localLlm.useFor, summary: v } } })
-            }
-          />
-          <ToggleRow
-            disabled={settings.managedKeys.includes('localLlm')}
-            label="Screenshots"
-            on={settings.localLlm.useFor.vision}
-            onChange={(v) =>
-              patch({ localLlm: { ...settings.localLlm, useFor: { ...settings.localLlm.useFor, vision: v } } })
-            }
-          />
-        </div>
-
-        <div className="flex flex-col gap-0.5 pt-1">
-          <span className="text-[12px] font-medium text-[color:var(--cl-foreground)]">Fallback</span>
-          <ToggleRow
-            disabled={settings.managedKeys.includes('localLlm')}
-            label="Use as a fallback when cloud AI is unavailable"
-            desc="If every cloud provider is unreachable, Métis runs on-device as a last resort."
-            on={settings.localLlm.fallback}
-            onChange={(v) => patch({ localLlm: { ...settings.localLlm, fallback: v } })}
-          />
-        </div>
-
         <div className="flex flex-col gap-0.5">
           <ToggleRow
             disabled={settings.managedKeys.includes('speakerId')}
@@ -1656,23 +1305,6 @@ export function LocalAiSection({
 // CLI Integration section
 // ---------------------------------------------------------------------------
 
-type CliCardState = {
-  phase:
-    | 'idle'
-    | 'confirming'
-    | 'installing'
-    | 'waiting-for-login'
-    | 'setup-opened'
-    | 'connecting'
-    | 'done'
-    | 'error'
-    | 'install-error'
-  msg: string | null
-  version: string | null
-  binaryPresent?: boolean
-  testOk?: boolean
-}
-
 function CliIntegration({
   settings,
   patch
@@ -1695,15 +1327,20 @@ function CliIntegration({
   const orgAllowed = settings.allowedProviders
   const isAllowed = (id: ProviderId): boolean => !orgAllowed || orgAllowed.includes(id)
 
-  // Guards every setState below against firing after this component unmounts (e.g. the user closes
-  // Settings while runInstall's cliInstall/cliTest awaits are still in flight — those IPC calls keep
+  // The connect/install flows live in cli-card-flow.ts. dispose() drops results that land after this card
+  // unmounts (e.g. the user closes Settings while cliInstall/cliTest are still in flight — those IPC calls keep
   // running to completion in the main process regardless of whether this card is still on screen).
-  const mountedRef = useRef(true)
-  useEffect(() => {
-    return () => {
-      mountedRef.current = false
-    }
-  }, [])
+  const patchRef = useRef(patch)
+  patchRef.current = patch
+  const flowRef = useRef<CliCardFlow | null>(null)
+  flowRef.current ??= createCliCardFlow({
+    api: () => window.toto,
+    write: (id, s) => (id === 'claude-cli' ? setClaudeState(s) : setCodexState(s)),
+    getProvider: () => providerRef.current,
+    onConnected: (id) => patchRef.current({ provider: id, lastClickedCli: id })
+  })
+  const flow = flowRef.current
+  useEffect(() => flow.mount(), [flow])
 
   // MQA-062: live session check on open, the same rule dust-live-check.ts states for this credential
   // class — "Persisted state can lie: the user may have run `dust logout` … so opening Settings must
@@ -1737,230 +1374,7 @@ function CliIntegration({
   }
 
   const getState = (id: 'claude-cli' | 'codex-cli'): CliCardState => (id === 'claude-cli' ? claudeState : codexState)
-  // Single choke point for all card-state writes — guarding here covers every setState call in
-  // runInstall/connect/cancel/disconnectCli without needing a check at each await site.
-  const setState = (id: 'claude-cli' | 'codex-cli', s: CliCardState): void => {
-    if (!mountedRef.current) return
-    id === 'claude-cli' ? setClaudeState(s) : setCodexState(s)
-  }
-
-  // Step 1: show inline confirm prompt
-  const startSetup = (id: 'claude-cli' | 'codex-cli'): void => {
-    setState(id, { phase: 'confirming', msg: null, version: null })
-  }
-
-  // Step 2: user clicks Continue → install if missing, open login, honest chip.
-  const runInstall = async (id: 'claude-cli' | 'codex-cli'): Promise<void> => {
-    const startProvider = providerRef.current
-    let binaryPresent = false
-    let installAttempted = false
-    let installOk: boolean | null = null
-    let loginAttempted = false
-    let testOk = false
-
-    const markConnected = (version: string | null, msg: string | null): void => {
-      if (!canShowConnected({ binaryPresent, testOk })) return
-      if (mountedRef.current && providerRef.current === startProvider) {
-        patch({ provider: id, lastClickedCli: id })
-      }
-      setState(id, { phase: 'done', msg, version, binaryPresent, testOk: true })
-    }
-
-    setState(id, { phase: 'installing', msg: 'Installing', version: null, binaryPresent: false, testOk: false })
-
-    const detected = await window.toto.cliDetect(id)
-    binaryPresent = !!detected.ok
-
-    let decision = nextCliSetupStep({
-      binaryPresent,
-      testOk,
-      installAttempted,
-      installOk,
-      loginAttempted
-    })
-
-    if (decision.action === 'install') {
-      installAttempted = true
-      const installResult = await window.toto.cliInstall(id, (line) => {
-        setState(id, { phase: 'installing', msg: line || 'Installing', version: null, binaryPresent, testOk: false })
-      })
-      if (installResult.needsTerminal) {
-        window.toto.cliSetup(id)
-        loginAttempted = true
-        setState(id, {
-          phase: 'waiting-for-login',
-          msg: 'Waiting for login',
-          version: null,
-          binaryPresent,
-          testOk: false
-        })
-        return
-      }
-      installOk = !!installResult.ok
-      if (!installResult.ok) {
-        setState(id, {
-          phase: 'install-error',
-          msg: installResult.error || 'Installation failed.',
-          version: null,
-          binaryPresent: false,
-          testOk: false
-        })
-        return
-      }
-      const again = await window.toto.cliDetect(id)
-      binaryPresent = !!again.ok
-      decision = nextCliSetupStep({
-        binaryPresent,
-        testOk,
-        installAttempted,
-        installOk,
-        loginAttempted
-      })
-      if (decision.action === 'fail') {
-        setState(id, {
-          phase: 'install-error',
-          msg: installResult.error || 'Installation finished but the CLI binary is still missing.',
-          version: null,
-          binaryPresent: false,
-          testOk: false
-        })
-        return
-      }
-    }
-
-    if (!binaryPresent) {
-      setState(id, {
-        phase: 'install-error',
-        msg: 'CLI binary is not installed.',
-        version: null,
-        binaryPresent: false,
-        testOk: false
-      })
-      return
-    }
-
-    setState(id, { phase: 'connecting', msg: 'Connecting…', version: null, binaryPresent, testOk: false })
-    const testResult = await window.toto.cliTest(id)
-    testOk = !!testResult.ok && !!binaryPresent
-    if (testOk) {
-      markConnected(
-        testResult.version ?? null,
-        testResult.session === 'weekly-limit'
-          ? testResult.error || 'Signed in. Weekly usage limit reached, not disconnected.'
-          : 'Connected'
-      )
-      return
-    }
-
-    loginAttempted = true
-    window.toto.cliLogin(id)
-    setState(id, {
-      phase: 'waiting-for-login',
-      msg: 'Waiting for login',
-      version: null,
-      binaryPresent,
-      testOk: false
-    })
-    const deadline = Date.now() + 5 * 60 * 1000
-    while (mountedRef.current && Date.now() < deadline) {
-      await new Promise<void>((resolve) => {
-        setTimeout(resolve, 2000)
-      })
-      if (!mountedRef.current) return
-      const again = await window.toto.cliTest(id)
-      testOk = !!again.ok && binaryPresent
-      if (canShowConnected({ binaryPresent, testOk })) {
-        markConnected(
-          again.version ?? null,
-          again.session === 'weekly-limit'
-            ? again.error || 'Signed in. Weekly usage limit reached, not disconnected.'
-            : 'Connected'
-        )
-        return
-      }
-    }
-    if (mountedRef.current) {
-      setState(id, {
-        phase: 'error',
-        msg: 'Still waiting for login. Finish signing in, then press Connect.',
-        version: null,
-        binaryPresent,
-        testOk: false
-      })
-    }
-  }
-
-  // Connect: install in-flow if the CLI is missing, then prove a live session. Never mark Connected
-  // from this handler — main writes cliConnected only after connectCliSession returns ok.
-  const connect = async (id: 'claude-cli' | 'codex-cli'): Promise<void> => {
-    // Capture which provider was active when this connect attempt started — see the patch() call below.
-    const startProvider = providerRef.current
-    setState(id, { phase: 'connecting', msg: 'Connecting…', version: null })
-    let r = await window.toto.cliTest(id)
-    if (!r.ok && r.session === 'missing') {
-      setState(id, { phase: 'installing', msg: 'Installing…', version: null })
-      const installResult = await window.toto.cliInstall(id, (line) => {
-        setState(id, { phase: 'installing', msg: line, version: null })
-      })
-      if (installResult.needsTerminal) {
-        window.toto.cliSetup(id)
-        setState(id, {
-          phase: 'setup-opened',
-          msg: 'Finish the login in the window that opened, then come back and press Connect.',
-          version: null
-        })
-        return
-      }
-      if (!installResult.ok) {
-        setState(id, {
-          phase: 'install-error',
-          msg: installResult.error || 'Installation failed.',
-          version: null
-        })
-        return
-      }
-      setState(id, { phase: 'connecting', msg: 'Connecting…', version: null })
-      r = await window.toto.cliTest(id)
-    }
-    const binaryPresent = r.ok || r.session !== 'missing'
-    const testOk = !!r.ok && r.session !== 'missing'
-    if (canShowConnected({ binaryPresent, testOk })) {
-      // Same stale-resolution + provider-switch guard as runInstall above.
-      // Weekly-limit is signed-in: Connect succeeds and we say so, instead of looking disconnected.
-      if (mountedRef.current && providerRef.current === startProvider) {
-        patch({ provider: id, lastClickedCli: id })
-      }
-      setState(id, {
-        phase: 'done',
-        msg:
-          r.session === 'weekly-limit'
-            ? r.error || 'Signed in. Weekly usage limit reached, not disconnected.'
-            : 'Connected',
-        version: r.version ?? null,
-        binaryPresent: true,
-        testOk: true
-      })
-    } else if (r.session === 'signed-out') {
-      window.toto.cliLogin(id)
-      setState(id, {
-        phase: 'setup-opened',
-        msg: 'Installed. Sign in through the window that opened, then come back and press Connect.',
-        version: null
-      })
-    } else {
-      setState(id, {
-        phase: 'error',
-        msg: r.error || 'Could not connect. Finish signing in, then try again.',
-        version: null,
-        binaryPresent: r.session !== 'missing',
-        testOk: false
-      })
-    }
-  }
-
-  const cancel = (id: 'claude-cli' | 'codex-cli'): void => {
-    setState(id, { phase: 'idle', msg: null, version: null })
-  }
+  const { startSetup, runInstall, connect, cancel } = flow
 
   // Disconnect Métis from a CLI provider. Clears the connected flag (the global CLI itself is left
   // installed — it's the user's own tool) and, if it was the active provider, switches to a ready one.
@@ -1981,7 +1395,7 @@ function CliIntegration({
         settings.allowedProviders
       )
     patch(next)
-    setState(id, { phase: 'idle', msg: null, version: null })
+    cancel(id)
   }
 
   const primaryBtn =

@@ -137,9 +137,20 @@ function isHttpsUrl(raw: string): boolean {
   }
 }
 
+// The begin in flight. A cancel, or a newer begin, moves the epoch on and the superseded begin returns without
+// opening the consent page: a sign-in the card dropped while its code was being minted never reaches the browser.
+// Nothing to undo once the page is open; an unused code just expires.
+let beginEpoch = 0
+
+/** Supersede the begin in flight, if any. The renderer calls this whenever its card stops showing 'starting'. */
+export function cancelDustDeviceLogin(): void {
+  beginEpoch++
+}
+
 /** Step 1: ask WorkOS for a device code and open the consent page in the user's default browser. */
 export async function beginDustDeviceLogin(): Promise<DustDeviceLoginStart> {
   try {
+    const attempt = ++beginEpoch
     const res = await fetch(`https://${WORKOS_DOMAIN}/user_management/authorize/device`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -155,6 +166,8 @@ export async function beginDustDeviceLogin(): Promise<DustDeviceLoginStart> {
     if (!isHttpsUrl(data.verification_uri_complete)) {
       return { ok: false, error: 'Dust sign-in returned an unexpected verification link, so it was not opened.' }
     }
+    // The only side effect of this step. A begin the renderer dropped, or one a newer begin replaced, stops here.
+    if (attempt !== beginEpoch) return { ok: false, error: 'Dust sign-in was canceled.' }
     await shell.openExternal(data.verification_uri_complete)
     return {
       ok: true,
@@ -244,6 +257,23 @@ export async function listDustWorkspacesForToken(
   }
 }
 
+// Single-flight + short result cache — same discipline as dustcli.ts's refreshDustCliSession, and for the
+// same reason: WorkOS refresh tokens are single-use and rotate on every call, so two concurrent refreshes
+// (e.g. a startup check racing a 401-triggered one) would burn one token and invalidate the session.
+export interface DustOAuthRefreshResult {
+  ok: boolean
+  token?: string
+  error?: string
+}
+
+let refreshInflight: Promise<DustOAuthRefreshResult> | null = null
+let lastRefresh: { at: number; result: DustOAuthRefreshResult } | null = null
+const REFRESH_RESULT_TTL_MS = 30_000
+// Identifies the credential pair on disk. Retiring the session or finishing a new login moves it on, so a refresh
+// that started for the previous pair returns without writing: Disconnect, a pasted key, sign-out cleanup or a new
+// account must not be undone by a token-endpoint reply that lands after them.
+let sessionEpoch = 0
+
 /** Step 4: persist the finished login — the access token as Métis's own 'dust' provider key, the refresh
  *  token in the dedicated encrypted store, and the chosen workspace/region/origin in settings. */
 export function completeDustOAuthLogin(opts: {
@@ -252,6 +282,8 @@ export function completeDustOAuthLogin(opts: {
   region: string
   workspaceId: string
 }): void {
+  sessionEpoch++
+  lastRefresh = null
   setApiKey('dust', opts.accessToken)
   setDustRefreshToken(opts.refreshToken)
   setSettings({
@@ -273,23 +305,12 @@ export function completeDustOAuthLogin(opts: {
  * instead of claiming a clean removal while the secret survives.
  */
 export function retireDustOAuthSession(): boolean {
+  sessionEpoch++
+  lastRefresh = null
   const removed = clearDustRefreshToken()
   setSettings({ dustSessionOrigin: 'cli', dustTokenMintedAt: 0 })
   return removed
 }
-
-// Single-flight + short result cache — same discipline as dustcli.ts's refreshDustCliSession, and for the
-// same reason: WorkOS refresh tokens are single-use and rotate on every call, so two concurrent refreshes
-// (e.g. a startup check racing a 401-triggered one) would burn one token and invalidate the session.
-export interface DustOAuthRefreshResult {
-  ok: boolean
-  token?: string
-  error?: string
-}
-
-let refreshInflight: Promise<DustOAuthRefreshResult> | null = null
-let lastRefresh: { at: number; result: DustOAuthRefreshResult } | null = null
-const REFRESH_RESULT_TTL_MS = 30_000
 
 /** Test-only: clears the single-flight/result cache so one test's refresh can't leak into the next
  *  (mirrors resetDustConversation in llm/dust.ts for the same class of module-level test isolation). */
@@ -304,6 +325,7 @@ export async function refreshDustOAuthSession(): Promise<DustOAuthRefreshResult>
     return lastRefresh.result
   }
   refreshInflight = (async () => {
+    const session = sessionEpoch
     const refreshToken = getDustRefreshToken()
     if (!refreshToken) {
       const r = { ok: false, error: 'No Dust session to refresh — sign in again.' }
@@ -321,6 +343,9 @@ export async function refreshDustOAuthSession(): Promise<DustOAuthRefreshResult>
         })
       })
       const data = (await res.json()) as TokenSuccess | TokenError
+      // The session changed while the request was in flight: nothing below may touch the pair now on disk, and the
+      // outcome is not cached, so the next caller refreshes the pair that is actually there.
+      if (session !== sessionEpoch) return { ok: false, error: 'Dust session changed during refresh.' }
       if (!res.ok || isTokenError(data)) {
         // A burned/expired refresh token can never recover — clear it so the UI offers a fresh sign-in
         // instead of retrying a token that will never work again.
@@ -353,7 +378,7 @@ export async function refreshDustOAuthSession(): Promise<DustOAuthRefreshResult>
       return r
     } catch (e) {
       const r = { ok: false, error: e instanceof Error ? e.message : String(e) }
-      lastRefresh = { at: Date.now(), result: r }
+      if (session === sessionEpoch) lastRefresh = { at: Date.now(), result: r }
       return r
     }
   })()

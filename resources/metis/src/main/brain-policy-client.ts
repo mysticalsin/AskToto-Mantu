@@ -11,6 +11,8 @@
  *     A seat with no Operator credential is not managed and keeps the plan defaults.
  * The last verified document (or the last signed "not managed" proof) is cached on disk and re-verified against the
  * current credential on load, so a rotated credential invalidates a stale cache instead of trusting it.
+ * A reply or a cache entry that finishes verifying after another credential became current is dropped, never held or
+ * cached.
  */
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -102,12 +104,18 @@ async function loadFromDisk(secret: string, scope: string): Promise<void> {
   try {
     const raw = JSON.parse(await readFile(cachePath(), 'utf8').catch(() => 'null')) as CacheFile | null
     if (!raw) return
-    if (raw.scope !== scope) return
+    // The credential changed while the read was in flight: this entry belongs to the old one.
+    if (raw.scope !== scope || heldScope !== scope) return
     if (raw.policy) {
       const parsed = SignedBrainPolicySchema.safeParse({ policy: raw.policy, signature: raw.signature })
       if (
         parsed.success &&
-        (await verifyBrainPolicyPayload(secret, canonicalBrainPolicyPayload(parsed.data.policy), parsed.data.signature))
+        (await verifyBrainPolicyPayload(
+          secret,
+          canonicalBrainPolicyPayload(parsed.data.policy),
+          parsed.data.signature
+        )) &&
+        heldScope === scope
       )
         held = { kind: 'policy', policy: parsed.data.policy }
     } else if (raw.unmanaged) {
@@ -118,7 +126,8 @@ async function loadFromDisk(secret: string, scope: string): Promise<void> {
           secret,
           canonicalUnmanagedBrainPolicyPayload(u.data.issuedAt),
           u.data.signature
-        ))
+        )) &&
+        heldScope === scope
       )
         held = { kind: 'unmanaged', issuedAt: u.data.issuedAt }
     }
@@ -181,6 +190,10 @@ export async function refreshBrainPolicy(
     if (changed) changeListener?.()
     return { ok, changed }
   }
+  // Another credential loaded while this request was in flight: its reply must not touch what the current one holds
+  // (and it changes nothing for the current one, so the listener stays quiet).
+  const stale = (): { changed: boolean; ok: boolean } | null =>
+    heldScope !== scope ? { changed: false, ok: true } : null
   let res: Response
   try {
     res = await fetchImpl(`${url}/v1/brain-policy`, {
@@ -205,10 +218,8 @@ export async function refreshBrainPolicy(
     return done(false)
   }
   if (!body || typeof body !== 'object' || body.ok !== true) return done(true)
-  if (heldScope !== scope) {
-    held = { kind: 'unknown' }
-    heldScope = scope
-  }
+  const staleAfterFetch = stale()
+  if (staleAfterFetch) return staleAfterFetch
   const heldVersion = held.kind === 'policy' ? held.policy.version : held.kind === 'unmanaged' ? held.issuedAt : -1
   if (body.policy === null) {
     const u = SignedUnmanagedBrainPolicySchema.safeParse({ issuedAt: body.issuedAt, signature: body.signature })
@@ -219,6 +230,8 @@ export async function refreshBrainPolicy(
       auditLog('operator.brain_policy.rejected', { reason: 'unmanaged-signature' })
       return done(true)
     }
+    const staleAfterProof = stale()
+    if (staleAfterProof) return staleAfterProof
     if (u.data.issuedAt <= heldVersion) return done(true) // a replayed older proof must not clear a newer policy
     held = { kind: 'unmanaged', issuedAt: u.data.issuedAt }
     await writeCache({ scope, unmanaged: u.data })
@@ -235,6 +248,8 @@ export async function refreshBrainPolicy(
     auditLog('operator.brain_policy.rejected', { reason: 'signature' })
     return done(true)
   }
+  const staleAfterSignature = stale()
+  if (staleAfterSignature) return staleAfterSignature
   if (parsed.data.policy.version < heldVersion) {
     auditLog('operator.brain_policy.rejected', { reason: 'rollback' })
     return done(true)

@@ -1,7 +1,20 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it, expect, vi } from 'vitest'
-import { HedgeRace } from './hedge'
+import { HedgeRace, canHedgePrimary } from './hedge'
+
+describe('canHedgePrimary', () => {
+  it('never starts a backup leg for a CLI primary', () => {
+    expect(canHedgePrimary('claude-cli')).toBe(false)
+    expect(canHedgePrimary('codex-cli')).toBe(false)
+  })
+
+  it('still lets a backup leg race a keyed cloud primary', () => {
+    expect(canHedgePrimary('anthropic')).toBe(true)
+    expect(canHedgePrimary('openai')).toBe(true)
+    expect(canHedgePrimary('dust')).toBe(true)
+  })
+})
 
 describe('HedgeRace', () => {
   it('is undecided until a leg declares a winner', () => {
@@ -362,5 +375,86 @@ describe('MQA-161: the hedge backup is picked against every provider the primary
     // markHedgeUnavailable is what lets markDead('primary') surface instead of promising a leg that will
     // never run — the permanent-spinner failure hedge.ts's own comment warns about.
     expect(body).toMatch(/if \(!backup\) \{[\s\S]{0,40}race\.markHedgeUnavailable\(\)/)
+  })
+})
+
+describe('HedgeRace: a cancelled race stays cancelled', () => {
+  /**
+   * Mirrors main/index.ts's attempt()/failAttempt()/failover() wiring against a provider that does NOT
+   * suppress its terminal callback after abort() (every shipped provider does; a future one might not).
+   */
+  function harness() {
+    const race = new HedgeRace()
+    const started: string[] = []
+    const surfaced: string[] = []
+    let failLeg: ((leg: 'primary' | 'hedge') => void) | null = null
+    const attempt = (leg: 'primary' | 'hedge', n: number): void => {
+      if (race.isLoser(leg)) return
+      started.push(`${leg}#${n}`)
+      race.setHandle(leg, { abort: () => {} })
+      // The provider calls its error handler even after being aborted.
+      failLeg = (l) => failAttempt(l, n)
+    }
+    const failAttempt = (leg: 'primary' | 'hedge', n: number): void => {
+      if (race.isLoser(leg)) return
+      if (n < 3) return attempt(leg, n + 1) // failover to the next provider
+      if (race.markDead(leg) === 'surface') surfaced.push(leg)
+    }
+    return { race, started, surfaced, fire: (leg: 'primary' | 'hedge') => failLeg?.(leg), attempt }
+  }
+
+  it('after abortAll the race is cancelled: both legs are no-ops and nothing new starts', () => {
+    const h = harness()
+    h.attempt('primary', 0)
+    h.race.abortAll()
+    expect(h.race.phase).toBe('cancelled')
+    expect(h.race.isLoser('primary')).toBe(true)
+    expect(h.race.isLoser('hedge')).toBe(true)
+
+    h.fire('primary') // the late provider error
+    expect(h.started).toEqual(['primary#0'])
+    expect(h.surfaced).toEqual([])
+  })
+
+  it('a cancelled race never pulls the hedge forward and never surfaces a death', () => {
+    const race = new HedgeRace()
+    const starter = vi.fn()
+    race.setHedgeStarter(starter)
+    race.abortAll()
+    expect(race.markDead('primary')).toBe('suppress')
+    expect(race.markDead('hedge')).toBe('suppress')
+    expect(starter).not.toHaveBeenCalled()
+  })
+
+  it('a handle registered after the cancel is aborted at once, and a late winner is ignored', () => {
+    const race = new HedgeRace()
+    race.abortAll()
+    const late = { abort: vi.fn() }
+    race.setHandle('hedge', late)
+    expect(late.abort).toHaveBeenCalledTimes(1)
+    race.declareWinner('primary')
+    expect(race.phase).toBe('cancelled')
+    expect(race.isLoser('primary')).toBe(true)
+  })
+
+  it('a cleanup registered after the cancel runs immediately (a backoff timer cannot outlive it)', () => {
+    const race = new HedgeRace()
+    race.abortAll()
+    const clear = vi.fn()
+    race.addCleanup(clear)
+    expect(clear).toHaveBeenCalledTimes(1)
+  })
+
+  it('phase walks racing -> won, and a surfaced terminal failure ends the race as failed', () => {
+    const won = new HedgeRace()
+    expect(won.phase).toBe('racing')
+    won.declareWinner('primary')
+    expect(won.phase).toBe('won')
+
+    const failed = new HedgeRace()
+    failed.markHedgeUnavailable()
+    expect(failed.markDead('primary')).toBe('surface')
+    expect(failed.phase).toBe('failed')
+    expect(failed.isLoser('primary')).toBe(true)
   })
 })

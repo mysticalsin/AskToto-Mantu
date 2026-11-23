@@ -56,7 +56,10 @@ describe('enqueue', () => {
   it('audits mcp.push.queued on enqueue', () => {
     const q = makeQueue()
     q.enqueue(baseInput)
-    expect(auditLog).toHaveBeenCalledWith('mcp.push.queued', expect.objectContaining({ kind: 'clickup', action: 'create_task' }))
+    expect(auditLog).toHaveBeenCalledWith(
+      'mcp.push.queued',
+      expect.objectContaining({ kind: 'clickup', action: 'create_task' })
+    )
   })
 
   it('normalizes payload.confidential onto the action\u2019s own top-level flag', () => {
@@ -145,7 +148,11 @@ describe('processDue — success and retry', () => {
   it('a pushFn rejection is treated the same as an { ok: false } result, not an uncaught throw', async () => {
     const q = makeQueue()
     q.enqueue(baseInput)
-    await expect(q.processDue(async () => { throw new Error('network down') })).resolves.toEqual({
+    await expect(
+      q.processDue(async () => {
+        throw new Error('network down')
+      })
+    ).resolves.toEqual({
       processed: 1,
       succeeded: 0,
       deadLettered: 0,
@@ -252,5 +259,210 @@ describe('load — corrupt on-disk rows', () => {
       deadLettered: 0,
       skippedConfidential: 0
     })
+  })
+})
+
+describe('sending state — one send per action at a time', () => {
+  const deferred = () => {
+    let resolve: (r: { ok: boolean; error?: string }) => void = () => {}
+    const promise = new Promise<{ ok: boolean; error?: string }>((r) => (resolve = r))
+    return { promise, resolve }
+  }
+  const secondInput = { ...baseInput, payload: { title: 'Second task' } }
+  /** A send that waits on `gate` for `heldId` and succeeds at once for every other row. */
+  const holding = (heldId: string, gate: Promise<{ ok: boolean; error?: string }>) =>
+    vi.fn((action: { id: string }) => (action.id === heldId ? gate : Promise.resolve({ ok: true })))
+
+  it('processDue skips an action whose live send holds the lease, then picks it up once released', async () => {
+    const q = makeQueue()
+    const a = q.enqueue(baseInput)
+    const release = q.beginSend(a.id)
+    expect(release).not.toBeNull()
+    const push = vi.fn(async () => ({ ok: true }))
+
+    expect((await q.processDue(push)).processed).toBe(0)
+    expect(push).not.toHaveBeenCalled()
+
+    release?.()
+    expect((await q.processDue(push)).processed).toBe(1)
+    expect(push).toHaveBeenCalledTimes(1)
+  })
+
+  it('a live send cannot start while the background batch is already sending that action', async () => {
+    const q = makeQueue()
+    const a = q.enqueue(baseInput)
+    const gate = deferred()
+    const batch = q.processDue(() => gate.promise)
+    await Promise.resolve()
+
+    expect(q.beginSend(a.id)).toBeNull()
+
+    gate.resolve({ ok: true })
+    await batch
+    expect(q.beginSend(a.id)).not.toBeNull()
+  })
+
+  it('a second live send for the same action is refused until the first releases', () => {
+    const q = makeQueue()
+    const first = q.beginSend('abc')
+    expect(first).not.toBeNull()
+    expect(q.beginSend('abc')).toBeNull()
+    first?.()
+    expect(q.beginSend('abc')).not.toBeNull()
+  })
+
+  it('requeue during a send is deferred to settle: the operator reset is not overwritten by the failed attempt', async () => {
+    let clock = 1_000_000
+    const q = makeQueue({ now: () => clock, maxAttempts: 3 })
+    const a = q.enqueue(baseInput)
+    await q.processDue(async () => ({ ok: false, error: 'first' }))
+    expect(q.get(a.id)?.attempts).toBe(1)
+    clock += 60_000
+
+    const gate = deferred()
+    const batch = q.processDue(() => gate.promise)
+    await Promise.resolve()
+    expect(q.requeue(a.id)).not.toBeNull()
+    gate.resolve({ ok: false, error: 'second' })
+    await batch
+
+    const after = q.get(a.id)
+    expect(after?.attempts).toBe(0)
+    expect(after?.deadLetter).toBeUndefined()
+    expect(after?.nextAt).toBeLessThanOrEqual(clock)
+  })
+
+  it('requeue during a send that then succeeds leaves no row behind', async () => {
+    const q = makeQueue()
+    const a = q.enqueue(baseInput)
+    const gate = deferred()
+    const batch = q.processDue(() => gate.promise)
+    await Promise.resolve()
+    q.requeue(a.id)
+    gate.resolve({ ok: true })
+    await batch
+    expect(q.get(a.id)).toBeUndefined()
+  })
+
+  it('processIds while a batch is running reports busy instead of an empty success', async () => {
+    const q = makeQueue()
+    const a = q.enqueue(baseInput)
+    const gate = deferred()
+    const batch = q.processDue(() => gate.promise)
+    await Promise.resolve()
+
+    const retry = vi.fn(async () => ({ ok: true }))
+    const r = await q.processIds([a.id], retry)
+    expect(r.busy).toBe(true)
+    expect(retry).not.toHaveBeenCalled()
+
+    gate.resolve({ ok: false, error: 'x' })
+    await batch
+    expect((await q.processIds([a.id], async () => ({ ok: true }))).busy).toBeUndefined()
+  })
+
+  it('a throw while accounting for a failed send does not leave the row stuck in sending', async () => {
+    let clock = 1_000_000
+    const q = makeQueue({ now: () => clock })
+    const a = q.enqueue(baseInput)
+    vi.mocked(auditLog).mockImplementation((event: string) => {
+      if (event === 'mcp.push.retried') throw new Error('audit down')
+    })
+    try {
+      await q.processDue(async () => ({ ok: false, error: 'x' })).catch(() => {})
+    } finally {
+      vi.mocked(auditLog).mockReset()
+    }
+    clock += 60_000
+    const push = vi.fn(async () => ({ ok: true }))
+    expect((await q.processDue(push)).processed).toBe(1)
+    expect(push).toHaveBeenCalledTimes(1)
+    expect(q.beginSend(a.id)).not.toBeNull()
+  })
+
+  it('a requeue deferred past a send audits mcp.push.operator_requeue when it is applied, not before', async () => {
+    const q = makeQueue()
+    const a = q.enqueue(baseInput)
+    const gate = deferred()
+    const batch = q.processDue(() => gate.promise)
+    await Promise.resolve()
+    q.requeue(a.id)
+    expect(auditLog).not.toHaveBeenCalledWith('mcp.push.operator_requeue', expect.anything())
+    gate.resolve({ ok: false, error: 'x' })
+    await batch
+    expect(auditLog).toHaveBeenCalledWith('mcp.push.operator_requeue', expect.objectContaining({ kind: 'clickup' }))
+  })
+
+  it('a live send that succeeds removes the same action from the queue; a failed one leaves it', async () => {
+    const q = makeQueue()
+    const a = q.enqueue(baseInput)
+    await q.withSend(a.id, async () => ({ ok: false }))
+    expect(q.get(a.id)).toBeDefined()
+    await q.withSend(a.id, async () => ({ ok: true }))
+    expect(q.get(a.id)).toBeUndefined()
+    expect(makeQueue().pending()).toHaveLength(0) // persisted
+  })
+
+  it('a row a live send delivered while the batch waited on another row is not sent again by that batch', async () => {
+    const q = makeQueue()
+    const first = q.enqueue(baseInput)
+    const second = q.enqueue(secondInput)
+    const gate = deferred()
+    const push = holding(first.id, gate.promise)
+    const batch = q.processDue(push)
+    await Promise.resolve()
+    expect(push).toHaveBeenCalledTimes(1) // the batch is waiting on the first row
+
+    // The live attempt for the second row goes out and succeeds while the batch still waits.
+    expect(await q.withSend(second.id, async () => ({ ok: true }))).toEqual({ ok: true })
+    expect(q.get(second.id)).toBeUndefined()
+
+    gate.resolve({ ok: true })
+    const r = await batch
+    expect(push.mock.calls.map(([action]) => action.id)).toEqual([first.id])
+    expect(r).toEqual({ processed: 1, succeeded: 1, deadLettered: 0, skippedConfidential: 0 })
+  })
+
+  it('a row queued again under the same id while the batch waited is left for the next tick, not sent from the stale copy', async () => {
+    const q = makeQueue()
+    const first = q.enqueue(baseInput)
+    const second = q.enqueue(secondInput)
+    const gate = deferred()
+    const push = holding(first.id, gate.promise)
+    const batch = q.processDue(push)
+    await Promise.resolve()
+
+    await q.withSend(second.id, async () => ({ ok: true })) // delivered live: the row leaves the queue
+    const again = q.enqueue(secondInput) // a later live attempt failed: a fresh row under the same id
+    expect(again.id).toBe(second.id)
+    expect(again).not.toBe(second)
+
+    gate.resolve({ ok: true })
+    await batch
+    expect(push.mock.calls.map(([action]) => action.id)).toEqual([first.id])
+    expect(q.get(second.id)).toBe(again) // still queued, untouched
+
+    await q.processDue(push) // the next tick sends the fresh row once
+    expect(push.mock.calls.map(([action]) => action.id)).toEqual([first.id, second.id])
+    expect(q.get(second.id)).toBeUndefined()
+  })
+
+  it('processIds does not report busy for a row a live send already delivered, even while a batch is running', async () => {
+    const q = makeQueue()
+    const first = q.enqueue(baseInput)
+    const second = q.enqueue(secondInput)
+    const gate = deferred()
+    const batch = q.processDue(holding(first.id, gate.promise))
+    await Promise.resolve()
+    await q.withSend(second.id, async () => ({ ok: true })) // delivered live: nothing is queued for this id
+
+    const retry = vi.fn(async () => ({ ok: true }))
+    const r = await q.processIds([second.id], retry)
+    expect(retry).not.toHaveBeenCalled()
+    expect(r.results).toEqual([])
+    expect(r.busy).toBeUndefined()
+
+    gate.resolve({ ok: true })
+    await batch
   })
 })

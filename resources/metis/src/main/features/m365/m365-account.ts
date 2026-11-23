@@ -26,6 +26,8 @@ export interface M365StatusView {
   /** Closed-vocabulary reason, never raw Entra text. */
   error?: EntraErrorKind | 'scope_refused' | 'busy' | 'timeout' | 'cancelled' | 'account_mismatch' | 'disconnect_failed'
   adminConsentUrl?: string
+  /** A Connect is waiting for the browser step; the marker is not written yet. */
+  connecting?: boolean
 }
 
 export interface M365AccountDeps {
@@ -170,6 +172,9 @@ export function createM365Account(deps: M365AccountDeps): M365Account {
     async status() {
       const blocked = gate()
       if (blocked) return blocked
+      // A Connect is waiting for the browser step: the marker is not written yet, so report the wait, and do not
+      // probe the cache the redeem may be writing.
+      if (connecting) return { status: 'not_connected', grantedScopes: [], connecting: true }
       const cfg = deps.readConfig()
       if (!cfg) return { status: 'not_configured', grantedScopes: [] }
       const session = deps.sessionAccount()

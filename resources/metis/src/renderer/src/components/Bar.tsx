@@ -528,7 +528,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
               e.preventDefault()
-              props.onSubmit()
+              if (!e.repeat) props.onSubmit() // held Return asks once; its repeat would resend the empty box
             }
           }}
           placeholder={

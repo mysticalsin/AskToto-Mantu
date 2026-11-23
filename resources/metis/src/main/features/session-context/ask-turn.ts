@@ -253,29 +253,31 @@ export function createAskTurns(deps: AskTurnsDeps): AskTurns {
       if (previous) stop(previous, 'cancelled')
       observe({ type: 'begin', id, mode })
       if (!handle) {
-        let ended = false
+        // Registered like a queued turn so cancel(id) can end it: with no entry a cancelled handle-less turn
+        // stayed open and could still publish.
+        const entry: Entry = {
+          id,
+          outputIntent,
+          quietChannel,
+          state: 'running',
+          delivered: false,
+          release: null,
+          settleBegin: () => {}
+        }
+        entries.set(id, entry)
         return Promise.resolve<AskTurn>({
           send(channel, payload) {
-            if (ended) return false
-            if (outputIntent === 'ambient' && (deps.quietAction?.(quietChannel) ?? 'allow') !== 'allow') {
-              ended = true
-              try {
-                deps.streams.get(id)?.abort()
-                deps.streams.delete(id)
-              } catch {
-                // Quiet output still needs to close even if the provider stream is already gone.
-              }
-              deps.send(IPC.streamDone, { id })
-              ledger.settle(id, 'ended')
+            if (entry.state === 'ended') return false
+            if (quietAction(entry) !== 'allow') {
+              endQuietTurn(entry)
               return false
             }
             publish(id, channel, payload)
             if (channel === IPC.streamDone) {
-              ended = true
-              ledger.settle(id, 'delivered')
+              entry.delivered = true
+              finish(entry)
             } else if (channel === IPC.streamError) {
-              ended = true
-              ledger.settle(id, 'ended')
+              finish(entry)
             }
             return true
           }

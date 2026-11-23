@@ -2,7 +2,14 @@ import { describe, expect, it } from 'vitest'
 import type { CalendarEvent, CalendarTodayResult } from '../../../../shared/ipc'
 import type { QuietPolicy } from '../../../../shared/quiet-mode-settings'
 import type { VoiceStateSnapshot } from '../../../../shared/voice/voice-turn'
-import { nextCalendarItem, peekAriaLabel, peekView, type PeekInputs } from './peek-model'
+import {
+  nextCalendarItem,
+  peekAriaLabel,
+  peekClockReading,
+  peekClockRuns,
+  peekView,
+  type PeekInputs
+} from './peek-model'
 
 const NOW = Date.UTC(2026, 9, 24, 12, 0, 0)
 const MIN = 60_000
@@ -212,5 +219,53 @@ describe('peekView (G52)', () => {
     const b = peekView(inputs({ listening: true, quietPolicy: { ...ALLOW, toast: 'drop' } }))
     expect(a.key).toBe(b.key)
     expect(peekView(inputs({ voice: voice('confirming') })).key).not.toBe(a.key)
+  })
+})
+
+describe('peek clock (G52)', () => {
+  it('the clock runs for any upcoming item, not only one inside the soon window', () => {
+    expect(peekClockRuns(calendar(event(150)), NOW)).toBe(true)
+    expect(peekClockRuns(calendar(event(8)), NOW)).toBe(true)
+    expect(peekClockRuns(calendar(event(-10)), NOW)).toBe(true)
+    expect(peekClockRuns(calendar(event(-120)), NOW)).toBe(false)
+    expect(peekClockRuns(calendar(event(13 * 60)), NOW)).toBe(false)
+    expect(peekClockRuns(null, NOW)).toBe(false)
+  })
+
+  it('a clock gated on its own stale reading never reaches the soon window', () => {
+    const cal = calendar(event(120))
+    let reading = NOW
+    for (let wall = NOW; wall <= NOW + 100 * MIN; wall += 30_000) {
+      if (peekClockRuns(cal, reading)) reading = wall
+    }
+    const view = peekView(inputs({ calendar: cal, now: reading }))
+    expect(view.label).toBe('in 20 min')
+    expect(peekAriaLabel(view, reading)).toContain('Next meeting in 20 minutes.')
+  })
+
+  it('only a calendar patch refreshes the clock reading', () => {
+    expect(peekClockReading({ calendar: calendar(event(30)) }, NOW, NOW + 5 * MIN)).toBe(NOW + 5 * MIN)
+    expect(peekClockReading({ calendar: null }, NOW, NOW + 5 * MIN)).toBe(NOW + 5 * MIN)
+    expect(peekClockReading({ quietPolicy: ALLOW }, NOW, NOW + 5 * MIN)).toBe(NOW)
+    expect(peekClockReading({}, NOW, NOW + 5 * MIN)).toBe(NOW)
+  })
+
+  it('a calendar reload refreshes the reading, so a next-day item shows after an idle stretch', () => {
+    const today = calendar(event(-20, 30))
+    const tomorrow = calendar(event(16 * 60))
+    const rollover = NOW + 12 * 60 * MIN
+    const end = NOW + 16 * 60 * MIN - 20 * MIN
+    let reading = NOW
+    let cal = today
+    for (let wall = NOW; wall <= end; wall += 30_000) {
+      if ((wall - NOW) % (5 * MIN) === 0) {
+        cal = wall < rollover ? today : tomorrow
+        reading = peekClockReading({ calendar: cal }, reading, wall)
+      }
+      if (peekClockRuns(cal, reading)) reading = wall
+    }
+    const view = peekView(inputs({ calendar: cal, now: reading }))
+    expect(view.label).toBe('in 20 min')
+    expect(peekAriaLabel(view, reading)).toContain('Next meeting in 20 minutes.')
   })
 })

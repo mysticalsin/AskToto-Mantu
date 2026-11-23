@@ -14,6 +14,7 @@ import { BandSchema, SectorSchema, VELOCITY_LABELS } from '@shared/brain'
 import { visibleProvenantField as visibleField } from '@shared/provenance-dismiss'
 import type { AttentionItem } from '@shared/ipc'
 import { Chip, TextButton } from './ui'
+import { ipcFailure } from '../lib/ipc-failure'
 import { InlineOrb } from './AgentStatus'
 import { MeetingTimeline } from './history/MeetingTimeline'
 import { MergeBanner } from './MergeBanner'
@@ -399,12 +400,8 @@ export function BrainRecordPage({
     if (!newName) return
     setRenameSaving(true)
     setRenameError(null)
-    const r = await window.toto.brainEntityRename(
-      kind,
-      id,
-      newName,
-      isMeaningfulRename(entity.name, newName) && alsoFixAsr
-    )
+    const fixAsr = isMeaningfulRename(entity.name, newName) && alsoFixAsr
+    const r = await window.toto.brainEntityRename(kind, id, newName, fixAsr).catch(ipcFailure)
     setRenameSaving(false)
     if (r.ok) {
       setRenaming(false)
@@ -415,7 +412,7 @@ export function BrainRecordPage({
   }
 
   const saveField = async (field: string, value: unknown): Promise<{ ok: boolean; error?: string }> => {
-    const r = await window.toto.brainEntityUpdateField(kind, id, field, value)
+    const r = await window.toto.brainEntityUpdateField(kind, id, field, value).catch(ipcFailure)
     if (r.ok) await onRefresh()
     else onError(r.error || 'Could not save this field.')
     return r
@@ -425,7 +422,7 @@ export function BrainRecordPage({
     if (!mergeTarget) return
     setMerging(true)
     setMergeError(null)
-    const r = await window.toto.brainEntityMerge(kind, id, mergeTarget.id)
+    const r = await window.toto.brainEntityMerge(kind, id, mergeTarget.id).catch(ipcFailure)
     setMerging(false)
     if (r.ok) {
       const target = mergeTarget

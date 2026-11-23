@@ -142,6 +142,7 @@ import {
   resetProviderHealth,
   unhealthyProviders
 } from './llm/provider-health'
+import { markCliConnected, withParkReason } from './llm/provider-park'
 
 /** Wave 2 — session-scoped last successful failover hop for the one-shot UI chip. Never persisted. */
 let lastFailoverNotice: { from: string; to: string; at: number; reason: string } | null = null
@@ -186,6 +187,7 @@ import {
 import { localModelAllowedByPolicy } from '@shared/model-policy'
 import { ensureLocalRuntimeStarted, prewarmLocal } from './llm/local'
 import { registerWriteupIpc } from './ipc/writeup'
+import { registerDustLoginCancelIpc } from './ipc/dust-login-cancel-ipc'
 import * as fmRuntime from './llm/fm-runtime'
 import { macStallWatchCommand } from './mac-helper'
 import { diagnosticsIdentity, screenOcr } from './features/screen-ocr/host'
@@ -639,7 +641,7 @@ import {
   listEntities as listBrainEntities
 } from './brain/store'
 import { areBrainContextSourcesCurrent, buildBrainContextWithSources } from './brain/context'
-import { createBrainContextDispatch } from './brain/context-dispatch'
+import { contextWaitCapMs, createBrainContextDispatch, raceContextWait } from './brain/context-dispatch'
 import { createBrainContextOwner } from './brain/context-owner'
 import { followUpMemoryContinues, reconcileMemoryAccess } from './memory-partition/memory-access'
 import {
@@ -669,7 +671,7 @@ import {
 import { classifyQuestionType } from '@shared/question-type'
 import { BoundedSet } from './bounded-set'
 import { installEgressGuard } from './net/egress-guard'
-import { buildCrmIngestEvent, meetingFileHash, shouldIngestCrm } from './operator-crm'
+import { buildCrmIngestEvent, meetingFileHash, operatorRetryEvent, shouldIngestCrm } from './operator-crm'
 import { startOperatorOverlayPoll } from './operator-overlay'
 import { activateOperatorLicenseFromIpc } from './operator-license-service'
 import { enrollmentAfterHeartbeat, enrollmentTick } from './operator-enrollment'
@@ -905,11 +907,13 @@ import { credentialLifecycle, disconnectProvider } from './lifecycle/credential-
 import { applySettingsSetGuards } from './settings/settings-set-guards'
 import { redactCredentialSettings } from '@shared/credential-inventory'
 import { abortAllAskStreams, askTiming, boundedAnswerAskId } from './ask-stream-registry'
+import { answerInstantly } from './instant-answer-ask'
 import {
   beginDustDeviceLogin,
   pollDustDeviceLoginOnce,
   listDustWorkspacesForToken,
   completeDustOAuthLogin,
+  cancelDustDeviceLogin,
   refreshDustOAuthSession,
   retireDustOAuthSession
 } from './dust-oauth'
@@ -977,12 +981,14 @@ import {
   requiresUserBaseUrl,
   resolveModelTier,
   applyInteractiveGuardrail,
+  holdTierClass,
+  pinsDustBaseAgent,
   reasoningEffortFor,
   type ProviderId,
   type ProviderDef
 } from '@shared/providers'
 import { askMetrics, planAsk } from './ask-route'
-import { HedgeRace, HEDGE_DELAY_MS, HEDGE_DELAY_SUGGEST_MS, type HedgeLeg } from './llm/hedge'
+import { HedgeRace, HEDGE_DELAY_MS, HEDGE_DELAY_SUGGEST_MS, canHedgePrimary, type HedgeLeg } from './llm/hedge'
 import { ThinkStripper } from './llm/think-strip'
 import { redactSecrets } from '@shared/redact'
 import { isSafeAccelerator } from '@shared/accelerator'
@@ -1568,7 +1574,7 @@ function installInputPowerLifecycleHooks(): boolean {
   return inputSessionLifecycleController.installInputPowerLifecycleHooks(
     (event, callback) => {
       if (event === 'suspend') powerMonitor.on('suspend', callback)
-      else powerMonitor.on('lock-screen', callback)
+      else (powerMonitor as NodeJS.EventEmitter).on(event, callback)
     },
     (ready) => {
       inputPowerLifecycleHooksReady = ready
@@ -2494,7 +2500,7 @@ function publicSettings(): PublicSettings {
     // MQA-004: the honest counterpart to providerReady — which providers actually REJECTED their
     // credentials recently, so the UI can say "your key stopped working" instead of claiming ready.
     unhealthyProviders: unhealthyProviders(),
-    lastFailover: lastFailoverNotice,
+    lastFailover: withParkReason(lastFailoverNotice),
     // Background on-device screen pre-analysis can actually run. Asked of the ENGINE, never recomputed
     // here: the old `s.backgroundScreenContext && localReady` copy missed the macOS OCR engine (Settings
     // said "not running" while it captured every 6s) and could not see a dead foreground watcher at all.
@@ -4751,7 +4757,10 @@ function askVisionForScreenCheck(backend: 'local' | 'api', image: string): Promi
           resolveModelTier(provider, s.providerModels, s.providerModelsThinking, 'base', s.providerModelsDeep) ||
             def.fastModel
         )
-  const model = def.kind === 'cli' ? preManagedModel : resolveManagedModel(s, 'askChat', provider, preManagedModel)
+  const model =
+    def.kind === 'cli'
+      ? preManagedModel
+      : holdTierClass(provider, 'base', preManagedModel, resolveManagedModel(s, 'askChat', provider, preManagedModel))
   return collectVisionStream((handlers) =>
     createStream({
       providerId: provider,
@@ -5193,9 +5202,8 @@ const trackTimer = <T extends ReturnType<typeof setInterval> | ReturnType<typeof
 }
 
 /**
- * Native notification scheduler: fires a system notification ~1 minute before each calendar event.
- * Polls every 30 s; calendar/meeting-alert.ts owns the cache, edge trigger, dedupe and the 5-minute
- * back-off after an unavailable calendar. Gated on the meetingNotifications setting.
+ * Native notification scheduler: a system notification ~1 minute before each calendar event. Polls every 30 s;
+ * calendar/meeting-alert.ts owns the cache, edge trigger, dedupe and back-off, all bound to the auth generation.
  */
 function startMeetingNotifier(): void {
   if (notifTimer) return
@@ -5203,6 +5211,7 @@ function startMeetingNotifier(): void {
     now: Date.now,
     enabled: () => !!getSettings().meetingNotifications && Notification.isSupported(),
     requireAuth,
+    authGeneration: authSessionGeneration,
     denyIfLimited: () => denyIfLimited('graph-calendar'),
     timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
     fetchToday: calendarToday,
@@ -6348,16 +6357,12 @@ function registerIpc(): void {
     return { ok: s.ok, accessDenied: s.accessDenied, incomplete: s.incomplete }
   })
 
-  // Native OAuth sign-in (no CLI, no system Node.js — see main/dust-oauth.ts). `pendingDustLogin` bridges
-  // a successful poll to the workspace-pick step: the access/refresh tokens never cross to the renderer,
-  // so they have to live somewhere in main between "we have tokens" and "the user picked a workspace".
-  // Reset on every dustLoginBegin so a second sign-in attempt can never complete against stale tokens
-  // from an earlier, abandoned attempt.
+  // Native OAuth sign-in (see main/dust-oauth.ts). `pendingDustLogin` bridges a successful poll to the workspace
+  // pick: the tokens never cross to the renderer, so they wait here. Reset on every dustLoginBegin so a second
+  // attempt can never complete against the tokens of an earlier, abandoned one.
   let pendingDustLogin: { accessToken: string; refreshToken: string; region: string } | null = null
-  // The device code stays in MAIN and is never handed to the renderer. Polling a renderer-supplied code
-  // would let a caller complete a login against a code minted out-of-band against the public WorkOS
-  // client id (dust-oauth.ts) — installing someone else's Dust tokens as this user's credential. The
-  // renderer only needs the user code and verification URL to show the consent prompt.
+  // The device code stays in main. Polling a renderer-supplied code would let a caller complete a login against
+  // a code minted out-of-band against the public client id, installing someone else's tokens as this user's.
   let pendingDustDeviceCode: string | null = null
   ipcMain.handle(IPC.dustLoginBegin, async (e) => {
     assertMainWindow(e)
@@ -6365,17 +6370,15 @@ function registerIpc(): void {
     pendingDustLogin = null
     pendingDustDeviceCode = null
     const r = await beginDustDeviceLogin()
-    pendingDustDeviceCode = r.ok && r.deviceCode ? r.deviceCode : null
+    if (r.ok && r.deviceCode) pendingDustDeviceCode = r.deviceCode
     const { deviceCode: _withheld, ...safe } = r
     return safe
   })
   ipcMain.handle(IPC.dustLoginPoll, async (e) => {
     assertMainWindow(e)
-    // Same gate as dustLoginBegin above. Without it the begin-step's check is decorative: this pair is
-    // what actually writes the credential, and pendingDustLogin is set HERE, not by begin. Every mutating
-    // handler in this file gates on requireAuth().
+    // Gated like begin: this pair is what writes the credential, and pendingDustLogin is set here, not by begin.
     if (!requireAuth()) return { status: 'error', error: 'Sign in with your Mantu account first.' }
-    // Main's own code — never one supplied by the caller (see pendingDustDeviceCode above).
+    // Main's own code, never one supplied by the caller (see pendingDustDeviceCode above).
     const deviceCode = pendingDustDeviceCode
     if (!deviceCode) return { status: 'error', error: 'Start the Dust sign-in again.' }
     const r = await pollDustDeviceLoginOnce(deviceCode)
@@ -6387,8 +6390,7 @@ function registerIpc(): void {
   })
   ipcMain.handle(IPC.dustLoginPickWorkspace, async (e, workspaceIdRaw: unknown) => {
     assertMainWindow(e)
-    // This is the step that actually persists the tokens (completeDustOAuthLogin below) — gate it too,
-    // not just the begin step. See the dustLoginPoll comment above.
+    // This step persists the tokens (completeDustOAuthLogin), so it is gated too, not just the begin step.
     if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
     const workspaceId = typeof workspaceIdRaw === 'string' ? workspaceIdRaw : ''
     if (!workspaceId) return { ok: false, error: 'Missing workspace id.' }
@@ -6403,6 +6405,7 @@ function registerIpc(): void {
     })
     return { ok: true }
   })
+  registerDustLoginCancelIpc({ ipcMain, assertMainWindow, cancel: cancelDustDeviceLogin })
 
   // --- CLI providers (Claude Code / Codex / Gemini) ---
   // CLI provider detection/testing/setup (claude-cli, codex-cli).
@@ -6422,12 +6425,7 @@ function registerIpc(): void {
     // Zero-token session probe. A billed testCli turn would treat Claude's weekly cap as "not
     // connected" and auto-send a prompt — Connect must never do that. Weekly-limit is ok: true.
     const r = await connectCliSession(p)
-    if (r.ok) {
-      const s = getSettings()
-      const next: Partial<typeof s> = { cliConnected: { ...s.cliConnected, [p]: true } }
-      if (isCliProviderId(p)) next.lastClickedCli = p
-      setSettings(next)
-    }
+    if (r.ok) markCliConnected(p)
     return r
   })
   // MQA-062: the Settings AI tab calls this on open, the way Settings already live-checks Dust. Gated
@@ -6566,24 +6564,17 @@ function registerIpc(): void {
         attempt: 1
       })
       const batch = await pushQueue.processIds([id], retryOutboundAction)
-      const one = batch.results[0]
-      if (!one || one.skippedConfidential) continue
-      await recordOperatorCrmSend(
-        settings,
-        buildCrmIngestEvent({
-          id,
-          ok: one.ok,
-          deadLetter: one.deadLetter,
-          title,
-          connector: action.kind,
-          meetingFile: action.meetingFile,
-          action: action.action,
-          attempt: one.attempts || 1,
-          latencyMs: Date.now() - started,
-          result: one.result,
-          error: one.error
-        })
-      )
+      const done = operatorRetryEvent({
+        id,
+        title,
+        connector: action.kind,
+        meetingFile: action.meetingFile,
+        action: action.action,
+        latencyMs: Date.now() - started,
+        busy: batch.busy,
+        one: batch.results[0]
+      })
+      if (done) await recordOperatorCrmSend(settings, done)
     }
   }
 
@@ -6764,23 +6755,22 @@ function registerIpc(): void {
     const started = Date.now()
     // G64: classified, confirmed on the owner's card and ActionGuard-approved before anything leaves. The ClickUp /
     // Plane 401 refresh-and-retry lives inside the transport and reuses that one approval.
-    let r: McpPushResult = await mcpCallRuntime().write({
-      target: mcpTargetFor(conn),
-      toolName,
-      args,
-      ownerWebContentsId: e.sender.id,
-      transport: createMcpPushTransport(conn)
-    })
+    const meetingBase = meetingFile ? meetingFile.split(/[/\\]/).pop() || meetingFile : undefined
+    const crmId = outboundActionId({ kind: conn.kind, toolName, meetingFile: meetingBase, payload: args })
+    // The queue's per-action sending mark: the retry tick cannot send this action while the live attempt does.
+    let r: McpPushResult | null = await pushQueue.withSend(crmId, () =>
+      mcpCallRuntime().write({
+        target: mcpTargetFor(conn),
+        toolName,
+        args,
+        ownerWebContentsId: e.sender.id,
+        transport: createMcpPushTransport(conn)
+      })
+    )
+    if (!r) return { ok: false, error: 'This push is already being sent.' }
     auditLog('mcp.push', { connectionId, tool: toolName, ok: r.ok })
     const crmTitle = typeof args.title === 'string' ? args.title : undefined
-    const meetingBase = meetingFile ? meetingFile.split(/[/\\]/).pop() || meetingFile : undefined
     const actionKind = inferPushActionKind(toolName)
-    const crmId = outboundActionId({
-      kind: conn.kind,
-      toolName,
-      meetingFile: meetingBase,
-      payload: args
-    })
     if (shouldIngestCrm(false)) {
       void recordOperatorCrmSend(
         getSettings(),
@@ -7464,10 +7454,8 @@ function registerIpc(): void {
         }
       }
       // Fresh-question boundary (see the state block above): a plain interactive ask outside a live meeting
-      // starts clean unless the user opted into follow-up memory — and even then the memory expires after
-      // ASK_MEMORY_IDLE_MS of inactivity. Pinned/cascaded requests (agentOverride / providerOverride —
-      // Spotlight Ref, follow-up drafting, recap cascades) and mid-meeting asks keep their deliberate
-      // continuity; recap/suggest/summary modes never carried ad-hoc chat history to begin with.
+      // starts clean unless the user opted into follow-up memory (expires after ASK_MEMORY_IDLE_MS idle).
+      // Pinned/cascaded requests and mid-meeting asks keep their continuity; other modes carried no chat history.
       if (
         (req.mode === 'answer' || req.mode === 'vision') &&
         !req.agentOverride &&
@@ -7493,6 +7481,7 @@ function registerIpc(): void {
       // G14: a live-meeting ask takes its turn on the meeting's SessionQueue; `turn.send` drops stale output.
       const turn = await askTurns.begin({ id: req.id, mode: req.mode, handle: contextGate.handle(), ask: req })
       if (!turn) return
+      if (answerInstantly(req, turn, s)) return
       // screenContext is a MAIN-ONLY field (like brainContext): never trust a value the renderer sent. Clear
       // it unconditionally after parse, then set it below strictly from main's own on-device screen cache.
       req.screenContext = undefined
@@ -7510,27 +7499,27 @@ function registerIpc(): void {
           (err) => mainLog.warn('[local] early ensure failed', err instanceof Error ? err.message : String(err))
         )
       }
-      // Receipt Mode: ground a typed answer in the user's own past meetings. Match the brain against the
-      // question (which already carries the live transcript tail via the renderer's withContext) and inject
-      // the relevant, meeting-cited slice per-turn. Answer mode only — never the latency-critical spoken
-      // suggest line or the screen-only vision turn. Best-effort: a brain read must never block an answer.
-      // Excludes fact-check (mode:'answer', kind:'factcheck'): personas.ts strips GROUNDING_RAIL for it
-      // (its contract is a VERDICT-only response), so injecting brainContext here would add citable
-      // material with no citation/anti-fabrication guardrail attached — gate identically to the rail.
+      // Receipt Mode: ground a typed answer in the user's own past meetings. Match the brain against the question
+      // (which already carries the live transcript tail) and inject the relevant, meeting-cited slice per-turn.
+      // Answer mode only, never the latency-critical suggest line or the vision turn. Best-effort: a CLI answer
+      // waits at most contextWaitCapMs. Excludes fact-check: personas.ts strips GROUNDING_RAIL for it (VERDICT-only).
       if (req.mode === 'answer' && req.kind !== 'factcheck') {
-        let owner: BrainContextOwner | undefined
+        let held: BrainContextOwner | undefined
         // The brain proofs are async; a cancel arriving meanwhile must still stop this ask before dispatch.
         const hold = brain.hold()
         try {
-          owner = currentBrainContextOwner(s)
-          const hit = await buildBrainContextWithSources(s, `${req.prompt}\n${req.transcript ?? ''}`)
-          brain.set(
-            !hit.matched || (await areBrainContextSourcesCurrent(s, hit.sourceReferences))
+          const owner = (held = currentBrainContextOwner(s))
+          const cli = !req.providerOverride && pickWorkingCliPrimary({ ...s, allowed: getAllowedProviders() })
+          const proofs = (async () => {
+            const hit = await buildBrainContextWithSources(s, `${req.prompt}\n${req.transcript ?? ''}`)
+            return !hit.matched || (await areBrainContextSourcesCurrent(s, hit.sourceReferences))
               ? createBrainContextEnvelope(owner, hit)
               : unavailableBrainContextEnvelope(owner)
-          )
+          })()
+          const wait = contextWaitCapMs(cli ? 'cli' : '', req.mode) // also when local outranks the CLI: see its doc
+          brain.set((await raceContextWait(proofs, wait)) ?? unavailableBrainContextEnvelope(owner))
         } catch (err) {
-          if (owner) brain.set(unavailableBrainContextEnvelope(owner))
+          if (held) brain.set(unavailableBrainContextEnvelope(held))
           console.warn('[brain] context assembly failed', err)
         }
         if (hold.release()) return
@@ -7543,10 +7532,11 @@ function registerIpc(): void {
       })
       // G46: explicit snapshot and granted documents join the prompt as data; the turn's manifest is recorded (no capture).
       const sent = req.image ? screenObservation.checkSend(req.image) : null
-      await contextGrants?.runtime.prepareTurn(req, manifest.entries(), {
+      const prepared = contextGrants?.runtime.prepareTurn(req, manifest.entries(), {
         redact: s.redactSensitive ? redactSecrets : undefined,
         imageSourceId: sent?.ok ? sent.identity?.sourceId : undefined
       })
+      if (await brain.held(prepared)) return // a cancel or sign-out during the preparation still stops this ask
       // M2-0412: the fleet model policy narrows the org allowlist for ask/chat; CLI providers and 'local'
       // are governed by their own connect/routing toggles and never narrowed.
       const allowed = narrowAllowedForCapability(s, getAllowedProviders(), 'askChat', [...CLI_PROVIDER_IDS, 'local'])
@@ -7555,7 +7545,6 @@ function registerIpc(): void {
       const orgAllowed = getAllowedProviders()
       const route = planAsk({ req, settings: s, allowed, orgAllowed, policy: getActiveModelPolicy(s) })
       if (route.unavailable) return askTurns.fail(req.id, route.unavailable)
-
       // Screen-vision capability. Static per provider, EXCEPT Dust: its ability to read a screenshot depends
       // on the selected agent's underlying model (it uploads the shot as a content fragment), so consult the
       // per-agent capability instead of the static flag. Everything else uses PROVIDERS[p].vision.
@@ -7770,7 +7759,8 @@ function registerIpc(): void {
         // Retries, failovers and hedged legs may start after an account/profile/context boundary changed.
         // Revalidate at every provider dispatch and fail closed by omitting anything no longer current. The
         // file proofs are async, so the attempt re-enters itself (`refreshed`) once they settle.
-        if (!refreshed) return brain.dispatch(race?.gate, () => attempt(provider, attempted, retryCount, race, true))
+        const again = (): void => attempt(provider, attempted, retryCount, race, true)
+        if (!refreshed) return brain.dispatch(race?.gate, again, contextWaitCapMs(PROVIDERS[provider].kind, req.mode))
         const def = PROVIDERS[provider]
         if (allowed && !allowed.includes(provider)) {
           auditLog('provider.blocked', { provider })
@@ -7824,25 +7814,17 @@ function registerIpc(): void {
           model = portalFundedCloudflareModel(tier)
         }
         if (viaOperator && req.image) model = operatorVisionModel(provider, model) ?? model
-        // Guardrail (per Tony): CLI is Sonnet-only, Anthropic base/think are pinned to Haiku/Sonnet — both
-        // regardless of what routeTier or a user's providerModels override picked. Opus stays reachable only
-        // through the Graph pipeline (brain/ingest.ts, graphify.ts), which never calls this function.
+        // Guardrail (per Tony): base is the fastest model, think and deep one tier up, never Opus here. The fleet
+        // policy picks the model but the tier class holds (holdTierClass); Operator-funded asks keep the policy pick.
         model = applyInteractiveGuardrail(provider, tier, model)
-        // M2-0412: once the guardrail's own hard pins are applied, let the fleet policy pin the final
-        // model for a provider it governs (cloud API providers only — CLI kind and 'local' pass through
-        // unchanged, see narrowAllowedForCapability above for why).
         if (def.kind !== 'cli' && provider !== 'local') {
-          model = resolveManagedModel(s, 'askChat', provider, model)
+          model = holdTierClass(provider, tier, model, resolveManagedModel(s, 'askChat', provider, model), viaOperator)
         }
         // Dust interactive speed pin: think/deep Dust AGENTS run server-side orchestration before their
         // first token (measured 6.6-28.3s TTFT vs ~2.6s for the base agent) — unusable mid-conversation.
-        // Interactive asks (chat/vision/suggest) always use the base agent; recaps, summaries, background
+        // Suggest/vision and base-tier chat use the base agent; think/deep chat, recaps, summaries, background
         // jobs, and explicit agentOverride (Spotlight Ref) keep the think/deep agents where depth > speed.
-        if (
-          provider === 'dust' &&
-          !req.agentOverride &&
-          (req.mode === 'answer' || req.mode === 'vision' || req.mode === 'suggest')
-        ) {
+        if (provider === 'dust' && pinsDustBaseAgent({ mode: req.mode, tier, agentOverride: req.agentOverride })) {
           model = (s.providerModels['dust'] || '').trim() || model
         }
         // Where this attempt will actually send the request: the user's endpoint for the providers that
@@ -8381,19 +8363,18 @@ function registerIpc(): void {
         // in-scope local suggest. Without a race, the local leg's own terminals run un-suppressed, so the
         // "Nothing was sent to a cloud provider" message is actually delivered rather than markDead-swallowed.
         primary !== 'local' &&
+        canHedgePrimary(primary) &&
         route.tier === 'base' &&
         (req.mode === 'answer' || req.mode === 'vision' || req.mode === 'suggest') &&
         allowCrossProviderFailover(req)
       if (hedgeEligible) {
         const race = new HedgeRace()
-        // TRUE RACE (Tony's call): ANY cloud/CLI provider — Cloudflare or otherwise — and the on-device
-        // model start TOGETHER and
-        // the fastest answer wins. HEDGE_DELAY_MS exists to stop a merely-slow PAID primary being billed
-        // twice for one ask, but an on-device backup has no per-request cost and no quota, so that head
-        // start would be pure latency whenever the cloud turns out to be the slower of the two. Quality is
-        // preserved because HedgeRace declares the winner on FIRST TOKEN, not on start order — a healthy
-        // cloud provider that answers faster still wins and still serves its answer; local only takes the
-        // ask when it genuinely gets there first, which is the cloud-is-slow / cloud-is-down case.
+        // TRUE RACE (Tony's call): ANY cloud provider (never a CLI one, see canHedgePrimary) and the on-device
+        // model start TOGETHER and the fastest answer wins. HEDGE_DELAY_MS exists to stop a merely-slow PAID
+        // primary being billed twice for one ask, but an on-device backup has no per-request cost or quota, so
+        // that head start would be pure latency whenever the cloud is the slower of the two. Quality is kept
+        // because HedgeRace declares the winner on FIRST TOKEN, not on start order: a healthy cloud provider
+        // that answers faster still wins; local only takes the ask when it genuinely gets there first.
         // This early pick decides the DELAY only: startHedgeLeg re-picks the provider at fire time against
         // the live primaryChain, so a primary that fails over in the meantime is still excluded correctly.
         const hedgeDelayMs =

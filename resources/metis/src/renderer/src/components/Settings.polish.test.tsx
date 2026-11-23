@@ -421,10 +421,6 @@ describe('restored disclosures (review fixes)', () => {
     for (const p of Object.values(PROVIDERS)) expect(p.blurb.includes('\u2014')).toBe(false)
   })
 
-  it('Local AI keeps saying Cloudflare and API keys stay primary', () => {
-    expect(ai).toContain('Cloudflare and your API keys stay primary.')
-  })
-
   it('the chrome picker note region is always mounted', () => {
     const html = renderToStaticMarkup(
       <OverlayChromePicker value="hide" placement="top-center" locked={false} onChange={() => {}} />

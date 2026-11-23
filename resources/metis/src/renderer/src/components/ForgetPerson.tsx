@@ -2,13 +2,15 @@ import { useState } from 'react'
 import { UserX } from 'lucide-react'
 import { TextButton } from './ui'
 
-type Stage = 'idle' | 'confirm' | 'working' | 'done'
+type Stage = 'idle' | 'confirm' | 'working' | 'partial' | 'done'
 
 /**
  * "Forget this person": a data-subject erasure. Two steps (ask, then confirm in words), because it cannot be undone.
  * The wording says exactly what goes and what stays: the person disappears from every record, quote, promise and
  * correction the brain derived, and a hashed note keeps them from being added again; the saved transcripts are the
  * user's own and stay until a meeting is deleted.
+ * A partial result (main kept the entity so the erasure can be run again) is not final: the dialog stays with a Try
+ * again button.
  */
 export function ForgetPerson({
   id,
@@ -18,6 +20,7 @@ export function ForgetPerson({
 }: {
   id: string
   name: string
+  /** The caller reports its own refresh failures and must not reject: erase() swallows a rejection. */
   onDone: () => Promise<void>
   onError: (msg: string | null) => void
 }): JSX.Element {
@@ -27,26 +30,33 @@ export function ForgetPerson({
   const erase = async (): Promise<void> => {
     setStage('working')
     onError(null)
+    let r: Awaited<ReturnType<typeof window.toto.brainForgetPerson>>
     try {
-      const r = await window.toto.brainForgetPerson(id)
-      if (!r.ok) {
-        onError(r.error)
-        setStage('confirm')
-        return
-      }
-      const items = r.found ? r.counts.items + r.counts.entities : 0
-      setSummary(
-        !r.found
-          ? 'Nothing to forget: this person is already gone.'
-          : r.complete
-            ? `Forgotten. ${items} ${items === 1 ? 'item' : 'items'} removed from the brain.`
-            : 'Part of the erasure could not finish. Nothing else was lost; try again.'
-      )
-      setStage('done')
-      await onDone()
+      r = await window.toto.brainForgetPerson(id)
     } catch {
       onError('Could not forget this person.')
       setStage('confirm')
+      return
+    }
+    if (!r.ok) {
+      onError(r.error)
+      setStage('confirm')
+      return
+    }
+    const items = r.found ? r.counts.items + r.counts.entities : 0
+    setSummary(
+      !r.found
+        ? 'Nothing to forget: this person is already gone.'
+        : r.complete
+          ? `Forgotten. ${items} ${items === 1 ? 'item' : 'items'} removed from the brain.`
+          : 'Part of the erasure could not finish. Nothing else was lost; try again.'
+    )
+    const partial = r.found && !r.complete
+    setStage(partial ? 'partial' : 'done')
+    try {
+      await onDone()
+    } catch {
+      // The erasure result stands whatever the refresh does; the refresh reports its own failure.
     }
   }
 
@@ -75,9 +85,14 @@ export function ForgetPerson({
         call analysis and recruiting notes, and from your saved corrections. Métis will not add them again. Your saved
         transcripts are not changed. This cannot be undone.
       </p>
+      {stage === 'partial' && (
+        <p role="status" className="text-[12px] text-[color:var(--color-ink-3)]">
+          {summary}
+        </p>
+      )}
       <div className="flex items-center gap-1">
         <TextButton icon={UserX} onClick={() => void erase()} disabled={stage === 'working'}>
-          {stage === 'working' ? 'Forgetting…' : 'Forget permanently'}
+          {stage === 'working' ? 'Forgetting…' : stage === 'partial' ? 'Try again' : 'Forget permanently'}
         </TextButton>
         <TextButton onClick={() => setStage('idle')} disabled={stage === 'working'}>
           Cancel

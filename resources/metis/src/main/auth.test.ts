@@ -1056,6 +1056,86 @@ describe('speech auth lease (auth module authority)', () => {
     }
   })
 
+  it('Cancel and start over ends an abandoned browser sign-in: server closed, latch free, no backoff, next attempt runs', async () => {
+    configureTenant()
+    const auth = await prepareAuth()
+    const { cancelSignIn } = await import('./auth-sign-in-attempt')
+    const { shell } = await import('electron')
+    const logger = await import('./logger')
+    const audit = vi.spyOn(logger, 'auditLog').mockImplementation(() => {})
+    const requireFixture = createRequire(import.meta.url)
+    const msal = requireFixture('@azure/msal-node') as typeof import('@azure/msal-node')
+    const http = requireFixture('node:http') as typeof import('node:http')
+    const ownedServers = new Set<import('node:http').Server>()
+    const originalListen = http.Server.prototype.listen
+    const listen = vi.spyOn(http.Server.prototype, 'listen').mockImplementation(function (
+      this: import('node:http').Server,
+      ...args: Parameters<typeof originalListen>
+    ) {
+      ownedServers.add(this)
+      return Reflect.apply(originalListen, this, args) as ReturnType<typeof originalListen>
+    })
+    vi.spyOn(msal.CryptoProvider.prototype, 'generatePkceCodes').mockResolvedValue({
+      verifier: 'verifier',
+      challenge: 'challenge'
+    })
+    let callbackUrl = ''
+    let state = ''
+    const authorize = vi
+      .spyOn(msal.PublicClientApplication.prototype, 'getAuthCodeUrl')
+      .mockImplementation(async (options) => {
+        callbackUrl = options.redirectUri || ''
+        state = options.state || ''
+        return 'https://login.example.test/authorize'
+      })
+    vi.spyOn(msal.PublicClientApplication.prototype, 'acquireTokenByCode').mockResolvedValue({
+      account: { username: 'user@example.com', name: 'Fixture' },
+      idTokenClaims: { tid: TENANT_GUID }
+    } as Awaited<ReturnType<typeof msal.PublicClientApplication.prototype.acquireTokenByCode>>)
+    let opened!: () => void
+    const browserOpened = new Promise<void>((resolve) => {
+      opened = resolve
+    })
+    // The abandoned tab: the browser opens and nothing ever calls the loopback back.
+    const browser = vi.spyOn(shell, 'openExternal').mockImplementation(async () => opened())
+    try {
+      const abandoned = auth.signIn()
+      await browserOpened
+      expect(await auth.signIn()).toEqual({ ok: false, configured: true, error: 'A sign-in is already in progress.' })
+      cancelSignIn()
+      for (let i = 0; i < 2; i += 1) await new Promise<void>((resolve) => setImmediate(resolve))
+      expect(await Promise.race([abandoned, Promise.resolve('still waiting')])).toEqual({
+        ok: false,
+        configured: true,
+        error: 'Sign-in was cancelled.'
+      })
+      expect([...ownedServers].every((server) => !server.listening)).toBe(true)
+      expect(auth.signInBackoffRemainingMs()).toBe(0)
+      expect(audit.mock.calls.filter(([event]) => event === 'auth.signin_failed')).toEqual([])
+      // Start over: the next attempt reaches the browser and finishes.
+      browser.mockImplementation(async () => {
+        const response = await fetch(`${callbackUrl}/?code=auth-code&state=${state}`)
+        await response.text()
+      })
+      expect(await auth.signIn()).toMatchObject({ ok: true, configured: true, email: 'user@example.com' })
+      expect(authorize).toHaveBeenCalledTimes(2)
+      expect(listen).toHaveBeenCalledTimes(2)
+    } finally {
+      cancelSignIn()
+      auth.signOut()
+      await Promise.all(
+        [...ownedServers].map(
+          (server) =>
+            new Promise<void>((resolveClose) => {
+              server.close(() => resolveClose())
+              server.closeAllConnections()
+            })
+        )
+      )
+      listen.mockRestore()
+    }
+  })
+
   it('retires the old owner when actual sign-in replaces the in-memory session', async () => {
     configureTenant()
     await writeSessionFile()

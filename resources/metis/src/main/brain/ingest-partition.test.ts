@@ -8,7 +8,7 @@ import { configureMemoryPartitions, resetMemoryAccessForTests } from '../memory-
 import { createMemoryPartitions, type MemoryIdentity } from '../memory-partition/memory-partitions'
 import { readModuleSource } from '../../test-helpers/module-source'
 import { enqueueJobs, isJobAdmissionOpen, jobPartition, runJobInPartition, type JobHooks } from './ingest-job-hooks'
-import { readPerson, writePerson } from './store'
+import { purgeBrain, readPerson, writePerson } from './store'
 
 vi.mock('electron')
 
@@ -111,6 +111,27 @@ describe('G19: brain jobs are fenced to the partition they started under', () =>
       })
     ).rejects.toMatchObject({ name: 'MemoryClosedError', status: 'stale' })
     expect(readPerson(s, 'tom-becker')).toBeNull()
+  })
+
+  it('a job pinned before the store was purged never writes into what replaces it', async () => {
+    const job: JobHooks = {}
+    enqueueJobs([], [job])
+    let purged = false
+    await expect(
+      runJobInPartition(job, async () => {
+        await writePerson(s, 'maria-silva', person('Before'))
+        // History delete all while the job is mid-flight: no lock, no fence, the store is simply gone.
+        purged = purgeBrain(s, { mode: 'erase' }).ok
+        await writePerson(s, 'tom-becker', person('After'))
+      })
+    ).rejects.toMatchObject({ name: 'MemoryClosedError', status: 'stale' })
+    expect(purged).toBe(true)
+    expect(brainRoots()).toEqual([])
+    // Work pinned after the purge writes into the fresh store.
+    const next: JobHooks = {}
+    enqueueJobs([], [next])
+    await runJobInPartition(next, () => writePerson(s, 'tom-becker', person('Fresh')))
+    expect(readPerson(s, 'tom-becker')?.name).toBe('Fresh')
   })
 
   it('both ways a job enters the ingest queue stamp it, and its writes run under that stamp', () => {

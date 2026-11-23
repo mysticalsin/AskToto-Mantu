@@ -22,6 +22,7 @@ import { getSettings, setSettings } from './store'
 import { asrModelRoot, isHighTierAsrModelReady } from './asr-model-download'
 import { ensureWhisperFloorAssets, resolveWhisperModelsRoot } from './asr-bundled-ensure'
 import { assertLegacyRuntimeClosure } from './features/components/speech-pack/package-runtime-state'
+import { isSilentChunk } from './silence-gate'
 
 /** resources/models — or userData/asr-models when the floor was fetched after install. */
 function modelsDir(): Promise<string> {
@@ -500,6 +501,8 @@ export async function whisperImportTranscribe(
   language: string,
   probe?: LanguageProbe
 ): Promise<string> {
+  // An all-quiet chunk has nothing to decode: skip the host round trip and the language follow for it.
+  if (isSilentChunk(samples)) return ''
   await assertLegacyRuntimeClosure('asr')
   await ensureWhisperFloorAssets()
   applyInitLanguage(language)

@@ -93,9 +93,14 @@ const flush = async (): Promise<void> => {
   for (let i = 0; i < 30; i++) await Promise.resolve()
 }
 
-async function begin(options: Parameters<typeof setup>[0]) {
+async function begin(options: Parameters<typeof setup>[0], afterStart?: () => void) {
   const { onNotice, render } = setup(options)
-  const allowed = render().authorizeSettingsStart(settings, true)
+  const allowed = (render().authorizeSettingsStart as (...args: unknown[]) => boolean)(
+    settings,
+    true,
+    undefined,
+    afterStart
+  )
   await flush()
   return { allowed, onNotice, flow: render() }
 }
@@ -205,3 +210,19 @@ function render2(_flow: unknown): { deferredStart: unknown } {
   host.beginRender()
   return useCloudSpeechConsent({ current: settings }, () => {})
 }
+
+describe("start flow: the caller's continuation follows the start", () => {
+  it('the consent request carries it to the accepted start', async () => {
+    const afterStart = vi.fn()
+    const { flow } = await begin({ capability: readyCapability, snapshot: backup('ready') }, afterStart)
+    expect(flow.request).not.toBeNull()
+    const accepted = flow.accept() as { afterStart?: () => void } | null
+    expect(accepted?.afterStart).toBe(afterStart)
+  })
+
+  it('a deferred on-device start carries it too', async () => {
+    const afterStart = vi.fn()
+    const { flow } = await begin({ capability: readyCapability, snapshot: backup('ready'), online: false }, afterStart)
+    expect((flow.deferredStart as { afterStart?: unknown } | null)?.afterStart).toBe(afterStart)
+  })
+})

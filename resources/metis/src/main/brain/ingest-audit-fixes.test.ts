@@ -489,50 +489,6 @@ describe('brain ingest — audited fixes', () => {
     expect(okCount()).toBe(4)
   })
 
-  it('MQA-048: runs one extraction at a time when the on-device model is serving them', async () => {
-    for (const name of ['a.md', 'b.md', 'c.md', 'd.md']) writeMeeting(name)
-    allowProviders(['local']) // no cloud candidate: the sidecar is what indexes this profile
-    createStreamMock.mockImplementation(holdStream)
-
-    expect(await startBackfill()).toEqual({ queued: 4 })
-    // Three concurrent summary-mode requests all pin id_slot 1 — they cannot run in parallel, they only
-    // take the slot the live meeting needs. The first extraction starts only after its gateway read settles,
-    // so wait for it, then give a second one time to (wrongly) start alongside it.
-    await vi.waitFor(() => expect(held).toHaveLength(1), { timeout: 10_000 })
-    await settle()
-    expect(held).toHaveLength(1)
-
-    for (let i = 0; i < 4; i++) {
-      await vi.waitFor(() => expect(held).toHaveLength(1), { timeout: 10_000 })
-      releaseHeld()
-    }
-    await waitForIdle()
-    expect(okCount()).toBe(4)
-    expect(createStreamMock).toHaveBeenCalledTimes(4)
-  })
-
-  it('MQA-048: background extraction yields the sidecar to a live local stream, and resumes after it', async () => {
-    writeMeeting('during-a-meeting.md')
-    allowProviders(['local'])
-    createStreamMock.mockImplementation(holdStream)
-    activeStreamsMock.mockReturnValue(1) // a live suggest/summary is attached right now
-
-    expect(await startBackfill()).toEqual({ queued: 1 })
-    await settle()
-    expect(held).toHaveLength(0)
-    expect(createStreamMock).not.toHaveBeenCalled()
-    // Parked, not dropped: the batch still owns the queue and still reports itself as running.
-    expect(brainBackfillProgress()).toMatchObject({ total: 1, done: 0, running: true })
-
-    activeStreamsMock.mockReturnValue(0) // the meeting's own stream finished
-    reconcileMeetingsInBackground() // the 60s tick is the wake-up (same path as the MQA-023 stall)
-
-    await vi.waitFor(() => expect(held).toHaveLength(1), { timeout: 10_000 })
-    releaseHeld()
-    await waitForIdle()
-    expect(okCount()).toBe(1)
-  })
-
   // ── MQA-047 ────────────────────────────────────────────────────────────────
   // Fixed in this session's MQA-023 change (hasJobsInFlight + the re-pump in requestBackfill /
   // reconcileMeetingsInBackground). Locked here from the angle MQA-047's own title names: the progress

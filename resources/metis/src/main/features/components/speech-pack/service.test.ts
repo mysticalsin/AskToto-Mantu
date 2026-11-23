@@ -145,7 +145,7 @@ describe('explicit speech-pack service boundary', () => {
       })
     })
     const snapshot = await service.snapshot()
-    expect(snapshot.optionalComponents?.map((row) => row.id)).toEqual(['local-llm', 'whisper', 'parakeet'])
+    expect(snapshot.optionalComponents?.map((row) => row.id)).toEqual(['whisper', 'parakeet'])
     for (const row of snapshot.optionalComponents ?? []) {
       // A 1.9.x install keeps its bundled models: nothing to download, nothing blocked.
       expect(row).toMatchObject({ presence: 'bundled', blockedBy: null, installable: false, privacy: 'on-device' })
@@ -153,13 +153,12 @@ describe('explicit speech-pack service boundary', () => {
     }
   })
 
-  it('reports the local model and a failed speech row as distinct, removable-aware facts (G87)', async () => {
+  it('never lists a downloaded local model, and a failed speech row stays removable-aware (G87)', async () => {
     const { service } = setup({
       localModelFacts: () => ({ downloaded: true, source: 'download', reason: null, runtimeState: 'unavailable' })
     })
     const snapshot = await service.snapshot()
-    const local = snapshot.optionalComponents?.find((row) => row.id === 'local-llm')
-    expect(local).toMatchObject({ presence: 'installed', removable: true, failure: 'startup-failed' })
+    expect(snapshot.optionalComponents?.find((row) => row.id === 'local-llm')).toBeUndefined()
     expect(snapshot.optionalComponents?.find((row) => row.id === 'whisper')).toMatchObject({
       removable: false,
       failure: null
@@ -172,8 +171,8 @@ describe('explicit speech-pack service boundary', () => {
         throw new Error('registry unreadable')
       }
     })
-    const local = (await service.snapshot()).optionalComponents?.find((row) => row.id === 'local-llm')
-    expect(local).toMatchObject({ presence: 'absent', removable: false })
+    const optional = (await service.snapshot()).optionalComponents
+    expect(optional?.map((row) => row.id)).toEqual(['whisper', 'parakeet'])
   })
 
   it('offloads a speech component through the engine, but not while an install owns it (G87)', async () => {
@@ -182,6 +181,32 @@ describe('explicit speech-pack service boundary', () => {
     expect(engine.evict).toHaveBeenCalledWith(WHISPER_BASE_Q8.id)
     expect((await install(service)).ok).toBe(true)
     expect(await service.evictSpeechComponent(WHISPER_BASE_Q8.id)).toEqual({ ok: false, reason: 'busy' })
+  })
+
+  it.each([
+    'install',
+    'repair'
+  ] as const)('releases the lease and answers busy when the engine declines a %s, instead of staying busy until restart', async (action) => {
+    const { service, engine, update } = setup()
+    // The engine believes the pack is in place while the resolver finds nothing on disk (deleted outside the app).
+    if (action === 'install') update(WHISPER_BASE_Q8.id, { status: 'ready' })
+    // A declined enqueue changes no state and creates no job, as in the real engine.
+    vi.mocked(engine.enqueue).mockImplementationOnce(() => undefined)
+    vi.mocked(engine.repair).mockImplementationOnce(() => undefined)
+    await expect(install(service, WHISPER_BASE_Q8, action)).resolves.toEqual({ ok: false, reason: 'busy' })
+    expect((await service.snapshot()).progress?.state).not.toBe('queued')
+    await expect(service.evictSpeechComponent(WHISPER_BASE_Q8.id)).resolves.toEqual({ ok: true, bytesFreed: 7 })
+    await expect(install(service, WHISPER_BASE_Q8, action)).resolves.toEqual({ ok: true })
+    expect(vi.mocked(action === 'install' ? engine.enqueue : engine.repair)).toHaveBeenCalledTimes(2)
+  })
+
+  it('admits an install the idle engine starts at once, when its state is already downloading on return', async () => {
+    const { service, engine, update } = setup()
+    vi.mocked(engine.enqueue).mockImplementationOnce((ids) => {
+      for (const id of ids) update(id, { status: 'downloading', bytesDone: 0, bytesTotal: 1 })
+    })
+    await expect(install(service, WHISPER_BASE_Q8)).resolves.toEqual({ ok: true })
+    await expect(service.evictSpeechComponent(WHISPER_BASE_Q8.id)).resolves.toEqual({ ok: false, reason: 'busy' })
   })
 
   it('reports every optional component absent and blocked on a lean package, and never as installable (G11)', async () => {
@@ -203,7 +228,7 @@ describe('explicit speech-pack service boundary', () => {
       })
     })
     const snapshot = await service.snapshot()
-    expect(snapshot.optionalComponents).toHaveLength(3)
+    expect(snapshot.optionalComponents).toHaveLength(2)
     for (const row of snapshot.optionalComponents ?? []) {
       expect(row).toMatchObject({ presence: 'absent', installable: false })
       // Only the package-carried Parakeet runtime can be unblocked on lean (LS-2); the others stay closed.

@@ -102,13 +102,7 @@ import { SETTINGS_SHEET_FRAME_CLASS } from '../../ui/PanelLoading'
 
 // Kept importable from here: its focused tests and callers predate the move to features/settings.
 export { pickReadyProvider, screenRecordingJustGranted }
-export {
-  AppleEngineNotice,
-  LocalAiSection,
-  asrImportModelDescription,
-  detectHint,
-  WhisperQualityRow
-} from './AiSection'
+export { asrImportModelDescription, detectHint, WhisperQualityRow } from './AiSection'
 export {
   CoreAsrAssetsRow,
   OFFICIAL_METIS_INSTALLER_URL,
@@ -193,7 +187,6 @@ const TABS: {
       'dust',
       'claude code',
       'codex',
-      'local ai',
       'thinking mode',
       'model',
       'other providers',
@@ -216,11 +209,8 @@ const TABS: {
       'connect',
       'cloudflare account id',
       'cf ai gateway id',
-      'routing mode',
-      'routing',
-      'local',
-      'api',
-      'auto'
+      'speaker identification',
+      'api'
     ]
   },
   {
@@ -282,7 +272,6 @@ const TABS: {
       'brain consolidation',
       'batch index (1–2× / day)',
       'extra batch extracts between slots',
-      'prefer on-device model for consolidation',
       '06:00',
       '12:00',
       '18:00',

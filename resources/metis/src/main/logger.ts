@@ -267,6 +267,7 @@ export type AuditEvent =
   | 'note.saved'
   | 'answer.feedback'
   | 'provider.request'
+  | 'ask.instant'
   | 'provider.failed'
   | 'provider.retry'
   | 'provider.failover'

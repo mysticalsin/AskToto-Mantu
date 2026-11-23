@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { readModuleSource } from '../test-helpers/module-source'
 import { canShowConnected, cliSetupChip, nextCliSetupStep } from './cli-setup-status'
 
 describe('cli setup status machine — Installing → Waiting for login → Connected', () => {
@@ -130,12 +131,12 @@ describe('CLI setup never stores tokens in the Operator vault', () => {
     const settingsShell = readFileSync(join(__dirname, '../renderer/src/features/settings/SettingsRoot.tsx'), 'utf8')
     const cardStart = settings.indexOf('function CliIntegration(')
     expect(cardStart).toBeGreaterThan(-1)
-    const card = settings.slice(cardStart)
+    // The card's connect flows moved to cli-card-flow; the same checks run over both.
+    const flow = readModuleSource(__dirname, '../renderer/src/features/settings/cli-card-flow').text
+    const card = `${settings.slice(cardStart)}\n${flow}`
     const stripped = `${walk}\n${card}`.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
     expect(stripped).not.toMatch(/operatorVault|writeSecret|mcpSecrets|safeStorage\.encrypt/)
-    expect(walk.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')).not.toMatch(
-      /token|apiKey|vault/
-    )
+    expect(walk.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')).not.toMatch(/token|apiKey|vault/)
     expect(card).toMatch(/canShowConnected/)
     expect(card).toMatch(/data-cli-setup-chip/)
     expect(card).toMatch(/Set up automatically/)

@@ -4,6 +4,7 @@ import { areBrainContextRecordsCurrent, areBrainContextSourcesCurrent } from './
 import { createBrainContextEnvelope, unavailableBrainContextEnvelope } from './context-envelope'
 import type { BrainContextOwner } from './context-envelope'
 import { createBrainContextDispatch, holdForCancel } from './context-dispatch'
+import { abortAllAskStreams } from '../ask-stream-registry'
 
 vi.mock('electron')
 vi.mock('./context', async (importOriginal) => ({
@@ -191,6 +192,44 @@ describe('holdForCancel', () => {
     expect(hold.release()).toBe(true)
     const quiet = holdForCancel(streams, 'ask-2')
     expect(quiet.release()).toBe(false)
+    expect(streams.size).toBe(0)
+  })
+})
+
+describe('held pre-dispatch step', () => {
+  it('reports a cancel that arrives while the step is awaited, and leaves no entry behind', async () => {
+    const { streams, dispatch } = setup()
+    const step = deferred<void>()
+    const held = dispatch.held(step.promise)
+    expect(streams.has('ask-1')).toBe(true)
+    // What askCancel does through askTiming.cancel: abort the registered handle, then drop it.
+    streams.get('ask-1')?.abort()
+    streams.delete('ask-1')
+    step.resolve()
+    expect(await held).toBe(true)
+    expect(streams.size).toBe(0)
+  })
+
+  it('reports a session boundary that aborted every stream while the step was awaited', async () => {
+    const { streams, dispatch } = setup()
+    const step = deferred<void>()
+    const held = dispatch.held(step.promise)
+    expect(streams.has('ask-1')).toBe(true)
+    abortAllAskStreams(streams)
+    step.resolve()
+    expect(await held).toBe(true)
+    expect(streams.size).toBe(0)
+  })
+
+  it('releases quietly when nothing cancelled, and releases when the step rejects', async () => {
+    const { streams, dispatch } = setup()
+    expect(await dispatch.held(undefined)).toBe(false)
+    expect(streams.size).toBe(0)
+    const step = deferred<void>()
+    const held = dispatch.held(step.promise)
+    expect(streams.has('ask-1')).toBe(true)
+    step.reject(new Error('prepare failed'))
+    await expect(held).rejects.toThrow('prepare failed')
     expect(streams.size).toBe(0)
   })
 })

@@ -144,6 +144,34 @@ A reviewer never approves work it wrote. A different model's agreement is not en
 - Apple public signing/notarization is out of scope for the 2.0 program.
 - Meeting content is private user data: never paste transcripts into issues, PRs, logs or prompts.
 
+## 7. Code factory procedure (mandatory, Tony 2026-11-05)
+
+Every change moves through these stations in order. A failed station sends the work back; nothing skips ahead.
+This section adds stations and evidence on top of sections 3 to 6. It does not relax them: D-28, the branch,
+PR, merge and identity rules of section 4, and the relay baton still apply as written.
+
+`branch → ticket → fail-first → tests → gates → review → push → PR → staging → promote`
+
+(A draft push to get a CI run belongs to fail-first, tests and gates; the push station is the final, verified one.)
+
+| Station | Must be true | Keep as evidence |
+|---|---|---|
+| branch | A branch named per section 4 (`m2/M2-XXXX-slug` or `fix/<slug>`), cut from `main`, with no unrelated changes | base commit |
+| ticket | The ticket exists in the program tracker (section 4) before any code; UI work also has a design note under `docs/design/` that follows `DESIGN.md` | ticket id |
+| fail-first | The new tests are written before the code and fail without it (section 4, "Tests first"): commit the tests alone and run them where the tests station runs. No behavior change (docs, config, pure refactor): record N/A with the reason | failing run, or N/A and why |
+| tests | New and affected suites pass where section 3 allows them to run: GitHub Actions by default, or `_relay/goal-loop/isolate.sh` only inside the 2.12 goal loop | run link or wrapper output |
+| gates | Typecheck, `npm run lint:changed`, `npm run format:changed` and the `*.contract.test.ts` suites pass in the same place as the tests. Outside CI and the 2.12 loop, only `npx tsc --noEmit -p <tsconfig>` runs locally | exact gate lines |
+| review | A reviewer that did not write the change reads the diff, not the author's notes (section 5). Blocking means correctness, security, privacy or data loss; blocking findings are fixed and re-reviewed | findings and resolution |
+| push | The remote branch is read back and its file contents and modes match what was tested | remote head |
+| PR | One ticket per PR, targeting `main`, from the PR template, kept in draft until the Opus validation is recorded (section 4) | PR link |
+| staging | A green, validated draft PR. Staging never means merging or deploying: no agent merges to `dev` or any integration branch, or deploys from one, with or without approval | PR state |
+| promote | The merge follows section 4 (Opus orchestrator, merge-queue order) and only after Tony's recorded approval | merge commit |
+
+Pushing the branch to get a CI run is part of the fail-first, tests and gates stations, not a skip ahead: when
+tests can only run in CI, push the draft branch and use that run as their evidence. The push station is the final
+push of the reviewed head, read back from the remote. Record progress and blockers in `_relay/HANDOFF.md`
+under the relay baton rules below.
+
 ## Relay Baton — shift handoff (MANDATORY)
 
 This project uses the internal relay baton as shared memory between AI tools (Claude Code, Codex, Cursor, Antigravity, Xcode). Treat every session as a shift:

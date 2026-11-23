@@ -193,6 +193,10 @@ export function createAutoBackup(ports: AutoBackupPorts) {
 
   const onProgress = (progress: SpeechPackProgress): void => {
     if (stopped || progress.componentId !== ports.componentId || !inFlight) return
+    // Turned off while the transfer still runs: progress that lands before the cancel must not overwrite 'off'.
+    // The terminal events below still clear inFlight, and a ready after a turn-off already maps to 'off'.
+    if (state?.userDisabled && progress.state !== 'ready' && progress.state !== 'paused' && progress.state !== 'error')
+      return
     if (progress.state === 'downloading') {
       // The engine's first event is its own zero; the second reports the bytes already on disk, so it is the resume point.
       downloadEvents += 1

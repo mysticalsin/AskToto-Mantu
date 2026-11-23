@@ -58,6 +58,11 @@ import {
   whisperImportTranscribe
 } from './whisper-import'
 
+/** A chunk with speech-level energy: an all-zero one is skipped before it reaches the child. */
+function speechChunk(): Float32Array {
+  return new Float32Array(16).fill(0.1)
+}
+
 /** Waits for the fake child's postMessage spy to have recorded a request of the given type, and returns
  *  it — transcribeRemote() posts synchronously once whisperImportTranscribe's two no-op probe awaits
  *  (probeLanguage/reprobeForSwitch, both immediate no-ops with no probe supplied) have flushed, which
@@ -417,7 +422,7 @@ describe('whisper-import utilityProcess RPC (MQA-234: transformers isolated into
   })
 
   it("rejects with the child's reported message when it answers a transcribe request with an error", async () => {
-    const pending = whisperImportTranscribe(new Float32Array(16), 'auto')
+    const pending = whisperImportTranscribe(speechChunk(), 'auto')
     const req = await waitForRequest(child, 'transcribe')
 
     child.emit('message', {
@@ -429,8 +434,29 @@ describe('whisper-import utilityProcess RPC (MQA-234: transformers isolated into
     await expect(pending).rejects.toThrow(/Check your connection/)
   })
 
+  it('resolves an all-silent chunk with empty text and never sends it to the child', async () => {
+    const outcome = whisperImportTranscribe(new Float32Array(16_000), 'auto')
+    outcome.catch(() => undefined) // a pending request is rejected by the afterEach host stop
+    const settled = await Promise.race([
+      outcome,
+      new Promise<string>((resolve) => setTimeout(() => resolve('pending'), 50))
+    ])
+
+    expect(settled).toBe('')
+    expect(child.postMessage.mock.calls.some(([m]) => (m as { type?: string }).type === 'transcribe')).toBe(false)
+  })
+
+  it('still sends a chunk with speech-level energy to the child', async () => {
+    const pending = whisperImportTranscribe(speechChunk(), 'auto')
+    const req = await waitForRequest(child, 'transcribe')
+
+    child.emit('message', { type: 'result', id: req.id, text: 'spoken' })
+
+    await expect(pending).resolves.toBe('spoken')
+  })
+
   it('resolves with the transcribed text on a matching result message', async () => {
-    const pending = whisperImportTranscribe(new Float32Array(16), 'auto')
+    const pending = whisperImportTranscribe(speechChunk(), 'auto')
     const req = await waitForRequest(child, 'transcribe')
 
     child.emit('message', { type: 'result', id: req.id, text: 'hello there' })
@@ -439,7 +465,7 @@ describe('whisper-import utilityProcess RPC (MQA-234: transformers isolated into
   })
 
   it('rejects every in-flight call when the child exits mid-request', async () => {
-    const pending = whisperImportTranscribe(new Float32Array(16), 'auto')
+    const pending = whisperImportTranscribe(speechChunk(), 'auto')
     await waitForRequest(child, 'transcribe')
 
     child.emit('exit', 137) // OOM/native-fault style abrupt exit — not a graceful shutdown
@@ -448,7 +474,7 @@ describe('whisper-import utilityProcess RPC (MQA-234: transformers isolated into
   })
 
   it('stopWhisperHost() kills the live child, and the next transcribe call forks a fresh one', async () => {
-    const first = whisperImportTranscribe(new Float32Array(16), 'auto')
+    const first = whisperImportTranscribe(speechChunk(), 'auto')
     const firstReq = await waitForRequest(child, 'transcribe')
     child.emit('message', { type: 'result', id: firstReq.id, text: 'first' })
     await expect(first).resolves.toBe('first')
@@ -460,7 +486,7 @@ describe('whisper-import utilityProcess RPC (MQA-234: transformers isolated into
     const second = new FakeChild()
     electron.utilityProcess.fork.mockReturnValue(second)
     await setWhisperImportTierAdmission(16 * 1024 ** 3, 5 * 1024 ** 3, true)
-    const pending = whisperImportTranscribe(new Float32Array(16), 'auto')
+    const pending = whisperImportTranscribe(speechChunk(), 'auto')
     const secondReq = await waitForRequest(second, 'transcribe')
 
     expect(electron.utilityProcess.fork).toHaveBeenCalledTimes(2)
@@ -481,7 +507,7 @@ describe('whisper-import utilityProcess RPC (MQA-234: transformers isolated into
     highTierFiles.ready.mockResolvedValue(filesReady)
     await setWhisperImportTierAdmission(totalMemoryBytes, freeMemoryBytes, filesReady)
 
-    const pending = whisperImportTranscribe(new Float32Array(16), 'auto')
+    const pending = whisperImportTranscribe(speechChunk(), 'auto')
     const init = await waitForInit(child)
     expect(init.allowHighMemoryTier).toBe(expected)
     expect('fetchedModelsPath' in init).toBe(expected)
@@ -492,7 +518,7 @@ describe('whisper-import utilityProcess RPC (MQA-234: transformers isolated into
   })
 
   it('restarts a previously admitted high-memory host before a new low-memory import can use it', async () => {
-    const first = whisperImportTranscribe(new Float32Array(16), 'auto')
+    const first = whisperImportTranscribe(speechChunk(), 'auto')
     const firstInit = await waitForInit(child)
     expect(firstInit.allowHighMemoryTier).toBe(true)
     const firstReq = await waitForRequest(child, 'transcribe')
@@ -505,7 +531,7 @@ describe('whisper-import utilityProcess RPC (MQA-234: transformers isolated into
     await setWhisperImportTierAdmission(16 * 1024 ** 3, 5 * 1024 ** 3 - 1, false)
     expect(child.kill).toHaveBeenCalledTimes(1)
 
-    const pending = whisperImportTranscribe(new Float32Array(16), 'auto')
+    const pending = whisperImportTranscribe(speechChunk(), 'auto')
     const secondInit = await waitForInit(second)
     expect(secondInit.allowHighMemoryTier).toBe(false)
     const secondReq = await waitForRequest(second, 'transcribe')
@@ -514,7 +540,7 @@ describe('whisper-import utilityProcess RPC (MQA-234: transformers isolated into
   })
 
   it('waits for a stopped helper to exit before a compact replacement forks', async () => {
-    const first = whisperImportTranscribe(new Float32Array(16), 'auto')
+    const first = whisperImportTranscribe(speechChunk(), 'auto')
     const firstReq = await waitForRequest(child, 'transcribe')
     child.emit('message', { type: 'result', id: firstReq.id, text: 'first' })
     await expect(first).resolves.toBe('first')
@@ -525,7 +551,7 @@ describe('whisper-import utilityProcess RPC (MQA-234: transformers isolated into
     electron.utilityProcess.fork.mockReturnValue(replacement)
     hardware.freemem.mockReturnValue(5 * 1024 ** 3 - 1)
     const lowAdmission = setWhisperImportTierAdmission(16 * 1024 ** 3, 5 * 1024 ** 3 - 1, false)
-    const second = whisperImportTranscribe(new Float32Array(16), 'auto')
+    const second = whisperImportTranscribe(speechChunk(), 'auto')
 
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(electron.utilityProcess.fork).toHaveBeenCalledTimes(1)
@@ -552,7 +578,7 @@ describe('whisper-import utilityProcess RPC (MQA-234: transformers isolated into
       return pathPending
     })
 
-    const pending = whisperImportTranscribe(new Float32Array(16), 'auto')
+    const pending = whisperImportTranscribe(speechChunk(), 'auto')
     await pathStarted
     await stopWhisperHost()
     releasePath('/tmp/obsolete-lean-pack')
@@ -566,7 +592,7 @@ describe('whisper-import utilityProcess RPC (MQA-234: transformers isolated into
     hardware.totalmem.mockReturnValue(16 * 1024 ** 3)
     hardware.freemem.mockReturnValue(5 * 1024 ** 3)
 
-    const pending = whisperImportTranscribe(new Float32Array(16), 'auto')
+    const pending = whisperImportTranscribe(speechChunk(), 'auto')
     const init = await waitForInit(child)
     expect(init.allowHighMemoryTier).toBe(false)
 
@@ -578,7 +604,7 @@ describe('whisper-import utilityProcess RPC (MQA-234: transformers isolated into
   it('rechecks integrity at host start after a granted decoder admission', async () => {
     highTierFiles.ready.mockResolvedValue(false)
 
-    const pending = whisperImportTranscribe(new Float32Array(16), 'auto')
+    const pending = whisperImportTranscribe(speechChunk(), 'auto')
     const init = await waitForInit(child)
     expect(init.allowHighMemoryTier).toBe(false)
 

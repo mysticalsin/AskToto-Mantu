@@ -15,7 +15,6 @@ import {
   asrEnsureFailureStatus,
   asrRowNeedsRepair,
   asrRowNeedsRetry,
-  localModelRowStatus,
   micRowStatus,
   ASR_SETUP_FAIL_OPEN_MS,
   setupContinueLabel,
@@ -229,97 +228,27 @@ describe('MQA-279 — Act 3 (Config) AI-readiness row must never claim ready bef
   })
 })
 
-describe('Act 3 on-device model row', () => {
-  it('does not show loading or block setup when optional local AI is off', () => {
-    const row = localModelRowStatus(
-      { ready: false, unavailableReason: 'not-downloaded', minTotalRamGB: 8, downloadProgress: 0 },
-      false
-    )
-    expect(row.state).toBe('skipped')
-    expect(row.detail).toMatch(/optional.*off/i)
-    expect(row.progress).toBeUndefined()
+describe('Act 3 setup rows have no Local AI row', () => {
+  it.each(['offered', 'required', 'blocked'] as const)('lists no local row for the %s speech policy', (policy) => {
+    const rows = setupRowsForSpeechPackPolicy(policy)
+    expect(rows.map((row) => row.key)).not.toContain('local')
+    expect(rows.map((row) => row.label)).not.toContain('On-device model')
   })
 
-  it('does not claim an organization-restricted model is downloading', () => {
-    const row = localModelRowStatus(
-      { ready: false, unavailableReason: 'not-downloaded', minTotalRamGB: 8, downloadProgress: 0 },
-      true,
-      false
-    )
-    expect(row.state).toBe('skipped')
-    expect(row.detail).toMatch(/organization/i)
+  it('keeps the AI row and the other setup rows', () => {
+    expect(setupRowsForSpeechPackPolicy('offered').map((row) => row.key)).toEqual([
+      'asr',
+      'brain',
+      'mic',
+      'screen',
+      'ai'
+    ])
   })
 
-  it('uses device-neutral low-memory wording', () => {
-    const row = localModelRowStatus({
-      ready: false,
-      unavailableReason: 'insufficient-ram',
-      minTotalRamGB: 16,
-      downloadProgress: 0
-    })
-    expect(row.detail).not.toMatch(/Mac/)
-  })
-
-  it('shows downloading progress, never "not installed"', () => {
-    const row = localModelRowStatus({
-      ready: false,
-      unavailableReason: 'downloading',
-      downloadProgress: 0.42,
-      minTotalRamGB: 16
-    })
-    expect(row.state).toBe('loading')
-    expect(row.state).not.toBe('action')
-    expect(row.detail).toMatch(/Downloading 42%/)
-    expect(row.detail.toLowerCase()).not.toMatch(/not installed/)
-    expect(row.progress).toBe(0.42)
-  })
-
-  it('says so honestly when RAM-gated', () => {
-    const row = localModelRowStatus({
-      ready: false,
-      unavailableReason: 'insufficient-ram',
-      downloadProgress: 0,
-      minTotalRamGB: 16
-    })
-    expect(row.state).toBe('blocked')
-    expect(row.detail).toMatch(/16 GB/)
-    expect(row.detail.toLowerCase()).not.toMatch(/not installed/)
-  })
-
-  it('says so honestly when disk-gated, not "starting"', () => {
-    const row = localModelRowStatus({
-      ready: false,
-      unavailableReason: 'insufficient-disk',
-      downloadProgress: 0,
-      minTotalRamGB: 8
-    })
-    expect(row.state).toBe('action')
-    expect(row.detail).toMatch(/disk/i)
-    expect(row.detail.toLowerCase()).not.toMatch(/starting/)
-  })
-
-  it('offers Retry for an enabled model that is not downloaded instead of claiming work has started', () => {
-    const row = localModelRowStatus({
-      ready: false,
-      unavailableReason: 'not-downloaded',
-      downloadProgress: 0,
-      minTotalRamGB: 8
-    })
-    expect(row.state).toBe('action')
-    expect(row.progress).toBeUndefined()
-    expect(row.detail).toMatch(/Retry/)
-    expect(row.detail).not.toMatch(/starting|downloading/i)
+  it('keeps the transcription progress bar and loading states', () => {
     const src = readFileSync(join(__dirname, 'OnboardingExperience.tsx'), 'utf8')
-    expect(src).toMatch(/r\.key === 'local' && r\.state === 'action' && r\.progress == null/)
-  })
-
-  it('never starts an optional download from setup mount or polling; only the explicit retry does', () => {
-    const src = readFileSync(join(__dirname, 'OnboardingExperience.tsx'), 'utf8')
-    expect(src.match(/window\.toto\.localModelsEnsure\(\)/g)).toHaveLength(1)
-    expect(src).toMatch(/onClick=\{\(\) => void window\.toto\.localModelsEnsure\(\)/)
-    expect(src).toMatch(/unavailableReason === 'not-downloaded'/)
     // Progress bar is visible at 0% (waiting on the first chunk), not only after bytes land.
-    expect(src).toMatch(/\(r\.key === 'local' \|\| r\.key === 'asr'\) && r\.progress != null/)
+    expect(src).toMatch(/\{r\.key === 'asr' && r\.progress != null/)
     expect(src).not.toMatch(/r\.progress > 0 && r\.progress < 1/)
     expect(src).toMatch(/state === 'checking' \|\| r\.state === 'loading'/)
     expect(src).toMatch(/InlineOrb kind="loading"/)
@@ -587,8 +516,6 @@ describe('MQA-201 — scene 4 never fakes a check', () => {
     expect(src).toMatch(/window\.toto\.asrAssetsEnsure\(\)/)
     expect(src).toMatch(/window\.toto\.getPermissions\(\)/)
     expect(src).toMatch(/micRowStatus\(perms\?\.microphone\)/)
-    expect(src).toMatch(/window\.toto\.localModelsList\(\)/)
-    expect(src).toMatch(/localModelRowStatus/)
     expect(src).toMatch(/asrAssetsRowStatus/)
     expect(src).not.toMatch(/not installed/)
     expect(src).not.toMatch(/models missing in this build/)

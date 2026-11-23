@@ -8,6 +8,28 @@ import { TextButton } from './ui'
 
 const DURATIONS = [15, 30, 60] as const
 
+type StatusWatchEnv = {
+  window: Pick<Window, 'addEventListener' | 'removeEventListener'>
+  document: Pick<Document, 'addEventListener' | 'removeEventListener' | 'visibilityState'>
+}
+
+/**
+ * Reads the OS permission now and again each time the app comes back to the front: the copy sends the owner to
+ * System Settings, and the answer must show when they return. No poll, every read spawns the helper.
+ */
+export function watchAppleCalendarStatus(refresh: () => void, env: StatusWatchEnv = { window, document }): () => void {
+  refresh()
+  const onVisibility = (): void => {
+    if (env.document.visibilityState === 'visible') refresh()
+  }
+  env.window.addEventListener('focus', refresh)
+  env.document.addEventListener('visibilitychange', onVisibility)
+  return () => {
+    env.window.removeEventListener('focus', refresh)
+    env.document.removeEventListener('visibilitychange', onVisibility)
+  }
+}
+
 /** A `datetime-local` value is local wall time; the event goes to main as UTC ISO so the readback compares instants. */
 export function buildAppleEvent(
   title: string,
@@ -90,14 +112,18 @@ export function AppleCalendarAdd({ title }: { title: string }): React.JSX.Elemen
 
   useEffect(() => {
     let alive = true
-    window.toto?.appleCalendar
-      ?.status()
-      .then((s) => {
-        if (alive) setStatus(s)
-      })
-      .catch(() => undefined)
+    const refresh = (): void => {
+      window.toto?.appleCalendar
+        ?.status()
+        .then((s) => {
+          if (alive) setStatus(s)
+        })
+        .catch(() => undefined)
+    }
+    const stop = watchAppleCalendarStatus(refresh)
     return () => {
       alive = false
+      stop()
     }
   }, [])
 

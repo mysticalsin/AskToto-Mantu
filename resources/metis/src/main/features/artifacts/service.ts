@@ -116,6 +116,9 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     return { ok: true, bytes, type }
   }
 
+  /** The record is still the owner's: a sign-out, a revoke or an owner switch during an await clears or hides it. */
+  const stillOwned = (record: ArtifactRecord): boolean => registry.get(record.artifactId) === record
+
   return {
     async forTurn(turnId) {
       const manifest = registry.outputManifest(turnId)
@@ -142,6 +145,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
         if (!read.ok) return read
         const doc = buildPreviewDocument(record.displayName, read.bytes)
         if (!doc.ok) return doc
+        if (!stillOwned(record)) return { ok: false, reason: 'not-found' }
         try {
           show({ title: record.displayName, html: doc.html })
         } catch {
@@ -153,6 +157,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
       act(artifactId, async (record) => {
         const read = await readVerified(record)
         if (!read.ok) return read
+        if (!stillOwned(record)) return { ok: false, reason: 'not-found' }
         try {
           write(
             read.type === 'text'

@@ -324,9 +324,10 @@ describe('speech-pack desktop lifecycle', () => {
 
     const handler = handlers.get(IPC.localModelsEnsure)
     if (!handler) throw new Error('explicit model ensure handler was not registered')
-    await expect(handler({} as Electron.IpcMainInvokeEvent)).resolves.toEqual({ ok: readable })
-    expect(ensureLocalModel).toHaveBeenCalledTimes(readable ? 1 : 0)
-    expect(refreshScreenPreprocess).toHaveBeenCalledTimes(readable ? 1 : 0)
+    // Local AI is removed from the product: the request is refused whatever the admission says.
+    await expect(handler({} as Electron.IpcMainInvokeEvent)).resolves.toEqual({ ok: false })
+    expect(ensureLocalModel).not.toHaveBeenCalled()
+    expect(refreshScreenPreprocess).not.toHaveBeenCalled()
   })
 
   it('refreshes current policy, selection and capture without starting a transfer', async () => {

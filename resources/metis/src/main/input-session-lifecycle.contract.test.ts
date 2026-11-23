@@ -270,7 +270,7 @@ describe('input-session lifecycle revocation wiring', () => {
     // Replacements: controller.test.ts covers both registrations, each error branch and captured callbacks.
     expect(installHooks).toContain('return inputSessionLifecycleController.installInputPowerLifecycleHooks(')
     expect(installHooks).toContain("if (event === 'suspend') powerMonitor.on('suspend', callback)")
-    expect(installHooks).toContain("else powerMonitor.on('lock-screen', callback)")
+    expect(installHooks).toContain('else (powerMonitor as NodeJS.EventEmitter).on(event, callback)')
     expect(installHooks).toContain('inputPowerLifecycleHooksReady = ready')
     expect(installHooks).toContain('mainLog')
     expect(source).toContain('let inputPowerLifecycleHooksReady = false')
