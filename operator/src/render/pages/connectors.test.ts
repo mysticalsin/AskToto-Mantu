@@ -15,6 +15,7 @@ describe('renderConnectors (QA fixture)', () => {
     expect(html).toContain('data-catalog-tile="gitlab"')
     expect(html).toContain('id="connector-catalog"')
     expect(html).toContain('id="connection-drawer"')
+    expect(html).toContain('id="connection-drawer-save"')
     expect(html).toMatch(/catalog-tile-needs-oauth" data-catalog-tile="[^"]+" data-inert/)
     expect(html).not.toContain('catalog-tile-connected')
     expect(html).not.toContain('style="')

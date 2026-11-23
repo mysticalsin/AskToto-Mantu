@@ -33,7 +33,10 @@ export function renderConnectors(_data: DashboardPayload, _ctx: RenderCtx): stri
   ).replace(/</g, '\\u003c')
   const drawer = connectionDrawer(
     { kind: 'connector', label: 'Connector' },
-    { footer: '<button type="button" class="btn" id="connection-drawer-test">Test</button>' }
+    {
+      footer:
+        '<label class="lbl" for="connection-drawer-label">Label</label><input id="connection-drawer-label" type="text" autocomplete="off"><button type="button" class="btn" id="connection-drawer-test">Test</button><button type="button" class="btn" id="connection-drawer-save" disabled>Save</button>'
+    }
   )
   return `${pageHeader({ title: 'Connectors', subtitle: 'CRMs, work tools and MCP servers Métis can reach through the Operator.' })}
     <div class="catalog-grid">${tiles}</div>

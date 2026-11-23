@@ -16,6 +16,7 @@ type CatalogEntry = {
 }
 
 var started = false
+var testGeneration = 0
 
 function readCatalog(): CatalogEntry[] {
   var el = document.getElementById('connector-catalog')
@@ -94,7 +95,26 @@ function show(entry: CatalogEntry): void {
   setDocs(drawer, entry.docsUrl)
   var body = drawer.querySelector('[data-drawer-body]')
   if (body) body.innerHTML = renderFields(entry.fields || [])
+  testGeneration += 1
+  setSaveEnabled(false)
   drawer.hidden = false
+}
+
+function setSaveEnabled(enabled: boolean): void {
+  var save = document.getElementById('connection-drawer-save')
+  if (save instanceof HTMLButtonElement) save.disabled = !enabled
+}
+
+function drawerCredential(drawer: HTMLElement): { credential: string; config: Record<string, string> } {
+  var credential = ''
+  var config: Record<string, string> = {}
+  drawer.querySelectorAll<HTMLInputElement>('[data-config-field]').forEach(function (input) {
+    var key = input.getAttribute('data-config-field') || ''
+    if (!key) return
+    if (input.hasAttribute('data-credential') && !credential) credential = input.value
+    else config[key] = input.value
+  })
+  return { credential: credential, config: config }
 }
 
 function resultText(res: { error?: unknown; health?: unknown } | null): string {
@@ -109,15 +129,9 @@ async function runTest(): Promise<void> {
   var drawer = document.getElementById('connection-drawer')
   if (!drawer) return
   var kind = drawer.getAttribute('data-connector') || ''
-  var credential = ''
-  var config: Record<string, string> = {}
-  var inputs = drawer.querySelectorAll<HTMLInputElement>('[data-config-field]')
-  inputs.forEach(function (input) {
-    var key = input.getAttribute('data-config-field') || ''
-    if (!key) return
-    if (input.hasAttribute('data-credential') && !credential) credential = input.value
-    else config[key] = input.value
-  })
+  var fields = drawerCredential(drawer)
+  var generation = (testGeneration += 1)
+  setSaveEnabled(false)
   var result = drawer.querySelector<HTMLElement>('#connection-drawer-result')
   if (!result) {
     var host = drawer.querySelector('[data-drawer-body]')
@@ -127,8 +141,29 @@ async function runTest(): Promise<void> {
       host.appendChild(result)
     }
   }
-  var res = await api('/v1/admin/integrations/test', { kind: kind, credential: credential, config: config })
+  var res = await api('/v1/admin/integrations/test', { kind: kind, credential: fields.credential, config: fields.config })
+  if (generation !== testGeneration) return
+  setSaveEnabled(!!res && res.health === 'connected')
   if (result) result.textContent = resultText(res)
+}
+
+async function runSave(): Promise<void> {
+  var drawer = document.getElementById('connection-drawer')
+  var save = document.getElementById('connection-drawer-save')
+  if (!drawer || !(save instanceof HTMLButtonElement) || save.disabled) return
+  var labelInput = document.getElementById('connection-drawer-label')
+  var label = labelInput instanceof HTMLInputElement ? labelInput.value : ''
+  var fields = drawerCredential(drawer)
+  var res = await api('/v1/admin/integrations', {
+    kind: drawer.getAttribute('data-connector') || '',
+    label: label,
+    credential: fields.credential,
+    config: fields.config
+  })
+  var result = drawer.querySelector<HTMLElement>('#connection-drawer-result')
+  if (!result) return
+  if (res && typeof res.error === 'string' && res.error) result.textContent = res.error
+  else if (res && res.ok === true) result.textContent = 'Saved'
 }
 
 function onClick(event: Event): void {
@@ -152,7 +187,11 @@ function onClick(event: Event): void {
     if (drawer) drawer.hidden = true
     return
   }
-  if (target.closest('#connection-drawer-test')) void runTest()
+  if (target.closest('#connection-drawer-test')) {
+    void runTest()
+    return
+  }
+  if (target.closest('#connection-drawer-save')) void runSave()
 }
 
 function onAdd(): void {
