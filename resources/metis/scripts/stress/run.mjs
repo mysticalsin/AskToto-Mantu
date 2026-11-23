@@ -825,8 +825,9 @@ export async function driveCase(id, ctx) {
       throwIfAborted(ctx.signal)
       if (ctx.ensureFree) ctx.ensureFree()
       const children = childrenOf(ctx.pid)
-      if (children.some((child) => basename(String(child.command || '')) === 'security')) {
-        throw stressError('STRESS_INTERRUPTED', 'security appeared in the app process tree')
+      for (const child of children) {
+        const exe = basename(String(child.command || '').trim().split(/\s+/)[0] || '')
+        if (exe === 'security') throw stressError('STRESS_INTERRUPTED', 'security appeared in the app process tree')
       }
       for (const child of children) {
         if (!ctx.tracked.some((row) => row.pid === child.pid)) ctx.tracked.push(child)

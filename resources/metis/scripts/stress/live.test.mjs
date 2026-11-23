@@ -370,13 +370,14 @@ test('H-5 refuses an old app, accepts 7.1 and an allowlisted commit, and stubs s
   }
 })
 
-test('H-5 aborts when security appears in the app process tree', async () => {
+test('H-5 aborts when security appears in the app process tree', async (t) => {
   const commands = [
     '/usr/bin/security',
     '/usr/bin/security find-generic-password -s asktoto',
     'security find-generic-password'
   ]
   for (const command of commands) {
+    await t.test(`aborts when a direct child command is ${command}`, async () => {
     let clock = 0
     const ctx = {
       pid: 10,
@@ -401,6 +402,7 @@ test('H-5 aborts when security appears in the app process tree', async () => {
       }
     }
     await assert.rejects(() => driveCase('M1', ctx), (error) => error.code === 'STRESS_INTERRUPTED')
+    })
   }
 })
 
