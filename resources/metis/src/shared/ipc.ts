@@ -136,6 +136,7 @@ export const IPC = {
   authStatus: 'auth:status',
   authSignIn: 'auth:signIn',
   authSignOut: 'auth:signOut',
+  authSkip: 'auth:skip',
   calendarToday: 'calendar:today',
   parakeetStatus: 'parakeet:status',
   parakeetEnsure: 'parakeet:ensure',
@@ -1092,6 +1093,8 @@ export const BaseSettingsSchema = z.object({
   autoSaveTranscripts: z.boolean().default(false),
   launchAtLogin: z.boolean().default(false),
   onboardingDone: z.boolean().default(false),
+  /** Exclusive sign-in: signedOut until Microsoft succeeds, skipped after Skip for now, signedIn after SSO. */
+  microsoftAuth: z.enum(['signedOut', 'skipped', 'signedIn']).default('signedOut'),
   // When onboarding finished (ms). Anchors the 10-minute "Add your API key" nudge so it expires on a
   // wall clock instead of nagging forever, and survives relaunch (a per-session timer would reset it). 0
   // = never finished (or a legacy profile that predates this field; the app backfills it once on load).
@@ -1625,6 +1628,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autoSaveTranscripts: false,
   launchAtLogin: false,
   onboardingDone: false,
+  microsoftAuth: 'signedOut',
   onboardingDoneAt: 0,
   recordingConsent: false,
   playListenChime: true,

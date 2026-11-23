@@ -123,6 +123,7 @@ import { engineFallbackPatch, useWebgpuFallbackNote } from './lib/asr-fallback-n
 import { useEscapeKeyListener, useSettingsShortcut, useSettingsWindowMode } from './lib/overlay-window-effects'
 import { useUpdateReadySubscription, type UpdateReadyState } from './lib/update-ready'
 import { DEFAULT_SHORTCUTS, ASK_MEMORY_IDLE_MS } from '@shared/ipc'
+import { signInWallRequired } from '@shared/sso-onboarding'
 import { isSummaryOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import {
   openedMeetingStillWanted,
@@ -287,6 +288,7 @@ export function App(): JSX.Element {
   latestSettingsRef.current = settings
   const [commandState, setCommandState] = useState<MetisCommandState>({ proposalId: null })
   const [commandMicPanelOpen, setCommandMicPanelOpen] = useState(false)
+  const [ssoDismissed, setSsoDismissed] = useState(false)
   useEffect(() => window.toto.onMetisCommandState(setCommandState), [])
   // The live, user-rebindable Capture accelerator — Bar/Answer's tooltip must reflect an override or a
   // clear, not the shipped default, so this resolves it the same way Settings' Shortcuts panel does
@@ -3152,7 +3154,10 @@ export function App(): JSX.Element {
     const onboardingGate = DEMO == null && (settings == null || !settings.onboardingDone)
     const authNotReady = auth.status == null
     const signInGate =
-      DEMO == null && (authNotReady || (!!(auth.status?.configured || auth.status?.enforced) && !auth.status?.signedIn))
+      DEMO == null &&
+      !ssoDismissed &&
+      settings?.microsoftAuth !== 'skipped' &&
+      (authNotReady || (!!(auth.status?.configured || auth.status?.enforced) && !auth.status?.signedIn))
     // MQA-066: 'settings' joins 'hide' as an action allowed through the sign-in gate. It is the one action
     // with no capture / LLM / recording side effect — the class this gate was written to block — and it is
     // the only route to the Entra IDs the wall itself tells the user to enter when enforcement is on but
@@ -3880,7 +3885,17 @@ export function App(): JSX.Element {
   // sticky-configured — see AuthStatus.enforced) and the user isn't signed in. It must run before
   // onboarding once auth has resolved: main correctly refuses privileged settings writes while signed
   // out, and placing onboarding first made its final save look successful even when nothing persisted.
-  const signInRequired = (auth.status?.configured || auth.status?.enforced) && !auth.status?.signedIn
+  const signInRequired =
+    !ssoDismissed &&
+    settings?.microsoftAuth !== 'skipped' &&
+    !!auth.status &&
+    signInWallRequired({
+      configured: auth.status.configured,
+      enforced: auth.status.enforced,
+      signedIn: auth.status.signedIn,
+      microsoftAuth: settings?.microsoftAuth,
+      dismissed: ssoDismissed
+    })
   const signInGate = (status: NonNullable<typeof auth.status>): JSX.Element => {
     // MQA-066: keep the Settings escape reachable when an organization has enforcement enabled but has
     // not supplied its Entra IDs. Main permits only the three bootstrap fields in this state.
@@ -3892,14 +3907,22 @@ export function App(): JSX.Element {
       )
     }
     return (
-      <div ref={setRoot} {...windowDrag} className="w-full p-1.5">
-        <SignInWall
-          status={status}
-          onSignIn={auth.signIn}
-          onOpenSettings={() =>
-            openSettings('calendar', 'Enter your organization’s Microsoft sign-in IDs here, then sign in.')
-          }
-        />
+      <div ref={setRoot} className="onboard-stage onboard-stage--portal-open onboard-exclusive-lock">
+        <div className="onboard-portal-content relative z-10 flex h-full min-h-0 w-full flex-col">
+          <SignInWall
+            status={status}
+            onSignIn={auth.signIn}
+            onDismiss={() => setSsoDismissed(true)}
+            onSkip={async (name) => {
+              const result = await window.toto.skipMicrosoftSignIn(name)
+              if (result.ok) await refresh()
+              return result
+            }}
+            onOpenSettings={() =>
+              openSettings('calendar', 'Enter your organization’s Microsoft sign-in IDs here, then sign in.')
+            }
+          />
+        </div>
       </div>
     )
   }

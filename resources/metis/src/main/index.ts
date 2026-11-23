@@ -103,6 +103,8 @@ import {
   RendererCrashContextSchema,
   type RendererCrashContext
 } from '@shared/ipc'
+import { bindExclusiveMainWindow, SIGN_IN_TO_ENABLE } from '@shared/sso-onboarding'
+import { registerSsoSkipIpc } from './ipc/sso-onboarding-ipc'
 import {
   getSettings,
   setSettings,
@@ -1602,12 +1604,55 @@ function noteIpcDenied(reason: 'no_window' | 'sender' | 'frame'): void {
 
 /** Security: every privileged IPC handler must come from the main window's top frame.
  *  Compromised subframes, devtools, or unexpected webContents are rejected here. */
+/** The exclusive onboarding window is the main window, even if `win` still points at another overlay. */
+function rebindExclusiveMainWindow(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent): void {
+  let senderUrl = ''
+  let senderContentsId = -1
+  try {
+    senderUrl = event.sender.getURL()
+    senderContentsId = event.sender.id
+  } catch {
+    return
+  }
+  const frame = event.senderFrame
+  const host = BrowserWindow.fromWebContents(event.sender)
+  const hostOk = !!host && !host.isDestroyed()
+  let registeredWindowId: number | null = null
+  let registeredContentsId: number | null = null
+  if (win && !win.isDestroyed()) {
+    registeredWindowId = win.id
+    try {
+      registeredContentsId = win.webContents.id
+    } catch {
+      registeredContentsId = null
+    }
+  }
+  const decision = bindExclusiveMainWindow({
+    exclusiveLive: onboardingExclusiveLive(),
+    senderUrl,
+    topFrame: !!frame && frame.parent === null,
+    senderContentsId,
+    hostWindowId: hostOk ? host.id : null,
+    registeredWindowId,
+    registeredContentsId
+  })
+  if (decision === 'adopt' && hostOk) win = host
+}
+
 function assertMainWindow(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent): void {
+  rebindExclusiveMainWindow(event)
   if (!win || win.isDestroyed()) {
     noteIpcDenied('no_window')
     throw new Error('Main window not available')
   }
-  if (event.sender !== win.webContents) {
+  let contents: Electron.WebContents
+  try {
+    contents = win.webContents
+  } catch {
+    noteIpcDenied('no_window')
+    throw new Error('Main window not available')
+  }
+  if (event.sender !== contents && event.sender.id !== contents.id) {
     noteIpcDenied('sender')
     throw new Error('IPC denied: sender is not the main window')
   }
@@ -1621,11 +1666,19 @@ function assertMainWindow(event: Electron.IpcMainInvokeEvent | Electron.IpcMainE
 // Non-throwing twin of assertMainWindow for ipcMain.on listeners. Electron does not route a synchronous
 // throw from a one-way listener back to its renderer; it becomes a main-process uncaught exception.
 function isMainWindowSender(event: Electron.IpcMainEvent): boolean {
+  rebindExclusiveMainWindow(event)
   if (!win || win.isDestroyed()) {
     noteIpcDenied('no_window')
     return false
   }
-  if (event.sender !== win.webContents) {
+  let contents: Electron.WebContents
+  try {
+    contents = win.webContents
+  } catch {
+    noteIpcDenied('no_window')
+    return false
+  }
+  if (event.sender !== contents && event.sender.id !== contents.id) {
     noteIpcDenied('sender')
     return false
   }
@@ -6901,6 +6954,7 @@ function registerIpc(): void {
   ipcMain.handle(IPC.authSignIn, async (e) => {
     assertMainWindow(e)
     const status = await authSignIn()
+    if (status.ok && status.configured !== false) setSettings({ microsoftAuth: 'signedIn' })
     if (status.ok && status.configured) await credentialLifecycle.onSignedIn(enrollmentOnSignedIn) // account-switch check first
     // MQA-236: no prewarmCapture() here anymore — it takes a REAL frame, and signing in is not screen
     // intent. The warm rides hovering the Capture button (Bar.tsx), the moment intent is signalled.
@@ -6914,8 +6968,10 @@ function registerIpc(): void {
     hardStopInputSession('sign-out')
     speechDesktop?.invalidate('auth-signout')
     authSignOut()
+    setSettings({ microsoftAuth: 'signedOut' })
     await importJobs?.cancelAll()
   })
+  registerSsoSkipIpc(ipcMain, assertMainWindow)
   // --- Calendar ---
   ipcMain.handle(IPC.timeSavedRead, (e) => {
     assertMainWindow(e)
@@ -6937,6 +6993,7 @@ function registerIpc(): void {
   })
   ipcMain.handle(IPC.outlookWriteStatus, async (e) => {
     assertMainWindow(e)
+    if (getSettings().microsoftAuth === 'skipped') return { signedIn: false, canDraft: false, canEvent: false }
     if (!requireAuth()) return { signedIn: false, canDraft: false, canEvent: false }
     return outlookWriteStatus()
   })
@@ -6967,6 +7024,7 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.calendarToday, async (e, tz: unknown) => {
     assertMainWindow(e)
+    if (getSettings().microsoftAuth === 'skipped') return { ok: false, error: SIGN_IN_TO_ENABLE }
     if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
     if (denyIfLimited('graph-calendar')) return { ok: false, error: RATE_LIMIT_USER_MESSAGE }
     return calendarToday(typeof tz === 'string' ? tz : 'UTC')

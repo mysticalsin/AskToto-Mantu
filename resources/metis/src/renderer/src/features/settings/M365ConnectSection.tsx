@@ -3,6 +3,7 @@ import { Cloud } from 'lucide-react'
 import type { M365StatusViewDto, M365ViewResponse } from '@shared/m365'
 import { Section } from '../../ui/Section'
 import { CONSENT_CARD, SOURCE_TOGGLES, consentScopes, selectedSources, statusCopy, type M365Source } from './m365-copy'
+import { SIGN_IN_TO_ENABLE } from '@shared/sso-onboarding'
 
 const btn =
   'no-drag cl-focus rounded-[8px] border border-[var(--cl-input)] bg-white/[0.04] px-3 py-1.5 text-[12px] text-[color:var(--cl-foreground)] hover:bg-white/[0.08] disabled:opacity-50'
@@ -19,12 +20,19 @@ export function M365ConnectSection(): JSX.Element {
   const [sel, setSel] = useState<Record<M365Source, boolean>>({ mail: true, calendar: true, files: false })
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<string | null>(null)
+  const [skipped, setSkipped] = useState(false)
 
   const apply = (r: M365ViewResponse): void => {
     if (r.ok) setView(r.view)
     else setNote('Something went wrong. Try again.')
   }
   const reload = useCallback(async (): Promise<void> => {
+    const settings = await window.toto.getSettings().catch(() => null)
+    if (settings?.microsoftAuth === 'skipped') {
+      setSkipped(true)
+      return
+    }
+    setSkipped(false)
     const r = await window.toto.m365.status()
     if (r.ok) setView(r.view)
   }, [])
@@ -80,6 +88,7 @@ export function M365ConnectSection(): JSX.Element {
       icon={Cloud}
     >
       <div className="flex flex-col gap-3">
+        {skipped && <p className="text-[12px] text-[color:var(--cl-muted-foreground)]">{SIGN_IN_TO_ENABLE}</p>}
         <div className="flex flex-col gap-1 rounded-[10px] border border-[var(--cl-border)] bg-white/[0.02] p-3">
           <span className="text-[12px] font-medium text-[color:var(--cl-foreground)]">{copy.title}</span>
           <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">{copy.body}</span>
@@ -90,7 +99,7 @@ export function M365ConnectSection(): JSX.Element {
           )}
         </div>
 
-        {!connected && copy.actions.includes('connect') && (
+        {!skipped && !connected && copy.actions.includes('connect') && (
           <div className="flex flex-col gap-2 rounded-[10px] border border-[var(--cl-border)] p-3">
             <span className="text-[12px] font-medium text-[color:var(--cl-foreground)]">{CONSENT_CARD.title}</span>
             <ul className="flex list-disc flex-col gap-1 pl-4 text-[11px] text-[color:var(--cl-muted-foreground)]">
