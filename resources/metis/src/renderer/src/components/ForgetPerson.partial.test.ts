@@ -111,6 +111,19 @@ describe('ForgetPerson after a partial erasure', () => {
     expect(textOf(tree)).toContain('Forgotten.')
   })
 
+  it('a partial erasure stays partial when the refresh rejects', async () => {
+    brainForgetPerson.mockResolvedValueOnce(found(false))
+    onDone.mockRejectedValueOnce(new Error('refresh failed'))
+    forgetPermanently()
+    await vi.waitFor(() => expect(onDone).toHaveBeenCalledTimes(1))
+    await Promise.resolve()
+    const tree = render()
+    expect(buttonLabelled(tree, /Try again/)).toBeDefined()
+    expect(buttonLabelled(tree, /Forget permanently/)).toBeUndefined()
+    expect(textOf(tree)).toContain('Part of the erasure could not finish')
+    expect(onError).toHaveBeenLastCalledWith(null)
+  })
+
   it('a complete erasure is final', async () => {
     brainForgetPerson.mockResolvedValueOnce(found(true))
     forgetPermanently()
