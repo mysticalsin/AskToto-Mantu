@@ -27,7 +27,7 @@ import {
   refreshDustOAuthSession,
   resetDustOAuthRefreshCacheForTests
 } from './dust-oauth'
-import { getApiKey, getSettings, getDustRefreshToken, setApiKey } from './store'
+import { clearApiKey, getApiKey, getSettings, getDustRefreshToken, setApiKey } from './store'
 
 const mockAppGetPath = app.getPath as ReturnType<typeof vi.fn>
 const mockOpenExternal = shell.openExternal as ReturnType<typeof vi.fn>
@@ -448,6 +448,78 @@ describe('dust-oauth', () => {
       )
       const r = await refreshDustOAuthSession()
       expect(r.ok).toBe(false)
+    })
+
+    // The session can change while the token endpoint is still answering. Each test holds the request, changes
+    // the session the way the app does, then lets the old reply land.
+    const login = (accessToken: string, refreshToken: string, workspaceId = 'ws-1'): void =>
+      completeDustOAuthLogin({ accessToken, refreshToken, region: 'us-central1', workspaceId })
+
+    const holdFetch = (): { fetchSpy: ReturnType<typeof vi.fn>; land: (r: Response) => void } => {
+      const held: { land: (r: Response) => void } = { land: () => undefined }
+      const fetchSpy = vi.fn(() => new Promise<Response>((resolve) => (held.land = resolve)))
+      vi.stubGlobal('fetch', fetchSpy)
+      return { fetchSpy, land: (r) => held.land(r) }
+    }
+
+    it('a Disconnect while a refresh is in flight is not undone by the late reply', async () => {
+      login('old-at', 'old-rt')
+      const { fetchSpy, land } = holdFetch()
+      const pending = refreshDustOAuthSession()
+      clearApiKey('dust') // what disconnectProvider does first
+      expect(retireDustOAuthSession()).toBe(true)
+      land(jsonResponse({ access_token: 'late-at', refresh_token: 'late-rt' }))
+      const r = await pending
+      expect(r.ok).toBe(false)
+      expect(getDustRefreshToken()).toBe('')
+      expect(getApiKey('dust')).toBe('')
+      expect(getSettings().dustTokenMintedAt).toBe(0)
+      expect(getSettings().dustSessionOrigin).toBe('cli')
+      const again = await refreshDustOAuthSession()
+      expect(again.ok).toBe(false)
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+    })
+
+    it('a key pasted while a refresh is in flight is not replaced by the late reply', async () => {
+      login('old-at', 'old-rt')
+      const { land } = holdFetch()
+      const pending = refreshDustOAuthSession()
+      setApiKey('dust', 'qa-only-pasted-key')
+      retireDustOAuthSession()
+      land(jsonResponse({ access_token: 'late-at', refresh_token: 'late-rt' }))
+      const r = await pending
+      expect(r.ok).toBe(false)
+      expect(getApiKey('dust')).toBe('qa-only-pasted-key')
+      expect(getDustRefreshToken()).toBe('')
+    })
+
+    it('a new login while a refresh is in flight keeps its own pair and refreshes normally afterwards', async () => {
+      login('old-at', 'old-rt')
+      const { land } = holdFetch()
+      const pending = refreshDustOAuthSession()
+      login('new-at', 'new-rt', 'ws-2')
+      land(jsonResponse({ access_token: 'late-at', refresh_token: 'late-rt' }))
+      const r = await pending
+      expect(r.ok).toBe(false)
+      expect(getApiKey('dust')).toBe('new-at')
+      expect(getDustRefreshToken()).toBe('new-rt')
+      expect(getSettings().dustWorkspaceId).toBe('ws-2')
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => jsonResponse({ access_token: 'newer-at' }))
+      )
+      expect(await refreshDustOAuthSession()).toEqual({ ok: true, token: 'newer-at' })
+    })
+
+    it('a late 400 after a new login does not delete the new refresh token', async () => {
+      login('old-at', 'old-rt')
+      const { land } = holdFetch()
+      const pending = refreshDustOAuthSession()
+      login('new-at', 'new-rt', 'ws-2')
+      land(jsonResponse({ error: 'invalid_grant' }, 400))
+      const r = await pending
+      expect(r.ok).toBe(false)
+      expect(getDustRefreshToken()).toBe('new-rt')
     })
   })
 })
