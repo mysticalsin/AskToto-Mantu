@@ -17,7 +17,7 @@ export function createFatalHandler(deps: {
   quitTrace: QuitTrace
   platform: string
   crashesInWindow?: number
-  operatorUrl?: string | null
+  operatorUrl?: string | null | (() => string | null | undefined)
   isOrphanScreenSourcesRejection(error: unknown, platform: string): boolean
   persistCrash(kind: FatalKind, detail: string, shortMessage: string): void
   warnCaptureRefusal(): void
@@ -60,12 +60,13 @@ export function createFatalHandler(deps: {
     const detail = error instanceof Error ? error.stack || error.message : String(error)
     deps.persistCrash(kind, detail, error instanceof Error ? error.message : String(error))
     const errorName = error instanceof Error ? error.name : 'Error'
+    const configured = typeof deps.operatorUrl === 'function' ? deps.operatorUrl() : deps.operatorUrl
     void deliverCrashReport({
       version: 'app',
       os: deps.platform,
       errorName,
       stack: detail,
-      operatorUrl: deps.operatorUrl
+      operatorUrl: configured
     })
     if (duringQuit) deps.quitTrace.mark('FATAL_PERSIST_RETURNED')
     if (kind !== 'uncaughtException') return

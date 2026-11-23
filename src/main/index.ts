@@ -5081,6 +5081,7 @@ const { forceQuit: forceQuitMétis, exitAndRelaunch } = installExitPaths(app, {
 const { onFatal } = createFatalHandler({
   quitTrace,
   platform: process.platform,
+  operatorUrl: () => resolveOperatorBaseUrl(getSettings()),
   isOrphanScreenSourcesRejection,
   persistCrash,
   warnCaptureRefusal: () =>
