@@ -63,17 +63,19 @@ function invalid(reason: Extract<PackageRuntimeContract, { status: 'invalid' }>[
   return { status: 'invalid', reason, profile: null, inventory: null }
 }
 
-async function readBoundedFile(path: string, maxBytes: number): Promise<Buffer | null> {
+async function readBoundedFile(path: string, maxBytes: number, bundleUid: number): Promise<Buffer | null> {
   let handle: Awaited<ReturnType<typeof open>> | undefined
   try {
     const before = await lstat(path)
     // A codesign pass may add another name for the same inode. A symlink is still rejected.
-    if (!before.isFile() || before.isSymbolicLink() || before.size > maxBytes) return null
+    // A file owned by someone other than the bundle is not the staged file.
+    if (!before.isFile() || before.isSymbolicLink() || before.size > maxBytes || before.uid !== bundleUid) return null
     handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
     const opened = await handle.stat()
     if (
       !opened.isFile() ||
       opened.size > maxBytes ||
+      opened.uid !== bundleUid ||
       opened.dev !== before.dev ||
       opened.ino !== before.ino
     )
@@ -165,14 +167,15 @@ function isInventory(value: unknown): value is PackageInventoryV1 {
 
 async function inventoriedFileMatches(
   resourcesRoot: string,
-  entry: PackageInventoryCoreFile
+  entry: PackageInventoryCoreFile,
+  bundleUid: number
 ): Promise<boolean> {
   if (isAbsolute(entry.path) || entry.path.includes('\\') || entry.path.split('/').some((part) => part === '..'))
     return false
   const full = join(resourcesRoot, ...entry.path.split('/'))
   const rel = relative(resourcesRoot, full)
   if (!rel || rel.startsWith('..') || isAbsolute(rel)) return false
-  const bytes = await readBoundedFile(full, entry.bytes)
+  const bytes = await readBoundedFile(full, entry.bytes, bundleUid)
   if (!bytes || bytes.byteLength !== entry.bytes) return false
   return createHash('sha256').update(bytes).digest('hex') === entry.sha256
 }
@@ -232,6 +235,7 @@ export async function readPackageRuntimeContract(
   if (options.compiledProfile === 'development') {
     return { status: 'development', profile: 'development', inventory: null }
   }
+  const bundleUid = (await lstat(options.resourcesRoot)).uid
   const profilePath = join(options.resourcesRoot, PROFILE_FILE)
   const inventoryPath = join(options.resourcesRoot, INVENTORY_FILE)
   let profileExists = false
@@ -266,7 +270,7 @@ export async function readPackageRuntimeContract(
       : invalid('inventory-missing')
   }
 
-  const bytes = await readBoundedFile(inventoryPath, MAX_INVENTORY_BYTES)
+  const bytes = await readBoundedFile(inventoryPath, MAX_INVENTORY_BYTES, bundleUid)
   if (!bytes) return invalid('inventory-invalid')
   let parsed: unknown
   try {
@@ -286,7 +290,7 @@ export async function readPackageRuntimeContract(
 
   // The inventory is only useful when its authoritative profile marker is the exact recorded file.
   // This keeps a forged or replaced marker from turning a valid package inventory into another profile.
-  const profileBytes = await readBoundedFile(profilePath, 128)
+  const profileBytes = await readBoundedFile(profilePath, 128, bundleUid)
   const profileEntry = inventory.coreFiles.find((item) => item.path === PROFILE_FILE)
   if (
     !profileBytes ||
@@ -303,7 +307,7 @@ export async function readPackageRuntimeContract(
   }
   if (inventory.arch === 'universal' && inventory.profile !== 'full') return invalid('target-mismatch')
   for (const entry of inventory.coreFiles) {
-    if (!(await inventoriedFileMatches(options.resourcesRoot, entry))) return invalid('inventory-invalid')
+    if (!(await inventoriedFileMatches(options.resourcesRoot, entry, bundleUid))) return invalid('inventory-invalid')
   }
   if (await hasUnlistedStagedFile(options.resourcesRoot, new Set(inventory.coreFiles.map((entry) => entry.path)))) {
     return invalid('inventory-invalid')

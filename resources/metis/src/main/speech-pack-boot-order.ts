@@ -172,6 +172,47 @@ function mark(state: PathResult, event: string, extra: Partial<PathResult>): Pat
   return { ...state, ...extra, events: [...state.events, event] }
 }
 
+const REGISTRAR = 'startSpeechPackDesktopFromMain'
+
+/** A call counts only when that function's body still reaches the desktop registrar. */
+function countedSpeech(state: PathResult, scope: Scope, file: ts.SourceFile): PathResult {
+  const body = scope.fns.get(SPEECH)
+  if (body && !bootFunctionRegisters(body, file)) return state
+  return mark(state, 'speech', { speech: true })
+}
+
+function bootFunctionRegisters(body: ts.ConciseBody, file: ts.SourceFile): boolean {
+  return nodeRegisters(body, file)
+}
+
+function nodeRegisters(node: ts.Node, file: ts.SourceFile): boolean {
+  if (ts.isCallExpression(node)) {
+    const name = calleeText(node.expression, file)
+    if (name === REGISTRAR) return true
+    if (DEFERRED.has(name) || name.endsWith('.nextTick')) return false
+    if (nodeRegisters(node.expression, file)) return true
+    for (const arg of node.arguments) {
+      const value = unwrap(arg)
+      if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) continue
+      if (nodeRegisters(arg, file)) return true
+    }
+    return false
+  }
+  if (ts.isArrowFunction(node) || ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node)) return false
+  if (ts.isIfStatement(node)) {
+    if (nodeRegisters(node.expression, file)) return true
+    if (alwaysFalse(node.expression)) return node.elseStatement ? nodeRegisters(node.elseStatement, file) : false
+    if (alwaysTrue(node.expression)) return nodeRegisters(node.thenStatement, file)
+    if (nodeRegisters(node.thenStatement, file)) return true
+    return node.elseStatement ? nodeRegisters(node.elseStatement, file) : false
+  }
+  let found = false
+  ts.forEachChild(node, (child) => {
+    if (!found && nodeRegisters(child, file)) found = true
+  })
+  return found
+}
+
 function walkExpr(expr: ts.Expression, state: PathResult, scope: Scope, file: ts.SourceFile): PathResult {
   const node = unwrap(expr)
   if (ts.isAwaitExpression(node)) {
@@ -193,7 +234,7 @@ function walkExpr(expr: ts.Expression, state: PathResult, scope: Scope, file: ts
     const fn = node.arguments[1] ? unwrap(node.arguments[1]) : null
     if (fn && ts.isIdentifier(fn)) {
       if (fn.text === 'registerIpc') return mark(state, 'registerIpc', { ipc: true })
-      if (fn.text === SPEECH || scope.aliases.get(fn.text) === SPEECH) return mark(state, 'speech', { speech: true })
+      if (fn.text === SPEECH || scope.aliases.get(fn.text) === SPEECH) return countedSpeech(state, scope, file)
       const body = scope.fns.get(fn.text)
       if (body) return walkBody(body, state, scope, file)
     }
@@ -202,11 +243,11 @@ function walkExpr(expr: ts.Expression, state: PathResult, scope: Scope, file: ts
   }
   if (name === 'registerIpc') return mark(state, 'registerIpc', { ipc: true })
   if (name === SPEECH || (ts.isIdentifier(called) && scope.aliases.get(called.text) === SPEECH)) {
-    return mark(state, 'speech', { speech: true })
+    return countedSpeech(state, scope, file)
   }
   if (ts.isPropertyAccessExpression(called) && ts.isIdentifier(called.expression)) {
     const field = scope.props.get(called.expression.text)?.get(called.name.text)
-    if (field === SPEECH) return mark(state, 'speech', { speech: true })
+    if (field === SPEECH) return countedSpeech(state, scope, file)
   }
   if (name === 'withBootFirstShowDeferred' || name === 'createWindow' || name === 'new BrowserWindow') {
     const ready = state.speech && state.ipc && state.yielded
