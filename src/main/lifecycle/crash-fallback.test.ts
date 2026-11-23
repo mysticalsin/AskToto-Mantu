@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { buildCrashPayload, countCrashesInWindow, decideCrashRestart, deliverCrashReport } from './crash-fallback'
+import {
+  buildCrashPayload,
+  countCrashesInWindow,
+  crashDialogButtons,
+  decideCrashRestart,
+  deliverCrashReport
+} from './crash-fallback'
 
 describe('crash fallback', () => {
   it('restarts once, then stays on the fallback', () => {
@@ -21,6 +27,11 @@ describe('crash fallback', () => {
     ).toBe(2)
     expect(countCrashesInWindow([{ name: 'crash-old.log', mtimeMs: now - 60_001 }], now)).toBe(0)
     expect(countCrashesInWindow([{ name: 'notes.txt', mtimeMs: now - 1_000 }], now)).toBe(0)
+  })
+
+  it('offers relaunch once, then only Continue', () => {
+    expect(crashDialogButtons('restart').buttons).toEqual(['Relaunch Métis', 'Continue'])
+    expect(crashDialogButtons('fallback').buttons).toEqual(['Continue'])
   })
 
   it('omits secrets and does not claim delivery when intake rejects', () => {

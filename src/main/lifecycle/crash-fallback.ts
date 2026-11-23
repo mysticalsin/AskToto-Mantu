@@ -4,6 +4,28 @@ export function decideCrashRestart(input: { crashesInWindow: number }): 'restart
   return input.crashesInWindow <= 1 ? 'restart' : 'fallback'
 }
 
+export function crashDialogButtons(decision: 'restart' | 'fallback'): {
+  buttons: string[]
+  defaultId: number
+  cancelId: number
+  detail: string
+} {
+  if (decision === 'fallback') {
+    return {
+      buttons: ['Continue'],
+      defaultId: 0,
+      cancelId: 0,
+      detail: 'A crash report was saved to your Métis data folder. Métis will stay open and will not relaunch again this minute.'
+    }
+  }
+  return {
+    buttons: ['Relaunch Métis', 'Continue'],
+    defaultId: 1,
+    cancelId: 1,
+    detail: 'A crash report was saved to your Métis data folder. Relaunch now, or keep going.'
+  }
+}
+
 export function countCrashesInWindow(
   entries: { name: string; mtimeMs: number }[],
   now: number,

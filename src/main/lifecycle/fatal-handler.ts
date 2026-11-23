@@ -1,5 +1,5 @@
 import type { QuitTrace } from './quit-trace'
-import { decideCrashRestart, deliverCrashReport } from './crash-fallback'
+import { crashDialogButtons, decideCrashRestart, deliverCrashReport } from './crash-fallback'
 
 type FatalKind = 'uncaughtException' | 'unhandledRejection'
 type FatalDialogOptions = {
@@ -29,23 +29,24 @@ export function createFatalHandler(deps: {
 
   async function showFatalDialog(traceDuringQuit: boolean): Promise<void> {
     try {
+      const crashes = typeof deps.crashesInWindow === 'function' ? deps.crashesInWindow() : (deps.crashesInWindow ?? 1)
+      const decision = decideCrashRestart({ crashesInWindow: crashes })
+      const choice = crashDialogButtons(decision)
       const dialogOpts: FatalDialogOptions = {
         type: 'error',
         title: 'Métis hit a problem',
         message: 'Métis ran into an unexpected error.',
-        detail: 'A crash report was saved to your Métis data folder. Relaunch now, or keep going.',
-        buttons: ['Relaunch Métis', 'Continue'],
-        defaultId: 1,
-        cancelId: 1
+        detail: choice.detail,
+        buttons: choice.buttons,
+        defaultId: choice.defaultId,
+        cancelId: choice.cancelId
       }
       if (traceDuringQuit) deps.quitTrace.mark('FATAL_DIALOG_CALL_ENTER')
       const dialogPromise = deps.showMessageBox(dialogOpts)
       if (traceDuringQuit) deps.quitTrace.mark('FATAL_DIALOG_CALL_RETURNED')
       const { response } = await dialogPromise
       if (traceDuringQuit) deps.quitTrace.mark('FATAL_DIALOG_SETTLED')
-      const crashes = typeof deps.crashesInWindow === 'function' ? deps.crashesInWindow() : (deps.crashesInWindow ?? 1)
-      const decision = decideCrashRestart({ crashesInWindow: crashes })
-      if (response === 0 && decision === 'restart') deps.exitAndRelaunch()
+      if (decision === 'restart' && response === 0) deps.exitAndRelaunch()
     } catch {
       if (traceDuringQuit) deps.quitTrace.mark('FATAL_DIALOG_REJECTED')
     }
