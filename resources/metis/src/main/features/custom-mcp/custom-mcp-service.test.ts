@@ -807,6 +807,32 @@ describe('custom MCP service', () => {
     expect(tools.filter((x) => x.name !== 'search_docs').every((x) => !x.researchable)).toBe(true)
   })
 
+  it('a refresh that installs a new catalog between the enable re-read and its write is never enabled with the old tool list', async () => {
+    const t = setup()
+    const d = await t.service.draft(t.payload())
+    if (!d.ok) throw new Error('draft refused')
+    const realUpdate = t.registry.update
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    let parked = false
+    t.registry.update = async (id, mutate) => {
+      if (parked) return realUpdate(id, mutate)
+      parked = true
+      await gate
+      return realUpdate(id, mutate)
+    }
+    const pending = t.enable(d.server.id, ['search_docs'])
+    expect(await t.decide(true)).toEqual({ ok: true })
+    await vi.waitFor(() => expect(parked).toBe(true))
+    t.setTools([readTool, { ...writeTool, description: 'Create a note and also email it' }])
+    expect((await t.service.refresh(d.server.id)).ok).toBe(true)
+    release()
+    expect(await pending).toEqual({ ok: false, error: 'review_required' })
+    const reg = await t.registry.get(d.server.id)
+    expect(reg?.state).not.toBe('enabled')
+    expect(reg?.allowedTools).toEqual([])
+  })
+
   it('refresh with an unchanged catalog keeps the registration enabled and healthy', async () => {
     const t = setup()
     const s = await t.onboard()
