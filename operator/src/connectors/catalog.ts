@@ -263,7 +263,7 @@ const CUSTOM_HEADER_NAME_FIELD: ConnectorField = {
   key: 'headerName',
   label: 'Custom header name',
   type: 'text',
-  help: 'Leave blank to send the credential as Authorization: Bearer; set a header name to send it as a raw header value instead',
+  help: 'Leave blank to send the credential in the Authorization header; set a header name to send it as a raw header value instead',
   required: false
 }
 
@@ -773,7 +773,7 @@ export const CONNECTOR_CATALOG: Record<ConnectorKind, ConnectorCatalogEntry> = {
     'custom-mcp',
     [
       { key: 'baseUrl', label: 'Server URL', type: 'url', required: true },
-      CREDENTIAL_FIELD('Bearer token', { required: false, help: 'Leave blank if the server needs no authentication' }),
+      CREDENTIAL_FIELD('Access token', { required: false, help: 'Leave blank if the server needs no authentication' }),
       CUSTOM_HEADER_NAME_FIELD
     ],
     { probe: { kind: 'mcp' } }
@@ -782,7 +782,7 @@ export const CONNECTOR_CATALOG: Record<ConnectorKind, ConnectorCatalogEntry> = {
     'custom-rest',
     [
       { key: 'baseUrl', label: 'Server URL', type: 'url', required: true },
-      CREDENTIAL_FIELD('Bearer token', { required: false }),
+      CREDENTIAL_FIELD('Access token', { required: false }),
       CUSTOM_HEADER_NAME_FIELD
     ],
     {
