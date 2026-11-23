@@ -1313,7 +1313,9 @@ export function useListen(
         acquireMic: (deviceId, meetingStartedAt, signal) => acquireMic(deviceId, meetingStartedAt, signal),
         captureSignal: () => micAcquisitionAbortRef.current?.signal,
         acquireLoopback,
-        armAudio: (armed) => window.toto.armAudio(armed),
+        armAudio: async (armed) => {
+          await window.toto.armAudio(armed)
+        },
         openChannel,
         hasChannel: (speaker) => !!channels.current[speaker],
         stopStream: (stream) => stream.getTracks().forEach((track) => track.stop()),
