@@ -371,27 +371,37 @@ test('H-5 refuses an old app, accepts 7.1 and an allowlisted commit, and stubs s
 })
 
 test('H-5 aborts when security appears in the app process tree', async () => {
-  const ctx = {
-    pid: 10,
-    wallMs: 20_000,
-    options: { devtoolsOk: false },
-    signal: new AbortController().signal,
-    tracked: [],
-    samples: [],
-    handles: [],
-    heap: [],
-    leaks: {},
-    now: () => 0,
-    sleep: async () => {},
-    session: { async send() { return { result: { value: { applied: true } } } } },
-    deps: {
-      directChildren: () => [{ pid: 77, command: '/usr/bin/security' }],
-      sampleProcess: () => ({ rssBytes: 10, cpuPercent: 0 }),
-      sampleOwnedHandles: () => 1,
-      sampleOwnedEndpoints: () => []
+  const commands = [
+    '/usr/bin/security',
+    '/usr/bin/security find-generic-password -s asktoto',
+    'security find-generic-password'
+  ]
+  for (const command of commands) {
+    let clock = 0
+    const ctx = {
+      pid: 10,
+      wallMs: 20_000,
+      options: { devtoolsOk: false },
+      signal: new AbortController().signal,
+      tracked: [],
+      samples: [],
+      handles: [],
+      heap: [],
+      leaks: {},
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms
+      },
+      session: { async send() { return { result: { value: { applied: true } } } } },
+      deps: {
+        directChildren: () => [{ pid: 77, command }],
+        sampleProcess: () => ({ rssBytes: 10, cpuPercent: 0 }),
+        sampleOwnedHandles: () => 1,
+        sampleOwnedEndpoints: () => []
+      }
     }
+    await assert.rejects(() => driveCase('M1', ctx), (error) => error.code === 'STRESS_INTERRUPTED')
   }
-  await assert.rejects(() => driveCase('M1', ctx), (error) => error.code === 'STRESS_INTERRUPTED')
 })
 
 test('H-6 evidence keeps only the log manifest and a private backup stays outside it', () => {
