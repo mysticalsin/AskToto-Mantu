@@ -73,6 +73,17 @@ describe('M365 IPC', () => {
     expect(account.disconnect).toHaveBeenCalledTimes(1)
   })
 
+  it('forwards the running-consent flag only when it is exactly true', async () => {
+    const { call, account } = setup()
+    account.status.mockResolvedValueOnce({ status: 'not_connected', grantedScopes: [], connecting: true } as never)
+    expect(await call(M365_IPC.status)).toEqual({
+      ok: true,
+      view: { status: 'not_connected', grantedScopes: [], connecting: true }
+    })
+    account.status.mockResolvedValueOnce({ status: 'not_connected', grantedScopes: [], connecting: 'yes' } as never)
+    expect(await call(M365_IPC.status)).toEqual({ ok: true, view: { status: 'not_connected', grantedScopes: [] } })
+  })
+
   it('refuses sharePoint, unknown sources, scopes in the payload and extra keys (decision (c))', async () => {
     const { call, account } = setup()
     const bad = [

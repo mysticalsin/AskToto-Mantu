@@ -44,6 +44,8 @@ export interface M365StatusViewDto {
   status: M365StatusName
   grantedScopes: string[]
   error?: M365ViewError
+  /** A Connect is waiting for the browser step in main; Connect answers busy until it ends. */
+  connecting?: boolean
 }
 
 /** Three sources only. SharePoint is never offered (owner decision (c)): the payload is strict, so it is refused. */

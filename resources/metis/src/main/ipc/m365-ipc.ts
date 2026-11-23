@@ -24,7 +24,12 @@ const INVALID: M365Failure = { ok: false, error: 'invalid_input' }
 const FAILED: M365Failure = { ok: false, error: 'failed' }
 
 /** Rebuilds the view from a closed vocabulary so no token, URL or server text can ride along. */
-function toDto(raw: { status: string; grantedScopes: readonly string[]; error?: string }): M365StatusViewDto {
+function toDto(raw: {
+  status: string
+  grantedScopes: readonly string[]
+  error?: string
+  connecting?: boolean
+}): M365StatusViewDto {
   const status = (M365_STATUSES as readonly string[]).includes(raw.status)
     ? (raw.status as M365StatusViewDto['status'])
     : 'not_connected'
@@ -39,6 +44,7 @@ function toDto(raw: { status: string; grantedScopes: readonly string[]; error?: 
   }
   const dto: M365StatusViewDto = { status, grantedScopes }
   if (raw.error && (M365_VIEW_ERRORS as readonly string[]).includes(raw.error)) dto.error = raw.error as M365ViewError
+  if (raw.connecting === true) dto.connecting = true
   return dto
 }
 
