@@ -170,10 +170,12 @@ describe('packaged lean inventory verifier', () => {
 
   it('rejects a parent-segment path even when the rest of the inventory is well formed', async () => {
     const profile = profileBytes()
-    const inventory = inventoryFor(2, profile)
-    inventory.coreFiles[0] = {
-      ...inventory.coreFiles[0],
-      path: 'managed-node/../speech-pack-profile.json'
+    const made = inventoryFor(2, profile)
+    const inventory = {
+      ...made,
+      coreFiles: made.coreFiles.map((file, index) =>
+        index === 0 ? { ...file, path: 'managed-node/../speech-pack-profile.json' } : file
+      )
     }
     const payload = {
       schema: inventory.schema,
