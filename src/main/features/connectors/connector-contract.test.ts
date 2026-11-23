@@ -161,6 +161,48 @@ describe('connector catalog <-> handler contract', () => {
     const rejected = await noTools['github.mcp.connect']({ token: 'ghp-secret' } as never, {} as never)
     expect(rejected.ok).toBe(false)
   })
+
+  it('fails Slack auth.test when the bot token is missing', async () => {
+    let called = false
+    const slackHandlers = createBuiltinHandlers({
+      fetch: (async () => {
+        called = true
+        return new Response('{}', { status: 200 })
+      }) as typeof fetch
+    })
+    const result = await slackHandlers['slack.auth.test']({ token: '   ' } as never, {} as never)
+    expect(result.ok).toBe(false)
+    expect(called).toBe(false)
+  })
+
+  it('treats a mocked Slack auth.test workspace as the only success path', async () => {
+    let seenUrl = ''
+    let seenAuth = ''
+    const slackHandlers = createBuiltinHandlers({
+      fetch: (async (url, init) => {
+        seenUrl = String(url)
+        seenAuth = ((init?.headers ?? {}) as Record<string, string>).authorization ?? ''
+        return new Response(JSON.stringify({ ok: true, team: 'Acme', user: 'ada' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' }
+        })
+      }) as typeof fetch
+    })
+    const ok = await slackHandlers['slack.auth.test']({ token: 'xoxb-secret' } as never, {} as never)
+    expect(ok).toEqual({ ok: true, output: { team: 'Acme' } })
+    expect(seenUrl).toBe('https://slack.com/api/auth.test')
+    expect(seenAuth).toBe('Bearer xoxb-secret')
+
+    const noWorkspace = createBuiltinHandlers({
+      fetch: (async () =>
+        new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' }
+        })) as typeof fetch
+    })
+    const rejected = await noWorkspace['slack.auth.test']({ token: 'xoxb-secret' } as never, {} as never)
+    expect(rejected.ok).toBe(false)
+  })
 })
 
 describe('write paths cannot bypass the ActionGuard', () => {

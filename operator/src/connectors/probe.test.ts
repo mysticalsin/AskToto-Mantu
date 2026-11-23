@@ -348,6 +348,40 @@ describe('probeConnection - GitHub MCP', () => {
   })
 })
 
+describe('probeConnection - Slack auth.test', () => {
+  it('fails closed when the bot token is missing and does not call fetch', async () => {
+    const entry = entryFor('slack')
+    const fetchImpl = (async () => {
+      throw new Error('fetch must never be called without a token')
+    }) as ProbeDeps['fetch']
+    const result = await probeConnection(entry, { credential: '   ', config: {} }, { fetch: fetchImpl })
+    expect(result.ok).toBe(false)
+    expect(result.error?.code).toBe('missing-credentials')
+  })
+
+  it('succeeds only when auth.test returns a workspace', async () => {
+    const entry = entryFor('slack')
+    let seenUrl = ''
+    let seenAuth = ''
+    const fetchImpl = (async (url, init) => {
+      seenUrl = String(url)
+      seenAuth = ((init?.headers ?? {}) as Record<string, string>).authorization ?? ''
+      return jsonResponse({ ok: true, team: 'Acme', user: 'ada' })
+    }) as ProbeDeps['fetch']
+    const result = await probeConnection(entry, { credential: 'xoxb-secret', config: {} }, { fetch: fetchImpl })
+    expect(seenUrl).toBe('https://slack.com/api/auth.test')
+    expect(seenAuth).toBe('Bearer xoxb-secret')
+    expect(result.ok).toBe(true)
+    expect(result.summary).toContain('Acme')
+    expect(JSON.stringify(result)).not.toContain('xoxb-secret')
+
+    const flagOnly = (async () => jsonResponse({ ok: true })) as ProbeDeps['fetch']
+    const incomplete = await probeConnection(entry, { credential: 'xoxb-secret', config: {} }, { fetch: flagOnly })
+    expect(incomplete.ok).toBe(false)
+    expect(incomplete.error?.code).toBe('rejected')
+  })
+})
+
 describe('probeConnection - MCP (Streamable HTTP)', () => {
   function mcpFetch(handlers: { initialize?: () => Response; toolsList?: () => Response }): ProbeDeps['fetch'] {
     return (async (_url, init) => {

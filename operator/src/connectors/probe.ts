@@ -695,6 +695,84 @@ function scrubCredential(result: ProbeResult, credential: string): ProbeResult {
   }
 }
 
+function slackWorkspace(parsed: unknown): string | undefined {
+  if (!parsed || typeof parsed !== 'object') return undefined
+  const record = parsed as Record<string, unknown>
+  if (record.ok !== true) return undefined
+  const team = record.team
+  return typeof team === 'string' && team.trim() ? team.trim() : undefined
+}
+
+async function probeSlack(
+  entry: ConnectorCatalogEntry,
+  spec: RestProbeSpec,
+  input: ProbeInput,
+  deps: ProbeDeps,
+  startedAt: number
+): Promise<ProbeResult> {
+  const deadlineAt = startedAt + PROBE_TIMEOUT_MS
+  const token = typeof input.credential === 'string' ? input.credential.trim() : ''
+  if (!token) {
+    return {
+      ok: false,
+      latencyMs: Date.now() - startedAt,
+      summary: 'Slack needs a bot token.',
+      error: { code: 'missing-credentials', message: 'A bot token is required.' }
+    }
+  }
+  const check = safeProbeUrl(spec.url)
+  if (!check.ok || !check.url) {
+    return { ok: false, latencyMs: Date.now() - startedAt, summary: check.error!.message, error: check.error }
+  }
+  const { res, timedOut, networkError } = await boundedFetch(
+    deps.fetch,
+    check.url.toString(),
+    {
+      method: 'POST',
+      headers: { accept: 'application/json', authorization: `Bearer ${token}` }
+    },
+    deadlineAt
+  )
+  const latencyMs = Date.now() - startedAt
+  if (timedOut) return { ok: false, latencyMs, summary: 'The connection attempt timed out.', error: { code: 'timeout', message: TIMEOUT_RESULT_MESSAGE } }
+  if (networkError || !res) {
+    return { ok: false, latencyMs, summary: 'The connection attempt failed.', error: { code: 'network', message: 'Network error reaching the provider.' } }
+  }
+  if (res.status >= 300 && res.status < 400) {
+    return { ok: false, status: res.status, latencyMs, summary: 'The provider returned a redirect.', error: { code: 'redirect', message: 'Redirects are not followed.' } }
+  }
+  const bodyRead = await readCapped(res, deadlineAt)
+  if (bodyRead.timedOut) {
+    return { ok: false, status: res.status, latencyMs: Date.now() - startedAt, summary: 'The connection attempt timed out.', error: { code: 'timeout', message: TIMEOUT_RESULT_MESSAGE } }
+  }
+  if (res.status < 200 || res.status >= 300) {
+    return {
+      ok: false,
+      status: res.status,
+      latencyMs,
+      summary: `The provider responded with status ${res.status}.`,
+      error: { code: 'bad-status', message: redactUpstreamText(bodyRead.text) || `HTTP ${res.status}` }
+    }
+  }
+  let parsed: unknown = null
+  try {
+    parsed = bodyRead.text ? JSON.parse(bodyRead.text) : null
+  } catch {
+    parsed = null
+  }
+  const team = slackWorkspace(parsed)
+  if (!team) {
+    return {
+      ok: false,
+      status: res.status,
+      latencyMs,
+      summary: 'The provider rejected the credential.',
+      error: { code: 'rejected', message: 'Slack auth.test did not return a workspace.' }
+    }
+  }
+  return { ok: true, status: res.status, latencyMs, summary: `Reached ${entry.label} workspace ${team}` }
+}
+
 // ── entry point ──────────────────────────────────────────────────────────────────────────────────────
 
 export async function probeConnection(entry: ConnectorCatalogEntry, input: ProbeInput, deps: ProbeDeps): Promise<ProbeResult> {
@@ -720,11 +798,22 @@ export async function probeConnection(entry: ConnectorCatalogEntry, input: Probe
       error: { code: 'missing-credentials', message: 'A personal access token is required.' }
     }
   }
+  const slackToken = typeof input.credential === 'string' ? input.credential.trim() : ''
+  if (entry.kind === 'slack' && !slackToken) {
+    return {
+      ok: false,
+      latencyMs: 0,
+      summary: 'Slack needs a bot token.',
+      error: { code: 'missing-credentials', message: 'A bot token is required.' }
+    }
+  }
   const result =
     entry.kind === 'odoo'
       ? await probeOdoo(entry, input, deps, startedAt)
-      : entry.probe.kind === 'mcp'
-        ? await probeMcp(entry, input, deps, startedAt)
-        : await probeRest(entry, entry.probe, input, deps, startedAt)
+      : entry.kind === 'slack' && entry.probe.kind === 'rest'
+        ? await probeSlack(entry, entry.probe, input, deps, startedAt)
+        : entry.probe.kind === 'mcp'
+          ? await probeMcp(entry, input, deps, startedAt)
+          : await probeRest(entry, entry.probe, input, deps, startedAt)
   return scrubCredential(result, input.credential)
 }

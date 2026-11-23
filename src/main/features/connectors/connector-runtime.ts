@@ -177,7 +177,8 @@ const CONNECTOR_LABELS: Readonly<Record<ExecutorConnectorKind, string>> = {
   'custom-mcp': 'Custom MCP',
   apple_calendar: 'Apple Calendar',
   odoo: 'Odoo',
-  github: 'GitHub'
+  github: 'GitHub',
+  slack: 'Slack'
 }
 
 /**

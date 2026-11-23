@@ -164,12 +164,38 @@ export function createBuiltinHandlers(deps: BuiltinHandlerDeps = {}): ConnectorH
       return { ok: false, error: 'GitHub MCP handshake failed.' }
     }
   }
+  const slackAuth: ConnectorHandler = async (input: { token?: unknown }): Promise<HandlerOutcome> => {
+    const token = typeof input?.token === 'string' ? input.token.trim() : ''
+    if (!token) return { ok: false, error: 'Slack needs a bot token.' }
+    const fetchImpl = deps.fetch ?? globalThis.fetch
+    try {
+      const res = await fetchImpl('https://slack.com/api/auth.test', {
+        method: 'POST',
+        redirect: 'manual',
+        headers: { accept: 'application/json', authorization: `Bearer ${token}` }
+      })
+      if (res.status < 200 || res.status >= 300) return { ok: false, error: 'Slack auth.test failed.' }
+      let parsed: unknown = null
+      try {
+        parsed = await res.json()
+      } catch {
+        parsed = null
+      }
+      const record = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null
+      const team = record?.ok === true && typeof record.team === 'string' ? record.team.trim() : ''
+      if (!team) return { ok: false, error: 'Slack auth.test did not return a workspace.' }
+      return { ok: true, output: { team } }
+    } catch {
+      return { ok: false, error: 'Slack auth.test failed.' }
+    }
+  }
   return {
     'outlook.calendar.today': today,
     'outlook.draft.create': draft,
     'outlook.event.create': event,
     'apple.calendar.event.create': createAppleEventCreateHandler(deps.eventKit ?? productionEventKit()),
     'odoo.session.authenticate': odooAuthenticate,
-    'github.mcp.connect': githubConnect
+    'github.mcp.connect': githubConnect,
+    'slack.auth.test': slackAuth
   }
 }
