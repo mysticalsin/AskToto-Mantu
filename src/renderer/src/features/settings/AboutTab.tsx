@@ -4,6 +4,7 @@ import { MantuLogo } from '../../components/MantuLogo'
 import { MetisMark } from '../../components/MetisMark'
 import { Section } from '../../ui/Section'
 import { DiagnosticsSection } from './DiagnosticsSection'
+import { ProductReportSection } from './ProductReportSection'
 import { UpdatesSection } from './SupportBundleSection'
 
 declare const __METIS_FEEDBACK_EMAIL__: string
@@ -19,6 +20,7 @@ export function AboutTab(): JSX.Element {
                     moved to Privacy. About is the story — plus the update check, which lives here so
                     every build (including ones that can't auto-install) can still discover a release. */}
       <UpdatesSection />
+      <ProductReportSection />
       <DiagnosticsSection />
       <Section title="Why “Métis”" desc="The name is the mission." icon={Sparkles}>
         <div className="flex flex-col items-center gap-2 pb-1 text-center">
