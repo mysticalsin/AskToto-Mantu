@@ -69,6 +69,9 @@ const OSCRYPT_V10_MIN_INDEXABLE = OSCRYPT_V10_PREFIX.length + 12 // the substr(1
 
 /** Unwrap a raw safeStorage blob (also the legacy v1 transcript body). Throws an ordinary Error on bad input. */
 export function unwrapWithKeychain(blob: Buffer): string {
+  // The flag is checked inside the decrypt, not only by callers. On darwin, decryptString probes
+  // the login Keychain before it returns, so a caller that reaches this function still must not.
+  if (localKeystoreEnabled()) throw new Error('refused')
   if (blob.length === 0) throw new Error('wrapped key is empty')
   if (
     blob.subarray(0, OSCRYPT_V10_PREFIX.length).equals(OSCRYPT_V10_PREFIX) &&
