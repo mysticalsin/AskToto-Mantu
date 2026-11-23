@@ -72,14 +72,11 @@
     background: rgba(255, 255, 255, 0.92);
     color: var(--color-coach-ink-on-light);
   }
-  .coach-edge-host[data-coach-appearance="hidden"] .right-edge-sidecar__drawer {
+  .coach-edge-host[data-coach-appearance="hidden"] .right-edge-sidecar__drawer,
+  .coach-edge-host[data-coach-appearance="hidden"] .right-edge-sidecar__coach {
     background: rgba(255, 255, 255, 0.55);
     color: var(--color-coach-ink-on-light);
     backdrop-filter: blur(48px) saturate(1.8);
-  }
-  .coach-edge-host[data-coach-appearance="hidden"] .right-edge-sidecar__coach {
-    background: rgba(255, 255, 255, 0.82);
-    color: var(--color-coach-ink-on-light);
   }
   .coach-edge-host[data-coach-appearance="hidden"] .right-edge-sidecar__header {
     background: rgba(255, 255, 255, 0.82);
