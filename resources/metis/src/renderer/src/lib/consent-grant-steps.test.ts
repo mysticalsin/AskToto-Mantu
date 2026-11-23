@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   MEETING_START_ACTION,
@@ -41,6 +43,13 @@ describe('consent does not reuse the Start grant', () => {
       authority.revokeAll()
       expect(authority.hasPending(frame)).toBe(false)
       authority.mint(frame, MEETING_START_ACTION)
+    }
+  })
+
+  it('App.tsx drops the Start grant on the consent wait, decline, cancel, and dismiss', () => {
+    const app = readFileSync(join(__dirname, '../App.tsx'), 'utf8')
+    for (const reason of ['consent-wait', 'decline', 'cancel', 'dismiss'] as const) {
+      expect(app).toContain(`dropsMeetingStartGrant('${reason}')`)
     }
   })
 })

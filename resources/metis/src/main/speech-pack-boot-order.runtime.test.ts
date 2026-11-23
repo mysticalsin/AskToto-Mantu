@@ -108,6 +108,17 @@ describe('speech-pack boot reachable order', () => {
     expect(checkerExit(indexSource())).toBe(0)
   })
 
+  it('does not register when startSpeechPackForBoot is gutted', () => {
+    const source = indexSource()
+    const gutted = gutStartSpeechPackForBoot(source)
+    const marker = 'const startSpeechPackForBoot = (): void => {'
+    const body = gutted.slice(gutted.indexOf(marker), gutted.indexOf(marker) + marker.length + 12)
+    expect(gutted).toContain('\n      startSpeechPackForBoot()\n')
+    expect(body).not.toContain('startSpeechPackDesktopFromMain')
+    expect(speechPackRegistersBeforeFirstWindow(source)).toBe(true)
+    expect(speechPackRegistersBeforeFirstWindow(gutted)).toBe(false)
+  })
+
   it('kills dead calls, late helpers, and deferred registration', () => {
     for (const id of MUTANTS) {
       const code = checkerExit(bootMutant(indexSource(), id))
@@ -118,4 +129,20 @@ describe('speech-pack boot reachable order', () => {
 
 function checkerExit(source: string): number {
   return speechPackRegistersBeforeFirstWindow(source) ? 0 : 1
+}
+
+function gutStartSpeechPackForBoot(source: string): string {
+  const marker = 'const startSpeechPackForBoot = (): void => {'
+  const at = source.indexOf(marker)
+  if (at < 0) throw new Error('startSpeechPackForBoot not found')
+  const open = at + marker.length - 1
+  let depth = 0
+  for (let i = open; i < source.length; i += 1) {
+    if (source[i] === '{') depth += 1
+    else if (source[i] === '}') {
+      depth -= 1
+      if (depth === 0) return `${source.slice(0, open + 1)} return ${source.slice(i)}`
+    }
+  }
+  throw new Error('startSpeechPackForBoot body did not close')
 }
