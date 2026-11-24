@@ -1,0 +1,90 @@
+From 949fba56cbe0b33bde2ffa62abaf73dafed65811 Mon Sep 17 00:00:00 2001
+From: Cursor <codex@local.invalid>
+Date: Mon, 23 Nov 2026 23:57:27 +0000
+Subject: [PATCH 1/2] test(overlay): screen share shows onboarding until the
+ eye hides it [t1171u]
+
+Pin the fresh-profile default: contentProtection stays off so onboarding and
+the bar remain in a screen share, and the eye next to the rainbow is pressed
+only when hide-from-share is opted in.
+---
+ .../src/renderer/src/components/Bar.test.tsx  | 18 +++++++++
+ .../src/shared/screen-share-default.test.ts   | 40 +++++++++++++++++++
+ 2 files changed, 58 insertions(+)
+ create mode 100644 resources/metis/src/shared/screen-share-default.test.ts
+
+diff --git a/resources/metis/src/renderer/src/components/Bar.test.tsx b/resources/metis/src/renderer/src/components/Bar.test.tsx
+index 13c89740..1aadfce0 100644
+--- a/resources/metis/src/renderer/src/components/Bar.test.tsx
++++ b/resources/metis/src/renderer/src/components/Bar.test.tsx
+@@ -349,3 +349,21 @@ describe('Bar screen-share visibility control (MQA-036)', () => {
+     expect(visible).toContain('Click to hide Métis')
+   })
+ })
++
++// t1171u — the eye next to the rainbow defaults OFF. OFF leaves the bar in the screen share.
++// ON is the opt-in that hides the bar (and onboarding, which shares this window) and paints the hide rainbow.
++describe('Bar eye hide-from-share is opt-in (t1171u)', () => {
++  it('leaves the eye off and skips the hide rainbow while the bar is in the share', () => {
++    const html = renderToStaticMarkup(<Bar {...props({ stealth: false, busy: false })} />)
++    expect(html).toContain('aria-pressed="false"')
++    expect(html).toContain('Visible in screen share. Click to hide Métis.')
++    expect(html).not.toContain('aw-hidden-rainbow')
++  })
++
++  it('presses the eye on to hide the bar and paint the hide rainbow', () => {
++    const html = renderToStaticMarkup(<Bar {...props({ stealth: true, busy: false })} />)
++    expect(html).toContain('aria-pressed="true"')
++    expect(html).toContain('Hidden from screen share. Click to make Métis visible.')
++    expect(html).toContain('aw-hidden-rainbow')
++  })
++})
+diff --git a/resources/metis/src/shared/screen-share-default.test.ts b/resources/metis/src/shared/screen-share-default.test.ts
+new file mode 100644
+index 00000000..978d9db5
+--- /dev/null
++++ b/resources/metis/src/shared/screen-share-default.test.ts
+@@ -0,0 +1,40 @@
++import { readFileSync } from 'node:fs'
++import { join } from 'node:path'
++import { describe, expect, it } from 'vitest'
++import { DEFAULT_SETTINGS } from './ipc'
++import { CONTENT_PROTECTION_DEFAULT, hiddenFromScreenShare } from './screen-share-visibility'
++
++/**
++ * t1171u — onboarding and the bar are drawn in the overlay window. That window calls
++ * setContentProtection(contentProtectionOn()), and contentProtectionOn() is the settings flag.
++ * The flag defaulted ON, so a fresh share excluded setup before anyone touched the eye.
++ * Hide-from-share (the eye next to the rainbow, and the hide rainbow itself) is opt-in.
++ */
++const read = (rel: string): string => readFileSync(join(__dirname, rel), 'utf8').replace(/\r\n/g, '\n')
++
++describe('t1171u screen-share default', () => {
++  it('ships contentProtection off so a fresh profile, including onboarding, stays in the share', () => {
++    expect(CONTENT_PROTECTION_DEFAULT).toBe(false)
++    expect(DEFAULT_SETTINGS.contentProtection).toBe(false)
++  })
++
++  it('treats a missing flag as visible and an explicit eye-on as hidden', () => {
++    expect(hiddenFromScreenShare(undefined)).toBe(false)
++    expect(hiddenFromScreenShare(null)).toBe(false)
++    expect(hiddenFromScreenShare(false)).toBe(false)
++    expect(hiddenFromScreenShare(true)).toBe(true)
++  })
++
++  it('does not fall back to hidden while renderer settings are still missing', () => {
++    const app = read('../renderer/src/App.tsx')
++    expect(app).not.toMatch(/contentProtection \?\? true/)
++    expect(app).toMatch(/hiddenFromScreenShare\(settings\?\.contentProtection\)/)
++  })
++
++  it('presses the eye only while hide-from-share is on', () => {
++    const bar = read('../renderer/src/components/Bar.tsx')
++    expect(bar).not.toMatch(/active=\{!props\.stealth\}/)
++    expect(bar).toMatch(/aria-pressed=\{props\.stealth\}/)
++    expect(bar).toMatch(/active=\{props\.stealth\}/)
++  })
++})
+-- 
+2.43.0
+
