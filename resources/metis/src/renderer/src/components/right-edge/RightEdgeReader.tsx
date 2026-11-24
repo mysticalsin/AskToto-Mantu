@@ -307,7 +307,7 @@ export function RightEdgeReaderTranscript({
   if (lines.length === 0) return <p className="re-reader__empty">{strings.transcriptEmpty}</p>
   return (
     <ol className="re-reader__transcript" aria-live="polite">
-      {lines.map((line, index) => (
+      {lines.slice(-150).map((line, index) => (
         <li
           key={`${line.t}-${index}`}
           className="re-reader__line"

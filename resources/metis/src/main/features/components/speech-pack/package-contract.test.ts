@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   createPackageRuntimeContractProvider,
@@ -41,6 +41,12 @@ async function fixture(profile: 'full' | 'lean' = 'lean'): Promise<string> {
   const identity = createHash('sha256').update(JSON.stringify(payload), 'utf8').digest('hex')
   const inventory: PackageInventoryV1 = { ...payload, identity }
   await writeFile(join(root, 'package-inventory.json'), JSON.stringify(inventory) + '\n')
+  for (const file of coreFiles) {
+    if (file.path === 'speech-pack-profile.json') continue
+    const full = join(root, ...file.path.split('/'))
+    await mkdir(dirname(full), { recursive: true })
+    await writeFile(full, Buffer.alloc(file.bytes))
+  }
   return root
 }
 

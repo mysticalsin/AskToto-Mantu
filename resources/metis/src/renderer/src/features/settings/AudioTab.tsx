@@ -26,6 +26,7 @@ import { SpokenRepliesSection } from './SpokenRepliesSection'
 import { ProactiveControlsSection } from './ProactiveControlsSection'
 import { parseAsrCorrections, sameAsrCorrections, serializeAsrCorrections } from '../../lib/asr-corrections'
 import { acquireInteractiveMic } from '../../lib/input-mic-admission'
+import { createLatestTicket } from '../../lib/latest-ticket'
 export { parseAsrCorrections, sameAsrCorrections, serializeAsrCorrections } from '../../lib/asr-corrections'
 
 export { LazyTextarea } from '../../ui/LazyText'
@@ -208,13 +209,16 @@ function MicPicker({
   // re-acquires the stream instead of staying stuck on "No signal" (deviceId alone doesn't change here).
   const [permNonce, setPermNonce] = useState(0)
 
+  const latestRefresh = useRef(createLatestTicket())
   const refresh = useCallback(async (): Promise<void> => {
+    const isLatest = latestRefresh.current.next()
     try {
       const mics = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput')
+      if (!isLatest()) return // a newer device change started its own lookup; this result is out of date
       setNeedsPerm(mics.length > 0 && mics.every((d) => !d.label)) // labels blank until permission granted
       setDevices(mics)
     } catch {
-      setDevices([])
+      if (isLatest()) setDevices([])
     }
   }, [])
 
