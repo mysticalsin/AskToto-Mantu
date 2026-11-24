@@ -29,7 +29,9 @@ describe('SignInWall organization copy', () => {
     })
     expect(m.text()).not.toContain('your your')
     expect(m.text()).toContain('your organization')
-    expect(m.text()).toContain('Skip for now')
+    expect(m.text()).toContain('Sign in to Métis')
+    expect(m.text()).toContain('Sign in with Microsoft')
+    expect(m.text()).not.toMatch(/Skip/)
 
     button(m, /^Sign in with/).props.onClick()
     return m.settle().then(() => {

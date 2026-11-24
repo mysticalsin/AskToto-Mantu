@@ -1,6 +1,7 @@
 /**
  * t1147u / t1148u: exclusive SSO onboarding must fill the viewport, Close must leave the
- * screen, Skip must leave it after a name, and the exclusive window must be the main window.
+ * post-tour screen, and the exclusive window must be the main window. The ship Sign-to-Metis
+ * screen has no Skip.
  * These assertions fail on the pre-fix tree.
  */
 import { readFileSync } from 'node:fs'
@@ -65,7 +66,7 @@ describe('Close on exclusive SSO', () => {
     expect(closeAt).toBeGreaterThan(-1)
     const button = wall.slice(wall.lastIndexOf('<button', closeAt), wall.indexOf('</button>', closeAt))
     expect(button).not.toMatch(/showSkip/)
-    expect(button).toMatch(/onDismiss\(\)/)
+    expect(button).toMatch(/onDismiss\?\.\(\)/)
     expect(signInCloseAction()).toEqual({ leaveWall: true, microsoftAuth: 'signedOut' })
     const app = src('src/renderer/src/App.tsx')
     expect(app).toMatch(/onDismiss=\{\(\) => setSsoDismissed\(true\)\}/)
@@ -74,7 +75,7 @@ describe('Close on exclusive SSO', () => {
 })
 
 describe('Skip on exclusive SSO', () => {
-  it('leaves the wall once a name is given and records skipped', () => {
+  it('does not leave Skip on the ship Sign-to-Metis screen', () => {
     expect(signInSkipAction('')).toMatchObject({ ok: false, leaveWall: false })
     expect(signInSkipAction('   ')).toMatchObject({ ok: false, leaveWall: false })
     expect(signInSkipAction('Tony QA')).toEqual({
@@ -84,12 +85,16 @@ describe('Skip on exclusive SSO', () => {
       name: 'Tony QA'
     })
     const wall = src('src/renderer/src/components/SignInWall.tsx')
-    expect(wall).toContain('aria-label="Skip for now"')
-    expect(wall).toContain('onSkip')
-    const main = src('src/main/ipc/sso-onboarding-ipc.ts')
-    expect(main).toMatch(/skippedAuthSettingsPatch\(/)
+    expect(wall).not.toContain('Skip for now')
+    expect(wall).not.toContain('onSkip')
+    expect(wall).not.toContain('skipMicrosoftSignIn')
+    expect(src('src/renderer/src/App.tsx')).not.toMatch(/skipMicrosoftSignIn/)
+    expect(src('src/renderer/src/App.tsx')).not.toMatch(/onSkip=/)
+    expect(src('src/preload/index.ts')).not.toMatch(/skipMicrosoftSignIn/)
+    expect(src('src/preload/index.ts')).not.toMatch(/authSkip/)
+    expect(src('src/main/index.ts')).not.toMatch(/registerSsoSkipIpc/)
+    expect(src('src/shared/ipc.ts')).not.toMatch(/authSkip/)
     expect(src('src/shared/sso-onboarding.ts')).toMatch(/microsoftAuth: 'skipped'/)
-    expect(src('src/renderer/src/App.tsx')).toMatch(/skipMicrosoftSignIn/)
     expect(signInWallRequired({ configured: true, enforced: true, signedIn: false, microsoftAuth: 'skipped' })).toBe(
       false
     )

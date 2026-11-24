@@ -3881,10 +3881,11 @@ export function App(): JSX.Element {
     )
   }
 
-  // Azure AD gate — blocks all use when SSO is configured OR enforced (managed-config/env requireAuth,
-  // sticky-configured — see AuthStatus.enforced) and the user isn't signed in. It must run before
-  // onboarding once auth has resolved: main correctly refuses privileged settings writes while signed
-  // out, and placing onboarding first made its final save look successful even when nothing persisted.
+  // Azure AD gate — after the tour, blocks the app when SSO is configured OR enforced
+  // (managed-config/env requireAuth, sticky-configured — see AuthStatus.enforced) and the user
+  // isn't signed in. First-run does not take this return: the lady paints first, and Next is
+  // what reaches Sign-to-Metis inside the tour, before a later scene can save. There is no Skip
+  // on that wall. A finished tour still hits this gate so a signed-out seat cannot use the app.
   const signInRequired =
     !ssoDismissed &&
     settings?.microsoftAuth !== 'skipped' &&
@@ -3913,11 +3914,6 @@ export function App(): JSX.Element {
             status={status}
             onSignIn={auth.signIn}
             onDismiss={() => setSsoDismissed(true)}
-            onSkip={async (name) => {
-              const result = await window.toto.skipMicrosoftSignIn(name)
-              if (result.ok) await refresh()
-              return result
-            }}
             onOpenSettings={() =>
               openSettings('calendar', 'Enter your organization’s Microsoft sign-in IDs here, then sign in.')
             }
@@ -3926,7 +3922,7 @@ export function App(): JSX.Element {
       </div>
     )
   }
-  if (signInRequired && auth.status && DEMO == null) return signInGate(auth.status)
+  if (signInRequired && auth.status && DEMO == null && !onboardingBoot) return signInGate(auth.status)
 
   // Onboarding gate FIRST (before the loading strip). Do not block Act 1 on settings==null / auth.
   if (onboardingBoot && DEMO == null) {
@@ -3987,6 +3983,12 @@ export function App(): JSX.Element {
             onOpenAiSettings={() => openSettings('ai')}
             onDone={() => void refresh()}
             authReady={auth.status !== null}
+            signInRequired={Boolean(signInRequired)}
+            authStatus={auth.status}
+            onSignIn={auth.signIn}
+            onOpenSettings={() =>
+              openSettings('calendar', 'Enter your organization’s Microsoft sign-in IDs here, then sign in.')
+            }
           />
         </div>
       </div>

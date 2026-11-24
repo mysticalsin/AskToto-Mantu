@@ -328,8 +328,6 @@ const api = {
     ipcRenderer.invoke(IPC.brainEntityNames),
   authStatus: (): Promise<AuthStatus> => ipcRenderer.invoke(IPC.authStatus),
   signIn: (): Promise<SignInResult> => ipcRenderer.invoke(IPC.authSignIn),
-  skipMicrosoftSignIn: (name: string): Promise<{ ok: boolean; error?: string }> =>
-    ipcRenderer.invoke(IPC.authSkip, name),
   signOut: (): Promise<void> => ipcRenderer.invoke(IPC.authSignOut),
   calendarToday: (tz: string): Promise<CalendarTodayResult> => ipcRenderer.invoke(IPC.calendarToday, tz),
   parakeetStatus: (): Promise<{ ready: boolean; addonError: string | null }> => ipcRenderer.invoke(IPC.parakeetStatus),

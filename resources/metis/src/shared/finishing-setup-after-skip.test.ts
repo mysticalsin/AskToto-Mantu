@@ -60,9 +60,9 @@ describe('Skip seat can persist onboarding completion', () => {
     expect(carve).not.toMatch(/microsoftAuth:\s*'signedIn'/)
   })
 
-  it('keeps Skip for now on the sign-in wall', () => {
-    expect(src('src/renderer/src/components/SignInWall.tsx')).toMatch(/Skip for now/)
-    expect(src('src/main/ipc/sso-onboarding-ipc.ts')).toMatch(/skippedAuthSettingsPatch\(/)
+  it('does not leave Skip for now on the sign-in wall', () => {
+    expect(src('src/renderer/src/components/SignInWall.tsx')).not.toMatch(/Skip for now/)
+    expect(src('src/main/index.ts')).not.toMatch(/registerSsoSkipIpc/)
   })
 })
 

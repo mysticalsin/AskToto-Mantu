@@ -50,7 +50,7 @@ export function signInSkipAction(
 }
 
 /**
- * Settings write for Skip for now. The display name is stored on profile.name.
+ * Settings write for a seat already stored as skipped. The display name is stored on profile.name.
  * Other profile fields stay. This does not finish onboarding and does not open Microsoft.
  */
 export function skippedAuthSettingsPatch<T extends { name: string }>(
