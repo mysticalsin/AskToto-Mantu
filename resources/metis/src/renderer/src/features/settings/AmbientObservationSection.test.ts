@@ -17,6 +17,8 @@ describe('Settings › Privacy › Background observation (R111, D-19)', () => {
     expect(privacy).toContain('<PrivacyObservationSections />')
     const sections = readModuleSource(__dirname, './PrivacyObservationSections').text
     expect(sections).toContain('<AmbientObservationSection />')
-    expect(sections).toContain('<TaskBrowserSection />')
+    expect(sections).not.toContain('<TaskBrowserSection />')
+    expect(sections).not.toContain('<DataDisclosureSection />')
+    expect(sections).not.toContain('Your data')
   })
 })

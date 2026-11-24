@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { AlertCircle, Check } from 'lucide-react'
 import type { PlatformPermissions, ScreenCaptureCheckResult } from '@shared/ipc'
+import type { ScreenDiagnosisAction } from '@shared/screen-permission'
 import { nextScreenCheckPass } from '@shared/screen-capture-check'
-import { PermissionDot, ScreenPermissionRow } from '../../components/ScreenPermissionRow'
+import { PermissionDot } from '../../components/ScreenPermissionRow'
 import { usePermissions } from '../../state'
 import { isWindows } from '../../lib/keys'
 import { RELAUNCH_TITLE, openSettingsTitle, osSettingsWhere } from '../../lib/os-settings-copy'
+import { useConfirm } from '../../ui/confirm-context'
+import { SCREEN_REPAIR_CONFIRMATION } from './settings-confirmations'
+import { runScreenRepair } from '../../lib/screen-permission-copy'
 
 /**
  * True exactly on the rising edge: screen recording just flipped to 'granted' after this component had
@@ -19,6 +23,37 @@ export function screenRecordingJustGranted(
   isWin: boolean
 ): boolean {
   return !isWin && prev !== null && prev !== 'granted' && current === 'granted'
+}
+
+const SETTLED = new Set(['granted', 'not-required'])
+const REFUSED = new Set(['denied', 'restricted'])
+
+export type PermissionGrantButton = 'allow' | 'repair' | 'relaunch' | 'open-settings'
+
+/** One or two grant actions. Allow asks for microphone and screen together. Repair, Relaunch, or Open
+ *  Settings is the second click only when the OS already refused or a relaunch is required. */
+export function permissionGrantPlan(input: {
+  microphone: string
+  screen: string
+  windows?: boolean
+  needsRestart?: boolean
+  screenAction?: ScreenDiagnosisAction
+}): { buttons: PermissionGrantButton[] } {
+  const secondary: PermissionGrantButton | null =
+    input.screenAction === 'repair' || input.screenAction === 'move-to-applications'
+      ? 'repair'
+      : input.needsRestart || input.screenAction === 'relaunch'
+        ? 'relaunch'
+        : input.microphone === 'denied' || input.screen === 'denied' || input.screenAction === 'open-settings'
+          ? 'open-settings'
+          : null
+  const screenNeedsPrompt =
+    !SETTLED.has(input.screen) && !REFUSED.has(input.screen) && secondary !== 'repair' && secondary !== 'relaunch'
+  const wantsAllow = (!SETTLED.has(input.microphone) && !REFUSED.has(input.microphone)) || screenNeedsPrompt
+  const buttons: PermissionGrantButton[] = []
+  if (wantsAllow) buttons.push('allow')
+  if (secondary) buttons.push(secondary)
+  return { buttons: buttons.slice(0, 2) }
 }
 
 type PermissionKind = 'microphone' | 'screenRecording'
@@ -115,6 +150,7 @@ export function PermissionRow({
 
 export function PermissionsSection({ windows = isWindows }: { windows?: boolean } = {}): JSX.Element {
   const { permissions } = usePermissions()
+  const askToConfirm = useConfirm()
   const isWin = windows
   // A grant that flips to 'granted' WHILE this panel is open (not one already granted when it first
   // mounted) means this running process's ScreenCaptureKit session never saw it: macOS only applies a
@@ -124,6 +160,7 @@ export function PermissionsSection({ windows = isWindows }: { windows?: boolean 
   const prevScreenStatus = useRef<PlatformPermissions['screenRecording'] | null>(null)
   const [needsRestart, setNeedsRestart] = useState(false)
   const [restarting, setRestarting] = useState(false)
+  const [repairing, setRepairing] = useState(false)
   const [lastCheckPass, setLastCheckPass] = useState<ScreenCaptureCheckResult['pass'] | null>(null)
   const [checkBusy, setCheckBusy] = useState(false)
   const [checkResult, setCheckResult] = useState<ScreenCaptureCheckResult | null>(null)
@@ -166,27 +203,77 @@ export function PermissionsSection({ windows = isWindows }: { windows?: boolean 
     return <div className="text-[13px] text-[color:var(--cl-muted-foreground)]">Checking permissions…</div>
   }
   // M2-0429: on macOS the raw status cannot tell "never asked" from "on in System Settings but held by another
-  // build or copy"; the diagnosis can, and owns the screen row's copy and actions.
+  // build or copy"; the diagnosis chooses Repair, Relaunch, or Open Settings. One Allow button covers both
+  // grants. The screen-capture check below stays.
   const screenDiagnosis = isWin ? undefined : permissions.screenDiagnosis
+  const plan = permissionGrantPlan({
+    microphone: permissions.microphone,
+    screen: permissions.screenRecording,
+    windows: isWin,
+    needsRestart: needsRestart || screenDiagnosis?.state === 'needs-relaunch' || screenDiagnosis?.action === 'relaunch',
+    screenAction: screenDiagnosis?.action
+  })
+  const allow = (): void => {
+    const micOpen = !SETTLED.has(permissions.microphone) && !REFUSED.has(permissions.microphone)
+    const screenSpecial =
+      screenDiagnosis?.action === 'repair' ||
+      screenDiagnosis?.action === 'relaunch' ||
+      screenDiagnosis?.action === 'move-to-applications'
+    const screenOpen =
+      !SETTLED.has(permissions.screenRecording) && !REFUSED.has(permissions.screenRecording) && !screenSpecial
+    void (async () => {
+      if (micOpen) await window.toto.requestPermissionsUpfront('microphone').catch(() => null)
+      if (screenOpen) await window.toto.openPermissionHelper('screenRecording').catch(() => false)
+    })()
+  }
+  const repair = (): void => {
+    void askToConfirm(SCREEN_REPAIR_CONFIRMATION).then((go) => {
+      if (!go) return
+      setRepairing(true)
+      void runScreenRepair().finally(() => setRepairing(false))
+    })
+  }
+  const openSettings = (): void => {
+    const kind =
+      permissions.screenRecording === 'denied' || screenDiagnosis?.action === 'open-settings'
+        ? 'screenRecording'
+        : 'microphone'
+    void window.toto.openPermissionHelper(kind)
+  }
 
   return (
     <div className="flex flex-col gap-2">
-      <PermissionRow kind="microphone" label="Microphone" status={permissions.microphone} windows={isWin} />
-      {screenDiagnosis ? (
-        <ScreenPermissionRow
-          status={permissions.screenRecording}
-          diagnosis={screenDiagnosis}
-          restarting={restarting}
-          onRestart={restart}
-        />
-      ) : (
-        <PermissionRow
-          kind="screenRecording"
-          label="Screen / system audio"
-          status={permissions.screenRecording}
-          windows={isWin}
-          relaunch={needsRestart ? { busy: restarting, run: restart } : null}
-        />
+      {plan.buttons.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          {plan.buttons.map((button) => {
+            if (button === 'allow') {
+              return (
+                <button key={button} type="button" onClick={allow} className={ROW_BUTTON}>
+                  Allow microphone and screen
+                </button>
+              )
+            }
+            if (button === 'repair') {
+              return (
+                <button key={button} type="button" onClick={repair} disabled={repairing} className={ROW_BUTTON}>
+                  {repairing ? 'Repairing…' : 'Repair'}
+                </button>
+              )
+            }
+            if (button === 'relaunch') {
+              return (
+                <button key={button} type="button" onClick={restart} disabled={restarting} className={ROW_BUTTON}>
+                  {restarting ? 'Relaunching…' : RELAUNCH_TITLE}
+                </button>
+              )
+            }
+            return (
+              <button key={button} type="button" onClick={openSettings} className={ROW_BUTTON}>
+                {openSettingsTitle(isWin)}
+              </button>
+            )
+          })}
+        </div>
       )}
       <div className="cl-card flex flex-col gap-1.5 px-2.5 py-2">
         <div className="flex items-center justify-between gap-2">

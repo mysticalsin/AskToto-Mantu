@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { AlertCircle, Headphones, Info, MessageSquare, MessageSquareQuote, Mic, Volume2 } from 'lucide-react'
 import type { PublicSettings } from '@shared/ipc'
 import { LANGUAGE_OPTIONS } from '@shared/lang-id'
@@ -294,13 +294,11 @@ function MicPicker({
 export function AudioTab({
   settings,
   patch,
-  refreshSettings,
-  tapControl
+  refreshSettings
 }: {
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => Promise<PublicSettings>
   refreshSettings: () => Promise<void>
-  tapControl: ReactNode
 }): JSX.Element {
   // Root wires these methods through the validated preload API; keep the local feature contract narrow.
   const speechPackBridge: SpeechPackBridge & OptionalComponentsBridge = window.toto
@@ -375,7 +373,6 @@ export function AudioTab({
           </div>
         )}
       </Section>
-      {tapControl}
       <Section title="In meetings" icon={Headphones}>
         <label className="flex flex-col gap-1 px-1 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
           <span className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
