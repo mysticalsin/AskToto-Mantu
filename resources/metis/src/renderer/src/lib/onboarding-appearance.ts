@@ -1,5 +1,5 @@
 /**
- * Onboarding appearance picker. Hidden, Island, Bar.
+ * Onboarding appearance picker. Hidden, Pill, Bar. Métis always sits at the top.
  * Contract: docs/design/ONBOARDING-APPEARANCE.md and DESIGN.md (Onboarding appearance).
  * Pure helpers so the ask, persist, and live preview can be tested without the exclusive stage.
  */
@@ -10,21 +10,12 @@ import type { ConversationMode } from '@shared/ipc'
 import { overlayPlacementSettingsPatch } from './overlay-placement-save'
 import { ONBOARDING_PERSONAS } from './persona-vibe'
 
-export const ONBOARDING_POSITION_HEADING = 'Where should Métis sit?'
-export const ONBOARDING_POSITION_LEAD = 'Choose the top of your screen or a sidecar beside your meeting.'
+/** Onboarding never asks where Métis sits. The chrome screen always previews the top. */
+export const ONBOARDING_CHROME_PLACEMENT = 'top-center' as const
 
-/** Show the surface, not the user's as-yet-unselected resting shape, during the position step. */
-export function placementDemoLayout(placement: OverlayPlacement): OverlayLayout {
-  return placement === 'right-edge' ? 'island' : 'bar'
-}
-
-export function placementPreviewCaption(placement: OverlayPlacement): string {
-  return placement === 'right-edge'
-    ? 'Métis opens from the right edge. Choose Hidden or Island next.'
-    : 'Métis opens at the top of your screen. Choose its resting shape next.'
-}
 export const ONBOARDING_APPEARANCE_HEADING = 'How should Métis look?'
 export const ONBOARDING_APPEARANCE_LEAD = 'Choose a resting shape. You can change it anytime in Settings.'
+export const ONBOARDING_APPEARANCE_CAPTION = 'Métis sits at the top. This is how it rests.'
 
 export const ONBOARDING_APPEARANCE_COPY: Record<OverlayLayout, { title: string; desc: string }> = {
   hide: {
@@ -32,8 +23,8 @@ export const ONBOARDING_APPEARANCE_COPY: Record<OverlayLayout, { title: string; 
     desc: 'Move to the top, then click to open.'
   },
   island: {
-    title: 'Island',
-    desc: 'A small island stays visible. Hover opens it.'
+    title: 'Pill',
+    desc: 'A small pill stays at the top. Hover opens it.'
   },
   bar: {
     title: 'Bar',
@@ -63,12 +54,15 @@ export function seedOnboardingMode(settings?: { mode?: unknown } | null): Conver
   return ONBOARDING_PERSONAS.some((p) => p.id === saved) ? (saved as ConversationMode) : 'general'
 }
 
+/** Chrome choice during onboarding. Placement is not a choice: it is always the top. */
 export function appearanceSettingsPatch(layout: OverlayLayout): {
   overlayLayout: OverlayLayout
+  overlayPlacement: 'top-center'
   autoHideOverlay: boolean
 } {
   return {
     overlayLayout: layout,
+    overlayPlacement: 'top-center',
     autoHideOverlay: autoHideOverlayForLayout(layout)
   }
 }

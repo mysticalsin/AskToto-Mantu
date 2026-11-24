@@ -24,10 +24,10 @@ export const ASSERTION_IDS = Object.freeze([
   'pre-setup-boundary',
   'opaque-full-display',
   'native-display-bounds',
-  'right-edge-visible',
-  'right-edge-persisted',
-  'bar-absent',
-  'placement-to-appearance',
+  'chrome-options-visible',
+  'top-placement-fixed',
+  'bar-present',
+  'chrome-screen-settled',
   'teardown-acknowledged'
 ])
 

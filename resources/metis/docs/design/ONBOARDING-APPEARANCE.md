@@ -15,7 +15,7 @@ The owner asks Hidden vs Island vs Bar during onboarding, with a live preview an
 
 ## Outcome
 
-1. Before Ready, Métis **asks** how it should sit: **Hidden** (default) vs **Island** vs **Bar**.
+1. Before Ready, Métis always sits at the top. It asks only how it should rest: **Hidden** (default) vs **Pill** vs **Bar**. There is no position choice.
 2. Hidden copy: mouse to the top, **click to trigger**. Not hover-only in this ask.
 3. Live preview at the top of the exclusive stage. Card click updates the preview on the same tick. No lag.
 4. Persist the existing overlay setting. Replay / already-chosen island or bar stays selected. Finish does not overwrite `overlayLayout`.
@@ -45,7 +45,7 @@ Three cards. Same diagram language as Settings (`OverlayChromePicker` desktop ch
 | id | title | caption | default |
 | --- | --- | --- | --- |
 | hide | Hidden | Move to the top, then click to open. | yes |
-| island | Island | A small island stays visible. Hover opens it. | no |
+| island | Pill | A small pill stays at the top. Hover opens it. | no |
 | bar | Bar | The bar stays on screen. | no |
 
 Selected card is obvious. Hidden shows a Default chip. No em dash. No Vibe Island strings. Settings may keep its existing "Hide" title; do not restyle Settings chrome for this slice.

@@ -17,12 +17,11 @@ import {
   appearancePreviewShowsIsland,
   appearanceSettingsPatch,
   onboardingAppearanceCopy,
+  ONBOARDING_APPEARANCE_CAPTION,
   ONBOARDING_APPEARANCE_COPY,
   ONBOARDING_APPEARANCE_HEADING,
   ONBOARDING_APPEARANCE_LEAD,
   placementSettingsPatch,
-  placementDemoLayout,
-  placementPreviewCaption,
   reduceAppearancePreview,
   resolveOnboardingPlacementSync,
   saveOnboardingAppearanceChoice,
@@ -61,10 +60,22 @@ describe('onboarding appearance — persist existing overlay', () => {
     expect(seedOnboardingAppearance({ overlayLayout: 'hide' })).toBe('hide')
   })
 
-  it('patches overlayLayout immediately and does not invent other settings', () => {
-    expect(appearanceSettingsPatch('hide')).toEqual({ overlayLayout: 'hide', autoHideOverlay: true })
-    expect(appearanceSettingsPatch('island')).toEqual({ overlayLayout: 'island', autoHideOverlay: true })
-    expect(appearanceSettingsPatch('bar')).toEqual({ overlayLayout: 'bar', autoHideOverlay: false })
+  it('patches overlayLayout immediately and pins the top, and does not invent other settings', () => {
+    expect(appearanceSettingsPatch('hide')).toEqual({
+      overlayLayout: 'hide',
+      overlayPlacement: 'top-center',
+      autoHideOverlay: true
+    })
+    expect(appearanceSettingsPatch('island')).toEqual({
+      overlayLayout: 'island',
+      overlayPlacement: 'top-center',
+      autoHideOverlay: true
+    })
+    expect(appearanceSettingsPatch('bar')).toEqual({
+      overlayLayout: 'bar',
+      overlayPlacement: 'top-center',
+      autoHideOverlay: false
+    })
   })
 
   it('keeps physical placement independent and defaults it to top-center', () => {
@@ -154,23 +165,23 @@ describe('onboarding appearance — persist existing overlay', () => {
     )
     expect(experience).not.toMatch(/onDone\(\{[\s\S]*overlayLayout/)
     expect(experience).toMatch(/appearanceSettingsPatch\(id\)/)
-    expect(experience).toMatch(/persistOverlayPlacement\(id, appearance, patch\)/)
+    expect(experience).not.toMatch(/persistOverlayPlacement\(id, appearance, patch\)/)
+    expect(experience).not.toMatch(/<OverlayPlacementPicker/)
     expect(experience).toMatch(/saveOnboardingAppearanceChoice/)
-    expect(experience).toMatch(/resolveOnboardingPlacementSync/)
-    expect(experience).toMatch(/const placementUserSelectedRef = useRef\(false\)/)
-    expect(experience).toMatch(/placementUserSelectedRef\.current = true/)
-    expect(experience).toMatch(/incoming: settings\?\.overlayPlacement/)
-    expect(experience).toMatch(/managed: placementManaged/)
+    expect(experience).toMatch(/overlayPlacement: 'top-center'/)
+    expect(experience).not.toMatch(/Where should Métis sit\?/)
   })
 })
 
 describe('onboarding appearance — Tony copy', () => {
-  it('asks Hidden vs Island vs Bar with click-to-open Hidden and no em dash', () => {
+  it('asks Hidden vs Pill vs Bar at the top, with click-to-open Hidden and no em dash', () => {
     expect(ONBOARDING_APPEARANCE_COPY.hide.title).toBe('Hidden')
     expect(ONBOARDING_APPEARANCE_COPY.hide.desc).toBe('Move to the top, then click to open.')
-    expect(ONBOARDING_APPEARANCE_COPY.island.title).toBe('Island')
+    expect(ONBOARDING_APPEARANCE_COPY.island.title).toBe('Pill')
+    expect(ONBOARDING_APPEARANCE_COPY.island.desc).toBe('A small pill stays at the top. Hover opens it.')
     expect(ONBOARDING_APPEARANCE_COPY.bar.title).toBe('Bar')
     expect(ONBOARDING_APPEARANCE_HEADING).toBe('How should Métis look?')
+    expect(ONBOARDING_APPEARANCE_CAPTION).toMatch(/sits at the top/)
     expect(ONBOARDING_APPEARANCE_LEAD).toMatch(/Choose a resting shape/)
     const all = `${ONBOARDING_APPEARANCE_HEADING} ${ONBOARDING_APPEARANCE_LEAD} ${Object.values(
       ONBOARDING_APPEARANCE_COPY
@@ -184,27 +195,27 @@ describe('onboarding appearance — Tony copy', () => {
 })
 
 describe('onboarding appearance — live preview, no lag', () => {
-  // MQA-341: a right-edge placement must not preview an almost invisible top-edge resting state.
-  it('shows a legible placement demonstration without changing the saved resting shape', () => {
-    expect(placementDemoLayout('top-center')).toBe('bar')
-    expect(placementDemoLayout('right-edge')).toBe('island')
-    expect(placementPreviewCaption('top-center')).toMatch(/top of your screen/i)
-    expect(placementPreviewCaption('right-edge')).toMatch(/right edge/i)
-
+  it('opens on the three top chrome choices and never asks where Métis should sit', () => {
     const markup = renderToStaticMarkup(
       createElement(OnboardingAppearance, {
         value: 'hide',
         locked: false,
-        placement: 'right-edge',
-        placementLocked: false,
-        onChange: vi.fn(),
-        onPlacementChange: vi.fn()
+        onChange: vi.fn()
       })
     )
-    expect(markup).toContain('data-appearance-preview="island"')
-    expect(markup).toContain('data-placement-caption="right-edge"')
-    expect(markup).toContain('data-onboard-appearance-step="position"')
-    expect(markup).not.toContain('data-appearance-preview="bar"')
+    expect(markup).toContain('data-onboard-appearance-step="appearance"')
+    expect(markup).toContain('data-onboard-chrome="top-center"')
+    expect(markup).toContain('data-placement-preview="top-center"')
+    expect(markup).toContain('data-appearance-preview="hide"')
+    expect(markup).toContain('Pill')
+    expect(markup).toContain('Hidden')
+    expect(markup).toContain('Bar')
+    expect(markup).not.toContain('Where should Métis sit?')
+    expect(markup).not.toContain('Right edge')
+    expect(markup).not.toContain('Top center')
+    expect(markup).not.toContain('Continue to appearance')
+    expect(markup).not.toContain('Back to position')
+    expect(markup).not.toContain('data-onboard-appearance-step="position"')
   })
 
   it('describes right-edge hover behavior instead of instructing a top-edge click', () => {
@@ -213,7 +224,10 @@ describe('onboarding appearance — live preview, no lag', () => {
     expect(onboardingAppearanceCopy('right-edge').hide.desc).toMatch(/hover/i)
     expect(onboardingAppearanceCopy('right-edge').hide.desc).not.toMatch(/top/i)
     expect(onboardingAppearanceCopy('right-edge').island.desc).toMatch(/right edge/i)
-    expect(component).toMatch(/copy=\{onboardingAppearanceCopy\(placement\)\}/)
+    expect(component).toMatch(/copy=\{ONBOARDING_APPEARANCE_COPY\}/)
+    expect(component).toMatch(/placement=\{ONBOARDING_CHROME_PLACEMENT\}/)
+    expect(component).not.toMatch(/OverlayPlacementPicker/)
+    expect(component).not.toMatch(/Where should Métis sit\?/)
   })
 
   it('keeps right-edge Hidden invisible and gives Island the visible rail', () => {
@@ -312,54 +326,63 @@ describe('onboarding appearance — live preview, no lag', () => {
     expect(e2eSmoke).toMatch(/shared', 'overlay-placement\.ts/)
   })
 
-  it('exercises distinct right-edge Hidden and Island rests plus compact hover previews in E2E', () => {
-    expect(e2eSmoke).toMatch(/Right-edge Hidden preview rendered a visible rail at rest/)
-    expect(e2eSmoke).toMatch(/Right-edge Hidden preview did not render its faint edge glow/)
-    expect(e2eSmoke).toMatch(/Right-edge Island preview did not render its compact rail/)
-    expect(e2eSmoke).toMatch(/Right-edge preview rendered a drawer before it was hovered/)
-    expect(e2eSmoke).toMatch(/Right-edge preview did not reveal its drawer on rail hover/)
-    expect(e2eSmoke).toMatch(/Right-edge preview drawer is too wide/)
-    expect(e2eSmoke).toMatch(/verifyRightEdgeOnboardingPreview\('hide'/)
-    expect(e2eSmoke).toMatch(/Top-center Island preview did not expand before the placement switch/)
-    expect(e2eSmoke).toMatch(/Right-edge preview is clipped inside the compact onboarding surface/)
+  it('drives Hidden, Pill, and Bar on the chrome screen and does not offer a sit choice', () => {
+    expect(e2eSmoke).toMatch(/How should Métis look\?/)
+    expect(e2eSmoke).toMatch(/Onboarding still asks where Métis should sit/)
+    expect(e2eSmoke).toMatch(/Onboarding still offers a where-to-sit choice/)
+    expect(e2eSmoke).toMatch(/visibleOnboardingRadio\('Hidden'\)/)
+    expect(e2eSmoke).toMatch(/visibleOnboardingRadio\('Pill'\)/)
+    expect(e2eSmoke).toMatch(/visibleOnboardingRadio\('Bar'\)/)
+    expect(e2eSmoke).toMatch(/Chrome choices are not centered/)
+    expect(e2eSmoke).not.toMatch(/selectAppearanceAndRightEdge/)
+    expect(e2eSmoke).not.toMatch(/verifyRightEdgeOnboardingPreview/)
   })
 
-  it('keeps the 1.9.8 placement-first flow while retaining current safe pickers', () => {
-    expect(component).toMatch(/const \[step, setStep\] = useState<'position' \| 'appearance'>\('position'\)/)
-    expect(component).toMatch(/data-onboard-appearance-step=\{step\}/)
-    expect(component).toMatch(/step === 'position'/)
-    expect(component).toMatch(/Continue to appearance/)
-    expect(component).toMatch(/Back to position/)
-    expect(component.indexOf('<OverlayPlacementPicker')).toBeLessThan(component.indexOf('<OverlayChromePicker'))
-    expect(e2eSmoke).toMatch(/Continue to appearance/)
-    expect(e2eSmoke).toMatch(/Back to position/)
+  it('keeps a single centered chrome step and the scene entrance', () => {
+    expect(component).toMatch(/data-onboard-appearance-step="appearance"/)
+    expect(component).toMatch(/onboard-chrome-choices/)
+    expect(component).not.toMatch(/useState<'position' \| 'appearance'>/)
+    expect(component).not.toMatch(/Continue to appearance/)
+    expect(component).not.toMatch(/Back to position/)
+    expect(component).not.toMatch(/OverlayPlacementPicker/)
+    expect(experience).toMatch(/scene-enter onboard-appearance-scroll/)
+    expect(css).toMatch(/\.onboard-appearance \.onboard-chrome-choices \{\s*width:\s*100%;/)
+    expect(css).toMatch(/\.onboard-appearance \.overlay-chrome-card \{[\s\S]*text-align:\s*center/)
+    expect(css).toMatch(/\.onboard-appearance \.overlay-chrome-diagram \{[\s\S]*align-self:\s*stretch/)
+    expect(css).toMatch(/\.onboard-appearance \.overlay-chrome-diagram \{[\s\S]*width:\s*100%/)
+    expect(css).toMatch(/\.onboard-appearance \.overlay-chrome-card__title,\s*\.onboard-appearance \.overlay-chrome-card__desc \{[\s\S]*text-align:\s*center/)
+    expect(e2eSmoke).toMatch(/How should Métis look\?/)
+    expect(e2eSmoke).toMatch(/Hidden, Pill, and Bar/)
+    expect(e2eSmoke).not.toMatch(/Continue to appearance/)
+    expect(e2eSmoke).not.toMatch(/Back to position/)
+    expect(e2eSmoke).toMatch(/Onboarding still asks where Métis should sit/)
   })
 
-  it('lets managed-placement users continue while keeping their placement picker read-only', () => {
+  it('keeps Continue available while a locked chrome choice cannot be changed', () => {
     const markup = renderToStaticMarkup(
       createElement(OnboardingAppearance, {
         value: 'hide',
         locked: true,
-        placement: 'right-edge',
-        placementLocked: true,
         saving: false,
         onChange: vi.fn(),
-        onPlacementChange: vi.fn(),
         onContinue: vi.fn()
       })
     )
-    const placementOptions = [...markup.matchAll(/<button[^>]*role="radio"[^>]*>/g)].map((match) => match[0])
-    const continueButton = markup.match(/<button[^>]*data-onboard-placement-continue="1"[^>]*>/)?.[0]
-    expect(placementOptions).toHaveLength(2)
-    expect(placementOptions.every((option) => /\sdisabled(?:=|\s|>)/.test(option))).toBe(true)
+    const chromeOptions = [...markup.matchAll(/<button[^>]*role="radio"[^>]*>/g)].map((match) => match[0])
+    const continueButton = markup.match(/<button[^>]*class="onboard-cta[^"]*"[^>]*>/)?.[0]
+    expect(chromeOptions).toHaveLength(3)
+    expect(chromeOptions.every((option) => /\sdisabled(?:=|\s|>)/.test(option))).toBe(true)
+    expect(markup).toContain('Pill')
+    expect(markup).toContain('Bar')
+    expect(markup).toContain('Hidden')
     expect(continueButton).toBeDefined()
     expect(continueButton).not.toMatch(/\sdisabled(?:=|\s|>)/)
   })
 
-  it('guards the exact placement-to-appearance transition against a transparent or masked window frame', () => {
+  it('guards the chrome screen against a transparent or masked window frame', () => {
     expect(e2eSmoke).toMatch(/assertOpaqueOnboardingStage/)
-    expect(e2eSmoke).toMatch(/before Continue to appearance/)
-    expect(e2eSmoke).toMatch(/immediately after Continue to appearance/)
+    expect(e2eSmoke).toMatch(/before the chrome choices/)
+    expect(e2eSmoke).toMatch(/on the chrome choices/)
     expect(e2eSmoke).toMatch(/after the next compositor frame/)
     expect(e2eSmoke).toMatch(/Onboarding stage background is not opaque/)
     expect(e2eSmoke).toMatch(/Onboarding stage still has a mask/)
@@ -399,7 +422,7 @@ describe('onboarding appearance — live preview, no lag', () => {
     expect(component).toMatch(/data-edge-tab="true"/)
     expect(component).toMatch(/data-edge-drawer="true"/)
     expect(component).toMatch(/data-edge-glow="true"/)
-    expect(component.indexOf('<OverlayPlacementPicker')).toBeLessThan(component.indexOf('<OverlayChromePicker'))
+    expect(component).toMatch(/<OverlayChromePicker/)
     expect(component).toMatch(/overlay-spring/)
     expect(component).not.toMatch(/setBounds/)
     expect(component).not.toMatch(/from '\.\/Bar'/)
