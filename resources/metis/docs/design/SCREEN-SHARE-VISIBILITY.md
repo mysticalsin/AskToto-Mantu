@@ -8,6 +8,8 @@ status: implement-exactly
 
 # Screen share shows onboarding until the eye hides it
 
+Status: implement-exactly.
+
 Onboarding and the bar are drawn in the overlay window. That window's capture exclusion is
 `setContentProtection(contentProtectionOn())`, and `contentProtectionOn()` follows
 `settings.contentProtection`. There is no separate onboarding bypass (MQA-338).

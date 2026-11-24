@@ -52,6 +52,6 @@ describe('Skip is gone from Sign-to-Metis', () => {
 
   it('leaves the later tour Skip setup control alone', () => {
     const experience = src('components/OnboardingExperience.tsx')
-    expect(experience).toMatch(/canSkipOnboarding\(\{ scene, consent \}\) && <OnboardingSkip/)
+    expect(experience).toMatch(/canSkipOnboarding\(\{ scene, consent, operatorName \}\) && <OnboardingSkip/)
   })
 })
