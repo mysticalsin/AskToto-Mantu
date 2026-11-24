@@ -69,6 +69,66 @@ describe('mcp call runtime (G64)', () => {
     )
   })
 
+  it('a recheck that reports a change after the card refuses the write and never calls the transport', async () => {
+    const { runtime, cards, audit, transport } = setup()
+    const recheck = vi.fn(async () => 'Blocked after the card.')
+    const r = await runtime.write({
+      target: BIDSTACK,
+      toolName: 'push_meeting_recap',
+      args: { title: 'Recap' },
+      ownerWebContentsId: 4,
+      transport,
+      recheck
+    })
+    expect(r).toMatchObject({
+      ok: false,
+      refusal: 'owner_state_changed',
+      error: 'Blocked after the card.',
+      effectClass: 'irreversible_write'
+    })
+    expect(cards).toHaveLength(1)
+    expect(recheck).toHaveBeenCalledTimes(1)
+    expect(transport).not.toHaveBeenCalled()
+    expect(audit).toHaveBeenCalledWith(
+      'mcp.call.refused',
+      expect.objectContaining({ refusal: 'owner_state_changed', tool: 'push_meeting_recap' })
+    )
+  })
+
+  it('the recheck runs after the card and a clear recheck lets the write through once', async () => {
+    const order: string[] = []
+    const runtime = createMcpCallRuntime({
+      confirm: {
+        issue: async (request): Promise<ConfirmOutcome> => {
+          order.push('card')
+          const approval = { proposalId: PROPOSAL, argsHash: request.argsHash }
+          connectorApprovalLedger().mint(approval)
+          return { confirmed: true, approval }
+        }
+      },
+      catalogRevision: () => 3
+    })
+    const transport = vi.fn<McpTransport>(async () => {
+      order.push('transport')
+      return { ok: true, result: { id: 't1' } }
+    })
+    const recheck = async (): Promise<string | null> => {
+      order.push('recheck')
+      return null
+    }
+    const r = await runtime.write({
+      target: BIDSTACK,
+      toolName: 'push_meeting_recap',
+      args: { title: 'Recap' },
+      ownerWebContentsId: 4,
+      transport,
+      recheck
+    })
+    expect(r).toMatchObject({ ok: true })
+    expect(order).toEqual(['card', 'recheck', 'transport'])
+    expect(transport).toHaveBeenCalledTimes(1)
+  })
+
   it('a declined card runs nothing', async () => {
     const { runtime, transport } = setup('decline')
     const r = await runtime.write({

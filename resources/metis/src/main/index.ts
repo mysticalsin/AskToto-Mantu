@@ -921,8 +921,8 @@ import {
 import { asrManifestComplete } from './asr-manifest'
 import { createAsrModelProtocolHandler } from './asr-model-protocol'
 import { detectCli, setupCli, installCli, loginCli, prewarmCli, checkCliSession, connectCliSession } from './cli'
-import { connectMcp, type McpPushResult } from './mcp/mcpClient'
-import { mcpCallRuntime, mcpTargetFor } from './features/connectors/mcp-call-runtime'
+import { connectMcp } from './mcp/mcpClient'
+import { mcpCallRuntime, mcpTargetFor, type McpCallResult } from './features/connectors/mcp-call-runtime'
 import { createMcpPushTransport } from './features/connectors/mcp-refresh-transport'
 import { resolveWriteTargets } from './mcp/write-tools'
 import {
@@ -6767,18 +6767,18 @@ function registerIpc(): void {
     let args = parsed.data.args
     const s = getSettings()
     // Wave 4 / QA defense-in-depth: never push confidential meetings. Prefer disk frontmatter over the
-    // renderer flag — a buggy UI could omit args.confidential. Unreadable files fail closed.
-    const diskConfidential = meetingFile ? await isMeetingConfidentialOnDisk(s, meetingFile) : false
+    // renderer flag: a buggy UI could omit args.confidential. Unreadable files fail closed. The same read runs
+    // again after the owner's card (T39): the card can stay open while the Review toggle is still live.
     const argConfidential =
       args && typeof args === 'object' && (args as { confidential?: unknown }).confidential === true
-    if (diskConfidential || argConfidential) {
-      auditLog('mcp.push.skipped_confidential', {
-        connectionId,
-        tool: toolName,
-        source: diskConfidential ? 'disk' : 'args'
-      })
-      return { ok: false, error: 'This meeting is marked confidential — push is blocked.' }
+    const confidentialHold = async (): Promise<string | null> => {
+      const onDisk = meetingFile ? await isMeetingConfidentialOnDisk(getSettings(), meetingFile) : false
+      if (!onDisk && !argConfidential) return null
+      auditLog('mcp.push.skipped_confidential', { connectionId, tool: toolName, source: onDisk ? 'disk' : 'args' })
+      return 'This meeting is marked confidential — push is blocked.'
     }
+    const held = await confidentialHold()
+    if (held) return { ok: false, error: held }
     const conn = s.mcpConnections.find((c) => c.id === connectionId)
     if (!conn || !conn.connected || !conn.endpointUrl || !hasMcpApiKey(connectionId)) {
       return {
@@ -6813,12 +6813,13 @@ function registerIpc(): void {
     const meetingBase = meetingFile ? meetingFile.split(/[/\\]/).pop() || meetingFile : undefined
     const crmId = outboundActionId({ kind: conn.kind, toolName, meetingFile: meetingBase, payload: args })
     // The queue's per-action sending mark: the retry tick cannot send this action while the live attempt does.
-    let r: McpPushResult | null = await pushQueue.withSend(crmId, () =>
+    let r: McpCallResult | null = await pushQueue.withSend(crmId, () =>
       mcpCallRuntime().write({
         target: mcpTargetFor(conn),
         toolName,
         args,
         ownerWebContentsId: e.sender.id,
+        recheck: confidentialHold,
         transport: createMcpPushTransport(conn)
       })
     )
@@ -6853,15 +6854,14 @@ function registerIpc(): void {
       })
     }
     // Wave 4: a FAILURE also goes into the durable retry queue. Idempotent enqueue.
-    if (!r.ok) {
+    if (!r.ok && r.refusal !== 'owner_state_changed') {
       pushQueue.enqueue({
         id: crmId,
         kind: conn.kind,
         action: actionKind,
         toolName,
         payload: args,
-        ...(meetingBase ? { meetingFile: meetingBase } : {}),
-        confidential: argConfidential || diskConfidential
+        ...(meetingBase ? { meetingFile: meetingBase } : {})
       })
       if (connectionId === 'clickup' && r.error) {
         r = { ...r, error: loudClickupError(r.error, r.error) }
