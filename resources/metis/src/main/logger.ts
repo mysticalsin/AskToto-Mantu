@@ -201,7 +201,6 @@ export type AuditEvent =
   | 'auth.refresh_failed'
   | 'auth.session_unreadable'
   | 'auth.denied'
-  | 'auth.state_mismatch'
   | 'auth.signin_failed'
   | 'dust.token.refreshed'
   | 'dust.setup.timeout'
