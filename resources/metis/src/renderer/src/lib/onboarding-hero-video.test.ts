@@ -32,12 +32,10 @@ describe('Act 1 welcome video + liquid glass (not a Bloom/Axon page)', () => {
     expect(css).toMatch(/#7f00da/)
   })
 
-  it('keeps the hero video mounted through problem/reveal (FITO-185-P keep-alive)', () => {
-    // Unmounting on Next killed atmosphere — lady bed stays through problem|reveal.
-    expect(experience).toMatch(
-      /\(scene === 'hero' \|\| scene === 'problem' \|\| scene === 'reveal'\) && \(\s*<OnboardingHeroVideo/
-    )
-    expect(experience).toMatch(/FITO-185-P: keep lady bed through problem\/reveal/)
+  it('mounts the hero video only on hero so KineticGrid is the bed after Next', () => {
+    expect(experience).toMatch(/scene === 'hero' && <OnboardingHeroVideo/)
+    expect(experience).not.toMatch(/scene === 'hero' \|\| scene === 'problem' \|\| scene === 'reveal'/)
+    expect(experience).toMatch(/shouldMountKineticGrid\(scene\) && <KineticGrid/)
     const videoRule = css.slice(css.indexOf('.onboard-hero-video video'))
     const videoBlock = videoRule.slice(0, videoRule.indexOf('}', 8) + 1)
     expect(videoBlock).not.toMatch(/filter:/)

@@ -47,9 +47,8 @@ describe('KineticGrid release checklist', () => {
     expect(kinetic).toMatch(/shouldMountKineticGrid/)
     expect(kinetic).toMatch(/'problem'/)
     expect(experience).toMatch(/shouldMountKineticGrid\(scene\) && <KineticGrid/)
-    expect(experience).toMatch(
-      /\(scene === 'hero' \|\| scene === 'problem' \|\| scene === 'reveal'\) && \(\s*<OnboardingHeroVideo/
-    )
+    expect(experience).toMatch(/scene === 'hero' && <OnboardingHeroVideo/)
+    expect(experience).not.toMatch(/scene === 'hero' \|\| scene === 'problem' \|\| scene === 'reveal'/)
     expect(experience).not.toMatch(/Skip the tour/)
     // ASR recovery is available from Settings, so a Ready screen with consent must not freeze onboarding.
     expect(flow).toMatch(/input\.scene === 'ready' && input\.consent/)

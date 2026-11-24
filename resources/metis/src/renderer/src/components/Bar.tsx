@@ -236,6 +236,7 @@ function IconTool({
   edgeLeft,
   disabled,
   meetingStart,
+  ariaPressed,
   children
 }: {
   title: string
@@ -267,6 +268,8 @@ function IconTool({
   // "managed" reason stays visible instead of the control just silently doing nothing.
   disabled?: boolean
   meetingStart?: boolean
+  /** Pressed state for a two-state control. The screen-share eye uses this: off stays in the share. */
+  ariaPressed?: boolean
   children: ReactNode
 }): JSX.Element {
   return (
@@ -276,6 +279,7 @@ function IconTool({
         aria-label={title}
         aria-haspopup={ariaHasPopup ? 'menu' : undefined}
         aria-expanded={ariaExpanded}
+        aria-pressed={ariaPressed}
         disabled={disabled}
         data-metis-meeting-start={meetingStart ? '' : undefined}
         onClick={onClick}
@@ -679,11 +683,10 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
           >
             <Brain size={19} strokeWidth={ICON_STROKE} />
           </IconTool>
-          {/* Window visibility on a shared/recorded screen (contentProtection). Hidden by default —
-                the invisible-copilot identity — so EyeOff (hidden) is the muted resting state. Eye
-                (visible) is the exceptional, attention-worthy state where others CAN see the overlay, so
-                it lights with danger as an at-a-glance "you're exposed" cue. Separate from Private View
-                (whether Métis captures YOUR screen), which lives in Settings → Privacy. */}
+          {/* Window visibility on a shared/recorded screen (contentProtection). The eye defaults off:
+                onboarding and the bar stay in the share, with no hide rainbow. Pressing it on hides the
+                window and lights the control. Separate from Private View (whether Métis captures YOUR
+                screen), which lives in Settings → Privacy. */}
           {/* MQA-036: this button toggles contentProtection ("can other people see the Métis overlay in
                 a screen share"), NOT privateView ("can Métis see YOUR screen") — two different settings
                 keys. It was labelled "Private view", the exact name of the OTHER control in
@@ -699,8 +702,8 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
                   : 'Visible in screen share. Click to hide Métis.'
             }
             onClick={props.onToggleStealth}
-            active={!props.stealth}
-            danger
+            active={props.stealth}
+            ariaPressed={props.stealth}
             disabled={props.stealthLocked}
           >
             {props.stealth ? (
@@ -879,7 +882,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
       <div
         className={[
           'aw-widget w-full',
-          // Working → fast rainbow ring; Private view on → calm slow rainbow contour as the indicator.
+          // Working → fast rainbow ring; hide-from-share on → calm slow rainbow contour as the indicator.
           props.busy ? 'rainbow-ring' : props.stealth ? 'aw-hidden-rainbow' : ''
         ].join(' ')}
       >

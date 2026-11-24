@@ -41,7 +41,7 @@ export function ControlBar(props: ControlBarProps): JSX.Element {
   const {
     capturing = false,
     onCapture,
-    stealth = true,
+    stealth = false,
     onToggleStealth,
     listening = false,
     seconds = 0,
@@ -63,7 +63,7 @@ export function ControlBar(props: ControlBarProps): JSX.Element {
         {capturing ? <InlineOrb kind="working" /> : <Image size={18} strokeWidth={1.85} />}
       </button>
 
-      {/* Stealth — danger-colored when NOT in stealth (i.e. visible to screen sharing) */}
+      {/* Stealth — off by default (visible in a share). Pressed means hidden from screen sharing. */}
       <button
         type="button"
         title={
@@ -72,11 +72,12 @@ export function ControlBar(props: ControlBarProps): JSX.Element {
             : 'Visible in screen sharing. Others can see AskToto. Click to hide.'
         }
         aria-label={stealth ? 'Show to screen sharing' : 'Hide from screen sharing'}
+        aria-pressed={stealth}
         onClick={onToggleStealth}
         className={[
           'no-drag focus-ring grid place-items-center rounded-lg p-1 transition-colors duration-[var(--duration-hover)]',
-          !stealth
-            ? 'text-[color:var(--color-danger)]'
+          stealth
+            ? 'text-[color:var(--color-accent-2)]'
             : 'text-[color:var(--color-ink-3)] hover:text-[color:var(--color-ink)]'
         ].join(' ')}
       >

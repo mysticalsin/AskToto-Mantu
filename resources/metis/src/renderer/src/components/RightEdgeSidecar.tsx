@@ -20,7 +20,6 @@ import { ElapsedClock } from './Bar'
 import { AttachButton, AttachmentChips, composerDropProps, onComposerPaste } from './ComposerAttachments'
 import { MantuMark } from './MantuMark'
 import { TaskCardsHost } from './TaskCardsHost'
-import { WalkthroughCoachHost } from './WalkthroughCoachCard'
 
 /** Starter prompts in the empty dock: they fill the composer, never send on their own. */
 export const SIDECAR_SUGGESTIONS = ['What should I say next?', 'Summarize the last few minutes'] as const
@@ -631,7 +630,6 @@ export function RightEdgeSidecar({
               {intelligence.error}
             </p>
           ) : null}
-          <WalkthroughCoachHost />
           <TaskCardsHost />
           {commandState.proposalId && !commandState.preview ? (
             <section
