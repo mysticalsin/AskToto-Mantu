@@ -15,6 +15,13 @@ function render(managedKeys: string[] = []) {
 }
 
 describe('spoken replies preview settings (G27)', () => {
+  it('renders the shorter privacy promise under the title', () => {
+    const { html } = render()
+    expect(html).toContain('Nothing is copied or sent anywhere.')
+    expect(html).not.toContain('Métis can read its answers aloud')
+    expect(html).not.toContain('Asking a new question, holding the voice shortcut')
+  })
+
   it('keeps the fixed preview available while automatic replies are off without enabling the saved setting', () => {
     const { html, patch } = render()
     const preview = html.match(/<button\b[^>]*>Preview voice<\/button>/)?.[0]
