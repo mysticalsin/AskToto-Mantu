@@ -414,15 +414,18 @@ describe('Save voiceprints opt-in wiring', () => {
     expect(existsSync(voiceprints())).toBe(false)
   })
 
-  it('after the user turns Save voiceprints on, the next process names the voice it learned', async () => {
+  it('after the user turns Save voiceprints on, the next process keeps only the operator voice', async () => {
     setSettings({ speakerId: { enabled: true, saveVoiceprints: true } })
-    expect((await holdMeeting(startApp(), 'live:1', 2, 'Jane Doe')).enrolled).toBe(1)
+    expect((await holdMeeting(startApp(), 'live:1', 2, 'Jane Doe')).enrolled).toBe(0)
 
     const restarted = startApp()
     expect(restarted.createSession('live:2')).toBe(true)
     await expect(restarted.labelSessionWindow('live:2', windowFor(2), 'live')).resolves.toMatchObject({
-      name: 'Jane Doe',
-      source: 'profile'
+      name: 'Speaker 1',
+      source: 'cluster'
+    })
+    await expect(restarted.labelSessionWindow('live:2', windowFor(OPERATOR_VOICE), 'live')).resolves.toMatchObject({
+      echo: true
     })
   })
 
