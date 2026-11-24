@@ -321,3 +321,23 @@
     transform: scale(1.045);
   }
 }
+
+/* H5: exclusiveOnboardingBounds is the display. A 420×120 coach stage (that display, or a
+   work area that small) lays the hero from the top, so Next (min 52×220, measured top ~220)
+   sits below the fold while the mute chip stays visible. Below this cutoff the hero stack
+   does not fit; the tour's primary control leads its flex column and the -16vh hero shift
+   is dropped so Next is fully hittable. Taller exclusive stages keep the stacked hero.
+   Right-edge overlay chrome is not .onboard-stage. */
+@media (max-height: 360px) {
+  .onboard-stage .onboard-tour-slot .onboard-cta {
+    order: -1;
+    align-self: center;
+    flex-shrink: 0;
+  }
+  .onboard-stage .hero-welcome {
+    transform: none;
+  }
+  .onboard-stage .onboard-tour-slot {
+    justify-content: flex-start;
+  }
+}
