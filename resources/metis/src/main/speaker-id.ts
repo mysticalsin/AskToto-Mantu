@@ -5,8 +5,9 @@
  *  - a sherpa-onnx SpeakerEmbeddingExtractor (same N-API addon Parakeet already ships — no new native
  *    dependency, identical on macOS and Windows) turning each ≤6s VAD turn into a voice embedding;
  *  - the persistent voiceprint store (userData/voiceprints.bin, sealed at rest; an old clear voiceprints.json is
- *    migrated and removed at start): named profiles from explicit enrollment and
- *    the Teams-VTT auto-enrollment flywheel, written only under the user's opt-in (SpeakerIdDeps.canSaveVoiceprints);
+ *    migrated and removed at start). The only profile this file adds is the operator's own, and only while
+ *    the user has opted in (SpeakerIdDeps.canSaveVoiceprints). Other people are never written. Profiles already
+ *    on disk from an earlier version stay there until deleteProfile removes one of them;
  *  - the pure session clusterer (speaker-cluster.ts) labelling un-enrolled voices "Speaker N".
  *
  * Resolution order per THEM window: echo-bleed check against the operator's own voiceprint (see
@@ -22,19 +23,19 @@
  *    anything else runs.
  *  - Auto-enrollment flywheel: labelWindow buffers the last few embeddings behind each live SESSION
  *    cluster label ("Speaker N"). When the Teams-VTT backfill (main/index.ts's backfillSpeakerNames)
- *    later resolves one of those cluster labels to a real name, autoEnrollFromLabeledWindows folds that
- *    buffer into a permanent voiceprint under the real name — zero user effort, the "push further" loop
- *    from the plan's §1. The buffer lives only in memory for the ONE session that produced it (cleared by
- *    resetSession at the next meeting's start boundary — see MQA-043's wiring), so the backfill must run
- *    before the next meeting starts to catch it; a missed window just means no auto-enrollment that time,
- *    never a wrong one.
+ *    later resolves one of those cluster labels to a real name, autoEnrollFromLabeledWindows still receives
+ *    that buffer, but it does not keep a voiceprint for that person. Other people start fresh each meeting.
+ *    The buffer lives only in memory for the ONE session that produced it (cleared by
+ *    resetSession at the next meeting's start boundary, see MQA-043's wiring), so a missed window just
+ *    means that meeting had no name, never a stored voiceprint for someone else.
  *
- * Privacy: embeddings and profiles never leave the machine. Nothing is added to the store unless
- * canSaveVoiceprints() is true at the moment of the write, so without the opt-in every label is session-local.
- * Profiles already on disk are never removed by that gate and are still matched; deleteProfile removes one
- * regardless of it. PLAN §3.6. The operator's own voiceprint is stored under a reserved name (see
- * OPERATOR_PROFILE_NAME) that listProfiles() never surfaces — it exists purely for echo defense, never as a
- * "person" a user could see or delete from a future enrollment UI by mistake.
+ * Privacy: embeddings and profiles never leave the machine. The only write is the operator's own voiceprint,
+ * and only when canSaveVoiceprints() is true at that moment, so without the opt-in every label is session-local.
+ * Profiles already on disk are never removed by that gate. They are matched only while the opt-in is on;
+ * while it is off they stay dormant, including the operator print used for echo defense. deleteProfile removes
+ * one person regardless of the opt-in. PLAN §3.6. The operator voiceprint is stored under a reserved name (see
+ * OPERATOR_PROFILE_NAME) that listProfiles() never surfaces. It exists for echo defense, not as a person a
+ * user could delete from an enrollment UI by mistake.
  */
 import { existsSync, readFileSync, writeFileSync, renameSync, unlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -120,9 +121,9 @@ export interface SpeakerIdDeps {
   /** At-rest cipher for the voiceprint store (tests). Default: the app's file-key AES-GCM (secrets.ts), the same
    *  mechanism as the encrypted desktop-task store. */
   seal?: { encrypt: (text: string) => Buffer; decrypt: (buf: Buffer) => string }
-  /** True only while the user has opted in to saving voiceprints (Settings → Save voiceprints). Asked at every
-   *  write, so turning it off stops the next one. Absent means never, so a caller cannot persist a voiceprint by
-   *  omission. Matching against profiles already on disk does not depend on it. */
+  /** True only while the user has opted in to voice memory (Settings → Save voiceprints). Asked at every
+   *  write and every match. Turning it off stops the next write and leaves kept voiceprints dormant.
+   *  Absent means never, so a caller cannot persist or match a voiceprint by omission. */
   canSaveVoiceprints?: () => boolean
   now?: () => number
   clusterer?: SpeakerClusterer
@@ -183,18 +184,17 @@ export interface SpeakerId {
    *  a label with `echo: true` (see isEchoBleed) when this is the operator's own voice leaking through
    *  the loopback rather than a real THEM utterance — `name`/`source` carry no information in that case. */
   labelWindow: (samples: Float32Array, owner?: SpeakerEmbeddingOwner) => Promise<SpeakerLabel | null>
-  /** Enroll (or reinforce) a named voice profile from one or more turn embeddings' raw audio. False without the save opt-in. */
+  /** Enroll (or reinforce) a voice profile from raw audio. True only for the operator profile while voice memory is on. */
   enroll: (name: string, sampleWindows: readonly Float32Array[]) => Promise<boolean>
   /** Echo defense + operator profile upkeep (SPEAKER-INTELLIGENCE-PLAN §3.3): feed a 'you' (mic) window's
    *  raw audio so the operator's own voiceprint keeps improving across the session. Same degrade-to-noop
    *  contract as everything else here — never throws, never blocks the ASR path that calls it. */
   observeOperatorWindow: (samples: Float32Array, owner?: SpeakerEmbeddingOwner) => Promise<void>
-  /** Auto-enrollment flywheel (SPEAKER-INTELLIGENCE-PLAN §3.4): fold each `clusterLabel`'s buffered
-   *  session embeddings into a permanent voiceprint under `name`, once that cluster has accumulated at
-   *  least AUTO_ENROLL_MIN_WINDOWS windows (quality gate — see its own comment). Called by
-   *  main/index.ts's backfillSpeakerNames right after the Teams-VTT alignment resolves a live session
-   *  cluster label to a real name. Returns the number of names actually enrolled (0 is a normal outcome,
-   *  not a failure — e.g. every candidate cluster was below the quality gate, or saving voiceprints is off).*/
+  /** Auto-enrollment flywheel (SPEAKER-INTELLIGENCE-PLAN §3.4). A cluster is eligible once it has
+   *  accumulated at least AUTO_ENROLL_MIN_WINDOWS windows (quality gate, see its own comment). Called by
+   *  main/index.ts's backfillSpeakerNames after the Teams-VTT alignment resolves a live session cluster
+   *  label to a real name. Only the operator profile is kept, so a resolved name for anyone else returns
+   *  0. 0 is a normal outcome, not a failure. */
   autoEnrollFromLabeledWindows: (pairs: readonly { clusterLabel: string; name: string }[]) => number
   listProfiles: () => Array<{ name: string; samples: number }>
   deleteProfile: (name: string) => boolean
@@ -361,6 +361,8 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
   }
 
   const matchProfile = (embedding: Float32Array): SpeakerLabel | null => {
+    // Kept voiceprints stay dormant until voice memory is on. They are not deleted here.
+    if (!canSaveVoiceprints()) return null
     let best: SpeakerLabel | null = null
     for (const profile of loadProfiles()) {
       if (profile.name === OPERATOR_PROFILE_NAME) continue // never a candidate for a THEM label
@@ -376,9 +378,10 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
   // autoEnrollFromLabeledWindows() (already-computed embeddings, the flywheel's internal API) — both
   // ultimately do the same "average this batch into the stored profile, weighted by sample counts" work.
   // Every write that adds a voiceprint (enroll, the flywheel, both operator flushes, enrollFromSnapshot) passes
-  // through here, so this is the one place the save opt-in is enforced.
+  // through here, so this is the one place the save opt-in and the operator-only rule are enforced.
+  // Refusing a name leaves every profile already on disk untouched.
   const enrollEmbeddings = (name: string, embeddings: readonly Float32Array[]): boolean => {
-    if (!canSaveVoiceprints() || !name.trim() || embeddings.length === 0) return false
+    if (!canSaveVoiceprints() || name !== OPERATOR_PROFILE_NAME || embeddings.length === 0) return false
     const centroid = meanEmbedding(embeddings)
     if (!centroid) return false
     const list = loadProfiles()
@@ -408,9 +411,10 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     if (buf.length > EMBED_BUFFER_K) buf.shift()
   }
   const operatorCentroid = (session: SpeakerSessionState): Float32Array | null => {
-    // Prefer this SESSION's own operator samples (freshest — codec/mic conditions can drift) blended
+    // Prefer this SESSION's own operator samples (freshest, codec/mic conditions can drift) blended
     // with the persisted long-term profile when both exist; fall back to whichever one is available.
-    const persisted = loadProfiles().find((p) => p.name === OPERATOR_PROFILE_NAME)
+    // The persisted print is dormant while voice memory is off. The live buffer is not a kept print.
+    const persisted = canSaveVoiceprints() ? loadProfiles().find((p) => p.name === OPERATOR_PROFILE_NAME) : undefined
     const live = session.operatorBuffer.length ? meanEmbedding(session.operatorBuffer) : null
     if (persisted && live) return meanEmbedding([Float32Array.from(persisted.centroid), live])
     if (live) return live
