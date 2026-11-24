@@ -138,9 +138,10 @@ describe('applySpeakerNames', () => {
   it('keeps a real Teams name when another cue uses the reserved operator key', () => {
     const text = 'We should send the report tomorrow'
     const lines = [{ ...line('them', text, 10), name: 'Speaker 1' }]
-    expect(
-      applySpeakerNames(lines, [entry('__operator__', text, 9), entry('Alice', text, 11)])
-    ).toEqual({ lines: [{ ...lines[0], name: 'Alice' }], named: 1 })
+    expect(applySpeakerNames(lines, [entry('__operator__', text, 9), entry('Alice', text, 11)])).toEqual({
+      lines: [{ ...lines[0], name: 'Alice' }],
+      named: 1
+    })
   })
 
   it('resolves an anonymous cluster when repeated qualifying cues agree on one person', () => {
@@ -241,13 +242,13 @@ describe('clusterNamePairsFromAlignment', () => {
     expect(clusterNamePairsFromAlignment(before, after)).toEqual([{ clusterLabel: 'Speaker 1', name: 'Alice' }])
   })
 
-  it.each([' ', 'Speaker 2'])(
-    'never enrolls a blank or still-anonymous resolved label (%s) as a real person',
-    (name) => {
-      const before = [withName(line('them', 'An utterance', 0), 'Speaker 1')]
-      expect(clusterNamePairsFromAlignment(before, [withName(before[0], name)])).toEqual([])
-    }
-  )
+  it.each([
+    ' ',
+    'Speaker 2'
+  ])('never enrolls a blank or still-anonymous resolved label (%s) as a real person', (name) => {
+    const before = [withName(line('them', 'An utterance', 0), 'Speaker 1')]
+    expect(clusterNamePairsFromAlignment(before, [withName(before[0], name)])).toEqual([])
+  })
 
   it('handles multiple distinct clusters resolved in the same meeting', () => {
     const before = [withName(line('them', 'a', 0), 'Speaker 1'), withName(line('them', 'b', 1), 'Speaker 2')]

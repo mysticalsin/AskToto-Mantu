@@ -311,8 +311,8 @@ describe("voice memory stores and matches only under Tony's rule", () => {
   it('legacy non-operator prints stay listed, are never matched, and are not bulk-deleted', async () => {
     const dir = freshDir()
     seed(dir, [jane(), bob()])
-    const sealed = readFileSync(join(dir, 'voiceprints.bin'))
     const id = makeId(dir, true)
+    const sealed = readFileSync(join(dir, 'voiceprints.bin'))
     expect(await id.labelWindow(windowFor(2))).toMatchObject({ source: 'cluster', name: 'Speaker 1' })
     expect(await id.labelWindow(windowFor(5))).toMatchObject({ source: 'cluster', name: 'Speaker 2' })
     expect(
