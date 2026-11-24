@@ -186,9 +186,6 @@ export function MeetingRecordList({
                 Add
               </button>
             </div>
-            {items.length === 0 && adding?.kind !== kind ? (
-              <div className="text-[12px] text-[color:var(--color-ink-3)]">None recorded.</div>
-            ) : null}
             <ul aria-labelledby={headingId} className="flex flex-col gap-1.5">
               {items.map((item) => (
                 <li key={item.id} className="text-[13px] leading-snug text-[color:var(--color-ink)]">
