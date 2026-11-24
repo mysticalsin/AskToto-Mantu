@@ -17,6 +17,7 @@ const { createAskTurns } = await import('./features/session-context/ask-turn')
 const { AskStartSchema } = await import('@shared/ipc')
 const { askContext } = await import('@shared/session-context-request')
 type ContextHandle = import('./features/session-context/meeting-context-registry').ContextHandle
+type AskGoal = import('./features/session-context/ask-handoff').AskGoal
 
 const focus = { voice: 'unknown' as const, text: 'unknown' as const }
 
@@ -97,7 +98,7 @@ describe('quiet output steps the deferral machine', () => {
       mode: 'suggest',
       handle,
       outputIntent: 'ambient',
-      ask: { mode: 'suggest', outputIntent: 'ambient', prompt: 'Draft', transcript: 'HELD AFTER CALL' }
+      ask: { mode: 'suggest', outputIntent: 'ambient', prompt: 'Draft', transcript: 'HELD AFTER CALL' } as AskGoal
     })
     noteQuietSignals({ quiet: true, screenSharing: true })
     endDeferredSession('meeting-1')
