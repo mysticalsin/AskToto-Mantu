@@ -33,6 +33,7 @@ import {
   resolveJarvisOrbState,
   type JarvisOrbState
 } from './jarvis-orb-state'
+import { decorativeLoopRuns, subscribeDecorativeMotion } from './decorative-motion'
 export {
   JARVIS_ORB_STATES,
   isJarvisOrbState,
@@ -629,17 +630,25 @@ export function createJarvisOrb(
     ro.observe(canvas)
   }
 
-  const onVis = (): void => {
-    if (typeof document === 'undefined') return
-    if (document.visibilityState === 'hidden') stop()
+  let decorPaused = false
+  const syncMotion = (): void => {
+    const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden'
+    const decorative = state === 'idle'
+    if (hidden || !decorativeLoopRuns({ paused: decorPaused, decorative })) stop()
     else start()
   }
+  const onVis = (): void => {
+    syncMotion()
+  }
+  paint()
+  const unsubscribeDecorative = subscribeDecorativeMotion((next) => {
+    decorPaused = next
+    syncMotion()
+  })
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', onVis)
   }
 
-  paint()
-  start()
   if (typeof requestAnimationFrame === 'function') {
     requestAnimationFrame(() => {
       if (!disposed) onHostResize()
@@ -648,7 +657,9 @@ export function createJarvisOrb(
 
   return {
     setState(next) {
-      if (isJarvisOrbState(next)) state = next
+      if (!isJarvisOrbState(next)) return
+      state = next
+      syncMotion()
     },
     setAnalyser(a) {
       analyser = a
@@ -658,6 +669,7 @@ export function createJarvisOrb(
       disposed = true
       stop()
       ro?.disconnect()
+      unsubscribeDecorative()
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', onVis)
       }

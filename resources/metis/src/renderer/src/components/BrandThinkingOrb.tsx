@@ -2,6 +2,7 @@ import { useEffect, useRef, type CanvasHTMLAttributes } from 'react'
 import { MODE_DRAWS, resolvePreset, type OrbState, type OrbTheme } from 'thinking-orbs'
 import { ORB_STATE } from '../lib/bar-pill-orb'
 import { createFrameLoop, orbFrameBudget } from '../lib/decorative-frame-loop'
+import { decorativeLoopRuns, subscribeDecorativeMotion } from '../lib/decorative-motion'
 
 /**
  * Jakub thinking-orb for the Métis Bar / Settings Circle.
@@ -76,28 +77,38 @@ export function BrandThinkingOrb({
     if (!animate) {
       return () => undefined
     }
-    let onScreen = true
+    // No IntersectionObserver: treat the canvas as on screen. With one, wait for its first report.
+    let onScreen = typeof IntersectionObserver === 'undefined'
+    let motionPaused = false
+    const syncLoop = (): void => {
+      const allow =
+        document.visibilityState !== 'hidden' &&
+        onScreen &&
+        decorativeLoopRuns({ paused: motionPaused, decorative: resting })
+      if (allow) start()
+      else stop()
+    }
     const io =
       typeof IntersectionObserver !== 'undefined'
         ? new IntersectionObserver(([entry]) => {
             onScreen = entry.isIntersecting
-            if (onScreen && document.visibilityState !== 'hidden') start()
-            else stop()
+            syncLoop()
           })
         : null
     io?.observe(canvas)
-    const onVis = (): void => {
-      if (document.visibilityState === 'hidden') stop()
-      else if (onScreen) start()
-    }
+    const onVis = (): void => syncLoop()
     document.addEventListener('visibilitychange', onVis)
     window.addEventListener('focus', onFocus)
     window.addEventListener('blur', onBlur)
     document.addEventListener('pointerover', onPointerOver)
     document.addEventListener('pointerout', onPointerOut)
-    if (!io) start()
+    const unsubscribeDecorative = subscribeDecorativeMotion((next) => {
+      motionPaused = next
+      syncLoop()
+    })
     return () => {
       stop()
+      unsubscribeDecorative()
       io?.disconnect()
       document.removeEventListener('visibilitychange', onVis)
       window.removeEventListener('focus', onFocus)

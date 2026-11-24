@@ -291,6 +291,10 @@
     opacity: 0.82;
   }
 }
+/* Idle or hidden window: the breathe is decorative. Pausing it stops the compositor frames. */
+html.metis-decor-paused .aw-hidden-rainbow::before {
+  animation-play-state: paused;
+}
 @media (prefers-reduced-motion: reduce) {
   .aw-hidden-rainbow::before {
     animation: none;
