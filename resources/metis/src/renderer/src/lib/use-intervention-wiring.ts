@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef } from 'react'
 import type { InterventionSnapshot } from '@shared/intervention-contract'
 import type { TranscriptLine } from '@shared/ipc'
+import { DEFAULT_INTERRUPTION_MODE, type InterruptionMode } from '@shared/proactive-settings'
 import { fieldContext } from './ask-context'
+import { noteDeferredAnswerKind } from './quiet-release'
 import type { AskRequest } from './ask-types'
+import type { TurnTrigger } from './listen-question'
 import {
   cancelStaleLive,
   runQuestionFlow,
@@ -74,10 +77,27 @@ export interface QuestionInterventionArgs {
 }
 
 /**
+ * Questions-only automatic cards enter the answer-card path for a question trigger.
+ * An objection is not a question: it does not take a budget slot or a model call here.
+ * Manual still admits a question so the existing flow can record the hold.
+ */
+export function questionTriggerEntersAnswerCard(
+  trigger: Pick<TurnTrigger, 'kind'> | null | undefined,
+  mode: InterruptionMode | null | undefined
+): boolean {
+  if (trigger?.kind !== 'question') return false
+  const resolved = mode ?? DEFAULT_INTERRUPTION_MODE
+  return resolved === 'questions' || resolved === 'manual'
+}
+
+/**
  * The auto-answer when the other person asks a question (debounce = suggestEverySec): returns the handler for
  * `useListen`'s onQuestion. Also cancels the live card it started when that card's evidence is invalidated.
+ * The trigger kind is required: a missing or non-question trigger never starts the card.
  */
-export function useQuestionIntervention(args: QuestionInterventionArgs): (line: TranscriptLine) => void {
+export function useQuestionIntervention(
+  args: QuestionInterventionArgs
+): (line: TranscriptLine, trigger?: TurnTrigger | null) => void {
   const latest = useRef(args)
   latest.current = args
   const lastSuggestAtRef = useRef(0)
@@ -104,8 +124,10 @@ export function useQuestionIntervention(args: QuestionInterventionArgs): (line: 
   }, [args.gate, args.lines, args.listening, args.suggest.answer?.streaming, fingerprint])
 
   return useCallback(
-    (line: TranscriptLine): void => {
+    (line: TranscriptLine, trigger?: TurnTrigger | null): void => {
       const a = latest.current
+      if (trigger?.kind) noteDeferredAnswerKind(trigger.kind)
+      if (!questionTriggerEntersAnswerCard(trigger, a.settings?.interruptionMode)) return
       void runQuestionFlow(
         {
           gate: a.gate,

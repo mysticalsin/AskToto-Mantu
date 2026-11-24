@@ -2,9 +2,10 @@ import { contextRecord } from '@shared/context-authority'
 import type { ContextManifestEntry } from '@shared/context-manifest'
 import type { AskStart } from '@shared/ipc'
 import { redactSecrets } from '@shared/redact'
-import { SESSION_CONTEXT_DEFAULT_TAIL } from '@shared/session-context-request'
+import { SESSION_CONTEXT_DEFAULT_TAIL, TRANSCRIPT_SLOT } from '@shared/session-context-request'
 import { ownerTypedResearchQuery } from '../../brain/research-query'
 import type { ContextHandle, FrameKey, MeetingContextRegistry } from './meeting-context-registry'
+import { consumeReleasedTrigger } from './deferred-quiet-card'
 import { fillSlots, lastThemText, transcriptBlockOrigin, transcriptTailText } from './transcript-text'
 
 /** Shown instead of an answer that would have been built from nothing. */
@@ -20,6 +21,8 @@ export interface AskContextDeps {
   readonly frame: FrameKey | null | undefined
   /** `settings.redactSensitive`: strip high-confidence secrets from captured speech before it leaves the device. */
   readonly redact: boolean
+  /** Signed-in owner when the meeting context has already closed. A live handle wins. */
+  readonly ownerId?: string | null
   /** G46: told which records went into the prompt (never their text), for the turn's context manifest. */
   readonly manifest?: { add(entry: ContextManifestEntry): void }
 }
@@ -45,7 +48,20 @@ export function applyAskContext(req: AskStart, deps: AskContextDeps, gate: AskCo
 
   const handle = deps.frame ? deps.registry.acquire(deps.frame, request.kind) : null
   const redact = (text: string): string => (deps.redact ? redactSecrets(text) : text)
-  const transcript = handle ? redact(transcriptTailText(handle.snapshot, request.tailChars)) : ''
+  let transcript = handle ? redact(transcriptTailText(handle.snapshot, request.tailChars)) : ''
+  // The deferral machine hands back the queued question only once quiet has released it.
+  // A live transcript wins. Consuming either way moves that card to shown so it cannot leak.
+  if (req.outputIntent === 'ambient') {
+    const deferred = consumeReleasedTrigger({
+      sessionId: handle?.snapshot.scope.sessionId ?? null,
+      ownerId: handle?.snapshot.scope.userId ?? deps.ownerId ?? null
+    })
+    if (deferred && !transcript.trim()) {
+      transcript = redact(deferred.transcript)
+      const prompt = req.prompt ?? ''
+      if (deferred.prompt.trim() && (!prompt.trim() || prompt.includes(TRANSCRIPT_SLOT))) req.prompt = deferred.prompt
+    }
+  }
   if (request.requireTranscript && !transcript.trim()) return NO_CONVERSATION_MESSAGE
   // With no line from the other side yet, the claim falls back to the bounded transcript, as the renderer used to.
   const lastThem = (handle ? redact(lastThemText(handle.snapshot, request.tailChars)) : '') || transcript

@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
+import type { PublicSettings } from '@shared/ipc'
 import type { QuietAction } from '@shared/quiet-mode-settings'
+import { quietReleaseAsk } from './quiet-release'
 import { InterventionGate } from './intervention-gate'
 import { ProactiveControls } from './proactive-controls'
 import {
@@ -147,6 +149,31 @@ describe('proactive controls in the question path (G77)', () => {
       deps.triggerText = `distinct${i} topic${i} words${i} here${i}`
       expect(await runQuestionFlow(deps, `n${i}`)).toBe('generate')
     }
+  })
+
+  it('manual mode keeps the budget when quiet defers a shadow card and release still asks', async () => {
+    const { gate, deps } = questionDeps({
+      settings: { ...READY, interruptionMode: 'manual' },
+      triggerText: ASK,
+      offerQuiet: vi.fn(async () => 'defer' as const)
+    })
+    const { snapshot } = await gate.decide('shadow', { shouldGenerate: true, reason: 'new-line' })
+    deps.readySpeculative = () => ({ snapshot })
+    expect(await runQuestionFlow(deps, 't1')).toBe('suppressed-quiet')
+    expect(deps.showSpeculative).not.toHaveBeenCalled()
+    expect(deps.controls.noveltyOf(gate.sessionId, ASK)).toBe(0)
+    const slots = Array.from({ length: 6 }, () => deps.controls.reserve(gate.sessionId, 'questions'))
+    expect(slots.filter((slot) => slot !== null)).toHaveLength(5)
+    expect(
+      quietReleaseAsk(
+        { channels: ['proactiveSuggestion'], startedAtMs: 1, releasedAtMs: 2 },
+        {
+          listening: false,
+          settings: { ...READY, interruptionMode: 'manual' } as PublicSettings,
+          suggestAnswer: null
+        }
+      )
+    ).toMatchObject({ outputIntent: 'ambient' })
   })
 
   it('quiet defer and drop release the reservation', async () => {
