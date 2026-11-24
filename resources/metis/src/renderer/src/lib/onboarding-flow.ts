@@ -5,7 +5,7 @@
  *   hero -> problem -> reveal -> appearance -> setup -> personalize -> [interview, signed in]
  *     -> [license, only if enabled] -> ready
  *
- * Appearance ("Where should Métis live?") sits right after the demo, then Your setup, then
+ * Appearance (Hidden, Pill, or Bar, always at the top) sits right after the demo, then Your setup, then
  * personalize. License stays optional and OFF by default. Ready is the only finish.
  * There is no skip scene. Skip setup (D-27, G56) is a control, not a scene: it is offered only after
  * the permissions step and only with consent, and it runs the same cleanup and durable save as Ready.

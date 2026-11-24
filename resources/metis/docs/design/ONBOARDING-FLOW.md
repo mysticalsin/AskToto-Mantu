@@ -65,7 +65,7 @@ hero → problem → reveal → appearance → setup → personalize → [licens
 
 Reveal Continue uses `sceneAfterReveal()`, not a hardcoded `setScene('setup')`.
 
-Appearance copy stays `ONBOARDING_APPEARANCE_HEADING` ("Where should Métis live?"). Overlay leftover (Hide 8×2) unchanged.
+Appearance copy stays `ONBOARDING_APPEARANCE_HEADING` ("How should Métis look?"). There is no where-to-sit choice; Métis always sits at the top, then Hidden, Pill, or Bar. Overlay leftover (Hide 8×2) unchanged.
 
 G56 adds the role interview after personalize when signed in: `sceneAfterPersonalize(license, interviewAvailable)` lands on `interview`, and `sceneAfterInterview(license)` lands on `license` or `ready`. `GUIDED_SCENES` gains `interview`. Skip setup is offered on `personalize`, `interview` and `license` only, with consent (`canSkipOnboarding`).
 
