@@ -24,13 +24,15 @@ function rig(initial: SealedScope | null = A) {
   const state = {
     scope: initial,
     onRead: undefined as (() => void) | undefined,
-    onWrite: undefined as (() => void) | undefined
+    onWrite: undefined as (() => void) | undefined,
+    holdRead: null as Promise<void> | null
   }
   const store = createSealedScopedStore<Doc>({
     schema: Schema,
     empty: (scope) => ({ v: 1, ...scope, n: 0 }),
     io: {
       async read(partitionId, name) {
+        if (state.holdRead) await state.holdRead
         const bytes = files.get(`${partitionId}/${name ?? ''}`) ?? null
         state.onRead?.()
         return bytes
@@ -57,6 +59,25 @@ describe('sealed scoped store core (G49, extracted from G48)', () => {
 
   it('answers signed-out without a scope', async () => {
     expect(await rig(null).bump()).toEqual({ ok: false, reason: 'signed-out' })
+  })
+
+  it('a signed-out call does not wait behind a read that never returns', async () => {
+    const r = rig()
+    let release!: () => void
+    r.state.holdRead = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const hung = r.bump()
+    r.state.scope = null
+    const raced = await Promise.race([
+      r.bump().then((value) => value),
+      new Promise<string>((resolve) => setTimeout(() => resolve('blocked'), 50))
+    ])
+    expect(raced).toEqual({ ok: false, reason: 'signed-out' })
+    r.state.scope = A
+    r.state.holdRead = null
+    release()
+    await hung
   })
 
   it('refuses stale when the scope changes before the read, after the read and after the write', async () => {

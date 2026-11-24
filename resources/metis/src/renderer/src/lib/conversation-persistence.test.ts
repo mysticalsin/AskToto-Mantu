@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatTurn } from '@shared/ipc'
-import { createConversationPersistence, type ConversationBridge } from './conversation-persistence'
+import {
+  CHAT_LOAD_TIMEOUT_MS,
+  createConversationPersistence,
+  type ConversationBridge
+} from './conversation-persistence'
 
 const CID = `c_${'a'.repeat(32)}`
 const CID2 = `c_${'b'.repeat(32)}`
@@ -166,6 +170,21 @@ describe('conversation persistence for the Ask surface (G49)', () => {
     release({ ok: true, conversation: view(CID), created: false })
     await first
     expect(r.state.ids.at(-1)).toBe(CID2)
+  })
+
+  it('settles a chat open that never returns, instead of leaving the load pending', async () => {
+    const r = rig({ open: vi.fn(() => new Promise(() => undefined)) })
+    const started = r.controller.start('sys-general')
+    let settled = false
+    void started.then(() => {
+      settled = true
+    })
+    await vi.advanceTimersByTimeAsync(CHAT_LOAD_TIMEOUT_MS - 1)
+    expect(settled).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    await started
+    expect(settled).toBe(true)
+    expect(r.state.ids.at(-1)).not.toBe(CID)
   })
 
   it('starts a fresh empty thread on New chat and forgets the follow-up memory', async () => {
