@@ -8506,9 +8506,10 @@ function registerIpc(): void {
   // --- Audio capture arming ---
   ipcMain.handle(IPC.armAudio, (e, on: boolean) => {
     assertMainWindow(e)
-    if (!requireAuth()) return
-    if (!takeHotPath('arm-audio')) return
+    if (!requireAuth()) return false
+    if (!takeHotPath('arm-audio')) return false
     setAudioArmed(!!on)
+    return true
   })
 
   // --- Transcript, notes & feedback persistence ---
@@ -9132,10 +9133,27 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
           if (win && !win.isDestroyed() && contents === win.webContents) overlayRevealLog.input(input.type)
         })
       })
-      // FITO-185-Z / AA: exclusive Act1 must appear ≤300ms from process start. Do not await
-      // proxy/CLI/key seeding before first paint — hoist IPC+window for wiped-profile exclusive (tray: M2-0422).
-      // Call registerIpc/createWindow directly (runStep/clearBootWatchOnce are declared later in this whenReady callback — "used before declaration").
-      // Later boot still runs createWindow idempotently (early return if win exists).
+      const startSpeechPackForBoot = (): void => {
+        if (speechPackDesktop) return
+        speechPackDesktop = startSpeechPackDesktopFromMain({
+          resourcesRoot,
+          packaged: app.isPackaged,
+          rootDir: userDataSpeechPackRoot(),
+          fixtureWavPath: join(resourcesRoot, 'speech-pack-fixtures', 'en.wav'),
+          packageRuntimeContract,
+          verifiedPackageContract,
+          captureActive: captureActiveForWindowRestart,
+          captureIdentity: () => `capture:${speechPackCaptureRevision}`,
+          ipcMain,
+          assertMainWindow,
+          sendProgress: (progress) => {
+            if (win && !win.isDestroyed()) win.webContents.send(IPC.speechPackProgress, progress)
+          },
+          quitTrace
+        })
+      }
+      // Speech-pack IPC must exist before the first window. Onboarding asks on first paint.
+      startSpeechPackForBoot()
       if (onboardingExclusiveLive()) {
         try {
           registerIpc()
@@ -9409,25 +9427,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         })
       })
 
-      // Register ASR IPC before protocol.handle/createWindow; the bundled-status probe is primed after first show.
-      runStep('speechPackIpc', () => {
-        speechPackDesktop = startSpeechPackDesktopFromMain({
-          resourcesRoot,
-          packaged: app.isPackaged,
-          rootDir: userDataSpeechPackRoot(),
-          fixtureWavPath: join(resourcesRoot, 'speech-pack-fixtures', 'en.wav'),
-          packageRuntimeContract,
-          verifiedPackageContract,
-          captureActive: captureActiveForWindowRestart,
-          captureIdentity: () => `capture:${speechPackCaptureRevision}`,
-          ipcMain,
-          assertMainWindow,
-          sendProgress: (progress) => {
-            if (win && !win.isDestroyed()) win.webContents.send(IPC.speechPackProgress, progress)
-          },
-          quitTrace
-        })
-      })
+      runStep('speechPackIpc', startSpeechPackForBoot)
       runStep('asrAssetsIpc', () => {
         const asrAssetsIpc = registerAsrAssetsIpc({
           ipcMain,

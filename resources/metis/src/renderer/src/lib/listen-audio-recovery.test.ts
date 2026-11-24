@@ -152,4 +152,20 @@ describe('Q03 mic recovery resilience (D2-3)', () => {
     dispose()
     expect(vi.getTimerCount()).toBe(0)
   })
+
+  it('debounces a burst of device changes to one recovery 250 ms after the last event', async () => {
+    vi.useFakeTimers()
+    const target = new EventTarget()
+    const host = recoveryHost({ hasChannel: () => false, wantsMic: () => true, deviceChangeTarget: () => target })
+    const dispose = createListenAudioRecovery(() => host).watchDeviceChanges()
+
+    target.dispatchEvent(new Event('devicechange'))
+    await vi.advanceTimersByTimeAsync(200)
+    target.dispatchEvent(new Event('devicechange'))
+    await vi.advanceTimersByTimeAsync(249)
+    expect(host.recoverMicNow).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(host.recoverMicNow).toHaveBeenCalledTimes(1)
+    dispose()
+  })
 })

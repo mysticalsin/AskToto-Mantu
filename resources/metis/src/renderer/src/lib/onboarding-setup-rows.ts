@@ -66,21 +66,13 @@ export function asrStatusWhileStillDownloading(prev?: AsrAssetsStatus | null): A
 /** Act 3 transcription row. Never skip a missing bundle. Immutable package failures explain how to recover. */
 export function asrAssetsRowStatus(
   input: AsrAssetsStatus | null | undefined,
-  engine?: PublicSettings['asrEngine']
+  _engine?: PublicSettings['asrEngine']
 ): { state: SetupRowState; detail: string; progress?: number } {
   const s = input ?? IDLE_ASR_STATUS
   if (s.ready || s.status === 'ready') {
-    const selected =
-      engine === 'parakeet'
-        ? 'Parakeet'
-        : engine === 'whisper'
-          ? 'Whisper base'
-          : engine === 'apple'
-            ? 'Apple Speech'
-            : null
     return {
       state: 'ready',
-      detail: `Parakeet + Whisper base files ready.${selected ? ` Selected for live meetings: ${selected}.` : ''}`
+      detail: 'Speech model files are ready on this device.'
     }
   }
   if (s.status === 'error') {

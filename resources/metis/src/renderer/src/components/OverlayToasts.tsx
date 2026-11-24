@@ -50,9 +50,14 @@ export interface OverlayToastsProps {
   /** Mirrors the consent banner's own open state; the caller keeps it for its auto-hide rules. */
   consentReminderOpen: boolean
   onConsentReminderOpenChange: (open: boolean) => void
+  onDeclineConsent: () => void
+  onCancelConsent: () => void
+  onDismissConsent: () => void
   onAckConsentReminder: () => void
   /** The shortcut-conflict toast's action: opens Settings on the tab that lists the keyboard shortcuts. */
   onOpenShortcuts: () => void
+  /** Failed-start action. Opens Settings on Speech, not Identity. */
+  onOpenSpeechSettings?: () => void
 }
 
 /** Every transient toast of the overlay, in one stable wrapper that widens the minimized pill's window. */
@@ -139,7 +144,14 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
         lastReminderAt={props.lastConsentReminderAt}
         requireIndicator={props.requireConsentIndicator}
         onOpenChange={props.onConsentReminderOpenChange}
-        onAck={props.onAckConsentReminder}
+        onAcknowledge={props.onAckConsentReminder}
+        onDecline={props.onDeclineConsent}
+        onCancel={props.onCancelConsent}
+        onOpenSettings={props.onOpenSpeechSettings}
+        onReminderSeen={() => {
+          props.onDismissConsent()
+          props.onAckConsentReminder()
+        }}
       />
       {deferredBatch && !quiet && !hasUnsolicited && (
         <div role="status" aria-live="polite" className="fade-up glass-strong rounded-[14px] px-3.5 py-2.5">

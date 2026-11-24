@@ -178,7 +178,7 @@ export interface ListenAudioRecoveryHost {
   acquireMic(deviceId: string, meetingStartedAt: number, signal?: AbortSignal): Promise<ListenMicCapture>
   captureSignal?(): AbortSignal | undefined
   acquireLoopback(): Promise<MediaStream>
-  armAudio(armed: boolean): Promise<void>
+  armAudio(armed: boolean): Promise<boolean>
   openChannel(speaker: ListenSpeaker, stream: MediaStream, epoch: number, mic?: ListenMicCapture): Promise<boolean>
   hasChannel(speaker: ListenSpeaker): boolean
   stopStream(stream: MediaStream): void
@@ -229,6 +229,9 @@ export interface ListenAudioRecovery {
 
 /** Total microphone acquisition attempts per loss (the first plus the backed-off retries). */
 export const MIC_RECOVERY_MAX_ATTEMPTS = 4
+
+/** A burst of device-change events collapses into one recovery this long after the last event. */
+export const DEVICE_CHANGE_DEBOUNCE_MS = 250
 
 /** Coordinates device recovery without owning capture policy or UI state. */
 export function createListenAudioRecovery(host: () => ListenAudioRecoveryHost): ListenAudioRecovery {
@@ -383,7 +386,7 @@ export function createListenAudioRecovery(host: () => ListenAudioRecoveryHost): 
           retryNextAt = 0
           latest.recoverSystemNow()
         }
-      }, 800)
+      }, DEVICE_CHANGE_DEBOUNCE_MS)
     }
     target.addEventListener('devicechange', onDeviceChange)
     return () => {

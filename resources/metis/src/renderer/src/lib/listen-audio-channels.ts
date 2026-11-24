@@ -1,4 +1,5 @@
 import type { CaptureHealth } from './listen-capture-state'
+import { watchTrackMute } from './track-mute-watch'
 
 export type ListenSpeaker = 'them' | 'you'
 
@@ -102,7 +103,7 @@ export function createListenAudioChannels(
     if (pending.released) return
     pending.released = true
     const tracks = pending.stream.getTracks()
-    tracks.forEach((track) => (track.onended = null))
+    tracks.forEach((track) => (track.onended = track.onmute = track.onunmute = null))
     if (pending.micCapture?.release) void pending.micCapture.release()
     else tracks.forEach((track) => track.stop())
     try {
@@ -170,7 +171,7 @@ export function createListenAudioChannels(
         /* continue releasing channel resources */
       }
     }
-    if (!options.retainStream) channel.stream.getTracks().forEach((track) => (track.onended = null))
+    if (!options.retainStream) channel.stream.getTracks().forEach((track) => (track.onended = track.onmute = track.onunmute = null))
     try {
       channel.worklet.port.onmessage = null
       channel.worklet.port.close()
@@ -316,6 +317,8 @@ export function createListenAudioChannels(
           if (!latest.isLive() || latest.isStopping() || current[speaker] !== channel) return
           latest.onUnexpectedTrackEnd(speaker, track, channel!)
         }
+        // A mic that stays muted past the grace period is treated like a lost track: re-acquire it.
+        if (speaker === 'you' && !brokerCapture) watchTrackMute(track, () => track.onended?.(new Event('ended')))
       })
       context.onstatechange = (): void => {
         const latest = host()

@@ -97,6 +97,7 @@ import {
 import { useListen, playListenChime, type AudioSource } from './lib/listen'
 import type { CloudSpeechConsentAcknowledgement } from './lib/cloud-speech-listen'
 import { useCloudSpeechConsent } from './lib/cloud-speech-consent'
+import { dropsMeetingStartGrant } from './lib/consent'
 import { freshMeetingPauseClock, setMeetingPaused } from './lib/meeting-clock'
 import { listenOperatorGateNotice, resolveListenEngine } from './lib/listen-startup-policy'
 import { runListenToggle, useStartWatchdog } from './lib/listen-toggle'
@@ -192,7 +193,6 @@ import { buildFactCheckRequest } from './lib/fact-check-request'
 function recapWriteKey(ownerId: string, runId: string): string {
   return `${ownerId}\u0000${runId}`
 }
-
 type View = RendererView
 
 /** A renderer can be retired while an auto-hide callback is already queued. Parking is best effort. */
@@ -4173,9 +4173,13 @@ export function App(): JSX.Element {
         lastConsentReminderAt={settings?.lastConsentReminderAt ?? 0}
         requireConsentIndicator={settings?.requireConsentIndicator ?? false}
         consentReminderOpen={consentReminderOpen}
-        onConsentReminderOpenChange={setConsentReminderOpen}
+        onConsentReminderOpenChange={(open) => { setConsentReminderOpen(open); if (open) void dropsMeetingStartGrant('consent-wait') }}
+        onDeclineConsent={() => { if (dropsMeetingStartGrant('decline')) setConsentReminderOpen(false) }}
+        onCancelConsent={() => { if (dropsMeetingStartGrant('cancel')) setConsentReminderOpen(false) }}
+        onDismissConsent={() => { if (dropsMeetingStartGrant('dismiss')) setConsentReminderOpen(false) }}
         onAckConsentReminder={() => void patch({ lastConsentReminderAt: Date.now() })}
         onOpenShortcuts={() => openSettings('profile')}
+        onOpenSpeechSettings={() => openSettings('audio')}
       />
       {showBarOrb ? (
         <div className="flex w-full justify-center">
