@@ -23,7 +23,13 @@ import {
   type AppearancePreviewPhase
 } from '../lib/onboarding-appearance'
 
-function AppearanceLivePreview({ layout, placement }: { layout: OverlayLayout; placement: OverlayPlacement }): JSX.Element {
+function AppearanceLivePreview({
+  layout,
+  placement
+}: {
+  layout: OverlayLayout
+  placement: OverlayPlacement
+}): JSX.Element {
   const presentation = resolveOverlayPresentation({ layout, placement })
   const presentationLayout = presentation.layout
   const rightEdgePreview = presentation.surface === 'edge-chat'
@@ -43,14 +49,13 @@ function AppearanceLivePreview({ layout, placement }: { layout: OverlayLayout; p
   const showHint = !rightEdgePreview && appearancePreviewShowsHint(presentationLayout, phase)
   const edgeState = appearancePreviewEdgeState(presentationLayout, phase)
   const placementLabel = placement === 'right-edge' ? 'right edge' : 'top'
-  const hitLabel =
-    rightEdgePreview
-      ? `Hover the right edge ${presentationLayout === 'hide' ? 'zone' : 'rail'} to preview ${presentationLayout === 'hide' ? 'Hidden' : 'Island'}`
-      : presentationLayout === 'hide'
-        ? `Click the ${placementLabel} to open Hidden`
-        : presentationLayout === 'island'
-          ? 'Hover the island to open'
-          : 'Bar stays on screen'
+  const hitLabel = rightEdgePreview
+    ? `Hover the right edge ${presentationLayout === 'hide' ? 'zone' : 'rail'} to preview ${presentationLayout === 'hide' ? 'Hidden' : 'Island'}`
+    : presentationLayout === 'hide'
+      ? `Click the ${placementLabel} to open Hidden`
+      : presentationLayout === 'island'
+        ? 'Hover the island to open'
+        : 'Bar stays on screen'
 
   return (
     <div
@@ -172,10 +177,7 @@ export function OnboardingAppearance({
       data-onboard-appearance-step={step}
     >
       <AppearanceLivePreview layout={previewLayout} placement={placement} />
-      <p
-        className="onboard-appearance-preview-caption"
-        data-placement-caption={placement}
-      >
+      <p className="onboard-appearance-preview-caption" data-placement-caption={placement}>
         {step === 'position' ? placementPreviewCaption(placement) : 'Preview your chosen resting shape.'}
       </p>
       {step === 'position' ? (
@@ -225,11 +227,22 @@ export function OnboardingAppearance({
         </>
       )}
       {saving ? (
-        <p aria-live="polite" className="m-0 text-center text-[11px] text-white/70">Saving your appearance…</p>
+        <p aria-live="polite" className="m-0 text-center text-[11px] text-white/70">
+          Saving your appearance…
+        </p>
       ) : null}
-      {error ? <p role="alert" className="m-0 text-center text-[11px] text-[#ffb4b4]">{error}</p> : null}
+      {error ? (
+        <p role="alert" className="m-0 text-center text-[11px] text-[#ffb4b4]">
+          {error}
+        </p>
+      ) : null}
       {onContinue && step === 'appearance' ? (
-        <button type="button" onClick={onContinue} disabled={saving} className="onboard-cta no-drag focus-ring disabled:opacity-60">
+        <button
+          type="button"
+          onClick={onContinue}
+          disabled={saving}
+          className="onboard-cta no-drag focus-ring disabled:opacity-60"
+        >
           {saving ? 'Saving…' : 'Continue'}
         </button>
       ) : null}

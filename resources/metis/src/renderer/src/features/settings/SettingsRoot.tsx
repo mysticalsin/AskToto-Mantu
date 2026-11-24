@@ -132,19 +132,12 @@ export function settingsScrollClipsOverflowX(className: string): boolean {
   return allowsY && clipsX && !allowsX
 }
 
-// Phase 1: license activation is OFF. The LicenseSection component + main-process license code stay in
-// source (nothing enforces a license today — licenseGateEnabled defaults off), so this only hides the
-// Profile section until we ship licensing. Flip to true to bring the UI back with zero other changes.
+// License activation is off (licenseGateEnabled defaults off); flip to true to show the Profile license UI.
 const LICENSE_UI_ENABLED: boolean = false
 
 type TabId = 'ai' | 'personalize' | 'audio' | 'privacy' | 'meetings' | 'intelligence' | 'about' | 'calendar' | 'profile'
 
-// Icons are Lucide components except Mantu Intelligence, which carries the official Mantu "M" mark —
-// both render through the same `<t.icon size={14} />` call, so the type is the shared size-taking shape.
-// `keywords` seed the search field below —
-// each list is the REAL card titles living under that tab (see the `<Section title=...>` calls), so a
-// search never promises a match that isn't actually there.
-//
+// `keywords` are the real `<Section title=...>` card titles under each tab, so search never promises a miss.
 // INVARIANT: fuzzyIncludes(keyword, query) matches when a KEYWORD contains the typed query as a
 // substring — so a Section's exact title is only findable if some keyword in its tab's list is at
 // least that long and contains it verbatim. Whenever a `<Section title="...">` is added or renamed
@@ -156,14 +149,22 @@ const TABS: {
   icon: LucideIcon | ComponentType<{ size?: number }>
   keywords: string[]
 }[] = [
-  // Tab id stays 'personalize' (nothing keys off the label) — labeled to cover BOTH children rendered
-  // under it: the transparency/appearance slider AND the Modes editor. A plain rename to just "Appearance"
-  // would hide Modes (which onboarding explicitly teaches by that name) behind an unrelated-looking tab.
+  // Id stays 'personalize'; the label names both Modes (taught in onboarding) and the appearance controls.
   {
     id: 'personalize',
     label: 'Modes & Display',
     icon: Wand2,
-    keywords: ['appearance', 'transparency', 'opacity', 'glass', 'modes', 'language', 'custom instructions', 'prompt', 'Coaching']
+    keywords: [
+      'appearance',
+      'transparency',
+      'opacity',
+      'glass',
+      'modes',
+      'language',
+      'custom instructions',
+      'prompt',
+      'Coaching'
+    ]
   },
   {
     id: 'ai',
@@ -380,8 +381,7 @@ export function Settings({
   onOpenHistory?: () => void
   onOpenMeeting?: (file: string) => void
   navigationGuard: NavigationGuardService
-  // Shown as a small banner under the header — e.g. why the user got redirected here (no provider
-  // ready). Without this, a silent tab-open reads as broken rather than as a guided fix.
+  // Banner under the header explaining a redirect here (for example, no provider ready).
   notice?: string
   // Quit / Log out routed through the parent so any in-flight meeting is flushed to disk first.
   // Fall back to the raw IPC if a parent doesn't supply them (keeps the component standalone).
