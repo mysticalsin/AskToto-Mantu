@@ -120,10 +120,15 @@ the two logs when debugging.
 
 ## 3. The one trap that will eat an afternoon: bytecode main bundle
 
-`electron.vite.config.ts` runs the main-process bundle through electron-vite's `bytecodePlugin()` —
-the shipped app carries **no readable main-process JS**, only compiled V8 bytecode (`out/main/index.jsc`).
-V8 bytecode has no dynamic-import host callback, so **any** `await import(...)` in `src/main/**` throws
-`A dynamic import callback was not specified.` at runtime.
+Electron 43 does **not** ship electron-vite 5 bytecode. That cache is compiled with
+`ELECTRON_RUN_AS_NODE` and wedges `snapshot_deserialize_main` in the browser process (DevTools
+listens, `/json/version` writes 0 bytes, no window). `scripts/lib/bytecode-snapshot-policy.mjs`
+turns bytecode off, and the build deletes a stale `out/main/*.jsc` before packaging. The shipped
+main bundle is readable `out/main/index.js`.
+
+The dynamic-import ban stays. If a future compiler produces a cache this Electron can deserialize,
+bytecode comes back, and V8 bytecode has no dynamic-import host callback, so **any** `await import(...)`
+in `src/main/**` throws `A dynamic import callback was not specified.` at runtime.
 
 This is invisible under `npm run dev` (runs source, not bytecode) and only breaks `npm run build` /
 packaged builds — so it reproduces nowhere in your normal dev loop. It has already bitten several

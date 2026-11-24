@@ -55,9 +55,11 @@ export function leanReleasePlan({ target, arch, qaIdentity = false, hostArch = p
   const appDir = mac ? posix.join(outputDir, arch === 'arm64' ? 'mac-arm64' : 'mac') : outputDir
   const profile = { METIS_PACKAGE_PROFILE: RELEASE_PACKAGE_PROFILE }
   const archPin = { ...profile, METIS_PACKAGE_ARCH: arch }
-  // V8 bytecode is architecture-bound (MQA-207). The one place an installer is built for an architecture other
-  // than the build host's, the build compiles without it, as the universal chains do, so it cannot ship a
-  // code cache the target CPU rejects.
+  // V8 bytecode is architecture-bound (MQA-207). Cross-arch builds set ASKTOTO_MAC_UNIVERSAL=1 so the
+  // vite config cannot ship one cache into the other CPU. Electron 43 also refuses bytecode on the host
+  // architecture: electron-vite 5's ELECTRON_RUN_AS_NODE cache wedges snapshot_deserialize_main. The
+  // config reads scripts/lib/bytecode-snapshot-policy.mjs, so a same-arch lean mac arm64 build is plain JS
+  // even when this flag is unset.
   const crossArch = arch !== hostArch
   const buildEnv = {
     ...profile,
