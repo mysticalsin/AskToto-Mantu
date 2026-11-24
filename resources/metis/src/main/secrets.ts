@@ -127,8 +127,10 @@ export function localKeystoreEnabled(): boolean {
 }
 
 export function useFileBackend(): boolean {
+  // Checked before safeStorage. On macOS, isEncryptionAvailable() can itself touch the login Keychain.
+  if (localKeystoreEnabled()) return true
   try {
-    return !app.isPackaged || localKeystoreEnabled() || !safeStorage.isEncryptionAvailable()
+    return !app.isPackaged || !safeStorage.isEncryptionAvailable()
   } catch {
     // app not ready (test environment) — default to file backend
     return true
@@ -160,6 +162,9 @@ export function useFileBackend(): boolean {
  *   that archives them and starts a fresh local profile without deleting anything.
  */
 export function isKeychainAvailable(): boolean {
+  // A forced local keystore is not keychain-available. Returning here skips the darwin probe
+  // that used to run before any caller reached decryptString.
+  if (localKeystoreEnabled()) return false
   try {
     return safeStorage.isEncryptionAvailable()
   } catch {
