@@ -83,7 +83,9 @@ function host(settings: Record<string, unknown>) {
     isDustReady: () => false,
     setRecapSkipped: vi.fn(),
     setRecapSaveError: vi.fn(),
-    generateColdCallCoaching: vi.fn()
+    generateColdCallCoaching: vi.fn(),
+    // The callback closes over this boolean; the harness has to supply it.
+    cloudCoachOn: settings.cloudCoachOn === true
   })
   const maybeFireRecap = evaluate<() => void>(callbackSource('maybeFireRecap'), context)
   return {
@@ -126,6 +128,17 @@ describe('M2-0430: the transcript is saved when the drain completes, never gated
     h.context.listen.listening = true
     h.maybeFireRecap()
     expect(h.events).toEqual([])
+  })
+
+  it('fires after-meeting coaching only when cloudCoachOn is true', () => {
+    const ready = { localSummaryReady: true, providerReady: false }
+    const off = host({ ...ready, cloudCoachOn: false })
+    off.maybeFireRecap()
+    expect(off.context.generateColdCallCoaching).not.toHaveBeenCalled()
+
+    const on = host({ ...ready, cloudCoachOn: true })
+    on.maybeFireRecap()
+    expect(on.context.generateColdCallCoaching).toHaveBeenCalledTimes(1)
   })
 })
 
