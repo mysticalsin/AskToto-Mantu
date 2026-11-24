@@ -8,6 +8,108 @@
  */
 import type { TranscriptLine } from './ipc'
 
+/** Stored key of the local-mic operator voiceprint. Display names that fold to this are reserved. */
+const OPERATOR_PROFILE_NAME = '__operator__'
+
+// Contiguous mathematical Latin blocks. Script and fraktur capitals have holes, so they are not folded here.
+const MATH_SMALL: ReadonlyArray<readonly [number, number]> = [
+  [0x1d41a, 0x1d433],
+  [0x1d44e, 0x1d467],
+  [0x1d482, 0x1d49b],
+  [0x1d552, 0x1d56b],
+  [0x1d586, 0x1d59f],
+  [0x1d5ba, 0x1d5d3],
+  [0x1d5ee, 0x1d607],
+  [0x1d622, 0x1d63b],
+  [0x1d656, 0x1d66f],
+  [0x1d68a, 0x1d6a3]
+]
+const MATH_CAPITAL: ReadonlyArray<readonly [number, number]> = [
+  [0x1d400, 0x1d419],
+  [0x1d434, 0x1d44d],
+  [0x1d468, 0x1d481],
+  [0x1d5a0, 0x1d5b9],
+  [0x1d5d4, 0x1d5ed],
+  [0x1d608, 0x1d621],
+  [0x1d63c, 0x1d655],
+  [0x1d670, 0x1d689]
+]
+
+/** Letters and marks that NFKC does not fold, limited to shapes that can spell the operator key. */
+const CONFUSABLE: Record<string, string> = {
+  '\u0251': 'a',
+  '\u0261': 'g',
+  '\u0280': 'r',
+  '\u0131': 'i',
+  '\u03b1': 'a',
+  '\u03bf': 'o',
+  '\u03c1': 'p',
+  '\u0430': 'a',
+  '\u0435': 'e',
+  '\u043e': 'o',
+  '\u0440': 'p',
+  '\u0441': 'c',
+  '\u0442': 't',
+  '\u0443': 'y',
+  '\u0445': 'x',
+  '\u0455': 's',
+  '\u0456': 'i',
+  '\u0458': 'j',
+  '\u04bb': 'h',
+  '0': 'o',
+  '-': '_',
+  '\u2010': '_',
+  '\u2011': '_',
+  '\u2012': '_',
+  '\u2013': '_',
+  '\u2014': '_',
+  '\u2015': '_',
+  '\u02cd': '_',
+  '\u2212': '_',
+  '\ufe58': '_',
+  '\ufe63': '_',
+  '\uff0d': '_'
+}
+
+function foldMathLatin(codePoint: number): string | null {
+  for (const [start, end] of MATH_SMALL) {
+    if (codePoint >= start && codePoint <= end) return String.fromCharCode(97 + (codePoint - start))
+  }
+  for (const [start, end] of MATH_CAPITAL) {
+    if (codePoint >= start && codePoint <= end) return String.fromCharCode(97 + (codePoint - start))
+  }
+  return null
+}
+
+/**
+ * Fold a display name for the reserved-operator check. Case and whitespace do not count. Zero-width,
+ * format, control, and combining marks are removed. Confusable letters fold to the operator alphabet.
+ * There is no shared speaker-name normalizer that already does this; dictation and slug helpers change
+ * a different kind of text and are not reused here.
+ */
+function canonicalSpeakerName(name: string): string {
+  const stripped = name
+    .normalize('NFKD')
+    .replace(/[\p{Cf}\p{Cc}\p{M}]/gu, '')
+    .normalize('NFKC')
+  let folded = ''
+  for (const ch of stripped) {
+    const math = foldMathLatin(ch.codePointAt(0) ?? 0)
+    if (math) {
+      folded += math
+      continue
+    }
+    const lower = ch.toLowerCase()
+    folded += CONFUSABLE[lower] ?? lower
+  }
+  return folded.replace(/\s+/g, '')
+}
+
+/** True when a display name is the operator voiceprint, after the fold above. */
+export function isReservedSpeakerName(name: string): boolean {
+  return canonicalSpeakerName(name) === OPERATOR_PROFILE_NAME
+}
+
 /** Session cluster labels look like "Speaker 1", "Speaker 12". Enrolled names do not. */
 export function isSessionSpeakerLabel(name: string | undefined | null): boolean {
   if (!name) return false
@@ -32,7 +134,7 @@ export function remapTranscriptSpeakerNames<T extends Pick<TranscriptLine, 'name
     const from = line.name?.trim()
     if (!from) return line
     const to = map.get(from)
-    if (!to || to === from) return line
+    if (!to || to === from || isReservedSpeakerName(to)) return line
     changed = true
     return { ...line, name: to }
   })
@@ -148,9 +250,7 @@ export function transcriptDisplayName(
  * Apply confirmed participant names onto lines. Unmapped clusters become Unknown speaker N
  * (stable by cluster ordinal) rather than inventing a person. Overlap lines stay overlapping.
  */
-export function applyConfirmedSpeakerNames<
-  T extends { name?: string; speaker: string; overlap?: boolean }
->(
+export function applyConfirmedSpeakerNames<T extends { name?: string; speaker: string; overlap?: boolean }>(
   lines: readonly T[],
   confirmed: ReadonlyMap<string, string> | Record<string, string>
 ): T[] {
@@ -165,7 +265,8 @@ export function applyConfirmedSpeakerNames<
     const from = line.name?.trim()
     if (from && map.has(from)) {
       const to = map.get(from)!
-      return to === from ? line : { ...line, name: to }
+      if (!to || to === from || isReservedSpeakerName(to)) return line
+      return { ...line, name: to }
     }
     if (from && !isSessionSpeakerLabel(from) && !isUnknownSpeakerLabel(from)) {
       return line // already a confirmed/enrolled-looking name

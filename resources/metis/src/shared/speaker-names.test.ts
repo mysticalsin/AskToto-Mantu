@@ -78,7 +78,13 @@ describe('remapTranscriptSpeakerNames', () => {
       { speaker: 'you' as const, text: 'c', t: 3 },
       { speaker: 'them' as const, text: 'd', t: 4, name: 'Speaker 1' }
     ]
-    const out = remapTranscriptSpeakerNames(lines, new Map([['Speaker 1', 'Ada'], ['Speaker 2', 'Speaker 1']]))
+    const out = remapTranscriptSpeakerNames(
+      lines,
+      new Map([
+        ['Speaker 1', 'Ada'],
+        ['Speaker 2', 'Speaker 1']
+      ])
+    )
     expect(out.map((l) => l.name)).toEqual(['Ada', 'Speaker 1', undefined, 'Ada'])
   })
   it('returns the same array for an empty map', () => {
@@ -98,13 +104,7 @@ describe('remapTranscriptSpeakerNames', () => {
 describe('sessionSpeakerLabels', () => {
   it('lists unique Speaker N labels in numeric order', () => {
     expect(
-      sessionSpeakerLabels([
-        { name: 'Speaker 2' },
-        { name: 'Ada' },
-        { name: 'Speaker 10' },
-        { name: 'Speaker 2' },
-        {}
-      ])
+      sessionSpeakerLabels([{ name: 'Speaker 2' }, { name: 'Ada' }, { name: 'Speaker 10' }, { name: 'Speaker 2' }, {}])
     ).toEqual(['Speaker 2', 'Speaker 10'])
   })
 })
@@ -169,9 +169,7 @@ describe('micSpeakerLabel / profile you label', () => {
   it('transcriptDisplayName prefers youLabel over generic You', () => {
     expect(transcriptDisplayName({ speaker: 'you' }, { youLabel: 'Metis Maintainers' })).toBe('Metis Maintainers')
     expect(transcriptDisplayName({ speaker: 'you' }, { youLabel: '' })).toBe('You')
-    expect(transcriptDisplayName({ speaker: 'you', name: 'Override' }, { youLabel: 'Example' })).toBe(
-      'Override'
-    )
+    expect(transcriptDisplayName({ speaker: 'you', name: 'Override' }, { youLabel: 'Example' })).toBe('Override')
   })
 })
 
