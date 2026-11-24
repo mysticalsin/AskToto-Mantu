@@ -82,6 +82,11 @@ export interface ConnectorCatalogCore {
    *  (rather than callers reusing `kind`) so a future catalog entry could point at a shared logo without
    *  a schema change. */
   logo: ConnectorKind
+  /**
+   * Host suffixes a URL template cannot list on its own. Dynamics organization URLs use one of these.
+   * The pin reads this field off the catalog entry. It is not a second table.
+   */
+  hostSuffixes?: readonly string[]
 }
 
 export const CONNECTOR_CATALOG_CORE: Record<ConnectorKind, ConnectorCatalogCore> = {
@@ -142,7 +147,33 @@ export const CONNECTOR_CATALOG_CORE: Record<ConnectorKind, ConnectorCatalogCore>
     auth: 'oauth2-client-credentials',
     availability: 'needs-oauth',
     docsUrl: 'https://learn.microsoft.com/en-us/power-apps/developer/data-platform/webapi/overview',
-    logo: 'dynamics365'
+    logo: 'dynamics365',
+    // Microsoft's published Dynamics 365 organization URL suffixes. An unknown crmN is not in this list.
+    // https://learn.microsoft.com/en-us/power-platform/admin/new-datacenter-regions
+    hostSuffixes: [
+      'crm.dynamics.com',
+      'crm.microsoftdynamics.de',
+      'crm2.dynamics.com',
+      'crm3.dynamics.com',
+      'crm4.dynamics.com',
+      'crm5.dynamics.com',
+      'crm6.dynamics.com',
+      'crm7.dynamics.com',
+      'crm8.dynamics.com',
+      'crm9.dynamics.com',
+      'crm.microsoftdynamics.us',
+      'crm11.dynamics.com',
+      'crm12.dynamics.com',
+      'crm14.dynamics.com',
+      'crm15.dynamics.com',
+      'crm16.dynamics.com',
+      'crm17.dynamics.com',
+      'crm.dynamics.cn',
+      'crm19.dynamics.com',
+      'crm20.dynamics.com',
+      'crm21.dynamics.com',
+      'crm22.dynamics.com'
+    ]
   },
   attio: {
     kind: 'attio',

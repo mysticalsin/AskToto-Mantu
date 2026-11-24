@@ -31,6 +31,7 @@
 import { b64urlToBytes, bytesToB64url } from '../crypto'
 import { redactUpstreamSnippet } from '../redact'
 import { boundedFetch, isUnsafeProbeHost, PROBE_TIMEOUT_MS, readCapped, type ProbeDeps } from './probe'
+import { catalogAllows, dynamicsScopeAllowed } from './host-pin'
 import { isOAuthConfigured, oauthEnvValue, type ConnectorCatalogEntry, type OAuthConfig } from './catalog'
 
 const enc = new TextEncoder()
@@ -41,7 +42,9 @@ export const OAUTH_STATE_INFO = 'metis-oauth-state-v1'
 export const OAUTH_STATE_TTL_MS = 10 * 60 * 1000
 
 async function hmacSha256(keyBytes: Uint8Array, data: Uint8Array): Promise<Uint8Array> {
-  const key = await crypto.subtle.importKey('raw', keyBytes as BufferSource, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  const key = await crypto.subtle.importKey('raw', keyBytes as BufferSource, { name: 'HMAC', hash: 'SHA-256' }, false, [
+    'sign'
+  ])
   return new Uint8Array(await crypto.subtle.sign('HMAC', key, data as BufferSource))
 }
 
@@ -61,7 +64,10 @@ async function hkdfSha256(ikm: Uint8Array, info: string, length = 32): Promise<U
 
 async function deriveStateKey(secret: string): Promise<CryptoKey> {
   const keyBytes = await hkdfSha256(enc.encode(secret), OAUTH_STATE_INFO, 32)
-  return crypto.subtle.importKey('raw', keyBytes as BufferSource, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify'])
+  return crypto.subtle.importKey('raw', keyBytes as BufferSource, { name: 'HMAC', hash: 'SHA-256' }, false, [
+    'sign',
+    'verify'
+  ])
 }
 
 function timingSafeEqualBytes(a: Uint8Array, b: Uint8Array): boolean {
@@ -104,7 +110,9 @@ function validConfigShape(value: unknown): value is Record<string, string> | und
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const entries = Object.entries(value as Record<string, unknown>)
   if (entries.length > CONFIG_MAX_KEYS) return false
-  return entries.every(([k, v]) => CONFIG_KEY_RE.test(k) && typeof v === 'string' && v.length <= CONFIG_VALUE_MAX_LENGTH)
+  return entries.every(
+    ([k, v]) => CONFIG_KEY_RE.test(k) && typeof v === 'string' && v.length <= CONFIG_VALUE_MAX_LENGTH
+  )
 }
 
 function validClaimsShape(value: unknown): value is OAuthStateClaims {
@@ -117,7 +125,8 @@ function validClaimsShape(value: unknown): value is OAuthStateClaims {
     ACTOR_RE.test(c.actor) &&
     typeof c.nonce === 'string' &&
     NONCE_RE.test(c.nonce) &&
-    (c.verifier === undefined || (typeof c.verifier === 'string' && c.verifier.length >= 43 && c.verifier.length <= 128)) &&
+    (c.verifier === undefined ||
+      (typeof c.verifier === 'string' && c.verifier.length >= 43 && c.verifier.length <= 128)) &&
     validConfigShape(c.config) &&
     typeof c.iat === 'number' &&
     Number.isFinite(c.iat) &&
@@ -135,7 +144,15 @@ export async function mintOAuthState(
   now: number,
   opts: { verifier?: string; config?: Record<string, string> } = {}
 ): Promise<string> {
-  const claims: OAuthStateClaims = { kind, actor, nonce, verifier: opts.verifier, config: opts.config, iat: now, exp: now + OAUTH_STATE_TTL_MS }
+  const claims: OAuthStateClaims = {
+    kind,
+    actor,
+    nonce,
+    verifier: opts.verifier,
+    config: opts.config,
+    iat: now,
+    exp: now + OAUTH_STATE_TTL_MS
+  }
   const payloadB64 = bytesToB64url(enc.encode(JSON.stringify(claims)))
   const key = await deriveStateKey(secret)
   const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(payloadB64) as BufferSource))
@@ -144,7 +161,11 @@ export async function mintOAuthState(
 
 export type OAuthStateResult =
   | { ok: true; claims: OAuthStateClaims }
-  | { ok: false; error: string; code: 'malformed' | 'bad-signature' | 'bad-claims' | 'expired' | 'not-yet-valid' | 'replay' }
+  | {
+      ok: false
+      error: string
+      code: 'malformed' | 'bad-signature' | 'bad-claims' | 'expired' | 'not-yet-valid' | 'replay'
+    }
 
 const CLOCK_SKEW_MS = 5000
 
@@ -256,7 +277,15 @@ export interface OAuthTokenPayload {
 }
 
 export interface OAuthError {
-  code: 'bad-config' | 'insecure-scheme' | 'host-blocked' | 'timeout' | 'network-error' | 'upstream-error' | 'bad-response' | 'redirect'
+  code:
+    | 'bad-config'
+    | 'insecure-scheme'
+    | 'host-blocked'
+    | 'timeout'
+    | 'network-error'
+    | 'upstream-error'
+    | 'bad-response'
+    | 'redirect'
   message: string
 }
 
@@ -273,13 +302,24 @@ function sanitizeTokenErrorText(raw: string, clientSecret: string): string {
 }
 
 interface TokenRequestParams {
+  kind: string
   url: string
+  scopes: string[]
+  config: Record<string, string>
   body: URLSearchParams
   clientSecret: string
   deps: ProbeDeps
 }
 
-async function postTokenRequest({ url, body, clientSecret, deps }: TokenRequestParams): Promise<OAuthTokenResult> {
+async function postTokenRequest({
+  kind,
+  url,
+  scopes,
+  config,
+  body,
+  clientSecret,
+  deps
+}: TokenRequestParams): Promise<OAuthTokenResult> {
   let parsed: URL
   try {
     parsed = new URL(url)
@@ -289,27 +329,46 @@ async function postTokenRequest({ url, body, clientSecret, deps }: TokenRequestP
   if (parsed.protocol !== 'https:') {
     return { ok: false, error: { code: 'insecure-scheme', message: 'Only https token endpoints are allowed.' } }
   }
-  if (isUnsafeProbeHost(parsed.hostname)) {
+  if (isUnsafeProbeHost(parsed.hostname) || !catalogAllows(kind, url)) {
     return { ok: false, error: { code: 'host-blocked', message: 'This token endpoint is not reachable.' } }
+  }
+  if (kind === 'dynamics365') {
+    const instanceUrl = config.instanceUrl ?? ''
+    for (const scope of scopes) {
+      if (!scope.startsWith('https://') && !scope.startsWith('http://')) continue
+      if (!dynamicsScopeAllowed(instanceUrl, scope)) {
+        return { ok: false, error: { code: 'host-blocked', message: 'This token endpoint is not reachable.' } }
+      }
+    }
   }
   const deadlineAt = Date.now() + PROBE_TIMEOUT_MS
   const fetched = await boundedFetch(
     deps.fetch,
     url,
-    { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' }, body: body.toString() },
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
+      body: body.toString()
+    },
     deadlineAt
   )
-  if (fetched.timedOut) return { ok: false, error: { code: 'timeout', message: `No response within ${PROBE_TIMEOUT_MS / 1000} seconds.` } }
-  if (fetched.networkError || !fetched.res) return { ok: false, error: { code: 'network-error', message: 'Could not reach the token endpoint.' } }
+  if (fetched.timedOut)
+    return { ok: false, error: { code: 'timeout', message: `No response within ${PROBE_TIMEOUT_MS / 1000} seconds.` } }
+  if (fetched.networkError || !fetched.res)
+    return { ok: false, error: { code: 'network-error', message: 'Could not reach the token endpoint.' } }
   // Parity with probeRest (probe.ts): a redirect is never followed and never treated as a generic
   // upstream error - a 3xx here most often means the tokenUrl template (or a tenant value it embeds,
   // e.g. Zoho's dataCenter) is wrong, and blindly letting fetch auto-follow it would resend the freshly
   // minted client_secret body to whatever Location the response names.
   if (fetched.res.status >= 300 && fetched.res.status < 400) {
-    return { ok: false, error: { code: 'redirect', message: 'The token endpoint returned a redirect. Redirects are not followed.' } }
+    return {
+      ok: false,
+      error: { code: 'redirect', message: 'The token endpoint returned a redirect. Redirects are not followed.' }
+    }
   }
   const bodyRead = await readCapped(fetched.res, deadlineAt)
-  if (bodyRead.timedOut) return { ok: false, error: { code: 'timeout', message: `No response within ${PROBE_TIMEOUT_MS / 1000} seconds.` } }
+  if (bodyRead.timedOut)
+    return { ok: false, error: { code: 'timeout', message: `No response within ${PROBE_TIMEOUT_MS / 1000} seconds.` } }
 
   let json: unknown = null
   try {
@@ -317,8 +376,19 @@ async function postTokenRequest({ url, body, clientSecret, deps }: TokenRequestP
   } catch {
     json = null
   }
-  if (!fetched.res.ok || !json || typeof json !== 'object' || typeof (json as Record<string, unknown>).access_token !== 'string') {
-    return { ok: false, error: { code: 'upstream-error', message: sanitizeTokenErrorText(bodyRead.text || `HTTP ${fetched.res.status}`, clientSecret) } }
+  if (
+    !fetched.res.ok ||
+    !json ||
+    typeof json !== 'object' ||
+    typeof (json as Record<string, unknown>).access_token !== 'string'
+  ) {
+    return {
+      ok: false,
+      error: {
+        code: 'upstream-error',
+        message: sanitizeTokenErrorText(bodyRead.text || `HTTP ${fetched.res.status}`, clientSecret)
+      }
+    }
   }
   const body2 = json as Record<string, unknown>
   const accessToken = body2.access_token as string
@@ -347,7 +417,10 @@ export async function exchangeAuthorizationCode(
 ): Promise<OAuthTokenResult> {
   const oauth = entry.oauth
   if (!oauth || oauth.flow !== 'auth-code') {
-    return { ok: false, error: { code: 'bad-config', message: 'This connector kind does not use the authorization-code flow.' } }
+    return {
+      ok: false,
+      error: { code: 'bad-config', message: 'This connector kind does not use the authorization-code flow.' }
+    }
   }
   const url = renderOAuthTemplate(oauth.tokenUrl, config)
   const body = new URLSearchParams({
@@ -358,7 +431,15 @@ export async function exchangeAuthorizationCode(
     client_secret: credentials.clientSecret
   })
   if (oauth.pkce && input.codeVerifier) body.set('code_verifier', input.codeVerifier)
-  return postTokenRequest({ url, body, clientSecret: credentials.clientSecret, deps })
+  return postTokenRequest({
+    kind: entry.kind,
+    url,
+    scopes: oauth.scopes.map((scope) => renderOAuthTemplate(scope, config)),
+    config,
+    body,
+    clientSecret: credentials.clientSecret,
+    deps
+  })
 }
 
 // ── refresh ────────────────────────────────────────────────────────────────────────────────────────
@@ -374,7 +455,10 @@ export function oauthTokenNeedsRefresh(payload: Pick<OAuthTokenPayload, 'expires
 
 export type OAuthRefreshResult =
   | { ok: true; payload: OAuthTokenPayload }
-  | { ok: false; error: OAuthError | { code: 'not-oauth' | 'no-refresh-token' | 'oauth-unconfigured'; message: string } }
+  | {
+      ok: false
+      error: OAuthError | { code: 'not-oauth' | 'no-refresh-token' | 'oauth-unconfigured'; message: string }
+    }
 
 /**
  * Re-runs the refresh_token grant for an auth-code-flow connection (item 4). Pure with respect to
@@ -397,14 +481,23 @@ export async function refreshOAuthToken(
 ): Promise<OAuthRefreshResult> {
   const entry = getEntry(kind)
   if (!entry?.oauth || entry.oauth.flow !== 'auth-code') {
-    return { ok: false, error: { code: 'not-oauth', message: 'This connection does not use the authorization-code flow.' } }
+    return {
+      ok: false,
+      error: { code: 'not-oauth', message: 'This connection does not use the authorization-code flow.' }
+    }
   }
   if (!currentPayload.refreshToken) {
-    return { ok: false, error: { code: 'no-refresh-token', message: 'No refresh token was ever issued for this connection.' } }
+    return {
+      ok: false,
+      error: { code: 'no-refresh-token', message: 'No refresh token was ever issued for this connection.' }
+    }
   }
   const credentials = oauthClientCredentials(entry, env)
   if (!credentials) {
-    return { ok: false, error: { code: 'oauth-unconfigured', message: 'The OAuth client id or secret is no longer bound.' } }
+    return {
+      ok: false,
+      error: { code: 'oauth-unconfigured', message: 'The OAuth client id or secret is no longer bound.' }
+    }
   }
   const url = renderOAuthTemplate(entry.oauth.tokenUrl, config)
   const body = new URLSearchParams({
@@ -413,10 +506,21 @@ export async function refreshOAuthToken(
     client_id: credentials.clientId,
     client_secret: credentials.clientSecret
   })
-  const result = await postTokenRequest({ url, body, clientSecret: credentials.clientSecret, deps })
+  const result = await postTokenRequest({
+    kind: entry.kind,
+    url,
+    scopes: entry.oauth.scopes.map((scope) => renderOAuthTemplate(scope, config)),
+    config,
+    body,
+    clientSecret: credentials.clientSecret,
+    deps
+  })
   if (!result.ok) return result
   // Most vendors omit refresh_token on a refresh response (the old one stays valid); keep it rather than
   // silently dropping the connection's ability to refresh again next time.
-  const payload: OAuthTokenPayload = { ...result.payload, refreshToken: result.payload.refreshToken ?? currentPayload.refreshToken }
+  const payload: OAuthTokenPayload = {
+    ...result.payload,
+    refreshToken: result.payload.refreshToken ?? currentPayload.refreshToken
+  }
   return { ok: true, payload }
 }
