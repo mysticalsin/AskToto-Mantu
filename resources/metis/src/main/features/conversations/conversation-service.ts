@@ -76,6 +76,15 @@ export function createConversationService(deps: ConversationServiceDeps): Conver
     lock = result.catch(() => undefined)
     return result
   }
+  /**
+   * Signed out (no owner scope) answers immediately, before the exclusive queue. A second profile must
+   * not wait on a chat open that is still reading the previous profile's assistants or meetings: that
+   * wait is the load that never settles, and it never reaches the sign-in wall.
+   */
+  const whenInScope = <T>(work: () => Promise<T>): Promise<T> => {
+    if (deps.scope() === null) return Promise.resolve(refuse('signed-out') as T)
+    return exclusive(work)
+  }
   const audit = (phase: ConversationAuditPhase, detail: { reason?: string; count?: number } = {}): void => {
     try {
       deps.audit?.(phase, detail)
@@ -114,7 +123,7 @@ export function createConversationService(deps: ConversationServiceDeps): Conver
 
   return {
     list: () =>
-      exclusive(async () => {
+      whenInScope(async () => {
         const scope = deps.scope()
         if (scope === null) return refuse('signed-out')
         const ctx = await context()
@@ -127,7 +136,7 @@ export function createConversationService(deps: ConversationServiceDeps): Conver
       }),
 
     open: (input) =>
-      exclusive(async () => {
+      whenInScope(async () => {
         const scope = deps.scope()
         if (scope === null) return refuse('signed-out')
         const parsed = OpenRequestSchema.safeParse(input)
@@ -181,7 +190,7 @@ export function createConversationService(deps: ConversationServiceDeps): Conver
       }),
 
     history: (input) =>
-      exclusive(async () => {
+      whenInScope(async () => {
         const scope = deps.scope()
         if (scope === null) return refuse('signed-out')
         const parsed = HistoryRequestSchema.safeParse(input)
@@ -230,7 +239,7 @@ export function createConversationService(deps: ConversationServiceDeps): Conver
       }),
 
     append: (input) =>
-      exclusive(async () => {
+      whenInScope(async () => {
         const scope = deps.scope()
         if (scope === null) return refuse('signed-out')
         const parsed = AppendRequestSchema.safeParse(input)
@@ -354,7 +363,7 @@ export function createConversationService(deps: ConversationServiceDeps): Conver
       }),
 
     draftGet: (input) =>
-      exclusive(async () => {
+      whenInScope(async () => {
         const scope = deps.scope()
         if (scope === null) return refuse('signed-out')
         const parsed = DraftGetRequestSchema.safeParse(input)
@@ -367,7 +376,7 @@ export function createConversationService(deps: ConversationServiceDeps): Conver
       }),
 
     draftSet: (input) =>
-      exclusive(async () => {
+      whenInScope(async () => {
         const scope = deps.scope()
         if (scope === null) return refuse('signed-out')
         const parsed = DraftSetRequestSchema.safeParse(input)
@@ -393,7 +402,7 @@ export function createConversationService(deps: ConversationServiceDeps): Conver
       }),
 
     setAnchor: (input) =>
-      exclusive(async () => {
+      whenInScope(async () => {
         const scope = deps.scope()
         if (scope === null) return refuse('signed-out')
         const parsed = SetAnchorRequestSchema.safeParse(input)

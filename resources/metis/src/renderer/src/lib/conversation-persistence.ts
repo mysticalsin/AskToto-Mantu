@@ -46,6 +46,27 @@ export interface ConversationPersistence {
 export const assistantIdForMode = (mode: string): string => `sys-${mode}`
 
 const SIGNED_OUT = new Set(['signed-out', 'stale'])
+/** A chat open that never answers must not leave the thread pending. */
+export const CHAT_LOAD_TIMEOUT_MS = 4_000
+
+const UNAVAILABLE = { ok: false as const, reason: 'unavailable' as const }
+
+/** Bound one bridge call. A hang becomes a typed refusal so start() always settles. */
+function withChatLoadTimeout<T extends { ok: boolean }>(promise: Promise<T>, ms: number): Promise<T | typeof UNAVAILABLE> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(UNAVAILABLE), ms)
+    promise.then(
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      () => {
+        clearTimeout(timer)
+        resolve(UNAVAILABLE)
+      }
+    )
+  })
+}
 
 export function createConversationPersistence(deps: ConversationPersistenceDeps): ConversationPersistence {
   const { bridge } = deps
@@ -87,13 +108,13 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
     return true
   }
   const load = async (assistantId: string, fresh: boolean, mine: number): Promise<void> => {
-    const opened = await bridge.open(assistantId, undefined, fresh)
+    const opened = await withChatLoadTimeout(bridge.open(assistantId, undefined, fresh), CHAT_LOAD_TIMEOUT_MS)
     if (mine !== epoch || refused(opened) || !opened.ok) return
     const id = opened.conversation.id
     setActive(id)
     if (fresh) return
     if (deps.memoryEnabled()) {
-      const page = await bridge.history(id, { limit: seedTurns })
+      const page = await withChatLoadTimeout(bridge.history(id, { limit: seedTurns }), CHAT_LOAD_TIMEOUT_MS)
       if (mine !== epoch || refused(page) || !page.ok) return
       // Only an empty memory is seeded: what the person already asked this session is newer than what was stored.
       if (deps.history.current.length === 0 && page.turns.length > 0) {
@@ -101,7 +122,7 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
         deps.lastTurnAt.current = page.turns[page.turns.length - 1]!.at
       }
     }
-    const draft = await bridge.draftGet(id)
+    const draft = await withChatLoadTimeout(bridge.draftGet(id), CHAT_LOAD_TIMEOUT_MS)
     if (mine !== epoch || refused(draft) || !draft.ok) return
     if (draft.text !== null && deps.getInput() === '') {
       remembered = draft.text
@@ -135,7 +156,7 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
         timer = null
         if (mine !== epoch) return
         remembered = text
-        void bridge.draftSet(id, text).then((result) => {
+        void withChatLoadTimeout(bridge.draftSet(id, text), CHAT_LOAD_TIMEOUT_MS).then((result) => {
           if (mine === epoch) refused(result)
         })
       }, debounceMs)
@@ -146,15 +167,18 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
       const id = assistantId === activeAssistant ? activeId : (threads.get(assistantId) ?? null)
       if (id === null || !deps.memoryEnabled() || question === '' || answer === '') return
       const mine = epoch
-      const result = await bridge.append({
-        conversationId: id,
-        assistantId,
-        runId,
-        turns: [
-          { role: 'user', text: question },
-          { role: 'assistant', text: answer }
-        ]
-      })
+      const result = await withChatLoadTimeout(
+        bridge.append({
+          conversationId: id,
+          assistantId,
+          runId,
+          turns: [
+            { role: 'user', text: question },
+            { role: 'assistant', text: answer }
+          ]
+        }),
+        CHAT_LOAD_TIMEOUT_MS
+      )
       if (refused(result) || !result.ok) return
       // Main may have continued the conversation in a linked successor thread: follow it.
       if (assistantId === activeAssistant && mine === epoch) {
