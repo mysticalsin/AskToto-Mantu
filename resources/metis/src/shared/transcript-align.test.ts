@@ -139,7 +139,7 @@ describe('applySpeakerNames', () => {
     const text = 'We should send the report tomorrow'
     const lines = [{ ...line('them', text, 10), name: 'Speaker 1' }]
     expect(applySpeakerNames(lines, [entry('__operator__', text, 9), entry('Alice', text, 11)])).toEqual({
-      lines: [{ ...lines[0], name: 'Alice' }],
+      lines: [{ ...lines[0], name: 'Alice', nameState: 'suggestion' }],
       named: 1
     })
   })

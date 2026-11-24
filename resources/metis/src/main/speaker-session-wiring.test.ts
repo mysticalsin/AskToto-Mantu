@@ -1432,6 +1432,7 @@ describe('owner-session revocation at the sign-out boundary', () => {
       hardStopInputSession: api.hardStopInputSession,
       speechDesktop: { invalidate: () => order.push('speech-invalidate') },
       authSignOut: () => order.push('auth-sign-out'),
+      setSettings: vi.fn(),
       importJobs: {
         cancelAll: async () => {
           order.push('import-cancel-all')

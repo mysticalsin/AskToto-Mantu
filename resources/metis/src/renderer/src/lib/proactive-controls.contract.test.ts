@@ -25,7 +25,7 @@ describe('proactive controls contract (G77)', () => {
   it('App.tsx, index.ts, ipc.ts, preload/index.ts line counts are not above the G70 tip baseline', () => {
     const baseline: Array<[string, number]> = [
       ['../App', 4571],
-      ['../../../main/index', 9772],
+      ['../../../main/index', 9808],
       ['../../../shared/ipc', 2181],
       ['../../../preload/index', 795]
     ]

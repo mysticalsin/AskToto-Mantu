@@ -255,6 +255,16 @@ describe('readPackageRuntimeContract', () => {
         sha256: emptyHash
       }))
     ].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+    // The verifier now hashes every inventoried file, so the 4834 zero-byte files exist on disk.
+    await mkdir(join(root, 'res'), { recursive: true })
+    for (let start = 0; start < 4834; start += 200) {
+      await Promise.all(
+        coreFiles
+          .filter((file) => file.path !== 'speech-pack-profile.json')
+          .slice(start, start + 200)
+          .map((file) => writeFile(join(root, file.path), Buffer.alloc(0)))
+      )
+    }
     expect(coreFiles).toHaveLength(4835)
     expect(coreFiles.length).toBeGreaterThan(4096)
     const payload = {

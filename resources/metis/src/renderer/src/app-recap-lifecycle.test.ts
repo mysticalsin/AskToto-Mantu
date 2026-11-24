@@ -2151,6 +2151,7 @@ function stopHost(settings: Record<string, unknown> = { providerReady: true, onb
     input: 'What did they just say?',
     DEMO: null,
     DEFAULT_ASK_CAVEMAN: false,
+    ssoDismissed: false,
     auth: { status: { signedIn: true, configured: false, enforced: false } },
     ASK_MEMORY_IDLE_MS: 60_000,
     lastTurnAtRef: ref(0),

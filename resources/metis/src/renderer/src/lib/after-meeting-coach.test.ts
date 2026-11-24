@@ -108,9 +108,9 @@ describe('afterMeetingCoachEnabled', () => {
     expect(afterMeetingCoachEnabled({ ...dust, providerModels: { dust: '' } })).toBe(false)
   })
 
-  it('treats a connected Claude CLI as a coach and pins that path to Sonnet', () => {
+  it('treats a connected Claude CLI as a coach and pins that path to its fast model', () => {
     const models = { 'claude-cli': 'opus' }
-    expect(coachPathModel('claude-cli', models)).toBe('sonnet')
+    expect(coachPathModel('claude-cli', models)).toBe(PROVIDERS['claude-cli'].fastModel)
     expect(coachPathModel('claude-cli', models)).not.toMatch(OPUS_MODEL)
     const setup: CloudCoachSetup = {
       provider: 'local',
@@ -123,15 +123,12 @@ describe('afterMeetingCoachEnabled', () => {
     expect(afterMeetingCoachEnabled({ ...setup, cliConnected: { 'claude-cli': false } })).toBe(false)
   })
 
-  it('does not count Codex until it has a non-Opus model', () => {
+  it('counts a connected Codex on its guarded base model, whatever model the user picked', () => {
     const base: CloudCoachSetup = { provider: 'local', providerReady: false, cliConnected: { 'codex-cli': true } }
-    expect(afterMeetingCoachEnabled(base)).toBe(false)
-    expect(afterMeetingCoachEnabled({ ...base, providerModels: { 'codex-cli': 'opus' }, mode: 'cold-call' })).toBe(
-      false
-    )
-    expect(afterMeetingCoachEnabled({ ...base, providerModels: { 'codex-cli': 'gpt-4o-mini' }, mode: 'meeting' })).toBe(
-      true
-    )
+    expect(coachPathModel('codex-cli', { 'codex-cli': 'opus' })).not.toMatch(OPUS_MODEL)
+    expect(afterMeetingCoachEnabled(base)).toBe(true)
+    expect(afterMeetingCoachEnabled({ ...base, providerModels: { 'codex-cli': 'opus' }, mode: 'cold-call' })).toBe(true)
+    expect(afterMeetingCoachEnabled({ ...base, cliConnected: { 'codex-cli': false } })).toBe(false)
   })
 
   it('honours an allowlist boundary, including an empty list and a local-only list', () => {
