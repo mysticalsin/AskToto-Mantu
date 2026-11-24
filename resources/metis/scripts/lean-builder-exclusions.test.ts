@@ -71,7 +71,9 @@ it.each([
     expect(admitted(file), file).toBe(false)
   // LS-2: the on-device backup host stays in the lean package.
   expect(admitted('out/main/parakeet-asr-host.js')).toBe(true)
-  expect(admitted('out/main/parakeet-asr-host.jsc')).toBe(true)
+  // Electron 43: a stale .jsc next to the plain host wedges snapshot_deserialize_main. It must not ship.
+  expect(admitted('out/main/parakeet-asr-host.jsc')).toBe(false)
+  expect(admitted('out/main/bytecode-loader.cjs')).toBe(false)
   expect(admitted('out/main/index.js')).toBe(true)
   expect(admitted('out/preload/index.js')).toBe(true)
   expect(admitted('out/renderer/index.html')).toBe(true)

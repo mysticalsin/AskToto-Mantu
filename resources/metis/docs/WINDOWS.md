@@ -9,11 +9,11 @@ The Cahê pilot edition, previously built from its own separate electron-builder
 
 ## Why Windows Must Build On Windows
 
-`electron.vite.config.ts` compiles `src/main` to V8 bytecode (`main.build.bytecode: true` — see the
-config's own comment and `docs/DEVELOPMENT.md` §3 on the dynamic-import trap this creates). The build's
-`out/main/index.js` is a thin loader that `require("./index.jsc")`s the compiled bytecode through
-`out/main/bytecode-loader.cjs`, which hands the `.jsc` bytes to Node's `vm.Script` as `cachedData` and
-checks the result:
+`electron.vite.config.ts` used to compile `src/main` to V8 bytecode (`main.build.bytecode`). On
+Electron 43 that cache wedges startup (`docs/DEVELOPMENT.md` §3), so the pinned toolchain ships
+readable `out/main/index.js` instead. The historical loader, which this Electron must not ship, was
+a thin `out/main/index.js` that `require("./index.jsc")`d through `out/main/bytecode-loader.cjs` and
+handed the bytes to `vm.Script` as `cachedData`:
 
 ```js
 if (script.cachedDataRejected) {
@@ -29,9 +29,8 @@ Bytecode compiled on macOS arm64 is foreign data to the V8 embedded in a Windows
 shipped Windows build: commit `cc99f8d` ("Fix Windows build: separator-agnostic asar gate + autocrlf
 license pin") records that, up to that point, "the app was only ever built on macOS."
 
-There is no flag or config to relax this. **Build the Windows target on an actual Windows machine (or a
-`windows-latest` CI runner)** — never cross-compile main's bytecode elsewhere and ship it into a Windows
-package. `.github/workflows/build.yml` and `release.yml` already do this correctly
+Native addons are still per-OS. **Build the Windows target on an actual Windows machine (or a
+`windows-latest` CI runner).** `.github/workflows/build.yml` and `release.yml` already do this
 (`build-windows` runs on `windows-latest`).
 
 ## Prerequisites

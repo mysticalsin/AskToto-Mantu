@@ -1,6 +1,10 @@
 #!/usr/bin/env node
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import {
+  ELECTRON_VITE_5_RUN_AS_NODE,
+  mainProcessBytecodeEnabled
+} from '../lib/bytecode-snapshot-policy.mjs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -37,10 +41,19 @@ const electronBinary =
       : join(root, 'node_modules', 'electron', 'dist', 'electron')
 
 function requireBuiltWorker() {
-  if (!existsSync(workerLoader) || !existsSync(workerBytecode)) throw new Error('Built worker pair is missing.')
+  const bytecode = mainProcessBytecodeEnabled({
+    electronVersion,
+    universal: process.env.ASKTOTO_MAC_UNIVERSAL === '1',
+    compiler: ELECTRON_VITE_5_RUN_AS_NODE
+  })
+  if (!existsSync(workerLoader) || (bytecode && !existsSync(workerBytecode))) throw new Error('Built worker is missing.')
   const source = readFileSync(workerLoader, 'utf8')
-  if (!source.includes('bytecode-loader.cjs') || !source.includes('meeting-speech-worker.jsc'))
-    throw new Error('Built worker loader does not resolve its bytecode sibling.')
+  if (bytecode) {
+    if (!source.includes('bytecode-loader.cjs') || !source.includes('meeting-speech-worker.jsc'))
+      throw new Error('Built worker loader does not resolve its bytecode sibling.')
+  } else if (source.includes('bytecode-loader.cjs') || source.includes('.jsc')) {
+    throw new Error('Plain speech worker must not load a V8 code cache (snapshot_deserialize_main wedge).')
+  }
   if (!existsSync(electronBinary)) throw new Error('Pinned Electron executable is missing.')
 }
 
