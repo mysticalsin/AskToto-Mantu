@@ -20,7 +20,14 @@ import {
   Volume2,
   VolumeX
 } from 'lucide-react'
-import type { AsrAssetsStatus, ConversationMode, ProfileRecoveryResult, PublicSettings } from '@shared/ipc'
+import type {
+  AsrAssetsStatus,
+  AuthStatus,
+  ConversationMode,
+  ProfileRecoveryResult,
+  PublicSettings,
+  SignInResult
+} from '@shared/ipc'
 import type { CloudSpeechCapability } from '@shared/cloud-speech'
 import { ScreenSetupActions, resumeSetupAtLoad, screenRowStatus, useScreenSetup } from './OnboardingScreenSetup'
 import { MicSetupActions, requestSetupMic } from './OnboardingMicSetup'
@@ -35,6 +42,7 @@ import { OnboardingSkip } from './OnboardingSkip'
 import { createOnboardingSkip, type OnboardingSkipOutcome } from '../lib/onboarding-skip'
 export { licenseErrorMessage } from './OnboardingLicenseScene'
 import { HeroWelcome, OnboardingHeroVideo, prefersReducedMotion } from './OnboardingWelcomeScene'
+import { SignInWall } from './SignInWall'
 import { prefetchOnboardingDemoChunks } from '../lib/onboarding-demo-prefetch'
 // Keep the scripted demo ready when the user reaches Reveal; its heavy Answer/Copilot
 // children remain lazy inside the demo scene.
@@ -55,6 +63,7 @@ import {
   sceneAfterPersonalize,
   sceneAfterReveal,
   sceneAfterSetup,
+  screenAfterLadyNext,
   showsOperatorNameField,
   type OnboardingScene
 } from '../lib/onboarding-flow'
@@ -176,6 +185,15 @@ export interface OnboardingExperienceProps {
   patch?: (p: Partial<PublicSettings>) => Promise<PublicSettings>
   /** Finish controls wait for the first authorization verdict, so required SSO never has a silent save failure. */
   authReady?: boolean
+  /**
+   * True when Microsoft sign-in is still required. The lady stays on screen; Next is what
+   * reaches Sign-to-Metis. There is no Skip on that wall.
+   */
+  signInRequired?: boolean
+  authStatus?: AuthStatus | null
+  onSignIn?: () => Promise<SignInResult>
+  /** Same Calendar route the post-tour wall uses when Entra IDs are missing. */
+  onOpenSettings?: () => void
   /** Creates a fresh local profile only after the native confirmation archives the existing encrypted one. */
   recoverEncryptedProfile?: () => Promise<ProfileRecoveryResult>
 }
@@ -551,7 +569,11 @@ export function OnboardingExperience({
   settings,
   patch,
   recoverEncryptedProfile,
-  authReady
+  authReady,
+  signInRequired = false,
+  authStatus,
+  onSignIn,
+  onOpenSettings
 }: OnboardingExperienceProps): JSX.Element {
   const settingsRef = useRef(settings)
   const manualMicRequestRef = useRef<AbortController | null>(null)
@@ -1048,6 +1070,21 @@ export function OnboardingExperience({
   )
   const asrBlocksContinue = setupAsrBlocksContinue(rows, asrStatus, setupAccessFailOpen)
 
+  // Lady stays first. Next still records the problem scene; while sign-in is required that
+  // click shows Sign-to-Metis instead, with no Skip and no way through without Microsoft.
+  if (
+    screenAfterLadyNext(signInRequired) === 'sign-in' &&
+    scene !== 'hero' &&
+    authStatus &&
+    onSignIn
+  ) {
+    return (
+      <div className="onboard-root relative z-10 flex h-full w-full items-center justify-center px-6">
+        <SignInWall status={authStatus} onSignIn={onSignIn} onOpenSettings={onOpenSettings} />
+      </div>
+    )
+  }
+
   return (
     <>
       {/* FITO-185-P: keep lady bed through problem/reveal — unmounting on Next killed atmosphere. */}
@@ -1468,7 +1505,11 @@ export function OnboardingV2({
   patch,
   onOpenAiSettings,
   onDone,
-  authReady
+  authReady,
+  signInRequired,
+  authStatus,
+  onSignIn,
+  onOpenSettings
 }: {
   settings: PublicSettings
   saveKey?: (provider: ProviderId, k: string) => Promise<void>
@@ -1477,6 +1518,10 @@ export function OnboardingV2({
   onOpenAiSettings?: () => void
   onDone: () => void
   authReady: boolean
+  signInRequired?: boolean
+  authStatus?: AuthStatus | null
+  onSignIn?: () => Promise<SignInResult>
+  onOpenSettings?: () => void
 }): JSX.Element {
   return (
     <OnboardingExperience
@@ -1485,6 +1530,10 @@ export function OnboardingV2({
       recoverEncryptedProfile={recoverEncryptedProfile}
       onOpenAiSettings={onOpenAiSettings}
       authReady={authReady}
+      signInRequired={signInRequired}
+      authStatus={authStatus}
+      onSignIn={onSignIn}
+      onOpenSettings={onOpenSettings}
       onDone={async ({ mode, recordingConsent, destination }) => {
         lockOnboardingAudio()
         haltAllOnboardingAudio()

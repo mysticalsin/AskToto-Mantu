@@ -12,6 +12,7 @@ import { useConfirm } from '../../ui/confirm-context'
 import { notificationsView, useSettingsOsState } from './os-state'
 import { OsSettingsHint } from './OsSettingsHint'
 import { OUTLOOK_SIGN_OUT_CONFIRMATION } from './settings-confirmations'
+import { SIGN_IN_TO_ENABLE, accountSurfaceForMicrosoftAuth } from '@shared/sso-onboarding'
 
 // ---------------------------------------------------------------------------
 // Calendar tab
@@ -116,6 +117,7 @@ export function CalendarTab({
   }
 
   const signInOutlook = async (): Promise<void> => {
+    if (accountSurfaceForMicrosoftAuth(settings.microsoftAuth)) return
     setOutlookBusy(true)
     setOutlookErr(null)
     try {
@@ -182,6 +184,7 @@ export function CalendarTab({
   }
 
   const isOutlookConnected = !!authStatus?.signedIn
+  const accountSurface = accountSurfaceForMicrosoftAuth(settings.microsoftAuth)
   // Meeting alerts show what the OS allows, with a way to fix it when it refuses (HIG).
   const { osState } = useSettingsOsState()
   const alerts = notificationsView(settings.meetingNotifications ?? false, osState?.notifications)
@@ -223,7 +226,9 @@ export function CalendarTab({
             </div>
           )}
 
-          {!isOutlookConnected && authStatus?.configured && !showOutlookSetup && (
+          {accountSurface ? (
+            <p className="text-[12px] text-[color:var(--cl-muted-foreground)]">{SIGN_IN_TO_ENABLE}</p>
+          ) : !isOutlookConnected && authStatus?.configured && !showOutlookSetup ? (
             <div className="flex flex-col gap-2">
               <button
                 type="button"
@@ -247,7 +252,7 @@ export function CalendarTab({
                 </button>
               </div>
             </div>
-          )}
+          ) : null}
 
           {/* Paste-in setup — shown when not configured, or when user clicks "Change IDs" */}
           {authStatus !== null && (!authStatus.configured || showOutlookSetup) && (

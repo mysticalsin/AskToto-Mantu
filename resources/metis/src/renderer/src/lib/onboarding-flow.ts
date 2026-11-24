@@ -39,6 +39,15 @@ export function canMarkOnboardingDone(input: {
   return input.scene === 'ready' && input.consent && operatorNameIsTyped(input.operatorName)
 }
 
+/**
+ * The lady's Next. Microsoft sign-in, when it is still required, is the next screen.
+ * Otherwise the tour continues at the problem scene. This is not a scene reorder:
+ * hero stays first, and sign-in is not a tour scene.
+ */
+export function screenAfterLadyNext(signInRequired: boolean): 'sign-in' | 'problem' {
+  return signInRequired ? 'sign-in' : 'problem'
+}
+
 /** Demo Continue: ask where Métis lives before setup. */
 export function sceneAfterReveal(): OnboardingScene {
   return 'appearance'

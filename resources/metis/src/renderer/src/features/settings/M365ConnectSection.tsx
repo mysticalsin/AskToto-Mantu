@@ -3,6 +3,7 @@ import { Cloud } from 'lucide-react'
 import type { M365StatusViewDto, M365ViewResponse } from '@shared/m365'
 import { Section } from '../../ui/Section'
 import { CONSENT_CARD, SOURCE_TOGGLES, consentScopes, selectedSources, statusCopy, type M365Source } from './m365-copy'
+import { SIGN_IN_TO_ENABLE, accountSurfaceForMicrosoftAuth, type SkippedAccountSurface } from '@shared/sso-onboarding'
 
 const btn =
   'no-drag cl-focus rounded-[8px] border border-[var(--cl-input)] bg-white/[0.04] px-3 py-1.5 text-[12px] text-[color:var(--cl-foreground)] hover:bg-white/[0.08] disabled:opacity-50'
@@ -19,12 +20,20 @@ export function M365ConnectSection(): JSX.Element {
   const [sel, setSel] = useState<Record<M365Source, boolean>>({ mail: true, calendar: true, files: false })
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<string | null>(null)
+  const [authReady, setAuthReady] = useState(false)
+  const [accountSurface, setAccountSurface] = useState<SkippedAccountSurface | null>(null)
 
   const apply = (r: M365ViewResponse): void => {
     if (r.ok) setView(r.view)
     else setNote('Something went wrong. Try again.')
   }
   const reload = useCallback(async (): Promise<void> => {
+    const readSettings = window.toto.getSettings
+    const settings = readSettings ? await readSettings().catch(() => null) : null
+    const surface = accountSurfaceForMicrosoftAuth(settings?.microsoftAuth)
+    setAccountSurface(surface)
+    setAuthReady(true)
+    if (surface) return
     const r = await window.toto.m365.status()
     if (r.ok) setView(r.view)
   }, [])
@@ -34,7 +43,7 @@ export function M365ConnectSection(): JSX.Element {
   // Main owns the consent and never pushes its end, so a view that reports it is read again after a pause.
   // Keying on the view arms one timer per reply: the chain stops at the first reply without the flag, and unmount clears it.
   useEffect(() => {
-    if (!view.connecting) return
+    if (accountSurface || !view.connecting) return
     let cancelled = false
     const t = window.setTimeout(() => {
       void window.toto.m365.status().then((r) => {
@@ -45,9 +54,17 @@ export function M365ConnectSection(): JSX.Element {
       cancelled = true
       window.clearTimeout(t)
     }
-  }, [view])
+  }, [view, accountSurface])
 
   const run = async (op: () => Promise<M365ViewResponse>): Promise<void> => {
+    const readSettings = window.toto.getSettings
+    const settings = readSettings ? await readSettings().catch(() => null) : null
+    const surface = accountSurfaceForMicrosoftAuth(settings?.microsoftAuth)
+    if (surface) {
+      setAccountSurface(surface)
+      setAuthReady(true)
+      return
+    }
     setBusy(true)
     setNote(null)
     try {
@@ -73,6 +90,19 @@ export function M365ConnectSection(): JSX.Element {
   const copy = statusCopy(view)
   const connected = view.status === 'connected'
   const waiting = busy || view.connecting === true
+  if (!authReady || accountSurface) {
+    return (
+      <Section
+        title="Microsoft 365"
+        desc="Sign in to Microsoft 365 with read-only access. Ask does not use it in this version."
+        icon={Cloud}
+      >
+        {accountSurface ? (
+          <p className="text-[12px] text-[color:var(--cl-muted-foreground)]">{SIGN_IN_TO_ENABLE}</p>
+        ) : null}
+      </Section>
+    )
+  }
   return (
     <Section
       title="Microsoft 365"
