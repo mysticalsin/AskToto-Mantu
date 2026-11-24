@@ -28,6 +28,11 @@ function makeSettings(overrides: Partial<PublicSettings> = {}): PublicSettings {
 
 const AGENTS_A: DustAgent[] = [{ sId: 'agentA', name: 'Alpha', description: 'Workspace A' }]
 const AGENTS_B: DustAgent[] = [{ sId: 'agentB', name: 'Beta', description: 'Workspace B' }]
+// Feature 003 FR-005: a single workspace is used without asking, so a test that needs the picker offers two.
+const TWO_WORKSPACES = [
+  { sId: 'w1', name: 'Workspace One' },
+  { sId: 'w2', name: 'Workspace Two' }
+]
 const connected = (ws: string): Partial<PublicSettings> => ({ dustWorkspaceId: ws, hasKeys: { dust: true } })
 const disconnected: Partial<PublicSettings> = { dustWorkspaceId: '', hasKeys: {} }
 
@@ -169,8 +174,8 @@ describe('DustSetup when an IPC rejects', () => {
     expect(m.text()).toMatch(/Could not/)
   })
 
-  it('the automatic setup leaves "Installing" with an error when the install call rejects', async () => {
-    toto.dustInstallCli.mockRejectedValueOnce(new Error('ipc closed'))
+  it('the automatic setup leaves "Installing" with an error when the sign-in start rejects', async () => {
+    toto.dustLoginBegin.mockRejectedValueOnce(new Error('ipc closed'))
     const { m } = mountCard(makeSettings(disconnected))
     button(m, /Set up Dust automatically|Installing Dust CLI/).props.onClick()
     await m.settle()
@@ -181,7 +186,7 @@ describe('DustSetup when an IPC rejects', () => {
 
   it('picking a workspace leaves "finishing" with an error when the call rejects', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
-    toto.dustLoginPoll.mockResolvedValueOnce({ status: 'ok', workspaces: [{ sId: 'w1', name: 'Workspace One' }] })
+    toto.dustLoginPoll.mockResolvedValueOnce({ status: 'ok', workspaces: TWO_WORKSPACES })
     toto.dustLoginPickWorkspace.mockRejectedValueOnce(new Error('ipc closed'))
     const { m } = mountCard(makeSettings(disconnected))
     button(m, /Set up Dust automatically/).props.onClick()
@@ -232,8 +237,8 @@ describe('DustSetup connect runs that were superseded', () => {
   })
 
   it('keeps Import unavailable while the automatic setup is starting', async () => {
-    const install = deferred<{ ok: boolean }>()
-    toto.dustInstallCli.mockReturnValueOnce(install.promise)
+    const begin = deferred<{ ok: boolean }>()
+    toto.dustLoginBegin.mockReturnValueOnce(begin.promise)
     const { m } = mountCard(makeSettings(disconnected))
     button(m, /Set up Dust automatically/).props.onClick()
     await m.settle()
@@ -365,8 +370,8 @@ describe('DustSetup first connect into a workspace', () => {
 
 describe('DustSetup sign-in phases when a newer run takes over', () => {
   it('a Refresh that takes over while Reconnect is starting gives Reconnect and Disconnect back', async () => {
-    const install = deferred<{ ok: boolean }>()
-    toto.dustInstallCli.mockReturnValueOnce(install.promise)
+    const begin = deferred<{ ok: boolean }>()
+    toto.dustLoginBegin.mockReturnValueOnce(begin.promise)
     const { m } = mountCard(makeSettings(connected('wsA')))
     await m.settle()
     button(m, /Reconnect/).props.onClick()
@@ -379,14 +384,14 @@ describe('DustSetup sign-in phases when a newer run takes over', () => {
     expect(button(m, /Disconnect/).props.disabled).toBe(false)
 
     // The sign-in it replaced finishes starting afterwards and is dropped.
-    install.resolve({ ok: true })
+    begin.resolve({ ok: true })
     await m.settle()
     expect(button(m, /Reconnect/).props.disabled).toBe(false)
   })
 
   it('a Save that takes over while a picked workspace is finishing gives the setup buttons back', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
-    toto.dustLoginPoll.mockResolvedValueOnce({ status: 'ok', workspaces: [{ sId: 'w1', name: 'Workspace One' }] })
+    toto.dustLoginPoll.mockResolvedValueOnce({ status: 'ok', workspaces: TWO_WORKSPACES })
     const picked = deferred<{ ok: boolean }>()
     toto.dustLoginPickWorkspace.mockReturnValueOnce(picked.promise)
     const { m } = mountCard(makeSettings({ dustWorkspaceId: 'wsA' }))
@@ -582,7 +587,7 @@ describe('DustSetup Reconnect from a connected card', () => {
 
   it('reaches the workspace picker and finishes the sign-in', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
-    toto.dustLoginPoll.mockResolvedValueOnce({ status: 'ok', workspaces: [{ sId: 'w1', name: 'Workspace One' }] })
+    toto.dustLoginPoll.mockResolvedValueOnce({ status: 'ok', workspaces: TWO_WORKSPACES })
     const { m, patch } = mountCard(makeSettings(connected('wsA')))
     await m.settle()
     button(m, /Reconnect/).props.onClick()
@@ -671,25 +676,19 @@ describe('DustSetup two Saves in a row', () => {
   })
 })
 
-describe('DustSetup sign-in start after a newer run took over', () => {
-  // Reconnect with its install held; Refresh takes over; the install lands. HEAD fails at not.toHaveBeenCalled():
-  // the dropped start still asks main to mint a device code and open the consent page.
-  it('a sign-in start that Refresh took over during the install does not begin the login', async () => {
-    const install = deferred<{ ok: boolean }>()
-    toto.dustInstallCli.mockReturnValueOnce(install.promise)
+describe('DustSetup sign-in while the CLI installs (feature 003 FR-004)', () => {
+  // The install runs in the background, so there is no install step left to take over: a takeover during the
+  // sign-in start is covered by 'sign-in start taken over while main mints the device code' below.
+  it('a failing CLI install does not stop the sign-in', async () => {
+    toto.dustInstallCli.mockRejectedValueOnce(new Error('npm offline'))
     const { m } = mountCard(makeSettings(connected('wsA')))
     await m.settle()
     button(m, /Reconnect/).props.onClick()
     await m.settle()
-    button(m, /Refresh|Load my agents/).props.onClick()
-    await m.settle()
 
-    install.resolve({ ok: true })
-    await m.settle()
-
-    expect(toto.dustLoginBegin).not.toHaveBeenCalled()
-    expect(m.text()).not.toContain('Waiting for you to finish in your browser')
-    expect(button(m, /Reconnect/).props.disabled).toBe(false)
+    expect(toto.dustInstallCli).toHaveBeenCalledTimes(1)
+    expect(toto.dustLoginBegin).toHaveBeenCalledTimes(1)
+    expect(m.text()).toContain('Waiting for you to finish in your browser')
   })
 })
 
@@ -722,7 +721,7 @@ describe('DustSetup workspace picker', () => {
   // Connected card; Reconnect reaches the picker. HEAD fails at toHaveLength(1): the picker has no Cancel.
   it('has a Cancel that leaves the sign-in and gives Reconnect and Disconnect back', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
-    toto.dustLoginPoll.mockResolvedValueOnce({ status: 'ok', workspaces: [{ sId: 'w1', name: 'Workspace One' }] })
+    toto.dustLoginPoll.mockResolvedValueOnce({ status: 'ok', workspaces: TWO_WORKSPACES })
     const { m } = mountCard(makeSettings(connected('wsA')))
     await m.settle()
     button(m, /Reconnect/).props.onClick()
