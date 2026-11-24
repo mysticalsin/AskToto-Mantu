@@ -47,7 +47,11 @@ import {
 import {
   brainStatusError,
   brainStatusIsWorking,
+  createBrainSnapshotRead,
+  applyStatusRead,
   brainStatusPollInterval,
+  createStatusSequencer,
+  failStatusRead,
   shouldRefreshAfterBrainStatus
 } from './brain-status-refresh'
 import { createBrainRefresh } from './brain-refresh'
@@ -176,83 +180,72 @@ export function BrainView({
   const [error, setError] = useState<string | null>(null)
   const [statusError, setStatusError] = useState<string | null>(null)
   const [backfilling, setBackfilling] = useState(false)
-  // FIX 4: per-file failure detail is collapsed by default — the banner's single-line summary is enough
-  // for the common case, this is an opt-in drill-down for "which files, exactly, and why".
+  // Per-file failure detail is an opt-in drill-down; the banner's one-line summary covers the common case.
   const [failuresExpanded, setFailuresExpanded] = useState(false)
-  // Drill-down record page (Task MI-3) — in-component navigation state, matching how this dashboard
-  // already handles internal sections (no router). Cleared implicitly whenever the header's Back arrow
-  // pops it, so returning to the dashboard is always one click regardless of how deep a merge chain went.
+  // Drill-down record page (Task MI-3): in-component navigation state (no router). The header's Back arrow
+  // pops it, so returning to the dashboard is always one click however deep a merge chain went.
   const [record, setRecord] = useState<BrainRecordRef | null>(null)
-  // Survives ACROSS a post-merge navigation (record changes to the surviving entity) — lifted up here
-  // rather than owned by BrainRecordPage itself, which remounts fresh on every record change.
+  // Lifted here so it survives a post-merge navigation; BrainRecordPage remounts on every record change.
   const [recentMerge, setRecentMerge] = useState<RecentMerge | null>(null)
-  // Whether an AI provider is configured/keyed. Backfill silently no-ops on the main side when this
-  // is false (see src/main/brain/ingest.ts startBackfill), so the button must reflect it instead of
-  // giving zero feedback on click. Defaults true so it never flashes disabled before the first read.
+  // Whether an AI provider is keyed. Backfill silently no-ops in main when false (ingest.ts startBackfill),
+  // so the button must reflect it. Defaults true so it never flashes disabled before the first read.
   const [providerReady, setProviderReady] = useState(true)
-  // Métis Local as a safety net: with zero cloud/CLI providers configured (or all down), ingest.ts's
-  // pickProviderCandidates still routes to the on-device model as the last candidate — so the readiness
-  // gates below must OR this in, or a local-only setup would show "connect a provider" while indexing
-  // actually works. Defaults false (opt-in setting) so nothing flashes enabled before the first read.
+  // Métis Local as a safety net: with no cloud/CLI provider (or all down), ingest.ts pickProviderCandidates
+  // still routes to the on-device model, so the readiness gates below must OR this in. Defaults false
+  // (opt-in setting) so nothing flashes enabled before the first read.
   const [localFallbackReady, setLocalFallbackReady] = useState(false)
-  // The OTHER local indexing route: useFor.summary makes local the exclusive extraction provider
-  // (ingest.ts's early-return branch), fully independent of the fallback toggle — a local-only privacy
-  // setup with fallback off still indexes, so canIndex must OR this in too.
+  // The OTHER local indexing route: useFor.summary makes local the exclusive extraction provider, independent
+  // of the fallback toggle, so canIndex must OR this in too.
   const [localSummaryReady, setLocalSummaryReady] = useState(false)
-  // Durable lifetime usage + the adjustable write-up assumption, for the honest "time saved" card. From
-  // the settings snapshot (usageStats survives retention deletion, so the figure stays true after old
-  // transcripts are purged). See shared/time-saved.ts for the estimate's model.
+  // Lifetime usage + write-up assumption for the "time saved" card (usageStats survives retention
+  // deletion). See shared/time-saved.ts for the estimate's model.
   const [usageStats, setUsageStats] = useState<Settings['usageStats']>({
     meetingsSummarized: 0,
     conversationMinutes: 0,
     firstMeetingAt: 0
   })
   const [timeSavedAssumptions, setTimeSavedAssumptions] = useState<TimeSavedAssumptions>(DEFAULT_TIME_SAVED_ASSUMPTIONS)
-  // A full dashboard refresh reads every entity and meeting. During indexing, poll only the small status
-  // payload for responsive progress, then hydrate the complete dashboard once the batch settles.
+  // Poll the compact status while indexing; hydrate the full dashboard when the batch settles.
   const statusWasWorkingRef = useRef(false)
   const statusRevisionRef = useRef<number | undefined>(undefined)
-  const refresh = useMemo(
-    () =>
-      createBrainRefresh(
-        async () => {
-          const [read, st, list, att, settings] = await Promise.all([
-            window.toto.brainRead(),
-            window.toto.brainStatus(),
-            window.toto.recallList(),
-            window.toto.brainAttention(),
-            window.toto.getSettings()
-          ])
-          return { read, st, list, att, settings }
-        },
-        ({ read, st, list, att, settings }) => {
-          setData(read)
-          setStatus(st)
-          setMeetings(list)
-          setAttention(att.items)
-          setProviderReady(settings.providerReady)
-          setLocalFallbackReady(settings.localFallbackReady)
-          setLocalSummaryReady(settings.localSummaryReady)
-          setUsageStats(settings.usageStats)
-          setTimeSavedAssumptions(settings.timeSaved)
-          setError(st?.error ?? null)
-          setStatusError(null)
-        },
-        setError,
-        () => setLoading(false)
-      ),
-    []
-  )
+  const statusSeq = useMemo(createStatusSequencer, [])
+  const refresh = useMemo(() => {
+    const full = createBrainSnapshotRead(
+      statusSeq,
+      async () => {
+        const [read, st, list, att, settings] = await Promise.all([
+          window.toto.brainRead(),
+          window.toto.brainStatus(),
+          window.toto.recallList(),
+          window.toto.brainAttention(),
+          window.toto.getSettings()
+        ])
+        return { read, st, list, att, settings }
+      },
+      { setStatus, setStatusError, setError },
+      ({ read, list, att, settings }) => {
+        setData(read)
+        setMeetings(list)
+        setAttention(att.items)
+        setProviderReady(settings.providerReady)
+        setLocalFallbackReady(settings.localFallbackReady)
+        setLocalSummaryReady(settings.localSummaryReady)
+        setUsageStats(settings.usageStats)
+        setTimeSavedAssumptions(settings.timeSaved)
+      }
+    )
+    return createBrainRefresh(full.read, full.apply, full.fail, () => setLoading(false))
+  }, [statusSeq])
 
   const refreshStatus = useCallback(async (): Promise<void> => {
+    const token = statusSeq.begin()
     try {
       const st = await window.toto.brainStatus()
-      setStatus(st)
-      setStatusError(st ? null : INTELLIGENCE_STATUS_UNAVAILABLE)
+      applyStatusRead(statusSeq, token, st, st ? null : INTELLIGENCE_STATUS_UNAVAILABLE, { setStatus, setStatusError })
     } catch {
-      setStatusError(INTELLIGENCE_STATUS_UNAVAILABLE)
+      failStatusRead(statusSeq, token, () => setStatusError(INTELLIGENCE_STATUS_UNAVAILABLE))
     }
-  }, [])
+  }, [statusSeq])
 
   useEffect(() => {
     void refresh()
@@ -260,9 +253,8 @@ export function BrainView({
 
   const openRecord = useCallback((kind: EntityKind, id: string) => setRecord({ kind, id }), [])
 
-  // MI-2.5 review round 3: in-app recovery from a durable correction-journal corruption lock — clears the
-  // sentinel (the quarantined copy is left for inspection) so corrections resume, then re-reads. Without
-  // this the only fix was hand-deleting a hidden .brain/corrections.corruption.lock in the OneDrive folder.
+  // MI-2.5 review round 3: in-app recovery from a correction-journal corruption lock. Clears the sentinel
+  // (the quarantined copy stays for inspection) so corrections resume, then re-reads.
   const resetCorruptionLock = useCallback(async (): Promise<void> => {
     try {
       await window.toto.brainClearJournalCorruption()
@@ -272,12 +264,10 @@ export function BrainView({
     void refresh()
   }, [refresh])
 
-  // Settling a promise removes its row (and the button that had focus) from "Open promises" — hand
-  // focus to the section container so it doesn't fall through to <body>.
+  // Settling a promise removes its row (and the focused button): hand focus to the section container.
   const openPromisesRef = useRef<HTMLDivElement>(null)
 
-  // Settle a ledger promise (kept/broken) and re-read — the row leaves "Open promises" and starts
-  // counting toward the per-person reliability read. Human-only action; the LLM never settles.
+  // Settle a ledger promise (kept/broken) and re-read. Human-only action; the LLM never settles.
   const settlePromise = useCallback(
     async (deal: string, text: string, status: 'kept' | 'broken'): Promise<void> => {
       try {
@@ -293,8 +283,7 @@ export function BrainView({
     [refresh]
   )
 
-  // Mark a deal open/won/lost — human-only action; the LLM never sets outcome. Optimistic: the row
-  // flips the instant the write is confirmed, no round trip back through brainRead needed.
+  // Mark a deal open/won/lost: human-only; the LLM never sets outcome. The row flips once the write is confirmed.
   const handleSetDealOutcome = useCallback(
     async (deal: DealEntity, outcome: 'open' | 'won' | 'lost'): Promise<void> => {
       try {
