@@ -2,16 +2,25 @@
  * Gate for decorative motion that keeps the GPU process awake while the overlay is idle.
  *
  * The resting orb's frame loop and the stealth rim's opacity breathe both ask the compositor for
- * frames even when nobody is using the window. A hidden document, or a visible window with no
- * input for DECORATIVE_IDLE_MS, pauses that chrome. States that animate for a reason (listening,
- * working, searching, connecting) are not decorative and keep their loop.
+ * frames even when nobody is using the window. Hidden, unfocused, or no real input for
+ * DECORATIVE_IDLE_MS pauses that chrome. Pointer movement does not count: an always-on-top bar
+ * sits under the cursor and was keeping the GPU helper awake. States that animate for a reason
+ * (listening, working, searching, connecting) are not decorative and keep their loop.
  */
 
-export const DECORATIVE_IDLE_MS = 2_000
+/** Focused and quiet. Short on purpose: Gauge still measured ~2.2% GPU helper while "quiet". */
+export const DECORATIVE_IDLE_MS = 500
 export const DECOR_PAUSED_CLASS = 'metis-decor-paused'
 
-export function decorativeMotionPaused(input: { hidden: boolean; idleForMs: number; idleLimitMs?: number }): boolean {
+export function decorativeMotionPaused(input: {
+  hidden: boolean
+  /** False when the overlay window is blurred. Omitted means "do not treat focus as a signal". */
+  focused?: boolean
+  idleForMs: number
+  idleLimitMs?: number
+}): boolean {
   if (input.hidden) return true
+  if (input.focused === false) return true
   return input.idleForMs >= (input.idleLimitMs ?? DECORATIVE_IDLE_MS)
 }
 
@@ -54,6 +63,7 @@ export function applyDecorativeMotionClass(
 export interface DecorativeMotionEnv {
   document: {
     visibilityState: string
+    hasFocus?: () => boolean
     documentElement: { classList: { toggle: (name: string, on: boolean) => void } }
     addEventListener: (type: string, listener: () => void, options?: boolean | AddEventListenerOptions) => void
     removeEventListener: (type: string, listener: () => void, options?: boolean | AddEventListenerOptions) => void
@@ -68,18 +78,24 @@ export interface DecorativeMotionEnv {
   clearTimer?: (handle: unknown) => void
 }
 
-/** Hidden, or no input for `idleMs`, pauses decorative loops. Returns a disposer. */
+/** Hidden, unfocused, or no click/key/wheel for `idleMs`, pauses decorative loops. Returns a disposer. */
 export function installDecorativeMotionGate(env: DecorativeMotionEnv): () => void {
   const now = env.now ?? (() => performance.now())
   const idleMs = env.idleMs ?? DECORATIVE_IDLE_MS
   const setTimer = env.setTimer ?? ((callback, ms) => setTimeout(callback, ms))
   const clearTimer = env.clearTimer ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>))
   let lastInput = now()
+  let focused = env.document.hasFocus?.() ?? true
   let timer: unknown = null
 
   const sync = (): void => {
     const hidden = env.document.visibilityState === 'hidden'
-    const next = decorativeMotionPaused({ hidden, idleForMs: now() - lastInput, idleLimitMs: idleMs })
+    const next = decorativeMotionPaused({
+      hidden,
+      focused,
+      idleForMs: now() - lastInput,
+      idleLimitMs: idleMs
+    })
     applyDecorativeMotionClass(env.document.documentElement, next)
     publish(next)
   }
@@ -92,14 +108,23 @@ export function installDecorativeMotionGate(env: DecorativeMotionEnv): () => voi
     sync()
     arm()
   }
+  const onFocus = (): void => {
+    focused = true
+    onInput()
+  }
+  const onBlur = (): void => {
+    focused = false
+    sync()
+  }
   const onVis = (): void => sync()
   const capture: AddEventListenerOptions = { capture: true }
 
   env.document.addEventListener('visibilitychange', onVis)
   env.window.addEventListener('pointerdown', onInput, capture)
-  env.window.addEventListener('pointermove', onInput, capture)
   env.window.addEventListener('keydown', onInput, capture)
   env.window.addEventListener('wheel', onInput, capture)
+  env.window.addEventListener('focus', onFocus)
+  env.window.addEventListener('blur', onBlur)
   sync()
   arm()
 
@@ -108,9 +133,10 @@ export function installDecorativeMotionGate(env: DecorativeMotionEnv): () => voi
     timer = null
     env.document.removeEventListener('visibilitychange', onVis)
     env.window.removeEventListener('pointerdown', onInput, capture)
-    env.window.removeEventListener('pointermove', onInput, capture)
     env.window.removeEventListener('keydown', onInput, capture)
     env.window.removeEventListener('wheel', onInput, capture)
+    env.window.removeEventListener('focus', onFocus)
+    env.window.removeEventListener('blur', onBlur)
     applyDecorativeMotionClass(env.document.documentElement, false)
     publish(false)
   }
