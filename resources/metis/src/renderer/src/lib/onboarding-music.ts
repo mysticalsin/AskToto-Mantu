@@ -10,10 +10,6 @@
 import { ONBOARDING_AUDIO_LOCK_EVENT } from '@shared/onboarding-audio'
 
 export const ONBOARDING_MUSIC_FILE = 'goldberg-variations-aria.ogg'
-export const ONBOARDING_MUSIC_SRC = new URL(
-  `../assets/music/${ONBOARDING_MUSIC_FILE}`,
-  import.meta.url
-).href
 export const ONBOARDING_MUSIC_GAIN = 0.3
 export const ONBOARDING_MUSIC_FADE_SECONDS = 2.4
 /** First samples are audible under portal OPEN (0.16). Mute still zeros. Loop still dips. */
@@ -89,12 +85,7 @@ export interface OnboardingMusicBed {
 }
 
 /** Close-path events that must halt the tour bed. Fail-closed: leftover loop is a bug. */
-export const ONBOARDING_MUSIC_CLOSE_EVENTS = [
-  'pagehide',
-  'beforeunload',
-  'visibilitychange',
-  'keydown'
-] as const
+export const ONBOARDING_MUSIC_CLOSE_EVENTS = ['pagehide', 'beforeunload', 'visibilitychange', 'keydown'] as const
 
 /** Known HTMLAudioElement beds created by this module. `new Audio()` is not in the DOM. */
 const knownOnboardingBeds = new Set<HTMLAudioElement>()
@@ -105,11 +96,7 @@ let closeHooksInstalled = false
 let onboardingAudioLocked = false
 
 /** True when the tour is no longer on screen: tab/window hide, overlay hide, or Escape. */
-export function shouldStopOnboardingMusicOnEvent(e: {
-  type: string
-  key?: string
-  visibilityState?: string
-}): boolean {
+export function shouldStopOnboardingMusicOnEvent(e: { type: string; key?: string; visibilityState?: string }): boolean {
   if (e.type === 'pagehide' || e.type === 'beforeunload') return true
   if (e.type === 'visibilitychange') return e.visibilityState === 'hidden'
   if (e.type === 'keydown') return e.key === 'Escape'
@@ -218,15 +205,23 @@ function inertOnboardingMusicBed(): OnboardingMusicBed {
 export function createOnboardingMusicBed(): OnboardingMusicBed {
   ensureOnboardingAudioCloseHooks()
   if (onboardingAudioLocked) return inertOnboardingMusicBed()
-  const el = new Audio(ONBOARDING_MUSIC_SRC)
+  const el = new Audio()
   knownOnboardingBeds.add(el)
+  let started = false
+  let stopped = false
+  let muted = false
+  let startOpts: { restart?: boolean } = {}
+  // The ogg is a separate chunk. Fetch it when a bed is created, which is onboarding, not boot.
+  void import('./onboarding-music-asset').then((asset) => {
+    if (stopped || onboardingAudioLocked) return
+    el.src = asset.ONBOARDING_MUSIC_SRC
+    if (started) playOnboardingAudio(el, startOpts)
+  })
   el.loop = true
   el.preload = 'metadata'
   el.autoplay = true
   el.setAttribute('playsinline', '')
   el.volume = ONBOARDING_MUSIC_GAIN
-  let muted = false
-  let stopped = false
 
   const applyVolume = (): void => {
     if (muted || stopped) {
@@ -275,6 +270,8 @@ export function createOnboardingMusicBed(): OnboardingMusicBed {
     element: el,
     start: (opts = {}) => {
       if (stopped || onboardingAudioLocked) return
+      started = true
+      startOpts = opts
       return playOnboardingAudio(el, opts)
     },
     stop,
