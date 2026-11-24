@@ -155,7 +155,7 @@ export function OnboardingAppearance({
   return (
     <div
       className={
-        'onboard-appearance flex w-full flex-col items-center gap-5' + (compact ? ' onboard-appearance--compact' : '')
+        'onboard-appearance flex flex-col items-center gap-5' + (compact ? ' onboard-appearance--compact' : '')
       }
       data-onboard-appearance-step="appearance"
       data-onboard-chrome={ONBOARDING_CHROME_PLACEMENT}

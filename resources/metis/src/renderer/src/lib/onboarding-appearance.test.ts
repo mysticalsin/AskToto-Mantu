@@ -346,6 +346,13 @@ describe('onboarding appearance — live preview, no lag', () => {
     expect(component).not.toMatch(/Back to position/)
     expect(component).not.toMatch(/OverlayPlacementPicker/)
     expect(experience).toMatch(/scene-enter onboard-appearance-scroll/)
+    expect(css).toMatch(/\.onboard-appearance \{[^}]*margin-inline:\s*auto/)
+    const barSlot = css.match(/\.onboard-appearance-preview__bar-slot \{[^}]*\}/)?.[0] ?? ''
+    expect(barSlot).toMatch(/left:\s*0/)
+    expect(barSlot).toMatch(/right:\s*0/)
+    expect(barSlot).toMatch(/margin-inline:\s*auto/)
+    expect(barSlot).not.toMatch(/translateX/)
+    expect(css).toMatch(/\.overlay-placement-diagram--top-center \.overlay-placement-diagram__mark \{[^}]*margin-inline:\s*auto/)
     expect(css).toMatch(/\.onboard-appearance \.onboard-chrome-choices \{\s*width:\s*100%;/)
     expect(css).toMatch(/\.onboard-appearance \.overlay-chrome-card \{[\s\S]*text-align:\s*center/)
     expect(css).toMatch(/\.onboard-appearance \.overlay-chrome-diagram \{[\s\S]*align-self:\s*stretch/)
