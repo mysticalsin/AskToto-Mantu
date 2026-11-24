@@ -10,12 +10,7 @@ import type { ProviderId } from '@shared/providers'
 import { PROVIDERS } from '@shared/providers'
 import { canShowConnected, cliSetupChip } from '@shared/cli-setup-status'
 import { providerTileDisabledReason } from '../lib/onboarding-readiness-copy'
-import {
-  createCliCardFlow,
-  type CliCardFlow,
-  type CliCardState,
-  type CliId
-} from '../features/settings/cli-card-flow'
+import { createCliCardFlow, type CliCardFlow, type CliCardState, type CliId } from '../features/settings/cli-card-flow'
 
 const IDLE: CliCardState = { phase: 'idle', msg: null, version: null }
 const CLI_IDS = ['claude-cli', 'codex-cli'] as const
@@ -112,7 +107,10 @@ function CodeConnectCard({
       <div className="flex items-center justify-between gap-2">
         <span className="text-[12px] font-medium text-[color:var(--color-ink)]">{label}</span>
         {status ? (
-          <span className="text-[11px] text-[color:var(--color-ink-2)]" data-code-status={proved ? 'connected' : chip.kind}>
+          <span
+            className="text-[11px] text-[color:var(--color-ink-2)]"
+            data-code-status={proved ? 'connected' : chip.kind}
+          >
             {status}
           </span>
         ) : null}

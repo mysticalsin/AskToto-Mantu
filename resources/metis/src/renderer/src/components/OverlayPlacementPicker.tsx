@@ -1,8 +1,4 @@
-import {
-  CHAT_OVERLAY_PLACEMENTS,
-  parseOverlayPlacement,
-  type OverlayPlacement
-} from '@shared/overlay-placement'
+import { CHAT_OVERLAY_PLACEMENTS, parseOverlayPlacement, type OverlayPlacement } from '@shared/overlay-placement'
 
 const CHAT_PLACEMENT_COPY: Record<(typeof CHAT_OVERLAY_PLACEMENTS)[number], { title: string; desc: string }> = {
   'top-center': {

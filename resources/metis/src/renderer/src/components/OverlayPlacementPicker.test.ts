@@ -29,7 +29,9 @@ describe('overlay physical placement controls', () => {
     expect(settings).toMatch(/onChange=\{saveOverlayPlacement\}/)
     expect(settings).toMatch(/persistOverlayPlacement\(id, settings\.overlayLayout, patch\)/)
     expect(settings).toMatch(/Métis couldn't save this position\. Try again\./)
-    expect(settings).toMatch(/locked=\{settings\.managedKeys\.includes\('overlayPlacement'\) \|\| overlayPlacementSave\.busy\}/)
+    expect(settings).toMatch(
+      /locked=\{settings\.managedKeys\.includes\('overlayPlacement'\) \|\| overlayPlacementSave\.busy\}/
+    )
     expect(onboarding).toMatch(/<OverlayPlacementPicker/)
     expect(experience).toMatch(/seedOnboardingPlacement/)
     expect(experience).toMatch(/resolveOverlayPresentation\(\{ layout: appearance, placement: id \}\)/)

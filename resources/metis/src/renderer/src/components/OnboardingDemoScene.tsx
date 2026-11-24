@@ -508,7 +508,12 @@ export function OnboardingDemoScene({
                   {paused ? 'Resume demo' : 'Pause demo'}
                 </button>
               )}
-              <button type="button" className="onboard-cta no-drag focus-ring" aria-controls={previewId} onClick={replay}>
+              <button
+                type="button"
+                className="onboard-cta no-drag focus-ring"
+                aria-controls={previewId}
+                onClick={replay}
+              >
                 Replay this step
               </button>
             </div>
