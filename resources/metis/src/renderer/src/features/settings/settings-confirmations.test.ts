@@ -10,7 +10,7 @@ import {
   retentionDeleteConfirmation,
   retentionDeleteUnknownConfirmation
 } from './settings-confirmations'
-import { confirmRetentionChange } from './DangerZoneSection'
+import { confirmRetentionChange, retentionLabel } from './DangerZoneSection'
 
 const ALL: [string, ConfirmActionInput][] = [
   ['log out', LOG_OUT_CONFIRMATION],
@@ -91,5 +91,11 @@ describe('confirmRetentionChange', () => {
     const failing = vi.fn(async () => ({ ok: false as const, error: 'x' }))
     expect(await confirmRetentionChange(0, 180, confirm, failing)).toBe(true)
     expect(confirm).toHaveBeenCalledWith(retentionDeleteUnknownConfirmation('180 days'))
+  })
+
+  it('a one-day window is singular', () => {
+    expect(retentionLabel(1)).toBe('1 day')
+    expect(retentionLabel(2)).toBe('2 days')
+    expect(retentionLabel(365)).toBe('1 year')
   })
 })

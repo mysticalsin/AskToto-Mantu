@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { AlertCircle, RotateCcw, Trash2 } from 'lucide-react'
 import type { PreservedBrainIndexCopy, PublicSettings } from '@shared/ipc'
+import type { RecallDeleteAllOutcome, RecallDeleteAllRun } from '@shared/contracts/recall-delete-all'
 import { Section } from '../../ui/Section'
+import { ManagedChip } from '../../ui/ManagedChip'
 import { ctl } from '../../ui/ctl'
 import { useConfirm, type ConfirmFn } from '../../ui/confirm-context'
 import { retentionDeleteConfirmation, retentionDeleteUnknownConfirmation } from './settings-confirmations'
@@ -13,6 +15,17 @@ const RETENTION_OPTIONS: { days: number; label: string }[] = [
   { days: 180, label: '180 days' },
   { days: 365, label: '1 year' }
 ]
+
+/** The label for a window: one of the five by name, any other value main can enforce by its day count. */
+export function retentionLabel(days: number): string {
+  return RETENTION_OPTIONS.find((o) => o.days === days)?.label ?? `${days} day${days === 1 ? '' : 's'}`
+}
+
+/** The five options, plus the current window when it is none of them (a managed or hand-set value), in order. */
+export function retentionOptions(current: number): { days: number; label: string }[] {
+  if (RETENTION_OPTIONS.some((o) => o.days === current)) return RETENTION_OPTIONS
+  return [...RETENTION_OPTIONS, { days: current, label: retentionLabel(current) }].sort((a, b) => a.days - b.days)
+}
 
 /**
  * Whether moving the retention window from `current` to `next` days needs the person's go-ahead, and asks it:
@@ -27,7 +40,7 @@ export async function confirmRetentionChange(
 ): Promise<boolean> {
   const shortens = next > 0 && (current <= 0 || next < current)
   if (!shortens) return true
-  const label = RETENTION_OPTIONS.find((o) => o.days === next)?.label ?? `${next} days`
+  const label = retentionLabel(next)
   const counted = await preview(next).catch(() => null)
   if (!counted?.ok) return askToConfirm(retentionDeleteUnknownConfirmation(label))
   if (counted.expired === 0) return true
@@ -58,9 +71,7 @@ export function DangerZoneSection({
   patch: (p: Partial<PublicSettings>) => Promise<PublicSettings> | void
 }): JSX.Element {
   const [busy, setBusy] = useState(false)
-  const [result, setResult] = useState<{ ok: boolean; deleted: number; error?: string; skipped?: string[] } | null>(
-    null
-  )
+  const [result, setResult] = useState<RecallDeleteAllOutcome | null>(null)
   const [dangerErr, setDangerErr] = useState<string | null>(null)
   const [preservedBusy, setPreservedBusy] = useState<string | null>(null)
   const [preservedMsg, setPreservedMsg] = useState<string | null>(null)
@@ -84,16 +95,27 @@ export function DangerZoneSection({
     void refreshPreservedCopies()
   }, [refreshPreservedCopies])
 
+  // The run is main's: a section opened after the click reads where it stands and hears the outcome.
+  useEffect(() => {
+    const reflect = (run: RecallDeleteAllRun): void => {
+      setBusy(run.phase === 'running')
+      if (run.phase === 'done') setResult(run.result)
+    }
+    // A signed-out window gets the sign-in refusal, not the run: the section stays idle with no outcome.
+    void window.toto.recallDeleteAllStatus().then((reply) => {
+      if ('phase' in reply) reflect(reply)
+    })
+    return window.toto.onRecallDeleteAllChanged(reflect)
+  }, [])
+
+  // Busy and the outcome are the run's (status read and pushes); the reply paints only a Cancel, not a run move.
   const deleteAll = async (): Promise<void> => {
-    setBusy(true)
-    setResult(null)
     setDangerErr(null)
     try {
-      setResult(await window.toto.recallDeleteAll())
+      const reply = await window.toto.recallDeleteAll()
+      if (reply.error === 'cancelled') setResult({ ok: false, deleted: 0, skipped: 0, error: 'cancelled' })
     } catch {
       setDangerErr("Couldn't delete. Try again.")
-    } finally {
-      setBusy(false)
     }
   }
 
@@ -133,8 +155,9 @@ export function DangerZoneSection({
       desc="Meeting recordings capture other people's speech too, not just yours, so these controls bound or fully erase what's stored on this device."
       icon={AlertCircle}
     >
-      <label className="mb-1 block text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
+      <label className="mb-1 flex items-center gap-2 text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
         Auto-delete meetings older than
+        <ManagedChip keys={settings.managedKeys} k="transcriptRetentionDays" />
       </label>
       <select
         value={settings.transcriptRetentionDays}
@@ -143,7 +166,7 @@ export function DangerZoneSection({
         aria-label="Auto-delete meetings older than"
         className={'w-full ' + ctl}
       >
-        {RETENTION_OPTIONS.map((o) => (
+        {retentionOptions(settings.transcriptRetentionDays).map((o) => (
           <option key={o.days} value={o.days}>
             {o.label}
           </option>
@@ -234,9 +257,7 @@ export function DangerZoneSection({
               : result.error
                 ? result.error
                 : `Deleted ${result.deleted}, but some files could not be removed.`}
-          {result.error !== 'cancelled' && result.skipped && result.skipped.length > 0
-            ? ` ${skippedFilesNote(result.skipped.length)}`
-            : null}
+          {result.error !== 'cancelled' && result.skipped > 0 ? ` ${skippedFilesNote(result.skipped)}` : null}
         </div>
       )}
     </Section>
