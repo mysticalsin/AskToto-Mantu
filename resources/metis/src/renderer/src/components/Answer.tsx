@@ -20,7 +20,7 @@ import { TextButton } from './ui'
 import { AgentStatus } from './AgentStatus'
 import { ArtifactChips, saveNoteForTurn } from './ArtifactChips'
 import { LinkFailureNotice } from './LinkFailureNotice'
-import { copyText } from '../lib/copy-text'
+import { copyText, markdownToPlainText } from '../lib/copy-text'
 import { useFlash } from '../lib/useFlash'
 import { OtherModeNote } from './OtherModeNote'
 import { accelLabel } from '../lib/keys'
@@ -110,7 +110,8 @@ export const Answer = memo(function Answer({
   onGoDeeper,
   captureAccel,
   askId,
-  variant = 'default'
+  variant = 'default',
+  completion
 }: {
   text: string
   streaming: boolean
@@ -146,6 +147,8 @@ export const Answer = memo(function Answer({
   askId?: string
   /** The right-edge dock has a fixed narrow reading surface; its footer must wrap inside that surface. */
   variant?: 'default' | 'sidecar'
+  /** How the run ended (answerEnding): 'stopped' is a stop the person asked for; 'incomplete' without an error is a cancel the app made. */
+  completion?: 'pending' | 'complete' | 'incomplete' | 'stopped'
 }): JSX.Element {
   const [copied, flashCopied] = useFlash(1500)
   const [copyError, setCopyError] = useState<string | null>(null)
@@ -277,22 +280,35 @@ export const Answer = memo(function Answer({
   // Byline on the answer itself: names the brain that actually produced this text, so a failover away from
   // the configured provider is visible instead of silent, and a request streaming under a stale previous
   // answer still says who is working on it.
-  const attribution = who ? (
-    <div className="flex items-center gap-1.5 text-[11px] text-[color:var(--color-ink-3)]">
-      {streaming ? (
-        <AgentStatus kind="working" size="inline" caption />
-      ) : (
-        <>
-          <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-accent)]" />
-          Answered by {who}
-        </>
-      )}
-    </div>
-  ) : null
+  // A run the person stopped is never credited as an answer: only a finished one reads "Answered by".
+  const stopped = completion === 'stopped' && !streaming && !error
+  const partial = completion === 'incomplete' && !streaming && !error
+  const attribution =
+    who || stopped || partial ? (
+      <div
+        role={stopped ? 'status' : undefined}
+        className="flex items-center gap-1.5 text-[11px] text-[color:var(--color-ink-3)]"
+      >
+        {streaming ? (
+          <AgentStatus kind="working" size="inline" caption />
+        ) : stopped || partial ? (
+          stopped ? (
+            'Stopped. Partial answer.'
+          ) : (
+            'Partial answer.'
+          )
+        ) : (
+          <>
+            <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-accent)]" />
+            Answered by {who}
+          </>
+        )}
+      </div>
+    ) : null
 
   const copy = (): void => {
     if (!text) return
-    void copyText(text, navigator.clipboard).then((failure) => {
+    void copyText(markdownToPlainText(text), navigator.clipboard).then((failure) => {
       if (failure) {
         setCopyError(failure)
         return
@@ -451,9 +467,11 @@ export const Answer = memo(function Answer({
           {/* Capture can be UNBOUND ('' is the unbind sentinel — see the shortcuts schema in shared/ipc.ts),
               so never print a key hint with an empty key in it. Point at the bar's camera button instead,
               which is always there. Same truthfulness rule Bar.tsx:555 already applies to its tooltip. */}
-          {captureAccel
-            ? `Ask a question or press ${accelLabel(captureAccel)} to capture your screen.`
-            : 'Ask a question, or use the camera button in the bar to capture your screen.'}
+          {stopped
+            ? 'Stopped before an answer.'
+            : captureAccel
+              ? `Ask a question or press ${accelLabel(captureAccel)} to capture your screen.`
+              : 'Ask a question, or use the camera button in the bar to capture your screen.'}
         </div>
       </div>
     )

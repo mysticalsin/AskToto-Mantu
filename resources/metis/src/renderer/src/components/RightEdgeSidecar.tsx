@@ -568,7 +568,7 @@ export function RightEdgeSidecar({
               ) : null}
               {onSpotlightRef ? (
                 <DockAction
-                  label="Spotlight Ref"
+                  label="Find similar past deals"
                   status={spotlightReady ? undefined : 'Connect Dust'}
                   onClick={onSpotlightRef}
                 >

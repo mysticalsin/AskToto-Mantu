@@ -8,7 +8,7 @@ import { ADMISSION_DENIED_MSG } from './listen-notes'
  * until the sealed audio drains (bounded by the engine's no-progress timer). A Start click in that window used to
  * re-enter the Stop path, which is idempotent by latch: a swallowed click with no message. It now says why.
  */
-export const STOP_STILL_FINISHING_MSG = 'Still finishing your last meeting. Try again in a moment.'
+export const STOP_STILL_FINISHING_MSG = 'Saving your meeting...'
 
 /** A Start that has produced no meeting and no visible reason after this long is reported, not left silent. */
 export const START_WATCHDOG_MS = 2_500

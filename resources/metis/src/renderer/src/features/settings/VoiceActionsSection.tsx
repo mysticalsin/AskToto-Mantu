@@ -25,7 +25,7 @@ export const VOICE_ACTIONS_COPY = {
   desc: 'Hold the shortcut and say what you want. Métis answers questions and can open apps, search the web and create notes. It asks before it creates or changes anything.',
   toggleLabel: 'Use voice actions',
   toggleDesc: 'Starts or stops listening for the shortcut. The change applies right away.',
-  preview: 'Off until you turn it on. Hold to talk is still being tested on real keyboards.',
+  preview: 'Off until you turn it on.',
   managed: "Your organization sets this. You can't change it here.",
   cloudOnly: 'Your organization requires cloud speech. Voice actions use on-device speech.',
   stopped: 'The voice shortcut stopped working. Restart Métis.',

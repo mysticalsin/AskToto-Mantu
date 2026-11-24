@@ -91,6 +91,7 @@ import { AUDIO_TAB_KEYWORDS } from './audio-tab-keywords'
 import { AiSection } from './AiSection'
 import { PROFILE_CREDENTIAL_STORE, isProfileUnlockError } from './credential-store'
 import { pickReadyProvider } from './provider-readiness'
+import { searchInput } from './settings-search'
 import { haltAllOnboardingAudio, unlockOnboardingAudio } from '../../lib/onboarding-music'
 import { readLastSettingsPane, writeLastSettingsPane } from '../../lib/settings-last-pane'
 import { SETTINGS_SHEET_FRAME_CLASS } from '../../ui/PanelLoading'
@@ -130,18 +131,14 @@ export function settingsScrollClipsOverflowX(className: string): boolean {
   return allowsY && clipsX && !allowsX
 }
 
-// Phase 1: license activation is OFF. The LicenseSection component + main-process license code stay in
-// source (nothing enforces a license today — licenseGateEnabled defaults off), so this only hides the
-// Profile section until we ship licensing. Flip to true to bring the UI back with zero other changes.
+// Phase 1: license activation is OFF (licenseGateEnabled defaults off, nothing enforces a license), so this
+// only hides the Profile section until licensing ships. Flip to true to bring the UI back unchanged.
 const LICENSE_UI_ENABLED: boolean = false
 
 type TabId = 'ai' | 'personalize' | 'audio' | 'privacy' | 'meetings' | 'intelligence' | 'about' | 'calendar' | 'profile'
 
-// Icons are Lucide components except Mantu Intelligence, which carries the official Mantu "M" mark —
-// both render through the same `<t.icon size={14} />` call, so the type is the shared size-taking shape.
-// `keywords` seed the search field below —
-// each list is the REAL card titles living under that tab (see the `<Section title=...>` calls), so a
-// search never promises a match that isn't actually there.
+// Icons are Lucide components except Mantu Intelligence (the Mantu "M" mark); both render through `<t.icon size={14} />`.
+// `keywords` seed the search field below: the REAL card titles under each tab (see the `<Section title=...>` calls).
 //
 // INVARIANT: fuzzyIncludes(keyword, query) matches when a KEYWORD contains the typed query as a
 // substring — so a Section's exact title is only findable if some keyword in its tab's list is at
@@ -329,12 +326,8 @@ function fuzzyIncludes(haystack: string, needle: string): boolean {
   return norm(haystack).includes(norm(needle))
 }
 
-/**
- * Pure search over TABS, extracted out of the component so it is unit-testable without a render
- * harness (Settings.tsx has none — see Settings.contract.test.ts header note). Matches a tab's
- * label plus its keywords (see the INVARIANT comment above TABS): every real Section title in a
- * tab must appear in that tab's keywords, so a search for it here is a real proof, not a hope.
- */
+/** Pure search over TABS (unit-testable without a render harness): a tab's label plus its keywords, see the
+ *  INVARIANT above TABS. */
 export function searchSettingsTabs(query: string): ((typeof TABS)[number] & { matchedKeyword?: string })[] {
   const q = query.trim()
   if (!q) return []
@@ -392,9 +385,8 @@ export function Settings({
   const [tab, setTab] = useState<TabId>(
     () => initialTab ?? readLastSettingsPane(TABS.map((t) => t.id)) ?? 'personalize'
   )
-  // Guided search — jumps between sections instead of the old dig-through-nine-tabs pattern. Matches the
-  // tab label plus its real card keywords (see TABS above), so a hit always points at something that
-  // actually exists on that tab.
+  // Guided search: matches the tab label plus its real card keywords (see TABS above) and opens the tab
+  // as soon as exactly one matches.
   const [query, setQuery] = useState('')
   // Tabs get `reportedPatch`; fields that explain a failure themselves use the raw `patch`.
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -483,7 +475,11 @@ export function Settings({
           />
           <input
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              const next = searchInput(e.target.value, searchSettingsTabs(e.target.value))
+              setQuery(next.query)
+              if (next.tab) setTab(next.tab)
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && searchMatches.length > 0) jumpTo(searchMatches[0].id)
               if (e.key === 'Escape') setQuery('')
@@ -661,7 +657,7 @@ export function Settings({
                       </p>
                     ) : null}
                     <p className="mt-3 mb-0 text-[12px] font-medium text-[color:var(--cl-foreground)]">
-                      Overlay chrome
+                      How Métis rests
                     </p>
                     <OverlayChromePicker
                       value={settings.overlayLayout}
@@ -682,7 +678,9 @@ export function Settings({
                       }).layout
                     ) ? (
                       <>
-                        <p className="mt-3 mb-0 text-[12px] font-medium text-[color:var(--cl-foreground)]">Bar rest</p>
+                        <p className="mt-3 mb-0 text-[12px] font-medium text-[color:var(--cl-foreground)]">
+                          Minimized bar look
+                        </p>
                         <OverlayOrbPicker
                           value={settings.overlayOrbStyle}
                           locked={settings.managedKeys.includes('overlayOrbStyle')}
@@ -932,7 +930,7 @@ export function Settings({
           className="no-drag cl-focus flex items-center gap-1.5 rounded-[10px] border border-[var(--cl-border)] bg-white/[0.03] px-3 py-2 text-[12px] text-[color:var(--cl-foreground)] transition-colors hover:border-[var(--cl-input)] hover:bg-white/[0.08]"
         >
           <LogOut size={13} className="shrink-0 text-[color:var(--cl-muted-foreground)]" />
-          Log out
+          Sign out of Métis
         </button>
         <button
           type="button"
