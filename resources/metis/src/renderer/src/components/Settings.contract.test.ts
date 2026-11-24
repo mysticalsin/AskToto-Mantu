@@ -306,16 +306,16 @@ describe('CLI Integration copy — managed install, not npm i -g', () => {
   })
 })
 
-describe('Set up automatically shows an honest status chip', () => {
+describe('Connect shows an honest status chip', () => {
   // The install/connect flows moved to features/settings/cli-card-flow.ts (createCliCardFlow), same steps.
   const flow = (): string => blockAfter('export function createCliCardFlow', '\n// FILE: ')
   const cli = (): string =>
     blockAfter('function CliIntegration(', '\n// FILE: features/settings/CalendarTab.tsx') + flow()
   const install = (): string => blockAfter('const runInstall = async (id: CliId)', 'const connect = async')
 
-  it('keeps Set up automatically and walks install → login → Connected', () => {
+  it('keeps Connect and walks install → login → Connected', () => {
     const body = cli()
-    expect(body).toMatch(/Set up automatically/)
+    expect(body).toMatch(/'Reconnect' : 'Connect'/)
     expect(body).toMatch(/data-cli-setup-chip/)
     expect(body).toMatch(/Waiting for login/)
     expect(body).toMatch(/canShowConnected/)
@@ -523,7 +523,7 @@ describe('Settings placement-aware overlay controls', () => {
     const orbStart = appearance.indexOf('<OverlayOrbPicker', barRestStart)
     const gated = appearance.slice(barRestStart, appearance.indexOf(') : null}', orbStart))
     expect(gated).toMatch(/<OverlayOrbPicker/)
-    expect(gated).toMatch(/Bar rest/)
+    expect(gated).toMatch(/Minimized bar look/)
     const orbBlock = source.slice(source.indexOf('<OverlayOrbPicker'), source.indexOf('<OverlayOrbPicker') + 400)
     expect(orbBlock).not.toMatch(/\u2014/)
   })

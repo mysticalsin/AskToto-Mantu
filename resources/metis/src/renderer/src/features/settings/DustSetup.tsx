@@ -45,6 +45,7 @@ import {
 } from './dust-setup-calls'
 import { DUST_DISCONNECT_CONFIRMATION, DUST_REMOVE_KEY_CONFIRMATION } from './settings-confirmations'
 import { dustDisconnectPatch } from './dust-disconnect'
+import { dustAgentLabel, dustAgentMissingFallback } from './dust-agent-label'
 
 export function DustSetup({
   settings,
@@ -784,8 +785,8 @@ export function DustSetup({
               <div className="flex items-start gap-1.5 rounded-[8px] border border-[var(--cl-destructive)]/30 bg-[var(--cl-destructive)]/10 px-2.5 py-1.5 text-[11px] leading-snug text-[color:var(--cl-destructive)]">
                 <Info size={13} className="mt-0.5 shrink-0" />
                 <span>
-                  Your saved agent is not in this workspace anymore. Pick one below so asks and Spotlight Ref work
-                  again.
+                  Your saved agent is not in this workspace anymore. Pick one below so answers and past deals search
+                  work again.
                 </span>
               </div>
             )}
@@ -832,21 +833,21 @@ export function DustSetup({
             emptyOption="Same as base agent"
           />
 
-          {/* Spotlight Ref agent is also hard-locked — not a picker. Same read-only pattern as base. */}
+          {/* The past deals agent is also hard-locked, not a picker. Same read-only pattern as base. */}
           <div className="mt-1 flex flex-col gap-1">
             <span className="flex items-center gap-1.5 text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
-              Spotlight Ref agent · finds sales references for the live use case
+              Past deals agent · finds similar past deals for this meeting
               <span className={managedChipCls}>Managed by your organization</span>
             </span>
             {spotlightAgentMissing && (
               <div className="flex items-start gap-1.5 rounded-[8px] border border-[var(--cl-destructive)]/30 bg-[var(--cl-destructive)]/10 px-2.5 py-1.5 text-[11px] leading-snug text-[color:var(--cl-destructive)]">
                 <Info size={13} className="mt-0.5 shrink-0" />
-                <span>The Spotlight Ref agent is not in this workspace.</span>
+                <span>The past deals agent is not in this workspace.</span>
               </div>
             )}
             <div className={'w-full opacity-60 ' + ctl}>
               {spotlightAgent
-                ? (agents?.find((a) => a.sId === spotlightAgent)?.name ?? spotlightAgent)
+                ? dustAgentLabel(agents, spotlightAgent, 'Set by your organization')
                 : 'Not configured yet'}
             </div>
           </div>
@@ -876,14 +877,12 @@ export function DustSetup({
               : err && keySaved && hasWs
                 ? err
                 : connected
-                  ? `Workspace ${settings.dustWorkspaceId}. Base: ${selectedAgentName || agent}${
-                      thinkAgent
-                        ? `, Thinking: ${agents?.find((a) => a.sId === thinkAgent)?.name || thinkAgent}`
-                        : ' (thinking → same as base)'
+                  ? `Connected. Base agent: ${dustAgentLabel(agents, agent, dustAgentMissingFallback(agents))}. Thinking agent: ${
+                      thinkAgent ? dustAgentLabel(agents, thinkAgent, dustAgentMissingFallback(agents)) : 'same as base'
                     }.`
                   : loading && keySaved && hasWs
                     ? 'Checking Dust connection…'
-                    : 'Connect from the Dust CLI above, or finish steps 1–4.'}
+                    : 'Not connected yet. Select Set up Dust automatically above.'}
           </span>
           {storedAgentMissing ? null : active ? (
             <span className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-primary)]">

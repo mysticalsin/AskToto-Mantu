@@ -38,7 +38,7 @@ import { OverlayToasts } from './components/OverlayToasts'
 import { CloudSpeechConsentPrompt } from './components/CloudSpeechConsentPrompt'
 import { QuickActions, type QuickKind } from './components/QuickActions'
 import { ConfirmSheet } from './ui/ConfirmSheet'
-import { useAsk, useAutoResize, useSettings, useAuth, useQuietRelease, type AnswerState } from './state'
+import { answerEnding, useAsk, useAutoResize, useSettings, useAuth, useQuietRelease, type AnswerState } from './state'
 import { useConversationBridge } from './lib/use-conversation-bridge'
 import { VoiceActionsLayer } from './components/voice/VoiceActionsLayer'
 import { useWindowDrag } from './lib/window-drag'
@@ -2016,7 +2016,7 @@ export function App(): JSX.Element {
     // not dead-end a connected workspace. A failed/empty list is inconclusive — run the pin.
     void (async () => {
       if (!isDustReady(hasKeys, workspaceId, spotlightModels) || !refAgent) {
-        ask.fail(spotlightRefUnavailableMessage(), 'Spotlight Ref')
+        ask.fail(spotlightRefUnavailableMessage(), 'Find similar past deals')
         return
       }
       // Do not gate on the REST agent picker / view:list — a managed agent omitted from
@@ -2627,11 +2627,11 @@ export function App(): JSX.Element {
     // instead, so e.g. stopping Listen while a background Answer-view follow-up was still streaming during
     // a live copilot session could cancel the (invisible) copilot stream while the visible one kept going.
     if (view === 'copilot') {
-      if (suggest.answer?.streaming) suggest.cancel()
-      else if (ask.answer?.streaming) ask.cancel()
+      if (suggest.answer?.streaming) suggest.cancel('user')
+      else if (ask.answer?.streaming) ask.cancel('user')
     } else {
-      if (ask.answer?.streaming) ask.cancel()
-      else if (suggest.answer?.streaming) suggest.cancel()
+      if (ask.answer?.streaming) ask.cancel('user')
+      else if (suggest.answer?.streaming) suggest.cancel('user')
     }
   }, [view, ask.answer, ask.cancel, suggest.answer, suggest.cancel])
 
@@ -3769,10 +3769,10 @@ export function App(): JSX.Element {
         usedScreen={ask.answer?.usedScreen}
         modeId={ask.answer?.modeId}
         provider={ask.answer?.provider}
+        completion={capturing ? undefined : answerEnding(ask.answer)}
         // ask.fail() (the quick-action "unavailable" paths) always sets prompt:'' — there's nothing for
         // retryAnswer to replay, so the button must not render at all instead of looking clickable and
-        // silently doing nothing (retryAnswer's own `if (!p) return` already knew this; the button just
-        // never checked).
+        // silently doing nothing.
         onRetry={capturing || !ask.answer?.prompt ? undefined : retryAnswer}
         onOpenSettings={() => openSettings('ai')}
         onGoDeeper={capturing ? undefined : goDeeper}

@@ -616,7 +616,7 @@ export function createOnboardingFlows(ctx) {
 
     const expectedActions = [
       'Capture screen',
-      'Spotlight Ref',
+      'Find similar past deals',
       'Open settings',
       'Mantu Intelligence',
       'Start listening',
@@ -734,7 +734,7 @@ export function createOnboardingFlows(ctx) {
       'Start listening',
       'Capture screen',
       'Mantu Intelligence',
-      'Spotlight Ref',
+      'Find similar past deals',
       'Open settings',
       'Open History'
     ]) {
@@ -906,10 +906,10 @@ export function createOnboardingFlows(ctx) {
     } else {
       throw new Error('No History control in the top-center Bar presentation.')
     }
-    if (await ctx.win.getByRole('button', { name: /^Spotlight Ref\b/i }).count()) {
-      ok('Spotlight Ref control rendered in the Bar')
+    if (await ctx.win.getByRole('button', { name: /^Find similar past deals\b/i }).count()) {
+      ok('Find similar past deals control rendered in the Bar')
     } else {
-      throw new Error('No Spotlight Ref control in the top-center Bar presentation.')
+      throw new Error('No Find similar past deals control in the top-center Bar presentation.')
     }
     await screenshot('03-top-center-bar-idle')
     await verifyIdlePanels('Top center')
