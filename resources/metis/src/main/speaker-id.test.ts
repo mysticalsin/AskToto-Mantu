@@ -67,7 +67,7 @@ describe('labelWindow', () => {
     expect(await id.labelWindow(windowFor(0))).toMatchObject({ name: 'Speaker 1' })
   })
 
-  it('prefers a saved profile over a cluster label while voice memory is on', async () => {
+  it('keeps a legacy profile listed and does not match it while voice memory is on', async () => {
     writeFileSync(
       join(dir, 'voiceprints.json'),
       JSON.stringify({
@@ -77,8 +77,7 @@ describe('labelWindow', () => {
     )
     const id = makeId(dir)
     const label = await id.labelWindow(windowFor(2))
-    expect(label).toMatchObject({ name: 'Jane Doe', source: 'profile' })
-    expect(label!.similarity).toBeGreaterThanOrEqual(0.55)
+    expect(label).toMatchObject({ name: 'Speaker 1', source: 'cluster' })
     // A different voice still clusters, and a new person is not added to the store.
     expect(await id.labelWindow(windowFor(5))).toMatchObject({ source: 'cluster' })
     expect(await id.enroll('Bob Smith', [windowFor(5)])).toBe(false)
@@ -95,7 +94,7 @@ describe('labelWindow', () => {
     )
     const fresh = makeId(dir)
     expect(fresh.listProfiles()).toEqual([{ name: 'Jane Doe', samples: 4 }])
-    expect(await fresh.labelWindow(windowFor(2))).toMatchObject({ name: 'Jane Doe', source: 'profile' })
+    expect(await fresh.labelWindow(windowFor(2))).toMatchObject({ name: 'Speaker 1', source: 'cluster' })
   })
 
   it('enrolling a person again does not reinforce the saved profile', async () => {
@@ -139,7 +138,8 @@ describe('labelWindow', () => {
     expect((await id.labelWindow(windowFor(0)))!.name).toBe('Speaker 1')
     t += 31 * 60_000
     expect((await id.labelWindow(windowFor(5)))!.name).toBe('Speaker 1') // numbering restarted
-    expect((await id.labelWindow(windowFor(2)))!.name).toBe('Jane Doe') // profiles unaffected
+    expect(await id.labelWindow(windowFor(2))).toMatchObject({ name: 'Speaker 2', source: 'cluster' })
+    expect(id.listProfiles()).toEqual([{ name: 'Jane Doe', samples: 4 }])
   })
 
   it('degrades to null when no extractor is available — transcription must never notice', async () => {

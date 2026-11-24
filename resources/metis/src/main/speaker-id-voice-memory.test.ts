@@ -3,7 +3,9 @@
  *
  * Only the operator voiceprint is kept across meetings, on this device, sealed, and deletable one
  * person at a time. Everyone else starts fresh each meeting. A voiceprint already on disk is not
- * deleted in bulk and is never matched while voice memory is off.
+ * deleted in bulk. Legacy non-operator prints stay listed for a per-person ask and are never
+ * matched. A remote display name that folds to the operator key never writes or merges that print.
+ * Only the local microphone path may write it.
  *
  * Synthetic voices only: an axis index becomes a fixed embedding. No meeting audio.
  */
@@ -120,7 +122,7 @@ async function enrollSnapshot(id: SpeakerId, key: string, axis: number, name: st
   return id.enrollFromSnapshot(snapshot as NonNullable<typeof snapshot>, [{ clusterLabel: 'Speaker 1', name }])
 }
 
-/** Names that must never become a stored voiceprint. The operator constant is the one exception. */
+/** Names that must never become a stored voiceprint, including the operator key and its lookalikes. */
 const OTHER_NAMES = [
   'Jane Doe',
   'Bob Smith',
@@ -146,7 +148,7 @@ describe("voice memory stores and matches only under Tony's rule", () => {
     expect(source).toMatch(/const OPERATOR_PROFILE_NAME = '__operator__'/)
   })
 
-  it('property: every non-operator name is refused, and profiles already on disk stay byte-for-value', async () => {
+  it('property: every display name is refused, including the operator key, and profiles already on disk stay', async () => {
     const violations: string[] = []
     for (const save of [false, true]) {
       for (const name of [...OTHER_NAMES, OPERATOR]) {
@@ -154,7 +156,6 @@ describe("voice memory stores and matches only under Tony's rule", () => {
         seed(dir, [jane()])
         const id = makeId(dir, save)
         const before = peopleOnDisk(dir)
-        const allowOperator = save && name === OPERATOR
         const enrolled = await id.enroll(name, [windowFor(4)])
         for (let i = 0; i < 4; i++) await id.labelWindow(windowFor(5))
         const auto = id.autoEnrollFromLabeledWindows([{ clusterLabel: 'Speaker 1', name }])
@@ -166,20 +167,19 @@ describe("voice memory stores and matches only under Tony's rule", () => {
         )
         const afterPeople = peopleOnDisk(dir)
         const operator = profilesOnDisk(dir).find((profile) => profile.name === OPERATOR)
-        if (enrolled !== allowOperator) {
+        if (enrolled !== false) {
           violations.push(`enroll save=${save} name=${JSON.stringify(name)} returned ${enrolled}`)
         }
-        if (auto !== (allowOperator ? 1 : 0)) {
+        if (auto !== 0) {
           violations.push(`autoEnroll save=${save} name=${JSON.stringify(name)} returned ${auto}`)
         }
-        if (fromSnapshot !== (allowOperator ? 1 : 0)) {
+        if (fromSnapshot !== 0) {
           violations.push(`snapshot save=${save} name=${JSON.stringify(name)} returned ${fromSnapshot}`)
         }
         if (JSON.stringify(afterPeople) !== JSON.stringify(before)) {
           violations.push(`people changed save=${save} name=${JSON.stringify(name)}`)
         }
-        if (allowOperator && !operator) violations.push('operator profile missing while voice memory is on')
-        if (!allowOperator && operator) {
+        if (operator) {
           violations.push(`operator profile stored save=${save} name=${JSON.stringify(name)}`)
         }
         if (id.listProfiles().some((profile) => profile.name === OPERATOR)) {
@@ -190,7 +190,7 @@ describe("voice memory stores and matches only under Tony's rule", () => {
     expect(violations).toEqual([])
   })
 
-  it('boundary: a saved voice at the 0.55 threshold matches only while voice memory is on', async () => {
+  it('boundary: a saved non-operator voice does not match at 0.55 or above', async () => {
     const known = Float32Array.from([1, 0, 0])
     const atThreshold = Float32Array.from([ID_THRESHOLD, Math.sqrt(1 - ID_THRESHOLD * ID_THRESHOLD), 0])
     const underThreshold = Float32Array.from([0.549, Math.sqrt(1 - 0.549 * 0.549), 0])
@@ -198,12 +198,12 @@ describe("voice memory stores and matches only under Tony's rule", () => {
     expect(cosineSimilarity(known, underThreshold)).toBeLessThan(ID_THRESHOLD)
     expect(cosineSimilarity(known, known)).toBe(1)
 
-    const cases: Array<{ save: boolean; probe: Float32Array; source: 'profile' | 'cluster'; name?: string }> = [
-      { save: true, probe: known, source: 'profile', name: 'Jane Doe' },
-      { save: true, probe: atThreshold, source: 'profile', name: 'Jane Doe' },
-      { save: true, probe: underThreshold, source: 'cluster' },
-      { save: false, probe: known, source: 'cluster' },
-      { save: false, probe: atThreshold, source: 'cluster' }
+    const cases: Array<{ save: boolean; probe: Float32Array }> = [
+      { save: true, probe: known },
+      { save: true, probe: atThreshold },
+      { save: true, probe: underThreshold },
+      { save: false, probe: known },
+      { save: false, probe: atThreshold }
     ]
     for (const item of cases) {
       const dir = freshDir()
@@ -211,10 +211,8 @@ describe("voice memory stores and matches only under Tony's rule", () => {
       const id = makeId(dir, item.save, async () => item.probe)
       const before = readFileSync(join(dir, 'voiceprints.bin'))
       const label = await id.labelWindow(windowFor(0))
-      expect(label, `save=${item.save}`).toMatchObject({
-        source: item.source,
-        ...(item.name ? { name: item.name } : {})
-      })
+      expect(label, `save=${item.save}`).toMatchObject({ source: 'cluster' })
+      expect(label?.name, `save=${item.save}`).toMatch(/^Speaker \d+$/)
       expect(label?.echo).toBeFalsy()
       expect(readFileSync(join(dir, 'voiceprints.bin'))).toEqual(before)
       expect(peopleOnDisk(dir)).toEqual([{ name: 'Jane Doe', centroid: [1, 0, 0], samples: 4 }])
@@ -230,8 +228,8 @@ describe("voice memory stores and matches only under Tony's rule", () => {
     expect(await id.labelWindow(windowFor(2))).toMatchObject({ name: 'Speaker 1', source: 'cluster' })
     expect(await id.labelWindow(windowFor(5))).toMatchObject({ name: 'Speaker 2', source: 'cluster' })
     save = true
-    expect(await id.labelWindow(windowFor(2))).toMatchObject({ name: 'Jane Doe', source: 'profile' })
-    expect(await id.labelWindow(windowFor(5))).toMatchObject({ name: 'Bob Smith', source: 'profile' })
+    expect(await id.labelWindow(windowFor(2))).toMatchObject({ source: 'cluster', name: 'Speaker 1' })
+    expect(await id.labelWindow(windowFor(5))).toMatchObject({ source: 'cluster', name: 'Speaker 2' })
     save = false
     expect(await id.labelWindow(windowFor(2))).toMatchObject({ source: 'cluster' })
     expect(readFileSync(join(dir, 'voiceprints.bin'))).toEqual(sealed)
@@ -305,8 +303,174 @@ describe("voice memory stores and matches only under Tony's rule", () => {
     expect(id.deleteProfile('Jane Doe')).toBe(true)
     expect(id.listProfiles()).toEqual([{ name: 'Bob Smith', samples: 3 }])
     expect(peopleOnDisk(dir).map((profile) => profile.name)).toEqual(['Bob Smith'])
-    expect(await id.labelWindow(windowFor(5))).toMatchObject({ name: 'Bob Smith', source: 'profile' })
-    expect(await id.labelWindow(windowFor(2))).toMatchObject({ source: 'cluster' })
+    expect(await id.labelWindow(windowFor(5))).toMatchObject({ source: 'cluster', name: 'Speaker 1' })
+    expect(await id.labelWindow(windowFor(2))).toMatchObject({ source: 'cluster', name: 'Speaker 2' })
     expect(id.deleteProfile('Jane Doe')).toBe(false)
   })
+
+  it('legacy non-operator prints stay listed, are never matched, and are not bulk-deleted', async () => {
+    const dir = freshDir()
+    seed(dir, [jane(), bob()])
+    const sealed = readFileSync(join(dir, 'voiceprints.bin'))
+    const id = makeId(dir, true)
+    expect(await id.labelWindow(windowFor(2))).toMatchObject({ source: 'cluster', name: 'Speaker 1' })
+    expect(await id.labelWindow(windowFor(5))).toMatchObject({ source: 'cluster', name: 'Speaker 2' })
+    expect(
+      id
+        .listProfiles()
+        .map((profile) => profile.name)
+        .sort()
+    ).toEqual(['Bob Smith', 'Jane Doe'])
+    expect(readFileSync(join(dir, 'voiceprints.bin'))).toEqual(sealed)
+    expect(peopleOnDisk(dir).map((profile) => profile.name)).toEqual(['Jane Doe', 'Bob Smith'])
+    expect(id.deleteProfile('Jane Doe')).toBe(true)
+    expect(id.listProfiles()).toEqual([{ name: 'Bob Smith', samples: 3 }])
+    expect(peopleOnDisk(dir)).toEqual([bob()])
+    expect(await id.labelWindow(windowFor(5))).toMatchObject({ source: 'cluster' })
+    expect(readFileSync(join(dir, 'voiceprints.bin'))).not.toEqual(sealed)
+  })
+
+  function mathSmall(word: string, start: number): string {
+    return [...word].map((ch) => String.fromCodePoint(start + ch.charCodeAt(0) - 97)).join('')
+  }
+
+  const remoteOperatorNames = [
+    OPERATOR,
+    '__OPERATOR__',
+    '__Operator__',
+    ' __operator__ ',
+    '__ operator __',
+    '__\toperator\t__',
+    '__operator__\n',
+    `${OPERATOR}\u0000`,
+    `${OPERATOR}\u200b`,
+    `\u200b${OPERATOR}`,
+    `${OPERATOR}\ufeff`,
+    `${OPERATOR}\u00ad`,
+    `__${'o'}\u200dperator__`,
+    '__\u043eperator__',
+    '__oper\u0430tor__',
+    '__op\u0435rator__',
+    '__o\u0440erator__',
+    '__\u03bfperator__',
+    '--operator--',
+    '__0perator__',
+    `\uff3f\uff3f${mathSmall('operator', 0xff41)}\uff3f\uff3f`,
+    `\uff3f\uff3foperator\uff3f\uff3f`,
+    `__${mathSmall('operator', 0x1d41a)}__`,
+    `__${mathSmall('operator', 0x1d68a)}__`,
+    'operator',
+    '__operators__',
+    'Jane __operator__'
+  ]
+
+  it('a remote speaker named __operator__ or a folded variant never matches or merges', async () => {
+    for (const [index, name] of remoteOperatorNames.entries()) {
+      const dir = freshDir()
+      const id = makeId(dir, true)
+      await flushOperator(id, 3, 3)
+      const before = profilesOnDisk(dir)
+      expect(before, name).toEqual([expect.objectContaining({ name: OPERATOR, samples: 3 })])
+      expect(await id.enroll(name, [windowFor(6), windowFor(6), windowFor(6)]), name).toBe(false)
+      for (let i = 0; i < 4; i++) await id.labelWindow(windowFor(6))
+      expect(id.autoEnrollFromLabeledWindows([{ clusterLabel: 'Speaker 1', name }]), name).toBe(0)
+      expect(await enrollSnapshot(id, `remote:${index}`, 6, name), name).toBe(0)
+      expect(profilesOnDisk(dir), name).toEqual(before)
+      expect(await id.labelWindow(windowFor(6)), name).toMatchObject({ source: 'cluster' })
+      expect((await id.labelWindow(windowFor(6)))?.echo, name).toBeFalsy()
+      expect(await id.labelWindow(windowFor(3)), name).toMatchObject({ echo: true })
+      expect(id.listProfiles(), name).toEqual([])
+      expect(peopleOnDisk(dir), name).toEqual([])
+    }
+  })
+
+  it('property: only the local operator path reaches the operator print', async () => {
+    const rng = mulberry32(0xc0ffee)
+    const names = [
+      OPERATOR,
+      '__OPERATOR__',
+      ' __operator__ ',
+      `${OPERATOR}\u200b`,
+      '__\u043eperator__',
+      ...Array.from({ length: 24 }, () => randomDisplayName(rng))
+    ]
+    const violations: string[] = []
+    for (const [index, name] of names.entries()) {
+      const dir = freshDir()
+      const id = makeId(dir, true)
+      const attack = async (round: string): Promise<void> => {
+        const before = profilesOnDisk(dir).find((profile) => profile.name === OPERATOR) ?? null
+        const people = peopleOnDisk(dir)
+        if ((await id.enroll(name, [windowFor(6)])) !== false) {
+          violations.push(`enroll ${round} ${JSON.stringify(name)}`)
+        }
+        for (let n = 0; n < 4; n++) await id.labelWindow(windowFor(6))
+        if (id.autoEnrollFromLabeledWindows([{ clusterLabel: 'Speaker 1', name }]) !== 0) {
+          violations.push(`auto ${round} ${JSON.stringify(name)}`)
+        }
+        if ((await enrollSnapshot(id, `prop:${index}:${round}`, 6, name)) !== 0) {
+          violations.push(`snapshot ${round} ${JSON.stringify(name)}`)
+        }
+        const after = profilesOnDisk(dir).find((profile) => profile.name === OPERATOR) ?? null
+        if (JSON.stringify(after) !== JSON.stringify(before)) {
+          violations.push(`operator changed ${round} ${JSON.stringify(name)}`)
+        }
+        if (JSON.stringify(peopleOnDisk(dir)) !== JSON.stringify(people)) {
+          violations.push(`people changed ${round} ${JSON.stringify(name)}`)
+        }
+      }
+      await attack('before-local')
+      if (profilesOnDisk(dir).some((profile) => profile.name === OPERATOR)) {
+        violations.push(`operator exists before local path ${JSON.stringify(name)}`)
+      }
+      await flushOperator(id, 4, 3)
+      const written = profilesOnDisk(dir).find((profile) => profile.name === OPERATOR)
+      if (!written || written.samples !== 3) {
+        violations.push(`local path missed ${JSON.stringify(name)} samples=${written?.samples}`)
+      }
+      await attack('after-local')
+      const reinforced = profilesOnDisk(dir).find((profile) => profile.name === OPERATOR)
+      if (JSON.stringify(reinforced) !== JSON.stringify(written)) {
+        violations.push(`named path merged after local ${JSON.stringify(name)}`)
+      }
+      await flushOperator(id, 4, 3)
+      const again = profilesOnDisk(dir).find((profile) => profile.name === OPERATOR)
+      if (again?.samples !== 6) violations.push(`second local flush samples=${again?.samples} ${JSON.stringify(name)}`)
+    }
+    expect(violations).toEqual([])
+  })
 })
+
+function mulberry32(seed: number): () => number {
+  let state = seed >>> 0
+  return () => {
+    state = (state + 0x6d2b79f5) | 0
+    let t = Math.imul(state ^ (state >>> 15), 1 | state)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+function randomDisplayName(rng: () => number): string {
+  const alphabet = [
+    ...'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _-.',
+    '\u200b',
+    '\u200c',
+    '\u200d',
+    '\ufeff',
+    '\u00ad',
+    '\u043e',
+    '\u0430',
+    '\u0435',
+    '\u0440',
+    '\uff3f',
+    '\uff4f'
+  ]
+  const roll = rng()
+  if (roll < 0.2) return '__operator__'
+  if (roll < 0.35) return ` ${'__OPERATOR__'.slice(0, 4 + Math.floor(rng() * 8))} `
+  const len = 1 + Math.floor(rng() * 24)
+  let name = ''
+  for (let i = 0; i < len; i++) name += alphabet[Math.floor(rng() * alphabet.length)]
+  return name
+}
