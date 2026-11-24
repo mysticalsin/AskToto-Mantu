@@ -361,22 +361,18 @@ export function d1Store(db: D1DatabaseLike): OperatorStore {
       return false
     },
     async hitRate(deviceId, now, windowMs, max) {
-      const cur = await db
-        .prepare('SELECT window_start, count FROM rate_limits WHERE device_id = ?')
-        .bind(deviceId)
-        .first<{ window_start: number; count: number }>()
-      if (!cur || now - cur.window_start > windowMs) {
-        await db
-          .prepare(
-            'INSERT INTO rate_limits (device_id, window_start, count) VALUES (?, ?, 1) ON CONFLICT(device_id) DO UPDATE SET window_start = ?, count = 1'
-          )
-          .bind(deviceId, now, now)
-          .run()
-        return false
-      }
-      const next = cur.count + 1
-      await db.prepare('UPDATE rate_limits SET count = ? WHERE device_id = ?').bind(next, deviceId).run()
-      return next > max
+      // One statement. A read then a later write lets concurrent calls share one count.
+      const row = await db
+        .prepare(
+          `INSERT INTO rate_limits (device_id, window_start, count) VALUES (?, ?, 1)
+           ON CONFLICT(device_id) DO UPDATE SET
+             window_start = CASE WHEN excluded.window_start - rate_limits.window_start > ? THEN excluded.window_start ELSE rate_limits.window_start END,
+             count = CASE WHEN excluded.window_start - rate_limits.window_start > ? THEN 1 ELSE rate_limits.count + 1 END
+           RETURNING count`
+        )
+        .bind(deviceId, now, windowMs, windowMs)
+        .first<{ count: number }>()
+      return row == null || row.count > max
     },
     async upsertSeat(row) {
       const prev = await db
