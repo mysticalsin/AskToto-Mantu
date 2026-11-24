@@ -45,7 +45,7 @@ describe('Skip retains the display name as profileName', () => {
     expect(typeof mod.profileNameFromSettings).toBe('function')
     expect(typeof mod.skippedAuthSettingsPatch).toBe('function')
     const profileNameFromSettings = mod.profileNameFromSettings as (settings: {
-      profile?: { name?: string | null } | null
+      profile?: ({ name?: string | null } & Record<string, unknown>) | null
     }) => string | null
     const skippedAuthSettingsPatch = mod.skippedAuthSettingsPatch as <T extends { name: string }>(
       profile: T,
