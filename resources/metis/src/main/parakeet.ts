@@ -293,6 +293,16 @@ export async function parakeetModelReady(): Promise<boolean> {
   return parakeetModelMetadataReady()
 }
 
+let lastHostFault: string | null = null
+
+/**
+ * The last sherpa helper fault recorded by an explicit probe. Reading it never forks a helper.
+ * Idle status uses this so opening Audio cannot load the unpacked sherpa runtime.
+ */
+export function peekParakeetHostFault(): string | null {
+  return lastHostFault
+}
+
 /** Probe native addon availability in the helper without constructing model weights. */
 export async function parakeetAddonError(): Promise<string | null> {
   try {
@@ -301,9 +311,11 @@ export async function parakeetAddonError(): Promise<string | null> {
       assertCurrentOperation(revision)
       await requestHost({ type: 'probe' }, revision)
     })
+    lastHostFault = null
     return null
   } catch (error) {
-    return asError(error).message
+    lastHostFault = asError(error).message
+    return lastHostFault
   }
 }
 
