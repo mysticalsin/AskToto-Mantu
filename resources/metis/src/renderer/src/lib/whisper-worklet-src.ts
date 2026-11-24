@@ -27,6 +27,10 @@ const SAMPLE_RATE = 16000
 const MAX_SAMPLES = SAMPLE_RATE * 6   // hard cap per window (long monologue → forced cut)
 const PARTIAL_SAMPLES = ${FIRST_PARTIAL_SAMPLES} // first caption before the 6s cap (docs/asr/QUALITY.md)
 const EMIT_RMS = 0.005                // whole-window energy below this → drop (silence; ASR hallucinates on it)
+const CUT_SEARCH = Math.round(SAMPLE_RATE * 1.5) // at the cap, look for the quietest spot in this much trailing audio
+const CUT_WINDOW = SAMPLE_RATE / 10   // 100 ms analysis window for that search
+const CUT_HOP = SAMPLE_RATE / 100     // 10 ms step
+const MIN_TAIL = SAMPLE_RATE / 2      // a carried remainder shorter than 0.5 s is merged into the chunk instead
 const makeVad = ${makeVad.toString()}
 const isSpeechLikeWindow = ${isSpeechLikeWindow.toString()}
 const Pcm16kResampler = ${PCM_16K_RESAMPLER_SRC}
@@ -85,6 +89,29 @@ class WhisperWorklet extends AudioWorkletProcessor {
     const chunk = this.buf.slice(0, n)
     this.port.postMessage({ audio: chunk, sampleRate: SAMPLE_RATE, partial: false }, [chunk.buffer])
   }
+  // Hard cap reached: cut at the centre of the quietest 100 ms window in the last 1.5 s so a word is not
+  // split mid-frame, carry the rest into the next window, and merge a sub-0.5 s remainder into this chunk.
+  cutAtQuietest() {
+    const end = this.fill
+    let best = end
+    let bestSum = Infinity
+    let sum = 0
+    const first = end - CUT_SEARCH
+    for (let i = first; i < first + CUT_WINDOW; i++) sum += this.buf[i] * this.buf[i]
+    for (let start = first; start + CUT_WINDOW <= end; start += CUT_HOP) {
+      if (start > first) {
+        for (let i = start - CUT_HOP; i < start; i++) sum -= this.buf[i] * this.buf[i]
+        for (let i = start + CUT_WINDOW - CUT_HOP; i < start + CUT_WINDOW; i++) sum += this.buf[i] * this.buf[i]
+      }
+      if (sum <= bestSum + 1e-9) { bestSum = Math.min(sum, bestSum); best = start + CUT_WINDOW / 2 }
+    }
+    if (end - best < MIN_TAIL) best = end
+    const tail = this.buf.slice(best, end)
+    this.fill = best
+    this.emit()
+    this.buf.set(tail, 0)
+    this.fill = tail.length
+  }
   process(inputs) {
     if (this.sealed) return true
     const input = inputs[0]
@@ -105,7 +132,7 @@ class WhisperWorklet extends AudioWorkletProcessor {
       for (let i = 0; i < take; i++) this.buf[this.fill + i] = this.resampled[offset + i]
       this.fill += take
       offset += take
-      if (this.fill >= MAX_SAMPLES) this.emit() // hard cap → force-cut a long monologue
+      if (this.fill >= MAX_SAMPLES) this.cutAtQuietest() // hard cap → cut a long monologue at its quietest point
     }
 
     if (!this.partialSent && this.fill >= PARTIAL_SAMPLES) this.emitPartial()
