@@ -63,11 +63,11 @@ function fakeDisplay(hz: number) {
 }
 
 describe('orbFrameBudget', () => {
-  it('budgets only the resting orb: 60 fps engaged, 30 fps ambient', () => {
+  it('paints the resting orb at 60 fps only while engaged; ambient requests no frames', () => {
     expect(orbFrameBudget({ resting: true, engaged: true })).toBe(REST_ORB_FPS_ENGAGED)
     expect(orbFrameBudget({ resting: true, engaged: false })).toBe(REST_ORB_FPS_AMBIENT)
     expect(REST_ORB_FPS_ENGAGED).toBe(60)
-    expect(REST_ORB_FPS_AMBIENT).toBe(30)
+    expect(REST_ORB_FPS_AMBIENT).toBe(0)
   })
 
   it('never budgets a state that is animating for a reason (listening, working, searching, connecting)', () => {
@@ -103,6 +103,26 @@ describe('createFrameLoop', () => {
     display.run(1000)
     expect(paints.length).toBeGreaterThanOrEqual(119)
     expect(display.stats.timers).toBe(0)
+  })
+
+  it('a 0 fps budget does not ask for a frame or a timer', () => {
+    const display = fakeDisplay(120)
+    let paints = 0
+    const loop = createFrameLoop(
+      () => {
+        paints += 1
+      },
+      () => 0,
+      display.deps
+    )
+    loop.start()
+    display.run(1000)
+    expect(paints).toBe(0)
+    expect(display.stats.frameRequests).toBe(0)
+    expect(display.stats.timers).toBe(0)
+    expect(loop.running).toBe(true)
+    loop.stop()
+    expect(loop.running).toBe(false)
   })
 
   it('a 30 fps budget on a 120 Hz panel paints ~30 times a second and does not wake for skipped vsyncs', () => {

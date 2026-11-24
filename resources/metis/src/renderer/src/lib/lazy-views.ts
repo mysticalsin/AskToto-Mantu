@@ -8,6 +8,7 @@
  * synchronously (see preloadableLazy), so a view opened after its intent never shows a loading state.
  */
 import { lazy, useEffect, type ComponentType, type LazyExoticComponent } from 'react'
+import { afterFirstPaint } from './after-first-paint'
 
 // React.lazy's own constraint; each view's props stay typed through T.
 type AnyComponent = ComponentType<any>
@@ -130,9 +131,13 @@ export function useLazyViewWarmup(listening: boolean): void {
 }
 
 function idle(run: () => void, fallbackMs: number): void {
-  const ric = (window as unknown as { requestIdleCallback?: (cb: () => void) => number }).requestIdleCallback
-  if (ric) ric(run)
-  else setTimeout(run, fallbackMs)
+  // Answer/Copilot pull Markdown → shiki/core + oniguruma. Wait until the first frame has painted,
+  // then idle, so that parse does not land in the startup task.
+  afterFirstPaint(() => {
+    const ric = (window as unknown as { requestIdleCallback?: (cb: () => void) => number }).requestIdleCallback
+    if (ric) ric(run)
+    else setTimeout(run, fallbackMs)
+  })
 }
 
 const SURFACE_LABELS: Readonly<Record<string, string>> = {
