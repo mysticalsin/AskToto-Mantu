@@ -6,8 +6,8 @@
   max-height: 100%;
   overscroll-behavior: contain;
 }
-/* On short or zoomed onboarding windows, preserve every choice by compacting the preview and letting
-   this scene, rather than the whole exclusive stage, scroll. The Position picker must never be clipped. */
+/* On short or zoomed onboarding windows, preserve every chrome choice by compacting the preview and
+   letting this scene, rather than the whole exclusive stage, scroll. */
 @media (max-height: 720px) {
   .onboard-appearance {
     gap: 0.75rem;
@@ -25,15 +25,46 @@
     top: 6px;
   }
 }
-.onboard-appearance .overlay-chrome-grid {
+.onboard-appearance .onboard-chrome-choices {
   width: 100%;
 }
+.onboard-appearance .overlay-chrome-grid {
+  width: 100%;
+  margin-inline: auto;
+}
 .onboard-appearance .overlay-chrome-card {
+  align-items: center;
+  width: 100%;
   border-color: rgba(255, 255, 255, 0.16);
   background: rgba(255, 255, 255, 0.12);
+  text-align: center;
+  transition:
+    background 160ms ease,
+    border-color 160ms ease,
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.onboard-appearance .overlay-chrome-card__title,
+.onboard-appearance .overlay-chrome-card__desc {
+  width: 100%;
+  text-align: center;
+}
+/* The diagram's marks are absolute, so a centered flex card would shrink it to 0.
+   Stretch it so Hidden, Pill, and Bar each draw across the card. */
+.onboard-appearance .overlay-chrome-diagram {
+  align-self: stretch;
+  width: 100%;
 }
 .onboard-appearance .overlay-chrome-card:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.16);
+  transform: translateY(-1px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .onboard-appearance .overlay-chrome-card {
+    transition: none;
+  }
+  .onboard-appearance .overlay-chrome-card:hover:not(:disabled) {
+    transform: none;
+  }
 }
 .onboard-appearance .overlay-chrome-card--selected {
   border-color: rgba(244, 244, 245, 0.55);

@@ -95,7 +95,7 @@ describe('fresh onboarding baseline report', () => {
     failed.outcome = 'FAIL'
     failed.failure = 'action-timeout'
     failed.assertions = failed.assertions.map((row) =>
-      row.id === 'right-edge-persisted' ? { ...row, status: 'FAIL' } : row
+      row.id === 'top-placement-fixed' ? { ...row, status: 'FAIL' } : row
     )
 
     expect(reportProblems(failed)).toEqual([])
@@ -530,7 +530,7 @@ describe('fresh onboarding baseline flow', () => {
     }
   })
 
-  it('uses only the explicit hero, problem, reveal, and placement route before Setup', async () => {
+  it('uses only the explicit hero, problem, reveal, and top chrome route before Setup', async () => {
     const actions: string[] = []
     const marked: Array<[string, string]> = []
     let appearanceVisible = true
@@ -568,18 +568,17 @@ describe('fresh onboarding baseline flow', () => {
       return item
     }
     const stage = locator('stage', true)
-    const position = locator('position')
     const appearance = locator('appearance', true)
-    const rightEdge = { click: async () => actions.push('click:right-edge') }
     const radios = {
-      evaluateAll: async () => 0,
-      nth: () => rightEdge
+      evaluateAll: async () => {
+        actions.push('read:chrome-options')
+        return ['Hidden Default', 'Pill A small pill stays at the top. Hover opens it.', 'Bar The bar stays on screen.']
+      }
     }
     const win = {
       locator: (selector: string) => {
         if (selector === '.onboard-stage') return stage
         if (selector === 'button[role="radio"]') return radios
-        if (selector === '[data-onboard-appearance-step="position"]') return position
         if (selector === '[data-onboard-appearance-step="appearance"]') return appearance
         throw new Error(`unexpected selector ${selector}`)
       },
@@ -589,7 +588,7 @@ describe('fresh onboarding baseline flow', () => {
           return {
             count: async () => {
               actions.push('count:bar')
-              return 0
+              return 1
             }
           }
         }
@@ -616,17 +615,15 @@ describe('fresh onboarding baseline flow', () => {
     expect(actions.filter((action) => action.startsWith('click:'))).toEqual([
       'click:Next',
       'click:Continue',
-      'click:Set me up',
-      'click:right-edge',
-      'click:Continue to appearance'
+      'click:Set me up'
     ])
     expect(marked).toEqual([
       ['opaque-full-display', 'PASS'],
       ['native-display-bounds', 'PASS'],
-      ['right-edge-visible', 'PASS'],
-      ['right-edge-persisted', 'PASS'],
-      ['bar-absent', 'PASS'],
-      ['placement-to-appearance', 'PASS'],
+      ['chrome-options-visible', 'PASS'],
+      ['top-placement-fixed', 'PASS'],
+      ['bar-present', 'PASS'],
+      ['chrome-screen-settled', 'PASS'],
       ['pre-setup-boundary', 'PASS']
     ])
     expect(actions.indexOf('count:bar')).toBeGreaterThan(actions.indexOf('wait:appearance'))
@@ -660,8 +657,10 @@ describe('fresh onboarding baseline import safety', () => {
     expect(flow).toContain("name: 'Next', exact: true")
     expect(flow).toContain("name: 'Continue', exact: true")
     expect(flow).toContain("name: 'Set me up', exact: true")
-    expect(flow).toContain('[data-onboard-appearance-step="position"]')
+    expect(flow).not.toContain('[data-onboard-appearance-step="position"]')
     expect(flow).toContain('[data-onboard-appearance-step="appearance"]')
+    expect(flow).toContain('chrome-options-visible')
+    expect(flow).not.toContain('right-edge-visible')
     expect(flow).toContain('const stillAtAppearanceBeforeSetup')
     expect(flow).toContain('settings.onboardingDone === false')
     expect(flow).not.toContain('screenshot(')

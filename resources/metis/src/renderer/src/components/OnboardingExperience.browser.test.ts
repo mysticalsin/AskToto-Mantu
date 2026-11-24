@@ -166,7 +166,7 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
         }
         await page.getByRole('button', { name: 'Next', exact: true }).click()
         await page
-          .getByRole('heading', { name: 'Where should Métis sit?' })
+          .getByRole('heading', { name: 'How should Métis look?' })
           .waitFor({ state: 'visible', timeout: 5_000 })
       } finally {
         await page.close()
@@ -272,7 +272,7 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
       })
 
       for (let i = 0; i < 4; i++) await page.getByRole('button', { name: 'Next', exact: true }).click()
-      await page.getByRole('heading', { name: 'Where should Métis sit?' }).waitFor({ state: 'visible', timeout: 5_000 })
+      await page.getByRole('heading', { name: 'How should Métis look?' }).waitFor({ state: 'visible', timeout: 5_000 })
     } finally {
       await page.close()
     }
