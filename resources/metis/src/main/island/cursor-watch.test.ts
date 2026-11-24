@@ -425,6 +425,68 @@ describe('right-edge reveal band (owner report: right-edge Hide never revealed f
     expect(RIGHT_EDGE_UNHOVERED_REVEAL_GRACE_MS).toBeGreaterThan(OVERLAY_LEAVE_PARK_MS)
   })
 
+  it('keeps a still pointer off the geometry tick unless the full-tick budget or a reveal dwell is open', async () => {
+    const mod = await import('./cursor-watch')
+    const schedule = mod.cursorWatchSchedule as
+      | ((input: {
+          cursor: { x: number; y: number }
+          previous: { x: number; y: number } | null
+          now: number
+          lastGeometryAt: number
+          dwellArmed: boolean
+        }) => { geometry: boolean; delayMs: number })
+      | undefined
+    expect(typeof schedule).toBe('function')
+    const fullTickMs = mod.CURSOR_WATCH_FULL_TICK_MS as number
+    expect(fullTickMs).toBeGreaterThanOrEqual(400)
+    expect(fullTickMs).toBeLessThanOrEqual(1_000)
+    const point = { x: 10, y: 10 }
+    const still = schedule!({
+      cursor: point,
+      previous: point,
+      now: 1_000,
+      lastGeometryAt: 1_000 - fullTickMs + 1,
+      dwellArmed: false
+    })
+    expect(still).toEqual({ geometry: false, delayMs: CURSOR_WATCH_INTERVAL_MS })
+    expect(
+      schedule!({
+        cursor: { x: point.x + 1, y: point.y },
+        previous: point,
+        now: 1_000,
+        lastGeometryAt: 990,
+        dwellArmed: false
+      }).geometry
+    ).toBe(true)
+    expect(
+      schedule!({
+        cursor: point,
+        previous: point,
+        now: 1_000,
+        lastGeometryAt: 1_000 - fullTickMs,
+        dwellArmed: false
+      }).geometry
+    ).toBe(true)
+    expect(
+      schedule!({
+        cursor: point,
+        previous: point,
+        now: 1_000,
+        lastGeometryAt: 990,
+        dwellArmed: true
+      }).geometry
+    ).toBe(true)
+    expect(
+      schedule!({
+        cursor: point,
+        previous: null,
+        now: 1_000,
+        lastGeometryAt: 990,
+        dwellArmed: false
+      }).geometry
+    ).toBe(true)
+  })
+
   it('OD-23: the top-center notch zone dwells 250 ms; the right-edge band keeps its 150 ms dwell', () => {
     expect(TOP_CENTER_REVEAL_DWELL_MS).toBe(250)
     expect(cursorRevealDwellMs('top-center')).toBe(TOP_CENTER_REVEAL_DWELL_MS)

@@ -123,6 +123,34 @@ function operatorPolicy(localSpeechPack: ModelPolicyDocument['localSpeechPack'])
 describe('store', () => {
   let userData: string
 
+  it('a settings mtime lease hides an external write and setSettings stays live', async () => {
+    writeFileSync(join(userData, 'settings.json'), JSON.stringify({ temperature: 0.1 }), 'utf8')
+    resetSettingsCacheForTests()
+    expect(getSettings().temperature).toBe(0.1)
+    const store = (await import('./store')) as {
+      leaseSettingsMtimes?: (ttlMs: number) => void
+      releaseSettingsMtimeLease?: () => void
+    }
+    expect(typeof store.leaseSettingsMtimes).toBe('function')
+    expect(typeof store.releaseSettingsMtimeLease).toBe('function')
+    store.leaseSettingsMtimes!(60_000)
+    expect(getSettings().temperature).toBe(0.1)
+    writeFileSync(join(userData, 'settings.json'), JSON.stringify({ temperature: 0.8 }), 'utf8')
+    expect(getSettings().temperature).toBe(0.1)
+    setSettings({ temperature: 0.2 })
+    expect(getSettings().temperature).toBe(0.2)
+    store.releaseSettingsMtimeLease!()
+    expect(getSettings().temperature).toBe(0.2)
+    writeFileSync(join(userData, 'settings.json'), JSON.stringify({ onboardingDone: true, temperature: 0.2 }), 'utf8')
+    resetSettingsCacheForTests()
+    store.leaseSettingsMtimes!(60_000)
+    getSettings()
+    writeFileSync(join(userData, 'settings.json'), JSON.stringify({ onboardingDone: false, temperature: 0.2 }), 'utf8')
+    expect(getSettings().onboardingDone).toBe(true)
+    store.releaseSettingsMtimeLease!()
+    expect(getSettings().onboardingDone).toBe(false)
+  })
+
   it('publishes actual settings cache hits and closes an unreadable profile observation', () => {
     writeFileSync(join(userData, 'settings.json'), JSON.stringify({ onboardingDone: true }), 'utf8')
     const observed = vi.fn()
