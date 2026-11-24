@@ -48,6 +48,26 @@ export function overlayWatchNeedsRestore(input: {
 
 /** Poll while hide/island is resting. 16–32ms — one frame-ish, no Accessibility tap. */
 export const CURSOR_WATCH_INTERVAL_MS = 24
+/**
+ * A pointer that has not moved skips getBounds / getSettings geometry until this budget, or until a
+ * reveal dwell is already measuring. The poll itself stays at CURSOR_WATCH_INTERVAL_MS so the next
+ * real move is still one frame away. This is the mid-session idle path, not the cold-start snapshot.
+ */
+export const CURSOR_WATCH_FULL_TICK_MS = 500
+/** One settings stat snapshot is enough for a burst of geometry ticks. In-process writes still invalidate. */
+export const CURSOR_WATCH_SETTINGS_TTL_MS = 500
+
+export function cursorWatchSchedule(input: {
+  cursor: { x: number; y: number }
+  previous: { x: number; y: number } | null
+  now: number
+  lastGeometryAt: number
+  dwellArmed: boolean
+}): { geometry: boolean; delayMs: number } {
+  const moved = input.previous === null || input.previous.x !== input.cursor.x || input.previous.y !== input.cursor.y
+  const stale = input.now - input.lastGeometryAt >= CURSOR_WATCH_FULL_TICK_MS
+  return { geometry: moved || stale || input.dwellArmed, delayMs: CURSOR_WATCH_INTERVAL_MS }
+}
 /** Same 150ms intentional-hover threshold as the renderer peek. Native polling must dwell too. Right-edge band. */
 export const CURSOR_REVEAL_DWELL_MS = RE_REVEAL_DWELL_MS
 /** OD-23: the top-center notch zone sits under the menu bar the pointer crosses all day, so it needs a
