@@ -1,8 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
   canMarkOnboardingDone,
-  canSkipOnboarding,
-  SKIPPABLE_SCENES,
   sceneAfterAppearance,
   sceneAfterInterview,
   sceneAfterLicense,
@@ -82,17 +80,6 @@ describe('G56 role interview and skip (D-27)', () => {
     expect(sceneAfterInterview(true)).toBe('license')
     expect(sceneAfterInterview(false)).toBe('ready')
     expect(sceneAfterInterview(null)).toBe('ready')
-  })
-
-  it('skip is offered only after the permissions step, and only with consent', () => {
-    for (const scene of ['hero', 'problem', 'reveal', 'appearance', 'setup', 'ready'] as const) {
-      expect(canSkipOnboarding({ scene, consent: true })).toBe(false)
-    }
-    for (const scene of ['personalize', 'interview', 'license'] as const) {
-      expect(canSkipOnboarding({ scene, consent: false })).toBe(false)
-      expect(canSkipOnboarding({ scene, consent: true, operatorName: 'Ada' })).toBe(true)
-    }
-    expect(SKIPPABLE_SCENES).toEqual(['personalize', 'interview', 'license'])
   })
 
   it('the interview never marks onboarding done; only Ready does', () => {

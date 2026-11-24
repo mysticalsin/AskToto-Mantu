@@ -7,8 +7,7 @@
  *
  * Appearance (Hidden, Pill, or Bar, always at the top) sits right after the demo, then Your setup, then
  * personalize. License stays optional and OFF by default. Ready is the only finish.
- * There is no skip scene. Skip setup (D-27, G56) is a control, not a scene: it is offered only after
- * the permissions step and only with consent, and it runs the same cleanup and durable save as Ready.
+ * There is no skip scene and no Skip control anywhere (owner decision 2026-11-24): Ready is the only finish.
  */
 
 export type OnboardingScene =
@@ -78,27 +77,11 @@ export function sceneAfterInterview(licenseGateEnabled: boolean | null | undefin
   return licenseGateEnabled ? 'license' : 'ready'
 }
 
-/** Scenes that may show Skip setup: everything after the permissions step, before Ready. */
-export const SKIPPABLE_SCENES: readonly OnboardingScene[] = ['personalize', 'interview', 'license']
-
 const OPERATOR_NAME_SCENES: ReadonlySet<string> = new Set(['personalize', 'interview', 'license', 'ready'])
 
-/** The typed-name field stays on screen from personalize through Ready, including the skippable scenes. */
+/** The typed-name field stays on screen from personalize through Ready, through Ready. */
 export function showsOperatorNameField(scene: string): boolean {
   return OPERATOR_NAME_SCENES.has(scene)
-}
-
-/** Skip needs consent and a typed name: recordingConsent has no runtime gate, so skip must never persist without either. */
-export function canSkipOnboarding(input: {
-  scene: OnboardingScene | string
-  consent: boolean
-  operatorName?: string | null
-}): boolean {
-  return (
-    input.consent &&
-    operatorNameIsTyped(input.operatorName) &&
-    (SKIPPABLE_SCENES as readonly string[]).includes(input.scene)
-  )
 }
 
 /** license's Continue lands on Ready. */

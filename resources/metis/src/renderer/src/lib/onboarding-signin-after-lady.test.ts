@@ -50,8 +50,11 @@ describe('Skip is gone from Sign-to-Metis', () => {
     )
   })
 
-  it('leaves the later tour Skip setup control alone', () => {
+  it('first-run onboarding has no Skip anywhere (owner decision 2026-11-24, supersedes D-27/G56)', () => {
     const experience = src('components/OnboardingExperience.tsx')
-    expect(experience).toMatch(/canSkipOnboarding\(\{ scene, consent, operatorName \}\) && <OnboardingSkip/)
+    expect(experience).not.toMatch(/OnboardingSkip/)
+    expect(experience).not.toMatch(/Skip setup/)
+    expect(experience).not.toMatch(/canSkipOnboarding/)
+    expect(experience).not.toMatch(/onboarding-skip/)
   })
 })
