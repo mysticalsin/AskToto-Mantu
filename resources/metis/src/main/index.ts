@@ -105,6 +105,8 @@ import {
 } from '@shared/ipc'
 import {
   getSettings,
+  leaseSettingsMtimes,
+  releaseSettingsMtimeLease,
   setSettings,
   getLockedKeys,
   getAllowedProviders,
@@ -256,9 +258,11 @@ import type { RightEdgeSurfaceState } from '@shared/right-edge-state'
 import { registerRightEdgeIpc } from './ipc/right-edge-ipc'
 import {
   CURSOR_WATCH_INTERVAL_MS,
+  CURSOR_WATCH_SETTINGS_TTL_MS,
   OVERLAY_LEAVE_PARK_MS,
   RIGHT_EDGE_UNHOVERED_REVEAL_GRACE_MS,
   cursorRevealDwellMs,
+  cursorWatchSchedule,
   decideCursorWatch,
   overlayWatchStep,
   pointInRect,
@@ -788,7 +792,7 @@ import {
   ensureParakeetModel,
   parakeetTranscribe,
   parakeetRelease,
-  parakeetAddonError,
+  peekParakeetHostFault,
   killParakeetHostForQuit
 } from './parakeet'
 import { createListeningStateHandler } from './listening-state-ipc'
@@ -1331,7 +1335,9 @@ let isMinimized = false
 let islandResting = false
 // Settings is a full surface, not Hide 8×2 / Island peek. Cursor watch and park must not crush it.
 let settingsSurfaceOpen = false
-let overlayCursorWatchTimer: ReturnType<typeof setInterval> | null = null
+let overlayCursorWatchTimer: ReturnType<typeof setTimeout> | null = null
+let overlayCursorWatchLastPoint: { x: number; y: number } | null = null
+let overlayCursorWatchLastGeometryAt = 0
 let overlayCursorWatchEnteredAt: number | null = null
 let overlayCursorWatchHovering = false
 let overlayCursorWatchHeldCursor: { x: number; y: number } | null = null // latched pointer on the last tick that kept the bar open
@@ -3737,20 +3743,69 @@ function overlayCursorWatchWanted(): boolean {
 
 function stopOverlayCursorWatch(): void {
   if (overlayCursorWatchTimer) {
-    clearInterval(overlayCursorWatchTimer)
+    clearTimeout(overlayCursorWatchTimer)
     overlayCursorWatchTimer = null
   }
   overlayCursorWatchHovering = false
   overlayCursorWatchHeldCursor = null
   overlayCursorWatchEnteredAt = null
+  overlayCursorWatchLastPoint = null
+  overlayCursorWatchLastGeometryAt = 0
+  releaseSettingsMtimeLease()
   cancelOverlayLeavePark()
+}
+
+/** One cursor sample. A still pointer returns the next delay without getBounds or getSettings. */
+function sampleOverlayCursorWatch(): number | null {
+  if (!win || win.isDestroyed()) {
+    stopOverlayCursorWatch()
+    return null
+  }
+  let cursor: { x: number; y: number }
+  try {
+    cursor = screen.getCursorScreenPoint()
+  } catch {
+    return CURSOR_WATCH_INTERVAL_MS
+  }
+  const now = performance.now()
+  const schedule = cursorWatchSchedule({
+    cursor,
+    previous: overlayCursorWatchLastPoint,
+    now,
+    lastGeometryAt: overlayCursorWatchLastGeometryAt,
+    dwellArmed: overlayCursorWatchEnteredAt !== null
+  })
+  overlayCursorWatchLastPoint = cursor
+  if (!schedule.geometry) return schedule.delayMs
+  overlayCursorWatchLastGeometryAt = now
+  // The geometry tick calls getSettings several times. One stat snapshot covers the burst.
+  leaseSettingsMtimes(CURSOR_WATCH_SETTINGS_TTL_MS)
+  try {
+    tickOverlayCursorWatch()
+  } catch {
+    /* one bad sample must not retire the watch */
+  }
+  // tick stops the watch itself when hover is no longer wanted. Stop again if that raced.
+  if (!win || win.isDestroyed() || !overlayCursorWatchWanted()) {
+    stopOverlayCursorWatch()
+    return null
+  }
+  return schedule.delayMs
+}
+
+function armOverlayCursorWatch(delayMs: number): void {
+  overlayCursorWatchTimer = setTimeout(() => {
+    overlayCursorWatchTimer = null
+    const next = sampleOverlayCursorWatch()
+    if (next !== null) armOverlayCursorWatch(next)
+  }, delayMs)
+  overlayCursorWatchTimer.unref?.()
 }
 
 function startOverlayCursorWatch(): void {
   stopOverlayCursorWatch()
   if (!overlayCursorWatchWanted() || !win || win.isDestroyed()) return
-  overlayCursorWatchTimer = setInterval(() => tickOverlayCursorWatch(), CURSOR_WATCH_INTERVAL_MS)
-  overlayCursorWatchTimer.unref?.()
+  armOverlayCursorWatch(CURSOR_WATCH_INTERVAL_MS)
 }
 
 function tickOverlayCursorWatch(): void {
@@ -7037,7 +7092,7 @@ function registerIpc(): void {
     assertMainWindow,
     requireAuth,
     modelReady: parakeetModelReady,
-    addonError: parakeetAddonError,
+    addonError: () => peekParakeetHostFault(),
     ensureModel: ensureParakeetModel,
     publishProgress: (progress) => win?.webContents.send(IPC.parakeetProgress, progress)
   })
