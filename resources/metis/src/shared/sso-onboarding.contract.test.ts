@@ -108,7 +108,9 @@ describe('Skip on exclusive SSO', () => {
       'src/renderer/src/features/settings/M365ConnectSection.tsx'
     ]) {
       const text = src(rel)
-      expect(text, rel).toContain("microsoftAuth === 'skipped'")
+      const gatesSkip =
+        text.includes("microsoftAuth === 'skipped'") || text.includes('accountSurfaceForMicrosoftAuth(')
+      expect(gatesSkip, rel).toBe(true)
       expect(text, rel).toContain('SIGN_IN_TO_ENABLE')
     }
     const index = src('src/main/index.ts')

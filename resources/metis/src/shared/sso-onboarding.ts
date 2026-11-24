@@ -4,6 +4,20 @@ export const SIGN_IN_TO_ENABLE = 'Sign in to enable'
 
 export type MicrosoftAuth = 'signedOut' | 'skipped' | 'signedIn'
 
+/** After Skip, account surfaces explain the gap and do not start a Microsoft connection. */
+export interface SkippedAccountSurface {
+  label: typeof SIGN_IN_TO_ENABLE
+  offerConnect: false
+  callM365Connect: false
+}
+
+export function accountSurfaceForMicrosoftAuth(
+  microsoftAuth: string | undefined
+): SkippedAccountSurface | null {
+  if (microsoftAuth !== 'skipped') return null
+  return { label: SIGN_IN_TO_ENABLE, offerConnect: false, callM365Connect: false }
+}
+
 export interface SignInWallFacts {
   configured?: boolean
   enforced?: boolean
@@ -47,15 +61,39 @@ export interface ExclusiveMainWindowFacts {
 
 export type ExclusiveMainWindowBind = 'keep' | 'adopt'
 
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1'])
+
+/**
+ * The exclusive stage is this app's own renderer document.
+ * `exclusiveOnboarding=1` on any other top-frame URL is not that window.
+ */
+export function isExclusiveOnboardingRendererUrl(senderUrl: string): boolean {
+  let url: URL
+  try {
+    url = new URL(senderUrl)
+  } catch {
+    return false
+  }
+  if (url.searchParams.get('exclusiveOnboarding') !== '1') return false
+  const path = url.pathname
+  if (url.protocol === 'file:') return path.endsWith('/renderer/index.html')
+  const host = url.hostname.replace(/^\[|\]$/g, '')
+  if ((url.protocol === 'http:' || url.protocol === 'https:') && LOOPBACK_HOSTS.has(host)) {
+    return path === '/' || path === '/index.html' || path.endsWith('/renderer/index.html')
+  }
+  return false
+}
+
 /**
  * The fullscreen exclusive onboarding window is the main window.
  * A later overlay or a stale `win` must not keep denying its IPC.
+ * An unfinished tour does not make every top frame that copies the query string into the main window.
  */
 export function bindExclusiveMainWindow(input: ExclusiveMainWindowFacts): ExclusiveMainWindowBind {
   const exclusive =
     input.exclusiveLive &&
     input.topFrame &&
-    input.senderUrl.includes('exclusiveOnboarding=1') &&
+    isExclusiveOnboardingRendererUrl(input.senderUrl) &&
     input.hostWindowId !== null
   const already =
     exclusive && input.registeredWindowId === input.hostWindowId && input.registeredContentsId === input.senderContentsId
