@@ -43,9 +43,10 @@ describe('Mac-show tour stay-visible + quieter bar land', () => {
     expect(css).toMatch(/\.fade-up \{\s*animation: fade-up 180ms[^;]*forwards/)
   })
 
-  it('demo Next and Set me up stay mounted after beats', () => {
+  it('demo Next and Replay the step stay mounted on every part', () => {
     expect(demo).toMatch(/>\s*Next\s*</)
-    expect(demo).toMatch(/>\s*Set me up\s*</)
+    expect(demo).toMatch(/>\s*Replay the step\s*</)
+    expect(demo).not.toMatch(/>\s*Set me up\s*</)
     expect(demo).not.toMatch(/\{hasNext && \(/)
     expect(demo).toMatch(/demoNextLeavesTour\(beat\)/)
     expect(demo).toMatch(/onContinue\(\)/)
