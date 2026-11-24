@@ -46,7 +46,11 @@ export interface PackageRuntimeContractOptions {
 const PROFILE_FILE = 'speech-pack-profile.json'
 const INVENTORY_FILE = 'package-inventory.json'
 const MAX_INVENTORY_BYTES = 2 * 1024 * 1024
-const MAX_INVENTORY_FILES = 4096
+// A current lean package lists 4835 core files. 4096 marked every one of those inventories
+// inventory-invalid even when the file bytes, identity, app version, and Electron version matched.
+// 8192 covers that package and some growth, and it still refuses an unbounded list. The 2 MiB
+// read bound remains the size limit.
+const MAX_INVENTORY_FILES = 8192
 const HASH = /^[0-9a-f]{64}$/
 const SOURCE_COMMIT = /^[0-9a-f]{40}$/
 const SAFE_RESOURCE_PATH = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/

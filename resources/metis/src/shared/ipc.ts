@@ -1092,6 +1092,8 @@ export const BaseSettingsSchema = z.object({
   autoSaveTranscripts: z.boolean().default(false),
   launchAtLogin: z.boolean().default(false),
   onboardingDone: z.boolean().default(false),
+  /** Exclusive sign-in: signedOut until Microsoft succeeds, skipped only for a seat already stored that way, signedIn after SSO. */
+  microsoftAuth: z.enum(['signedOut', 'skipped', 'signedIn']).default('signedOut'),
   // When onboarding finished (ms). Anchors the 10-minute "Add your API key" nudge so it expires on a
   // wall clock instead of nagging forever, and survives relaunch (a per-session timer would reset it). 0
   // = never finished (or a legacy profile that predates this field; the app backfills it once on load).
@@ -1534,7 +1536,12 @@ export const PublicSettingsSchema = BaseSettingsSchema.extend({
    *  request time, so the UI can't offer a provider that every ask would then reject. */
   allowedProviders: z.array(z.string()).nullable().default(null),
   modelPolicyCapabilities: z.record(z.string(), z.object({ provider: z.string(), model: z.string() })).default({}),
-  localSpeechPack: z.enum(['required', 'offered', 'blocked']).default('offered')
+  localSpeechPack: z.enum(['required', 'offered', 'blocked']).default('offered'),
+  /**
+   * Display name `toto.getSettings()` returns as `profileName`. Derived from `profile.name`
+   * when the snapshot is built. Empty stays null. Not a stored settings key.
+   */
+  profileName: z.string().nullable().default(null)
 })
 export type PublicSettings = z.infer<typeof PublicSettingsSchema>
 
@@ -1559,6 +1566,7 @@ export type SettingsPatch = Partial<
     | 'loginItemOpenAtLogin'
     | 'lastFailover'
     | 'localSpeechPack'
+    | 'profileName'
   >
 >
 
@@ -1625,6 +1633,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autoSaveTranscripts: false,
   launchAtLogin: false,
   onboardingDone: false,
+  microsoftAuth: 'signedOut',
   onboardingDoneAt: 0,
   recordingConsent: false,
   playListenChime: true,

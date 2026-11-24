@@ -104,6 +104,12 @@ import {
   type RendererCrashContext
 } from '@shared/ipc'
 import {
+  bindExclusiveMainWindow,
+  profileNameFromSettings,
+  SIGN_IN_TO_ENABLE,
+  skippedSeatOnboardingCompletionPatch
+} from '@shared/sso-onboarding'
+import {
   getSettings,
   setSettings,
   getLockedKeys,
@@ -1602,12 +1608,55 @@ function noteIpcDenied(reason: 'no_window' | 'sender' | 'frame'): void {
 
 /** Security: every privileged IPC handler must come from the main window's top frame.
  *  Compromised subframes, devtools, or unexpected webContents are rejected here. */
+/** The exclusive onboarding window is the main window, even if `win` still points at another overlay. */
+function rebindExclusiveMainWindow(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent): void {
+  let senderUrl = ''
+  let senderContentsId = -1
+  try {
+    senderUrl = event.sender.getURL()
+    senderContentsId = event.sender.id
+  } catch {
+    return
+  }
+  const frame = event.senderFrame
+  const host = BrowserWindow.fromWebContents(event.sender)
+  const hostOk = !!host && !host.isDestroyed()
+  let registeredWindowId: number | null = null
+  let registeredContentsId: number | null = null
+  if (win && !win.isDestroyed()) {
+    registeredWindowId = win.id
+    try {
+      registeredContentsId = win.webContents.id
+    } catch {
+      registeredContentsId = null
+    }
+  }
+  const decision = bindExclusiveMainWindow({
+    exclusiveLive: onboardingExclusiveLive(),
+    senderUrl,
+    topFrame: !!frame && frame.parent === null,
+    senderContentsId,
+    hostWindowId: hostOk ? host.id : null,
+    registeredWindowId,
+    registeredContentsId
+  })
+  if (decision === 'adopt' && hostOk) win = host
+}
+
 function assertMainWindow(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent): void {
+  rebindExclusiveMainWindow(event)
   if (!win || win.isDestroyed()) {
     noteIpcDenied('no_window')
     throw new Error('Main window not available')
   }
-  if (event.sender !== win.webContents) {
+  let contents: Electron.WebContents
+  try {
+    contents = win.webContents
+  } catch {
+    noteIpcDenied('no_window')
+    throw new Error('Main window not available')
+  }
+  if (event.sender !== contents && event.sender.id !== contents.id) {
     noteIpcDenied('sender')
     throw new Error('IPC denied: sender is not the main window')
   }
@@ -1621,11 +1670,19 @@ function assertMainWindow(event: Electron.IpcMainInvokeEvent | Electron.IpcMainE
 // Non-throwing twin of assertMainWindow for ipcMain.on listeners. Electron does not route a synchronous
 // throw from a one-way listener back to its renderer; it becomes a main-process uncaught exception.
 function isMainWindowSender(event: Electron.IpcMainEvent): boolean {
+  rebindExclusiveMainWindow(event)
   if (!win || win.isDestroyed()) {
     noteIpcDenied('no_window')
     return false
   }
-  if (event.sender !== win.webContents) {
+  let contents: Electron.WebContents
+  try {
+    contents = win.webContents
+  } catch {
+    noteIpcDenied('no_window')
+    return false
+  }
+  if (event.sender !== contents && event.sender.id !== contents.id) {
     noteIpcDenied('sender')
     return false
   }
@@ -2445,6 +2502,8 @@ function publicSettings(): PublicSettings {
   const localFallbackReady = localReady && s.localLlm.fallback
   return {
     ...redactCredentialSettings(s), // every secret in the inventory is blanked; presence flags follow below
+    // Wave-8 reads profileName. The stored display name is profile.name; blank stays null.
+    profileName: profileNameFromSettings(s),
     operatorConfigured: operatorManaged(s),
     operatorReporting: operatorReportingSnapshot().status,
     operatorLegacyCredentialConfigured: !!s.operatorIngestSecret.trim(),
@@ -5540,9 +5599,11 @@ function registerIpc(): void {
     // business reading — the resume/job-description/notes profile fields and any imported per-mode
     // reference documents (contextDocs), which can contain arbitrary pasted personal/meeting content.
     if (!requireAuth()) {
+      const profile = { ...s.profile, resume: '', jobDescription: '', notes: '' }
       return {
         ...s,
-        profile: { ...s.profile, resume: '', jobDescription: '', notes: '' },
+        profile,
+        profileName: profileNameFromSettings({ profile }),
         contextDocs: {}
       }
     }
@@ -5689,7 +5750,14 @@ function registerIpc(): void {
     // caller (DevTools/compromised renderer) when auth is enforced. Return the current (unchanged)
     // settings so the shape matches the normal success return exactly; nothing is persisted.
     //
-    // MQA-066: with ONE exception, and only the exact one that makes the wall escapable. When enforcement
+    // Two narrow exceptions, both decided in main. Neither one signs the seat in.
+    //
+    // A seat already stored as microsoftAuth=skipped has no Microsoft session, so requireAuth()
+    // stays false. Dropping the Ready finish write leaves onboardingDone false and the renderer reports
+    // that setup was not saved. Only those finish keys are copied. microsoftAuth, profile, and every
+    // other field stay refused. The ship Sign-to-Metis screen has no Skip control that creates this state.
+    //
+    // MQA-066: the other exception is the one that makes the wall escapable. When enforcement
     // is on but nothing supplies a tenant, the wall's own message tells the user to enter the Entra IDs in
     // Settings → Calendar — and this line is what made typing them there silently not persist, leaving
     // the machine unusable with no in-app recovery. ssoBootstrapAllowed() re-checks every gate (no session,
@@ -5698,6 +5766,12 @@ function registerIpc(): void {
     // along. env / machine-wide managed-config still outrank these in readConfig(), so an org deployment
     // cannot be loosened through this — it can only fill a vacuum.
     if (!requireAuth()) {
+      const completion = skippedSeatOnboardingCompletionPatch(getSettings().microsoftAuth, patch)
+      if (completion.ok) {
+        setSettings(completion.patch)
+        auditLog('settings.changed', { keys: Object.keys(completion.patch), reason: 'skipped_onboarding_completion' })
+        return publicSettings()
+      }
       if (!ssoBootstrapAllowed()) return publicSettings()
       const bootstrap: Partial<Record<'azureClientId' | 'azureTenantId' | 'azureAllowedDomain', string>> = {}
       for (const k of ['azureClientId', 'azureTenantId', 'azureAllowedDomain'] as const) {
@@ -6901,6 +6975,7 @@ function registerIpc(): void {
   ipcMain.handle(IPC.authSignIn, async (e) => {
     assertMainWindow(e)
     const status = await authSignIn()
+    if (status.ok && status.configured !== false) setSettings({ microsoftAuth: 'signedIn' })
     if (status.ok && status.configured) await credentialLifecycle.onSignedIn(enrollmentOnSignedIn) // account-switch check first
     // MQA-236: no prewarmCapture() here anymore — it takes a REAL frame, and signing in is not screen
     // intent. The warm rides hovering the Capture button (Bar.tsx), the moment intent is signalled.
@@ -6914,6 +6989,7 @@ function registerIpc(): void {
     hardStopInputSession('sign-out')
     speechDesktop?.invalidate('auth-signout')
     authSignOut()
+    setSettings({ microsoftAuth: 'signedOut' })
     await importJobs?.cancelAll()
   })
   // --- Calendar ---
@@ -6937,6 +7013,7 @@ function registerIpc(): void {
   })
   ipcMain.handle(IPC.outlookWriteStatus, async (e) => {
     assertMainWindow(e)
+    if (getSettings().microsoftAuth === 'skipped') return { signedIn: false, canDraft: false, canEvent: false }
     if (!requireAuth()) return { signedIn: false, canDraft: false, canEvent: false }
     return outlookWriteStatus()
   })
@@ -6967,6 +7044,7 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.calendarToday, async (e, tz: unknown) => {
     assertMainWindow(e)
+    if (getSettings().microsoftAuth === 'skipped') return { ok: false, error: SIGN_IN_TO_ENABLE }
     if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
     if (denyIfLimited('graph-calendar')) return { ok: false, error: RATE_LIMIT_USER_MESSAGE }
     return calendarToday(typeof tz === 'string' ? tz : 'UTC')
