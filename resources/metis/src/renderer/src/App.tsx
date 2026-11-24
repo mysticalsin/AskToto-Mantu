@@ -113,7 +113,6 @@ import { type RetiringMeeting, retiringMeeting } from './lib/retiring-meeting'
 import { IDLE_SESSION, advanceMeetingSession, canStop, drainAction, stopInProgress } from './lib/meeting-session'
 import { QUIT_DRAIN_CAP_MS, drainWithCap, runQuitFlush } from './lib/quit-flush'
 import { fetchSpotlightWinsFrom } from './lib/spotlight-wins'
-import { tapProfileMismatch } from './lib/tap/tap-profile'
 import { useConversationMemory } from './lib/conversation-memory'
 import { savedRecapMode, useModesUsed } from './lib/modes-used'
 import { useAppSoundCues } from './lib/app-sound-cues'
@@ -143,9 +142,6 @@ import type {
   MetisCommandState
 } from '@shared/ipc'
 import type { RecapStatus } from '@shared/recap-status'
-import { HOTKEY_ACTIONS } from '@shared/ipc'
-import { useTapControl } from './lib/tap/tap-control'
-import type { TapProfile } from './lib/tap/classify'
 import { PROVIDERS, isDustReady, isSpotlightRefReady, providerBaseUrl, requiresUserBaseUrl } from '@shared/providers'
 import { isScreenCapturePermissionError } from '@shared/screen-capture'
 import { detectNoDecisionEnding } from '@shared/wrapup'
@@ -3181,12 +3177,9 @@ export function App(): JSX.Element {
         }
       })
     } else if (a === 'hide') {
-      // toggle(), not hide(): Desk Tap Control is the only caller that reaches this branch (the keyboard
-      // and tray paths resolve 'hide' entirely in main, via toggleVisible), and the zone action it fires
-      // is labelled "Hide / show Métis". window.toto.hide() is one-way, so a second tap on an already
-      // hidden overlay did nothing and the only way back was the global hotkey or the tray — mid-meeting
-      // that also takes the recording timer and Pause/Stop with it. The Escape and minimized-pill sites
-      // below are deliberate one-way dismissals and stay on hide().
+      // toggle(), not hide(): this branch is hide/show. window.toto.hide() is one-way, so a second press
+      // on an already hidden overlay did nothing and the only way back was the global hotkey or the tray.
+      // The Escape and minimized-pill sites below are deliberate one-way dismissals and stay on hide().
       void window.toto.toggle()
     } else if (a === 'reset') guardReviewNav(reset)
     else if (a === 'toggle-listen') toggleListen()
@@ -3222,27 +3215,6 @@ export function App(): JSX.Element {
     }
   }
   useEffect(() => window.toto.onHotkey((a) => handlersRef.current(a)), [])
-
-  // Desk Tap Control: a recognized desk tap dispatches through the exact same router as the global
-  // hotkeys — zero new dispatch surface, every existing gate applies. Armed while enabled+calibrated,
-  // narrowed to live sessions when armOnlyWhileListening (the default — no idle mic).
-  const tapCfg = settings?.tapControl
-  // Derived, never latched — see tapProfileMismatch. Recalibrating, switching back to the calibrated mic,
-  // or turning the feature off all resolve it on the next render with no callback to wire.
-  const tapMismatch = tapProfileMismatch(tapCfg, settings?.micDeviceId)
-  useTapControl({
-    active: Boolean(tapCfg?.enabled && tapCfg.profile && (!tapCfg.armOnlyWhileListening || listen.listening)),
-    profile: (tapCfg?.profile as TapProfile | null) ?? null,
-    micDeviceId: settings?.micDeviceId || undefined,
-    sensitivity: tapCfg?.sensitivity ?? 0.5,
-    onZone: (zone) => {
-      const action = tapCfg?.zoneActions?.[zone]
-      // Unknown/empty action = visual-only zone; validate against the real action set at fire time.
-      if (action && (HOTKEY_ACTIONS as string[]).includes(action)) {
-        handlersRef.current(action as HotkeyAction)
-      }
-    }
-  })
 
   // Global Escape — the most-expected key on an overlay. Precedence, least to most destructive:
   // cancel a live stream → close an open surface → collapse → hide the bar.
@@ -4418,14 +4390,6 @@ export function App(): JSX.Element {
                   >
                     ×
                   </button>
-                </div>
-              )}
-              {/* Desk Tap Control is calibrated but won't arm on this microphone. Not dismissible: it isn't a
-                  one-off event, it's a standing state that lasts until the user recalibrates. */}
-              {tapMismatch && view !== 'settings' && (
-                <div className="fade-up rounded-xl border border-[var(--color-warn)]/30 bg-[var(--color-warn)]/10 px-3 py-1.5 text-[11px] leading-snug text-[color:var(--color-warn)]">
-                  Desk Tap Control is paused. It was calibrated on a different microphone. Recalibrate it in Settings →
-                  Audio.
                 </div>
               )}
               {/* MQA-053 / MQA-059: the ACTIVE provider's credential stopped working and cross-provider

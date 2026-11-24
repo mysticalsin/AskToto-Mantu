@@ -2,18 +2,16 @@ import { useEffect, useState } from 'react'
 import { AlertCircle } from 'lucide-react'
 import type { EvalMetrics } from '@shared/ipc'
 import { AgentStatus } from '../../components/AgentStatus'
-import { ResponsivenessPanel } from './ResponsivenessPanel'
 
 // Last metrics fetched this session — reusing this on remount lets a tab revisit show the previous
 // numbers instantly instead of flashing "Loading…" again, while the effect below still refreshes it.
 let lastMetrics: EvalMetrics | null = null
 
-/** Usage and responsiveness, both computed on-device and never sent anywhere. */
+/** Usage computed on-device and never sent anywhere. */
 export function DiagnosticsSection(): JSX.Element {
   return (
     <div className="flex flex-col gap-4">
       <UsageMetrics />
-      <ResponsivenessPanel />
     </div>
   )
 }
@@ -44,11 +42,6 @@ function UsageMetrics(): JSX.Element {
     }
   }, [reloadKey])
 
-  const ms = (v: number | null): string =>
-    v == null ? 'N/A' : v >= 1000 ? `${(v / 1000).toFixed(1)}s` : `${Math.round(v)}ms`
-  const pct = (r: number | null): string => (r == null ? 'N/A' : `${Math.round(r * 100)}%`)
-  const n = (v: number): string => (v >= 1000 ? `${(v / 1000).toFixed(1)}k` : String(v))
-
   if (loadErr) {
     return (
       <div className="flex items-center gap-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
@@ -74,6 +67,15 @@ function UsageMetrics(): JSX.Element {
     )
   }
 
+  return <UsageMetricsView metrics={m} />
+}
+
+/** Tokens, answers, and the provider id, rendered without the responsiveness rows. */
+export function UsageMetricsView({ metrics: m }: { metrics: EvalMetrics }): JSX.Element {
+  const ms = (v: number | null): string =>
+    v == null ? 'N/A' : v >= 1000 ? `${(v / 1000).toFixed(1)}s` : `${Math.round(v)}ms`
+  const pct = (r: number | null): string => (r == null ? 'N/A' : `${Math.round(r * 100)}%`)
+  const n = (v: number): string => (v >= 1000 ? `${(v / 1000).toFixed(1)}k` : String(v))
   const card = (label: string, value: string, sub?: string): JSX.Element => (
     <div key={label} className="flex flex-col gap-0.5 rounded-[10px] bg-[var(--cl-card)] px-3 py-2">
       <span className="text-[10px] uppercase tracking-wide text-[color:var(--cl-muted-foreground)]">{label}</span>
@@ -81,7 +83,6 @@ function UsageMetrics(): JSX.Element {
       {sub && <span className="text-[10px] text-[color:var(--cl-muted-foreground)]">{sub}</span>}
     </div>
   )
-
   const byProviderEntries = Object.entries(m.byProvider).filter(([, v]) => v > 0)
 
   return (
