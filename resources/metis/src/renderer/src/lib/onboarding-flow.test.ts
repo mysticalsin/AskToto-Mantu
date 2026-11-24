@@ -8,8 +8,19 @@ import {
   sceneAfterLicense,
   sceneAfterPersonalize,
   sceneAfterReveal,
-  sceneAfterSetup
+  sceneAfterSetup,
+  screenAfterLadyNext
 } from './onboarding-flow'
+
+describe('lady Next then Sign-to-Metis', () => {
+  it('keeps the problem scene when Microsoft sign-in is not required', () => {
+    expect(screenAfterLadyNext(false)).toBe('problem')
+  })
+
+  it('shows Sign-to-Metis after Next when Microsoft sign-in is still required', () => {
+    expect(screenAfterLadyNext(true)).toBe('sign-in')
+  })
+})
 
 describe('MQA-283 — Ready stays the terminal act; appearance now sits after the demo', () => {
   it('reveal continues into appearance', () => {

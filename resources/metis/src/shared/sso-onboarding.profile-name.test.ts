@@ -36,9 +36,8 @@ describe('Skip retains the display name as profileName', () => {
     expect(get, 'unsigned-in getSettings must still return profileName').toMatch(
       /profileName:\s*profileNameFromSettings\(\{\s*profile\s*\}\)/
     )
-    const ipc = src('src/main/ipc/sso-onboarding-ipc.ts')
-    expect(ipc, 'Skip must write through the shared settings patch').toMatch(/skippedAuthSettingsPatch\(/)
-    expect(ipc).toMatch(/setSettings\(built\.patch\)/)
+    expect(index, 'the ship path does not register a sign-in skip').not.toMatch(/registerSsoSkipIpc/)
+    expect(src('src/renderer/src/components/SignInWall.tsx')).not.toMatch(/Skip for now/)
   })
 
   it('keeps Tony QA after Skip and leaves a blank name null', async () => {

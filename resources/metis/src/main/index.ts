@@ -109,7 +109,6 @@ import {
   SIGN_IN_TO_ENABLE,
   skippedSeatOnboardingCompletionPatch
 } from '@shared/sso-onboarding'
-import { registerSsoSkipIpc } from './ipc/sso-onboarding-ipc'
 import {
   getSettings,
   setSettings,
@@ -5753,10 +5752,10 @@ function registerIpc(): void {
     //
     // Two narrow exceptions, both decided in main. Neither one signs the seat in.
     //
-    // Skip for now records microsoftAuth=skipped and does not open a Microsoft session, so requireAuth()
+    // A seat already stored as microsoftAuth=skipped has no Microsoft session, so requireAuth()
     // stays false. Dropping the Ready finish write leaves onboardingDone false and the renderer reports
     // that setup was not saved. Only those finish keys are copied. microsoftAuth, profile, and every
-    // other field stay refused.
+    // other field stay refused. The ship Sign-to-Metis screen has no Skip control that creates this state.
     //
     // MQA-066: the other exception is the one that makes the wall escapable. When enforcement
     // is on but nothing supplies a tenant, the wall's own message tells the user to enter the Entra IDs in
@@ -6993,7 +6992,6 @@ function registerIpc(): void {
     setSettings({ microsoftAuth: 'signedOut' })
     await importJobs?.cancelAll()
   })
-  registerSsoSkipIpc(ipcMain, assertMainWindow)
   // --- Calendar ---
   ipcMain.handle(IPC.timeSavedRead, (e) => {
     assertMainWindow(e)

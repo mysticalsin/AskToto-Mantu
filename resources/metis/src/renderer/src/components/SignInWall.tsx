@@ -43,8 +43,7 @@ export function SignInWall({
   status,
   onSignIn,
   onOpenSettings,
-  onDismiss = () => undefined,
-  onSkip
+  onDismiss
 }: {
   status: AuthStatus
   onSignIn: () => Promise<SignInResult>
@@ -53,10 +52,9 @@ export function SignInWall({
    *  itself makes unreachable — and on a machine whose managed-config sets requireAuth with no tenant,
    *  that is the whole app. */
   onOpenSettings?: () => void
-  /** Leave the exclusive sign-in wall. Always runs; it does not depend on the reset confirm strip. */
+  /** Leave the exclusive sign-in wall. Rendered only when the caller passes it. The ship
+   *  Sign-to-Metis screen after the lady does not. */
   onDismiss?: () => void
-  /** Skip for now after a name is entered. App must pass this; a missing callback is not a silent success. */
-  onSkip?: (name: string) => void | Promise<{ ok: boolean; error?: string } | void>
 }): JSX.Element {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
@@ -66,17 +64,6 @@ export function SignInWall({
   // the reset is running. Kept separate from `busy` (sign-in) so a stuck sign-in and a reset never race.
   const [resetPhase, setResetPhase] = useState<'idle' | 'confirm' | 'busy'>('idle')
   const domainLabel = status.domain ? `@${status.domain}` : 'organization'
-  const [displayName, setDisplayName] = useState('')
-  const nameReady = displayName.trim().length > 0
-  const skip = async (): Promise<void> => {
-    if (!nameReady) return
-    if (!onSkip) {
-      setErr('Could not skip sign-in.')
-      return
-    }
-    const result = await onSkip(displayName.trim())
-    if (result && result.ok === false) setErr(result.error || 'Could not skip sign-in.')
-  }
   // The attempt that owns the wall. Cancel and the next click each start a new one, so a result that comes back for
   // an older attempt (the cancelled flow settling in main) is dropped instead of clearing busy or showing its error.
   const attempt = useRef(0)
@@ -155,16 +142,18 @@ export function SignInWall({
   }
   return (
     <div className="signin-exclusive-fill cl-root fade-up flex w-full flex-col items-center justify-center gap-7 overflow-hidden p-8 text-center">
-      <button
-        type="button"
-        aria-label="Close onboarding"
-        className="onboard-close no-drag focus-ring fixed left-4 top-4 z-40 rounded-full p-2 text-[color:var(--cl-foreground)]"
-        onClick={() => {
-          onDismiss()
-        }}
-      >
-        <X size={18} aria-hidden="true" />
-      </button>
+      {onDismiss && (
+        <button
+          type="button"
+          aria-label="Close onboarding"
+          className="onboard-close no-drag focus-ring fixed left-4 top-4 z-40 rounded-full p-2 text-[color:var(--cl-foreground)]"
+          onClick={() => {
+            onDismiss?.()
+          }}
+        >
+          <X size={18} aria-hidden="true" />
+        </button>
+      )}
       {/* Soft brand glow behind the logo — premium, on-brand, purely decorative. */}
       <div
         aria-hidden="true"
@@ -185,17 +174,6 @@ export function SignInWall({
         </div>
 
         <div className="flex w-full flex-col items-center gap-2.5">
-          <label className="flex w-[280px] flex-col items-start gap-1 text-left">
-            <span className="text-[12px] font-medium text-[color:var(--cl-foreground)]">Name</span>
-            <input
-              type="text"
-              aria-label="Name"
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-              autoComplete="name"
-              className="no-drag cl-focus w-full rounded-[12px] border border-[var(--cl-border)] bg-transparent px-3 py-2 text-[14px] text-[color:var(--cl-foreground)]"
-            />
-          </label>
           <button
             type="button"
             onClick={go}
@@ -204,19 +182,6 @@ export function SignInWall({
           >
             {busy ? <InlineOrb kind="connecting" /> : <MsLogo size={18} />}
             {busy ? 'Waiting for your browser…' : 'Sign in with Microsoft'}
-          </button>
-          <p id="sign-in-skip-hint" className="m-0 max-w-[280px] text-center text-[13px] font-medium leading-snug">
-            {nameReady ? 'You can skip Microsoft sign-in for now.' : 'Enter your name to continue'}
-          </p>
-          <button
-            type="button"
-            aria-label="Skip for now"
-            aria-describedby="sign-in-skip-hint"
-            disabled={!nameReady || busy}
-            onClick={() => void skip()}
-            className="no-drag cl-focus min-h-[24px] w-[280px] rounded-[12px] border border-[color:var(--cl-foreground)] px-5 py-2.5 text-[13px] font-semibold text-[color:var(--cl-foreground)] transition hover:brightness-110 disabled:opacity-50"
-          >
-            Skip for now
           </button>
 
           {busy && (
