@@ -109,6 +109,13 @@ afterEach(() => {
 })
 
 describe('Parakeet utilityProcess client', () => {
+  it('an idle host-fault peek does not fork the sherpa helper', () => {
+    const peek = (api as { peekParakeetHostFault?: () => string | null }).peekParakeetHostFault
+    expect(typeof peek).toBe('function')
+    expect(peek!()).toBeNull()
+    expect(electron.utilityProcess.fork).not.toHaveBeenCalled()
+  })
+
   it.each([
     'mutate',
     'detach',

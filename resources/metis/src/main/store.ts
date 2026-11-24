@@ -505,6 +505,7 @@ export function resetAsrHardwarePreferenceForTests(): void {
  *  userData. */
 export function resetSettingsCacheForTests(): void {
   _settingsCache = null
+  releaseSettingsMtimeLease()
   freshLeanSpeechAuthority.reset()
   managedPolicyAuthority.reset()
 }
@@ -543,7 +544,31 @@ export function readSettingsAtAuthorityBoundary(): Promise<SettingsPolicyAuthori
   })
 }
 
-function currentSettingsMtimes(): Pick<SettingsCache, 'userPath' | 'userMtime' | 'managedMtime' | 'adminMtime'> {
+type SettingsMtimes = Pick<SettingsCache, 'userPath' | 'userMtime' | 'managedMtime' | 'adminMtime'>
+
+/** Active only after leaseSettingsMtimes. A hot poll (the overlay cursor watch) reuses one stat snapshot. */
+let mtimeLeaseUntil = 0
+let mtimeLeaseReuseMs = 0
+let mtimeLeaseValue: (SettingsMtimes & { takenAt: number }) | null = null
+
+/**
+ * Reuse settings mtimes for `ttlMs` so a frame-rate poll does not statSync on every call.
+ * setSettings still drops the parsed cache, so an in-process write is visible on the next read.
+ * An external write waits out the lease. releaseSettingsMtimeLease() ends it immediately.
+ */
+export function leaseSettingsMtimes(ttlMs: number): void {
+  const until = Date.now() + ttlMs
+  if (until > mtimeLeaseUntil) mtimeLeaseUntil = until
+  if (ttlMs > mtimeLeaseReuseMs) mtimeLeaseReuseMs = ttlMs
+}
+
+export function releaseSettingsMtimeLease(): void {
+  mtimeLeaseUntil = 0
+  mtimeLeaseReuseMs = 0
+  mtimeLeaseValue = null
+}
+
+function readSettingsMtimes(): SettingsMtimes {
   return {
     // settings.json path is part of the key so a change of profile directory always misses the cache.
     // In production `settingsPath()` is constant; test suites point app.getPath('userData') at a fresh
@@ -551,10 +576,25 @@ function currentSettingsMtimes(): Pick<SettingsCache, 'userPath' | 'userMtime' |
     // has no settings.json (all mtimes 0), causing order-dependent flakes.
     userPath: settingsPath(),
     userMtime: safeMtime(settingsPath()),
-
     managedMtime: safeMtime(join(dir(), 'managed-config.json')),
     adminMtime: safeMtime(adminManagedConfigPath())
   }
+}
+
+function currentSettingsMtimes(): SettingsMtimes {
+  const now = Date.now()
+  if (
+    mtimeLeaseValue &&
+    now < mtimeLeaseUntil &&
+    now - mtimeLeaseValue.takenAt < mtimeLeaseReuseMs &&
+    mtimeLeaseValue.userPath === settingsPath()
+  ) {
+    return mtimeLeaseValue
+  }
+  const fresh = readSettingsMtimes()
+  if (now < mtimeLeaseUntil) mtimeLeaseValue = { ...fresh, takenAt: now }
+  else mtimeLeaseValue = null
+  return fresh
 }
 
 export function getSettings(): Settings {
