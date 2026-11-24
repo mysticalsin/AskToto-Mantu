@@ -230,6 +230,101 @@ describe('readPackageRuntimeContract', () => {
     expect(second).toBe(first)
   })
 
+  it('accepts a valid lean inventory with the observed 4835 core files', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'metis-package-contract-'))
+    roots.push(root)
+    const profileBytes = Buffer.from(JSON.stringify({ schema: 1, profile: 'lean' }) + '\n')
+    await writeFile(join(root, 'speech-pack-profile.json'), profileBytes)
+    const profileEntry = {
+      path: 'speech-pack-profile.json',
+      bytes: profileBytes.byteLength,
+      sha256: createHash('sha256').update(profileBytes).digest('hex')
+    }
+    const emptyHash = createHash('sha256').update(Buffer.alloc(0)).digest('hex')
+    const coreFiles = [
+      profileEntry,
+      ...Array.from({ length: 4834 }, (_, index) => ({
+        path: `res/f${String(index).padStart(5, '0')}.txt`,
+        bytes: 0,
+        sha256: emptyHash
+      }))
+    ].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+    expect(coreFiles).toHaveLength(4835)
+    expect(coreFiles.length).toBeGreaterThan(4096)
+    const payload = {
+      schema: 1 as const,
+      profile: 'lean' as const,
+      platform: 'darwin' as const,
+      arch: 'arm64' as const,
+      appVersion: '2.1.0',
+      electronVersion: '43.8.3',
+      sourceCommit: 'a'.repeat(40),
+      coreFiles
+    }
+    const inventory = {
+      ...payload,
+      identity: createHash('sha256').update(JSON.stringify(payload), 'utf8').digest('hex')
+    }
+    await writeFile(join(root, 'package-inventory.json'), JSON.stringify(inventory) + '\n')
+    await expect(
+      readPackageRuntimeContract({
+        resourcesRoot: root,
+        compiledProfile: 'lean',
+        appVersion: '2.1.0',
+        platform: 'darwin',
+        arch: 'arm64',
+        electronVersion: '43.8.3'
+      })
+    ).resolves.toMatchObject({ status: 'verified', profile: 'lean', inventory: { identity: inventory.identity } })
+  })
+
+  it('still rejects an unbounded coreFiles list', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'metis-package-contract-'))
+    roots.push(root)
+    const profileBytes = Buffer.from(JSON.stringify({ schema: 1, profile: 'lean' }) + '\n')
+    await writeFile(join(root, 'speech-pack-profile.json'), profileBytes)
+    const profileEntry = {
+      path: 'speech-pack-profile.json',
+      bytes: profileBytes.byteLength,
+      sha256: createHash('sha256').update(profileBytes).digest('hex')
+    }
+    const emptyHash = createHash('sha256').update(Buffer.alloc(0)).digest('hex')
+    const coreFiles = [
+      profileEntry,
+      ...Array.from({ length: 8192 }, (_, index) => ({
+        path: `res/f${String(index).padStart(5, '0')}.txt`,
+        bytes: 0,
+        sha256: emptyHash
+      }))
+    ].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+    expect(coreFiles.length).toBeGreaterThan(8192)
+    const payload = {
+      schema: 1 as const,
+      profile: 'lean' as const,
+      platform: 'darwin' as const,
+      arch: 'arm64' as const,
+      appVersion: '2.1.0',
+      electronVersion: '43.8.3',
+      sourceCommit: 'a'.repeat(40),
+      coreFiles
+    }
+    const inventory = {
+      ...payload,
+      identity: createHash('sha256').update(JSON.stringify(payload), 'utf8').digest('hex')
+    }
+    await writeFile(join(root, 'package-inventory.json'), JSON.stringify(inventory))
+    await expect(
+      readPackageRuntimeContract({
+        resourcesRoot: root,
+        compiledProfile: 'lean',
+        appVersion: '2.1.0',
+        platform: 'darwin',
+        arch: 'arm64',
+        electronVersion: '43.8.3'
+      })
+    ).resolves.toMatchObject({ status: 'invalid', reason: 'inventory-invalid' })
+  })
+
   it('rejects a profile marker whose bytes do not match the package inventory', async () => {
     const root = await fixture()
     await writeFile(join(root, 'speech-pack-profile.json'), JSON.stringify({ schema: 1, profile: 'lean' }))

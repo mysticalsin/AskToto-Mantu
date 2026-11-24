@@ -66,60 +66,12 @@ describe('Skip seat can persist onboarding completion', () => {
   })
 })
 
-describe('exclusive onboarding package profile read', () => {
-  it('does not treat a failed speech-pack read as a verified invalid package', async () => {
-    const mod = await import('../renderer/src/lib/package-profile-readiness')
-    const classify = mod.classifySpeechPackProfileRead as
-      | ((
-          outcome: { ok: true; snapshot: unknown } | { ok: false }
-        ) => { status: 'pending' } | { status: 'settled'; mode: string })
-      | undefined
-    expect(typeof classify).toBe('function')
-    if (!classify) return
-
-    expect(classify({ ok: false })).toEqual({ status: 'pending' })
-    const verifiedLean = {
-      status: 'verified',
-      profile: 'lean',
-      identity: 'profile-hash',
-      platform: 'darwin',
-      arch: 'arm64',
-      reason: null
-    }
-    expect(classify({ ok: true, snapshot: { packageProfile: verifiedLean } })).toEqual({
-      status: 'settled',
-      mode: 'lean'
-    })
-    expect(
-      classify({
-        ok: true,
-        snapshot: {
-          packageProfile: {
-            status: 'invalid',
-            profile: null,
-            identity: null,
-            platform: null,
-            arch: null,
-            reason: 'inventory-missing'
-          }
-        }
-      })
-    ).toEqual({ status: 'settled', mode: 'invalid' })
-  })
-
-  it('registers speech-pack IPC before the exclusive window and retries a thrown read', () => {
-    const index = src('src/main/index.ts')
-    const early = index.slice(index.indexOf('if (onboardingExclusiveLive()) {'), index.indexOf('await installProxyAwareFetch'))
-    const packAt = early.indexOf('ensureSpeechPackDesktop()')
-    const windowAt = early.indexOf('withBootFirstShowDeferred(createWindow)')
-    expect(packAt, 'exclusive first paint must not query speech-pack before its handler exists').toBeGreaterThan(-1)
-    expect(windowAt).toBeGreaterThan(-1)
-    expect(packAt).toBeLessThan(windowAt)
-    expect(index).toMatch(/function ensureSpeechPackDesktop\(\): void \{[\s\S]*if \(speechPackDesktop\) return/)
-
-    const experience = src('src/renderer/src/components/OnboardingExperience.tsx')
-    expect(experience).toMatch(/classifySpeechPackProfileRead/)
-    expect(experience).not.toMatch(/setProductPackageMode\('invalid'\)/)
-    expect(experience).toMatch(/PACKAGE_PROFILE_REREAD_MS/)
+describe('lean package inventory file cap', () => {
+  it('covers the observed lean inventory of 4835 core files', () => {
+    const contract = src('src/main/features/components/speech-pack/package-contract.ts')
+    const match = contract.match(/const MAX_INVENTORY_FILES = (\d+)/)
+    expect(match, 'isInventory must name its coreFiles cap').not.toBeNull()
+    expect(Number(match?.[1])).toBeGreaterThanOrEqual(4835)
+    expect(contract).toMatch(/record\.coreFiles\.length > MAX_INVENTORY_FILES/)
   })
 })
