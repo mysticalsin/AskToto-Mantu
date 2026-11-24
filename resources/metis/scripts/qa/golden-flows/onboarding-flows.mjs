@@ -209,121 +209,6 @@ export function createOnboardingFlows(ctx) {
     ok(`onboarding reconciles an injected native clamp ${phase}`)
   }
 
-  async function verifyRightEdgeOnboardingPreview(expectedLayout, screenshotName) {
-    const preview = ctx.win.locator('[data-placement-preview="right-edge"]').first()
-    await preview.waitFor({ state: 'visible', timeout: 5_000 })
-    await waitFor(
-      async () => (await preview.getAttribute('data-appearance-preview')) === expectedLayout,
-      `Right-edge preview did not render the expected ${expectedLayout} layout.`
-    )
-    await waitFor(
-      async () => (await preview.getAttribute('data-appearance-phase')) === 'rest',
-      'Right-edge preview did not settle at rest before interaction.'
-    )
-
-    const previewRail = preview.locator('[data-edge-tab="true"]')
-    const previewGlow = preview.locator('[data-edge-glow="true"]')
-    if (expectedLayout === 'island') {
-      await previewRail.waitFor({ state: 'visible', timeout: 5_000 }).catch(() => {
-        throw new Error('Right-edge Island preview did not render its compact rail.')
-      })
-      if (await previewGlow.count()) throw new Error('Right-edge Island preview rendered a Hidden edge glow at rest.')
-    } else {
-      if (await previewRail.count()) throw new Error('Right-edge Hidden preview rendered a visible rail at rest.')
-      await previewGlow.waitFor({ state: 'visible', timeout: 5_000 }).catch(() => {
-        throw new Error('Right-edge Hidden preview did not render its faint edge glow.')
-      })
-    }
-    if (await preview.locator('[data-edge-drawer="true"]').count()) {
-      throw new Error('Right-edge preview rendered a drawer before it was hovered.')
-    }
-
-    const previewHit = preview.locator('.onboard-appearance-preview__hit')
-    await previewHit.hover({ timeout: 5_000 })
-    const previewDrawer = preview.locator('[data-edge-drawer="true"]')
-    await previewDrawer.waitFor({ state: 'visible', timeout: 5_000 }).catch(() => {
-      throw new Error('Right-edge preview did not reveal its drawer on rail hover.')
-    })
-    // The drawer uses a transform-only entrance. Measure after it settles, otherwise its temporary
-    // +12px translation would falsely look like a detached right edge.
-    await waitFor(
-      async () => (await preview.getAttribute('data-appearance-phase')) === 'settled',
-      'Right-edge preview did not finish its entry transition.'
-    )
-    const previewMetrics = await preview.evaluate((element) => {
-      const rail = element.querySelector('[data-edge-tab="true"]')
-      const drawer = element.querySelector('[data-edge-drawer="true"]')
-      if (!(drawer instanceof HTMLElement)) return null
-      const previewRect = element.getBoundingClientRect()
-      const drawerRect = drawer.getBoundingClientRect()
-      return {
-        previewWidth: previewRect.width,
-        previewBottom: previewRect.bottom,
-        rail:
-          rail instanceof HTMLElement
-            ? {
-                width: rail.getBoundingClientRect().width,
-                right: rail.getBoundingClientRect().right,
-                bottom: rail.getBoundingClientRect().bottom
-              }
-            : null,
-        drawerWidth: drawerRect.width,
-        drawerRight: drawerRect.right,
-        drawerBottom: drawerRect.bottom,
-        previewRight: previewRect.right
-      }
-    })
-    if (!previewMetrics || (expectedLayout === 'island' && (!previewMetrics.rail || previewMetrics.rail.width > 12))) {
-      throw new Error(`Right-edge Island preview did not render its compact rail: ${JSON.stringify(previewMetrics)}`)
-    }
-    if (previewMetrics.drawerWidth > previewMetrics.previewWidth * 0.42) {
-      throw new Error(`Right-edge preview drawer is too wide: ${JSON.stringify(previewMetrics)}`)
-    }
-    if (Math.abs(previewMetrics.drawerRight - previewMetrics.previewRight) > 1) {
-      throw new Error(`Right-edge preview is not anchored to the preview edge: ${JSON.stringify(previewMetrics)}`)
-    }
-    if (
-      expectedLayout === 'island' &&
-      (!previewMetrics.rail || Math.abs(previewMetrics.rail.right - previewMetrics.previewRight) > 1)
-    ) {
-      throw new Error(
-        `Right-edge Island preview rail is not anchored to the preview edge: ${JSON.stringify(previewMetrics)}`
-      )
-    }
-    if (
-      (previewMetrics.rail && previewMetrics.rail.bottom > previewMetrics.previewBottom + 1) ||
-      previewMetrics.drawerBottom > previewMetrics.previewBottom + 1
-    ) {
-      throw new Error(
-        `Right-edge preview is clipped inside the compact onboarding surface: ${JSON.stringify(previewMetrics)}`
-      )
-    }
-    ok(
-      `right-edge ${expectedLayout} onboarding preview stays compact and expands from its ` +
-        (expectedLayout === 'hide' ? 'edge zone' : 'rail')
-    )
-    await screenshot(screenshotName)
-
-    await preview.hover({ position: { x: 8, y: 8 }, timeout: 5_000 })
-    await previewDrawer.waitFor({ state: 'detached', timeout: 5_000 })
-  }
-
-  async function continueToAppearance() {
-    const continueButton = ctx.win.getByRole('button', { name: 'Continue to appearance', exact: true }).last()
-    await continueButton.waitFor({ state: 'visible', timeout: 5_000 })
-    await assertOpaqueOnboardingStage('before Continue to appearance')
-    await continueButton.click({ timeout: 5_000 })
-    await assertOpaqueOnboardingStage('immediately after Continue to appearance')
-    await ctx.win.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-    await assertOpaqueOnboardingStage('after the next compositor frame')
-    await assertExclusiveOnboardingNativeBounds('after Continue to appearance')
-    await ctx.win
-      .locator('[data-onboard-appearance-step="appearance"]')
-      .first()
-      .waitFor({ state: 'visible', timeout: 5_000 })
-    await screenshot('02-placement-to-appearance-transition')
-  }
-
   async function visibleOnboardingRadio(name) {
     const radios = ctx.win.locator('button[role="radio"]')
     const match = await waitFor(async () => {
@@ -352,113 +237,47 @@ export function createOnboardingFlows(ctx) {
     return radios.nth(match.index)
   }
 
-  async function selectAppearanceAndRightEdge() {
-    const rightEdge = await visibleOnboardingRadio('Right edge')
-    await rightEdge.waitFor({ state: 'visible', timeout: 8_000 })
-    const visible = await rightEdge.evaluate((element) => {
-      const rect = element.getBoundingClientRect()
-      const style = getComputedStyle(element)
-      return {
-        visible:
-          style.visibility !== 'hidden' &&
-          style.display !== 'none' &&
-          style.opacity !== '0' &&
-          rect.width > 0 &&
-          rect.height > 0,
-        withinViewport:
-          rect.top >= 0 && rect.left >= 0 && rect.right <= window.innerWidth && rect.bottom <= window.innerHeight,
-        rect: {
-          top: rect.top,
-          left: rect.left,
-          right: rect.right,
-          bottom: rect.bottom,
-          width: rect.width,
-          height: rect.height
-        },
-        viewport: { width: window.innerWidth, height: window.innerHeight }
-      }
-    })
-    if (!visible.visible || !visible.withinViewport) {
-      throw new Error(
-        `Right edge choice is not visible in the full-display onboarding viewport: ${JSON.stringify(visible)}`
-      )
+  async function selectOnboardingChrome(presentation) {
+    await assertOpaqueOnboardingStage('before the chrome choices')
+    const heading = ctx.win.getByRole('heading', { name: 'How should Métis look?' }).first()
+    await heading.waitFor({ state: 'visible', timeout: 8_000 })
+    await assertOpaqueOnboardingStage('on the chrome choices')
+    await ctx.win.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    await assertOpaqueOnboardingStage('after the next compositor frame')
+    if (await ctx.win.getByRole('heading', { name: 'Where should Métis sit?' }).count()) {
+      throw new Error('Onboarding still asks where Métis should sit.')
     }
-    ok('Right edge choice stays visible on the full-display onboarding viewport')
-
-    // Fresh profiles start hidden. Move that real default to the right edge first so the test covers
-    // the exact Hidden path a person gets without an intermediate chrome choice.
-    await rightEdge.click({ timeout: 5_000 })
-    await settingsMatch({ overlayLayout: 'hide', overlayPlacement: 'right-edge' })
-    // The old packaged-app regression wrote the setting, then repainted the prior card on a stale
-    // settings snapshot. Keep the check beyond that asynchronous window, not just on click.
-    await delay(1_000)
-    const selected = await rightEdge.getAttribute('aria-checked')
-    if (selected !== 'true') {
-      throw new Error('Right edge was written to settings but the selected control did not update.')
+    const rightEdge = ctx.win.getByRole('radio', { name: /^Right edge\b/i }).first()
+    if (await rightEdge.isVisible().catch(() => false)) {
+      throw new Error('Onboarding still offers a where-to-sit choice.')
     }
-    if (await ctx.win.getByRole('radio', { name: /^Bar\b/i }).count()) {
-      throw new Error('Right edge still exposed the horizontal Bar choice.')
-    }
-    // Position deliberately demonstrates a visible Island rail even when the saved choice is
-    // Hidden; the Appearance step immediately below must show the actual Hidden selection.
-    await verifyRightEdgeOnboardingPreview('island', '02-right-edge-position-preview-hover')
-    await continueToAppearance()
-    await ctx.win.mouse.move(40, 40)
-    await verifyRightEdgeOnboardingPreview('hide', '02-right-edge-hidden-preview-hover')
-    const backToPosition = ctx.win.getByRole('button', { name: 'Back to position', exact: true }).last()
-    await backToPosition.click({ timeout: 5_000 })
-    await ctx.win
-      .locator('[data-onboard-appearance-step="position"]')
-      .first()
-      .waitFor({ state: 'visible', timeout: 5_000 })
-
-    // Now exercise the regression path: an expanded top Island must reset to a rail at right edge,
-    // never paint one stale drawer frame before its hover interaction begins.
-    const topCenter = await visibleOnboardingRadio('Top center')
-    await topCenter.click({ timeout: 5_000 })
-    await settingsMatch({ overlayLayout: 'hide', overlayPlacement: 'top-center' })
-    await continueToAppearance()
-    const island = await visibleOnboardingRadio('Island')
-    await island.click({ timeout: 5_000 })
-    await settingsMatch({ overlayLayout: 'island', overlayPlacement: 'top-center' })
-    const topPreview = ctx.win.locator('[data-placement-preview="top-center"]').first()
-    await topPreview.locator('.onboard-appearance-preview__hit').hover({ timeout: 5_000 })
-    await waitFor(
-      async () => (await topPreview.getAttribute('data-appearance-phase')) === 'settled',
-      'Top-center Island preview did not expand before the placement switch.'
-    )
-    await ctx.win.getByRole('button', { name: 'Back to position', exact: true }).last().click({ timeout: 5_000 })
-    await ctx.win
-      .locator('[data-onboard-appearance-step="position"]')
-      .first()
-      .waitFor({ state: 'visible', timeout: 5_000 })
-    const rightEdgeAgain = await visibleOnboardingRadio('Right edge')
-    await rightEdgeAgain.click({ timeout: 5_000 })
-    await settingsMatch({ overlayLayout: 'island', overlayPlacement: 'right-edge' })
-    await continueToAppearance()
-    await verifyRightEdgeOnboardingPreview('island', '02-right-edge-island-preview-hover')
-    ok('Right edge choice persists and removes the horizontal Bar choice during onboarding')
-    await screenshot('02-right-edge-appearance')
-  }
-
-  async function selectAppearanceAndBar() {
-    const topCenter = await visibleOnboardingRadio('Top center')
-    await topCenter.waitFor({ state: 'visible', timeout: 8_000 })
-    await topCenter.click({ timeout: 5_000 })
-    await settingsMatch({ overlayPlacement: 'top-center' })
-    if ((await topCenter.getAttribute('aria-checked')) !== 'true') {
-      throw new Error('Top center was written to settings but the selected control did not update.')
-    }
-    await continueToAppearance()
+    await visibleOnboardingRadio('Hidden')
+    await visibleOnboardingRadio('Pill')
     const bar = await visibleOnboardingRadio('Bar')
-    await bar.waitFor({ state: 'visible', timeout: 8_000 })
-    await bar.click({ timeout: 5_000 })
-    await settingsMatch({ overlayLayout: 'bar' })
-    if ((await bar.getAttribute('aria-checked')) !== 'true') {
-      throw new Error('Bar was written to settings but the selected control did not update.')
+    const group = ctx.win.getByRole('radiogroup', { name: 'Overlay chrome' }).first()
+    const balance = await group.evaluate((element) => {
+      const rect = element.getBoundingClientRect()
+      const parent = element.parentElement ? element.parentElement.getBoundingClientRect() : rect
+      const center = rect.left + rect.width / 2
+      const parentCenter = parent.left + parent.width / 2
+      return { centered: Math.abs(center - parentCenter) <= 8, delta: center - parentCenter }
+    })
+    if (!balance.centered) {
+      throw new Error(`Chrome choices are not centered: ${JSON.stringify(balance)}`)
     }
-    ok('Top center Bar choice persists during onboarding')
-    await screenshot('02-top-center-bar-appearance')
+    ok('Hidden, Pill, and Bar sit centered at the top')
+    await settingsMatch({ overlayPlacement: 'top-center' })
+    if (String(presentation).includes('bar')) {
+      await bar.click({ timeout: 5_000 })
+      await settingsMatch({ overlayLayout: 'bar', overlayPlacement: 'top-center' })
+      if ((await bar.getAttribute('aria-checked')) !== 'true') {
+        throw new Error('Bar was written to settings but the selected control did not update.')
+      }
+      ok('Top Bar choice persists during onboarding')
+      await screenshot('02-top-center-bar-appearance')
+    } else {
+      ok('Onboarding keeps Métis at the top with no placement choice')
+    }
   }
 
   async function finishOnboarding(presentation) {
@@ -468,13 +287,12 @@ export function createOnboardingFlows(ctx) {
       const settings = await ctx.win.evaluate(() => window.toto.getSettings())
       if (settings.onboardingDone === true) return trail
 
-      const rightEdge = ctx.win.getByRole('radio', { name: /^Right edge\b/i }).first()
+      const chromeHeading = ctx.win.getByRole('heading', { name: 'How should Métis look?' }).first()
       // Hidden scenes remain mounted between the staged onboarding acts. A locator count alone can see
       // the future Appearance card before its controls are actionable, so use its rendered visibility
-      // to decide when this scenario may select its presentation.
-      if (!testedAppearance && (await rightEdge.isVisible().catch(() => false))) {
-        if (presentation.startsWith('right-edge')) await selectAppearanceAndRightEdge()
-        else await selectAppearanceAndBar()
+      // to decide when this scenario may select its chrome.
+      if (!testedAppearance && (await chromeHeading.isVisible().catch(() => false))) {
+        await selectOnboardingChrome(presentation)
         testedAppearance = true
         continue
       }
@@ -997,51 +815,32 @@ export async function runFreshOnboardingBaselineFlow(ctx) {
   const revealSetup = ctx.win.getByRole('button', { name: 'Set me up', exact: true })
   await ctx.call(() => revealSetup.waitFor({ state: 'visible', timeout: ctx.timeoutMs }))
   await ctx.call(() => revealSetup.click({ timeout: ctx.timeoutMs }))
-  const position = ctx.win.locator('[data-onboard-appearance-step="position"]').first()
-  await ctx.call(() => position.waitFor({ state: 'visible', timeout: ctx.timeoutMs }))
-
-  const radios = ctx.win.locator('button[role="radio"]')
-  const rightEdgeIndex = await ctx.call(() =>
-    radios.evaluateAll((elements) =>
-      elements.findIndex((element) => {
-        const rect = element.getBoundingClientRect()
-        const style = getComputedStyle(element)
-        return (
-          (element.textContent || '').trim().toLocaleLowerCase().startsWith('right edge') &&
-          style.visibility !== 'hidden' &&
-          style.display !== 'none' &&
-          style.opacity !== '0' &&
-          rect.width > 0 &&
-          rect.height > 0 &&
-          rect.top >= 0 &&
-          rect.left >= 0 &&
-          rect.right <= window.innerWidth &&
-          rect.bottom <= window.innerHeight
-        )
-      })
-    )
-  )
-  require('right-edge-visible', rightEdgeIndex >= 0)
-  const rightEdge = radios.nth(rightEdgeIndex)
-  await ctx.call(() => rightEdge.click({ timeout: ctx.timeoutMs }))
-  const persisted = await waitForFreshBaselineCondition(ctx, () =>
-    ctx.win.evaluate(async () => {
-      const settings = await window.toto.getSettings()
-      return settings.overlayLayout === 'hide' && settings.overlayPlacement === 'right-edge'
-    })
-  )
-  require('right-edge-persisted', persisted)
-
-  const continueButton = ctx.win.getByRole('button', { name: 'Continue to appearance', exact: true }).last()
-  await ctx.call(() => continueButton.waitFor({ state: 'visible', timeout: ctx.timeoutMs }))
-  await ctx.call(() => continueButton.click({ timeout: ctx.timeoutMs }))
   const appearance = ctx.win.locator('[data-onboard-appearance-step="appearance"]').first()
   await ctx.call(() => appearance.waitFor({ state: 'visible', timeout: ctx.timeoutMs }))
-  const barAbsent = (await ctx.call(() => ctx.win.getByRole('radio', { name: /^Bar\b/i }).count())) === 0
-  require('bar-absent', barAbsent)
+
+  const radios = ctx.win.locator('button[role="radio"]')
+  const labels = await ctx.call(() =>
+    radios.evaluateAll((elements) =>
+      elements.map((element) => (element.textContent || '').replace(/\s+/g, ' ').trim())
+    )
+  )
+  const starts = (prefix) => labels.some((label) => label.toLocaleLowerCase().startsWith(prefix))
+  require(
+    'chrome-options-visible',
+    starts('hidden') && starts('pill') && starts('bar') && !starts('right edge') && !starts('top center')
+  )
+  const pinnedTop = await waitForFreshBaselineCondition(ctx, () =>
+    ctx.win.evaluate(async () => {
+      const settings = await window.toto.getSettings()
+      return settings.overlayPlacement === 'top-center'
+    })
+  )
+  require('top-placement-fixed', pinnedTop)
+  const barPresent = (await ctx.call(() => ctx.win.getByRole('radio', { name: /^Bar\b/i }).count())) > 0
+  require('bar-present', barPresent)
   const opaqueAfter = await waitForFreshBaselineCondition(ctx, opaqueAndFullDisplay)
   const nativeAfter = await waitForFreshBaselineCondition(ctx, nativeFullDisplay)
-  require('placement-to-appearance', opaqueAfter && nativeAfter)
+  require('chrome-screen-settled', opaqueAfter && nativeAfter)
   const stillAtAppearanceBeforeSetup = await ctx.call(() =>
     appearance.evaluate(async (element) => {
       const rect = element.getBoundingClientRect()

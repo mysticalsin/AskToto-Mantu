@@ -1,13 +1,15 @@
 /* Exclusive-stage appearance ask. CSS mock only. No backdrop-filter. Transform + opacity. */
 .onboard-appearance {
   width: min(560px, 100%);
+  /* Center the column even when a parent flex line starts at the left. */
+  margin-inline: auto;
 }
 .onboard-appearance-scroll {
   max-height: 100%;
   overscroll-behavior: contain;
 }
-/* On short or zoomed onboarding windows, preserve every choice by compacting the preview and letting
-   this scene, rather than the whole exclusive stage, scroll. The Position picker must never be clipped. */
+/* On short or zoomed onboarding windows, preserve every chrome choice by compacting the preview and
+   letting this scene, rather than the whole exclusive stage, scroll. */
 @media (max-height: 720px) {
   .onboard-appearance {
     gap: 0.75rem;
@@ -25,15 +27,46 @@
     top: 6px;
   }
 }
-.onboard-appearance .overlay-chrome-grid {
+.onboard-appearance .onboard-chrome-choices {
   width: 100%;
 }
+.onboard-appearance .overlay-chrome-grid {
+  width: 100%;
+  margin-inline: auto;
+}
 .onboard-appearance .overlay-chrome-card {
+  align-items: center;
+  width: 100%;
   border-color: rgba(255, 255, 255, 0.16);
   background: rgba(255, 255, 255, 0.12);
+  text-align: center;
+  transition:
+    background 160ms ease,
+    border-color 160ms ease,
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.onboard-appearance .overlay-chrome-card__title,
+.onboard-appearance .overlay-chrome-card__desc {
+  width: 100%;
+  text-align: center;
+}
+/* The diagram's marks are absolute, so a centered flex card would shrink it to 0.
+   Stretch it so Hidden, Pill, and Bar each draw across the card. */
+.onboard-appearance .overlay-chrome-diagram {
+  align-self: stretch;
+  width: 100%;
 }
 .onboard-appearance .overlay-chrome-card:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.16);
+  transform: translateY(-1px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .onboard-appearance .overlay-chrome-card {
+    transition: none;
+  }
+  .onboard-appearance .overlay-chrome-card:hover:not(:disabled) {
+    transform: none;
+  }
 }
 .onboard-appearance .overlay-chrome-card--selected {
   border-color: rgba(244, 244, 245, 0.55);
@@ -81,11 +114,13 @@
 .onboard-appearance-preview__hit {
   position: absolute;
   top: 0;
-  left: 50%;
+  right: 0;
+  left: 0;
   z-index: 3;
   width: 220px;
   height: 36px;
-  transform: translateX(-50%);
+  margin-inline: auto;
+  transform: none;
   border: 0;
   background: transparent;
   cursor: pointer;
@@ -96,11 +131,13 @@
 .onboard-appearance-preview__hint {
   position: absolute;
   top: 0;
-  left: 50%;
+  right: 0;
+  left: 0;
   z-index: 1;
   width: 22px;
   height: 3px;
-  transform: translateX(-50%);
+  margin-inline: auto;
+  transform: none;
   border-radius: 0 0 4px 4px;
   background: rgba(214, 186, 255, 0.28);
   pointer-events: none;
@@ -108,11 +145,13 @@
 .onboard-appearance-preview__island {
   position: absolute;
   top: 0;
-  left: 50%;
+  right: 0;
+  left: 0;
   z-index: 2;
   width: 36px;
   height: 16px;
-  transform: translateX(-50%);
+  margin-inline: auto;
+  transform: none;
   border-radius: 0 0 10px 10px;
   background: rgba(214, 186, 255, 0.92);
   pointer-events: none;
@@ -120,10 +159,12 @@
 .onboard-appearance-preview__bar-slot {
   position: absolute;
   top: 8px;
-  left: 50%;
+  right: 0;
+  left: 0;
   z-index: 2;
   width: 72%;
-  transform: translateX(-50%);
+  margin-inline: auto;
+  transform: none;
   pointer-events: none;
 }
 .onboard-appearance-preview__bar {
@@ -148,6 +189,7 @@
   left: auto;
   width: 52px;
   height: 84px;
+  margin-inline: 0;
   transform: none;
 }
 .onboard-appearance-preview--right-edge .onboard-appearance-preview__hint {
@@ -156,6 +198,7 @@
   left: auto;
   width: 3px;
   height: 20px;
+  margin-inline: 0;
   transform: none;
   border-radius: 4px 0 0 4px;
 }
@@ -165,6 +208,7 @@
   left: auto;
   width: 18px;
   height: 32px;
+  margin-inline: 0;
   transform: none;
   border-radius: 10px 0 0 10px;
 }
@@ -173,6 +217,7 @@
   right: 0;
   left: auto;
   width: 68%;
+  margin-inline: 0;
   transform: none;
 }
 .onboard-appearance-preview--right-edge .onboard-appearance-preview__bar {

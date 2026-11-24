@@ -25,8 +25,6 @@ import type { CloudSpeechCapability } from '@shared/cloud-speech'
 import { ScreenSetupActions, resumeSetupAtLoad, screenRowStatus, useScreenSetup } from './OnboardingScreenSetup'
 import { MicSetupActions, requestSetupMic } from './OnboardingMicSetup'
 import type { OverlayLayout } from '@shared/overlay-chrome'
-import type { OverlayPlacement } from '@shared/overlay-placement'
-import { resolveOverlayPresentation } from '@shared/overlay-presentation'
 import { PROVIDERS, type ProviderId } from '@shared/providers'
 import { PERMISSIONS_POLL_MS } from '../state'
 import { InlineOrb } from './AgentStatus'
@@ -62,13 +60,10 @@ import {
 } from '../lib/onboarding-flow'
 import {
   appearanceSettingsPatch,
-  resolveOnboardingPlacementSync,
   saveOnboardingAppearanceChoice,
   seedOnboardingAppearance,
-  seedOnboardingMode,
-  seedOnboardingPlacement
+  seedOnboardingMode
 } from '../lib/onboarding-appearance'
-import { persistOverlayPlacement } from '../lib/overlay-placement-save'
 import { onboardingReadinessCopy } from '../lib/onboarding-readiness-copy'
 import {
   createOnboardingCompletionFlow,
@@ -643,22 +638,11 @@ export function OnboardingExperience({
     setMode(id)
   }
   const [appearance, setAppearance] = useState<OverlayLayout>(() => seedOnboardingAppearance(settings))
-  const [placement, setPlacement] = useState<OverlayPlacement>(() => seedOnboardingPlacement(settings))
   const [appearanceSave, setAppearanceSave] = useState<{ busy: boolean; error: string | null }>({
     busy: false,
     error: null
   })
-  const placementUserSelectedRef = useRef(false)
   const placementManaged = Boolean(settings?.managedKeys?.includes('overlayPlacement'))
-  useEffect(() => {
-    const next = resolveOnboardingPlacementSync({
-      current: placement,
-      incoming: settings?.overlayPlacement,
-      userSelected: placementUserSelectedRef.current,
-      managed: placementManaged
-    })
-    if (next) setPlacement(next)
-  }, [placement, placementManaged, settings?.overlayPlacement])
   const pickAppearance = async (id: OverlayLayout): Promise<void> => {
     if (appearanceSave.busy || appearanceLocked) return
     if (!patch) {
@@ -666,10 +650,14 @@ export function OnboardingExperience({
       return
     }
     setAppearanceSave({ busy: true, error: null })
+    const patchBody = appearanceSettingsPatch(id)
+    const savedPatch = placementManaged
+      ? { overlayLayout: patchBody.overlayLayout, autoHideOverlay: patchBody.autoHideOverlay }
+      : patchBody
     try {
       const saved = await saveOnboardingAppearanceChoice(
-        () => patch(appearanceSettingsPatch(id)),
-        (next) => next.overlayLayout === id
+        () => patch(savedPatch),
+        (next) => next.overlayLayout === id && (placementManaged || next.overlayPlacement === 'top-center')
       )
       if (!saved) throw new Error('appearance was not saved')
       setAppearance(id)
@@ -679,34 +667,15 @@ export function OnboardingExperience({
     }
     setAppearanceSave({ busy: false, error: null })
   }
-  const pickPlacement = async (id: OverlayPlacement): Promise<void> => {
-    if (appearanceSave.busy || placementLocked) return
-    const previousPlacement = placement
-    const previousAppearance = appearance
-    const nextAppearance = resolveOverlayPresentation({ layout: appearance, placement: id }).layout
-    const previousPlacementWasUserSelected = placementUserSelectedRef.current
-    placementUserSelectedRef.current = true
-    setPlacement(id)
-    setAppearance(nextAppearance)
-    if (!patch) {
-      return
-    }
-    setAppearanceSave({ busy: true, error: null })
-    try {
-      const saved = await persistOverlayPlacement(id, appearance, patch)
-      if (!saved) throw new Error('placement was not saved')
-    } catch {
-      placementUserSelectedRef.current = previousPlacementWasUserSelected
-      setPlacement(previousPlacement)
-      setAppearance(previousAppearance)
-      setAppearanceSave({ busy: false, error: "Métis couldn't save this position. Try again." })
-      return
-    }
-    setAppearanceSave({ busy: false, error: null })
-  }
   const appearanceLocked = Boolean(settings?.managedKeys?.includes('overlayLayout'))
   const screenAskManaged = Boolean(settings?.managedKeys?.includes('screenAsk'))
-  const placementLocked = placementManaged
+  // Métis always rests at the top during this tour. A replay that still has another placement
+  // is pinned back without offering a where-to-sit choice.
+  useEffect(() => {
+    if (scene !== 'appearance' || !patch || placementManaged) return
+    if (settings?.overlayPlacement == null || settings.overlayPlacement === 'top-center') return
+    void patch({ overlayPlacement: 'top-center' }).catch(() => undefined)
+  }, [patch, placementManaged, scene, settings?.overlayPlacement])
   // Recording-consent gate (CMO-QA #1). Finish is blocked until this checkbox is checked on Ready.
   const [consent, setConsent] = useState(false)
   // G56 role interview: offered after personalize only when main can open the owner's sealed interview doc.
@@ -1452,17 +1421,14 @@ export function OnboardingExperience({
           {scene === 'appearance' && (
             <div
               key="appearance"
-              className="onboard-appearance-scroll flex min-h-0 w-full flex-col items-center overflow-y-auto px-1 py-4"
+              className="scene-enter onboard-appearance-scroll flex min-h-0 w-full flex-col items-center overflow-y-auto px-1 py-4"
             >
               <OnboardingAppearance
                 value={appearance}
                 locked={appearanceLocked}
-                placement={placement}
-                placementLocked={placementLocked}
                 saving={appearanceSave.busy}
                 error={appearanceSave.error}
                 onChange={(id) => void pickAppearance(id)}
-                onPlacementChange={(id) => void pickPlacement(id)}
                 onContinue={() => {
                   playHero()
                   setScene(sceneAfterAppearance())

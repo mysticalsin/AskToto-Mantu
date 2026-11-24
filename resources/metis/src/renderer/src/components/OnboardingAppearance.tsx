@@ -3,7 +3,6 @@ import type { OverlayLayout } from '@shared/overlay-chrome'
 import type { OverlayPlacement } from '@shared/overlay-placement'
 import { resolveOverlayPresentation } from '@shared/overlay-presentation'
 import { OverlayChromePicker } from './OverlayChromePicker'
-import { OverlayPlacementPicker } from './OverlayPlacementPicker'
 import { MetisMark } from './MetisMark'
 import {
   appearancePreviewEdgeState,
@@ -12,13 +11,11 @@ import {
   appearancePreviewShowsBar,
   appearancePreviewShowsHint,
   appearancePreviewShowsIsland,
+  ONBOARDING_APPEARANCE_CAPTION,
+  ONBOARDING_APPEARANCE_COPY,
   ONBOARDING_APPEARANCE_HEADING,
   ONBOARDING_APPEARANCE_LEAD,
-  ONBOARDING_POSITION_HEADING,
-  ONBOARDING_POSITION_LEAD,
-  onboardingAppearanceCopy,
-  placementDemoLayout,
-  placementPreviewCaption,
+  ONBOARDING_CHROME_PLACEMENT,
   reduceAppearancePreview,
   type AppearancePreviewPhase
 } from '../lib/onboarding-appearance'
@@ -49,7 +46,7 @@ function AppearanceLivePreview({ layout, placement }: { layout: OverlayLayout; p
       : presentationLayout === 'hide'
         ? `Click the ${placementLabel} to open Hidden`
         : presentationLayout === 'island'
-          ? 'Hover the island to open'
+          ? 'Hover the pill to open'
           : 'Bar stays on screen'
 
   return (
@@ -141,94 +138,50 @@ function AppearanceLivePreview({ layout, placement }: { layout: OverlayLayout; p
 export function OnboardingAppearance({
   value,
   locked,
-  placement,
-  placementLocked,
   compact,
   saving = false,
   error = null,
   onChange,
-  onPlacementChange,
   onContinue
 }: {
   value: OverlayLayout
   locked: boolean
-  placement: OverlayPlacement
-  placementLocked: boolean
   compact?: boolean
   saving?: boolean
   error?: string | null
   onChange: (id: OverlayLayout) => void
-  onPlacementChange: (id: OverlayPlacement) => void
   onContinue?: () => void
 }): JSX.Element {
-  const [step, setStep] = useState<'position' | 'appearance'>('position')
-  const previewLayout = step === 'position' ? placementDemoLayout(placement) : value
-
   return (
     <div
       className={
-        'onboard-appearance flex w-full flex-col items-center gap-5' + (compact ? ' onboard-appearance--compact' : '')
+        'onboard-appearance flex flex-col items-center gap-5' + (compact ? ' onboard-appearance--compact' : '')
       }
-      data-onboard-appearance-step={step}
+      data-onboard-appearance-step="appearance"
+      data-onboard-chrome={ONBOARDING_CHROME_PLACEMENT}
     >
-      <AppearanceLivePreview layout={previewLayout} placement={placement} />
-      <p
-        className="onboard-appearance-preview-caption"
-        data-placement-caption={placement}
-      >
-        {step === 'position' ? placementPreviewCaption(placement) : 'Preview your chosen resting shape.'}
+      <AppearanceLivePreview layout={value} placement={ONBOARDING_CHROME_PLACEMENT} />
+      <p className="onboard-appearance-preview-caption" data-placement-caption={ONBOARDING_CHROME_PLACEMENT}>
+        {ONBOARDING_APPEARANCE_CAPTION}
       </p>
-      {step === 'position' ? (
-        <>
-          <div className="onboard-act4-heading flex flex-col items-center gap-2">
-            <h2 className="onboard-act4-title">{ONBOARDING_POSITION_HEADING}</h2>
-            <p className="onboard-act4-lead">{ONBOARDING_POSITION_LEAD}</p>
-          </div>
-          <div className="flex w-full flex-col gap-2">
-            <p className="m-0 text-center text-[12px] font-medium text-white">Position</p>
-            <p className="m-0 text-center text-[11px] leading-snug text-white/70">
-              Right edge stays beside your meeting. Drag it up or down anytime.
-            </p>
-            <OverlayPlacementPicker value={placement} locked={placementLocked || saving} onChange={onPlacementChange} />
-          </div>
-          <button
-            type="button"
-            className="onboard-cta no-drag focus-ring disabled:opacity-60"
-            data-onboard-placement-continue="1"
-            disabled={saving}
-            onClick={() => setStep('appearance')}
-          >
-            Continue to appearance
-          </button>
-        </>
-      ) : (
-        <>
-          <div className="onboard-act4-heading flex flex-col items-center gap-2">
-            <h2 className="onboard-act4-title">{ONBOARDING_APPEARANCE_HEADING}</h2>
-            <p className="onboard-act4-lead">{ONBOARDING_APPEARANCE_LEAD}</p>
-          </div>
-          <OverlayChromePicker
-            value={value}
-            placement={placement}
-            locked={locked || saving}
-            copy={onboardingAppearanceCopy(placement)}
-            onChange={onChange}
-          />
-          <button
-            type="button"
-            className="onboard-appearance-back no-drag focus-ring text-[12px] text-white/70 underline-offset-2 hover:text-white"
-            disabled={saving}
-            onClick={() => setStep('position')}
-          >
-            Back to position
-          </button>
-        </>
-      )}
+      <div className="onboard-act4-heading flex flex-col items-center gap-2">
+        <h2 className="onboard-act4-title">{ONBOARDING_APPEARANCE_HEADING}</h2>
+        <p className="onboard-act4-lead">{ONBOARDING_APPEARANCE_LEAD}</p>
+      </div>
+      <div className="onboard-chrome-choices">
+        <OverlayChromePicker
+          value={value}
+          placement={ONBOARDING_CHROME_PLACEMENT}
+          locked={locked || saving}
+          copy={ONBOARDING_APPEARANCE_COPY}
+          onChange={onChange}
+        />
+      </div>
       {saving ? (
         <p aria-live="polite" className="m-0 text-center text-[11px] text-white/70">Saving your appearance…</p>
       ) : null}
       {error ? <p role="alert" className="m-0 text-center text-[11px] text-[#ffb4b4]">{error}</p> : null}
-      {onContinue && step === 'appearance' ? (
+      {onContinue ? (
         <button type="button" onClick={onContinue} disabled={saving} className="onboard-cta no-drag focus-ring disabled:opacity-60">
           {saving ? 'Saving…' : 'Continue'}
         </button>

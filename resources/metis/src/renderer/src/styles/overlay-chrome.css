@@ -69,8 +69,12 @@
   border-radius: 0 0 999px 999px;
 }
 .overlay-chrome-diagram--bar .overlay-chrome-diagram__mark {
+  right: 0;
+  left: 0;
   width: 72%;
   height: 7px;
+  margin-inline: auto;
+  transform: none;
   border-radius: 0 0 3px 3px;
 }
 .overlay-chrome-diagram__orb {
@@ -129,11 +133,13 @@
 }
 .overlay-placement-diagram--top-center .overlay-placement-diagram__mark {
   top: 10px;
-  left: 50%;
+  right: 0;
+  left: 0;
   width: 64%;
   height: 7px;
+  margin-inline: auto;
   border-radius: 0 0 4px 4px;
-  transform: translateX(-50%);
+  transform: none;
 }
 .overlay-placement-diagram--right-edge .overlay-placement-diagram__mark {
   top: 19px;
