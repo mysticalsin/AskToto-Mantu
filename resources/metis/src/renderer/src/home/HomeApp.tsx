@@ -157,7 +157,7 @@ function ConversationList({
 }): JSX.Element {
   const rows = rowsInOrder(sections)
   if (rows.length === 0) {
-    return <p className="home-empty">No conversations yet. Ask Métis from the bar and they appear here.</p>
+    return <p className="home-empty">No conversations yet.</p>
   }
   const selectedIndex = rows.findIndex((r) => r.selected)
   const focusIndex = selectedIndex >= 0 ? selectedIndex : 0
