@@ -1,32 +1,53 @@
+import { readdirSync, readFileSync, rmSync } from 'node:fs'
 import { resolve } from 'path'
 import { defineConfig } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { rendererInputs } from './scripts/design/renderer-inputs'
+import {
+  ELECTRON_VITE_5_RUN_AS_NODE,
+  isStaleMainBytecodeName,
+  mainProcessBytecodeEnabled
+} from './scripts/lib/bytecode-snapshot-policy.mjs'
 
-// MQA-207. A V8 code cache is per-ARCHITECTURE: V8 only accepts cached data produced by a matching
-// V8 build. electron-vite emits exactly ONE out/main/index.jsc, compiled by spawning the build host's
-// own Electron — so on an Apple Silicon host that blob is arm64 bytecode. electron-builder's
-// --universal package merges the two sub-builds into a SINGLE app.asar, so the x86_64 slice is handed
-// bytecode it cannot load and dies on launch, before any of our code runs, with:
+// MQA-207. A V8 code cache is per-architecture, and electron-builder's --universal package merges both
+// slices into one app.asar, so a universal build cannot ship bytecode at all (ASKTOTO_MAC_UNIVERSAL=1).
 //
-//   Error: Invalid or incompatible cached data (cachedDataRejected)
-//     at Module._extensions..jsc (out/main/bytecode-loader.cjs:50:11)
-//
-// Reported from a real launch of the 1.6.0 universal DMG, and reproducible with the exact command
-// scripts/check-packaged-launch.mjs prints for a maintainer:
-//   arch -x86_64 release/mac-universal/Metis.app/Contents/MacOS/Metis
-// No single blob satisfies both slices, so a universal package cannot use bytecode at all.
-//
-// Bytecode therefore stays ON wherever the package is single-architecture (Windows, and the
-// arm64-only installers:mac / release:mas chains) and is turned OFF only for the mac UNIVERSAL
-// chains, which set ASKTOTO_MAC_UNIVERSAL=1 on their `npm run build` step (package.json: dist,
-// dist:local, release:build:mac). The flag is used rather than process.platform because the SAME
-// macOS host builds both kinds, so the platform cannot tell them apart.
-//
-// The trade-off is deliberate: the mac universal artifact ships a readable main-process bundle
-// instead of bytecode. An app that starts beats an app that is obfuscated and does not.
+// Electron 42+ (this repo pins 43.8.3) adds a second, worse failure on a single architecture too.
+// electron-vite 5 compiles the cache with ELECTRON_RUN_AS_NODE and loads it via vm.Script after patching
+// only the flag hash. The browser process boots from its own Node startup snapshot, whose checksum does
+// not match that cache. Deserializing it wedges node::PrincipalRealm::snapshot_deserialize_main: the
+// DevTools port stays in LISTEN, /json/version and /json/list write 0 bytes, and no window is ordered in.
+// scripts/lib/bytecode-snapshot-policy.mjs is the decision. A readable main bundle boots; a wedged cache does not.
 const MAC_UNIVERSAL = process.env.ASKTOTO_MAC_UNIVERSAL === '1'
+const pinnedElectron = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).devDependencies
+  .electron as string
+const MAIN_BYTECODE = mainProcessBytecodeEnabled({
+  electronVersion: pinnedElectron,
+  universal: MAC_UNIVERSAL,
+  compiler: ELECTRON_VITE_5_RUN_AS_NODE
+})
+
+/** Drop a previous build's .jsc / bytecode-loader before this one emits, so a dirty out/ cannot be packaged. */
+function stripStaleMainBytecode(): { name: string; apply: 'build'; buildStart: () => void } {
+  return {
+    name: 'metis-strip-stale-main-bytecode',
+    apply: 'build',
+    buildStart() {
+      const dir = resolve(__dirname, 'out/main')
+      let names: string[] = []
+      try {
+        names = readdirSync(dir)
+      } catch {
+        return
+      }
+      for (const name of names) {
+        if (!isStaleMainBytecodeName(name)) continue
+        rmSync(resolve(dir, name), { force: true })
+      }
+    }
+  }
+}
 
 // The QA-identity build and no other (package.json dist:qa-identity sets METIS_QA_IDENTITY=1). Compiled in as
 // a literal, so every branch guarded by QA_IDENTITY_BUILD (src/main/qa-identity.ts) is dropped from shipping
@@ -44,13 +65,12 @@ export default defineConfig({
       __METIS_QA_IDENTITY__: JSON.stringify(QA_IDENTITY),
       __METIS_PACKAGE_PROFILE__: JSON.stringify(PACKAGE_PROFILE)
     },
-    // electron-vite compiles the main-process bundle to V8 bytecode (.jsc): the shipped app carries
-    // no readable main-process JS at all — prompts, brain/ingest logic, and LLM orchestration can't be
-    // read out of the asar. Renderer/preload stay minified-only (a sandboxed preload and a Chromium
-    // renderer can't load bytecode). This is a hardening bar, not absolute protection.
+    plugins: [stripStaleMainBytecode()],
+    // Renderer/preload stay minified JS (a sandboxed preload and a Chromium renderer can't load bytecode).
+    // Main bytecode is on only when scripts/lib/bytecode-snapshot-policy.mjs says the cache matches this
+    // Electron. Electron 43 does not: shipping it wedges startup inside snapshot_deserialize_main.
     build: {
-      // bytecode: true everywhere EXCEPT the mac universal package — see the MQA-207 note above.
-      bytecode: !MAC_UNIVERSAL,
+      bytecode: MAIN_BYTECODE,
       // A readable Windows CI diagnostic maps startup stacks to their original source without changing
       // packaged builds. The diagnostic workflow never packages or releases this output.
       sourcemap: process.env.METIS_QA_STARTUP_SOURCEMAP === '1',

@@ -3,16 +3,30 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
+import {
+  ELECTRON_VITE_5_RUN_AS_NODE,
+  mainProcessBytecodeEnabled
+} from '../lib/bytecode-snapshot-policy.mjs'
 
 const root = process.cwd()
 const workerLoader = join(root, 'out', 'main', 'meeting-speech-worker.js')
 const workerBytecode = join(root, 'out', 'main', 'meeting-speech-worker.jsc')
-if (!existsSync(workerLoader) || !existsSync(workerBytecode)) {
-  throw new Error('Built speech worker loader/bytecode pair is missing.')
+const pinnedElectron = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).devDependencies.electron
+const bytecode = mainProcessBytecodeEnabled({
+  electronVersion: pinnedElectron,
+  universal: process.env.ASKTOTO_MAC_UNIVERSAL === '1',
+  compiler: ELECTRON_VITE_5_RUN_AS_NODE
+})
+if (!existsSync(workerLoader) || (bytecode && !existsSync(workerBytecode))) {
+  throw new Error('Built speech worker is missing.')
 }
 const loaderSource = readFileSync(workerLoader, 'utf8')
-if (!loaderSource.includes('bytecode-loader.cjs') || !loaderSource.includes('meeting-speech-worker.jsc')) {
-  throw new Error('Built speech worker loader does not resolve its matching bytecode sibling.')
+if (bytecode) {
+  if (!loaderSource.includes('bytecode-loader.cjs') || !loaderSource.includes('meeting-speech-worker.jsc')) {
+    throw new Error('Built speech worker loader does not resolve its matching bytecode sibling.')
+  }
+} else if (loaderSource.includes('bytecode-loader.cjs') || loaderSource.includes('.jsc')) {
+  throw new Error('Plain speech worker must not load a V8 code cache (snapshot_deserialize_main wedge).')
 }
 
 const executable =
