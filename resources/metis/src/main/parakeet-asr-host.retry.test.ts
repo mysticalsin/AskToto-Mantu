@@ -30,7 +30,12 @@ function host(results: string[]): { port: FakePort; decodedLengths: number[]; co
       config = cfg
     }
     createStream() {
-      const stream = { samples: new Float32Array(), acceptWaveform: ({ samples }: { samples: Float32Array }) => { stream.samples = samples } }
+      const stream: { samples: Float32Array; acceptWaveform: (input: { samples: Float32Array }) => void } = {
+        samples: new Float32Array(),
+        acceptWaveform: ({ samples }) => {
+          stream.samples = samples
+        }
+      }
       return stream
     }
     async decodeAsync(stream: { samples: Float32Array }) {

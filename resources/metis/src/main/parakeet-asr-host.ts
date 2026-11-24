@@ -6,8 +6,27 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+import { cpus } from 'node:os'
+import { isFaintAudioHallucination } from '../shared/faint-transcript-filter'
+
 const SAMPLE_RATE = 16_000
 const MAX_SAMPLES = SAMPLE_RATE * 30
+/** A chunk at or above this RMS holds audible sound, so an empty decode of it is suspect. */
+const AUDIBLE_RMS = 0.005
+/** Shorter chunks are not retried: too little audio for padding to change the outcome. */
+const RETRY_MIN_SAMPLES = SAMPLE_RATE * 0.3
+const RETRY_PAD_SAMPLES = Math.round(SAMPLE_RATE * 0.6)
+
+/** Decode threads: three quarters of the cores, at least 1 and at most 4, so capture and UI keep headroom. */
+export function parakeetThreadCount(cpuCount: number = cpus().length): number {
+  return Math.min(4, Math.max(1, Math.floor(0.75 * cpuCount)))
+}
+
+function rmsOf(samples: Float32Array): number {
+  let sum = 0
+  for (const sample of samples) sum += sample * sample
+  return samples.length === 0 ? 0 : Math.sqrt(sum / samples.length)
+}
 
 interface ModelFiles {
   encoder: string
@@ -76,7 +95,7 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
       modelConfig: {
         transducer: { encoder: files.encoder, decoder: files.decoder, joiner: files.joiner },
         tokens: files.tokens,
-        numThreads: 2,
+        numThreads: parakeetThreadCount(),
         provider: 'cpu',
         modelType: 'nemo_transducer',
         debug: 0
@@ -114,11 +133,22 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
         if (!Number.isFinite(sample)) throw new Error('Parakeet PCM samples must be finite.')
       }
       const rec = getRecognizer(request.files)
-      const stream = rec.createStream()
-      stream.acceptWaveform({ samples, sampleRate: SAMPLE_RATE })
-      await rec.decodeAsync(stream)
-      const result = rec.getResult(stream)
-      port.postMessage({ type: 'result', id: request.id, text: String(result?.text ?? '').trim() })
+      const decode = async (input: Float32Array): Promise<string> => {
+        const stream = rec.createStream()
+        stream.acceptWaveform({ samples: input, sampleRate: SAMPLE_RATE })
+        await rec.decodeAsync(stream)
+        return String(rec.getResult(stream)?.text ?? '').trim()
+      }
+      const level = rmsOf(samples)
+      let text = await decode(samples)
+      if (text === '' && level >= AUDIBLE_RMS && samples.length >= RETRY_MIN_SAMPLES) {
+        // Audible but empty: the decoder can lose the last word at a hard edge. One padded retry, never a loop.
+        const padded = new Float32Array(samples.length + RETRY_PAD_SAMPLES)
+        padded.set(samples)
+        text = await decode(padded)
+      }
+      if (isFaintAudioHallucination(text, level)) text = ''
+      port.postMessage({ type: 'result', id: request.id, text })
     } catch (error) {
       const message = errorMessage(error)
       logError('[parakeet-asr-host]', message)
