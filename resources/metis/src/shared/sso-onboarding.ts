@@ -70,6 +70,67 @@ export function skippedAuthSettingsPatch<T extends { name: string }>(
   }
 }
 
+/** Ready's finish write. Nothing else may ride along while the seat is still signed out. */
+export const SKIPPED_ONBOARDING_COMPLETION_KEYS = [
+  'onboardingDone',
+  'onboardingDoneAt',
+  'recordingConsent',
+  'mode'
+] as const
+
+/**
+ * After Skip, requireAuth() is still false because there is no Microsoft session.
+ * The Ready screen may persist only its own finish keys. A skipped seat is not signed in,
+ * and this patch cannot change microsoftAuth, the profile, or any other setting.
+ */
+export function skippedSeatOnboardingCompletionPatch(
+  microsoftAuth: string | undefined,
+  patch: unknown
+):
+  | {
+      ok: true
+      patch: {
+        onboardingDone: true
+        onboardingDoneAt?: number
+        recordingConsent?: boolean
+        mode?: string
+      }
+    }
+  | { ok: false } {
+  if (microsoftAuth !== 'skipped') return { ok: false }
+  if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) return { ok: false }
+  const record = patch as Record<string, unknown>
+  const keys = Object.keys(record)
+  if (
+    keys.length === 0 ||
+    keys.some((key) => !(SKIPPED_ONBOARDING_COMPLETION_KEYS as readonly string[]).includes(key))
+  ) {
+    return { ok: false }
+  }
+  if (record.onboardingDone !== true) return { ok: false }
+  const next: {
+    onboardingDone: true
+    onboardingDoneAt?: number
+    recordingConsent?: boolean
+    mode?: string
+  } = { onboardingDone: true }
+  if ('onboardingDoneAt' in record) {
+    const at = record.onboardingDoneAt
+    if (typeof at !== 'number' || !Number.isFinite(at) || at < 0) return { ok: false }
+    next.onboardingDoneAt = at
+  }
+  if ('recordingConsent' in record) {
+    if (typeof record.recordingConsent !== 'boolean') return { ok: false }
+    next.recordingConsent = record.recordingConsent
+  }
+  if ('mode' in record) {
+    const mode = record.mode
+    if (typeof mode !== 'string' || mode.trim().length === 0 || mode.length > 60) return { ok: false }
+    next.mode = mode
+  }
+  return { ok: true, patch: next }
+}
+
 /**
  * Value of `toto.getSettings().profileName`. Wave-8 reads this field.
  * The stored name is profile.name. A blank name is null, not an empty string.

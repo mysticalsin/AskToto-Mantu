@@ -21,10 +21,13 @@ function MsLogo({ size = 16 }: { size?: number }): JSX.Element {
  * main/auth.ts signIn() (timeout, wrong-tenant, wrong-domain) and from MSAL / the loopback server
  * (cancelled, no code, network). Keep the already-specific org/domain messages verbatim.
  */
-function friendlyAuthError(raw: string, domainLabel: string): string {
+function friendlyAuthError(raw: string, domain: string | undefined): string {
   const e = raw.toLowerCase()
-  if (/outside your organization/.test(e))
-    return `That account isn't part of ${domainLabel}. Pick your ${domainLabel} work account in the browser.`
+  if (/outside your organization/.test(e)) {
+    const partOf = domain ? `@${domain}` : 'your organization'
+    const pick = domain ? `@${domain}` : 'organization'
+    return `That account isn't part of ${partOf}. Pick your ${pick} work account in the browser.`
+  }
   if (/use your @/.test(e)) return raw // already names the exact domain to use
   if (/timed out|timeout/.test(e)) return 'The sign-in window timed out or was closed. Click to try again.'
   if (/no authorization code|cancel|denied|access_denied/.test(e))
@@ -62,7 +65,7 @@ export function SignInWall({
   // MQA-107 escape hatch. `idle` → show the subtle reset link; `confirm` → a one-line confirm; `busy` →
   // the reset is running. Kept separate from `busy` (sign-in) so a stuck sign-in and a reset never race.
   const [resetPhase, setResetPhase] = useState<'idle' | 'confirm' | 'busy'>('idle')
-  const domainLabel = status.domain ? `@${status.domain}` : 'your organization'
+  const domainLabel = status.domain ? `@${status.domain}` : 'organization'
   const [displayName, setDisplayName] = useState('')
   const nameReady = displayName.trim().length > 0
   const skip = async (): Promise<void> => {
@@ -90,7 +93,7 @@ export function SignInWall({
     if (id !== attempt.current) return
     setBusy(false)
     if (!r.ok) {
-      setErr(friendlyAuthError(r.error || 'Sign-in failed.', domainLabel))
+      setErr(friendlyAuthError(r.error || 'Sign-in failed.', status.domain))
     } else if (r.configured === false) {
       // signIn() short-circuited: `ok:true` here means "nothing to do" (SSO isn't actually
       // configured), NOT "you're signed in" — this wall is only shown because sign-in is still
@@ -147,7 +150,7 @@ export function SignInWall({
       window.location.reload()
     } catch (e) {
       setResetPhase('idle')
-      setErr(friendlyAuthError(e instanceof Error ? e.message : 'Reset failed.', domainLabel))
+      setErr(friendlyAuthError(e instanceof Error ? e.message : 'Reset failed.', status.domain))
     }
   }
   return (

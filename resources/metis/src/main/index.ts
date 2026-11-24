@@ -103,7 +103,12 @@ import {
   RendererCrashContextSchema,
   type RendererCrashContext
 } from '@shared/ipc'
-import { bindExclusiveMainWindow, profileNameFromSettings, SIGN_IN_TO_ENABLE } from '@shared/sso-onboarding'
+import {
+  bindExclusiveMainWindow,
+  profileNameFromSettings,
+  SIGN_IN_TO_ENABLE,
+  skippedSeatOnboardingCompletionPatch
+} from '@shared/sso-onboarding'
 import { registerSsoSkipIpc } from './ipc/sso-onboarding-ipc'
 import {
   getSettings,
@@ -5746,7 +5751,14 @@ function registerIpc(): void {
     // caller (DevTools/compromised renderer) when auth is enforced. Return the current (unchanged)
     // settings so the shape matches the normal success return exactly; nothing is persisted.
     //
-    // MQA-066: with ONE exception, and only the exact one that makes the wall escapable. When enforcement
+    // Two narrow exceptions, both decided in main. Neither one signs the seat in.
+    //
+    // Skip for now records microsoftAuth=skipped and does not open a Microsoft session, so requireAuth()
+    // stays false. Dropping the Ready finish write leaves onboardingDone false and the renderer reports
+    // that setup was not saved. Only those finish keys are copied. microsoftAuth, profile, and every
+    // other field stay refused.
+    //
+    // MQA-066: the other exception is the one that makes the wall escapable. When enforcement
     // is on but nothing supplies a tenant, the wall's own message tells the user to enter the Entra IDs in
     // Settings → Calendar — and this line is what made typing them there silently not persist, leaving
     // the machine unusable with no in-app recovery. ssoBootstrapAllowed() re-checks every gate (no session,
@@ -5755,6 +5767,12 @@ function registerIpc(): void {
     // along. env / machine-wide managed-config still outrank these in readConfig(), so an org deployment
     // cannot be loosened through this — it can only fill a vacuum.
     if (!requireAuth()) {
+      const completion = skippedSeatOnboardingCompletionPatch(getSettings().microsoftAuth, patch)
+      if (completion.ok) {
+        setSettings(completion.patch)
+        auditLog('settings.changed', { keys: Object.keys(completion.patch), reason: 'skipped_onboarding_completion' })
+        return publicSettings()
+      }
       if (!ssoBootstrapAllowed()) return publicSettings()
       const bootstrap: Partial<Record<'azureClientId' | 'azureTenantId' | 'azureAllowedDomain', string>> = {}
       for (const k of ['azureClientId', 'azureTenantId', 'azureAllowedDomain'] as const) {
