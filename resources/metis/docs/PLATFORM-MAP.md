@@ -23,8 +23,9 @@ remain in the repository; a separate native app is not an active delivery target
 
 ## 2. Métis for macOS — Electron `.dmg`
 
-- **Build config:** `electron-builder.yml` (mac section). Universal (arm64 + x64), with V8 bytecode
-  **OFF** for the universal build (`ASKTOTO_MAC_UNIVERSAL=1`; see BUG-LEDGER MQA-207 / MQA-240).
+- **Build config:** `electron-builder.yml` (mac section). Universal (arm64 + x64) keeps V8 bytecode
+  **OFF** (`ASKTOTO_MAC_UNIVERSAL=1`; see BUG-LEDGER MQA-207 / MQA-240). Electron 43 also keeps it off
+  for a single-architecture lean arm64 build: electron-vite 5's cache wedges `snapshot_deserialize_main`.
 - **macOS-only code / resources:** `native/mac-helper/` (the shipped Swift sidecar: `watch-frontmost`,
   `ocr`, `transcribe`) → `resources/mac-helper`; `resources/llama/mac`; ScreenCaptureKit loopback +
   Apple Speech paths. Runtime branch points use `process.platform === 'darwin'`.

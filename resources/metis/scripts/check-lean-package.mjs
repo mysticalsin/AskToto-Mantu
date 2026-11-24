@@ -14,6 +14,7 @@ import { leanAppIdentity } from './lib/lean-app-identity.mjs'
 import { constants as fsConstants } from 'node:fs'
 import { packageInventoryIdentity, validatePackageInventory } from './lib/package-inventory.mjs'
 import { assertRuntimeTrustPins } from './lib/runtime-trust-pins.mjs'
+import { leanMainBytecodeProblems } from './lib/bytecode-snapshot-policy.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const { target, resourcesArg, arch, executableName, platform } = parseLeanCheckerArgs(process.argv.slice(2))
@@ -252,12 +253,19 @@ for (const path of unpackedEntries) {
 }
 
 assertLeanSherpaRuntime(join(unpackedRoot, 'node_modules'), platform, arch)
-// Lean is never universal, so main-process bytecode is always on: the host entry is a tiny stub that
-// requires the loader and the compiled .jsc. All three must ship or the host fails to load at runtime.
-for (const hostEntry of ['parakeet-asr-host.js', 'parakeet-asr-host.jsc', 'bytecode-loader.cjs']) {
-  if (!asarEntries.includes(`/out/main/${hostEntry}`)) {
-    throw new Error(`The lean package is missing its on-device speech host file out/main/${hostEntry}`)
-  }
+// Electron 43 + electron-vite 5 bytecode wedges snapshot_deserialize_main (CDP writes 0 bytes, no window).
+// The policy module decides whether this package may carry that cache. A plain index.js must be the real
+// bundle, not a loader stub, and no stale .jsc from a previous out/ may ride along.
+const pinnedElectron = JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf8')).devDependencies.electron
+const indexEntry = rawAsarEntries.find((entry) => normalizeEntry(entry) === '/out/main/index.js')
+const indexBytes = indexEntry ? extractFile(asarPath, indexEntry.replace(/^[\\/]+/, '')).length : 0
+const bytecodeProblems = leanMainBytecodeProblems({
+  electronVersion: pinnedElectron,
+  entries: asarEntries,
+  indexBytes
+})
+if (bytecodeProblems.length) {
+  throw new Error(bytecodeProblems.join('\n'))
 }
 
 for (const forbiddenRoot of ['asr', 'models', 'ort', 'llama', 'local-llm']) {
