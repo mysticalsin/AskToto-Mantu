@@ -364,9 +364,12 @@ function completeLiveSpeakerReceipt(startedAt: number): void {
     disposeSpeakerKey(receipt.key)
   }
 
-  void backfillSpeakerNames(receipt.savedFile, snapshot ?? undefined).catch((error) => {
-    warnSpeakerFailure('post-save speaker backfill failed', error)
-  })
+  const savedFile = receipt.savedFile
+  void backfillSpeakerNames(savedFile, snapshot ?? undefined)
+    .then((r) => r.pending && retryWhileTranscriptPending(() => backfillSpeakerNames(savedFile)))
+    .catch((error) => {
+      warnSpeakerFailure('post-save speaker backfill failed', error)
+    })
 }
 
 function closeLiveSpeakerReceipt(startedAt: number): void {
@@ -785,6 +788,7 @@ import { createMeetingAlert } from './calendar/meeting-alert'
 import { createRendererCrashThrottle, pruneCrashLogs } from './crash-log-prune'
 import * as importJobsSnapshotIpc from './import-jobs-snapshot-ipc'
 import { fetchTeamsTranscriptForMeeting } from './graph-transcript'
+import { retryWhileTranscriptPending } from './infra/scheduler/teams-transcript-retry'
 import {
   parakeetModelReady,
   ensureParakeetModel,
@@ -5386,9 +5390,9 @@ function setTrayRecording(on: boolean): void {
  * Speaker Intelligence (Phases A/B) — best-effort backfill of resolved human names onto a saved
  * meeting's transcript lines, from the Microsoft Teams transcript of the SAME online meeting (when one
  * exists — see graph-transcript.ts's own doc comment for the tenant prerequisites). Runs fire-and-forget
- * right after a live meeting's normal save (IPC.saveTranscript below); recall:backfillSpeakers has no screen yet, so a
- * first attempt that finds nothing is NOT retried from Review. The Teams transcript can take a few minutes to finish
- * processing after the meeting ends, so that first attempt often legitimately finds nothing yet.
+ * right after a live meeting's normal save (IPC.saveTranscript below). The Teams transcript can take a few minutes to
+ * finish processing after the meeting ends, so a first attempt that finds none reports `pending` and the save paths
+ * try again later (infra/scheduler/teams-transcript-retry.ts); retries carry no enrollment snapshot.
  *
  * Every failure path degrades to a quiet, non-throwing result: a missing Graph permission, a meeting with
  * no Teams transcript, no text/time overlap, or being signed out must never surface as an error to the
@@ -5397,7 +5401,7 @@ function setTrayRecording(on: boolean): void {
 async function backfillSpeakerNames(
   file: string,
   snapshot?: SpeakerEnrollmentSnapshot
-): Promise<{ ok: boolean; named?: number; error?: string }> {
+): Promise<{ ok: boolean; named?: number; error?: string; pending?: boolean }> {
   try {
     if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
     const settings = getSettings()
@@ -5409,7 +5413,8 @@ async function backfillSpeakerNames(
 
     const endedAt = read.lines.length ? read.lines[read.lines.length - 1].t : read.startedAt
     const fetched = await fetchTeamsTranscriptForMeeting({ startedAt: read.startedAt, endedAt })
-    if (!fetched) return { ok: true, named: 0 } // no Teams transcript available yet — quiet no-op
+    // No Teams transcript yet (it takes minutes after the meeting): quiet, and the save paths retry later.
+    if (!fetched) return { ok: true, named: 0, pending: true }
 
     const operatorName = authStatus().name
     const { lines, named } = applySpeakerNames(read.lines, fetched.entries, { operatorName })
@@ -8596,7 +8601,7 @@ function registerIpc(): void {
           const matched = recordLiveSpeakerSave(m.startedAt, savedTranscriptPath)
           if (!matched) {
             const speakerBackfill = backfillSpeakerNames(savedTranscriptPath)
-              .then(() => undefined)
+              .then((r) => void (r.pending && retryWhileTranscriptPending(() => backfillSpeakerNames(savedTranscriptPath))))
               .catch((error) => {
                 warnSpeakerFailure('post-save text backfill failed', error)
               })
