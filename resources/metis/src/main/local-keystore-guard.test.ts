@@ -100,11 +100,14 @@ describe('local keystore guard', () => {
     process.env.HOME = oldHome
     process.env.PATH = oldPath
     Object.defineProperty(process, 'platform', { value: platform })
+    delete (electron.app as { isPackaged?: boolean }).isPackaged
     rmSync(userData, { recursive: true, force: true })
     rmSync(home, { recursive: true, force: true })
   })
 
   it('counts zero safeStorage, security, and dust spawns, and Open returns refused', async () => {
+    Object.defineProperty(process, 'platform', { value: 'darwin' })
+    ;(electron.app as { isPackaged?: boolean }).isPackaged = true
     const { initLogging } = await import('./logger')
     initLogging()
     const { getSettings, setSettings } = await import('./store')
@@ -122,7 +125,6 @@ describe('local keystore guard', () => {
     const opened = await meetingOpenTarget(userData, 'old-meeting.md')
     expect(opened.ok).toBe(false)
     if (!opened.ok) expect(opened.error).toMatch(/can't be opened/i)
-    Object.defineProperty(process, 'platform', { value: 'darwin' })
     const { refreshDustCliSession } = await import('./dustcli')
     await refreshDustCliSession()
     const { clearSeededDustCliSession, runManagedDustChat } = await import('./dust-cli-chat')
@@ -135,6 +137,18 @@ describe('local keystore guard', () => {
       'logs',
       join(userData, 'logs')
     )
+  })
+
+  it('on packaged darwin, does not probe safeStorage before a keychain decrypt', async () => {
+    Object.defineProperty(process, 'platform', { value: 'darwin' })
+    ;(electron.app as { isPackaged?: boolean }).isPackaged = true
+    touches.safeStorage = 0
+    const { isKeychainAvailable } = await import('./secrets')
+    const { unwrapWithKeychain } = await import('./infra/security/content-key-wrap')
+    expect(isKeychainAvailable()).toBe(false)
+    expect(() => unwrapWithKeychain(Buffer.from('legacy-keychain-body'))).toThrow(/refused/i)
+    expect(touches.safeStorage).toBe(0)
+    expect(touches.security).toBe(0)
   })
 
   it('treats only the exact string 1 as enabling', async () => {
