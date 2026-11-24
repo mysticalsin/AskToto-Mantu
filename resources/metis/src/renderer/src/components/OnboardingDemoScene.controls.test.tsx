@@ -20,46 +20,54 @@ function stubReducedMotion(matches: boolean): () => void {
   }
 }
 
-function renderDemo(): string {
-  return renderToStaticMarkup(<OnboardingDemoScene mode="general" onSetMode={() => {}} onContinue={() => {}} />)
+const SHARED = ['Previous', 'Replay the step', 'Next']
+
+function renderPart(part: number): string {
+  return renderToStaticMarkup(
+    <OnboardingDemoScene mode="general" onSetMode={() => {}} onContinue={() => {}} part={part} />
+  )
+}
+
+function buttonLabels(html: string): string[] {
+  return [...html.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/g)].map((match) =>
+    match[1]
+      .replace(/<[^>]+>/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+  )
 }
 
 function playbackControls(html: string): string {
-  const start = html.indexOf('aria-label="Demo playback"')
+  const start = html.indexOf('data-onboard-footer="scenario"')
   expect(start).toBeGreaterThan(-1)
-  const end = html.indexOf('aria-label="Continue onboarding"')
-  return end > start ? html.slice(start, end) : html.slice(start)
+  return html.slice(start)
 }
 
-describe('OnboardingDemoScene — initial controls before any effect has run', () => {
+describe('OnboardingDemoScene — the same three bottom options on every part', () => {
   const restoreWindow: Array<() => void> = []
   afterEach(() => {
     while (restoreWindow.length) restoreWindow.pop()?.()
   })
 
-  it('OB-FOOT-1 opens on step 1 of 4 with Previous, Replay the step, and Next only', () => {
-    const html = renderDemo()
-    expect(html).toContain('Step 1 of 4')
+  it.each([0, 1, 2, 3])('part %s shows Previous, Replay the step, and Next', (part) => {
+    const html = renderPart(part)
     const controls = playbackControls(html)
-    expect(controls).toMatch(/<button[^>]*disabled=""[^>]*>\s*Previous\s*<\/button>/)
-    expect(controls).toContain('Replay the step')
-    expect(controls).toContain('Next')
-    expect(controls).not.toContain('Pause demo')
-    expect(controls).not.toContain('Resume demo')
-    expect(html).not.toContain('Set me up')
-    expect(html).not.toContain('Continue onboarding')
+    expect(html).toContain(`Step ${part + 1} of 4`)
+    expect(buttonLabels(controls)).toEqual(SHARED)
+    expect(controls).not.toMatch(/Pause demo|Resume demo|Set me up|CoachingSection/)
+    if (part === 0) expect(controls).toMatch(/<button[^>]*disabled=""[^>]*>\s*Previous\s*<\/button>/)
+    else expect(controls).not.toMatch(/<button[^>]*disabled=""[^>]*>\s*Previous\s*<\/button>/)
   })
 
-  it('hides the Pause control entirely under reduced motion', () => {
+  it('reduced motion keeps those same three controls', () => {
     restoreWindow.push(stubReducedMotion(true))
-    const html = renderDemo()
-    const controls = playbackControls(html)
-    expect(controls).not.toContain('Pause demo')
-    expect(controls).not.toContain('Resume demo')
+    const controls = playbackControls(renderPart(2))
+    expect(buttonLabels(controls)).toEqual(SHARED)
+    expect(controls).not.toMatch(/Pause demo|Resume demo/)
   })
 
   it('the illustrative Bar preview is inert', () => {
-    const html = renderDemo()
+    const html = renderPart(0)
     const open = html.match(/<div id="[^"]+"[^>]*>/g)?.find((tag) => /inert=""/.test(tag))
     expect(open, 'the preview wrapper carries inert').toBeDefined()
     // The wrapper is the one the playback buttons control, and it holds the real Bar.
