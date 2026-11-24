@@ -165,6 +165,7 @@ import {
 import { micSpeakerLabel } from '@shared/speaker-names'
 import { useRevokedMeetingSave } from './lib/revoked-meeting-save'
 import { initialSettingsTabFromLaunch, initialViewFromLaunch, type OpenTab } from './lib/app-launch'
+import { afterMeetingCoachEnabled } from './lib/after-meeting-coach'
 import { useRecoveredDraftCount } from './lib/recovered-draft-count'
 import { DEMO, DEMO_ANSWER, DEMO_LINES, DEMO_SUG } from './lib/app-demo'
 import {
@@ -379,9 +380,8 @@ export function App(): JSX.Element {
   // snapshot now refreshes on the next natural window focus, so the dead-key notice still arrives — just
   // not as a stinger on the answer.
   const followup = useAsk() // Review screen's follow-up draft — must NOT reuse `ask`, which already holds the recap there
-  // Cold Calling Mode (see maybeFireRecap + generateBookMeetings below): end-of-call coaching, fired
-  // automatically alongside the recap, and the manual "Book meetings" outreach draft built from it.
-  // Separate instances so neither can clobber the recap or each other.
+  // After-meeting coach (see maybeFireRecap): on when a cloud coach is configured, plus the manual
+  // "Book meetings" draft built from its notes. Separate instances so neither clobbers the recap.
   const coaching = useAsk()
   const booking = useAsk()
   // Generates a recap for a SAVED meeting (an import just finished, or the retroactive "Generate recap"
@@ -2275,10 +2275,9 @@ export function App(): JSX.Element {
   // expiry may instead leave listen.error reporting an incomplete transcript. Reading listen.text() any
   // earlier (the old behavior) silently dropped work the drain machinery exists to preserve. Gated on
   // the meeting session's `stopping` phase, so it is a no-op on every OTHER listen.listening flip.
-  // Cold Calling Mode — end-of-call coaching (what to improve, what worked, next steps, who to follow up
-  // with), fired automatically by maybeFireRecap below whenever mode === 'cold-call', and replayable from
-  // Review's Retry. Reads the live transcript fresh each call rather than taking it as an argument, so a
-  // retry click (still on the same, unstarted-over session) replays against the exact same text.
+  // After-meeting coach. maybeFireRecap fires it when a cloud coach is set up, and Review can replay it.
+  const cloudCoachOn = afterMeetingCoachEnabled(settings)
+  // Reads the live transcript fresh each call, so a Retry on this session uses the same text.
   const generateColdCallCoaching = useCallback(() => {
     const tx = listen.text()
     if (!tx.trim()) return
@@ -2361,9 +2360,9 @@ export function App(): JSX.Element {
       // A fresh meeting never inherits whatever ordinary answer happened to be visible before Stop.
       priorText: ''
     }
-    // Cold Calling Mode's end-of-call coaching rides the same trigger as the recap (a real, non-empty,
-    // provider-ready transcript) but is its own ask so a coaching failure can never blank the recap.
-    if (mode === 'cold-call') generateColdCallCoaching()
+    // The after-meeting coach shares the recap trigger and is its own ask, so a coaching failure
+    // cannot blank the recap. It runs when a cloud coach is configured, not only for a cold call.
+    if (cloudCoachOn) generateColdCallCoaching()
   }, [
     listen.listening,
     listen.text,
@@ -2376,7 +2375,7 @@ export function App(): JSX.Element {
     settings?.hasKeys,
     settings?.dustWorkspaceId,
     settings?.providerModels,
-    mode,
+    cloudCoachOn,
     generateColdCallCoaching
   ])
 
@@ -3704,10 +3703,10 @@ export function App(): JSX.Element {
               }
             : reset
         }
-        // Live cold calls only — coaching/booking are session-only (never persisted), so a reopened past
-        // cold call has nothing to show here even when pm.mode would say 'cold-call'.
+        // Live sessions only. Coaching and booking are not persisted, so a reopened past meeting
+        // has nothing to show here. The panel follows a configured cloud coach, not cold-call mode.
         coldCall={
-          !pm && mode === 'cold-call'
+          !pm && cloudCoachOn
             ? {
                 coaching: coaching.answer,
                 onRetryCoaching: generateColdCallCoaching,
@@ -3743,6 +3742,7 @@ export function App(): JSX.Element {
     recapSkipped,
     openSettings,
     mode,
+    cloudCoachOn,
     coaching.answer,
     generateColdCallCoaching,
     booking.answer,
