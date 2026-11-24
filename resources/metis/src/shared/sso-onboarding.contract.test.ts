@@ -87,7 +87,8 @@ describe('Skip on exclusive SSO', () => {
     expect(wall).toContain('aria-label="Skip for now"')
     expect(wall).toContain('onSkip')
     const main = src('src/main/ipc/sso-onboarding-ipc.ts')
-    expect(main).toMatch(/microsoftAuth: 'skipped'/)
+    expect(main).toMatch(/skippedAuthSettingsPatch\(/)
+    expect(src('src/shared/sso-onboarding.ts')).toMatch(/microsoftAuth: 'skipped'/)
     expect(src('src/renderer/src/App.tsx')).toMatch(/skipMicrosoftSignIn/)
     expect(signInWallRequired({ configured: true, enforced: true, signedIn: false, microsoftAuth: 'skipped' })).toBe(
       false

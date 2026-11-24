@@ -1,5 +1,5 @@
 import { IPC } from '@shared/ipc'
-import { signInSkipAction } from '@shared/sso-onboarding'
+import { skippedAuthSettingsPatch } from '@shared/sso-onboarding'
 import { getSettings, setSettings } from '../store'
 
 type SsoIpcEvent = Electron.IpcMainInvokeEvent
@@ -12,13 +12,10 @@ export function registerSsoSkipIpc(
 ): void {
   ipcMain.handle(IPC.authSkip, (event, name: unknown) => {
     assertMainWindow(event)
-    const action = signInSkipAction(typeof name === 'string' ? name : '')
-    if (!action.ok) return { ok: false as const, error: action.error }
     const current = getSettings()
-    setSettings({
-      microsoftAuth: 'skipped',
-      profile: { ...current.profile, name: action.name }
-    })
+    const built = skippedAuthSettingsPatch(current.profile, typeof name === 'string' ? name : '')
+    if (!built.ok) return { ok: false as const, error: built.error }
+    setSettings(built.patch)
     return { ok: true as const }
   })
 }

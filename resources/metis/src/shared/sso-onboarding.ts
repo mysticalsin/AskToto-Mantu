@@ -49,6 +49,40 @@ export function signInSkipAction(
   return { ok: true, leaveWall: true, microsoftAuth: 'skipped', name: trimmed }
 }
 
+/**
+ * Settings write for Skip for now. The display name is stored on profile.name.
+ * Other profile fields stay. This does not finish onboarding and does not open Microsoft.
+ */
+export function skippedAuthSettingsPatch<T extends { name: string }>(
+  profile: T,
+  name: string
+):
+  | { ok: true; patch: { microsoftAuth: 'skipped'; profile: T } }
+  | { ok: false; error: string } {
+  const action = signInSkipAction(name)
+  if (!action.ok) return { ok: false, error: action.error }
+  return {
+    ok: true,
+    patch: {
+      microsoftAuth: 'skipped',
+      profile: { ...profile, name: action.name }
+    }
+  }
+}
+
+/**
+ * Value of `toto.getSettings().profileName`. Wave-8 reads this field.
+ * The stored name is profile.name. A blank name is null, not an empty string.
+ */
+export function profileNameFromSettings(settings: {
+  profile?: { name?: string | null } | null
+}): string | null {
+  const raw = settings.profile?.name
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  return trimmed.length > 0 ? trimmed : null
+}
+
 export interface ExclusiveMainWindowFacts {
   exclusiveLive: boolean
   senderUrl: string

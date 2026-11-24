@@ -103,7 +103,7 @@ import {
   RendererCrashContextSchema,
   type RendererCrashContext
 } from '@shared/ipc'
-import { bindExclusiveMainWindow, SIGN_IN_TO_ENABLE } from '@shared/sso-onboarding'
+import { bindExclusiveMainWindow, profileNameFromSettings, SIGN_IN_TO_ENABLE } from '@shared/sso-onboarding'
 import { registerSsoSkipIpc } from './ipc/sso-onboarding-ipc'
 import {
   getSettings,
@@ -2498,6 +2498,8 @@ function publicSettings(): PublicSettings {
   const localFallbackReady = localReady && s.localLlm.fallback
   return {
     ...redactCredentialSettings(s), // every secret in the inventory is blanked; presence flags follow below
+    // Wave-8 reads profileName. The stored display name is profile.name; blank stays null.
+    profileName: profileNameFromSettings(s),
     operatorConfigured: operatorManaged(s),
     operatorReporting: operatorReportingSnapshot().status,
     operatorLegacyCredentialConfigured: !!s.operatorIngestSecret.trim(),
@@ -5593,9 +5595,11 @@ function registerIpc(): void {
     // business reading — the resume/job-description/notes profile fields and any imported per-mode
     // reference documents (contextDocs), which can contain arbitrary pasted personal/meeting content.
     if (!requireAuth()) {
+      const profile = { ...s.profile, resume: '', jobDescription: '', notes: '' }
       return {
         ...s,
-        profile: { ...s.profile, resume: '', jobDescription: '', notes: '' },
+        profile,
+        profileName: profileNameFromSettings({ profile }),
         contextDocs: {}
       }
     }

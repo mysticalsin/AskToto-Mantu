@@ -1537,7 +1537,12 @@ export const PublicSettingsSchema = BaseSettingsSchema.extend({
    *  request time, so the UI can't offer a provider that every ask would then reject. */
   allowedProviders: z.array(z.string()).nullable().default(null),
   modelPolicyCapabilities: z.record(z.string(), z.object({ provider: z.string(), model: z.string() })).default({}),
-  localSpeechPack: z.enum(['required', 'offered', 'blocked']).default('offered')
+  localSpeechPack: z.enum(['required', 'offered', 'blocked']).default('offered'),
+  /**
+   * Display name `toto.getSettings()` returns as `profileName`. Derived from `profile.name`
+   * when the snapshot is built. Empty stays null. Not a stored settings key.
+   */
+  profileName: z.string().nullable().default(null)
 })
 export type PublicSettings = z.infer<typeof PublicSettingsSchema>
 
@@ -1562,6 +1567,7 @@ export type SettingsPatch = Partial<
     | 'loginItemOpenAtLogin'
     | 'lastFailover'
     | 'localSpeechPack'
+    | 'profileName'
   >
 >
 
