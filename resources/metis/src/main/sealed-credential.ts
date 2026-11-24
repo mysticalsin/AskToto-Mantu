@@ -56,7 +56,7 @@ export function openSealedCredential(buf: Buffer, options: SealedCredentialOptio
       return note(error)
     }
   }
-  if ((options.honourLocalKeystore ?? true) && process.env.ASKTOTO_LOCAL_KEYSTORE) {
+  if ((options.honourLocalKeystore ?? true) && process.env.ASKTOTO_LOCAL_KEYSTORE === '1') {
     noteCredentialReadUnavailable(credential, 'keychain-locked', scope)
     return EMPTY
   }

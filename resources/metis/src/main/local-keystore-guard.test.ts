@@ -125,6 +125,9 @@ describe('local keystore guard', () => {
     Object.defineProperty(process, 'platform', { value: 'darwin' })
     const { refreshDustCliSession } = await import('./dustcli')
     await refreshDustCliSession()
+    const { clearSeededDustCliSession, runManagedDustChat } = await import('./dust-cli-chat')
+    await clearSeededDustCliSession('seed-token')
+    await runManagedDustChat({ message: 'hello', apiKey: 'key', workspaceId: 'ws' })
     expect(touches.safeStorage).toBe(0)
     expect(touches.security).toBe(0)
     expect(touches.dust).toBe(0)
@@ -132,5 +135,15 @@ describe('local keystore guard', () => {
       'logs',
       join(userData, 'logs')
     )
+  })
+
+  it('treats only the exact string 1 as enabling', async () => {
+    process.env.ASKTOTO_LOCAL_KEYSTORE = 'true'
+    touches.safeStorage = 0
+    const { decryptToTemp } = await import('./transcripts')
+    const meeting = join(userData, 'not-one.md')
+    writeFileSync(meeting, Buffer.concat([Buffer.from('ATKENC1\n'), Buffer.from('legacy-keychain-body')]))
+    expect(decryptToTemp(meeting)).not.toBe('refused')
+    expect(touches.safeStorage).toBeGreaterThan(0)
   })
 })

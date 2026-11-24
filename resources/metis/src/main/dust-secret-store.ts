@@ -37,14 +37,7 @@ function macAccessDenied(error: unknown): boolean {
 
 async function readMac(account: string, service: string): Promise<DustSecretRead> {
   try {
-    const { stdout } = await exec('security', [
-      'find-generic-password',
-      '-s',
-      service,
-      '-a',
-      account,
-      '-w'
-    ])
+    const { stdout } = await exec('security', ['find-generic-password', '-s', service, '-a', account, '-w'])
     return { value: stdout.trim() || null, accessDenied: false }
   } catch (error) {
     return { value: null, accessDenied: macAccessDenied(error) }
@@ -114,11 +107,9 @@ async function readWin(account: string, service: string): Promise<DustSecretRead
 
 async function readLinux(account: string, service: string): Promise<DustSecretRead> {
   try {
-    const { stdout } = await exec(
-      'secret-tool',
-      ['lookup', 'service', service, 'account', account],
-      { timeout: 15_000 }
-    )
+    const { stdout } = await exec('secret-tool', ['lookup', 'service', service, 'account', account], {
+      timeout: 15_000
+    })
     return { value: stdout.trim() || null, accessDenied: false }
   } catch {
     return { value: null, accessDenied: false }
@@ -130,6 +121,8 @@ export async function readDustSecret(
   account: string,
   service: string = DUST_KEYCHAIN_SERVICE
 ): Promise<DustSecretRead> {
+  // Only the exact value 1. Any other string still reads the OS store.
+  if (process.env.ASKTOTO_LOCAL_KEYSTORE === '1') return { value: null, accessDenied: false }
   switch (process.platform) {
     case 'darwin':
       return readMac(account, service)

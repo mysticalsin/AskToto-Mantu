@@ -74,7 +74,7 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
   const secretStore = createCustomMcpSecretStore({
     platform: process.platform,
     isPackaged: app.isPackaged,
-    localKeystore: !!process.env.ASKTOTO_LOCAL_KEYSTORE,
+    localKeystore: process.env.ASKTOTO_LOCAL_KEYSTORE === '1',
     safeStorage,
     backend: { set: setMcpApiKey, get: getMcpApiKey, clear: clearMcpApiKey }
   })
