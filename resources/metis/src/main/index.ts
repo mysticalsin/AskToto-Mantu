@@ -7532,7 +7532,13 @@ function registerIpc(): void {
       const manifest = createManifestCollector()
       const contextRefusal = applyAskContext(
         req,
-        { registry: owners.meetingContexts, frame: e.senderFrame, redact: s.redactSensitive, manifest },
+        {
+          registry: owners.meetingContexts,
+          frame: e.senderFrame,
+          redact: s.redactSensitive,
+          manifest,
+          ownerId: ownerSessionLifecycle.current()?.currentOwnerKey() ?? null
+        },
         contextGate
       )
       if (contextRefusal) conversation.failAsk(req.id)

@@ -607,8 +607,7 @@ export function useListen(
         evictOldest(cloudSegmentLinesRef.current, 512)
       }
       journalCommittedLine(sessionStartedAtRef.current, line)
-      // Auto-answer endpoints on the COALESCED 'them' turn (themRunRef), not a single VAD window: a 'you'
-      // line hands the turn back; fire once the run is a complete question/objection (EN/FR/PT-BR/ES), then consume it.
+      // Coalesced 'them' turn: consume any classified trigger, but the answer card is questions-only.
       if (provisional) return line.t
       if (line.speaker === 'them') {
         themRunRef.current = themRunRef.current ? `${themRunRef.current} ${line.text}` : line.text
@@ -616,7 +615,7 @@ export function useListen(
         const trigger = classifyTurn(themRunRef.current)
         if (trigger) {
           themRunRef.current = ''
-          onQRef.current?.(line, trigger)
+          if (trigger.kind === 'question') onQRef.current?.(line, trigger)
         }
       } else {
         themRunRef.current = ''
