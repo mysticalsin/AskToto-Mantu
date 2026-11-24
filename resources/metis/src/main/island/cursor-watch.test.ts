@@ -204,26 +204,65 @@ describe('Hide top-edge hover: main-process step sequence (Ultron re-check)', ()
   const AWAY = { x: 900, y: 600 }
 
   it('parked 8x2, cursor away: stay, latch off, nothing moves', () => {
-    const s = overlayWatchStep({ cursor: AWAY, restRect: rest, revealedRect: PARK, islandResting: true, windowVisible: true, osHoverSeen: false })
+    const s = overlayWatchStep({
+      cursor: AWAY,
+      restRect: rest,
+      revealedRect: PARK,
+      islandResting: true,
+      windowVisible: true,
+      osHoverSeen: false
+    })
     expect(s).toEqual({ action: 'stay', osHoverSeen: false })
   })
 
   it('notch area left / camera / right / first work-area row reveals from park and latches', () => {
-    for (const cursor of [{ x: 760, y: 12 }, { x: 900, y: 12 }, { x: 1040, y: 8 }, { x: 900, y: 0 }, { x: 900, y: tonyMac.workArea.y }]) {
-      const s = overlayWatchStep({ cursor, restRect: rest, revealedRect: PARK, islandResting: true, windowVisible: true, osHoverSeen: false })
+    for (const cursor of [
+      { x: 760, y: 12 },
+      { x: 900, y: 12 },
+      { x: 1040, y: 8 },
+      { x: 900, y: 0 },
+      { x: 900, y: tonyMac.workArea.y }
+    ]) {
+      const s = overlayWatchStep({
+        cursor,
+        restRect: rest,
+        revealedRect: PARK,
+        islandResting: true,
+        windowVisible: true,
+        osHoverSeen: false
+      })
       expect(s).toEqual({ action: 'restore', osHoverSeen: true })
     }
   })
 
   it('OD-23: menu-bar positions outside the notch area never reveal from park', () => {
-    for (const cursor of [{ x: 24, y: 12 }, { x: 1770, y: 8 }, { x: 1253, y: 27 }, { x: 24, y: tonyMac.workArea.y }]) {
-      const s = overlayWatchStep({ cursor, restRect: rest, revealedRect: PARK, islandResting: true, windowVisible: true, osHoverSeen: false })
+    for (const cursor of [
+      { x: 24, y: 12 },
+      { x: 1770, y: 8 },
+      { x: 1253, y: 27 },
+      { x: 24, y: tonyMac.workArea.y }
+    ]) {
+      const s = overlayWatchStep({
+        cursor,
+        restRect: rest,
+        revealedRect: PARK,
+        islandResting: true,
+        windowVisible: true,
+        osHoverSeen: false
+      })
       expect(s).toEqual({ action: 'stay', osHoverSeen: false })
     }
   })
 
   it('OD-23: a revealed bar parks once the pointer goes to a status menu outside the notch area', () => {
-    const s = overlayWatchStep({ cursor: { x: 1700, y: 10 }, restRect: rest, revealedRect: ASK, islandResting: false, windowVisible: true, osHoverSeen: true })
+    const s = overlayWatchStep({
+      cursor: { x: 1700, y: 10 },
+      restRect: rest,
+      revealedRect: ASK,
+      islandResting: false,
+      windowVisible: true,
+      osHoverSeen: true
+    })
     expect(s).toEqual({ action: 'park', osHoverSeen: false })
   })
 
@@ -231,9 +270,23 @@ describe('Hide top-edge hover: main-process step sequence (Ultron re-check)', ()
     const tall = { ...ASK, height: 576 }
     const collapsed = { ...ASK, height: 144 }
     const pointer = { x: 524, y: 194 }
-    const onTall = overlayWatchStep({ cursor: pointer, restRect: rest, revealedRect: tall, islandResting: false, windowVisible: true, osHoverSeen: true })
+    const onTall = overlayWatchStep({
+      cursor: pointer,
+      restRect: rest,
+      revealedRect: tall,
+      islandResting: false,
+      windowVisible: true,
+      osHoverSeen: true
+    })
     expect(onTall).toEqual({ action: 'stay', osHoverSeen: true })
-    const shrunk = { cursor: pointer, restRect: rest, revealedRect: collapsed, islandResting: false, windowVisible: true, osHoverSeen: true }
+    const shrunk = {
+      cursor: pointer,
+      restRect: rest,
+      revealedRect: collapsed,
+      islandResting: false,
+      windowVisible: true,
+      osHoverSeen: true
+    }
     // Without the held pointer this is the owner's 09-29 park: 3 px past the 144 px bar plus its grace.
     expect(overlayWatchStep(shrunk).action).toBe('park')
     expect(overlayWatchStep({ ...shrunk, heldCursor: pointer })).toEqual({ action: 'stay', osHoverSeen: true })
@@ -243,32 +296,79 @@ describe('Hide top-edge hover: main-process step sequence (Ultron re-check)', ()
   })
 
   it('tray-hidden window still reveals from the top edge (showInactive path)', () => {
-    const s = overlayWatchStep({ cursor: { x: 900, y: 12 }, restRect: rest, revealedRect: ASK, islandResting: false, windowVisible: false, osHoverSeen: true })
+    const s = overlayWatchStep({
+      cursor: { x: 900, y: 12 },
+      restRect: rest,
+      revealedRect: ASK,
+      islandResting: false,
+      windowVisible: false,
+      osHoverSeen: true
+    })
     expect(s.action).toBe('restore')
   })
 
   it('revealed: cursor in the strip or on the bar stays (no setBounds) and keeps the latch', () => {
-    for (const cursor of [{ x: 900, y: 12 }, { x: 900, y: 39 }, { x: 900, y: 100 }, { x: 1339 + 4, y: 100 }]) {
-      const s = overlayWatchStep({ cursor, restRect: rest, revealedRect: ASK, islandResting: false, windowVisible: true, osHoverSeen: true })
+    for (const cursor of [
+      { x: 900, y: 12 },
+      { x: 900, y: 39 },
+      { x: 900, y: 100 },
+      { x: 1339 + 4, y: 100 }
+    ]) {
+      const s = overlayWatchStep({
+        cursor,
+        restRect: rest,
+        revealedRect: ASK,
+        islandResting: false,
+        windowVisible: true,
+        osHoverSeen: true
+      })
       expect(s).toEqual({ action: 'stay', osHoverSeen: true })
     }
   })
 
   it('c74e389: latched reveal + leave to ~(900,600) parks and drops the latch; next tick is quiet', () => {
-    const first = overlayWatchStep({ cursor: AWAY, restRect: rest, revealedRect: ASK, islandResting: false, windowVisible: true, osHoverSeen: true })
+    const first = overlayWatchStep({
+      cursor: AWAY,
+      restRect: rest,
+      revealedRect: ASK,
+      islandResting: false,
+      windowVisible: true,
+      osHoverSeen: true
+    })
     expect(first).toEqual({ action: 'park', osHoverSeen: false })
     // The 800ms timer is armed; ticks until it fires must not re-arm or re-notify.
-    const next = overlayWatchStep({ cursor: AWAY, restRect: rest, revealedRect: ASK, islandResting: false, windowVisible: true, osHoverSeen: first.osHoverSeen })
+    const next = overlayWatchStep({
+      cursor: AWAY,
+      restRect: rest,
+      revealedRect: ASK,
+      islandResting: false,
+      windowVisible: true,
+      osHoverSeen: first.osHoverSeen
+    })
     expect(next).toEqual({ action: 'leave-ignored', osHoverSeen: false })
     // After park (islandResting true, 8x2) the same cursor is a plain stay.
-    const parked = overlayWatchStep({ cursor: AWAY, restRect: rest, revealedRect: PARK, islandResting: true, windowVisible: true, osHoverSeen: false })
+    const parked = overlayWatchStep({
+      cursor: AWAY,
+      restRect: rest,
+      revealedRect: PARK,
+      islandResting: true,
+      windowVisible: true,
+      osHoverSeen: false
+    })
     expect(parked).toEqual({ action: 'stay', osHoverSeen: false })
   })
 
   it('renderer-owned reveal (toast / typed input / synthetic hover) with the OS cursor away is never parked by main', () => {
     let latch = false
     for (let tick = 0; tick < 100; tick++) {
-      const s = overlayWatchStep({ cursor: AWAY, restRect: rest, revealedRect: ASK, islandResting: false, windowVisible: true, osHoverSeen: latch })
+      const s = overlayWatchStep({
+        cursor: AWAY,
+        restRect: rest,
+        revealedRect: ASK,
+        islandResting: false,
+        windowVisible: true,
+        osHoverSeen: latch
+      })
       expect(s.action).toBe('leave-ignored')
       latch = s.osHoverSeen
     }
@@ -276,9 +376,23 @@ describe('Hide top-edge hover: main-process step sequence (Ultron re-check)', ()
   })
 
   it('renderer-owned reveal becomes main-owned once the OS cursor visits the bar, then leave parks', () => {
-    const visit = overlayWatchStep({ cursor: { x: 900, y: 100 }, restRect: rest, revealedRect: ASK, islandResting: false, windowVisible: true, osHoverSeen: false })
+    const visit = overlayWatchStep({
+      cursor: { x: 900, y: 100 },
+      restRect: rest,
+      revealedRect: ASK,
+      islandResting: false,
+      windowVisible: true,
+      osHoverSeen: false
+    })
     expect(visit).toEqual({ action: 'hover-enter', osHoverSeen: true })
-    const leave = overlayWatchStep({ cursor: AWAY, restRect: rest, revealedRect: ASK, islandResting: false, windowVisible: true, osHoverSeen: visit.osHoverSeen })
+    const leave = overlayWatchStep({
+      cursor: AWAY,
+      restRect: rest,
+      revealedRect: ASK,
+      islandResting: false,
+      windowVisible: true,
+      osHoverSeen: visit.osHoverSeen
+    })
     expect(leave.action).toBe('park')
   })
 
@@ -287,7 +401,14 @@ describe('Hide top-edge hover: main-process step sequence (Ultron re-check)', ()
     let resting = true
     let bounds = PARK
     const run = (cursor: { x: number; y: number }): ReturnType<typeof overlayWatchStep> => {
-      const s = overlayWatchStep({ cursor, restRect: rest, revealedRect: bounds, islandResting: resting, windowVisible: true, osHoverSeen: latch })
+      const s = overlayWatchStep({
+        cursor,
+        restRect: rest,
+        revealedRect: bounds,
+        islandResting: resting,
+        windowVisible: true,
+        osHoverSeen: latch
+      })
       latch = s.osHoverSeen
       if (s.action === 'restore') {
         resting = false
@@ -313,10 +434,25 @@ describe('Hide top-edge hover: main-process step sequence (Ultron re-check)', ()
   it('a Settings-tall ghost or Show Metis stub under the cursor restores instead of counting as the bar', () => {
     const ghost = { x: 460, y: 39, width: 880, height: 1017 }
     // Parked flag still true on a leftover slab: top-edge hover must reveal (heal fell through).
-    const s = overlayWatchStep({ cursor: { x: 900, y: 12 }, restRect: rest, revealedRect: ghost, islandResting: true, windowVisible: true, osHoverSeen: false })
+    const s = overlayWatchStep({
+      cursor: { x: 900, y: 12 },
+      restRect: rest,
+      revealedRect: ghost,
+      islandResting: true,
+      windowVisible: true,
+      osHoverSeen: false
+    })
     expect(s.action).toBe('restore')
     const stub = { x: 460, y: 39, width: 880, height: 44 }
-    const t = overlayWatchStep({ cursor: { x: 900, y: 12 }, restRect: rest, revealedRect: stub, islandResting: false, windowVisible: true, osHoverSeen: true, hugStub: true })
+    const t = overlayWatchStep({
+      cursor: { x: 900, y: 12 },
+      restRect: rest,
+      revealedRect: stub,
+      islandResting: false,
+      windowVisible: true,
+      osHoverSeen: true,
+      hugStub: true
+    })
     expect(t.action).toBe('restore')
   })
 })
@@ -338,11 +474,29 @@ describe('right-edge reveal band (owner report: right-edge Hide never revealed f
   it('does not clamp a right-edge zone to the 40 px top-edge strip', () => {
     const middle = { x: display.bounds.width - 1, y: band.y + Math.round(band.height / 2) }
     expect(band.height).toBeGreaterThan(HOVER_ISLAND_HEIGHT_MAX_PX)
-    expect(decideCursorWatch({ cursor: middle, restRect: band, revealedRect: band, revealed: false, placement: 'right-edge' })).toBe('reveal')
+    expect(
+      decideCursorWatch({
+        cursor: middle,
+        restRect: band,
+        revealedRect: band,
+        revealed: false,
+        placement: 'right-edge'
+      })
+    ).toBe('reveal')
     // The top-edge rule still caps a leftover top-center slab (Teams mute at Y=40 must miss).
     const slab = { x: 0, y: 0, width: 1440, height: 44 }
-    expect(decideCursorWatch({ cursor: { x: 700, y: 41 }, restRect: slab, revealedRect: slab, revealed: false })).toBe('stay')
-    expect(decideCursorWatch({ cursor: { x: 700, y: 41 }, restRect: slab, revealedRect: slab, revealed: false, placement: 'top-center' })).toBe('stay')
+    expect(decideCursorWatch({ cursor: { x: 700, y: 41 }, restRect: slab, revealedRect: slab, revealed: false })).toBe(
+      'stay'
+    )
+    expect(
+      decideCursorWatch({
+        cursor: { x: 700, y: 41 },
+        restRect: slab,
+        revealedRect: slab,
+        revealed: false,
+        placement: 'top-center'
+      })
+    ).toBe('stay')
   })
 
   it('RE-HIDE-1: a parked Hide restores when the pointer rests against the physical right edge beside the drawer', () => {
@@ -394,7 +548,15 @@ describe('right-edge reveal band (owner report: right-edge Hide never revealed f
 
   it('keeps the revealed drawer open from the band through its inflated edge, and parks once the pointer leaves both', () => {
     const run = (cursor: { x: number; y: number }, osHoverSeen: boolean): ReturnType<typeof overlayWatchStep> =>
-      overlayWatchStep({ cursor, restRect: band, revealedRect: drawer, islandResting: false, windowVisible: true, osHoverSeen, placement: 'right-edge' })
+      overlayWatchStep({
+        cursor,
+        restRect: band,
+        revealedRect: drawer,
+        islandResting: false,
+        windowVisible: true,
+        osHoverSeen,
+        placement: 'right-edge'
+      })
     // Between the drawer's right side and the band there is no gap the leave rule can fall into.
     for (let x = drawer.x; x < display.bounds.width; x += 1) {
       expect(run({ x, y: drawer.y + 10 }, true).action).not.toBe('park')
@@ -410,7 +572,16 @@ describe('right-edge reveal band (owner report: right-edge Hide never revealed f
     expect(band).toEqual(revealBand(area, a))
     const region = holdRegion(area, drawer, a, { gracePx: CURSOR_LEAVE_GRACE_PX })
     const run = (cursor: { x: number; y: number }): ReturnType<typeof overlayWatchStep> =>
-      overlayWatchStep({ cursor, restRect: band, revealedRect: drawer, islandResting: false, windowVisible: true, osHoverSeen: true, placement: 'right-edge', holdRegion: region })
+      overlayWatchStep({
+        cursor,
+        restRect: band,
+        revealedRect: drawer,
+        islandResting: false,
+        windowVisible: true,
+        osHoverSeen: true,
+        placement: 'right-edge',
+        holdRegion: region
+      })
     // Anywhere on the band, even far below the drawer, keeps the edge-revealed drawer open (no park/re-reveal loop).
     expect(run({ x: area.x + area.width - 1, y: band.y + band.height - 1 }).action).toBe('stay')
     expect(run({ x: drawer.x + 10, y: drawer.y + 10 }).action).toBe('stay')
