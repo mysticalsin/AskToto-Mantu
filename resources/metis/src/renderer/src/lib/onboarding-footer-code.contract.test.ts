@@ -11,41 +11,32 @@ const code = read('components/OnboardingCodeSection')
 const experience = read('components/OnboardingExperience')
 const picker = read('components/OverlayPlacementPicker')
 const settings = read('features/settings/SettingsRoot')
-const coaching = read('features/settings/CoachingSection')
 const dock = read('components/WalkthroughCoachDock')
 const sidecar = read('components/RightEdgeSidecar')
 const app = read('App')
 
-function between(source: string, start: string, end: string): string {
-  const at = source.indexOf(start)
-  const stop = source.indexOf(end, at + start.length)
-  expect(at).toBeGreaterThan(-1)
-  expect(stop).toBeGreaterThan(at)
-  return source.slice(at, stop)
-}
+describe('HAM-MET-001 OB-FOOT shared footer', () => {
+  const strip = demo.slice(demo.indexOf('OB-FOOT shared by all four parts'))
 
-describe('HAM-MET-001 OB-FOOT first-page footer', () => {
-  const first = between(demo, 'OB-FOOT first page', 'OB-FOOT later beats')
-
-  it('OB-FOOT-1 first page offers Previous, Replay the step, and Next', () => {
-    expect(demo).toContain('beat === 0')
-    expect(first).toContain('Previous')
-    expect(first).toContain('Replay the step')
-    expect(first).toMatch(/>\s*Next\s*</)
+  it('OB-FOOT-1 every part offers Previous, Replay the step, and Next', () => {
+    expect(demo).not.toContain('beat === 0 ?')
+    expect(demo).not.toContain('OB-FOOT later beats')
+    expect(strip).toContain('Previous')
+    expect(strip).toContain('Replay the step')
+    expect(strip).toMatch(/>\s*Next\s*</)
   })
 
-  it('OB-FOOT-2 first page has no Pause demo, Set me up, or second control group', () => {
-    expect(first).not.toContain('Pause demo')
-    expect(first).not.toContain('Resume demo')
-    expect(first).not.toContain('Set me up')
-    expect(first).not.toContain('Continue onboarding')
+  it('OB-FOOT-2 the strip has no Pause demo, Set me up, or second control group', () => {
+    expect(strip).not.toContain('Pause demo')
+    expect(strip).not.toContain('Resume demo')
+    expect(strip).not.toContain('Set me up')
+    expect(strip).not.toContain('Continue onboarding')
+    expect(strip).not.toContain('CoachingSection')
   })
 
-  it('OB-FOOT-3 later beats still expose Set me up and Pause demo', () => {
-    const later = demo.slice(demo.indexOf('OB-FOOT later beats'))
-    expect(later).toContain('Pause demo')
-    expect(later).toContain('Set me up')
-    expect(later).toContain('Replay this step')
+  it('OB-FOOT-3 last-part Next still leaves the tour', () => {
+    expect(strip).toContain('demoNextLeavesTour(beat)')
+    expect(strip).toContain('onContinue()')
   })
 })
 
@@ -92,11 +83,9 @@ describe('chat overlay, Coaching, and the post-sign-in kinetic bed', () => {
     expect(picker).not.toContain('Drag it up or down')
   })
 
-  it('exposes Coaching under Mode & display and docks the coach on the right', () => {
-    expect(settings).toContain('<CoachingSection />')
-    expect(settings).toContain("'Coaching'")
-    expect(coaching).toContain('title="Coaching"')
-    expect(coaching).toContain('right edge')
+  it('keeps the coach as a right-edge showcase, not a settings option', () => {
+    expect(settings).not.toContain('CoachingSection')
+    expect(settings).not.toContain("'Coaching'")
     expect(dock).toContain('data-coach-dock="right"')
     expect(dock).toContain('<WalkthroughCoachHost />')
     expect(sidecar).not.toContain('<WalkthroughCoachHost />')

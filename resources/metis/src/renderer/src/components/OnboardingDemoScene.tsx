@@ -51,7 +51,6 @@ import {
   readDemoEnvironment,
   replayDemoBeat,
   runOptionalDemoMedia,
-  toggleDemoPause,
   watchDemoEnvironment,
   type DemoBeatModel,
   type DemoOrchestratorState,
@@ -96,7 +95,12 @@ const DEMO_BEAT_MODEL: DemoBeatModel = {
  * Replay/Previous/Next all resolve through lib/onboarding-demo-controls.ts's pure
  * orchestrator (unit-tested there); this hook only wires it to the DemoPlaybackClock and
  * the DOM (cursor position, chip click) that the orchestrator itself cannot own. */
-function useDemoPlayback(wrapRef: RefObject<HTMLDivElement>) {
+function clampDemoPart(part: number): number {
+  if (!Number.isFinite(part) || part <= 0) return 0
+  return part >= 3 ? 3 : Math.floor(part)
+}
+
+function useDemoPlayback(wrapRef: RefObject<HTMLDivElement>, initialPart = 0) {
   const [motion] = useState(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
       ? window.matchMedia('(prefers-reduced-motion: reduce)')
@@ -105,7 +109,10 @@ function useDemoPlayback(wrapRef: RefObject<HTMLDivElement>) {
   const [environment, setEnvironment] = useState(() =>
     readDemoEnvironment(typeof document === 'undefined' ? null : document, motion)
   )
-  const [orchestrator, setOrchestrator] = useState<DemoOrchestratorState>(initialDemoOrchestratorState)
+  const [orchestrator, setOrchestrator] = useState<DemoOrchestratorState>(() => ({
+    ...initialDemoOrchestratorState(),
+    beat: clampDemoPart(initialPart)
+  }))
   const [localMs, setLocalMs] = useState(0)
   const [phase, setPhase] = useState<DemoPlaybackPhase>('paused')
   const clockRef = useRef<DemoPlaybackClock | null>(null)
@@ -228,22 +235,8 @@ function useDemoPlayback(wrapRef: RefObject<HTMLDivElement>) {
     hasNext: snapshot.hasNext,
     cursorRef,
     reducedMotion: environment.reducedMotion,
-    paused: snapshot.paused,
-    phase,
     replayKey: snapshot.replayKey,
     status: demoPlaybackStatus(phase, environment, snapshot.paused),
-    togglePaused: () => {
-      // Stop immediately in the click, rather than waiting for a render/effect.
-      const next = toggleDemoPause(
-        orchestratorRef.current,
-        phaseRef.current,
-        controlsRef.current.environment.reducedMotion
-      )
-      if (next === orchestratorRef.current) return
-      controlsRef.current = { ...controlsRef.current, paused: next.paused }
-      clockRef.current?.[demoClockCommand(controlsRef.current.environment, next.paused)]()
-      commit(next)
-    },
     replay: () => {
       resetPlayback()
       setLocalMs(0)
@@ -278,29 +271,19 @@ export function OnboardingDemoScene({
   mode,
   onSetMode,
   onContinue,
-  onPlayVideo: playOptionalVideo
+  onPlayVideo: playOptionalVideo,
+  part = 0
 }: {
   mode: string
   onSetMode: (mode: BuiltinMode) => void
   onContinue: () => void
   onPlayVideo?: () => void
+  /** Starting part, 0–3. Production leaves this unset. */
+  part?: number
 }): JSX.Element {
   const wrapRef = useRef<HTMLDivElement>(null)
-  const {
-    elapsedMs,
-    beat,
-    hasNext,
-    advance,
-    previous,
-    replay,
-    togglePaused,
-    paused,
-    phase,
-    status,
-    replayKey,
-    reducedMotion,
-    cursorRef
-  } = useDemoPlayback(wrapRef)
+  const { elapsedMs, beat, hasNext, advance, previous, replay, status, replayKey, reducedMotion, cursorRef } =
+    useDemoPlayback(wrapRef, part)
   const statusId = useId()
   const previewId = useId()
   // Keep the optional media attempt synchronous and navigation-independent.
@@ -448,94 +431,38 @@ export function OnboardingDemoScene({
       </div>
 
       <div className="flex w-full shrink-0 flex-col items-center gap-3">
-        {beat === 0 ? (
-          <div
-            role="group"
-            aria-label="Demo playback"
-            className="flex max-w-[880px] flex-wrap items-center justify-center gap-2"
+        <div
+          role="group"
+          aria-label="Demo playback"
+          data-onboard-footer="scenario"
+          className="flex max-w-[880px] flex-wrap items-center justify-center gap-2"
+        >
+          {/* OB-FOOT shared by all four parts */}
+          <button
+            type="button"
+            className="onboard-cta no-drag focus-ring"
+            disabled={beat === 0}
+            aria-controls={previewId}
+            onClick={previous}
           >
-            {/* OB-FOOT first page */}
-            <button
-              type="button"
-              className="onboard-cta no-drag focus-ring"
-              disabled
-              aria-controls={previewId}
-              onClick={previous}
-            >
-              Previous
-            </button>
-            <button type="button" className="onboard-cta no-drag focus-ring" aria-controls={previewId} onClick={replay}>
-              Replay the step
-            </button>
-            <button
-              type="button"
-              aria-describedby={statusId}
-              onClick={() => {
-                onPlayVideo?.()
-                advance()
-              }}
-              className="onboard-cta no-drag focus-ring"
-            >
-              Next
-            </button>
-          </div>
-        ) : (
-          <>
-            {/* OB-FOOT later beats */}
-            <div
-              role="group"
-              aria-label="Demo playback"
-              className="flex max-w-[880px] flex-wrap items-center justify-center gap-2"
-            >
-              <button
-                type="button"
-                className="onboard-cta no-drag focus-ring"
-                disabled={beat === 0}
-                aria-controls={previewId}
-                onClick={previous}
-              >
-                Previous
-              </button>
-              {!reducedMotion && (
-                <button
-                  type="button"
-                  className="onboard-cta no-drag focus-ring"
-                  disabled={phase === 'held'}
-                  aria-pressed={paused}
-                  aria-controls={previewId}
-                  onClick={togglePaused}
-                >
-                  {paused ? 'Resume demo' : 'Pause demo'}
-                </button>
-              )}
-              <button
-                type="button"
-                className="onboard-cta no-drag focus-ring"
-                aria-controls={previewId}
-                onClick={replay}
-              >
-                Replay this step
-              </button>
-            </div>
-            <div role="group" aria-label="Continue onboarding" className="flex flex-wrap justify-center gap-3">
-              <button
-                type="button"
-                aria-describedby={statusId}
-                onClick={() => {
-                  onPlayVideo?.()
-                  if (demoNextLeavesTour(beat)) onContinue()
-                  else advance()
-                }}
-                className="onboard-cta no-drag focus-ring"
-              >
-                Next
-              </button>
-              <button type="button" onClick={onContinue} className="onboard-cta no-drag focus-ring">
-                Set me up
-              </button>
-            </div>
-          </>
-        )}
+            Previous
+          </button>
+          <button type="button" className="onboard-cta no-drag focus-ring" aria-controls={previewId} onClick={replay}>
+            Replay the step
+          </button>
+          <button
+            type="button"
+            aria-describedby={statusId}
+            onClick={() => {
+              onPlayVideo?.()
+              if (demoNextLeavesTour(beat)) onContinue()
+              else advance()
+            }}
+            className="onboard-cta no-drag focus-ring"
+          >
+            Next
+          </button>
+        </div>
       </div>
     </div>
   )
