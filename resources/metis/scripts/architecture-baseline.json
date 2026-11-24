@@ -55,7 +55,7 @@
     "src/renderer/src/components/Review.tsx": 1754,
     "src/renderer/src/features/settings/AiSection.tsx": 1669,
     "src/renderer/src/features/settings/DustSetup.tsx": 911,
-    "src/renderer/src/features/settings/SettingsRoot.tsx": 960,
+    "src/renderer/src/features/settings/SettingsRoot.tsx": 948,
     "src/renderer/src/lib/listen.ts": 2936,
     "src/shared/ipc.ts": 2130
   },

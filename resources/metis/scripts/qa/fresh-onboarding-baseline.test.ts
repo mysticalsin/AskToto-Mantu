@@ -617,7 +617,9 @@ describe('fresh onboarding baseline flow', () => {
       'click:Next',
       'click:Continue',
       'click:Next',
-      'click:Set me up',
+      'click:Next',
+      'click:Next',
+      'click:Next',
       'click:right-edge',
       'click:Continue to appearance'
     ])
@@ -660,7 +662,8 @@ describe('fresh onboarding baseline import safety', () => {
     expect(flow).toContain('const settings = await window.toto.getSettings()')
     expect(flow).toContain("name: 'Next', exact: true")
     expect(flow).toContain("name: 'Continue', exact: true")
-    expect(flow).toContain("name: 'Set me up', exact: true")
+    expect(flow).toContain('for (let part = 0; part < 4; part += 1)')
+    expect(flow).not.toContain("name: 'Set me up', exact: true")
     expect(flow).toContain('[data-onboard-appearance-step="position"]')
     expect(flow).toContain('[data-onboard-appearance-step="appearance"]')
     expect(flow).toContain('const stillAtAppearanceBeforeSetup')
