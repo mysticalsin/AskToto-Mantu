@@ -246,7 +246,8 @@ export function createStarfieldBed(
     if (reducedMotion && !firstFrame) return
     if (typeof document !== 'undefined' && document.hidden) {
       lastTick = nowFn()
-      raf = requestAnimationFrame(tick)
+      if (raf) cancelAnimationFrame(raf)
+      raf = 0
       return
     }
     raf = requestAnimationFrame(tick)
@@ -294,7 +295,7 @@ export function createStarfieldBed(
     camera.layers.set(LAYERS.TORUS_SCENE)
     // Perf: bloom stack is multiple full-scene passes. Skip on reduced-motion or when the
     // prior frame already missed ~30fps so exclusive onboarding stays interactive.
-    const skipBloom = reducedMotion || rawDt > 0.033
+    const skipBloom = reducedMotion || rawDt > 0.033 || idle
     if (!skipBloom) {
       torusComposer.render()
       camera.layers.set(LAYERS.BLOOM_SCENE)
@@ -314,8 +315,18 @@ export function createStarfieldBed(
     }
   }
 
+  const onVis = (): void => {
+    if (disposed) return
+    if (typeof document !== 'undefined' && document.hidden) {
+      if (raf) cancelAnimationFrame(raf)
+      raf = 0
+      return
+    }
+    if (!raf && !(reducedMotion && !firstFrame)) tick()
+  }
   window.addEventListener('pointermove', onPointerMove, { passive: true })
   window.addEventListener('resize', onResize)
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVis)
   tick()
 
   return {
@@ -328,6 +339,7 @@ export function createStarfieldBed(
       cancelAnimationFrame(raf)
       window.removeEventListener('pointermove', onPointerMove)
       window.removeEventListener('resize', onResize)
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVis)
       disposeComposer(torusComposer)
       disposeComposer(bloomComposer)
       disposeComposer(finalComposer)

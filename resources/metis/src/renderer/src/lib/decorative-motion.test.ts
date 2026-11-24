@@ -12,10 +12,12 @@ import {
 } from './decorative-motion'
 
 describe('decorative motion gate', () => {
-  it('pauses when the document is hidden or the window has been idle', () => {
+  it('pauses when hidden, unfocused, or idle, and not while a focused window is still fresh', () => {
     expect(decorativeMotionPaused({ hidden: true, idleForMs: 0 })).toBe(true)
-    expect(decorativeMotionPaused({ hidden: false, idleForMs: DECORATIVE_IDLE_MS - 1 })).toBe(false)
-    expect(decorativeMotionPaused({ hidden: false, idleForMs: DECORATIVE_IDLE_MS })).toBe(true)
+    expect(decorativeMotionPaused({ hidden: false, focused: false, idleForMs: 0 })).toBe(true)
+    expect(decorativeMotionPaused({ hidden: false, focused: true, idleForMs: DECORATIVE_IDLE_MS - 1 })).toBe(false)
+    expect(decorativeMotionPaused({ hidden: false, focused: true, idleForMs: DECORATIVE_IDLE_MS })).toBe(true)
+    expect(DECORATIVE_IDLE_MS).toBeLessThanOrEqual(500)
   })
 
   it('stops a decorative loop while paused and keeps a loop that is animating for a reason', () => {
@@ -83,6 +85,13 @@ describe('decorative motion gate', () => {
     fire('pointerdown')
     expect(isDecorativeMotionPaused()).toBe(false)
     expect(classes.has(DECOR_PAUSED_CLASS)).toBe(false)
+
+    fire('blur')
+    expect(isDecorativeMotionPaused()).toBe(true)
+    fire('pointermove')
+    expect(isDecorativeMotionPaused()).toBe(true)
+    fire('focus')
+    expect(isDecorativeMotionPaused()).toBe(false)
 
     hidden = true
     fire('visibilitychange')

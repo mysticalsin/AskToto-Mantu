@@ -61,17 +61,23 @@ export function BrandThinkingOrb({
       if (document.visibilityState === 'hidden') return
       loop.start()
     }
+    // Assigned once syncLoop exists. Focus and pointer must restart a loop that a 0 fps budget parked.
+    let syncLoop = (): void => {}
     const onFocus = (): void => {
       engaged = true
+      syncLoop()
     }
     const onBlur = (): void => {
       engaged = false
+      syncLoop()
     }
     const onPointerOver = (): void => {
       pointerInside = true
+      syncLoop()
     }
     const onPointerOut = (event: PointerEvent): void => {
       if (!event.relatedTarget) pointerInside = false
+      syncLoop()
     }
     paint((performance.now() / 1000) * rate)
     if (!animate) {
@@ -80,10 +86,13 @@ export function BrandThinkingOrb({
     // No IntersectionObserver: treat the canvas as on screen. With one, wait for its first report.
     let onScreen = typeof IntersectionObserver === 'undefined'
     let motionPaused = false
-    const syncLoop = (): void => {
+    syncLoop = (): void => {
+      // Unfocused resting chrome used to keep a 30 fps ambient loop. That still woke the GPU helper.
+      const quietRest = resting && !engaged && !pointerInside
       const allow =
         document.visibilityState !== 'hidden' &&
         onScreen &&
+        !quietRest &&
         decorativeLoopRuns({ paused: motionPaused, decorative: resting })
       if (allow) start()
       else stop()

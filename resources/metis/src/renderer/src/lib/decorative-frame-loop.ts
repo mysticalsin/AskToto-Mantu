@@ -20,8 +20,12 @@
 
 /** Resting orb cadence while the overlay has the user's focus or pointer. */
 export const REST_ORB_FPS_ENGAGED = 60
-/** Resting orb cadence while the user works in another app (the overlay is only in peripheral view). */
-export const REST_ORB_FPS_AMBIENT = 30
+/**
+ * Resting orb while the user is in another app. Gauge quiet still showed the GPU helper at about 2.2%
+ * with a 30 fps ambient loop: each renderer frame also composites the transparent window in the GPU
+ * process. Ambient now requests no frames.
+ */
+export const REST_ORB_FPS_AMBIENT = 0
 /** A frame that arrives up to this early still counts as on time (half a 120 Hz vsync). */
 export const FRAME_SLACK_MS = 4
 /** The timer wakes just before the frame is due, so the rAF it hands to lands on the first due vsync. */
@@ -35,15 +39,17 @@ export function orbFrameBudget(input: { resting: boolean; engaged: boolean }): n
   return input.engaged ? REST_ORB_FPS_ENGAGED : REST_ORB_FPS_AMBIENT
 }
 
-/** True when a frame at `now` is due under `fps` (null: every frame is due). */
+/** True when a frame at `now` is due under `fps` (null: every frame is due; 0: none are). */
 export function frameDue(now: number, lastPaintAt: number, fps: number | null): boolean {
   if (fps == null) return true
+  if (fps <= 0) return false
   return now - lastPaintAt >= 1000 / fps - FRAME_SLACK_MS
 }
 
-/** Milliseconds to sleep before asking for the next animation frame; 0 means ask now. */
+/** Milliseconds to sleep before asking for the next animation frame; 0 means ask now. Non-positive fps never sleeps into a frame. */
 export function frameWaitMs(now: number, lastPaintAt: number, fps: number | null): number {
   if (fps == null) return 0
+  if (fps <= 0) return 0
   const wait = lastPaintAt + 1000 / fps - FRAME_SLACK_MS - TIMER_LEAD_MS - now
   return wait >= MIN_TIMER_WAIT_MS ? wait : 0
 }
@@ -81,7 +87,10 @@ export function createFrameLoop(
   let lastPaintAt = Number.NEGATIVE_INFINITY
 
   const schedule = (): void => {
-    const wait = frameWaitMs(deps.now(), lastPaintAt, fps())
+    const budget = fps()
+    // 0 fps is a hard stop: no rAF and no timer, so the GPU process is not asked to composite.
+    if (budget !== null && budget <= 0) return
+    const wait = frameWaitMs(deps.now(), lastPaintAt, budget)
     if (wait > 0) {
       timer = deps.setTimer(() => {
         timer = null
