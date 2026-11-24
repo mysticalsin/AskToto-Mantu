@@ -227,4 +227,33 @@ describe('onboarding interview service (G56, R005/R006)', () => {
       reason: 'invalid'
     })
   })
+
+  it('a signed-out interview load does not wait behind a read that never returns', async () => {
+    const r = rig()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const store = createInterviewStore({
+      io: {
+        async read(partitionId: string) {
+          await gate
+          return r.interviewIo.read(partitionId)
+        },
+        write: (partitionId, data) => r.interviewIo.write(partitionId, data)
+      },
+      seal,
+      open,
+      scope: () => r.current.scope
+    })
+    const hung = store.transact((doc) => ({ commit: false, value: doc }))
+    r.current.scope = null
+    const raced = await Promise.race([
+      store.transact((doc) => ({ commit: false, value: doc })),
+      new Promise<string>((resolve) => setTimeout(() => resolve('blocked'), 50))
+    ])
+    expect(raced).toEqual({ ok: false, reason: 'signed-out' })
+    release()
+    await hung
+  })
 })
