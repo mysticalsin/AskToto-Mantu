@@ -36,7 +36,7 @@ import { RECALL_SEARCH_MAX_CHARS, searchCapNotice } from '@shared/recall-search'
 import type { MeetingSummary, RecallHit } from '@shared/ipc'
 import { useExportNotice } from '../features/export/ExportReceiptNotice'
 import {
-  formatDurationMin,
+  meetingLengthLabel,
   meetingIndexStatus,
   meetingTime,
   groupByLocalDate,
@@ -236,7 +236,7 @@ export const MeetingRow = memo(function MeetingRow({
               <div className="ml-auto flex shrink-0 items-center gap-1.5">
                 {(m.durationMin > 0 || m.participants.length > 0) && (
                   <span className="rounded-full bg-white/[0.06] px-1.5 text-[10px] text-[color:var(--color-ink-3)]">
-                    {m.durationMin > 0 ? formatDurationMin(m.durationMin) : '<1m'}
+                    {meetingLengthLabel(m)}
                   </span>
                 )}
                 <span className="tabular-nums text-[11px] text-[color:var(--color-ink-3)]">{meetingTime(m.date)}</span>

@@ -1,6 +1,12 @@
 import type { TranscriptLine } from '@shared/ipc'
 
-const pad = (n: number): string => String(n).padStart(2, '0')
+const pad = (n: number, width = 2): string => String(n).padStart(width, '0')
+
+/** Saved line clock. Always `HH:MM:SS`, which is the only form 514c24b9 can read. */
+export function transcriptClock(t: number): string {
+  const d = new Date(t)
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
 
 export const speakerLabel = (speaker: TranscriptLine['speaker']): 'Them' | 'You' | 'Speaker' =>
   speaker === 'them' ? 'Them' : speaker === 'you' ? 'You' : 'Speaker'
@@ -24,8 +30,7 @@ export function sanitizeSpeakerName(name: string | undefined): string {
 
 /** The display-line shape recall.ts reads back, with an optional resolved speaker name. */
 function formatTranscriptLine(l: TranscriptLine, clock?: string): string {
-  const d = new Date(l.t)
-  const t = clock ?? `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+  const t = clock ?? transcriptClock(l.t)
   const name = sanitizeSpeakerName(l.name)
   // A diarization cluster label carries the identity itself; a real name still qualifies the role.
   const label =

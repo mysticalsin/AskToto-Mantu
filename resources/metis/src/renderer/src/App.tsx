@@ -21,6 +21,7 @@ import { Panel } from './components/Panel'
 import { FailoverChip } from './components/FailoverChip'
 import { ApiKeyPrompt } from './components/ApiKeyPrompt'
 import { startDraftAutosave } from './lib/draft-autosave'
+import { storedMeetingDurationMs } from '@shared/meeting-length'
 import { isOnboardingBoot, provisionalOnboardingSettings } from './lib/onboarding-boot'
 import { installOnboardingAudioLockHooks, lockOnboardingAudio } from './lib/onboarding-music'
 // Code-split views, their intent preloads and idle warm-ups: lib/lazy-views.ts. Every lazy surface loads
@@ -1093,6 +1094,7 @@ export function App(): JSX.Element {
           mode,
           modesUsed: modesUsedFor(startedAt),
           startedAt,
+          durationMs: storedMeetingDurationMs(startedAt, lines, Date.now()),
           lines,
           recap: action?.text ?? '',
           ...(action ? { recapStatus: action.recapStatus } : {})
@@ -1219,6 +1221,7 @@ export function App(): JSX.Element {
             mode,
             modesUsed: modesUsedFor(startedAt),
             startedAt,
+            durationMs: storedMeetingDurationMs(startedAt, lines, Date.now()),
             lines,
             recap: action.text,
             recapStatus: action.recapStatus
@@ -2418,8 +2421,7 @@ export function App(): JSX.Element {
     [listen.listening, endReview, startListen, guardReviewNav, startWatchdog]
   )
 
-  // Persist a meeting's transcript immediately (used when a session is abandoned without a recap — e.g.
-  // "New meeting" or reset — so a started meeting is never lost). Idempotent per meeting via savedRef.
+  // Persist a meeting's transcript immediately when a session is abandoned without a recap.
   const saveMeetingNow = useCallback(
     async (
       lines: TranscriptLine[],
@@ -2428,14 +2430,10 @@ export function App(): JSX.Element {
       maxAttempts = MAX_SAVE_RETRIES,
       recapStatus?: RecapStatus
     ): Promise<string | null> => {
-      // Persist a meeting that's being LEFT (New meeting / reset / quit / logout) so a started meeting is never
-      // lost. Self-contained: retries with backoff until it lands, and deliberately does NOT write the live
-      // session's savedRef/savedPath — the meeting being saved is gone, and writing them here (async, after the
-      // next session has started) would pollute the new session's state. Idempotent against the recap auto-save
-      // (which DOES pin savedRef) via the read-only guard, and against ITSELF via claimedSavesRef, which closes
-      // the window between a save starting and savedRef being pinned. maxAttempts=0 on exit paths: a single
-      // best-effort try, so quitting is never blocked. Resolves to the path it wrote (null when it skipped or
-      // gave up) so a caller still on the live session can pin that state itself — see saveLiveMeetingNow.
+      // Persist a meeting being left. Retries until it lands, and does not write the live session's
+      // savedRef or savedPath, so a late write cannot pollute the next session. Idempotent against the
+      // recap auto-save and claimedSavesRef. maxAttempts=0 is one try so quitting is not blocked.
+      // Resolves to the path written, or null when skipped or given up, so a live caller can pin it.
       const id = String(started)
       if (discardPendingOwnerRef.current === id || discardedMeetingRef.current === id) return null
       if (meetingSaveIsRedundant(lines.length, id, savedRef.current, claimedSavesRef.current)) return null
@@ -2446,6 +2444,7 @@ export function App(): JSX.Element {
         mode,
         modesUsed: modesUsedFor(started),
         startedAt: started,
+        durationMs: storedMeetingDurationMs(started, lines, Date.now()),
         lines,
         recap: recapText,
         ...(recapStatus ? { recapStatus } : {})
@@ -3682,7 +3681,7 @@ export function App(): JSX.Element {
         recapUnavailable={
           !pm && recapSkipped
             ? {
-                message: 'Connect a provider to get an AI summary. Your transcript is saved either way.',
+                message: 'Connect an AI provider to summarize.',
                 onOpenSettings: () => openSettings('ai')
               }
             : undefined
