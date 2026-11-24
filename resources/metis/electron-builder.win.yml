@@ -33,6 +33,9 @@ files:
   - '!out/renderer/design-capture.html'
   - '!out/renderer/assets/design-capture-*'
   - '!out/**/*.map'
+  # MQA-270: extends merges the parent files list and then this one. The out glob above
+  # re-includes a file the parent exclusion dropped. Repeat the exclusion after it.
+  - '!out/renderer/assets/ort-wasm-*.wasm'
   - '!**/*.d.ts'
 win:
   executableName: Metis
