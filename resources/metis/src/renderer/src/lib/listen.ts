@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { TranscriptLine } from '@shared/ipc'
+import { METIS_PACKAGE_PROFILE } from '@shared/package-profile'
+import { afterFirstPaint } from './after-first-paint'
+import { mayDispatchCompanionAsrHost } from './asr-companion-host'
 import { ensureWhisperWorkerProfile } from './whisper-profile-admission'
 import { collapseRepeatedPhrase, isNonSpeechLine, repeatKey } from '@shared/transcript-filter'
 import { detectLanguage, detectLanguages } from '@shared/lang-id'
@@ -866,7 +869,14 @@ export function useListen(
     // (postMessage's transfer list detaches job.audio.buffer synchronously; probeLanguageWindow must read it
     // first). Fire-and-forget: its own .then/.catch never touches busy/queue, so it cannot affect the pump
     // loop's timing or backpressure.
-    if (asrLanguageRef.current === 'auto') {
+    if (
+      asrLanguageRef.current === 'auto' &&
+      mayDispatchCompanionAsrHost({
+        profile: METIS_PACKAGE_PROFILE,
+        liveEngine: engineRef.current,
+        languagePinned: probePinnedRef.current
+      })
+    ) {
       probeWindowCountRef.current += 1
       if (shouldProbeLanguageWindow(probeWindowCountRef.current, probePinnedRef.current)) {
         probeLanguageWindow(job.audio, job.speaker, job.startedAt)
@@ -1154,7 +1164,18 @@ export function useListen(
       // Cloud STT: pump() does not locally decode, but sticky language still needs the same
       // whisper/parakeet probe cadence so Nova/Soniox refs pin + follow mid-meeting switches
       // before / when the live WS attaches.
-      if (engineRef.current === 'cloud' && asrLanguageRef.current === 'auto' && !partial) {
+      // Cloud pump() does not decode locally. The companion gate still refuses this call: a cloud
+      // session's probe result is discarded unless the engine is Whisper, so it must not spawn Parakeet.
+      if (
+        engineRef.current === 'cloud' &&
+        !partial &&
+        asrLanguageRef.current === 'auto' &&
+        mayDispatchCompanionAsrHost({
+          profile: METIS_PACKAGE_PROFILE,
+          liveEngine: engineRef.current,
+          languagePinned: probePinnedRef.current
+        })
+      ) {
         probeWindowCountRef.current += 1
         if (shouldProbeLanguageWindow(probeWindowCountRef.current, probePinnedRef.current)) {
           probeLanguageWindow(audio, sp, startedAt)
@@ -2847,7 +2868,7 @@ export function useListen(
     }
   }, [closeChannel, disarmNetworkRetry])
 
-  // MQA-285: once Settings has resolved a concrete Whisper choice, prewarm it immediately so Listen
+  // MQA-285: once Settings has resolved a concrete Whisper choice, prewarm it after first paint so Listen
   // finds ASR already running. No 4s delay, requestIdleCallback, or idle-unload of that hot worker.
   // Unknown must not guess: App's first render has settings=null, and guessing Whisper there used to
   // load it before a <=8 GiB fresh profile resolved to Parakeet. Parakeet is intentionally cold until
@@ -2881,9 +2902,14 @@ export function useListen(
         /* best-effort prewarm */
       }
     }
-    void warm()
+    // After first paint, not before it: model init must not compete with the first frame.
+    // Still not a 4s delay or an idle callback — two frames, then the same warm.
+    const cancelPaint = afterFirstPaint(() => {
+      void warm()
+    })
     return () => {
       cancelled = true
+      cancelPaint()
     }
   }, [ensureWorker, getAsrBundled, asrEngine, asrQuality, enterpriseLive])
 

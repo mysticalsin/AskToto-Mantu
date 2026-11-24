@@ -43,7 +43,9 @@ describe('Starfield Close engine — dispose, fail, reduced-motion, no fetch', (
     expect(engineSrc).toMatch(/group\.rotation\.z \+= dt/)
     expect(engineSrc).toMatch(/breathScrollTarget\(t, reducedMotion\)/)
     expect(engineSrc).toMatch(/reducedMotion \? CONFIG\.drift \* REDUCED_MOTION_SCALE/)
-    expect(engineSrc).toMatch(/const skipBloom = reducedMotion \|\| rawDt > 0\.033/)
+    expect(engineSrc).toMatch(/const skipBloom = reducedMotion \|\| rawDt > 0\.033 \|\| idle/)
+    expect(engineSrc).toMatch(/addEventListener\('visibilitychange', onVis\)/)
+    expect(engineSrc).toMatch(/removeEventListener\('visibilitychange', onVis\)/)
     expect(engineSrc).toMatch(/reducedMotion && !firstFrame/)
     expect(engineSrc).toMatch(/shadowMap\.enabled = false/)
     expect(engineSrc).not.toMatch(/scrollY|pageYOffset|wheel|scrollTo/)
@@ -59,7 +61,7 @@ describe('Starfield Close engine — dispose, fail, reduced-motion, no fetch', (
     expect(engineSrc).toMatch(/breathScrollTarget\(0, reducedMotion\)/)
     expect(engineSrc).toMatch(/const dt = firstFrame \? STARFIELD_SEED_DT : rawDt/)
     expect(engineSrc).toMatch(/opts\.onFirstFrame\?\.\(\)/)
-    expect(engineSrc).toMatch(/window\.addEventListener\('resize', onResize\)\s*tick\(\)/)
+    expect(engineSrc).toMatch(/addEventListener\('visibilitychange', onVis\)\s*tick\(\)/)
   })
 
   it('wires three composers, ENTIRE_SCENE points, and a 1x1 black halo', () => {

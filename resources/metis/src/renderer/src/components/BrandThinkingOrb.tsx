@@ -2,6 +2,7 @@ import { useEffect, useRef, type CanvasHTMLAttributes } from 'react'
 import { MODE_DRAWS, resolvePreset, type OrbState, type OrbTheme } from 'thinking-orbs'
 import { ORB_STATE } from '../lib/bar-pill-orb'
 import { createFrameLoop, orbFrameBudget } from '../lib/decorative-frame-loop'
+import { decorativeLoopRuns, subscribeDecorativeMotion } from '../lib/decorative-motion'
 
 /**
  * Jakub thinking-orb for the Métis Bar / Settings Circle.
@@ -60,44 +61,63 @@ export function BrandThinkingOrb({
       if (document.visibilityState === 'hidden') return
       loop.start()
     }
+    // Assigned once syncLoop exists. Focus and pointer must restart a loop that a 0 fps budget parked.
+    let syncLoop = (): void => {}
     const onFocus = (): void => {
       engaged = true
+      syncLoop()
     }
     const onBlur = (): void => {
       engaged = false
+      syncLoop()
     }
     const onPointerOver = (): void => {
       pointerInside = true
+      syncLoop()
     }
     const onPointerOut = (event: PointerEvent): void => {
       if (!event.relatedTarget) pointerInside = false
+      syncLoop()
     }
     paint((performance.now() / 1000) * rate)
     if (!animate) {
       return () => undefined
     }
-    let onScreen = true
+    // No IntersectionObserver: treat the canvas as on screen. With one, wait for its first report.
+    let onScreen = typeof IntersectionObserver === 'undefined'
+    let motionPaused = false
+    syncLoop = (): void => {
+      // Unfocused resting chrome used to keep a 30 fps ambient loop. That still woke the GPU helper.
+      const quietRest = resting && !engaged && !pointerInside
+      const allow =
+        document.visibilityState !== 'hidden' &&
+        onScreen &&
+        !quietRest &&
+        decorativeLoopRuns({ paused: motionPaused, decorative: resting })
+      if (allow) start()
+      else stop()
+    }
     const io =
       typeof IntersectionObserver !== 'undefined'
         ? new IntersectionObserver(([entry]) => {
             onScreen = entry.isIntersecting
-            if (onScreen && document.visibilityState !== 'hidden') start()
-            else stop()
+            syncLoop()
           })
         : null
     io?.observe(canvas)
-    const onVis = (): void => {
-      if (document.visibilityState === 'hidden') stop()
-      else if (onScreen) start()
-    }
+    const onVis = (): void => syncLoop()
     document.addEventListener('visibilitychange', onVis)
     window.addEventListener('focus', onFocus)
     window.addEventListener('blur', onBlur)
     document.addEventListener('pointerover', onPointerOver)
     document.addEventListener('pointerout', onPointerOut)
-    if (!io) start()
+    const unsubscribeDecorative = subscribeDecorativeMotion((next) => {
+      motionPaused = next
+      syncLoop()
+    })
     return () => {
       stop()
+      unsubscribeDecorative()
       io?.disconnect()
       document.removeEventListener('visibilitychange', onVis)
       window.removeEventListener('focus', onFocus)

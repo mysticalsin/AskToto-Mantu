@@ -71,10 +71,10 @@ describe('MQA-285 — admitted capture proceeds without waiting for ASR readines
 })
 
 describe('MQA-285 — prewarm concrete Whisper at app ready, keep that engine hot', () => {
-  it('prewarms immediately, not after a 4s delay or requestIdleCallback', () => {
+  it('prewarms after first paint, not after a 4s delay or requestIdleCallback', () => {
+    expect(prewarm).toMatch(/afterFirstPaint\(\(\) => \{\s*void warm\(\)/)
     expect(prewarm).not.toMatch(/setTimeout\([^,]+,\s*4000\)/)
     expect(prewarm).not.toMatch(/requestIdleCallback/)
-    expect(prewarm).toMatch(/void warm\(\)/)
   })
 
   it('does not idle-unload the prewarmed worker', () => {

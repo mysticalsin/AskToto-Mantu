@@ -291,6 +291,13 @@
     opacity: 0.82;
   }
 }
+/* Idle, hidden, or unfocused: decorative compositor loops stop. The transparent overlay
+   composites in the GPU process as well as the renderer, so a paused animation drops both. */
+html.metis-decor-paused .aw-hidden-rainbow::before,
+html.metis-decor-paused .onboard-hero-poster,
+html.metis-decor-paused .onboard-hero-video video {
+  animation-play-state: paused;
+}
 @media (prefers-reduced-motion: reduce) {
   .aw-hidden-rainbow::before {
     animation: none;

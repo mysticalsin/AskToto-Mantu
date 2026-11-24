@@ -27,6 +27,7 @@ import { installOnboardingAudioLockHooks, lockOnboardingAudio } from './lib/onbo
 // through LazyPanel (ui/PanelLoading.tsx); a close plays its exit first (lib/surface-exit.ts).
 import { Answer, AgendaView, BrainView, Copilot, RecallView, Review, Settings } from './lib/lazy-views'
 import { surfaceLabel, useLazyViewWarmup, useViewIntentPreload } from './lib/lazy-views'
+import { installDecorativeMotionGate } from './lib/decorative-motion'
 import { LazyPanel, SettingsSheet } from './ui/PanelLoading'
 import { useSurfaceExitView } from './lib/surface-exit'
 import { AgentStatus } from './components/AgentStatus'
@@ -479,6 +480,8 @@ export function App(): JSX.Element {
   // resolve on the next tick. Settings/History load on intent, Review while a meeting is live.
   useLazyViewWarmup(listen.listening)
   useViewIntentPreload()
+  // Resting orb + stealth breathe stay off while the window is hidden or idle (GPU idle loop).
+  useEffect(() => installDecorativeMotionGate({ document, window }), [])
 
   const [collapsed, setCollapsed] = useState(false)
   const [minimized, setMinimized] = useState(false) // collapsed to the floating control mini-pill
