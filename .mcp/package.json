@@ -1,0 +1,20 @@
+{
+  "name": "ado-mcp-obo-gateway",
+  "version": "0.1.1",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@azure-devops/mcp": "2.7.0",
+    "@azure/identity": "^4.10.0",
+    "@azure/storage-blob": "^12.33.0",
+    "@modelcontextprotocol/sdk": "1.29.0",
+    "express": "^5.1.0",
+    "jose": "^6.1.0",
+    "pg": "^8.23.0",
+    "yauzl": "^3.2.0"
+  }
+}

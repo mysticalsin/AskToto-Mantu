@@ -1,0 +1,33 @@
+{
+  "workflowVersion": "dual-env-dev-merged-prod-approved-v1",
+  "environments": {
+    "dev": {
+      "subscriptionId": "1f703d5b-54cd-4d7e-863d-b61b35f40220",
+      "resourceGroup": "rg-vibecodedapps-sdc",
+      "serviceConnection": "SRV-CONN-VIBEAPPS",
+      "agentPool": "Azure Pipelines",
+      "vmImage": "ubuntu-latest",
+      "environment": "dev"
+    },
+    "prod": {
+      "subscriptionId": "1f703d5b-54cd-4d7e-863d-b61b35f40220",
+      "resourceGroup": "rg-vibecodedapps-prod-sdc",
+      "serviceConnection": "SRV-CONN-VIBEAPPS",
+      "agentPool": "Azure Pipelines",
+      "vmImage": "ubuntu-latest",
+      "environment": "prod"
+    }
+  },
+  "registries": {
+    "dev": {},
+    "prod": {}
+  },
+  "security": {
+    "mode": "simple"
+  },
+  "applicationEngineUrls": {
+    "dev": "https://dev.vibeapps.mantu.com",
+    "prod": "https://vibeapps.mantu.com"
+  },
+  "pipelineClientId": "ado-app-deploy-pipeline"
+}
