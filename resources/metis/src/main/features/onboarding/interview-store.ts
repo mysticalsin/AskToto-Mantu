@@ -146,6 +146,9 @@ export function createInterviewStore(deps: InterviewStoreDeps): InterviewStore {
 
   return {
     transact(fn, expectedScope) {
+      // Same yield as the sealed store: a signed-out second profile must not sit behind a read that
+      // belongs to the profile that just left. `onboarding-interview:load` returns at once.
+      if (deps.scope() === null) return Promise.resolve({ ok: false, reason: 'signed-out' as const })
       const result = tail.then(() => run(fn, expectedScope))
       tail = result.catch(() => undefined)
       return result

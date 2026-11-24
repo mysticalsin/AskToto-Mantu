@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { createConversationService } from './conversation-service'
 import {
   CONVERSATION_LIMIT_PER_OWNER,
   CONVERSATION_TURN_LIMIT,
@@ -271,6 +272,31 @@ describe('conversation service (G49)', () => {
     })
     expect(ok(await t.service.history({ conversationId: t.id, limit: 1 })).latestSeq).toBe(CONVERSATION_TURN_LIMIT)
   }, 60_000)
+
+  it('a signed-out open does not wait on a chat load that is still reading assistants', async () => {
+    const h = harness()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const service = createConversationService({
+      store: h.store(),
+      scope: () => h.current.scope,
+      now: () => h.clock.now,
+      assistants: () => gate.then(() => h.assistants),
+      meetings: async () => h.meetings,
+      remote: () => h.remote
+    })
+    const hung = service.open({ assistantId: 'sys-general' })
+    h.current.scope = null
+    const raced = await Promise.race([
+      service.open({ assistantId: 'sys-general' }),
+      new Promise<string>((resolve) => setTimeout(() => resolve('blocked'), 50))
+    ])
+    expect(raced).toEqual({ ok: false, reason: 'signed-out' })
+    release()
+    await hung
+  })
 
   it('is not-found for an unknown id and signed-out without a scope', async () => {
     const { h, service } = await started()
