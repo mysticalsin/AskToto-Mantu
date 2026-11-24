@@ -17,6 +17,28 @@ import {
 const ROOT = join(__dirname, '../..')
 const src = (rel: string): string => readFileSync(join(ROOT, rel), 'utf8')
 
+/**
+ * Factory identity for the exclusive stage. A query string on any other top frame is not this app's
+ * renderer, so it must not be adopted as the main window while onboarding is unfinished.
+ */
+function exclusiveRendererUrl(senderUrl: string): boolean {
+  let url: URL
+  try {
+    url = new URL(senderUrl)
+  } catch {
+    return false
+  }
+  if (url.searchParams.get('exclusiveOnboarding') !== '1') return false
+  const path = url.pathname
+  if (url.protocol === 'file:') return path.endsWith('/renderer/index.html')
+  const host = url.hostname.replace(/^\[|\]$/g, '')
+  const loopback = host === 'localhost' || host === '127.0.0.1' || host === '::1'
+  if ((url.protocol === 'http:' || url.protocol === 'https:') && loopback) {
+    return path === '/' || path === '/index.html' || path.endsWith('/renderer/index.html')
+  }
+  return false
+}
+
 describe('exclusive sign-in layout', () => {
   it('fills the viewport like welcome, with no short card and no empty root band', () => {
     const wall = src('src/renderer/src/components/SignInWall.tsx')
@@ -94,6 +116,43 @@ describe('Skip on exclusive SSO', () => {
     expect(calendar).toContain("microsoftAuth === 'skipped'")
     expect(calendar.indexOf("microsoftAuth === 'skipped'")).toBeLessThan(calendar.indexOf('return calendarToday'))
   })
+
+  it('after Skip, M365 and Settings account surfaces show Sign in to enable and do not offer Connect', async () => {
+    const mod = await import('./sso-onboarding')
+    const surfaceFor = mod.accountSurfaceForMicrosoftAuth
+    expect(typeof surfaceFor).toBe('function')
+    expect(surfaceFor('skipped')).toEqual({
+      label: 'Sign in to enable',
+      offerConnect: false,
+      callM365Connect: false
+    })
+    expect(surfaceFor('signedOut')).toBeNull()
+    expect(surfaceFor('signedIn')).toBeNull()
+    expect(surfaceFor(undefined)).toBeNull()
+
+    const m365 = src('src/renderer/src/features/settings/M365ConnectSection.tsx')
+    const connectAt = m365.indexOf('window.toto.m365.connect')
+    expect(connectAt).toBeGreaterThan(-1)
+    const gate = m365.indexOf('accountSurfaceForMicrosoftAuth(')
+    expect(gate).toBeGreaterThan(-1)
+    expect(gate).toBeLessThan(connectAt)
+    const blocked = m365.slice(gate, connectAt)
+    expect(blocked).toMatch(/if\s*\([^)]*accountSurface[^)]*\)\s*\{/)
+    expect(blocked).toContain('return')
+    expect(blocked).toContain('SIGN_IN_TO_ENABLE')
+    expect(blocked).not.toContain('window.toto.m365.connect')
+
+    const calendar = src('src/renderer/src/features/settings/CalendarTab.tsx')
+    const labelAt = calendar.indexOf('Connect Microsoft account')
+    expect(labelAt).toBeGreaterThan(-1)
+    const calGate = calendar.indexOf('accountSurfaceForMicrosoftAuth(')
+    expect(calGate).toBeGreaterThan(-1)
+    expect(calGate).toBeLessThan(labelAt)
+    const calBlocked = calendar.slice(calGate, labelAt)
+    expect(calBlocked).toMatch(/accountSurface\s*\?/)
+    expect(calBlocked).toContain('SIGN_IN_TO_ENABLE')
+    expect(calBlocked).not.toContain('Connect Microsoft account')
+  })
 })
 
 describe('exclusive window is the main window', () => {
@@ -128,8 +187,55 @@ describe('sign-in state boundaries', () => {
     }
   })
 
+  it('does not adopt an arbitrary top frame that only copies exclusiveOnboarding=1', () => {
+    const facts = {
+      exclusiveLive: true,
+      topFrame: true,
+      senderContentsId: 4,
+      hostWindowId: 7,
+      registeredWindowId: null,
+      registeredContentsId: null
+    }
+    const hostile = [
+      'https://evil.example/renderer/index.html?exclusiveOnboarding=1',
+      'http://169.254.169.254/?exclusiveOnboarding=1',
+      'file:///tmp/other.html?exclusiveOnboarding=1',
+      'file:///renderer/index.html?exclusiveOnboarding=10',
+      'file:///renderer/index.html?exclusiveOnboarding=1evil',
+      'file:///renderer/index.html#exclusiveOnboarding=1',
+      'file:///renderer/decoder.html?exclusiveOnboarding=1',
+      'http://localhost:5173/decoder.html?exclusiveOnboarding=1'
+    ]
+    for (const senderUrl of hostile) {
+      expect(bindExclusiveMainWindow({ ...facts, senderUrl }), senderUrl).toBe('keep')
+    }
+    const own = [
+      'file:///renderer/index.html?exclusiveOnboarding=1',
+      'file:///Applications/Metis.app/Contents/Resources/renderer/index.html?exclusiveOnboarding=1',
+      'http://localhost:5173/?exclusiveOnboarding=1',
+      'http://127.0.0.1:5173/index.html?exclusiveOnboarding=1',
+      'https://localhost:5173/?exclusiveOnboarding=1&demo=1',
+      'https://[::1]:5173/?exclusiveOnboarding=1'
+    ]
+    for (const senderUrl of own) {
+      expect(bindExclusiveMainWindow({ ...facts, senderUrl }), senderUrl).toBe('adopt')
+      expect(exclusiveRendererUrl(senderUrl), senderUrl).toBe(true)
+    }
+  })
+
   it('property: exclusive top-frame senders are adopted until they are already the registered window', () => {
-    const urls = ['file:///renderer/index.html?exclusiveOnboarding=1', 'file:///renderer/index.html', 'not a url']
+    const urls = [
+      'https://evil.example/renderer/index.html?exclusiveOnboarding=1',
+      'file:///renderer/index.html?exclusiveOnboarding=10',
+      'file:///renderer/index.html?exclusiveOnboarding=1',
+      'file:///Applications/Metis.app/Contents/Resources/renderer/index.html?exclusiveOnboarding=1',
+      'http://localhost:5173/?exclusiveOnboarding=1',
+      'http://127.0.0.1:5173/index.html?exclusiveOnboarding=1',
+      'https://[::1]:5173/?exclusiveOnboarding=1',
+      'http://localhost:5173/decoder.html?exclusiveOnboarding=1',
+      'file:///renderer/index.html',
+      'not a url'
+    ]
     for (const senderUrl of urls) {
       for (const exclusiveLive of flags) {
         for (const topFrame of flags) {
@@ -146,10 +252,9 @@ describe('sign-in state boundaries', () => {
                   registeredContentsId: sameContents ? 4 : 8
                 })
                 const exclusive =
-                  exclusiveLive && topFrame && senderUrl.includes('exclusiveOnboarding=1') && hostWindowId !== null
-                const already =
-                  exclusive && registeredWindowId === hostWindowId && sameContents
-                expect(decision).toBe(!exclusive ? 'keep' : already ? 'keep' : 'adopt')
+                  exclusiveLive && topFrame && exclusiveRendererUrl(senderUrl) && hostWindowId !== null
+                const already = exclusive && registeredWindowId === hostWindowId && sameContents
+                expect(decision, senderUrl).toBe(!exclusive ? 'keep' : already ? 'keep' : 'adopt')
               }
             }
           }
