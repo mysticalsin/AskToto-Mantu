@@ -227,7 +227,7 @@ export function seededDustTokenForDisconnect(origin: string | undefined, token: 
  * nothing seeded means nothing to clean.
  */
 export async function clearSeededDustCliSession(token: string): Promise<{ cleared: boolean }> {
-  if (!token) return { cleared: false }
+  if (!token || process.env.ASKTOTO_LOCAL_KEYSTORE === '1') return { cleared: false }
   const found = managedCliEntry('dust')
   if (!found) return { cleared: false }
   try {
@@ -275,6 +275,9 @@ export async function runManagedDustChat(opts: {
   signal?: AbortSignal
 }): Promise<{ ok: true; text: string } | { ok: false; kind: DustChatKind; error: string }> {
   if (opts.signal?.aborted) return { ok: false, kind: 'error', error: 'Dust chat canceled.' }
+  if (process.env.ASKTOTO_LOCAL_KEYSTORE === '1') {
+    return { ok: false, kind: 'error', error: 'Dust CLI is not used while the local keystore is on.' }
+  }
   const ensured = await ensureManagedDustCli(opts.onProgress)
   if (opts.signal?.aborted) return { ok: false, kind: 'error', error: 'Dust chat canceled.' }
   if (!ensured.ok) {

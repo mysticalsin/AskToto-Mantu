@@ -11,7 +11,7 @@ import { getMeetingSpeechReadLimitBytes, publicMeetingTextAsync } from './featur
 import { join } from 'node:path'
 import { storageAt } from './infra/storage/meetings-storage'
 import type { ReadOptions } from './infra/storage/gateway'
-import { decodeSavedMeetingAsync, decryptMeetingToTempAsync, isEncryptedBytes } from './transcripts'
+import { decodeSavedMeetingAsync, decryptMeetingToTempAsync, isEncryptedBytes, UNDECRYPTABLE_MSG } from './transcripts'
 
 /** Shown on the History row when the gateway could not read the meeting (cloud-only, locked, slow). */
 export const MEETING_NOT_READABLE_MSG =
@@ -41,7 +41,9 @@ export async function meetingOpenTarget(
   if (read.status === 'missing') return { ok: true, path, encrypted: false }
   if (read.status !== 'ok') return { ok: false, error: MEETING_NOT_READABLE_MSG }
   if (!isEncryptedBytes(read.bytes)) return { ok: true, path, encrypted: false }
-  return { ok: true, path: await decryptMeetingToTempAsync(path, read.bytes), encrypted: true }
+  const opened = await decryptMeetingToTempAsync(path, read.bytes)
+  if (opened === 'refused') return { ok: false, error: UNDECRYPTABLE_MSG }
+  return { ok: true, path: opened, encrypted: true }
 }
 
 /** The gateway-backed readSavedFile: the meeting's decoded text, '' when it cannot be decrypted on this

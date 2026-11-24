@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { lstat, mkdir, open } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { safeStorage } from 'electron'
-import { decryptSecret, encryptSecret, useFileBackend } from '../../secrets'
+import { decryptSecret, encryptSecret, localKeystoreEnabled, useFileBackend } from '../../secrets'
 import { atomicSavedWrite } from '../storage/atomic-saved-write'
 
 /**
@@ -113,14 +113,15 @@ export function unwrapContentKey(wrapped: string, options: UnwrapContentKeyOptio
       }
     }
     // safeStorage path: 'S:' prefix, or legacy bare base64 (no prefix).
-    const canRecover = allowKeychainRecovery && safeStorage.isEncryptionAvailable()
-    if (process.env.ASKTOTO_LOCAL_KEYSTORE && !canRecover) {
+    // Checked before isEncryptionAvailable: on macOS that probe can itself touch the Keychain.
+    if (localKeystoreEnabled()) {
       return {
         ok: false,
         reason: 'refused',
         error: new Error('Keychain-wrapped transcript is unavailable while the local keystore is active')
       }
     }
+    const canRecover = allowKeychainRecovery && safeStorage.isEncryptionAvailable()
     const raw = wrapped.startsWith('S:') ? wrapped.slice(2) : wrapped
     return {
       ok: true,

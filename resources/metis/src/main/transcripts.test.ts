@@ -1526,26 +1526,18 @@ describe('old-meeting Keychain recovery (T7): allowKeychainRecovery + self-heali
     expect(readSavedFile(file)).toBe('')
   })
 
-  it('recovery flag on + safeStorage available: the explicit single-file Open path recovers the same meeting', async () => {
-    const file = await writeOldKeychainMeeting()
-    process.env.ASKTOTO_LOCAL_KEYSTORE = '1'
-    const tmp = decryptToTemp(file) // the only caller that opts into allowKeychainRecovery
-    expect(readFileSync(tmp, 'utf8')).toContain('OLD-KEYCHAIN-SECRET')
-  })
-
-  it('a successful recovery rewraps kLocal to "F:" in place, leaving iv/tag/ct byte-identical', async () => {
+  it('the explicit Open path returns refused and does not rewrap while the local keystore is forced', async () => {
     const file = await writeOldKeychainMeeting()
     const before = parseEnvelope(file)
     process.env.ASKTOTO_LOCAL_KEYSTORE = '1'
-    decryptToTemp(file)
+    expect(decryptToTemp(file)).toBe('refused')
     const after = parseEnvelope(file)
     expect((before.kLocal as string).startsWith('S:')).toBe(true)
-    expect((after.kLocal as string).startsWith('F:')).toBe(true)
+    expect((after.kLocal as string).startsWith('S:')).toBe(true)
     expect(after.iv).toBe(before.iv)
     expect(after.tag).toBe(before.tag)
     expect(after.ct).toBe(before.ct)
-    // Converged: a later BULK read (allowKeychainRecovery=false) now succeeds without touching the Keychain.
-    expect(readSavedFile(file)).toContain('OLD-KEYCHAIN-SECRET')
+    expect(readSavedFile(file)).toBe('')
   })
 })
 

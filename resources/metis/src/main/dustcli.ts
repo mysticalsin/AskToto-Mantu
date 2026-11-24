@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import type { DustCliImport } from '@shared/ipc'
 import { killWindowsProcessTree, resolveBin, resolveSpawnTarget } from './cli'
 import { DUST_KEYCHAIN_SERVICE, readDustSecret } from './dust-secret-store'
-
+import { localKeystoreEnabled } from './secrets'
 
 /**
  * Read the local `@dust-tt/dust-cli` session so Métis can connect to Dust without the user copy-pasting a
@@ -37,7 +37,11 @@ export async function importDustCliSession(service: string = DUST_KEYCHAIN_SERVI
   // just resolve.) accessDenied is macOS-only; a genuinely missing session returns the setup prompt.
   const token = await readDustSecret(ACCESS_TOKEN, service)
   if (token.accessDenied) {
-    return { ok: false, accessDenied: true, error: 'Allow Métis to access your Dust CLI session in Keychain, then try again.' }
+    return {
+      ok: false,
+      accessDenied: true,
+      error: 'Allow Métis to access your Dust CLI session in Keychain, then try again.'
+    }
   }
   if (!token.value) {
     return {
@@ -47,18 +51,31 @@ export async function importDustCliSession(service: string = DUST_KEYCHAIN_SERVI
   }
   const workspace = await readDustSecret(WORKSPACE, service)
   if (workspace.accessDenied) {
-    return { ok: false, accessDenied: true, error: 'Allow Métis to access your Dust CLI workspace in Keychain, then try again.' }
+    return {
+      ok: false,
+      accessDenied: true,
+      error: 'Allow Métis to access your Dust CLI workspace in Keychain, then try again.'
+    }
   }
   if (!workspace.value) {
     // access_token landed but workspace_sid never did — the browser OAuth step of `dust login` finished
     // but the separate interactive terminal workspace-picker step didn't. Flagged distinctly from "no
     // session at all" so callers can point the user back at that already-open terminal instead of
     // relaunching the whole install + login.
-    return { ok: false, incomplete: true, error: 'Your Dust CLI session is incomplete. Finish picking your workspace in the Terminal window, or run “Set up Dust” again.' }
+    return {
+      ok: false,
+      incomplete: true,
+      error:
+        'Your Dust CLI session is incomplete. Finish picking your workspace in the Terminal window, or run “Set up Dust” again.'
+    }
   }
   const region = await readDustSecret(REGION, service)
   if (region.accessDenied) {
-    return { ok: false, accessDenied: true, error: 'Allow Métis to access your Dust CLI region in Keychain, then try again.' }
+    return {
+      ok: false,
+      accessDenied: true,
+      error: 'Allow Métis to access your Dust CLI region in Keychain, then try again.'
+    }
   }
   return { ok: true, token: token.value, workspaceId: workspace.value, baseUrl: regionToBaseUrl(region.value) }
 }
@@ -133,6 +150,9 @@ function runDustStatus(target: ReturnType<typeof resolveSpawnTarget>): Promise<v
 }
 
 export async function refreshDustCliSession(): Promise<DustCliSession> {
+  if (localKeystoreEnabled()) {
+    return { ok: false, error: 'Dust CLI is not used while the local keystore is on.' }
+  }
   if (refreshInflight) return refreshInflight
   if (lastRefresh && lastRefresh.session.ok && Date.now() - lastRefresh.at < REFRESH_RESULT_TTL_MS) {
     return lastRefresh.session

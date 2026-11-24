@@ -89,8 +89,8 @@ describe('secrets — macOS master key in the login Keychain', () => {
     userData = mkdtempSync(join(tmpdir(), 'asktoto-secrets-kc-test-'))
     keyFile = join(userData, 'secret-key.bin')
     Object.defineProperty(process, 'platform', { value: 'darwin' })
-    // index.ts's darwin default: both variables.
-    process.env.ASKTOTO_LOCAL_KEYSTORE = '1'
+    // Packaged darwin sets the keychain flag only. The local keystore is not the default.
+    delete process.env.ASKTOTO_LOCAL_KEYSTORE
     process.env.ASKTOTO_MAC_KEYCHAIN_KEY = '1'
     await setSecurityRunnerForTests(refuseRealKeychain)
     await configureElectron()
@@ -228,8 +228,9 @@ describe('secrets — macOS master key in the login Keychain', () => {
     expect(kc.calls.length).toBe(probes)
   })
 
-  it('an explicit ASKTOTO_LOCAL_KEYSTORE (no darwin-default marker) never calls security', async () => {
-    delete process.env.ASKTOTO_MAC_KEYCHAIN_KEY
+  it('an explicit ASKTOTO_LOCAL_KEYSTORE ignores an inherited keychain flag and never calls security', async () => {
+    process.env.ASKTOTO_LOCAL_KEYSTORE = '1'
+    process.env.ASKTOTO_MAC_KEYCHAIN_KEY = '1'
     const kc = fakeKeychain()
     await setSecurityRunnerForTests(kc.runner)
     const { encryptSecret, decryptSecret, masterKeyLocation, fileKeyState } = await import('./secrets')

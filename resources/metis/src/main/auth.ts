@@ -539,7 +539,7 @@ function loadSession(): void {
     // Fallback / migration: try safeStorage only when this build did not explicitly opt out of
     // Keychain. The unsigned package sets ASKTOTO_LOCAL_KEYSTORE so an old auth-session.bin can never
     // place a hidden Keychain dialog in front of onboarding; it is treated as an expired local cache.
-    if (json === null && !process.env.ASKTOTO_LOCAL_KEYSTORE && safeStorage.isEncryptionAvailable()) {
+    if (json === null && process.env.ASKTOTO_LOCAL_KEYSTORE !== '1' && safeStorage.isEncryptionAvailable()) {
       try {
         json = safeStorage.decryptString(buf)
       } catch {
