@@ -30,7 +30,7 @@ import { resolveOverlayPresentation } from '@shared/overlay-presentation'
 import { PROVIDERS, type ProviderId } from '@shared/providers'
 import { PERMISSIONS_POLL_MS } from '../state'
 import { InlineOrb } from './AgentStatus'
-import { MetisMark } from './MetisMark'
+import { OnboardingOperatorName, OnboardingReadyMark } from './OnboardingOperatorName'
 import { ActLicense } from './OnboardingLicenseScene'
 import { OnboardingInterviewScene, useInterviewAvailability } from './OnboardingInterviewScene'
 import { OnboardingSkip } from './OnboardingSkip'
@@ -50,12 +50,14 @@ import { ONBOARDING_PERSONAS, type OnboardingPersonaId } from '../lib/persona-vi
 import {
   canMarkOnboardingDone,
   canSkipOnboarding,
+  operatorNameIsTyped,
   sceneAfterAppearance,
   sceneAfterInterview,
   sceneAfterLicense,
   sceneAfterPersonalize,
   sceneAfterReveal,
   sceneAfterSetup,
+  showsOperatorNameField,
   type OnboardingScene
 } from '../lib/onboarding-flow'
 import {
@@ -288,16 +290,6 @@ export function setupAsrBlocksContinue(
   return true
 }
 
-/** Fixed spark positions for the Ready ceremony (see ONBOARDING-FLOW.md "Component notes"). */
-const READY_SPARKS: ReadonlyArray<{ x: number; y: number; delay: number }> = [
-  { x: 34, y: -10, delay: 60 },
-  { x: -30, y: -22, delay: 140 },
-  { x: 22, y: 30, delay: 100 },
-  { x: -34, y: 14, delay: 200 },
-  { x: 4, y: -38, delay: 40 },
-  { x: -8, y: 36, delay: 160 }
-]
-
 /** Act 6, Ready (MQA-283): the terminal act. `onOpenAiSettings` is optional, never a gate. */
 function ActReady({
   mode,
@@ -310,7 +302,8 @@ function ActReady({
   showAsrRetry,
   onRetryAsr,
   recoverEncryptedProfile,
-  authReady = true
+  authReady = true,
+  operatorName
 }: {
   mode: ConversationMode
   onFinish: (destination: 'answer' | 'settings') => Promise<boolean>
@@ -323,6 +316,7 @@ function ActReady({
   onRetryAsr: () => void
   recoverEncryptedProfile?: () => Promise<ProfileRecoveryResult>
   authReady?: boolean
+  operatorName: string
 }): JSX.Element {
   const [completion, setCompletion] = useState<OnboardingCompletionState>({ busy: false, error: null })
   const [completionStalled, setCompletionStalled] = useState(false)
@@ -334,7 +328,7 @@ function ActReady({
   const persona = ONBOARDING_PERSONAS.find((p) => p.id === (mode as OnboardingPersonaId))
   // P0 nuclear: ASR must never pin Get started forever — files can finish in Settings.
   // Auth boot can still mute briefly; Ready screen shows Checking copy + Retry.
-  const blocked = completion.busy || recoveryBusy || !authReady
+  const blocked = completion.busy || recoveryBusy || !authReady || !operatorNameIsTyped(operatorName)
   const readinessCopy = onboardingReadinessCopy(asrReady, aiReady)
 
   useEffect(() => {
@@ -383,16 +377,7 @@ function ActReady({
 
   return (
     <div key="ready" className="scene-enter onboard-ready-screen flex flex-col items-center">
-      <div className="ready-mark-wrap" aria-hidden="true">
-        {READY_SPARKS.map((s, i) => (
-          <span
-            key={i}
-            className="ready-spark"
-            style={{ left: `calc(50% + ${s.x}px)`, top: `calc(50% + ${s.y}px)`, animationDelay: `${s.delay}ms` }}
-          />
-        ))}
-        <MetisMark size={96} />
-      </div>
+      <OnboardingReadyMark />
       <div className="flex flex-col items-center gap-2">
         <h2 className="m-0 text-[24px] font-semibold text-[color:var(--color-ink)]">{readinessCopy.title}</h2>
         {persona && (
@@ -650,6 +635,7 @@ export function OnboardingExperience({
   // M2-0429: the latest permission snapshot and the real loopback self-test behind the screen row.
   const screenSetup = useScreenSetup(scene === 'setup')
   const [mode, setMode] = useState<ConversationMode>(() => seedOnboardingMode(settings))
+  const [operatorName, setOperatorName] = useState(() => settings?.profile.name ?? '')
   // Replay keeps the saved persona: only a card the user actually picks is written back at Ready.
   const modeTouchedRef = useRef(false)
   const pickMode = (id: ConversationMode): void => {
@@ -1031,6 +1017,11 @@ export function OnboardingExperience({
     disposePortalAudio()
   }
   // D-27/G56 skip: the same audio teardown and durable save as finish, after its own cleanup.
+  const rememberOperatorName = async (): Promise<void> => {
+    const name = operatorName.trim()
+    if (!patch || !settings?.profile || settings.profile.name.trim() === name) return
+    await patch({ profile: { ...settings.profile, name } })
+  }
   const skipRef = useRef<ReturnType<typeof createOnboardingSkip> | null>(null)
   if (!skipRef.current) skipRef.current = createOnboardingSkip()
   const skip = async (): Promise<OnboardingSkipOutcome> => {
@@ -1042,7 +1033,9 @@ export function OnboardingExperience({
       abortMic: () => manualMicRequestRef.current?.abort(),
       discardInterview: () => window.toto.onboardingInterview.discard(),
       silenceAudio: silenceOnboarding,
+      operatorName,
       complete: async () => {
+        await rememberOperatorName()
         await onDone({ mode: modeTouchedRef.current ? mode : undefined, recordingConsent: true, destination: 'answer' })
       }
     })
@@ -1051,9 +1044,10 @@ export function OnboardingExperience({
   }
 
   const finish = async (destination: 'answer' | 'settings'): Promise<boolean> => {
-    if (doneRef.current || !canMarkOnboardingDone({ scene, asrReady, consent })) return false
+    if (doneRef.current || !canMarkOnboardingDone({ scene, asrReady, consent, operatorName })) return false
     doneRef.current = true
     try {
+      await rememberOperatorName()
       lockOnboardingAudio()
       haltAllOnboardingAudio()
       music.stop()
@@ -1105,11 +1099,12 @@ export function OnboardingExperience({
         >
           {music.muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
         </button>
-        {canSkipOnboarding({ scene, consent }) && <OnboardingSkip onConfirm={skip} />}
+        {canSkipOnboarding({ scene, consent, operatorName }) && <OnboardingSkip onConfirm={skip} />}
         <div className="onboard-tour-chrome flex h-9 shrink-0 items-center justify-center pt-3">
           <ActProgress scene={scene} />
         </div>
         <div ref={tourSlotRef} className="onboard-tour-slot flex min-h-0 w-full flex-1 flex-col items-center gap-6">
+          {showsOperatorNameField(scene) && <OnboardingOperatorName name={operatorName} onName={setOperatorName} />}
           {scene === 'hero' && (
             <HeroWelcome
               onBegin={() => {
@@ -1489,6 +1484,7 @@ export function OnboardingExperience({
               onRetryAsr={() => void retryAsr()}
               recoverEncryptedProfile={recoverEncryptedProfile}
               authReady={authReady}
+              operatorName={operatorName}
             />
           )}
           {scene === 'ready' && assistantsCreated > 0 && (
