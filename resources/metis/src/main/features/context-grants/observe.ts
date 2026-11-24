@@ -4,8 +4,8 @@ import type { ObservedContent } from './snapshot-store'
 
 export interface SnapshotObserverDeps {
   /** One explicit, admitted capture (screen observation, reason `ask`). It carries the source id and generation. */
-  capture(scope: ScreenScope): Promise<{ image: string; observation: ScreenObservationIdentity }>
-  /** On-device reading of a frame (Vision OCR on macOS); null when this platform has none. Never leaves the device. */
+  capture(scope: ScreenScope): Promise<{ image: string; ocrImage?: string; observation: ScreenObservationIdentity }>
+  /** On-device reading of a frame (macOS Vision, Windows' built-in OCR); null when there is none. Stays on the device. */
   readText(image: string): Promise<string | null>
   /** The foreground window main last observed (its app or window title), or null. */
   foreground(): { title: string } | null
@@ -33,7 +33,8 @@ export function createSnapshotObserver(deps: SnapshotObserverDeps): (kind: Snaps
   return async () => {
     const app = label(deps.foreground()?.title)
     const shot = await deps.capture({ kind: 'display' })
-    const text = (await deps.readText(shot.image)) ?? ''
+    // OCR reads the capture's sharper OCR copy when it has one (features/screen-ocr/host.ts).
+    const text = (await deps.readText(shot.ocrImage ?? shot.image)) ?? ''
     return {
       sourceId: shot.observation.sourceId,
       observationId: shot.observation.observationId,

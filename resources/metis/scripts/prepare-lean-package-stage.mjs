@@ -74,6 +74,8 @@ await copyTree('build/tray', 'tray')
 await copyTree('resources/graphify_runner.py', 'graphify_runner.py')
 // G24: the Windows dictation helper (UI Automation focus snapshot + SendInput insert), launched by powershell.exe -File.
 await copyTree('resources/win-ax', 'win-ax')
+// The Windows screen OCR helper (the OCR engine built into Windows; no model), launched by powershell.exe -File.
+await copyTree('resources/win-ocr', 'win-ocr')
 await copyTree('resources/speech-pack-fixtures/en.wav', 'speech-pack-fixtures/en.wav')
 await copyTree('resources/runtime-catalog.json', 'runtime-catalog.json')
 await copyTree('resources/runtime-trust/sigstore-trusted-root.json', 'runtime-trust/sigstore-trusted-root.json')

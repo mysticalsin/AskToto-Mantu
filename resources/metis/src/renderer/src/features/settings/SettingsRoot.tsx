@@ -81,7 +81,8 @@ import { ctl } from '../../ui/ctl'
 import { DustSetup } from './DustSetup'
 import { PrivacyObservationSections } from './PrivacyObservationSections'
 import { SensitiveDataSection } from './SensitiveDataSection'
-import { UserMemorySection } from './UserMemorySection'
+import { ConversationMemorySection } from './ConversationMemorySection'
+import { SHOW_BEYOND_MVP, mvpKeywords } from './mvp-scope'
 import { OperatorReportingSection, OperatorSourceLine } from './OperatorReportingSection'
 import { ReplayHint, SaveErrorLine } from './SettingsNotices'
 import { CalendarTab } from './CalendarTab'
@@ -90,7 +91,7 @@ import { MeetingsTab } from './MeetingsTab'
 import { LOG_OUT_CONFIRMATION, REPLAY_ONBOARDING_CONFIRMATION } from './settings-confirmations'
 import { PermissionsSection, screenRecordingJustGranted } from './PermissionsSection'
 import { AudioTab } from './AudioTab'
-import { AUDIO_TAB_KEYWORDS } from './audio-tab-keywords'
+import { AUDIO_TAB_KEYWORDS, CALENDAR_TAB_KEYWORDS } from './audio-tab-keywords'
 import { AiSection } from './AiSection'
 import { AccountSection } from './AccountSection'
 import { SETTINGS_SECTIONS, settingsSectionFor, type SettingsSectionId, type SettingsTabId } from './settings-sections'
@@ -225,7 +226,7 @@ const TABS: {
     id: 'calendar',
     label: 'Calendar',
     icon: Calendar,
-    keywords: ['notifications', 'microsoft', 'outlook', 'microsoft / outlook', "today's agenda", 'calendar', 'sign in']
+    keywords: CALENDAR_TAB_KEYWORDS
   },
   {
     id: 'meetings',
@@ -332,6 +333,11 @@ const TABS: {
 ]
 
 const VISIBLE_TABS = SETTINGS_SECTIONS.map((s) => ({ ...TABS.find((t) => t.id === s.id)!, label: s.label }))
+// MVP scope (mvp-scope.ts): the Brain tab and the hidden settings' words never match a search.
+const SEARCHABLE_TABS = TABS.filter((t) => SHOW_BEYOND_MVP || t.id !== 'intelligence').map((t) => ({
+  ...t,
+  keywords: mvpKeywords(t.keywords)
+}))
 
 /** Case/diacritic-insensitive substring test — lets "metis" match "Métis" in search. */
 function fuzzyIncludes(haystack: string, needle: string): boolean {
@@ -352,7 +358,8 @@ function fuzzyIncludes(haystack: string, needle: string): boolean {
 export function searchSettingsTabs(query: string): ((typeof TABS)[number] & { matchedKeyword?: string })[] {
   const q = query.trim()
   if (!q) return []
-  return TABS.filter((t) => fuzzyIncludes(t.label, q) || t.keywords.some((k) => fuzzyIncludes(k, q))).map((t) => ({
+  const tabs = SEARCHABLE_TABS
+  return tabs.filter((t) => fuzzyIncludes(t.label, q) || t.keywords.some((k) => fuzzyIncludes(k, q))).map((t) => ({
     ...t,
     matchedKeyword: t.keywords.find((k) => fuzzyIncludes(k, q))
   }))
@@ -818,23 +825,10 @@ export function Settings({
                   />
                 </Section>
                 <PrivacyObservationSections />
-                <Section title="Conversation memory" icon={MessageSquare}>
-                  <ToggleRow
-                    label="Carry context into follow-up questions"
-                    on={settings.askFollowUpMemory}
-                    onChange={(v) => reportedPatch({ askFollowUpMemory: v })}
-                    disabled={settings.managedKeys.includes('askFollowUpMemory')}
-                  >
-                    <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                      Off by default. Follow-ups can refer back to recent answers and expire after 10 idle minutes.
-                      During a live meeting, the meeting context is always kept.
-                    </div>
-                  </ToggleRow>
-                  <UserMemorySection />
-                </Section>
+                <ConversationMemorySection settings={settings} patch={reportedPatch} />
                 <Section
                   title="Recording consent"
-                  desc="This reminder is for you. It does not notify other participants, and getting their consent is on you."
+                  desc="This reminder is for you. Apart from the Teams chat notice (Meetings), Métis tells no one, and getting their consent is on you."
                   icon={ShieldCheck}
                 >
                   <ToggleRow
@@ -885,7 +879,7 @@ export function Settings({
 
             {tab === 'meetings' && <MeetingsTab settings={settings} patch={reportedPatch} />}
 
-            {tab === 'ai' && (
+            {SHOW_BEYOND_MVP && tab === 'ai' && (
               <IntelligenceTab
                 settings={settings}
                 patch={reportedPatch}
@@ -899,15 +893,21 @@ export function Settings({
 
             {tab === 'about' && (
               <div className="flex flex-col gap-6">
-                <OperatorLicenseCard refreshSettings={refreshSettings} showIdentity showLicence={!!settings.operatorUrl.trim()} />
+                <OperatorLicenseCard
+                  refreshSettings={refreshSettings}
+                  showIdentity={SHOW_BEYOND_MVP}
+                  showLicence={!!settings.operatorUrl.trim()}
+                />
                 <OperatorSourceLine />
-                <Section title="About you" icon={User}>
-                  <ProfileEditor
-                    profile={settings.profile}
-                    onChange={(p) => reportedPatch({ profile: p })}
-                    disabled={settings.managedKeys.includes('profile')}
-                  />
-                </Section>
+                {SHOW_BEYOND_MVP && (
+                  <Section title="About you" icon={User}>
+                    <ProfileEditor
+                      profile={settings.profile}
+                      onChange={(p) => reportedPatch({ profile: p })}
+                      disabled={settings.managedKeys.includes('profile')}
+                    />
+                  </Section>
+                )}
                 {/* License activation follows the profile — the last setup step once you're set up as you.
                     OFF for phase 1 (LICENSE_UI_ENABLED); the section + LicenseSection component stay in
                     source and reappear here the moment the flag flips. */}

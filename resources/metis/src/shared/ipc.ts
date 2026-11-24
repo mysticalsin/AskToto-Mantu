@@ -1031,15 +1031,13 @@ export const BaseSettingsSchema = z.object({
   // brand-new BaseSettingsSchema.parse() call site that doesn't go through that derivation (e.g. tests).
   // Every publish.ts entry point re-checks this flag itself, so it's always safe to leave off.
   publishBrainPages: z.boolean().default(false),
-  // Auto-delete saved meetings older than N days (GDPR/CCPA storage-limitation control). 0 = off, keep
-  // forever (the historical default — an explicit choice, not a silent one, since flipping this on is
-  // itself destructive). Swept once per app launch; see sweepExpiredMeetings in main/recall.ts.
+  // Auto-delete saved meetings older than N days (GDPR/CCPA storage limitation). 0 = off, keep forever (the historic
+  // default; turning it on is itself destructive). Swept once per app launch; see sweepExpiredMeetings in recall.ts.
   transcriptRetentionDays: z.number().int().min(0).max(3650).default(0),
   systemPrompt: z.string(),
   // Per-mode system prompts (pre-filled from DEFAULT_MODE_PROMPTS; user edits override). Plug-and-play.
   modePrompts: z.record(z.string(), z.string()).default({}),
-  // Imported reference documents (Cluely-style "add files for context"), keyed PER MODE so a doc
-  // attached for Interview never leaks into Sales/Meeting/General. Text-extracted client-side.
+  // Imported reference documents, keyed PER MODE (an Interview doc never leaks into Sales). Text-extracted client-side.
   contextDocs: z
     .record(z.string(), z.array(z.object({ name: z.string().max(200), text: z.string().max(120000) })).max(25))
     .default({}),
@@ -1050,6 +1048,7 @@ export const BaseSettingsSchema = z.object({
     .default([]),
   // Fire a native notification 1 minute before each calendar meeting starts (gated; off by default).
   meetingNotifications: z.boolean().default(false),
+  teamsChatNotice: z.boolean().default(true), // On Listen, tell the Teams meeting chat (main/teams-meeting-notice.ts)
   // Windows: keep the Métis window above every other window (the floating copilot). Off by default: Métis is an
   // ordinary window with a taskbar button that can be minimized (owner decision 2026-11-18). No effect on macOS.
   keepOnTop: z.boolean().default(false),
@@ -1609,6 +1608,7 @@ export const DEFAULT_SETTINGS: Settings = {
   contextDocs: {},
   customModes: [],
   meetingNotifications: false,
+  teamsChatNotice: true,
   keepOnTop: false,
   temperature: 0.4,
   contentProtection: true,

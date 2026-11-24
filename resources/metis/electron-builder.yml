@@ -119,6 +119,9 @@ extraResources:
   # G24: Windows dictation helper script (UI Automation + SendInput), run by powershell.exe -File. Harmless on macOS.
   - from: resources/win-ax
     to: win-ax
+  # Windows screen OCR helper (the OCR engine built into Windows), run by powershell.exe -File. Harmless on macOS.
+  - from: resources/win-ocr
+    to: win-ocr
   - from: THIRD_PARTY_NOTICES.md
     to: THIRD_PARTY_NOTICES.md
   # The existing compact Local AI default ships ready for offline opt-in. Copy only its reviewed

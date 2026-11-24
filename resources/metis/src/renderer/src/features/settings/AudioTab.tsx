@@ -5,7 +5,6 @@ import { LANGUAGE_OPTIONS } from '@shared/lang-id'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { effectiveCloudSttProvider, type CloudSttProviderId } from '@shared/cloud-stt-provider'
 import { MODEL_POLICY_CAPABILITY_LABELS } from '@shared/model-policy'
-import { ocrUnavailableCopy } from '@shared/ocr-availability'
 import { isWindows } from '../../lib/keys'
 import { FieldHint, TextButton } from '../../components/ui'
 import { LazyInput } from '../../ui/LazyText'
@@ -24,6 +23,7 @@ import { LiveTranslationRow } from './LiveTranslationRow'
 import { VocabCorrectionsTextarea, VocabSuggestions } from './AudioVocab'
 import { SpokenRepliesSection } from './SpokenRepliesSection'
 import { ProactiveControlsSection } from './ProactiveControlsSection'
+import { SHOW_BEYOND_MVP } from './mvp-scope'
 import { parseAsrCorrections, sameAsrCorrections, serializeAsrCorrections } from '../../lib/asr-corrections'
 import { acquireInteractiveMic } from '../../lib/input-mic-admission'
 export { parseAsrCorrections, sameAsrCorrections, serializeAsrCorrections } from '../../lib/asr-corrections'
@@ -372,7 +372,7 @@ export function AudioTab({
           </div>
         )}
       </Section>
-      {tapControl}
+      {SHOW_BEYOND_MVP && tapControl}
       <Section title="In meetings" icon={Headphones}>
         <label className="flex flex-col gap-1 px-1 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
           <span className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
@@ -599,27 +599,31 @@ export function AudioTab({
           onChange={(v) => patch({ playListenChime: v })}
           disabled={settings.managedKeys.includes('playListenChime')}
         />
-        <ToggleRow
-          label="Sound cues"
-          desc="A subtle tone when an answer is ready, and a gentle one if it fails."
-          on={settings.soundCues}
-          onChange={(v) => patch({ soundCues: v })}
-          disabled={settings.managedKeys.includes('soundCues')}
-        />
-        <ToggleRow
-          label="Interface sounds"
-          desc="A soft click when you tap buttons. Turn off for fully silent interaction."
-          on={settings.uiSounds}
-          onChange={(v) => patch({ uiSounds: v })}
-          disabled={settings.managedKeys.includes('uiSounds')}
-        />
-        <ToggleRow
-          label="Rainbow ring on quick actions"
-          desc="Show the spinning rainbow border on the quick-action chips."
-          on={settings.quickActionsRainbow}
-          onChange={(v) => patch({ quickActionsRainbow: v })}
-          disabled={settings.managedKeys.includes('quickActionsRainbow')}
-        />
+        {SHOW_BEYOND_MVP && (
+          <>
+            <ToggleRow
+              label="Sound cues"
+              desc="A subtle tone when an answer is ready, and a gentle one if it fails."
+              on={settings.soundCues}
+              onChange={(v) => patch({ soundCues: v })}
+              disabled={settings.managedKeys.includes('soundCues')}
+            />
+            <ToggleRow
+              label="Interface sounds"
+              desc="A soft click when you tap buttons. Turn off for fully silent interaction."
+              on={settings.uiSounds}
+              onChange={(v) => patch({ uiSounds: v })}
+              disabled={settings.managedKeys.includes('uiSounds')}
+            />
+            <ToggleRow
+              label="Rainbow ring on quick actions"
+              desc="Show the spinning rainbow border on the quick-action chips."
+              on={settings.quickActionsRainbow}
+              onChange={(v) => patch({ quickActionsRainbow: v })}
+              disabled={settings.managedKeys.includes('quickActionsRainbow')}
+            />
+          </>
+        )}
         <ToggleRow
           label="Instant suggestions"
           desc="Pre-generate 'What to say next' while a meeting is live so it appears instantly. Uses more credits during meetings."
@@ -635,8 +639,9 @@ export function AudioTab({
                 // reader can be the Vision OCR helper, with no model involved at all.
                 "When you switch windows, Métis quietly reads your screen on this device so 'What's on my screen' answers instantly. Stays on your device, nothing extra is sent to the cloud, and Private View turns it off."
               : isWindows
-                ? // Windows has no OCR reader and no window signal, so name the missing reader first.
-                  `${ocrUnavailableCopy('platform-unsupported')} Métis can't tell when you switch windows, so screen asks capture live instead.`
+                ? // Windows reads with its built-in OCR (no Screen Recording grant exists there), so the reason is the
+                  // window-switch signal or a missing helper; the renderer can't tell which, so it names neither.
+                  "Not running on this machine right now: Métis can't tell when you switch windows. Screen asks capture live instead."
                 : // On macOS there is a second way to be off: the reader is gated on Screen
                   // Recording already being granted, because its own capture would otherwise be
                   // what raises the system prompt (MQA-209). The renderer can't tell the two
@@ -649,8 +654,8 @@ export function AudioTab({
         />
       </Section>
       {/* Feature 003: what Métis hears and does in meetings comes first; voice features (some in preview) follow. */}
-      <VoiceActionsSection settings={settings} patch={patch} />
-      <SpokenRepliesSection settings={settings} patch={patch} />
+      {SHOW_BEYOND_MVP && <VoiceActionsSection settings={settings} patch={patch} />}
+      {SHOW_BEYOND_MVP && <SpokenRepliesSection settings={settings} patch={patch} />}
       <ProactiveControlsSection settings={settings} patch={patch} />
       <Section
         title="Vocabulary corrections"

@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Bell, Calendar, CircleCheck, ExternalLink, ShieldCheck } from 'lucide-react'
+import { Bell, Calendar, CircleCheck, ExternalLink, MessagesSquare, ShieldCheck } from 'lucide-react'
 import type { AuthStatus, PublicSettings } from '@shared/ipc'
 import { AgendaView } from '../../components/AgendaView'
 import { InlineOrb } from '../../components/AgentStatus'
@@ -200,6 +200,14 @@ export function CalendarTab({
           describedBy={alerts.hint ? alertsHintId : undefined}
         />
         {alerts.hint && <OsSettingsHint id={alertsHintId} text={alerts.hint} pane="notifications" />}
+        <ToggleRow
+          label="Tell participants in the Teams chat"
+          desc="When you press Listen during a Teams meeting in your calendar, Métis posts one line in the meeting chat, as you, saying you are taking notes with Métis. Once per meeting."
+          on={settings.teamsChatNotice}
+          onChange={(v) => void patch({ teamsChatNotice: v })}
+          disabled={settings.managedKeys.includes('teamsChatNotice')}
+          icon={MessagesSquare}
+        />
       </Section>
 
       {/* Microsoft / Outlook */}

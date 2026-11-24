@@ -19,6 +19,7 @@ import * as suggestionCopy from '../features/suggestions/suggestion-copy'
 import { SuggestionCarouselView } from '../features/suggestions/SuggestionCarousel'
 import { carouselReducer, initialCarousel } from '../features/suggestions/carousel-model'
 import { Settings } from './Settings'
+import { SHOW_BEYOND_MVP } from '../features/settings/mvp-scope'
 
 vi.mock('react', async (importOriginal) => {
   const react = await importOriginal<typeof import('react')>()
@@ -352,11 +353,15 @@ describe('safety, consent and privacy copy is kept', () => {
     'never see it',
     'Private View',
     'Typed questions never capture your screen',
-    'getting their consent is on you',
-    'Nothing is sent or changed',
-    'Nothing sends itself'
+    'getting their consent is on you'
   ])('privacy tab keeps "%s"', (s) => {
     expect(privacy + render('intelligence')).toContain(s)
+  })
+
+  // The Brain tab's copy is outside the MVP scope (mvp-scope.ts): kept while it shows, absent while hidden.
+  it.each(['Nothing is sent or changed', 'Nothing sends itself'])('Brain tab keeps "%s" when shown', (s) => {
+    if (SHOW_BEYOND_MVP) expect(privacy + render('intelligence')).toContain(s)
+    else expect(privacy + render('intelligence')).not.toContain(s)
   })
 })
 
@@ -376,12 +381,16 @@ describe('restored disclosures (review fixes)', () => {
     expect(privacy).toContain('Separate from Show in screen share (More menu), which only hides Métis in a screen share.')
   })
 
+  // Conversation memory and the Brain tab are outside the MVP scope (mvp-scope.ts): their copy is checked while they
+  // show, and their absence while they are hidden.
   it('Conversation memory says Off is the default and meeting context is always kept', () => {
+    if (!SHOW_BEYOND_MVP) return expect(privacy).not.toContain('Carry context into follow-up questions')
     expect(privacy).toContain('Off by default.')
     expect(privacy).toContain('During a live meeting, the meeting context is always kept.')
   })
 
   it('each push card says what it sends', () => {
+    if (!SHOW_BEYOND_MVP) return expect(brain).not.toContain('Sends: meeting recaps.')
     expect(brain).toContain('Sends: meeting recaps.')
     expect(brain).toContain('Sends: action items as work items.')
     expect(brain).toContain('Sends: action items as tasks.')
@@ -390,6 +399,7 @@ describe('restored disclosures (review fixes)', () => {
 
   it('Knowledge graph discloses the model call and destination kind before opt-in', () => {
     const off = render('intelligence', { graphifyEnabled: false })
+    if (!SHOW_BEYOND_MVP) return expect(off).not.toContain('Each rebuild is a model call')
     expect(off).not.toContain('No extra key')
     expect(off).not.toContain('Sends notes to')
     expect(off).toContain('Each rebuild is a model call')
@@ -403,8 +413,14 @@ describe('restored disclosures (review fixes)', () => {
   })
 
   it('Batch toggle says it only batches extra extracts between the fixed slots', () => {
+    if (!SHOW_BEYOND_MVP) return expect(brain).not.toContain('Extra batch extracts between slots')
     expect(brain).toContain('Extra batch extracts between slots')
     expect(brain).not.toContain('Batch index (1')
+  })
+
+  it('the Teams chat notice says it posts as you, once per meeting', () => {
+    expect(meetings).toContain('Tell participants in the Teams chat')
+    expect(meetings).toContain('posts one line in the meeting chat, as you')
   })
 
   it('the Meetings data card is not also called Your data', () => {

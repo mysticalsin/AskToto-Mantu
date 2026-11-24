@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { serializeAsrCorrections, parseAsrCorrections, sameAsrCorrections, searchSettingsTabs } from './Settings'
 import { splitAsrCorrections, suggestedAsrNames } from '../lib/asr-corrections'
 import { AsrCorrectionPairSchema, BaseSettingsSchema } from '@shared/ipc'
+import { SHOW_BEYOND_MVP } from '../features/settings/mvp-scope'
 
 describe('vocabulary-corrections helpers', () => {
   it('serializes one "heard => correct" line per correction, in order', () => {
@@ -91,20 +92,29 @@ describe('vocabulary-corrections helpers', () => {
   })
 })
 
+/**
+ * A setting outside the MVP scope (mvp-scope.ts): search finds it on its tab only while SHOW_BEYOND_MVP is on, and
+ * never lands on that tab for it while the setting is hidden.
+ */
+function expectBeyondMvp(query: string, tab: string): void {
+  const ids = searchSettingsTabs(query).map((m) => m.id)
+  if (SHOW_BEYOND_MVP) expect(ids, `search "${query}"`).toContain(tab)
+  else expect(ids, `search "${query}" (hidden in the MVP)`).not.toContain(tab)
+}
+
 describe('searchSettingsTabs — settings search must find real section titles, not just tab labels', () => {
   it('finds the Operator section (Privacy tab) by its exact title', () => {
     expect(searchSettingsTabs('Operator').map((m) => m.id)).toContain('privacy')
     expect(searchSettingsTabs('Operator URL').map((m) => m.id)).toContain('privacy')
   })
 
-  it('finds the "Conversation memory" section (Privacy tab) by its exact title', () => {
-    const matches = searchSettingsTabs('Conversation memory')
-    expect(matches.map((m) => m.id)).toContain('privacy')
+  it('finds the "Conversation memory" section (Privacy tab) by its exact title, outside the MVP only', () => {
+    expectBeyondMvp('Conversation memory', 'privacy')
   })
 
-  it('finds Conversation memory by its follow-up-question toggle wording too', () => {
-    expect(searchSettingsTabs('follow-up').map((m) => m.id)).toContain('privacy')
-    expect(searchSettingsTabs('memory').map((m) => m.id)).toContain('privacy')
+  it('finds Conversation memory by its follow-up-question toggle wording too, outside the MVP only', () => {
+    expectBeyondMvp('follow-up', 'privacy')
+    expectBeyondMvp('memory', 'privacy')
   })
 
   it('finds the "CLI Integration" section (AI tab) by its exact title', () => {
@@ -112,33 +122,33 @@ describe('searchSettingsTabs — settings search must find real section titles, 
   })
 
   it('is case- and diacritic-insensitive, and empty for no match', () => {
-    expect(searchSettingsTabs('CONVERSATION MEMORY').map((m) => m.id)).toContain('privacy')
+    expect(searchSettingsTabs('RECORDING CONSENT').map((m) => m.id)).toContain('privacy')
     expect(searchSettingsTabs('metis').map((m) => m.id)).toContain('about') // "why métis" keyword
     expect(searchSettingsTabs('')).toEqual([])
     expect(searchSettingsTabs('zzz-not-a-real-setting')).toEqual([])
   })
 
+  it('finds the Teams chat notice under Calendar', () => {
+    expect(searchSettingsTabs('teams chat').map((m) => m.id)).toContain('calendar')
+    expect(searchSettingsTabs('tell participants').map((m) => m.id)).toContain('calendar')
+  })
+
   // MQA-131: caught by driving the real app — a `<Section title="…">` added without its title landing
   // in the owning tab's `keywords` is invisible to settings search (the INVARIANT documented above
   // TABS). Both task-manager connectors and the resilience card shipped that way.
-  it('MQA-131: finds every connector section on the Intelligence tab by its exact title', () => {
-    for (const title of ['Polo Pre-Sales', 'Plane', 'ClickUp']) {
-      expect(
-        searchSettingsTabs(title).map((m) => m.id),
-        `search "${title}"`
-      ).toContain('intelligence')
-    }
+  it('MQA-131: finds every connector section on the Intelligence tab by its exact title, outside the MVP only', () => {
+    for (const title of ['Polo Pre-Sales', 'Plane', 'ClickUp']) expectBeyondMvp(title, 'intelligence')
   })
 
   it('Wave 5: Speech / Brain labels and consolidation search; routing mode is no longer a setting', () => {
     expect(searchSettingsTabs('Speech').map((m) => m.id)).toContain('audio')
-    expect(searchSettingsTabs('Brain').map((m) => m.id)).toContain('intelligence')
+    expectBeyondMvp('Brain', 'intelligence')
     expect(searchSettingsTabs('routing mode').map((m) => m.id)).not.toContain('ai')
-    expect(searchSettingsTabs('Brain consolidation').map((m) => m.id)).toContain('intelligence')
-    expect(searchSettingsTabs('batch index').map((m) => m.id)).toContain('intelligence')
+    expectBeyondMvp('Brain consolidation', 'intelligence')
+    expectBeyondMvp('batch index', 'intelligence')
   })
 
-  it('V06: Voice actions is found on the Speech tab by its title and by the words people use for it', () => {
+  it('V06: Voice actions is found on the Speech tab by its title and its words, outside the MVP only', () => {
     for (const query of [
       'Voice actions',
       'hold to talk',
@@ -148,10 +158,7 @@ describe('searchSettingsTabs — settings search must find real section titles, 
       'wake word',
       'dictation'
     ]) {
-      expect(
-        searchSettingsTabs(query).map((m) => m.id),
-        `search "${query}"`
-      ).toContain('audio')
+      expectBeyondMvp(query, 'audio')
     }
   })
 
@@ -166,9 +173,9 @@ describe('searchSettingsTabs — settings search must find real section titles, 
 
   it('finds the Identity tab by member pass, serial, and license', () => {
     expect(searchSettingsTabs('Identity').map((m) => m.id)).toContain('profile')
-    expect(searchSettingsTabs('member pass').map((m) => m.id)).toContain('profile')
-    expect(searchSettingsTabs('serial').map((m) => m.id)).toContain('profile')
-    expect(searchSettingsTabs('About you').map((m) => m.id)).toContain('profile')
+    expectBeyondMvp('member pass', 'profile')
+    expectBeyondMvp('serial', 'profile')
+    expectBeyondMvp('About you', 'profile')
     expect(searchSettingsTabs('License').map((m) => m.id)).toContain('profile')
   })
 })

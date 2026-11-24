@@ -129,6 +129,10 @@ const REASONS = [
     why: 'Runs the real Windows PowerShell 5.1 (pinned System32 powershell.exe) to parse resources/win-ax/metis-win-ax.ps1 and to start it with an invalid command word, a request without a process start time, and a request that matches no focused field (G24). Only a Windows host has that binary; hosted windows-latest runs all four cases, so the win32 baseline is unchanged and darwin and linux are raised by exactly four.'
   },
   {
+    match: 'screen-ocr/win-ocr.script.test.ts',
+    why: 'Runs the real Windows PowerShell 5.1 (pinned System32 powershell.exe) and the OCR engine built into Windows against resources/win-ocr/metis-win-ocr.ps1: one case reads two images through the line protocol, one sends malformed requests. Only a Windows host has that binary and engine; hosted windows-latest runs both cases, so the win32 baseline is unchanged and darwin and linux are raised by exactly two. The reader, reply parser and layout are covered on every platform by win-ocr.test.ts and screen-layout.test.ts.'
+  },
+  {
     match: 'custom-mcp/win-spawn.win32.test.ts',
     why: 'CAP-30 Windows scenarios: spawns a real .exe and a temporary .cmd through the cmd shim, kills the process tree, and checks 8.3 short names, long paths, stream names and device paths against the real Win32 filesystem. Only a Windows host has those semantics; hosted windows-latest runs all eight cases on every push, so the win32 baseline is unchanged and darwin and linux are raised by exactly eight.'
   },
@@ -196,7 +200,9 @@ const hostedCi = process.env.CI === 'true' && process.env.GITHUB_ACTIONS === 'tr
 // G24 added four win32-only powershell.exe script cases (win-ax-helper.script.test.ts): +4 on darwin and linux.
 // CAP-30 added eleven win32-only custom-mcp spawn/transport cases (win-spawn, stdio-transport .win32 tests): +11 on
 // darwin and linux.
-const BASELINE = { win32: 51, darwin: hostedCi ? 49 : 24, linux: hostedCi ? 45 : 48 }
+// The Windows screen OCR helper added two win32-only powershell.exe script cases (win-ocr.script.test.ts): +2 on
+// darwin and linux.
+const BASELINE = { win32: 51, darwin: hostedCi ? 51 : 26, linux: hostedCi ? 47 : 50 }
 // windows/baseline.contract.test.ts skips its four pwsh-driven cases only off hosted CI on a host with no
 // `pwsh`; on hosted CI they must run, so the allowance never applies there.
 const PWSH_BASELINE_SKIPS = 4

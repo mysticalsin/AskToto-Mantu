@@ -48,17 +48,13 @@ import { dirname, join } from 'node:path'
 import { app } from 'electron'
 import { z } from 'zod'
 import { clampSpeechRate } from '@shared/spoken-replies-settings'
+import { formatScreenText, type ScreenText } from './features/screen-ocr/screen-layout'
 import { mainLog } from './logger'
 import { isHelperQuarantined } from './update/helper-quarantine'
 
 const OCR_TIMEOUT_MS = 8_000
 /** Skip lines Vision itself doubts — low-confidence fragments add noise, not context. */
 const OCR_MIN_CONFIDENCE = 0.3
-/** An extract shorter than this means an image-heavy/near-empty screen — the VLM caption reads those
- *  better than three stray words do. */
-const OCR_MIN_USEFUL_CHARS = 40
-/** Cap the extract so a dense document screen can't blow up the ask prompt it gets injected into. */
-const OCR_MAX_CHARS = 1_500
 /** screen-metrics is a single NSScreen.screens enumeration with no I/O — generous but bounded so a
  *  hung/misbehaving helper can't stall the overlay's top-anchor path forever. */
 const SCREEN_METRICS_TIMEOUT_MS = 3_000
@@ -518,22 +514,31 @@ export function getProcessIdentity(pid: number): Promise<ProcessIdentity | null>
 }
 
 /**
- * Turn a raw helper OCR payload into the screen-context string screen-preprocess caches, or null when
- * the screen has too little text to be worth an OCR-based context (caller falls back to the VLM
- * caption). Pure — unit-tested directly. Lines are sorted into reading order (Vision boxes have a
- * bottom-left origin, so top-of-screen = highest y) and confidence-filtered.
+ * Vision's lines as screen-layout lines: confidence-filtered, and moved from Vision's normalized bottom-left boxes
+ * to pixel boxes with a top-left origin (the shape Windows OCR reports too). Pure — unit-tested directly.
+ */
+export function ocrResultToScreenText(result: OcrResult): ScreenText {
+  const width = result.width > 0 ? result.width : 1
+  const height = result.height > 0 ? result.height : 1
+  return {
+    width,
+    height,
+    lines: result.lines
+      .filter((l) => l.confidence >= OCR_MIN_CONFIDENCE && l.text.trim().length > 0)
+      .map((l) => {
+        const [x, y, w, h] = l.box
+        return { text: l.text.trim(), x: x * width, y: (1 - y - h) * height, w: w * width, h: h * height }
+      })
+  }
+}
+
+/**
+ * Turn a raw helper OCR payload into the screen-context string screen-preprocess caches, or null when the screen
+ * has too little text to be worth an OCR-based context (caller falls back to the VLM caption). Same positioned
+ * layout as Windows (features/screen-ocr/screen-layout.ts): blocks in reading order, headings, table rows.
  */
 export function buildOcrContext(result: OcrResult): string | null {
-  const usable = result.lines
-    .filter((l) => l.confidence >= OCR_MIN_CONFIDENCE && l.text.trim().length > 0)
-    .sort((a, b) => b.box[1] - a.box[1])
-    .map((l) => l.text.trim())
-  const joined = usable.join('\n')
-  if (joined.length < OCR_MIN_USEFUL_CHARS) return null
-  const body = joined.length > OCR_MAX_CHARS ? joined.slice(0, OCR_MAX_CHARS) + '\n[…]' : joined
-  // The framing line matters: downstream this string is injected as screen context for an answer
-  // provider, which should know it is reading a raw text extract, not a narrated description.
-  return `Text visible on the user's screen (OCR extract, top to bottom):\n${body}`
+  return formatScreenText(ocrResultToScreenText(result))
 }
 
 /**
@@ -541,7 +546,18 @@ export function buildOcrContext(result: OcrResult): string | null {
  * Null on ANY failure — missing helper, spawn error, timeout, bad JSON, text-poor screen — the caller's
  * contract is "OCR when it helps, silently fall back when it can't".
  */
-export function extractScreenText(imageB64: string): Promise<string | null> {
+export async function extractScreenText(imageB64: string): Promise<string | null> {
+  const result = await runOcrHelper(imageB64)
+  return result ? buildOcrContext(result) : null
+}
+
+/** The same read as positioned lines, for callers that add picture regions before laying the text out. */
+export async function extractScreenLines(imageB64: string): Promise<ScreenText | null> {
+  const result = await runOcrHelper(imageB64)
+  return result ? ocrResultToScreenText(result) : null
+}
+
+function runOcrHelper(imageB64: string): Promise<OcrResult | null> {
   return new Promise((resolve) => {
     if (!macHelperPresent()) {
       resolve(null)
@@ -556,7 +572,7 @@ export function extractScreenText(imageB64: string): Promise<string | null> {
       return
     }
     let settled = false
-    const settle = (value: string | null): void => {
+    const settle = (value: OcrResult | null): void => {
       if (settled) return
       settled = true
       clearTimeout(timer)
@@ -584,7 +600,8 @@ export function extractScreenText(imageB64: string): Promise<string | null> {
         return
       }
       try {
-        settle(buildOcrContext(JSON.parse(stdout) as OcrResult))
+        const parsed = JSON.parse(stdout) as OcrResult
+        settle(parsed && Array.isArray(parsed.lines) ? parsed : null)
       } catch {
         settle(null)
       }
