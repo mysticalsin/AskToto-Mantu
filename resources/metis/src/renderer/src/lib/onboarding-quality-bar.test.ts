@@ -111,17 +111,16 @@ describe('Apple-grade quality bar — PR 66 re-pass', () => {
   })
 })
 
-describe('G56 interview and skip quality bar', () => {
+describe('G56 interview quality bar', () => {
   const sources = [
     '../components/OnboardingInterviewScene',
-    '../components/OnboardingSkip',
     '../../../shared/onboarding-interview'
   ]
   const texts = sources.map((specifier) => readModuleSource(__dirname, specifier).text)
 
-  it('collapses interview and skip motion under prefers-reduced-motion', () => {
+  it('collapses interview motion under prefers-reduced-motion', () => {
     expect(css).toMatch(
-      /@media \(prefers-reduced-motion: reduce\) \{\s*\.onboard-interview \*,\s*\.onboard-skip-backdrop,\s*\.onboard-skip-sheet \{\s*animation: none;\s*transition: none;/
+      /@media \(prefers-reduced-motion: reduce\) \{\s*\.onboard-interview \* \{\s*animation: none;\s*transition: none;/
     )
   })
 

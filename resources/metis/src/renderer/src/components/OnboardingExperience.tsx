@@ -38,8 +38,6 @@ import { InlineOrb } from './AgentStatus'
 import { OnboardingOperatorName, OnboardingReadyMark } from './OnboardingOperatorName'
 import { ActLicense } from './OnboardingLicenseScene'
 import { OnboardingInterviewScene, useInterviewAvailability } from './OnboardingInterviewScene'
-import { OnboardingSkip } from './OnboardingSkip'
-import { createOnboardingSkip, type OnboardingSkipOutcome } from '../lib/onboarding-skip'
 export { licenseErrorMessage } from './OnboardingLicenseScene'
 import { HeroWelcome, OnboardingHeroVideo, prefersReducedMotion } from './OnboardingWelcomeScene'
 import { SignInWall } from './SignInWall'
@@ -56,7 +54,6 @@ import { onAppActive } from '../lib/permission-ask'
 import { ONBOARDING_PERSONAS, type OnboardingPersonaId } from '../lib/persona-vibe'
 import {
   canMarkOnboardingDone,
-  canSkipOnboarding,
   operatorNameIsTyped,
   sceneAfterAppearance,
   sceneAfterInterview,
@@ -1008,33 +1005,11 @@ export function OnboardingExperience({
     music.stop()
     disposePortalAudio()
   }
-  // D-27/G56 skip: the same audio teardown and durable save as finish, after its own cleanup.
   const rememberOperatorName = async (): Promise<void> => {
     const name = operatorName.trim()
     if (!patch || !settings?.profile || settings.profile.name.trim() === name) return
     await patch({ profile: { ...settings.profile, name } })
   }
-  const skipRef = useRef<ReturnType<typeof createOnboardingSkip> | null>(null)
-  if (!skipRef.current) skipRef.current = createOnboardingSkip()
-  const skip = async (): Promise<OnboardingSkipOutcome> => {
-    if (doneRef.current) return 'busy'
-    doneRef.current = true
-    const outcome = await skipRef.current!.run({
-      scene,
-      consent,
-      abortMic: () => manualMicRequestRef.current?.abort(),
-      discardInterview: () => window.toto.onboardingInterview.discard(),
-      silenceAudio: silenceOnboarding,
-      operatorName,
-      complete: async () => {
-        await rememberOperatorName()
-        await onDone({ mode: modeTouchedRef.current ? mode : undefined, recordingConsent: true, destination: 'answer' })
-      }
-    })
-    if (outcome !== 'skipped') doneRef.current = false
-    return outcome
-  }
-
   const finish = async (destination: 'answer' | 'settings'): Promise<boolean> => {
     if (doneRef.current || !canMarkOnboardingDone({ scene, asrReady, consent, operatorName })) return false
     doneRef.current = true
@@ -1103,7 +1078,6 @@ export function OnboardingExperience({
         >
           {music.muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
         </button>
-        {canSkipOnboarding({ scene, consent, operatorName }) && <OnboardingSkip onConfirm={skip} />}
         <div className="onboard-tour-chrome flex h-9 shrink-0 items-center justify-center pt-3">
           <ActProgress scene={scene} />
         </div>

@@ -118,9 +118,8 @@ describe('Skip exists only after the permissions step (D-27, G56)', () => {
     expect(demo).not.toMatch(/Skip/)
   })
 
-  it('mounts the skip control only through OnboardingSkip, gated by canSkipOnboarding', () => {
-    expect(experience.match(/<OnboardingSkip\b/g)).toHaveLength(1)
-    expect(experience).toMatch(/canSkipOnboarding\(\{ scene, consent, operatorName \}\) && \(?\s*<OnboardingSkip/)
+  it('never mounts a skip control', () => {
+    expect(experience).not.toMatch(/<OnboardingSkip\b/)
     expect(experience).not.toMatch(/Skip setup/)
   })
 })
