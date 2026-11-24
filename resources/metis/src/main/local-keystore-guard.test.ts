@@ -79,15 +79,15 @@ describe('local keystore guard', () => {
     process.env.ASKTOTO_USERDATA = userData
     process.env.ASKTOTO_MAC_KEYCHAIN_KEY = '1'
     electron = await import('electron')
-    ;(electron.app as { setPath?: ReturnType<typeof vi.fn> }).setPath = vi.fn()
+    ;(electron.app as unknown as { setPath?: ReturnType<typeof vi.fn> }).setPath = vi.fn()
     ;(electron.app.getPath as ReturnType<typeof vi.fn>).mockImplementation((name: string) => join(userData, name))
     for (const fn of ['isEncryptionAvailable', 'encryptString', 'decryptString'] as const) {
       const spy = vi.mocked(electron.safeStorage[fn])
       const impl = spy.getMockImplementation()
-      spy.mockImplementation((...args: unknown[]) => {
+      spy.mockImplementation(((...args: unknown[]) => {
         touches.safeStorage += 1
         return impl?.(...(args as []))
-      })
+      }) as never)
       spy.mockClear()
     }
     touches.safeStorage = 0
@@ -133,7 +133,7 @@ describe('local keystore guard', () => {
     expect(touches.safeStorage).toBe(0)
     expect(touches.security).toBe(0)
     expect(touches.dust).toBe(0)
-    expect((electron.app as { setPath: ReturnType<typeof vi.fn> }).setPath).toHaveBeenCalledWith(
+    expect((electron.app as unknown as { setPath: ReturnType<typeof vi.fn> }).setPath).toHaveBeenCalledWith(
       'logs',
       join(userData, 'logs')
     )
