@@ -359,3 +359,21 @@ describe('Bar screen-share visibility control (MQA-036)', () => {
     expect(visible).toContain('Click to hide Métis')
   })
 })
+
+// t1171u — the eye next to the rainbow defaults OFF. OFF leaves the bar in the screen share.
+// ON is the opt-in that hides the bar (and onboarding, which shares this window) and paints the hide rainbow.
+describe('Bar eye hide-from-share is opt-in (t1171u)', () => {
+  it('leaves the eye off and skips the hide rainbow while the bar is in the share', () => {
+    const html = renderToStaticMarkup(<Bar {...props({ stealth: false, busy: false })} />)
+    expect(html).toContain('aria-pressed="false"')
+    expect(html).toContain('Visible in screen share. Click to hide Métis.')
+    expect(html).not.toContain('aw-hidden-rainbow')
+  })
+
+  it('presses the eye on to hide the bar and paint the hide rainbow', () => {
+    const html = renderToStaticMarkup(<Bar {...props({ stealth: true, busy: false })} />)
+    expect(html).toContain('aria-pressed="true"')
+    expect(html).toContain('Hidden from screen share. Click to make Métis visible.')
+    expect(html).toContain('aw-hidden-rainbow')
+  })
+})

@@ -38,11 +38,17 @@ describe('WalkthroughCoachCard (G45)', () => {
 })
 
 describe('WalkthroughCoachHost mounting (G45)', () => {
-  it('is mounted in the sidecar directly above the task cards', async () => {
+  it('sits in the right-edge dock and is absent from the chat sidecar and from onboarding', async () => {
     const { readFileSync } = await import('node:fs')
     const { resolve } = await import('node:path')
-    const text = readFileSync(resolve(__dirname, 'RightEdgeSidecar.tsx'), 'utf8')
-    expect(text.indexOf('<WalkthroughCoachHost />')).toBeGreaterThan(0)
-    expect(text.indexOf('<WalkthroughCoachHost />')).toBeLessThan(text.indexOf('<TaskCardsHost />'))
+    const kind = 'tsx'
+    const sidecar = readFileSync(resolve(__dirname, `RightEdgeSidecar.${kind}`), 'utf8')
+    const dock = readFileSync(resolve(__dirname, `WalkthroughCoachDock.${kind}`), 'utf8')
+    const app = readFileSync(resolve(__dirname, `../App.${kind}`), 'utf8')
+    expect(sidecar).not.toContain('<WalkthroughCoachHost />')
+    expect(dock.indexOf('<WalkthroughCoachHost />')).toBeGreaterThan(0)
+    expect(dock).toContain('data-coach-dock="right"')
+    const boot = app.indexOf('if (onboardingBoot && DEMO == null)')
+    expect(app.indexOf('<WalkthroughCoachDock')).toBeGreaterThan(boot)
   })
 })

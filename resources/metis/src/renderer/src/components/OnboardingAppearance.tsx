@@ -20,7 +20,13 @@ import {
   type AppearancePreviewPhase
 } from '../lib/onboarding-appearance'
 
-function AppearanceLivePreview({ layout, placement }: { layout: OverlayLayout; placement: OverlayPlacement }): JSX.Element {
+function AppearanceLivePreview({
+  layout,
+  placement
+}: {
+  layout: OverlayLayout
+  placement: OverlayPlacement
+}): JSX.Element {
   const presentation = resolveOverlayPresentation({ layout, placement })
   const presentationLayout = presentation.layout
   const rightEdgePreview = presentation.surface === 'edge-chat'
@@ -178,7 +184,14 @@ export function OnboardingAppearance({
         />
       </div>
       {saving ? (
-        <p aria-live="polite" className="m-0 text-center text-[11px] text-white/70">Saving your appearance…</p>
+        <p aria-live="polite" className="m-0 text-center text-[11px] text-white/70">
+          Saving your appearance…
+        </p>
+      ) : null}
+      {error ? (
+        <p role="alert" className="m-0 text-center text-[11px] text-[#ffb4b4]">
+          {error}
+        </p>
       ) : null}
       {error ? <p role="alert" className="m-0 text-center text-[11px] text-[#ffb4b4]">{error}</p> : null}
       {onContinue ? (

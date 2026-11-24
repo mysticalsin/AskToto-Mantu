@@ -99,10 +99,9 @@ describe('Apple-grade quality bar — PR 66 re-pass', () => {
     expect(nextBlock).not.toMatch(/\{hasNext && \(/)
   })
 
-  it('portal video keep-alive on hero|problem|reveal; starfield purple/black after Next', () => {
-    expect(experience).toMatch(
-      /\(scene === 'hero' \|\| scene === 'problem' \|\| scene === 'reveal'\) && \(\s*<OnboardingHeroVideo/
-    )
+  it('hero video is hero-only; KineticGrid and the starfield bed stay after Next', () => {
+    expect(experience).toMatch(/scene === 'hero' && <OnboardingHeroVideo/)
+    expect(experience).not.toMatch(/scene === 'hero' \|\| scene === 'problem' \|\| scene === 'reveal'/)
     expect(engine).toMatch(/canvas\.style\.opacity = '0'/)
     expect(engine).toMatch(/setClearColor\(0x05010a/)
     expect(css).toMatch(/\.onboard-starfield canvas \{[\s\S]*?opacity:\s*0/)

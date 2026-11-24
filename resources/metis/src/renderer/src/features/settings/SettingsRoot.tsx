@@ -89,6 +89,7 @@ import { PermissionsSection, screenRecordingJustGranted } from './PermissionsSec
 import { AudioTab } from './AudioTab'
 import { AUDIO_TAB_KEYWORDS } from './audio-tab-keywords'
 import { AiSection } from './AiSection'
+import { CoachingSection } from './CoachingSection'
 import { PROFILE_CREDENTIAL_STORE, isProfileUnlockError } from './credential-store'
 import { pickReadyProvider } from './provider-readiness'
 import { searchInput } from './settings-search'
@@ -151,14 +152,22 @@ const TABS: {
   icon: LucideIcon | ComponentType<{ size?: number }>
   keywords: string[]
 }[] = [
-  // Tab id stays 'personalize' (nothing keys off the label) — labeled to cover BOTH children rendered
-  // under it: the transparency/appearance slider AND the Modes editor. A plain rename to just "Appearance"
-  // would hide Modes (which onboarding explicitly teaches by that name) behind an unrelated-looking tab.
+  // Id stays 'personalize'; the label names both Modes (taught in onboarding) and the appearance controls.
   {
     id: 'personalize',
     label: 'Modes & Display',
     icon: Wand2,
-    keywords: ['appearance', 'transparency', 'opacity', 'glass', 'modes', 'language', 'custom instructions', 'prompt']
+    keywords: [
+      'appearance',
+      'transparency',
+      'opacity',
+      'glass',
+      'modes',
+      'language',
+      'custom instructions',
+      'prompt',
+      'Coaching'
+    ]
   },
   {
     id: 'ai',
@@ -371,8 +380,7 @@ export function Settings({
   onOpenHistory?: () => void
   onOpenMeeting?: (file: string) => void
   navigationGuard: NavigationGuardService
-  // Shown as a small banner under the header — e.g. why the user got redirected here (no provider
-  // ready). Without this, a silent tab-open reads as broken rather than as a guided fix.
+  // Banner under the header explaining a redirect here (for example, no provider ready).
   notice?: string
   // Quit / Log out routed through the parent so any in-flight meeting is flushed to disk first.
   // Fall back to the raw IPC if a parent doesn't supply them (keeps the component standalone).
@@ -606,6 +614,7 @@ export function Settings({
                 <Section title="Modes" icon={Wand2}>
                   <PersonalizeModes settings={settings} patch={reportedPatch} />
                 </Section>
+                <CoachingSection />
                 <Section title="Appearance" icon={Sparkles}>
                   <label className="flex items-center justify-between gap-3 px-1 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
                     <span className="flex items-center gap-2">
@@ -628,9 +637,6 @@ export function Settings({
                       ].join(' ')}
                     />
                   </label>
-                  {/* Live preview: --overlay-opacity-scale is set on <html> by App.tsx the instant patch()
-                      round-trips, and .glass-strong already reads that var — so this swatch reflects the
-                      slider with zero extra plumbing, not a simulated approximation. */}
                   <div className="glass-strong mt-1 flex items-center gap-2 rounded-[12px] px-3 py-2.5">
                     <MetisMark size={16} />
                     <span className="text-[12px] text-[color:var(--color-ink)]">

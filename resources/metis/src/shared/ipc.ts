@@ -17,6 +17,7 @@ import { VOICE_SETTINGS_SHAPE, DEFAULT_VOICE_SETTINGS } from './voice-settings-c
 import { RECAP_STATUSES, recapStatusValidationError, type RecapStatus } from './recap-status'
 import { RENDERER_VIEWS } from './renderer-view'
 import { DEFAULT_PERMISSION_STATE, PermissionStateSchema } from './screen-permission'
+import { CONTENT_PROTECTION_DEFAULT } from './screen-share-visibility'
 export type {
   InputSessionContext,
   InputSessionFailureReason,
@@ -1053,12 +1054,13 @@ export const BaseSettingsSchema = z.object({
   // Fire a native notification 1 minute before each calendar meeting starts (gated; off by default).
   meetingNotifications: z.boolean().default(false),
   temperature: z.number().min(0).max(1),
-  // Hide the Métis WINDOW from screen capture & sharing (other apps can't see the overlay).
-  // Purely about the window — it never blocks Métis's own screen capture.
+  // Hide the Métis window from screen capture and sharing. Opt-in: the default is off, so
+  // onboarding and the bar stay in a screen share until the user turns the eye on. Never blocks
+  // Métis's own screen capture.
   contentProtection: z.boolean(),
   // Private View: Métis itself won't look at (or send) YOUR screen while this is on — gates the
   // whole capture pipeline in main. Split from contentProtection on 2026-07-06: one flag carried both
-  // promises, and since contentProtection defaults ON, every fresh install had screen-asks dead on
+  // promises, and while contentProtection defaulted ON, every fresh install had screen-asks dead on
   // arrival ("Couldn't capture your screen") with nothing in the UI explaining why.
   privateView: z.boolean(),
   audioSource: z.enum(['mic', 'system', 'both']),
@@ -1617,7 +1619,7 @@ export const DEFAULT_SETTINGS: Settings = {
   customModes: [],
   meetingNotifications: false,
   temperature: 0.4,
-  contentProtection: true,
+  contentProtection: CONTENT_PROTECTION_DEFAULT,
   privateView: false,
   audioSource: 'both',
   micDeviceId: '',

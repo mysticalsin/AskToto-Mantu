@@ -812,6 +812,10 @@ export async function runFreshOnboardingBaselineFlow(ctx) {
   await ctx.call(() => problemContinue.waitFor({ state: 'visible', timeout: ctx.timeoutMs }))
   await ctx.call(() => problemContinue.click({ timeout: ctx.timeoutMs }))
 
+  const revealNext = ctx.win.getByRole('button', { name: 'Next', exact: true })
+  await ctx.call(() => revealNext.waitFor({ state: 'visible', timeout: ctx.timeoutMs }))
+  await ctx.call(() => revealNext.click({ timeout: ctx.timeoutMs }))
+
   const revealSetup = ctx.win.getByRole('button', { name: 'Set me up', exact: true })
   await ctx.call(() => revealSetup.waitFor({ state: 'visible', timeout: ctx.timeoutMs }))
   await ctx.call(() => revealSetup.click({ timeout: ctx.timeoutMs }))
