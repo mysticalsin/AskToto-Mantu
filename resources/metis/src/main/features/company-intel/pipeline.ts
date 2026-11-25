@@ -8,6 +8,7 @@ import {
   CompanyRefSchema,
   INTEL_CACHE_MS,
   INTEL_FETCH_TIMEOUT_MS,
+  INTEL_SUMMARISE_TIMEOUT_MS,
   INTEL_FILING_WINDOW_DAYS,
   INTEL_ITEMS_MAX,
   INTEL_MIN_CONFIDENCE,
@@ -52,6 +53,8 @@ export interface IntelPipelineDeps {
   egressAllowed?(host: string): boolean
   /** Test seam: each source's time limit. */
   timeoutMs?: number
+  /** Test seam: how long the model call may hold the lookup. Past it, the cited headlines stand. */
+  summariseTimeoutMs?: number
 }
 
 const DAY_MS = 24 * 60 * 60_000
@@ -117,7 +120,8 @@ export function rankAndDedupe(items: readonly IntelItem[], nowMs: number): Intel
 export function createIntelPipeline(deps: IntelPipelineDeps) {
   const adapters: IntelAdapter[] = buildAdapters()
   const timeoutMs = deps.timeoutMs ?? INTEL_FETCH_TIMEOUT_MS
-  const cache = new Map<string, { at: number; sources: string; brief: IntelBrief | null; failed: string[] }>()
+  const summariseTimeoutMs = deps.summariseTimeoutMs ?? INTEL_SUMMARISE_TIMEOUT_MS
+  const cache = new Map<string, { at: number; sources: string; brief: IntelBrief | null; failed: string[]; timedOut: boolean }>()
   const inFlight = new Map<string, Promise<IntelBrief | null>>()
 
   const enabled = (): IntelAdapter[] => {
@@ -136,7 +140,7 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
     )
   }
 
-  async function runAdapter(a: IntelAdapter, company: CompanyRef): Promise<{ items: IntelItem[]; failed: boolean }> {
+  async function runAdapter(a: IntelAdapter, company: CompanyRef): Promise<{ items: IntelItem[]; failed: boolean; timedOut: boolean }> {
     const s = deps.settings()
     const publishers = publishersFrom(s.companyIntelFeeds)
     const hosts = a.hosts(company, publishers)
@@ -146,16 +150,16 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
       allow: (h) => hostAllowed(h, hosts) && (deps.egressAllowed ? deps.egressAllowed(h) : true)
     })
     let timer: ReturnType<typeof setTimeout> | undefined
-    const late = new Promise<{ items: IntelItem[]; failed: boolean }>((resolve) => {
+    const late = new Promise<{ items: IntelItem[]; failed: boolean; timedOut: boolean }>((resolve) => {
       timer = setTimeout(() => {
         ac.abort()
-        resolve({ items: [], failed: true })
+        resolve({ items: [], failed: true, timedOut: true })
       }, timeoutMs)
     })
     try {
       const work = a.run(company, { http, signal: ac.signal, today: new Date(deps.now()).toISOString().slice(0, 10), nowMs: deps.now(), contact: deps.contact?.() ?? '', publishers }).then(
-        (items) => ({ items, failed: false }),
-        () => ({ items: [] as IntelItem[], failed: true })
+        (items) => ({ items, failed: false, timedOut: false }),
+        () => ({ items: [] as IntelItem[], failed: true, timedOut: false })
       )
       return await Promise.race([work, late])
     } finally {
@@ -164,25 +168,45 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
     }
   }
 
-  async function build(company: CompanyRef, active: IntelAdapter[]): Promise<{ brief: IntelBrief | null; failed: string[] }> {
+  /** A command-line provider may ignore the abort signal, so this deadline does not depend on it. */
+  function summariseWithin(items: SummariseItem[]): Promise<string> {
+    const summarise = deps.summarise
+    if (!summarise) return Promise.reject(new Error('no summarise'))
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('summarise timeout')), summariseTimeoutMs)
+      summarise(items).then(
+        (value) => {
+          clearTimeout(timer)
+          resolve(value)
+        },
+        (error: unknown) => {
+          clearTimeout(timer)
+          reject(error instanceof Error ? error : new Error('summarise failed'))
+        }
+      )
+    })
+  }
+
+  async function build(company: CompanyRef, active: IntelAdapter[]): Promise<{ brief: IntelBrief | null; failed: string[]; timedOut: boolean }> {
     const runs = await Promise.all(active.map(async (a) => ({ a, ...(await runAdapter(a, company)) })))
     const failed = runs.filter((r) => r.failed).map((r) => r.a.def.label)
+    const timedOut = runs.some((r) => r.timedOut)
     const gathered = runs.flatMap((r) => r.items)
     const ranked = rankAndDedupe(screenItems(gathered), deps.now()).slice(0, INTEL_ITEMS_MAX)
-    if (ranked.length === 0) return { brief: null, failed }
+    if (ranked.length === 0) return { brief: null, failed, timedOut }
     const top = ranked.slice(0, MODEL_ITEMS)
     let bullets = headlineBullets(top)
     if (deps.summarise) {
       const shown: SummariseItem[] = top.map((i) => ({ sourceName: i.sourceName, title: i.title, snippet: i.snippet, date: i.date, url: i.url }))
       try {
-        const reply = await deps.summarise(shown)
+        const reply = await summariseWithin(shown)
         const composed = bulletsFromReply(reply, top)
         if (composed.length > 0) bullets = composed
       } catch {
-        // The headlines stand: no model, no summary, still cited.
+        // The headlines stand: no model, no summary, or the model did not answer in time.
       }
     }
-    return { brief: bullets.length > 0 ? { company: company.name, generatedAtMs: deps.now(), bullets } : null, failed }
+    return { brief: bullets.length > 0 ? { company: company.name, generatedAtMs: deps.now(), bullets } : null, failed, timedOut }
   }
 
   return {
@@ -211,9 +235,9 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
       const running = inFlight.get(`${key}|${sources}`)
       if (running) return running
       const job = build(company, active)
-        .then(({ brief, failed }) => {
+        .then(({ brief, failed, timedOut }) => {
           if (cache.size >= 50) cache.clear()
-          cache.set(key, { at: deps.now(), sources, brief, failed })
+          cache.set(key, { at: deps.now(), sources, brief, failed, timedOut })
           return brief
         })
         .catch(() => null)
@@ -225,6 +249,11 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
     /** The sources (by label) that failed or ran late in the last lookup for this company. Empty when none did. */
     failed(company: CompanyRef): string[] {
       return cache.get(keyOf(company))?.failed ?? []
+    },
+
+    /** True when the last lookup for this company had a source that ran out of time. */
+    timedOut(company: CompanyRef): boolean {
+      return cache.get(keyOf(company))?.timedOut === true
     },
 
     /** True when the SEC source is on but has no admin-set contact, so it stays quiet. */
