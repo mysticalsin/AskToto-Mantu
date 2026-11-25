@@ -1,0 +1,157 @@
+/**
+ * Vocabulary corrector for speech-to-text output. Parakeet and Whisper take no vocabulary, so product names and
+ * people come back as near misses ("Mantue", "Azure Dev OPS", "Maridu Pont"). This repairs those after decoding.
+ *
+ * It is deliberately conservative, because a wrong rewrite of a real word is worse than a missed name:
+ *  - A candidate is one to three consecutive tokens separated only by spaces (never across punctuation).
+ *  - Its letters, folded (case, accents, spaces, hyphens, a few voiced/unvoiced pairs), must be within a small
+ *    edit distance of the term: 0 for short terms, 1 up to 9 letters, 2 up to 14, 3 beyond.
+ *  - A fuzzy (non-exact) match needs a capitalised token, since recognizers capitalise names and an ordinary
+ *    lowercase word is never rewritten. Terms under six letters must be a single token.
+ *  - Terms shorter than four letters are ignored.
+ * Entity-casing (entity-casing.ts) still handles exact matches of brain names; this adds the near misses.
+ */
+
+/** Company and product terms every Métis user says. */
+export const BUILTIN_TERMS: readonly string[] = ['Métis', 'Mantu', 'Azure DevOps', 'LATAM']
+
+const MIN_TERM_LETTERS = 4
+const MAX_WINDOW_TOKENS = 3
+const PHONETIC_PAIRS: Record<string, string> = { d: 't', b: 'p', v: 'f', g: 'k', z: 's' }
+
+interface CompiledTerm {
+  canonical: string
+  key: string
+  tokenCount: number
+  maxDistance: number
+  needsCapital: boolean
+}
+
+export interface TermCorrector {
+  terms: CompiledTerm[]
+}
+
+function foldLetters(s: string): string {
+  return s
+    .normalize('NFKD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]/gu, '')
+}
+
+function phonetic(folded: string): string {
+  let out = ''
+  for (const ch of folded) out += PHONETIC_PAIRS[ch] ?? ch
+  return out
+}
+
+function allowedDistance(length: number): number {
+  if (length <= 9) return 1
+  if (length <= 14) return 2
+  return 3
+}
+
+function editDistance(a: string, b: string, limit: number): number {
+  if (Math.abs(a.length - b.length) > limit) return limit + 1
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j)
+  for (let i = 1; i <= a.length; i += 1) {
+    const row = [i]
+    for (let j = 1; j <= b.length; j += 1) {
+      row[j] = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
+    }
+    prev = row
+  }
+  return prev[b.length]
+}
+
+export function compileTermCorrector(extraTerms: readonly string[] = []): TermCorrector {
+  const seen = new Set<string>()
+  const terms: CompiledTerm[] = []
+  for (const raw of [...BUILTIN_TERMS, ...extraTerms]) {
+    const canonical = raw.trim()
+    const key = phonetic(foldLetters(canonical))
+    if (key.length < MIN_TERM_LETTERS || seen.has(key)) continue
+    seen.add(key)
+    const tokenCount = canonical.split(/[\s-]+/).filter(Boolean).length
+    if (tokenCount > MAX_WINDOW_TOKENS) continue
+    terms.push({
+      canonical,
+      key,
+      tokenCount,
+      maxDistance: key.length < 5 ? 0 : allowedDistance(key.length),
+      needsCapital: /\p{Lu}/u.test(canonical)
+    })
+  }
+  return { terms }
+}
+
+interface Token {
+  text: string
+  start: number
+  end: number
+}
+
+function tokenize(text: string): Token[] {
+  const out: Token[] = []
+  for (const m of text.matchAll(/[\p{L}\p{N}][\p{L}\p{N}'’]*/gu)) {
+    out.push({ text: m[0], start: m.index ?? 0, end: (m.index ?? 0) + m[0].length })
+  }
+  return out
+}
+
+/** Whether tokens i..j are joined by nothing but spaces or a single hyphen (never punctuation). */
+function adjacent(text: string, tokens: Token[], i: number, j: number): boolean {
+  for (let k = i; k < j; k += 1) {
+    if (!/^[  -]$/.test(text.slice(tokens[k].end, tokens[k + 1].start))) return false
+  }
+  return true
+}
+
+/** Every token is capitalised, except a short connector strictly inside the window ("Azur e DVOps"). */
+function capitalOk(window: Token[]): boolean {
+  const last = window.length - 1
+  return window.every((t, i) => /^\p{Lu}/u.test(t.text) || (i > 0 && i < last && t.text.length <= 2))
+}
+
+export function applyTermCorrector(corrector: TermCorrector, text: string): string {
+  if (!text || corrector.terms.length === 0) return text
+  const tokens = tokenize(text)
+  if (tokens.length === 0) return text
+  const edits: Array<{ start: number; end: number; to: string }> = []
+  let cursor = 0
+  for (let i = 0; i < tokens.length; i += 1) {
+    if (tokens[i].start < cursor) continue
+    let best: { j: number; to: string | null; distance: number } | null = null
+    for (const term of corrector.terms) {
+      for (let size = Math.max(1, term.tokenCount - 1); size <= term.tokenCount + 1 && i + size <= tokens.length; size += 1) {
+        const j = i + size - 1
+        if (!adjacent(text, tokens, i, j)) continue
+        const window = tokens.slice(i, j + 1)
+        const slice = text.slice(window[0].start, window[window.length - 1].end)
+        const key = phonetic(foldLetters(slice))
+        const distance = editDistance(key, term.key, term.maxDistance)
+        if (distance > term.maxDistance) continue
+        if (distance > 0) {
+          if (!term.needsCapital || !capitalOk(window)) continue
+          if (term.key.length < 6 && size > 1) continue
+        }
+        // An already-correct span still claims its tokens, so a longer fuzzy window cannot swallow its neighbours.
+        if (!best || distance < best.distance || (distance === best.distance && j > best.j)) {
+          best = { j, to: slice === term.canonical ? null : term.canonical, distance }
+        }
+      }
+    }
+    if (best) {
+      if (best.to !== null) edits.push({ start: tokens[i].start, end: tokens[best.j].end, to: best.to })
+      cursor = tokens[best.j].end
+    }
+  }
+  if (edits.length === 0) return text
+  let out = ''
+  let at = 0
+  for (const e of edits) {
+    out += text.slice(at, e.start) + e.to
+    at = e.end
+  }
+  return out + text.slice(at)
+}
