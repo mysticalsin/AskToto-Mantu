@@ -20,7 +20,7 @@ export interface CompanyIntelIpcDeps {
     sources(): IntelSourceStatus[]
     test(name: string): Promise<IntelTestReply>
     /** The answer from the cache only. */
-    cues(request: { mentions: readonly string[] }): IntelBrief | null
+    cues(request: { meetingStartedAt: number; mentions: readonly string[] }): IntelBrief | null
     /** What the pre-call fetch holds for the next meeting, from the cache only. */
     held(): IntelBrief | null
   }
@@ -64,7 +64,7 @@ export function registerCompanyIntelIpc(deps: CompanyIntelIpcDeps): void {
     if (!parsed.success) return none
     if (!coachMayRun(await deps.consent.get(meetingKeyOf(parsed.data.meetingStartedAt)))) return none
     try {
-      return { brief: deps.intel.cues({ mentions: parsed.data.mentions }) }
+      return { brief: deps.intel.cues({ meetingStartedAt: parsed.data.meetingStartedAt, mentions: parsed.data.mentions }) }
     } catch {
       return none
     }

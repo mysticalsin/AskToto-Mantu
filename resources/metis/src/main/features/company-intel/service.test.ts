@@ -17,10 +17,11 @@ function setup(over: { coach?: boolean; on?: string[]; body?: string } = {}) {
     now: () => NOW
   })
   const intel = createCompanyIntel({ pipeline, ownDomains: () => ['mantu.com'] })
-  return { intel, calls, fetchFn }
+  return { intel, calls, fetchFn, pipeline }
 }
 
-const meeting = { title: 'Acme x Mantu', attendeeDomains: ['ann@acme.com', 'bob@mantu.com'] }
+const START = Date.parse('2026-11-25T14:00:00Z')
+const meeting = { startMs: START, title: 'Acme x Mantu', attendeeDomains: ['ann@acme.com', 'bob@mantu.com'] }
 
 describe('company intel service', () => {
   it('pre-call: resolves the company from the calendar event and fetches once', async () => {
@@ -43,28 +44,68 @@ describe('company intel service', () => {
     const t = setup()
     await t.intel.prefetch(meeting)
     const before = t.fetchFn.mock.calls.length
-    expect(t.intel.cues({ mentions: [] })?.bullets).toHaveLength(1)
+    expect(t.intel.cues({ meetingStartedAt: START, mentions: [] })?.bullets).toHaveLength(1)
     expect(t.fetchFn.mock.calls.length).toBe(before)
   })
   it('in a call: with no pre-call and no certain company there is nothing, and nothing is fetched', async () => {
     const t = setup()
-    expect(t.intel.cues({ mentions: ['Hooli Inc'] })).toBeNull()
+    expect(t.intel.cues({ meetingStartedAt: START, mentions: ['Hooli Inc'] })).toBeNull()
     expect(t.fetchFn).not.toHaveBeenCalled()
   })
   it('in a call: a company heard that the calendar title agrees with is fetched in the background, never awaited', async () => {
     const t = setup()
-    await t.intel.prefetch({ title: 'Intro call with Acme Inc', attendeeDomains: [] })
+    await t.intel.prefetch({ startMs: START, title: 'Intro call with Acme Inc', attendeeDomains: [] })
     expect(t.fetchFn).not.toHaveBeenCalled()
-    expect(t.intel.cues({ mentions: ['Acme Inc'] })).toBeNull()
+    expect(t.intel.cues({ meetingStartedAt: START, mentions: ['Acme Inc'] })).toBeNull()
     await vi.waitFor(() => expect(t.fetchFn).toHaveBeenCalledTimes(1))
-    await vi.waitFor(() => expect(t.intel.cues({ mentions: ['Acme Inc'] })?.bullets).toHaveLength(1))
+    await vi.waitFor(() => expect(t.intel.cues({ meetingStartedAt: START, mentions: ['Acme Inc'] })?.bullets).toHaveLength(1))
     expect(t.fetchFn).toHaveBeenCalledTimes(1)
   })
   it('a new meeting forgets the old one', async () => {
     const t = setup()
     await t.intel.prefetch(meeting)
     t.intel.reset()
-    expect(t.intel.cues({ mentions: [] })).toBeNull()
+    expect(t.intel.cues({ meetingStartedAt: START, mentions: [] })).toBeNull()
+  })
+  it('in a call: another meeting never reads the prefetched brief (an ad-hoc Listen, the next call)', async () => {
+    const t = setup()
+    await t.intel.prefetch(meeting)
+    expect(t.intel.cues({ meetingStartedAt: START + 3_600_000, mentions: [] })).toBeNull()
+    expect(t.intel.cues({ meetingStartedAt: START, mentions: [] })?.bullets).toHaveLength(1)
+  })
+  it('sign-out or a changed owner clears the meeting, the company and everything fetched', async () => {
+    const t = setup()
+    await t.intel.prefetch(meeting)
+    const forget = vi.spyOn(t.pipeline, 'forget')
+    t.intel.reset()
+    expect(t.intel.held()).toBeNull()
+    expect(t.intel.cues({ meetingStartedAt: START, mentions: [] })).toBeNull()
+    // The fetched briefs go too, not only the pointer to them.
+    expect(forget).toHaveBeenCalledTimes(1)
+  })
+  it('the end of that meeting\'s recording clears it, but another recording ending leaves it', async () => {
+    const t = setup()
+    await t.intel.prefetch(meeting)
+    t.intel.end(START + 3_600_000)
+    t.intel.end(null)
+    expect(t.intel.cues({ meetingStartedAt: START, mentions: [] })).not.toBeNull()
+    t.intel.end(START)
+    expect(t.intel.cues({ meetingStartedAt: START, mentions: [] })).toBeNull()
+    expect(t.intel.held()).toBeNull()
+  })
+  it('in a call: only a name in the form the page extracts (a legal ending) can become the company', async () => {
+    const t = setup()
+    await t.intel.prefetch({ startMs: START, title: 'Intro call with Acme', attendeeDomains: [] })
+    // "acme" alone, or in a sentence, is not an extracted mention: it is never resolved nor looked up.
+    expect(t.intel.cues({ meetingStartedAt: START, mentions: ['acme', 'we should talk to Acme about it'] })).toBeNull()
+    await new Promise((r) => setTimeout(r, 20))
+    expect(t.fetchFn).not.toHaveBeenCalled()
+  })
+  it('test: SEC on without an admin contact says it needs one', async () => {
+    const quiet = setup({ on: ['sec-edgar'], body: '{}' })
+    expect(await quiet.intel.test('Microsoft')).toEqual({ kind: 'empty', brief: null, needsContact: true })
+    expect(quiet.fetchFn).not.toHaveBeenCalled()
+    expect(await setup({ on: ['gdelt-news'], body: JSON.stringify({ articles: [] }) }).intel.test('Acme')).toEqual({ kind: 'empty', brief: null })
   })
   it('test with a company: the name is the only input, off and unclear are told apart', async () => {
     const t = setup()
@@ -81,8 +122,8 @@ describe('company intel service', () => {
   })
   it('nothing from the meeting but the company leaves: title, addresses and spoken words are never in a request', async () => {
     const t = setup({ on: ['gdelt-news', 'wikipedia', 'publisher-feeds', 'company-newsroom'], body: '{}' })
-    await t.intel.prefetch({ title: 'Acme x Mantu: pricing 40000 euros confidential', attendeeDomains: ['ann.lee@acme.com', 'bob@mantu.com'], participantNames: ['Ann Lee'] })
-    t.intel.cues({ mentions: ['Acme Inc'] })
+    await t.intel.prefetch({ startMs: START, title: 'Acme x Mantu: pricing 40000 euros confidential', attendeeDomains: ['ann.lee@acme.com', 'bob@mantu.com'], participantNames: ['Ann Lee'] })
+    t.intel.cues({ meetingStartedAt: START, mentions: ['Acme Inc'] })
     await new Promise((r) => setTimeout(r, 20))
     expect(t.calls.length).toBeGreaterThan(0)
     const wire = t.calls.join('\n').toLowerCase()

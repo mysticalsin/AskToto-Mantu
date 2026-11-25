@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 vi.mock('./auth', () => ({ getGraphToken: vi.fn(async () => null) }))
 vi.mock('./logger', () => ({ auditLog: vi.fn(), mainLog: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() } }))
 
+import { TEAMS_NOTICE_LINES } from '@shared/teams-chat-notice'
 import { auditLog } from './logger'
 import {
   TEAMS_NOTICE_SCOPES,
@@ -114,6 +115,50 @@ describe('Teams chat notice', () => {
       throw new Error('offline')
     }) as unknown as typeof fetch
     expect(await tellTeamsMeetingChat(true, d)).toBe('failed')
+  })
+})
+
+describe('the person is told what happened, in one line', () => {
+  const NOW_EVENT = event('2026-11-24T10:00:00Z', '2026-11-24T10:30:00Z', CLASSIC_JOIN)
+
+  async function lineFor(events: unknown[], opts: Parameters<typeof deps>[1] = {}, enabled = true): Promise<string[]> {
+    const { d } = deps(events, opts)
+    const lines: string[] = []
+    d.notify = (line) => lines.push(line)
+    await tellTeamsMeetingChat(enabled, d)
+    return lines
+  }
+
+  it('says posted, then already told, then each way it could not post', async () => {
+    const { d } = deps([NOW_EVENT])
+    const lines: string[] = []
+    d.notify = (line) => lines.push(line)
+    await tellTeamsMeetingChat(true, d)
+    await tellTeamsMeetingChat(true, d)
+    expect(lines).toEqual([TEAMS_NOTICE_LINES.posted, TEAMS_NOTICE_LINES['already-told']])
+    resetTeamsNoticeMemory()
+    expect(await lineFor([NOW_EVENT], { token: null })).toEqual([TEAMS_NOTICE_LINES['no-token']])
+    expect(await lineFor([])).toEqual([TEAMS_NOTICE_LINES['no-teams-meeting']])
+    expect(await lineFor([event('2026-11-24T10:00:00Z', '2026-11-24T10:30:00Z', SHORT_JOIN)])).toEqual([
+      TEAMS_NOTICE_LINES['no-chat']
+    ])
+    expect(await lineFor([NOW_EVENT], { post: fail() })).toEqual([TEAMS_NOTICE_LINES.failed])
+  })
+
+  it('says nothing while the setting is off, and a failing display never changes the outcome', async () => {
+    expect(await lineFor([NOW_EVENT], {}, false)).toEqual([])
+    const { d } = deps([NOW_EVENT])
+    d.notify = () => {
+      throw new Error('window gone')
+    }
+    expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
+  })
+
+  it('every line is one plain sentence with no meeting content', () => {
+    for (const line of Object.values(TEAMS_NOTICE_LINES)) {
+      expect(line.length).toBeLessThan(140)
+      expect(line).not.toMatch(/[\n]/)
+    }
   })
 })
 

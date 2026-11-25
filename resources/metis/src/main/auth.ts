@@ -1,7 +1,7 @@
 import { app, shell, safeStorage } from 'electron'
 import { readFileSync, writeFileSync, existsSync, renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import type { ICachePlugin, PublicClientApplication, TokenCacheContext } from '@azure/msal-node'
+import type { AccountInfo, ICachePlugin, PublicClientApplication, TokenCacheContext } from '@azure/msal-node'
 import type { AuthStatus, SignInResult } from '@shared/ipc'
 import { setSettings } from './store'
 import { auditLog, mainLog, setAuditActor } from './logger'
@@ -691,6 +691,21 @@ export function isSpeechAuthLeaseCurrent(lease: SpeechAuthLease | null): boolean
   return speechAuthLeaseController.isCurrent(lease)
 }
 
+/** Drops an account that never passed the tenant and domain checks; wipes the shared cache only if that fails. */
+async function purgeUnvalidated(pca: PublicClientApplication, account: AccountInfo | null): Promise<void> {
+  if (!account && session) return // no account to name, and a validated session shares the cache
+  try {
+    if (account) await pca.getTokenCache().removeAccount(account)
+    else rmSync(msalCachePath(), { force: true })
+  } catch {
+    try {
+      rmSync(msalCachePath(), { force: true })
+    } catch {
+      /* best-effort */
+    }
+  }
+}
+
 export async function signIn(): Promise<SignInResult> {
   const cfg = readConfig()
   if (!cfg) {
@@ -716,38 +731,23 @@ export async function signIn(): Promise<SignInResult> {
   }
   beginSignIn()
   try {
-    // PCA is wired to the encrypted on-disk token cache (makePca) so the Graph token survives for later
-    // calendar reads.
+    // PCA is wired to the encrypted on-disk token cache (makePca): the Graph token survives for calendar reads.
     const pca = await makePca(cfg)
     // The browser flow, as in Novance Desktop: auth-interactive.ts (timeout and the wall's Cancel included).
-    const result = await interactiveSignIn(
-      pca,
-      SIGN_IN_SCOPES,
-      (url) => shell.openExternal(url),
-      undefined,
-      (username) => !!session && username.toLowerCase() === session.email.toLowerCase()
-    )
+    const result = await interactiveSignIn(pca, SIGN_IN_SCOPES, (url) => shell.openExternal(url), undefined, {
+      isValidatedAccount: (username) => !!session && username.toLowerCase() === session.email.toLowerCase(),
+      purge: (account) => purgeUnvalidated(pca, account),
+      pkce: () => new (msal().CryptoProvider)().generatePkceCodes()
+    })
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const claims = (result.idTokenClaims || {}) as any
     const email = (result.account?.username || claims.preferred_username || claims.email || '').toLowerCase()
     const tid = claims.tid || ''
 
-    // The interactive sign-in already persisted this account's Graph tokens to the encrypted cache. If we then
-    // REJECT the account (wrong tenant/domain), purge it so a disallowed account's tokens never linger.
-    const purgeRejected = async (): Promise<void> => {
-      try {
-        if (result.account) await pca.getTokenCache().removeAccount(result.account)
-      } catch {
-        // The cache is shared with any signed-in account: wipe it only if removing this one account failed.
-        try {
-          rmSync(msalCachePath(), { force: true })
-        } catch {
-          /* best-effort */
-        }
-      }
-    }
-
+    // The sign-in already persisted this account's Graph tokens to the encrypted cache. If we then REJECT the
+    // account (wrong tenant/domain), purge it so a disallowed account's tokens never linger.
+    const purgeRejected = (): Promise<void> => purgeUnvalidated(pca, result.account ?? null)
     // Case-folded compare: Entra issues `tid` as a lowercase GUID, but the portal's "Directory (tenant)
     // ID" is routinely pasted in uppercase. A raw !== turned that casing difference into a permanent
     // lockout — the config still counts as configured, so the wall stays up and Settings stays locked

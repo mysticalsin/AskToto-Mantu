@@ -182,6 +182,28 @@ describe('deriveCaptureRights on macOS', () => {
     expect(by(rows, 'meetingAudio')).toMatchObject({ status: 'needs-ok', fix: 'test' })
   })
 
+  it('a blocked test has its own sentence and button for each reason, never the untested row', () => {
+    const untested = by(deriveCaptureRights(mac({}, { screen: 'idle' })), 'screen')
+    const row = (kind: 'meetingAudio' | 'screen', reason?: 'permission' | 'not-armed' | 'unavailable') =>
+      by(deriveCaptureRights({ ...mac({}, { [kind]: 'blocked' }), blocked: { [kind]: reason } }), kind)
+    expect(row('screen', 'permission')).toMatchObject({ fix: 'open-settings', buttonLabel: 'Open System Settings' })
+    expect(row('meetingAudio', 'not-armed').hint).toContain('Stop Listening')
+    expect(row('meetingAudio', 'not-armed')).toMatchObject({ fix: 'test' })
+    expect(row('screen', 'unavailable').hint).toContain('could not start capturing your screen')
+    const hints = new Set(
+      (['permission', 'not-armed', 'unavailable'] as const).map((r) => row('meetingAudio', r).hint)
+    )
+    expect(hints.size).toBe(3)
+    for (const h of hints) expect(h).not.toBe(untested.hint)
+    expect(row('screen').hint).toBe('The test could not run. Try again.')
+  })
+
+  it('on Windows a refused meeting-audio capture has no pane to open: its own hint, test again', () => {
+    const rows = deriveCaptureRights({ ...win({}, { meetingAudio: 'blocked' }), blocked: { meetingAudio: 'permission' } })
+    expect(by(rows, 'meetingAudio')).toMatchObject({ fix: 'test' })
+    expect(by(rows, 'meetingAudio').hint).toContain('sound settings')
+  })
+
   it('a running test has no button', () => {
     const rows = deriveCaptureRights(mac({}, { meetingAudio: 'running' }))
     expect(by(rows, 'meetingAudio')).toMatchObject({ fix: 'none', buttonLabel: null })

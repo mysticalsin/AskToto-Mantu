@@ -9,6 +9,7 @@ import {
   deriveCaptureRights,
   type CaptureRightKind,
   type CaptureRightRow,
+  type CaptureTestBlock,
   type CaptureTestState
 } from '@shared/capture-rights'
 import type { PlatformPermissions } from '@shared/screen-permission'
@@ -132,28 +133,39 @@ export function CaptureRightsList({
   )
 }
 
-const toTestState = (state: string): CaptureTestState =>
-  state === 'passed' ? 'passed' : state === 'failed' ? 'failed' : 'blocked'
+const BLOCK_REASONS: readonly string[] = ['permission', 'not-armed', 'unavailable']
+type TestVerdict = { state: CaptureTestState; reason?: CaptureTestBlock }
+/** A test result as the row's state, keeping why a blocked one could not run. */
+const toVerdict = (result: { state: string; reason?: string }): TestVerdict => {
+  if (result.state === 'passed' || result.state === 'failed') return { state: result.state }
+  return BLOCK_REASONS.includes(result.reason ?? '')
+    ? { state: 'blocked', reason: result.reason as CaptureTestBlock }
+    : { state: 'blocked' }
+}
 
 /** Live rights: reads permissions, runs the two self-tests, re-checks on focus and while a pane is open. */
 export function useCaptureRights(opts: { resumeOnboarding?: boolean } = {}) {
   const [perms, setPerms] = useState<PlatformPermissions | null>(null)
   const [tests, setTests] = useState<{ meetingAudio?: CaptureTestState; screen?: CaptureTestState }>({})
+  const [blocked, setBlocked] = useState<{ meetingAudio?: CaptureTestBlock; screen?: CaptureTestBlock }>({})
   const [busyKind, setBusyKind] = useState<CaptureRightKind | null>(null)
   const testsRef = useRef(tests)
   testsRef.current = tests
   const micPending = useRef<AbortController | null>(null)
   const platform = isWindows ? 'win32' : 'darwin'
   const derive = useCallback(
-    (p: PlatformPermissions, t: typeof tests) => deriveCaptureRights({ platform, perms: p, tests: t }),
+    (p: PlatformPermissions, t: typeof tests, b: typeof blocked = {}) =>
+      deriveCaptureRights({ platform, perms: p, tests: t, blocked: b }),
     [platform]
   )
+  const blockedRef = useRef(blocked)
+  blockedRef.current = blocked
   const watchRef = useRef<ReturnType<typeof createRightsWatch> | null>(null)
 
   const refresh = useCallback(async (): Promise<boolean> => {
     const next = await window.toto.getPermissions()
     setPerms(next)
-    return derive(next, testsRef.current).every((r) => r.status !== 'needs-ok')
+    return derive(next, testsRef.current, blockedRef.current).every((r) => r.status !== 'needs-ok')
   }, [derive])
 
   useEffect(() => {
@@ -172,11 +184,13 @@ export function useCaptureRights(opts: { resumeOnboarding?: boolean } = {}) {
 
   const runTest = useCallback(async (kind: 'meetingAudio' | 'screen'): Promise<void> => {
     setTests((t) => ({ ...t, [kind]: 'running' }))
-    const state =
-      kind === 'screen'
-        ? toTestState((await window.toto.captureRightTestScreen().catch(() => ({ state: 'blocked' }))).state)
-        : toTestState((await runBrowserMeetingAudioTest().catch(() => ({ state: 'blocked' }))).state)
-    setTests((t) => ({ ...t, [kind]: state }))
+    const verdict = toVerdict(
+      await (kind === 'screen' ? window.toto.captureRightTestScreen() : runBrowserMeetingAudioTest()).catch(
+        (): { state: string; reason?: string } => ({ state: 'blocked', reason: 'unavailable' })
+      )
+    )
+    setBlocked((b) => ({ ...b, [kind]: verdict.reason }))
+    setTests((t) => ({ ...t, [kind]: verdict.state }))
   }, [])
 
   const fix = useCallback(
@@ -201,7 +215,7 @@ export function useCaptureRights(opts: { resumeOnboarding?: boolean } = {}) {
     [opts.resumeOnboarding, refresh, runTest]
   )
 
-  const rows = useMemo(() => (perms ? derive(perms, tests) : []), [perms, tests, derive])
+  const rows = useMemo(() => (perms ? derive(perms, tests, blocked) : []), [perms, tests, blocked, derive])
   return { rows, busyKind, fix, refresh }
 }
 

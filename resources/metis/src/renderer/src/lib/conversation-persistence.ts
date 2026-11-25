@@ -28,7 +28,8 @@ export interface ConversationPersistenceDeps {
   /**
    * Whether the person let Metis keep their chats on this computer (askSaveConversations, off by default). Turns and
    * composer drafts are only written to or read from disk while it is on, and turns are only kept while follow-up
-   * memory is on as well. Defaults to on when omitted.
+   * memory is on as well. While it is off no thread is opened either: main would create a record for it. Omitted
+   * means off, the product default.
    */
   persistEnabled?(): boolean
   onActiveId(id: string | null): void
@@ -78,7 +79,7 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
   const { bridge } = deps
   const debounceMs = deps.debounceMs ?? 400
   const seedTurns = deps.seedTurns ?? 12
-  const persistOn = (): boolean => (deps.persistEnabled ?? (() => true))()
+  const persistOn = (): boolean => deps.persistEnabled?.() === true
   let activeId: string | null = null
   /** The assistant (one per conversation mode) whose thread `activeId` is. */
   let activeAssistant: string | null = null
@@ -115,11 +116,16 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
     return true
   }
   const load = async (assistantId: string, fresh: boolean, mine: number): Promise<void> => {
+    // Saving is off: no bridge call at all, main would commit a conversation row for the open.
+    if (!persistOn()) {
+      setActive(null)
+      return
+    }
     const opened = await withChatLoadTimeout(bridge.open(assistantId, undefined, fresh), CHAT_LOAD_TIMEOUT_MS)
     if (mine !== epoch || refused(opened) || !opened.ok) return
     const id = opened.conversation.id
     setActive(id)
-    if (fresh || !persistOn()) return
+    if (fresh) return
     if (deps.memoryEnabled()) {
       const page = await withChatLoadTimeout(bridge.history(id, { limit: seedTurns }), CHAT_LOAD_TIMEOUT_MS)
       if (mine !== epoch || refused(page) || !page.ok) return

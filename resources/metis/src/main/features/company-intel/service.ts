@@ -7,9 +7,12 @@
 import type { CompanyRef, IntelBrief, IntelSourceStatus, IntelTestReply } from '@shared/live-coach/company-intel'
 import type { IntelPipeline } from './pipeline'
 import { guessDomain } from './adapters'
+import { isCompanyMention } from '@shared/live-coach/company-intel'
 import { resolveCompany, validCompanyName } from './resolve'
 
 export interface IntelMeeting {
+  /** The calendar start the coach's consent key is made from: what ties a held brief to its meeting. */
+  startMs: number
   title: string
   /** Attendee and organiser addresses, read for their domain only. */
   attendeeDomains: readonly string[]
@@ -17,7 +20,7 @@ export interface IntelMeeting {
 }
 
 export interface CompanyIntelDeps {
-  pipeline: Pick<IntelPipeline, 'lookup' | 'cached' | 'sources' | 'forget'> & Partial<Pick<IntelPipeline, 'failed'>>
+  pipeline: Pick<IntelPipeline, 'lookup' | 'cached' | 'sources' | 'forget'> & Partial<Pick<IntelPipeline, 'failed' | 'needsContact'>>
   /** The owner's own organisation domains: never the company. */
   ownDomains(): string[]
 }
@@ -44,8 +47,11 @@ export function createCompanyIntel(deps: CompanyIntelDeps) {
     },
 
     /** In the call: what is cached, now. Never waits and never fails. */
-    cues(request: { mentions: readonly string[] }): IntelBrief | null {
-      const company = active ?? resolve(request.mentions)
+    cues(request: { meetingStartedAt: number; mentions: readonly string[] }): IntelBrief | null {
+      // Only the meeting that was prefetched: another call (an ad-hoc Listen, the next one) never reads its brief.
+      if (!meeting || Math.trunc(meeting.startMs) !== Math.trunc(request.meetingStartedAt)) return null
+      // A name from the page counts only in the form the page's own extractor makes (a legal ending): nothing else.
+      const company = active ?? resolve(request.mentions.filter(isCompanyMention))
       if (!company) return null
       const held = deps.pipeline.cached(company)
       if (held) return held
@@ -62,11 +68,17 @@ export function createCompanyIntel(deps: CompanyIntelDeps) {
       return active ? deps.pipeline.cached(active) : null
     },
 
-    /** A new meeting, or the coach stopping. */
+    /** Sign-out, a changed owner, or the coach stopping: the meeting, the company and everything fetched for it go. */
     reset(): void {
       meeting = null
       active = null
       started.clear()
+      deps.pipeline.forget()
+    },
+
+    /** A recording ended: what was held for that meeting goes. A later meeting's prefetch stays. */
+    end(meetingStartedAt: number | null): void {
+      if (meeting && meetingStartedAt !== null && Math.trunc(meeting.startMs) === Math.trunc(meetingStartedAt)) this.reset()
     },
 
     /** QA: a typed company name is the whole input. */
@@ -77,9 +89,10 @@ export function createCompanyIntel(deps: CompanyIntelDeps) {
       if (!anyOn) return { kind: 'off', brief: null }
       const company: CompanyRef = { name: clean, domain: guessDomain(clean), country: null, ticker: null, confidence: 1 }
       const brief = await deps.pipeline.lookup(company)
-      if (brief) return { kind: 'ready', brief }
+      if (brief) return { kind: 'ready', brief, ...(deps.pipeline.needsContact?.() === true ? { needsContact: true } : {}) }
       const failed = deps.pipeline.failed?.(company) ?? []
-      return failed.length > 0 ? { kind: 'empty', brief: null, failed } : { kind: 'empty', brief: null }
+      const needsContact = deps.pipeline.needsContact?.() === true
+      return { kind: 'empty', brief: null, ...(failed.length > 0 ? { failed } : {}), ...(needsContact ? { needsContact } : {}) }
     }
   }
 }
