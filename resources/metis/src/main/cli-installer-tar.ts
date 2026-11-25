@@ -1,6 +1,12 @@
 /**
  * Vendored minimal ustar reader shared by the managed CLI installer and its pinned-dependency checks.
- * KNOWN LIMITATION: plain ustar headers only; no GNU longname or PAX extended records (see cli-installer.ts).
+ *
+ * KNOWN LIMITATION: this reader is intentionally minimal: plain ustar headers only (name/prefix fields, octal sizes,
+ * 512-byte blocks/padding). It does NOT understand GNU longname or PAX extended-header records for paths over the
+ * ustar 100-char name limit; such an entry would extract under its truncated ustar name instead of the intended long
+ * path. It silently skips (but correctly seeks past) any header type it doesn't recognize, including PAX global
+ * headers, which real npm-published tarballs commonly carry, so those do not break extraction of the regular
+ * files and directories we need.
  */
 
 const TAR_BLOCK = 512
