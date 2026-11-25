@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createFrameLoop, orbFrameBudget, type FrameLoopDeps } from './decorative-frame-loop'
 import {
   ORB_REDUCED_MOTION_SCALE,
+  createDeferredPaint,
+  createOrbClock,
   createOrbLoopController,
   overlayHidden,
   orbClockSeconds,
@@ -230,5 +232,83 @@ describe('overlay hidden (main signal; backgroundThrottling keeps document.visib
     expect(seen).toEqual([true, false])
     offA()
     offB()
+  })
+})
+
+describe('orb clock: a live reduced-motion toggle carries the phase over (no jump)', () => {
+  it('starts on the same pose as the first frame (orbClockSeconds at mount)', () => {
+    const clock = createOrbClock(1.5, false, 4000)
+    expect(clock.seconds(4000)).toBeCloseTo(orbClockSeconds(4000, 1.5, false))
+    const calm = createOrbClock(1.5, true, 4000)
+    expect(calm.seconds(4000)).toBeCloseTo(orbClockSeconds(4000, 1.5, true))
+  })
+
+  it('a toggle changes only the rate from that instant, never the current phase', () => {
+    const clock = createOrbClock(2, false, 10_000)
+    const before = clock.seconds(20_000)
+    clock.setReduced(true, 20_000)
+    expect(clock.seconds(20_000)).toBeCloseTo(before)
+    expect(clock.seconds(21_000) - clock.seconds(20_000)).toBeCloseTo(2 * ORB_REDUCED_MOTION_SCALE)
+    const mid = clock.seconds(30_000)
+    clock.setReduced(false, 30_000)
+    expect(clock.seconds(30_000)).toBeCloseTo(mid)
+    expect(clock.seconds(31_000) - clock.seconds(30_000)).toBeCloseTo(2)
+  })
+
+  it('setting the same mode again is a no-op', () => {
+    const clock = createOrbClock(1, true, 0)
+    const at = clock.seconds(5000)
+    clock.setReduced(true, 5000)
+    expect(clock.seconds(5000)).toBeCloseTo(at)
+    expect(clock.seconds(6000) - clock.seconds(5000)).toBeCloseTo(ORB_REDUCED_MOTION_SCALE)
+  })
+})
+
+describe('deferred one-off paints: nothing paints behind a hidden overlay', () => {
+  afterEach(() => setOverlayHidden(false))
+
+  it('paints at once while shown', () => {
+    const paint = vi.fn()
+    const deferred = createDeferredPaint(paint, () => false)
+    deferred.request()
+    expect(paint).toHaveBeenCalledTimes(1)
+    deferred.dispose()
+  })
+
+  it('while hidden, any number of requests paint nothing; showing the overlay paints exactly once', () => {
+    const paint = vi.fn()
+    const deferred = createDeferredPaint(paint, () => overlayHidden())
+    setOverlayHidden(true)
+    deferred.request()
+    deferred.request()
+    deferred.request()
+    expect(paint).not.toHaveBeenCalled()
+    setOverlayHidden(false)
+    expect(paint).toHaveBeenCalledTimes(1)
+    setOverlayHidden(true)
+    setOverlayHidden(false)
+    expect(paint).toHaveBeenCalledTimes(1)
+    deferred.dispose()
+  })
+
+  it('flush paints a pending frame once the surface is visible; a disposed one never paints', () => {
+    const paint = vi.fn()
+    let hidden = true
+    const deferred = createDeferredPaint(paint, () => hidden)
+    deferred.request()
+    deferred.flush()
+    expect(paint).not.toHaveBeenCalled()
+    hidden = false
+    deferred.flush()
+    deferred.flush()
+    expect(paint).toHaveBeenCalledTimes(1)
+    hidden = true
+    deferred.request()
+    deferred.dispose()
+    hidden = false
+    deferred.flush()
+    setOverlayHidden(true)
+    setOverlayHidden(false)
+    expect(paint).toHaveBeenCalledTimes(1)
   })
 })
