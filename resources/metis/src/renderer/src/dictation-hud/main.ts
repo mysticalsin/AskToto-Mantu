@@ -1,5 +1,6 @@
-import type { DictationHudCommand, DictationHudEvent } from '@shared/dictation-hud'
+import type { DictationHudCommand, DictationHudEvent, HudViewState } from '@shared/dictation-hud'
 import { HudCapture } from './capture'
+import { cueForView, playCue } from './hud-cues'
 import { METER_BARS, meterBars, viewLabel } from './hud-model'
 import './hud.css'
 
@@ -19,6 +20,21 @@ if (bridge && host) {
   const bars = Array.from(host.querySelectorAll<HTMLElement>('.hud-bars i'))
   const label = host.querySelector<HTMLElement>('.hud-label')
   const history: number[] = []
+  // Sounds are off until main says so. One audio context for the page, made on the first cue.
+  let cuesOn = false
+  let cueContext: AudioContext | null = null
+  let lastView: HudViewState | null = null
+  const sound = (view: HudViewState): void => {
+    const cue = cueForView(lastView, view)
+    lastView = view
+    if (!cuesOn || cue === null) return
+    try {
+      cueContext ??= new AudioContext()
+      playCue(cueContext, cue)
+    } catch {
+      /* no audio output: stay silent */
+    }
+  }
   const draw = (): void => {
     meterBars(history).forEach((h, i) => bars[i]?.style.setProperty('--h', String(h)))
   }
@@ -52,7 +68,19 @@ if (bridge && host) {
       case 'release':
         capture.release()
         return
+      case 'cues':
+        cuesOn = command.enabled
+        // Made ahead of the first cue so the sound is not late by the time an audio output takes to open.
+        if (cuesOn && !cueContext) {
+          try {
+            cueContext = new AudioContext()
+          } catch {
+            /* no audio output: cues stay silent */
+          }
+        }
+        return
       case 'view':
+        sound(command.view.state)
         host.dataset.state = command.view.state
         if (label) label.textContent = viewLabel(command.view)
         return

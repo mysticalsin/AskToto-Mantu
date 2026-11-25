@@ -10,7 +10,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 const COMMAND_CHANNEL = 'dictation-hud:command'
 const EVENT_CHANNEL = 'dictation-hud:event'
 
-const COMMANDS = new Set(['arm', 'disarm', 'open', 'seal', 'cancel', 'view', 'release'])
+const COMMANDS = new Set(['arm', 'disarm', 'open', 'seal', 'cancel', 'view', 'release', 'cues'])
 const VIEW_STATES = new Set(['starting', 'listening', 'thinking', 'inserting', 'done', 'failed'])
 const EVENTS = new Set(['ready', 'opened', 'frame', 'sealed', 'failed'])
 
@@ -27,6 +27,8 @@ function wellFormedCommand(payload: unknown): boolean {
     case 'seal':
     case 'cancel':
       return text(c.turnId, 64)
+    case 'cues':
+      return typeof c.enabled === 'boolean'
     case 'view': {
       const v = c.view as Record<string, unknown> | null
       return (

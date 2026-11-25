@@ -4,7 +4,7 @@
  * the runtime through here; tests keep importing voice-actions-runtime.ts, which never opens a window.
  */
 import { currentDictationMemory } from '../features/dictation'
-import { createDictationRefiner, createStandaloneDictationCapture } from '../features/dictation-capture'
+import { createDictationRefiner, createDictationRescue, createStandaloneDictationCapture } from '../features/dictation-capture'
 import { createVoiceActionsRuntime as createRuntime, type VoiceActionsRuntime, type VoiceActionsRuntimeDeps } from './voice-actions-runtime'
 
 export { createCommandMicAvailability } from './voice-actions-runtime'
@@ -36,7 +36,8 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
     dictation: {
       ...deps.dictation,
       capture,
-      refine: deps.dictation?.refine ?? createDictationRefiner(createDictionaryTerms())
+      refine: deps.dictation?.refine ?? createDictationRefiner(createDictionaryTerms()),
+      rescue: deps.dictation?.rescue ?? createDictationRescue()
     }
   })
 }
