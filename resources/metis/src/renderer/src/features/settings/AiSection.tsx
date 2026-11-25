@@ -41,6 +41,7 @@ import { ToggleRow } from '../../ui/Toggle'
 import { createCliCardFlow, type CliCardFlow, type CliCardState } from './cli-card-flow'
 import { CloudflareConnectError, useCloudflareConnect } from './CloudflareConnect'
 import { CustomEndpointField } from './CustomEndpointField'
+import { CodingLevelSetting } from './CodingLevelSetting'
 import { DustSetup } from './DustSetup'
 import { PROFILE_CREDENTIAL_STORE, apiKeyStorageNote, isProfileUnlockError } from './credential-store'
 import { prettyModel, providerLimitLabel } from './ai-section-labels'
@@ -741,14 +742,12 @@ export function AiSection({
         </div>
         {provider === 'anthropic' && anthropicAllowed ? (
           <span className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-primary)]">
-            <CircleCheck size={12} /> Active
+            <CircleCheck size={12} /> Ready
           </span>
         ) : providerLocked ? (
           <span className={managedChipCls}>Managed by your organization</span>
         ) : !anthropicAllowed ? (
-          // Also fires when provider === 'anthropic': an allowlist that no longer includes anthropic
-          // (e.g. org tightened it after this was the active default) must not still read "Active" —
-          // the active provider was never reconciled against the allowlist (see store.ts getSettings).
+          // Also fires when provider === 'anthropic': an allowlist without it must not still read "Ready".
           <span className={managedChipCls}>Restricted by your organization</span>
         ) : (
           <button
@@ -764,6 +763,7 @@ export function AiSection({
 
       {provider === 'anthropic' && keyEntrySection}
 
+      <CodingLevelSetting settings={settings} patch={patch} />
       <SpeakerIdSection settings={settings} patch={patch} />
 
       {/* Backups & limits — what happens when a provider runs out of tokens/credit (the resilience layer). */}
@@ -1440,7 +1440,7 @@ function CliIntegration({
           </div>
           {isActive ? (
             <span className={activePill}>
-              <CircleCheck size={12} /> {limitRow ? 'Limit reached' : 'Active'}
+              <CircleCheck size={12} /> {limitRow ? 'Limit reached' : 'Ready'}
             </span>
           ) : locked ? (
             <span className={managedChipCls}>Managed by your organization</span>

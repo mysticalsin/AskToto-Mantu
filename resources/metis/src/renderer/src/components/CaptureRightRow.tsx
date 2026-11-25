@@ -15,6 +15,7 @@ import type { PlatformPermissions } from '@shared/screen-permission'
 import { isWindows } from '../lib/keys'
 import { createRightsWatch, runRightFix } from '../lib/capture-rights-flow'
 import { runBrowserMeetingAudioTest } from '../lib/meeting-audio-test'
+import { browserMicLevelDeps, runMicLevelTest, type MicLevelTestResult } from '../lib/mic-level-test'
 import { requestSetupMic } from './OnboardingMicSetup'
 
 type Variant = 'settings' | 'onboarding'
@@ -30,17 +31,37 @@ const STATUS_COLOR: Record<CaptureRightRow['status'], string> = {
   blocked: 'bg-[var(--cl-destructive)]'
 }
 
+/** What a granted Microphone or Accessibility row still offers in Settings: a small Test (microphone only) and a link to the OS pane. */
+export interface GrantedRowActions {
+  /** Result of the last microphone test, or 'running' while its 3 seconds run. */
+  micTest: MicLevelTestResult | 'running' | null
+  onTestMic: () => void
+  onOpenSettings: (row: CaptureRightRow) => void
+}
+const MIC_TEST_TEXT: Record<MicLevelTestResult | 'running', string> = {
+  running: 'Listening for 3 seconds. Say something.',
+  heard: 'Your microphone is picking you up.',
+  silent: 'No sound came through. Check your microphone, then test again.',
+  blocked: 'The microphone could not be opened. Check it is plugged in and allowed.'
+}
+const LINK =
+  'no-drag cl-focus text-[11px] font-medium text-[color:var(--cl-primary)] hover:underline disabled:opacity-60'
+
 export function CaptureRightRowView({
   row,
   busy,
   onFix,
-  variant = 'settings'
+  variant = 'settings',
+  granted
 }: {
   row: CaptureRightRow
   busy: boolean
   onFix: (row: CaptureRightRow) => void
   variant?: Variant
+  granted?: GrantedRowActions
 }): JSX.Element {
+  const showGranted =
+    !!granted && variant === 'settings' && row.status === 'ready' && (row.kind === 'microphone' || row.kind === 'accessibility')
   return (
     <div className="flex items-start gap-2 px-2.5 py-2" data-capture-right={row.kind} data-status={row.status}>
       <span className={`mt-1.5 inline-block h-2 w-2 rounded-full ${STATUS_COLOR[row.status]}`} aria-hidden="true" />
@@ -55,6 +76,28 @@ export function CaptureRightRowView({
             {busy ? 'Working…' : row.buttonLabel}
           </button>
         )}
+        {showGranted && (
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+            {row.kind === 'microphone' && (
+              <button
+                type="button"
+                onClick={granted.onTestMic}
+                disabled={granted.micTest === 'running'}
+                className={`${BUTTON[variant]}`}
+              >
+                {granted.micTest === 'running' ? 'Testing…' : 'Test'}
+              </button>
+            )}
+            <button type="button" onClick={() => granted.onOpenSettings(row)} className={LINK}>
+              Open settings
+            </button>
+            {row.kind === 'microphone' && granted.micTest && (
+              <span role="status" className="text-[11px] leading-snug opacity-70">
+                {MIC_TEST_TEXT[granted.micTest]}
+              </span>
+            )}
+          </div>
+        )}
       </div>
     </div>
   )
@@ -64,17 +107,26 @@ export function CaptureRightsList({
   rows,
   busyKind,
   onFix,
-  variant
+  variant,
+  granted
 }: {
   rows: CaptureRightRow[]
   busyKind: CaptureRightKind | null
   onFix: (row: CaptureRightRow) => void
   variant?: Variant
+  granted?: GrantedRowActions
 }): JSX.Element {
   return (
     <div className="flex flex-col">
       {rows.map((row) => (
-        <CaptureRightRowView key={row.kind} row={row} busy={busyKind === row.kind} onFix={onFix} variant={variant} />
+        <CaptureRightRowView
+          key={row.kind}
+          row={row}
+          busy={busyKind === row.kind}
+          onFix={onFix}
+          variant={variant}
+          granted={granted}
+        />
       ))}
     </div>
   )
@@ -162,8 +214,19 @@ export function CaptureRightsPanel({
   resumeOnboarding?: boolean
 }): JSX.Element {
   const { rows, busyKind, fix } = useCaptureRights({ resumeOnboarding })
+  const [micTest, setMicTest] = useState<GrantedRowActions['micTest']>(null)
   if (!rows.length) return <div className="text-[13px] opacity-70">Checking permissions…</div>
-  return <CaptureRightsList rows={rows} busyKind={busyKind} onFix={(row) => void fix(row)} variant={variant} />
+  const granted: GrantedRowActions = {
+    micTest,
+    onTestMic: () => {
+      setMicTest('running')
+      void runMicLevelTest(browserMicLevelDeps()).then(setMicTest)
+    },
+    onOpenSettings: (row) => void window.toto.captureRightAsk(row.kind).catch(() => undefined)
+  }
+  return (
+    <CaptureRightsList rows={rows} busyKind={busyKind} onFix={(row) => void fix(row)} variant={variant} granted={granted} />
+  )
 }
 
 /** Inline, one right only: the single button where Listen or Capture found it missing. Nothing when it is fine. */

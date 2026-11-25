@@ -47,8 +47,9 @@ import {
   type PresenterState,
   type RevealReason
 } from './lifecycle/reveal'
-import { captureActiveForWindowRestart as captureActiveForWindowRestartState } from './lifecycle/window-restart'
+import { captureActiveForDownloads as captureActiveForDownloadsState, captureActiveForWindowRestart as captureActiveForWindowRestartState } from './lifecycle/window-restart'
 import { InputSessionLifecycleController } from './lifecycle/input-session-lifecycle-controller'
+import { loadDotEnv } from './dotenv'
 import { operatorVisionModel } from '@shared/operator-vision'
 import { createMainTranscriptSaveReceipts, type TranscriptSaveSideEffect } from './features/meetings/main-save-receipts'
 import { installInputMicPermissionHandlers } from './input-mic-permissions'
@@ -138,7 +139,7 @@ import {
 import { encryptionView, localKeystoreEnabled } from './secrets'
 import { createStream } from './llm'
 import { cappedNotice } from './llm/capped-notice'
-import { visionSwitchAdvice as visionAdviceText } from './vision-advice'
+import { NO_SCREEN_TEXT_MESSAGE, visionSwitchAdvice as visionAdviceText } from './vision-advice'
 import { isProxyOperatorFault, isTransient, nextBackoff, stripProxyFaultMarker } from './llm/retry'
 import { classifyExhaustion, type ExhaustionSignal } from './llm/exhaustion'
 import { isBudgetExhausted, resetHeadroom } from './llm/usage-headroom'
@@ -1176,6 +1177,7 @@ function privateViewOn(): boolean {
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
 let audioArmed = false // loopback capture only granted during an explicit user-initiated Listen
+let audioSelfTest = false // the arm is a setup self-test (a tone, nothing recorded), not a meeting
 const speechCaptureGrants = new SpeechCaptureGrantRegistry()
 let speechNavigationEpoch = 1
 const commandConfirm = createCommandConfirmRuntime({
@@ -1317,8 +1319,8 @@ function setAudioArmed(on: boolean): void {
   speechCaptureGrants.setArmed(on)
   if (audioArmed === on) return
   audioArmed = on
-  speechPackCaptureRevision += 1
-  speechPackDesktop?.refresh()
+  // A setup self-test is not a meeting: it must not pause a download or change the capture identity.
+  if (!audioSelfTest) { speechPackCaptureRevision += 1; speechPackDesktop?.refresh() }
   rebuildTrayMenu()
 }
 
@@ -1327,6 +1329,8 @@ function presenterState(): PresenterState {
   if (islandResting) return { kind: 'PARKED', layout: liveOverlayLayout() }
   return { kind: 'REVEALED' }
 }
+const captureActiveForDownloads = (): boolean => // real capture pauses optional downloads; a setup self-test does not
+  captureActiveForDownloadsState({ listeningActive, audioArmed, audioSelfTest, legacyListeningActive, cloudSttActive: cloudSttIpcOwner !== null })
 
 function captureActiveForWindowRestart(): boolean {
   return captureActiveForWindowRestartState({
@@ -1351,6 +1355,7 @@ let currentWidth = BAR_WIDTH // window width; narrows to PILL_WIDTH while collap
 let isMinimized = false
 // Hide/island rest after exclusive onboarding. Stale exclusive / 880×816 measures must not grow the park.
 let islandResting = false
+let overlayPinned = false // "Keep open": resting modes must not park the overlay while this is set (session only)
 // Settings is a full surface, not Hide 8×2 / Island peek. Cursor watch and park must not crush it.
 let settingsSurfaceOpen = false
 let overlayCursorWatchTimer: ReturnType<typeof setTimeout> | null = null
@@ -2345,22 +2350,6 @@ const updateDeps = createUpdaterDeps({
   leasePurpose: () => inputSessionAuthority.activeLease?.purpose ?? null,
   importStates: () => importJobs?.list().map((job) => job.state) ?? []
 })
-
-/** Minimal .env loader (no dep) — dev convenience; prod uses in-app key. */
-function loadDotEnv(): void {
-  for (const p of [join(process.cwd(), '.env'), join(app.getAppPath(), '.env')]) {
-    if (!existsSync(p)) continue
-    try {
-      for (const line of readFileSync(p, 'utf8').split('\n')) {
-        const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/)
-        if (m && !process.env[m[1]]) process.env[m[1]] = m[2].replace(/^["']|["']$/g, '')
-      }
-    } catch {
-      /* ignore */
-    }
-    break
-  }
-}
 
 /**
  * MQA-062: a CLI provider holds no key of ours, so a credential rejection from one means the LOCAL CLI
@@ -3391,6 +3380,7 @@ function createWindow(targetDisplay?: Electron.Display): void {
     discardActiveLiveSpeakerSession()
     setListeningActive(false)
     lastPlainAskAt = 0
+    audioSelfTest = false
     setAudioArmed(false)
     setTrayRecording(false)
     setRecordingPowerSaveBlock(false)
@@ -3899,6 +3889,7 @@ function tickOverlayCursorWatch(): void {
   // pointer is in the top-edge strip, fall through: that pointer is a hover, so
   // reveal instead of stalling on the ghost until the mouse leaves.
   if (healHideGhostSlab()) return noteOverlay('cursor-watch')
+  if (settingsSurfaceOpen && islandResting) leaveSettingsSurface() // a parked strip is never Settings: let it re-expand
   if (settingsSurfaceOpen) {
     overlayCursorWatchEnteredAt = null
     return
@@ -4060,7 +4051,8 @@ function healHideGhostSlab(): boolean {
 /** Returns true only when the window was actually parked on this call. */
 function parkOverlayAfterHideSpring(force = false): boolean {
   if (!win || win.isDestroyed() || onboardingExclusiveLive()) return false
-  if (settingsSurfaceOpen) return false
+  if (settingsSurfaceOpen || (overlayPinned && !force)) return false
+  if (force) overlayPinned = false // Hide, Esc and Close still close, and drop the pin
   // Do not refuse park because the hover latch is stuck. If the pointer is
   // still on the bar or the top-edge strip, stay. An explicit dock close is the exception: its cursor
   // remains inside the disappearing drawer until after the exit spring, so refusing to park would leave
@@ -7419,7 +7411,7 @@ function registerIpc(): void {
     assertMainWindow,
     requireAuth,
     ensureLocalModel: (modelId, authorized, validateCurrent) => ensureLocalModel(modelId, authorized, validateCurrent),
-    captureActive: captureActiveForWindowRestart,
+    captureActive: captureActiveForDownloads,
     captureIdentity: () => `capture:${speechPackCaptureRevision}`,
     localModelIdentity: getLocalModelProvisioningIdentity,
     currentModelPolicyIdentity: () => getSpeechPolicyAuthorityStatus(getSettings()).identity,
@@ -7665,6 +7657,7 @@ function registerIpc(): void {
         redact: s.redactSensitive,
         log: (message) => mainLog.warn(message)
       })
+      let screenTextEmpty = false // the on-device text reader found nothing on a frame a text-only provider was handed
       // G46: explicit snapshot and granted documents join the prompt as data; the turn's manifest is recorded (no capture).
       const sent = req.image ? screenObservation.checkSend(req.image) : null
       const prepared = contextGrants?.runtime.prepareTurn(req, manifest.entries(), {
@@ -7986,7 +7979,9 @@ function registerIpc(): void {
                       !viaOperator && def.kind !== 'cli' && requiresUserBaseUrl(provider) && !baseURL
                       ? `No endpoint URL set for ${def.label}. Open Settings → Advanced and add it.`
                       : req.mode === 'vision' && !providerVisionOk(provider)
-                        ? `${def.label} can't read screenshots. ${visionSwitchAdvice(provider)}`
+                        ? def.kind === 'cli' && screenTextEmpty
+                          ? NO_SCREEN_TEXT_MESSAGE
+                          : `${def.label} can't read screenshots. ${visionSwitchAdvice(provider)}`
                         : provider === 'dust' && !s.dustWorkspaceId
                           ? 'Add your Dust workspace ID in Settings → AI → Dust setup.'
                           : ''
@@ -8276,7 +8271,8 @@ function registerIpc(): void {
           s.outputLanguage,
           s.summaryLanguage,
           s.systemPrompt,
-          s.askCaveman
+          s.askCaveman,
+          s.codingLevel
         )
         const handle = createStream({
           providerId: provider,
@@ -8471,7 +8467,7 @@ function registerIpc(): void {
       // pinned ask is never silently substituted.
       // A screenshot ask for a primary that cannot read images is answered from the frame's on-device text instead.
       if (req.mode === 'vision' && primary !== 'local' && !providerVisionOk(primary))
-        screenGrounded = (await ocrCapture.textOnlyAsk(req, s.redactSensitive)) || screenGrounded
+        screenTextEmpty = !(await ocrCapture.textOnlyAsk(req, s.redactSensitive).then((ok) => (screenGrounded ||= ok)))
       const primaryUnavailable = isCoolingDown(primary) || (s.resilience.budgetPreempt && isBudgetExhausted(primary))
       const skipDeadPrimary = primaryUnavailable ? pickFailover([primary]) : null
 
@@ -8567,11 +8563,13 @@ function registerIpc(): void {
   })
 
   // --- Audio capture arming ---
-  ipcMain.handle(IPC.armAudio, (e, on: boolean) => {
+  ipcMain.handle(IPC.armAudio, (e, on: boolean, purpose?: unknown) => {
     assertMainWindow(e)
     if (!requireAuth()) return false
     if (!takeHotPath('arm-audio')) return false
+    if (on) audioSelfTest = purpose === 'self-test'
     setAudioArmed(!!on)
+    if (!on) audioSelfTest = false
     return true
   })
 
@@ -9047,6 +9045,7 @@ function registerIpc(): void {
     if (mode === 'settings') applySettingsSurface()
     else {
       if (settingsSurfaceOpen) leaveSettingsSurface()
+      if (mode === 'surface') islandResting = false // History or another surface took over from Settings: stay open
       setWindowMode()
     }
     noteOverlay('settings')
@@ -9066,6 +9065,7 @@ function registerIpc(): void {
     restoreBarWidth()
     noteOverlay('renderer')
   })
+  ipcMain.handle(IPC.overlayPin, (e, on: unknown) => void (assertMainWindow(e), (overlayPinned = on === true)))
   ipcMain.handle(IPC.overlayParkAfterHide, (e, force?: unknown) => {
     if (isRecentlyRetiredOverlaySender(e)) return
     assertMainWindow(e)
@@ -9203,7 +9203,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
           fixtureWavPath: join(resourcesRoot, 'speech-pack-fixtures', 'en.wav'),
           packageRuntimeContract,
           verifiedPackageContract,
-          captureActive: captureActiveForWindowRestart,
+          captureActive: captureActiveForDownloads,
           captureIdentity: () => `capture:${speechPackCaptureRevision}`,
           ipcMain,
           assertMainWindow,
@@ -9414,7 +9414,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         app.quit()
         return
       }
-      if (!app.isPackaged) loadDotEnv() // dev convenience only; never read a stray .env in production
+      if (!app.isPackaged) loadDotEnv(app.getAppPath()) // dev convenience only; never read a stray .env in production
       // Remove decrypted-transcript temp copies orphaned by a previous hard-kill after first show; the sweep
       // can touch the profile filesystem and first paint does not depend on it.
       bootWork.run('sweepStaleTempFiles', sweepStaleTempFiles)

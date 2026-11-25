@@ -421,10 +421,9 @@ const api = {
   resetAskContext: (): Promise<void> => ipcRenderer.invoke(IPC.askResetContext),
   capture: (scope?: unknown): Promise<CaptureResult> => ipcRenderer.invoke(IPC.captureScreen, scope),
   prewarmCapture: (): Promise<void> => ipcRenderer.invoke(IPC.prewarmCapture),
-  // Fast-path for a screen-ask: ask main whether it already has a fresh, on-device description of the
-  // current screen. Non-null → skip the capture and let main inject that context into a mode:'answer' ask.
+  // Fast-path for a screen-ask: main's fresh on-device description of the screen, or null to capture first.
   screenContext: (): Promise<ScreenContextResult> => ipcRenderer.invoke(IPC.screenContext),
-  armAudio: (on: boolean): Promise<boolean> => ipcRenderer.invoke(IPC.armAudio, on),
+  armAudio: (on: boolean, purpose?: 'self-test'): Promise<boolean> => ipcRenderer.invoke(IPC.armAudio, on, purpose),
   saveTranscript: (m: SaveMeeting): Promise<{ path: string }> => ipcRenderer.invoke(IPC.saveTranscript, m),
   // Periodic crash-recovery snapshot of an in-progress meeting — fire-and-forget, best-effort.
   saveDraftTranscript: (m: SaveMeeting): Promise<SaveDraftTranscriptResult> =>
@@ -648,7 +647,8 @@ const api = {
   reportWriteupSpan: (report: WriteupSpanPayload): Promise<void> => ipcRenderer.invoke(IPC.writeupSpan, report),
 
   resize: (height: number, width?: number): Promise<void> => ipcRenderer.invoke(IPC.windowResize, { height, width }),
-  windowMode: (mode: 'bar' | 'settings'): Promise<void> => ipcRenderer.invoke(IPC.windowMode, mode),
+  windowMode: (mode: 'bar' | 'settings' | 'surface'): Promise<void> => ipcRenderer.invoke(IPC.windowMode, mode),
+  setOverlayPinned: (on: boolean): Promise<void> => ipcRenderer.invoke(IPC.overlayPin, on === true),
   windowMoveBy: (dx: number, dy: number, end?: boolean) => ipcRenderer.invoke(IPC.windowMoveBy, { dx, dy, end }),
   minimize: (narrow: boolean): Promise<void> => ipcRenderer.invoke(IPC.windowMinimize, narrow),
   // Auto-hide: pin the overlay to the top-center of its current display (grows downward from the top

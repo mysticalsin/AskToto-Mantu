@@ -286,6 +286,7 @@ function nativeHover(
     `
     let islandResting = ${bar ? false : rightEdge ? rightEdge.resting : true};
     let settingsSurfaceOpen = false;
+    let overlayPinned = false;
     let isMinimized = ${bar?.minimized ?? false};
     let overlayCursorWatchHovering = false;
     let overlayCursorWatchHeldCursor = null;

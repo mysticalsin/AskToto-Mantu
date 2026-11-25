@@ -53,7 +53,7 @@ function waitForSystemAudio(stream: MediaStream): Promise<boolean> {
 export async function runLoopbackSelfTest(): Promise<MeetingAudioTestResult> {
   let sys: MediaStream | null = null
   try {
-    const armed = await window.toto.armAudio(true)
+    const armed = await window.toto.armAudio(true, 'self-test')
     if (armed === false) return { state: 'blocked', reason: 'not-armed' }
     sys = await acquireLoopback()
     return (await waitForSystemAudio(sys))
@@ -64,6 +64,6 @@ export async function runLoopbackSelfTest(): Promise<MeetingAudioTestResult> {
     return { state: 'blocked', reason: 'unavailable' }
   } finally {
     sys?.getTracks().forEach((t) => t.stop())
-    await window.toto.armAudio(false).catch(() => {})
+    await window.toto.armAudio(false, 'self-test').catch(() => {})
   }
 }

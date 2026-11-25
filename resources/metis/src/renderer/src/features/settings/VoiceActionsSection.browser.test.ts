@@ -342,14 +342,11 @@ describe('Settings › Speech › Voice actions (V06)', () => {
     expect((await inspect()).patches).toEqual([])
   })
 
-  it('"Hey Métis" is off and disabled with an honest reason while its gate is closed, even if the profile says on', async () => {
+  it('"Hey Métis" is not listed while its gate is closed, even if the profile says on', async () => {
     await mount({ settings: { voiceActions: { enabled: true, wakeWord: true } } })
-    const wake = page.getByRole('switch', { name: 'Listen for “Hey Métis”' })
-    await wake.waitFor()
-    expect(await wake.isDisabled()).toBe(true)
-    expect(await wake.getAttribute('aria-checked')).toBe('false')
-    expect(await page.locator('section').textContent()).toContain('Not available yet.')
-    await wake.click({ force: true })
+    await page.getByRole('switch', { name: 'Use voice actions' }).waitFor()
+    expect(await page.getByRole('switch', { name: 'Listen for “Hey Métis”' }).count()).toBe(0)
+    expect(await page.locator('section').textContent()).not.toContain('Not available yet.')
     expect((await inspect()).patches).toEqual([])
   })
 

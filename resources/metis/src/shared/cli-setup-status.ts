@@ -44,7 +44,7 @@ export function cliSetupChip(s: {
   error: string | null
 }): { kind: CliSetupChipKind; label: string } {
   if (s.error) return { kind: 'failed', label: s.error }
-  if (canShowConnected(s)) return { kind: 'connected', label: 'Connected' }
+  if (canShowConnected(s)) return { kind: 'connected', label: 'Ready' }
   if (s.installing) return { kind: 'installing', label: 'Installing' }
   if (s.loginOpened) return { kind: 'waiting-for-login', label: 'Waiting for login' }
   return { kind: 'idle', label: '' }

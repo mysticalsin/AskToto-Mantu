@@ -113,7 +113,7 @@ describe('cli setup status machine — Installing → Waiting for login → Conn
         loginOpened: false,
         error: null
       })
-    ).toEqual({ kind: 'connected', label: 'Connected' })
+    ).toEqual({ kind: 'connected', label: 'Ready' })
   })
 
   it('installed but signed out opens login, then waits — a click without a working binary cannot Connect', () => {

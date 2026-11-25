@@ -487,7 +487,8 @@ describe('AUDIT-10 — Shiki HTML is sanitized before dangerouslySetInnerHTML', 
   it('CodeBlock runs highlighter output through sanitizeShikiHtml', () => {
     const src = readFileSync(join(__dirname, '../renderer/src/components/CodeBlock.tsx'), 'utf8')
     expect(src).toMatch(/import \{ sanitizeShikiHtml \} from '@shared\/sanitize-html'/)
-    expect(src).toMatch(/sanitizeShikiHtml\(h\.codeToHtml/)
+    expect(src).toMatch(/safeHighlight\(\(\) => h\.codeToHtml/)
+    expect(src).toMatch(/sanitizeShikiHtml\(highlight\(\)\)/)
     expect(src).toMatch(/dangerouslySetInnerHTML/)
   })
 })
@@ -611,7 +612,7 @@ describe('AUDIT-10 extra — XSS / import / webhook', () => {
   })
 
   it('import job IPC lazily initializes the queue before use, so packaged smoke cannot race first-paint boot', () => {
-    const accessor = sliceBetween('function getImportJobs', '/** Minimal .env loader')
+    const accessor = sliceBetween('function getImportJobs', 'const updateDeps')
     expect(accessor).toMatch(/initializeImportJobs\(\)/)
     expect(accessor).toMatch(/if \(!importJobs\) throw new Error\('Audio import service is unavailable\.'\)/)
 
