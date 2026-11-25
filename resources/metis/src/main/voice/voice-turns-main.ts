@@ -44,7 +44,7 @@ export interface MainVoiceTurnsDeps {
    */
   walkthroughEnabled?(): boolean
   /** V04 and V05 render the outcome (card, pill). Nothing in main depends on it. */
-  onOutcome?(outcome: VoiceTurnOutcome): void
+  onOutcome?(outcome: VoiceTurnOutcome, turnId: string): void
 }
 
 export function createMainVoiceTurns(deps: MainVoiceTurnsDeps): NonNullable<VoiceActionsRuntimeDeps['turns']> {

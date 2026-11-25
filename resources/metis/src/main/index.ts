@@ -1535,7 +1535,7 @@ voiceActions = createVoiceActionsRuntime({
     commandControl,
     authority: inputSessionAuthority,
     window: () => win,
-    onOutcome: (outcome) => voiceActions?.notifyOutcome(outcome)
+    onOutcome: (outcome, turnId) => voiceActions?.notifyOutcome(outcome, turnId)
   })
 })
 const meetingMicCaptureAuthority = new MeetingMicCaptureAuthority({
