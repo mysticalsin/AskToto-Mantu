@@ -1263,7 +1263,8 @@ export function OnboardingExperience({
               {speechNote && <p className="fade-up m-0 text-[11px] leading-snug text-[color:var(--color-ink-3)]">{speechNote}</p>}
               {scanDone && (
                 <p className="fade-up m-0 text-center text-[11px] leading-snug text-[color:var(--color-ink-3)]">
-                  {allReady ? 'Everything’s ready. ' : ''}Métis only starts listening when you press Listen and tell the room. Nothing is captured before that.
+                  {allReady ? 'Everything’s ready. ' : ''}
+                  Métis only starts listening when you press Listen and tell the room. Nothing is captured before that.
                   <OperatorReportingCaption settings={settings} visible={scanDone} inline />
                 </p>
               )}

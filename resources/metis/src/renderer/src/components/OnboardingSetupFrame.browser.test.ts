@@ -38,7 +38,14 @@ describe('onboarding setup scene layout', () => {
                 const found = [
                   { key: 'claude-cli', label: 'Claude Code', installed: true, signedIn: true, askProvider: 'claude-cli', installHow: '' },
                   { key: 'codex-cli', label: 'Codex', installed: true, signedIn: true, askProvider: 'codex-cli', installHow: '' },
-                  { key: 'cursor-cli', label: 'Cursor agent', installed: true, signedIn: true, askProvider: null, installHow: '' }
+                  {
+                    key: 'cursor-cli',
+                    label: 'Cursor agent',
+                    installed: true,
+                    signedIn: true,
+                    askProvider: null,
+                    installHow: ''
+                  }
                 ]
                 window.toto = { aiClisDetect: async () => found, aiClisConnect: async () => ({ found, selected: 'claude-cli' }) }
                 const settings = { lastClickedCli: 'claude-cli', cliConnected: { 'claude-cli': true }, allowedProviders: null, managedKeys: [] }

@@ -23,7 +23,8 @@ export interface AiCliTool {
 
 /**
  * Preference order: Claude Code, Codex, Gemini, Cursor agent, Grok, Dust. Only the first three can answer Ask; the rest
- * are found and shown (Cursor agent's one-shot mode ignores stdin and repeats output on reconnect, so it is detect-only).
+ * are found and shown (Cursor agent's one-shot mode ignores stdin and repeats output on reconnect, so it is
+ * detect-only).
  */
 export const AI_CLI_TOOLS: readonly AiCliTool[] = [
   {

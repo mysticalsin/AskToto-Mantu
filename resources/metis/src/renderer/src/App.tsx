@@ -1,4 +1,4 @@
-import { defaultListenPreflight, isListenRightsNotice } from './lib/listen-preflight'
+import { defaultListenPreflight, isListenRightsNotice, startUnlessRightsOff } from './lib/listen-preflight'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, startTransition } from 'react'
 import { Bar } from './components/Bar'
 /** FITO-185-J: sync OnboardingV2 — exclusive Act 1 must not wait on a lazy chunk (DemoScene stays lazy inside Experience). */
@@ -2287,12 +2287,8 @@ export function App(): JSX.Element {
       ask.clear()
       return
     }
-    // Transcription is free and works without any AI provider — but the recap is an LLM call. Firing it
-    // anyway here would always dead-end in a red "No API key"-style error on the Review screen, even
-    // though the user was explicitly told during onboarding that deciding on a provider later was fine.
-    // Skip it and let Review show a neutral "connect a provider" affordance instead (recapUnavailable).
-    // Local-summary readiness (and the fallback safety net) count too — import already honored them;
-    // live stop used to skip and leave Notes empty when only Métis Local was ready.
+    // Transcription needs no AI provider but the recap does: with none, skip it and let Review show a neutral
+    // "connect a provider" affordance (recapUnavailable). Local-summary readiness and the fallback safety net count too.
     const canSummarize = !!settings?.providerReady || !!settings?.localSummaryReady || !!settings?.localFallbackReady
     const spans = writeupSpansRef.current
     const markSaved = (path: string | null): void => {
@@ -2388,7 +2384,10 @@ export function App(): JSX.Element {
     !!(operatorGateNotice || listen.error || cloudConsentFlow.request || navigationGuardRequest),
     setOperatorGateNotice
   )
-  useEffect(() => { if (listen.listening) setOperatorGateNotice((n) => (isListenRightsNotice(n) ? null : n)) }, [listen.listening]) // a start that began elsewhere clears the stale rights notice
+  // A start that began elsewhere clears the stale rights notice.
+  useEffect(() => {
+    if (listen.listening) setOperatorGateNotice((n) => (isListenRightsNotice(n) ? null : n))
+  }, [listen.listening])
   const toggleListen = useCallback(
     () =>
       runListenToggle(
@@ -2569,9 +2568,8 @@ export function App(): JSX.Element {
     () => persistAndRetireLiveMeeting(ask.cancel(), 0)
   )
 
-  // "New meeting" from the bar: save the meeting being left (startListen does that from the drain callback while a
-  // stop drains), then start fresh; the timer snapping to 0:00 is easy to miss on a misclick, so a toast confirms it.
-  const newMeeting = useCallback(() => {
+  // "New meeting" from the bar: preflight the rights, save the meeting being left, start fresh, toast to confirm.
+  const newMeeting = useCallback(() => startUnlessRightsOff(settings?.audioSource, setOperatorGateNotice, () => {
     if (!(listen.listening && stopInProgress(meetingSessionRef.current))) {
       beginOwnedMeetingExit(ask.cancel, (snapshot) => {
         void persistAndRetireLiveMeeting(snapshot)
@@ -2579,10 +2577,9 @@ export function App(): JSX.Element {
     }
     startListen(false)
     setNewMeetingToast(true)
-  }, [ask.cancel, persistAndRetireLiveMeeting, startListen, listen.listening])
+  }), [ask.cancel, persistAndRetireLiveMeeting, startListen, listen.listening, settings?.audioSource])
 
-  // Quit / Log out / quit-flush: stop a running capture, wait for its drain (capped), then one best-effort
-  // save (maxAttempts=0) so teardown never blocks on the retry loop. (Reset / New meeting use the durable path.)
+  // Quit / Log out / quit-flush: stop a running capture, wait for its drain (capped), then one best-effort save.
   const flushLiveMeeting = useCallback(async (): Promise<void> => {
     if (meetingStartRef.current <= 0) return
     const retiring = retiringMeeting(meetingStartRef.current, liveRecapTargetRef.current, listen.lines, listen.getLines)
@@ -3103,7 +3100,8 @@ export function App(): JSX.Element {
   const resumePastMeeting = useCallback(() => {
     if (newMeetingWaitRef.current) return // a start already waits for this drain and wins; the Review stays until it lands
     const pm = pastMeeting
-    setPastMeeting(null)
+    startUnlessRightsOff(settings?.audioSource, setOperatorGateNotice, () => {
+    setPastMeeting(null) // only once the start is allowed: a refused start leaves the Review on screen
     startListen(true, undefined, () => {
       copilotHistoryRef.current = [] // drop the prior session's memory before (maybe) seeding the recap
       if (pm?.recap?.trim()) {
@@ -3113,7 +3111,8 @@ export function App(): JSX.Element {
         ]
       }
     })
-  }, [pastMeeting, startListen])
+    })
+  }, [pastMeeting, startListen, settings?.audioSource])
 
   const handlersRef = useRef<(a: HotkeyAction | 'quit-flush') => void>(() => {})
   handlersRef.current = (a: HotkeyAction | 'quit-flush'): void => {

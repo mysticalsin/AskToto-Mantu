@@ -194,7 +194,7 @@ describe('the user stays in charge', () => {
 })
 
 describe('start-up auto-select never connects a new vendor without a click', () => {
-  it('a signed-in Gemini CLI is not probed, connected or selected at start-up; Claude Code and Codex still are', async () => {
+  it('start-up never probes, connects or selects Gemini CLI; Claude Code and Codex still are', async () => {
     const probed: string[] = []
     const written: Array<Partial<AutoSelectState>> = []
     const result = await autoSelectCli({

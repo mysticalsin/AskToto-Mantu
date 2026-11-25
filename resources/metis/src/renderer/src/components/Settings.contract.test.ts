@@ -283,7 +283,8 @@ describe('CLI Connect treats a weekly cap as signed-in, not disconnected', () =>
   it('the detection counts a weekly-limit verdict as signed in, and a missing tool as not installed', () => {
     const detect = readFileSync(join(__dirname, '../../../main/ai-cli-detect.ts'), 'utf8')
     expect(detect).toMatch(/verdict === 'missing'\) return \{ \.\.\.base, installed: false, signedIn: false \}/)
-    expect(detect).toMatch(/signedIn: verdict === 'unknown' \? null : true/) // live and weekly-limit both read as signed in
+    // live and weekly-limit both read as signed in
+    expect(detect).toMatch(/signedIn: verdict === 'unknown' \? null : true/)
   })
 
   it('nothing in the connect path installs a tool or opens a login; a missing tool only gets "How to install"', () => {

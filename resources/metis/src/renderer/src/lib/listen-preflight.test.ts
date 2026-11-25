@@ -1,7 +1,21 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { PlatformPermissions, ScreenDiagnosisState } from '@shared/screen-permission'
-import { isListenRightsNotice, isMeetingAudioNote, LISTEN_RIGHTS_MSG, listenPreflight } from './listen-preflight'
+import {
+  isListenRightsNotice,
+  isMeetingAudioNote,
+  LISTEN_RIGHTS_MSG,
+  listenPreflight,
+  startUnlessRightsOff
+} from './listen-preflight'
 import { runListenToggle, type StartWatchdog } from './listen-toggle'
+
+// The macOS rule is under test; a Windows runner would otherwise always start.
+vi.mock('./keys', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./keys')>()),
+  isWindows: false
+}))
 
 const perms = (state: ScreenDiagnosisState): PlatformPermissions => ({
   microphone: 'granted',
@@ -78,5 +92,44 @@ describe('the Listen toggle with a preflight', () => {
       { startListen, endReview: vi.fn(), notify: vi.fn(), watchdog: watchdog() }
     )
     expect(startListen).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('every Listen entry point goes through the rights preflight', () => {
+  const run = async (state: ScreenDiagnosisState) => {
+    const start = vi.fn()
+    const notify = vi.fn()
+    const w = globalThis as unknown as { window?: unknown }
+    const prev = w.window
+    w.window = { toto: { getPermissions: async () => perms(state) } }
+    startUnlessRightsOff('both', notify, start)
+    await new Promise((r) => setTimeout(r, 0))
+    w.window = prev
+    return { start, notify }
+  }
+
+  it('rights off: no start (so never mic-only), one rights message', async () => {
+    const { start, notify } = await run('denied')
+    expect(start).not.toHaveBeenCalled()
+    expect(notify).toHaveBeenCalledWith(LISTEN_RIGHTS_MSG)
+  })
+
+  it('rights on: the start runs, no message', async () => {
+    const { start, notify } = await run('granted')
+    expect(start).toHaveBeenCalledTimes(1)
+    expect(notify).not.toHaveBeenCalled()
+  })
+
+  it('New meeting and Resume both start through it; a refused Resume leaves the Review on screen', () => {
+    const app = readFileSync(join(__dirname, '../App.tsx'), 'utf8')
+    const newMeeting = app.slice(app.indexOf('const newMeeting = useCallback('), app.indexOf('const flushLiveMeeting'))
+    expect(newMeeting).toContain('startUnlessRightsOff(settings?.audioSource, setOperatorGateNotice')
+    expect(newMeeting.indexOf('startUnlessRightsOff')).toBeLessThan(newMeeting.indexOf('beginOwnedMeetingExit'))
+    const resume = app.slice(app.indexOf('const resumePastMeeting = useCallback('), app.indexOf('const handlersRef'))
+    expect(resume).toContain('startUnlessRightsOff(settings?.audioSource, setOperatorGateNotice')
+    expect(resume.indexOf('startUnlessRightsOff')).toBeLessThan(resume.indexOf('setPastMeeting(null)'))
+    expect(resume.indexOf('startUnlessRightsOff')).toBeLessThan(resume.indexOf('startListen('))
+    // the same notice, toast and button as the main Listen button
+    expect((app.match(/startUnlessRightsOff\(/g) ?? []).length).toBe(2)
   })
 })
