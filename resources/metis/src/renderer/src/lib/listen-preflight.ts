@@ -48,14 +48,22 @@ export function startUnlessRightsOff(
 
 export type RightsEntry = 'listen' | 'new-meeting' | 'resume'
 
+/** A refused start is remembered for ten minutes; a grant much later starts nothing nobody is waiting for. */
+export const RIGHTS_START_TTL_MS = 10 * 60_000
+export type RightsStartMemory = { current: RightsEntry | null; at?: number }
+
 /** Wraps a notifier so a refused start remembers which entry point asked (only the rights message counts). */
 export function rememberRights(
-  ref: { current: RightsEntry | null },
+  ref: RightsStartMemory,
   entry: RightsEntry,
-  notify: (message: string) => void
+  notify: (message: string) => void,
+  now: () => number = Date.now
 ): (message: string) => void {
   return (message) => {
-    if (isListenRightsNotice(message)) ref.current = entry
+    if (isListenRightsNotice(message)) {
+      ref.current = entry
+      ref.at = now()
+    }
     notify(message)
   }
 }
@@ -65,13 +73,15 @@ export function rememberRights(
  * it does not become a new meeting), once, and only when nothing is listening yet. The memory is spent either way.
  */
 export function runPendingStart(
-  ref: { current: RightsEntry | null },
+  ref: RightsStartMemory,
   handlers: Record<RightsEntry, () => void>,
-  listening: boolean
+  listening: boolean,
+  now: () => number = Date.now
 ): void {
+  const stale = ref.current !== null && ref.at !== undefined && now() - ref.at > RIGHTS_START_TTL_MS
   const entry = ref.current ?? 'listen'
   ref.current = null
-  if (!listening) handlers[entry]()
+  if (!listening && !stale) handlers[entry]()
 }
 
 /** True for the Listen notes that mean meeting audio is the problem (not the microphone). */
