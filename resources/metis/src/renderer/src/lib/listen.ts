@@ -116,6 +116,9 @@ import {
 import { cloudTrackListeners, isCloudTrackNote, withoutCloudTrackNotes } from './listen-cloud-track'
 import { loadParakeet, noteAfterCapture, resolveStartEngine, whisperFallbackGate } from './listen-engine-fallback'
 import { createOnDeviceSwitch, legacyStartRefusal } from './listen-on-device-switch'
+import { liveEngineForLanguage } from '@shared/parakeet-languages'
+import { feedParakeetWindow, withParakeetStallNote } from './listen-parakeet-window'
+import { applyTermCorrector, compileTermCorrector } from './asr-term-corrector'
 import type { AudioSource, BrokerStartInput, ListenApi } from './listen-api-types'
 export type { AudioSource, ListenApi } from './listen-api-types'
 import { feedEmptyIsEcho, trimQueue } from './listen-queue-policy'
@@ -157,6 +160,7 @@ const WINDOW_SEC = 6
 // worst case ~12 MB total) since trimQueue below can now spend a LITTLE more room protecting the newest
 // window of each speaker rather than trimming right up against the edge.
 const MAX_QUEUE = 32
+const PROBE_HOLD_MS = 4000 // how long an un-pinned Whisper window waits for the Parakeet language probe
 const PARAKEET_FEED_TIMEOUT_MS = 5000 // a single Parakeet window shouldn't take longer than this to transcribe
 const STOP_FLUSH_ACK_TIMEOUT_MS = 4000
 const NATIVE_STOP_DRAIN_NO_PROGRESS_MS = PARAKEET_FEED_TIMEOUT_MS + 1000
@@ -425,12 +429,14 @@ export function useListen(
   // arrays are referentially stable between fetches (App's `entityNames` state and `settings.asrCorrections`),
   // so identity is exactly "the list changed".
   const correctionsRef = useRef<{ re: RegExp; to: string }[]>([])
+  const termCorrectorRef = useRef(compileTermCorrector())
   const compiledCorrectionsForRef = useRef<typeof corrections>(undefined)
   if (compiledCorrectionsForRef.current !== corrections) {
     compiledCorrectionsForRef.current = corrections
     correctionsRef.current = (corrections ?? [])
       .filter((c) => c.from.trim())
       .map((c) => ({ re: new RegExp(`\\b${escapeRegExp(c.from.trim())}\\b`, 'gi'), to: c.to }))
+    termCorrectorRef.current = compileTermCorrector([...(entityNames ?? []), ...(corrections ?? []).map((c) => c.to)])
   }
   // Compiled once per entityNames-list change (not per line), same idiom as correctionsRef above.
   const entityCasingRef = useRef<ReturnType<typeof compileEntityCasingCandidates>>([])
@@ -438,6 +444,7 @@ export function useListen(
   if (compiledCasingForRef.current !== entityNames) {
     compiledCasingForRef.current = entityNames
     entityCasingRef.current = compileEntityCasingCandidates(entityNames ?? [])
+    termCorrectorRef.current = compileTermCorrector([...(entityNames ?? []), ...(corrections ?? []).map((c) => c.to)])
   }
   // Preferred mic, read through a ref so the latest choice is used on every (re)acquire.
   const micDeviceIdRef = useRef<string>('')
@@ -557,6 +564,7 @@ export function useListen(
       let corrected = options?.preserveProviderText ? text : collapseRepeatedPhrase(text)
       if (!options?.preserveProviderText) {
         for (const { re, to } of correctionsRef.current) corrected = corrected.replace(re, to)
+        corrected = applyTermCorrector(termCorrectorRef.current, corrected) // near-miss names, after user corrections
         // Entity-casing bias runs AFTER corrections so an explicit user correction always wins.
         if (entityCasingRef.current.length) corrected = applyEntityCasingCompiled(entityCasingRef.current, corrected)
       }
@@ -656,6 +664,8 @@ export function useListen(
         const found = detectLanguages(text)
         const detected = found.primary
         if (!detected) return
+        // One confident reading is enough to unblock the held opening window; the confirmed pin below still decides the session.
+        if (!probePinnedRef.current) workerRef.current?.postMessage({ type: 'pinLanguage', language: detected, tentative: true })
         // Mid-sentence switch: if the window itself is mixed, prefer the language that is NOT the pin.
         const switchTo =
           found.mixed && pinnedLangRef.current
@@ -755,51 +765,31 @@ export function useListen(
     // it sat behind a backlog.
     beginProvisional(job.speaker)
     if (engineRef.current === 'parakeet') {
-      // Parakeet runs in the MAIN process (native addon) — hand the window over IPC, get text back.
-      // Race against a timeout so a hung IPC can't stall the queue. On a real failure (reject or timeout)
-      // count it; after a few consecutive failures, switch the whole session to Whisper so windows stop
-      // being lost. An empty string is genuine silence (phantom-filtered in commitLine), never a failure.
-      const feed = window.toto.parakeetFeed(job.audio, job.speaker, job.startedAt)
-      const timeout = new Promise<string>((_, reject) =>
-        setTimeout(() => reject(new Error('parakeet feed timed out')), PARAKEET_FEED_TIMEOUT_MS)
+      // Parakeet runs in the MAIN process (native addon): hand the window over IPC, get text back. Each window
+      // is retried once; if it still fails only that window is lost and the session stays on Parakeet (the
+      // weaker Whisper path is never entered mid-session). An empty string is genuine silence (phantom-filtered
+      // in commitLine), never a failure.
+      void feedParakeetWindow(
+        () => window.toto.parakeetFeed(job.audio, job.speaker, job.startedAt),
+        PARAKEET_FEED_TIMEOUT_MS
       )
-      void Promise.race([feed, timeout])
-        .then((res) => {
+        .then((out) => {
           if (sessionEpochRef.current !== jobEpoch) return // meeting moved on — drop stale text
           clearProvisional() // settle the decode placeholder before a same-timestamp partial is committed
+          if (!out.ok) {
+            parakeetFailures.current += 1
+            console.warn(`[listen] parakeet window lost (${parakeetFailures.current}):`, (out.error as Error)?.message)
+            if (parakeetFailures.current >= PARAKEET_MAX_FAILURES) parakeetStalled()
+            return
+          }
           // Normalize both feed shapes: bare string (legacy/error paths) and {text, name?} (Speaker
           // Intelligence labels THEM windows main-side — see SPEAKER-INTELLIGENCE-PLAN §3).
+          const res = out.value
           const text = typeof res === 'string' ? res : res.text
           const speakerName = typeof res === 'string' ? undefined : res.name
-          parakeetFailures.current = 0 // success (even empty) resets the IPC-failure streak
-          if (text === '') {
-            // Echo-defense dropping operator bleed is intentional silence — never count it as an engine
-            // stall (that used to silent-downgrade a healthy Parakeet session to floor Whisper).
-            if (feedEmptyIsEcho(res)) {
-              parakeetEmptyRunRef.current = 0
-            } else {
-              // Empty but technically successful: the window passed EMIT_RMS so audio WAS flowing — the
-              // engine returning nothing every time signals a stall (wrong model path, native init failure,
-              // silent loopback bug). Fall back to Whisper after a run so windows aren't silently swallowed.
-              parakeetEmptyRunRef.current += 1
-              if (parakeetEmptyRunRef.current >= PARAKEET_EMPTY_RUN_MAX) {
-                console.warn('[listen] parakeet returning empty every window — falling back to Whisper')
-                fallBackToWhisper()
-              }
-            }
-          } else {
-            parakeetEmptyRunRef.current = 0
-            commitLine(text, job.speaker, speakerName, !!job.partial)
-          }
-        })
-        .catch((err) => {
-          if (sessionEpochRef.current !== jobEpoch) return
-          parakeetFailures.current += 1
-          console.warn(
-            `[listen] parakeet window failed (${parakeetFailures.current}/${PARAKEET_MAX_FAILURES}):`,
-            (err as Error)?.message
-          )
-          if (parakeetFailures.current >= PARAKEET_MAX_FAILURES) fallBackToWhisper()
+          parakeetFailures.current = 0
+          setState((s) => withParakeetStallNote(s, 0))
+          if (text !== '') commitLine(text, job.speaker, speakerName, !!job.partial)
         })
         .finally(() => {
           if (sessionEpochRef.current !== jobEpoch) return // a replacement session owns busy/placeholder/queue
@@ -863,16 +853,16 @@ export function useListen(
     // (postMessage's transfer list detaches job.audio.buffer synchronously; probeLanguageWindow must read it
     // first). Fire-and-forget: its own .then/.catch never touches busy/queue, so it cannot affect the pump
     // loop's timing or backpressure.
-    if (
+    const probeExpected =
       asrLanguageRef.current === 'auto' &&
       mayDispatchCompanionAsrHost({
         profile: METIS_PACKAGE_PROFILE,
         liveEngine: engineRef.current,
         languagePinned: probePinnedRef.current
       })
-    ) {
+    if (probeExpected) {
       probeWindowCountRef.current += 1
-      if (shouldProbeLanguageWindow(probeWindowCountRef.current, probePinnedRef.current)) {
+      if (shouldProbeLanguageWindow(probeWindowCountRef.current, probePinnedRef.current, !!probeSwitchRunRef.current)) {
         probeLanguageWindow(job.audio, job.speaker, job.startedAt)
       }
     }
@@ -893,12 +883,14 @@ export function useListen(
     }
     pendingWhisperEpochRef.current = jobEpoch
     pendingWhisperStartedAtRef.current = job.startedAt
-    workerRef.current.postMessage({ type: 'audio', audio: job.audio, speaker: job.speaker, partial: !!job.partial }, [
-      job.audio.buffer
-    ])
-    // fallBackToWhisper (called in the parakeet .catch above) is forward-declared below and intentionally
-    // omitted from deps: pump → fallBackToWhisper → ensureWorker → pump is a cycle, so listing it would TDZ
-    // at render. All four callbacks are stable (created once), so pump's captured reference never goes stale.
+    // Un-pinned auto decode is English, so the worker holds this window for the probe's language (see its audio handler).
+    const holdForPin = probeExpected ? PROBE_HOLD_MS : 0
+    workerRef.current.postMessage(
+      { type: 'audio', audio: job.audio, speaker: job.speaker, partial: !!job.partial, holdForPin },
+      [job.audio.buffer]
+    )
+    // fallBackToWhisper (Apple path) and parakeetStalled are forward-declared below and omitted from deps:
+    // pump → fallBackToWhisper → ensureWorker → pump is a cycle (TDZ at render). All are stable (created once).
   }, [commitLine, probeLanguageWindow, beginProvisional, clearProvisional])
 
   const ensureWorker = useCallback((): Worker => {
@@ -1095,6 +1087,14 @@ export function useListen(
       .catch(() => {})
   }, [ensureWorker, getAsrBundled])
 
+  // A run of Parakeet windows lost even after their retry. Under CLOUD_ONLY this still refuses with the honest
+  // error (never a silent local swap); otherwise the session stays on Parakeet and only shows a quiet note.
+  const parakeetStalled = useCallback((): void => {
+    const gate = whisperFallbackGate(enterpriseLiveRef.current)
+    if (!gate.ok) failAdmittedCapture(gate.error)
+    else setState((s) => withParakeetStallNote(s, parakeetFailures.current))
+  }, [])
+
   // Replace the pending 'online' retry listener on another load failure or fresh session; never stack them.
   const networkRetryCleanupRef = useRef<(() => void) | null>(null)
   const disarmNetworkRetry = useCallback((): void => {
@@ -1173,7 +1173,7 @@ export function useListen(
         })
       ) {
         probeWindowCountRef.current += 1
-        if (shouldProbeLanguageWindow(probeWindowCountRef.current, probePinnedRef.current)) {
+        if (shouldProbeLanguageWindow(probeWindowCountRef.current, probePinnedRef.current, !!probeSwitchRunRef.current)) {
           probeLanguageWindow(audio, sp, startedAt)
         }
       }
@@ -1451,7 +1451,7 @@ export function useListen(
       try {
         const configuredBroker = brokerSpeechRef.current
         const brokerMode = configuredBroker?.transport === 'broker-v1' && !cloudConsent?.onDeviceFallback
-        engine = cloudConsent?.onDeviceFallback ? 'parakeet' : engine
+        engine = liveEngineForLanguage(cloudConsent?.onDeviceFallback ? 'parakeet' : engine, language)
         if (configuredBroker?.transport === 'refused' || (brokerMode && configuredBroker.engine === 'unconfigured')) {
           setState((s) => ({ ...s, error: 'Broker speech settings are invalid or unconfigured.' }))
           return

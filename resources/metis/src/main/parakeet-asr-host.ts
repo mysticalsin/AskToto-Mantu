@@ -16,6 +16,8 @@ const AUDIBLE_RMS = 0.005
 /** Shorter chunks are not retried: too little audio for padding to change the outcome. */
 const RETRY_MIN_SAMPLES = SAMPLE_RATE * 0.3
 const RETRY_PAD_SAMPLES = Math.round(SAMPLE_RATE * 0.6)
+/** Silence appended to every window so the last word has trailing context. Head padding measured worse. */
+const TAIL_PAD_SAMPLES = Math.round(SAMPLE_RATE * 0.5)
 
 /** Decode threads: three quarters of the cores, at least 1 and at most 4, so capture and UI keep headroom. */
 export function parakeetThreadCount(cpuCount: number = cpus().length): number {
@@ -140,7 +142,9 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
         return String(rec.getResult(stream)?.text ?? '').trim()
       }
       const level = rmsOf(samples)
-      let text = await decode(samples)
+      const withTail = new Float32Array(samples.length + TAIL_PAD_SAMPLES)
+      withTail.set(samples)
+      let text = await decode(withTail)
       if (text === '' && level >= AUDIBLE_RMS && samples.length >= RETRY_MIN_SAMPLES) {
         // Audible but empty: the decoder can lose the last word at a hard edge. One padded retry, never a loop.
         const padded = new Float32Array(samples.length + RETRY_PAD_SAMPLES)
