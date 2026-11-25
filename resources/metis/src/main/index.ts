@@ -363,9 +363,8 @@ function completeLiveSpeakerReceipt(startedAt: number): void {
   const receipt = liveSpeakerReceipts.get(startedAt)
   if (!receipt || receipt.closedAt === undefined || !receipt.savedFile) return
 
-  // Delete before any fallible work: duplicate saves/stops cannot replay the capability or snapshot a
-  // replacement. snapshotSession flushes the qualified operator buffer only under the save-voiceprints opt-in,
-  // which speaker-id.ts enforces; encrypting that store remains Task 7-P3.
+  // Delete before any fallible work: duplicate saves/stops cannot replay the capability or snapshot a replacement.
+  // snapshotSession flushes the qualified operator buffer only under the save-voiceprints opt-in (speaker-id.ts).
   liveSpeakerReceipts.delete(startedAt)
   let snapshot: SpeakerEnrollmentSnapshot | null = null
   try {
@@ -376,9 +375,12 @@ function completeLiveSpeakerReceipt(startedAt: number): void {
     disposeSpeakerKey(receipt.key)
   }
 
-  void backfillSpeakerNames(receipt.savedFile, snapshot ?? undefined).catch((error) => {
-    warnSpeakerFailure('post-save speaker backfill failed', error)
-  })
+  const savedFile = receipt.savedFile
+  void backfillSpeakerNames(savedFile, snapshot ?? undefined)
+    .then((r) => r.pending && retryWhileTranscriptPending(() => backfillSpeakerNames(savedFile)))
+    .catch((error) => {
+      warnSpeakerFailure('post-save speaker backfill failed', error)
+    })
 }
 
 function closeLiveSpeakerReceipt(startedAt: number): void {
@@ -621,6 +623,7 @@ import { createSpokenRepliesWiring } from './spoken-replies-wiring'
 import { createMainInputSessionWiring } from './lifecycle/input-session-wiring'
 import { installQaCaptureSource } from './qa-capture-source'
 import { resetDustConversation, prewarmDustConversation, isDustAuthError } from './llm/dust'
+import { tellTeamsMeetingChat } from './teams-meeting-notice'
 import { getScreenSourcesWithRetry, isUsableScreenSource, screenCaptureUnavailableMessage } from './screen-capture'
 import { cropNormalizedRegion } from './features/screen-observation/crop'
 import { installScreenObservationSignals } from './features/screen-observation/lifecycle'
@@ -797,6 +800,7 @@ import { createMeetingAlert } from './calendar/meeting-alert'
 import { createRendererCrashThrottle, pruneCrashLogs } from './crash-log-prune'
 import * as importJobsSnapshotIpc from './import-jobs-snapshot-ipc'
 import { fetchTeamsTranscriptForMeeting } from './graph-transcript'
+import { retryWhileTranscriptPending } from './infra/scheduler/teams-transcript-retry'
 import {
   parakeetModelReady,
   ensureParakeetModel,
@@ -871,6 +875,7 @@ import {
 import { saveNoteWithEffects } from './note-save'
 import { EncryptedImportJobStore } from './import-job-store'
 import { createImportMeetingWriteAdapters } from './import-meeting-write-adapters'
+import { overlayAppWindow } from './windows/overlay-app-window'
 import { allowsSpeculativeLocalWork } from './import-memory-pressure'
 import { bundledFfmpegPath, startFfmpegDecode, type FfmpegDecoder } from './ffmpeg-decoder'
 import {
@@ -2856,7 +2861,7 @@ function ensureExclusiveBoundsEventGuard(w: BrowserWindow, displayId: number): v
         screen.getAllDisplays().find((candidate) => candidate.id === displayId) ?? screen.getPrimaryDisplay()
       return exclusiveOnboardingBounds(display.bounds, display.workArea)
     },
-    ownsDisplay: () => onboardingExclusiveLive() && !overlayWindowTransparent && win === w
+    ownsDisplay: () => onboardingExclusiveLive() && !overlayWindowTransparent && win === w && !w.isMinimized()
   })
   exclusiveBoundsEventGuard = { window: w, displayId, stop }
 }
@@ -2897,6 +2902,7 @@ function armExclusiveBoundsWatch(w: BrowserWindow, displayId: number): void {
       stopExclusiveBoundsWatch()
       return
     }
+    if (w.isMinimized()) return // a minimized tour is the person's choice, not a clamp to repair
     const display =
       screen.getAllDisplays().find((candidate) => candidate.id === displayId) ?? screen.getPrimaryDisplay()
     const stage = exclusiveOnboardingBounds(display.bounds, display.workArea)
@@ -3058,7 +3064,14 @@ function armCompletedOnboardingExitFallback(overlay: BrowserWindow): void {
   timer.unref?.()
 }
 
+/** Windows: an ordinary app window unless Settings keeps it on top; macOS: overlay chrome (windows/overlay-app-window). */
+function currentOverlayAppWindow(transparent = overlayWindowTransparent): ReturnType<typeof overlayAppWindow> {
+  const keepOnTop = getSettings().keepOnTop === true
+  return overlayAppWindow({ platform: process.platform, onboardingLive: onboardingExclusiveLive(), transparent, keepOnTop })
+}
+
 function applyOverlayAlwaysOnTop(w: BrowserWindow): void {
+  if (!currentOverlayAppWindow().pinnedOnTop) return void w.setAlwaysOnTop(false)
   try {
     w.setAlwaysOnTop(true, 'screen-saver')
     pinWindowOnAllWorkspaces(w)
@@ -3132,6 +3145,7 @@ function createWindow(targetDisplay?: Electron.Display): void {
     islandResting = overlayUsesHover(layout)
   }
   const chrome = overlayWindowChrome(onboardingLive)
+  const tourChrome = currentOverlayAppWindow(chrome.transparent)
   overlayWindowTransparent = chrome.transparent
   const deferFirstShow = isBootFirstShowDeferred()
   const constructStartedMs = performance.now()
@@ -3146,10 +3160,10 @@ function createWindow(targetDisplay?: Electron.Display): void {
     hasShadow: false, // panel paints its own shadow; window shadow would box the transparent area
     resizable: false,
     movable: !onboardingLive,
-    skipTaskbar: true,
+    skipTaskbar: tourChrome.skipTaskbar,
     fullscreenable: chrome.fullscreenable,
     maximizable: false,
-    minimizable: false,
+    minimizable: tourChrome.minimizable,
     roundedCorners: chrome.roundedCorners,
     // macOS default min height can be ~44. Hide park is 8×2; without this, a display
     // move reports 8×44 (Tony listwins) even after clampHeight lets 2px through.
@@ -3220,13 +3234,13 @@ function createWindow(targetDisplay?: Electron.Display): void {
     win.setContentProtection(contentProtectionOn())
     // Island/bar overlay stays out of Mission Control; exclusive Act 1 must remain findable.
     win.setHiddenInMissionControl?.(!onboardingLive)
-    // Windows: the constructor's skipTaskbar:true is not durable — Electron/Windows re-adds the taskbar
-    // button after certain show/restore/focus transitions (long-standing upstream quirk). Re-assert on
-    // every transition that can resurrect it so the overlay NEVER appears in the taskbar (Tony, 2026-07-16:
-    // an overlay in the taskbar is pointless). Tray remains the discoverable affordance.
+    // Windows: skipTaskbar is not durable (Electron/Windows re-evaluate it on show/restore/focus), so re-assert
+    // the policy on every such transition. Since 2026-11-18 the policy keeps a taskbar button (an ordinary app the
+    // owner can minimize and find); restoring a parked overlay from the taskbar reveals the bar.
     if (process.platform === 'win32') {
       const overlay = win // capture THIS instance — the module-level `win` binding is reassignable
-      const reassertSkipTaskbar = (): void => overlay.setSkipTaskbar(true)
+      const reassertSkipTaskbar = (): void => overlay.setSkipTaskbar(currentOverlayAppWindow().skipTaskbar)
+      overlay.on('restore', () => islandResting && overlay === win && reveal('activate', { focus: true }))
       overlay.on('show', reassertSkipTaskbar)
       overlay.on('restore', reassertSkipTaskbar)
       overlay.on('focus', reassertSkipTaskbar)
@@ -3370,13 +3384,10 @@ function createWindow(targetDisplay?: Electron.Display): void {
     // A dead/reloading renderer cannot receive final STT messages or issue Stop. Force-close the live
     // socket before reload so provider callbacks cannot bleed into the new renderer session.
     invalidateCloudSttOwner(selfOwner)
-    // MQA-038: recovery reloads the SAME window, so createWindow()'s crash/recovery guard above never
-    // runs and the renderer-OWNED module state survives the renderer that set it. The remounted renderer
-    // starts idle and never sends the listeningState(false) it owed us, so `listeningActive` would stay
-    // true for the rest of the session — permanently suspending the fresh-question boundary, so every
-    // later plain ask keeps the dead meeting's Dust conversation and its replayed history. The tray dot
-    // and the power-save block would likewise stay stuck on "meeting in progress" (before-quit reads
-    // them as exactly that). Reset the whole set here, mirroring the meeting-start boundary.
+    // MQA-038: recovery reloads the SAME window, so createWindow()'s crash guard never runs and renderer-OWNED module
+    // state survives. The remounted renderer never sends the listeningState(false) it owed us, so `listeningActive`
+    // stays true (suspending the fresh-question boundary: later asks keep the dead meeting's Dust conversation) and
+    // the tray dot and power-save block stay on "meeting in progress". Reset the whole set here, as at meeting start.
     resetDustConversation()
     discardActiveLiveSpeakerSession()
     setListeningActive(false)
@@ -3878,6 +3889,7 @@ function tickOverlayCursorWatch(): void {
     stopOverlayCursorWatch()
     return
   }
+  if (win.isMinimized()) return // a window the person minimized is not revealed by hovering the top edge
   // The Reader is a document the user opened (spec v3 §6): no leave-park, unhovered auto-park or dwell park
   // applies to it. It parks only on an explicit Hide, Escape, the hotkey, the tray or a window blur.
   if (!islandResting && rightEdgeSession.readerPending()) {
@@ -5438,9 +5450,8 @@ function rebuildTrayMenu(): void {
 // power-save blocker for the duration of a meeting keeps the process at normal priority regardless of
 // window visibility. Module-level id: only one meeting can be active at a time.
 let recordingPowerSaveBlockerId: number | null = null
-// FITO-185-B: hold prevent-app-suspension from beginBootWatch until endBootWatch so the 15s MQA-175
-// clear (and exclusive hidden-window first paint) is not deferred by App Nap while boot-incomplete.json
-// stays stuck. Separate id from the meeting blocker — boot ends long before a meeting starts.
+// FITO-185-B: hold prevent-app-suspension from beginBootWatch until endBootWatch so the 15s MQA-175 clear (and
+// exclusive hidden-window first paint) is not deferred by App Nap. Separate id from the meeting blocker.
 let bootPowerSaveBlockerId: number | null = null
 function setBootPowerSaveBlock(on: boolean): void {
   if (on) {
@@ -5484,12 +5495,11 @@ function setTrayRecording(on: boolean): void {
 }
 
 /**
- * Speaker Intelligence (Phases A/B) — best-effort backfill of resolved human names onto a saved
- * meeting's transcript lines, from the Microsoft Teams transcript of the SAME online meeting (when one
- * exists — see graph-transcript.ts's own doc comment for the tenant prerequisites). Runs fire-and-forget
- * right after a live meeting's normal save (IPC.saveTranscript below); recall:backfillSpeakers has no screen yet, so a
- * first attempt that finds nothing is NOT retried from Review. The Teams transcript can take a few minutes to finish
- * processing after the meeting ends, so that first attempt often legitimately finds nothing yet.
+ * Speaker Intelligence (Phases A/B): best-effort backfill of human names onto a saved meeting's transcript lines,
+ * from the Teams transcript of the SAME online meeting (tenant prerequisites: graph-transcript.ts). Runs
+ * fire-and-forget right after a live meeting's normal save (IPC.saveTranscript below). Teams finishes the transcript
+ * minutes after the meeting, so a first attempt that finds none reports `pending` and the save paths try again later
+ * (infra/scheduler/teams-transcript-retry.ts); retries carry no enrollment snapshot.
  *
  * Every failure path degrades to a quiet, non-throwing result: a missing Graph permission, a meeting with
  * no Teams transcript, no text/time overlap, or being signed out must never surface as an error to the
@@ -5498,7 +5508,7 @@ function setTrayRecording(on: boolean): void {
 async function backfillSpeakerNames(
   file: string,
   snapshot?: SpeakerEnrollmentSnapshot
-): Promise<{ ok: boolean; named?: number; error?: string }> {
+): Promise<{ ok: boolean; named?: number; error?: string; pending?: boolean }> {
   try {
     if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
     const settings = getSettings()
@@ -5510,7 +5520,8 @@ async function backfillSpeakerNames(
 
     const endedAt = read.lines.length ? read.lines[read.lines.length - 1].t : read.startedAt
     const fetched = await fetchTeamsTranscriptForMeeting({ startedAt: read.startedAt, endedAt })
-    if (!fetched) return { ok: true, named: 0 } // no Teams transcript available yet — quiet no-op
+    // No Teams transcript yet (it takes minutes after the meeting): quiet, and the save paths retry later.
+    if (!fetched) return { ok: true, named: 0, pending: true }
 
     const operatorName = authStatus().name
     const { lines, named } = applySpeakerNames(read.lines, fetched.entries, { operatorName })
@@ -5520,9 +5531,8 @@ async function backfillSpeakerNames(
     const result = await updateMeetingTranscript(settings, safeName, lines)
     if (!result.ok) return { ok: false, error: result.error }
 
-    // Enrollment is authorized only by the one-shot snapshot from this exact closed+saved live owner,
-    // and only after the renamed transcript is durable. Manual/no-token backfill may still improve text
-    // names but can never persist a voiceprint from legacy or another meeting's buffers.
+    // Enrollment needs the one-shot snapshot from this exact closed+saved live owner, and only once the renamed
+    // transcript is durable. Manual/no-token backfill may improve text names but never persists a voiceprint.
     if (snapshot && clusterNamePairs.length && speakerIdProcessingEnabled()) {
       try {
         const enrolled = getSpeakerId().enrollFromSnapshot(snapshot, clusterNamePairs)
@@ -5533,8 +5543,7 @@ async function backfillSpeakerNames(
     }
 
     auditLog('transcript.speakers_backfilled', { named })
-    // Re-run extraction now that the saved transcript names real speakers — the brain prompt already
-    // attributes commitments to "you"/"them"/a name when the speaker is clear (see shared/brain.ts).
+    // Re-run extraction now that the transcript names real speakers (shared/brain.ts attributes commitments by name).
     await enqueueIngest(join(resolveMeetingsFolder(settings), safeName), { force: true, reingest: true })
     return { ok: true, named }
   } catch (e) {
@@ -6086,6 +6095,7 @@ function registerIpc(): void {
     // unrelated save is wasteful and, on unsigned/dev builds, logs a noisy "Operation not permitted".
     // The cache is re-read from the OS after the write, so a refused login item never shows as on (HIG).
     if ('launchAtLogin' in p) applyLoginItem(next.launchAtLogin, refreshLoginItemOpenAtLoginCache)
+    if ('keepOnTop' in p && win && !win.isDestroyed()) applyOverlayAlwaysOnTop(win)
     // Shortcuts may have changed — re-register from the new settings, then rebuild the tray menu so its
     // accelerator labels reflect the new bindings instead of the ones baked in at createTray() boot time.
     registerShortcuts()
@@ -8712,12 +8722,11 @@ function registerIpc(): void {
         }
         if (!completed.has('speaker-save')) {
           assertSaveAdmission()
-          // Matched saves remain registered until their exact live owner closes; unmatched saves get the
-          // existing best-effort text-name improvement, without enrollment.
+          // Matched saves stay registered until their live owner closes; unmatched saves get the text-name pass only.
           const matched = recordLiveSpeakerSave(m.startedAt, savedTranscriptPath)
           if (!matched) {
             const speakerBackfill = backfillSpeakerNames(savedTranscriptPath)
-              .then(() => undefined)
+              .then((r) => void (r.pending && retryWhileTranscriptPending(() => backfillSpeakerNames(savedTranscriptPath))))
               .catch((error) => {
                 warnSpeakerFailure('post-save text backfill failed', error)
               })
@@ -8973,13 +8982,12 @@ function registerIpc(): void {
         if (speakerIdProcessingEnabled()) {
           speakerIdInstance?.resetSession()
         }
-        // A new meeting starting is the one clean boundary for Dust conversation continuity — everything
-        // from here until the NEXT meeting starts shares one conversation (see resetDustConversation).
+        // A new meeting is the one clean boundary for Dust conversation continuity (see resetDustConversation).
         resetDustConversation()
-        // Pre-create the new meeting's conversation in the background (fire-and-forget) so the FIRST
-        // quick action / ask of the meeting doesn't pay the createConversation round trip. Keyed to the
-        // base agent — the interactive speed pin in attempt() routes all mid-meeting asks there.
+        // Pre-create the new meeting's conversation in the background so the FIRST quick action / ask of the
+        // meeting skips the createConversation round trip. Keyed to the base agent (attempt()'s speed pin).
         const s = getSettings()
+        void tellTeamsMeetingChat(s.teamsChatNotice) // Opt-in, default off: posts as the user only when the setting is on.
         const dustKey = getApiKey('dust')
         const baseAgent = (s.providerModels['dust'] || '').trim()
         if (dustKey && s.dustWorkspaceId && baseAgent) {
@@ -9520,23 +9528,15 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       // throws (transparent / always-on-top windows can fail on some GPU/compositor configs), the user still
       // keeps a Show/Quit path instead of a hidden, unkillable process — the dock is already hidden and the
       // taskbar is skipped.
-      // Eagerly refresh the Dust CLI session at launch (Tony: "always stay connected") rather than waiting
-      // for a request to 401 first. Reading the Dust CLI's keychain item from Métis — a different binary
-      // than the `dust`/keytar process that created it — does trigger a one-time macOS "allow access" prompt;
-      // on a real (signed or at least stable) install macOS remembers "Always Allow" for that app identity, so
-      // this costs one prompt ever, not one per restart. Only bothers if Dust was connected before; best-effort
-      // and fully silent on failure — the existing lazy on-401 refresh (refreshDustAuth above) still covers it
-      // if this doesn't run or doesn't succeed.
-      // Skip the eager refresh while the imported token is still fresh (<45 min of its ~1h life): the
-      // keychain read behind refreshDustCliSession can cost a macOS keychain password prompt on builds
-      // whose code identity churns (unsigned dev builds), and a fresh token has nothing to gain from it.
-      // The lazy on-401 refresh (refreshDustAuth above) still self-heals expiry invisibly either way.
-      // MQA-051/MQA-054: that freshness window is the ONLY thing this needs to be gated on. The keep-warm
-      // used to be darwin-only, back when the whole Dust CLI path was — but the prompt cost it was avoiding
-      // does not exist off macOS (dust-secret-store.ts: reading the current user's own credential never
-      // prompts on Windows/Linux) and dustcli.ts already routes the Windows `dust.cmd` shim. Gated to darwin
-      // it left Windows with no proactive re-mint at all, so the ~1h token lapsed and the hookless background
-      // paths (brain ingest, which passes no refreshDustAuth) dead-ended on a 401.
+      // Eagerly refresh the Dust CLI session at launch (Tony: "always stay connected") rather than waiting for a
+      // request to 401 first. Only if Dust was connected before; best-effort and silent on failure (the lazy on-401
+      // refresh, refreshDustAuth above, still covers it). Reading the CLI's keychain item can cost a one-time macOS
+      // "allow access" prompt (remembered as "Always Allow" on a stable install) and a password prompt on builds whose
+      // code identity churns, so it is skipped while the imported token is fresh (<45 min of its ~1h life).
+      // MQA-051/MQA-054: that freshness window is the ONLY gate. The keep-warm was once darwin-only, but the prompt
+      // cost does not exist off macOS (dust-secret-store.ts: the current user's own credential never prompts) and
+      // dustcli.ts routes the Windows `dust.cmd` shim; darwin-only left Windows with no proactive re-mint, so the ~1h
+      // token lapsed and hookless background paths (brain ingest) dead-ended on a 401.
       const DUST_TOKEN_FRESH_MS = 45 * 60 * 1000
       const refreshAndPersistDust = (at: string): void => {
         if (!hasApiKey('dust')) return

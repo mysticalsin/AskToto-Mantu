@@ -369,6 +369,7 @@ function actualListeningStateHandler(api: SessionApi): (...args: any[]) => Promi
     parakeetRelease: api.lifecycle.parakeetRelease,
     releaseSpeakerEmbedding: api.lifecycle.releaseSpeakerEmbedding,
     resetDustConversation: vi.fn(),
+    tellTeamsMeetingChat: vi.fn(),
     getSettings: () => ({ providerModels: {}, dustWorkspaceId: '', dustBaseUrl: '' }),
     getApiKey: () => '',
     prewarmDustConversation: vi.fn(),

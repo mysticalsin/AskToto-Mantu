@@ -127,6 +127,8 @@ if (!managedNodeSpec?.nodeRelPath) throw new Error(`No reviewed managed Node ent
 const requiredResources = [
   ['ffmpeg/manifest.json', 'FFmpeg manifest'],
   ['ffmpeg/LICENSE.LGPL-2.1.txt', 'FFmpeg license'],
+  ['ffmpeg/LICENSE.LGPL-3.0.txt', 'FFmpeg Windows build license (LGPL-3.0)'],
+  ['ffmpeg/LICENSE.GPL-3.0.txt', 'FFmpeg Windows build license (GPL-3.0 text the LGPL-3.0 supplements)'],
   [`ffmpeg/${archFolder}/${platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`, 'target FFmpeg decoder'],
   [`managed-node/${managedNodeFolder}/${managedNodeSpec.nodeRelPath}`, 'target managed Node runtime'],
   ['intelligence/index.html', 'Mantu Intelligence entry'],

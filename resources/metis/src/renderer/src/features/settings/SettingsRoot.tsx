@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { confirmAction, type NavigationGuardService } from '../../lib/navigation-guard'
+import { isWindows } from '../../lib/keys'
 import { PersonalizeModes } from './PersonalizeModes'
 import { IntelligenceTab } from './IntelligenceTab'
 import { OperatorLicenseCard } from './OperatorLicenseCard'
@@ -423,6 +424,16 @@ export function Settings({
                           onChange={(id) => reportedPatch({ overlayOrbStyle: id })}
                         />
                       </>
+                    ) : null}
+                    {isWindows ? (
+                      <ToggleRow
+                        label="Keep Métis above other windows"
+                        desc="On: Métis floats over every app, like a copilot during calls. Off: an ordinary window you can minimize from the taskbar."
+                        on={settings.keepOnTop === true}
+                        onChange={(v) => reportedPatch({ keepOnTop: v })}
+                        disabled={settings.managedKeys.includes('keepOnTop')}
+                        icon={Sparkles}
+                      />
                     ) : null}
                   </div>
                 </Section>

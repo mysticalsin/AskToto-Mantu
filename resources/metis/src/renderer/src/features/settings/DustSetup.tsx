@@ -31,7 +31,8 @@ import {
   DUST_OAUTH_IDLE,
   type DustOAuthState,
   useDustLiveSessionCheck,
-  useDustOAuthPolling
+  useDustOAuthPolling,
+  useAutoPickDustWorkspace
 } from './dust-setup-effects'
 import { AgentPicker } from './AgentPicker'
 import { PROFILE_CREDENTIAL_STORE, isProfileUnlockError } from './credential-store'
@@ -96,8 +97,7 @@ export function DustSetup({
   const linkId = useId()
   const wsId = useId()
   const thinkSel = useId()
-  // The manual API-key path is collapsed by default so the one-click "Set up Dust automatically" button
-  // is the obvious choice; users who already hold an admin key expand it.
+  // The manual API-key path is collapsed by default: "Set up Dust automatically" is the obvious choice.
   const [showKeyPath, setShowKeyPath] = useState(false)
 
   const isEu = /eu\.dust\.tt/i.test(settings.dustBaseUrl)
@@ -202,7 +202,6 @@ export function DustSetup({
     if (!stale(run)) setOauth(next)
   }
 
-  // Poll at the server-given cadence while waiting for the user to finish the browser step (RFC 8628).
   useDustOAuthPolling(oauth, setOauth)
 
   // Step 3: the user picked a workspace — finish the login and load its agents.
@@ -229,6 +228,7 @@ export function DustSetup({
     if (stale(run)) return
     if (!verdict.ok) setOauth({ ...oauthIdle, phase: 'error', error: verdict.message })
   }
+  useAutoPickDustWorkspace(oauth, settings.dustWorkspaceId, pickDustWorkspace)
 
   // Save a Dust API key (manual alternative to the CLI). Dust keeps its own key, independent of the
   // raw-provider key field — so Dust stays self-contained whatever the active provider is.

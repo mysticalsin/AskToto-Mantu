@@ -106,6 +106,8 @@ function nativeHover(
   const win = {
     isDestroyed: () => false,
     isVisible: () => true,
+    // Windows app mode (2026-11-18): the cursor watch stands down while the window is minimized.
+    isMinimized: () => false,
     getBounds: () => bounds,
     setBounds: (next: Rect) => {
       bounds = { ...next }
