@@ -32,6 +32,31 @@ export function orbClockSeconds(nowMs: number, rate: number, reducedMotion: bool
   return (nowMs / 1000) * rate * orbMotionScale(reducedMotion)
 }
 
+/**
+ * The Circle's live clock. It starts on the same pose as the first frame (`orbClockSeconds` at mount), then
+ * accumulates: a live reduced-motion toggle changes only the rate from that instant and carries the phase over,
+ * so the motion never jumps.
+ */
+export function createOrbClock(
+  rate: number,
+  reducedMotion: boolean,
+  nowMs: number
+): { seconds(nowMs: number): number; setReduced(reducedMotion: boolean, nowMs: number): void } {
+  let reduced = reducedMotion
+  let anchorMs = nowMs
+  let anchorSeconds = orbClockSeconds(nowMs, rate, reduced)
+  const seconds = (at: number): number => anchorSeconds + ((at - anchorMs) / 1000) * rate * orbMotionScale(reduced)
+  return {
+    seconds,
+    setReduced(next, at) {
+      if (next === reduced) return
+      anchorSeconds = seconds(at)
+      anchorMs = at
+      reduced = next
+    }
+  }
+}
+
 /** Whether an orb may run its frame loop. */
 export function orbLoopRuns(input: { animate: boolean; hidden: boolean; onScreen: boolean }): boolean {
   return input.animate && !input.hidden && input.onScreen
@@ -137,6 +162,39 @@ export function createOrbLoopController(
     sync,
     dispose() {
       disposed = true
+      unsubscribe()
+    }
+  }
+}
+
+/**
+ * One-off repaints (mount, state change, pixel-ratio change, reduced-motion toggle) that must not paint behind a
+ * hidden overlay. While `isHidden()` a request only marks a frame pending; it paints once when the overlay is shown
+ * again (main's signal), or on `flush()` once visible (the document's own visibilitychange).
+ */
+export function createDeferredPaint(
+  paint: () => void,
+  isHidden: () => boolean,
+  bridge?: OverlayVisibilityBridge
+): { request(): void; flush(): void; dispose(): void } {
+  let pending = false
+  let disposed = false
+  const flush = (): void => {
+    if (disposed || !pending || isHidden()) return
+    pending = false
+    paint()
+  }
+  const unsubscribe = subscribeOverlayHidden(flush, bridge ?? defaultOverlayBridge())
+  return {
+    request() {
+      if (disposed) return
+      pending = true
+      flush()
+    },
+    flush,
+    dispose() {
+      disposed = true
+      pending = false
       unsubscribe()
     }
   }
