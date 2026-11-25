@@ -28,7 +28,7 @@ describe('ListenRightsFix', () => {
     expect(toast).toContain('onListenRightsReady?.()')
     expect(toast).toMatch(/isOnDeviceWaitNotice\(message\) \|\| rights/)
     const app = read('../App.tsx')
-    // The grant runs the refused entry point, and only when nothing is listening (a toggle on a live meeting would END it).
+    // The grant runs the refused entry point, and only when nothing is listening (a toggle would END a live one).
     expect(app).toContain('rightsStart.runPending(')
     expect(app).toContain('listen.listening')
     expect(app).toMatch(

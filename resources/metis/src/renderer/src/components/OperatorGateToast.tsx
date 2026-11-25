@@ -1,10 +1,30 @@
 import { useEffect, useRef } from 'react'
-import { ShieldAlert } from 'lucide-react'
+import { ShieldAlert, X } from 'lucide-react'
 import { isOnDeviceWaitNotice } from '../lib/on-device-speech-wait'
 import { isListenRightsNotice } from '../lib/listen-preflight'
 import { ListenRightsFix } from './ListenRightsFix'
 
 const AUTO_DISMISS_MS = 4200
+
+/**
+ * The rights toast waits for a grant, so the person must be able to withdraw it (that also forgets the start it
+ * held).
+ */
+export function RightsToastClose({ onDismiss }: { onDismiss: () => void }): JSX.Element {
+  return (
+    <button
+      type="button"
+      aria-label="Close"
+      onClick={onDismiss}
+      className={
+        "no-drag focus-ring shrink-0 rounded-full p-1 text-[color:var(--color-ink-3)] " +
+        "hover:text-[color:var(--color-ink)]"
+      }
+    >
+      <X size={13} aria-hidden="true" />
+    </button>
+  )
+}
 
 export interface OperatorGateToastProps {
   message: string | null
@@ -48,6 +68,7 @@ export function OperatorGateToast({ message, onDismiss, onListenRightsReady }: O
             />
           )}
         </div>
+        {rights && <RightsToastClose onDismiss={onDismiss} />}
       </div>
     </div>
   )

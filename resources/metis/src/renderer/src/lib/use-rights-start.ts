@@ -4,7 +4,8 @@ import {
   rememberRights,
   runPendingStart,
   startUnlessRightsOff,
-  type RightsEntry
+  type RightsEntry,
+  type RightsStartMemory
 } from './listen-preflight'
 
 /**
@@ -12,13 +13,14 @@ import {
  * The memory is dropped as soon as the rights notice is dismissed or replaced by another message.
  */
 export function useRightsStart(notice: string | null, setNotice: (message: string | null) => void) {
-  const ref = useRef<RightsEntry | null>(null)
+  const ref = useRef<RightsStartMemory>({ current: null })
   useEffect(() => {
-    if (!isListenRightsNotice(notice)) ref.current = null
+    if (!isListenRightsNotice(notice)) ref.current.current = null
   }, [notice])
-  const refuseTo = useCallback((entry: RightsEntry) => rememberRights(ref, entry, setNotice), [setNotice])
+  const refuseTo = useCallback((entry: RightsEntry) => rememberRights(ref.current, entry, setNotice), [setNotice])
   const runPending = useCallback(
-    (handlers: Record<RightsEntry, () => void>, listening: boolean) => runPendingStart(ref, handlers, listening),
+    (handlers: Record<RightsEntry, () => void>, listening: boolean) =>
+      runPendingStart(ref.current, handlers, listening),
     []
   )
   /** Start through the rights preflight; a refusal posts the rights notice and remembers `entry`. */

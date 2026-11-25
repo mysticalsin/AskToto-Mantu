@@ -5,6 +5,7 @@ import {
   isMeetingAudioNote,
   LISTEN_RIGHTS_MSG,
   listenPreflight,
+  RIGHTS_START_TTL_MS,
   rememberRights,
   runPendingStart,
   startUnlessRightsOff,
@@ -156,7 +157,8 @@ describe('the refused entry point resumes when meeting audio turns Ready', () =>
       }
       expect(ref.current).toBeNull() // spent
       runPendingStart(ref, h, false)
-      expect(h.listen).toHaveBeenCalledTimes(entry === 'listen' ? 2 : 1) // no memory: the plain Listen button, as before
+      // no memory left: the plain Listen button, as before
+      expect(h.listen).toHaveBeenCalledTimes(entry === 'listen' ? 2 : 1)
     }
   })
 
@@ -177,5 +179,20 @@ describe('the refused entry point resumes when meeting audio turns Ready', () =>
     runPendingStart(ref, h, false)
     expect(h['new-meeting']).toHaveBeenCalledTimes(1)
     expect(h.resume).not.toHaveBeenCalled()
+  })
+
+  it('a remembered start expires after ten minutes: a late grant starts nothing', () => {
+    const ref: { current: RightsEntry | null; at?: number } = { current: null }
+    const t0 = 1_000_000
+    rememberRights(ref, 'resume', vi.fn(), () => t0)(LISTEN_RIGHTS_MSG)
+    const fresh = handlers()
+    runPendingStart(ref, fresh, false, () => t0 + RIGHTS_START_TTL_MS - 1)
+    expect(fresh.resume).toHaveBeenCalledTimes(1)
+    rememberRights(ref, 'resume', vi.fn(), () => t0)(LISTEN_RIGHTS_MSG)
+    const stale = handlers()
+    runPendingStart(ref, stale, false, () => t0 + RIGHTS_START_TTL_MS + 1)
+    expect(stale.resume).not.toHaveBeenCalled()
+    expect(stale.listen).not.toHaveBeenCalled()
+    expect(ref.current).toBeNull()
   })
 })
