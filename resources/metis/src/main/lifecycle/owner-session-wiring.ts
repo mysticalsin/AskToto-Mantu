@@ -312,6 +312,7 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     authorizeSender,
     requireAuth: () => requireAuth(),
     providerDeps: deps.translationProviderDeps,
+    customMcp: { registry: customMcp.registry, service: customMcp.service },
     host: { app, ownerSession },
     coachingAllowed: () => {
       const published = getPublishedSettingsObservation()

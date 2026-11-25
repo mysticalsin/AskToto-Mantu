@@ -11,13 +11,15 @@ export function LiveCoachStrip({
   state,
   aiReady,
   onDone,
-  onNotUseful
+  onNotUseful,
+  onAction
 }: {
   state: CoachState
   /** Main's answer on whether any AI could run the model check. Null or absent means not asked yet. */
   aiReady?: boolean | null
   onDone(): void
   onNotUseful(): void
+  onAction?(): void
 }): JSX.Element {
   const [open, setOpen] = useState(false)
   const panelId = useId()
@@ -63,6 +65,7 @@ export function LiveCoachStrip({
             status={false}
             onDone={onDone}
             onNotUseful={onNotUseful}
+            {...(onAction ? { onAction } : {})}
           />
         </div>
       )}

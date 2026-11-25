@@ -14,7 +14,8 @@ export function LiveCoachPanel({
   aiReady,
   status = true,
   onDone,
-  onNotUseful
+  onNotUseful,
+  onAction
 }: {
   variant: 'dock'
   /** The state lines (no AI, microphone only) show here. The top strip shows them itself and turns this off. */
@@ -24,6 +25,7 @@ export function LiveCoachPanel({
   state: CoachState
   onDone(): void
   onNotUseful(): void
+  onAction?(): void
 }): JSX.Element {
   const cue = visibleCue(state)
   const question = nextQuestion(state)
@@ -35,7 +37,7 @@ export function LiveCoachPanel({
   const copy = LIVE_COACH_COPY
   return (
     <div data-live-coach-panel className="no-drag flex flex-col gap-3 rounded-[14px] px-4 py-3.5">
-      {cue && <CueCard key={cue.id} cue={cue} onDone={onDone} onNotUseful={onNotUseful} />}
+      {cue && <CueCard key={cue.id} cue={cue} onDone={onDone} onNotUseful={onNotUseful} {...(onAction ? { onAction } : {})} />}
       {listening && <p className="text-[12px] text-[color:var(--color-ink-2)]">{copy.idle}</p>}
       {!cue && !question && followUps === 0 && !listening && (
         <p className="text-[12px] text-[color:var(--color-ink-2)]">{copy.waiting}</p>

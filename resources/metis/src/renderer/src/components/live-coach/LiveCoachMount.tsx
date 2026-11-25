@@ -109,7 +109,13 @@ export function LiveCoachMount({
     >
       {statusRow(state.status, coach)}
       {placement === 'top' ? (
-        <LiveCoachStrip state={state} aiReady={coach.aiReady} onDone={coach.done} onNotUseful={coach.notUseful} />
+        <LiveCoachStrip
+          state={state}
+          aiReady={coach.aiReady}
+          onDone={coach.done}
+          onNotUseful={coach.notUseful}
+          {...(coach.confirmAction ? { onAction: coach.confirmAction } : {})}
+        />
       ) : (
         <LiveCoachPanel
           variant="dock"
@@ -117,6 +123,7 @@ export function LiveCoachMount({
           aiReady={coach.aiReady}
           onDone={coach.done}
           onNotUseful={coach.notUseful}
+          {...(coach.confirmAction ? { onAction: coach.confirmAction } : {})}
         />
       )}
       {privacyRow(contentProtection, onOpenPrivacySettings)}

@@ -24,6 +24,8 @@ import { speechLines } from '@shared/live-coach/pace'
 import { CHECKLIST_ITEMS, INTENSITY } from '@shared/live-coach/types'
 import type { TranscriptLine } from '@shared/transcript-line'
 import type { CaptureDegraded } from '../listen-capture-state'
+import { type CoachSourceFeed, createCoachSourceFeed } from './coach-source-feed'
+import { confirmCueAction } from './cue-action'
 import { harnessInput, useCoachHarness } from './use-coach-harness'
 import { recognizerFailed, transcriptHealth } from './transcript-health'
 
@@ -77,6 +79,11 @@ export interface LiveCoachApi {
   enabled?: boolean
   /** Main's answer on whether any AI could run the model check. Null until it has answered. */
   aiReady?: boolean | null
+  /**
+   * The person's click on the visible cue's suggested action. It hands the proposal to the confirm-gated push, which asks
+   * again in main before anything is written. Nothing else ever sends one.
+   */
+  confirmAction?(): void
 }
 
 export interface LiveCoachInput {
@@ -169,6 +176,12 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
   /** Main's answer on whether any AI could run the model check. Null until it has answered for this meeting. */
   const [aiReady, setAiReady] = useState<boolean | null>(null)
   const aiReadyRef = useRef<boolean | null>(null)
+  /** Cues from the connections the person allowed: made once, held, and fed to the engine as candidates. */
+  const sourceFeed = useRef<CoachSourceFeed | null>(null)
+  sourceFeed.current ??= createCoachSourceFeed({
+    sourcesList: async () => (await window.toto?.liveCoach?.sourcesList?.()) ?? [],
+    sourcesQuery: async (request) => (await window.toto?.liveCoach?.sourcesQuery?.(request)) ?? []
+  })
 
   const publish = useCallback((next: CoachState): void => {
     const changed = shown(next) !== shown(current.current)
@@ -294,6 +307,7 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
       plannedEndMs: cur.plannedEndMs ?? null,
       intensity,
       enabled: coachEnabled(cur.settings, cur.orgCoachingOff),
+      sourceCues: sourceFeed.current?.cues(now) ?? [],
       quiet: quiet.current,
       userPaused: paused.current,
       // A microphone-only source has no far side to hear, whatever the capture reports.
@@ -330,6 +344,15 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
           next = markContextTaken(next, contextKeysOf(next.brief))
         }
       }
+    }
+    if (next.status === 'on') {
+      sourceFeed.current?.tick({
+        meetingStartedAt: meetingStart.current,
+        company: next.brief?.company ?? null,
+        captures: next.captures,
+        lines: cur.lines,
+        now
+      })
     }
     publish(next)
     check(now)
@@ -376,6 +399,7 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
     paused.current = false
     contextAt.current = Number.NEGATIVE_INFINITY
     contextOffered.current.clear()
+    sourceFeed.current?.reset()
     aiReadyRef.current = null
     setAiReady(null)
     setUserPaused(false)
@@ -488,6 +512,13 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
     [publish]
   )
   const done = useCallback((): void => feedback('done'), [feedback])
+  const confirmAction = useCallback((): void => {
+    const cue = current.current.arbiter.visible
+    if (!cue?.action) return
+    void confirmCueAction(cue, (payload) => window.toto.mcpPush(payload)).then((sent) => {
+      if (sent) feedback('done')
+    })
+  }, [feedback])
   const notUseful = useCallback((): void => feedback('not-useful'), [feedback])
   const togglePause = useCallback((): void => {
     paused.current = !paused.current
@@ -519,8 +550,21 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
       answerConsent,
       harness: harnessOn,
       enabled,
-      aiReady
+      aiReady,
+      confirmAction
     }),
-    [exposed, done, notUseful, togglePause, userPaused, consentNeeded, answerConsent, harnessOn, enabled, aiReady]
+    [
+      exposed,
+      done,
+      notUseful,
+      togglePause,
+      userPaused,
+      consentNeeded,
+      answerConsent,
+      harnessOn,
+      enabled,
+      aiReady,
+      confirmAction
+    ]
   )
 }

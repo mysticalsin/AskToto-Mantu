@@ -1,4 +1,4 @@
-import { Check, X } from 'lucide-react'
+import { Check, Plus, X } from 'lucide-react'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import { CUE_TTL_MS, type CoachCue } from '@shared/live-coach/types'
 
@@ -20,12 +20,16 @@ function runHairline(el: HTMLDivElement | null): void {
 export function CueCard({
   cue,
   onDone,
-  onNotUseful
+  onNotUseful,
+  onAction
 }: {
   cue: CoachCue
   onDone(): void
   onNotUseful(): void
+  /** A suggested action's confirm button. Only a click sends it; Enter never does. Without it the cue has no button for it. */
+  onAction?(): void
 }): JSX.Element {
+  const action = cue.action
   return (
     <div
       role="status"
@@ -37,7 +41,7 @@ export function CueCard({
           e.preventDefault()
           e.stopPropagation()
           onNotUseful()
-        } else if (e.key === 'Enter' && e.target === e.currentTarget) {
+        } else if (e.key === 'Enter' && e.target === e.currentTarget && !action) {
           e.preventDefault()
           onDone()
         }
@@ -49,16 +53,34 @@ export function CueCard({
       </span>
       <p className="font-serif text-[16px] italic leading-snug text-[color:var(--color-ink)]">{`“${cue.say}”`}</p>
       <p className="text-[12px] leading-snug text-[color:var(--color-ink-2)]">{cue.why}</p>
+      {action && (
+        <p className="text-[13px] leading-snug text-[color:var(--color-ink)]" data-cue-action-preview>
+          {action.preview}
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          aria-keyshortcuts="Enter"
-          onClick={onDone}
-          className={`${BUTTON} bg-[var(--cl-primary)] text-white hover:opacity-90`}
-        >
-          <Check size={15} aria-hidden="true" />
-          {LIVE_COACH_COPY.buttons.done}
-        </button>
+        {action ? (
+          onAction && (
+            <button
+              type="button"
+              onClick={onAction}
+              className={`${BUTTON} bg-[var(--cl-primary)] text-white hover:opacity-90`}
+            >
+              <Plus size={15} aria-hidden="true" />
+              {LIVE_COACH_COPY.sources.actionButton.replace('{label}', () => action.connectionLabel)}
+            </button>
+          )
+        ) : (
+          <button
+            type="button"
+            aria-keyshortcuts="Enter"
+            onClick={onDone}
+            className={`${BUTTON} bg-[var(--cl-primary)] text-white hover:opacity-90`}
+          >
+            <Check size={15} aria-hidden="true" />
+            {LIVE_COACH_COPY.buttons.done}
+          </button>
+        )}
         <button
           type="button"
           aria-keyshortcuts="Escape"
