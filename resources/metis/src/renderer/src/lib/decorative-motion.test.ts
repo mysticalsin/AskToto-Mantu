@@ -109,11 +109,11 @@ describe('decorative loops are gated in the idle chrome', () => {
   const jarvis = readFileSync(join(__dirname, './jarvis-orb.ts'), 'utf8')
   const css = readAppCss()
 
-  it('the resting canvas loop and the Jarvis idle loop both honor the gate', () => {
-    expect(brand).toMatch(/decorativeLoopRuns/)
-    expect(brand).toMatch(/subscribeDecorativeMotion/)
-    expect(jarvis).toMatch(/decorativeLoopRuns/)
-    expect(jarvis).toMatch(/subscribeDecorativeMotion/)
+  it('orbs are not decorative chrome: neither the Circle nor the Jarvis loop reads the gate (round-7 freeze)', () => {
+    expect(brand).not.toMatch(/decorativeLoopRuns/)
+    expect(brand).not.toMatch(/subscribeDecorativeMotion/)
+    expect(jarvis).not.toMatch(/decorativeLoopRuns/)
+    expect(jarvis).not.toMatch(/subscribeDecorativeMotion/)
   })
 
   it('the stealth breathe does not ask for frames while the gate class is set', () => {
