@@ -8,7 +8,9 @@ export interface PurgeDeps {
   wipeCache(): void
 }
 
-const idOf = (a: AccountInfo): string => a.homeAccountId || a.username
+const sameAccount = (a: AccountInfo, b: AccountInfo): boolean =>
+  (!!a.homeAccountId && a.homeAccountId === b.homeAccountId) ||
+  (a.username || '').toLowerCase() === (b.username || '').toLowerCase()
 
 /**
  * Drops an account that never passed the tenant and domain checks. With no validated session the whole cache goes
@@ -29,6 +31,8 @@ export async function purgeUnvalidated(
   if (!deps.hasSession()) return wipe()
   if (!account) return // no account to name, and a validated session shares the cache
   try {
+    // MSAL matches an account's keys by its homeAccountId: without one it would match the whole cache.
+    if (!account.homeAccountId) throw new Error('account has no homeAccountId')
     await pca.getTokenCache().removeAccount(account)
   } catch {
     wipe()
@@ -43,7 +47,9 @@ export async function removeOtherAccounts(pca: PublicClientApplication, keep: Ac
   if (!keep) return
   try {
     const cache = pca.getTokenCache()
-    for (const a of await cache.getAllAccounts()) if (idOf(a) !== idOf(keep)) await cache.removeAccount(a)
+    for (const a of await cache.getAllAccounts()) {
+      if (!sameAccount(a, keep) && a.homeAccountId) await cache.removeAccount(a)
+    }
   } catch {
     /* best-effort */
   }

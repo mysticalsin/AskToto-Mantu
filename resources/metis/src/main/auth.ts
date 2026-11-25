@@ -726,7 +726,7 @@ export async function signIn(): Promise<SignInResult> {
     const pca = await makePca(cfg)
     // The browser flow, as in Novance Desktop: auth-interactive.ts (timeout and the wall's Cancel included).
     const result = await interactiveSignIn(pca, SIGN_IN_SCOPES, (url) => shell.openExternal(url), undefined, {
-      isValidatedAccount: (username) => !!session && username.toLowerCase() === session.email.toLowerCase(),
+      isValidatedAccount: (username) => purgeDeps.hasSession() && username.toLowerCase() === session?.email.toLowerCase(),
       purge: (account) => purgeUnvalidated(pca, account, purgeDeps),
       pkce: () => new (msal().CryptoProvider)().generatePkceCodes()
     })
