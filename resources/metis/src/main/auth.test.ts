@@ -1030,7 +1030,7 @@ describe('speech auth lease (auth module authority)', () => {
       expect(await auth.signIn()).toMatchObject({ ok: true, configured: true, email: 'user@example.com' })
       expect(auth.signInBackoffRemainingMs()).toBe(0)
       expect(pkce).toHaveBeenCalledTimes(8)
-      expect(listen).toHaveBeenCalledTimes(1)
+      expect(listen.mock.calls.length).toBeGreaterThanOrEqual(1) // one listener per loopback family
       expect(authorize).toHaveBeenCalledTimes(1)
       expect(token).toHaveBeenCalledTimes(1)
       expect(browser).toHaveBeenCalledTimes(1)
@@ -1123,8 +1123,8 @@ describe('speech auth lease (auth module authority)', () => {
         await response.text()
       })
       expect(await auth.signIn()).toMatchObject({ ok: true, configured: true, email: 'user@example.com' })
-      expect(authorize).toHaveBeenCalledTimes(2)
-      expect(listen).toHaveBeenCalledTimes(2)
+      expect([authorize.mock.calls.length, listen.mock.calls.length >= 2]).toEqual([2, true])
+      expect(callbackUrl).toMatch(/^http:\/\/localhost:\d+$/)
     } finally {
       cancelSignIn()
       auth.signOut()

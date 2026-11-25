@@ -96,6 +96,63 @@ describe('bootstrapLiveCoach', () => {
     expect(channels.filter((c) => c.startsWith('live-coach-qa:')).length).toBeGreaterThan(0)
   })
 
+  describe('company intel does not outlive its meeting', () => {
+    function bootWithIntel() {
+      const intel = {
+        sources: vi.fn(() => []),
+        test: vi.fn(),
+        cues: vi.fn(() => null),
+        held: vi.fn(() => null),
+        prefetch: vi.fn(),
+        reset: vi.fn(),
+        end: vi.fn()
+      }
+      let revoked: (ref: unknown, reason: string) => void = () => {}
+      bootstrapLiveCoach({
+        brief: briefStub(),
+        intel: intel as never,
+        ipcMain: { handle: vi.fn() },
+        authorizeSender: (() => null) as unknown as AuthorizeSender,
+        requireAuth: () => true,
+        providerDeps: () => ({}) as never,
+        coachingAllowed: () => true,
+        coachingOff: () => false,
+        host: {
+          app: { getPath: () => 'synthetic-user-data', isPackaged: true },
+          ownerSession: {
+            currentOwnerKey: () => null,
+            currentTenantKey: () => null,
+            onRevoked: (cb: (ref: unknown, reason: string) => void) => {
+              revoked = cb
+              return () => undefined
+            }
+          } as never
+        },
+        consent: { get: async () => 'unset', set: async () => false },
+        env: {}
+      })
+      return { intel, revoke: (reason: string) => revoked({}, reason) }
+    }
+
+    it('signing out or changing the owner resets it; a lock screen or a page reload does not', () => {
+      const { intel, revoke } = bootWithIntel()
+      revoke('renderer-reset')
+      revoke('lock-screen')
+      expect(intel.reset).not.toHaveBeenCalled()
+      revoke('sign-out')
+      revoke('auth-changed')
+      expect(intel.reset).toHaveBeenCalledTimes(2)
+    })
+
+    it('the end of a recording tells it which meeting ended', async () => {
+      const { intel } = bootWithIntel()
+      const { noteRecording } = await import('../features/live-coach/recording-session')
+      noteRecording(true, 1, 777)
+      noteRecording(false)
+      expect(intel.end).toHaveBeenCalledWith(777)
+    })
+  })
+
   describe('consent follows the recording main owns', () => {
     const SET = { meetingKey: '7', state: 'accepted' }
     async function consentSetWith(harness: { isPackaged: boolean; flag: string | undefined }) {

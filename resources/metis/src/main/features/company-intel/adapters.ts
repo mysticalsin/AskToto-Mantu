@@ -14,7 +14,7 @@ export interface AdapterContext {
   /** Today, `YYYY-MM-DD`: the date a profile carries. */
   today: string
   nowMs: number
-  /** The company's contact address for the SEC, or empty. */
+  /** The contact address for the SEC from the admin policy, or empty. The only value here a person's own setting cannot supply. */
   contact: string
   publishers: readonly Publisher[]
 }
@@ -207,24 +207,34 @@ interface TickerRow {
   title: string
 }
 
+/** The contact the SEC asks readers to give. It comes from the admin policy only, never from a user's own profile. */
+export const validContact = (contact: string): boolean => CONTACT.test(contact)
+
+const TICKER_INDEX_MS = 24 * 60 * 60_000
+
 function edgar(): IntelAdapter {
   let index: { at: number; rows: TickerRow[] } | null = null
+  /** One download at a time: a second lookup shares it, so a failed one never overwrites a good one. */
+  let loading: Promise<TickerRow[]> | null = null
+  const download = async (ctx: Parameters<IntelAdapter['run']>[1], userAgent: string): Promise<TickerRow[]> => {
+    const res = await ctx.http(TICKERS_URL, { signal: ctx.signal, maxBytes: TICKERS_MAX_BYTES, userAgent })
+    const json = res && res.status === 200 ? (parseJson(res.text) as Record<string, unknown> | null) : null
+    const rows = json && typeof json === 'object' ? Object.values(json).flatMap((r) => { const x = r as { cik_str?: unknown; ticker?: unknown; title?: unknown } | null; return x && typeof x.cik_str === 'number' && typeof x.ticker === 'string' && typeof x.title === 'string' ? [{ cik: x.cik_str, ticker: x.ticker, title: x.title }] : [] }) : []
+    // Only a file with rows is kept: a timeout or an unusable answer leaves nothing, so the next lookup tries again.
+    if (rows.length > 0) index = { at: ctx.nowMs, rows }
+    return rows
+  }
   return {
     def: SOURCE('sec-edgar'),
     hosts: () => ['www.sec.gov', 'data.sec.gov'],
     async run(company, ctx) {
-      // The SEC blocks readers that do not say who they are. With no contact set there is no call.
-      if (!CONTACT.test(ctx.contact)) return []
+      // The SEC blocks readers that do not say who they are. With no admin-set contact there is no call.
+      if (!validContact(ctx.contact)) return []
       const userAgent = `Metis-CompanyIntel/1.0 (${ctx.contact})`
-      if (!index || Date.now() - index.at > 24 * 60 * 60_000) {
-        const res = await ctx.http(TICKERS_URL, { signal: ctx.signal, maxBytes: TICKERS_MAX_BYTES, userAgent })
-        const json = res && res.status === 200 ? (parseJson(res.text) as Record<string, unknown> | null) : null
-        const rows = json && typeof json === 'object' ? Object.values(json).flatMap((r) => { const x = r as { cik_str?: unknown; ticker?: unknown; title?: unknown } | null; return x && typeof x.cik_str === 'number' && typeof x.ticker === 'string' && typeof x.title === 'string' ? [{ cik: x.cik_str, ticker: x.ticker, title: x.title }] : [] }) : []
-        index = { at: Date.now(), rows }
-      }
+      const rows = index && ctx.nowMs - index.at <= TICKER_INDEX_MS ? index.rows : await (loading ??= download(ctx, userAgent).finally(() => { loading = null }))
       const want = company.ticker?.toUpperCase()
       const key = squash(stemOf(company.name))
-      const row = (want ? index.rows.find((r) => r.ticker.toUpperCase() === want) : undefined) ?? index.rows.find((r) => squash(stemOf(r.title)) === key)
+      const row = (want ? rows.find((r) => r.ticker.toUpperCase() === want) : undefined) ?? rows.find((r) => squash(stemOf(r.title)) === key)
       if (!row) return []
       const res = await ctx.http(`https://data.sec.gov/submissions/CIK${String(row.cik).padStart(10, '0')}.json`, { signal: ctx.signal, userAgent })
       if (!res || res.status !== 200) return []

@@ -13,12 +13,15 @@ import { createProductionBrief, seedBrainIntoProfile } from './live-coach-brief-
 import {
   consentForRecording,
   isRecordingMeetingKey,
+  onRecordingEnded,
   recordingStartedAt
 } from '../features/live-coach/recording-session'
 import { registerCompanyIntelIpc } from '../ipc/company-intel-ipc'
 import { registerLiveCoachIpc } from '../ipc/live-coach-ipc'
 import { createIntelPipeline } from '../features/company-intel/pipeline'
+import { adminIntelContact } from '../features/company-intel/contact'
 import { createCompanyIntel, type CompanyIntel } from '../features/company-intel/service'
+import { adminManagedContent } from '../store'
 import { createIntelSummarise } from '../features/company-intel/summarise'
 import { authStatus } from '../auth'
 import type { AuthorizeSender } from '../ipc/sender-auth'
@@ -38,7 +41,8 @@ export interface LiveCoachWiringDeps {
   /** What the consent store and the QA harness decision are built from, so the caller passes one dependency. */
   host: {
     app: Pick<App, 'getPath' | 'isPackaged'>
-    ownerSession: Pick<OwnerSessionAuthority, 'currentOwnerKey' | 'currentTenantKey'>
+    ownerSession: Pick<OwnerSessionAuthority, 'currentOwnerKey' | 'currentTenantKey'> &
+      Partial<Pick<OwnerSessionAuthority, 'onRevoked'>>
   }
   /** Test seams: a stand-in consent store, and the environment the harness flag and the QA profile folder are read from. */
   consent?: CoachConsent
@@ -79,8 +83,10 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
       pipeline: createIntelPipeline({
         settings: () => {
           const s = deps.providerDeps().getSettings()
-          return { liveCoach: s.liveCoach, companyIntelSources: s.companyIntelSources, companyIntelFeeds: s.companyIntelFeeds, companyIntelContact: s.companyIntelContact }
+          return { liveCoach: s.liveCoach, companyIntelSources: s.companyIntelSources, companyIntelFeeds: s.companyIntelFeeds }
         },
+        // The SEC's contact address comes from the admin policy only, never from a setting a person can change.
+        contact: () => adminIntelContact(adminManagedContent),
         fetchFn: (url, init) => fetch(url, init),
         now: Date.now,
         summarise: (items) => createIntelSummarise(deps.providerDeps())(items)
@@ -90,6 +96,11 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
         return domain ? [domain] : []
       }
     })
+  // What was fetched for a meeting does not outlive it: the owner signing out or changing, or that call ending.
+  host.ownerSession.onRevoked?.((_ref, reason) => {
+    if (reason === 'sign-out' || reason === 'auth-changed') intel.reset()
+  })
+  onRecordingEnded((meeting) => intel.end(meeting))
   // The production brief is built once; its timer then runs until the app quits.
   let production: BriefService | null = null
   const productionBrief = (): BriefService =>
@@ -100,7 +111,7 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
       coachingAllowed: deps.coachingAllowed,
       harnessCalendar: () => harness?.calendar() ?? null,
       harnessCallLive: () => harness?.callLive() ?? false,
-      onMeetingDue: (meeting) => void intel.prefetch({ title: meeting.title, attendeeDomains: meeting.domains ?? [] }).catch(() => undefined)
+      onMeetingDue: (meeting) => void intel.prefetch({ startMs: meeting.startMs, title: meeting.title, attendeeDomains: meeting.domains ?? [] }).catch(() => undefined)
     }).service)
   const brief: BriefService = deps.brief ?? {
     get: async (k) => productionBrief().get(k),

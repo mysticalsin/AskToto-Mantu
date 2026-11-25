@@ -158,7 +158,9 @@ export const IntelTestReplySchema = z
     kind: z.enum(['ready', 'empty', 'off', 'unclear']),
     brief: IntelBriefSchema.nullable(),
     /** The labels of the sources that failed or ran late, when there was nothing to show. */
-    failed: z.array(z.string().max(60)).max(10).optional()
+    failed: z.array(z.string().max(60)).max(10).optional(),
+    /** The SEC source is on but stays quiet until the organisation's admin policy gives it a contact address. */
+    needsContact: z.boolean().optional()
   })
   .strict()
 export type IntelTestReply = z.infer<typeof IntelTestReplySchema>
@@ -203,6 +205,11 @@ export function intelCue(bullet: IntelBullet, nowMs: number): CoachCue {
 
 const SUFFIX = 'Inc|Corp|Corporation|Ltd|Limited|LLC|GmbH|SAS|SA|PLC|AG|NV|BV|Group|Holdings|Technologies|Systems'
 const MENTION = new RegExp(`\\b([A-Z][\\w&'-]+(?:\\s+[A-Z][\\w&'-]+){0,3})\\s+(?:${SUFFIX})\\b`, 'g')
+
+const MENTION_WHOLE = new RegExp(`^[A-Z][\\w&'-]+(?:\\s+[A-Z][\\w&'-]+){0,3}\\s+(?:${SUFFIX})$`)
+
+/** True for exactly what `extractCompanyMentions` returns: main re-checks a name from the page with this. */
+export const isCompanyMention = (name: string): boolean => name.length >= 2 && name.length <= 80 && MENTION_WHOLE.test(name)
 
 /**
  * Company names a transcript line mentions, by the legal ending they carry ("Acme Corp"). Names only: the line itself
