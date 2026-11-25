@@ -168,7 +168,7 @@ describe('BAR-PILL contract', () => {
     expect(brandOrb).toMatch(/resolvePreset/)
     expect(orbBtn).toMatch(/theme=\{BAR_ORB_THEME\}/)
     expect(orbBtn).toMatch(/size=\{BAR_PILL_SIZE_PX\}/)
-    expect(orbBtn).toMatch(/paintOrbFirstFrame\(canvas, orbState, BAR_PILL_SIZE_PX, true, BAR_PILL_BACKING_DPR\)/)
+    expect(orbBtn).toMatch(/paintOrbFirstFrame\(canvas, orbState, BAR_PILL_SIZE_PX, true, BAR_PILL_BACKING_DPR, 'brand'\)/)
     expect(orbBtn).toMatch(/data-orb-backing=\{BAR_PILL_BACKING_PX\}/)
     expect(BAR_PILL_BACKING_PX).toBe(128)
     expect(orbBtn).not.toMatch(/size=\{BAR_PILL_VISIBLE_PX\}/)

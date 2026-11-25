@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   FRAME_SLACK_MS,
+  ORB_FPS_MAX,
   REST_ORB_FPS_AMBIENT,
   REST_ORB_FPS_ENGAGED,
   TIMER_LEAD_MS,
@@ -63,16 +64,44 @@ function fakeDisplay(hz: number) {
 }
 
 describe('orbFrameBudget', () => {
-  it('paints the resting orb at 60 fps only while engaged; ambient requests no frames', () => {
+  it('paints the resting orb at 60 fps engaged and 30 fps ambient (never 0: that froze the orb)', () => {
     expect(orbFrameBudget({ resting: true, engaged: true })).toBe(REST_ORB_FPS_ENGAGED)
     expect(orbFrameBudget({ resting: true, engaged: false })).toBe(REST_ORB_FPS_AMBIENT)
     expect(REST_ORB_FPS_ENGAGED).toBe(60)
-    expect(REST_ORB_FPS_AMBIENT).toBe(0)
+    expect(REST_ORB_FPS_AMBIENT).toBe(30)
   })
 
-  it('never budgets a state that is animating for a reason (listening, working, searching, connecting)', () => {
-    expect(orbFrameBudget({ resting: false, engaged: true })).toBeNull()
-    expect(orbFrameBudget({ resting: false, engaged: false })).toBeNull()
+  it('caps every state that is animating for a reason at 60 fps (no 120 Hz doubling on ProMotion)', () => {
+    expect(ORB_FPS_MAX).toBe(60)
+    expect(orbFrameBudget({ resting: false, engaged: true })).toBe(ORB_FPS_MAX)
+    expect(orbFrameBudget({ resting: false, engaged: false })).toBe(ORB_FPS_MAX)
+  })
+
+  it('no orb state or focus combination ever gets a 0 fps budget', () => {
+    for (const resting of [true, false]) {
+      for (const engaged of [true, false]) {
+        const fps = orbFrameBudget({ resting, engaged })
+        expect(fps).not.toBeNull()
+        expect(fps as number).toBeGreaterThan(0)
+        expect(fps as number).toBeLessThanOrEqual(60)
+      }
+    }
+  })
+
+  it('an unfocused resting orb on a 120 Hz panel keeps painting about 30 times a second', () => {
+    const display = fakeDisplay(120)
+    let paints = 0
+    const loop = createFrameLoop(
+      () => {
+        paints += 1
+      },
+      () => orbFrameBudget({ resting: true, engaged: false }),
+      display.deps
+    )
+    loop.start()
+    display.run(1000)
+    expect(paints).toBeGreaterThanOrEqual(29)
+    expect(paints).toBeLessThanOrEqual(31)
   })
 })
 

@@ -33,7 +33,9 @@ import {
   resolveJarvisOrbState,
   type JarvisOrbState
 } from './jarvis-orb-state'
-import { decorativeLoopRuns, subscribeDecorativeMotion } from './decorative-motion'
+import { createFrameLoop, ORB_FPS_MAX } from './decorative-frame-loop'
+import { subscribeDevicePixelRatio } from './orb-backing'
+import { createOrbLoopController } from './orb-motion'
 export {
   JARVIS_ORB_STATES,
   isJarvisOrbState,
@@ -211,12 +213,17 @@ export function createJarvisPointSprite(): DataTexture {
 
 export interface JarvisOrbHandle {
   setState: (state: JarvisOrbState) => void
+  /** OS reduced motion: below 1 slows the cloud (gentle, never frozen). */
+  setMotionScale: (scale: number) => void
   setAnalyser: (a: AnalyserNode | null) => void
   dispose: () => void
 }
 
 export interface JarvisOrbOptions {
+  /** One static frame, no loop. Only the Settings picker card that is not selected passes this. */
   reducedMotion?: boolean
+  /** Clock and drift multiplier (lib/orb-motion.ts orbMotionScale). 1 by default. */
+  motionScale?: number
   state?: JarvisOrbState
   /** Visible CSS host. The 41 pill passes this so a 0×0 first layout cannot mis-fit. */
   hostPx?: number
@@ -363,14 +370,19 @@ export function createJarvisOrb(
   let mid = 0
 
   const clock = new Clock()
-  let raf = 0
   let disposed = false
   const reduced = opts.reducedMotion === true
+  const validScale = (scale: number | undefined): number =>
+    typeof scale === 'number' && Number.isFinite(scale) && scale > 0 ? scale : 1
+  let motionScale = validScale(opts.motionScale)
+  // Scaled clock that stays continuous when the OS reduced-motion setting flips mid-session.
+  let motionTime = 0
+  let lastClockAt = 0
 
   const applyTargets = (): void => {
     const next = JARVIS_STATE_TARGET[state]
     targetRadius = jarvisStateRadiusForHost(state, hostPx)
-    targetSpeed = next.speed
+    targetSpeed = next.speed * motionScale
     targetBright = next.bright
     targetSize = next.size
     targetLineAmount = next.lineAmount
@@ -380,7 +392,10 @@ export function createJarvisOrb(
 
   const paint = (): void => {
     if (disposed) return
-    const t = clock.getElapsedTime()
+    const clockAt = clock.getElapsedTime()
+    motionTime += (clockAt - lastClockAt) * motionScale
+    lastClockAt = clockAt
+    const t = motionTime
     applyTargets()
 
     currentRadius += (targetRadius - currentRadius) * 0.02
@@ -587,23 +602,15 @@ export function createJarvisOrb(
     renderer.render(scene, camera)
   }
 
-  let running = false
-  const stop = (): void => {
-    running = false
-    cancelAnimationFrame(raf)
-    raf = 0
-  }
-  const tick = (): void => {
-    if (disposed || !running) return
-    paint()
-    if (!reduced && running) raf = requestAnimationFrame(tick)
-  }
-  const start = (): void => {
-    if (disposed || reduced || running) return
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-    running = true
-    raf = requestAnimationFrame(tick)
-  }
+  // Every state animates (round-7 QA: the idle cloud was frozen by the decorative idle gate).
+  // The physics steps per frame and was tuned at 60 Hz, so the loop is capped there: a 120 Hz panel
+  // neither doubles the speed nor the cost.
+  const loop = createFrameLoop(
+    () => {
+      if (!disposed) paint()
+    },
+    () => ORB_FPS_MAX
+  )
 
   const onHostResize = (): void => {
     if (disposed) return
@@ -630,21 +637,22 @@ export function createJarvisOrb(
     ro.observe(canvas)
   }
 
-  let decorPaused = false
+  // Pause while the document or the overlay window is hidden (backgroundThrottling is off, so main signals it).
+  const controller = createOrbLoopController(loop, {
+    animate: !reduced,
+    documentHidden: () => typeof document !== 'undefined' && document.visibilityState === 'hidden',
+    onScreen: () => true
+  })
   const syncMotion = (): void => {
-    const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden'
-    const decorative = state === 'idle'
-    if (hidden || !decorativeLoopRuns({ paused: decorPaused, decorative })) stop()
-    else start()
+    if (!disposed) controller.sync()
   }
   const onVis = (): void => {
     syncMotion()
   }
+  // The renderer pixel ratio is re-fitted when the window moves to a display with another scale.
+  const unsubscribeDpr = subscribeDevicePixelRatio(() => onHostResize())
   paint()
-  const unsubscribeDecorative = subscribeDecorativeMotion((next) => {
-    decorPaused = next
-    syncMotion()
-  })
+  syncMotion()
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', onVis)
   }
@@ -661,15 +669,19 @@ export function createJarvisOrb(
       state = next
       syncMotion()
     },
+    setMotionScale(scale) {
+      motionScale = validScale(scale)
+    },
     setAnalyser(a) {
       analyser = a
       if (a) freqData = new Uint8Array(a.frequencyBinCount)
     },
     dispose() {
       disposed = true
-      stop()
+      controller.dispose()
+      loop.stop()
+      unsubscribeDpr()
       ro?.disconnect()
-      unsubscribeDecorative()
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', onVis)
       }
