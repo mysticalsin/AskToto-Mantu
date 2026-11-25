@@ -14,7 +14,7 @@ import {
   type BrainRecordRef,
   type RecentMerge
 } from './BrainRecordPage'
-import { AccountEntitySchema, PersonEntitySchema, type BrainRead } from '@shared/brain'
+import { AccountEntitySchema, DealEntitySchema, PersonEntitySchema, type BrainRead } from '@shared/brain'
 import type { AttentionItem } from '@shared/ipc'
 
 function field(state: 'extracted' | 'verified' | 'edited' | 'pinned', quote?: string, source_file = 'meeting.md') {
@@ -288,5 +288,49 @@ describe('mergeBannerApplies — the scoping decision behind the MQA-045 banner 
   it('is false when nothing was merged', () => {
     expect(mergeBannerApplies(null, { kind: 'account', id: 'acme-corp' })).toBe(false)
     expect(mergeBannerApplies(undefined, { kind: 'account', id: 'acme-corp' })).toBe(false)
+  })
+})
+
+describe('BrainRecordPage money card hides a dismissed amount and close date (FRI-02)', () => {
+  const FP = 'fp1:0123456789abcdef01234567'
+  const field = <V,>(value: V, suppressed: boolean) => ({
+    value,
+    source_file: 'm1.md',
+    date: '2026-06-01',
+    confidence: 'EXTRACTED',
+    state: 'extracted',
+    superseded: [],
+    dismissed: [FP],
+    ...(suppressed ? { suppressed: true } : {})
+  })
+  const render = (amountSuppressed: boolean): string => {
+    const deal = DealEntitySchema.parse({
+      id: 'acme-core',
+      name: 'Acme Core',
+      amount: field({ value: 1234567, currency: 'EUR' }, amountSuppressed),
+      close_date: field('2026-12-31', amountSuppressed)
+    })
+    const data = { index: {}, graph: {}, people: [], accounts: [], deals: [deal], meetings: [] } as unknown as BrainRead
+    return renderToStaticMarkup(
+      createElement(BrainRecordPage, {
+        recordRef: { kind: 'deal', id: 'acme-core' },
+        data,
+        recentMerge: null,
+        onOpenRecord: () => {},
+        onRefresh: async () => {},
+        onError: () => {},
+        onMerged: () => {}
+      })
+    )
+  }
+
+  it('a pending amount and date are offered for pinning', () => {
+    expect(render(false)).toContain('Stated but unverified')
+  })
+  it('a dismissed amount and date read as not stated', () => {
+    const html = render(true)
+    expect(html).not.toContain('Stated but unverified')
+    expect(html).not.toContain('1,234,567')
+    expect(html).toContain('Not stated')
   })
 })
