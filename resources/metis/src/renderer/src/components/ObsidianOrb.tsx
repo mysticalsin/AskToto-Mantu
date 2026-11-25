@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef } from 'react'
 import { useWindowDrag } from '../lib/window-drag'
 import { BAR_PILL_VISIBLE_PX, type OrbMood } from '../lib/bar-pill-orb'
 import { resolveJarvisOrbState } from '../lib/jarvis-orb-state'
+import { orbMotionScale, prefersReducedMotion, subscribeReducedMotion } from '../lib/orb-motion'
 import type { JarvisOrbHandle } from '../lib/jarvis-orb'
 
 /**
@@ -48,7 +49,8 @@ export function ObsidianOrb({
     if (!canvas) return
     let cancelled = false
     // Brand chrome: always animate on the live Bar. Windows "Show animations" off
-    // maps to prefers-reduced-motion and was freezing the Jarvis pill to one frame.
+    // maps to prefers-reduced-motion and was freezing the Jarvis pill to one frame;
+    // OS reduce now slows the cloud instead (lib/orb-motion.ts), never freezes it.
     // Settings picker freezes the non-selected card (animate=false) so Circle+Jarvis
     // never run two live rAF/WebGL loops side by side.
     // Dynamic import keeps three.js out of the exclusive-onboarding first-paint chunk.
@@ -56,14 +58,19 @@ export function ObsidianOrb({
       if (cancelled || !canvasRef.current) return
       const handle = createJarvisOrb(canvasRef.current, {
         reducedMotion: !animate,
+        motionScale: orbMotionScale(prefersReducedMotion()),
         state: latestStateRef.current,
         hostPx: BAR_PILL_VISIBLE_PX
       })
       handleRef.current = handle
       handle?.setState(latestStateRef.current)
     })
+    const unsubscribeReduced = subscribeReducedMotion((reduced) => {
+      handleRef.current?.setMotionScale(orbMotionScale(reduced))
+    })
     return () => {
       cancelled = true
+      unsubscribeReduced()
       handleRef.current?.dispose()
       handleRef.current = null
     }
