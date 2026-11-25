@@ -1,0 +1,112 @@
+import { briefIsEmpty, composeBrief, type BriefResult, type CoachBrief } from '@shared/live-coach/brief'
+import type { SealedScope } from '../../infra/storage/sealed-scoped-store'
+import type { BrainBriefPort } from './brief-brain-port'
+import type { Counterpart, CounterpartSource } from './counterpart'
+
+/** A saved brief may be shown again for this long. A meeting marked confidential in between must not outlive it. */
+export const BRIEF_CACHE_FRESH_MS = 60_000
+
+export interface BriefCachePort {
+  /**
+   * The saved brief for a meeting, or null when none is saved, it is older than `freshMs`, or it was saved under another
+   * guard. With a `scope`, nothing is read unless that is still the owner in force.
+   */
+  get(meetingKey: string, freshMs: number, guard: string, scope?: SealedScope): Promise<CoachBrief | null>
+  /** With a `scope`, the brief is saved only while that is still the owner in force. */
+  put(brief: CoachBrief, guard: string, scope?: SealedScope): Promise<void>
+}
+
+export interface BriefServiceDeps {
+  brain: BrainBriefPort
+  counterpart: CounterpartSource
+  /** The organisation's coaching switch. */
+  coachingAllowed(): boolean
+  /** A call is being recorded: no brief is built or shown then. */
+  callLive(): boolean
+  store: BriefCachePort
+  now(): number
+  /**
+   * The partition and verified owner in force. It is read once at the start of a build, and the saved brief is read and
+   * written only for that scope. Null is no owner: the brief is unavailable.
+   */
+  scope?(): SealedScope | null
+}
+
+export interface BriefService {
+  get(meetingKey?: string): Promise<BriefResult>
+  /**
+   * Rebuilds the brief. With `cacheOnly` (the timer) a live call does not stop the build: the brief is saved for later
+   * but still answered as unavailable, so it is never shown during a call.
+   */
+  refresh(meetingKey?: string, options?: { cacheOnly?: boolean }): Promise<BriefResult>
+  /**
+   * Whether this meeting is the one a call recorded now belongs to. It reads only the calendar, never the brain, and
+   * answers false whenever the owner, the organisation's switch or the event itself rules the brief out.
+   */
+  inProgress(meetingKey: string): Promise<boolean>
+}
+
+const latestStart = (meetings: readonly Counterpart[]): Counterpart | null =>
+  meetings.reduce<Counterpart | null>((a, m) => (a === null || m.startMs > a.startMs ? m : a), null)
+const earliestStart = (meetings: readonly Counterpart[]): Counterpart | null =>
+  meetings.reduce<Counterpart | null>((a, m) => (a === null || m.startMs < a.startMs ? m : a), null)
+
+const UNAVAILABLE: BriefResult = { kind: 'unavailable' }
+const EMPTY: BriefResult = { kind: 'empty' }
+
+/**
+ * The pre-call brief for the next meeting on the calendar, built from the brain with no model. Nothing is read while
+ * coaching is off or a call is live. A restricted event (private or confidential) and an unknown meeting are `empty`,
+ * and a brain that cannot answer for the verified owner is `unavailable`.
+ */
+export function createBriefService(deps: BriefServiceDeps): BriefService {
+  async function build(meetingKey: string | undefined, useCache: boolean, cacheOnly = false): Promise<BriefResult> {
+    if (!deps.coachingAllowed()) return UNAVAILABLE
+    const live = deps.callLive()
+    if (live && !cacheOnly) return UNAVAILABLE
+    try {
+      const nowMs = deps.now()
+      // The owner is fixed here: the brief is read and saved for this scope even if the owner changes mid-build.
+      const scope = deps.scope ? deps.scope() : undefined
+      if (scope === null) return UNAVAILABLE
+      const via = scope ? ([scope] as const) : ([] as const)
+      const next = await deps.counterpart.next(nowMs, { inProgress: true })
+      if (!next || next.restricted) return EMPTY
+      if (meetingKey !== undefined && meetingKey !== next.meetingKey) return EMPTY
+      // The saved brief is shown only under the owner, recall status and confidential set it was built with.
+      const brainGuard = await deps.brain.guard()
+      if (brainGuard === null) return UNAVAILABLE
+      const guard = scope ? `${scope.partitionId}:${scope.ownerKey}:${brainGuard}` : brainGuard
+      if (useCache) {
+        const saved = await deps.store.get(next.meetingKey, BRIEF_CACHE_FRESH_MS, guard, ...via).catch(() => null)
+        if (saved) return { kind: 'ready', brief: saved }
+      }
+      const read = await deps.brain.read({ meetingKey: next.meetingKey, title: next.title, orgs: next.orgs })
+      if (read.kind !== 'ready') return read.kind === 'empty' ? EMPTY : UNAVAILABLE
+      const brief = composeBrief(read.input, nowMs)
+      if (briefIsEmpty(brief)) return EMPTY
+      await deps.store.put(brief, guard, ...via).catch(() => undefined)
+      return live ? UNAVAILABLE : { kind: 'ready', brief }
+    } catch {
+      return UNAVAILABLE
+    }
+  }
+  return {
+    get: (k) => build(k, true),
+    refresh: (k, options) => build(k, false, options?.cacheOnly === true),
+    async inProgress(meetingKey) {
+      if (!deps.coachingAllowed() || (deps.scope && deps.scope() === null)) return false
+      try {
+        const nowMs = deps.now()
+        const meetings = await deps.counterpart.underWay(nowMs)
+        // Back to back: the latest meeting that has started is the one under way. One that has not started yet (inside
+        // the early-join window) is only the answer when no earlier meeting is still open.
+        const started = meetings.filter((m) => m.startMs <= nowMs)
+        const pick = started.length > 0 ? latestStart(started) : earliestStart(meetings)
+        return pick !== null && pick.meetingKey === meetingKey && !pick.restricted
+      } catch {
+        return false
+      }
+    }
+  }
+}

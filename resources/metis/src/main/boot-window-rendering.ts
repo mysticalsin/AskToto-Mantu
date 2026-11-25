@@ -13,7 +13,8 @@
  * - Every other variant changes one thing from 'shipped': one constructor option (spellcheck-off,
  *   paint-when-hidden), or the prewarm it runs (prewarm-spellchecker).
  */
-import { WebContentsView, session } from 'electron'
+import { WebContentsView, app, session } from 'electron'
+import { COACH_QA_ARG } from '@shared/live-coach/qa'
 import { yieldToEventLoop } from './boot-tray'
 import { BOOT_WINDOW_VARIANTS, type BootWindowVariant } from './infra/observability/projection'
 import { mainLog } from './logger'
@@ -32,22 +33,38 @@ export const BOOT_WINDOW_VARIANT: BootWindowVariant = QA_IDENTITY_BUILD
 /** The option values a variant sets over createWindow's inline constructor options (spread after them). */
 export interface BootWindowOptions {
   window: { paintWhenInitiallyHidden?: boolean }
-  webPreferences: { spellcheck?: boolean }
+  webPreferences: { spellcheck?: boolean; additionalArguments?: string[] }
 }
 
-export function bootWindowOptions(variant: BootWindowVariant): BootWindowOptions {
+/** What decides the live coach QA launch argument: only an unpackaged run with the exact flag value `1` gets it. */
+export interface CoachQaLaunch {
+  isPackaged: boolean | undefined
+  flag: string | undefined
+}
+
+export function bootWindowOptions(
+  variant: BootWindowVariant,
+  coach: CoachQaLaunch = { isPackaged: true, flag: undefined }
+): BootWindowOptions {
+  const qa = coach.isPackaged === false && coach.flag === '1' ? { additionalArguments: [COACH_QA_ARG] } : {}
   switch (variant) {
     case 'spellcheck-off':
-      return { window: {}, webPreferences: { spellcheck: false } }
+      return { window: {}, webPreferences: { spellcheck: false, ...qa } }
     case 'paint-when-hidden':
-      return { window: { paintWhenInitiallyHidden: true }, webPreferences: {} }
+      return { window: { paintWhenInitiallyHidden: true }, webPreferences: { ...qa } }
     default:
-      return { window: {}, webPreferences: {} }
+      return { window: {}, webPreferences: { ...qa } }
   }
 }
 
-/** The option values this launch's boot window is built with: none in every shipping build. */
-export const BOOT_WINDOW_OPTIONS: BootWindowOptions = bootWindowOptions(BOOT_WINDOW_VARIANT)
+/**
+ * The option values this launch's boot window is built with: none in every shipping build. The one exception is the
+ * live coach QA launch argument in an unpackaged run, which the preload reads before it exposes any QA bridge.
+ */
+export const BOOT_WINDOW_OPTIONS: BootWindowOptions = bootWindowOptions(BOOT_WINDOW_VARIANT, {
+  isPackaged: app?.isPackaged,
+  flag: process.env.METIS_COACH_HARNESS
+})
 
 /** What a variant can run ahead of the constructor. */
 export interface BootWindowPrewarms {

@@ -64,6 +64,7 @@ describe('M2-0420 — no window is ever titled with the package name', () => {
       'intelligence.ts: intelWin',
       'windows/annotation-window.ts: win',
       'windows/artifact-preview-window.ts: win',
+      'windows/coach-window.ts: coachWin',
       'windows/connector-confirm-window.ts: win',
       'windows/home-window.ts: win',
       'windows/permission-helper-window.ts: win',

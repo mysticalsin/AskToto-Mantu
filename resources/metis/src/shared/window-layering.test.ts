@@ -42,6 +42,12 @@ describe('window layering and capture matrix (R038)', () => {
     expect(windowPolicy('overlay').alwaysOnTop).toBe('screen-saver')
   })
 
+  it('the coach edge is its own right-edge window, not the top-bar overlay', () => {
+    expect(UI_SURFACE_HOST['coach-edge']).toBe('coach')
+    expect(windowPolicy('coach').alwaysOnTop).toBe('screen-saver')
+    expect(windowPolicy('coach').contentProtection).toBe('follows-setting')
+  })
+
   it('G97: the connector confirm card has its own window above the overlay, never the overlay itself', () => {
     expect(UI_SURFACE_HOST['connector-confirm-card']).toBe('connector-confirm')
     const confirm = windowPolicy('connector-confirm')

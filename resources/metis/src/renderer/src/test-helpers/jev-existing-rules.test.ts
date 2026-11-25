@@ -57,7 +57,8 @@ describe('existing-rules JEV decider', () => {
       sound: 'allow',
       spokenReply: 'allow',
       proactiveSuggestion: 'allow',
-      autoAnswerCard: 'drop'
+      autoAnswerCard: 'drop',
+      coachCue: 'allow'
     } as const
     const r = runScenario(lines(['How does billing work?', 1000]), createExistingRulesDecider(), { quiet })
     expect(r.records.map((x) => x.outcome)).toEqual(['suppressed-quiet'])

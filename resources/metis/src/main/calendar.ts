@@ -124,6 +124,87 @@ export async function calendarTodayForConnector(tz: string): Promise<CalendarCon
   return fetchCalendarToday(outcome.token, tz)
 }
 
+/**
+ * One calendar event with its sensitivity label, for the live coach only (main-side: the shared `CalendarEvent` is
+ * unchanged). Times are epoch milliseconds. `attendeeOrgs` holds only the organisation part of each attendee's
+ * address, never a full address or a name.
+ */
+export interface CalendarEventWithSensitivity {
+  subject: string
+  startMs: number
+  endMs: number
+  allDay: boolean
+  sensitivity: string | null
+  attendeeOrgs: string[]
+}
+
+const PUBLIC_MAIL_ORGS = new Set(['gmail', 'googlemail', 'outlook', 'hotmail', 'live', 'yahoo', 'icloud', 'me', 'msn'])
+const EVENT_SELECT = 'subject,start,end,location,isAllDay,onlineMeeting,attendees,sensitivity'
+/** The coach also needs to know which events are off the calendar for the owner; the agenda read does not ask. */
+const COACH_EVENT_SELECT = `${EVENT_SELECT},isCancelled,responseStatus`
+
+/** The organisation part of an address: `ann@mail.acme.com` gives `acme`; a public mail provider gives nothing. */
+export function orgOfAddress(address: unknown): string | null {
+  if (typeof address !== 'string') return null
+  const domain = address.split('@')[1]?.toLowerCase()
+  const labels = domain?.split('.') ?? []
+  const org = labels.length >= 2 ? labels[labels.length - 2] : null
+  return org && !PUBLIC_MAIL_ORGS.has(org) ? org : null
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function toEventWithSensitivity(ev: any): CalendarEventWithSensitivity {
+  const orgs = Array.isArray(ev?.attendees)
+    ? ev.attendees.map((a: { emailAddress?: { address?: unknown } }) => orgOfAddress(a?.emailAddress?.address))
+    : []
+  return {
+    subject: typeof ev?.subject === 'string' && ev.subject ? ev.subject : '(no subject)',
+    startMs: Date.parse(`${ev?.start?.dateTime ?? ''}Z`),
+    endMs: Date.parse(`${ev?.end?.dateTime ?? ''}Z`),
+    allDay: !!ev?.isAllDay,
+    sensitivity: typeof ev?.sensitivity === 'string' ? ev.sensitivity : null,
+    attendeeOrgs: [...new Set<string>(orgs.filter((o: string | null): o is string => o !== null))]
+  }
+}
+
+/** A cancelled event, or one the owner declined, is not a meeting to prepare for. */
+const isOffCalendar = (ev: unknown): boolean => {
+  const e = ev as { isCancelled?: unknown; responseStatus?: { response?: unknown } } | null
+  return e?.isCancelled === true || e?.responseStatus?.response === 'declined'
+}
+
+const COACH_HORIZON_MS = 24 * 60 * 60_000
+
+/**
+ * The next day of events from `nowMs`, with their sensitivity, for the pre-call brief. Read-only, same token and
+ * timeout as the agenda. Times are asked for in UTC so the naive values Graph returns parse without a zone table.
+ * An unreadable calendar is `null`: no events, never a guess.
+ */
+export async function calendarUpcomingForCoach(nowMs: number): Promise<CalendarEventWithSensitivity[] | null> {
+  const token = await getGraphToken(['Calendars.Read'])
+  if (!token) return null
+  try {
+    const start = new Date(nowMs).toISOString()
+    const end = new Date(nowMs + COACH_HORIZON_MS).toISOString()
+    const url =
+      `${GRAPH}/me/calendarView?startDateTime=${encodeURIComponent(start)}&endDateTime=${encodeURIComponent(end)}` +
+      `&$select=${COACH_EVENT_SELECT}&$orderby=start/dateTime&$top=25`
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}`, Prefer: 'outlook.timezone="UTC"' },
+      signal: AbortSignal.timeout(GRAPH_TIMEOUT_MS)
+    })
+    if (!res.ok) return null
+    const data = (await res.json()) as { value?: unknown[] }
+    const events = Array.isArray(data.value)
+      ? data.value.filter((ev) => !isOffCalendar(ev)).map(toEventWithSensitivity)
+      : []
+    auditLog('calendar.read', { count: events.length }) // metadata only: never the event bodies
+    return events.filter((e) => Number.isFinite(e.startMs) && Number.isFinite(e.endMs))
+  } catch {
+    return null
+  }
+}
+
 async function fetchCalendarToday(token: string, tz: string): Promise<CalendarConnectorResult> {
   const zone = safeTimeZone(tz)
 
@@ -131,7 +212,7 @@ async function fetchCalendarToday(token: string, tz: string): Promise<CalendarCo
     const { start, end } = todayBounds(zone)
     const url =
       `${GRAPH}/me/calendarView?startDateTime=${encodeURIComponent(start)}&endDateTime=${encodeURIComponent(end)}` +
-      `&$select=subject,start,end,location,isAllDay,onlineMeeting,attendees&$orderby=start/dateTime&$top=25`
+      `&$select=${EVENT_SELECT}&$orderby=start/dateTime&$top=25`
     const res = await fetch(url, {
       headers: { Authorization: `Bearer ${token}`, Prefer: `outlook.timezone="${zone}"` },
       signal: AbortSignal.timeout(GRAPH_TIMEOUT_MS)

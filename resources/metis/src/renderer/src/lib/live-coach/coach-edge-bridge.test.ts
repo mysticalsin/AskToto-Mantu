@@ -1,0 +1,55 @@
+import { describe, expect, it, vi } from 'vitest'
+import { COACH_EDGE_ACTIONS, COACH_EDGE_OFF, isCoachEdgeLive } from '@shared/coach-edge'
+import { initialCoachState } from '@shared/live-coach/engine'
+import { applyCoachEdgeAction, coachEdgeOff, coachEdgeView } from './coach-edge-bridge'
+import type { LiveCoachApi } from './use-live-coach'
+import type { CoachBriefApi } from './use-coach-brief'
+
+const handlers = () => ({
+  coach: { done: vi.fn(), notUseful: vi.fn(), togglePause: vi.fn(), answerConsent: vi.fn() },
+  brief: { open: vi.fn(), close: vi.fn(), refresh: vi.fn() },
+  hideIt: vi.fn()
+})
+
+describe('the overlay side of the edge coach', () => {
+  it('publishes plain data with the switch on, and the explicit off view when it is off', () => {
+    const coach = {
+      state: initialCoachState(),
+      userPaused: false,
+      consentNeeded: true,
+      enabled: true,
+      aiReady: undefined,
+      done() {},
+      notUseful() {},
+      togglePause() {},
+      answerConsent() {}
+    } as unknown as LiveCoachApi
+    const brief = { shown: true, loading: false, result: { kind: 'empty' } } as unknown as CoachBriefApi
+    const v = coachEdgeView({ coach, brief, listening: true, stopping: false, contentProtection: true })
+    expect(isCoachEdgeLive(v)).toBe(true)
+    expect(v).toMatchObject({ consentNeeded: true, aiReady: null, harness: false, brief: { shown: true } })
+    expect(structuredClone(v)).toEqual(v)
+    expect(coachEdgeOff()).toBe(COACH_EDGE_OFF)
+    expect(isCoachEdgeLive(coachEdgeOff())).toBe(false)
+  })
+
+  it('maps every tap from the edge window onto the coach and the brief', () => {
+    const h = handlers()
+    for (const a of COACH_EDGE_ACTIONS) applyCoachEdgeAction(a, h)
+    expect(h.coach.done).toHaveBeenCalledOnce()
+    expect(h.coach.notUseful).toHaveBeenCalledOnce()
+    expect(h.coach.togglePause).toHaveBeenCalledOnce()
+    expect(h.coach.answerConsent.mock.calls).toEqual([[true], [false]])
+    expect(h.brief.open).toHaveBeenCalledOnce()
+    expect(h.brief.close).toHaveBeenCalledOnce()
+    expect(h.brief.refresh).toHaveBeenCalledOnce()
+    expect(h.hideIt).toHaveBeenCalledOnce()
+  })
+
+  it('ignores a tap it does not know, so a consent can only come from Accept', () => {
+    const h = handlers()
+    for (const bad of ['consent', 'accept', '', null, 5, { type: 'consent-accept' }]) applyCoachEdgeAction(bad, h)
+    expect(h.coach.answerConsent).not.toHaveBeenCalled()
+    expect(h.coach.done).not.toHaveBeenCalled()
+  })
+})
