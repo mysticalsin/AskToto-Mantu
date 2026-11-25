@@ -49,6 +49,7 @@ function parseResult<T>(schema: ZodType<T>, raw: unknown, fallback: T): T {
 
 export function createConversationPreloadApi(ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeListener'>, doc?: Doc) {
   let trustedStart: Promise<boolean> | null = null
+  const dropActivation = createActivationDrop(ipc) // the role is read once, at load
   doc?.addEventListener(
     'click',
     (event) => {
@@ -81,7 +82,7 @@ export function createConversationPreloadApi(ipc: Pick<IpcRenderer, 'invoke' | '
         button.getClientRects().length > 0 &&
         doc?.querySelectorAll('[data-metis-conversation-start]').length === 1
       if (!valid) {
-        trustedStart = createActivationDrop(ipc)(trustedStart, 'conversation')
+        trustedStart = dropActivation(trustedStart, 'conversation')
         return
       }
       trustedStart = ipc
