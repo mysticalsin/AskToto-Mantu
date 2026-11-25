@@ -56,7 +56,8 @@ function setup(sources: CoachSourceStatus[] | null, sourcesSetting: Record<strin
 /** The name a switch exposes: the button's aria-label, after the row has handed its props to the control. */
 function switchName(row: El): string {
   const toggle = mountComponent(ToggleRow as never, row.props).one((e) => e.type === Toggle, 'toggle')
-  return String(mountComponent(Toggle as never, toggle.props).one((e) => e.props.role === 'switch', 'switch').props['aria-label'])
+  const sw = mountComponent(Toggle as never, toggle.props).one((e) => e.props.role === 'switch', 'switch')
+  return String(sw.props['aria-label'])
 }
 
 const mail = (over: Partial<CoachSourceStatus> = {}): CoachSourceStatus => ({
@@ -139,14 +140,15 @@ describe('Coach tab connections', () => {
     const sources = [slot({ connected: true, note: 'ready' }), deals(), clickup]
     const names = setup(sources).toggles.map(switchName)
     expect(new Set(names).size).toBe(3)
-    expect(names).toEqual(['Spotlight Ref: Let the coach use this', 'Deals: Let the coach use this', 'ClickUp: Let the coach use this'])
+    const label = 'Let the coach use this'
+    expect(names).toEqual(['Spotlight Ref: ' + label, 'Deals: ' + label, 'ClickUp: ' + label])
   })
   it('stale settings echo keeps an unconfirmed source when a third toggle is clicked', () => {
     const dealsId = deals().id
     const mailId = mail().id
     const patch = vi.fn()
     const base = { liveCoach: true, liveCoachSources: {}, managedKeys: [] } as unknown as PublicSettings
-    const list = [slot({ connected: true, note: 'ready' }), deals(), mail()]
+    const list = [slot({ connected: true, note: 'ready' }), deals(), mail(), clickup]
     const mounted = mountComponent(CoachSourcesSection as never, { sources: list, settings: base, patch } as never)
     const click = (label: string): void => {
       const rows = mounted.byType(ToggleRow)
