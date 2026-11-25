@@ -1,10 +1,19 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PublicSettings } from '@shared/ipc'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import type { CoachSourceStatus } from '@shared/live-coach/sources'
-import { elementsOf, textOf, type El } from '../../test-helpers/hook-runtime'
-import { ToggleRow } from '../../ui/Toggle'
+import { deferred, mountComponent, textOf, type El } from '../../test-helpers/hook-runtime'
+import { Toggle, ToggleRow } from '../../ui/Toggle'
 import { CoachSourcesSection } from './CoachSourcesSection'
+
+vi.mock('react', async (original) =>
+  (await import('../../test-helpers/hook-runtime')).installHookRuntime(await original<typeof import('react')>())
+)
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
 
 const slot = (over: Partial<CoachSourceStatus> = {}): CoachSourceStatus => ({
   id: 'spotlight-ref',
@@ -40,10 +49,27 @@ const clickup: CoachSourceStatus = {
 function setup(sources: CoachSourceStatus[] | null, sourcesSetting: Record<string, boolean> = {}) {
   const patch = vi.fn()
   const settings = { liveCoach: true, liveCoachSources: sourcesSetting, managedKeys: [] } as unknown as PublicSettings
-  const tree = CoachSourcesSection({ sources, settings, patch }) as unknown as El
-  const toggles = elementsOf(tree).filter((e) => e.type === ToggleRow)
-  return { tree, toggles, patch, text: textOf(tree) }
+  const mounted = mountComponent(CoachSourcesSection as never, { sources, settings, patch } as never)
+  return { mounted, toggles: mounted.byType(ToggleRow), patch, text: mounted.text(), tree: mounted.tree() as El }
 }
+
+/** The name a switch exposes: the button's aria-label, after the row has handed its props to the control. */
+function switchName(row: El): string {
+  const toggle = mountComponent(ToggleRow as never, row.props).one((e) => e.type === Toggle, 'toggle')
+  const sw = mountComponent(Toggle as never, toggle.props).one((e) => e.props.role === 'switch', 'switch')
+  return String(sw.props['aria-label'])
+}
+
+const mail = (over: Partial<CoachSourceStatus> = {}): CoachSourceStatus => ({
+  id: `cmcp-${'b'.repeat(24)}`,
+  label: 'Mail',
+  role: 'read',
+  slot: false,
+  connected: true,
+  allowed: false,
+  note: 'ready',
+  ...over,
+})
 
 describe('Coach tab connections', () => {
   const copy = LIVE_COACH_COPY.sources
@@ -109,5 +135,79 @@ describe('Coach tab connections', () => {
     expect(text).toContain('Spotlight Ref')
     expect(text).toContain('Mail')
     expect(text).not.toContain(copy.none)
+  })
+  it('gives every switch its own name, and that name includes the source', () => {
+    const sources = [slot({ connected: true, note: 'ready' }), deals(), clickup]
+    const names = setup(sources).toggles.map(switchName)
+    expect(new Set(names).size).toBe(3)
+    const label = 'Let the coach use this'
+    expect(names).toEqual(['Spotlight Ref: ' + label, 'Deals: ' + label, 'ClickUp: ' + label])
+  })
+  it('stale settings echo keeps an unconfirmed source when a third toggle is clicked', () => {
+    const dealsId = deals().id
+    const mailId = mail().id
+    const patch = vi.fn()
+    const base = { liveCoach: true, liveCoachSources: {}, managedKeys: [] } as unknown as PublicSettings
+    const list = [slot({ connected: true, note: 'ready' }), deals(), mail(), clickup]
+    const mounted = mountComponent(CoachSourcesSection as never, { sources: list, settings: base, patch } as never)
+    const click = (label: string): void => {
+      const rows = mounted.byType(ToggleRow)
+      const i = list.findIndex((s) => s.label === label)
+      ;(rows[i]!.props as { onChange(on: boolean): void }).onChange(true)
+    }
+    click('Deals')
+    click('Mail')
+    mounted.update({ settings: { ...base, liveCoachSources: { [dealsId]: true } } as PublicSettings })
+    click('ClickUp')
+    expect(patch).toHaveBeenLastCalledWith({
+      liveCoachSources: { [dealsId]: true, [mailId]: true, clickup: true },
+    })
+  })
+  it('rejected save clears pending so the switch matches saved settings', async () => {
+    const dealsId = deals().id
+    const patch = vi.fn(() => Promise.reject(new Error('write failed')))
+    const settings = {
+      liveCoach: true,
+      liveCoachSources: { [dealsId]: true },
+      managedKeys: [],
+    } as unknown as PublicSettings
+    const list = [slot({ connected: true, note: 'ready' }), deals()]
+    const mounted = mountComponent(CoachSourcesSection as never, { sources: list, settings, patch } as never)
+    const row = mounted.byType(ToggleRow)[1]!
+    ;(row.props as { onChange(on: boolean): void }).onChange(false)
+    await mounted.settle()
+    expect((mounted.byType(ToggleRow)[1]!.props as { on: boolean }).on).toBe(true)
+  })
+  it('rapid toggles with deferred saves keep the last intent through stale echoes', async () => {
+    const dealsId = deals().id
+    const saves: ReturnType<typeof deferred<void>>[] = []
+    const patch = vi.fn(() => {
+      const d = deferred<void>()
+      saves.push(d)
+      return d.promise
+    })
+    const base = { liveCoach: true, liveCoachSources: {}, managedKeys: [] } as unknown as PublicSettings
+    const list = [slot({ connected: true, note: 'ready' }), deals(), mail()]
+    const mounted = mountComponent(CoachSourcesSection as never, { sources: list, settings: base, patch } as never)
+    const flipDeals = (on: boolean): void => {
+      ;(mounted.byType(ToggleRow)[1]!.props as { onChange(on: boolean): void }).onChange(on)
+    }
+    flipDeals(true)
+    flipDeals(false)
+    flipDeals(true)
+    mounted.update({
+      settings: { ...base, liveCoachSources: { [dealsId]: true } } as PublicSettings,
+    })
+    saves[0]!.resolve()
+    await mounted.settle()
+    mounted.update({ settings: { ...base, liveCoachSources: {} } as PublicSettings })
+    saves[1]!.resolve()
+    await mounted.settle()
+    const mailRow = mounted.byType(ToggleRow)[2]!
+    ;(mailRow.props as { onChange(on: boolean): void }).onChange(true)
+    const dealsRow = mounted.byType(ToggleRow)[1]!
+    expect((dealsRow.props as { on: boolean }).on).toBe(true)
+    const mailId = mail().id
+    expect(patch).toHaveBeenLastCalledWith({ liveCoachSources: { [dealsId]: true, [mailId]: true } })
   })
 })

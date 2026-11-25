@@ -4,6 +4,7 @@ import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import { SPOTLIGHT_REF_ID, SPOTLIGHT_REF_LABEL, type CoachSourceStatus } from '@shared/live-coach/sources'
 import { Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
+import { useSourceToggles } from './useSourceToggles'
 
 const statusOf = (s: CoachSourceStatus): string => {
   const copy = LIVE_COACH_COPY.sources
@@ -45,10 +46,11 @@ export function CoachSourcesSection({
   /** Null while main has not answered yet. */
   sources: readonly CoachSourceStatus[] | null
   settings: PublicSettings
-  patch(p: Partial<PublicSettings>): void
+  patch(p: Partial<PublicSettings>): void | Promise<unknown>
 }): JSX.Element {
   const copy = LIVE_COACH_COPY.sources
   const managed = settings.managedKeys.includes('liveCoachSources')
+  const { setSource, isOn } = useSourceToggles({ saved: settings.liveCoachSources })
   return (
     <Section title={copy.settingsTitle} desc={copy.settingsHelp} icon={Plug}>
       {sources === null && <p className="px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.loading}</p>}
@@ -64,8 +66,9 @@ export function CoachSourcesSection({
             {status && <p className="px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{status}</p>}
             <ToggleRow
               label={copy.switchLabel}
-              on={settings.liveCoachSources[s.id] === true}
-              onChange={(on) => patch({ liveCoachSources: { ...settings.liveCoachSources, [s.id]: on } })}
+              ariaLabel={`${s.label}: ${copy.switchLabel}`}
+              on={isOn(s.id)}
+              onChange={(on) => setSource(s.id, on, (merged) => patch({ liveCoachSources: merged }))}
               disabled={!usable || settings.managedKeys.includes('liveCoachSources')}
               managedChip={managed}
             />
