@@ -5,21 +5,37 @@ export interface FirstShowWindow {
   removeListener(event: 'ready-to-show', listener: () => void): unknown
 }
 
-/** M2-0031: the boot overlay is constructed hidden and shown by this, so the native construction and the
- *  native first show never share one main-thread task. `show` runs at most once, never before this returns,
- *  on whichever comes first: the next task (setImmediate) or 'ready-to-show'. It is never gated on renderer
- *  JS or a load event, so Act 1 still appears as soon as the window exists. A destroyed window is not shown. */
-export function scheduleFirstShow(win: FirstShowWindow, show: () => void): void {
+/** How long a window waits for 'ready-to-show' before it is shown anyway. Act 1 still appears promptly. */
+export const FIRST_SHOW_FALLBACK_MS = 150
+
+export interface FirstShowOptions {
+  /** Runs immediately before `show`, on either trigger: the window's last setBounds, so none follows its first show. */
+  settleBounds?: () => void
+  fallbackMs?: number
+}
+
+/** M2-0031, F11: the boot overlay (and the coach edge) is constructed hidden and shown by this, so the native
+ *  construction and the native first show never share one main-thread task, and a transparent frameless window is
+ *  never shown half painted or at bounds that are not final. `show` runs at most once, on 'ready-to-show' or after
+ *  `fallbackMs`, whichever comes first, and always right after `settleBounds`. It is never gated on renderer JS
+ *  or a load event, so Act 1 still appears. A destroyed window is not shown. */
+export function scheduleFirstShow(win: FirstShowWindow, show: () => void, options: FirstShowOptions = {}): void {
   let done = false
   const run = (): void => {
     if (done) return
     done = true
-    clearImmediate(immediate)
+    clearTimeout(timer)
     win.removeListener('ready-to-show', run)
+    if (win.isDestroyed()) return
+    try {
+      options.settleBounds?.()
+    } catch {
+      /* headless, or the window went away: the show below decides */
+    }
     if (win.isDestroyed()) return
     show()
   }
-  const immediate = setImmediate(run)
+  const timer = setTimeout(run, options.fallbackMs ?? FIRST_SHOW_FALLBACK_MS)
   win.once('ready-to-show', run)
 }
 
@@ -69,14 +85,19 @@ export function navigateWindow<W extends FirstShowWindow>(
 export function scheduleCurrentFirstShow<W extends FirstShowWindow>(
   win: W,
   current: () => unknown,
-  show: (win: W) => void
+  show: (win: W) => void,
+  settleBounds?: (win: W) => void
 ): void {
-  scheduleFirstShow(win, () => {
-    if (current() !== win) return
-    try {
-      show(win)
-    } catch {
-      /* headless */
-    }
-  })
+  scheduleFirstShow(
+    win,
+    () => {
+      if (current() !== win) return
+      try {
+        show(win)
+      } catch {
+        /* headless */
+      }
+    },
+    { settleBounds: settleBounds ? () => current() === win && settleBounds(win) : undefined }
+  )
 }

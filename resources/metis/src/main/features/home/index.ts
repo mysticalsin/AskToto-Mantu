@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { screen, type IpcMain, type IpcMainInvokeEvent } from 'electron'
 import type { HomeOpenReason } from '@shared/home'
 import type { HomeDisplay } from '@shared/home-geometry'
+import { clampToDisplays } from '@shared/display-target'
 import { devEnv } from '../../dev-env'
 import { readQuietPolicy } from '../../quiet-output'
 import { getPublishedSettingsObservation } from '../../settings-observation'
@@ -53,7 +54,8 @@ export function bootstrapHome(deps: HomeWiringDeps): HomeRuntime {
     createWindow: (bounds, contentProtection) => {
       watchDisplays()
       return createHomeWindow({
-        bounds,
+        // F11: wholly inside one display's work area, whatever display the saved or default rect was computed for.
+        bounds: clampToDisplays(bounds, screen.getAllDisplays(), displayTarget.current()),
         preload: join(__dirname, '../preload/home.js'),
         devUrl: devServer ? new URL('/home.html', devServer).toString() : null,
         file: join(__dirname, '../renderer/home.html'),
