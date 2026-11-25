@@ -1,7 +1,9 @@
 # metis-win-ax.ps1 (G24): Windows focus snapshot and compare-and-insert through UI Automation and SendInput.
 #
 # Launched by src/main/win-ax-helper.ts as the pinned System32 powershell.exe with -File and ONE argv word
-# (ax-focus-snapshot | ax-insert). The dictated text and every other parameter of ax-insert arrive on STDIN as JSON,
+# (ax-focus-snapshot | ax-insert | serve). `serve` is the long-lived form: it compiles once, then answers one request
+# line at a time on stdin (`ax-focus-snapshot`, `ax-insert <json>` or `ping`) with the same ONE JSON line per request,
+# and exits when stdin closes (Metis is gone). Every request runs through the same code and checks as the one-shot form. The dictated text and every other parameter of ax-insert arrive on STDIN as JSON,
 # never on the command line (a command line is readable by any local process). Output is ONE JSON line on stdout with
 # the same shape the macOS helper writes (see src/main/mac-ax-helper.ts). The text of a field is never output: only
 # its SHA-256 and length. A password field is never read at all.
@@ -88,13 +90,15 @@ function Get-InertText([string]$text, [bool]$trimTrailing) {
   return $result
 }
 
-if ($Command -ne 'ax-focus-snapshot' -and $Command -ne 'ax-insert') {
+if ($Command -ne 'ax-focus-snapshot' -and $Command -ne 'ax-insert' -and $Command -ne 'serve') {
   Emit-Insert 'refused' 'invalid_request' 'none' $false $false $null 0
   exit 2
 }
 $isInsert = ($Command -eq 'ax-insert')
+$serving = ($Command -eq 'serve')
 
 function Fail-Unsupported() {
+  if ($serving) { exit 2 }
   if ($isInsert) { Emit-Insert 'unsupported' 'unsupported' 'none' $false $false $null 0 } else { Emit-Snapshot 'no_focus' $null }
   exit 0
 }
@@ -135,7 +139,10 @@ public static class MetisWin {
   static System.Threading.Timer timer;
   public static bool ClaimOutput() { return System.Threading.Interlocked.Exchange(ref claimed, 1) == 0; }
   public static void SetTimeoutJson(string json) { timeoutJson = json; }
+  public static void Disarm() { System.Threading.Timer t = timer; timer = null; if (t != null) t.Dispose(); }
   public static void Arm(int ms, string json) {
+    Disarm();
+    System.Threading.Interlocked.Exchange(ref claimed, 0);
     timeoutJson = json;
     timer = new System.Threading.Timer(delegate(object state) {
       if (System.Threading.Interlocked.Exchange(ref claimed, 1) != 0) return;
@@ -197,8 +204,10 @@ public static class MetisWin {
 "@
 } catch { Fail-Unsupported }
 
-[MetisWin]::Arm($(if ($isInsert) { $InsertBudgetMs } else { $SnapshotBudgetMs }), $(if ($isInsert) { '{"outcome":"refused","reason":"target_changed","method":"none","terminal":false,"sanitized":false,"textHash":null,"textLength":0,"clipboard":"not_used","attempted":false}' } else { '{"status":"no_focus","secure":false,"editable":false,"terminal":false,"valueTooLarge":false}' }))
-$script:WatchdogArmed = $true
+if (-not $serving) {
+  [MetisWin]::Arm($(if ($isInsert) { $InsertBudgetMs } else { $SnapshotBudgetMs }), $(if ($isInsert) { '{"outcome":"refused","reason":"target_changed","method":"none","terminal":false,"sanitized":false,"textHash":null,"textLength":0,"clipboard":"not_used","attempted":false}' } else { '{"status":"no_focus","secure":false,"editable":false,"terminal":false,"valueTooLarge":false}' }))
+  $script:WatchdogArmed = $true
+}
 
 $TerminalProcesses = @('windowsterminal', 'wt', 'openconsole', 'conhost', 'cmd', 'powershell', 'powershell_ise', 'pwsh', 'wsl', 'wslhost', 'bash', 'ssh', 'putty', 'kitty', 'mobaxterm', 'securecrt', 'hyper', 'termius', 'terminus', 'wezterm-gui', 'alacritty', 'mintty', 'conemu', 'conemu64', 'tabby', 'fluent-terminal')
 $TerminalClasses = @('CASCADIA_HOSTING_WINDOW_CLASS', 'ConsoleWindowClass', 'PseudoConsoleWindow', 'mintty', 'VirtualConsoleClass', 'org.wezfurlong.wezterm')
@@ -389,20 +398,25 @@ function Test-StillBound() {
   } catch { return $false }
 }
 
+function Invoke-Ax($axCommand, $raw) {
+$isInsert = ($axCommand -eq 'ax-insert')
+$script:SentAny = $false
 try {
   if (-not $isInsert) {
     $s = Resolve-Focus
     if ($s.kind -eq 'permission') { Emit-Snapshot 'permission' $null }
     elseif ($s.kind -ne 'ok') { Emit-Snapshot 'no_focus' $null }
     else { Emit-Snapshot 'ok' $s }
-    exit 0
+    return
   }
 
   # ---- ax-insert -------------------------------------------------------------------------------------------------
-  $reader = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), $utf8, $false)
-  $raw = $reader.ReadToEnd()
+  if ($null -eq $raw) {
+    $reader = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), $utf8, $false)
+    $raw = $reader.ReadToEnd()
+  }
   $req = $null
-  if ($raw.Length -gt 262144) { Emit-Insert 'refused' 'invalid_request' 'none' $false $false $null 0; exit 0 }
+  if ($raw.Length -gt 262144) { Emit-Insert 'refused' 'invalid_request' 'none' $false $false $null 0; return }
   try { $req = $raw | ConvertFrom-Json } catch { }
   $valid = $false
   if ($null -ne $req) {
@@ -420,7 +434,7 @@ try {
       $valid = $reqPid -gt 0 -and $reqStart -gt 0 -and $reqLen -ge 0 -and $reqLoc -ge 0 -and $reqSelLen -ge 0 -and ($reqLoc + $reqSelLen) -le $reqLen
     } catch { $valid = $false }
   }
-  if (-not $valid) { Emit-Insert 'refused' 'invalid_request' 'none' $false $false $null 0; exit 0 }
+  if (-not $valid) { Emit-Insert 'refused' 'invalid_request' 'none' $false $false $null 0; return }
 
   function Compare-Target($s) {
     # Secure first, then identity, then content. Returns $null when the target is exactly what was bound.
@@ -439,18 +453,18 @@ try {
   if ($null -ne $refusal) {
     $outcome = $(if ($refusal -eq 'unsupported') { 'unsupported' } else { 'refused' })
     Emit-Insert $outcome $refusal 'none' ($first.ContainsKey('terminal') -and $first.terminal) $false $null 0
-    exit 0
+    return
   }
   $terminal = [bool]$first.terminal
   $text = Get-InertText ([string]$req.text) $terminal
   $sanitized = ($text -ne [string]$req.text)
-  if ($text.Length -eq 0) { Emit-Insert 'refused' 'invalid_request' 'none' $terminal $sanitized $null 0; exit 0 }
+  if ($text.Length -eq 0) { Emit-Insert 'refused' 'invalid_request' 'none' $terminal $sanitized $null 0; return }
   $textHash = Sha256Hex $text
 
   # Ctrl/Alt/Win still down (the dictation chord) would turn Unicode packets into shortcuts: wait briefly, then refuse.
   $deadline = [DateTime]::UtcNow.AddMilliseconds(1500)
   while ([MetisWin]::ModifiersDown() -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 25 }
-  if ([MetisWin]::ModifiersDown()) { Emit-Insert 'refused' 'target_changed' 'none' $terminal $sanitized $null 0; exit 0 }
+  if ([MetisWin]::ModifiersDown()) { Emit-Insert 'refused' 'target_changed' 'none' $terminal $sanitized $null 0; return }
 
   # The last look before the first key: same checks again on a fresh resolve.
   $last = Resolve-Focus
@@ -459,10 +473,10 @@ try {
   if ($null -ne $refusal) {
     $outcome = $(if ($refusal -eq 'unsupported') { 'unsupported' } else { 'refused' })
     Emit-Insert $outcome $refusal 'none' $terminal $sanitized $null 0
-    exit 0
+    return
   }
   $fgNow = [MetisWin]::GetForegroundWindow()
-  if (('w' + $fgNow.ToInt64().ToString()) -ne $req.windowId) { Emit-Insert 'refused' 'target_changed' 'none' $terminal $sanitized $null 0; exit 0 }
+  if (('w' + $fgNow.ToInt64().ToString()) -ne $req.windowId) { Emit-Insert 'refused' 'target_changed' 'none' $terminal $sanitized $null 0; return }
   $expected = $first.text.Substring(0, $reqLoc) + $text + $first.text.Substring($reqLoc + $reqSelLen)
 
   # Chunks of at most 32 UTF-16 units, never splitting a surrogate pair; the foreground window is re-checked between them.
@@ -482,14 +496,14 @@ try {
   }
   if (-not $acceptedAny) {
     # Nothing was typed: the target moved before the first key, or the OS (UIPI, an input hook) blocked it.
-    if ($stopped) { Emit-Insert 'refused' 'target_changed' 'none' $terminal $sanitized $null 0; exit 0 }
+    if ($stopped) { Emit-Insert 'refused' 'target_changed' 'none' $terminal $sanitized $null 0; return }
     Emit-Insert 'refused' 'permission' 'none' $terminal $sanitized $null 0
-    exit 0
+    return
   }
-  if (-not $complete) { Emit-Insert 'unverified' $null 'ax' $terminal $sanitized $textHash $text.Length; exit 0 }
-  if ($terminal) { Emit-Insert 'unverified' $null 'ax' $true $sanitized $textHash $text.Length; exit 0 }
+  if (-not $complete) { Emit-Insert 'unverified' $null 'ax' $terminal $sanitized $textHash $text.Length; return }
+  if ($terminal) { Emit-Insert 'unverified' $null 'ax' $true $sanitized $textHash $text.Length; return }
   # Text the sink changed is not the dictation: it is never verified, so it is never read back either.
-  if ($sanitized) { Emit-Insert 'unverified' $null 'ax' $false $true $textHash $text.Length; exit 0 }
+  if ($sanitized) { Emit-Insert 'unverified' $null 'ax' $false $true $textHash $text.Length; return }
 
   # Read the value back (the app may need a moment to process the queued input).
   $verified = $false
@@ -500,10 +514,32 @@ try {
     if ($now.kind -eq 'ok' -and -not $now.secure -and $now.pid -eq $reqPid -and $now.processStartMs -eq $reqStart -and $now.windowId -eq $req.windowId -and $now.token -eq $req.token -and $null -ne $now.text -and $now.valueHash -eq (Sha256Hex $expected)) { $verified = $true; break }
   } while ([DateTime]::UtcNow -lt $until)
   Emit-Insert $(if ($verified) { 'verified' } else { 'unverified' }) $null 'ax' $false $sanitized $textHash $text.Length
-  exit 0
+  return
 } catch {
   if ($isInsert -and $script:SentAny) { Emit-Insert 'unverified' $null 'ax' $false $false $null 0 }
   elseif ($isInsert) { Emit-Insert 'unsupported' 'unsupported' 'none' $false $false $null 0 }
   else { Emit-Snapshot 'no_focus' $null }
+  return
+}
+}
+
+if ($serving) {
+  $in = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), $utf8, $false)
+  while ($true) {
+    $line = $in.ReadLine()
+    if ($null -eq $line) { break }
+    $m = [regex]::Match($line, '^(ax-focus-snapshot|ax-insert|ping)(?: (.*))?$')
+    if (-not $m.Success) { continue }
+    $word = $m.Groups[1].Value
+    if ($word -eq 'ping') { Emit ([ordered]@{ pong = $true }); continue }
+    $isInsertNow = ($word -eq 'ax-insert')
+    [MetisWin]::Arm($(if ($isInsertNow) { $InsertBudgetMs } else { $SnapshotBudgetMs }), $(if ($isInsertNow) { '{"outcome":"refused","reason":"target_changed","method":"none","terminal":false,"sanitized":false,"textHash":null,"textLength":0,"clipboard":"not_used","attempted":false}' } else { '{"status":"no_focus","secure":false,"editable":false,"terminal":false,"valueTooLarge":false}' }))
+    $script:WatchdogArmed = $true
+    Invoke-Ax $word ([string]$m.Groups[2].Value)
+    [MetisWin]::Disarm()
+    $script:WatchdogArmed = $false
+  }
   exit 0
 }
+Invoke-Ax $Command $null
+exit 0

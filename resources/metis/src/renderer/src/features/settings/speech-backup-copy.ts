@@ -71,6 +71,13 @@ export function parakeetOptionLabel(lean: boolean, backup: SpeechBackupSnapshot 
     : 'Parakeet · European languages'
 }
 
+/** The engine selector's Apple Speech entry: the macOS recognizer exists only on a Mac, so Windows cannot pick it. */
+export function appleSpeechOption(windows: boolean): { label: string; disabled: boolean } {
+  return windows
+    ? { label: 'Apple Speech · only on a Mac', disabled: true }
+    : { label: 'Apple Speech · on-device', disabled: false }
+}
+
 export async function runBackupControl(
   bridge: { speechPackAction: (request: SpeechPackActionRequest) => Promise<SpeechPackActionResult> },
   parakeet: { componentId: SpeechPackActionRequest['componentId']; manifestIdentity: string },

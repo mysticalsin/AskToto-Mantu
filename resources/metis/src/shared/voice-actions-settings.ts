@@ -16,10 +16,10 @@ import { DEFAULT_DICTATION_SETTINGS, DictationSettingsSchema } from './dictation
 import { VOICE_CHORD_TOKENS, type VoiceChordToken } from './voice/chord-tokens'
 
 /**
- * THE release flag. Flip this to `true` (one line) once the owner's physical checklist passes (the chord in
- * another app, VoiceOver, AltGr, focus restore, microphone prompt). QA-identity builds are ON regardless.
+ * THE release flag. ON (owner decision 2026-11-24): hold-to-talk ships working. It still needs the OS microphone
+ * permission, which Settings explains when it is missing. QA-identity builds are ON regardless.
  */
-export const VOICE_ACTIONS_RELEASE_DEFAULT_ON = false
+export const VOICE_ACTIONS_RELEASE_DEFAULT_ON = true
 
 /**
  * The "Hey Métis" gate (design section 4). The sub-toggle in Settings stays off, and says why, until V07's

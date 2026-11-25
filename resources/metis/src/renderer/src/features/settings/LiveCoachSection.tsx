@@ -37,7 +37,12 @@ export function LiveCoachSection({
       <ToggleRow
         label={copy.toggle}
         on={settings.liveCoach || asking}
-        onChange={(on) => (on && onAsk ? onAsk() : patch({ liveCoach: on }))}
+        onChange={(on) => {
+          if (on && onAsk) onAsk()
+          // Off while the gate is up closes it (the switch reads on while asking) and saves nothing.
+          else if (!on && asking && onAnswer) onAnswer(false)
+          else patch({ liveCoach: on })
+        }}
         disabled={orgCoachingOff || settings.managedKeys.includes('liveCoach')}
       />
       {asking && !settings.liveCoach && (

@@ -9,6 +9,7 @@ import { UpdateReadyToast } from './UpdateReadyToast'
 import { SuggestionCarousel } from '../features/suggestions/SuggestionCarousel'
 import { VisibilityToast, type VisibilityToastState } from './VisibilityToast'
 import type { UpdateReadyState } from '../lib/update-ready'
+import { updateInstallOutcomeMessage } from '../lib/update-install-outcome'
 import type { QuietDeferredBatch, QuietPolicy } from '@shared/quiet-mode-settings'
 
 /** Contract-tested inventory of the overlay toasts that can arrive without a current owner request. */
@@ -30,7 +31,6 @@ export interface OverlayToastsProps {
   /** The overlay is collapsed to the floating control pill. */
   minimized: boolean
   updateReady: UpdateReadyState
-  onRestartForUpdate: () => void
   onDismissUpdate: () => void
   newMeetingToast: boolean
   onDismissNewMeeting: () => void
@@ -67,6 +67,15 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
   const [quietPolicy, setQuietPolicy] = useState<QuietPolicy | null>(null)
   const [deferredBatch, setDeferredBatch] = useState<QuietDeferredBatch | null>(null)
   const offeredWhileQuiet = useRef(false)
+  // Restart on the update toast: a relaunch that does not begin says why, in one sentence, instead of doing nothing.
+  const [restartNotice, setRestartNotice] = useState<string | null>(null)
+  const restartForUpdate = (): void => {
+    setRestartNotice(null)
+    void window.toto
+      .installUpdate()
+      .then((result) => setRestartNotice(updateInstallOutcomeMessage(result)))
+      .catch(() => setRestartNotice(updateInstallOutcomeMessage(null)))
+  }
   useEffect(() => {
     let live = true
     const refresh = (): void => {
@@ -122,7 +131,7 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
         version={updateReady.version}
         notes={updateReady.notes}
         percent={updateReady.percent}
-        onRestart={props.onRestartForUpdate}
+        onRestart={restartForUpdate}
         onDismiss={props.onDismissUpdate}
       />
       <NewMeetingToast open={props.newMeetingToast} onDismiss={props.onDismissNewMeeting} />
@@ -153,6 +162,18 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
           props.onAckConsentReminder()
         }}
       />
+      {restartNotice && (
+        <div role="status" aria-live="polite" className="fade-up glass-strong rounded-[14px] px-3.5 py-2.5">
+          {restartNotice}
+          <button
+            type="button"
+            onClick={() => setRestartNotice(null)}
+            className="ml-3 text-[color:var(--color-accent-2)]"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
       {deferredBatch && !quiet && !hasUnsolicited && (
         <div role="status" aria-live="polite" className="fade-up glass-strong rounded-[14px] px-3.5 py-2.5">
           Métis held background updates while quiet. They are ready now.
@@ -185,6 +206,7 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
     props.minimized &&
     (!!nextQuietToast ||
       !!deferredBatch ||
+      !!restartNotice ||
       props.newMeetingToast ||
       props.recoveredDraftCount > 0 ||
       props.consentReminderOpen ||

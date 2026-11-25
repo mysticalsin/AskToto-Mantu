@@ -57,6 +57,14 @@ describe('LiveCoachSection', () => {
     expect(patch).not.toHaveBeenCalled()
   })
 
+  it('switching the toggle off while the gate is showing closes the gate and saves nothing', () => {
+    const { toggle, patch, onAnswer } = setup({ liveCoach: false, asking: true })
+    expect(toggle?.props.on).toBe(true)
+    toggle?.props.onChange(false)
+    expect(onAnswer).toHaveBeenCalledWith(false)
+    expect(patch).not.toHaveBeenCalled()
+  })
+
   it('shows Accept and Refuse in the same size and style while asking, and runs nothing else', () => {
     const { tree, toggle, radios, onAnswer } = setup({ liveCoach: false, asking: true })
     expect(toggle?.props.on).toBe(true)

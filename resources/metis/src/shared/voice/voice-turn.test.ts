@@ -4,6 +4,7 @@ import {
   VOICE_REASONS,
   VOICE_REPORT_REASONS,
   VoiceReportSchema,
+  VoiceShortcutSchema,
   commandMicReasonToVoice,
   voiceReasonCopy,
   voiceReasonRecovery
@@ -93,5 +94,11 @@ describe('interactive voice failure taxonomy (G18)', () => {
     expect(commandMicReasonToVoice('cancelled')).toBeNull()
     expect(commandMicReasonToVoice('activation_required')).toBe('activation_required')
     expect(commandMicReasonToVoice(undefined)).toBeNull()
+  })
+})
+
+describe('the voice shortcut state the Settings page reads', () => {
+  it('includes paused (signed out, locked or suspended), which the watcher reports and Settings explains', () => {
+    expect(VoiceShortcutSchema.options).toEqual(['running', 'paused', 'stopped', 'unavailable'])
   })
 })

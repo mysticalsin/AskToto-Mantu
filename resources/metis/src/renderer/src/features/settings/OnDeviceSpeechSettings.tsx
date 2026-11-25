@@ -9,7 +9,7 @@ import { WhisperQualityRow } from './AiSection'
 import { CoreAsrAssetsRow } from './CoreAsrAssetsRow'
 import { OptionalComponentsSection, type OptionalComponentsBridge } from './OptionalComponentsSection'
 import { SpeechBackupStatus, useSpeechBackup } from './SpeechBackupStatus'
-import { parakeetOptionLabel } from './speech-backup-copy'
+import { appleSpeechOption, parakeetOptionLabel } from './speech-backup-copy'
 import { SpeechPackSection, type SpeechPackBridge } from './SpeechPackSection'
 
 type SpeechSettings = Pick<PublicSettings, 'asrEngine' | 'asrQuality' | 'managedKeys'>
@@ -64,7 +64,9 @@ export function OnDeviceSpeechSettings({
         >
           <option value="parakeet">{parakeetOptionLabel(speech.lean === true, speech.backup)}</option>
           <option value="whisper">Whisper · multilingual</option>
-          <option value="apple">Apple Speech · on-device{isWindows ? ' (macOS only)' : ''}</option>
+          <option value="apple" disabled={appleSpeechOption(isWindows).disabled}>
+            {appleSpeechOption(isWindows).label}
+          </option>
         </select>
       </div>
     </>

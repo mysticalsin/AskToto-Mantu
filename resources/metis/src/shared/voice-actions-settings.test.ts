@@ -57,22 +57,20 @@ describe('voiceActions settings feature module', () => {
   })
 })
 
-describe('effective default: ON in QA builds, OFF (Preview) in release builds until the flag is flipped', () => {
-  it('ships the release default OFF; this one constant is what flips it after the owner checklist', () => {
-    expect(VOICE_ACTIONS_RELEASE_DEFAULT_ON).toBe(false)
+describe('effective default: ON in QA builds and in release builds (hold-to-talk ships working)', () => {
+  it('ships the release default ON; this one constant is the single switch', () => {
+    expect(VOICE_ACTIONS_RELEASE_DEFAULT_ON).toBe(true)
   })
 
   it('QA identity is ON by default', () => {
     expect(resolveVoiceActionsEnabled(DEFAULT_VOICE_ACTIONS_SETTINGS, { qaIdentity: true })).toBe(true)
   })
 
-  it('a release build is OFF by default and ON once the release flag is flipped', () => {
+  it('a release build follows the release flag, and a build override still wins', () => {
     expect(resolveVoiceActionsEnabled(DEFAULT_VOICE_ACTIONS_SETTINGS, { qaIdentity: false })).toBe(
       VOICE_ACTIONS_RELEASE_DEFAULT_ON
     )
-    expect(
-      resolveVoiceActionsEnabled(DEFAULT_VOICE_ACTIONS_SETTINGS, { qaIdentity: false, releaseDefaultOn: true })
-    ).toBe(true)
+    expect(resolveVoiceActionsEnabled(DEFAULT_VOICE_ACTIONS_SETTINGS, { qaIdentity: false })).toBe(true)
     expect(
       resolveVoiceActionsEnabled(DEFAULT_VOICE_ACTIONS_SETTINGS, { qaIdentity: false, releaseDefaultOn: false })
     ).toBe(false)

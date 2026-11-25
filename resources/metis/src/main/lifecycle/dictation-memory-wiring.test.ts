@@ -100,7 +100,7 @@ describe('dictationMemoryAllowed (G26)', () => {
     ).toBe(true)
   })
 
-  it('follows the build default when the person has not chosen: on in the QA identity, off in release (Preview)', () => {
+  it('follows the build default when the person has not chosen: on in the QA identity and in release', () => {
     const unset = observe({
       voiceActions: {
         ...DEFAULT_VOICE_ACTIONS_SETTINGS,
@@ -108,7 +108,14 @@ describe('dictationMemoryAllowed (G26)', () => {
       }
     })
     expect(dictationMemoryAllowed(unset, true, true)).toBe(true)
-    expect(dictationMemoryAllowed(unset, true, false)).toBe(false)
+    expect(dictationMemoryAllowed(unset, true, false)).toBe(true)
+    const chosenOff = observe({
+      voiceActions: {
+        ...DEFAULT_VOICE_ACTIONS_SETTINGS,
+        dictation: { ...DEFAULT_VOICE_ACTIONS_SETTINGS.dictation, enabled: false }
+      }
+    })
+    expect(dictationMemoryAllowed(chosenOff, true, false)).toBe(false)
   })
 })
 

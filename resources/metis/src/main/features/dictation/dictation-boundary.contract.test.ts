@@ -76,9 +76,9 @@ describe('dictation boundary (G22)', () => {
     expect(barrel).not.toMatch(/routine-coordinator|RoutineCoordinator/)
   })
 
-  it('dictation is a Preview feature: the release flag is a single literal false until the owner flips it', () => {
+  it('dictation ships ON: the release flag is a single literal true', () => {
     const settings = readModuleSource(__dirname, '../../../shared/dictation-options').text
-    expect(settings).toMatch(/export const DICTATION_RELEASE_DEFAULT_ON = false\r?\n/)
+    expect(settings).toMatch(/export const DICTATION_RELEASE_DEFAULT_ON = true\r?\n/)
   })
 
   it('dictation never reaches the command panel or the voice pipeline: the runtime owns a dictation lease transcript', () => {

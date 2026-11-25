@@ -21,10 +21,17 @@ vi.mock('../../mac-helper', () => ({
 }))
 
 // The Windows script gateway (G24) is replaced the same way: no test here ever spawns powershell.exe.
-const winAx = vi.hoisted(() => ({ present: false, snapshot: vi.fn(async (): Promise<unknown> => null) }))
+const winAx = vi.hoisted(() => ({
+  present: false,
+  snapshot: vi.fn(async (): Promise<unknown> => null),
+  warm: vi.fn(),
+  stop: vi.fn()
+}))
 vi.mock('../../win-ax-helper', () => ({
   winAxHelperPresent: () => winAx.present,
-  winAxHelperClient: { snapshot: () => winAx.snapshot(), insert: async () => null }
+  winAxHelperClient: { snapshot: () => winAx.snapshot(), insert: async () => null },
+  warmWinAxHelper: () => winAx.warm(),
+  stopWinAxHelper: () => winAx.stop()
 }))
 
 // The real macOS adapter is wrapped only to see what the runtime hands it (the insert mode).
@@ -160,9 +167,9 @@ beforeEach(() => {
 })
 
 describe('dictation runtime: a second chord on its own supervised watcher (G22)', () => {
-  it('is a Preview feature: ON in QA, OFF in release, an explicit choice wins', () => {
+  it('ships ON in QA and release builds, an explicit choice wins', () => {
     expect(setup({ qaIdentity: true }).wiring().enabled()).toBe(true)
-    expect(setup({ qaIdentity: false }).wiring().enabled()).toBe(false)
+    expect(setup({ qaIdentity: false }).wiring().enabled()).toBe(true)
     const on = { ...DEFAULT_VOICE_ACTIONS_SETTINGS.dictation, enabled: true }
     expect(
       setup({ qaIdentity: false, stored: { dictation: on } })
@@ -326,6 +333,32 @@ describe('dictation runtime: a held chord opens a dictation capture, never a voi
     expect(bound.runtime.snapshot().state).toBe('listening')
     winAx.present = false
     winAx.snapshot.mockReset()
+  })
+
+  it('on Windows the persistent insertion helper starts with the watcher, only while dictation is on, and stops on dispose', () => {
+    winAx.warm.mockClear()
+    winAx.stop.mockClear()
+    const on = setup({ ports: undefined, platform: 'win32' })
+    on.runtime.start()
+    expect(winAx.warm).toHaveBeenCalledTimes(1)
+    on.runtime.refresh()
+    expect(winAx.warm).toHaveBeenCalledTimes(2)
+    on.runtime.dispose()
+    expect(winAx.stop).toHaveBeenCalledTimes(1)
+    winAx.warm.mockClear()
+    const off = setup({
+      ports: undefined,
+      platform: 'win32',
+      qaIdentity: false,
+      stored: { dictation: { ...DEFAULT_VOICE_ACTIONS_SETTINGS.dictation, enabled: false } }
+    })
+    off.runtime.start()
+    expect(winAx.warm).not.toHaveBeenCalled()
+    const mac = setup({ ports: undefined, platform: 'darwin' })
+    mac.runtime.start()
+    mac.runtime.dispose()
+    expect(winAx.warm).not.toHaveBeenCalled()
+    expect(winAx.stop).toHaveBeenCalledTimes(1)
   })
 
   it('is refused while a meeting records and nothing is captured', async () => {
