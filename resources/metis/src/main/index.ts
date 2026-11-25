@@ -9209,6 +9209,50 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       }
       // Speech-pack IPC must exist before the first window. Onboarding asks on first paint.
       startSpeechPackForBoot()
+      // Boot each subsystem in its own try/catch so a failure in one can't silently abort the rest. Defined
+      // here (ahead of its call sites) so the display-media/permission/asr-model registrations immediately
+      // below — previously registered unguarded — run inside it too: a throw during any of those must not
+      // take out createTray/registerShortcuts/createWindow further down the boot sequence.
+      const runStep = (name: string, fn: () => void): void => {
+        const run = (): void => {
+          try {
+            fn()
+          } catch (e) {
+            // console.error is a no-op in a packaged GUI build with no console — route to the real sinks so a
+            // boot-step failure is actually diagnosable and shows up in the audit trail.
+            mainLog.error(`[boot] ${name} failed:`, e)
+            auditLog('app.error.boot_step', { step: name, message: e, recoveryStatus: 'continued' })
+          }
+        }
+        // M2-0006: timePhase measures how long this step actually took, so a late app.stall tick can name
+        // whichever one really blocked it. Boot steps run synchronously back to back with no await between
+        // them, so no tick can ever fire in the middle of that sequence — only measured duration, never call
+        // order, tells them apart. observability is still null for every boot step ahead of createWindow
+        // (it starts inside createWindow itself); those run un-timed since no heartbeat exists yet to blame.
+        if (observability) observability.timePhase(name, run)
+        else run()
+      }
+
+      // Before the early onboarding window below: its renderer asks asr:bundled on mount.
+      runStep('asrAssetsIpc', () => {
+        const asrAssetsIpc = registerAsrAssetsIpc({
+          ipcMain,
+          isRecentlyRetiredOverlaySender,
+          assertMainWindow,
+          readBundledStatus: async () => (app.isPackaged ? importAsrAssetsReady() : asrManifestComplete(resourcesRoot)),
+          getStatus: asrAssetsStatusSnapshot,
+          ensureAllowed: () =>
+            verifiedPackageContract.status !== 'invalid' &&
+            verifiedPackageContract.profile !== 'lean' &&
+            getPublishedSettingsObservation()?.readable === true &&
+            resolveLocalSpeechPackPolicy(getSettings(), getAdminLocalSpeechPackPolicy()) !== 'blocked',
+          ensureAssets: ensureImportAsrAssets,
+          getProgress: asrAssetsProgress,
+          publishProgress: publishAsrAssetsProgress,
+          warn: (message, detail) => mainLog.warn(message, detail)
+        })
+        bootWork.run('primeAsrBundledStatus', () => asrAssetsIpc.primeBundledStatus())
+      })
       if (onboardingExclusiveLive()) {
         try {
           registerIpc()
@@ -9420,30 +9464,6 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         }
       }
 
-      // Boot each subsystem in its own try/catch so a failure in one can't silently abort the rest. Defined
-      // here (ahead of its call sites) so the display-media/permission/asr-model registrations immediately
-      // below — previously registered unguarded — run inside it too: a throw during any of those must not
-      // take out createTray/registerShortcuts/createWindow further down the boot sequence.
-      const runStep = (name: string, fn: () => void): void => {
-        const run = (): void => {
-          try {
-            fn()
-          } catch (e) {
-            // console.error is a no-op in a packaged GUI build with no console — route to the real sinks so a
-            // boot-step failure is actually diagnosable and shows up in the audit trail.
-            mainLog.error(`[boot] ${name} failed:`, e)
-            auditLog('app.error.boot_step', { step: name, message: e, recoveryStatus: 'continued' })
-          }
-        }
-        // M2-0006: timePhase measures how long this step actually took, so a late app.stall tick can name
-        // whichever one really blocked it. Boot steps run synchronously back to back with no await between
-        // them, so no tick can ever fire in the middle of that sequence — only measured duration, never call
-        // order, tells them apart. observability is still null for every boot step ahead of createWindow
-        // (it starts inside createWindow itself); those run un-timed since no heartbeat exists yet to blame.
-        if (observability) observability.timePhase(name, run)
-        else run()
-      }
-
       // System-audio loopback: when the renderer calls getDisplayMedia for audio,
       // hand back the system audio loopback device (the "Them" channel) only.
       // Screenshot capture uses desktopCapturer directly, so no video track is ever returned here.
@@ -9483,26 +9503,6 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       })
 
       runStep('speechPackIpc', startSpeechPackForBoot)
-      runStep('asrAssetsIpc', () => {
-        const asrAssetsIpc = registerAsrAssetsIpc({
-          ipcMain,
-          isRecentlyRetiredOverlaySender,
-          assertMainWindow,
-          readBundledStatus: async () => (app.isPackaged ? importAsrAssetsReady() : asrManifestComplete(resourcesRoot)),
-          getStatus: asrAssetsStatusSnapshot,
-          ensureAllowed: () =>
-            verifiedPackageContract.status !== 'invalid' &&
-            verifiedPackageContract.profile !== 'lean' &&
-            getPublishedSettingsObservation()?.readable === true &&
-            resolveLocalSpeechPackPolicy(getSettings(), getAdminLocalSpeechPackPolicy()) !== 'blocked',
-          ensureAssets: ensureImportAsrAssets,
-          getProgress: asrAssetsProgress,
-          publishProgress: publishAsrAssetsProgress,
-          warn: (message, detail) => mainLog.warn(message, detail)
-        })
-        bootWork.run('primeAsrBundledStatus', () => asrAssetsIpc.primeBundledStatus())
-      })
-
       runStep('asrModelProtocol', () => {
         protocol.handle(
           'asr-model',

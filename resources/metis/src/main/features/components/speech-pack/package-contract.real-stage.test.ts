@@ -4,8 +4,12 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
-import { inventoryCoreFiles, packageInventoryIdentity } from '../../../../../scripts/lib/package-inventory.mjs'
-import { readPackageRuntimeContract } from './package-contract'
+import {
+  inventoryCoreFiles,
+  packageInventoryIdentity,
+  signedPayloadPaths
+} from '../../../../../scripts/lib/package-inventory.mjs'
+import { packagerOwnedResources, readPackageRuntimeContract } from './package-contract'
 
 const METIS = join(fileURLToPath(new URL('.', import.meta.url)), '../../../../../')
 const REAL_FILES = [
@@ -81,18 +85,39 @@ describe('real staged package files', () => {
     })
   })
 
-  it('rejects an unlisted app.asar or signed binary in the resources root', async () => {
-    const asar = await stageReal()
-    await writeFile(join(asar, 'app.asar'), 'packed-app')
-    await expect(readPackageRuntimeContract(options(asar))).resolves.toMatchObject({
-      status: 'invalid',
-      reason: 'inventory-invalid'
-    })
-    const binary = await stageReal()
-    await writeFile(join(binary, 'libffmpeg.dylib'), 'signed-binary')
-    await expect(readPackageRuntimeContract(options(binary))).resolves.toMatchObject({
-      status: 'invalid',
-      reason: 'inventory-invalid'
-    })
+  it('QA blocker 2: verifies a real packaged Resources folder (stage plus the files the packager adds)', async () => {
+    const root = await stageReal()
+    await writeFile(join(root, 'app.asar'), 'packed-app')
+    await writeFile(join(root, 'icon.icns'), 'icon')
+    await mkdir(join(root, 'app.asar.unpacked', 'node_modules', 'sherpa-onnx-node'), { recursive: true })
+    await writeFile(join(root, 'app.asar.unpacked', 'node_modules', 'sherpa-onnx-node', 'addon.js'), 'unpacked')
+    for (const rel of signedPayloadPaths('darwin', 'arm64')) {
+      await mkdir(dirname(join(root, rel)), { recursive: true })
+      await writeFile(join(root, rel), 'signed-binary')
+    }
+    await expect(readPackageRuntimeContract(options(root))).resolves.toMatchObject({ status: 'verified' })
+  })
+
+  it('still rejects an unlisted binary, a planted file in a staged folder, or another target payload', async () => {
+    for (const planted of ['libffmpeg.dylib', 'ffmpeg/darwin-x64/ffmpeg', 'skills/planted.md', 'icon.icns.bak']) {
+      const root = await stageReal()
+      await mkdir(dirname(join(root, planted)), { recursive: true })
+      await writeFile(join(root, planted), 'not in the inventory')
+      await expect(readPackageRuntimeContract(options(root)), planted).resolves.toMatchObject({
+        status: 'invalid',
+        reason: 'inventory-invalid'
+      })
+    }
+  })
+
+  it('keeps the runtime allowance equal to the packager signed-payload list', () => {
+    for (const [platform, arch] of [
+      ['darwin', 'arm64'],
+      ['darwin', 'x64'],
+      ['win32', 'x64']
+    ] as const) {
+      const owned = packagerOwnedResources(platform, arch)
+      for (const rel of signedPayloadPaths(platform, arch)) expect(owned.has(rel), `${platform}-${arch} ${rel}`).toBe(true)
+    }
   })
 })

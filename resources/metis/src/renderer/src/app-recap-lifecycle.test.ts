@@ -2145,7 +2145,7 @@ function stopHost(settings: Record<string, unknown> = { providerReady: true, onb
     assistAsk: () => ({ prompt: 'assist', redactPrompt: true, routeOn: '' }),
     typedCallAsk: (q: string) => ({ prompt: q, routeOn: q, context: '' }),
     fixedAction: <T extends object>(opts: T) => ({ ...opts, routeOn: '' }),
-    isScreenCapturePermissionError: () => false,
+    isScreenCapturePermissionError: () => false, withCaptureTimeout: <T,>(capture: Promise<T>) => capture,
     applyCaveman: (typed: string) => ({ changed: false, visiblePrompt: typed, next: false }),
     patch: vi.fn(),
     input: 'What did they just say?',

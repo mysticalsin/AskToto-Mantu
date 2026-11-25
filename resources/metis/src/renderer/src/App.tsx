@@ -148,7 +148,7 @@ import type {
 } from '@shared/ipc'
 import type { RecapStatus } from '@shared/recap-status'
 import { PROVIDERS, isDustReady, isSpotlightRefReady, providerBaseUrl, requiresUserBaseUrl } from '@shared/providers'
-import { isScreenCapturePermissionError } from '@shared/screen-capture'
+import { isScreenCapturePermissionError, withCaptureTimeout } from '@shared/screen-capture'
 import { detectNoDecisionEnding } from '@shared/wrapup'
 import { transcriptStateKey } from '@shared/hash'
 import type { InterventionSnapshot } from '@shared/intervention-contract'
@@ -1407,7 +1407,7 @@ export function App(): JSX.Element {
           ? 'Your organization restricts which providers you can use. Switch to an approved provider here.'
           : needsEndpoint
             ? `No endpoint URL set for ${PROVIDERS[settings!.provider].label}. Open Settings → Advanced and add it.`
-            : 'Add an API key or connect a provider here to ask questions.'
+            : 'Sign in to use your company AI, or connect your AI CLI in Settings.'
       )
       return false
     },
@@ -1522,7 +1522,7 @@ export function App(): JSX.Element {
             /* screen-context probe failed — fall through to a live capture below */
           }
         }
-        const shot = await window.toto.capture()
+        const shot = await withCaptureTimeout(window.toto.capture())
         if (stale()) return null
         setScreenCapturedAt(shot.capturedAt)
         // T1: surface a multi-monitor capture mismatch as a soft, dismissible notice — the screenshot is
@@ -1606,7 +1606,7 @@ export function App(): JSX.Element {
     const canUseScreen = Boolean((settings?.screenAsk ?? true) && settings?.visionAvailable)
     if (canUseScreen) {
       try {
-        const shot = await window.toto.capture()
+        const shot = await withCaptureTimeout(window.toto.capture())
         if (meetingSessionRef.current.epoch !== epoch) return
         setScreenCapturedAt(shot.capturedAt)
         // T1: same soft mismatch notice as askScreen — see hasDisplayMismatch's own comment above.
@@ -4501,12 +4501,12 @@ export function App(): JSX.Element {
                         ? 'Switch to an approved provider'
                         : needsEndpoint
                           ? `Add your ${activeDef.label} endpoint URL`
-                          : `Add your ${activeDef.label} API key`
+                          : `Set up ${activeDef.label} in Settings`
                   const notice = blockedByOrg
                     ? 'Your organization restricts which providers you can use. Switch to an approved provider here.'
                     : needsEndpoint
                       ? `No endpoint URL set for ${activeDef.label}. Open Settings → Advanced and add it.`
-                      : 'Add an API key or connect a provider here to ask questions.'
+                      : 'Sign in to use your company AI, or connect your AI CLI in Settings.'
                   return <ApiKeyPrompt label={cta} onOpen={() => openSettings('ai', notice)} />
                 })()}
               {isPanelBody &&

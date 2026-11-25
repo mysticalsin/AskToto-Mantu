@@ -66,8 +66,13 @@ describe('screen-capture permission recovery', () => {
     expect(app).toMatch(/onDismissNotice=\{\(\) => setCaptureError\(null\)\}/)
   })
 
+  it('QA blocker 4: both capture calls are bounded so a Capture click always ends', () => {
+    expect(app.split('await withCaptureTimeout(window.toto.capture())').length - 1).toBe(2)
+    expect(app).not.toMatch(/await window\.toto\.capture\(\)/)
+  })
+
   it('uses the shared permission classifier so Windows denial cannot become a context-only ask', () => {
-    expect(app).toMatch(/import \{ isScreenCapturePermissionError \} from '@shared\/screen-capture'/)
+    expect(app).toMatch(/import \{ isScreenCapturePermissionError, withCaptureTimeout \} from '@shared\/screen-capture'/)
   })
 
   it('does not turn a Windows screen-permission failure during Assist into a transcript-only suggestion', () => {

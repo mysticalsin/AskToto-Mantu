@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join, dirname, basename, extname } from 'node:path'
 import { createHash } from 'node:crypto'
 import { rm, stat } from 'node:fs/promises'
-import { existsSync, readFileSync, readdirSync, renameSync, unlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync } from 'node:fs'
 import {
   isObservabilityEvent,
   projectEvent,
@@ -28,9 +28,23 @@ const nonAppLogDir = join(tmpdir(), 'asktoto-nonapp-logs')
 const isolatedLogDir = process.env.ASKTOTO_USERDATA?.trim() ? join(process.env.ASKTOTO_USERDATA.trim(), 'logs') : ''
 
 if (isolatedLogDir) {
-  log.transports.file.resolvePathFn = (): string => join(isolatedLogDir, 'main.log')
+  log.transports.file.resolvePathFn = (): string => withLogDir(join(isolatedLogDir, 'main.log'))
 } else if (!isAppMainProcess) {
-  log.transports.file.resolvePathFn = (): string => join(nonAppLogDir, 'main.log')
+  log.transports.file.resolvePathFn = (): string => withLogDir(join(nonAppLogDir, 'main.log'))
+}
+
+/**
+ * electron-log creates a log folder once per path and then trusts it. If the profile's logs folder is absent at
+ * write time (first run on a fresh ASKTOTO_USERDATA, or removed while the app runs), every later append fails
+ * with ENOENT and the diagnostics, including the audit trail, are lost. Resolve to a path whose folder exists.
+ */
+function withLogDir(file: string): string {
+  try {
+    mkdirSync(dirname(file), { recursive: true })
+  } catch {
+    /* logging is best-effort: electron-log reports the write failure itself */
+  }
+  return file
 }
 
 let initialized = false
@@ -122,7 +136,7 @@ try {
   audit.transports.file.level = 'info'
   audit.transports.file.maxSize = 5 * 1024 * 1024
   audit.transports.file.format = '{text}' // we format the whole line as JSON ourselves
-  audit.transports.file.resolvePathFn = auditFilePath
+  audit.transports.file.resolvePathFn = (): string => withLogDir(auditFilePath())
   audit.transports.file.writeOptions = { ...audit.transports.file.writeOptions, mode: 0o600 }
   // Generational archives instead of electron-log's single-`.old` overwrite: rotation renames the full
   // file to `audit-<epoch-ms>.log` beside it and prunes past AUDIT_ARCHIVE_GENERATIONS. The hash chain
