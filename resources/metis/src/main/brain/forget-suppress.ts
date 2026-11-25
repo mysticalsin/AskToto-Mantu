@@ -52,6 +52,20 @@ export async function addSuppressedForms(s: Settings, forms: readonly string[]):
   return added
 }
 
+/** The list's salt, or null while none exists yet. The dismissed-field fingerprints reuse it (FRI-02). */
+export function suppressionSalt(s: Settings): string | null {
+  return read(s)?.salt ?? null
+}
+
+/** The list's salt, creating the (still empty) list first when no erasure and no dismissal made one yet. */
+export async function ensureSuppressionSalt(s: Settings): Promise<string> {
+  const file = read(s)
+  if (file) return file.salt
+  const salt = randomBytes(16).toString('hex')
+  await writeJson(s, REL, { v: 1 as const, salt, hashes: [] })
+  return salt
+}
+
 /** True when `form` belongs to an erased person. */
 export function isSuppressed(s: Settings, form: string): boolean {
   const file = read(s)

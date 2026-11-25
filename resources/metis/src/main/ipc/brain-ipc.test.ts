@@ -511,7 +511,8 @@ describe('brain IPC behaviour kept from the entry point', () => {
       mocks.readFieldProvenance.mockReturnValue({
         state: 'extracted',
         value: 'proposal',
-        dismissed: ['proposal']
+        suppressed: true,
+        dismissed: ['fp1:0123456789abcdef01234567']
       } as never)
       const { handler } = setup()
       const r = (await handler(IPC.brainFieldDecision)(event, { ...dismiss, decision: 'accept' })) as { ok: boolean }

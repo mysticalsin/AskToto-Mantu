@@ -205,7 +205,8 @@ describe('provenant field schema (feature 001)', () => {
   })
   it('keeps a stored dismissed list', () => {
     expect(schema.parse({ value: 'CFO', dismissed: ['fp1:0123456789abcdef01234567'] }).dismissed).toHaveLength(1)
-    const kept = schema.parse({ value: 'CFO', suppressed: true, superseded: [{ value: 'A', date: '', source_file: 'm', dismissed: true }] })
+    const superseded = [{ value: 'A', date: '', source_file: 'm', dismissed: true }]
+    const kept = schema.parse({ value: 'CFO', suppressed: true, superseded })
     expect(kept.suppressed).toBe(true)
     expect(kept.superseded[0]!.dismissed).toBe(true)
   })

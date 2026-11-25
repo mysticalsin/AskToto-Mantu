@@ -1,4 +1,5 @@
 import type { Settings } from '@shared/ipc'
+import { isDismissedSuggestion } from '@shared/provenance-dismiss'
 import type { DealEntity, PersonEntity } from '@shared/brain'
 import { listEntities, readDeal, readPerson, slugify } from './store'
 
@@ -25,8 +26,9 @@ export function lintPerson(slug: string, p: PersonEntity): LintFinding[] {
   const consider = (v: string | null | undefined): void => {
     if (v && !bySlug.has(slugify(v))) bySlug.set(slugify(v), v)
   }
-  consider(p.org_provenance?.value)
-  for (const prior of p.org_provenance?.superseded ?? []) consider(prior.value)
+  // A dismissed organization is not an association the reviewer accepts (FRI-02).
+  if (!isDismissedSuggestion(p.org_provenance)) consider(p.org_provenance?.value)
+  for (const prior of p.org_provenance?.superseded ?? []) if (!prior.dismissed) consider(prior.value)
   if (bySlug.size <= 1) return []
   const detail = `Person "${p.name}" is linked to multiple accounts: ${[...bySlug.values()].join(', ')}`
   return [{ entityKind: 'person', id: slug, label: p.name, detail }]

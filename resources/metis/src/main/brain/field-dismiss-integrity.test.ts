@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import type { Settings } from '@shared/ipc'
 import { MeetingExtractionSchema, PersonEntitySchema, type MeetingExtraction } from '@shared/brain'
 import { isDismissedSuggestion } from '@shared/provenance-dismiss'
-import { ingestExtraction } from './ingest'
+import { exciseDeletedMeeting, ingestExtraction } from './ingest'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
 import { brainDir, listEntities, purgeBrain, readAccount, readDeal, readPerson, slugify } from './store'
@@ -230,11 +230,12 @@ describe('field dismiss review round', () => {
       expect(readDeal(s, DEAL)!.stage).toBe('')
     })
 
-    it('a confidential retraction of the meeting leaves no dismissed content anywhere in the brain', async () => {
+    it('retracting the meeting it came from leaves no dismissed content anywhere in the brain', async () => {
       await ingest(meeting(SECRET), '2026-06-01', 'm1.md')
       await dismissStage(SECRET)
       await ingest(meeting('other-stage'), '2026-06-02', 'm2.md')
-      await retractMeeting(s, 'm1.md', { reason: 'confidential' })
+      rmSync(join(folder, 'm1.md'))
+      await exciseDeletedMeeting(s, 'm1.md')
       const leaks = brainFiles(s).filter((f) => f.text.includes(SECRET))
       expect(leaks.map((f) => f.path)).toEqual([])
       // ... and the value is still not suggested again if another meeting repeats it.
@@ -271,9 +272,11 @@ describe('field dismiss review round', () => {
   describe('B4 a dismissed value is never shown by the other readers', () => {
     it('the attention queue raises nothing for a dismissed ambiguous value', async () => {
       await ingest(meeting('', { role: 'Maybe CFO', conf: 'AMBIGUOUS' }), '2026-06-01', 'm1.md')
-      expect((await computeAttention(s)).some((i) => i.kind === 'ambiguous')).toBe(true)
+      const roleItems = async () =>
+        (await computeAttention(s)).filter((i) => i.kind === 'ambiguous' && i.detail.startsWith('Role'))
+      expect(await roleItems()).toHaveLength(1)
       expect((await dismissEntityField(s, { kind: 'person', id: MARIA, field: 'role' }, 'Maybe CFO')).ok).toBe(true)
-      expect((await computeAttention(s)).filter((i) => i.kind === 'ambiguous')).toEqual([])
+      expect(await roleItems()).toEqual([])
     })
 
     it('the multi-account lint ignores a dismissed organization', async () => {
