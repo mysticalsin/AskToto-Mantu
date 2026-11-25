@@ -109,6 +109,7 @@ describe('no resurrection (G82)', () => {
       put(file('assistants', `${pid}.bin`))
       put(file('user-memory', `${pid}.um1`))
       put(file('dictation-memory', 'dictionary', `${pid}.dd1`))
+      put(file('dictation-memory', 'history', `${pid}.dh1`))
       put(join(meetings, `.brain-p-${pid}`, 'index.json'))
       put(join(meetings, `.brain-p-${pid}.backup-v1`, 'index.json'))
       put(join(meetings, `.brain-p-${pid}-preserved`, 'index.json'))
@@ -153,6 +154,7 @@ describe('no resurrection (G82)', () => {
       file('assistants', `${OWNER_PID}.bin`),
       file('user-memory', `${OWNER_PID}.um1`),
       file('dictation-memory', 'dictionary', `${OWNER_PID}.dd1`),
+      file('dictation-memory', 'history', `${OWNER_PID}.dh1`),
       join(meetings, `.brain-p-${OWNER_PID}`),
       join(meetings, `.brain-p-${OWNER_PID}.backup-v1`),
       join(meetings, `.brain-p-${OWNER_PID}-preserved`),
@@ -169,6 +171,7 @@ describe('no resurrection (G82)', () => {
       file('assistants', `${OTHER_PID}.bin`),
       file('user-memory', `${OTHER_PID}.um1`),
       file('dictation-memory', 'dictionary', `${OTHER_PID}.dd1`),
+      file('dictation-memory', 'history', `${OTHER_PID}.dh1`),
       join(meetings, `.brain-p-${OTHER_PID}`),
       join(meetings, `.brain-p-${OTHER_PID}.backup-v1`),
       file('logs', 'audit.log'),

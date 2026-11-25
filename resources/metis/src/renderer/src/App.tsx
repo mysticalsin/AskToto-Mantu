@@ -43,7 +43,7 @@ import { CloudSpeechConsentPrompt } from './components/CloudSpeechConsentPrompt'
 import { QuickActions, type QuickKind } from './components/QuickActions'
 import { ConfirmSheet } from './ui/ConfirmSheet'
 import { answerEnding, useAsk, useAutoResize, useSettings, useAuth, useQuietRelease, type AnswerState } from './state'
-import { useConversationBridge } from './lib/use-conversation-bridge'
+import { useConversationBridge, useVoiceAsk } from './lib/use-conversation-bridge'
 import { useLimitRecheckOnFocus } from './lib/limit-recheck'
 import { VoiceActionsLayer } from './components/voice/VoiceActionsLayer'
 import { useWindowDrag } from './lib/window-drag'
@@ -187,7 +187,6 @@ import {
   withContext
 } from './lib/ask-context'
 import { buildFactCheckRequest } from './lib/fact-check-request'
-
 function recapWriteKey(ownerId: string, runId: string): string {
   return `${ownerId}\u0000${runId}`
 }
@@ -550,6 +549,7 @@ export function App(): JSX.Element {
   const lastTurnAtRef = useRef(0)
   const pendingUserRef = useRef<{ id: string; q: string } | null>(null)
   useConversationBridge({ ask, setView, setCollapsed, historyRef, pendingUserRef })
+  useVoiceAsk({ ask, setView, setCollapsed, historyRef, pendingUserRef, gates: () => ({ blocked: !settings?.onboardingDone || (!!(auth.status?.configured || auth.status?.enforced) && !auth.status?.signedIn), providerReady: () => requireProvider(), expand: () => (minimized ? unminimize() : undefined) }) })
   const meetingStartRef = useRef(0)
   const modesUsedFor = useModesUsed(mode, meetingStartRef)
   const interventionGate = useInterventionGate({

@@ -32,6 +32,7 @@ export function shareCaptureHost(host: DictationCaptureHost): SharedCapture {
     voice: { enabled: false, warmMs: 0, cues: false }
   }
   let current: { turnId: string; client: Client } | null = null
+  let armedBy: Client | null = null
 
   const live = (): { turnId: string; client: Client } | null => {
     if (current && !host.busy()) current = null
@@ -85,8 +86,11 @@ export function shareCaptureHost(host: DictationCaptureHost): SharedCapture {
       sinks[client] = sink
     },
     begin(turn) {
+      // A begin the host will refuse (it is busy) must not claim the turn's events from the session that owns it.
+      if (host.busy()) return
       owners.set(turn.turnId, client)
       current = { turnId: turn.turnId, client }
+      armedBy = null // the turn takes an early arm over
       host.begin(turn)
     },
     end(turn) {
@@ -94,8 +98,22 @@ export function shareCaptureHost(host: DictationCaptureHost): SharedCapture {
       if (turn.cancelled) release(turn.turnId)
       host.end(turn)
     },
-    arm: () => host.arm?.(),
-    disarm: () => host.disarm?.(),
+    arm() {
+      const already = host.armed?.() === true
+      host.arm?.()
+      if (!already) armedBy = client
+    },
+    // Only the session that armed the microphone may take it back.
+    disarm() {
+      if (armedBy !== client) return
+      armedBy = null
+      host.disarm?.()
+    },
+    escape(on) {
+      const owner = live()
+      if (owner && owner.client !== client) return
+      host.escape?.(on)
+    },
     armed: () => host.armed?.() ?? false,
     busy: () => host.busy(),
     canShow: () => host.canShow(),

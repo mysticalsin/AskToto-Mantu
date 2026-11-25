@@ -55,7 +55,7 @@ export interface ProductionDataRightsParts {
   artifacts: Pick<ArtifactRegistry, 'clear'>
   assistants: Pick<AssistantService, 'list'>
   userMemory: Pick<UserMemory, 'list'>
-  dictionary: Pick<DictationMemory, 'dictionaryList'>
+  dictionary: Pick<DictationMemory, 'dictionaryList' | 'historyList'>
 }
 
 /** The G58 export receipt log shares its file with every other export: the path comes from the inventory row. */
@@ -181,6 +181,7 @@ export function createProductionDataRights(parts: ProductionDataRightsParts): {
         },
         userMemory: () => parts.userMemory.list(),
         dictionary: () => parts.dictionary.dictionaryList(),
+        dictationHistory: () => parts.dictionary.historyList(),
         brainEntities: exportedEntities
       })),
       ...(await operatorMeetingRecords())

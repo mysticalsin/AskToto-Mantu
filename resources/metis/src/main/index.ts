@@ -618,7 +618,7 @@ import { installAppQuitLifecycle } from './lifecycle/app-quit-lifecycle'
 import { registerQuitIpc } from './ipc/quit-ipc'
 import { QA_IDENTITY_BUILD, installQaFaultHook } from './qa-hooks'
 import { createCommandMicAvailability, createVoiceActionsRuntime } from './voice/voice-actions-wiring'
-import { createMainVoiceTurns } from './voice/voice-turns-main'
+import { createMainVoiceTurns, createOwnerReveal } from './voice/voice-turns-main'
 import { registerVoiceActionsIpc } from './ipc/voice-actions-ipc'
 import { createSpokenRepliesWiring } from './spoken-replies-wiring'
 import { createMainInputSessionWiring } from './lifecycle/input-session-wiring'
@@ -1529,8 +1529,8 @@ voiceActions = createVoiceActionsRuntime({
   onboardingActive: onboardingExclusiveLive,
   availability: commandMicAvailability,
   parakeet: { refreshPresence, ensure: ensureParakeetModel, release: parakeetRelease },
-  speechBusy: () => listeningActive || importJobs?.hasMemoryHeavyWork() === true,
-  turns: createMainVoiceTurns({ commandControl, authority: inputSessionAuthority, window: () => win })
+  speechBusy: () => listeningActive || importJobs?.hasMemoryHeavyWork() === true, revealOwner: createOwnerReveal({ ensureWindow, reveal }),
+  turns: createMainVoiceTurns({ commandControl, authority: inputSessionAuthority, window: () => win, onOutcome: (outcome) => voiceActions?.notifyOutcome(outcome) })
 })
 const meetingMicCaptureAuthority = new MeetingMicCaptureAuthority({
   currentState: () => ({
