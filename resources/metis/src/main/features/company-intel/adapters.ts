@@ -127,34 +127,64 @@ const publisherFeeds: IntelAdapter = {
 
 const NEWSROOM_PATHS = ['/newsroom', '/press', '/news'] as const
 const NEWSROOM_HOSTS = ['news', 'newsroom', 'press'] as const
+/** One request's own limit. A host that never answers costs this much, not the whole source's time. */
+const REQUEST_MS = 2_500
+
+/** One request with its own time limit: slow or silent hosts end here as a null answer. */
+async function probe(ctx: AdapterContext, url: string, ms = REQUEST_MS): Promise<{ status: number; text: string } | null> {
+  const ac = new AbortController()
+  const onAbort = (): void => ac.abort()
+  ctx.signal.addEventListener('abort', onAbort, { once: true })
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(() => {
+      ac.abort()
+      resolve(null)
+    }, ms)
+  })
+  try {
+    return await Promise.race([ctx.http(url, { signal: ac.signal }), late])
+  } finally {
+    if (timer) clearTimeout(timer)
+    ctx.signal.removeEventListener('abort', onAbort)
+  }
+}
+
+/** A company named without an address: its plain `.com` is the one place to look, and is only ever read for a feed. */
+export function guessDomain(name: string): string | null {
+  const s = squash(stemOf(name))
+  return /^[a-z0-9]{2,40}$/.test(s) ? `${s}.com` : null
+}
 
 const newsroom: IntelAdapter = {
   def: SOURCE('company-newsroom'),
-  hosts: (c) => (c.domain ? [c.domain, `*.${c.domain}`] : []),
+  hosts: (c) => {
+    const d = c.domain ?? guessDomain(c.name)
+    return d ? [d, `*.${d}`] : []
+  },
   async run(company, ctx) {
-    const domain = company.domain
+    const domain = company.domain ?? guessDomain(company.name)
     if (!domain) return []
     const own = [domain]
-    const tried = new Set<string>()
-    const feeds: string[] = []
     const pages = ['/', ...NEWSROOM_PATHS].map((p) => `https://${domain}${p}`).concat(NEWSROOM_HOSTS.map((h) => `https://${h}.${domain}/`))
-    for (const url of pages) {
-      if (feeds.length > 0) break
-      const page = await ctx.http(url, { signal: ctx.signal })
-      if (!page || page.status !== 200) continue
-      for (const f of findFeedLinks(page.text, url)) if (hostIn(f, own) && !/comments/i.test(f) && !tried.has(f)) { tried.add(f); feeds.push(f) }
-    }
-    const out: IntelItem[] = []
-    for (const feed of feeds.slice(0, 2)) {
-      const res = await ctx.http(feed, { signal: ctx.signal })
-      if (!res || res.status !== 200) continue
-      for (const e of parseRss(res.text)) {
-        if (!e.date || !hostIn(e.link, own)) continue
-        out.push(item(this.def, 'press', `${stemOf(company.name)} newsroom`, { title: e.title, snippet: e.summary, url: e.link, date: e.date }))
-      }
-      if (out.length > 0) break
-    }
-    return out
+    // Every page is tried at once: one that hangs or refuses must not hold back the one that has the feed.
+    const answers = await Promise.all(pages.map((url) => probe(ctx, url)))
+    if (answers.every((a) => a === null)) throw new Error('newsroom unreachable')
+    const feeds: string[] = []
+    answers.forEach((page, i) => {
+      if (!page || page.status !== 200) return
+      for (const f of findFeedLinks(page.text, pages[i] as string)) if (hostIn(f, own) && !/comments/i.test(f) && !feeds.includes(f)) feeds.push(f)
+    })
+    const lists = await Promise.all(
+      feeds.slice(0, 2).map(async (feed) => {
+        const res = await probe(ctx, feed)
+        if (!res || res.status !== 200) return []
+        return parseRss(res.text)
+          .filter((e) => e.date && hostIn(e.link, own))
+          .map((e) => item(this.def, 'press', `${stemOf(company.name)} newsroom`, { title: e.title, snippet: e.summary, url: e.link, date: e.date as string }))
+      })
+    )
+    return lists.find((l) => l.length > 0) ?? []
   }
 }
 

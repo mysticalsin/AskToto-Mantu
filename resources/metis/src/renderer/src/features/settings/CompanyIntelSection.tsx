@@ -63,7 +63,12 @@ export function CompanyIntelTest(): JSX.Element {
       {busy && <p className="text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.testing}</p>}
       {reply?.kind === 'off' && <p className="text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.testOff}</p>}
       {reply?.kind === 'unclear' && <p className="text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.testUnclear}</p>}
-      {reply?.kind === 'empty' && <p className="text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.testEmpty}</p>}
+      {reply?.kind === 'empty' && (
+        <p className="text-[12px] text-[color:var(--cl-muted-foreground)]">
+          {copy.testEmpty}
+          {reply.failed?.length ? ` ${copy.testFailed.replace('{sources}', reply.failed.join(', '))}` : ''}
+        </p>
+      )}
       {reply?.kind === 'ready' && reply.brief && (
         <ul className="m-0 flex list-none flex-col gap-1 p-0" aria-label={reply.brief.company}>
           {reply.brief.bullets.map((b, i) => (

@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
+import { THEM_LOST_MSG } from './listen-notes'
 import {
   audioSourceForTracks,
   createListenCaptureState,
   degradedAfterMicRecovery,
   listenSpeechEngine,
-  micRecoveredState
+  micRecoveredState,
+  systemAudioWanted
 } from './listen-capture-state'
 
 describe('Listen capture contract state', () => {
@@ -123,5 +125,19 @@ describe('audioSourceForTracks', () => {
     expect(audioSourceForTracks(['microphone'])).toBe('mic')
     expect(audioSourceForTracks(['system'])).toBe('system')
     expect(audioSourceForTracks([])).toBe('both')
+  })
+})
+
+describe('systemAudioWanted: mic-only never reconnects system audio', () => {
+  const missing = { side: 'them', note: 'Screen Recording is off. Listening to your microphone only.', permission: true } as const
+  it('is false when the far side never opened (the mic-only note holds the slot)', () => {
+    expect(systemAudioWanted(true, missing)).toBe(false)
+  })
+  it('is true when the far side was captured and then lost, or nothing is wrong', () => {
+    expect(systemAudioWanted(true, { side: 'them', note: THEM_LOST_MSG, permission: false })).toBe(true)
+    expect(systemAudioWanted(true, null)).toBe(true)
+  })
+  it('is false when system audio was never asked for', () => {
+    expect(systemAudioWanted(false, null)).toBe(false)
   })
 })

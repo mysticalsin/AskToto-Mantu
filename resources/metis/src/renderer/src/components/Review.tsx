@@ -1694,7 +1694,7 @@ export const Review = memo(function Review({
       {/* No inner scroll: the transcript flows in full and the single review panel scrolls as one. */}
       {lines.length === 0 ? null : (
         <ReviewTranscript
-          savedFile={isPastMeeting ? savedPath?.split(/[\\/]/).pop() : null}
+          savedFile={isPastMeeting ? savedPath?.split(/[\\/]/).pop() : null} startedAt={startedAt}
           speechLines={speechLines}
           open={transcriptOpen}
           onOpenChange={setTranscriptOpen}

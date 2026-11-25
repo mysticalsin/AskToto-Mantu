@@ -231,6 +231,15 @@ export function degradedAfterMicRecovery(
   return themDegraded ?? { side: 'them', note: THEM_LOST_MSG, permission: false }
 }
 
+/**
+ * Whether the system-audio side is worth reconnecting. A far side that never opened this session (Screen Recording
+ * missing, loopback refused) is mic-only: its one note, with the fix button, is the whole story, and no reconnect is
+ * tried or announced. Only a far side that was captured and then lost (its note is THEM_LOST_MSG) is recovered.
+ */
+export function systemAudioWanted(wantsSystem: boolean, themDegraded: CaptureDegraded | null): boolean {
+  return wantsSystem && !(themDegraded?.side === 'them' && themDegraded.note !== THEM_LOST_MSG)
+}
+
 export function themRecoveryFailureIsNoop(error: string | null, captureDegraded: CaptureDegraded | null): boolean {
   return error !== null && captureDegraded !== null
 }

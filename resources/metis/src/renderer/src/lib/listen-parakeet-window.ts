@@ -43,3 +43,17 @@ export function withParakeetStallNote<S extends { error: string | null }>(state:
   const error = parakeetStallNote(state.error, failures)
   return error === state.error ? state : { ...state, error }
 }
+
+/** The level below which a window carries no speech (the same floor the main process uses before it decodes). */
+const SPEECH_RMS_FLOOR = 0.001
+
+/**
+ * Whether a window held anything to recognise. A window that is silent, or was emptied by echo cancellation, lost no
+ * speech when its decode failed, so it never counts toward "Speech recognition is struggling".
+ */
+export function windowHadSpeech(samples: Float32Array): boolean {
+  if (samples.length === 0) return false
+  let sum = 0
+  for (const v of samples) sum += v * v
+  return Math.sqrt(sum / samples.length) >= SPEECH_RMS_FLOOR
+}
