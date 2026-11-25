@@ -185,6 +185,8 @@ const CLARIFY_DROPPING_STOPS: Partial<Record<InputSessionStopReason, ClarifyDrop
 const PRESENCE_RECHECK_MS = 30_000
 /** How often a pending key-down arm is renewed (the arm itself expires after two seconds). */
 const KEEP_ARM_MS = 1_000
+/** A pending press renews its arm at most this many times (defence in depth); then the microphone is taken back. */
+const KEEP_ARM_MAX = 3
 /** The same sentence is not shown twice inside this window (a person pressing the key again and again). */
 const NOTIFY_DEDUPE_MS = 4_000
 
@@ -246,6 +248,9 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
     if (keepAlive) clearInterval(keepAlive)
     keepAlive = null
   }
+  // The turn whose text was claimed with the window hidden and so revealed: its outcome notice is still shown after the
+  // window became visible (the window shows an answer, not a failure it never saw). One turn, cleared at the next hold.
+  let revealedTurn = false
   /** Whether the standalone indicator is currently drawing a voice state (so an idle push hides it, and only then). */
   let hudDrawn = false
   const chord =
@@ -279,7 +284,17 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
           capture.arm?.()
           voiceArmed = true
           stopKeepAlive()
-          keepAlive = setInterval(() => capture.keepArm?.(), KEEP_ARM_MS)
+          let renewals = 0
+          keepAlive = setInterval(() => {
+            if (renewals >= KEEP_ARM_MAX) {
+              stopKeepAlive()
+              capture.disarm?.()
+              voiceArmed = false
+              return
+            }
+            renewals += 1
+            capture.keepArm?.()
+          }, KEEP_ARM_MS)
         }
       },
       onStatus: () => session.onChordStatus()
@@ -324,6 +339,7 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
       begin: (payload) => {
         quietReplies('voice-hold')
         voiceArmed = false
+        revealedTurn = false
         stopKeepAlive()
         // A voice turn never keeps the microphone warm afterwards, whatever dictation chose.
         if (capture) capture.begin({ turnId: payload.turnId, maxMs: payload.maxMs, warm: false })
@@ -422,6 +438,7 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
       const claim = session.claimTurn()
       if (claim) {
         if (!windowShown()) {
+          revealedTurn = true
           try {
             deps.revealOwner?.()
           } catch {
@@ -524,8 +541,11 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
     },
     notifyOutcome(outcome) {
       const message = voiceOutcomeNotice(outcome)
-      // A shown window has its own feedback (the pill, the answer view, the card); the notice is for the hidden case.
-      if (message && !windowShown()) notifyHidden(message)
+      // A shown window has its own feedback (the pill, the answer view, the card); the notice is for the hidden case, and
+      // for the turn that was revealed from it (its window opened because of this turn, and saw nothing of the failure).
+      const revealed = revealedTurn
+      revealedTurn = false
+      if (message && (revealed || !windowShown())) notifyHidden(message)
     },
     onRendererReset,
     bindWebContents(contents) {
@@ -555,6 +575,8 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
     },
     dispose() {
       stopKeepAlive()
+      if (voiceArmed) capture?.disarm?.()
+      voiceArmed = false
       chord.stop()
       session.dispose()
       dictation.dispose()
