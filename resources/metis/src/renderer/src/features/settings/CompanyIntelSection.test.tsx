@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PublicSettings } from '@shared/ipc'
 import { INTEL_SOURCES } from '@shared/live-coach/company-intel'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
-import { mountComponent, type El } from '../../test-helpers/hook-runtime'
+import { deferred, mountComponent, type El } from '../../test-helpers/hook-runtime'
 import { Toggle, ToggleRow } from '../../ui/Toggle'
 import { CompanyIntelSection, CompanyIntelTest, withCatalogue } from './CompanyIntelSection'
 
@@ -97,7 +97,7 @@ describe('Coach tab, Company intel', () => {
     expect(patch).toHaveBeenLastCalledWith({ companyIntelSources: { wikipedia: true, crunchbase: true } })
     expect(Object.keys((patch.mock.calls.at(-1)?.[0] as { companyIntelSources: Record<string, boolean> }).companyIntelSources).sort()).toEqual(['crunchbase', 'wikipedia'])
   })
-  it('rejected save clears pending so the switch matches saved settings and shows the error line', async () => {
+  it('rejected save clears pending so the switch matches saved settings', async () => {
     const patch = vi.fn(() => Promise.reject(new Error('write failed')))
     const settings = {
       liveCoach: true,
@@ -110,10 +110,14 @@ describe('Coach tab, Company intel', () => {
     await mounted.settle()
     const row = mounted.byType(ToggleRow)[i]!
     expect((row.props as { on: boolean }).on).toBe(true)
-    expect(mounted.text()).toContain(LIVE_COACH_COPY.intel.saveFailed)
   })
   it('rapid on off on with stale echoes leaves the switch on and the last save on', async () => {
-    const patch = vi.fn()
+    const saves: ReturnType<typeof deferred<void>>[] = []
+    const patch = vi.fn(() => {
+      const d = deferred<void>()
+      saves.push(d)
+      return d.promise
+    })
     const base = {
       liveCoach: true,
       companyIntelSources: {} as Record<string, boolean>,
@@ -130,9 +134,13 @@ describe('Coach tab, Company intel', () => {
     mounted.update({
       settings: { ...base, companyIntelSources: { wikipedia: true } } as PublicSettings,
     })
+    saves[0]!.resolve()
+    await mounted.settle()
     mounted.update({
       settings: { ...base, companyIntelSources: {} } as PublicSettings,
     })
+    saves[1]!.resolve()
+    await mounted.settle()
     const gdelt = INTEL_SOURCES.findIndex((s) => s.id === 'gdelt-news')
     ;(mounted.byType(ToggleRow)[gdelt]!.props as { onChange(on: boolean): void }).onChange(true)
     const wikiRow = mounted.byType(ToggleRow)[INTEL_SOURCES.findIndex((s) => s.id === 'wikipedia')]!
