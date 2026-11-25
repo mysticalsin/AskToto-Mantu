@@ -30,7 +30,6 @@
  */
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { delimiter, dirname, isAbsolute, join, parse, relative } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { createHash, randomBytes } from 'node:crypto'
@@ -38,6 +37,14 @@ import { spawn } from 'node:child_process'
 import { app } from 'electron'
 import { ensureManagedNode, resolveManagedNode } from './managed-node'
 import dustLockfile from './dust-cli-lock.generated.json'
+import { readTarEntries } from './cli-installer-tar'
+import {
+  placeKeytarNative,
+  verifyPinnedNativeDeps,
+  writeLockedManifest,
+  type NpmLockfile,
+  type PinnedNativeDeps
+} from './cli-installer-pinned-deps'
 import {
   MANAGED_NODE_MISSING_CLI_ERROR,
   NPM_MISSING_NODE_ERROR,
@@ -75,31 +82,8 @@ export interface ManagedCliSpec {
   pinnedDeps?: PinnedNativeDeps
 }
 
-/** The subset of an npm lockfile (lockfileVersion 3) the installer reads and checks. */
-export interface NpmLockfile {
-  name?: string
-  version?: string
-  lockfileVersion?: number
-  packages?: Record<
-    string,
-    {
-      version?: string
-      resolved?: string
-      integrity?: string
-      inBundle?: boolean
-      link?: boolean
-      dependencies?: Record<string, string>
-    }
-  >
-}
-
-export interface PinnedNativeDeps {
-  /** Reviewed lockfile, bundled into the app. Its canonical text must hash to `lockfileSha256`. */
-  lockfile: NpmLockfile
-  lockfileSha256: string
-  /** keytar's N-API prebuilt module per `${process.platform}-${process.arch}`, each pinned by archive sha256. */
-  keytar: { version: string; archives: Record<string, { url: string; sha256: string }> }
-}
+export { assertReviewedLockfile } from './cli-installer-pinned-deps'
+export type { NpmLockfile, PinnedNativeDeps }
 
 export type ManagedCliId = ManagedCliSpec['id']
 
@@ -187,57 +171,6 @@ function isCancellation(err: unknown, signal: AbortSignal | undefined): boolean 
   if (err instanceof CliInstallAbortError) return true
   if (err instanceof Error && err.name === 'AbortError') return true
   return !!signal?.aborted
-}
-
-// ─── Vendored minimal tar reader (see KNOWN LIMITATION in the module doc comment) ──────────────────
-
-const TAR_BLOCK = 512
-
-interface TarEntry {
-  name: string
-  type: string
-  data: Buffer
-}
-
-/** Read a NUL-terminated (or fully-padded) ASCII field out of a tar header block. */
-function readTarField(header: Buffer, start: number, length: number): string {
-  const slice = header.subarray(start, start + length)
-  const nul = slice.indexOf(0)
-  return slice.toString('utf8', 0, nul === -1 ? slice.length : nul)
-}
-
-/** Tar sizes are ASCII octal, NUL/space padded. Empty/garbage fields read as 0 rather than throwing —
- *  this is a minimal reader, not a validating one (see module doc comment). */
-function readOctalField(header: Buffer, start: number, length: number): number {
-  const raw = readTarField(header, start, length).trim()
-  if (!raw) return 0
-  const n = parseInt(raw, 8)
-  return Number.isFinite(n) ? n : 0
-}
-
-/** Parse a ustar byte buffer into entries. Stops at the first all-zero header block (standard tar
- *  end-of-archive marker) or when fewer than 512 bytes remain. Every entry's data is fully materialized
- *  in memory — fine for CLI-sized npm packages (single-digit MB), not meant for huge archives. */
-function readTarEntries(tarBuf: Buffer): TarEntry[] {
-  const entries: TarEntry[] = []
-  let offset = 0
-  while (offset + TAR_BLOCK <= tarBuf.length) {
-    const header = tarBuf.subarray(offset, offset + TAR_BLOCK)
-    if (header.every((b) => b === 0)) break
-
-    const name = readTarField(header, 0, 100)
-    const type = String.fromCharCode(header[156] || 0)
-    const size = readOctalField(header, 124, 12)
-    const prefix = readTarField(header, 345, 155)
-    const fullName = prefix ? `${prefix}/${name}` : name
-
-    offset += TAR_BLOCK
-    const data = Buffer.from(tarBuf.subarray(offset, offset + size))
-    offset += Math.ceil(size / TAR_BLOCK) * TAR_BLOCK
-
-    entries.push({ name: fullName, type, data })
-  }
-  return entries
 }
 
 /** Zip-slip guard: reject an absolute path (POSIX or a Windows drive letter) or any path containing a
@@ -460,7 +393,7 @@ export async function installManagedCli(
     verifyIntegrity(buf, meta.integrity)
 
     // Everything the dependency install will trust is checked here, before the first byte is written or spawned.
-    const native = spec.needsNpmInstall ? await verifyPinnedNativeDeps(spec, meta.version, signal) : null
+    const native = spec.needsNpmInstall ? await verifyPinnedNativeDeps(spec, meta.version, buf, signal) : null
 
     throwIfAborted()
     onProgress({ phase: 'extracting' })
@@ -484,7 +417,7 @@ export async function installManagedCli(
       throwIfAborted()
       const packageDir = join(tmpDir, 'package')
       prepareManagedPackageForProduction(packageDir)
-      if (native) await writeLockedManifest(packageDir, native.lockText, native.lockfile)
+      if (native) await writeLockedManifest(packageDir, native.lockText)
       await npmInstallProduction(packageDir, signal)
       if (native) await placeKeytarNative(packageDir, native.keytarNode)
       if (id === 'dust') await verifyManagedDustReady(entryInTmp, meta.version, signal)
@@ -633,121 +566,6 @@ export function prepareManagedPackageForProduction(packageDir: string): void {
   if (!duplicates.length) return
   for (const key of duplicates) delete dev[key]
   writeFileSync(path, JSON.stringify(pkg, null, 2) + '\n', 'utf8')
-}
-
-const SHA512_SRI = /^sha512-[A-Za-z0-9+/]{86}==$/
-const NPM_REGISTRY_PREFIX = 'https://registry.npmjs.org/'
-const KEYTAR_NODE_ENTRY = 'build/Release/keytar.node'
-const KEYTAR_ARCHIVE_MAX_BYTES = 4 * 1024 * 1024
-
-/** The text npm writes for a lockfile (two-space JSON, trailing newline); `lockfileSha256` covers exactly this. */
-export function lockfileText(lock: NpmLockfile): string {
-  return JSON.stringify(lock, null, 2) + '\n'
-}
-
-/**
- * Fail closed unless `lock` is the reviewed lockfile: its text hashes to `sha256`, it describes `expected`, and every
- * package is fixed by a sha512 integrity at the npm registry. A package bundled inside another package's tarball
- * (`inBundle`, as the `npm` dependency's own tree is) has no integrity of its own but must sit under a package that
- * is in the lockfile, whose integrity covers it. No link, git, file or other-host source is accepted.
- */
-export function assertReviewedLockfile(
-  lock: NpmLockfile,
-  sha256: string,
-  expected: { name: string; version: string }
-): void {
-  if (createHash('sha256').update(lockfileText(lock)).digest('hex') !== sha256) {
-    throw new Error('Dust CLI lockfile does not match the reviewed hash; nothing was installed')
-  }
-  const packages = lock.packages
-  const root = packages?.['']
-  if (lock.lockfileVersion !== 3 || !packages || !root) throw new Error('Dust CLI lockfile has an unexpected format')
-  if (root.version !== expected.version || lock.name !== expected.name) {
-    throw new Error(`Dust CLI lockfile is for ${lock.name}@${root.version}, not ${expected.name}@${expected.version}`)
-  }
-  for (const [path, entry] of Object.entries(packages)) {
-    if (!path) continue
-    const bad = (why: string): Error => new Error(`Dust CLI lockfile entry '${path}' ${why}; nothing was installed`)
-    if (entry.link) throw bad('is a link')
-    if (entry.inBundle) {
-      const at = path.lastIndexOf('/node_modules/')
-      const parent = at < 0 ? '' : path.slice(0, at)
-      if (!parent || !packages[parent]) throw bad('is bundled but its parent package is absent')
-      continue
-    }
-    if (typeof entry.integrity !== 'string' || !SHA512_SRI.test(entry.integrity)) throw bad('lacks a sha512 integrity')
-    if (typeof entry.resolved !== 'string' || !entry.resolved.startsWith(NPM_REGISTRY_PREFIX)) {
-      throw bad('does not resolve to the npm registry')
-    }
-  }
-}
-
-/** Fetch keytar's prebuilt archive for this platform, check its pinned sha256, and return only keytar.node. */
-async function fetchPinnedKeytar(deps: PinnedNativeDeps, signal: AbortSignal | undefined): Promise<Buffer> {
-  const key = `${process.platform}-${process.arch}`
-  const pin = Object.hasOwn(deps.keytar.archives, key) ? deps.keytar.archives[key] : undefined
-  if (!pin) throw new Error(`Dust CLI has no reviewed keytar build for ${key}; nothing was installed`)
-  const res = await fetch(pin.url, { signal })
-  if (!res.ok) throw new Error(`keytar download failed: HTTP ${res.status}; nothing was installed`)
-  const bytes = Buffer.from(await res.arrayBuffer())
-  if (bytes.length > KEYTAR_ARCHIVE_MAX_BYTES) {
-    throw new Error('keytar archive is larger than expected; nothing was installed')
-  }
-  if (createHash('sha256').update(bytes).digest('hex') !== pin.sha256.toLowerCase()) {
-    throw new Error(`keytar archive sha256 does not match the pin for ${key}; nothing was installed`)
-  }
-  const entry = readTarEntries(gunzipSync(bytes)).find(
-    (e) => e.name === KEYTAR_NODE_ENTRY && (e.type === '0' || e.type === '')
-  )
-  if (!entry?.data.length) throw new Error(`keytar archive has no ${KEYTAR_NODE_ENTRY}; nothing was installed`)
-  return entry.data
-}
-
-interface VerifiedNativeDeps {
-  lockfile: NpmLockfile
-  lockText: string
-  keytarNode: Buffer
-}
-
-/** A package that needs `npm ci` must carry reviewed pins; with none, refuse instead of a range install. */
-async function verifyPinnedNativeDeps(
-  spec: ManagedCliSpec,
-  version: string,
-  signal: AbortSignal | undefined
-): Promise<VerifiedNativeDeps> {
-  const deps = spec.pinnedDeps
-  if (!deps) throw new Error(`${spec.npmPackage} has no reviewed dependency lockfile; nothing was installed`)
-  assertReviewedLockfile(deps.lockfile, deps.lockfileSha256, { name: spec.npmPackage, version })
-  const keytarNode = await fetchPinnedKeytar(deps, signal)
-  return { lockfile: deps.lockfile, lockText: lockfileText(deps.lockfile), keytarNode }
-}
-
-/**
- * Prepare the extracted package for `npm ci`: runtime dependencies only (the lockfile covers no devDependencies, and
- * npm ci refuses a manifest that disagrees with it), then write the reviewed lockfile as npm-shrinkwrap.json, which
- * npm prefers over any lockfile the tarball might carry.
- */
-async function writeLockedManifest(packageDir: string, lockText: string, lock: NpmLockfile): Promise<void> {
-  const manifestPath = join(packageDir, 'package.json')
-  const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as {
-    dependencies?: Record<string, string>
-    devDependencies?: unknown
-  }
-  const sorted = (deps: Record<string, string> | undefined): string =>
-    JSON.stringify(Object.entries(deps ?? {}).sort(([a], [b]) => a.localeCompare(b)))
-  if (sorted(manifest.dependencies) !== sorted(lock.packages?.['']?.dependencies)) {
-    throw new Error('Dust CLI lockfile does not match the package.json dependencies; nothing was installed')
-  }
-  delete manifest.devDependencies
-  await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8')
-  await writeFile(join(packageDir, 'npm-shrinkwrap.json'), lockText, 'utf8')
-}
-
-/** Put the sha256-verified keytar.node where keytar's lib/keytar.js loads it (`../build/Release/keytar.node`). */
-async function placeKeytarNative(packageDir: string, keytarNode: Buffer): Promise<void> {
-  const release = join(packageDir, 'node_modules', 'keytar', 'build', 'Release')
-  await mkdir(release, { recursive: true })
-  await writeFile(join(release, 'keytar.node'), keytarNode)
 }
 
 /** A staged Dust package is not ready until its actual entry loads under the portable runtime. */
