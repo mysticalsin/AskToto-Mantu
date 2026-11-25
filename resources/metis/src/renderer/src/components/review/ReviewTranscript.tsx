@@ -5,6 +5,7 @@ import type { RecordItem } from '@shared/meeting-record'
 import { speechRouteDivider, type SpeechRoute } from '@shared/speech-route'
 import { liveSpeechRoute } from '../../lib/speech-route-live'
 import { MeetingRecordPanel } from '../MeetingRecordPanel'
+import { ReviewMarks } from './ReviewMarks'
 import { TextButton } from '../ui'
 import { transcriptDisplayText } from '@shared/inverse-text-normalisation'
 import { clock, clockMinutes, speakerConfirmationBadge, speakerDisplay } from './review-format'
@@ -24,8 +25,9 @@ type TranscriptProps = {
  *  scrolls to the cited line. Hidden for a live meeting, which has no saved file yet. */
 export function ReviewTranscript({
   savedFile,
+  startedAt,
   ...props
-}: TranscriptProps & { savedFile?: string | null }): JSX.Element {
+}: TranscriptProps & { savedFile?: string | null; startedAt?: number | null }): JSX.Element {
   const jump = (item: RecordItem): void => {
     if (!item.citation) return
     props.onOpenChange(true)
@@ -41,8 +43,13 @@ export function ReviewTranscript({
     source?.startedAt,
     props.speechLines.map((line) => line.t)
   )
+  const jumpToLine = (t: number): void => {
+    props.onOpenChange(true)
+    setTimeout(() => document.querySelector(`[data-t="${t}"]`)?.scrollIntoView({ block: 'center' }), 50)
+  }
   return (
     <>
+      {savedFile ? null : <ReviewMarks startedAt={startedAt} speechLines={props.speechLines} onJump={jumpToLine} />}
       {savedFile ? (
         <MeetingRecordPanel
           file={savedFile}

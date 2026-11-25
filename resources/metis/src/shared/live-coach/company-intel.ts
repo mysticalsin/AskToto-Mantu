@@ -156,7 +156,9 @@ export const IntelTestRequestSchema = z.object({ company: z.string().trim().min(
 export const IntelTestReplySchema = z
   .object({
     kind: z.enum(['ready', 'empty', 'off', 'unclear']),
-    brief: IntelBriefSchema.nullable()
+    brief: IntelBriefSchema.nullable(),
+    /** The labels of the sources that failed or ran late, when there was nothing to show. */
+    failed: z.array(z.string().max(60)).max(10).optional()
   })
   .strict()
 export type IntelTestReply = z.infer<typeof IntelTestReplySchema>

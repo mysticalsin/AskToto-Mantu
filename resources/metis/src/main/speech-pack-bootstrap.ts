@@ -27,6 +27,7 @@ import {
 } from './features/components'
 import { registerSpeechPackIpc } from './ipc/speech-pack-ipc'
 import { registerSpeechRouteIpc } from './ipc/speech-route-ipc'
+import { registerMeetingMarksIpc } from './ipc/meeting-marks-ipc'
 import { hostAllowed } from './net/egress-policy'
 import { auditLog } from './logger'
 import {
@@ -332,6 +333,11 @@ export function startSpeechPackDesktop(options: {
     backupUsable: speechBackupUsable,
     captureEpoch: options.captureIdentity
   })
+  const unregisterMarks = registerMeetingMarksIpc({
+    ipcMain: options.ipcMain,
+    assertMainWindow: options.assertMainWindow,
+    requireAuth: options.requireAuth
+  })
   const offload = options.offload
     ? startComponentOffload({
         service,
@@ -344,6 +350,7 @@ export function startSpeechPackDesktop(options: {
     : null
   const unregister = (): void => {
     offload?.stop()
+    unregisterMarks()
     unregisterRoute()
     unregisterSpeech()
   }
