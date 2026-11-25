@@ -1101,7 +1101,8 @@ async function applyMerge(
     t.win_likelihood_band_provenance = foldProvenant(
       f.win_likelihood_band_provenance,
       t.win_likelihood_band_provenance,
-      eqStrict, fp
+      eqStrict,
+      fp
     )
     if (t.win_likelihood_band_provenance) {
       const bandDismissed = isDismissedSuggestion(t.win_likelihood_band_provenance)
