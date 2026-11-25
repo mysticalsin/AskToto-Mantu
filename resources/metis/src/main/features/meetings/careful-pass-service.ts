@@ -19,7 +19,7 @@ const SAMPLE_RATE = 16_000
 const MAX_FAILED_ATTEMPTS = 3
 
 export interface CarefulPassServiceDeps {
-  spool: Pick<MeetingAudioSpool, 'finish' | 'info' | 'read' | 'purge' | 'activeMeetings'>
+  spool: Pick<MeetingAudioSpool, 'finish' | 'info' | 'read' | 'purge' | 'activeMeetings' | 'enabled'>
   readMeeting(file: string): Promise<{ ok: true; lines: TranscriptLine[] } | { ok: false }>
   writeLines(file: string, lines: TranscriptLine[]): Promise<boolean>
   /** One window of 16 kHz mono PCM in, text out (empty for no speech). Throws on a failed decode. */
@@ -71,6 +71,18 @@ export function createCarefulPassService(deps: CarefulPassServiceDeps): CarefulP
 
   const liveMeeting = (): boolean => deps.spool.activeMeetings().length > 0
 
+  /**
+   * Consent revoked or the Settings switch turned off (SEC-03): the job stops where it is, decodes nothing more, merges
+   * nothing into the meeting, and its audio is deleted. Returns true when it did.
+   */
+  async function revoked(job: Job): Promise<boolean> {
+    if (deps.spool.enabled()) return false
+    job.cancelled = true
+    job.controller.abort()
+    await deps.spool.purge(job.startedAt, 'setting-off')
+    return true
+  }
+
   async function attempt(job: Job): Promise<'done' | 'paused' | 'failed' | 'gone'> {
     const info = await deps.spool.info(job.startedAt)
     if (!info) return 'gone'
@@ -98,7 +110,8 @@ export function createCarefulPassService(deps: CarefulPassServiceDeps): CarefulP
           power: () => power,
           yieldToUi: async () => {
             power = await deps.readPower()
-            if (liveMeeting()) job.controller.abort()
+            if (!deps.spool.enabled()) job.controller.abort() // the check after the pass (below) deletes the audio
+            else if (liveMeeting()) job.controller.abort()
             await yieldTick()
           },
           signal: job.controller.signal
@@ -107,6 +120,7 @@ export function createCarefulPassService(deps: CarefulPassServiceDeps): CarefulP
         failedWindows += result.failedWindows
         decoded += result.windows.length
         if (!result.completed) {
+          if (await revoked(job)) return 'gone'
           if (job.cancelled || disposed) return 'gone'
           job.waitingFor = result.stoppedBecause === 'aborted' ? 'live-meeting' : (result.stoppedBecause as Job['waitingFor'])
           return 'paused'
@@ -114,6 +128,7 @@ export function createCarefulPassService(deps: CarefulPassServiceDeps): CarefulP
         finished += slab.pcm.length
       }
     }
+    if (await revoked(job)) return 'gone' // switched off during the last window: nothing decoded is merged
     if (failedWindows > 0 && decoded === 0) return 'failed'
     const meeting = await deps.readMeeting(job.file)
     if (!meeting.ok) return 'failed'
@@ -134,6 +149,7 @@ export function createCarefulPassService(deps: CarefulPassServiceDeps): CarefulP
 
   async function run(job: Job): Promise<void> {
     while (!job.cancelled && !disposed) {
+      if (await revoked(job)) break
       const power = await deps.readPower()
       const allowed = carefulPassAllowed(power)
       if (liveMeeting() || !allowed.ok || !(await deps.modelReady())) {
