@@ -46,6 +46,12 @@ export interface ConversationServiceDeps {
   store: ConversationStore
   scope(): SealedScope | null
   now(): number
+  /**
+   * Whether the person let Metis keep their chats on this computer (askSaveConversations, off by default). While it
+   * is off nothing is created or written: open refuses to create a thread, append and draftSet refuse. Reads of what
+   * already exists stay available.
+   */
+  saveEnabled(): boolean
   /** The owner's assistants with their archive flag (system assistants included). Throws when they cannot be read. */
   assistants(): Promise<ReadonlyArray<{ id: string; archived: boolean }>>
   /** The saved meetings' own file names. Throws when they cannot be read. */
@@ -147,6 +153,7 @@ export function createConversationService(deps: ConversationServiceDeps): Conver
         if (ctx === null) return refuse('unavailable')
         if (!ctx.assistantIds.has(assistantId) || ctx.assistantArchived.has(assistantId)) return refuse('not-found')
         if (meetingFile !== null && !ctx.meetingFiles.has(meetingFile)) return refuse('not-found')
+        let savingOff = false
         const tx = await deps.store.index.transact((doc, s) => {
           const own = doc.conversations.filter(mine(s))
           // The newest thread for this pair that was not superseded. A dead one (a lost remote thread) is returned
@@ -159,6 +166,10 @@ export function createConversationService(deps: ConversationServiceDeps): Conver
                 )
                 .sort(byRecent)[0]
           if (existing) return { commit: false, value: { record: existing, created: false } }
+          if (!deps.saveEnabled()) {
+            savingOff = true
+            return { commit: false, value: null }
+          }
           if (own.length >= CONVERSATION_LIMIT_PER_OWNER) return { commit: false, value: null }
           const now = ctx.now
           const record: ConversationRecord = {
@@ -184,6 +195,7 @@ export function createConversationService(deps: ConversationServiceDeps): Conver
           }
         }, scope)
         if (!tx.ok) return fromTx(tx.reason)
+        if (savingOff) return refuse('unavailable')
         if (tx.value === null) return refuse('limit')
         audit('opened', { count: tx.value.created ? 1 : 0 })
         return { ok: true, conversation: viewOf(tx.value.record, ctx), created: tx.value.created }
@@ -242,6 +254,7 @@ export function createConversationService(deps: ConversationServiceDeps): Conver
       whenInScope(async () => {
         const scope = deps.scope()
         if (scope === null) return refuse('signed-out')
+        if (!deps.saveEnabled()) return refuse('unavailable')
         const parsed = AppendRequestSchema.safeParse(input)
         if (!parsed.success) return refuse('invalid')
         const req = parsed.data
@@ -379,6 +392,7 @@ export function createConversationService(deps: ConversationServiceDeps): Conver
       whenInScope(async () => {
         const scope = deps.scope()
         if (scope === null) return refuse('signed-out')
+        if (!deps.saveEnabled()) return refuse('unavailable')
         const parsed = DraftSetRequestSchema.safeParse(input)
         if (!parsed.success) return refuse('invalid')
         const { conversationId, text } = parsed.data

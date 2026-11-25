@@ -28,6 +28,11 @@ function build(openExternal: (account: () => M365Account, url: string) => Promis
   return { entra, account, file, signOutSession: () => (session = null) }
 }
 
+/** What the browser does: form_posts the answer to the redirect. */
+const answer = (url: string): Promise<Response> => {
+  const [base, query] = redirectFor(url).split('/?')
+  return fetch(`${base}/`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: query })
+}
 const redirectFor = (url: string): string => {
   const u = new URL(url)
   return `${u.searchParams.get('redirect_uri')}/?code=fake-code&state=${u.searchParams.get('state')}`
@@ -46,7 +51,7 @@ describe('sign-out while a Connect is in flight [REVIEW-S1213-S12-1]', () => {
 
   it('sign-out during the code redeem removes the freshly cached account and writes no state', async () => {
     const t = build(async (_a, url) => {
-      void fetch(redirectFor(url))
+      void answer(url)
     })
     t.entra.beforeRedeem = async () => {
       await t.account.onSignedOut()
@@ -61,7 +66,7 @@ describe('sign-out while a Connect is in flight [REVIEW-S1213-S12-1]', () => {
 
   it('disconnect during the code redeem also invalidates the Connect', async () => {
     const t = build(async (_a, url) => {
-      void fetch(redirectFor(url))
+      void answer(url)
     })
     t.entra.beforeRedeem = async () => {
       await t.account.disconnect()
@@ -73,7 +78,7 @@ describe('sign-out while a Connect is in flight [REVIEW-S1213-S12-1]', () => {
 
   it('a Connect that starts after sign-in still completes normally', async () => {
     const t = build(async (_a, url) => {
-      void fetch(redirectFor(url))
+      void answer(url)
     })
     expect((await t.account.connect({ mail: true })).status).toBe('connected')
     expect(existsSync(t.file)).toBe(true)
@@ -108,7 +113,7 @@ describe('status() racing a disconnect [REVIEW-S1213-S12-5]', () => {
 describe('empty-username account [REVIEW-S1213-F10-a]', () => {
   it('is refused and removed from the cache, not just refused', async () => {
     const t = build(async (_a, url) => {
-      void fetch(redirectFor(url))
+      void answer(url)
     })
     t.entra.username = ''
     const r = await t.account.connect({ mail: true })
@@ -123,7 +128,7 @@ describe('status() while a Connect waits for the browser step', () => {
     let during: Awaited<ReturnType<M365Account['status']>> | null = null
     const t = build(async (account, url) => {
       during = await account().status()
-      void fetch(redirectFor(url))
+      void answer(url)
     })
     const r = await t.account.connect({ mail: true })
     expect(during).toEqual({ status: 'not_connected', grantedScopes: [], connecting: true })

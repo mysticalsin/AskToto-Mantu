@@ -70,6 +70,13 @@ describe('ask on macOS', () => {
     expect(deps.systemPreferences.askForMediaAccess).not.toHaveBeenCalled()
   })
 
+  it('microphone with a status macOS cannot name (unknown): opens the pane instead of doing nothing', async () => {
+    const { deps, rights } = setup({ media: { microphone: 'unknown' } })
+    expect(await rights.ask('microphone')).toEqual({ outcome: 'opened-settings' })
+    expect(deps.shell.openExternal).toHaveBeenCalledWith(`${SEC}Privacy_Microphone`)
+    expect(deps.systemPreferences.askForMediaAccess).not.toHaveBeenCalled()
+  })
+
   it('microphone restricted: nothing to open, reported as blocked', async () => {
     const { deps, rights } = setup({ media: { microphone: 'restricted' } })
     expect(await rights.ask('microphone')).toEqual({ outcome: 'blocked' })
@@ -192,15 +199,15 @@ describe('testScreen', () => {
 
   it('no sources, an empty thumbnail, or a refused capture is blocked, not failed', async () => {
     const none = setup()
-    expect(await none.rights.testScreen()).toEqual({ state: 'blocked' })
+    expect(await none.rights.testScreen()).toEqual({ state: 'blocked', reason: 'unavailable' })
     const empty = setup()
     empty.deps.desktopCapturer.getSources.mockResolvedValue([
       { thumbnail: { isEmpty: () => true, getSize: () => ({ width: 0, height: 0 }), toBitmap: () => Buffer.alloc(0) } }
     ])
-    expect(await empty.rights.testScreen()).toEqual({ state: 'blocked' })
+    expect(await empty.rights.testScreen()).toEqual({ state: 'blocked', reason: 'permission' })
     const thrown = setup()
     thrown.deps.desktopCapturer.getSources.mockRejectedValue(new Error('Failed to get sources.'))
-    expect(await thrown.rights.testScreen()).toEqual({ state: 'blocked' })
+    expect(await thrown.rights.testScreen()).toEqual({ state: 'blocked', reason: 'permission' })
   })
 
   it('grabs one small frame, and audits only the verdict, never pixels', async () => {

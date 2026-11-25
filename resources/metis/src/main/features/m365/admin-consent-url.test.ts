@@ -22,6 +22,12 @@ describe('adminConsentUrl', () => {
     expect(url.searchParams.get('redirect_uri')).toBe(REDIRECT)
   })
 
+  it('accepts the http://localhost redirect the loopback now uses, and still refuses other http hosts', () => {
+    const base = { tenant: TENANT, clientId: CLIENT, scopes: ['Mail.Read'] }
+    expect(() => adminConsentUrl({ ...base, redirectUri: 'http://localhost:49152' })).not.toThrow()
+    expect(() => adminConsentUrl({ ...base, redirectUri: 'http://evil.example:49152' })).toThrow('invalid redirect_uri')
+  })
+
   it.each([
     'common',
     'organizations',

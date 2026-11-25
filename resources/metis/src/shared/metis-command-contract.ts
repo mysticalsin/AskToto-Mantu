@@ -47,7 +47,8 @@ export const METIS_COMMAND_NOTICE_CODES = [
   'app_missing',
   'automation_denied',
   'accessibility_needed',
-  'check_failed'
+  'check_failed',
+  'teams_notice'
 ] as const
 export type MetisCommandNoticeCode = (typeof METIS_COMMAND_NOTICE_CODES)[number]
 export const METIS_COMMAND_SETTINGS_KINDS = ['automation', 'accessibility'] as const

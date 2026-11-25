@@ -76,7 +76,7 @@ describe('production Entra client is bound to the session account [REVIEW-S1011-
       state: 's',
       loginHint: 'alice@contoso.test'
     })
-    expect(t.authCodeArgs[0]).toMatchObject({ loginHint: 'alice@contoso.test' })
+    expect(t.authCodeArgs[0]).toMatchObject({ loginHint: 'alice@contoso.test', responseMode: 'form_post' })
     expect(t.authCodeArgs[0].prompt).toBeUndefined()
   })
 

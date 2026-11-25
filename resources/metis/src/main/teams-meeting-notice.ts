@@ -1,7 +1,8 @@
 import { getGraphToken } from './auth'
 import { BoundedSet } from './bounded-set'
 import { auditLog, mainLog } from './logger'
-import { TEAMS_NOTICE_TEXT } from '@shared/teams-chat-notice'
+import { COMMAND_CONFIRM_IPC } from '@shared/metis-command-contract'
+import { TEAMS_NOTICE_LINES, TEAMS_NOTICE_TEXT } from '@shared/teams-chat-notice'
 
 export { TEAMS_NOTICE_TEXT }
 
@@ -39,6 +40,8 @@ export interface TeamsNoticeDeps {
   getToken: (scopes: string[]) => Promise<string | null>
   fetch: typeof fetch
   log: (message: string) => void
+  /** Shows the person the outcome as one line (the overlay's own notice line). */
+  notify?: (line: string) => void
 }
 
 interface CalendarEventLite {
@@ -93,7 +96,15 @@ const defaultDeps: TeamsNoticeDeps = {
     }
   },
   fetch: (input, init) => fetch(input, init),
-  log: (message) => mainLog.info(message)
+  log: (message) => mainLog.info(message),
+  notify: (line) => {
+    // The page's notice line is the one the voice-action card already uses; any window showing it takes the line.
+    void import('electron').then(({ BrowserWindow }) => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed()) win.webContents.send(COMMAND_CONFIRM_IPC.notice, { code: 'teams_notice', copy: line })
+      }
+    }, () => undefined)
+  }
 }
 
 // Meeting chats already told in this app run, and the ones being told right now (two quick Listens).
@@ -149,7 +160,15 @@ export async function tellTeamsMeetingChat(
   deps: TeamsNoticeDeps = defaultDeps
 ): Promise<TeamsNoticeOutcome> {
   const outcome = await tell(enabled, deps)
-  if (outcome !== 'off') deps.log(`[teams-notice] ${outcome}`)
+  if (outcome !== 'off') {
+    deps.log(`[teams-notice] ${outcome}`)
+    // A message posted as the user must not look the same whether the room was told or not: say which.
+    try {
+      deps.notify?.(TEAMS_NOTICE_LINES[outcome])
+    } catch {
+      // A display failure never changes the outcome.
+    }
+  }
   return outcome
 }
 

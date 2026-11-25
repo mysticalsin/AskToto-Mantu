@@ -1,10 +1,10 @@
 /**
  * Loopback redirect receiver for the OAuth auth-code + PKCE flow (CAP-30).
- * Binds 127.0.0.1 on an ephemeral port, requires the state nonce, serves one static
+ * Takes the code by form_post on the loopback, requires the state nonce, serves one static
  * page (never echoing request data), is single-flight, and times out after 5 minutes.
  */
 import { createHash, randomBytes } from 'node:crypto'
-import { createServer, type Server } from 'node:http'
+import { listenLoopback, type LoopbackListener } from '../../loopback-form-post'
 
 export const LOOPBACK_TIMEOUT_MS = 300_000
 
@@ -35,6 +35,10 @@ const PAGE =
 
 let inFlight = false
 
+/**
+ * The connect flow's receiver: the shared form_post loopback (loopback-form-post.ts: `http://localhost:<port>`, both
+ * loopback families, one answer), plus the single-flight guard and the five minute limit.
+ */
 export async function startLoopback(opts: { state: string; timeoutMs?: number }): Promise<LoopbackSession> {
   if (inFlight) throw new Error('loopback busy')
   inFlight = true
@@ -42,50 +46,24 @@ export async function startLoopback(opts: { state: string; timeoutMs?: number })
   const result = new Promise<LoopbackResult>((r) => {
     resolveResult = r
   })
-  let server: Server | null = null
   let timer: ReturnType<typeof setTimeout> | null = null
+  let listener: LoopbackListener
   let done = false
   const finish = (r: LoopbackResult): void => {
     if (done) return
     done = true
     if (timer) clearTimeout(timer)
     inFlight = false
-    server?.close()
-    server?.closeAllConnections?.()
+    listener?.close()
     resolveResult(r)
   }
-
-  server = createServer((req, res) => {
-    const url = new URL(req.url || '/', 'http://127.0.0.1')
-    const code = url.searchParams.get('code')
-    const err = url.searchParams.get('error_description') || url.searchParams.get('error')
-    if (!code && !err) {
-      res.writeHead(204)
-      res.end()
-      return
-    }
-    if (url.searchParams.get('state') !== opts.state) {
-      res.writeHead(400, { 'Content-Type': 'text/plain' })
-      res.end('Invalid state.')
-      return
-    }
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' })
-    res.end(PAGE)
-    finish(code ? { kind: 'code', code } : { kind: 'error', text: err ?? '' })
-  })
-
   try {
-    await new Promise<void>((resolve, reject) => {
-      server?.once('error', reject)
-      server?.listen(0, '127.0.0.1', () => resolve())
-    })
+    listener = await listenLoopback({ state: opts.state, page: () => PAGE })
   } catch (e) {
     inFlight = false
     throw e
   }
-  server.on('error', () => finish({ kind: 'error', text: '' }))
-  const addr = server.address()
-  const port = typeof addr === 'object' && addr ? addr.port : 0
+  void listener.answer.then((a) => finish(a.kind === 'code' ? { kind: 'code', code: a.code } : { kind: 'error', text: a.text }))
   timer = setTimeout(() => finish({ kind: 'timeout' }), opts.timeoutMs ?? LOOPBACK_TIMEOUT_MS)
-  return { redirectUri: `http://127.0.0.1:${port}`, result, cancel: () => finish({ kind: 'cancelled' }) }
+  return { redirectUri: listener.redirectUri, result, cancel: () => finish({ kind: 'cancelled' }) }
 }
