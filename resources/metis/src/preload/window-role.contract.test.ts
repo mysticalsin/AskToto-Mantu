@@ -3,6 +3,7 @@ import { IPC } from '../shared/ipc'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+import { createConversationsPreloadApi } from './conversations'
 import { createActivationDrop, gateMainOnlyApis, windowRoleFromUrl } from '../shared/window-role'
 
 const MAIN = 'file:///app/renderer/index.html'
@@ -44,11 +45,12 @@ describe('createActivationDrop (IPC-01)', () => {
     const result = createActivationDrop({ invoke }, role)(pending, 'meeting')
     return { invoke, result }
   }
-  it('cancels only for the main role and only when a grant observation is pending', () => {
+  it('cancels for the main role whatever this page tracks, never for onboarding (U4b3 B1)', () => {
     const main = run('main', Promise.resolve(true))
     expect(main.invoke).toHaveBeenCalledWith(IPC.meetingStartActivationCancel)
     expect(main.result).toBeNull()
-    expect(run('main', null).invoke).not.toHaveBeenCalled()
+    // Main may hold a grant this page never observed (the hotkey path), so a click must still revoke it.
+    expect(run('main', null).invoke).toHaveBeenCalledWith(IPC.meetingStartActivationCancel)
     const onboarding = run('onboarding', Promise.resolve(true))
     expect(onboarding.invoke).not.toHaveBeenCalled()
     expect(onboarding.result).toBeNull()
@@ -61,15 +63,32 @@ describe('conversation start activation cancel (U4b2)', () => {
     createActivationDrop({ invoke }, role)(pending, 'conversation')
     return invoke
   }
-  it('uses the conversation cancel channel, main role only, only while a grant is pending', () => {
+  it('uses the conversation cancel channel for the main role only, pending or not (U4b3 B1)', () => {
     expect(drop('main', Promise.resolve(true))).toHaveBeenCalledWith(CONVERSATION_IPC.startActivationCancel)
-    expect(drop('main', null)).not.toHaveBeenCalled()
+    expect(drop('main', null)).toHaveBeenCalledWith(CONVERSATION_IPC.startActivationCancel)
     expect(drop('onboarding', Promise.resolve(true))).not.toHaveBeenCalled()
   })
   it('conversation.ts no longer cancels unconditionally', () => {
     const source = readFileSync(join(__dirname, 'conversation.ts'), 'utf8')
     expect(source).toMatch(/createActivationDrop\(/)
+    // The role is read once at load, not from the live location on every click.
+    expect(source).not.toMatch(/createActivationDrop\(ipc\)\(/)
     expect(source).not.toMatch(/void ipc\.invoke\(CONVERSATION_IPC\.startActivationCancel\)/)
+  })
+})
+
+describe('the real conversations bridge on the onboarding page (U4b3)', () => {
+  it('is refused without any IPC, while the main page reaches main', async () => {
+    const invoke = vi.fn(async (_channel: string, _payload?: unknown) => ({ ok: false, reason: 'signed-out' }))
+    const real = createConversationsPreloadApi({ invoke } as never)
+    const onboarding = gateMainOnlyApis(windowRoleFromUrl(ONBOARDING), real)
+    expect(await onboarding.conversations.open('sys-general')).toEqual({ ok: false, reason: 'unavailable' })
+    expect(await onboarding.conversations.list()).toEqual({ ok: false, reason: 'unavailable' })
+    expect(await onboarding.conversations.draftGet(`c_${'a'.repeat(32)}`)).toEqual({ ok: false, reason: 'unavailable' })
+    expect(invoke).not.toHaveBeenCalled()
+    const main = gateMainOnlyApis(windowRoleFromUrl(MAIN), real)
+    await main.conversations.open('sys-general')
+    expect(invoke).toHaveBeenCalledTimes(1)
   })
 })
 
