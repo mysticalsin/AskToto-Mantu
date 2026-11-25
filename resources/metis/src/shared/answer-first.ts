@@ -132,3 +132,48 @@ export class AnswerFirstFilter {
     return cleaned
   }
 }
+
+const NUMBER_WORDS: Record<string, number> = {
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  twelve: 12,
+  fifteen: 15,
+  twenty: 20
+}
+const MAX_LENGTH_COUNT = 50
+const LENGTH_COUNTS = `\\d{1,5}|${Object.keys(NUMBER_WORDS).join('|')}`
+const LENGTH_CEILINGS = 'no more than|at most|up to|max(?:imum)?(?: of)?|under|within|fewer than|less than'
+// "in 2 sentences", "a 2-sentence summary", "3 bullets", "under 25 words", "no more than 5 sentences".
+const LENGTH_ASK = new RegExp(
+  `\\b(?:(${LENGTH_CEILINGS}) +)?(${LENGTH_COUNTS})[ -](sentences?|words?|bullets?(?:[ -]points?)?)\\b`,
+  'i'
+)
+
+/**
+ * The explicit length the person asked for ("in 2 sentences", "3 bullets", "under 25 words"), as one instruction line
+ * for the system prompt, or '' when the question names none. The generic rail line alone was ignored by models; a
+ * concrete count placed last is not. Only sentence, word and bullet units count, so "2 databases" never matches, and an
+ * absurd count is not instructed. Never echoes the question.
+ */
+export function answerLengthInstruction(question: string): string {
+  const match = question ? LENGTH_ASK.exec(question) : null
+  if (!match) return ''
+  const [, ceiling, rawCount, rawUnit] = match
+  const n = /^\d+$/.test(rawCount!) ? Number(rawCount) : NUMBER_WORDS[rawCount!.toLowerCase()]
+  if (!n || n > MAX_LENGTH_COUNT) return ''
+  const head = rawUnit!.toLowerCase()
+  const unit = head.startsWith('sentence') ? 'sentence' : head.startsWith('word') ? 'word' : 'bullet'
+  const counted = `${n} ${n === 1 ? unit : `${unit}s`}`
+  const bound = ceiling ? 'at most' : 'exactly'
+  const shape = unit === 'bullet' ? ' Each bullet is one line starting with "- ", with no text before or after.' : ''
+  const ask = `The user asked for ${bound} ${counted}. Reply with ${bound} ${counted}.`
+  return `LENGTH: ${ask}${shape} No preamble, no closing line.`
+}

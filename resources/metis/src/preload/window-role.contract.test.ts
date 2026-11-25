@@ -1,7 +1,8 @@
+import { IPC } from '../shared/ipc'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { gateMainOnlyApis, shouldSendActivationCancel, windowRoleFromUrl } from './window-role'
+import { createActivationDrop, gateMainOnlyApis, windowRoleFromUrl } from '../shared/window-role'
 
 const MAIN = 'file:///app/renderer/index.html'
 const ONBOARDING = 'file:///app/renderer/index.html?exclusiveOnboarding=1'
@@ -18,7 +19,10 @@ describe('windowRoleFromUrl (IPC-01)', () => {
 })
 
 describe('gateMainOnlyApis (IPC-01)', () => {
-  const conversations = { open: vi.fn(async () => ({ ok: true })), list: vi.fn(async () => ({ ok: true })) }
+  const conversations = {
+    open: vi.fn(async (_assistantId: string) => ({ ok: true })),
+    list: vi.fn(async () => ({ ok: true }))
+  }
   it('leaves the main role untouched', () => {
     const api = { conversations, other: 1 }
     expect(gateMainOnlyApis('main', api)).toBe(api)
@@ -33,11 +37,20 @@ describe('gateMainOnlyApis (IPC-01)', () => {
   })
 })
 
-describe('shouldSendActivationCancel (IPC-01)', () => {
+describe('createActivationDrop (IPC-01)', () => {
+  const run = (role: 'main' | 'onboarding', pending: Promise<boolean> | null) => {
+    const invoke = vi.fn(async (_channel: string) => true)
+    const result = createActivationDrop({ invoke }, role)(pending, 'meeting')
+    return { invoke, result }
+  }
   it('cancels only for the main role and only when a grant observation is pending', () => {
-    expect(shouldSendActivationCancel('main', true)).toBe(true)
-    expect(shouldSendActivationCancel('main', false)).toBe(false)
-    expect(shouldSendActivationCancel('onboarding', true)).toBe(false)
+    const main = run('main', Promise.resolve(true))
+    expect(main.invoke).toHaveBeenCalledWith(IPC.meetingStartActivationCancel)
+    expect(main.result).toBeNull()
+    expect(run('main', null).invoke).not.toHaveBeenCalled()
+    const onboarding = run('onboarding', Promise.resolve(true))
+    expect(onboarding.invoke).not.toHaveBeenCalled()
+    expect(onboarding.result).toBeNull()
   })
 })
 
@@ -45,7 +58,8 @@ describe('preload index wiring (IPC-01)', () => {
   const source = readFileSync(join(__dirname, 'index.ts'), 'utf8')
   it('routes the api through the role gate and never cancels unconditionally', () => {
     expect(source).toMatch(/gateMainOnlyApis\(/)
-    expect(source).toMatch(/shouldSendActivationCancel\(/)
+    expect(source).toMatch(/dropActivation\(observedMeetingStartActivation/)
+    expect(source).toMatch(/dropActivation\(observedCommandMicActivation/)
     expect(source).not.toMatch(/if \(!markedStart\) \{\s*observedMeetingStartActivation = null\s*void ipcRenderer/)
     expect(source).not.toMatch(/if \(!markedCommandMic\) \{\s*observedCommandMicActivation = null\s*void ipcRenderer/)
   })
