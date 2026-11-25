@@ -4,7 +4,12 @@
  * the runtime through here; tests keep importing voice-actions-runtime.ts, which never opens a window.
  */
 import { currentDictationMemory } from '../features/dictation'
-import { createDictationRefiner, createDictationRescue, createStandaloneDictationCapture } from '../features/dictation-capture'
+import {
+  createDictationRefiner,
+  createDictationRescue,
+  createStandaloneDictationCapture,
+  shareCaptureHost
+} from '../features/dictation-capture'
 import { createVoiceActionsRuntime as createRuntime, type VoiceActionsRuntime, type VoiceActionsRuntimeDeps } from './voice-actions-runtime'
 
 export { createCommandMicAvailability } from './voice-actions-runtime'
@@ -30,9 +35,15 @@ function createDictionaryTerms(now: () => number = Date.now): () => readonly str
 }
 
 export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceActionsRuntime {
-  const capture = deps.dictation?.capture ?? createStandaloneDictationCapture(deps.platform) ?? undefined
+  // One window serves both: dictation and hold-to-talk share the host, so the microphone, the warm model and the
+  // pre-roll are not duplicated. A caller that brought its own dictation host (a test) keeps it, and then voice listens
+  // in the renderer as before unless it brought a voice host too.
+  const own = deps.dictation?.capture ? null : createStandaloneDictationCapture(deps.platform)
+  const shared = own ? shareCaptureHost(own) : null
+  const capture = deps.dictation?.capture ?? shared?.dictation ?? undefined
   return createRuntime({
     ...deps,
+    voice: { ...deps.voice, capture: deps.voice?.capture ?? shared?.voice },
     dictation: {
       ...deps.dictation,
       capture,

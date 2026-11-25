@@ -5,6 +5,7 @@ import { createCommandConfirmPreloadApi } from './command-confirm'
 import { createTranscriptRevisionPreloadApi } from './transcript-revision'
 import { createMetricsPreloadApi } from './metrics'
 import { createDictationMemoryPreloadApi } from './dictation-memory'
+import { createDictationLibraryPreloadApi } from './dictation-library'
 import { createVoiceActionsPreloadApi } from './voice-actions'
 import { createSessionContextPreloadApi } from './session-context'
 import { createTaskCardsPreloadApi } from './task-cards'
@@ -64,6 +65,7 @@ export function createFeaturePreloadApis(ipc: IpcRenderer) {
     ...createMetricsPreloadApi(ipc),
     ...createVoiceActionsPreloadApi(ipc),
     ...createDictationMemoryPreloadApi(ipc),
+    ...createDictationLibraryPreloadApi(ipc),
     ...createSessionContextPreloadApi(ipc),
     ...createCommandConfirmPreloadApi(ipc),
     ...createTaskCardsPreloadApi(ipc),

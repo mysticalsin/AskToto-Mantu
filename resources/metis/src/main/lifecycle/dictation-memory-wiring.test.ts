@@ -2,6 +2,7 @@ import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { OwnerSessionRef, OwnerSessionRevokeReason } from '@shared/contracts/owner-session'
+import { DICTATION_LIBRARY_IPC } from '@shared/dictation-library'
 import { DICTATION_MEMORY_IPC } from '@shared/dictation-memory'
 import { currentDictationMemory, installDictationMemory } from '../features/dictation'
 import { makeTempRoot, syntheticKeys } from '../features/dictation/__fixtures__/dictation-memory-fixtures'
@@ -165,9 +166,11 @@ describe('dictation memory wiring (G26)', () => {
     expect((await w.memory.recoveryTake())?.items.map((i) => i.text)).toEqual(['a words'])
   })
 
-  it('registers the seven channels, installs itself for the dictation runtime and stores under userData', async () => {
+  it('registers the seven memory channels and the four library channels, installs itself for the dictation runtime and stores under userData', async () => {
     const w = wiring()
-    expect([...w.handlers.keys()].sort()).toEqual(Object.values(DICTATION_MEMORY_IPC).sort())
+    expect([...w.handlers.keys()].sort()).toEqual(
+      [...Object.values(DICTATION_MEMORY_IPC), ...Object.values(DICTATION_LIBRARY_IPC)].sort()
+    )
     expect(currentDictationMemory()).toBe(w.memory)
     w.memory.sink.segmentRecognized('turn-1', 'synthetic words')
     await w.memory.flush()

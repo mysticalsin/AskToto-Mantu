@@ -35,12 +35,12 @@ vi.mock('../../win-ax-helper', () => ({
 }))
 
 // The real macOS adapter is wrapped only to see what the runtime hands it (the insert mode).
-const macPortsDeps = vi.hoisted(() => ({ calls: [] as Array<{ allowPaste?: () => boolean }> }))
+const macPortsDeps = vi.hoisted(() => ({ calls: [] as Array<{ allowPaste?: () => boolean; pasteApps?: () => readonly string[] }> }))
 vi.mock('./dictation-insert-mac', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./dictation-insert-mac')>()
   return {
     ...actual,
-    createMacDictationPorts: (deps: { allowPaste?: () => boolean }) => {
+    createMacDictationPorts: (deps: { allowPaste?: () => boolean; pasteApps?: () => readonly string[] }) => {
       macPortsDeps.calls.push(deps)
       return actual.createMacDictationPorts(deps as never)
     }
@@ -550,6 +550,27 @@ describe('dictation runtime: the insert mode reaches the macOS adapter', () => {
     expect(allow?.()).toBe(true)
     mode = 'type'
     expect(allow?.()).toBe(false)
+  })
+})
+
+describe('dictation runtime: the per-app paste list reaches both adapters', () => {
+  it('reads the stored list at every insertion on macOS, empty by default, and a change applies at once', () => {
+    let apps: string[] = []
+    const h = setup({
+      ports: undefined,
+      platform: 'darwin',
+      getSettings: () => ({
+        voiceActions: {
+          ...DEFAULT_VOICE_ACTIONS_SETTINGS,
+          dictation: { ...DEFAULT_VOICE_ACTIONS_SETTINGS.dictation, pasteInApps: apps }
+        }
+      })
+    })
+    h.runtime.start()
+    const read = macPortsDeps.calls.at(-1)?.pasteApps
+    expect(read?.()).toEqual([])
+    apps = [' Word ', 'word', 'Terminal']
+    expect(read?.()).toEqual(['Word', 'Terminal'])
   })
 })
 

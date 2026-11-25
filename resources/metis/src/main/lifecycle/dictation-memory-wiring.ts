@@ -18,6 +18,7 @@ import {
   writeWrappedKeyFile
 } from '../infra/security/content-key-wrap'
 import { memoryAccess, onMemoryPartitionChange } from '../memory-partition/memory-access'
+import { registerDictationLibraryIpc } from '../ipc/dictation-library-ipc'
 import { registerDictationMemoryIpc } from '../ipc/dictation-memory-ipc'
 import type { AuthorizeSender } from '../ipc/sender-auth'
 import type { SettingsObservation } from '../settings-observation'
@@ -100,6 +101,12 @@ export function bootstrapDictationMemory(deps: DictationMemoryWiringDeps): Dicta
     audit: deps.audit
   })
   registerDictationMemoryIpc({
+    ipcMain: deps.ipcMain,
+    authorizeSender: deps.authorizeSender,
+    requireAuth: deps.requireAuth,
+    memory
+  })
+  registerDictationLibraryIpc({
     ipcMain: deps.ipcMain,
     authorizeSender: deps.authorizeSender,
     requireAuth: deps.requireAuth,

@@ -12,6 +12,7 @@ import type { ClarifyDropReason } from './clarify-protocol'
 import type { CommandMicAvailabilityResult, CommandSpeechResult } from '@shared/command-speech'
 import { assertCloudOnlyAllowsEngine, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import type { InputSessionLease, InputSessionStopReason } from '@shared/input-session'
+import { resolveDictationSounds } from '@shared/dictation-options'
 import {
   resolveVoiceActionsChord,
   resolveVoiceActionsEnabled,
@@ -26,7 +27,14 @@ import {
 } from '@shared/voice/voice-turn'
 import type { CommandMicActivationAuthority, CommandMicActivationFrame } from '../command-mic-activation-authority'
 import type { DictationStatus } from '@shared/dictation-status'
-import { createDictationRuntime, type DictationCaptureHost, type DictationHostPorts } from '../features/dictation'
+import {
+  createDictationRuntime,
+  standaloneStopApplies,
+  type DictationCaptureFailure,
+  type DictationCaptureHost,
+  type DictationCaptureSink,
+  type DictationHostPorts
+} from '../features/dictation'
 import type { InputSessionAuthority } from '../input-session-authority'
 import { auditLog } from '../logger'
 import type { ChordWatcherEvent } from './chord-watcher'
@@ -36,6 +44,7 @@ import { commandSpeechAvailability, createParakeetPresence } from './voice-avail
 import { onSpeechBackupUsableChange, speechBackupAvailability } from '../speech-backup-status'
 import type { WalkthroughIpcSurface } from '../ipc/walkthrough-ipc'
 import { VoiceSession, type VoiceAuditPhase, type VoiceTurnClaim } from './voice-session'
+import { voiceHudStatus } from './voice-hud-status'
 
 interface WindowLike {
   isDestroyed(): boolean
@@ -53,7 +62,7 @@ export interface VoiceActionsRuntimeDeps {
   /** The QA-identity build: voice actions are ON by default there and OFF (Preview) in release builds. */
   qaIdentity: boolean
   /** The stored settings; `voiceActions` has the managed policy already overlaid by the store. */
-  getSettings(): { voiceActions?: VoiceActionsSettings }
+  getSettings(): { voiceActions?: VoiceActionsSettings; uiSounds?: boolean }
   requireAuth(): boolean
   authority: Pick<InputSessionAuthority, 'activeLease' | 'hasMeetingReservation' | 'hardStop'>
   activation: Pick<CommandMicActivationAuthority, 'mintFromHardware' | 'revokeHardware'>
@@ -93,6 +102,15 @@ export interface VoiceActionsRuntimeDeps {
     refine?(text: string): string
     /** Where dictated words go when they cannot be typed (the person's copy buffer). */
     rescue?: { copy(text: string): boolean }
+  }
+  /**
+   * Hold-to-talk through the standalone capture host (the same window dictation listens in). With it a voice turn
+   * starts as fast as a dictation (the microphone is armed at key-down), needs no visible Métis window, no
+   * hardware activation and no lease of the main window, and the renderer is never asked to open a microphone. Without
+   * it (a test, a platform with no host) the turn opens its microphone in the main window as before.
+   */
+  voice?: {
+    capture?: DictationCaptureHost
   }
   /** Quiet the speaker at main-owned input, meeting and lifecycle boundaries. */
   spokenReplies?: {
@@ -203,10 +221,14 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
     ;(deps.notify ?? systemNotify)(message)
   }
   const platform = deps.platform ?? process.platform
+  const capture = deps.voice?.capture ?? null
   // The Settings chord recorder is open until this time. A timestamp, not a timer: nothing to leak or clear.
   let recorderOpenUntil = 0
   const effectiveEnabled = (): boolean => resolveVoiceActionsEnabled(voice(), { qaIdentity: deps.qaIdentity })
   // One effective setting feeds both the session and the watcher: no second default, no second chord vocabulary.
+  let voiceArmed = false
+  /** Whether the standalone indicator is currently drawing a voice state (so an idle push hides it, and only then). */
+  let hudDrawn = false
   const chord =
     deps.chord ??
     createVoiceChordWiring({
@@ -220,6 +242,19 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
       latchEnabled: () => voice()?.doublePressLatch === true,
       qaFifoSource: true,
       onChordEvent: (event) => session.onChordEvent(event),
+      // The key is down but not yet a hold: open the microphone now, so the hold's confirmation delay is not added to
+      // the microphone's own. Only where a hold would be accepted right now (a refusal never opens a microphone), and a
+      // press that never becomes a hold takes it back.
+      onPending: (phase) => {
+        if (!capture) return
+        if (phase === 'cancel') {
+          if (voiceArmed) capture.disarm?.()
+          voiceArmed = false
+        } else if (session.canStart() && !capture.busy() && !dictation.active() && deps.authority.activeLease === null) {
+          capture.arm?.()
+          voiceArmed = true
+        }
+      },
       onStatus: () => session.onChordStatus()
     })
   const session: VoiceSession = new VoiceSession({
@@ -241,27 +276,47 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
       },
       availability: () => deps.availability()
     },
-    activation: {
-      mint: () => {
-        const frame = deps.mainFrame()
-        return frame !== null && deps.activation.mintFromHardware(frame)
-      },
-      revoke: () => deps.activation.revokeHardware('hardware')
-    },
+    // A standalone turn has no lease and no main-window activation: the held chord (the watcher's verdict, delivered to
+    // `onChordEvent` by main alone) opens the turn, and the capture host is bound to that turn's id.
+    standalone: capture !== null,
+    activation: capture
+      ? { mint: () => true, revoke: () => undefined }
+      : {
+          mint: () => {
+            const frame = deps.mainFrame()
+            return frame !== null && deps.activation.mintFromHardware(frame)
+          },
+          revoke: () => deps.activation.revokeHardware('hardware')
+        },
     stopVoiceLease: (reason) => {
-      if (isVoiceLease(deps.authority.activeLease)) deps.authority.hardStop(reason)
+      if (!capture && isVoiceLease(deps.authority.activeLease)) deps.authority.hardStop(reason)
     },
     speech: { prewarm: () => deps.parakeet.ensure(), releaseIdle: () => deps.parakeet.release() },
     speechBusyElsewhere: () => deps.authority.hasMeetingReservation || deps.speechBusy(),
     push: {
       begin: (payload) => {
         quietReplies('voice-hold')
-        send(VOICE_ACTIONS_IPC.begin, payload)
+        voiceArmed = false
+        if (capture) capture.begin({ turnId: payload.turnId, maxMs: payload.maxMs })
+        else send(VOICE_ACTIONS_IPC.begin, payload)
       },
-      end: (payload) => send(VOICE_ACTIONS_IPC.end, payload),
+      end: (payload) => {
+        if (capture) capture.end(payload)
+        else send(VOICE_ACTIONS_IPC.end, payload)
+      },
       state: (snapshot) => {
         send(VOICE_ACTIONS_IPC.state, snapshot)
-        if (snapshot.state === 'failed' && snapshot.message !== null && !windowShown()) notifyHidden(snapshot.message)
+        // With the Métis window hidden the pill cannot show the turn, so the indicator window does. A shown window keeps
+        // its pill, and the indicator is touched only to take down what it drew.
+        let drawn = false
+        if (capture) {
+          const status = voiceHudStatus(snapshot)
+          const wanted = !windowShown() && status.state !== 'idle' && status.state !== 'off'
+          if (wanted || hudDrawn) capture.show(wanted ? status : { ...status, state: 'idle', message: null })
+          hudDrawn = wanted
+          drawn = wanted && capture.canShow()
+        }
+        if (snapshot.state === 'failed' && snapshot.message !== null && !windowShown() && !drawn) notifyHidden(snapshot.message)
       }
     },
     newTurnId: deps.newTurnId ?? randomUUID,
@@ -299,6 +354,44 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
     notify: notifyHidden,
     newTurnId: deps.newTurnId
   })
+  const captureFailureReason = {
+    microphone_denied: 'microphone_unavailable',
+    microphone_unavailable: 'microphone_unavailable',
+    device_missing: 'device_missing',
+    device_lost: 'device_lost',
+    device_busy: 'device_busy'
+  } as const satisfies Record<DictationCaptureFailure, string>
+  /**
+   * What the standalone host tells the voice session. Every call names a turn and a call for a turn that is not the
+   * live one is ignored. Text is handed on exactly once, to the pipeline, with the single-use claim main mints for a
+   * turn that is sealed and waiting for its recognition; nothing is sent to the renderer.
+   */
+  const voiceSink: DictationCaptureSink = {
+    capturing: (turnId) => session.report({ turnId, phase: 'capturing' }),
+    failed: (turnId, reason) => session.report({ turnId, phase: 'failed', reason: captureFailureReason[reason] }),
+    transcript: (turnId, text) => {
+      if (!session.ownsTurn(turnId)) return
+      const claim = session.claimTurn()
+      if (claim) {
+        try {
+          deps.turns?.handle(text, claim)
+        } catch {
+          /* the pipeline reports its own failures; a throw must not reach the capture */
+        }
+      }
+      session.onSpeechFinished({ ok: true })
+    },
+    nothing: (turnId, reason) => {
+      if (session.ownsTurn(turnId)) session.onSpeechFinished({ ok: false, reason })
+    },
+    // Escape ends a hold-to-talk. A change of the focused app does not: asking a question while switching apps is normal.
+    abandon: (why) => {
+      if (why === 'escape') session.abandon()
+    }
+  }
+  capture?.attach(voiceSink)
+  const configureCapture = (): void =>
+    capture?.configure({ enabled: effectiveEnabled(), warmMs: 0, cues: resolveDictationSounds(voice()?.dictation, deps.getSettings().uiSounds) })
   let presenceCheckedAt = Number.NEGATIVE_INFINITY
   // A renderer that went away cannot have its recorder open any more.
   const onRendererReset = (): void => {
@@ -312,6 +405,7 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
     start() {
       chord.start()
       session.refresh()
+      configureCapture()
       dictation.start()
     },
     refresh() {
@@ -321,6 +415,7 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
         void deps.parakeet.refreshPresence()
       }
       session.refresh()
+      configureCapture()
       dictation.refresh()
       deps.spokenReplies?.refresh?.()
     },
@@ -337,7 +432,8 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
       const dropped = CLARIFY_DROPPING_STOPS[reason]
       if (dropped) deps.turns?.dropClarification?.(dropped)
       chord.onInputSessionStop(reason)
-      session.onHardStop(reason)
+      // The main window hiding or its lease changing cannot end a turn that is not in that window.
+      if (!capture || standaloneStopApplies(reason)) session.onHardStop(reason)
       dictation.onHardStop(reason)
     },
     onMeetingReserved() {
@@ -348,12 +444,15 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
     },
     onSpeechFinished(sessionId, result) {
       const lease = deps.authority.activeLease
-      if (isVoiceLease(lease) && lease.sessionId === sessionId) session.onSpeechFinished(result)
-      else dictation.onSpeechFinished(sessionId, result)
+      if (isVoiceLease(lease) && lease.sessionId === sessionId) {
+        if (!capture) session.onSpeechFinished(result)
+      } else dictation.onSpeechFinished(sessionId, result)
     },
     onTranscript(text) {
       // A dictation lease's text belongs to dictation: never the voice pipeline, never the command panel.
       if (!isVoiceLease(deps.authority.activeLease)) return dictation.onTranscript(text)
+      // The standalone host owns the voice hold: text arriving through a renderer lease is never a voice turn's.
+      if (capture) return true
       const claim = session.claimTurn()
       if (claim) {
         try {
@@ -379,7 +478,9 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
     report(raw) {
       const parsed = VoiceReportSchema.safeParse(raw)
       if (!parsed.success) return { ok: false }
-      if (!dictation.report(parsed.data)) session.report(parsed.data)
+      // With a standalone capture the host is the only witness that audio is flowing, so the renderer may still report a
+      // failure (toward ending the turn) and nothing else.
+      if (!dictation.report(parsed.data) && (!capture || parsed.data.phase === 'failed')) session.report(parsed.data)
       return { ok: true }
     },
     setChordRecorderActive(raw) {
