@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { DISMISSED_VALUES_MAX } from './provenance-dismiss'
 import type { RecallStatus } from './contracts/memory-partition'
 import { CallTypeSchema, RetentionSkipReasonSchema } from './call-type'
 import { BRAIN_RETENTION_RULES } from './brain-retention-prompt'
@@ -363,7 +364,11 @@ export function provenantFieldSchema<V extends z.ZodTypeAny>(valueSchema: V) {
         })
       )
       .max(10)
-      .default([])
+      .default([]),
+    // Feature 001 (dismiss a field suggestion): values a reviewer dismissed for THIS field. An `extracted` value
+    // listed here is neither pending nor shown, and a later extraction of it is ignored. Optional with no default
+    // so files written before it existed stay byte-identical, and an older app version just strips the key.
+    dismissed: z.array(valueSchema).max(DISMISSED_VALUES_MAX).optional()
   })
 }
 /** Hand-written mirror of `z.infer<ReturnType<typeof provenantFieldSchema<...>>>` — kept as a plain
@@ -377,6 +382,8 @@ export interface ProvenantField<T> {
   confidence: Confidence
   state: ProvenanceState
   superseded: Array<{ value: T; date: string; source_file: string; confidence?: Confidence }>
+  /** Values a reviewer dismissed for this field (feature 001); see provenantFieldSchema. */
+  dismissed?: T[]
 }
 
 /**
@@ -399,6 +406,14 @@ const CorrectionFieldUpdatePayloadSchema = z.object({
   id: z.string(),
   field: z.string(),
   // zod 4 no longer infers a missing `z.unknown()` key as optional; the payload type keeps `value` optional.
+  value: z.unknown().optional()
+})
+// Feature 001: the reviewer dismissed `value` as the suggestion for this field. The value is kept so replay can
+// re-apply the same dismissal; like field_update it never reaches audit or logs.
+const CorrectionFieldDismissPayloadSchema = z.object({
+  kind: EntityKindSchema,
+  id: z.string(),
+  field: z.string(),
   value: z.unknown().optional()
 })
 const CorrectionCommitmentRejectPayloadSchema = z.object({
@@ -437,6 +452,13 @@ export const CorrectionEntrySchema = z.discriminatedUnion('kind', [
     kind: z.literal('field_update'),
     payload: CorrectionFieldUpdatePayloadSchema,
     snapshot: z.object({ oldField: z.unknown() }).optional()
+  }),
+  z.object({
+    seq: z.number().int().nonnegative(),
+    at: z.string(),
+    kind: z.literal('field_dismiss'),
+    payload: CorrectionFieldDismissPayloadSchema,
+    snapshot: z.undefined().optional()
   }),
   z.object({
     seq: z.number().int().nonnegative(),
@@ -697,7 +719,7 @@ export interface BrainStatus {
    *  index flag) — lets a per-meeting indicator distinguish "queued, not yet attempted" (pending) from a
    *  source with no ingest activity at all. */
   backfillRequested?: boolean
-  /** Last successful solid Intelligence index (06:00 / 12:00 / 18:00 America/Toronto or a catch-up). */
+  /** Last successful solid Intelligence index (06:00 / 12:00 / 18:00 local time or a catch-up). */
   lastIndexedAt?: number
   /** Full scheduled/import/manual index pass, including recap writes and final publication. */
   intelligenceIndex?: { running: boolean; lastError?: string }
