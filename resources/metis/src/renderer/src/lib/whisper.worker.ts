@@ -3,6 +3,13 @@ import { pipeline, env } from '@huggingface/transformers'
 import { shouldUseBundledAsr } from './asr-offline'
 import { BUNDLE_REPAIR_MEETING } from '@shared/bundle-response'
 import { detectLanguage, LANGUAGE_NAMES } from '@shared/lang-id'
+import {
+  buildWhisperDecoderInputIds,
+  buildWhisperInitialPrompt,
+  normalizeAsrVocabulary,
+  stripWhisperPromptPrefix
+} from '@shared/asr-vocabulary'
+import { isFaintAudioHallucination } from '@shared/faint-transcript-filter'
 
 // Model source + offline behavior.
 // Configured per-init based on whether bundled resources are present (reported by the main process).
@@ -95,8 +102,17 @@ let probePinned = false
 let tentative = false
 // Resolvers of windows held until the first 'pinLanguage' arrives (see the audio handler).
 let pinWaiters: Array<() => void> = []
+/** Domain terms passed via init/setVocabulary/audio to prime Whisper's decoder_input_ids. */
+let activeVocabulary: string[] = []
 /** Upper bound on how long an un-pinned auto window waits for the language probe before decoding anyway. */
 const MAX_HOLD_FOR_PIN_MS = 6000
+
+function pcmRms(samples: Float32Array): number {
+  if (samples.length === 0) return 0
+  let sum = 0
+  for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i]
+  return Math.sqrt(sum / samples.length)
+}
 
 /** Hard reset of the follow machine, re-seeded from the given setting value. */
 function resetLanguageFollow(next: string): void {
@@ -221,9 +237,16 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
     partial?: boolean
     tentative?: boolean
     holdForPin?: number
+    vocabulary?: string[]
+  }
+
+  if (msg.type === 'setVocabulary') {
+    activeVocabulary = Array.isArray(msg.vocabulary) ? normalizeAsrVocabulary(msg.vocabulary) : []
+    return
   }
 
   if (msg.type === 'init') {
+    if (Array.isArray(msg.vocabulary)) activeVocabulary = normalizeAsrVocabulary(msg.vocabulary)
     // Update the language BEFORE the already-loaded early return: a warm (prewarmed or reused) worker
     // must still honor the session's language even though it skips the model load below. Session starts
     // set resetFollow so a NEW meeting never inherits the previous meeting's converged follow state
@@ -360,13 +383,24 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
         !tentative &&
         userLanguage === 'auto' &&
         (switchRun !== null || (activeLang !== null && windowCount % PROBE_EVERY === 0))
-      const opts: { return_timestamps: boolean; language?: string; task?: string } = { return_timestamps: false }
+      const opts: Record<string, unknown> = { return_timestamps: false }
+      const vocab = Array.isArray(msg.vocabulary) ? normalizeAsrVocabulary(msg.vocabulary) : activeVocabulary
+      const prompt = vocab.length > 0 ? buildWhisperInitialPrompt(vocab) : ''
+      let decoderInputIds: number[] | null = null
       if (activeLang && !probing) {
-        opts.language = activeLang.toLowerCase()
-        opts.task = 'transcribe'
+        const langToken = activeLang.toLowerCase()
+        decoderInputIds = prompt ? buildWhisperDecoderInputIds(asr, prompt, langToken, 'transcribe') : null
+        if (decoderInputIds) {
+          opts.decoder_input_ids = decoderInputIds
+        } else {
+          opts.language = langToken
+          opts.task = 'transcribe'
+        }
       }
       const out: any = await asr(msg.audio, opts)
-      const text = (Array.isArray(out) ? out.map((o) => o.text).join(' ') : out?.text || '').trim()
+      let text = (Array.isArray(out) ? out.map((o) => o.text).join(' ') : out?.text || '').trim()
+      if (decoderInputIds && prompt) text = stripWhisperPromptPrefix(text, prompt)
+      if (text && vocab.length > 0 && isFaintAudioHallucination(text, pcmRms(msg.audio), vocab)) text = ''
       if (text) followLanguage(text)
       post({ type: 'text', text, speaker, partial: !!msg.partial })
     } catch (err) {

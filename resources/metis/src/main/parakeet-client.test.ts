@@ -541,4 +541,18 @@ describe('Parakeet utilityProcess client', () => {
     await expect(api.parakeetTranscribe(speechChunk(16))).rejects.toThrow(/could not confirm/i)
     expect(electron.utilityProcess.fork).toHaveBeenCalledTimes(2)
   })
+
+  it('forwards terms from registered read-only vocabulary providers and explicit options to the host', async () => {
+    const { clearAsrVocabularyProviders, registerAsrVocabularyProvider } = await import('./asr-vocabulary')
+    registerAsrVocabularyProvider('test-dict', { getTerms: async () => ['Métis', 'Petrobras'] })
+    try {
+      const pending = api.parakeetTranscribe(speechChunk(16), { vocabulary: ['Azure DevOps'] })
+      const sent = await waitForRequest(child, 'transcribe')
+      expect(sent.vocabulary).toEqual(['Métis', 'Petrobras', 'Azure DevOps'])
+      child.emit('message', { type: 'result', id: sent.id, text: 'Petrobras' })
+      await expect(pending).resolves.toBe('Petrobras')
+    } finally {
+      clearAsrVocabularyProviders()
+    }
+  })
 })

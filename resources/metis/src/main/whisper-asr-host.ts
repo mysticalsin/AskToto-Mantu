@@ -23,6 +23,13 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import {
+  buildWhisperDecoderInputIds,
+  buildWhisperInitialPrompt,
+  stripWhisperPromptPrefix
+} from '../shared/asr-vocabulary'
+import { isFaintAudioHallucination } from '../shared/faint-transcript-filter'
+import { chunkRms } from './silence-gate'
 
 // Model tiers, best-first. large-v3-turbo is the near-Plaud-quality tier (benchmarked on this class of
 // hardware at ~1.5x realtime CPU — a VAD-trimmed 31-min meeting decodes in ~15 min) but its ~1.6GB of
@@ -125,14 +132,41 @@ async function ensureAsr(): Promise<any> {
   return loadingAsr
 }
 
-async function transcribe(pcm: ArrayBuffer, language?: string, task?: string): Promise<string> {
+export async function decodeWhisperWithVocabulary(
+  model: any,
+  samples: Float32Array,
+  options: { language?: string; task?: string; vocabulary?: readonly string[] } = {}
+): Promise<string> {
+  const vocab = Array.isArray(options.vocabulary)
+    ? options.vocabulary.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    : []
+  const prompt = vocab.length > 0 ? buildWhisperInitialPrompt(vocab) : ''
+  const decoderInputIds = prompt
+    ? buildWhisperDecoderInputIds(model, prompt, options.language, options.task ?? 'transcribe')
+    : null
+  const opts: Record<string, unknown> = { return_timestamps: false }
+  if (decoderInputIds) {
+    opts.decoder_input_ids = decoderInputIds
+  } else {
+    if (options.language) opts.language = options.language
+    if (options.task) opts.task = options.task
+  }
+  const out: any = await model(samples, opts)
+  let text = (Array.isArray(out) ? out.map((o: any) => o.text).join(' ') : out?.text || '').trim()
+  if (decoderInputIds && prompt) text = stripWhisperPromptPrefix(text, prompt)
+  if (text && isFaintAudioHallucination(text, chunkRms(samples), vocab)) text = ''
+  return text
+}
+
+async function transcribe(
+  pcm: ArrayBuffer,
+  language?: string,
+  task?: string,
+  vocabulary?: readonly string[]
+): Promise<string> {
   const model = await ensureAsr()
   const samples = new Float32Array(pcm)
-  const opts: Record<string, unknown> = { return_timestamps: false }
-  if (language) opts.language = language
-  if (task) opts.task = task
-  const out: any = await model(samples, opts)
-  return Array.isArray(out) ? out.map((o: any) => o.text).join(' ') : out?.text || ''
+  return decodeWhisperWithVocabulary(model, samples, { language, task, vocabulary })
 }
 
 // process.parentPort only exists inside an Electron utilityProcess — everywhere else (a stray node
@@ -155,8 +189,8 @@ if (port) {
       return
     }
     if (msg.type === 'transcribe') {
-      const { id, pcm, language, task } = msg
-      transcribe(pcm, language, task)
+      const { id, pcm, language, task, vocabulary } = msg
+      transcribe(pcm, language, task, vocabulary)
         .then((text) => port.postMessage({ type: 'result', id, text }))
         .catch((e: unknown) =>
           port.postMessage({ type: 'error', id, message: e instanceof Error ? e.message : String(e) })

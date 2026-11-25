@@ -677,7 +677,7 @@ export function useListen(
           detected: switchTo,
           pinnedLang: probePinnedRef.current ? pinnedLangRef.current : null,
           switchRun: probeSwitchRunRef.current,
-          mixed: found.mixed
+          mixed: found.mixed, strong: found.strong
         })
         probeSwitchRunRef.current = next.switchRun
         if (next.shouldPin && next.pinnedLang) {

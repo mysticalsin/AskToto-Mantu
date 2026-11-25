@@ -8,6 +8,8 @@
 
 import { cpus } from 'node:os'
 import { isFaintAudioHallucination } from '../shared/faint-transcript-filter'
+import { applyTermCorrector, compileTermCorrector, type TermCorrector } from '../shared/asr-term-corrector'
+import { isSpeechLikeWindow } from '../shared/vad'
 
 const SAMPLE_RATE = 16_000
 const MAX_SAMPLES = SAMPLE_RATE * 30
@@ -47,7 +49,7 @@ interface ModelFiles {
 type HostRequest =
   | { type: 'probe'; id: string }
   | { type: 'warmup'; id: string; files: ModelFiles }
-  | { type: 'transcribe'; id: string; files: ModelFiles; pcm: ArrayBuffer }
+  | { type: 'transcribe'; id: string; files: ModelFiles; pcm: ArrayBuffer; vocabulary?: string[] }
 
 export interface ParakeetHostPort {
   on(event: 'message', listener: (event: { data?: unknown } | unknown) => void): unknown
@@ -85,7 +87,17 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
   let sherpa: any | undefined
   let recognizer: any | null = null
   let recognizerKey: string | null = null
+  let correctorKey = ''
+  let corrector: TermCorrector | null = null
   let queue = Promise.resolve()
+
+  function getTermCorrector(vocabulary: readonly string[]): TermCorrector {
+    const key = vocabulary.join('\u0000')
+    if (corrector && key === correctorKey) return corrector
+    correctorKey = key
+    corrector = compileTermCorrector(vocabulary)
+    return corrector
+  }
 
   function addon(): any {
     if (sherpa === undefined) sherpa = loadSherpa()
@@ -141,6 +153,10 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
       for (const sample of samples) {
         if (!Number.isFinite(sample)) throw new Error('Parakeet PCM samples must be finite.')
       }
+      if (!isSpeechLikeWindow(samples, samples.length)) {
+        port.postMessage({ type: 'result', id: request.id, text: '' })
+        return
+      }
       const rec = getRecognizer(request.files)
       const decode = async (input: Float32Array): Promise<string> => {
         const stream = rec.createStream()
@@ -167,7 +183,14 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
           if (text !== '') break
         }
       }
-      if (isFaintAudioHallucination(text, level)) text = ''
+      const rawVocab = (request as Partial<{ vocabulary?: unknown }>).vocabulary
+      const vocabulary = Array.isArray(rawVocab)
+        ? rawVocab.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        : []
+      if (isFaintAudioHallucination(text, level, vocabulary)) text = ''
+      if (text !== '' && vocabulary.length > 0) {
+        text = applyTermCorrector(getTermCorrector(vocabulary), text)
+      }
       port.postMessage({ type: 'result', id: request.id, text })
     } catch (error) {
       const message = errorMessage(error)

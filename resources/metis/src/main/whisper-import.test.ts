@@ -665,4 +665,18 @@ describe('whisper-import holds an un-pinned window on the probe instead of decod
     child.emit('message', { type: 'result', id: req.id, text: 'decoded' })
     await expect(pending).resolves.toBe('decoded')
   })
+
+  it('forwards vocabulary from registered read-only providers to the whisper host', async () => {
+    const { clearAsrVocabularyProviders, registerAsrVocabularyProvider } = await import('./asr-vocabulary')
+    registerAsrVocabularyProvider('test-dict', { getTerms: () => ['Métis', 'Petrobras'] })
+    try {
+      const pending = whisperImportTranscribe(speechChunk(), 'Portuguese')
+      const req = await waitForRequest(child, 'transcribe')
+      expect(req.vocabulary).toEqual(['Métis', 'Petrobras'])
+      child.emit('message', { type: 'result', id: req.id, text: 'Petrobras' })
+      await expect(pending).resolves.toBe('Petrobras')
+    } finally {
+      clearAsrVocabularyProviders()
+    }
+  })
 })

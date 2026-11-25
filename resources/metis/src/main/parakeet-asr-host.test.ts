@@ -113,4 +113,63 @@ describe('parakeet-asr-host native boundary', () => {
     expect(port.sent[0]).toMatchObject({ type: 'error', id: 'g1:r1' })
     expect(port.sent[1]).toMatchObject({ type: 'error', id: 'g1:r2' })
   })
+
+  it('applies supplied vocabulary to repair near-miss terms and drop faint-audio vocabulary echoes', async () => {
+    const port = new FakePort()
+    const texts = ['Meeting with Mantue and Maridu Pont today.', 'Mantu, Marie Dupont.']
+    let idx = 0
+    class Recognizer {
+      createStream() {
+        return { acceptWaveform: () => {} }
+      }
+      async decodeAsync() {}
+      getResult() {
+        return { text: texts[idx++] ?? '' }
+      }
+    }
+    attachParakeetHost(port, { loadSherpa: () => ({ OfflineRecognizer: Recognizer }), logError: vi.fn() })
+
+    const normal = new Float32Array(1600).fill(0.1).buffer
+    const faint = new Float32Array(1600).fill(0.004).buffer
+    port.emit('message', {
+      data: { type: 'transcribe', id: 'v1', files, pcm: normal, vocabulary: ['Marie Dupont', 'Mantu'] }
+    })
+    port.emit('message', {
+      data: { type: 'transcribe', id: 'v2', files, pcm: faint, vocabulary: ['Marie Dupont', 'Mantu'] }
+    })
+    await waitForCount(port, 2)
+
+    expect(port.sent[0]).toEqual({ type: 'result', id: 'v1', text: 'Meeting with Mantu and Marie Dupont today.' })
+    expect(port.sent[1]).toEqual({ type: 'result', id: 'v2', text: '' })
+  })
+
+  it('drops steady room noise without invoking the recognizer (zero hallucinations on noise)', async () => {
+    const port = new FakePort()
+    const decodeSpy = vi.fn()
+    class Recognizer {
+      createStream() {
+        return { acceptWaveform: () => {} }
+      }
+      async decodeAsync() {
+        decodeSpy()
+      }
+      getResult() {
+        return { text: "It's" }
+      }
+    }
+    attachParakeetHost(port, { loadSherpa: () => ({ OfflineRecognizer: Recognizer }), logError: vi.fn() })
+
+    // 1.5 s of steady -45 dBFS noise (passes the -60 dBFS RMS silence gate, fails speech-likeness).
+    let seed = 7
+    const noise = new Float32Array(16_000 * 1.5)
+    for (let i = 0; i < noise.length; i++) {
+      seed = (seed * 1664525 + 1013904223) >>> 0
+      noise[i] = ((seed / 0xffffffff) * 2 - 1) * 0.0056 * Math.sqrt(3)
+    }
+    port.emit('message', { data: { type: 'transcribe', id: 'n1', files, pcm: noise.buffer } })
+    await waitForCount(port, 1)
+
+    expect(decodeSpy).not.toHaveBeenCalled()
+    expect(port.sent[0]).toEqual({ type: 'result', id: 'n1', text: '' })
+  })
 })

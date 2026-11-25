@@ -32,6 +32,8 @@ const CUT_SEARCH = Math.round(SAMPLE_RATE * 1.5) // at the cap, look for the qui
 const CUT_WINDOW = SAMPLE_RATE / 10   // 100 ms analysis window for that search
 const CUT_HOP = SAMPLE_RATE / 100     // 10 ms step
 const MIN_TAIL = SAMPLE_RATE / 2      // a carried remainder shorter than 0.5 s is merged into the chunk instead
+const PRE_ROLL_SAMPLES = Math.round(SAMPLE_RATE * 0.5) // keep 0.5 s of lead-in while idle so pauses never consume the 6 s cap
+const PRE_ROLL_COMPACT = PRE_ROLL_SAMPLES + Math.round(SAMPLE_RATE * 0.25)
 const SPOOL_SAMPLES = SAMPLE_RATE * 2 // meeting-audio spool chunk (only when processorOptions.spool is set)
 const makeVad = ${makeVad.toString()}
 const makeAgc = ${makeAgc.toString()}
@@ -127,6 +129,22 @@ class WhisperWorklet extends AudioWorkletProcessor {
     this.emit()
     this.buf.set(tail, 0)
     this.fill = tail.length
+    // Re-seed VAD speech state from the carried tail so a sentence finishing shortly after the 6 s cap
+    // still endpoints cleanly instead of stranding in the buffer until the next cap.
+    let start = 0
+    for (let p = 0; p < tail.length; p += 128) {
+      const blockEnd = Math.min(tail.length, p + 128)
+      let sq = 0
+      for (let i = p; i < blockEnd; i++) sq += tail[i] * tail[i]
+      if (this.vad.step(Math.sqrt(sq / (blockEnd - p)), blockEnd - p)) {
+        this.fill = blockEnd - start
+        this.emit()
+        const rest = tail.subarray(blockEnd)
+        this.buf.set(rest, 0)
+        this.fill = rest.length
+        start = blockEnd
+      }
+    }
   }
   process(inputs) {
     if (this.sealed) return true
@@ -148,6 +166,7 @@ class WhisperWorklet extends AudioWorkletProcessor {
     const rms = Math.sqrt(fs / n)
 
     let offset = 0
+    let cut = false
     while (offset < n) {
       const take = Math.min(MAX_SAMPLES - this.fill, n - offset)
       // Do not create a subarray view per render quantum: copy the bounded range into the preallocated
@@ -155,11 +174,21 @@ class WhisperWorklet extends AudioWorkletProcessor {
       for (let i = 0; i < take; i++) this.buf[this.fill + i] = this.resampled[offset + i]
       this.fill += take
       offset += take
-      if (this.fill >= MAX_SAMPLES) this.cutAtQuietest() // hard cap → cut a long monologue at its quietest point
+      if (this.fill >= MAX_SAMPLES) {
+        this.cutAtQuietest() // hard cap → cut a long monologue at its quietest point
+        cut = true
+      }
     }
 
-    if (!this.partialSent && this.fill >= PARTIAL_SAMPLES) this.emitPartial()
-    if (this.vad.step(rms, n)) this.emit() // end of turn
+    const endpoint = cut ? false : this.vad.step(rms, n)
+    if (endpoint) {
+      this.emit() // end of turn
+    } else if (!this.vad.hasSpeech() && this.fill >= PRE_ROLL_COMPACT) {
+      // Trim old idle silence down to the rolling pre-roll so pauses never eat the 6 s budget of the next sentence.
+      this.buf.copyWithin(0, this.fill - PRE_ROLL_SAMPLES, this.fill)
+      this.fill = PRE_ROLL_SAMPLES
+    }
+    if (this.vad.hasSpeech() && !this.partialSent && this.fill >= PARTIAL_SAMPLES) this.emitPartial()
     return true
   }
 }
