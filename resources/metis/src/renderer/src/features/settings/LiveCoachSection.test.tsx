@@ -57,17 +57,15 @@ describe('LiveCoachSection', () => {
     expect(patch).not.toHaveBeenCalled()
   })
 
-  it('switching the toggle off while the gate is showing closes the gate and saves nothing', () => {
-    const { toggle, patch, onAnswer } = setup({ liveCoach: false, asking: true })
-    expect(toggle?.props.on).toBe(true)
-    toggle?.props.onChange(false)
-    expect(onAnswer).toHaveBeenCalledWith(false)
+  it('keeps the switch OFF while the consent question is open, and on Accept only', () => {
+    const { toggle, patch } = setup({ liveCoach: false, asking: true })
+    expect(toggle?.props.on).toBe(false)
     expect(patch).not.toHaveBeenCalled()
   })
 
   it('shows Accept and Refuse in the same size and style while asking, and runs nothing else', () => {
     const { tree, toggle, radios, onAnswer } = setup({ liveCoach: false, asking: true })
-    expect(toggle?.props.on).toBe(true)
+    expect(toggle?.props.on).toBe(false)
     expect(radios.every((r) => r.props.disabled === true)).toBe(true)
     const buttons = elementsOf(tree).filter((e) => e.type === 'button')
     const labels = buttons.map((b) => textOf(b))

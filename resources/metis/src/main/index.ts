@@ -137,6 +137,8 @@ import {
 } from './store'
 import { encryptionView, localKeystoreEnabled } from './secrets'
 import { createStream } from './llm'
+import { cappedNotice } from './llm/capped-notice'
+import { visionSwitchAdvice as visionAdviceText } from './vision-advice'
 import { isProxyOperatorFault, isTransient, nextBackoff, stripProxyFaultMarker } from './llm/retry'
 import { classifyExhaustion, type ExhaustionSignal } from './llm/exhaustion'
 import { isBudgetExhausted, resetHeadroom } from './llm/usage-headroom'
@@ -6538,7 +6540,7 @@ function registerIpc(): void {
     // Zero-token session probe. A billed testCli turn would treat Claude's weekly cap as "not
     // connected" and auto-send a prompt — Connect must never do that. Weekly-limit is ok: true.
     const r = await connectCliSession(p)
-    if (r.ok) markCliConnected(p)
+    if (r.ok) markCliConnected(p, r.session, r.error)
     return r
   })
   // MQA-062: the Settings AI tab calls this on open (as Settings live-checks Dust): connect a newly signed-in CLI, then
@@ -7685,28 +7687,20 @@ function registerIpc(): void {
         return PROVIDERS[p].vision
       }
 
-      // MQA-228: the "can't read screenshots" advice must name a provider the user is actually ALLOWED to
-      // switch to. The static "Switch to Claude or GPT" wording sent org-policy users at providers the
-      // allowlist blocks — following the advice dead-ended on the approved-provider-list error. Prefer a
-      // target that is already keyed/CLI-connected (immediately actionable), else any allowed vision-capable
-      // provider; when the policy leaves none at all, say THAT instead of advising an impossible switch.
-      // 'local' is excluded as a switch target: when it was eligible, the fallback path already answered
-      // before this message could surface, so naming it here would always be advice that just failed.
-      const visionSwitchAdvice = (blocked: ProviderId): string => {
-        const candidates = (Object.keys(PROVIDERS) as ProviderId[]).filter(
-          (p) => p !== blocked && p !== 'local' && providerVisionOk(p) && (!allowed || allowed.includes(p))
-        )
-        const ready = candidates.find((p) =>
-          PROVIDERS[p].kind === 'cli'
-            ? !!s.cliConnected[p]
-            : getApiKey(p).length > 0 || operatorFundedProviders().includes(p)
-        )
-        const target = ready ?? candidates[0]
-        if (target) return `Switch to ${PROVIDERS[target].label} in Settings, or ask without a screen capture.`
-        return allowed
-          ? "Your organization's approved providers can't read screenshots — ask without a screen capture."
-          : 'Ask without a screen capture.'
-      }
+      // MQA-228: advice names only an allowed, ready (connected or funded) vision-capable provider; with none, company AI. See vision-advice.ts.
+      const visionSwitchAdvice = (blocked: ProviderId): string =>
+        visionAdviceText({
+          blocked,
+          candidates: (Object.keys(PROVIDERS) as ProviderId[]).filter(
+            (p) => p !== 'local' && providerVisionOk(p) && (!allowed || allowed.includes(p))
+          ),
+          isReady: (p) =>
+            PROVIDERS[p as ProviderId].kind === 'cli'
+              ? !!s.cliConnected[p as ProviderId]
+              : getApiKey(p as ProviderId).length > 0 || operatorFundedProviders().includes(p as ProviderId),
+          restricted: !!allowed,
+          label: (p) => PROVIDERS[p as ProviderId].label
+        })
 
       // Pick the next eligible keyed provider not yet tried — the waterfall target when the primary (e.g.
       // Dust) can't answer. Pure (no side effect) so the retry gate can cheaply ask "is there anywhere to
@@ -7823,11 +7817,9 @@ function registerIpc(): void {
         if (!tried.includes('local') && localAnswerFloorEligibleFor(req, s, allowed)) return 'local'
         return null
       }
-      // F3 hedge: which race (if any) this call is part of, and which of the two legs it is. See hedge.ts's
-      // HedgeRace doc comment for the full contract.
+      // F3 hedge: which race (if any) this call is part of, and which of its two legs it is (see hedge.ts's HedgeRace).
       type AttemptRace = { gate: HedgeRace; leg: HedgeLeg }
-      // MQA-161: every provider the PRIMARY leg has actually reached, in order. A leg that fails over keeps
-      // its leg identity, so picking the backup against the id the primary STARTED on would let the hedge
+      // MQA-161: every provider the PRIMARY leg has actually reached, in order. A leg that fails over keeps its leg identity, so picking the backup against the id the primary STARTED on would let the hedge
       // race the provider the primary just moved to — pickFailover is pure, so with identical inputs it
       // returns exactly that provider: one ask, two byte-identical billed requests (prompt, transcript and,
       // on a vision ask, the whole screenshot), both sharing a single failure mode. The hedge exists to buy
@@ -7961,7 +7953,7 @@ function registerIpc(): void {
         // Métis Local: accept localPrimaryEligibleFor (routingMode-aware) plus the unchanged fallback/floor
         // nets. Opted-in vision stays local at every tier so prompt complexity cannot silently turn a
         // screenshot into a cloud upload.
-        const ineligible =
+        const ineligibleBase =
           provider === 'local'
             ? localPrimaryEligibleFor(req, s, tier, allowed) ||
               localFallbackEligibleFor(req, s, tier, allowed) ||
@@ -7993,6 +7985,8 @@ function registerIpc(): void {
                         : provider === 'dust' && !s.dustWorkspaceId
                           ? 'Add your Dust workspace ID in Settings → AI → Dust setup.'
                           : ''
+        // A provider known to be capped (usage limit or credit, reset on record) is never asked again until the reset.
+        const ineligible = (provider !== 'local' && cappedNotice(provider, def.label)) || ineligibleBase
         if (ineligible) {
           // Vision turn, but the active provider can't read images (e.g. Dust agents). Transparently fail
           // over to a configured vision-capable provider (Claude/GPT) so a user who captured their screen

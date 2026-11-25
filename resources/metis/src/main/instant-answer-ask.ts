@@ -44,7 +44,8 @@ export function answerInstantly(
     hasScreenContext: !!req.image || !!req.visionEvidence || !!req.wantsScreenContext
   })
   if (text === null) return false
-  turn.send(IPC.streamMeta, { id: req.id, provider: settings.provider, tier: 'base' })
+  // `instant`: computed on this device, so no provider is credited with it (the byline reads "Instant answer").
+  turn.send(IPC.streamMeta, { id: req.id, provider: settings.provider, tier: 'base', instant: true })
   deps.firstVisible(req.id)
   turn.send(IPC.streamDelta, { id: req.id, text })
   turn.send(IPC.streamDone, { id: req.id })

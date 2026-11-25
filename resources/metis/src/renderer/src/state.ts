@@ -239,12 +239,7 @@ export function useAsk(): {
   const pendingRef = useRef('')
   const rafRef = useRef(0)
   const firstTokenSentRef = useRef(false) // first delta flushes synchronously (min TTFT); rest batch per RAF
-  // True from run() until the NEW request's first chunk of real output lands. While true, the previous
-  // answer's text is still on screen (run() deliberately does not blank it — Tony: answers must stay
-  // visible until the NEXT action actually has something to show, not vanish/flash "Thinking…" on click)
-  // and the first flush REPLACES rather than appends to it, so stale text never gets old content prefixed
-  // onto it. If the request ends with no real output at all (onDone/onError with zero deltas), the stale
-  // text is cleared then instead — so a copy/feedback action can never act on the wrong answer.
+  // True from run() until the NEW request's first chunk of real output lands. The previous text is kept in state (the card shows Thinking meanwhile, awaitingFirst) and the first flush REPLACES rather than appends to it, so stale text never gets old content prefixed onto it. If the request ends with no real output at all (onDone/onError with zero deltas), the stale text is cleared then instead, so a copy/feedback action can never act on the wrong answer.
   const pendingReplaceRef = useRef(false)
   const updateAnswer = useCallback(
     (update: (current: AnswerState | null) => AnswerState | null): AnswerState | null => {
@@ -294,7 +289,7 @@ export function useAsk(): {
     const replace = pendingReplaceRef.current
     pendingRef.current = ''
     pendingReplaceRef.current = false
-    updateAnswer((a) => (a && a.id === id ? { ...a, text: replace ? chunk : a.text + chunk } : a))
+    updateAnswer((a) => (a && a.id === id ? { ...a, text: replace ? chunk : a.text + chunk, awaitingFirst: false } : a))
   }, [updateAnswer])
 
   const finishCurrent = useCallback(
@@ -357,10 +352,9 @@ export function useAsk(): {
               ...a,
               provider: m.provider,
               tier: m.tier,
+              instant: m.instant,
               // Screen grounding is MAIN's verdict, not ours: run() below can only set usedScreen from
-              // the INTENT flag it sent, and on the fast path main decides at send time whether its
-              // on-device description still existed (MQA-180). Absent = no verdict (plain/vision asks),
-              // so the optimistic value stands.
+              // the INTENT flag it sent, and on the fast path main decides at send time whether its on-device description still existed (MQA-180). Absent = no verdict (plain/vision asks), so the optimistic value stands.
               ...(m.usedScreen === undefined ? {} : { usedScreen: m.usedScreen, screenMissed: !m.usedScreen })
             }
           : a
@@ -429,6 +423,7 @@ export function useAsk(): {
         revision: ++revisionRef.current,
         text: prev?.text ?? '',
         streaming: true,
+        awaitingFirst: true,
         completion: 'pending',
         error: null,
         prompt: req.prompt ?? '',
