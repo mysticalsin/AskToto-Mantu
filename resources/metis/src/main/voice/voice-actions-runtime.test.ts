@@ -711,6 +711,42 @@ describe('dictation inside the voice actions runtime (G22)', () => {
   })
 })
 
+describe('a refusal with no visible window is never silent', () => {
+  const flush = async (): Promise<void> => {
+    for (let i = 0; i < 12; i++) await Promise.resolve()
+  }
+
+  it('a voice hold with Metis hidden shows its fixed sentence as a notification, once for a repeated press', () => {
+    const notify = vi.fn()
+    const h = setup({ notify })
+    h.state.visible = false
+    h.runtime.start()
+    h.emit('armed')
+    h.emit('released')
+    h.emit('armed')
+    expect(notify).toHaveBeenCalledTimes(1)
+    expect(notify).toHaveBeenCalledWith('Show Métis to use voice actions.')
+  })
+  it('with the window visible the in-app pill says it and no notification is raised', () => {
+    const notify = vi.fn()
+    const h = setup({ notify })
+    h.state.auth = false
+    h.runtime.start()
+    h.emit('armed')
+    expect(h.runtime.snapshot()).toMatchObject({ state: 'failed', reason: 'signed_out' })
+    expect(notify).not.toHaveBeenCalled()
+  })
+  it('a dictation hold with Metis hidden says why, in the dictation sentence', async () => {
+    const notify = vi.fn()
+    const h = setup({ notify })
+    h.state.visible = false
+    h.runtime.start()
+    ;(wiringCalls[1] as VoiceChordWiringDeps).onChordEvent?.({ type: 'armed' })
+    await flush()
+    expect(notify).toHaveBeenCalledWith('Métis is hidden, so dictation did not start.')
+  })
+})
+
 describe('clarification lifetime (G35)', () => {
   it.each([
     ['sign-out', 'sign_out'],

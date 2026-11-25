@@ -27,7 +27,21 @@ vi.mock('../../win-ax-helper', () => ({
   winAxHelperClient: { snapshot: () => winAx.snapshot(), insert: async () => null }
 }))
 
+// The real macOS adapter is wrapped only to see what the runtime hands it (the insert mode).
+const macPortsDeps = vi.hoisted(() => ({ calls: [] as Array<{ allowPaste?: () => boolean }> }))
+vi.mock('./dictation-insert-mac', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./dictation-insert-mac')>()
+  return {
+    ...actual,
+    createMacDictationPorts: (deps: { allowPaste?: () => boolean }) => {
+      macPortsDeps.calls.push(deps)
+      return actual.createMacDictationPorts(deps as never)
+    }
+  }
+})
+
 const wiringCalls: VoiceChordWiringDeps[] = []
+const chordState = { status: 'running' as ChordWatcherStatus }
 const chordFake = {
   start: vi.fn(),
   refresh: vi.fn(),
@@ -35,7 +49,7 @@ const chordFake = {
   onInputSessionStop: vi.fn(),
   stop: vi.fn(),
   suspendedReason: () => null,
-  status: (): ChordWatcherStatus => 'running'
+  status: (): ChordWatcherStatus => chordState.status
 }
 vi.mock('../../voice/chord-wiring', () => ({
   createVoiceChordWiring: (deps: VoiceChordWiringDeps) => {
@@ -139,7 +153,11 @@ function setup(over: Partial<DictationRuntimeDeps> & { stored?: Partial<typeof D
   return { runtime, deps, state, authority, activation, ports, sent, statusSent, wiring }
 }
 
-beforeEach(() => vi.useFakeTimers())
+beforeEach(() => {
+  vi.useFakeTimers()
+  chordState.status = 'running'
+  macPortsDeps.calls.length = 0
+})
 
 describe('dictation runtime: a second chord on its own supervised watcher (G22)', () => {
   it('is a Preview feature: ON in QA, OFF in release, an explicit choice wins', () => {
@@ -439,6 +457,92 @@ describe('dictation runtime: the renderer status (G30)', () => {
       message: string | null
     }
     expect(last.message === null || Object.values(DICTATION_REASON_COPY).includes(last.message)).toBe(true)
+  })
+})
+
+describe('dictation runtime: a dead key is never silent', () => {
+  it.each([
+    ['running', 'running'],
+    ['restarting', 'running'],
+    ['paused', 'paused'],
+    ['inert', 'unavailable'],
+    ['failed', 'stopped'],
+    ['stopped', 'stopped']
+  ] as const)('watcher status %s reads as shortcut %s, pushed as soon as it changes', (status, shortcut) => {
+    const h = setup()
+    h.runtime.start()
+    expect(h.runtime.status().shortcut).toBe('running')
+    const before = h.statusSent.length
+    chordState.status = status
+    h.wiring().onStatus?.(status)
+    expect(h.runtime.status().shortcut).toBe(shortcut)
+    const last = h.statusSent.at(-1)?.payload as { shortcut: string; revision: number }
+    expect(last.shortcut).toBe(shortcut)
+    if (shortcut !== 'running') expect(h.statusSent.length).toBe(before + 1)
+    expect(DictationStatusSchema.safeParse(last).success).toBe(true)
+  })
+
+  it('a watcher status change moves the revision forward, so the pill cannot drop it as stale', () => {
+    const h = setup()
+    h.runtime.start()
+    const before = (h.statusSent.at(-1)?.payload as { revision: number }).revision
+    chordState.status = 'paused'
+    h.wiring().onStatus?.('paused')
+    expect((h.statusSent.at(-1)?.payload as { revision: number }).revision).toBeGreaterThan(before)
+  })
+
+  it('switched off reads as off, whatever the watcher says', () => {
+    const h = setup({ stored: { dictation: { ...DEFAULT_VOICE_ACTIONS_SETTINGS.dictation, enabled: false } } })
+    h.runtime.start()
+    chordState.status = 'paused'
+    expect(h.runtime.status()).toMatchObject({ enabled: false, shortcut: 'off' })
+  })
+})
+
+describe('dictation runtime: the insert mode reaches the macOS adapter', () => {
+  it('reads the setting at every insertion: auto allows a paste fallback, type forbids it, a change applies at once', () => {
+    let mode: 'auto' | 'type' = 'auto'
+    const h = setup({
+      ports: undefined,
+      platform: 'darwin',
+      getSettings: () => ({
+        voiceActions: {
+          ...DEFAULT_VOICE_ACTIONS_SETTINGS,
+          dictation: { ...DEFAULT_VOICE_ACTIONS_SETTINGS.dictation, insertMode: mode }
+        }
+      })
+    })
+    h.runtime.start()
+    const allow = macPortsDeps.calls.at(-1)?.allowPaste
+    expect(allow?.()).toBe(true)
+    mode = 'type'
+    expect(allow?.()).toBe(false)
+  })
+})
+
+describe('dictation runtime: a refusal with no visible window', () => {
+  it('goes to notify (never silent) when the window is hidden, and stays in the pill when it is visible', async () => {
+    const notify = vi.fn()
+    let visible = false
+    const h = setup({
+      notify,
+      window: () => ({
+        isDestroyed: () => false,
+        isVisible: () => visible,
+        webContents: { send: () => undefined }
+      })
+    })
+    h.runtime.start()
+    h.wiring().onChordEvent?.(armed)
+    await flush()
+    expect(notify).toHaveBeenCalledWith(DICTATION_REASON_COPY.window_hidden)
+
+    notify.mockClear()
+    visible = true
+    h.wiring().onChordEvent?.({ type: 'released', reason: 'release' })
+    h.wiring().onChordEvent?.(armed)
+    await flush()
+    expect(notify).not.toHaveBeenCalled()
   })
 })
 
