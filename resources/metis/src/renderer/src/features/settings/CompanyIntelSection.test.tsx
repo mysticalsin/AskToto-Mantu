@@ -63,6 +63,29 @@ describe('Coach tab, Company intel', () => {
     expect(new Set(names).size).toBe(INTEL_SOURCES.length)
     expect(names).toEqual(INTEL_SOURCES.map((s) => `${s.label}: ${copy.switchLabel}`))
   })
+  it('stale settings echo keeps an unconfirmed source when a third toggle is clicked', () => {
+    const patch = vi.fn()
+    const base = {
+      liveCoach: true,
+      companyIntelSources: {} as Record<string, boolean>,
+      managedKeys: [],
+    } as unknown as PublicSettings
+    const mounted = mountComponent(CompanyIntelSection as never, { sources: null, settings: base, patch } as never)
+    const click = (id: string): void => {
+      const row = mounted.byType(ToggleRow)
+      const i = INTEL_SOURCES.findIndex((s) => s.id === id)
+      ;(row[i]!.props as { onChange(on: boolean): void }).onChange(true)
+    }
+    click('wikipedia')
+    click('crunchbase')
+    mounted.update({
+      settings: { ...base, companyIntelSources: { wikipedia: true } } as PublicSettings,
+    })
+    click('gdelt-news')
+    expect(patch).toHaveBeenLastCalledWith({
+      companyIntelSources: { wikipedia: true, crunchbase: true, 'gdelt-news': true },
+    })
+  })
   it('two quick clicks set Wikipedia and Crunchbase, and nothing else', () => {
     const { toggles, patch } = setup()
     const click = (id: string): void => {
