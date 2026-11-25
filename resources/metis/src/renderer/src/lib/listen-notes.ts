@@ -146,6 +146,9 @@ export type SpeechBackupCopy = { state: string; pct: number | null } | null | un
  */
 export const ON_DEVICE_FALLBACK_NOTE = "Using on-device speech: cloud speech isn't available right now."
 
+/** Live note when the selected offline engine is not part of this install and Listen switched to the ready on-device one. */
+export const RUNTIME_FALLBACK_NOTE = 'The offline speech engine is not included in this install, so Listen is using on-device speech.'
+
 const backupSuffix = (backup: SpeechBackupCopy): string | null => {
   if (!backup || backup.state === 'not-applicable' || backup.state === 'ready') return null
   if (backup.state === 'waiting' || backup.state === 'downloading' || backup.state === 'verifying') {

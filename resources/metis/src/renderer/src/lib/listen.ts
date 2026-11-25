@@ -6,7 +6,7 @@ import { mayDispatchCompanionAsrHost } from './asr-companion-host'
 import { ensureWhisperWorkerProfile } from './whisper-profile-admission'
 import { collapseRepeatedPhrase, isNonSpeechLine, repeatKey } from '@shared/transcript-filter'
 import { detectLanguage, detectLanguages } from '@shared/lang-id'
-import { resolveEnterpriseLiveProfile, type EnterpriseLiveProfile } from '@shared/enterprise-live-profile'
+import type { EnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { effectiveCloudSttProvider } from '@shared/cloud-stt-provider'
 import {
   resolveNova3LanguageQuery,
@@ -114,7 +114,7 @@ import {
   revokedCaptureMessage
 } from './listen-notes'
 import { cloudTrackListeners, isCloudTrackNote, withoutCloudTrackNotes } from './listen-cloud-track'
-import { loadParakeet, noteAfterCapture, resolveStartEngine, whisperFallbackGate } from './listen-engine-fallback'
+import { gateStartEngine, loadParakeet, noteAfterCapture, whisperFallbackGate } from './listen-engine-fallback'
 import { createOnDeviceSwitch, legacyStartRefusal } from './listen-on-device-switch'
 import { liveEngineForLanguage } from '@shared/parakeet-languages'
 import { feedParakeetWindow, withParakeetStallNote } from './listen-parakeet-window'
@@ -1473,11 +1473,7 @@ export function useListen(
         }
         // Enterprise-live CLOUD_ONLY: refuse local Whisper/Parakeet/Apple before any host/worker boots.
         // Honest error — never silently fall through to another local engine.
-        const startGate = resolveStartEngine(
-          engine,
-          resolveEnterpriseLiveProfile(enterpriseLiveRef.current ?? {}),
-          cloudSttProviderRef.current
-        )
+        const startGate = await gateStartEngine(engine, enterpriseLiveRef.current, cloudSttProviderRef.current)
         engine = startGate.engine
         if (!startGate.ok) {
           setState((s) => ({
@@ -1646,7 +1642,7 @@ export function useListen(
         clearNoSpeechWarning()
         setState((s) => ({
           ...s,
-          error: null,
+          error: startGate.note, // null, or the one-line note that the engine was switched before capture
           captureDegraded: null,
           captureHealth: null,
           noSpeechWarning: false,
