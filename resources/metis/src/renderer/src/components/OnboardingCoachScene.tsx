@@ -1,11 +1,13 @@
 import { useState } from 'react'
+import { Check } from 'lucide-react'
 import type { PublicSettings } from '@shared/ipc'
 import { coachSettingsPatch, type CoachChoice } from '../lib/onboarding-flow'
 
 /**
  * One short screen that introduces the Métis Coach. The coach stays off unless the person picks
  * "Turn on now"; turning it on only flips the switch, and consent is still asked later, before any
- * recording is coached. Both choices share one button style. Next is the same Continue as other scenes.
+ * recording is coached. Both choices share one button style: the chosen one is marked by a check, with the same room
+ * reserved on the other, so neither looks pre-selected or primary. Next is the same Continue as other scenes.
  */
 export const COACH_SCENE_TITLE = 'Your coach, on the right edge'
 export const COACH_SCENE_LINES: readonly [string, string] = [
@@ -14,9 +16,13 @@ export const COACH_SCENE_LINES: readonly [string, string] = [
 ]
 
 const CHOICE_CLASS =
-  'no-drag focus-ring rounded-full border px-4 py-2 text-[12px] font-semibold transition-colors ' +
-  'border-white/10 bg-white/[0.04] text-[color:var(--color-ink-2)] hover:bg-white/[0.08] ' +
-  'aria-pressed:border-[var(--color-accent)] aria-pressed:bg-[var(--color-accent)]/15 aria-pressed:text-[color:var(--color-ink)]'
+  'no-drag focus-ring inline-flex items-center gap-1.5 rounded-full border px-4 py-2 text-[12px] font-semibold transition-colors ' +
+  'border-white/10 bg-white/[0.04] text-[color:var(--color-ink-2)] hover:bg-white/[0.08]'
+
+/** The chosen mark. Always rendered so both buttons keep one size; only the chosen one shows it. */
+function ChoiceCheck({ chosen }: { chosen: boolean }): JSX.Element {
+  return <Check size={12} strokeWidth={2.4} aria-hidden="true" className={chosen ? '' : 'opacity-0'} />
+}
 
 /** A small picture of the right-edge panel: a handle flush with the edge and the open panel beside it. */
 function RightEdgePreview(): JSX.Element {
@@ -59,10 +65,24 @@ export function OnboardingCoachScene({
       </div>
       <RightEdgePreview />
       <div role="group" aria-label="Métis Coach" className="flex items-center gap-2">
-        <button type="button" aria-pressed={choice === 'later'} onClick={() => setChoice('later')} className={CHOICE_CLASS}>
+        <button
+          type="button"
+          aria-pressed={choice === 'later'}
+          data-chosen={choice === 'later'}
+          onClick={() => setChoice('later')}
+          className={CHOICE_CLASS}
+        >
+          <ChoiceCheck chosen={choice === 'later'} />
           Turn on later
         </button>
-        <button type="button" aria-pressed={choice === 'now'} onClick={() => setChoice('now')} className={CHOICE_CLASS}>
+        <button
+          type="button"
+          aria-pressed={choice === 'now'}
+          data-chosen={choice === 'now'}
+          onClick={() => setChoice('now')}
+          className={CHOICE_CLASS}
+        >
+          <ChoiceCheck chosen={choice === 'now'} />
           Turn on now
         </button>
       </div>

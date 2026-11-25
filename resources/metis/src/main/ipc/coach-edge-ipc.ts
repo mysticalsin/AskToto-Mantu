@@ -55,7 +55,7 @@ export function registerCoachEdgeIpc(deps: {
     const rect = coachEdgeRect(metrics(screen.getPrimaryDisplay()).workArea, false)
     const win = createCoachWindow({
       bounds: rect,
-      preload: join(__dirname, '../preload/index.js'),
+      preload: join(__dirname, '../preload/coach.js'),
       devUrl: devServer ? new URL('/coach.html', devServer).toString() : null,
       file: join(__dirname, '../renderer/coach.html'),
       contentProtection: coachCpOn()

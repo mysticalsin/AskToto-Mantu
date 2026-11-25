@@ -14,6 +14,10 @@ const RANK: Record<ImportJobView['state'], number> = {
   cancelled: 4
 }
 
+/** Shown the moment Import meetings is clicked: the native file window can open behind the app or on another screen. */
+export const PICKER_OPEN_NOTICE = 'Choose one or more recordings in the file window.'
+export const PICKER_CANCELLED_NOTICE = 'No recordings were chosen. Nothing was imported.'
+
 /** Tokens the renderer may start — never paths. */
 export function pickedFiles(result: ImportAudioPickResult): ImportAudioPickedFile[] {
   if (result.files?.length) return result.files

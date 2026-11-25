@@ -98,6 +98,9 @@ describe('Coach tab connections', () => {
   })
   it('points the empty state at where to connect', () => {
     expect(copy.none).toMatch(/Settings/)
+    // Connections are added under the Brain tab. There is no place called "Connections" in Settings.
+    expect(copy.none).toMatch(/Brain/)
+    expect(copy.none).not.toMatch(/Settings, Connections/)
     expect(setup([]).text).toContain(copy.none)
   })
   it('keeps a switch for every connection that exists beside the slot', () => {
