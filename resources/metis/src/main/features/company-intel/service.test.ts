@@ -158,5 +158,53 @@ describe('company intel service', () => {
     const reply = await createCompanyIntel({ pipeline, ownDomains: () => [] }).test('Microsoft')
     expect(reply).toEqual({ kind: 'empty', brief: null, failed: ['Company newsroom'] })
   })
+  it('a summarise that never resolves still returns the cited headlines within the deadline, including a lookup that joined it', async () => {
+    const fetchFn = vi.fn(async () => ({ status: 200, headers: { get: () => null }, text: async () => GDELT }))
+    const pipeline = createIntelPipeline({
+      settings: () => ({ liveCoach: true, companyIntelSources: { 'gdelt-news': true }, companyIntelFeeds: [] }),
+      fetchFn,
+      now: () => NOW,
+      summarise: () => new Promise<string>(() => undefined),
+      summariseTimeoutMs: 30
+    })
+    const company = { name: 'Acme', domain: 'acme.com', country: null, ticker: null, confidence: 1 }
+    const started = Date.now()
+    const winner = await Promise.race([
+      Promise.all([pipeline.lookup(company), pipeline.lookup(company)]).then(([a, b]) => ({ late: false as const, a, b })),
+      new Promise<{ late: true }>((resolve) => setTimeout(() => resolve({ late: true }), 250))
+    ])
+    expect(winner.late).toBe(false)
+    expect(Date.now() - started).toBeLessThan(250)
+    if (winner.late) return
+    expect(winner.a?.bullets[0]).toMatchObject({ text: 'Acme opens Lyon office', sourceName: 'Reuters', url: 'https://www.reuters.com/a', tip: '' })
+    expect(winner.b).toEqual(winner.a)
+  })
+  it('test: every source that times out is named, and the reply says it timed out', async () => {
+    const fetchFn = vi.fn(async (_url: string, init: { signal?: AbortSignal }) => {
+      await new Promise((_, reject) => {
+        if (init.signal?.aborted) reject(new Error('aborted'))
+        else init.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+      })
+      return { status: 200, headers: { get: () => null }, text: async () => '' }
+    })
+    const pipeline = createIntelPipeline({
+      settings: () => ({
+        liveCoach: true,
+        companyIntelSources: { 'company-newsroom': true, 'sec-edgar': true, 'gdelt-news': true, 'publisher-feeds': true, wikipedia: true },
+        companyIntelFeeds: []
+      }),
+      contact: () => 'it@example.org',
+      fetchFn,
+      now: () => NOW,
+      timeoutMs: 40
+    })
+    const reply = await createCompanyIntel({ pipeline, ownDomains: () => [] }).test('Acme')
+    expect(reply).toEqual({
+      kind: 'empty',
+      brief: null,
+      failed: ['Company newsroom', 'SEC filings (EDGAR)', 'News mentions (GDELT)', 'Publisher feeds', 'Wikipedia profile'],
+      timedOut: true
+    })
+  })
 })
 
