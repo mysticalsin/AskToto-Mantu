@@ -1,0 +1,47 @@
+import { EventEmitter } from 'node:events'
+import { describe, expect, expectTypeOf, it } from 'vitest'
+import { OVERLAY_VISIBILITY_IPC } from '../shared/overlay-visibility-ipc'
+import type { TotoApi } from './index'
+import { createOverlayVisibilityPreloadApi } from './overlay-visibility'
+
+function fakeIpc() {
+  const bus = new EventEmitter()
+  return {
+    on: (channel: string, listener: (...args: unknown[]) => void) => bus.on(channel, listener),
+    removeListener: (channel: string, listener: (...args: unknown[]) => void) => bus.removeListener(channel, listener),
+    push: (payload: unknown) => bus.emit(OVERLAY_VISIBILITY_IPC.changed, {}, payload),
+    count: () => bus.listenerCount(OVERLAY_VISIBILITY_IPC.changed)
+  }
+}
+
+describe('overlay visibility preload bridge', () => {
+  it('is exposed on window.toto', () => {
+    expectTypeOf<TotoApi['overlayVisibility']['onChange']>().toBeFunction()
+  })
+
+  it('delivers the visible flag, drops malformed and stale payloads', () => {
+    const ipc = fakeIpc()
+    const api = createOverlayVisibilityPreloadApi(ipc as never)
+    const seen: boolean[] = []
+    api.overlayVisibility.onChange((visible) => seen.push(visible))
+    ipc.push({ visible: false, seq: 2 })
+    ipc.push({ visible: 'true', seq: 3 })
+    ipc.push({ visible: true, seq: 1 })
+    ipc.push({ visible: true, seq: 4 })
+    expect(seen).toEqual([false, true])
+  })
+
+  it('a throwing subscriber does not break the bridge, and unsubscribe removes the listener', () => {
+    const ipc = fakeIpc()
+    const api = createOverlayVisibilityPreloadApi(ipc as never)
+    const seen: boolean[] = []
+    api.overlayVisibility.onChange(() => {
+      throw new Error('boom')
+    })
+    const off = api.overlayVisibility.onChange((visible) => seen.push(visible))
+    expect(() => ipc.push({ visible: false, seq: 1 })).not.toThrow()
+    expect(seen).toEqual([false])
+    off()
+    expect(ipc.count()).toBe(1)
+  })
+})

@@ -1,11 +1,15 @@
-import { describe, expect, it, vi } from 'vitest'
-import { orbFrameBudget } from './decorative-frame-loop'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createFrameLoop, orbFrameBudget, type FrameLoopDeps } from './decorative-frame-loop'
 import {
   ORB_REDUCED_MOTION_SCALE,
+  createOrbLoopController,
+  overlayHidden,
   orbClockSeconds,
   orbLoopRuns,
   orbMotionScale,
   prefersReducedMotion,
+  setOverlayHidden,
+  subscribeOverlayHidden,
   subscribeReducedMotion
 } from './orb-motion'
 
@@ -92,5 +96,139 @@ describe('reduced motion: gentle, never frozen', () => {
       expect(listeners.size).toBe(0)
     }
     expect(() => subscribeReducedMotion(() => undefined, undefined)()).not.toThrow()
+  })
+})
+
+/** A 60 Hz display with a deterministic clock. */
+function fakeDisplay() {
+  const vsync = 1000 / 60
+  let now = 0
+  let nextId = 1
+  const frames = new Map<number, (time: number) => void>()
+  const timers = new Map<number, { at: number; callback: () => void }>()
+  const deps: FrameLoopDeps = {
+    requestFrame: (callback) => {
+      const id = nextId++
+      frames.set(id, callback)
+      return id
+    },
+    cancelFrame: (id) => {
+      frames.delete(id)
+    },
+    setTimer: (callback, ms) => {
+      const id = nextId++
+      timers.set(id, { at: now + ms, callback })
+      return id
+    },
+    clearTimer: (id) => {
+      timers.delete(id as number)
+    },
+    now: () => now
+  }
+  const run = (ms: number): void => {
+    const until = now + ms
+    for (;;) {
+      const nextVsync = (Math.floor(now / vsync + 1e-9) + 1) * vsync
+      const due = [...timers.entries()].sort((a, b) => a[1].at - b[1].at)[0]
+      if (due && due[1].at <= nextVsync && due[1].at <= until) {
+        now = Math.max(now, due[1].at)
+        timers.delete(due[0])
+        due[1].callback()
+        continue
+      }
+      if (nextVsync > until) break
+      now = nextVsync
+      const pending = [...frames.entries()]
+      frames.clear()
+      for (const [, callback] of pending) callback(now)
+    }
+    now = until
+  }
+  return { deps, run, pending: () => frames.size + timers.size }
+}
+
+describe('overlay hidden (main signal; backgroundThrottling keeps document.visibilityState "visible")', () => {
+  afterEach(() => setOverlayHidden(false))
+
+  it('hidden overlay means 0 orb frames; shown again means the loop resumes', () => {
+    const display = fakeDisplay()
+    let paints = 0
+    const loop = createFrameLoop(
+      () => {
+        paints += 1
+      },
+      () => orbFrameBudget({ resting: true, engaged: true }),
+      display.deps
+    )
+    const controller = createOrbLoopController(loop, {
+      animate: true,
+      documentHidden: () => false,
+      onScreen: () => true
+    })
+    controller.sync()
+    display.run(1000)
+    expect(paints).toBeGreaterThanOrEqual(58)
+
+    setOverlayHidden(true)
+    const atHide = paints
+    display.run(2000)
+    expect(paints).toBe(atHide)
+    expect(display.pending()).toBe(0)
+
+    setOverlayHidden(false)
+    display.run(1000)
+    expect(paints - atHide).toBeGreaterThanOrEqual(58)
+    controller.dispose()
+  })
+
+  it('a disposed controller no longer follows the signal', () => {
+    const loop = { start: vi.fn(), stop: vi.fn() }
+    const controller = createOrbLoopController(loop, {
+      animate: true,
+      documentHidden: () => false,
+      onScreen: () => true
+    })
+    controller.dispose()
+    setOverlayHidden(true)
+    setOverlayHidden(false)
+    expect(loop.start).not.toHaveBeenCalled()
+    expect(loop.stop).not.toHaveBeenCalled()
+  })
+
+  it('the document-hidden and off-screen pauses still apply alongside the overlay signal', () => {
+    const loop = { start: vi.fn(), stop: vi.fn() }
+    let docHidden = true
+    const controller = createOrbLoopController(loop, {
+      animate: true,
+      documentHidden: () => docHidden,
+      onScreen: () => true
+    })
+    controller.sync()
+    expect(loop.stop).toHaveBeenCalledTimes(1)
+    docHidden = false
+    controller.sync()
+    expect(loop.start).toHaveBeenCalledTimes(1)
+    controller.dispose()
+  })
+
+  it('connects to the preload bridge once and follows it', () => {
+    const listeners = new Set<(visible: boolean) => void>()
+    const bridge = {
+      onChange: vi.fn((cb: (visible: boolean) => void) => {
+        listeners.add(cb)
+        return () => listeners.delete(cb)
+      })
+    }
+    const seen: boolean[] = []
+    const offA = subscribeOverlayHidden((hidden) => seen.push(hidden), bridge)
+    const offB = subscribeOverlayHidden(() => undefined, bridge)
+    expect(bridge.onChange).toHaveBeenCalledTimes(1)
+    for (const cb of listeners) cb(false)
+    expect(overlayHidden()).toBe(true)
+    for (const cb of listeners) cb(true)
+    expect(overlayHidden()).toBe(false)
+    expect(seen).toEqual([true, false])
+    offA()
+    offB()
   })
 })
