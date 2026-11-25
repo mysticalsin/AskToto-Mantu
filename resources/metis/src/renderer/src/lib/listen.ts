@@ -97,7 +97,7 @@ import {
   shouldProbeLanguageWindow
 } from './listen-language-probe'
 import {
-  ADMISSION_DENIED_MSG,
+  admissionDeniedMessage,
   CLOUD_LANGUAGE_NEXT_START_MSG,
   DROPPED_MSG,
   LOADING_DROPPED_MSG,
@@ -1661,7 +1661,7 @@ export function useListen(
           return
         }
         if (!meetingAdmitted) {
-          failAdmittedCapture(ADMISSION_DENIED_MSG)
+          failAdmittedCapture(admissionDeniedMessage(window.toto.lastMeetingStartDenial?.()))
           return
         }
         meetingAdmittedRef.current = true

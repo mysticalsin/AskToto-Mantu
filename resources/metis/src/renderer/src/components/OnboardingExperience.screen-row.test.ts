@@ -58,8 +58,9 @@ describe('screenRowStatus', () => {
     expect(screenRowStatus(null, 'idle', false).state).toBe('checking')
   })
 
-  it('Windows needs no grant and stays available', () => {
-    expect(screenRowStatus(null, 'idle', true)).toEqual({ state: 'ready', detail: 'available' })
+  it('Windows needs no grant but is not ready until the tone test passed', () => {
+    expect(screenRowStatus(null, 'idle', true).state).toBe('checking')
+    expect(screenRowStatus(null, 'passed', true)).toEqual({ state: 'ready', detail: 'meeting audio works' })
   })
 
   it('C32: Windows shows the row blocked only when a real capture probe was refused', () => {
@@ -67,8 +68,8 @@ describe('screenRowStatus', () => {
       state: 'blocked',
       detail: 'screen capture is off'
     })
-    expect(screenRowStatus({ screenRecording: 'granted' }, 'idle', true).state).toBe('ready')
-    expect(screenRowStatus({ screenRecording: 'unknown' }, 'idle', true).state).toBe('ready')
+    expect(screenRowStatus({ screenRecording: 'granted' }, 'passed', true).state).toBe('ready')
+    expect(screenRowStatus({ screenRecording: 'unknown' }, 'passed', true).state).toBe('ready')
   })
 
   it('the row is named for meeting audio and says why before it asks', () => {

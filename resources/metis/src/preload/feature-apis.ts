@@ -1,4 +1,5 @@
 import { contextBridge, type IpcRenderer } from 'electron'
+import { createCaptureRightsPreloadApi } from './capture-rights'
 import { createCloudSpeechPreloadApi } from './cloud-speech'
 import { createCommandConfirmPreloadApi } from './command-confirm'
 import { createTranscriptRevisionPreloadApi } from './transcript-revision'
@@ -107,6 +108,7 @@ export function createFeaturePreloadApis(ipc: IpcRenderer) {
     ...createDealDecisionPreloadApi(ipc),
     ...createLiveCoachPreloadApi(ipc),
     ...createCoachEdgePreloadApi(ipc),
-    ...createSignInCancelPreloadApi(ipc)
+    ...createSignInCancelPreloadApi(ipc),
+    ...createCaptureRightsPreloadApi(ipc)
   }
 }
