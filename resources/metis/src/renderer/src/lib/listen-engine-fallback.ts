@@ -5,7 +5,8 @@ import {
   type EnterpriseLiveProfile
 } from '@shared/enterprise-live-profile'
 import { shouldUseCloudSttEngine } from '@shared/cloud-stt-provider'
-import { ON_DEVICE_FALLBACK_NOTE } from './listen-notes'
+import { ON_DEVICE_FALLBACK_NOTE, RUNTIME_FALLBACK_NOTE } from './listen-notes'
+import { ensureWhisperWorkerProfile } from './whisper-profile-admission'
 
 /** Engines Listen can start with. */
 export type ListenStartEngine = 'whisper' | 'parakeet' | 'apple' | 'cloud'
@@ -26,6 +27,40 @@ export function resolveStartEngine(
   const engine = requested !== 'cloud' && shouldUseCloudSttEngine(profile, cloudSttProvider) ? 'cloud' : requested
   const gate = assertCloudOnlyAllowsEngine(profile, engine)
   return gate.ok ? { ok: true, engine } : { ok: false, engine, error: gate.error || CLOUD_ONLY_LOCAL_FALLBACK_BLOCKED }
+}
+
+interface StartPreflightDeps {
+  whisperRuntimeAvailable(): boolean
+  parakeetReady(): Promise<boolean>
+}
+
+const defaultPreflightDeps: StartPreflightDeps = {
+  whisperRuntimeAvailable: () => {
+    try {
+      ensureWhisperWorkerProfile()
+      return true
+    } catch {
+      return false
+    }
+  },
+  parakeetReady: async () => (await window.toto.parakeetStatus()).ready
+}
+
+/**
+ * resolveStartEngine plus a preflight that runs before Listen arms any capture: when the selected offline engine's
+ * runtime is not part of this install, switch to the on-device engine if its model is ready and say so in one plain
+ * `note`. If that engine is not ready (or cannot be checked) the requested engine is kept and the start fails closed.
+ */
+export async function gateStartEngine(
+  requested: ListenStartEngine,
+  enterpriseLive: Parameters<typeof resolveEnterpriseLiveProfile>[0] | undefined,
+  cloudSttProvider: Parameters<typeof shouldUseCloudSttEngine>[1],
+  deps: StartPreflightDeps = defaultPreflightDeps
+): Promise<StartEngineGate & { note: string | null }> {
+  const gate = resolveStartEngine(requested, resolveEnterpriseLiveProfile(enterpriseLive ?? {}), cloudSttProvider)
+  if (!gate.ok || gate.engine !== 'whisper' || deps.whisperRuntimeAvailable()) return { ...gate, note: null }
+  const ready = await deps.parakeetReady().catch(() => false)
+  return ready ? { ok: true, engine: 'parakeet', note: RUNTIME_FALLBACK_NOTE } : { ...gate, note: null }
 }
 
 /** Whether a failing local engine may switch to local Whisper for the rest of the session. */
@@ -83,5 +118,6 @@ export function noteAfterCapture(
   startedOnDevice = false
 ): string | null {
   if (startedOnDevice) return current ?? ON_DEVICE_FALLBACK_NOTE
-  return engine === 'whisper' || current === ON_DEVICE_FALLBACK_NOTE ? (current ?? note) : note
+  const keep = current === ON_DEVICE_FALLBACK_NOTE || current === RUNTIME_FALLBACK_NOTE
+  return engine === 'whisper' || keep ? (current ?? note) : note
 }

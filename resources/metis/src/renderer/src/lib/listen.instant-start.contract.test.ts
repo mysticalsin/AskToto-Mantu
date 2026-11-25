@@ -107,9 +107,9 @@ describe('MQA-285 — recap/write after stop does not block the click', () => {
 
 describe('enterprise-live CLOUD_ONLY — local ASR start gate', () => {
   it('asserts cloud-only before local whisper/parakeet/apple start and surfaces CLOUD_ONLY_LOCAL_FALLBACK_BLOCKED', () => {
-    expect(startBody).toMatch(/resolveStartEngine/)
+    expect(startBody).toMatch(/gateStartEngine/)
     expect(startBody).toMatch(/startGate\.error/)
-    const assertAt = startBody.search(/resolveStartEngine/)
+    const assertAt = startBody.search(/gateStartEngine/)
     const parakeetAt = startBody.search(/engine === 'parakeet'/)
     const whisperAt = startBody.search(/engineRef\.current === 'whisper'/)
     expect(assertAt).toBeGreaterThan(-1)
@@ -148,7 +148,7 @@ describe('enterprise-live cloud engine path', () => {
   it('starts a cloud engine branch without booting Whisper/Parakeet', () => {
     expect(startBody).toMatch(/if \(engine === 'cloud'\)/)
     expect(startBody).toMatch(/cloud STT session planned/)
-    expect(startBody).toMatch(/resolveStartEngine/)
+    expect(startBody).toMatch(/gateStartEngine/)
     expect(
       resolveStartEngine(
         'whisper',
