@@ -3,13 +3,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+const authConfig = vi.hoisted(() => ({ value: { tenantId: 't', clientId: 'c', allowedDomain: 'contoso.test' } }))
 vi.mock('../../auth', () => ({
   authStatus: () => ({ signedIn: true, email: 'alice@contoso.test' }),
-  readConfig: () => ({ tenantId: 't', clientId: 'c', allowedDomain: 'contoso.test' }),
+  readConfig: () => authConfig.value,
   makePca: vi.fn()
 }))
 vi.mock('../../logger', () => ({ auditLog: vi.fn() }))
 
+import { M365_IPC } from '@shared/m365'
 import { FAKE_SESSION_EMAIL, FakeEntra } from './__fixtures__/fake-entra'
 import * as m365 from './index'
 import { bootstrapM365 } from './index'
@@ -91,5 +93,31 @@ describe('bootstrapM365 owns the Graph token seam [REVIEW-S1011-F11-1]', () => {
     entra.silentResult = { tenantId: 't', grantedScopes: ['User.Read'], username: FAKE_SESSION_EMAIL }
     const { account } = boot(entra, vi.fn() as unknown as typeof fetch)
     expect(JSON.stringify(await account.status())).not.toContain('tok-secret-123')
+  })
+})
+
+describe('the IT admin-consent link uses the registered redirect', () => {
+  it('redirect_uri is http://localhost (the "Mobile and desktop" registration), the same as the connect flow', async () => {
+    const GUID_T = '11111111-2222-3333-4444-555555555555'
+    const GUID_C = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+    authConfig.value = { tenantId: GUID_T, clientId: GUID_C, allowedDomain: 'contoso.test' }
+    const handlers = new Map<string, (event: unknown, raw?: unknown) => unknown>()
+    bootstrapM365({
+      policyAllows: () => true,
+      openExternal: async () => undefined,
+      userDataPath: () => freshUserData(false),
+      ownerSession,
+      entra: new FakeEntra(),
+      ipc: {
+        ipcMain: { handle: (channel: string, fn: never) => void handlers.set(channel, fn) },
+        assertMainWindow: () => undefined,
+        requireAuth: () => true
+      }
+    })
+    const reply = (await handlers.get(M365_IPC.adminConsentUrl)?.({})) as { ok: boolean; url?: string }
+    expect(reply.ok).toBe(true)
+    const url = new URL(reply.url as string)
+    expect(url.pathname).toBe(`/${GUID_T}/v2.0/adminconsent`)
+    expect(url.searchParams.get('redirect_uri')).toBe('http://localhost')
   })
 })

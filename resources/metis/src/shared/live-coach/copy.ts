@@ -98,6 +98,7 @@ export const LIVE_COACH_COPY = {
     testUnclear: 'That does not look like a company name.',
     testEmpty: 'Nothing from your sources in the last 90 days.',
     testFailed: 'Could not reach: {sources}.',
+    testNeedsContact: 'SEC filings need a contact address from your company. Ask your IT admin to set it.',
     tiers: { A: 'Official', B: 'Reputable news', C: 'Reference' }
   },
   buttons: { done: 'Used it', notUseful: 'Skip' },

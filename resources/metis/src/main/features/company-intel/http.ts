@@ -1,6 +1,6 @@
 /**
  * http.ts: the only way company intel reaches the network. https only, host by host: a host the source did not
- * name (or the egress policy refuses) is never contacted, and a redirect is checked again before it is followed.
+ * name (or the egress policy refuses, or that is not a public name) is never contacted, and a redirect is checked again before it is followed.
  * The body is cut at a size cap. Any failure, refusal or timeout is a null answer, never a throw.
  */
 import { INTEL_BODY_MAX_BYTES } from '@shared/live-coach/company-intel'
@@ -45,6 +45,16 @@ async function readCapped(res: FetchResponseLike, max: number): Promise<string |
   return Buffer.concat(parts).toString('utf8')
 }
 
+/**
+ * A host a source may only reach if it is a public name: never an address, `localhost` or a private suffix. Checked on
+ * every hop, so a redirect from an allowed host to a service on this machine or this network is not followed.
+ */
+export function publicHost(host: string): boolean {
+  const h = host.toLowerCase().replace(/\.$/, '')
+  if (!h.includes('.') || h.includes(':') || /^[0-9.]+$/.test(h) || /^0x[0-9a-f]/.test(h)) return false
+  return !/(^|\.)(localhost|local|internal|lan|localdomain|home\.arpa)$/.test(h)
+}
+
 export function createGuardedHttp(deps: { fetchFn: FetchLike; allow(host: string): boolean; maxBytes?: number }): IntelHttp {
   const max = deps.maxBytes ?? INTEL_BODY_MAX_BYTES
   return async (start, opts) => {
@@ -52,7 +62,7 @@ export function createGuardedHttp(deps: { fetchFn: FetchLike; allow(host: string
       let url = start
       for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
         const u = new URL(url)
-        if (u.protocol !== 'https:' || u.username || u.password || !deps.allow(u.hostname.toLowerCase())) return null
+        if (u.protocol !== 'https:' || u.username || u.password || !publicHost(u.hostname) || !deps.allow(u.hostname.toLowerCase())) return null
         const res = await deps.fetchFn(u.href, { ...(opts.signal ? { signal: opts.signal } : {}), headers: { ...INTEL_HEADERS, ...(opts.userAgent ? { 'user-agent': opts.userAgent } : {}) }, redirect: 'manual' })
         if (res.status >= 300 && res.status < 400) {
           const next = res.headers.get('location')

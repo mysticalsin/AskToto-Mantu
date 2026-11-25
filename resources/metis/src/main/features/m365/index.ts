@@ -42,7 +42,7 @@ function buildAdminLink(deps: M365BootstrapDeps): string | null {
       tenant: cfg.tenantId,
       clientId: cfg.clientId,
       scopes: m365Scopes({ mail: true, calendar: true, files: true }),
-      redirectUri: 'http://127.0.0.1'
+      redirectUri: 'http://localhost'
     })
   } catch {
     return null

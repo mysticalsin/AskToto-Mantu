@@ -26,7 +26,7 @@ const turn = (n: number, role: 'user' | 'assistant', text: string, at = 1000 + n
   at
 })
 
-function rig(overrides: Partial<ConversationBridge> = {}, memory = true, persist?: boolean) {
+function rig(overrides: Partial<ConversationBridge> = {}, memory = true, persist = true) {
   const bridge: ConversationBridge = {
     open: vi.fn(async () => ({ ok: true as const, conversation: view(CID), created: false })),
     history: vi.fn(async () => ({
@@ -62,7 +62,7 @@ function rig(overrides: Partial<ConversationBridge> = {}, memory = true, persist
     history: state.history,
     lastTurnAt: state.lastTurnAt,
     memoryEnabled: () => memory,
-    ...(persist === undefined ? {} : { persistEnabled: () => persist }),
+    persistEnabled: () => persist,
     onActiveId: (id) => state.ids.push(id)
   })
   return { bridge, state, controller }
@@ -202,6 +202,10 @@ describe('saving conversations to disk is its own switch (privacy default)', () 
   it('with follow-up memory ON but saving OFF, nothing is read from or written to disk', async () => {
     const a = rig({}, true, false)
     await a.controller.start('sys-general')
+    await a.controller.newThread('sys-general')
+    // Not even the open: main commits a conversation row (id, owner, tenant, assistant) for it.
+    expect(a.bridge.open).not.toHaveBeenCalled()
+    expect(a.state.ids.at(-1) ?? null).toBeNull()
     expect(a.bridge.history).not.toHaveBeenCalled()
     expect(a.bridge.draftGet).not.toHaveBeenCalled()
     a.state.input = 'typing a secret'
@@ -210,6 +214,26 @@ describe('saving conversations to disk is its own switch (privacy default)', () 
     expect(a.bridge.draftSet).not.toHaveBeenCalled()
     await a.controller.record('sys-general', 'r1', 'q', 'a')
     expect(a.bridge.append).not.toHaveBeenCalled()
+  })
+
+  it('an omitted persistEnabled means off, the product default: nothing is opened or written', async () => {
+    const bridge = rig().bridge
+    const controller = createConversationPersistence({
+      bridge,
+      getInput: () => 'typing',
+      setInput: () => {},
+      history: { current: [] },
+      lastTurnAt: { current: 0 },
+      memoryEnabled: () => true,
+      onActiveId: () => {}
+    })
+    await controller.start('sys-general')
+    controller.inputChanged('typing')
+    await vi.advanceTimersByTimeAsync(1000)
+    await controller.record('sys-general', 'r1', 'q', 'a')
+    expect(bridge.open).not.toHaveBeenCalled()
+    expect(bridge.draftSet).not.toHaveBeenCalled()
+    expect(bridge.append).not.toHaveBeenCalled()
   })
 
   it('with saving ON, turns are stored and restored as before', async () => {

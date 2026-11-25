@@ -4,14 +4,31 @@ import type { CoachConsent } from './consent-store'
 
 let startedAt: number | null = null
 let meetingStart: number | null = null
+const endListeners = new Set<(meeting: number | null) => void>()
+
+/** Runs when a recording ends, with the start time of the meeting that recording was admitted for (null for none). */
+export function onRecordingEnded(listener: (meeting: number | null) => void): () => void {
+  endListeners.add(listener)
+  return () => void endListeners.delete(listener)
+}
 
 /**
  * Called after main accepted a start (`true`) or a stop (`false`), and by main's listening state going off on its
  * own. `meeting` is the start time main admitted for the meeting; a start that names none admits no consent key.
  */
 export function noteRecording(on: boolean, now: number = Date.now(), meeting?: number): void {
+  const ended = on ? undefined : meetingStart
   startedAt = on ? now : null
   meetingStart = on && meeting !== undefined ? meeting : null
+  if (ended !== undefined) {
+    for (const listener of endListeners) {
+      try {
+        listener(ended)
+      } catch {
+        // A listener never changes what the recording state says.
+      }
+    }
+  }
 }
 
 /** Main's own clock reading when the current recording began, or null while nothing is recording. */

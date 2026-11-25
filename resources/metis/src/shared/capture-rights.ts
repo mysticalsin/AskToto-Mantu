@@ -22,6 +22,8 @@ export const CAPTURE_RIGHT_KINDS: readonly CaptureRightKind[] = ['microphone', '
 export type CaptureRightStatus = 'ready' | 'needs-ok' | 'blocked'
 export type CaptureRightFix = 'ask' | 'open-settings' | 'reopen' | 'repair' | 'test' | 'none'
 export type CaptureTestState = 'idle' | 'running' | 'passed' | 'failed' | 'blocked'
+/** Why a self-test could not run: the system said no, capture was not switched on, or it could not start. */
+export type CaptureTestBlock = 'permission' | 'not-armed' | 'unavailable'
 
 export type AskOutcome = 'prompted' | 'opened-settings' | 'renderer-prompt' | 'blocked' | 'none'
 export interface AskResult {
@@ -29,6 +31,8 @@ export interface AskResult {
 }
 export interface ScreenTestResult {
   state: 'passed' | 'failed' | 'blocked'
+  /** Present when the state is `blocked`. */
+  reason?: CaptureTestBlock
 }
 
 export interface CaptureRightRow {
@@ -47,6 +51,8 @@ export interface RightsInput {
     microphoneRestricted?: boolean
   }
   tests: { meetingAudio?: CaptureTestState; screen?: CaptureTestState }
+  /** The reason behind a `blocked` test, so the row can say what to do instead of looking untested. */
+  blocked?: { meetingAudio?: CaptureTestBlock; screen?: CaptureTestBlock }
 }
 
 const STATUS_TEXT: Record<CaptureRightStatus, string> = {
@@ -155,12 +161,37 @@ function macScreenGate(perms: Perm, windows: boolean): CaptureRightRow | null {
   }
 }
 
+/** A self-test that could not run: its own sentence and button for the reason, never the "not tested yet" row. */
+function blockedRow(
+  kind: 'meetingAudio' | 'screen',
+  reason: CaptureTestBlock | undefined,
+  windows: boolean
+): CaptureRightRow {
+  const what = kind === 'screen' ? 'your screen' : 'the meeting audio'
+  const paneExists = captureRightPaneUrl(windows ? 'win32' : 'darwin', '', kind) !== null
+  if (reason === 'permission' && paneExists) {
+    return row(kind, 'needs-ok', 'open-settings', windows, `The system would not let Métis capture ${what}. Allow it, then test again.`)
+  }
+  const hint =
+    reason === 'permission'
+      ? 'Windows would not let Métis capture the meeting audio. Check your sound settings, then test again.'
+      : reason === 'not-armed'
+        ? 'Audio capture was not switched on, so nothing was tested. Stop Listening if it is running, then test again.'
+        : reason === 'unavailable'
+          ? `Métis could not start capturing ${what}, so nothing was tested. Close apps that may be using it, then test again.`
+          : 'The test could not run. Try again.'
+  return row(kind, 'needs-ok', 'test', windows, hint)
+}
+
 function afterGrant(
   kind: 'meetingAudio' | 'screen',
   test: CaptureTestState | undefined,
-  windows: boolean
+  windows: boolean,
+  reason?: CaptureTestBlock
 ): CaptureRightRow {
   switch (test) {
+    case 'blocked':
+      return blockedRow(kind, reason, windows)
     case 'passed':
       return row(kind, 'ready', 'none', windows)
     case 'running':
@@ -188,17 +219,17 @@ export function deriveCaptureRights(input: RightsInput): CaptureRightRow[] {
   const windows = input.platform === 'win32'
   const rows: CaptureRightRow[] = [microphoneRow(perms, windows)]
   if (windows) {
-    rows.push(afterGrant('meetingAudio', tests.meetingAudio, true))
+    rows.push(afterGrant('meetingAudio', tests.meetingAudio, true, input.blocked?.meetingAudio))
     rows.push(
       perms.screenRecording === 'denied'
         ? row('screen', 'needs-ok', 'open-settings', true, TURN_ON)
-        : afterGrant('screen', tests.screen, true)
+        : afterGrant('screen', tests.screen, true, input.blocked?.screen)
     )
     return rows
   }
   const gate = macScreenGate(perms, false)
-  rows.push(gate ? { ...gate, kind: 'meetingAudio', label: LABEL.meetingAudio } : afterGrant('meetingAudio', tests.meetingAudio, false))
-  rows.push(gate ?? afterGrant('screen', tests.screen, false))
+  rows.push(gate ? { ...gate, kind: 'meetingAudio', label: LABEL.meetingAudio } : afterGrant('meetingAudio', tests.meetingAudio, false, input.blocked?.meetingAudio))
+  rows.push(gate ?? afterGrant('screen', tests.screen, false, input.blocked?.screen))
   const ax = perms.accessibility
   rows.push(
     ax === 'granted' || ax === 'not-required'

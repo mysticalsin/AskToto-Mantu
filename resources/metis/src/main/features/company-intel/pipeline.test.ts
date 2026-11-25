@@ -38,9 +38,9 @@ function make(over: { contact?: string; routes?: Route[]; on?: string[]; coach?:
     settings: () => ({
       liveCoach: over.coach ?? true,
       companyIntelSources: Object.fromEntries((over.on ?? []).map((id) => [id, true])),
-      companyIntelFeeds: over.feeds ?? [],
-      ...(over.contact ? { companyIntelContact: over.contact } : {})
+      companyIntelFeeds: over.feeds ?? []
     }),
+    ...(over.contact ? { contact: () => over.contact as string } : {}),
     fetchFn: f.fn,
     now: over.now ?? (() => clock),
     ...(over.summarise ? { summarise: over.summarise } : {}),
@@ -98,6 +98,13 @@ describe('what leaves the device', () => {
     })
     await t.pipeline.lookup(ACME)
     expect(t.calls.some((c) => c.url.includes('evil.example'))).toBe(false)
+  })
+  it('a redirect to this machine or a private address is never followed, even to https', async () => {
+    for (const target of ['https://127.0.0.1/feed', 'https://localhost/feed', 'https://[::1]/feed', 'https://192.168.1.5/x', 'https://printer.local/x']) {
+      const t = make({ on: ['company-newsroom'], routes: [{ match: 'acme.com', status: 302, headers: { location: target } }] })
+      await t.pipeline.lookup(ACME)
+      expect(t.calls.some((c) => !new URL(c.url).hostname.endsWith('acme.com')), target).toBe(false)
+    }
   })
   it('honours the egress policy: a host the policy blocks is not called', async () => {
     const f = fakeFetch([{ match: '', body: '{}' }])
@@ -266,6 +273,46 @@ describe('source specifics', () => {
     expect(brief!.bullets[0]).toMatchObject({ sourceName: 'SEC EDGAR', date: '2026-11-10', text: 'Current report (8-K): Results', url: 'https://www.sec.gov/Archives/edgar/data/789019/000095017026000001/a.htm' })
     for (const c of t.calls) expect(c.headers['user-agent']).toContain('it@example.org')
     expect(t.calls.map((c) => new URL(c.url).hostname).sort()).toEqual(['data.sec.gov', 'www.sec.gov'])
+  })
+
+  it('the SEC ticker file is cached only when it has rows: a timeout or junk is tried again by the next lookup', async () => {
+    const routes: Route[] = [{ match: 'company_tickers', body: '<html>blocked</html>' }]
+    const t = make({ on: ['sec-edgar'], routes, contact: 'it@example.org' })
+    expect(await t.pipeline.lookup(MS)).toBeNull()
+    t.advance(11 * 60_000)
+    await t.pipeline.lookup(MS)
+    expect(t.calls.filter((c) => c.url.includes('company_tickers'))).toHaveLength(2)
+    routes[0] = { match: 'company_tickers', body: TICKERS }
+    routes.push({ match: 'submissions/CIK0000789019', body: SUBMISSIONS })
+    t.advance(11 * 60_000)
+    expect((await t.pipeline.lookup(MS))?.bullets).toHaveLength(1)
+    // Now it is held: another company does not download the file again.
+    const downloads = () => t.calls.filter((c) => c.url.includes('company_tickers')).length
+    const before = downloads()
+    await t.pipeline.lookup({ ...MS, name: 'Contoso', domain: 'contoso.com', ticker: null })
+    expect(downloads()).toBe(before)
+  })
+
+  it('two overlapping lookups share one ticker download, and the index expires by the pipeline clock', async () => {
+    const t = make({ on: ['sec-edgar'], routes: [{ match: 'company_tickers', body: TICKERS }, { match: 'submissions/CIK0000789019', body: SUBMISSIONS }], contact: 'it@example.org' })
+    await Promise.all([t.pipeline.lookup(MS), t.pipeline.lookup({ ...MS, name: 'Contoso', domain: 'contoso.com', ticker: null })])
+    expect(t.calls.filter((c) => c.url.includes('company_tickers'))).toHaveLength(1)
+    t.advance(25 * 60 * 60_000)
+    await t.pipeline.lookup({ ...MS, name: 'Fabrikam', domain: 'fabrikam.com', ticker: null })
+    expect(t.calls.filter((c) => c.url.includes('company_tickers'))).toHaveLength(2)
+  })
+
+  it('the contact comes only from the admin-set value: nothing else can put an address on a request', async () => {
+    const t = make({ on: ['sec-edgar'], routes: [{ match: 'company_tickers', body: TICKERS }] })
+    await t.pipeline.lookup(MS)
+    expect(t.calls).toHaveLength(0)
+    expect(t.pipeline.needsContact()).toBe(true)
+    expect(make({ on: ['sec-edgar'], contact: 'it@example.org' }).pipeline.needsContact()).toBe(false)
+    expect(make({ on: ['wikipedia'] }).pipeline.needsContact()).toBe(false)
+    // Every request that is not the SEC's carries only the plain agent name.
+    const w = make({ on: ['wikipedia'], contact: 'it@example.org', routes: [{ match: 'wikipedia', body: '{}' }] })
+    await w.pipeline.lookup(ACME)
+    for (const c of w.calls) expect(c.headers['user-agent']).toBe('Metis-CompanyIntel/1.0')
   })
 
   it('news mentions are asked for at most once every five seconds', async () => {

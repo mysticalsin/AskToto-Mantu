@@ -24,7 +24,7 @@ import {
 import { injectionLike } from '@shared/live-coach/sources'
 import { hostAllowed } from '../../net/egress-policy'
 import { sanitizeToolOutput } from '../custom-mcp/untrusted-output'
-import { buildAdapters, publishersFrom, type IntelAdapter } from './adapters'
+import { buildAdapters, publishersFrom, validContact, type IntelAdapter } from './adapters'
 import { bulletsFromReply, headlineBullets, type SummariseItem } from './compose'
 import { createGuardedHttp, type FetchLike } from './http'
 import { validCompanyName } from './resolve'
@@ -35,12 +35,15 @@ export interface IntelSettings {
   companyIntelSources: Readonly<Record<string, boolean>>
   /** Extra https feed addresses the person trusts. */
   companyIntelFeeds: readonly string[]
-  /** The company's contact address for the SEC. Empty when none is set. */
-  companyIntelContact?: string
 }
 
 export interface IntelPipelineDeps {
   settings(): IntelSettings
+  /**
+   * The contact address the SEC asks readers to give, from the admin policy only (the one value that leaves with a
+   * request besides a company's name and domain; docs/NETWORK-EGRESS.md). Absent or empty: the SEC source stays quiet.
+   */
+  contact?(): string
   fetchFn: FetchLike
   now(): number
   /** The model call: the public items in, the raw reply out. Absent or failing means headlines. */
@@ -150,7 +153,7 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
       }, timeoutMs)
     })
     try {
-      const work = a.run(company, { http, signal: ac.signal, today: new Date(deps.now()).toISOString().slice(0, 10), nowMs: deps.now(), contact: s.companyIntelContact ?? '', publishers }).then(
+      const work = a.run(company, { http, signal: ac.signal, today: new Date(deps.now()).toISOString().slice(0, 10), nowMs: deps.now(), contact: deps.contact?.() ?? '', publishers }).then(
         (items) => ({ items, failed: false }),
         () => ({ items: [] as IntelItem[], failed: true })
       )
@@ -222,6 +225,11 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
     /** The sources (by label) that failed or ran late in the last lookup for this company. Empty when none did. */
     failed(company: CompanyRef): string[] {
       return cache.get(keyOf(company))?.failed ?? []
+    },
+
+    /** True when the SEC source is on but has no admin-set contact, so it stays quiet. */
+    needsContact(): boolean {
+      return enabled().some((a) => a.def.id === 'sec-edgar') && !validContact(deps.contact?.() ?? '')
     },
 
     forget(): void {

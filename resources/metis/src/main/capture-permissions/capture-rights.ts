@@ -97,7 +97,8 @@ export function createCaptureRights(deps: CaptureRightsDeps) {
           await deps.systemPreferences.askForMediaAccess('microphone').catch(() => false)
           return { outcome: 'prompted' }
         }
-        return { outcome: 'none' }
+        // Any other status (an unreadable `unknown` included): no prompt can help, so open the pane, never nothing.
+        return await open(kind)
       }
       // Windows has no ask API: the renderer's own capture raises its consent.
       return win ? { outcome: 'renderer-prompt' } : { outcome: 'none' }
@@ -117,16 +118,21 @@ export function createCaptureRights(deps: CaptureRightsDeps) {
       return result
     },
     async testScreen(): Promise<ScreenTestResult> {
-      let state: ScreenTestResult['state'] = 'blocked'
+      let result: ScreenTestResult = { state: 'blocked', reason: 'unavailable' }
       try {
         const sources = await deps.desktopCapturer.getSources({ types: ['screen'], thumbnailSize: TEST_FRAME })
         const thumbnail = sources[0]?.thumbnail
-        if (thumbnail && !thumbnail.isEmpty()) state = isBlankFrame(thumbnail.toBitmap()) ? 'failed' : 'passed'
+        // No source at all: nothing to capture. An empty frame or a refused capture is what an OS refusal looks like.
+        if (thumbnail) {
+          result = thumbnail.isEmpty()
+            ? { state: 'blocked', reason: 'permission' }
+            : { state: isBlankFrame(thumbnail.toBitmap()) ? 'failed' : 'passed' }
+        }
       } catch {
-        state = 'blocked'
+        result = { state: 'blocked', reason: 'permission' }
       }
-      deps.audit('permission.test', { kind: 'screen', state })
-      return { state }
+      deps.audit('permission.test', { kind: 'screen', state: result.state })
+      return result
     }
   }
 }
