@@ -7656,7 +7656,7 @@ function registerIpc(): void {
         fresh: () => screenPreprocess.currentFreshContext(),
         redact: s.redactSensitive,
         log: (message) => mainLog.warn(message)
-      })
+      }) || (await ocrCapture.followUp(req, { redact: s.redactSensitive, blocked: privateViewOn() }))
       let screenTextEmpty = false // the on-device text reader found nothing on a frame a text-only provider was handed
       // G46: explicit snapshot and granted documents join the prompt as data; the turn's manifest is recorded (no capture).
       const sent = req.image ? screenObservation.checkSend(req.image) : null
@@ -8552,14 +8552,14 @@ function registerIpc(): void {
   })
 
   // Explicit "New chat" from the renderer (History screen button / Cmd+Shift+R). The renderer clears its
-  // own history refs; this clears the main-owned carriers — the server-side Dust conversation (previously
-  // NOT reset here, so "New chat" was a no-op against Dust's accumulated thread) and the follow-up-memory
-  // idle clock.
+  // own history refs; this clears the main-owned carriers: the Dust conversation, the follow-up-memory
+  // idle clock and the last capture held for follow-ups.
   ipcMain.handle(IPC.askResetContext, (e) => {
     assertMainWindow(e)
     if (!requireAuth()) return
     resetDustConversation()
     lastPlainAskAt = 0
+    ocrCapture.forget()
   })
 
   // --- Audio capture arming ---
