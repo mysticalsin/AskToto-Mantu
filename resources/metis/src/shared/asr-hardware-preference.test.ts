@@ -14,10 +14,10 @@ describe('preferredFreshAsrEngine', () => {
   it.each([
     ['below 8 GiB', 4 * GIB, 'parakeet'],
     ['exactly 8 GiB', 8 * GIB, 'parakeet'],
-    ['one byte above 8 GiB', 8 * GIB + 1, 'whisper'],
-    ['16 GiB', 16 * GIB, 'whisper'],
-    ['32 GiB', 32 * GIB, 'whisper']
-  ] as const)('selects the fresh default for %s', (_label, totalMemoryBytes, expected) => {
+    ['one byte above 8 GiB', 8 * GIB + 1, 'parakeet'],
+    ['16 GiB', 16 * GIB, 'parakeet'],
+    ['32 GiB', 32 * GIB, 'parakeet']
+  ] as const)('selects Parakeet as the fresh default for %s: Whisper is never a default', (_label, totalMemoryBytes, expected) => {
     expect(preferredFreshAsrEngine(totalMemoryBytes)).toBe(expected)
   })
 

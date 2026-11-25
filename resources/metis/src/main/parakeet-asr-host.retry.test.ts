@@ -56,7 +56,7 @@ describe('parakeet empty-decode retry', () => {
     const { port, decodedLengths } = host(['', 'hello there'])
     port.emit('message', { data: { type: 'transcribe', id: 'a', files, pcm: speech(2) } })
     await waitForCount(port, 1)
-    expect(decodedLengths).toEqual([32_000, 32_000 + 9_600])
+    expect(decodedLengths).toEqual([32_000 + 8_000, 32_000 + 9_600])
     expect(port.sent[0]).toEqual({ type: 'result', id: 'a', text: 'hello there' })
   })
 
@@ -78,6 +78,37 @@ describe('parakeet empty-decode retry', () => {
     loud.port.emit('message', { data: { type: 'transcribe', id: 'l', files, pcm: speech(2) } })
     await waitForCount(loud.port, 1)
     expect(loud.decodedLengths).toHaveLength(1)
+  })
+})
+
+describe('parakeet trailing context pad', () => {
+  it('appends 0.5 s of trailing silence to every window and never pads the head', async () => {
+    const seen: Float32Array[] = []
+    const port = new FakePort()
+    class Recognizer {
+      createStream() {
+        const stream: { samples: Float32Array; acceptWaveform: (input: { samples: Float32Array }) => void } = {
+          samples: new Float32Array(),
+          acceptWaveform: ({ samples }) => {
+            stream.samples = samples
+            seen.push(samples)
+          }
+        }
+        return stream
+      }
+      async decodeAsync() {}
+      getResult() {
+        return { text: 'hello there' }
+      }
+    }
+    attachParakeetHost(port, { loadSherpa: () => ({ OfflineRecognizer: Recognizer }), logError: vi.fn() })
+    port.emit('message', { data: { type: 'transcribe', id: 'a', files, pcm: speech(2) } })
+    await waitForCount(port, 1)
+    expect(seen).toHaveLength(1)
+    expect(seen[0]).toHaveLength(32_000 + 8_000)
+    expect(seen[0][0]).toBeCloseTo(0.2, 5) // first sample is still speech: no head padding
+    expect(seen[0][32_000 - 1]).toBeCloseTo(0.2, 5)
+    expect(seen[0].subarray(32_000).every((v) => v === 0)).toBe(true)
   })
 })
 

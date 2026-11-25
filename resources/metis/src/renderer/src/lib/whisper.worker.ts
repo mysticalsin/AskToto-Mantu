@@ -90,6 +90,13 @@ let windowCount = 0
 // from that point on this worker never decodes un-pinned again, for the rest of the session (see
 // nextDecodeOptions-equivalent logic in the audio handler below and followLanguage's guard).
 let probePinned = false
+// A first-guess language from one confident probe: steers decoding but is replaced by a firm pin, and never
+// latches (probePinned stays false until the confirmed pin arrives).
+let tentative = false
+// Resolvers of windows held until the first 'pinLanguage' arrives (see the audio handler).
+let pinWaiters: Array<() => void> = []
+/** Upper bound on how long an un-pinned auto window waits for the language probe before decoding anyway. */
+const MAX_HOLD_FOR_PIN_MS = 6000
 
 /** Hard reset of the follow machine, re-seeded from the given setting value. */
 function resetLanguageFollow(next: string): void {
@@ -98,6 +105,7 @@ function resetLanguageFollow(next: string): void {
   switchRun = null
   windowCount = 0
   probePinned = false
+  tentative = false
 }
 
 /** Delta update (mid-session setLanguage): only a CHANGED value re-seeds, so an unchanged setting
@@ -115,7 +123,7 @@ function followLanguage(text: string): void {
   // never be second-guessed from decoded text, and once an external 'pinLanguage' message owns the pin
   // every window is pinned-language-shaped by construction — text signals from either state can only be
   // false (see whisper-import.ts's followLanguage, which carries the identical guard).
-  if (userLanguage !== 'auto' || probePinned) return
+  if (userLanguage !== 'auto' || probePinned || tentative) return
   const detected = detectLanguage(text).lang
   if (switchRun) {
     switchRun.age += 1
@@ -211,6 +219,8 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
     language?: string
     resetFollow?: boolean
     partial?: boolean
+    tentative?: boolean
+    holdForPin?: number
   }
 
   if (msg.type === 'init') {
@@ -293,9 +303,21 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
       typeof msg.language === 'string' &&
       (LANGUAGE_NAMES as readonly string[]).includes(msg.language)
     ) {
-      activeLang = msg.language
-      probePinned = true
-      switchRun = null
+      if (msg.tentative) {
+        if (!probePinned) {
+          activeLang = msg.language
+          tentative = true
+          switchRun = null
+        }
+      } else {
+        activeLang = msg.language
+        probePinned = true
+        tentative = false
+        switchRun = null
+      }
+      const waiters = pinWaiters
+      pinWaiters = []
+      for (const wake of waiters) wake()
     }
     return
   }
@@ -308,6 +330,19 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
       return
     }
     try {
+      // An un-pinned auto decode is English (transformers.js never auto-detects), so while the renderer's
+      // Parakeet probe can still land a language, hold this window for it instead of decoding English. The
+      // renderer asks via holdForPin; a probe that never lands only delays the window by the budget.
+      if (msg.holdForPin && userLanguage === 'auto' && !probePinned && activeLang === null) {
+        await new Promise<void>((resolve) => {
+          const wake = (): void => {
+            clearTimeout(timer)
+            resolve()
+          }
+          const timer = setTimeout(wake, Math.min(msg.holdForPin as number, MAX_HOLD_FOR_PIN_MS))
+          pinWaiters.push(wake)
+        })
+      }
       // Decode language comes from the language-follow machine (see its block comment above): pinned to
       // activeLang (`language` + task 'transcribe', never 'translate') except on probe windows and while
       // a switch is being confirmed, which decode with per-window auto-detect. Live windows are short
@@ -322,6 +357,7 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
       windowCount += 1
       const probing =
         !probePinned &&
+        !tentative &&
         userLanguage === 'auto' &&
         (switchRun !== null || (activeLang !== null && windowCount % PROBE_EVERY === 0))
       const opts: { return_timestamps: boolean; language?: string; task?: string } = { return_timestamps: false }

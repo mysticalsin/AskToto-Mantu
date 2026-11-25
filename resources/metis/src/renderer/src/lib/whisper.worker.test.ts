@@ -488,3 +488,93 @@ describe('Whisper worker bundled mode', () => {
     expect(transformers.env.useBrowserCache).toBe(true)
   })
 })
+
+describe('Whisper worker holds the opening window until the language probe lands', () => {
+  type Worker = {
+    navigator: object
+    postMessage: ReturnType<typeof vi.fn>
+    onmessage: ((event: MessageEvent) => Promise<void>) | undefined
+  }
+  async function boot(language = 'auto'): Promise<{ worker: Worker; asrFn: ReturnType<typeof vi.fn> }> {
+    const worker: Worker = { navigator: {}, postMessage: vi.fn(), onmessage: undefined }
+    vi.stubGlobal('self', worker)
+    const asrFn = vi.fn().mockResolvedValue({ text: 'hmm hmm okay' })
+    transformers.pipeline.mockResolvedValueOnce(asrFn)
+    await import('./whisper.worker')
+    await worker.onmessage?.({ data: { type: 'init', quality: 'fast', bundled: false, language } } as MessageEvent)
+    return { worker, asrFn }
+  }
+  const audio = (extra: Record<string, unknown> = {}): MessageEvent =>
+    ({ data: { type: 'audio', audio: new Float32Array(16), speaker: 'them', ...extra } }) as MessageEvent
+  const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
+
+  beforeEach(() => {
+    vi.resetModules()
+    vi.clearAllMocks()
+    transformers.env.allowRemoteModels = true
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it('does not decode an un-pinned auto window as English while a probe is expected', async () => {
+    const { worker, asrFn } = await boot()
+    const decoded = worker.onmessage?.(audio({ holdForPin: 4000 }))
+    await flush()
+    expect(asrFn).not.toHaveBeenCalled()
+    await worker.onmessage?.({ data: { type: 'pinLanguage', language: 'French', tentative: true } } as MessageEvent)
+    await decoded
+    expect(asrFn).toHaveBeenCalledTimes(1)
+    expect(asrFn.mock.calls[0][1]).toEqual(expect.objectContaining({ language: 'french', task: 'transcribe' }))
+    expect(worker.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'text', speaker: 'them' }))
+  })
+
+  it('a firm pin also releases the held window', async () => {
+    const { worker, asrFn } = await boot()
+    const decoded = worker.onmessage?.(audio({ holdForPin: 4000 }))
+    await flush()
+    await worker.onmessage?.({ data: { type: 'pinLanguage', language: 'Portuguese' } } as MessageEvent)
+    await decoded
+    expect(asrFn.mock.calls[0][1].language).toBe('portuguese')
+  })
+
+  it('gives up after the hold budget and decodes exactly as before', async () => {
+    vi.useFakeTimers()
+    const { worker, asrFn } = await boot()
+    const decoded = worker.onmessage?.(audio({ holdForPin: 3000 }))
+    await vi.advanceTimersByTimeAsync(2999)
+    expect(asrFn).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(2)
+    await decoded
+    expect(asrFn).toHaveBeenCalledTimes(1)
+    expect(asrFn.mock.calls[0][1].language).toBeUndefined()
+  })
+
+  it('never holds without the flag, for an explicit language, or once pinned', async () => {
+    const plain = await boot()
+    await plain.worker.onmessage?.(audio())
+    expect(plain.asrFn).toHaveBeenCalledTimes(1)
+
+    vi.resetModules()
+    const explicit = await boot('Portuguese')
+    await explicit.worker.onmessage?.(audio({ holdForPin: 4000 }))
+    expect(explicit.asrFn.mock.calls[0][1].language).toBe('portuguese')
+
+    vi.resetModules()
+    const pinned = await boot()
+    await pinned.worker.onmessage?.({ data: { type: 'pinLanguage', language: 'Spanish' } } as MessageEvent)
+    await pinned.worker.onmessage?.(audio({ holdForPin: 4000 }))
+    expect(pinned.asrFn.mock.calls[0][1].language).toBe('spanish')
+  })
+
+  it('a tentative pin steers every following window but a firm pin can still replace it', async () => {
+    const { worker, asrFn } = await boot()
+    await worker.onmessage?.({ data: { type: 'pinLanguage', language: 'French', tentative: true } } as MessageEvent)
+    for (let i = 0; i < 9; i++) await worker.onmessage?.(audio())
+    expect(asrFn.mock.calls.map((c) => c[1].language)).toEqual(Array(9).fill('french'))
+    await worker.onmessage?.({ data: { type: 'pinLanguage', language: 'Spanish' } } as MessageEvent)
+    await worker.onmessage?.(audio())
+    expect(asrFn.mock.calls.at(-1)?.[1].language).toBe('spanish')
+  })
+})

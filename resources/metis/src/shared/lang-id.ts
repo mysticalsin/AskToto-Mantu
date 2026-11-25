@@ -160,14 +160,16 @@ const STOPWORDS: Record<string, readonly string[]> = {
     'pour', 'ce', 'je', 'sur', 'avec', 'une', 'un', 'mais', 'oui', 'alors', 'donc', 'très', 'merci',
     'être', 'fait', 'ça'],
   Spanish: ['el', 'los', 'las', 'de', 'es', 'que', 'en', 'un', 'una', 'por', 'para', 'con', 'no', 'se',
-    'lo', 'pero', 'como', 'muy', 'esto', 'está', 'gracias', 'entonces', 'también', 'hay', 'sí'],
+    'lo', 'pero', 'como', 'muy', 'esto', 'está', 'gracias', 'entonces', 'también', 'hay', 'sí', 'la', 'y',
+    'del', 'al', 'más', 'ya', 'nos', 'su', 'todo', 'bien'],
   German: ['der', 'die', 'das', 'und', 'ist', 'nicht', 'ich', 'wir', 'ein', 'eine', 'mit', 'für', 'auf',
     'zu', 'haben', 'aber', 'ja', 'auch', 'den', 'dem', 'was', 'sie', 'wie'],
   Italian: ['il', 'lo', 'gli', 'di', 'che', 'per', 'con', 'non', 'una', 'sono', 'ma', 'come', 'anche',
     'però', 'allora', 'quindi', 'grazie', 'più', 'questo', 'della', 'nel', 'si'],
   Portuguese: ['os', 'as', 'de', 'do', 'da', 'dos', 'das', 'que', 'em', 'um', 'uma', 'para', 'com',
     'não', 'se', 'mas', 'isso', 'você', 'está', 'vamos', 'gente', 'então', 'já', 'obrigado', 'também',
-    'muito', 'pra', 'tem', 'foi'],
+    'muito', 'pra', 'tem', 'foi', 'na', 'nas', 'ao', 'aos', 'são', 'ela', 'ele', 'estão', 'minha', 'meu',
+    'ainda', 'depois', 'nós', 'no', 'nos', 'por', 'o', 'e'],
   Dutch: ['de', 'het', 'een', 'en', 'is', 'van', 'dat', 'niet', 'ik', 'we', 'met', 'voor', 'op', 'maar',
     'ook', 'ja', 'wat', 'zijn', 'aan', 'dus'],
   Polish: ['nie', 'to', 'się', 'jest', 'że', 'na', 'do', 'ale', 'jak', 'tak', 'czy', 'co', 'po',
@@ -188,7 +190,9 @@ const STOPWORDS: Record<string, readonly string[]> = {
   Norwegian: ['og', 'det', 'er', 'ikke', 'på', 'at', 'jeg', 'vi', 'for', 'har', 'med', 'til', 'som'],
   Croatian: ['i', 'je', 'se', 'da', 'na', 'ne', 'su', 'za', 'to', 'ali', 'sam', 'smo', 'kako'],
   Lithuanian: ['ir', 'yra', 'kad', 'tai', 'su', 'ne', 'kaip', 'bet', 'ar', 'mes', 'jūs'],
-  Catalan: ['el', 'la', 'els', 'les', 'que', 'amb', 'per', 'no', 'és', 'un', 'una', 'del', 'com'],
+  // Only words Spanish does not share ('el', 'la', 'que', 'no', 'un', 'una', 'del' are all Spanish too).
+  Catalan: ['els', 'les', 'amb', 'és', 'molt', 'però', 'també', 'això', 'aquest', 'aquesta', 'gràcies', 'doncs',
+    'dels', 'ho', 'mateix', 'tot'],
   Slovak: ['a', 'je', 'to', 'sa', 'na', 'že', 'som', 'ale', 'ako', 'pre', 'sme', 'nie'],
   Latvian: ['un', 'ir', 'ka', 'ar', 'nav', 'tas', 'bet', 'kā', 'mēs', 'jūs', 'šis'],
   Serbian: ['i', 'je', 'se', 'da', 'na', 'ne', 'su', 'za', 'to', 'ali', 'sam', 'smo'],
@@ -200,7 +204,8 @@ const STOPWORDS: Record<string, readonly string[]> = {
   Bosnian: ['i', 'je', 'se', 'da', 'na', 'ne', 'su', 'za', 'to', 'ali', 'sam'],
   Albanian: ['dhe', 'është', 'në', 'për', 'nuk', 'që', 'me', 'një', 'por', 'si'],
   Swahili: ['na', 'ya', 'wa', 'ni', 'kwa', 'si', 'lakini', 'hii', 'sisi', 'yake'],
-  Galician: ['e', 'o', 'a', 'de', 'que', 'en', 'non', 'por', 'unha', 'como', 'mais'],
+  // Only words Portuguese does not share ('e', 'o', 'a', 'de', 'que', 'por', 'como', 'mais' are all Portuguese too).
+  Galician: ['non', 'unha', 'unhas', 'moi', 'tamén', 'xa', 'entón', 'grazas', 'cando', 'nós', 'tes'],
   Afrikaans: ['en', 'die', 'is', 'van', 'nie', 'dit', 'met', 'vir', 'op', 'maar', 'ons'],
   Tagalog: ['ang', 'ng', 'sa', 'na', 'ay', 'mga', 'hindi', 'ko', 'kami', 'para'],
   Welsh: ['yn', 'y', 'a', 'i', 'o', 'yr', 'bod', 'mae', 'nid', 'ond', 'gyda'],
@@ -235,6 +240,11 @@ export interface DetectedLanguage {
   hits: number
 }
 
+export interface LangIdOptions {
+  /** Languages the user actually speaks. When non-empty, no other language is ever returned. */
+  candidates?: readonly string[]
+}
+
 export interface DetectedLanguages {
   /** Strict single winner — same as detectLanguage().lang. */
   primary: LanguageName | null
@@ -244,15 +254,35 @@ export interface DetectedLanguages {
   mixed: boolean
 }
 
+function candidateFilter(options?: LangIdOptions): ((lang: LanguageName) => boolean) | null {
+  const names = options?.candidates?.map((c) => c.trim().toLowerCase()).filter(Boolean)
+  if (!names?.length) return null
+  const allowed = new Set(names)
+  return (lang) => allowed.has(lang.toLowerCase())
+}
+
 function scoreStopwords(text: string): Map<LanguageName, number> {
   const tokens = text.toLowerCase().split(/[^\p{L}]+/u)
   const counts = new Map<LanguageName, number>()
   for (const tok of tokens) {
     const langs = WORD_INDEX.get(tok)
     if (!langs) continue
-    for (const lang of langs) counts.set(lang, (counts.get(lang) ?? 0) + 1)
+    // A one-letter function word ("a", "o", "i", "y") is shared by many languages and short enough to hit by
+    // chance, so it counts half: it can support a verdict but never decide a tie on its own.
+    const weight = tok.length === 1 ? 0.5 : 1
+    for (const lang of langs) counts.set(lang, (counts.get(lang) ?? 0) + weight)
   }
   return counts
+}
+
+/** Languages with at least one function word that belongs to no other language: real evidence of presence. */
+function exclusiveLanguages(text: string): Set<LanguageName> {
+  const out = new Set<LanguageName>()
+  for (const tok of text.toLowerCase().split(/[^\p{L}]+/u)) {
+    const langs = WORD_INDEX.get(tok)
+    if (langs?.length === 1) out.add(langs[0])
+  }
+  return out
 }
 
 function rankedStopwords(counts: Map<LanguageName, number>): Array<{ lang: LanguageName; hits: number }> {
@@ -272,8 +302,8 @@ function scriptHits(text: string, letters: number): Array<{ lang: LanguageName; 
   return out.sort((a, b) => b.ratio - a.ratio)
 }
 
-export function detectLanguage(text: string): DetectedLanguage {
-  const all = detectLanguages(text)
+export function detectLanguage(text: string, options?: LangIdOptions): DetectedLanguage {
+  const all = detectLanguages(text, options)
   if (!all.primary) return { lang: null, hits: 0 }
   return { lang: all.primary, hits: all.mixed ? 0 : 1 }
 }
@@ -283,12 +313,13 @@ export function detectLanguage(text: string): DetectedLanguage {
  * with two (or more) langs — the live pin uses that as strong evidence of the *new* language
  * without waiting for a second monoglot window.
  */
-export function detectLanguages(text: string): DetectedLanguages {
+export function detectLanguages(text: string, options?: LangIdOptions): DetectedLanguages {
   const letters = text.match(/\p{L}/gu)
   if (!letters || letters.length < 4) return { primary: null, langs: [], mixed: false }
 
-  const scripts = scriptHits(text, letters.length)
-  const ranked = rankedStopwords(scoreStopwords(text))
+  const keep = candidateFilter(options)
+  const scripts = scriptHits(text, letters.length).filter((s) => !keep || keep(s.lang))
+  const ranked = rankedStopwords(scoreStopwords(text)).filter((r) => !keep || keep(r.lang))
 
   const langs: LanguageName[] = []
   const seen = new Set<LanguageName>()
@@ -306,7 +337,12 @@ export function detectLanguages(text: string): DetectedLanguages {
     if (s.lang === 'Chinese' && hasJapanese) continue
     add(s.lang)
   }
-  for (const row of ranked) add(row.lang)
+  // A runner-up that only scores on words it shares with the winner (que, de, para) is shared vocabulary, not
+  // a second language, so it does not make the window "mixed".
+  const exclusive = exclusiveLanguages(text)
+  ranked.forEach((row, i) => {
+    if (i === 0 || exclusive.has(row.lang)) add(row.lang)
+  })
   // Weaker script presence still counts toward mixed when paired with Latin stopwords.
   // Japanese mixes kanji + kana — Han hits are not a second language.
   for (const s of scripts) {

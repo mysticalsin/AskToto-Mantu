@@ -228,7 +228,9 @@ describe('shouldProbeLanguageWindow — auto-language probe cadence (MQA-012)', 
   })
 
   it('is the cadence pump() actually uses', () => {
-    expect(listenSrc).toMatch(/shouldProbeLanguageWindow\(probeWindowCountRef\.current, probePinnedRef\.current\)/)
+    expect(listenSrc).toMatch(
+      /shouldProbeLanguageWindow\(probeWindowCountRef\.current, probePinnedRef\.current, !!probeSwitchRunRef\.current\)/
+    )
   })
 })
 
@@ -538,18 +540,20 @@ describe('advanceLanguageProbe — live first-pin needs SWITCH_AFTER (MQA-235)',
     expect(second).toEqual({ pinnedLang: 'French', switchRun: null, shouldPin: true })
   })
 
-  it('restarts the run when a different language appears before confirmation', () => {
-    const next = advanceLanguageProbe({
+  it('keeps the run through one different language and restarts it when a second, different one follows', () => {
+    const stray = advanceLanguageProbe({
       detected: 'Spanish',
       pinnedLang: null,
       switchRun: { lang: 'English', count: 1 },
       switchAfter: 2
     })
-    expect(next).toEqual({
+    expect(stray).toEqual({
       pinnedLang: null,
-      switchRun: { lang: 'Spanish', count: 1 },
+      switchRun: { lang: 'English', count: 1, stray: 1, strayLang: 'Spanish' },
       shouldPin: false
     })
+    const next = advanceLanguageProbe({ detected: 'French', pinnedLang: null, switchRun: stray.switchRun, switchAfter: 2 })
+    expect(next).toEqual({ pinnedLang: null, switchRun: { lang: 'French', count: 1 }, shouldPin: false })
   })
 
   it('clears a pending switch run when the current pin is re-confirmed', () => {

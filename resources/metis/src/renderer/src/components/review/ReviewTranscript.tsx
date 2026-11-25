@@ -6,6 +6,7 @@ import { speechRouteDivider, type SpeechRoute } from '@shared/speech-route'
 import { liveSpeechRoute } from '../../lib/speech-route-live'
 import { MeetingRecordPanel } from '../MeetingRecordPanel'
 import { TextButton } from '../ui'
+import { transcriptDisplayText } from '@shared/inverse-text-normalisation'
 import { clock, clockMinutes, speakerConfirmationBadge, speakerDisplay } from './review-format'
 
 /** The Review screen's transcript disclosure: a one-click "Show Transcript" button while collapsed,
@@ -139,7 +140,7 @@ export function TranscriptDisclosure({
                       </span>
                     ) : null}
                   </span>
-                  <span className="min-w-0 flex-1 break-words text-[color:var(--color-ink)]">{l.text}</span>
+                  <span className="min-w-0 flex-1 break-words text-[color:var(--color-ink)]">{transcriptDisplayText(l)}</span>
                 </div>
               </Fragment>
             ))}
