@@ -389,6 +389,7 @@ export function OnboardingDemoScene({
             {!frame.meetingEnded ? (
               <div ref={wrapRef} className="relative w-full max-w-[880px]">
                 <Bar
+                  readOnlyInput
                   value=""
                   onChange={() => {}}
                   onSubmit={() => {}}

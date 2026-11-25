@@ -19,6 +19,17 @@ describe('Answer capture recovery', () => {
   })
 })
 
+describe('Answer instant answers are never credited to a provider', () => {
+  it('labels a local instant answer "Instant answer", not "Answered by <provider>"', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="4" streaming={false} error={null} provider="claude-cli" instant />
+    )
+    expect(html).toContain('Instant answer')
+    expect(html).not.toContain('Answered by')
+    expect(html).not.toContain('Claude Code')
+  })
+})
+
 describe('Answer provider attribution', () => {
   // MQA-053: a successful failover must not be silent. state.ts keeps the previous answer on screen while
   // the next request streams, so from the second ask of a session the "thinking" branch never renders —
@@ -254,5 +265,29 @@ describe('Answer error card (P5)', () => {
     expect(html.indexOf('Copy')).toBeLessThan(html.indexOf('data-answer-error'))
     // The footer under the partial answer does not repeat the card's one action.
     expect(html.slice(0, html.indexOf('data-answer-error'))).not.toContain('Retry')
+  })
+})
+
+describe('Answer thinking and failures are not answer content', () => {
+  it('while waiting for the first token of a new ask, the previous answer is not shown as if it were the answer', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="The previous answer." streaming={true} error={null} awaitingFirst />
+    )
+    expect(html).toContain('Thinking')
+    expect(html).not.toContain('The previous answer.')
+  })
+
+  it('a provider limit failure is a quiet status line, not a red alert inside the bubble', () => {
+    const html = renderToStaticMarkup(
+      <Answer
+        text=""
+        streaming={false}
+        error="Codex is at its cap (resets ~2:00 PM): wait until then, or sign in for company AI in Settings → AI."
+      />
+    )
+    expect(html).toContain('data-answer-status')
+    expect(html).toContain('role="status"')
+    expect(html).not.toContain('role="alert"')
+    expect(html).not.toContain('Answered by')
   })
 })

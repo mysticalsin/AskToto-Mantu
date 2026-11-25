@@ -377,3 +377,22 @@ describe('Bar eye hide-from-share is opt-in (t1171u)', () => {
     expect(html).toContain('aw-hidden-rainbow')
   })
 })
+
+describe('Bar read-only input (onboarding demo)', () => {
+  it('is truly read-only with aria-readonly when readOnlyInput is set', () => {
+    const html = renderToStaticMarkup(<Bar {...props({ readOnlyInput: true })} />)
+    const input = /<input[^>]*aria-label="Ask Métis anything"[^>]*>/.exec(html)?.[0] ?? ''
+    expect(input).toMatch(/readonly=""/i)
+    expect(input).toContain('aria-readonly="true"')
+  })
+  it('stays editable by default', () => {
+    const html = renderToStaticMarkup(<Bar {...props()} />)
+    const input = /<input[^>]*aria-label="Ask Métis anything"[^>]*>/.exec(html)?.[0] ?? ''
+    expect(input).not.toMatch(/readonly/i)
+    expect(input).not.toContain('aria-readonly')
+  })
+  it('the onboarding demo sets it', () => {
+    const demo = readFileSync(join(__dirname, 'OnboardingDemoScene.tsx'), 'utf8')
+    expect(demo).toMatch(/readOnlyInput/)
+  })
+})

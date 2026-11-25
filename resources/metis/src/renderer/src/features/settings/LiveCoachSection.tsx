@@ -21,7 +21,7 @@ export function LiveCoachSection({
   settings: PublicSettings
   patch(p: Partial<PublicSettings>): void
   orgCoachingOff: boolean
-  /** Turning the coach on asks first: while true the gate shows, the switch reads on, and nothing runs. */
+  /** Turning the coach on asks first: while true the gate shows, the switch stays off, and nothing runs. */
   asking?: boolean
   onAsk?(): void
   onAnswer?(accepted: boolean): void
@@ -36,11 +36,10 @@ export function LiveCoachSection({
       )}
       <ToggleRow
         label={copy.toggle}
-        on={settings.liveCoach || asking}
+        on={settings.liveCoach}
         onChange={(on) => {
+          // Stays off while the consent question is open: it turns on only when Accept saves it.
           if (on && onAsk) onAsk()
-          // Off while the gate is up closes it (the switch reads on while asking) and saves nothing.
-          else if (!on && asking && onAnswer) onAnswer(false)
           else patch({ liveCoach: on })
         }}
         disabled={orgCoachingOff || settings.managedKeys.includes('liveCoach')}

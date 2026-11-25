@@ -886,11 +886,10 @@ export const StreamMetaSchema = z.object({
   provider: ProviderIdSchema,
   tier: z.enum(['base', 'think', 'deep']),
   /** Whether THIS answer is really grounded in the user's screen. Sent only where main is the authority:
-   *  a screen fast-path ask (wantsScreenContext) carries an INTENT flag, never the description itself, so
-   *  only main knows whether its on-device cache still had one at send time — and Retry/"Go deeper" replay
-   *  that flag long after it expired. Absent = main has no verdict (plain text and vision asks), and the
-   *  renderer keeps the value it set at run() time. */
-  usedScreen: z.boolean().optional()
+   *  a screen fast-path ask (wantsScreenContext) carries an INTENT flag, never the description itself, so only main knows whether its on-device cache still had one at send time, and Retry/"Go deeper" replay
+   *  that flag long after it expired. Absent = main has no verdict (plain text and vision asks), and the renderer keeps the value it set at run() time. */
+  usedScreen: z.boolean().optional(),
+  instant: z.boolean().optional() // computed on this device: no provider answered
 })
 export type StreamMeta = z.infer<typeof StreamMetaSchema>
 

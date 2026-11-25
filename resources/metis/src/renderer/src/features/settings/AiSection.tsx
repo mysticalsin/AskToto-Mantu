@@ -44,6 +44,7 @@ import { CustomEndpointField } from './CustomEndpointField'
 import { DustSetup } from './DustSetup'
 import { PROFILE_CREDENTIAL_STORE, apiKeyStorageNote, isProfileUnlockError } from './credential-store'
 import { prettyModel, providerLimitLabel } from './ai-section-labels'
+import { limitRowFor, ProviderLimitLine } from './ProviderLimitLine'
 import { pickReadyProvider } from './provider-readiness'
 import { AskSourceNote } from './AskSourceNote'
 
@@ -1315,15 +1316,10 @@ function CliIntegration({
   const provider = settings.provider
   const cliConnected = settings.cliConnected ?? {}
   const locked = settings.managedKeys.includes('provider')
-  // Latest `settings.provider`, readable from inside runInstall/connect's async continuations — mirrors
-  // AiSection's providerRef guard. Captures the provider when an install/connect starts, then compares
-  // once the awaited call resolves, so a completed CLI install/connect can't silently revert an
-  // in-panel provider switch the user made on the AiSection grid while it was running.
+  // Latest `settings.provider`, readable from runInstall/connect's async continuations (mirrors AiSection's providerRef guard): compared once the awaited call resolves, so a completed CLI install/connect can't revert a provider switch made meanwhile.
   const providerRef = useRef(provider)
   providerRef.current = provider
-  // Independent of `locked`: an org can restrict the data-residency allowlist (settings.allowedProviders)
-  // without also locking the 'provider' managed key. Gate the CLI quick-select cards the same way the
-  // provider tiles are gated, so a disallowed provider can't be activated from here either.
+  // Independent of `locked`: an org can restrict settings.allowedProviders without locking the 'provider' managed key. Gate the CLI quick-select cards like the provider tiles, so a disallowed provider can't be activated from here.
   const orgAllowed = settings.allowedProviders
   const isAllowed = (id: ProviderId): boolean => !orgAllowed || orgAllowed.includes(id)
 
@@ -1403,6 +1399,7 @@ function CliIntegration({
     const st = getState(id)
     const isActive = provider === id
     const isConnected = !!cliConnected[id]
+    const limitRow = limitRowFor(settings.unhealthyProviders, id)
     const chip = cliSetupChip({
       binaryPresent: !!st.binaryPresent || (st.phase === 'idle' && isConnected),
       testOk: !!st.testOk || (st.phase === 'done' && isConnected) || (st.phase === 'idle' && isConnected),
@@ -1443,7 +1440,7 @@ function CliIntegration({
           </div>
           {isActive ? (
             <span className={activePill}>
-              <CircleCheck size={12} /> Active
+              <CircleCheck size={12} /> {limitRow ? 'Limit reached' : 'Active'}
             </span>
           ) : locked ? (
             <span className={managedChipCls}>Managed by your organization</span>
@@ -1470,7 +1467,10 @@ function CliIntegration({
           </span>
         )}
 
-        {/* Confirm step */}
+        <ProviderLimitLine
+          row={limitRow}
+          onCheckAgain={() => window.toto.cliTest(id).then(() => window.toto.cliVerifySessions())}
+        />
         {st.phase === 'confirming' && (
           <div className="flex flex-col gap-2 rounded-[8px] border border-[var(--cl-border)] bg-white/[0.04] p-2.5">
             <span className="text-[11px] leading-snug text-[color:var(--cl-foreground)]">{confirmMsg}</span>
@@ -1485,7 +1485,6 @@ function CliIntegration({
           </div>
         )}
 
-        {/* Installing — live progress */}
         {st.phase === 'installing' && (
           <div className="flex items-center gap-2 text-[11px] text-[color:var(--cl-muted-foreground)]">
             <InlineOrb kind="loading" />
@@ -1508,7 +1507,6 @@ function CliIntegration({
           </div>
         )}
 
-        {/* Connecting spinner */}
         {st.phase === 'connecting' && <AgentStatus kind="connecting" size="inline" caption />}
 
         {st.phase === 'done' && doneLine && (
