@@ -1,4 +1,5 @@
-import { isValidElement, cloneElement, useEffect, useRef, type ReactElement } from 'react'
+import { isValidElement, cloneElement, useEffect, useMemo, useRef, type ReactElement } from 'react'
+import { prepareAnswerMarkdown } from '@shared/answer-markdown'
 import { Streamdown } from 'streamdown'
 import { CodeBlock, warmHighlighter } from './CodeBlock'
 import { safeHref } from '@shared/safe-url'
@@ -47,10 +48,11 @@ export function Markdown({ children }: { children: string }): JSX.Element {
     warmed.current = true
     warmHighlighter()
   }, [children])
+  const prepared = useMemo(() => prepareAnswerMarkdown(children), [children])
   return (
     <div className="md">
       <Streamdown components={components} shikiTheme={['catppuccin-mocha', 'catppuccin-mocha']}>
-        {children}
+        {prepared}
       </Streamdown>
     </div>
   )

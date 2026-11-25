@@ -122,7 +122,7 @@ import { toggleScreenShareVisibility } from './lib/screen-share-visibility'
 import { hiddenFromScreenShare } from '@shared/screen-share-visibility'
 import { resolveReviewRecap } from './lib/review-recap'
 import { engineFallbackPatch, useWebgpuFallbackNote } from './lib/asr-fallback-notes'
-import { useEscapeKeyListener, useSettingsShortcut, useSettingsWindowMode } from './lib/overlay-window-effects'
+import { setPinned, useEscapeKeyListener, useSettingsShortcut, useSettingsWindowMode } from './lib/overlay-window-effects'
 import { useUpdateReadySubscription, type UpdateReadyState } from './lib/update-ready'
 import { DEFAULT_SHORTCUTS, ASK_MEMORY_IDLE_MS } from '@shared/ipc'
 import { signInWallRequired } from '@shared/sso-onboarding'
@@ -195,6 +195,7 @@ type View = RendererView
 
 /** A renderer can be retired while an auto-hide callback is already queued. Parking is best effort. */
 function parkOverlayAfterHide(force = false): void {
+  if (force) setPinned(false, false) // main drops the pin on a forced park
   void window.toto.parkAfterHide(force).catch(() => {})
 }
 
@@ -2877,9 +2878,8 @@ export function App(): JSX.Element {
       // Only the COLLAPSE direction (open → closed) can hide an in-progress recap edit — expanding back is
       // always safe, so only gate when we're currently expanded.
       if (!collapsed && !(await confirmReviewNavigation())) return
-      // Chevron Collapse with Settings open must leave Settings the same way Done/X do.
-      // setView is startTransition; use setViewRaw so overlayShowsSettingsSheet clears this frame
-      // and windowMode(bar) hugs immediately — otherwise the gray settings slab stays under the Bar.
+      // Chevron Collapse with Settings open leaves Settings like Done/X: setViewRaw clears the sheet this frame and
+      // windowMode(bar) hugs at once, so no gray settings slab stays under the Bar.
       // Collapsing plays the open surface's exit first, like every other close (lib/surface-exit.ts).
       if (!collapsed && view === 'settings') {
         return afterSurfaceExit(() => {

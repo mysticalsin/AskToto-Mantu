@@ -271,8 +271,8 @@ export const IPC = {
   rightEdgeSurface: 'right-edge:surface',
   // Renderer finished the hide spring (or 400ms fallback) — now park the rest rect.
   overlayParkAfterHide: 'overlay:parkAfterHide',
-  // Renderer ErrorBoundary catch, window error or unhandled rejection → persisted crash-*.log, same sink as
-  // onFatal's main-process crashes. Not render-process-gone (the renderer dies): a JS error it survives.
+  overlayPin: 'overlay:pin',
+  // Renderer ErrorBoundary catch, window error or unhandled rejection: persisted crash-*.log, like main's onFatal.
   rendererCrash: 'renderer:crash',
   hotkey: 'hotkey',
   metisCommandState: 'metis-command:state',
@@ -981,19 +981,17 @@ export const BaseSettingsSchema = z.object({
   // Routing policy: 'auto' = Haiku basic / Sonnet heavier / Opus coding+deep; 'always' = always Opus; 'never' = always Haiku.
   thinkingMode: z.enum(['auto', 'always', 'never']).default('auto'),
   // Carry recent Q&A of the CURRENT conversation into the next typed/screen question OUTSIDE a live meeting,
-  // so a follow-up ("make it shorter") has the turn it refers to. On by default; it expires after 10 idle minutes
-  // and New chat, a mode switch or a new meeting clears it. Turn it off and each question answers on its own
-  // (main enforces that at the ask choke point AND resets the server-side Dust conversation in the same breath,
-  // see IPC.askStart in main/index.ts). Mid-meeting continuity (Copilot, fact-check during Listen) is unaffected.
+  // so a follow-up ("make it shorter") has the turn it refers to. On by default; expires after 10 idle minutes and
+  // New chat, a mode switch or a new meeting clears it. Off: each question answers alone (main enforces this at the
+  // ask choke point and resets the Dust conversation too). Mid-meeting continuity is unaffected.
   askFollowUpMemory: z.boolean().default(true),
-  // Keep the Ask chats and the half-typed composer text on this computer, so they come back after a restart. Off by
-  // default: follow-up context above lives in memory only (gone after 10 idle minutes, New chat or quitting). Turning
-  // it on is the person's choice, in Settings > Privacy; nothing is written to disk while it is off.
+  // Keep Ask chats and composer text on this computer across restarts (Settings > Privacy). Off: memory only.
   askSaveConversations: z.boolean().default(false),
-  // Ask answer register (JuliusBrussee/caveman, locked like humanizer). Default full. Persists in the
-  // existing settings store until "stop caveman" / "normal mode" / `/caveman off`. Live suggest, recap,
-  // summary, and fact-check skip it. Not an Operator skill pack.
+  // Ask answer register, locked like the humanizer; lasts until "stop caveman" / "normal mode". Typed Ask only.
   askCaveman: z.enum(['off', 'lite', 'full', 'ultra', 'wenyan-lite', 'wenyan-full', 'wenyan-ultra']).default('full'),
+  // "Your coding level" (Settings > AI) and "Always keep answers open" (Modes & Display).
+  codingLevel: z.enum(['beginner', 'intermediate', 'expert']).default('intermediate'),
+  keepAnswersOpen: z.boolean().default(false),
   // Dust provider config (workspace id + region base; the agent sId lives in providerModels.dust)
   dustWorkspaceId: z.string().default(''),
   dustBaseUrl: z
@@ -1594,6 +1592,8 @@ export const DEFAULT_SETTINGS: Settings = {
   askFollowUpMemory: true,
   askSaveConversations: false,
   askCaveman: 'full',
+  codingLevel: 'intermediate',
+  keepAnswersOpen: false,
   customBaseUrl: '',
   cloudflareBaseUrl: METIS_WORKER_URL,
   dustWorkspaceId: '',
@@ -1615,7 +1615,7 @@ export const DEFAULT_SETTINGS: Settings = {
   systemPrompt:
     'You are Métis, a fast, sharp desktop assistant living in an always-on overlay. ' +
     'Answer concisely and directly in clean markdown. Lead with the answer. Use code blocks ' +
-    'with language tags, KaTeX for math ($...$), and tables when they help. No filler.',
+    'with language tags, plain-text math (no LaTeX), and tables when they help. No filler.',
   modePrompts: {},
   contextDocs: {},
   customModes: [],

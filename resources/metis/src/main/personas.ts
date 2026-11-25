@@ -10,6 +10,7 @@ import {
   retargetForTypedAsk
 } from '@shared/prompts'
 import { ANSWER_FIRST_RAIL } from '@shared/answer-first'
+import { codingLevelLine } from '@shared/coding-level'
 import { lockedSkillsAppendix } from './mode-skills'
 
 function profileBlock(p: Profile): string {
@@ -147,7 +148,8 @@ export function buildSystemParts(
   outputLanguage?: string,
   summaryLanguage?: string,
   systemPrompt?: string,
-  askCaveman?: AskCavemanLevel
+  askCaveman?: AskCavemanLevel,
+  codingLevel?: string
 ): SystemParts {
   const untrusted = req.mode === 'suggest' || req.mode === 'summary' || req.mode === 'recap' || req.mode === 'vision'
   const guard = untrusted ? INJECTION_GUARD : ''
@@ -205,7 +207,8 @@ export function buildSystemParts(
   const locked = req.kind === 'factcheck' ? '' : lockedSkillsAppendix(mode, { caveman: cavemanLevel })
   return {
     cachedPrefix: lead + prefix + prompt + locked + profileTail + ctx + rail + answerFirst + lang,
-    volatile: '',
+    // The coding level can follow the question, so it rides outside the cached prefix.
+    volatile: typedAsk ? `\n\n${codingLevelLine(codingLevel, req.prompt)}` : '',
     mode
   }
 }
@@ -223,7 +226,8 @@ export function buildSystem(
   outputLanguage?: string,
   summaryLanguage?: string,
   systemPrompt?: string,
-  askCaveman?: AskCavemanLevel
+  askCaveman?: AskCavemanLevel,
+  codingLevel?: string
 ): string {
   const parts = buildSystemParts(
     req,
@@ -234,7 +238,8 @@ export function buildSystem(
     outputLanguage,
     summaryLanguage,
     systemPrompt,
-    askCaveman
+    askCaveman,
+    codingLevel
   )
   return parts.cachedPrefix + parts.volatile
 }

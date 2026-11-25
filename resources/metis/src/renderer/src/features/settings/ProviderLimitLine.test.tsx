@@ -40,9 +40,9 @@ describe('Check again on a parked card', () => {
     expect(renderToStaticMarkup(<ProviderLimitLine row={row} onCheckAgain={async () => {}} />)).toContain('Check again')
     expect(renderToStaticMarkup(<ProviderLimitLine row={row} />)).not.toContain('Check again')
   })
-  it('AiSection wires it to the zero-token session check, and the Active pill follows the limit', () => {
+  it('AiSection wires it to the zero-token session check, and the Ready pill follows the limit', () => {
     const src = readFileSync(join(__dirname, 'AiSection.tsx'), 'utf8')
     expect(src).toMatch(/onCheckAgain=\{\(\) => window\.toto\.cliTest\(id\)/)
-    expect(src).toMatch(/limitRow \? 'Limit reached' : 'Active'/)
+    expect(src).toMatch(/limitRow \? 'Limit reached' : 'Ready'/)
   })
 })
