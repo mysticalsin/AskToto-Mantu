@@ -20,6 +20,7 @@ import { OnDeviceSpeechSettings } from './OnDeviceSpeechSettings'
 import { CloudSpeechSection } from './CloudSpeechSection'
 import { MicLevelMeter } from './MicLevelMeter'
 import { VoiceActionsSection } from './VoiceActionsSection'
+import { DictationSection } from './DictationSection'
 import { LiveTranslationRow } from './LiveTranslationRow'
 import { VocabCorrectionsTextarea, VocabSuggestions } from './AudioVocab'
 import { SpokenRepliesSection } from './SpokenRepliesSection'
@@ -346,6 +347,7 @@ export function AudioTab({
         </div>
       )}
       <VoiceActionsSection settings={settings} patch={patch} />
+      <DictationSection settings={settings} patch={patch} />
       <SpokenRepliesSection settings={settings} patch={patch} />
       <ProactiveControlsSection settings={settings} patch={patch} />
       <Section title="Listen to" desc="Whose audio Métis transcribes during a meeting." icon={Mic}>

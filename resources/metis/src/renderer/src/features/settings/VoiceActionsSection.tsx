@@ -30,6 +30,7 @@ export const VOICE_ACTIONS_COPY = {
   cloudOnly: 'Your organization requires cloud speech. Voice actions use on-device speech.',
   stopped: 'The voice shortcut stopped working. Restart Métis.',
   unavailable: "Hold to talk isn't available on this computer yet.",
+  paused: 'The shortcut is paused until you sign in to Métis or unlock your screen.',
   latchLabel: 'Double press to keep listening',
   latchDesc: 'Press the shortcut twice quickly to listen hands-free, then press it once to stop.',
   wakeLabel: 'Listen for “Hey Métis”',
@@ -177,6 +178,9 @@ export function VoiceActionsSection({
             Restart
           </button>
         </Notice>
+      )}
+      {on && snapshot?.shortcut === 'paused' && (
+        <Notice icon={<Info size={12} aria-hidden />}>{VOICE_ACTIONS_COPY.paused}</Notice>
       )}
       {on && snapshot?.shortcut === 'unavailable' && (
         <Notice icon={<Info size={12} aria-hidden />}>{VOICE_ACTIONS_COPY.unavailable}</Notice>
