@@ -18,6 +18,13 @@ const RETRY_MIN_SAMPLES = SAMPLE_RATE * 0.3
 const RETRY_PAD_SAMPLES = Math.round(SAMPLE_RATE * 0.6)
 /** Silence appended to every window so the last word has trailing context. Head padding measured worse. */
 const TAIL_PAD_SAMPLES = Math.round(SAMPLE_RATE * 0.5)
+/**
+ * Some windows that start mid-word decode to nothing even with padding (about 4% of live windows on read speech),
+ * and removing the first 0.1 to 0.4 s brings the words back. Only a window this long that is audible and empty
+ * is retried this way; a short one is more likely real silence or a stray syllable.
+ */
+const HEAD_TRIM_MIN_SAMPLES = Math.round(SAMPLE_RATE * 2.5)
+const HEAD_TRIMS_SEC = [0.1, 0.2, 0.3, 0.4]
 
 /** Decode threads: three quarters of the cores, at least 1 and at most 4, so capture and UI keep headroom. */
 export function parakeetThreadCount(cpuCount: number = cpus().length): number {
@@ -150,6 +157,15 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
         const padded = new Float32Array(samples.length + RETRY_PAD_SAMPLES)
         padded.set(samples)
         text = await decode(padded)
+      }
+      if (text === '' && level >= AUDIBLE_RMS && samples.length >= HEAD_TRIM_MIN_SAMPLES) {
+        for (const seconds of HEAD_TRIMS_SEC) {
+          const trimmed = samples.subarray(Math.round(SAMPLE_RATE * seconds))
+          const padded = new Float32Array(trimmed.length + TAIL_PAD_SAMPLES)
+          padded.set(trimmed)
+          text = await decode(padded)
+          if (text !== '') break
+        }
       }
       if (isFaintAudioHallucination(text, level)) text = ''
       port.postMessage({ type: 'result', id: request.id, text })
