@@ -80,7 +80,7 @@ export const LIVE_COACH_COPY = {
     notConnected: 'Not connected yet',
     noReadTool: 'Connected, but it has no read-only search the coach can use',
     actionOnly: 'The coach may suggest adding a task here. You confirm each one.',
-    none: 'No other connections yet. Connect one in Settings, Connections, then switch it on here.',
+    none: 'No other connections yet. Connect one in Settings, under Brain, then switch it on here.',
     loading: 'Loading connections.'
   },
   buttons: { done: 'Used it', notUseful: 'Skip' },

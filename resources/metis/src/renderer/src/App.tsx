@@ -64,15 +64,9 @@ import {
   type RightEdgeDismissalLockState
 } from './lib/right-edge-dismissal-lock'
 import {
-  overlayAllowsMinimize,
-  overlayHoverForced,
-  overlayHoverIdle,
-  overlayRestsHidden,
-  overlayShowsBarOrb,
-  overlayShowsSettingsSheet,
-  overlayUsesHover,
-  parseOverlayLayout,
-  shouldForceParkOnBecameIdle
+  overlayAllowsMinimize, overlayHoverForced, overlayHoverIdle, overlayRestsHidden, overlayShowsBarOrb,
+  overlayShowsSettingsSheet, overlayUsesHover, parseOverlayLayout, shouldForceParkOnBecameIdle,
+  shouldRevealParkedOnLeftIdle
 } from '@shared/overlay-chrome'
 import { resolveOverlayPresentation } from '@shared/overlay-presentation'
 import type { RightEdgeSurface, RightEdgeSurfaceState } from '@shared/right-edge-state'
@@ -799,6 +793,8 @@ export function App(): JSX.Element {
   useLayoutEffect(() => {
     // in the reveal's own commit: the first painted frame is the in-spring at opacity 0
     if (!overlayIdle) {
+      const parked = { wasIdle: springIdleRef.current, usesHover: overlayUsesHover(overlayLayout), surfaceRevealed: overlaySurfaceRevealed }
+      if (shouldRevealParkedOnLeftIdle(parked)) void window.toto.revealWidth()
       setOverlaySpring('rest')
       springIdleRef.current = false
       wasRevealedRef.current = overlaySurfaceRevealed
@@ -2895,8 +2891,9 @@ export function App(): JSX.Element {
       }
       if (!collapsed) return afterSurfaceExit(() => setCollapsed(true))
       setCollapsed(false)
+      if (autoHideSetting) revealOverlay() // Expand on a parked Hide/Island window opens it, never resizes the hairline
     })()
-  }, [collapsed, view, confirmReviewNavigation, afterSurfaceExit])
+  }, [collapsed, view, confirmReviewNavigation, afterSurfaceExit, autoHideSetting, revealOverlay])
 
   // recapGen.run()'s own state update lands via React's startTransition (state.ts run()), so for one
   // render it's possible for recapGenTarget to already point at a NEW file while recapGen.answer still

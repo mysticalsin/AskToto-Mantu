@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useState, type DragEvent } from 'react'
 import type { ImportAssetsProgress, ImportJobView, ImportAudioPickResult } from '@shared/ipc'
-import { isImportDropFile, pickedFiles, skippedImportMessage, unstartedImportMessage } from './import-queue'
+import {
+  PICKER_CANCELLED_NOTICE,
+  PICKER_OPEN_NOTICE,
+  isImportDropFile,
+  pickedFiles,
+  skippedImportMessage,
+  unstartedImportMessage
+} from './import-queue'
 
 const SUMMARY_ONLY_IMPORT_NOTICE =
   'Recording import currently requires retaining a full transcript. Your organization’s summary-only policy prevents import. Your original recording is unchanged.'
@@ -12,6 +19,7 @@ export function useImportQueue(refreshList: () => void) {
   const [inventoryOverflow, setInventoryOverflow] = useState(false)
   const [policyHoldOverflow, setPolicyHoldOverflow] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
   const [assets, setAssets] = useState<ImportAssetsProgress | null>(null)
   const [dragOver, setDragOver] = useState(false)
 
@@ -99,14 +107,20 @@ export function useImportQueue(refreshList: () => void) {
       setError(SUMMARY_ONLY_IMPORT_NOTICE)
       return
     }
+    setNotice(PICKER_OPEN_NOTICE)
     let picked: ImportAudioPickResult
     try {
       picked = await window.toto.importAudioPick()
     } catch (caught) {
+      setNotice(null)
       setError(caught instanceof Error ? caught.message : 'Could not open the file picker.')
       return
     }
-    if (picked.cancelled) return
+    if (picked.cancelled) {
+      setNotice(PICKER_CANCELLED_NOTICE)
+      return
+    }
+    setNotice(null)
     await startPickedImports(picked)
   }, [policyBlocked, startPickedImports])
 
@@ -179,6 +193,7 @@ export function useImportQueue(refreshList: () => void) {
     inventoryOverflow,
     policyHoldOverflow,
     error,
+    notice,
     assets,
     dragOver,
     importAudio,
