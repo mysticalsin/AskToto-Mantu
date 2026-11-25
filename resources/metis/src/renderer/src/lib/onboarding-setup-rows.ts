@@ -146,3 +146,20 @@ export function summarizeSetupRows(rows: SetupRow[]): SetupScanSummary {
   const allReady = scanDone && rows.every((r) => r.state === 'ready' || r.state === 'skipped')
   return { scanDone, allReady }
 }
+
+/**
+ * The Métis AI row must resolve, never spin. Settings can still be loading when the scan reaches this row, so it waits a
+ * short, bounded time for them and then says plainly that AI is not available yet instead of staying on "checking".
+ */
+export const AI_ROW_WAIT_MS = 2_000
+export async function settleAiRowStatus<S>(
+  read: () => S | null | undefined,
+  status: (s: S | null | undefined) => { state: SetupRowState; detail: string },
+  wait: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
+  maxMs = AI_ROW_WAIT_MS
+): Promise<{ state: SetupRowState; detail: string }> {
+  const step = 150
+  for (let waited = 0; read() == null && waited < maxMs; waited += step) await wait(step)
+  const settled = status(read())
+  return settled.state === 'checking' ? { state: 'action', detail: 'not available yet: settings did not load' } : settled
+}

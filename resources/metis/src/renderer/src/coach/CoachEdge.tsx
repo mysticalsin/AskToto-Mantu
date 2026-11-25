@@ -8,6 +8,7 @@ import {
   type CoachEdgeAction,
   type CoachEdgeView
 } from '@shared/coach-edge'
+import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import { LiveCoachMount } from '../components/live-coach/LiveCoachMount'
 import type { CoachBriefApi } from '../lib/live-coach/use-coach-brief'
 import type { LiveCoachApi } from '../lib/live-coach/use-live-coach'
@@ -95,6 +96,12 @@ export function CoachEdgeSurface({
     >
       {open ? (
         <div className="coach-edge__panel">
+          {/* The panel is never blank: while no call is live, or the coach has nothing to show, it says it is waiting. */}
+          {!view.consentNeeded && (!view.listening || view.state.status === 'off') && (
+            <p data-coach-waiting className="coach-edge__waiting">
+              {LIVE_COACH_COPY.edgeWaiting}
+            </p>
+          )}
           <LiveCoachMount
             coach={coach}
             brief={brief}

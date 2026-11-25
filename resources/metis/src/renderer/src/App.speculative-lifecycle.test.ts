@@ -330,6 +330,10 @@ function makeHarness() {
       authorizeSettingsStart: vi.fn(() => true)
     },
     listenOperatorGateNotice: vi.fn(() => null),
+    listenGate: vi.fn(() => null),
+    auth: { status: null },
+    captureGate: vi.fn(() => null),
+    noticeIfBlocked: (s: string | null, n: (x: string) => void) => (s === null ? false : (n(s), true)),
     nextMeetingStart: (current: number) => current + 1,
     freshMeetingPauseClock: () => 0,
     resolveListenEngine: () => 'synthetic-engine',
