@@ -19,7 +19,6 @@ import { freshBackupState, type SpeechBackupErrorKind, type SpeechBackupState } 
  * a timer itself. The service admits the transfer (`admitAutoBackup`), the engine moves and verifies the bytes, and
  * `infra/scheduler/speech-backup-schedule.ts` owns the single outer timer. Every event it audits is content-free.
  */
-export const AUTO_BACKUP_MAX_BYTES_PER_SECOND = 2 * 1024 * 1024
 const RECHECK_MS = 15_000
 const SOON_MS = 5_000
 const DISK_RECHECK_MS = 60 * 60_000
