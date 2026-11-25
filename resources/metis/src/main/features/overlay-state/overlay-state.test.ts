@@ -163,3 +163,34 @@ describe('planOverlayPass', () => {
     expect(plan({ displays: [], observed: { bounds: { x: 1, y: 1, width: 880, height: 120 } } })).toEqual([])
   })
 })
+
+describe('a chosen display (Show Métis on)', () => {
+  const left = { id: 1, bounds: { x: 0, y: 0, width: 1800, height: 1169 }, workArea: { x: 0, y: 38, width: 1800, height: 1131 } }
+  const fold = { id: 3, bounds: { x: 1850, y: 0, width: 1920, height: 1080 }, workArea: { x: 1850, y: 25, width: 1920, height: 1055 } }
+  const top = { id: 2, bounds: { x: -70, y: -1080, width: 1920, height: 1080 }, workArea: { x: -70, y: -1055, width: 1920, height: 1055 } }
+  const base = (target: typeof fold | null, at: typeof left) => ({
+    desired: { anchor: null, anchorDisplayId: at.id, visible: true, alwaysOnTop: true, contentProtection: true, clickThrough: false, layout: 'bar' as const, parked: false },
+    observed: { bounds: { x: at.workArea.x + 460, y: at.workArea.y + 8, width: 880, height: 120 }, visible: true, alwaysOnTop: true },
+    applied: { contentProtection: true, clickThrough: false },
+    displays: [left, top, fold],
+    mode: 'free' as const,
+    forceReanchor: false,
+    reassert: false,
+    barMinHeight: 56,
+    target,
+    topEdgePosition: (w: number, _h: number, d: typeof fold) => ({ x: Math.round(d.workArea.x + (d.workArea.width - w) / 2), y: d.workArea.y + 8 })
+  })
+  it('moves a bar on another display to the top centre of the chosen one, even with negative coordinates', () => {
+    expect(planOverlayPass(base(fold, left))).toContainEqual({ kind: 'setBounds', bounds: { x: 1850 + 520, y: 33, width: 880, height: 120 } })
+    expect(planOverlayPass(base(top, left))).toContainEqual({ kind: 'setBounds', bounds: { x: -70 + 520, y: -1055 + 8, width: 880, height: 120 } })
+  })
+  it('leaves a bar that is already on the chosen display, and every bar in pointer mode', () => {
+    expect(planOverlayPass(base(left, left)).some((a) => a.kind === 'setBounds')).toBe(false)
+    expect(planOverlayPass(base(null, left)).some((a) => a.kind === 'setBounds')).toBe(false)
+  })
+  it('asks a parked window to re-anchor when it is off the chosen display', () => {
+    const input = base(fold, left)
+    expect(planOverlayPass({ ...input, mode: 'delegate' })).toContainEqual({ kind: 'reanchor' })
+    expect(planOverlayPass({ ...base(left, left), mode: 'delegate' }).some((a) => a.kind === 'reanchor')).toBe(false)
+  })
+})

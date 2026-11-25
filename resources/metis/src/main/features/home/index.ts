@@ -12,6 +12,8 @@ import { devEnv } from '../../dev-env'
 import { readQuietPolicy } from '../../quiet-output'
 import { getPublishedSettingsObservation } from '../../settings-observation'
 import { getSettings, setSettings } from '../../store'
+import { displayTarget } from '../../display-target-runtime'
+import { registerDisplayTargetIpc } from '../../ipc/display-target-ipc'
 import { registerHomeIpc } from '../../ipc/home-ipc'
 import { createHomeWindow } from '../../windows/home-window'
 import type { AssistantService } from '../assistants'
@@ -59,7 +61,7 @@ export function bootstrapHome(deps: HomeWiringDeps): HomeRuntime {
       })
     },
     displays: () => screen.getAllDisplays().map(toHomeDisplay),
-    cursorDisplay: () => toHomeDisplay(screen.getDisplayNearestPoint(screen.getCursorScreenPoint())),
+    cursorDisplay: () => toHomeDisplay(displayTarget.current()),
     readSaved: () => getSettings().homeBoundsByDisplay ?? null,
     writeSaved: (next) => void setSettings({ homeBoundsByDisplay: next }),
     contentProtection: () => !devEnv('ASKTOTO_DISABLE_CP') && getSettings().contentProtection,
@@ -68,6 +70,8 @@ export function bootstrapHome(deps: HomeWiringDeps): HomeRuntime {
     audit: (event, detail) => deps.audit({ phase: event, ...detail }),
     warn: deps.warn
   })
+  registerDisplayTargetIpc({ ipcMain: deps.ipcMain, assertMainWindow: deps.assertMainWindow, target: displayTarget })
+  displayTarget.onChange(() => runtime.relocate())
   const published = () => getPublishedSettingsObservation()?.settings ?? null
   registerHomeIpc({
     ipcMain: deps.ipcMain,
@@ -104,6 +108,7 @@ export function homeHandlesActivate(): boolean {
 
 /** After a settings change: the capture setting reaches Home at once, and Home re-reads its role and quiet cues. */
 export function syncHomeAfterSettings(): void {
+  displayTarget.refresh() // "Show Métis on" is a setting: every window follows it, Home included
   active?.applyContentProtection()
   active?.notifyChanged()
 }

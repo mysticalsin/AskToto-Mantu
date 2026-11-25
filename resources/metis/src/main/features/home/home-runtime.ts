@@ -21,7 +21,7 @@ export interface HomeRuntimeDeps {
   createWindow(bounds: HomeRect, contentProtection: boolean): HomeWindowHandle
   /** Every display with its work area. */
   displays(): HomeDisplay[]
-  /** The display under the pointer: Home opens where the person is looking. */
+  /** The display Home opens on: the one Métis is set to show on, else the one under the pointer. */
   cursorDisplay(): HomeDisplay | null
   /** The remembered places (the `homeBoundsByDisplay` setting), possibly malformed. */
   readSaved(): Readonly<Record<string, unknown>> | null
@@ -54,6 +54,8 @@ export interface HomeRuntime {
   applyContentProtection(): void
   /** A display was added or removed or its work area changed. */
   displaysChanged(): void
+  /** "Show Métis on" changed: the open window moves to the display Métis now belongs on. */
+  relocate(): void
 }
 
 export function createHomeRuntime(deps: HomeRuntimeDeps): HomeRuntime {
@@ -127,6 +129,14 @@ export function createHomeRuntime(deps: HomeRuntimeDeps): HomeRuntime {
     },
     applyContentProtection() {
       live()?.setContentProtection(deps.contentProtection())
+    },
+    relocate() {
+      const w = live()
+      if (!w) return
+      const display = deps.cursorDisplay()
+      if (!display || homeDisplayFor(w.getBounds(), deps.displays())?.id === display.id) return
+      w.setBounds(resolveHomeBounds(display, deps.readSaved()))
+      audit('rehomed')
     },
     displaysChanged() {
       const w = live()

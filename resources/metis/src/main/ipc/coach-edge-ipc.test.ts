@@ -43,6 +43,11 @@ vi.mock('../windows/coach-window', () => ({
 vi.mock('../store', () => ({ getSettings: () => settings }))
 vi.mock('../dev-env', () => ({ devEnv: () => undefined, devToolsEnabled: () => false }))
 
+import { coachEdgeRect } from '@shared/coach-edge'
+import { createCoachWindow } from '../windows/coach-window'
+import { prefFromDisplay } from '@shared/display-target'
+import { createDisplayTarget } from '../display-target'
+import { FOLD, TOP, FakeScreen, type FakeDisplay } from '../display-target-fake-screen.test'
 import { registerCoachEdgeIpc } from './coach-edge-ipc'
 
 type Handler = (event: unknown, op: unknown, payload: unknown) => unknown
@@ -132,5 +137,49 @@ describe('coach edge window in main', () => {
     handler(edge, 'act', 'consent-accept')
     handler(edge, 'act', 'delete-everything')
     expect(overlayEvent.sender.send.mock.calls).toEqual([[COACH_EDGE_ACT, 'consent-accept']])
+  })
+})
+
+describe('coach edge window on the chosen display', () => {
+  function withTarget(pref: ReturnType<typeof prefFromDisplay> | null) {
+    const screen = new FakeScreen()
+    let chosen = pref
+    const target = createDisplayTarget<FakeDisplay>({ screen, readPref: () => chosen })
+    target.start()
+    let h!: Handler
+    registerCoachEdgeIpc({
+      ipcMain: { handle: vi.fn((_c: string, fn: Handler) => void (h = fn)) } as never,
+      authorizeSender: vi.fn() as never,
+      display: target as never
+    })
+    h(overlayEvent, 'state', COACH_EDGE_OFF)
+    created.length = 0
+    return { screen, target, h, choose: (p: typeof pref) => void (chosen = p) }
+  }
+
+  it('opens on the right edge of Fold while the pointer is on another display', () => {
+    const { screen, h } = withTarget(prefFromDisplay(FOLD))
+    screen.pointer = { x: 50, y: -400 }
+    h(overlayEvent, 'state', live)
+    const bounds = vi.mocked(createCoachWindow).mock.calls.at(-1)![0].bounds
+    expect(bounds).toEqual(coachEdgeRect(FOLD.workArea, false))
+    expect(bounds.x + bounds.width).toBe(FOLD.workArea.x + FOLD.workArea.width)
+    h(overlayEvent, 'state', COACH_EDGE_OFF)
+  })
+
+  it('follows a changed choice to the top display (negative coordinates), open or shut', () => {
+    const { target, h, choose } = withTarget(prefFromDisplay(FOLD))
+    h(overlayEvent, 'state', live)
+    const win = created[0]!
+    win.setBounds.mockClear()
+    choose(prefFromDisplay(TOP))
+    target.refresh()
+    expect(win.setBounds).toHaveBeenLastCalledWith(coachEdgeRect(TOP.workArea, false), false)
+    const edge = { sender: win.webContents }
+    h(edge, 'open', undefined)
+    choose(prefFromDisplay(FOLD))
+    target.refresh()
+    expect(win.setBounds).toHaveBeenLastCalledWith(coachEdgeRect(FOLD.workArea, true), false)
+    h(overlayEvent, 'state', COACH_EDGE_OFF)
   })
 })

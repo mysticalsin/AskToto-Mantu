@@ -12,6 +12,7 @@ import { startForegroundWatcher, type ForegroundWatcher } from '../../foreground
 import { devEnv } from '../../dev-env'
 import { mainLog } from '../../logger'
 import { parakeetTranscribe } from '../../parakeet'
+import { displayTarget } from '../../display-target-runtime'
 import { createDictationHudWindow } from '../../windows/dictation-hud-window'
 import type { DictationCaptureHost } from '../dictation'
 import { createDictationCaptureHost, type EscapeKeyPort, type FocusPort } from './capture-host'
@@ -82,6 +83,7 @@ export function createStandaloneDictationCapture(
     devUrl: devServer ? new URL('/dictation-hud.html', devServer).toString() : null,
     file: join(__dirname, '../renderer/dictation-hud.html'),
     micWanted: () => host?.busy() === true || host?.armed?.() === true,
+    workArea: () => displayTarget.current().workArea,
     warn: (message) => mainLog.warn(message)
   })
   host = createDictationCaptureHost({
