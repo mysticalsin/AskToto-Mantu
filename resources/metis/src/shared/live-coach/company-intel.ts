@@ -19,6 +19,8 @@ export const COMPANY_INTEL_IPC = {
 export const INTEL_CALL_BUDGET_MS = 1500
 /** Before a call each source has this long. */
 export const INTEL_FETCH_TIMEOUT_MS = 6000
+/** The model call cannot hold a lookup longer than this. Past it, the cited headlines stand. */
+export const INTEL_SUMMARISE_TIMEOUT_MS = 10_000
 export const INTEL_CACHE_MS = 6 * 60 * 60_000
 export const INTEL_NEWS_WINDOW_DAYS = 90
 export const INTEL_FILING_WINDOW_DAYS = 365
@@ -159,6 +161,8 @@ export const IntelTestReplySchema = z
     brief: IntelBriefSchema.nullable(),
     /** The labels of the sources that failed or ran late, when there was nothing to show. */
     failed: z.array(z.string().max(60)).max(10).optional(),
+    /** True when a source ran out of time and nothing was left to show. */
+    timedOut: z.boolean().optional(),
     /** The SEC source is on but stays quiet until the organisation's admin policy gives it a contact address. */
     needsContact: z.boolean().optional()
   })

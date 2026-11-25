@@ -37,7 +37,7 @@ export function CoachTab({
       {/* Every switch here starts off, and the coach reads from none of them until it is on too. */}
       <CoachSourcesSection sources={sources} settings={settings} patch={(p) => void patch(p)} />
       {/* Company intel: its own switch per source, every one off, and none read while the coach is off. */}
-      <CompanyIntelSection sources={intelSources} settings={settings} patch={(p) => void patch(p)} />
+      <CompanyIntelSection sources={intelSources} settings={settings} patch={patch} />
     </>
   )
 }
