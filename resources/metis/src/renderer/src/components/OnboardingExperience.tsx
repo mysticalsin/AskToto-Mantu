@@ -105,7 +105,8 @@ import { playOnboardingVideo } from '../lib/onboarding-hero-video'
 export { speechPackAllowsEnsure, speechPackSetupRowVisible } from '../lib/local-speech-pack-policy'
 import { speechPackAllowsEnsure } from '../lib/local-speech-pack-policy'
 import { packageModeFromStateSnapshot } from '../lib/package-profile-readiness'
-import { allowsAutomaticAsrSetup, leanCloudRow, type OnboardingPackageMode } from '../lib/product-speech-onboarding'
+import { allowsAutomaticAsrSetup, leanSpeechRow, type OnboardingPackageMode } from '../lib/product-speech-onboarding'
+import { useOnDeviceSpeech } from '../lib/use-on-device-speech'
 import { MiniToggle } from './OnboardingMiniToggle'
 import { useSceneHeadingFocus } from '../lib/use-scene-heading-focus'
 import { OperatorReportingCaption } from '../features/settings/OperatorReportingSection'
@@ -724,19 +725,18 @@ export function OnboardingExperience({
     ]),
     () => setSetupAccessFailOpen(true)
   )
-  const cloudCapability = cloudSpeech.capability
-  const cloudCheckFailed = cloudSpeech.checkFailed
+  const { capability: cloudCapability, checkFailed: cloudCheckFailed } = cloudSpeech
 
   const speechPackPolicy = settings?.localSpeechPack ?? 'offered'
   const autoAsrSetup = allowsAutomaticAsrSetup(productPackageMode, speechPackPolicy)
   const speechPackManaged = speechPackPolicy === 'required'
-  const cloudRow = leanCloudRow(cloudCapability, cloudCheckFailed, speechPackPolicy)
+  const onDeviceBackup = useOnDeviceSpeech(productPackageMode === 'lean')
+  const leanRow = () => leanSpeechRow(settings, cloudCapability, cloudCheckFailed, speechPackPolicy, onDeviceBackup)
+  const cloudRow = leanRow()
   const asrReady =
     productPackageMode === 'lean'
       ? cloudRow.state === 'ready'
-      : productPackageMode === 'legacy'
-        ? !speechPackAllowsEnsure(speechPackPolicy) || asrStatusIsReady(asrStatus)
-        : false
+      : productPackageMode === 'legacy' && (!speechPackAllowsEnsure(speechPackPolicy) || asrStatusIsReady(asrStatus))
   const asrRowBase =
     productPackageMode === 'lean'
       ? { state: cloudRow.state, detail: cloudRow.detail }
@@ -841,7 +841,7 @@ export function OnboardingExperience({
     if (scene !== 'setup') return
     let live = true
     const base = setupRowsForSpeechPackPolicy(productPackageMode === 'lean' ? 'offered' : speechPackPolicy).map(
-      (row) => (row.key === 'asr' && productPackageMode === 'lean' ? { ...row, label: 'Cloud speech' } : row)
+      (row) => (row.key === 'asr' && productPackageMode === 'lean' ? { ...row, label: leanRow().label } : row)
     )
     setRows(base)
     const set = (key: string, state: SetupRowState, detail?: string, progress?: number): void => {
@@ -877,8 +877,8 @@ export function OnboardingExperience({
         const detail = speechPackManaged ? `${asr.detail} Managed by your organization.` : asr.detail
         set('asr', asr.state, detail, asr.progress)
       } else if (productPackageMode === 'lean') {
-        const status = leanCloudRow(cloudCapability, cloudCheckFailed, speechPackPolicy)
-        set('asr', status.state, status.detail)
+        const status = leanRow()
+        set('asr', status.state, status.detail, status.progress)
       } else if (productPackageMode === 'invalid') {
         set('asr', 'action', 'The installed package profile could not be verified.')
       } else if (productPackageMode === 'pending') {
@@ -915,13 +915,13 @@ export function OnboardingExperience({
 
   useEffect(() => {
     if (scene !== 'setup' || productPackageMode !== 'lean') return
-    const status = leanCloudRow(cloudCapability, cloudCheckFailed, speechPackPolicy)
+    const status = leanRow()
     setRows((current) =>
       current.map((row) =>
-        row.key === 'asr' ? { ...row, label: 'Cloud speech', state: status.state, detail: status.detail } : row
+        row.key === 'asr' ? { ...row, label: status.label, state: status.state, detail: status.detail, progress: status.progress } : row
       )
     )
-  }, [scene, productPackageMode, cloudCapability, cloudCheckFailed, speechPackPolicy])
+  }, [scene, productPackageMode, cloudCapability, cloudCheckFailed, speechPackPolicy, settings?.brokerSpeech?.transport, onDeviceBackup])
 
   // --- Live-poll while the scene stays mounted, so a grant flipped in System Settings (possibly in a
   // split view right next to this window) is reflected without the user coming back to click anything.

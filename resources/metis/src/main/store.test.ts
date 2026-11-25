@@ -177,22 +177,20 @@ describe('store', () => {
     }
   })
 
-  it('projects the fresh lean route, persists it on the first unrelated write, and preserves it after restart', async () => {
+  it('a fresh lean profile listens on the device: no cloud route is derived, and Parakeet is the engine', async () => {
     await configureFreshLeanSpeechDefaults('lean', verifiedLeanPackage())
-    const projected = getSettings()
-    expect(projected.brokerSpeech).toEqual({ transport: 'broker-v1', engine: 'cloudflare-nova3' })
-    expect(existsSync(join(userData, 'settings.json'))).toBe(false)
+    const fresh = getSettings()
+    expect(fresh.brokerSpeech).toEqual(DEFAULT_SETTINGS.brokerSpeech)
+    expect(fresh.brokerSpeech.transport).not.toBe('broker-v1')
+    expect(fresh.asrEngine).toBe('parakeet')
 
     const saved = setSettings({ temperature: 0.42 })
-    expect(saved.brokerSpeech).toEqual(projected.brokerSpeech)
-    expect(readPersisted(join(userData, 'settings.json'))).toMatchObject({
-      temperature: 0.42,
-      brokerSpeech: projected.brokerSpeech
-    })
+    expect(saved.brokerSpeech).toEqual(DEFAULT_SETTINGS.brokerSpeech)
+    expect(readPersisted(join(userData, 'settings.json'))).not.toHaveProperty('brokerSpeech')
 
     resetSettingsCacheForTests()
     await configureFreshLeanSpeechDefaults('lean', verifiedLeanPackage())
-    expect(getSettings().brokerSpeech).toEqual(projected.brokerSpeech)
+    expect(getSettings().brokerSpeech).toEqual(DEFAULT_SETTINGS.brokerSpeech)
   })
 
   it('does not derive the fresh lean route for a pre-existing or malformed managed profile', async () => {

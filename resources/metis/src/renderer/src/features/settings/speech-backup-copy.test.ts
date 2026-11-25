@@ -32,9 +32,9 @@ const backup = (state: State, over: Partial<SpeechBackupSnapshot> = {}): SpeechB
 const at = (ms: number): string => `T${ms}`
 
 describe('backup copy (exact)', () => {
-  it('downloading and waiting show a percentage and the cloud-first explanation', () => {
+  it('downloading and waiting show a percentage and what happens next', () => {
     const text =
-      "On-device backup: downloading (42%). Cloud speech is used for meetings. If cloud speech isn't available, Métis switches to on-device speech once this finishes."
+      "On-device speech: downloading (42%). Listen starts on this computer once it finishes, and it also covers meetings if cloud speech is ever unavailable."
     expect(backupMessage(backup('downloading', { bytesDone: 42, bytesTotal: 100 }))).toBe(text)
     expect(backupMessage(backup('waiting', { bytesDone: 42, bytesTotal: 100 }))).toBe(text)
     expect(backupMessage(backup('waiting'))).toContain('(0%)')
@@ -43,7 +43,7 @@ describe('backup copy (exact)', () => {
   it('has the exact copy for every other state', () => {
     expect(backupMessage(backup('verifying'))).toBe('On-device backup: checking the downloaded files.')
     expect(backupMessage(backup('ready'))).toBe(
-      "On-device backup: ready. If cloud speech isn't available, meetings continue on this computer."
+      "On-device speech: ready. Meetings are transcribed on this computer, offline too."
     )
     expect(backupMessage(backup('retrying', { nextAttemptAt: 5 }), at)).toBe(
       'On-device backup: download paused, retrying at T5.'

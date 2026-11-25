@@ -1213,7 +1213,7 @@ export function AsrModelRow({ engine }: { engine: PublicSettings['asrEngine'] })
     progress: number
     error?: string
     ready: boolean
-    bytes: number
+    bytes: number; available?: boolean
   } | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -1237,7 +1237,7 @@ export function AsrModelRow({ engine }: { engine: PublicSettings['asrEngine'] })
     return () => clearInterval(t)
   }, [state?.status, refresh])
 
-  if (!state) return null
+  if (!state || state.available === false) return null // a lean install cannot run this import-only model
   const gb = (state.bytes / 1e9).toFixed(2)
 
   return (

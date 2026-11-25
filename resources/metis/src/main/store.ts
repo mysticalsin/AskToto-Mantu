@@ -715,14 +715,6 @@ export function getSettings(): Settings {
       : SettingsSchema.parse({ ...DEFAULT_SETTINGS, brokerSpeech: effectiveBrokerSpeech })
   }
 
-  value = freshLeanSpeechAuthority.project(
-    value,
-    stored,
-    raw,
-    lockedKeys,
-    managedPolicyAuthority.readable,
-    managedPolicyAuthority
-  )
   const readable = stored !== null && managedPolicyAuthority.readable
   freshLeanSpeechAuthority.observeStorePolicy(
     value,
@@ -806,15 +798,6 @@ export function setSettings(patch: Partial<Settings>): Settings {
   if (Object.hasOwn(prev, 'brokerSpeech')) prev.brokerSpeech = BrokerSpeechSettingsLoadSchema.parse(prev.brokerSpeech)
   const next = stampSettingsVersion(prev, { ...prev, ...allowed })
   const managed = validatedManaged()
-  freshLeanSpeechAuthority.preserveProjectedRoute(
-    next,
-    prev,
-    allowed,
-    [...managedPolicyAuthority.managedKeys],
-    locked,
-    managedPolicyAuthority.readable,
-    getSettings
-  )
   const previousAsr = 'asrEngine' in prev && shape().asrEngine.safeParse(prev.asrEngine).success
   const previousCompleted = isSettingsSetupComplete(prev, managed)
   // Completing a genuinely fresh unmanaged setup is the sole persistence point for the derived choice.

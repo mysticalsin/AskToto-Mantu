@@ -23,12 +23,12 @@ export function backupMessage(backup: SpeechBackupSnapshot, formatTime: (ms: num
     case 'waiting':
     case 'downloading': {
       const percent = backup.bytesTotal > 0 ? Math.floor((100 * backup.bytesDone) / backup.bytesTotal) : 0
-      return `On-device backup: downloading (${percent}%). Cloud speech is used for meetings. If cloud speech isn't available, Métis switches to on-device speech once this finishes.`
+      return `On-device speech: downloading (${percent}%). Listen starts on this computer once it finishes, and it also covers meetings if cloud speech is ever unavailable.`
     }
     case 'verifying':
       return 'On-device backup: checking the downloaded files.'
     case 'ready':
-      return "On-device backup: ready. If cloud speech isn't available, meetings continue on this computer."
+      return "On-device speech: ready. Meetings are transcribed on this computer, offline too."
     case 'retrying':
       return `On-device backup: download paused, retrying ${at}.`
     case 'failed':

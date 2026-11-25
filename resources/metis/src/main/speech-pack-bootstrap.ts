@@ -30,7 +30,6 @@ import { registerSpeechRouteIpc } from './ipc/speech-route-ipc'
 import { hostAllowed } from './net/egress-policy'
 import { auditLog } from './logger'
 import {
-  AUTO_BACKUP_MAX_BYTES_PER_SECOND,
   createAutoBackup,
   shouldArmAutoBackup,
   type AutoBackup,
@@ -166,9 +165,9 @@ export function startSpeechPackDesktopFromMain(options: {
           : null
   return startSpeechPackDesktop({
     ...options,
-    // The lean installer carries the runtime and downloads only the pinned model data, at a capped rate (LS-2).
+    // The lean installer carries the runtime and downloads only the pinned model data. Parakeet is the default engine, so
+    // the first download runs at full speed; a meeting pauses it (capture fence) and it resumes from the partial.
     ...(lean ? { backupStatus: speechBackupStatus } : {}),
-    ...(lean ? { engineTiming: { maxBytesPerSecond: AUTO_BACKUP_MAX_BYTES_PER_SECOND } } : {}),
     hostAllowed: (host) => hostAllowed(host, getEgressAllowlist()),
     autoBackup: lean
       ? (service) => {

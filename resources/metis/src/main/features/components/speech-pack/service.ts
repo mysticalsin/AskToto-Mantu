@@ -35,12 +35,7 @@ import {
   type RollbackAuthority,
   type TransferAuthorityProbe
 } from './service-authority'
-import {
-  AUTO_BACKUP_COMPONENT_ID,
-  createAutoBackupAdmission,
-  interruptTransfer,
-  selectionBoundIds
-} from './service-auto-backup'
+import { AUTO_BACKUP_COMPONENT_ID, createAutoBackupAdmission, interruptTransfer, selectionBoundIds } from './service-auto-backup'
 import { resolveEngineReadinessState } from './service-engine-state'
 import { componentManifestIdentity, resolveSpeechPack } from './resolver'
 import { runSpeechPackSelfTest } from './self-test'
@@ -724,7 +719,10 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
       const nextIdentity = currentPolicyIdentity()
       const identityChanged = nextIdentity !== observedPolicyIdentity
       observedPolicyIdentity = nextIdentity
-      if (!identityChanged && nextIdentity !== null && policyAllows() && featureEnabled()) return
+      // The install flag gates reviewed installs only. The lean automatic backup runs with it off, so a flag-off poll
+      // tick is not a policy change (it paused the backup one second into every attempt).
+      const flagBlocks = !featureEnabled() && selectionBoundIds(activity, activeAuthority).length > 0
+      if (!identityChanged && nextIdentity !== null && policyAllows() && !flagBlocks) return
       authorityRevision += 1
       installPlans.clear()
       if (engine) for (const id of activity) interruptTransfer(engine, id, activeAuthority)
