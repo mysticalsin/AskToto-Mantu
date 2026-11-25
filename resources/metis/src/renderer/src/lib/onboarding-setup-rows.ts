@@ -3,8 +3,9 @@ import {
   isRepairRequiredBundleMessage,
   isRetryableBundleMessage
 } from '@shared/bundle-response'
-import { Cloud, FolderLock, Mic, MonitorUp, Sparkles } from 'lucide-react'
-import type { AsrAssetsStatus, PermissionStatus, PublicSettings } from '@shared/ipc'
+import { Cloud, FolderLock, Keyboard, Mic, MonitorUp, Sparkles } from 'lucide-react'
+import type { AsrAssetsStatus, PermissionStatus, PlatformPermissions, PublicSettings } from '@shared/ipc'
+import { isWindows } from './keys'
 import { MEETING_AUDIO_SCREEN_LABEL } from './screen-permission-copy'
 import { speechPackSetupRowVisible, type LocalSpeechPackSetting } from './local-speech-pack-policy'
 
@@ -23,13 +24,14 @@ export interface SetupRow {
   progress?: number
 }
 
-export function setupRowsForSpeechPackPolicy(policy: LocalSpeechPackSetting): SetupRow[] {
+export function setupRowsForSpeechPackPolicy(policy: LocalSpeechPackSetting, windows: boolean = isWindows): SetupRow[] {
   return [
     ...(speechPackSetupRowVisible(policy)
       ? [{ key: 'asr', label: 'On-device transcription', icon: Sparkles, state: 'checking' } satisfies SetupRow]
       : []),
     { key: 'brain', label: 'Private meeting brain', icon: FolderLock, state: 'checking' },
     { key: 'mic', label: 'Microphone', icon: Mic, state: 'checking' },
+    { key: 'access', label: windows ? 'Typing and keys' : 'Accessibility', icon: Keyboard, state: 'checking' },
     { key: 'screen', label: MEETING_AUDIO_SCREEN_LABEL, icon: MonitorUp, state: 'checking' },
     { key: 'ai', label: 'Métis AI', icon: Cloud, state: 'checking' }
   ]
@@ -42,6 +44,27 @@ export function setupRowsForSpeechPackPolicy(policy: LocalSpeechPackSetting): Se
 export function micRowStatus(status: PermissionStatus | undefined): { state: SetupRowState; detail: string } {
   if (status === 'granted') return { state: 'ready', detail: 'granted' }
   if (status === 'denied') return { state: 'blocked', detail: 'permission denied' }
+  return { state: 'action', detail: 'needs permission' }
+}
+
+/**
+ * The row for what dictation needs besides the microphone. macOS: Accessibility, which types the dictated text and
+ * watches the hold-to-talk key; the app can only open its pane (never prompt, Apple HIG), so anything but a grant is an
+ * action. Windows has no such permission, so the row stands for the microphone privacy setting that dictation and
+ * hold-to-talk still depend on: a denied microphone is the one thing to fix there.
+ */
+export function accessRowStatus(
+  perms: Pick<PlatformPermissions, 'microphone' | 'accessibility'> | null | undefined,
+  windows: boolean = isWindows
+): { state: SetupRowState; detail: string } {
+  if (windows) {
+    return perms?.microphone === 'denied'
+      ? { state: 'action', detail: 'Windows microphone privacy is off for desktop apps' }
+      : { state: 'ready', detail: 'nothing to allow on Windows, microphone privacy is on' }
+  }
+  if (perms?.accessibility === 'granted' || perms?.accessibility === 'not-required') {
+    return { state: 'ready', detail: 'granted' }
+  }
   return { state: 'action', detail: 'needs permission' }
 }
 

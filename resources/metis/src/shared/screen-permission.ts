@@ -74,6 +74,8 @@ export type PermissionStatus = 'granted' | 'denied' | 'unknown' | 'not-required'
 export interface PlatformPermissions {
   microphone: PermissionStatus
   screenRecording: PermissionStatus
+  /** macOS Accessibility (dictation insertion, hold-to-talk key watching); not-required elsewhere. */
+  accessibility?: PermissionStatus
   /** M2-0429: the diagnosis behind screenRecording, and (macOS) this build's signing identity. */
   screenDiagnosis?: ScreenDiagnosis
   identity?: CodeIdentity | null
