@@ -240,6 +240,7 @@ describe('Act 3 setup rows have no Local AI row', () => {
       'asr',
       'brain',
       'mic',
+      'access',
       'screen',
       'ai'
     ])
@@ -376,7 +377,8 @@ describe('Act 3 — transcription files never skip', () => {
     expect(asrRowNeedsRepair(row)).toBe(true)
     expect(asrRowNeedsRetry(row)).toBe(false)
 
-    const src = readFileSync(join(__dirname, 'OnboardingExperience.tsx'), 'utf8')
+    // The transcription row's actions moved, unchanged, into OnboardingAccessSetup.tsx (OnboardingExperience may not grow).
+    const src = readFileSync(join(__dirname, 'OnboardingAccessSetup.tsx'), 'utf8')
     expect(src).toMatch(/Reinstall Métis with the official installer, then reopen it\./)
     expect(src).toMatch(/window\.toto\.quit\(\)/)
     expect(src).not.toMatch(/Repair Métis with the official installer, then check again\./)
@@ -532,7 +534,7 @@ describe('MQA-201 — scene 4 never fakes a check', () => {
   })
 
   it('MQA-279 — the new AI row is derived from providerReady, never asserted for being cloudflare alone', () => {
-    expect(src).toMatch(/settleAiRowStatus\(\(\) => settingsRef\.current, aiRowStatus\)/)
+    expect(src).toMatch(/settleAiRowStatus\(\(\) => fresh \?\? settingsRef\.current, aiRowStatus\)/)
     expect(src).toMatch(/settings\.providerReady/)
     // Guards against a future edit collapsing the two-part check back into "provider === 'cloudflare'".
     expect(src).not.toMatch(/state: 'ready'.*provider === 'cloudflare'/)

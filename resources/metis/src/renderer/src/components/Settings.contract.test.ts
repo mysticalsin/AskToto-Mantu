@@ -264,8 +264,9 @@ describe('MQA-062 — CLI Integration verifies the real session when the panel o
     expect(block()).not.toMatch(/cliTest/)
   })
 
-  it('only fires when something claims to be connected', () => {
-    expect(block()).toMatch(/if \(!cliConnected\['claude-cli'\] && !cliConnected\['codex-cli'\]\) return/)
+  it('fires on open even with nothing connected: main connects a CLI that signed in since the last start', () => {
+    expect(block()).not.toMatch(/if \(!cliConnected\['claude-cli'\]/)
+    expect(block()).toMatch(/window\.toto\.cliVerifySessions\(\)/)
   })
 
   it('runs once per mount — the ref is set before the await, not after', () => {
