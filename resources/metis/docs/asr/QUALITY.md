@@ -51,3 +51,10 @@ The packaged model and the model actually running must be described accurately. 
 3. Auto language, bilingual call (e.g. French greeting then English). First pin needs two confirming probes; a later switch re-pins after the same bar.
 4. End meeting → recap stays in the spoken language(s) unless Summary language is set.
 5. Verify real packaged imports with both engines and no silent fallback. Separately test bilingual live capture on Mac and Windows; automated import success does not prove live microphone, loopback, or speaker-identification quality.
+
+## Live windows and the careful pass
+
+- Live windows close on 0.6 s of silence or at a 6 s cap. A window that starts mid-word can decode to nothing even though it holds speech (about 4% of windows on read speech). The Parakeet host retries an audible, empty window of 2.5 s or more with its first 0.1 to 0.4 s removed, stopping at the first text. Shorter windows are never retried this way.
+- `src/main/careful-pass-runner.ts` re-decodes one channel's saved audio after Stop with pause-aligned windows of up to 10 s (longer windows read one language better but lose a language when a window spans a switch) and `src/shared/careful-pass.ts` merges the result back into the stored lines. On 160 real read-speech clips this scored 7.7% WER against 9.6% for the live path, and 6.2% against 9.5% on 20 two-language clips. It keeps each line's speaker, name, name state, language and time, never touches the other channel, never deletes live text when a window decodes empty, and keeps the live text when the careful text is under 80% of its word count.
+- It runs only when cheap: it will not start, and stops mid-pass, on low battery (under 30%, or an unknown level on battery), low-power mode or serious thermal pressure. An abort keeps the windows decoded so far.
+- Nothing saves meeting audio today. The pass needs an explicit, user-visible retention setting that writes the channel audio to disk and deletes it after the pass; that wiring is not part of this change.
