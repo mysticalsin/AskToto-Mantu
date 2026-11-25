@@ -33,7 +33,8 @@ function boundary(
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None }
     }
   ).outputText
-  const context = vm.createContext({ ipcRenderer: { invoke }, IPC, observedMeetingStartActivation: null })
+  const startDenial = { note: (ready: boolean) => ready, last: () => null }
+  const context = vm.createContext({ ipcRenderer: { invoke }, IPC, observedMeetingStartActivation: null, startDenial })
   vm.runInContext(code, context, { timeout: 1_000 })
   return context.result
 }

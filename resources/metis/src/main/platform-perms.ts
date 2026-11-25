@@ -79,9 +79,14 @@ export async function probeScreenCapture(): Promise<boolean> {
   }
 }
 
+/** Set by macStatus: the last microphone read was 'restricted' (a profile or parental control, which no prompt or
+ *  pane can lift). Kept from the same read so reporting it costs no second call. */
+let lastMicRestricted = false
+
 function macStatus(accessType: 'microphone' | 'camera' | 'screen'): PermissionStatus {
   if (systemPreferences.getMediaAccessStatus) {
     const s = systemPreferences.getMediaAccessStatus(accessType)
+    if (accessType === 'microphone') lastMicRestricted = s === 'restricted'
     if (s === 'granted') return 'granted'
     // 'restricted' is a profile or parental control the person cannot lift from here: it reads as blocked, never
     // as a prompt that would do nothing (D1-5).
@@ -143,15 +148,19 @@ function basePlatformPermissions(): PlatformPermissions {
     // The TCC status is authoritative on macOS. Fall back to probe evidence only when TCC is
     // non-committal ('not-determined' → 'unknown'), so a successful capture still reads as ready.
     const screen = macStatus('screen')
+    const microphone = macStatus('microphone')
     return {
-      microphone: macStatus('microphone'),
+      microphone,
+      ...(lastMicRestricted ? { microphoneRestricted: true } : {}),
       screenRecording: screen === 'unknown' ? (screenProbeResult ?? 'unknown') : screen,
       accessibility: macAccessibilityStatus()
     }
   }
   if (process.platform === 'win32') {
+    const microphone = windowsMicStatus()
     return {
-      microphone: windowsMicStatus(),
+      microphone,
+      ...(lastMicRestricted ? { microphoneRestricted: true } : {}),
       screenRecording: windowsScreenStatus()
     }
   }

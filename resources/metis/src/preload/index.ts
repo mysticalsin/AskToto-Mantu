@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { createSpeechPackBridge } from './speech-pack'
 import { createFeaturePreloadApis } from './feature-apis'
+import { createStartDenialTracker, type MeetingStartDenial } from './meeting-start-denial'
 import { PERMISSION_HELPER_IPC, type HelperKind } from '../shared/permission-helper'
 import type { CloudSttStartResult } from '../shared/cloud-stt-start'
 import { OWNER_SESSION_IPC, type OwnerSessionStatus } from '../shared/contracts/owner-session'
@@ -186,6 +187,7 @@ if (preloadDocument) {
   )
 }
 
+const startDenial = createStartDenialTracker()
 async function meetingStartActivationReady(): Promise<boolean> {
   const observed = observedMeetingStartActivation
   observedMeetingStartActivation = null
@@ -591,8 +593,9 @@ const api = {
     ipcRenderer.invoke(IPC.brainMeetingExtraction, { file }),
   // Task MI-3: aggregated needs-attention queue (lint contradictions, AMBIGUOUS fields, contradicted pins).
   brainAttention: (): Promise<import('@shared/ipc').BrainAttentionResult> => ipcRenderer.invoke(IPC.brainAttention),
+  lastMeetingStartDenial: (): MeetingStartDenial | null => startDenial.last(),
   setListeningState: async (on: boolean, startedAt?: number): Promise<boolean> => {
-    if (on && !(await meetingStartActivationReady())) return false
+    if (on && !startDenial.note(await meetingStartActivationReady())) return false
     return ipcRenderer.invoke(IPC.listeningState, { on, startedAt })
   },
   meetingMicAdmission: (startedAt: number): Promise<MeetingMicCaptureGrant | null> =>
