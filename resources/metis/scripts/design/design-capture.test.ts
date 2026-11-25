@@ -70,7 +70,8 @@ describe('design-capture renderer entry', () => {
         'permission-helper',
         'annotation',
         'home',
-        'confirm-window'
+        'confirm-window',
+        'coach'
       ])
     }
   })
