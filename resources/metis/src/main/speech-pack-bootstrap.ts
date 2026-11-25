@@ -53,6 +53,9 @@ import { join } from 'node:path'
 import { startSpeechPackPoll, waitForSpeechPackQuitFlush } from './infra/scheduler/speech-pack-poll'
 import type { QuitTrace } from './lifecycle/quit-trace'
 
+/** Backup states that still need the authority poll: it is waiting to start, transferring, or about to retry. */
+const BACKUP_WATCHED_STATES: ReadonlySet<string> = new Set(['waiting', 'downloading', 'verifying', 'retrying'])
+
 export function registerOptionalModelProvisioningIpc(options: {
   ipcMain: Electron.IpcMain
   assertMainWindow: (event: Electron.IpcMainInvokeEvent) => void
@@ -345,12 +348,19 @@ export function startSpeechPackDesktop(options: {
     unregisterRoute()
     unregisterSpeech()
   }
-  const stopPoll = startSpeechPackPoll(refresh)
+  // Poll only while there is something to watch: an engine exists, or the backup is waiting, transferring or retrying.
+  const watching = (): boolean => service.hasEngine() || BACKUP_WATCHED_STATES.has(backup?.status()?.state ?? 'off')
+  const poll = startSpeechPackPoll(refresh, watching)
+  const unsubscribeProgress = service.subscribe(() => poll.wake()) // an install or repair starting reports progress
   const desktop = {
-    refresh,
+    refresh: (): void => {
+      refresh()
+      poll.wake() // the settings, policy and capture events that call this may have started work
+    },
     shutdown(): Promise<void> {
       if (closing) return closing
-      stopPoll()
+      poll.stop()
+      unsubscribeProgress()
       let cleanupFailed = false
       try {
         unregister()
