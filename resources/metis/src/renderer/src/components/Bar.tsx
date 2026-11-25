@@ -127,6 +127,8 @@ const ScreenFreshnessChip = memo(function ScreenFreshnessChip({
 
 export interface BarProps {
   value: string
+  /** Onboarding demo only: the box shows its text but cannot be edited. */
+  readOnlyInput?: boolean
   onChange: (v: string) => void
   onSubmit: () => void
   onStop: () => void
@@ -149,9 +151,7 @@ export interface BarProps {
   onTogglePause: () => void
   onCapture: () => void
   capturing: boolean
-  /** The LIVE, resolved screen-capture accelerator (settings.shortcuts.capture, or the shipped default) —
-   *  passed down from App so the Capture tooltip never shows a stale/hardcoded binding once the user
-   *  rebinds or clears it in Settings → Shortcuts. */
+  /** The LIVE, resolved screen-capture accelerator (settings.shortcuts.capture, or the shipped default), passed down from App so the Capture tooltip never shows a stale/hardcoded binding once the user rebinds or clears it in Settings → Shortcuts. */
   captureAccel: string
   onSettings: () => void
   onHistory: () => void
@@ -530,10 +530,10 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
         <input
           ref={inputRef}
           value={props.value}
+          readOnly={props.readOnlyInput}
+          aria-readonly={props.readOnlyInput || undefined}
           onChange={(e) => props.onChange(e.target.value)}
-          // MQA-236: focusing the box to TYPE must not touch the screen — prewarmCapture() takes a
-          // real frame ('prewarm' capture in main). The warm now rides hovering the Capture button,
-          // the one place screen intent is actually signalled before the click.
+          // MQA-236: focusing the box to TYPE must not touch the screen (prewarmCapture() takes a real frame); the warm rides hovering the Capture button, the one place screen intent is signalled before the click.
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
               e.preventDefault()
@@ -541,8 +541,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
             }
           }}
           placeholder={
-            // State-driven (Cluely-style): a live meeting reframes it around the conversation; after an
-            // answer it invites a follow-up; idle it points at the screen.
+            // State-driven: a live meeting reframes it around the conversation; after an answer it invites a follow-up; idle it points at the screen.
             props.listening
               ? hasAnswer
                 ? 'Ask a follow-up about the meeting…'

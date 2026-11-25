@@ -153,9 +153,17 @@ export function firstRunCanFinish(input: { asrReady: boolean; consent: boolean }
   return input.consent
 }
 
-/** An enabled setup CTA must not look disabled just because permissions need attention. */
-export function setupContinueLabel(needsPermissions: boolean): string {
-  return needsPermissions ? 'Continue anyway' : 'Continue'
+/** The setup CTA is always plain "Continue": it is enabled and must not read as a skip. */
+export function setupContinueLabel(): string {
+  return 'Continue'
+}
+
+/** One short note naming what is not ready (microphone, screen) so Continue stays honest; null when nothing needs attention. */
+export function setupNotReadyNote(rows: readonly SetupRow[]): string | null {
+  const open = rows
+    .filter((r) => (r.key === 'mic' || r.key === 'screen') && ['action', 'blocked', 'restart'].includes(r.state))
+    .map((r) => r.label)
+  return open.length ? `Not ready yet: ${open.join(', ')}. You can finish ${open.length > 1 ? 'them' : 'it'} later in Settings.` : null
 }
 
 export function asrStatusIsReady(status: AsrAssetsStatus | null | undefined): boolean {
