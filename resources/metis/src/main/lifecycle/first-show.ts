@@ -12,6 +12,9 @@ export interface FirstShowOptions {
   /** Runs immediately before `show`, on either trigger: the window's last setBounds, so none follows its first show. */
   settleBounds?: () => void
   fallbackMs?: number
+  /** For a window built with paintWhenInitiallyHidden:false, which never emits 'ready-to-show': show in the next task
+   *  (setImmediate) instead of waiting for the fallback timer. */
+  nextTask?: boolean
 }
 
 /** M2-0031, F11: the boot overlay (and the coach edge) is constructed hidden and shown by this, so the native
@@ -24,7 +27,8 @@ export function scheduleFirstShow(win: FirstShowWindow, show: () => void, option
   const run = (): void => {
     if (done) return
     done = true
-    clearTimeout(timer)
+    if (options.nextTask) clearImmediate(pending as ReturnType<typeof setImmediate>)
+    else clearTimeout(pending as ReturnType<typeof setTimeout>)
     win.removeListener('ready-to-show', run)
     if (win.isDestroyed()) return
     try {
@@ -35,7 +39,7 @@ export function scheduleFirstShow(win: FirstShowWindow, show: () => void, option
     if (win.isDestroyed()) return
     show()
   }
-  const timer = setTimeout(run, options.fallbackMs ?? FIRST_SHOW_FALLBACK_MS)
+  const pending = options.nextTask ? setImmediate(run) : setTimeout(run, options.fallbackMs ?? FIRST_SHOW_FALLBACK_MS)
   win.once('ready-to-show', run)
 }
 
@@ -98,6 +102,6 @@ export function scheduleCurrentFirstShow<W extends FirstShowWindow>(
         /* headless */
       }
     },
-    { settleBounds: settleBounds ? () => current() === win && settleBounds(win) : undefined }
+    { nextTask: true, settleBounds: settleBounds ? () => current() === win && settleBounds(win) : undefined }
   )
 }

@@ -6,7 +6,13 @@
 import { screen } from 'electron'
 import { showOnDisplaySchema } from '@shared/display-target-schema'
 import { clampToDisplay, clampToDisplays, type DisplayRect } from '@shared/display-target'
-import { createDisplayTarget, followPinnedDisplay, type DisplayTarget, type ScreenPort } from './display-target'
+import {
+  createDisplayTarget,
+  followPinnedDisplay,
+  placeWindowOn,
+  type DisplayTarget,
+  type ScreenPort
+} from './display-target'
 import { getSettings, setSettings } from './store'
 
 const port: ScreenPort<Electron.Display> = {
@@ -67,13 +73,17 @@ export const clampToDisplayBounds = (rect: DisplayRect, display: Electron.Displa
 
 /** F11: moves `win` wholly onto the one display holding its centre when it straddles two, or hangs off a display
  *  that was unplugged. One setBounds, and none when it already fits. Safe before or after the first show. */
-export function containOnOneDisplay(win: {
-  isDestroyed?(): boolean
-  getBounds(): DisplayRect
-  setBounds(bounds: DisplayRect, animate?: boolean): void
-}): void {
+export function containOnOneDisplay(
+  win: {
+    isDestroyed?(): boolean
+    getBounds(): DisplayRect
+    setBounds(bounds: DisplayRect, animate?: boolean): void
+  },
+  platform: NodeJS.Platform = process.platform
+): void {
   if (win.isDestroyed?.()) return
   const b = win.getBounds()
   const next = clampToDisplays(b, screen.getAllDisplays(), screen.getDisplayMatching(b), 'bounds')
-  if (next.x !== b.x || next.y !== b.y || next.width !== b.width || next.height !== b.height) win.setBounds(next, false)
+  if (next.x !== b.x || next.y !== b.y || next.width !== b.width || next.height !== b.height)
+    placeWindowOn(win, next, platform)
 }

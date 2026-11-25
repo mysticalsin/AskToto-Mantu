@@ -50,7 +50,7 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
   let win: BrowserWindow | null = null
   let loaded = false
   let disposed = false
-  let watchingScreen = false
+  let stopWatchingScreen: (() => void) | null = null
   const pending: DictationHudCommand[] = []
   const listeners = new Set<(event: DictationHudEvent) => void>()
 
@@ -149,14 +149,19 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
       loaded = false
     })
     // A display added, removed or resized while the HUD is up moves it onto a display that is still there.
-    if (!watchingScreen) {
-      watchingScreen = true
+    if (!stopWatchingScreen) {
       const follow = (): void => {
         if (win && !win.isDestroyed() && win.isVisible()) place(win)
       }
       screen.on('display-added', follow)
       screen.on('display-removed', follow)
       screen.on('display-metrics-changed', follow)
+      stopWatchingScreen = () => {
+        screen.removeListener('display-added', follow)
+        screen.removeListener('display-removed', follow)
+        screen.removeListener('display-metrics-changed', follow)
+        stopWatchingScreen = null
+      }
     }
     if (opts.devUrl) void created.loadURL(opts.devUrl)
     else void created.loadFile(opts.file)
@@ -190,6 +195,7 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
       if (disposed) return
       disposed = true
       unregister()
+      stopWatchingScreen?.()
       listeners.clear()
       pending.length = 0
       if (win && !win.isDestroyed()) win.destroy()

@@ -52,7 +52,7 @@ export function registerCoachEdgeIpc(deps: {
   let latest: unknown = null
   let lastOpen = false
   let firstShown = false
-  let watchingScreen = false
+  let stopWatchingScreen: (() => void) | null = null
 
   const close = (): void => {
     if (coachWin && !coachWin.isDestroyed()) coachWin.destroy()
@@ -60,6 +60,7 @@ export function registerCoachEdgeIpc(deps: {
     latest = null
     lastOpen = false
     firstShown = false
+    stopWatchingScreen?.()
   }
 
   /** The edge rect for the display `bounds` is on, held wholly inside one display's work area (F11). */
@@ -93,7 +94,10 @@ export function registerCoachEdgeIpc(deps: {
       if (latest !== null && !win.isDestroyed()) win.webContents.send(COACH_EDGE_STATE, latest)
     })
     win.on('closed', () => {
-      if (coachWin === win) coachWin = null
+      if (coachWin === win) {
+        coachWin = null
+        stopWatchingScreen?.()
+      }
     })
     coachWin = win
     firstShown = false
@@ -108,12 +112,17 @@ export function registerCoachEdgeIpc(deps: {
       { settleBounds: () => coachWin === win && place(lastOpen) }
     )
     // A display added, removed or resized under the coach (the pointer-mode case has no target change to follow).
-    if (!watchingScreen) {
-      watchingScreen = true
+    if (!stopWatchingScreen) {
       const follow = (): void => place(lastOpen)
       screen.on('display-added', follow)
       screen.on('display-removed', follow)
       screen.on('display-metrics-changed', follow)
+      stopWatchingScreen = () => {
+        screen.removeListener('display-added', follow)
+        screen.removeListener('display-removed', follow)
+        screen.removeListener('display-metrics-changed', follow)
+        stopWatchingScreen = null
+      }
     }
     return win
   }
