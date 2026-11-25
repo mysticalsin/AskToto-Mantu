@@ -41,7 +41,7 @@ describe('first orb frame hands off to the live clock (no frozen pose, no jump)'
     expect(later).toBeGreaterThan(first)
   })
 
-  it('stock package orbs (AgentStatus) keep matching the package: live clock, its static pose only under reduce', () => {
+  it('stock package orbs (AgentStatus) match the package: live clock, static pose under reduce', () => {
     expect(paintAt(10_000, false, 'package')).toBeCloseTo(20)
     expect(paintAt(10_000, true, 'package')).toBe(0.6)
   })

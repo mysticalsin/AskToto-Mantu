@@ -31,6 +31,37 @@ describe('overlay visibility preload bridge', () => {
     expect(seen).toEqual([false, true])
   })
 
+  it('replays the latest state to a subscriber that arrives after the message (reload while hidden)', () => {
+    const ipc = fakeIpc()
+    const api = createOverlayVisibilityPreloadApi(ipc as never)
+    ipc.push({ visible: false, seq: 1 })
+    const seen: boolean[] = []
+    api.overlayVisibility.onChange((visible) => seen.push(visible))
+    expect(seen).toEqual([false])
+  })
+
+  it('after a renderer reload while hidden, a late orb learns hidden, then follows the next show', () => {
+    // A reload gives the renderer a fresh preload; main answers did-finish-load before any orb mounts.
+    const ipc = fakeIpc()
+    const api = createOverlayVisibilityPreloadApi(ipc as never)
+    ipc.push({ visible: false, seq: 7 })
+    const seen: boolean[] = []
+    api.overlayVisibility.onChange(() => {
+      throw new Error('a throwing late subscriber still gets the replay safely')
+    })
+    api.overlayVisibility.onChange((visible) => seen.push(visible))
+    ipc.push({ visible: true, seq: 8 })
+    expect(seen).toEqual([false, true])
+  })
+
+  it('a subscriber before any message hears nothing until main speaks', () => {
+    const ipc = fakeIpc()
+    const api = createOverlayVisibilityPreloadApi(ipc as never)
+    const seen: boolean[] = []
+    api.overlayVisibility.onChange((visible) => seen.push(visible))
+    expect(seen).toEqual([])
+  })
+
   it('a throwing subscriber does not break the bridge, and unsubscribe removes the listener', () => {
     const ipc = fakeIpc()
     const api = createOverlayVisibilityPreloadApi(ipc as never)
