@@ -121,4 +121,33 @@ describe('packaged build without SSO configuration fails closed (F-01)', () => {
     const auth = await loadAuth(true)
     expect(auth.requireAuth()).toBe(false)
   })
+
+  // The local single-user owner session keys off exactly this status triple (owner-session-authority passThroughActive).
+  const passThrough = (a: typeof import('./auth')): boolean => {
+    const st = a.authStatus()
+    return !st.signedIn && !st.configured && st.enforced === false
+  }
+
+  it('reports the pass-through to the owner session only when it is legitimately active', async () => {
+    expect(passThrough(await loadAuth(false))).toBe(true)
+    vi.resetModules()
+    process.env.ASKTOTO_ALLOW_NO_SSO = '1'
+    expect(passThrough(await loadAuth(true))).toBe(true)
+    vi.resetModules()
+    delete process.env.ASKTOTO_ALLOW_NO_SSO
+    expect(passThrough(await loadAuth(true, JSON.stringify({ allowNoSso: true })))).toBe(true)
+  })
+
+  it('never reports the pass-through for a packaged build without config or allowNoSso, or with SSO configured', async () => {
+    expect(passThrough(await loadAuth(true))).toBe(false)
+    vi.resetModules()
+    process.env.AZURE_CLIENT_ID = 'c'
+    process.env.AZURE_TENANT_ID = '11111111-1111-1111-1111-111111111111'
+    process.env.ASKTOTO_ALLOWED_DOMAIN = 'example.invalid'
+    process.env.ASKTOTO_ALLOW_NO_SSO = '1'
+    const auth = await loadAuth(true)
+    expect(auth.authStatus().configured).toBe(true)
+    expect(passThrough(auth)).toBe(false)
+    expect(auth.requireAuth()).toBe(false)
+  })
 })

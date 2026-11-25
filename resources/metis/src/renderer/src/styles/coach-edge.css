@@ -28,3 +28,10 @@ body,
   overflow-y: auto;
   padding: 0;
 }
+
+.coach-edge__waiting {
+  margin: 0;
+  padding: 8px 12px;
+  font-size: 13px;
+  color: var(--color-ink-2);
+}

@@ -103,6 +103,7 @@ import { dropsMeetingStartGrant } from './lib/consent'
 import { freshMeetingPauseClock, setMeetingPaused } from './lib/meeting-clock'
 import { listenOperatorGateNotice, resolveListenEngine } from './lib/listen-startup-policy'
 import { runListenToggle, useStartWatchdog } from './lib/listen-toggle'
+import { captureGate, listenGate, noticeIfBlocked } from './lib/action-outcome'
 import { transcriptToText, recapPersistAction, type RecapPersistTarget } from './lib/transcript'
 import { WriteupSpans } from './lib/writeup-spans'
 import {
@@ -2128,12 +2129,10 @@ export function App(): JSX.Element {
   }, [coaching.answer, booking.run, settings?.hasKeys, settings?.dustWorkspaceId, settings?.providerModels])
 
   const capture = useCallback(async () => {
-    const q = input.trim()
-    // Screen-ask from the Capture button carries memory + records the turn, same as a typed screen-ask.
-    const qScreen = q || 'Help me with what is on my screen.'
-    const ok = await askScreen(qScreen, { history: historyRef.current, record: qScreen })
-    if (ok) setInput('')
-  }, [askScreen, input])
+    if (noticeIfBlocked(captureGate(auth.status), setOperatorGateNotice)) return
+    const qScreen = input.trim() || 'Help me with what is on my screen.' // carries memory + records the turn
+    if (await askScreen(qScreen, { history: historyRef.current, record: qScreen })) setInput('')
+  }, [askScreen, input, auth.status])
 
   // A Settings language change applies to the RUNNING session; listen.setLanguage is a no-op when unchanged.
   useEffect(() => {
@@ -2145,6 +2144,7 @@ export function App(): JSX.Element {
     (rescueExisting = true, acceptedCloudConsent?: CloudSpeechConsentAcknowledgement, afterStart?: () => void) => {
       // PLAN.md P2.2b #2: Listen is Operator-gated, checked synchronously against the synced `settings` (no IPC
       // round trip, MQA-285): a refused seat never touches the mic; an unconfigured Operator is not gated.
+      if (noticeIfBlocked(listenGate(auth.status), setOperatorGateNotice)) return
       const refusal = listenOperatorGateNotice(settings ?? {})
       if (refusal) {
         setOperatorGateNotice(refusal)
@@ -2253,7 +2253,7 @@ export function App(): JSX.Element {
       settings?.playListenChime,
       settings?.showLiveTranscript,
       settings?.operatorUrl,
-      settings?.operatorConfigured,
+      auth.status, settings?.operatorConfigured,
       settings?.operatorTier,
       settings?.operatorEntitlements,
       settings?.operatorEntitlementsAt
