@@ -21,12 +21,8 @@
  *   - `current.json` (the version pointer managedCliEntry()/managedCliCommand() read) is written via a
  *     temp-file + rename, so a crash mid-write can never leave a torn/partial pointer on disk.
  *
- * KNOWN LIMITATION: the vendored tar reader below is intentionally minimal — plain ustar headers only
- * (name/prefix fields, octal sizes, 512-byte blocks/padding). It does NOT understand GNU longname or PAX
- * extended-header records for paths over the ustar 100-char name limit; such an entry would extract under
- * its truncated ustar name instead of the intended long path. It silently skips (but correctly seeks past)
- * any header type it doesn't recognize — including PAX global headers, which real npm-published tarballs
- * commonly carry — so those do not break extraction of the regular files/dirs we actually need.
+ * KNOWN LIMITATION: the vendored tar reader (cli-installer-tar.ts) is intentionally minimal: plain ustar headers
+ * only, no GNU longname or PAX extended records. The full note is in that module's header.
  */
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -186,7 +182,7 @@ function assertSafeTarPath(name: string): void {
 
 /** Gunzip + extract a npm tarball into `destDir`. Only regular files ('0'/'') and directories ('5') are
  *  materialized; every other tar entry type (symlinks, PAX headers, etc.) is skipped — see the module doc
- *  comment's KNOWN LIMITATION. */
+ *  note's KNOWN LIMITATION in cli-installer-tar.ts. */
 function extractTarball(gz: Buffer, destDir: string): void {
   const tarBuf = gunzipSync(gz)
   for (const entry of readTarEntries(tarBuf)) {

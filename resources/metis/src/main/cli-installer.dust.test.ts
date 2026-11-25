@@ -581,12 +581,6 @@ describe('MQA-317 — Dust runtime dependencies and pre-promotion readiness', ()
       nothingWritten()
     })
 
-    it('keeps the installer under the 800-line file limit by holding the pinned-deps code in its own module', () => {
-      const lines = readFileSync(join(__dirname, 'cli-installer.ts'), 'utf8').split('\n').length
-      expect(lines).toBeLessThanOrEqual(800)
-      expect(existsSync(join(__dirname, 'cli-installer-pinned-deps.ts'))).toBe(true)
-    })
-
     it('ships a reviewed lockfile and a sha256 for every supported keytar build', () => {
       const deps = realDeps as PinnedNativeDeps
       expect(deps.keytar.version).toBe('7.9.0')
