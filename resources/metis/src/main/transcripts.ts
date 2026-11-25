@@ -59,6 +59,7 @@ import {
   purgeLiveMeetingJournal,
   type DraftJournalHooks
 } from './features/meetings/live-journal-lifecycle'
+import { meetingAudioDiscarded, meetingAudioSaved } from './features/meetings/meeting-audio-lifecycle'
 import {
   buildDraftTranscriptDocument,
   promoteDraftTranscript,
@@ -824,10 +825,9 @@ export async function discardDraftTranscript(
     failedDraftCleanupPaths.set(startedAt, new Set(files))
     return { ok: false, error: 'Sign-in changed before draft cleanup could finish. Try Disregard again.' }
   }
-  // The raw-speech journal is disregarded with the draft: sealed first so a crash between steps leaves a marked journal.
-  // The sealed 'discarded' journal is also the only durable tombstone: it is purged only once every draft is gone, so
-  // a draft that could not be unlinked is never promoted back into History by the next launch's recovery.
-  await endLiveMeetingJournal(startedAt, 'discarded')
+  // The raw-speech journal is disregarded with the draft, sealed first so a crash between steps leaves it marked. That
+  // sealed journal is also the durable tombstone: purged only once every draft is gone, so recovery never promotes one.
+  await Promise.all([endLiveMeetingJournal(startedAt, 'discarded'), meetingAudioDiscarded(startedAt)]) // the audio goes at once
   const { failed, pending } = await unlinkDraftFiles(files, isCurrent)
   if (pending.length || !isCurrent()) {
     failedDraftCleanupPaths.set(startedAt, new Set([...failed, ...pending]))
@@ -848,11 +848,10 @@ export async function clearDraftTranscript(
   savedTranscriptPath?: string
 ): Promise<void> {
   try {
-    // Include the current and durable-save folders, while finalizeDraftMeeting also includes every
-    // folder this meeting used previously. It seals the startedAt identity before awaiting writes.
+    // Current and durable-save folders (finalizeDraftMeeting adds every earlier one); it seals the startedAt identity first.
     const candidateFiles = draftCleanupCandidates(settings, startedAt, savedTranscriptPath)
     const files = await finalizeDraftMeeting(startedAt, candidateFiles)
-    // The save is durable: seal the journal first, so a crash before the purge can never promote it as a second copy.
+    // The save is durable: seal the journal first, so a crash before the purge never promotes a second copy.
     await endLiveMeetingJournal(startedAt, 'finalized')
     const { failed } = await unlinkDraftFiles(files)
     if (failed.length) failedDraftCleanupPaths.set(startedAt, new Set(failed))
@@ -861,6 +860,7 @@ export async function clearDraftTranscript(
   } catch {
     /* best-effort — a stuck draft is recovered on next launch, it must never fail the meeting end */
   }
+  await meetingAudioSaved(startedAt, savedTranscriptPath) // outside the try: nothing above may skip it
 }
 
 // Never follow a symlink planted with a draft-shaped name: `FileClass.isSymlink` is the directory

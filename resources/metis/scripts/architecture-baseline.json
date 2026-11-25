@@ -89,6 +89,7 @@
     "src/shared/ipc.ts": 2141
   },
   "FF-05a": {
+    "src/main/features/meetings/meeting-audio-quit.ts": 1,
     "src/main/apple-speech.ts": 2,
     "src/main/asr-bundled-ensure.ts": 10,
     "src/main/asr-manifest.ts": 1,

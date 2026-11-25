@@ -16,6 +16,7 @@ import { basename, dirname, join } from 'node:path'
 import { DATA_STORES, type DataStoreEntry, type DataStoreId } from '@shared/data-store-inventory'
 import type { EraserOutcome, StoreEraser } from './erasure-orchestrator'
 import { resetVoiceprintCaches } from '../../speaker-id-cache'
+import { meetingAudioBase } from '../meetings/meeting-audio-root'
 
 export interface ErasureHost {
   userData(): string
@@ -76,6 +77,7 @@ const outcomeOf = (result: { removed: number; failed: boolean }): { outcome: Era
 /** Absolute paths one inventory row names under userData, for the partition in force. */
 export function pathsOf(entry: DataStoreEntry, host: Pick<ErasureHost, 'userData' | 'partitionId'>): string[] | null {
   const out = (entry.paths ?? []).map((p) => join(host.userData(), p))
+  if (entry.id === 'meeting-audio') out.push(join(meetingAudioBase(host.userData()), 'meeting-audio')) // %LOCALAPPDATA% on Windows
   if (entry.partitionPaths?.length) {
     const pid = host.partitionId()
     if (!pid || !/^(?:legacy|[0-9a-f]{24})$/.test(pid)) return null
@@ -200,6 +202,7 @@ const DELETE_ALL_RESIDUE_PATH_STORES = [
   'import-jobs',
   'time-saved-log',
   'meeting-journal',
+  'meeting-audio',
   'save-receipts'
 ] as const satisfies readonly DataStoreId[]
 
@@ -298,6 +301,7 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
       }
     },
     'meeting-journal': pathEraser(entry('meeting-journal'), host),
+    'meeting-audio': pathEraser(entry('meeting-audio'), host),
     'save-receipts': pathEraser(entry('save-receipts'), host),
     'import-jobs': pathEraser(entry('import-jobs'), host),
     'dictation-memory': pathEraser(entry('dictation-memory'), host),

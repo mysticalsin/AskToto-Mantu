@@ -492,6 +492,8 @@ export type AuditEvent =
   | 'meeting.journal.degraded'
   // Metadata-only: launch recovery, purge and retention of the live meeting journal (outcome enum + counts), never content.
   | 'meeting.journal.recovery'
+  // Metadata-only: the temporary meeting audio (phase, enum reason, counts and bytes), never audio, text, a title or a path.
+  | 'meeting.audio'
   // V02: one voice turn (phase and machine reason only, never speech, text, a title or a query).
   | 'voice.turn'
   // G22: one dictation turn (phase and machine reason only, never speech, text, an app name or a field).
