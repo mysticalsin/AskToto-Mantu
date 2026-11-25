@@ -147,4 +147,23 @@ describe('voice turn pipeline', () => {
     expect(JSON.stringify(h.audit.mock.calls).toLowerCase()).not.toContain('synthetic')
     expect(h.audit.mock.calls.map(([event]) => event)).toEqual(['voice.action', 'voice.action', 'voice.action'])
   })
+
+  it('tells the outcome subscriber which turn the outcome belongs to', async () => {
+    const seen: Array<[string, string]> = []
+    const pipeline = createVoiceTurnPipeline({
+      router: { providerReady: () => false },
+      executor: {
+        platform: 'darwin',
+        execute: vi.fn(async (request) => ({ id: request.id, ok: true, outcome: 'unknown' as const })),
+        propose: vi.fn(),
+        owner: () => ({ webContentsId: 7, revision: 1 }),
+        gate: () => GATE
+      } as never,
+      sendAsk: vi.fn(),
+      onOutcome: (outcome, turnId) => void seen.push([outcome.kind, turnId])
+    })
+    pipeline.handle('what time is it in Lisbon right now', claimFake().claim)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(seen).toEqual([['ask', 'turn-1']])
+  })
 })

@@ -217,7 +217,7 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
   }),
   row({
     id: 'dictation-memory',
-    label: 'Dictation journal and personal dictionary',
+    label: 'Dictation journal, personal dictionary and history',
     dataClass: 'dictation',
     location: 'user-data',
     encryptedAtRest: 'always',
@@ -228,7 +228,7 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     names: ['dictation-memory'],
     owner: 'lifecycle/dictation-memory-wiring.ts',
     paths: ['dictation-memory/journal'],
-    partitionPaths: ['dictation-memory/dictionary/{pid}.dd1']
+    partitionPaths: ['dictation-memory/dictionary/{pid}.dd1', 'dictation-memory/history/{pid}.dh1']
   }),
   row({
     id: 'brain',

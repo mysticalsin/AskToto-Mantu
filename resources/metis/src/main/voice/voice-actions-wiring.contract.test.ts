@@ -26,9 +26,9 @@ describe('voice actions wiring (V03)', () => {
     expect(index).toMatch(
       /ingestTranscript: \(text\) => \{\r?\n\s+if \(!voiceActions\?\.onTranscript\(text\)\) getMetisCommandRuntime\(\)\?\.ingestTranscript\(text, 'command'\)\r?\n\s+\},/
     )
-    expect(index).toContain(
-      'turns: createMainVoiceTurns({ commandControl, authority: inputSessionAuthority, window: () => win })'
-    )
+    // A spoken action's outcome is shown by the runtime's own notice, and a hidden Métis window is revealed without focus.
+    expect(index).toContain('onOutcome: (outcome, turnId) => voiceActions?.notifyOutcome(outcome, turnId)')
+    expect(index).toContain('revealOwner: createOwnerReveal({ ensureWindow, reveal })')
   })
 
   it('every desktop action dispatch goes through the one durable task bridge', () => {

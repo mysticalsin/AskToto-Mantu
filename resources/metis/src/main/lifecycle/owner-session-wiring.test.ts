@@ -28,6 +28,7 @@ import { CONVERSATION_IPC } from '@shared/conversations'
 import { DATA_RIGHTS_IPC } from '@shared/data-rights'
 import { CUSTOM_MCP_IPC } from '@shared/custom-mcp'
 import { M365_IPC } from '@shared/m365'
+import { DICTATION_LIBRARY_IPC } from '@shared/dictation-library'
 import { DICTATION_MEMORY_IPC } from '@shared/dictation-memory'
 import { USER_MEMORY_IPC } from '@shared/user-memory'
 import { MEETING_RECORD_IPC } from '@shared/meeting-record'
@@ -128,7 +129,7 @@ describe('owner session wiring', () => {
       SESSION_CONTEXT_IPC.appendLine,
       IPC.appendMeetingJournal,
       ...Object.values(MEETING_AUDIO_IPC),
-      ...Object.values(DICTATION_MEMORY_IPC),
+      ...Object.values({ ...DICTATION_MEMORY_IPC, ...DICTATION_LIBRARY_IPC }),
       ARTIFACT_IPC.forTurn,
       ARTIFACT_IPC.open,
       ARTIFACT_IPC.reveal,
@@ -214,7 +215,7 @@ describe('owner session wiring', () => {
             Object.values(CUSTOM_MCP_IPC).length +
             Object.values(M365_IPC).length +
             Object.values(MEETING_AUDIO_IPC).length +
-            Object.values(DICTATION_MEMORY_IPC).length +
+            Object.values({ ...DICTATION_MEMORY_IPC, ...DICTATION_LIBRARY_IPC }).length +
             7 +
             Object.values(ASSISTANT_IPC).length +
             Object.values(ONBOARDING_INTERVIEW_IPC).length +

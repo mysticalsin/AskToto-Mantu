@@ -281,7 +281,7 @@ describe('dictation memory: policy gates (G26)', () => {
     expect(await memory.dictionaryClear()).toEqual({ ok: true, count: 1 })
   })
 
-  it('a denied at-rest policy purges the journal and the dictionary at launch; unknown deletes nothing', async () => {
+  it('a denied at-rest policy purges the journal, the dictionary and the history at launch; unknown deletes nothing', async () => {
     const policy = { value: 'allowed' as 'allowed' | 'denied' | 'unknown' }
     const { memory, root, audits } = setup({ atRest: () => policy.value })
     memory.sink.segmentRecognized('turn-1', 'words')
@@ -296,6 +296,8 @@ describe('dictation memory: policy gates (G26)', () => {
     await memory.launch()
     expect(await readdir(join(root.path, 'dictation-memory', 'journal'))).toEqual([])
     expect((await memory.dictionaryList()).entries).toEqual([])
-    expect(audits.at(-1)).toEqual({ phase: 'text_purged', count: 2 })
+    // The journal entry, the learned word and the history entry the verified insertion recorded.
+    expect((await memory.historyList()).entries).toEqual([])
+    expect(audits.at(-1)).toEqual({ phase: 'text_purged', count: 3 })
   })
 })

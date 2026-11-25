@@ -249,9 +249,19 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
       if (dropArm()) deps.hud.send({ type: 'disarm' })
     },
 
+    keepArm() {
+      if (disposed || armTimer === null) return
+      clearTimeout(armTimer)
+      armTimer = setTimeout(() => {
+        armTimer = null
+        deps.hud.send({ type: 'disarm' })
+      }, HUD_ARM_MS)
+      deps.hud.send({ type: 'arm' })
+    },
+
     armed: () => armTimer !== null,
 
-    begin({ turnId, maxMs }) {
+    begin({ turnId, maxMs, warm }) {
       if (disposed || turn) return
       // The turn's own `open` takes the early arm over: nothing is left to disarm.
       dropArm()
@@ -290,7 +300,7 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
           sink?.failed(turnId, 'microphone_denied')
           return
         }
-        deps.hud.send({ type: 'open', turnId, maxMs: cap, warmMs })
+        deps.hud.send({ type: 'open', turnId, maxMs: cap, warmMs: warm === false ? 0 : warmMs })
         t.openSent = true
         if (t.sealRequested) deps.hud.send({ type: 'seal', turnId })
       })()
@@ -312,6 +322,12 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
     },
 
     busy: () => turn !== null,
+
+    escape(on) {
+      if (disposed) return
+      if (on) takeEscape()
+      else releaseEscape()
+    },
 
     canShow: () => !disposed && deps.hud.ready(),
 

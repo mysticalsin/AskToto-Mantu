@@ -24,6 +24,7 @@ export type NativeWindowId =
   | 'home'
   | 'connector-confirm'
   | 'coach'
+  | 'dictation-hud'
 
 /** `screen-saver` keeps the bar above full-screen apps; `floating` sits above System Settings, below system alerts. */
 export type AlwaysOnTopLevel = 'screen-saver' | 'floating' | null
@@ -122,6 +123,17 @@ export const NATIVE_WINDOW_MATRIX: readonly NativeWindowPolicy[] = [
     alwaysOnTop: 'screen-saver',
     appearsInCaptureWhenProtected: false,
     appearsInCaptureWhenUnprotected: true
+  },
+  {
+    // The standalone dictation and hold-to-talk indicator: transparent, click-through, never focusable, and also the
+    // microphone's own context. Always excluded from capture, whatever the setting says.
+    id: 'dictation-hud',
+    site: { module: 'windows/dictation-hud-window', variable: 'created' },
+    composited: true,
+    contentProtection: 'always',
+    alwaysOnTop: 'screen-saver',
+    appearsInCaptureWhenProtected: false,
+    appearsInCaptureWhenUnprotected: false
   },
   {
     id: 'import-decoder',

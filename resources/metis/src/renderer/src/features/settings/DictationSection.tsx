@@ -13,6 +13,7 @@ import { ctl } from '../../ui/ctl'
 import { managedChipCls } from '../../ui/ManagedChip'
 import { Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
+import { DictationHistory, MyWords, PasteInApps } from './DictationLibrary'
 import { HoldChordRecorder } from './HoldChordRecorder'
 import { PermissionRow } from './PermissionsSection'
 import {
@@ -194,6 +195,13 @@ export function DictationSection({
           managedChip={managed}
         />
 
+        <MyWords disabled={false} />
+        <DictationHistory
+          remember={dictation.rememberText === true}
+          refreshKey={status?.state ?? ''}
+          disabled={false}
+        />
+
         {!windows && (
           <div className="flex flex-col gap-1.5 px-1 py-1">
             <label htmlFor="dictation-insert-mode" className="text-[13px] text-[color:var(--cl-foreground)]">
@@ -214,6 +222,15 @@ export function DictationSection({
               {DICTATION_COPY.insertDescMac}
             </span>
           </div>
+        )}
+
+        {!windows && (
+          <PasteInApps
+            apps={dictation.pasteInApps ?? []}
+            disabled={subDisabled}
+            neverPaste={dictation.insertMode === 'type'}
+            onCommit={(apps) => change({ pasteInApps: apps })}
+          />
         )}
 
         <div className="flex flex-col gap-1.5 px-1 py-1" data-dictation-test={testing ? 'active' : 'idle'}>

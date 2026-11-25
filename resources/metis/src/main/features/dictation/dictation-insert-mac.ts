@@ -14,6 +14,7 @@
  * unsupported)`. Only a verified readback may become a guard receipt. Audit metadata never carries text.
  */
 import { createHash } from 'node:crypto'
+import { pasteInsteadForApp } from '@shared/dictation-app-rules'
 import type { DictationInsertRequest, DictationTarget } from '../desktop-contract'
 import {
   macAxHelperClient,
@@ -63,6 +64,11 @@ export interface MacDictationPortsDeps {
   audit?: (detail: MacInsertAudit) => void
   /** Read at every insertion: may a paste stand in when the field refuses a direct write? Defaults to yes. */
   allowPaste?: () => boolean
+  /**
+   * Read at every insertion: the apps (bundle ids or process names) where the words are pasted instead of typed. Empty or
+   * absent means none. The "never paste" choice (`allowPaste` false) wins over this list.
+   */
+  pasteApps?: () => readonly string[]
 }
 
 const fnv32 = (text: string): number => {
@@ -145,7 +151,11 @@ export function targetFromSnapshot(snapshot: AxFocusSnapshot | null, observedAtM
 type HelperRequest = Parameters<AxHelperClient['insert']>[0]
 
 /** The helper request that re-states exactly what the target bound, or null when the target is not one of ours. */
-export function helperRequestFor(request: DictationInsertRequest, allowPaste = true): HelperRequest | null {
+export function helperRequestFor(
+  request: DictationInsertRequest,
+  allowPaste = true,
+  preferPaste = false
+): HelperRequest | null {
   const { target, text } = request.args
   const revision = REVISION.exec(target.documentRevision)
   const instance = PROCESS_INSTANCE.exec(target.processInstanceId)
@@ -164,7 +174,8 @@ export function helperRequestFor(request: DictationInsertRequest, allowPaste = t
     selectionLocation: Number(revision[3]),
     selectionLength: Number(revision[4]),
     text,
-    allowPaste
+    allowPaste,
+    preferPaste: allowPaste && preferPaste
   }
 }
 
@@ -225,7 +236,14 @@ export function createMacDictationPorts(deps: MacDictationPortsDeps = {}): Dicta
   const insertion: DictationInsertionPort = {
     async insert(request: DictationInsertRequest): Promise<DictationInsertionResult> {
       if (!usable()) return { outcome: 'unsupported' }
-      const helperRequest = helperRequestFor(request, deps.allowPaste?.() ?? true)
+      const allowPaste = deps.allowPaste?.() ?? true
+      let preferPaste = false
+      try {
+        preferPaste = allowPaste && pasteInsteadForApp(deps.pasteApps?.() ?? [], request.args.target.appId)
+      } catch {
+        /* an unreadable rule means type */
+      }
+      const helperRequest = helperRequestFor(request, allowPaste, preferPaste)
       if (helperRequest === null) {
         auditOnly({ kind: 'refused', reason: 'target_changed' }, request, null)
         return { outcome: 'no_effect', evidenceId: 'ax:refused:target_changed' }

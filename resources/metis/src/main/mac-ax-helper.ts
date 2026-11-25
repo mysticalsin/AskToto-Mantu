@@ -79,6 +79,8 @@ export interface AxInsertRequest {
   selectionLength: number
   text: string
   allowPaste: boolean
+  /** Paste instead of typing (a per-app rule). Only ever true when `allowPaste` is. */
+  preferPaste?: boolean
 }
 
 export function macAxFocusSnapshotSpawnSpec(): { command: string; args: string[] } | null {
@@ -119,7 +121,8 @@ export function axInsertRequestBody(request: AxInsertRequest): string {
     selectionLocation: request.selectionLocation,
     selectionLength: request.selectionLength,
     text: request.text,
-    allowPaste: request.allowPaste
+    allowPaste: request.allowPaste,
+    preferPaste: request.allowPaste && request.preferPaste === true
   })
 }
 
