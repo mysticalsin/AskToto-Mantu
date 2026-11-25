@@ -141,8 +141,8 @@ describe('the backup chain: free-first ordering + the on-device answer floor', (
     // instead of answering on-device. Both seams must agree on the floor.
     // localPrimaryEligibleFor (routingMode-aware) replaced bare localEligibleFor at this seam.
     const chain = indexSrc.slice(
-      sourceIndexOf(indexSrc, 'const ineligible ='),
-      sourceIndexOf(indexSrc, 'const ineligible =') + 700
+      sourceIndexOf(indexSrc, 'const ineligibleBase ='),
+      sourceIndexOf(indexSrc, 'const ineligibleBase =') + 700
     )
     expect(chain).toMatch(/localPrimaryEligibleFor\(req, s, tier, allowed\) \|\|/)
     expect(chain).toMatch(/localFallbackEligibleFor\(req, s, tier, allowed\) \|\|/)

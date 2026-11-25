@@ -8,15 +8,6 @@ import {
   Check,
   Cloud,
   KeyRound,
-  MessageSquare,
-  TrendingUp,
-  UserSearch,
-  CalendarDays,
-  Handshake,
-  Headphones,
-  Phone,
-  Presentation,
-  Users,
   Volume2,
   VolumeX
 } from 'lucide-react'
@@ -50,6 +41,7 @@ import { prefetchOnboardingDemoChunks } from '../lib/onboarding-demo-prefetch'
 // children remain lazy inside the demo scene.
 import { OnboardingDemoScene } from './OnboardingDemoScene'
 import { OnboardingAppearance } from './OnboardingAppearance'
+import { OnboardingPersonaCard } from './OnboardingPersonaCard'
 import { KineticGrid } from './onboarding/KineticGrid'
 import { shouldMountKineticGrid } from '../lib/onboarding-kinetic-grid'
 import { isWindows } from '../lib/keys'
@@ -126,6 +118,7 @@ import {
   firstRunCanFinish,
   micRowStatus,
   setupContinueLabel,
+  setupNotReadyNote,
   setupRowLoadingPercent, settleAiRowStatus,
   setupRowsForSpeechPackPolicy,
   summarizeSetupRows,
@@ -144,6 +137,7 @@ export {
   firstRunCanFinish,
   micRowStatus,
   setupContinueLabel,
+  setupNotReadyNote,
   setupRowLoadingPercent,
   setupRowsForSpeechPackPolicy,
   summarizeSetupRows,
@@ -151,18 +145,6 @@ export {
   type SetupRowState,
   type SetupScanSummary
 } from '../lib/onboarding-setup-rows'
-
-const PERSONA_ICONS: Record<OnboardingPersonaId, typeof MessageSquare> = {
-  general: MessageSquare,
-  meeting: CalendarDays,
-  sales: TrendingUp,
-  recruiting: UserSearch,
-  interview: Users,
-  negotiation: Handshake,
-  presentation: Presentation,
-  support: Headphones,
-  'cold-call': Phone
-}
 
 export interface OnboardingExperienceProps {
   /** Act 6 (Ready, MQA-283): durable completion then one-way window replacement. The destination is
@@ -1052,15 +1034,6 @@ export function OnboardingExperience({
   }
 
   const { scanDone, allReady } = summarizeSetupRows(rows)
-  // 'blocked' counts here for the same reason 'action' does — it was one of those states before it got
-  // its own name, and Continue must not go primary while the mic is still denied. The AI row is
-  // deliberately excluded: transcription works without AI. A managed licence or personal provider
-  // can be connected after setup, so AI never blocks Continue the way transcription assets do.
-  const needsPerms = rows.some(
-    (r) =>
-      (r.key === 'mic' || r.key === 'screen') &&
-      (r.state === 'action' || r.state === 'blocked' || r.state === 'restart')
-  )
   const asrBlocksContinue = setupAsrBlocksContinue(rows, asrStatus, setupAccessFailOpen)
 
   // Lady stays first. Next still records the problem scene; while sign-in is required that
@@ -1336,6 +1309,11 @@ export function OnboardingExperience({
                   Settings.
                 </p>
               )}
+              {scanDone && setupNotReadyNote(rows) && (
+                <p className="fade-up m-0 max-w-[360px] text-[11px] leading-snug text-[color:var(--color-ink-3)]">
+                  {setupNotReadyNote(rows)}
+                </p>
+              )}
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -1348,7 +1326,7 @@ export function OnboardingExperience({
                   }}
                   className="onboard-cta no-drag focus-ring"
                 >
-                  {setupContinueLabel(needsPerms)}
+                  {setupContinueLabel()}
                 </button>
               </div>
             </div>
@@ -1365,27 +1343,9 @@ export function OnboardingExperience({
               </div>
               <div className="onboard-persona-row">
                 {/* Act 4 persona cards: see ONBOARDING-FLOW.md "Component notes". */}
-                {ONBOARDING_PERSONAS.map((p) => {
-                  const Icon = PERSONA_ICONS[p.id]
-                  const selected = mode === p.id
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      aria-pressed={selected}
-                      onClick={() => pickMode(p.id)}
-                      className={'onboard-persona no-drag focus-ring' + (selected ? ' is-selected' : '')}
-                    >
-                      {selected && <span key={mode} aria-hidden="true" className="persona-select-ring" />}
-                      <div className="flex items-center gap-1.5">
-                        <Icon size={13} className="text-[color:var(--color-ink)]" />
-                        <p className="onboard-persona-label">{p.label}</p>
-                      </div>
-                      <p className="onboard-persona-vibe">{p.vibe}</p>
-                      <p className="onboard-persona-changes">{p.changes}</p>
-                    </button>
-                  )
-                })}
+                {ONBOARDING_PERSONAS.map((p) => (
+                  <OnboardingPersonaCard key={p.id} persona={p} selected={mode === p.id} onPick={() => pickMode(p.id)} />
+                ))}
               </div>
               <div className="flex flex-col items-center gap-4">
                 <TellTheRoomCard consent={consent} onConsent={setConsent} />

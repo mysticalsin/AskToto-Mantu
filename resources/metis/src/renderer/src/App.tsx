@@ -44,6 +44,7 @@ import { QuickActions, type QuickKind } from './components/QuickActions'
 import { ConfirmSheet } from './ui/ConfirmSheet'
 import { answerEnding, useAsk, useAutoResize, useSettings, useAuth, useQuietRelease, type AnswerState } from './state'
 import { useConversationBridge } from './lib/use-conversation-bridge'
+import { useLimitRecheckOnFocus } from './lib/limit-recheck'
 import { VoiceActionsLayer } from './components/voice/VoiceActionsLayer'
 import { useWindowDrag } from './lib/window-drag'
 import { noteCrashContext } from './lib/crash-context'
@@ -522,13 +523,11 @@ export function App(): JSX.Element {
   const [recapSaveError, setRecapSaveError] = useState<string | null>(null)
   // Which Settings tab to open on (e.g. the bar's mode icon → 'personalize', calendar CTA → 'meetings').
   const [settingsInitialTab, setSettingsInitialTab] = useState<OpenTab | undefined>(initialSettingsTabFromLaunch)
-  // Shown as a banner inside Settings — set when we redirect the user there for a specific reason
-  // (e.g. no provider configured) so the redirect explains itself instead of looking broken.
+  // Shown as a banner inside Settings — set when we redirect the user there for a specific reason (e.g. no provider configured).
   const [settingsNotice, setSettingsNotice] = useState<string | undefined>(undefined)
-  // Wave 2 failover chip: hide locally the instant the user dismisses, keyed by the event's `at`.
-  // refresh() after dismissFailoverNotice can race a concurrent focus poll and re-show the same hop
-  // from a stale getSettings snapshot — comparing `at` keeps the chip down until a NEW failover lands.
+  // Wave 2 failover chip: hide locally the instant the user dismisses, keyed by the event's `at` (a stale poll cannot re-show the same hop).
   const [failoverDismissedAt, setFailoverDismissedAt] = useState(0)
+  useLimitRecheckOnFocus() // a parked provider is re-checked (zero-token) when the app regains focus after 5+ minutes
 
   const onboardingDoneAt = settings?.onboardingDoneAt ?? 0
   useEffect(() => {
@@ -3762,10 +3761,10 @@ export function App(): JSX.Element {
         usedScreen={ask.answer?.usedScreen}
         modeId={ask.answer?.modeId}
         provider={ask.answer?.provider}
+        instant={ask.answer?.instant}
+        awaitingFirst={ask.answer?.awaitingFirst}
         completion={capturing ? undefined : answerEnding(ask.answer)}
-        // ask.fail() (the quick-action "unavailable" paths) always sets prompt:'' — there's nothing for
-        // retryAnswer to replay, so the button must not render at all instead of looking clickable and
-        // silently doing nothing.
+        // ask.fail() (the quick-action "unavailable" paths) always sets prompt:'' — there's nothing for retryAnswer to replay, so the button must not render at all instead of looking clickable and silently doing nothing.
         onRetry={capturing || !ask.answer?.prompt ? undefined : retryAnswer}
         onOpenSettings={() => openSettings('ai')}
         onGoDeeper={capturing ? undefined : goDeeper}

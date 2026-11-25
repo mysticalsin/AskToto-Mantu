@@ -13,7 +13,7 @@ vi.mock('../store', () => ({
 
 import { limitReason } from '@shared/failover-line'
 import { classifyExhaustion } from './exhaustion'
-import { markCliConnected, withParkReason } from './provider-park'
+import { markCliConnected, parkCliLimit, withParkReason } from './provider-park'
 import { isCoolingDown, recordExhausted, recordRateLimited, resetAllProviderHealth } from './provider-health'
 
 const HOUR = 60 * 60 * 1000
@@ -93,5 +93,26 @@ describe('Codex usage limit end to end', () => {
     recordExhausted('codex-cli', 'usage-cap', { resetAt: sig?.resetAt, retryAfterMs: sig?.retryAfterMs }, now)
     expect(isCoolingDown('codex-cli', now + HOUR - 1000)).toBe(true)
     expect(isCoolingDown('codex-cli', now + HOUR + 1000)).toBe(false)
+  })
+})
+
+describe('a signed-in but capped CLI is parked, not cleared (one source of truth)', () => {
+  it('markCliConnected with a weekly-limit session records the limit instead of clearing it', () => {
+    markCliConnected('claude-cli', 'weekly-limit', 'Claude Code is signed in. Weekly usage limit reached.')
+    expect(isCoolingDown('claude-cli')).toBe(true)
+    expect(store.settings.cliConnected['claude-cli']).toBe(true)
+  })
+
+  it('parkCliLimit honours a stated reset', () => {
+    const now = new Date(2026, 10, 15, 9, 0).getTime()
+    const resetAt = now + 30 * HOUR
+    parkCliLimit('claude-cli', 'weekly-limit', `Claude AI usage limit reached|${Math.floor(resetAt / 1000)}`, now)
+    expect(isCoolingDown('claude-cli', now + 29 * HOUR)).toBe(true)
+    expect(isCoolingDown('claude-cli', resetAt + 1000)).toBe(false)
+  })
+
+  it('a live verdict parks nothing', () => {
+    parkCliLimit('claude-cli', 'live', 'ok')
+    expect(isCoolingDown('claude-cli')).toBe(false)
   })
 })

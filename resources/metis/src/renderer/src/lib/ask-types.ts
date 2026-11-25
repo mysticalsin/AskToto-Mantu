@@ -41,6 +41,10 @@ export interface AnswerState {
   // ("Asking your Dust agent…") instead of an anonymous spinner. Follows the latest retry/failover.
   provider?: ProviderId
   tier?: 'base' | 'think' | 'deep'
+  /** True when the answer was computed on this device: shown as "Instant answer", never as a provider's. */
+  instant?: boolean
+  /** True from the send until the new ask's first output lands: the card shows Thinking, never the previous answer. */
+  awaitingFirst?: boolean
   /** The conversation mode in effect when this request was sent: the mode its answer belongs to. */
   modeId?: string
 }

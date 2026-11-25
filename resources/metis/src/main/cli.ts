@@ -41,6 +41,7 @@ import { PROVIDERS } from '@shared/providers'
 import type { CliActionResult, CliInstallResult, CliSessionVerdict } from '@shared/ipc'
 import { managedCliEntry, managedCliCommand, installManagedCli, requireManagedNodePath } from './cli-installer'
 import { classifyExhaustion } from './llm/exhaustion'
+import { noteCliProbe } from './llm/cli-limit-park'
 import { CODEX_STREAM, LEAN_CLAUDE_ARGS, cliWarmHooks, codexModelArgs, isProtocolLine, withCodexModelFallback } from './cli-lean'
 
 const execFileAsync = promisify(execFile)
@@ -923,16 +924,13 @@ export async function checkCliSession(provider: ProviderId): Promise<CliSessionV
 
   // The binary itself is gone (uninstalled, npm prefix changed, PATH edited) — the one variant of this
   // finding that involves no auth at all, and the only one nothing else catches: the ask path's
-  // retireCli is gated on isAuthFailure, and "not installed" is not an auth failure.
-  //
-  // Looked up TWICE before believing it, because resolveBin cannot distinguish "confirmed absent" from
+  // retireCli is gated on isAuthFailure, and "not installed" is not an auth failure. Looked up TWICE before believing it, because resolveBin cannot distinguish "confirmed absent" from
   // "the lookup itself failed" — on mac/Linux it shells out to the login shell, which can fail
   // transiently, and it deliberately caches only positive hits so a second call is a real second lookup.
   // A genuinely uninstalled CLI answers null both times; a hiccup answers once.
   let absBin = await resolveBin(cfg.bin)
   if (!absBin) absBin = await resolveBin(cfg.bin)
   if (!absBin) return 'missing'
-
   const args = provider === 'claude-cli' ? ['auth', 'status'] : ['login', 'status']
   let spawnTarget: { command: string; args: string[]; env?: Record<string, string>; windowsVerbatimArguments?: boolean }
   try {
@@ -963,9 +961,10 @@ export async function checkCliSession(provider: ProviderId): Promise<CliSessionV
     stderr = String(err.stderr ?? '')
     failed = true
   }
-
   const kind = provider === 'claude-cli' ? 'claude-cli' : 'codex-cli'
-  return classifyCliStatusOutput(kind, stdout, stderr, { timedOut, failed })
+  const verdict = classifyCliStatusOutput(kind, stdout, stderr, { timedOut, failed })
+  noteCliProbe(provider, verdict, `${stdout}\n${stderr}`) // a capped login is recorded (or lifted) where every surface reads it
+  return verdict
 }
 
 /**

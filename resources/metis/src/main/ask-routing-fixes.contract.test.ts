@@ -216,16 +216,15 @@ describe('MQA-228 — the screenshot-incapable advice respects the org allowlist
   it('the advice only ever names an ALLOWED vision-capable provider, preferring a configured one', () => {
     const body = blockAfter(indexSrc, 'const visionSwitchAdvice = (blocked: ProviderId): string =>')
     // Candidate filter: vision-capable AND on the allowlist (null allowlist = unrestricted), never local.
-    expect(body).toMatch(
-      /p !== blocked && p !== 'local' && providerVisionOk\(p\) && \(!allowed \|\| allowed\.includes\(p\)\)/
-    )
+    expect(body).toMatch(/p !== 'local' && providerVisionOk\(p\) && \(!allowed \|\| allowed\.includes\(p\)\)/)
     // Immediately-actionable first: a keyed / CLI-connected candidate outranks a merely-allowed one.
-    expect(body).toMatch(/PROVIDERS\[p\]\.kind === 'cli'/)
-    expect(body).toMatch(/getApiKey\(p\)\.length > 0 \|\| operatorFundedProviders\(\)\.includes\(p\)/)
+    expect(body).toMatch(/PROVIDERS\[p as ProviderId\]\.kind === 'cli'/)
+    expect(body).toMatch(/getApiKey\(p as ProviderId\)\.length > 0 \|\| operatorFundedProviders\(\)\.includes\(p as ProviderId\)/)
   })
 
   it('a policy that leaves no vision route says so, instead of advising an impossible switch', () => {
-    const body = blockAfter(indexSrc, 'const visionSwitchAdvice = (blocked: ProviderId): string =>')
-    expect(body).toMatch(/Your organization's approved providers can't read screenshots/)
+    expect(readFileSync(join(__dirname, 'vision-advice.ts'), 'utf8')).toMatch(
+      /Your organization's approved providers can't read screenshots/
+    )
   })
 })

@@ -82,6 +82,9 @@ function errorHint(error: string): { sentence: string; fix: ErrorFix } | null {
 /** The error card's content: one sentence, at most one fix, and the raw message when a plainer sentence
  *  replaced it. A setup prompt is not a failure, so it is flagged to render without the red treatment. */
 function describeError(error: string): { sentence: string; detail: string | null; fix: ErrorFix; setup: boolean } {
+  // A provider limit is a status the person waits out or routes around, not a failure of this answer: quiet status line.
+  if (/ is at its cap \(| is out of credit:| hit its usage limit| is rate-limited right now/.test(error))
+    return { sentence: error, detail: null, fix: 'settings', setup: true }
   if (isSetupPrompt(error)) return { sentence: error, detail: null, fix: 'settings', setup: true }
   const hint = errorHint(error)
   if (hint) return { sentence: hint.sentence, detail: error, fix: hint.fix, setup: false }
@@ -105,6 +108,8 @@ export const Answer = memo(function Answer({
   usedScreen,
   modeId,
   provider,
+  instant,
+  awaitingFirst,
   onRetry,
   onOpenSettings,
   onGoDeeper,
@@ -133,6 +138,10 @@ export const Answer = memo(function Answer({
   /** Who is answering (from streamMeta) — names the brain in the waiting state instead of an anonymous
    *  spinner ("Asking your Dust agent…"). */
   provider?: ProviderId
+  /** Computed on this device: the byline says "Instant answer" and never names a provider. */
+  instant?: boolean
+  /** First output of this ask not in yet: show Thinking, never the previous answer's text. */
+  awaitingFirst?: boolean
   onRetry?: () => void
   /** Opens Settings where an error or setup prompt can be fixed. The card shows its action only when given. */
   onOpenSettings?: () => void
@@ -158,7 +167,7 @@ export const Answer = memo(function Answer({
   const [artifactRefresh, setArtifactRefresh] = useState(0)
 
   // First-token wait. The orb is the liveness signal — no elapsed-time coaching.
-  const thinking = !text && streaming
+  const thinking = streaming && (!text || !!awaitingFirst)
   const containerClass = [
     'answer flex flex-col gap-2',
     variant === 'sidecar' ? 'answer--sidecar' : 'fade-up mx-auto max-w-[620px]'
@@ -276,7 +285,7 @@ export const Answer = memo(function Answer({
   // previous answer on screen until the new request's first chunk lands, so from the second ask of a session
   // onward `thinking` is false and an attribution rendered only there is never seen again — precisely when a
   // silent failover has re-routed the ask to a provider other than the one Settings still shows as active.
-  const who = provider === 'dust' ? 'your Dust agent' : provider ? PROVIDERS[provider]?.label : undefined
+  const who = instant ? undefined : provider === 'dust' ? 'your Dust agent' : provider ? PROVIDERS[provider]?.label : undefined
   // Byline on the answer itself: names the brain that actually produced this text, so a failover away from
   // the configured provider is visible instead of silent, and a request streaming under a stale previous
   // answer still says who is working on it.
@@ -284,7 +293,7 @@ export const Answer = memo(function Answer({
   const stopped = completion === 'stopped' && !streaming && !error
   const partial = completion === 'incomplete' && !streaming && !error
   const attribution =
-    who || stopped || partial ? (
+    who || instant || stopped || partial ? (
       <div
         role={stopped ? 'status' : undefined}
         className="flex items-center gap-1.5 text-[11px] text-[color:var(--color-ink-3)]"
@@ -300,7 +309,7 @@ export const Answer = memo(function Answer({
         ) : (
           <>
             <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-accent)]" />
-            Answered by {who}
+            {instant ? 'Instant answer' : <>Answered by {who}</>}
           </>
         )}
       </div>
@@ -420,6 +429,7 @@ export const Answer = memo(function Answer({
         <div
           role={setup ? 'status' : 'alert'}
           data-answer-error
+          {...(setup ? { 'data-answer-status': '' } : {})}
           className={[
             'flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border px-3 py-2.5 text-[13px] break-words [overflow-wrap:anywhere]',
             setup
