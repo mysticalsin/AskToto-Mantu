@@ -122,11 +122,7 @@ export function CompanyIntelSection({
 }): JSX.Element {
   const copy = LIVE_COACH_COPY.intel
   const managed = settings.managedKeys.includes('companyIntelSources')
-  const { setSource, isOn } = useSourceToggles({
-    saved: settings.companyIntelSources,
-    buildPatch: (merged) => ({ companyIntelSources: merged }),
-    patch,
-  })
+  const { setSource, isOn } = useSourceToggles({ saved: settings.companyIntelSources })
   return (
     <Section title={copy.title} desc={copy.help} icon={Newspaper}>
       {sources === null && <p className="px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.loading}</p>}
@@ -144,7 +140,7 @@ export function CompanyIntelSection({
             label={copy.switchLabel}
             ariaLabel={`${s.label}: ${copy.switchLabel}`}
             on={isOn(s.id)}
-            onChange={(on) => setSource(s.id, on)}
+            onChange={(on) => setSource(s.id, on, (merged) => patch({ companyIntelSources: merged }))}
             disabled={s.slot || settings.managedKeys.includes('companyIntelSources')}
             managedChip={managed}
           />
