@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { BriefResult } from '@shared/live-coach/brief'
+import type { IntelBrief } from '@shared/live-coach/company-intel'
 
 export interface CoachBriefApi {
   /** The card is open. It opens on a click, or when main says the next meeting is ten minutes away. */
   shown: boolean
   /** `null` until main answered. */
   result: BriefResult | null
+  /** Cited company intel for the next meeting, from sources the person switched on. Null when none. */
+  intel?: IntelBrief | null
   loading: boolean
   open(): void
   close(): void
@@ -21,6 +24,7 @@ const UNAVAILABLE: BriefResult = { kind: 'unavailable' }
 export function useCoachBrief(): CoachBriefApi {
   const [shown, setShown] = useState(false)
   const [result, setResult] = useState<BriefResult | null>(null)
+  const [intel, setIntel] = useState<IntelBrief | null>(null)
   const [loading, setLoading] = useState(false)
   const latest = useRef(0)
   const mounted = useRef(true)
@@ -40,6 +44,12 @@ export function useCoachBrief(): CoachBriefApi {
       return
     }
     setLoading(true)
+    void (api?.intelBrief?.() ?? Promise.resolve(null)).then(
+      (held) => {
+        if (mounted.current && id === latest.current) setIntel(held)
+      },
+      () => undefined
+    )
     void ask().then(
       (answer) => {
         if (!mounted.current || id !== latest.current) return
@@ -66,6 +76,7 @@ export function useCoachBrief(): CoachBriefApi {
   return {
     shown,
     result,
+    intel,
     loading,
     open: useCallback(() => {
       setShown(true)
