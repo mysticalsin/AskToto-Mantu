@@ -17,6 +17,7 @@ import type { GraphStatus, MeetingSummary, PublicSettings } from '@shared/ipc'
 import { timeSavedFromTotals } from '@shared/time-saved'
 import { wikiPublishDisclosure } from '@shared/wiki-publish-disclosure'
 import { MantuMark } from '../../components/MantuMark'
+import { openGraphMessage } from '../../lib/open-outcome-copy'
 import { TimeSavedView } from '../../components/TimeSavedView'
 import { AgentStatus, InlineOrb } from '../../components/AgentStatus'
 import { Section } from '../../ui/Section'
@@ -26,6 +27,7 @@ import { activePillStyle, ClickupCard, McpConnectionCard, PlaneCard } from './Pr
 import { AutomationSections } from './AutomationSections'
 import { CustomMcpSection } from './CustomMcpSection'
 import { M365ConnectSection } from './M365ConnectSection'
+import { OpenClaudeFolderButton } from './OpenClaudeFolderButton'
 
 // Last recent-meetings list fetched this session — reused on remount so revisiting this tab shows the
 // prior list instantly instead of flashing "Loading…" again, while the effect below still refreshes it.
@@ -331,13 +333,7 @@ export function IntelligenceTab({
               Nothing here is a raw transcript.
             </p>
             <div className="mt-2">
-              <button
-                type="button"
-                onClick={() => void window.toto.openBrainForClaude()}
-                className="no-drag cl-focus flex items-center gap-1 rounded-lg bg-white/[0.05] px-2.5 py-1.5 text-[12px] text-[color:var(--cl-foreground)] hover:bg-white/[0.1]"
-              >
-                <FolderOpen size={12} /> Open the folder for Claude
-              </button>
+              <OpenClaudeFolderButton />
             </div>
           </div>
         )}
@@ -453,6 +449,14 @@ export function GraphSection({
     }
   }
 
+  const openGraph = (): void => {
+    setRebuildErr(null)
+    void window.toto.graphifyOpenGraph().then(
+      (opened) => setRebuildErr(openGraphMessage(opened)),
+      (e) => setRebuildErr(e instanceof Error ? e.message : 'Could not open the graph.')
+    )
+  }
+
   return (
     <Section title="Knowledge graph" icon={Network}>
       <ToggleRow
@@ -533,7 +537,7 @@ export function GraphSection({
             {status?.hasGraph && (
               <button
                 type="button"
-                onClick={() => void window.toto.graphifyOpenGraph()}
+                onClick={openGraph}
                 className="no-drag cl-focus flex items-center gap-1.5 rounded-[10px] border border-[var(--cl-input)] bg-white/[0.04] px-3 py-2 text-[12px] text-[color:var(--cl-foreground)] hover:bg-white/[0.08]"
               >
                 <ExternalLink size={13} /> Open graph

@@ -253,11 +253,11 @@ export function BrainView({
 
   const openRecord = useCallback((kind: EntityKind, id: string) => setRecord({ kind, id }), [])
 
-  // MI-2.5 review round 3: in-app recovery from a correction-journal corruption lock. Clears the sentinel
-  // (the quarantined copy stays for inspection) so corrections resume, then re-reads.
+  // Recovery from a correction-journal corruption lock: clears the sentinel (the quarantine copy stays); a refusal shows.
   const resetCorruptionLock = useCallback(async (): Promise<void> => {
     try {
-      await window.toto.brainClearJournalCorruption()
+      const r = await window.toto.brainClearJournalCorruption()
+      if (!r.ok) throw new Error(r.error ?? "Métis couldn't reset the lock. Try again.")
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     }

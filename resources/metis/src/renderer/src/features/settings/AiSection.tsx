@@ -39,6 +39,7 @@ import { ManagedChip, managedChipCls } from '../../ui/ManagedChip'
 import { ExpandableSection, Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
 import { createCliCardFlow, type CliCardFlow, type CliCardState } from './cli-card-flow'
+import { CloudflareConnectError, useCloudflareConnect } from './CloudflareConnect'
 import { CustomEndpointField } from './CustomEndpointField'
 import { DustSetup } from './DustSetup'
 import { PROFILE_CREDENTIAL_STORE, apiKeyStorageNote, isProfileUnlockError } from './credential-store'
@@ -392,10 +393,7 @@ export function AiSection({
   // key here would silently never be used until the env var is removed. Lock the field instead of letting
   // Save claim it's "valid and working" for a key that will never actually be read.
   const envKeyActive = settings.envKeys.includes(provider)
-  const connectCloudflare = (): void => {
-    void patch({ provider: 'cloudflare' })
-    void window.toto.cloudflareConnect()
-  }
+  const [connectCloudflare, cloudflareError] = useCloudflareConnect(patch)
 
   const keyEntrySection =
     !CLI_PROVIDERS.has(provider) && provider !== 'cloudflare' && PROVIDERS[provider].kind !== 'local' ? (
@@ -807,6 +805,7 @@ export function AiSection({
           <p className="mt-2 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
             Finish in your default browser. Métis then uses your organization&apos;s keys. Nothing to paste.
           </p>
+          <CloudflareConnectError message={cloudflareError} />
           {/* MQA-261 lives on this card now. The generic key box is `provider !== 'cloudflare'`, so a
               `provider === 'cloudflare'` compare there is TS2367 (no overlap) and the restore never
               rendered. Provenance + restore stay here, where Cloudflare is the active provider. */}
