@@ -8,6 +8,7 @@ import type { AnswerState } from '../state'
 import { Markdown } from './Markdown'
 import { TextButton } from './ui'
 import { AgentStatus } from './AgentStatus'
+import { transcriptDisplayText } from '@shared/inverse-text-normalisation'
 import { translationFor, useLiveTranslation, type TranslationEntry } from '../lib/live-translation'
 import { CopilotCopyControl, resolveCopilotCopy, type CopilotCopyFeedback } from './CopilotCopyControl'
 
@@ -49,7 +50,7 @@ const TranscriptRow = memo(function TranscriptRow({
         ].join(' ')}
       >
         <span className="mr-1.5 text-[10px] font-semibold uppercase text-[color:var(--color-ink-3)]">{label}</span>
-        {line.text}
+        {transcriptDisplayText(line)}
         {translation && (
           <div className="mt-0.5 text-[12px] italic text-[color:var(--color-ink-3)]">
             <span className="sr-only">Translation: </span>

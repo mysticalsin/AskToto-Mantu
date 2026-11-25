@@ -411,25 +411,25 @@ let probePinned = false
 /** Runs before each early window decodes. Caller (index.ts) supplies `probe` — whisper-import.ts stays
  *  decoupled from parakeet.ts; the probe is wired in as a plain callback, so this is testable with a
  *  fake probe instead of a loaded Parakeet model. */
-export async function probeLanguage(samples: Float32Array, probe?: LanguageProbe): Promise<void> {
-  if (!probe || userLanguage !== 'auto' || probePinned) return
+export async function probeLanguage(samples: Float32Array, probe?: LanguageProbe): Promise<string | undefined> {
+  if (!probe || userLanguage !== 'auto' || probePinned) return undefined
   // Burst-then-cadence, mirroring listen.ts's shouldProbeLanguageWindow (the MQA-012 live-path fix, ported
   // here for MQA-106). PROBE_WINDOW_BUDGET is an OPENING burst, not a permanent retirement: a >= cutoff
   // would stop probing forever once the budget is spent on short openers the PROBE_MIN_WORDS gate discards,
   // and every un-pinned window after that decodes English by construction (see nextDecodeOptions), silently
   // transcribing the rest of a non-English import as English. After the burst, keep probing on the steady
   // PROBE_EVERY cadence until a window finally lands a pin.
-  if (windowCount > PROBE_WINDOW_BUDGET && windowCount % PROBE_EVERY !== 0) return
+  if (windowCount > PROBE_WINDOW_BUDGET && windowCount % PROBE_EVERY !== 0) return undefined
   let text: string
   try {
     text = await probe(samples)
   } catch (e) {
     mainLog.warn(`[whisper-import] language probe failed, keeping auto: ${e instanceof Error ? e.message : String(e)}`)
-    return
+    return undefined
   }
   // A near-empty window can only mislead: "Hello" alone reads as English regardless of the meeting's
   // real language. Wait for a window with substance before trusting the detection.
-  if (text.trim().split(/\s+/).filter(Boolean).length < PROBE_MIN_WORDS) return
+  if (text.trim().split(/\s+/).filter(Boolean).length < PROBE_MIN_WORDS) return text
   const detected = detectLanguage(text).lang
   if (detected) {
     activeLang = detected // pin immediately: this window already decodes with the right language
@@ -437,6 +437,7 @@ export async function probeLanguage(samples: Float32Array, probe?: LanguageProbe
     switchRun = null // text-side follow is retired once the probe owns the pin (see nextDecodeOptions)
     mainLog.info(`[whisper-import] language probe pinned '${detected}' at window ${windowCount}`)
   }
+  return text
 }
 
 // Parakeet-driven switch detection: once probePinned, whisper always decodes pinned (see
@@ -506,7 +507,10 @@ export async function whisperImportTranscribe(
   await assertLegacyRuntimeClosure('asr')
   await ensureWhisperFloorAssets()
   applyInitLanguage(language)
-  await probeLanguage(samples, probe)
+  const probeText = await probeLanguage(samples, probe)
+  // Still un-pinned after the probe answered: an un-pinned Whisper decode is English by construction, so this
+  // window is answered with the probe's own (language-agnostic) text instead. Only a missing probe decodes.
+  if (probeText !== undefined && !probePinned && userLanguage === 'auto') return finalizeDecodedText(probeText)
   await reprobeForSwitch(samples, probe)
   const opts = nextDecodeOptions()
   const rawText = await transcribeRemote(samples, opts.language, opts.task)

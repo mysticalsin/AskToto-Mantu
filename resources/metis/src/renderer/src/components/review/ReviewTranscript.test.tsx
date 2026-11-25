@@ -81,3 +81,12 @@ describe('speaker confirmation badge', () => {
     expect(suggestion).not.toContain('>Confirmed<')
   })
 })
+
+describe('transcript display: spoken numbers and times are formatted for the line language only', () => {
+  it('shows 10h30 for a Portuguese line while the stored text stays as decoded', () => {
+    const saved: TranscriptLine[] = [{ speaker: 'them', text: 'A reunião é às dez e meia.', t: STARTED, lang: 'Portuguese' }]
+    const html = renderToStaticMarkup(<TranscriptDisclosure {...props} speechLines={saved} divider={null} />)
+    expect(html).toContain('A reunião é às 10h30.')
+    expect(saved[0].text).toBe('A reunião é às dez e meia.')
+  })
+})

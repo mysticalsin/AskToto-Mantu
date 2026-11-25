@@ -95,3 +95,42 @@ describe('LANGUAGE_NAMES contract — 60+ Whisper tokens, one list', () => {
     }
   })
 })
+
+describe('detectLanguage: near-neighbour discriminators', () => {
+  it('reads ordinary Portuguese as Portuguese, never Galician', () => {
+    expect(detectLanguage('A Maria vai apresentar o roteiro do projeto no dia doze de março').lang).toBe('Portuguese')
+    expect(detectLanguage('Nós precisamos revisar o relatório que a equipe enviou para o cliente').lang).toBe('Portuguese')
+    expect(detectLanguage('O contrato custa muito e a migração foi para o próximo mês').lang).toBe('Portuguese')
+  })
+
+  it('reads ordinary Spanish as Spanish, never Catalan or Galician', () => {
+    expect(detectLanguage('Tenemos que revisar el informe del cuarto trimestre antes del viernes').lang).toBe('Spanish')
+    expect(detectLanguage('La migración cuesta mucho y el equipo no tiene tiempo').lang).toBe('Spanish')
+    expect(detectLanguage('Es un buen plan para la reunión de mañana').lang).toBe('Spanish')
+  })
+
+  it('still identifies real Galician and real Catalan from their distinctive words', () => {
+    expect(detectLanguage('Non temos unha resposta e moi pouco tempo tamén').lang).toBe('Galician')
+    expect(detectLanguage('Els clients tenen molt interès però també volen això amb temps').lang).toBe('Catalan')
+  })
+})
+
+describe('detectLanguages: candidate restriction', () => {
+  const pt = 'Nós precisamos revisar o relatório que a equipe enviou para o cliente'
+
+  it('only ever returns a language the user speaks when candidates are given', () => {
+    expect(detectLanguage('Non temos unha resposta e moi pouco tempo tamén', { candidates: ['Portuguese', 'English'] }).lang).not.toBe(
+      'Galician'
+    )
+    expect(detectLanguages(pt, { candidates: ['English', 'French'] }).langs).not.toContain('Portuguese')
+  })
+
+  it('is a no-op for an empty or absent candidate list', () => {
+    expect(detectLanguage(pt, { candidates: [] }).lang).toBe('Portuguese')
+    expect(detectLanguage(pt).lang).toBe('Portuguese')
+  })
+
+  it('matches candidate names case-insensitively and keeps a candidate that wins', () => {
+    expect(detectLanguage(pt, { candidates: ['portuguese', 'ENGLISH'] }).lang).toBe('Portuguese')
+  })
+})

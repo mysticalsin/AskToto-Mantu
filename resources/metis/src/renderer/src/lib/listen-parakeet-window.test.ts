@@ -1,0 +1,47 @@
+import { describe, expect, it, vi } from 'vitest'
+import { feedParakeetWindow, PARAKEET_STALLED_MSG, parakeetStallNote, withParakeetStallNote } from './listen-parakeet-window'
+
+describe('feedParakeetWindow', () => {
+  it('returns the first successful result without retrying', async () => {
+    const feed = vi.fn(async () => ({ text: 'hello' }))
+    await expect(feedParakeetWindow(feed, 50)).resolves.toEqual({ ok: true, value: { text: 'hello' } })
+    expect(feed).toHaveBeenCalledTimes(1)
+  })
+
+  it('retries the same window once after a rejection and succeeds', async () => {
+    const feed = vi.fn().mockRejectedValueOnce(new Error('ipc')).mockResolvedValueOnce('bonjour')
+    await expect(feedParakeetWindow(feed, 50)).resolves.toEqual({ ok: true, value: 'bonjour' })
+    expect(feed).toHaveBeenCalledTimes(2)
+  })
+
+  it('retries after a timeout', async () => {
+    const feed = vi.fn().mockImplementationOnce(() => new Promise(() => {})).mockResolvedValueOnce('ok')
+    await expect(feedParakeetWindow(feed, 10)).resolves.toEqual({ ok: true, value: 'ok' })
+    expect(feed).toHaveBeenCalledTimes(2)
+  })
+
+  it('gives up on this window only after the retries are spent', async () => {
+    const feed = vi.fn().mockRejectedValue(new Error('down'))
+    const out = await feedParakeetWindow(feed, 50)
+    expect(out.ok).toBe(false)
+    expect(feed).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('parakeetStallNote', () => {
+  it('stays quiet below the failure streak, raises the note at it, and retracts only its own note', () => {
+    expect(parakeetStallNote(null, 2)).toBeNull()
+    expect(parakeetStallNote(null, 3)).toBe(PARAKEET_STALLED_MSG)
+    expect(parakeetStallNote('Another note', 3)).toBe('Another note')
+    expect(parakeetStallNote(PARAKEET_STALLED_MSG, 0)).toBeNull()
+    expect(parakeetStallNote('Another note', 0)).toBe('Another note')
+  })
+})
+
+describe('withParakeetStallNote', () => {
+  it('returns the very same state object when nothing changes, so a healthy window never re-renders', () => {
+    const state = { error: null, listening: true }
+    expect(withParakeetStallNote(state, 0)).toBe(state)
+    expect(withParakeetStallNote(state, 3)).toEqual({ error: PARAKEET_STALLED_MSG, listening: true })
+  })
+})

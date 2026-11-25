@@ -1692,6 +1692,66 @@ describe('live audio transport identity', () => {
     expect(window.toto.speakerEmbed).toHaveBeenCalledExactlyOnceWith(expect.any(Float32Array), 'them', 123)
     expect(render('whisper').text()).toBe('THEM: Other participant speech.')
   })
+
+  it('Whisper in auto mode asks its worker to hold the opening window, and a confident probe sends a tentative pin', async () => {
+    vi.mocked(window.toto.parakeetFeed).mockResolvedValue({
+      text: 'a gente vai ver isso com você, não é, para o contrato agora',
+      name: undefined
+    })
+    const api = render('whisper')
+    await api.start('mic', 'fast', 'whisper', 'auto', 123)
+    await settle()
+    const worker = workers.at(-1)!
+    worker.emit({ type: 'ready', qualityDegraded: false })
+    worklets.at(-1)!.emit({ audio: Float32Array.from([0.2]), partial: false })
+    await settle()
+    expect(worker.postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'audio', holdForPin: expect.any(Number) }),
+      expect.any(Array)
+    )
+    const audioPost = worker.postMessage.mock.calls.find(([m]) => (m as { type?: string }).type === 'audio')
+    expect((audioPost?.[0] as { holdForPin: number }).holdForPin).toBeGreaterThan(0)
+    expect(worker.postMessage).toHaveBeenCalledWith({ type: 'pinLanguage', language: 'Portuguese', tentative: true })
+  })
+
+  it('an explicit language never holds a window', async () => {
+    const api = render('whisper')
+    await api.start('mic', 'fast', 'whisper', 'Portuguese', 123)
+    await settle()
+    const worker = workers.at(-1)!
+    worker.emit({ type: 'ready', qualityDegraded: false })
+    worklets.at(-1)!.emit({ audio: Float32Array.from([0.2]), partial: false })
+    await settle()
+    const audioPost = worker.postMessage.mock.calls.find(([m]) => (m as { type?: string }).type === 'audio')
+    expect((audioPost?.[0] as { holdForPin: number }).holdForPin).toBe(0)
+  })
+})
+
+describe('live engine routing and vocabulary', () => {
+  it('runs Parakeet for a pinned language it covers and routes a language it lacks to Whisper before any window', async () => {
+    const covered = render('parakeet')
+    await covered.start('system', 'fast', 'parakeet', 'Portuguese')
+    await settle()
+    expect(workers).toHaveLength(0)
+    covered.stop()
+    await vi.advanceTimersByTimeAsync(100)
+
+    await render('parakeet').start('system', 'fast', 'parakeet', 'Japanese')
+    await settle()
+    expect(workers).toHaveLength(1)
+    worklets.at(-1)!.emit({ audio: Float32Array.from([0.2]), partial: false })
+    await settle()
+    expect(window.toto.parakeetFeed).not.toHaveBeenCalled()
+  })
+
+  it('repairs a near-miss product name in the committed line', async () => {
+    vi.mocked(window.toto.parakeetFeed).mockResolvedValue({ text: 'We signed with Mantue today.', name: undefined })
+    await start('parakeet')
+    worklets.at(-1)!.emit({ audio: Float32Array.from([0.2]), partial: false })
+    await settle()
+    await settle()
+    expect(render().text()).toBe('THEM: We signed with Mantu today.')
+  })
 })
 
 describe('ASR idle prewarm ownership', () => {
@@ -2612,37 +2672,30 @@ describe('useListen Stop flush ownership', () => {
     expect(api.text()).toBe('THEM (Alice): First healthy window.\nTHEM (Alice): Second healthy window.')
   })
 
-  it('continues a sealed native backlog through three rejections and its Whisper fallback', async () => {
+  it('finishes a sealed native backlog whose windows all fail: each window is retried, lost alone, and Whisper never starts', async () => {
     vi.mocked(window.toto.parakeetFeed).mockImplementation(
-      () => new Promise((_, reject) => setTimeout(() => reject(new Error('native decode rejected')), 4_000))
+      () => new Promise((_, reject) => setTimeout(() => reject(new Error('native decode rejected')), 1_000))
     )
-    let api = await start()
-    const worklet = worklets.at(-1)
-    if (!worklet) throw new Error('test worklet did not open')
-    for (let i = 0; i < 4; i++) worklet.emit({ audio: new Float32Array([0.2 + i / 10]), partial: false })
-    await settle()
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const api = await start()
+      const worklet = worklets.at(-1)
+      if (!worklet) throw new Error('test worklet did not open')
+      for (let i = 0; i < 4; i++) worklet.emit({ audio: new Float32Array([0.2 + i / 10]), partial: false })
+      await settle()
 
-    const drained = vi.fn()
-    api.stop(drained)
-    await vi.advanceTimersByTimeAsync(12_100)
-    await settle()
-    expect(drained).not.toHaveBeenCalled()
+      const drained = vi.fn()
+      api.stop(drained)
+      await vi.advanceTimersByTimeAsync(20_000)
+      await settle()
 
-    const fallbackWorker = workers.at(-1)
-    if (!fallbackWorker) throw new Error('Whisper fallback worker did not open')
-    fallbackWorker.emit({ type: 'ready', qualityDegraded: false })
-    await settle()
-    expect(fallbackWorker.postMessage).toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'audio' }),
-      expect.any(Array)
-    )
-    fallbackWorker.emit({ type: 'text', text: 'Recovered final window.', speaker: 'them' })
-    await vi.advanceTimersByTimeAsync(60)
-    await settle()
-
-    api = render()
-    expect(drained).toHaveBeenCalledTimes(1)
-    expect(api.text()).toContain('Recovered final window.')
+      expect(drained).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(window.toto.parakeetFeed)).toHaveBeenCalledTimes(8)
+      expect(window.toto.asrBundled).not.toHaveBeenCalled()
+      expect(workers).toHaveLength(0)
+    } finally {
+      warning.mockRestore()
+    }
   })
 
   it('uses the explicit Stop-only Whisper no-progress bound while a worker is not ready', async () => {
@@ -3183,7 +3236,7 @@ describe('M2-0535 Whisper initialization error ownership', () => {
     expect(render('whisper').error).toBeNull()
   })
 
-  it('keeps a replacement Apple session ready when an old Parakeet fallback lookup resolves', async () => {
+  it('keeps a replacement Apple session ready when an old Apple fallback lookup resolves', async () => {
     let resolveBundled!: (bundled: boolean) => void
     vi.mocked(window.toto.asrBundled).mockImplementationOnce(
       () =>
@@ -3191,8 +3244,8 @@ describe('M2-0535 Whisper initialization error ownership', () => {
           resolveBundled = resolve
         })
     )
-    vi.mocked(window.toto.parakeetFeed).mockRejectedValue(new Error('Synthetic native rejection'))
-    await start('parakeet')
+    vi.mocked(window.toto.appleSpeechFeed).mockRejectedValue(new Error('Synthetic native rejection'))
+    await start('apple')
     const oldWorklet = worklets.at(-1)!
     for (let i = 0; i < 3; i++) {
       oldWorklet.emit({ audio: Float32Array.from([0.2]), partial: false })
@@ -3201,6 +3254,7 @@ describe('M2-0535 Whisper initialization error ownership', () => {
     expect(window.toto.asrBundled).toHaveBeenCalledOnce()
     expect(workers).toHaveLength(0)
 
+    vi.mocked(window.toto.appleSpeechFeed).mockResolvedValue({ text: '', name: undefined })
     await render('apple').start('system', 'fast', 'apple', 'English')
     await settle()
     resolveBundled(true)
@@ -3208,9 +3262,53 @@ describe('M2-0535 Whisper initialization error ownership', () => {
     worklets.at(-1)!.emit({ audio: Float32Array.from([0.3]), partial: false })
     await settle()
 
-    expect(window.toto.appleSpeechFeed).toHaveBeenCalledOnce()
+    expect(window.toto.appleSpeechFeed).toHaveBeenCalledTimes(4)
     expect(workers).toHaveLength(0)
     expect(render('apple')).toMatchObject({ error: null, loading: false, listening: true })
+  })
+
+  it('keeps a Parakeet session on Parakeet through repeated window failures: each window retries once, Whisper never starts', async () => {
+    vi.mocked(window.toto.parakeetFeed).mockRejectedValue(new Error('Synthetic native rejection'))
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await start('parakeet')
+      const worklet = worklets.at(-1)!
+      for (let i = 0; i < 4; i++) {
+        worklet.emit({ audio: Float32Array.from([0.2]), partial: false })
+        await settle()
+        await settle()
+      }
+      expect(window.toto.asrBundled).not.toHaveBeenCalled()
+      expect(workers).toHaveLength(0)
+      expect(vi.mocked(window.toto.parakeetFeed)).toHaveBeenCalledTimes(8)
+
+      vi.mocked(window.toto.parakeetFeed).mockResolvedValue({ text: 'Back again.', name: undefined })
+      worklet.emit({ audio: Float32Array.from([0.2]), partial: false })
+      await settle()
+      await settle()
+      const api = render('parakeet')
+      expect(api.lines).toContainEqual(expect.objectContaining({ text: 'Back again.' }))
+      expect(api).toMatchObject({ listening: true, error: null })
+      expect(workers).toHaveLength(0)
+    } finally {
+      warning.mockRestore()
+    }
+  })
+
+  it('never abandons Parakeet for a run of empty results on flowing audio', async () => {
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await start('parakeet')
+      const worklet = worklets.at(-1)!
+      for (let i = 0; i < 8; i++) {
+        worklet.emit({ audio: Float32Array.from([0.2]), partial: false })
+        await settle()
+      }
+      expect(window.toto.asrBundled).not.toHaveBeenCalled()
+      expect(workers).toHaveLength(0)
+    } finally {
+      warning.mockRestore()
+    }
   })
 
   it('does not inherit Parakeet readiness into a fresh Whisper worker after Stop', async () => {
