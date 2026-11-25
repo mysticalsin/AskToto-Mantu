@@ -532,7 +532,7 @@ export function Settings({
                     disabled={settings.managedKeys.includes('askFollowUpMemory')}
                   >
                     <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                      Off by default. Follow-ups can refer back to recent answers and expire after 10 idle minutes.
+                      On by default. Follow-ups can refer back to the recent answers of this chat and expire after 10 idle minutes.
                       During a live meeting, the meeting context is always kept.
                     </div>
                   </ToggleRow>
