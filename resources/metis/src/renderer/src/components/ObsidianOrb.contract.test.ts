@@ -55,7 +55,8 @@ describe('Orbs are not frozen by the decorative idle gate (round-7 QA)', () => {
   })
 
   it('Circle honours OS reduce as a slower clock, live; the Bar first frame uses the same clock', () => {
-    expect(brand).toMatch(/orbClockSeconds\(/)
+    expect(brand).toMatch(/createOrbClock\(rate, prefersReducedMotion\(\), performance\.now\(\)\)/)
+    expect(brand).toMatch(/clock\.setReduced\(next, performance\.now\(\)\)/)
     expect(brand).toMatch(/subscribeReducedMotion\(/)
     expect(button).toMatch(/paintOrbFirstFrame\([^)]*'brand'\)/)
   })
@@ -81,5 +82,20 @@ describe('Circle backing store stays consistent (sharp on 1x and 2x, across disp
     expect(button).toMatch(
       /paintOrbFirstFrame\(canvas, orbState, BAR_PILL_SIZE_PX, true, BAR_PILL_BACKING_DPR, 'brand'\)/
     )
+  })
+})
+
+describe('Circle one-off repaints wait while the overlay is hidden', () => {
+  it('mount, state, DPR and reduced-motion repaints go through the deferred painter', () => {
+    expect(brand).toMatch(/createDeferredPaint\(paintNow, surfaceHidden\)/)
+    expect(brand).toMatch(
+      /const surfaceHidden = \(\): boolean => document\.visibilityState === 'hidden' \|\| overlayHidden\(\)/
+    )
+    expect(brand.match(/deferred\.request\(\)/g)?.length).toBe(3)
+    expect(brand).not.toMatch(/^\s*paintNow\(\)$/m)
+  })
+
+  it('the Bar first frame is skipped behind a hidden overlay (the deferred paint covers it on show)', () => {
+    expect(button).toMatch(/if \(!canvas \|\| overlayHidden\(\)\) return/)
   })
 })
