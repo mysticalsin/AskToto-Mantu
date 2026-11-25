@@ -93,8 +93,9 @@ export function OperatorUrlField({
         </p>
       )}
       <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-        Leave empty to use {DEFAULT_OPERATOR_URL}. Changing this address disconnects your licence; activate it again for
-        the new service. Only change it when instructed by your administrator.
+        {notConfigured ? 'Cleared by IT: no Operator is used.' : <>Leave empty to use {DEFAULT_OPERATOR_URL}.</>}{' '}
+        Changing this address disconnects your licence; activate it again for the new service. Only change it when
+        instructed by your administrator.
       </span>
     </div>
   )
