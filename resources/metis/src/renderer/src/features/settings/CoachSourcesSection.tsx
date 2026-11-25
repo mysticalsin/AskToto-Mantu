@@ -1,0 +1,55 @@
+import { Plug } from 'lucide-react'
+import type { PublicSettings } from '@shared/ipc'
+import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
+import type { CoachSourceStatus } from '@shared/live-coach/sources'
+import { Section } from '../../ui/Section'
+import { ToggleRow } from '../../ui/Toggle'
+
+const statusOf = (s: CoachSourceStatus): string => {
+  const copy = LIVE_COACH_COPY.sources
+  if (s.role === 'action') return copy.actionOnly
+  if (!s.connected) return copy.notConnected
+  return s.note === 'no-read-tool' ? copy.noReadTool : ''
+}
+
+/**
+ * Settings, Coach: which connections the coach may use. Every switch starts off. The coach reads from a connection you
+ * switch on and suggests what to do; anything that would write goes through your confirm first. The Spotlight Ref slot
+ * is always listed, and says "Not connected yet" until a connection by that name is set up.
+ */
+export function CoachSourcesSection({
+  sources,
+  settings,
+  patch
+}: {
+  /** Null while main has not answered yet. */
+  sources: readonly CoachSourceStatus[] | null
+  settings: PublicSettings
+  patch(p: Partial<PublicSettings>): void
+}): JSX.Element {
+  const copy = LIVE_COACH_COPY.sources
+  const managed = settings.managedKeys.includes('liveCoachSources')
+  return (
+    <Section title={copy.settingsTitle} desc={copy.settingsHelp} icon={Plug}>
+      {sources === null && <p className="px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.loading}</p>}
+      {sources?.length === 0 && <p className="px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.none}</p>}
+      {sources?.map((s) => {
+        const status = statusOf(s)
+        const usable = s.role === 'action' ? s.connected : s.connected && s.note !== 'no-read-tool'
+        return (
+          <div key={s.id} data-coach-source={s.id} className="flex flex-col gap-0.5 pt-2">
+            <span className="px-1 text-[13px] font-medium text-[color:var(--cl-foreground)]">{s.label}</span>
+            {status && <p className="px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{status}</p>}
+            <ToggleRow
+              label={copy.switchLabel}
+              on={settings.liveCoachSources[s.id] === true}
+              onChange={(on) => patch({ liveCoachSources: { ...settings.liveCoachSources, [s.id]: on } })}
+              disabled={!usable || settings.managedKeys.includes('liveCoachSources')}
+              managedChip={managed}
+            />
+          </div>
+        )
+      })}
+    </Section>
+  )
+}

@@ -1,5 +1,8 @@
 import type { App, IpcMain } from 'electron'
 import type { BriefService } from '../features/live-coach/brief-service'
+import { createCoachSources } from '../features/live-coach/coach-sources'
+import type { CustomMcpService } from '../features/custom-mcp/custom-mcp-service'
+import type { CustomMcpRegistry } from '../features/custom-mcp/registry'
 import { coachModelReady, createCoachAnalyzeFn, type CoachCallDeps } from '../features/live-coach/coach-call'
 import { registerCoachEdgeIpc } from '../ipc/coach-edge-ipc'
 import { createCoachConsent, type CoachConsent } from '../features/live-coach/consent-store'
@@ -34,6 +37,11 @@ export interface LiveCoachWiringDeps {
   /** Test seams: a stand-in consent store, and the environment the harness flag and the QA profile folder are read from. */
   consent?: CoachConsent
   env?: { METIS_COACH_HARNESS?: string; ASKTOTO_USERDATA?: string }
+  /**
+   * The custom connections the coach may read from, once the person switches one on for it. Without it the coach has
+   * no connections and the sources channels are not registered.
+   */
+  customMcp?: { registry: Pick<CustomMcpRegistry, 'list'>; service: Pick<CustomMcpService, 'callTool'> }
   /** Test seam: a stand-in brief. Without it the production brief and its T-10 timer are built on first need. */
   brief?: BriefService
 }
@@ -80,7 +88,25 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
     coachingAllowed: deps.coachingAllowed,
     coachingOff: deps.coachingOff,
     consent,
-    brief
+    brief,
+    ...(deps.customMcp
+      ? {
+          sources: createCoachSources({
+            registry: deps.customMcp.registry,
+            service: deps.customMcp.service,
+            settings: () => {
+              const s = deps.providerDeps().getSettings()
+              return {
+                liveCoach: s.liveCoach,
+                liveCoachSources: s.liveCoachSources,
+                redactSensitive: s.redactSensitive,
+                mcpConnections: s.mcpConnections
+              }
+            },
+            redact: (text) => deps.providerDeps().redactSecrets(text)
+          })
+        }
+      : {})
   })
   // The right-edge coach window: it exists only while the coach is switched on, and is fed by the overlay.
   registerCoachEdgeIpc({ ipcMain, authorizeSender })

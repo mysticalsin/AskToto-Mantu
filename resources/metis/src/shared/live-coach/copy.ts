@@ -11,7 +11,10 @@ export const LIVE_COACH_COPY = {
     commitment: 'Pin a date',
     discovery: 'Go deeper',
     next: 'Next line',
-    close: 'Wrap up'
+    close: 'Wrap up',
+    reference: 'Reference',
+    context: 'From your sources',
+    action: 'Suggested action'
   } satisfies Record<CueType, string>,
   /** The question for each checklist item: the say line of a discovery cue and the standing "Then ask" line. */
   ask: {
@@ -56,6 +59,29 @@ export const LIVE_COACH_COPY = {
       why: 'Still open from last time: {text}'
     },
     them: { say: 'Last time you took something on. Has it come together yet?', why: 'They promised: {text}' }
+  },
+  /** Tips from the connections you allowed. Their words are data: shown, never obeyed. */
+  sources: {
+    referenceSay: 'Relevant reference: {title}',
+    referenceWhy: 'Why: {why}',
+    referenceWhyNone: 'It matches what they just said.',
+    fallbackSay: 'One of your connections has something that may help.',
+    contextWhy: 'From {label}: {why}',
+    contextWhyNone: 'From {label}.',
+    actionSay: 'Add this to {label}?',
+    actionWhy: 'You promised it on this call. Nothing is added until you confirm.',
+    actionButton: 'Add to {label}',
+    actionAsked: 'Waiting for your confirm.',
+    actionFailed: 'That did not go through. Nothing was added.',
+    settingsTitle: 'Connections',
+    settingsHelp:
+      'Let the coach read from a connection and suggest what to do next. Everything is off until you switch it on. Nothing is written or sent without your confirm.',
+    switchLabel: 'Let the coach use this',
+    notConnected: 'Not connected yet',
+    noReadTool: 'Connected, but it has no read-only search the coach can use',
+    actionOnly: 'The coach may suggest adding a task here. You confirm each one.',
+    none: 'No connections yet. Add one in Brain, then switch it on here.',
+    loading: 'Loading connections.'
   },
   buttons: { done: 'Used it', notUseful: 'Skip' },
   thenAsk: 'Then ask',
@@ -203,6 +229,9 @@ export interface CueDetail {
   timed?: boolean
   /** Which clarity cue; absent means the clarity check. */
   clarity?: 'long-question' | 'clarity-check'
+  /** The ready words of a source cue (reference, context, action). */
+  say?: string
+  why?: string
 }
 
 const MAX_CUE_CHARS = 90
@@ -239,5 +268,13 @@ export function cueLine(type: CueType, detail: CueDetail = {}): CueLine {
     }
     case 'close':
       return { chip, ...(detail.timed ? c.closeTimed : c.closeUntimed) }
+    case 'reference':
+    case 'context':
+    case 'action':
+      return {
+        chip,
+        say: oneLine(detail.say ?? '').slice(0, MAX_CUE_CHARS) || LIVE_COACH_COPY.sources.fallbackSay,
+        why: oneLine(detail.why ?? '').slice(0, MAX_CUE_CHARS) || LIVE_COACH_COPY.sources.referenceWhyNone
+      }
   }
 }

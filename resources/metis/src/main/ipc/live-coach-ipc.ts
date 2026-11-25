@@ -20,6 +20,12 @@ import {
   type BriefInProgressReply,
   type BriefResult
 } from '@shared/live-coach/brief'
+import {
+  COACH_SOURCES_IPC,
+  CoachSourcesQueryRequestSchema,
+  type CoachSourceStatus,
+  type CoachSourceTip
+} from '@shared/live-coach/sources'
 import type { createCoachAnalyzeFn } from '../features/live-coach/coach-call'
 import type { BriefService } from '../features/live-coach/brief-service'
 import type { AuthorizeSender, SenderEventLike } from './sender-auth'
@@ -42,6 +48,14 @@ export interface LiveCoachIpcDependencies {
   }
   /** The pre-call brief. It reads the brain and the calendar for the owner only, and answers `unavailable` otherwise. */
   brief: BriefService
+  /**
+   * The connections the coach may read from. Read-only: it lists them and asks the allowed ones for tips. Without it
+   * the channels are not registered and the coach has no connections at all.
+   */
+  sources?: {
+    list(): Promise<CoachSourceStatus[]>
+    query(request: { meetingStartedAt: number; query: string }): Promise<CoachSourceTip[]>
+  }
 }
 
 const UNAVAILABLE: CoachAnalyzeResult = { kind: 'unavailable' }
@@ -131,5 +145,23 @@ export function registerLiveCoachIpc(deps: LiveCoachIpcDependencies): void {
     } catch {
       return NOT_READY
     }
+  })
+  const sources = deps.sources
+  if (!sources) return
+  deps.ipcMain.handle(COACH_SOURCES_IPC.list, async (event: IpcMainInvokeEvent) => {
+    owner(event, 'live-coach.sources-list')
+    if (!deps.requireAuth()) return { sources: [] }
+    return { sources: await sources.list().catch((): CoachSourceStatus[] => []) }
+  })
+  // Same order as every coach call: owner sender, sign-in, the organisation's switch, a strict payload, then the
+  // person's recorded yes for that meeting. Anything else asks no connection at all.
+  deps.ipcMain.handle(COACH_SOURCES_IPC.query, async (event: IpcMainInvokeEvent, raw: unknown) => {
+    owner(event, 'live-coach.sources-query')
+    const none = { tips: [] as CoachSourceTip[] }
+    if (!deps.requireAuth() || !deps.coachingAllowed()) return none
+    const parsed = CoachSourcesQueryRequestSchema.safeParse(raw)
+    if (!parsed.success) return none
+    if (!coachMayRun(await deps.consent.get(meetingKeyOf(parsed.data.meetingStartedAt)))) return none
+    return { tips: await sources.query(parsed.data).catch((): CoachSourceTip[] => []) }
   })
 }
