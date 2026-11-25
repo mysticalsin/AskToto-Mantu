@@ -21,7 +21,7 @@ export function permissionAskTargets(kind?: unknown): { microphone: boolean; scr
 /** M2-0429: the Screen Recording diagnosis and this build's identity, supplied by main once it has built
  *  them (capture-permissions/screen-permission.ts). Registered rather than imported so every existing
  *  getPlatformPermissions() caller reports the diagnosis with no change of its own. */
-type ScreenDiagnosisProvider = () => Pick<PlatformPermissions, 'screenDiagnosis' | 'identity'>
+type ScreenDiagnosisProvider = () => Pick<PlatformPermissions, 'screenDiagnosis' | 'identity' | 'appBundlePath'>
 let screenDiagnosisProvider: ScreenDiagnosisProvider | null = null
 
 export function setScreenDiagnosisProvider(provider: ScreenDiagnosisProvider | null): void {

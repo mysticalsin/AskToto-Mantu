@@ -40,6 +40,7 @@ import type { ProviderId } from '@shared/providers'
 import { PROVIDERS } from '@shared/providers'
 import type { CliActionResult, CliInstallResult, CliSessionVerdict } from '@shared/ipc'
 import { managedCliEntry, managedCliCommand, installManagedCli, requireManagedNodePath } from './cli-installer'
+import { EXTRA_CLI_CONFIGS, scrubExtraCliEnv } from './cli-extra-adapters'
 import { classifyExhaustion } from './llm/exhaustion'
 import { noteCliProbe } from './llm/cli-limit-park'
 import { CODEX_STREAM, LEAN_CLAUDE_ARGS, cliWarmHooks, codexModelArgs, isProtocolLine, withCodexModelFallback } from './cli-lean'
@@ -314,7 +315,7 @@ export function cliEnv(provider: ProviderId): NodeJS.ProcessEnv {
     env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1' // no update/telemetry round trips during an answer
   } else if (provider === 'codex-cli') {
     delete env.OPENAI_BASE_URL
-  }
+  } else scrubExtraCliEnv(env, provider)
   return env
 }
 
@@ -434,7 +435,7 @@ export function resolveSpawnTarget(
 
 // ─── Per-provider CLI config ─────────────────────────────────────────────────────
 
-interface CliConfig {
+export interface CliConfig {
   bin: string
   // Builds the argv list. Prompt and system content are delivered via stdin, never as argv
   // args — prevents transcript/system text from appearing in `ps -ww` / /proc/<pid>/cmdline.
@@ -456,6 +457,10 @@ interface CliConfig {
   startsNewWork?(line: string): boolean
   /** Both CLIs run in a throwaway empty temp cwd: never the user's project, and no project instructions load. */
   useTmpCwd: boolean
+  /** Zero-token status command for checkCliSession (default: the claude / codex ones). */
+  statusArgs?: string[]
+  /** For a CLI with no status command: true when its stored login exists (a file check, never read). */
+  loginPresent?: () => boolean
 }
 
 /** claude-cli flags a failed run on the very same terminal `type:'result'` line it uses for a good one:
@@ -556,7 +561,8 @@ export const CLI_CONFIGS: Partial<Record<ProviderId, CliConfig>> = {
     },
     ...CODEX_STREAM,
     useTmpCwd: true
-  }
+  },
+  ...EXTRA_CLI_CONFIGS
 }
 
 // ─── runCliStream ────────────────────────────────────────────────────────────────
@@ -847,23 +853,16 @@ const SESSION_PROBE_TIMEOUT_MS = 8_000
 /**
  * MQA-062: is a CLI provider we recorded as connected actually able to serve an ask RIGHT NOW?
  *
- * `cliConnected` was write-once until the ask path learned to retire it on a credential rejection — which
- * means the app still asserts a dead CLI is ready until the user asks something and gets an error. Dust
- * solves the identical problem by re-verifying the real session when Settings opens (see
- * renderer/lib/dust-live-check.ts: "Persisted state can lie"); this is the CLI equivalent.
+ * `cliConnected` was write-once, so the app asserted a dead CLI was ready until an ask failed. Like Dust (see
+ * renderer/lib/dust-live-check.ts), the real session is re-verified when Settings opens.
  *
- * Deliberately NOT `testCli`. That runs a real one-turn completion: a 45 s timeout, a spawned child, and a
- * turn billed against the user's own CLI subscription — unacceptable to fire whenever a settings panel
- * opens. Both CLIs instead ship a documented, zero-token status command that reads their stored
- * credential and prints (`claude auth status`, which emits JSON carrying `loggedIn`; `codex login
- * status`, which prints a line and exits non-zero when there is no session), which is what this uses.
- * Both were exercised live against the installed CLIs before this was written — `claude auth status`
- * takes no `--output-format` flag, it is already JSON.
+ * Deliberately NOT `testCli` (a billed one-turn completion). Each CLI instead has a zero-token status command that
+ * reads its stored credential (`claude auth status` emits JSON with `loggedIn`; `codex login status` prints a line
+ * and exits non-zero with no session; `cursor-agent status` prints "Logged in as"); Gemini CLI has none, so its
+ * login file is only checked to exist.
  *
- * Five-valued ON PURPOSE. 'unknown' is the safe default for an unreadable probe — a false "signed out"
- * would retire a live connection. 'missing' is distinct from 'signed-out' so Settings can say
- * "not installed" instead of "log in". 'weekly-limit' is signed-in-but-capped: Claude's weekly cap
- * (and the same wording from Codex) must never look like "not connected".
+ * Five-valued ON PURPOSE. 'unknown' (an unreadable probe) must not retire a live connection; 'missing' is distinct
+ * from 'signed-out' so Settings can say "not installed"; 'weekly-limit' is signed-in-but-capped, never "not connected".
  *
  * Only an explicit 'signed-out' or 'missing' retires the flag. A weekly cap stays connected.
  */
@@ -931,7 +930,8 @@ export async function checkCliSession(provider: ProviderId): Promise<CliSessionV
   let absBin = await resolveBin(cfg.bin)
   if (!absBin) absBin = await resolveBin(cfg.bin)
   if (!absBin) return 'missing'
-  const args = provider === 'claude-cli' ? ['auth', 'status'] : ['login', 'status']
+  if (cfg.loginPresent) return cfg.loginPresent() ? 'live' : 'signed-out'
+  const args = cfg.statusArgs ?? (provider === 'claude-cli' ? ['auth', 'status'] : ['login', 'status'])
   let spawnTarget: { command: string; args: string[]; env?: Record<string, string>; windowsVerbatimArguments?: boolean }
   try {
     spawnTarget = resolveSpawnTarget(absBin, args)

@@ -9,10 +9,15 @@
 import type { CliSessionVerdict } from './ipc'
 import { CLI_PROVIDER_IDS, pickWorkingCliPrimary, type CliProviderId } from './ask-routing'
 
-/** Detection order: Claude Code first, then Codex. */
+/** Detection order: Claude Code, Codex, Gemini CLI, Cursor agent. */
 export const CLI_AUTO_ORDER: readonly CliProviderId[] = CLI_PROVIDER_IDS
 
-const LOGIN_LABEL: Record<CliProviderId, string> = { 'claude-cli': 'Claude Code', 'codex-cli': 'Codex' }
+const LOGIN_LABEL: Record<CliProviderId, string> = {
+  'claude-cli': 'Claude Code',
+  'codex-cli': 'Codex',
+  'gemini-cli': 'Gemini CLI',
+  'cursor-cli': 'Cursor agent'
+}
 
 export function cliLoginLabel(id: CliProviderId): string {
   return LOGIN_LABEL[id]

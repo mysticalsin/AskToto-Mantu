@@ -2954,7 +2954,7 @@ export function useListen(
   // identity when a real piece of it changes — start/stop/pause/resume/clear/text are already
   // useCallback-stable, so without this the returned object was a fresh literal on every render.
   return useMemo(
-    () => ({ ...state, lines, start, stop, pause, resume, clear, text, getLines, setLanguage }),
-    [state, lines, start, stop, pause, resume, clear, text, getLines, setLanguage]
+    () => ({ ...state, lines, start, stop, pause, resume, clear, text, getLines, setLanguage, recoverSystem: audioRecovery.recoverSystemAudio }),
+    [state, lines, start, stop, pause, resume, clear, text, getLines, setLanguage, audioRecovery]
   )
 }

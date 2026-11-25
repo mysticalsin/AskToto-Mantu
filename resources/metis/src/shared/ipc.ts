@@ -79,6 +79,8 @@ export const ProviderIdSchema = z.enum([
   'dust',
   'claude-cli',
   'codex-cli',
+  'gemini-cli',
+  'cursor-cli',
   'gemini',
   'cloudflare',
   'local',
@@ -1197,11 +1199,9 @@ export const BaseSettingsSchema = z.object({
   // brain already knows with their canonical casing in the live transcript. Names come from
   // brain:entityNames; see main/index.ts and lib/entity-casing.ts. On by default.
   asrEntityBias: z.boolean().default(true),
-  // CLI provider connection state. Keyed by ProviderId ('claude-cli', 'codex-cli').
+  // CLI provider connection state, keyed by CLI ProviderId. lastClickedCli: the CLI Ask uses first (not a secret).
   cliConnected: z.record(z.string(), z.boolean()).default({}),
-  // Last CLI the user connected or selected. Ask uses this as the primary when both CLIs work.
-  // Not a secret. Never a vault row.
-  lastClickedCli: z.enum(['claude-cli', 'codex-cli']).nullable().default(null),
+  lastClickedCli: z.enum(['claude-cli', 'codex-cli', 'gemini-cli', 'cursor-cli']).nullable().default(null),
   // Epoch ms of the last Dust CLI token import. Gates the startup eager refresh: while the ~1h OAuth
   // token is still fresh, launch does NOT touch the Dust CLI keychain item (each `security` read can
   // cost a macOS keychain password prompt on identity-unstable dev builds). 0 = never imported.

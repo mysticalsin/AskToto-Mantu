@@ -12,7 +12,7 @@
  *  - A choice the user already made is kept: the Ask source only moves when none of the connected CLIs is selected.
  */
 import { isUsableVerdict, pickAutoCli, CLI_AUTO_ORDER } from '@shared/cli-autoselect'
-import type { CliProviderId } from '@shared/ask-routing'
+import { isCliProviderId, type CliProviderId } from '@shared/ask-routing'
 import type { CliSessionVerdict } from '@shared/ipc'
 import type { ProviderId } from '@shared/providers'
 
@@ -81,7 +81,7 @@ export async function autoSelectCli(deps: AutoSelectDeps): Promise<AutoSelectRes
   if (newlyConnected) patch.cliConnected = cliConnected
   if (selected && selected !== s.lastClickedCli) patch.lastClickedCli = selected
   // The Ask source shown in Settings follows the CLI when the active provider is not already a connected CLI.
-  const providerIsCli = s.provider === 'claude-cli' || s.provider === 'codex-cli'
+  const providerIsCli = isCliProviderId(s.provider)
   const providerIsLiveCli = providerIsCli && cliConnected[s.provider] === true
   if (selected && !providerIsLiveCli && (newlyConnected || providerIsCli)) patch.provider = selected
   const changed = Object.keys(patch).length > 0

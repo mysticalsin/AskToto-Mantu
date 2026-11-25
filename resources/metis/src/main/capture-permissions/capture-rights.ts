@@ -10,7 +10,7 @@
  */
 import {
   CAPTURE_RIGHT_KINDS,
-  captureRightPaneUrl,
+  captureRightPaneUrls,
   type AskResult,
   type CaptureRightKind,
   type ScreenTestResult
@@ -57,10 +57,17 @@ export function createCaptureRights(deps: CaptureRightsDeps) {
   const win = deps.platform === 'win32'
   let screenProbed = false // the registering capture request is made once per run; the pane opens after it
   const open = async (kind: CaptureRightKind, screenGranted = false): Promise<AskResult> => {
-    const url = captureRightPaneUrl(deps.platform, deps.systemVersion, kind, { screenGranted })
-    if (!url) return { outcome: 'none' }
-    await deps.shell.openExternal(url)
-    return { outcome: 'opened-settings' }
+    const urls = captureRightPaneUrls(deps.platform, deps.systemVersion, kind, { screenGranted })
+    // The exact pane first; if this macOS refuses that address, the next variant, then the Privacy & Security page.
+    for (const url of urls) {
+      try {
+        await deps.shell.openExternal(url)
+        return { outcome: 'opened-settings' }
+      } catch {
+        /* try the next address */
+      }
+    }
+    return { outcome: 'none' }
   }
 
   const macScreenOrAudio = async (kind: 'screen' | 'meetingAudio'): Promise<AskResult> => {

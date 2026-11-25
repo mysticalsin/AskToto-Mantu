@@ -12,7 +12,7 @@ describe('Settings > AI: where answers come from', () => {
     expect(html).toContain('Answers come from your Claude Code login')
     expect(html).toMatch(/role="radiogroup"/)
     expect(html).toMatch(/aria-checked="true"[^>]*>Claude Code/)
-    expect(html).not.toMatch(/disabled=/)
+    expect(html).not.toMatch(/disabled=""[^>]*>(Claude Code|Codex)/)
   })
 
   it('offers the other login greyed out when it is not signed in, and nothing at all with no CLI', () => {

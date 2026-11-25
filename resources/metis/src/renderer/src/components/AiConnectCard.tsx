@@ -1,0 +1,165 @@
+/**
+ * AiConnectCard.tsx: the ONE "Connect your AI" card, shared by Settings > AI and onboarding's setup row. A single
+ * button sweeps the AI command-line tools on this computer (read-only: installed, signed in), connects every
+ * signed-in one and picks the best in the app's order (Claude Code, Codex, Gemini, Cursor agent; Grok and Dust are
+ * listed only) unless the organisation's allowlist says otherwise. Each tool found is one line: name, status, one
+ * action. Nothing is ever installed from here: a missing tool only offers "How to install".
+ */
+import { useCallback, useEffect, useState } from 'react'
+import { aiCliStatusText, isUsableAiCli, type AiCliFound } from '@shared/ai-clis'
+import type { CliProviderId } from '@shared/ask-routing'
+import type { PublicSettings } from '@shared/ipc'
+import { limitRowFor, ProviderLimitLine } from '../features/settings/ProviderLimitLine'
+
+type Variant = 'settings' | 'onboarding'
+const STYLE: Record<Variant, { primary: string; soft: string; muted: string; text: string; selected: string; row: string }> = {
+  settings: {
+    primary:
+      'no-drag cl-focus rounded-[8px] bg-[var(--cl-primary)] px-3 py-1.5 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-50',
+    soft: 'no-drag cl-focus rounded-full bg-[var(--cl-primary-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[color:var(--cl-primary)] hover:opacity-80',
+    muted: 'text-[color:var(--cl-muted-foreground)]',
+    text: 'text-[color:var(--cl-foreground)]',
+    selected: 'border-[var(--cl-primary)] bg-[var(--cl-primary-soft)]/40',
+    row: 'border-[var(--cl-border)] bg-white/[0.02]'
+  },
+  onboarding: {
+    primary:
+      'no-drag focus-ring rounded-full bg-[var(--color-accent)] px-2.5 py-1 text-[11px] font-semibold text-white hover:brightness-110 disabled:opacity-60',
+    soft: 'no-drag focus-ring rounded-full bg-[var(--color-accent)]/15 px-2 py-0.5 text-[11px] font-semibold text-[color:var(--color-accent-2)] hover:bg-[var(--color-accent)]/25',
+    muted: 'text-[color:var(--color-ink-3)]',
+    text: 'text-[color:var(--color-ink)]',
+    selected: 'border-[var(--color-accent)] bg-[var(--color-accent)]/10',
+    row: 'border-white/10'
+  }
+}
+
+/** Settings lists every tool Ask can use; onboarding stays short: what is installed, or the options when nothing is. */
+export function rowsToShow(found: AiCliFound[], variant: Variant): AiCliFound[] {
+  if (variant === 'settings') return found.filter((f) => f.installed || f.askProvider)
+  const installed = found.filter((f) => f.installed)
+  return installed.length ? installed : found.filter((f) => f.askProvider)
+}
+
+export function AiConnectCard({
+  settings,
+  patch,
+  variant = 'settings',
+  onDisconnect
+}: {
+  settings: Pick<PublicSettings, 'lastClickedCli' | 'cliConnected' | 'allowedProviders' | 'managedKeys'> &
+    Partial<Pick<PublicSettings, 'unhealthyProviders'>>
+  patch: (p: Partial<PublicSettings>) => Promise<PublicSettings>
+  variant?: Variant
+  /** Settings only: stop using one connected tool (it stays installed). */
+  onDisconnect?: (id: CliProviderId) => void
+}): JSX.Element {
+  const st = STYLE[variant]
+  const [found, setFound] = useState<AiCliFound[] | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [picked, setPicked] = useState<string | null>(null)
+  const [howOpen, setHowOpen] = useState<string | null>(null)
+  const locked = settings.managedKeys.includes('provider')
+  const allowed = settings.allowedProviders ?? null
+
+  useEffect(() => {
+    let live = true
+    void window.toto.aiClisDetect().then((f) => live && setFound(f), () => live && setFound([]))
+    return () => {
+      live = false
+    }
+  }, [])
+
+  const connect = useCallback(async () => {
+    setBusy(true)
+    try {
+      const r = await window.toto.aiClisConnect()
+      setFound(r.found)
+      setPicked(r.selected)
+    } catch {
+      /* the sweep is read-only; the list simply stays as it was */
+    } finally {
+      setBusy(false)
+    }
+  }, [])
+
+  const selected = picked ?? (settings.lastClickedCli && settings.cliConnected[settings.lastClickedCli] ? settings.lastClickedCli : null)
+  const use = (f: AiCliFound): void => {
+    if (!f.askProvider) return
+    setPicked(f.askProvider)
+    void patch({
+      provider: f.askProvider,
+      lastClickedCli: f.askProvider,
+      cliConnected: { ...settings.cliConnected, [f.askProvider]: true }
+    })
+  }
+  const anyUsable = !!found?.some((f) => isUsableAiCli(f, allowed))
+
+  return (
+    <div className="flex flex-col gap-1.5" data-ai-connect={variant}>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" className={st.primary} disabled={busy || locked} onClick={() => void connect()}>
+          {busy ? 'Looking…' : 'Connect your AI'}
+        </button>
+        <span className={`text-[11px] ${st.muted}`} role="status">
+          {locked
+            ? 'Managed by your organization.'
+            : found && !anyUsable
+              ? 'No signed-in AI tool found. Sign in to one, then press again.'
+              : null}
+        </span>
+      </div>
+      {found && (
+        <ul className="m-0 flex list-none flex-col gap-1 p-0">
+          {rowsToShow(found, variant).map((f) => {
+              const isSel = !!f.askProvider && selected === f.askProvider
+              const blocked = !!f.askProvider && !!allowed && !allowed.includes(f.askProvider)
+              const limitRow = isSel && f.askProvider ? limitRowFor(settings.unhealthyProviders ?? [], f.askProvider) : null
+              return (
+                <li
+                  key={f.key}
+                  data-ai-cli={f.key}
+                  data-selected={isSel ? 'true' : undefined}
+                  className={`flex flex-col rounded-[8px] border px-2.5 py-1 ${isSel ? st.selected : st.row}`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={`text-[12px] font-medium ${st.text}`}>{f.label}</span>
+                    <span className="flex items-center gap-2">
+                      <span className={`text-[11px] ${isSel ? st.text : st.muted}`}>
+                        {blocked
+                          ? 'Restricted by your organization'
+                          : isSel
+                            ? limitRow
+                              ? 'Limit reached'
+                              : 'Ready'
+                            : aiCliStatusText(f, false)}
+                      </span>
+                      {!f.installed ? (
+                        <button type="button" className={st.soft} onClick={() => setHowOpen(howOpen === f.key ? null : f.key)}>
+                          How to install
+                        </button>
+                      ) : isSel && onDisconnect && f.askProvider && !locked ? (
+                        <button type="button" className={st.soft} onClick={() => onDisconnect(f.askProvider as CliProviderId)}>
+                          Disconnect
+                        </button>
+                      ) : isUsableAiCli(f, allowed) && !isSel && !locked ? (
+                        <button type="button" className={st.soft} onClick={() => use(f)}>
+                          Use
+                        </button>
+                      ) : null}
+                    </span>
+                  </div>
+                  {limitRow && f.askProvider && (
+                    <ProviderLimitLine
+                      row={limitRow}
+                      onCheckAgain={() => window.toto.cliTest(f.askProvider as CliProviderId).then(() => window.toto.cliVerifySessions())}
+                    />
+                  )}
+                  {howOpen === f.key && <span className={`select-text break-all text-[11px] ${st.muted}`}>{f.installHow}</span>}
+                </li>
+              )
+          })}
+        </ul>
+      )}
+    </div>
+  )
+}

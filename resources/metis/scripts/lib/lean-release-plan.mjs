@@ -43,13 +43,30 @@ export function parseLeanReleaseArgs(argv) {
   return { target, arch, qaIdentity, dryRun }
 }
 
+/** A keychain identity name for the QA build's local signature: plain words only, never a flag or a path. */
+const QA_SIGN_IDENTITY = /^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,79}$/
+
 /**
- * @param {{ target: 'mac'|'win', arch: 'arm64'|'x64', qaIdentity?: boolean, hostArch?: string }} options
+ * Opt-in local signing for --qa-identity builds (env METIS_QA_SIGN_IDENTITY, read by scripts/lean-release.mjs):
+ * the named keychain identity signs the QA app instead of the ad-hoc default, so its designated requirement
+ * survives rebuilds and Screen Recording grants stay valid. Ignored, by design, for every other build.
+ * @returns {string|null}
+ */
+export function qaSignIdentityFor(name, { target, qaIdentity }) {
+  const identity = typeof name === 'string' ? name.trim() : ''
+  if (!identity || !qaIdentity || target !== 'mac') return null
+  if (!QA_SIGN_IDENTITY.test(identity)) throw new Error('METIS_QA_SIGN_IDENTITY must be a plain keychain identity name')
+  return identity
+}
+
+/**
+ * @param {{ target: 'mac'|'win', arch: 'arm64'|'x64', qaIdentity?: boolean, hostArch?: string, qaSignIdentity?: string }} options
  * @returns {{ outputDir: string, appDir: string, steps: object[] }}
  */
-export function leanReleasePlan({ target, arch, qaIdentity = false, hostArch = process.arch }) {
+export function leanReleasePlan({ target, arch, qaIdentity = false, hostArch = process.arch, qaSignIdentity }) {
   parseLeanReleaseArgs([target, arch, ...(qaIdentity ? ['--qa-identity'] : [])])
   const mac = target === 'mac'
+  const signIdentity = qaSignIdentityFor(qaSignIdentity, { target, qaIdentity })
   const outputDir = posix.join(RELEASE_DIR, `lean-${target}-${arch}`)
   // electron-builder names the unpacked app directory by architecture: mac-arm64 for arm64, plain `mac` for x64.
   const appDir = mac ? posix.join(outputDir, arch === 'arm64' ? 'mac-arm64' : 'mac') : outputDir
@@ -125,6 +142,7 @@ export function leanReleasePlan({ target, arch, qaIdentity = false, hostArch = p
       env: {
         ...archPin,
         ...(mac ? { ASKTOTO_ADHOC_SIGN: '1' } : {}),
+        ...(signIdentity ? { ASKTOTO_MAC_SIGN_IDENTITY: signIdentity } : {}),
         ...(qaIdentity ? { METIS_QA_IDENTITY: '1' } : {})
       }
     },

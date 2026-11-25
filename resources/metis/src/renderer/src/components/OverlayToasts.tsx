@@ -43,6 +43,8 @@ export interface OverlayToastsProps {
   onDismissOpenMeetingError: () => void
   operatorGateNotice: string | null
   onDismissOperatorGate: () => void
+  /** Meeting audio turned Ready from the Listen start toast: start Listen. */
+  onListenRightsReady?: () => void
   /** Recording chrome is showing (the consent reminder only arms while it is). */
   listening: boolean
   lastConsentReminderAt: number
@@ -142,7 +144,11 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
       />
       <VisibilityToast state={props.visibilityToast} onDismiss={props.onDismissVisibility} />
       <MeetingOpenErrorToast message={props.openMeetingError} onDismiss={props.onDismissOpenMeetingError} />
-      <OperatorGateToast message={props.operatorGateNotice} onDismiss={props.onDismissOperatorGate} />
+      <OperatorGateToast
+        message={props.operatorGateNotice}
+        onDismiss={props.onDismissOperatorGate}
+        onListenRightsReady={props.onListenRightsReady}
+      />
       <ShortcutFailureToast
         message={nextQuietToast === 'shortcut' ? shortcutToast.message : null}
         onOpenShortcuts={props.onOpenShortcuts}

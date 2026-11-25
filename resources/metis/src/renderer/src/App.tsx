@@ -1,3 +1,4 @@
+import { defaultListenPreflight } from './lib/listen-preflight'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, startTransition } from 'react'
 import { Bar } from './components/Bar'
 /** FITO-185-J: sync OnboardingV2 — exclusive Act 1 must not wait on a lazy chunk (DemoScene stays lazy inside Experience). */
@@ -2169,9 +2170,7 @@ export function App(): JSX.Element {
       advanceMeetingSession(meetingSessionRef, 'start')
       writeupSpansRef.current.reset() // spans belong to the Stop of the session being left, never the next one
       setRecapSkipped(false)
-      // A previous session's transcript can still sit unsaved in listen state (ASR crash, abandoned recap) and
-      // listen.clear() below would wipe it: rescue first. Idempotent via savedRef; ref-indirected because
-      // saveMeetingNow is defined later in this component.
+      // Rescue a previous session's unsaved transcript before listen.clear() wipes it (idempotent via savedRef).
       if (rescueExisting && !listen.listening && listen.lines.length) {
         beginOwnedMeetingExit(ask.cancel, (snapshot) => {
           void persistLiveMeetingOnExitRef.current?.(snapshot)
@@ -2206,9 +2205,7 @@ export function App(): JSX.Element {
       memory.newThread()
       copilotHistoryRef.current = []
       pendingUserRef.current = null
-      // A new meeting always starts the LIVE transcript panel from the persisted default — this only seeds
-      // the ephemeral per-session state (transcriptShown), it never writes back to settings.showLiveTranscript
-      // (see that state's own comment for why: it's a saved preference, not per-session state).
+      // A new meeting seeds the ephemeral transcriptShown from the saved default; it never writes back.
       setTranscriptShown(settings?.showLiveTranscript ?? false)
       if (settings?.playListenChime ?? true) playListenChime()
       {
@@ -2404,10 +2401,11 @@ export function App(): JSX.Element {
             }, true),
           endReview,
           notify: setOperatorGateNotice,
-          watchdog: startWatchdog
+          watchdog: startWatchdog,
+          preflight: () => defaultListenPreflight(settings?.audioSource)
         }
       ),
-    [listen.listening, endReview, startListen, guardReviewNav, startWatchdog]
+    [listen.listening, endReview, startListen, guardReviewNav, startWatchdog, settings?.audioSource]
   )
 
   // Persist a meeting's transcript immediately when a session is abandoned without a recap.
@@ -3550,6 +3548,7 @@ export function App(): JSX.Element {
   const copilotBody = useMemo(
     () => (
       <Copilot
+        onSystemAudioReady={listen.recoverSystem}
         lines={listen.lines}
         suggestion={
           showSpec &&
@@ -4152,6 +4151,7 @@ export function App(): JSX.Element {
         onDismissOpenMeetingError={() => setOpenMeetingError(null)}
         operatorGateNotice={operatorGateNotice}
         onDismissOperatorGate={() => setOperatorGateNotice(null)}
+        onListenRightsReady={toggleListen}
         listening={showListeningChrome}
         lastConsentReminderAt={settings?.lastConsentReminderAt ?? 0}
         requireConsentIndicator={settings?.requireConsentIndicator ?? false}
