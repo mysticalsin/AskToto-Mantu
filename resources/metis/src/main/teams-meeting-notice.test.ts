@@ -49,7 +49,10 @@ function deps(events: unknown[], opts: { token?: string | null; meeting?: unknow
   return { d, calls }
 }
 
-afterEach(() => resetTeamsNoticeMemory())
+afterEach(() => {
+  resetTeamsNoticeMemory()
+  vi.mocked(auditLog).mockClear()
+})
 
 describe('Teams chat notice', () => {
   it('posts the notice once in the chat of the Teams meeting happening now', async () => {
@@ -190,5 +193,45 @@ describe('current Teams meeting selection', () => {
     expect(threadIdFromJoinUrl(CLASSIC_JOIN)).toBe(THREAD)
     expect(threadIdFromJoinUrl(SHORT_JOIN)).toBeNull()
     expect(threadIdFromJoinUrl('https://teams.microsoft.com/l/meetup-join/not-a-thread/0')).toBeNull()
+  })
+})
+
+describe('Teams notice audit, overlap and failure lines [SEC-05]', () => {
+  const NOW_EVENT = event('2026-11-24T10:00:00Z', '2026-11-24T10:30:00Z', CLASSIC_JOIN)
+
+  it('audits teams.notice.posted exactly once per post, and not for a repeat, a refusal or an off setting', async () => {
+    const { d } = deps([NOW_EVENT])
+    await tellTeamsMeetingChat(true, d)
+    await tellTeamsMeetingChat(true, d) // already-told
+    expect(vi.mocked(auditLog).mock.calls.filter((c) => c[0] === 'teams.notice.posted')).toHaveLength(1)
+    resetTeamsNoticeMemory()
+    vi.mocked(auditLog).mockClear()
+    await tellTeamsMeetingChat(true, deps([NOW_EVENT], { post: fail() }).d)
+    await tellTeamsMeetingChat(false, deps([NOW_EVENT]).d)
+    expect(vi.mocked(auditLog)).not.toHaveBeenCalled()
+  })
+
+  it('refuses to post when two different Teams meetings overlap, and says so in one line', async () => {
+    const { d, calls } = deps([
+      event('2026-11-24T09:00:00Z', '2026-11-24T11:00:00Z', CLASSIC_JOIN),
+      event('2026-11-24T10:00:00Z', '2026-11-24T10:30:00Z', `${CLASSIC_JOIN}&second`)
+    ])
+    const lines: string[] = []
+    d.notify = (line) => lines.push(line)
+    expect(await tellTeamsMeetingChat(true, d)).toBe('no-teams-meeting')
+    expect(calls.some((c) => c.url.includes('/messages'))).toBe(false)
+    expect(vi.mocked(auditLog)).not.toHaveBeenCalled()
+    expect(lines).toEqual([TEAMS_NOTICE_LINES['no-teams-meeting']])
+  })
+
+  it('a thrown fetch gives the failed outcome line', async () => {
+    const { d } = deps([])
+    d.fetch = vi.fn(async () => {
+      throw new Error('offline')
+    }) as unknown as typeof fetch
+    const lines: string[] = []
+    d.notify = (line) => lines.push(line)
+    expect(await tellTeamsMeetingChat(true, d)).toBe('failed')
+    expect(lines).toEqual([TEAMS_NOTICE_LINES.failed])
   })
 })

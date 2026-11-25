@@ -26,6 +26,7 @@ type AuthCodeRequest = {
 }
 type CodeRequest = { code: string; scopes: string[]; redirectUri: string; codeVerifier: string }
 
+const CLIENT_INFO = Buffer.from(JSON.stringify({ uid: '1111-aaaa', utid: '2222-bbbb' })).toString('base64url')
 const ACCOUNT = { username: 'user@example.com' } as AccountInfo
 const RESULT = { account: ACCOUNT, idTokenClaims: { tid: 'tenant' } } as AuthenticationResult
 
@@ -69,11 +70,11 @@ describe('interactive Microsoft sign-in (own loopback, PKCE)', () => {
     expect(request).toMatchObject({ scopes: ['User.Read'], prompt: 'select_account', codeChallengeMethod: 'S256', responseMode: 'form_post' })
     expect(request.redirectUri).toBe(redirect.origin)
 
-    const page = await hit(redirect, `code=abc&state=${stateOf(url)}&client_info=ci`)
+    const page = await hit(redirect, `code=abc&state=${stateOf(url)}&client_info=${CLIENT_INFO}`)
     expect(await page.text()).toContain('Signed in')
     await expect(flow).resolves.toBe(RESULT)
     const exchange = acquireTokenByCode.mock.calls[0][0] as CodeRequest & { clientInfo?: string }
-    expect(exchange).toMatchObject({ code: 'abc', redirectUri: redirect.origin, scopes: ['User.Read'], clientInfo: 'ci' })
+    expect(exchange).toMatchObject({ code: 'abc', redirectUri: redirect.origin, scopes: ['User.Read'], clientInfo: CLIENT_INFO })
     expect(exchange.codeVerifier.length).toBeGreaterThan(30)
   })
 
@@ -268,5 +269,96 @@ describe('tokens that arrive after an early end (never validated by the tenant a
   it('still purges when the result has no account (the caller decides whether a session shares the cache)', async () => {
     const purge = await cancelDuringExchange({}, {} as AuthenticationResult)
     expect(purge).toHaveBeenCalledWith(null)
+  })
+})
+
+describe('state compare and client_info on the sign-in listener [SEC-01, SEC-05]', () => {
+  it('refuses a wrong state of the same length, a missing state and an empty one, then takes the real answer', async () => {
+    const b = browser()
+    const { pca, acquireTokenByCode } = fakePca()
+    const flow = interactive.interactiveSignIn(pca, ['User.Read'], b.open)
+    const url = await b.url
+    const redirect = redirectOf(url)
+    const state = stateOf(url)
+    const sameLength = (state[0] === 'a' ? 'b' : 'a') + state.slice(1)
+    expect(sameLength).toHaveLength(state.length)
+    expect((await hit(redirect, `code=evil&state=${sameLength}`)).status).toBe(400)
+    expect((await hit(redirect, 'code=evil')).status).toBe(400)
+    expect((await hit(redirect, 'code=evil&state=')).status).toBe(400)
+    expect(acquireTokenByCode).not.toHaveBeenCalled()
+    await hit(redirect, `code=good&state=${state}`)
+    await expect(flow).resolves.toBe(RESULT)
+  })
+
+  it('passes only a well-formed client_info to MSAL and drops anything else', async () => {
+    const bad = [
+      'ci',
+      'not base64 !!',
+      Buffer.from('not json').toString('base64url'),
+      Buffer.from(JSON.stringify({ uid: 'only-uid' })).toString('base64url'),
+      Buffer.from(JSON.stringify({ uid: 1, utid: 2 })).toString('base64url'),
+      Buffer.from(JSON.stringify({ uid: '<script>', utid: 'x' })).toString('base64url'),
+      'A'.repeat(5000)
+    ]
+    for (const raw of [CLIENT_INFO, ...bad]) {
+      const b = browser()
+      const { pca, acquireTokenByCode } = fakePca()
+      const flow = interactive.interactiveSignIn(pca, ['User.Read'], b.open)
+      const url = await b.url
+      await hit(redirectOf(url), `code=abc&state=${stateOf(url)}&client_info=${encodeURIComponent(raw)}`)
+      await expect(flow).resolves.toBe(RESULT)
+      const exchange = acquireTokenByCode.mock.calls[0][0] as CodeRequest & { clientInfo?: string }
+      if (raw === CLIENT_INFO) expect(exchange.clientInfo).toBe(CLIENT_INFO)
+      else expect(exchange).not.toHaveProperty('clientInfo')
+      latch.endSignIn()
+      latch.beginSignIn()
+    }
+  })
+})
+
+describe('purgeUnvalidated runs exactly once for a late end [SEC-01]', () => {
+  async function lateEnd(end: 'cancel' | 'timeout' | 'both') {
+    let finish!: (r: AuthenticationResult) => void
+    const b = browser()
+    const { pca, acquireTokenByCode } = fakePca(() => new Promise<AuthenticationResult>((resolve) => { finish = resolve }))
+    const purge = vi.fn(async () => {})
+    const flow = interactive.interactiveSignIn(pca, ['User.Read'], b.open, end === 'cancel' ? undefined : 150, {
+      isValidatedAccount: () => false,
+      purge
+    })
+    const outcome = expect(flow).rejects.toThrow(end === 'cancel' ? latch.SignInCancelled : 'Sign-in timed out.')
+    const url = await b.url
+    await hit(redirectOf(url), `code=abc&state=${stateOf(url)}`)
+    await vi.waitFor(() => expect(acquireTokenByCode).toHaveBeenCalled())
+    if (end === 'cancel') latch.cancelSignIn()
+    await outcome
+    if (end === 'both') latch.cancelSignIn() // a second end after the first is a no-op
+    await new Promise((r) => setTimeout(r, 200))
+    finish(RESULT)
+    await new Promise((r) => setTimeout(r, 20))
+    return purge
+  }
+
+  it('a cancel after the code was captured purges once', async () => {
+    expect(await lateEnd('cancel')).toHaveBeenCalledTimes(1)
+  })
+  it('a timeout after the code was captured purges once', async () => {
+    expect(await lateEnd('timeout')).toHaveBeenCalledTimes(1)
+  })
+  it('a cancel after a timeout still purges once', async () => {
+    expect(await lateEnd('both')).toHaveBeenCalledTimes(1)
+  })
+
+  it('a flow that finishes before any end purges nothing', async () => {
+    const b = browser()
+    const { pca } = fakePca()
+    const purge = vi.fn(async () => {})
+    const flow = interactive.interactiveSignIn(pca, ['User.Read'], b.open, undefined, { isValidatedAccount: () => false, purge })
+    const url = await b.url
+    await hit(redirectOf(url), `code=abc&state=${stateOf(url)}`)
+    await expect(flow).resolves.toBe(RESULT)
+    latch.cancelSignIn()
+    await new Promise((r) => setTimeout(r, 20))
+    expect(purge).not.toHaveBeenCalled()
   })
 })

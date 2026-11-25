@@ -33,6 +33,23 @@ const localPkce = async (): Promise<{ verifier: string; challenge: string }> => 
   return { verifier, challenge: createHash('sha256').update(verifier).digest('base64url') }
 }
 
+/**
+ * MSAL's client_info is base64url JSON `{ uid, utid }`. The form_post field is request data: pass it on only when it
+ * has exactly that shape, else drop it (MSAL then reads client_info from the token response itself).
+ */
+const validClientInfo = (raw: string | null): string | undefined => {
+  if (!raw || raw.length > 1024 || !/^[A-Za-z0-9_-]+={0,2}$/.test(raw)) return undefined
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'))
+    if (typeof parsed !== 'object' || parsed === null) return undefined
+    const { uid, utid } = parsed as Record<string, unknown>
+    const id = /^[A-Za-z0-9._-]{1,128}$/
+    return typeof uid === 'string' && typeof utid === 'string' && id.test(uid) && id.test(utid) ? raw : undefined
+  } catch {
+    return undefined
+  }
+}
+
 let attemptSeq = 0
 
 /**
@@ -100,7 +117,7 @@ export async function interactiveSignIn(
     await openExternal(url)
     const got = await loopback.answer
     if (got.kind === 'error') throw new Error(got.text || 'No authorization code returned.')
-    const { clientInfo } = got
+    const clientInfo = validClientInfo(got.clientInfo)
     return pca.acquireTokenByCode({
       code: got.code,
       scopes,
