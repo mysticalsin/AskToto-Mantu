@@ -5,7 +5,6 @@ import { LANGUAGE_OPTIONS } from '@shared/lang-id'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { effectiveCloudSttProvider, type CloudSttProviderId } from '@shared/cloud-stt-provider'
 import { MODEL_POLICY_CAPABILITY_LABELS } from '@shared/model-policy'
-import { ocrUnavailableCopy } from '@shared/ocr-availability'
 import { isWindows } from '../../lib/keys'
 import { FieldHint, TextButton } from '../../components/ui'
 import { LazyInput } from '../../ui/LazyText'
@@ -641,8 +640,9 @@ export function AudioTab({
                 // reader can be the Vision OCR helper, with no model involved at all.
                 "When you switch windows, Métis quietly reads your screen on this device so 'What's on my screen' answers instantly. Stays on your device, nothing extra is sent to the cloud, and Private View turns it off."
               : isWindows
-                ? // Windows has no OCR reader and no window signal, so name the missing reader first.
-                  `${ocrUnavailableCopy('platform-unsupported')} Métis can't tell when you switch windows, so screen asks capture live instead.`
+                ? // Windows reads with its built-in OCR (no Screen Recording grant exists there), so the reason is the
+                  // window-switch signal or a missing helper; the renderer can't tell which, so it names neither.
+                  "Not running on this machine right now: Métis can't tell when you switch windows. Screen asks capture live instead."
                 : // On macOS there is a second way to be off: the reader is gated on Screen
                   // Recording already being granted, because its own capture would otherwise be
                   // what raises the system prompt (MQA-209). The renderer can't tell the two

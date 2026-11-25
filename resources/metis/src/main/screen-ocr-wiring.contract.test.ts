@@ -13,6 +13,12 @@ describe('screen OCR wiring in index', () => {
     expect(index).not.toMatch(/process\.platform === 'darwin' \? extractScreenText/)
   })
 
+  it('answers a screenshot ask for a provider that cannot read images from the frame\'s on-device text', () => {
+    expect(index).toContain('!providerVisionOk(primary)')
+    expect(index).toContain('ocrCapture.textOnlyAsk(req, s.redactSensitive)')
+    expect(index).toContain('.then(ocrCapture.remember)')
+  })
+
   it('builds the diagnostics identity from the OCR host seam, which includes screenOcr.availability()', () => {
     expect(index).toContain('identity: diagnosticsIdentity()')
     expect(readModuleSource(__dirname, './features/screen-ocr/host').text).toContain('ocr: screenOcr.availability()')

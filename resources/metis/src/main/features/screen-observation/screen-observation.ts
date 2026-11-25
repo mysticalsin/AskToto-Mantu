@@ -72,6 +72,8 @@ export interface CapturedFrame {
   /** The display the frame is really of. */
   dispId: number
   displayMismatch: boolean
+  /** A sharper copy for on-device OCR only (features/screen-ocr/host.ts). Main-only: IPC strips it. */
+  ocrImage?: string
 }
 
 export interface ScreenShot extends CapturedFrame {
