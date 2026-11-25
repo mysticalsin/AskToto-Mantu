@@ -21,6 +21,7 @@ import { brainDir, brainRelDir } from './brain-root'
 import { readIndex, slugify } from './store'
 
 const MAX_BRAIN_CONTEXT_SOURCE_BYTES = 16 * 1024 * 1024
+const SOURCE_PROOF_CONCURRENCY = 4
 
 export interface MeetingSource {
   key: string
@@ -312,8 +313,13 @@ export async function areBrainContextSourcesCurrent(
     { root: personalRoot, source: 'meetings' as const },
     ...(s.teamTranscriptFolders ?? []).filter(Boolean).map((root) => ({ root, source: 'team' as const }))
   ]
+  // The canonical form of each root is the same for every reference: resolve it once, together.
+  const canonicals = await Promise.all(roots.map(({ root }) => canonicalPath(root)))
+  const maxBytes = getMeetingSpeechReadLimitBytes()
+  if (typeof maxBytes !== 'number' || !Number.isSafeInteger(maxBytes) || maxBytes < 1) return false
+  // Cheap checks first, in order and without I/O; each reference that survives is then proved against its file.
   const seen = new Set<string>()
-  let totalBytes = 0
+  const proofs: Array<() => Promise<number | null>> = []
   for (const ref of references) {
     if (
       !ref ||
@@ -329,7 +335,6 @@ export async function areBrainContextSourcesCurrent(
     const receipt = index.ingested[ref.source]
     if (!receipt?.ok || receipt.sourceRootId !== ref.sourceRootId || receipt.sourceDigest !== ref.sourceDigest)
       return false
-    const canonicals = await Promise.all(roots.map(({ root }) => canonicalPath(root)))
     const matches = roots.filter(({ root, source }, i) => {
       const canonical = canonicals[i]
       if (!canonical || createHash('sha256').update(canonical, 'utf8').digest('hex') !== ref.sourceRootId) return false
@@ -347,14 +352,23 @@ export async function areBrainContextSourcesCurrent(
     const name = basename(ref.source)
     if (!isMeetingTranscriptFile(name)) return false
     const root = uniqueRoots[0]!
-    const maxBytes = getMeetingSpeechReadLimitBytes()
-    if (typeof maxBytes !== 'number' || !Number.isSafeInteger(maxBytes) || maxBytes < 1) return false
-    const read = await readStableRegularFile(root, name, maxBytes)
-    if (read.status !== 'ok') return false
-    if (createHash('sha256').update(read.canonicalRoot, 'utf8').digest('hex') !== ref.sourceRootId) return false
-    totalBytes += read.bytes.length
-    if (totalBytes > MAX_BRAIN_CONTEXT_SOURCE_BYTES) return false
-    if (createHash('sha256').update(read.bytes).digest('hex') !== ref.sourceDigest) return false
+    proofs.push(async () => {
+      const read = await readStableRegularFile(root, name, maxBytes)
+      if (read.status !== 'ok') return null
+      if (createHash('sha256').update(read.canonicalRoot, 'utf8').digest('hex') !== ref.sourceRootId) return null
+      if (createHash('sha256').update(read.bytes).digest('hex') !== ref.sourceDigest) return null
+      return read.bytes.length
+    })
+  }
+  // A few files at a time: the reads overlap, and the memory held at once stays bounded.
+  let totalBytes = 0
+  for (let i = 0; i < proofs.length; i += SOURCE_PROOF_CONCURRENCY) {
+    const sizes = await Promise.all(proofs.slice(i, i + SOURCE_PROOF_CONCURRENCY).map((proof) => proof()))
+    for (const size of sizes) {
+      if (size === null) return false
+      totalBytes += size
+      if (totalBytes > MAX_BRAIN_CONTEXT_SOURCE_BYTES) return false
+    }
   }
   return true
 }

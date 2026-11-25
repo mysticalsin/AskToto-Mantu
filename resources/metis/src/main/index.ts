@@ -648,7 +648,7 @@ import {
   writeDeal as writeBrainDeal,
   listEntities as listBrainEntities
 } from './brain/store'
-import { areBrainContextSourcesCurrent, buildBrainContextWithSources } from './brain/context'
+import { buildBrainContextWithSources } from './brain/context'
 import { contextWaitCapMs, createBrainContextDispatch, raceContextWait } from './brain/context-dispatch'
 import { createBrainContextOwner } from './brain/context-owner'
 import { followUpMemoryContinues, reconcileMemoryAccess } from './memory-partition/memory-access'
@@ -7637,10 +7637,10 @@ function registerIpc(): void {
           const owner = (held = currentBrainContextOwner(s))
           const cli = !req.providerOverride && pickWorkingCliPrimary({ ...s, allowed: getAllowedProviders() })
           const proofs = (async () => {
+            // No source proof here: a ready envelope is re-proved (records and sources) at every provider dispatch,
+            // and a failed proof there omits the context exactly as an unavailable envelope does.
             const hit = await buildBrainContextWithSources(s, `${req.prompt}\n${req.transcript ?? ''}`)
-            return !hit.matched || (await areBrainContextSourcesCurrent(s, hit.sourceReferences))
-              ? createBrainContextEnvelope(owner, hit)
-              : unavailableBrainContextEnvelope(owner)
+            return createBrainContextEnvelope(owner, hit)
           })()
           const wait = contextWaitCapMs(cli ? 'cli' : '', req.mode) // also when local outranks the CLI: see its doc
           brain.set((await raceContextWait(proofs, wait)) ?? unavailableBrainContextEnvelope(owner))
