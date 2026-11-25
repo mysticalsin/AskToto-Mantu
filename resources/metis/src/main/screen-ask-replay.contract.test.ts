@@ -70,7 +70,7 @@ describe('MQA-182 — Private View blocks a REPLAYED screenshot at the ask bound
 describe('MQA-180 — main reports whether the answer actually saw the screen', () => {
   it('derives the verdict from what was really injected, not from the renderer intent flag', () => {
     // The verdict is the injector's own return value, computed from what it put in req.screenContext.
-    expect(askStartBody).toMatch(/const screenGrounded = applyAmbientScreenContext\(req, \{/)
+    expect(askStartBody).toMatch(/(?:const|let) screenGrounded = applyAmbientScreenContext\(req, \{/)
     const body = ambientSrc.slice(ambientSrc.indexOf('export function applyAmbientScreenContext'))
     expect(body).toMatch(/if \(req\.mode !== 'answer' \|\| !req\.wantsScreenContext\) return undefined/)
     expect(body).toMatch(/return !!req\.screenContext/)

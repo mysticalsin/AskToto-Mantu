@@ -1296,7 +1296,7 @@ export function App(): JSX.Element {
     }
   }, [answerId, answerText, answerStreaming, answerCompletion])
 
-  const memory = useConversationMemory(ask.answer, suggest, settings?.askFollowUpMemory, {
+  const memory = useConversationMemory(ask.answer, suggest, settings?.askFollowUpMemory, settings?.askSaveConversations, {
     history: historyRef,
     copilotHistory: copilotHistoryRef,
     lastTurnAt: lastTurnAtRef,

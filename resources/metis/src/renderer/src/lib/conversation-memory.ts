@@ -40,6 +40,7 @@ export function useConversationMemory(
   askAnswer: AnswerState | null,
   suggest: { answer: AnswerState | null; clear: () => void },
   askFollowUpMemory: boolean | undefined,
+  askSaveConversations: boolean | undefined,
   refs: ConversationMemoryRefs
 ): ConversationMemory {
   const { history, copilotHistory, lastTurnAt, pendingUser, persist } = refs
@@ -51,7 +52,8 @@ export function useConversationMemory(
     setInput: persist.setInput,
     history,
     lastTurnAt,
-    memoryEnabled: askFollowUpMemory === true
+    memoryEnabled: askFollowUpMemory === true,
+    persistEnabled: askSaveConversations === true
   })
   const suggestAnswer = suggest.answer
   // The latest card and dismiss handler, read when a report arrives; the subscription itself is made once.

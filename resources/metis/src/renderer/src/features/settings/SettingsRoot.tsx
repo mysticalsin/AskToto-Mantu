@@ -536,6 +536,17 @@ export function Settings({
                       During a live meeting, the meeting context is always kept.
                     </div>
                   </ToggleRow>
+                  <ToggleRow
+                    label="Keep my chats on this computer"
+                    on={settings.askSaveConversations}
+                    onChange={(v) => reportedPatch({ askSaveConversations: v })}
+                    disabled={settings.managedKeys.includes('askSaveConversations')}
+                  >
+                    <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                      Off by default. When on, your questions and answers are saved on this computer and come back after you restart.
+                      When off, nothing from your chats is saved. Needs the follow-up setting above to be on.
+                    </div>
+                  </ToggleRow>
                   <UserMemorySection />
                 </Section>
                 <Section

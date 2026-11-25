@@ -64,7 +64,7 @@ describe('MQA-009 — a fact-check ask still receives screenContext', () => {
     // No fact-check exclusion anywhere in the moved injector (a re-added exclusion would fail here and below).
     expect(module).not.toMatch(/factcheck/)
     expect(blockAfter(indexSrc, BRAIN_GATE)).not.toMatch(/applyAmbientScreenContext/)
-    expect(indexSrc).toMatch(/const screenGrounded = applyAmbientScreenContext\(req, \{/)
+    expect(indexSrc).toMatch(/(?:const|let) screenGrounded = applyAmbientScreenContext\(req, \{/)
   })
 
   it("the injector's guard admits a fact-check ask and still excludes non-answer / non-screen asks (behaviour)", () => {
