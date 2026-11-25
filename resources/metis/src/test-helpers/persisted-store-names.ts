@@ -110,6 +110,7 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['cli-autoselect-wiring.ts::cli-autoselect.json', store('cli-autoselect.json')],
   ['cli-installer.ts::current.json', skip(MANIFEST)],
   ['cli-installer.ts::package.json', skip(MANIFEST)],
+  ['cli-installer.ts::npm-shrinkwrap.json', skip(MANIFEST)],
   ['computer-control/receipt-file-io.ts::${partitionId}.json', store('computer-control-receipts')],
   ['credential-clearers.ts::key-bidstack.bin', skip(CREDENTIAL)],
   ['credential-clearers.ts::key-mcp-plane-refresh.bin', skip(CREDENTIAL)],
