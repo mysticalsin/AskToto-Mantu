@@ -107,6 +107,7 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['boot-sentinel.ts::run-state.json', skip('run state, no content')],
   ['mac-helper.ts::run-alive.json', skip('run liveness state, no content')],
   ['mac-helper.ts::package.json', skip(MANIFEST)],
+  ['cli-autoselect-wiring.ts::cli-autoselect.json', store('cli-autoselect.json')],
   ['cli-installer.ts::current.json', skip(MANIFEST)],
   ['cli-installer.ts::package.json', skip(MANIFEST)],
   ['computer-control/receipt-file-io.ts::${partitionId}.json', store('computer-control-receipts')],
