@@ -252,4 +252,19 @@ describe('coach edge window first show and display changes (F11)', () => {
     expect(touches).toHaveLength(1)
     h(overlayEvent, 'state', COACH_EDGE_OFF)
   })
+
+  it('removes its screen listeners when the window closes, and installs them once per window', () => {
+    const events = ['display-added', 'display-removed', 'display-metrics-changed']
+    const count = (): number[] => events.map((e) => fakeScreenForElectron.listenerCount(e))
+    handler(overlayEvent, 'state', live)
+    handler(overlayEvent, 'state', live)
+    expect(count()).toEqual([1, 1, 1])
+    handler(overlayEvent, 'state', COACH_EDGE_OFF)
+    expect(count()).toEqual([0, 0, 0])
+    handler(overlayEvent, 'state', live)
+    expect(count()).toEqual([1, 1, 1])
+    const closedHandler = created[1]!.on.mock.calls.find(([e]) => e === 'closed')![1] as () => void
+    closedHandler()
+    expect(count()).toEqual([0, 0, 0])
+  })
 })

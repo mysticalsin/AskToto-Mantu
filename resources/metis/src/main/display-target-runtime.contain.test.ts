@@ -1,4 +1,7 @@
-/** F11: the overlay's display-change path (followDisplayTarget) puts a window that straddles two displays, or hangs off an unplugged one, wholly on one. */
+/**
+ * F11: the overlay's display-change path (followDisplayTarget) puts a window that straddles two displays, or hangs
+ * off an unplugged one, wholly on one.
+ */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DisplayRect } from '@shared/display-target'
 import { BUILT_IN, FOLD, TOP, FakeScreen, fakeWindow } from './display-target-fake-screen.test'
@@ -59,5 +62,15 @@ describe('display-target runtime containment', () => {
     followDisplayTarget(win)
     expect(win.getBounds().y).toBe(TOP.bounds.y)
     expect(win.calls).toHaveLength(0)
+  })
+
+  it('applies the move twice on Windows (mixed DPI) and once on macOS', () => {
+    const mac = fakeWindow({ x: 1700, y: 100, width: 300, height: 120 })
+    containOnOneDisplay(mac, 'darwin')
+    expect(mac.calls).toHaveLength(1)
+    const win = fakeWindow({ x: 1700, y: 100, width: 300, height: 120 })
+    containOnOneDisplay(win, 'win32')
+    expect(win.calls).toHaveLength(2)
+    expect(touched(win.getBounds())).toBe(1)
   })
 })

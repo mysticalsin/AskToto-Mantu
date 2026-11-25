@@ -19,10 +19,11 @@ function fakeWindow(opts: { destroyed?: boolean } = {}): EventEmitter & FirstSho
 // F11: a window is shown on 'ready-to-show', or after this fallback, never in the constructing task or the next one.
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => vi.useRealTimers())
+const nextTask = async (): Promise<void> => void (await vi.advanceTimersByTimeAsync(0))
 const flush = async (): Promise<void> => void (await vi.advanceTimersByTimeAsync(FIRST_SHOW_FALLBACK_MS + 1))
 
 describe('scheduleFirstShow (M2-0031)', () => {
-  it('never shows in the constructing task or the next, and shows after the fallback without any renderer event', async () => {
+  it('shows only after the fallback, never in the constructing task or the next', async () => {
     const win = fakeWindow()
     const show = vi.fn()
     scheduleFirstShow(win, show)
@@ -77,13 +78,39 @@ describe('boot first-show deferral (M2-0031)', () => {
     expect(isBootFirstShowDeferred()).toBe(false)
   })
 
-  it('shows the window after the fallback while it is still the current window', async () => {
+  it('shows the window in the next task, not the constructing one, while it is still the current window', async () => {
     const win = fakeWindow()
     const show = vi.fn()
     scheduleCurrentFirstShow(win, () => win, show)
     expect(show).not.toHaveBeenCalled()
-    await flush()
+    await nextTask()
     expect(show).toHaveBeenCalledWith(win)
+    expect(win.listenerCount('ready-to-show')).toBe(0)
+  })
+
+  it('settles the bounds, then shows, in the next task without waiting for ready-to-show', async () => {
+    const win = fakeWindow()
+    const order: string[] = []
+    scheduleCurrentFirstShow(
+      win,
+      () => win,
+      () => order.push('show'),
+      () => order.push('bounds')
+    )
+    expect(order).toEqual([])
+    await nextTask()
+    expect(order).toEqual(['bounds', 'show'])
+    win.emit('ready-to-show')
+    await flush()
+    expect(order).toEqual(['bounds', 'show'])
+  })
+
+  it('does not settle bounds for a window that was replaced before its turn', async () => {
+    const win = fakeWindow()
+    const settle = vi.fn()
+    scheduleCurrentFirstShow(win, () => fakeWindow(), vi.fn(), settle)
+    await nextTask()
+    expect(settle).not.toHaveBeenCalled()
   })
 
   it('skips a window replaced before its first show, and swallows a throwing show', async () => {
@@ -98,13 +125,13 @@ describe('boot first-show deferral (M2-0031)', () => {
         throw new Error('headless')
       }
     )
-    await flush()
+    await nextTask()
     expect(show).not.toHaveBeenCalled()
   })
 })
 
 describe('navigateWindow (M2-0516)', () => {
-  it('navigates the boot window in its own task: after the constructing task, before a first show scheduled after it', async () => {
+  it('navigates the boot window in its own task: after the constructing one, before the first show', async () => {
     const win = fakeWindow()
     const order: string[] = []
     navigateWindow(
@@ -120,7 +147,7 @@ describe('navigateWindow (M2-0516)', () => {
       () => order.push('show')
     )
     expect(order).toEqual([])
-    await flush()
+    await nextTask()
     expect(order).toEqual(['navigate', 'show'])
   })
 

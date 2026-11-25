@@ -24,6 +24,7 @@ class FakeHud {
   isVisible = () => this.visible
   hide = () => void (this.visible = false)
   setAlwaysOnTop = vi.fn()
+  destroy = vi.fn()
   setIgnoreMouseEvents = vi.fn()
   setFocusable = vi.fn()
   setContentProtection = vi.fn()
@@ -79,7 +80,7 @@ describe('dictation HUD placement', () => {
     expect(made[0]!.shown).toBe(1)
   })
 
-  it('in pointer mode follows the display under the pointer, even in its menu bar strip, with negative coordinates', () => {
+  it('in pointer mode follows the display under the pointer, even in its menu bar strip (negative coordinates)', () => {
     const hud = make()
     fakeScreen.pointer = { x: 500, y: -1078 }
     hud.show()
@@ -133,5 +134,15 @@ describe('dictation HUD stays on one display (F11)', () => {
     const b = made[0]!.bounds
     expect(intersects(b, FOLD.bounds)).toBe(false)
     expect(displaysTouched(b)).toBe(1)
+  })
+
+  it('removes its screen listeners on dispose', () => {
+    const hud = make()
+    hud.prepare()
+    expect(fakeScreen.listenerCount('display-removed')).toBe(1)
+    hud.dispose()
+    for (const e of ['display-added', 'display-removed', 'display-metrics-changed']) {
+      expect(fakeScreen.listenerCount(e)).toBe(0)
+    }
   })
 })
