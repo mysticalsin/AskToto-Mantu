@@ -11,8 +11,12 @@ describe('live coach settings', () => {
     expect(LIVE_COACH_SETTINGS_DEFAULTS).toEqual({
       liveCoach: false,
       liveCoachIntensity: 'standard',
-      liveCoachSources: {}
+      liveCoachSources: {},
+      companyIntelSources: {},
+      companyIntelFeeds: [],
+      companyIntelContact: ''
     })
+    expect((DEFAULT_SETTINGS as Record<string, unknown>).companyIntelSources).toEqual({})
     expect((DEFAULT_SETTINGS as Record<string, unknown>).liveCoachSources).toEqual({})
     expect((DEFAULT_SETTINGS as Record<string, unknown>).liveCoach).toBe(false)
     expect((DEFAULT_SETTINGS as Record<string, unknown>).liveCoachIntensity).toBe('standard')

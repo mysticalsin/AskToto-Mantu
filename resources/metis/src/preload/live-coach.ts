@@ -22,6 +22,15 @@ import {
   type CoachSourceTip
 } from '../shared/live-coach/sources'
 import {
+  COMPANY_INTEL_IPC,
+  IntelCuesReplySchema,
+  IntelSourcesReplySchema,
+  IntelTestReplySchema,
+  type IntelBrief,
+  type IntelSourceStatus,
+  type IntelTestReply
+} from '../shared/live-coach/company-intel'
+import {
   COACH_QA_ARG,
   QA_CHANNELS,
   QA_EVENT_SOURCE,
@@ -121,6 +130,14 @@ export function createLiveCoachPreloadApi(
     sourcesList(): Promise<CoachSourceStatus[]>
     /** Tips from the allowed connections for this meeting. An unreadable reply is no tips. */
     sourcesQuery(request: { meetingStartedAt: number; query: string }): Promise<CoachSourceTip[]>
+    /** Company intel sources with their tier and switch. An unreadable reply is an empty list. */
+    intelSources(): Promise<IntelSourceStatus[]>
+    /** QA: the brief for a typed company name. The name is the only thing sent. */
+    intelTest(company: string): Promise<IntelTestReply>
+    /** In a call: what main already holds about the company. Company names only go out; null when nothing is held. */
+    /** Before a call: the cited company intel main fetched for the next meeting. Null when none is held. */
+    intelBrief(): Promise<IntelBrief | null>
+    intelCues(request: { meetingStartedAt: number; mentions: string[] }): Promise<IntelBrief | null>
   }
 } {
   /** An unreadable or malformed reply is `unavailable`: the brief shows nothing it could not read. */
@@ -198,6 +215,38 @@ export function createLiveCoachPreloadApi(
           return parsed.success ? parsed.data.tips : []
         } catch {
           return []
+        }
+      },
+      async intelSources() {
+        try {
+          const parsed = IntelSourcesReplySchema.safeParse(await ipc.invoke(COMPANY_INTEL_IPC.sources))
+          return parsed.success ? parsed.data.sources : []
+        } catch {
+          return []
+        }
+      },
+      async intelTest(company) {
+        try {
+          const parsed = IntelTestReplySchema.safeParse(await ipc.invoke(COMPANY_INTEL_IPC.test, { company }))
+          return parsed.success ? parsed.data : { kind: 'off', brief: null }
+        } catch {
+          return { kind: 'off', brief: null }
+        }
+      },
+      async intelBrief() {
+        try {
+          const parsed = IntelCuesReplySchema.safeParse(await ipc.invoke(COMPANY_INTEL_IPC.brief))
+          return parsed.success ? parsed.data.brief : null
+        } catch {
+          return null
+        }
+      },
+      async intelCues(request) {
+        try {
+          const parsed = IntelCuesReplySchema.safeParse(await ipc.invoke(COMPANY_INTEL_IPC.cues, request))
+          return parsed.success ? parsed.data.brief : null
+        } catch {
+          return null
         }
       },
       onBriefDue(listener) {

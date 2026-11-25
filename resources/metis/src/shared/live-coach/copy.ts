@@ -83,6 +83,22 @@ export const LIVE_COACH_COPY = {
     none: 'No other connections yet. Connect one in Settings, under Brain, then switch it on here.',
     loading: 'Loading connections.'
   },
+  intel: {
+    title: 'Company intel',
+    help: 'Before a call with an outside company, and during it, the coach can use what trusted sources say about that company. Every source is off until you switch it on. Only the company name leaves this device, never your meeting, your attendees or what is said.',
+    coachOff: 'The coach is off. Switch it on above, then choose sources.',
+    switchLabel: 'Let the coach use this source',
+    slot: 'Set up by your company. Not available yet.',
+    loading: 'Loading sources.',
+    testTitle: 'Test with a company',
+    testPlaceholder: 'A company name, for example Microsoft',
+    testButton: 'Show the brief',
+    testing: 'Looking it up.',
+    testOff: 'Switch on at least one source above, and the coach, first.',
+    testUnclear: 'That does not look like a company name.',
+    testEmpty: 'Nothing from your sources in the last 90 days.',
+    tiers: { A: 'Official', B: 'Reputable news', C: 'Reference' }
+  },
   buttons: { done: 'Used it', notUseful: 'Skip' },
   thenAsk: 'Then ask',
   nextLabel: 'Next question',
@@ -148,6 +164,7 @@ export const LIVE_COACH_COPY = {
     objections: 'Concerns they raised',
     questions: 'Questions to ask',
     undated: 'undated',
+    companyIntel: 'Company intel',
     empty: 'Nothing on file for this meeting yet.',
     unavailable: 'The brief is not available right now.'
   },
