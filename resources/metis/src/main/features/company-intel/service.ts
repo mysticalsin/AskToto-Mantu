@@ -20,7 +20,7 @@ export interface IntelMeeting {
 }
 
 export interface CompanyIntelDeps {
-  pipeline: Pick<IntelPipeline, 'lookup' | 'cached' | 'sources' | 'forget'> & Partial<Pick<IntelPipeline, 'failed' | 'needsContact'>>
+  pipeline: Pick<IntelPipeline, 'lookup' | 'cached' | 'sources' | 'forget'> & Partial<Pick<IntelPipeline, 'failed' | 'needsContact' | 'timedOut'>>
   /** The owner's own organisation domains: never the company. */
   ownDomains(): string[]
 }
@@ -91,8 +91,9 @@ export function createCompanyIntel(deps: CompanyIntelDeps) {
       const brief = await deps.pipeline.lookup(company)
       if (brief) return { kind: 'ready', brief, ...(deps.pipeline.needsContact?.() === true ? { needsContact: true } : {}) }
       const failed = deps.pipeline.failed?.(company) ?? []
+      const timedOut = deps.pipeline.timedOut?.(company) === true
       const needsContact = deps.pipeline.needsContact?.() === true
-      return { kind: 'empty', brief: null, ...(failed.length > 0 ? { failed } : {}), ...(needsContact ? { needsContact } : {}) }
+      return { kind: 'empty', brief: null, ...(failed.length > 0 ? { failed } : {}), ...(timedOut ? { timedOut: true } : {}), ...(needsContact ? { needsContact } : {}) }
     }
   }
 }

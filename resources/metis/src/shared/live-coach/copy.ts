@@ -94,6 +94,7 @@ export const LIVE_COACH_COPY = {
     testPlaceholder: 'A company name, for example Microsoft',
     testButton: 'Show the brief',
     testing: 'Looking it up.',
+    testTimeout: 'Took too long. Try again.',
     testOff: 'Switch on at least one source above, and the coach, first.',
     testUnclear: 'That does not look like a company name.',
     testEmpty: 'Nothing from your sources in the last 90 days.',
