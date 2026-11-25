@@ -18,6 +18,7 @@ import { RECAP_STATUSES, recapStatusValidationError, type RecapStatus } from './
 import { RENDERER_VIEWS } from './renderer-view'
 import { DEFAULT_PERMISSION_STATE, PermissionStateSchema } from './screen-permission'
 import { CONTENT_PROTECTION_DEFAULT } from './screen-share-visibility'
+import { showOnDisplaySchema } from './display-target-schema'
 export type {
   InputSessionContext,
   InputSessionFailureReason,
@@ -1119,11 +1120,9 @@ export const BaseSettingsSchema = z.object({
   // of what's behind), higher = more opaque/solid (easier to read over a busy desktop). Values above 1
   // simply saturate at fully opaque for the most solid backgrounds; nothing errors or clips oddly.
   overlayOpacity: z.number().min(0.3).max(1.5).default(1),
-  // Vibe-Island-style auto-hide: when on (default), the top-center overlay collapses to a slim peek strip
-  // hugging the top edge whenever the pointer isn't over it and nothing important is happening, then
-  // reveals the full bar on hover / on a forced event (recording, live suggestion, error toast). Reveal
-  // and collapse are pure content resizes of the always-on-top window — they never show/focus it, so the
-  // user's foreground app keeps focus (the non-activating notch contract). Off = the bar is always shown.
+  // Auto-hide: on (default), the top-center overlay collapses to a slim peek strip at the top edge until hover or a
+  // forced event (recording, live suggestion, error toast). Reveal/collapse only resize the always-on-top window
+  // and never focus it (the non-activating notch contract). Off = the bar is always shown.
   autoHideOverlay: z.boolean().default(true),
   /** Overlay chrome: hide (default, fully hidden until top hover), island (visible peek), bar (classic). */
   overlayLayout: z.enum(['hide', 'island', 'bar']).default('hide'),
@@ -1131,8 +1130,8 @@ export const BaseSettingsSchema = z.object({
   overlayOrbStyle: z.enum(['bar', 'jakub', 'obsidian']).default('jakub'),
   /** Physical location is separate from the overlay chrome. Legacy profiles stay top-center. */
   overlayPlacement: z.enum(['top-center', 'right-edge']).default('top-center'),
-  // Per-display right-edge position, normalized (0..1) to the work area, never a raw desktop coordinate. It
-  // remains in the encrypted local profile and is never sent to Operator or a meeting (right-edge-geometry.ts).
+  showOnDisplay: showOnDisplaySchema, // "Show Métis on": null = where the pointer is, else the picked display
+  // Per-display right-edge position, normalized (0..1) to the work area; stays in the encrypted local profile (right-edge-geometry.ts).
   overlayRightEdgeYByDisplay: z.record(z.string(), z.number().finite().min(0).max(1)).default({}), // legacy sidecar Y: migrated once per display, then read-only
   overlayRightEdgeAnchorByDisplay: z.record(z.string(), z.number().finite().min(0).max(1)).default({}), // handle centre (default 0.15); a lock on either key locks it
   showFullTranscriptInReview: z.boolean().default(false), // review = summary-first; transcript opt-in
@@ -1648,6 +1647,7 @@ export const DEFAULT_SETTINGS: Settings = {
   overlayLayout: 'hide',
   overlayOrbStyle: 'jakub',
   overlayPlacement: 'top-center',
+  showOnDisplay: null,
   overlayRightEdgeYByDisplay: {},
   overlayRightEdgeAnchorByDisplay: {},
   showFullTranscriptInReview: false,

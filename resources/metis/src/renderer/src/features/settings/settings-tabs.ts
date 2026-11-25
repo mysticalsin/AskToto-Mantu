@@ -37,7 +37,7 @@ export const TABS: SettingsTab[] = [
     id: 'personalize',
     label: 'Modes & Display',
     icon: Wand2,
-    keywords: ['appearance', 'transparency', 'opacity', 'glass', 'modes', 'language', 'custom instructions', 'prompt']
+    keywords: ['appearance', 'show métis on', 'display', 'monitor', 'screen', 'transparency', 'opacity', 'glass', 'modes', 'language', 'custom instructions', 'prompt']
   },
   {
     id: 'ai',

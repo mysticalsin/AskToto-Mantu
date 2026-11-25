@@ -16,6 +16,7 @@ import { DICTATION_HUD_IPC, type DictationHudCommand, type DictationHudEvent } f
 import { registerDictationHudIpc } from '../ipc/dictation-hud-ipc'
 import { devToolsEnabled } from '../dev-env'
 import { HUD_ALWAYS_ON_TOP_LEVEL, HUD_WINDOW_SIZE, hudPlacement, hudWindowSpec } from '../features/dictation-capture/hud-geometry'
+import { placeWindowOn } from '../display-target'
 import type { HudPort } from '../features/dictation-capture/capture-host'
 
 export interface DictationHudWindowOptions {
@@ -26,6 +27,8 @@ export interface DictationHudWindowOptions {
   file: string
   /** True while a dictation turn may open the microphone. Read at every permission request. */
   micWanted(): boolean
+  /** Work area of the display Métis is set to show on (bottom centre of it). Default: the display under the pointer. */
+  workArea?(): { x: number; y: number; width: number; height: number }
   warn?(message: string): void
 }
 
@@ -142,8 +145,10 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
       create()
       const current = win
       if (!current || current.isDestroyed()) return
-      const displays = screen.getAllDisplays().map((d) => d.workArea)
-      current.setBounds(hudPlacement(displays, screen.getCursorScreenPoint()))
+      // The display's work area, not a hit test of the pointer against work areas: a pointer in the menu bar or
+      // over the taskbar is outside every work area and used to fall back to the first (primary) display.
+      const area = opts.workArea?.() ?? screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
+      placeWindowOn(current, hudPlacement([area], { x: area.x, y: area.y }), platform)
       current.showInactive()
     },
     hide() {

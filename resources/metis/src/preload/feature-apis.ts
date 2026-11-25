@@ -47,6 +47,7 @@ import { createDealDecisionPreloadApi } from './deal-decision'
 import { createLiveCoachPreloadApi, exposeLiveCoachQa } from './live-coach'
 import { createSignInCancelPreloadApi } from './sign-in-cancel'
 import { createCoachEdgePreloadApi } from './coach-edge'
+import { createDisplayTargetPreloadApi } from './display-target'
 
 /** The preload bridges that are one self-contained feature each, composed here so index.ts stays under its size cap. */
 export function createFeaturePreloadApis(ipc: IpcRenderer) {
@@ -107,6 +108,7 @@ export function createFeaturePreloadApis(ipc: IpcRenderer) {
     ...createDealDecisionPreloadApi(ipc),
     ...createLiveCoachPreloadApi(ipc),
     ...createCoachEdgePreloadApi(ipc),
+    ...createDisplayTargetPreloadApi(ipc),
     ...createSignInCancelPreloadApi(ipc)
   }
 }
