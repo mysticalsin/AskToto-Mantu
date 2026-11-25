@@ -43,7 +43,21 @@ describe('onboarding Coach scene', () => {
     expect(later).toContain('aria-pressed="true"')
     expect(now).toContain('aria-pressed="false"')
     expect(cls(next)).toBe('onboard-cta no-drag focus-ring')
-    expect(html).toMatch(/Turn on later<\/button><button[^>]*>Turn on now<\/button>/)
+    expect(html).toMatch(/Turn on later<\/button><button[^>]*>(<svg.*?<\/svg>)?Turn on now<\/button>/)
+  })
+
+  it('shows the choice equally: no accent fill on one button, a check only on the chosen one', () => {
+    const [later, now] = [...html.matchAll(/<button[^>]*>.*?<\/button>/g)].map((m) => m[0])
+    const cls = (b: string) => /class="([^"]*)"/.exec(b)?.[1] ?? ''
+    expect(cls(later)).not.toMatch(/aria-pressed:/)
+    expect(cls(now)).not.toMatch(/aria-pressed:/)
+    expect(later).toContain('data-chosen="true"')
+    expect(now).toContain('data-chosen="false"')
+    // Same box in both: the check's room is reserved, so the two buttons are the same size.
+    expect(later).toMatch(/<svg/)
+    expect(now).toMatch(/<svg/)
+    expect(now).toMatch(/opacity-0/)
+    expect(later).not.toMatch(/opacity-0/)
   })
 
   it('has no Skip control', () => {

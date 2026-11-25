@@ -629,9 +629,8 @@ export function RecallView({
     policyHeldJobIds: policyHeldImportIds,
     inventoryOverflow: importInventoryOverflow,
     policyHoldOverflow,
-    error: importError,
-    assets: importAssets,
-    dragOver: importDragOver,
+    error: importError, notice: importNotice,
+    assets: importAssets, dragOver: importDragOver,
     importAudio,
     onDragOver: onImportDragOver,
     onDragLeave: onImportDragLeave,
@@ -807,6 +806,7 @@ export function RecallView({
         inventoryOverflow={importInventoryOverflow}
         policyHoldOverflow={policyHoldOverflow}
         error={importError}
+        notice={importNotice}
         assets={importAssets}
         dragOver={importDragOver}
         onCancel={cancelImport}

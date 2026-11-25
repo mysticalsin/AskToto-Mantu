@@ -582,7 +582,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
             type="button"
             title={`Ask (${accelLabel('Return')})`}
             aria-label="Ask"
-            onClick={props.onSubmit}
+            onClick={() => { inputRef.current?.focus(); props.onSubmit() }}
             className="aw-fill no-drag focus-ring flex-none grid h-[38px] w-[46px] place-items-center rounded-[10px] text-white transition-colors duration-[var(--duration-hover)]"
           >
             <CornerDownLeft size={15} strokeWidth={ICON_STROKE} />

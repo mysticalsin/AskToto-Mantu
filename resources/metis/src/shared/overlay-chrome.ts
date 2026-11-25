@@ -105,6 +105,19 @@ export function shouldForceParkOnBecameIdle(input: { becameIdle: boolean; usesHo
 }
 
 /**
+ * The page opened a full surface (History, Review, Settings, a capture) while Hide/Island sat parked as the 8x2
+ * hairline, with the pointer nowhere near it: a hotkey, the tray, a link. main ignores a parked hide window's
+ * resizes, so the surface stayed 8x2. Reveal it. A pointer reveal has already opened the window, so skip that.
+ */
+export function shouldRevealParkedOnLeftIdle(input: {
+  wasIdle: boolean
+  usesHover: boolean
+  surfaceRevealed: boolean
+}): boolean {
+  return input.wasIdle && input.usesHover && !input.surfaceRevealed
+}
+
+/**
  * Hide/Island stay hover-idle on the answer surface and on the live meeting
  * (copilot) surface, with a live answer or listening chrome (Tony 2026-09-06), so
  * a meeting can still be hidden and parks on leave. A leftover Circle minimized

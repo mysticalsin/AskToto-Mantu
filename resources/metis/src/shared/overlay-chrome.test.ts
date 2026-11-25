@@ -11,6 +11,7 @@ import {
   overlayShowsBarOrb,
   overlayDocksBarCircle,
   shouldForceParkOnBecameIdle,
+  shouldRevealParkedOnLeftIdle,
   overlayRestsHidden,
   overlayUsesHover,
   overlayUsesSafeTop,
@@ -74,6 +75,15 @@ describe('overlay chrome modes', () => {
     expect(shouldForceParkOnBecameIdle({ becameIdle: true, usesHover: true })).toBe(true)
     expect(shouldForceParkOnBecameIdle({ becameIdle: true, usesHover: false })).toBe(false)
     expect(shouldForceParkOnBecameIdle({ becameIdle: false, usesHover: true })).toBe(false)
+  })
+
+  it('a full surface opened while Hide/Island sat parked reveals the window (History must not stay 8x2)', () => {
+    expect(shouldRevealParkedOnLeftIdle({ wasIdle: true, usesHover: true, surfaceRevealed: false })).toBe(true)
+    // Already revealed by the pointer: nothing to reveal, no bounds churn under the user's click.
+    expect(shouldRevealParkedOnLeftIdle({ wasIdle: true, usesHover: true, surfaceRevealed: true })).toBe(false)
+    // Bar never parks; a surface that was never idle did not come from a parked rest.
+    expect(shouldRevealParkedOnLeftIdle({ wasIdle: true, usesHover: false, surfaceRevealed: false })).toBe(false)
+    expect(shouldRevealParkedOnLeftIdle({ wasIdle: false, usesHover: true, surfaceRevealed: false })).toBe(false)
   })
 
   it('Settings can switch to island and bar without a reinstall (migrate keeps a saved layout)', () => {
