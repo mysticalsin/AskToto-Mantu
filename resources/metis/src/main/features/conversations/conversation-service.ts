@@ -99,6 +99,9 @@ const emptyMeetingShells = (own: readonly ConversationRecord[], drafts: IndexDoc
   )
 }
 
+/** Whether the owner is at the thread cap. Hidden empty meeting shells are not threads the person can see. */
+const atThreadCap = (stored: number, hidden: number): boolean => stored - hidden >= CONVERSATION_LIMIT_PER_OWNER
+
 export function createConversationService(deps: ConversationServiceDeps): ConversationService {
   let lock: Promise<unknown> = Promise.resolve()
   /** Every operation runs alone: one that writes the turn file and then the index must not interleave with another. */
@@ -201,11 +204,9 @@ export function createConversationService(deps: ConversationServiceDeps): Conver
           }
           // A new meeting thread replaces the empty, draft-free meeting shells of earlier listens. Any other
           // assistant's open leaves them alone: a first answer may still be on its way to one.
-          const shells =
-            assistantId === MEETING_ASSISTANT_ID
-              ? emptyMeetingShells(own, doc.drafts.filter(mine(s)))
-              : new Set<string>()
-          if (own.length - shells.size >= CONVERSATION_LIMIT_PER_OWNER) return { commit: false, value: null }
+          const hidden = emptyMeetingShells(own, doc.drafts.filter(mine(s)))
+          const shells = assistantId === MEETING_ASSISTANT_ID ? hidden : new Set<string>()
+          if (atThreadCap(own.length, hidden.size)) return { commit: false, value: null }
           const now = ctx.now
           const record: ConversationRecord = {
             id: newConversationId(),
@@ -337,7 +338,7 @@ export function createConversationService(deps: ConversationServiceDeps): Conver
         if (link) {
           if (!ctx.assistantIds.has(req.assistantId) || ctx.assistantArchived.has(req.assistantId))
             return refuse('not-found')
-          if (own.length - hidden >= CONVERSATION_LIMIT_PER_OWNER) return refuse('limit')
+          if (atThreadCap(own.length, hidden)) return refuse('limit')
         }
         if ((link ? 0 : tail.turnCount) + req.turns.length > CONVERSATION_TURN_LIMIT) return refuse('limit')
         const now = ctx.now
