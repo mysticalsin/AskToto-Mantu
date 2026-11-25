@@ -1415,9 +1415,9 @@ describe('speech auth lease (auth module authority)', () => {
       expect(audit.mock.calls.filter(([event]) => event === 'auth.session_unreadable')).toEqual([])
     })
 
-    it('rejected sign-in keeps the cache file when removeAccount succeeds', async () => {
-      // D7-11: purgeRejected used to rmSync the whole shared MSAL cache even after removeAccount had
-      // already dropped just the rejected account, taking another account's calendar tokens with it.
+    it('rejected sign-in with no validated session wipes the cache: nothing in it was validated', async () => {
+      // With a validated session only the rejected account goes (auth-account-purge.test.ts); without one the
+      // whole shared cache is dropped, so a stale account an earlier attempt left cannot linger.
       configureTenant()
       const auth = await prepareAuth()
       const msal = await stubInteractiveSignIn(OTHER_TENANT_GUID)
@@ -1429,11 +1429,11 @@ describe('speech auth lease (auth module authority)', () => {
       const result = await auth.signIn()
 
       expect(result.ok).toBe(false)
-      expect(removeAccount).toHaveBeenCalledTimes(1)
-      expect(existsSync(cache)).toBe(true)
+      expect(removeAccount).not.toHaveBeenCalled()
+      expect(existsSync(cache)).toBe(false)
     })
 
-    it('rejected sign-in removes the cache file only when removeAccount threw', async () => {
+    it('rejected sign-in with no validated session wipes the cache even when removeAccount would throw', async () => {
       configureTenant()
       const auth = await prepareAuth()
       const msal = await stubInteractiveSignIn(OTHER_TENANT_GUID)
@@ -1447,7 +1447,7 @@ describe('speech auth lease (auth module authority)', () => {
       const result = await auth.signIn()
 
       expect(result.ok).toBe(false)
-      expect(removeAccount).toHaveBeenCalledTimes(1)
+      expect(removeAccount).not.toHaveBeenCalled()
       expect(existsSync(cache)).toBe(false)
     })
   })

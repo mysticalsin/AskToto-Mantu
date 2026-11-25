@@ -1,7 +1,9 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { createHash, randomBytes } from 'node:crypto'
 import type { AccountInfo, AuthenticationResult, PublicClientApplication } from '@azure/msal-node'
 import { SignInCancelled, armSignInCancel } from './auth-sign-in-attempt'
+import { listenLoopback, type LoopbackListener } from './loopback-form-post'
+
+export { isLoopbackAddress } from './loopback-form-post'
 
 export const SIGN_IN_TIMEOUT_MS = 300_000
 
@@ -13,8 +15,8 @@ export type SignInSession = {
   /** True for the account the current, already validated session belongs to (kept after an early end). */
   isValidatedAccount: (username: string) => boolean
   /**
-   * Removes the account from the token cache and wipes the cache if that fails. With no account (null) it wipes the
-   * cache, unless a validated session exists whose tokens share it.
+   * Drops an account that was never validated (auth-account-purge.ts): the whole cache when no validated session
+   * exists, else just that account.
    */
   purge: (account: AccountInfo | null) => Promise<void>
   /** The PKCE pair for this flow. MSAL's generator in production; a local one when none is given. */
@@ -29,18 +31,6 @@ const NO_SESSION: SignInSession = {
 const localPkce = async (): Promise<{ verifier: string; challenge: string }> => {
   const verifier = randomBytes(32).toString('base64url')
   return { verifier, challenge: createHash('sha256').update(verifier).digest('base64url') }
-}
-
-type Captured = { code: string; redirectUri: string; clientInfo: string | null }
-
-/** Only the machine's own loopback may talk to the listener (IPv4, IPv6, or IPv4 mapped into IPv6). */
-export const isLoopbackAddress = (address: string | undefined): boolean =>
-  address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1'
-
-const sameState = (given: string | null, expected: string): boolean => {
-  const a = Buffer.from(given ?? '')
-  const b = Buffer.from(expected)
-  return a.length === b.length && timingSafeEqual(a, b)
 }
 
 let attemptSeq = 0
@@ -62,7 +52,7 @@ export async function interactiveSignIn(
 ): Promise<AuthenticationResult> {
   const { verifier, challenge } = await (session.pkce ?? localPkce)()
   const state = randomBytes(16).toString('hex')
-  const servers: Server[] = []
+  let loopback: LoopbackListener | undefined
   const attempt = ++attemptSeq
   let ended: Error | null = null
   let stop!: (error: Error) => void
@@ -72,10 +62,7 @@ export async function interactiveSignIn(
   // An end that lands before the race below exists must not surface as an unhandled rejection.
   early.catch(() => {})
   const closeServer = (): void => {
-    for (const server of servers) {
-      server.close()
-      server.closeAllConnections?.()
-    }
+    loopback?.close()
   }
   const end = (error: Error): void => {
     if (ended) return
@@ -89,99 +76,36 @@ export async function interactiveSignIn(
     throw new SignInCancelled()
   }
 
-  const capture = (): Promise<Captured> =>
-    new Promise<Captured>((resolve, reject) => {
-      let redirectUri = ''
-      const handle = (req: IncomingMessage, res: ServerResponse): void => {
-        const reply = (status: number, text: string): void => {
-          res.writeHead(status, { 'Content-Type': 'text/plain' })
-          res.end(text)
-        }
-        try {
-          if (!isLoopbackAddress(req.socket.remoteAddress)) return reply(403, 'Forbidden.')
-          const query = new URL(req.url || '/', 'http://localhost').searchParams
-          if (req.method !== 'POST') {
-            // A code or error in the address is never taken: the tenant answers by form_post only.
-            if (query.has('code') || query.has('error')) return reply(400, 'Use form_post.')
-            res.writeHead(204)
-            res.end()
-            return
-          }
-          let body = ''
-          req.on('data', (chunk: Buffer) => {
-            if (body.length < 16_384) body += chunk.toString()
-          })
-          req.on('end', () => {
-            try {
-              const params = new URLSearchParams(body)
-              const code = params.get('code')
-              const err = params.get('error_description') || params.get('error')
-              // Stray posts (probes) are ignored: keep listening for the real answer.
-              if (!code && !err) return reply(200, '')
-              if (!sameState(params.get('state'), state)) return reply(400, 'Invalid state.')
-              res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
-              res.end(code ? page('Signed in — you can close this window.') : page('Sign-in failed.'))
-              closeServer()
-              if (code) resolve({ code, redirectUri, clientInfo: params.get('client_info') })
-              else reject(new Error(err || 'No authorization code returned.'))
-            } catch {
-              reply(400, 'Bad request.')
-            }
-          })
-        } catch {
-          reply(400, 'Bad request.')
-        }
-      }
-      const listen = (srv: Server, port: number, host: string): Promise<number> =>
-        new Promise((done, fail) => {
-          srv.once('error', fail)
-          srv.listen(port, host, () => {
-            const addr = srv.address()
-            done(typeof addr === 'object' && addr ? addr.port : 0)
-          })
-        })
-      void (async () => {
-        try {
-          // The same port on both loopback families. IPv6 may be absent; a port busy on one family is retried.
-          for (let tries = 0; ; tries++) {
-            const v4 = createServer(handle)
-            const v6 = createServer(handle)
-            servers.push(v4, v6)
-            try {
-              const port = await listen(v4, 0, '127.0.0.1')
-              await listen(v6, port, '::1').catch((e: NodeJS.ErrnoException) => {
-                if (e.code !== 'EADDRNOTAVAIL' && e.code !== 'EAFNOSUPPORT') throw e
-              })
-              redirectUri = `http://localhost:${port}`
-              break
-            } catch (e) {
-              v4.close()
-              v6.close()
-              if (tries >= 4 || (e as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw e
-            }
-          }
-          if (ended) return
-          const url = await pca.getAuthCodeUrl({
-            scopes,
-            redirectUri,
-            codeChallenge: challenge,
-            codeChallengeMethod: 'S256',
-            prompt: 'select_account',
-            state,
-            responseMode: 'form_post'
-          } as Parameters<PublicClientApplication['getAuthCodeUrl']>[0])
-          // Ended while the URL was being built: no browser opens.
-          if (ended) return
-          await openExternal(url)
-        } catch (e) {
-          reject(e instanceof Error ? e : new Error(String(e)))
-        }
-      })()
+  const flow = (async (): Promise<AuthenticationResult> => {
+    loopback = await listenLoopback({
+      state,
+      page: (ok) => page(ok ? 'Signed in — you can close this window.' : 'Sign-in failed.')
     })
-
-  const flow = capture().then(({ code, redirectUri, clientInfo }) =>
-    pca.acquireTokenByCode({ code, scopes, redirectUri, codeVerifier: verifier, ...(clientInfo ? { clientInfo } : {}) })
-  )
+    const { redirectUri } = loopback
+    if (ended) throw ended
+    const url = await pca.getAuthCodeUrl({
+      scopes,
+      redirectUri,
+      codeChallenge: challenge,
+      codeChallengeMethod: 'S256',
+      prompt: 'select_account',
+      state,
+      responseMode: 'form_post'
+    } as Parameters<PublicClientApplication['getAuthCodeUrl']>[0])
+    // Ended while the URL was being built: no browser opens.
+    if (ended) throw ended
+    await openExternal(url)
+    const got = await loopback.answer
+    if (got.kind === 'error') throw new Error(got.text || 'No authorization code returned.')
+    const { clientInfo } = got
+    return pca.acquireTokenByCode({
+      code: got.code,
+      scopes,
+      redirectUri,
+      codeVerifier: verifier,
+      ...(clientInfo ? { clientInfo } : {})
+    })
+  })()
   // The race below stops waiting at an early end, but a code exchange already under way may still finish and write
   // tokens to the cache. They never passed the tenant and domain checks: purge them unless they belong to the
   // validated session.

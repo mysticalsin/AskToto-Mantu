@@ -18,10 +18,16 @@ describe('pkce', () => {
   })
 })
 
+/** The tenant's form_post answer. */
+const post = (base: string, body: string) =>
+  fetch(`${base}/`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body })
+
 describe('startLoopback', () => {
-  it('binds 127.0.0.1 on an ephemeral port', async () => {
+  it('redirects to http://localhost on an ephemeral port, reachable on the IPv4 loopback', async () => {
     open = await startLoopback({ state: 's1' })
-    expect(open.redirectUri).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
+    expect(open.redirectUri).toMatch(/^http:\/\/localhost:\d+$/)
+    const port = new URL(open.redirectUri).port
+    expect((await fetch(`http://127.0.0.1:${port}/favicon.ico`)).status).toBe(204)
     expect(open.redirectUri).not.toMatch(/:0$/)
   })
 
@@ -29,11 +35,11 @@ describe('startLoopback', () => {
     open = await startLoopback({ state: 'good' })
     const base = open.redirectUri
     expect((await fetch(`${base}/favicon.ico`)).status).toBe(204)
-    const bad = await fetch(`${base}/?code=evil&state=bad`)
-    expect(bad.status).toBe(400)
-    const noState = await fetch(`${base}/?code=evil`)
-    expect(noState.status).toBe(400)
-    const ok = await fetch(`${base}/?code=abc&state=good`)
+    expect((await post(base, 'code=evil&state=bad')).status).toBe(400)
+    expect((await post(base, 'code=evil')).status).toBe(400)
+    // A code in the address bar is never taken.
+    expect((await fetch(`${base}/?code=evil&state=good`)).status).toBe(400)
+    const ok = await post(base, 'code=abc&state=good')
     expect(ok.status).toBe(200)
     const body = await ok.text()
     expect(body).not.toContain('abc')
@@ -43,7 +49,7 @@ describe('startLoopback', () => {
   it('returns the error text from an error redirect carrying the state', async () => {
     open = await startLoopback({ state: 'st' })
     const q = new URLSearchParams({ error: 'access_denied', error_description: 'AADSTS65004 declined', state: 'st' })
-    await fetch(`${open.redirectUri}/?${q.toString()}`)
+    await post(open.redirectUri, q.toString())
     const r = await open.result
     expect(r.kind).toBe('error')
     if (r.kind === 'error') expect(r.text).toContain('AADSTS65004')
