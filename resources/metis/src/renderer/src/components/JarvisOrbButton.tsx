@@ -52,7 +52,7 @@ export function JarvisOrbButton({
   useLayoutEffect(() => {
     const canvas = hostRef.current?.querySelector('canvas')
     if (!canvas) return
-    paintOrbFirstFrame(canvas, orbState, BAR_PILL_SIZE_PX, true, BAR_PILL_BACKING_DPR)
+    paintOrbFirstFrame(canvas, orbState, BAR_PILL_SIZE_PX, true, BAR_PILL_BACKING_DPR, 'brand')
   }, [orbState])
 
   const orb = (
