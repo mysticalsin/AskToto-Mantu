@@ -76,16 +76,17 @@ describe('backup copy (exact)', () => {
 })
 
 describe('backup controls', () => {
-  it('offers Retry now on a paused or failed download, Turn on when off, Turn off otherwise', () => {
+  it('offers Try again on a waiting, paused or failed download, Turn on when off, Turn off otherwise', () => {
     expect(backupControls(backup('retrying'))).toEqual(['backup-retry', 'backup-disable'])
     expect(backupControls(backup('failed'))).toEqual(['backup-retry', 'backup-disable'])
+    expect(backupControls(backup('waiting'))).toEqual(['backup-retry', 'backup-disable'])
     expect(backupControls(backup('off'))).toEqual(['backup-enable'])
-    for (const state of ['waiting', 'downloading', 'verifying', 'ready', 'needs-space'] as const)
+    for (const state of ['downloading', 'verifying', 'ready', 'needs-space'] as const)
       expect(backupControls(backup(state))).toEqual(['backup-disable'])
     expect(backupControls(backup('blocked-by-policy'))).toEqual([])
     expect(backupControls(backup('not-applicable'))).toEqual([])
     expect(BACKUP_CONTROL_LABEL).toEqual({
-      'backup-retry': 'Retry now',
+      'backup-retry': 'Try again',
       'backup-enable': 'Turn on',
       'backup-disable': 'Turn off'
     })

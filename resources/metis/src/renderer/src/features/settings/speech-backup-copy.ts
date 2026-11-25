@@ -10,7 +10,7 @@ export type BackupControl = Extract<
 >
 
 export const BACKUP_CONTROL_LABEL: Record<BackupControl, string> = {
-  'backup-retry': 'Retry now',
+  'backup-retry': 'Try again',
   'backup-enable': 'Turn on',
   'backup-disable': 'Turn off'
 }
@@ -50,10 +50,10 @@ export function backupControls(backup: SpeechBackupSnapshot): BackupControl[] {
   switch (backup.state) {
     case 'retrying':
     case 'failed':
+    case 'waiting':
       return ['backup-retry', 'backup-disable']
     case 'off':
       return ['backup-enable']
-    case 'waiting':
     case 'downloading':
     case 'verifying':
     case 'ready':

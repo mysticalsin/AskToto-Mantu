@@ -592,16 +592,18 @@ export function ensureImportAsrAssets(onProgress?: (pct: number) => void): Promi
 }
 
 async function runEnsure(onProgress?: (pct: number) => void): Promise<void> {
-  if (!(await legacyRuntimeClosureAvailable())) {
-    throw new Error('An ASR runtime is not configured for this package.')
-  }
   const profile = await speechPackBuildProfile()
   if (profile.profile === null) throw new AsrSpeechPackNotReadyError('invalid-profile')
+  // A lean package carries its sherpa runtime itself (and installs the model through the speech-pack backup), so the
+  // legacy-closure check below is only meaningful for a full package; running it first mislabelled every lean launch.
   if (profile.profile === 'lean') {
     if (!(await importAsrAssetsReadyForProfile(profile)))
       throw new AsrSpeechPackNotReadyError('lean-pack-not-installed')
     publish({ status: 'ready', progress: 1, label: 'Transcription files ready' }, onProgress)
     return
+  }
+  if (!(await legacyRuntimeClosureAvailable())) {
+    throw new Error('An ASR runtime is not configured for this package.')
   }
   const initiallyReady = await importAsrAssetsReadyForProfile(profile)
   if (app.isPackaged && !initiallyReady) throw new Error(ASR_PACKAGED_ASSETS_MISSING)

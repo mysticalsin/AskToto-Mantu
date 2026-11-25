@@ -6,7 +6,9 @@ export class SpeechPackError extends Error {
     readonly kind: SpeechPackErrorKind,
     message: string,
     readonly requiredBytes?: number,
-    readonly freeBytes?: number
+    readonly freeBytes?: number,
+    /** Content-free cause for the audit trail; the message stays the stable, user-facing mapping key. */
+    readonly detail?: string
   ) {
     super(message)
     this.name = 'SpeechPackError'
