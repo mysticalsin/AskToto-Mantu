@@ -2,7 +2,9 @@ import { useState } from 'react'
 import type { PublicSettings } from '@shared/ipc'
 import { useCoachSourcesList } from '../../lib/live-coach/use-coach-sources-list'
 import { useOrgCoachingOff } from '../../lib/live-coach/use-org-coaching'
+import { useCompanyIntelSources } from '../../lib/live-coach/use-company-intel-sources'
 import { CoachSourcesSection } from './CoachSourcesSection'
+import { CompanyIntelSection } from './CompanyIntelSection'
 import { LiveCoachSection } from './LiveCoachSection'
 
 /** Settings → Coach: every coach control in one place. The coach is off until the owner turns it on here. */
@@ -15,6 +17,7 @@ export function CoachTab({
 }): JSX.Element {
   const orgCoachingOff = useOrgCoachingOff()
   const sources = useCoachSourcesList()
+  const intelSources = useCompanyIntelSources()
   const [asking, setAsking] = useState(false)
   // Turning the coach on asks first. Accept saves the switch on; Refuse drops it back to off and saves nothing.
   const answer = (accepted: boolean): void => {
@@ -33,6 +36,8 @@ export function CoachTab({
       />
       {/* Every switch here starts off, and the coach reads from none of them until it is on too. */}
       <CoachSourcesSection sources={sources} settings={settings} patch={(p) => void patch(p)} />
+      {/* Company intel: its own switch per source, every one off, and none read while the coach is off. */}
+      <CompanyIntelSection sources={intelSources} settings={settings} patch={(p) => void patch(p)} />
     </>
   )
 }

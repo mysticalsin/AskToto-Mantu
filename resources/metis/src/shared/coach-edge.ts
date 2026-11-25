@@ -4,6 +4,7 @@
  * the edge window renders it and sends the person's taps back. This module is the contract between the two.
  */
 import type { BriefResult } from './live-coach/brief'
+import type { IntelBrief } from './live-coach/company-intel'
 import type { CoachState } from './live-coach/engine'
 import { anchorY, legacyDrawerRect, restRect, type Rect } from './right-edge-geometry'
 
@@ -43,7 +44,7 @@ export interface CoachEdgeView {
   consentNeeded: boolean
   aiReady: boolean | null
   harness: boolean
-  brief: { shown: boolean; loading: boolean; result: BriefResult | null }
+  brief: { shown: boolean; loading: boolean; result: BriefResult | null; intel?: IntelBrief | null }
 }
 
 /** The one view that means "show nothing": a coach that is off has no window, no panel and no state. */

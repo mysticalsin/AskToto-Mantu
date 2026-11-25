@@ -1,4 +1,5 @@
 import { citation, type BriefFact, type CoachBrief } from '@shared/live-coach/brief'
+import { citationOf, type IntelBrief } from '@shared/live-coach/company-intel'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import { useCoachBrief, type CoachBriefApi } from '../../lib/live-coach/use-coach-brief'
 
@@ -29,6 +30,20 @@ function section(title: string, rows: JSX.Element[]): JSX.Element | null {
       <h3 className={`text-[12px] font-medium ${QUIET}`}>{title}</h3>
       <ul className="flex flex-col gap-1">{rows}</ul>
     </div>
+  )
+}
+
+/** The company intel: each line is a fact with the source and date it came from. Nothing without one is listed. */
+function intelSection(intel: IntelBrief | null | undefined): JSX.Element | null {
+  if (!intel || intel.bullets.length === 0) return null
+  return section(
+    `${copy.companyIntel}: ${intel.company}`,
+    intel.bullets.map((b, i) => (
+      <li key={`i${i}`} className={LINE} title={b.url}>
+        {b.text} <span className={QUIET}>{citationOf(b)}</span>
+        {b.tip ? <span className={QUIET}>{` · ${b.tip}`}</span> : null}
+      </li>
+    ))
   )
 }
 
@@ -122,6 +137,7 @@ export function CoachBriefView({ brief }: { brief: CoachBriefApi }): JSX.Element
       ) : (
         <p className={`${LINE} ${QUIET}`}>{result.kind === 'empty' ? copy.empty : copy.unavailable}</p>
       )}
+      {intelSection(brief.intel)}
     </section>
   )
 }

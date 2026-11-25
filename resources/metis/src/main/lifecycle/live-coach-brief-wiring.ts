@@ -21,7 +21,7 @@ import { calendarUpcomingForCoach, orgOfAddress, type CalendarEventWithSensitivi
 import { createBrainBriefPort } from '../features/live-coach/brief-brain-port'
 import { createBriefCache } from '../features/live-coach/brief-cache-store'
 import { createBriefService, type BriefService } from '../features/live-coach/brief-service'
-import { createCounterpartSource, type CounterpartSource } from '../features/live-coach/counterpart'
+import { createCounterpartSource, type Counterpart, type CounterpartSource } from '../features/live-coach/counterpart'
 import { seedBrainFixture } from '../features/live-coach/qa-brain-seed'
 import { recordingStartedAt } from '../features/live-coach/recording-session'
 import { startCoachBriefSchedule } from '../infra/scheduler/coach-brief-schedule'
@@ -42,6 +42,8 @@ export interface ProductionBriefHost {
   harnessCalendar(): CalendarEventWithSensitivity[] | null
   /** The QA harness has a call going; main records none for it, so it is asked here. */
   harnessCallLive(): boolean
+  /** Called once, at T-10, with the meeting that is about to start. Never for a private or confidential event. */
+  onMeetingDue?(meeting: Counterpart): void
 }
 
 /** The settings of the profile in force, only while they are readable. */
@@ -103,10 +105,12 @@ export function createProductionBrief(host: ProductionBriefHost): { service: Bri
   // A T-10 that fires during an earlier call: the brief is built and saved then, and the page is told once the call has
   // ended, if that meeting has not started. The timer's own minute tick is what notices the end of the call.
   let waiting: string | null = null
+  let upcomingNow: Counterpart | null = null
   const stop = startCoachBriefSchedule({
     enabled: () => host.requireAuth() && host.coachingAllowed(),
     async next(nowMs) {
       const upcoming = await counterpart.next(nowMs)
+      upcomingNow = upcoming
       if (waiting !== null && !callLive()) {
         const key = waiting
         waiting = null
@@ -117,6 +121,13 @@ export function createProductionBrief(host: ProductionBriefHost): { service: Bri
     now: Date.now,
     async onDue(meetingKey) {
       // Build it now so the card opens at once; the payload carries only the key, never a fact.
+      if (upcomingNow && upcomingNow.meetingKey === meetingKey && !upcomingNow.restricted) {
+        try {
+          host.onMeetingDue?.(upcomingNow)
+        } catch {
+          // Company intel is optional: the brief never depends on it.
+        }
+      }
       await service.refresh(meetingKey, { cacheOnly: true })
       if (callLive()) waiting = meetingKey
       else notify(meetingKey)

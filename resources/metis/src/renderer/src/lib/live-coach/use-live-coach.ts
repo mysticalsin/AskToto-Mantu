@@ -24,6 +24,7 @@ import { speechLines } from '@shared/live-coach/pace'
 import { CHECKLIST_ITEMS, INTENSITY } from '@shared/live-coach/types'
 import type { TranscriptLine } from '@shared/transcript-line'
 import type { CaptureDegraded } from '../listen-capture-state'
+import { type CompanyIntelFeed, createCompanyIntelFeed } from './company-intel-feed'
 import { type CoachSourceFeed, createCoachSourceFeed } from './coach-source-feed'
 import { confirmCueAction } from './cue-action'
 import { harnessInput, useCoachHarness } from './use-coach-harness'
@@ -183,6 +184,12 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
     sourcesQuery: async (request) => (await window.toto?.liveCoach?.sourcesQuery?.(request)) ?? []
   })
 
+  /** Cited company intel (news, filings, profile) from the sources the person switched on: at most one cue at a time. */
+  const intelFeed = useRef<CompanyIntelFeed | null>(null)
+  intelFeed.current ??= createCompanyIntelFeed({
+    intelCues: async (request) => (await window.toto?.liveCoach?.intelCues?.(request)) ?? null
+  })
+
   const publish = useCallback((next: CoachState): void => {
     const changed = shown(next) !== shown(current.current)
     current.current = next
@@ -307,7 +314,7 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
       plannedEndMs: cur.plannedEndMs ?? null,
       intensity,
       enabled: coachEnabled(cur.settings, cur.orgCoachingOff),
-      sourceCues: sourceFeed.current?.cues(now) ?? [],
+      sourceCues: [...(sourceFeed.current?.cues(now) ?? []), ...(intelFeed.current?.cues(now) ?? [])],
       quiet: quiet.current,
       userPaused: paused.current,
       // A microphone-only source has no far side to hear, whatever the capture reports.
@@ -353,6 +360,7 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
         lines: cur.lines,
         now
       })
+      intelFeed.current?.tick({ meetingStartedAt: meetingStart.current, lines: cur.lines, now })
     }
     publish(next)
     check(now)
@@ -400,6 +408,7 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
     contextAt.current = Number.NEGATIVE_INFINITY
     contextOffered.current.clear()
     sourceFeed.current?.reset()
+    intelFeed.current?.reset()
     aiReadyRef.current = null
     setAiReady(null)
     setUserPaused(false)

@@ -21,7 +21,7 @@ export function coachEdgeView(input: {
     consentNeeded: coach.consentNeeded,
     aiReady: coach.aiReady ?? null,
     harness: coach.harness === true,
-    brief: { shown: brief.shown, loading: brief.loading, result: brief.result }
+    brief: { shown: brief.shown, loading: brief.loading, result: brief.result, intel: brief.intel }
   }
 }
 

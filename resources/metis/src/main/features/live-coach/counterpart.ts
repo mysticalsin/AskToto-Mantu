@@ -9,6 +9,8 @@ export interface Counterpart {
   title: string
   startMs: number
   orgs: string[]
+  /** Attendee address domains, when the calendar gave them. Read by company intel for the outside company only. */
+  domains?: string[]
   restricted: boolean
 }
 
@@ -54,6 +56,7 @@ export function createCounterpartSource(deps: {
     title: e.subject,
     startMs: e.startMs,
     orgs: e.attendeeOrgs,
+    ...(e.attendeeDomains ? { domains: e.attendeeDomains } : {}),
     restricted: isRestricted(e.sensitivity)
   })
   return {
