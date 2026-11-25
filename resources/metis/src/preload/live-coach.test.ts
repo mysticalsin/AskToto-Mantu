@@ -290,4 +290,26 @@ describe('live coach preload bridge', () => {
     })
     await expect(api.liveCoach.analyze(REQUEST)).resolves.toEqual({ kind: 'failed' })
   })
+
+  describe('company intel', () => {
+    const BRIEF = { company: 'Acme', generatedAtMs: 1, bullets: [{ text: 'x', tip: '', sourceId: 'gdelt-news', sourceName: 'Reuters', date: '2026-11-12', url: 'https://www.reuters.com/a' }] }
+    it('sends a company name only, and reads a strict reply', async () => {
+      const invoke = vi.fn(async () => ({ kind: 'ready', brief: BRIEF }))
+      const { liveCoach } = createLiveCoachPreloadApi({ invoke })
+      await expect(liveCoach.intelTest('Acme')).resolves.toMatchObject({ kind: 'ready' })
+      expect(invoke).toHaveBeenCalledWith('company-intel:test', { company: 'Acme' })
+    })
+    it('an unreadable or rejected reply is nothing at all', async () => {
+      const bad = createLiveCoachPreloadApi({ invoke: vi.fn(async () => ({ junk: true })) }).liveCoach
+      await expect(bad.intelSources()).resolves.toEqual([])
+      await expect(bad.intelCues({ meetingStartedAt: 1, mentions: [] })).resolves.toBeNull()
+      await expect(bad.intelTest('Acme')).resolves.toEqual({ kind: 'off', brief: null })
+      const down = createLiveCoachPreloadApi({ invoke: vi.fn(async () => { throw new Error('x') }) }).liveCoach
+      await expect(down.intelCues({ meetingStartedAt: 1, mentions: [] })).resolves.toBeNull()
+    })
+    it('reads a held brief in a call', async () => {
+      const { liveCoach } = createLiveCoachPreloadApi({ invoke: vi.fn(async () => ({ brief: BRIEF })) })
+      await expect(liveCoach.intelCues({ meetingStartedAt: 1000, mentions: ['Acme Inc'] })).resolves.toEqual(BRIEF)
+    })
+  })
 })

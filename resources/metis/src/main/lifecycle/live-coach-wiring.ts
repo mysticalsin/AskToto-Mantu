@@ -14,7 +14,12 @@ import {
   isRecordingMeetingKey,
   recordingStartedAt
 } from '../features/live-coach/recording-session'
+import { registerCompanyIntelIpc } from '../ipc/company-intel-ipc'
 import { registerLiveCoachIpc } from '../ipc/live-coach-ipc'
+import { createIntelPipeline } from '../features/company-intel/pipeline'
+import { createCompanyIntel, type CompanyIntel } from '../features/company-intel/service'
+import { createIntelSummarise } from '../features/company-intel/summarise'
+import { authStatus } from '../auth'
 import type { AuthorizeSender } from '../ipc/sender-auth'
 import { decryptSecret, encryptSecret } from '../secrets'
 import type { OwnerSessionAuthority } from './owner-session-authority'
@@ -42,6 +47,8 @@ export interface LiveCoachWiringDeps {
    * no connections and the sources channels are not registered.
    */
   customMcp?: { registry: Pick<CustomMcpRegistry, 'list'>; service: Pick<CustomMcpService, 'callTool'> }
+  /** Test seam: a stand-in company intel. Without it the production one is built (every source off until switched on). */
+  intel?: CompanyIntel
   /** Test seam: a stand-in brief. Without it the production brief and its T-10 timer are built on first need. */
   brief?: BriefService
 }
@@ -63,6 +70,25 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
     (meetingKey) => harnessLoaded || isRecordingMeetingKey(meetingKey)
   )
   let harness: QaHarness | null = null
+  // Company intel: nothing is read or fetched unless the coach and a source are on. The global fetch is the one the
+  // egress guard wraps, so the managed allowlist applies to it.
+  const intel =
+    deps.intel ??
+    createCompanyIntel({
+      pipeline: createIntelPipeline({
+        settings: () => {
+          const s = deps.providerDeps().getSettings()
+          return { liveCoach: s.liveCoach, companyIntelSources: s.companyIntelSources, companyIntelFeeds: s.companyIntelFeeds, companyIntelContact: s.companyIntelContact }
+        },
+        fetchFn: (url, init) => fetch(url, init),
+        now: Date.now,
+        summarise: (items) => createIntelSummarise(deps.providerDeps())(items)
+      }),
+      ownDomains: () => {
+        const domain = authStatus().email?.split('@')[1]?.toLowerCase()
+        return domain ? [domain] : []
+      }
+    })
   // The production brief is built once; its timer then runs until the app quits.
   let production: BriefService | null = null
   const productionBrief = (): BriefService =>
@@ -72,7 +98,8 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
       requireAuth,
       coachingAllowed: deps.coachingAllowed,
       harnessCalendar: () => harness?.calendar() ?? null,
-      harnessCallLive: () => harness?.callLive() ?? false
+      harnessCallLive: () => harness?.callLive() ?? false,
+      onMeetingDue: (meeting) => void intel.prefetch({ title: meeting.title, attendeeDomains: meeting.domains ?? [] }).catch(() => undefined)
     }).service)
   const brief: BriefService = deps.brief ?? {
     get: async (k) => productionBrief().get(k),
@@ -108,6 +135,7 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
         }
       : {})
   })
+  registerCompanyIntelIpc({ ipcMain, authorizeSender, requireAuth, coachingAllowed: deps.coachingAllowed, consent, intel })
   // The right-edge coach window: it exists only while the coach is switched on, and is fed by the overlay.
   registerCoachEdgeIpc({ ipcMain, authorizeSender })
   // The timer has to run before anyone asks, so the production brief is built now.

@@ -106,7 +106,7 @@ export function coachCandidates(candidates: readonly ProviderId[]): ProviderId[]
  * organisation, no policy model) or nothing is connected. The company app ships no on-device model, so `local` is never
  * listed: the analyze call and the readiness answer both come from here and cannot disagree.
  */
-function coachRoute(deps: CoachCallDeps): { candidates: ProviderId[] } {
+export function coachRoute(deps: CoachCallDeps): { candidates: ProviderId[] } {
   const settings = deps.getSettings()
   const orgAllowed = deps.getAllowedProviders()
   const decision = routeCapability({

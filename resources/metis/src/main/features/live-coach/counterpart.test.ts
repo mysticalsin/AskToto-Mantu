@@ -119,4 +119,12 @@ describe('counterpart source', () => {
       expect(await createCounterpartSource({ events: async () => null }).underWay(NOW)).toEqual([])
     })
   })
+
+  it('carries the attendee domains when the calendar has them, and nothing otherwise', async () => {
+    const withDomains = createCounterpartSource({
+      events: async () => [{ ...event({ subject: 'Acme intro', startMs: NOW + 60_000, endMs: NOW + 120_000 }), attendeeDomains: ['acme.com'] }]
+    })
+    expect((await withDomains.next(NOW))?.domains).toEqual(['acme.com'])
+    expect(await createCounterpartSource({ events: async () => [event({ startMs: NOW + 60_000, endMs: NOW + 120_000 })] }).next(NOW)).not.toHaveProperty('domains')
+  })
 })

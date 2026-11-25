@@ -136,6 +136,11 @@ export interface CalendarEventWithSensitivity {
   allDay: boolean
   sensitivity: string | null
   attendeeOrgs: string[]
+  /**
+   * The domain part of each attendee's address (for company intel, which looks at external domains only). Never a full
+   * address or a name. Absent on a stand-in calendar.
+   */
+  attendeeDomains?: string[]
 }
 
 const PUBLIC_MAIL_ORGS = new Set(['gmail', 'googlemail', 'outlook', 'hotmail', 'live', 'yahoo', 'icloud', 'me', 'msn'])
@@ -152,6 +157,18 @@ export function orgOfAddress(address: unknown): string | null {
   return org && !PUBLIC_MAIL_ORGS.has(org) ? org : null
 }
 
+/** The distinct domains of the attendees' addresses, at most 30. */
+function domainsOf(attendees: unknown): string[] {
+  if (!Array.isArray(attendees)) return []
+  const out = new Set<string>()
+  for (const a of attendees as { emailAddress?: { address?: unknown } }[]) {
+    const address = a?.emailAddress?.address
+    const domain = typeof address === 'string' ? address.split('@')[1]?.trim().toLowerCase() : undefined
+    if (domain && domain.length <= 120) out.add(domain)
+  }
+  return [...out].slice(0, 30)
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function toEventWithSensitivity(ev: any): CalendarEventWithSensitivity {
   const orgs = Array.isArray(ev?.attendees)
@@ -163,7 +180,8 @@ function toEventWithSensitivity(ev: any): CalendarEventWithSensitivity {
     endMs: Date.parse(`${ev?.end?.dateTime ?? ''}Z`),
     allDay: !!ev?.isAllDay,
     sensitivity: typeof ev?.sensitivity === 'string' ? ev.sensitivity : null,
-    attendeeOrgs: [...new Set<string>(orgs.filter((o: string | null): o is string => o !== null))]
+    attendeeOrgs: [...new Set<string>(orgs.filter((o: string | null): o is string => o !== null))],
+    attendeeDomains: domainsOf(ev?.attendees)
   }
 }
 
