@@ -37,8 +37,18 @@ function read(s: Settings): SuppressFile | null {
   })
 }
 
-/** Add the forms of an erased person. Returns how many new entries the list gained. */
+/** The suppression list exists but cannot be read, so it must not be replaced. */
+export class SuppressionListUnreadableError extends Error {
+  constructor() {
+    super('The erasure suppression list cannot be read.')
+    this.name = 'SuppressionListUnreadableError'
+  }
+}
+
+/** Add the forms of an erased person. Returns how many new entries the list gained. A list that exists but cannot be
+ *  read is never replaced (that would forget every earlier erasure): this throws and writes nothing. */
 export async function addSuppressedForms(s: Settings, forms: readonly string[]): Promise<number> {
+  if (suppressionListUnreadable(s)) throw new SuppressionListUnreadableError()
   const file = read(s) ?? { v: 1 as const, salt: randomBytes(16).toString('hex'), hashes: [] }
   const have = new Set(file.hashes)
   let added = 0
@@ -69,7 +79,7 @@ export function suppressionListUnreadable(s: Settings): boolean {
 export async function ensureSuppressionSalt(s: Settings): Promise<string> {
   const file = read(s)
   if (file) return file.salt
-  if (suppressionListUnreadable(s)) throw new Error('The erasure suppression list cannot be read.')
+  if (suppressionListUnreadable(s)) throw new SuppressionListUnreadableError()
   const salt = randomBytes(16).toString('hex')
   await writeJson(s, REL, { v: 1 as const, salt, hashes: [] })
   return salt
