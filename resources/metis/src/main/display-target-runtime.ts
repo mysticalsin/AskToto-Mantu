@@ -5,6 +5,7 @@
  */
 import { screen } from 'electron'
 import { showOnDisplaySchema } from '@shared/display-target-schema'
+import { clampToDisplay, clampToDisplays, type DisplayRect } from '@shared/display-target'
 import { createDisplayTarget, followPinnedDisplay, type DisplayTarget, type ScreenPort } from './display-target'
 import { getSettings, setSettings } from './store'
 
@@ -50,6 +51,29 @@ export const displayTarget: DisplayTarget<Electron.Display> = {
   dispose: () => core.dispose()
 }
 
-/** Moves a window onto the chosen display when it is on another one; returns the display it belongs to. */
-export const followDisplayTarget = (win: Parameters<typeof followPinnedDisplay>[0]): Electron.Display =>
-  followPinnedDisplay(win, displayTarget)
+/** Moves a window onto the chosen display when it is on another one; returns the display it belongs to. A window
+ *  that straddles two displays (or hangs off one that was unplugged) is first put wholly on one (F11), so a display
+ *  added, removed or resized never leaves the bar cut in two. */
+export const followDisplayTarget = (win: Parameters<typeof followPinnedDisplay>[0]): Electron.Display => {
+  containOnOneDisplay(win)
+  return followPinnedDisplay(win, displayTarget)
+}
+
+/** F11: a rect computed for `display`, held wholly inside its bounds. The bar sits in the menu-bar band, so the
+ *  display bounds rather than the work area: a rect built from another display's metrics never reaches a window
+ *  constructor straddling two displays. */
+export const clampToDisplayBounds = (rect: DisplayRect, display: Electron.Display): DisplayRect =>
+  clampToDisplay(rect, display, 'bounds')
+
+/** F11: moves `win` wholly onto the one display holding its centre when it straddles two, or hangs off a display
+ *  that was unplugged. One setBounds, and none when it already fits. Safe before or after the first show. */
+export function containOnOneDisplay(win: {
+  isDestroyed?(): boolean
+  getBounds(): DisplayRect
+  setBounds(bounds: DisplayRect, animate?: boolean): void
+}): void {
+  if (win.isDestroyed?.()) return
+  const b = win.getBounds()
+  const next = clampToDisplays(b, screen.getAllDisplays(), screen.getDisplayMatching(b), 'bounds')
+  if (next.x !== b.x || next.y !== b.y || next.width !== b.width || next.height !== b.height) win.setBounds(next, false)
+}
