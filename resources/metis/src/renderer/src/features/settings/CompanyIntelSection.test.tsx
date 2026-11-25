@@ -97,6 +97,50 @@ describe('Coach tab, Company intel', () => {
     expect(patch).toHaveBeenLastCalledWith({ companyIntelSources: { wikipedia: true, crunchbase: true } })
     expect(Object.keys((patch.mock.calls.at(-1)?.[0] as { companyIntelSources: Record<string, boolean> }).companyIntelSources).sort()).toEqual(['crunchbase', 'wikipedia'])
   })
+  it('rejected save clears pending so the switch matches saved settings and shows the error line', async () => {
+    const patch = vi.fn(() => Promise.reject(new Error('write failed')))
+    const settings = {
+      liveCoach: true,
+      companyIntelSources: { wikipedia: true } as Record<string, boolean>,
+      managedKeys: [],
+    } as unknown as PublicSettings
+    const mounted = mountComponent(CompanyIntelSection as never, { sources: null, settings, patch } as never)
+    const i = INTEL_SOURCES.findIndex((s) => s.id === 'wikipedia')
+    ;(mounted.byType(ToggleRow)[i]!.props as { onChange(on: boolean): void }).onChange(false)
+    await mounted.settle()
+    const row = mounted.byType(ToggleRow)[i]!
+    expect((row.props as { on: boolean }).on).toBe(true)
+    expect(mounted.text()).toContain(LIVE_COACH_COPY.intel.saveFailed)
+  })
+  it('rapid on off on with stale echoes leaves the switch on and the last save on', async () => {
+    const patch = vi.fn()
+    const base = {
+      liveCoach: true,
+      companyIntelSources: {} as Record<string, boolean>,
+      managedKeys: [],
+    } as unknown as PublicSettings
+    const mounted = mountComponent(CompanyIntelSection as never, { sources: null, settings: base, patch } as never)
+    const wiki = (on: boolean): void => {
+      const i = INTEL_SOURCES.findIndex((s) => s.id === 'wikipedia')
+      ;(mounted.byType(ToggleRow)[i]!.props as { onChange(on: boolean): void }).onChange(on)
+    }
+    wiki(true)
+    wiki(false)
+    wiki(true)
+    mounted.update({
+      settings: { ...base, companyIntelSources: { wikipedia: true } } as PublicSettings,
+    })
+    mounted.update({
+      settings: { ...base, companyIntelSources: {} } as PublicSettings,
+    })
+    const gdelt = INTEL_SOURCES.findIndex((s) => s.id === 'gdelt-news')
+    ;(mounted.byType(ToggleRow)[gdelt]!.props as { onChange(on: boolean): void }).onChange(true)
+    const wikiRow = mounted.byType(ToggleRow)[INTEL_SOURCES.findIndex((s) => s.id === 'wikipedia')]!
+    expect((wikiRow.props as { on: boolean }).on).toBe(true)
+    expect(patch).toHaveBeenLastCalledWith({
+      companyIntelSources: { wikipedia: true, 'gdelt-news': true },
+    })
+  })
   it('shows the timeout line and clears the busy line when the lookup never answers', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const intelTest = vi.fn(() => new Promise(() => undefined))
