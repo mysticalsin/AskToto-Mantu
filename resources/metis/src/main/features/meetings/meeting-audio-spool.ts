@@ -181,7 +181,10 @@ export function createMeetingAudioSpool(deps: MeetingAudioSpoolDeps): MeetingAud
       return randomBytes(32)
     }))
   const digest = async (value: string): Promise<string> =>
-    createHmac('sha256', await getSalt()).update(value).digest('hex').slice(0, 32)
+    createHmac('sha256', await getSalt())
+      .update(value)
+      .digest('hex')
+      .slice(0, 32)
   const ownerDigest = async (): Promise<string> => digest(deps.currentOwnerKey() ?? 'local')
   const audit = (record: MeetingAudioAudit): void => {
     try {
@@ -197,7 +200,17 @@ export function createMeetingAudioSpool(deps: MeetingAudioSpoolDeps): MeetingAud
     createHmac('sha256', await getSalt())
       .update(
         'meeting-audio-manifest.v1|' +
-          JSON.stringify([m.v, m.startedAt, m.createdAt, m.owner, m.state, m.file ?? null, m.limited ?? null, m.chunks?.you ?? null, m.chunks?.them ?? null])
+          JSON.stringify([
+            m.v,
+            m.startedAt,
+            m.createdAt,
+            m.owner,
+            m.state,
+            m.file ?? null,
+            m.limited ?? null,
+            m.chunks?.you ?? null,
+            m.chunks?.them ?? null
+          ])
       )
       .digest('hex')
 
@@ -420,7 +433,12 @@ export function createMeetingAudioSpool(deps: MeetingAudioSpoolDeps): MeetingAud
           limited: session.limited,
           chunks: { you: session.seq.you, them: session.seq.them }
         })
-        audit({ phase: 'spooled', chunks: session.seq.you + session.seq.them, bytes: session.bytes, limited: session.limited })
+        audit({
+          phase: 'spooled',
+          chunks: session.seq.you + session.seq.them,
+          bytes: session.bytes,
+          limited: session.limited
+        })
         return info
       } catch {
         await removeDir(String(startedAt))
@@ -440,7 +458,9 @@ export function createMeetingAudioSpool(deps: MeetingAudioSpoolDeps): MeetingAud
         const samples: Record<MeetingAudioSpeaker, number> = { you: 0, them: 0 }
         for (const name of await readdir(dir)) {
           const m = CHUNK_NAME.exec(name)
-          if (m) samples[m[1] as MeetingAudioSpeaker] += Math.max(0, (await stat(join(dir, name))).size - IV_BYTES - TAG_BYTES - 8) / 2
+          if (m)
+            samples[m[1] as MeetingAudioSpeaker] +=
+              Math.max(0, (await stat(join(dir, name))).size - IV_BYTES - TAG_BYTES - 8) / 2
         }
         return { samples, limited: manifest.limited === true }
       } catch {
@@ -553,6 +573,7 @@ export function createMeetingAudioSpool(deps: MeetingAudioSpoolDeps): MeetingAud
 
     enabled: () => deps.enabled(),
 
-    activeMeetings: () => [...sessions].filter(([, session]) => now() - session.lastAppendAt <= idleMs).map(([id]) => id)
+    activeMeetings: () =>
+      [...sessions].filter(([, session]) => now() - session.lastAppendAt <= idleMs).map(([id]) => id)
   }
 }

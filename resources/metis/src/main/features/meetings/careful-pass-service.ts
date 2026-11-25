@@ -110,7 +110,8 @@ export function createCarefulPassService(deps: CarefulPassServiceDeps): CarefulP
           power: () => power,
           yieldToUi: async () => {
             power = await deps.readPower()
-            if (!deps.spool.enabled()) job.controller.abort() // the check after the pass (below) deletes the audio
+            if (!deps.spool.enabled())
+              job.controller.abort() // the check after the pass (below) deletes the audio
             else if (liveMeeting()) job.controller.abort()
             await yieldTick()
           },
@@ -122,7 +123,8 @@ export function createCarefulPassService(deps: CarefulPassServiceDeps): CarefulP
         if (!result.completed) {
           if (await revoked(job)) return 'gone'
           if (job.cancelled || disposed) return 'gone'
-          job.waitingFor = result.stoppedBecause === 'aborted' ? 'live-meeting' : (result.stoppedBecause as Job['waitingFor'])
+          job.waitingFor =
+            result.stoppedBecause === 'aborted' ? 'live-meeting' : (result.stoppedBecause as Job['waitingFor'])
           return 'paused'
         }
         finished += slab.pcm.length
@@ -142,6 +144,7 @@ export function createCarefulPassService(deps: CarefulPassServiceDeps): CarefulP
       replaced += merged.replaced
       inserted += merged.inserted
     }
+    if (await revoked(job)) return 'gone' // switched off while the meeting file was read: nothing is merged
     if (replaced + inserted > 0 && !(await deps.writeLines(job.file, lines))) return 'failed'
     deps.onEvent?.({ phase: 'completed', windows: decoded, replaced, inserted })
     return 'done'

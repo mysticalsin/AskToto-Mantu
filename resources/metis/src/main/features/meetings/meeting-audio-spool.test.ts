@@ -26,7 +26,8 @@ const keys: SpoolKeyCustody = {
   }
 }
 
-const tone = (samples: number, seed = 1): Int16Array => Int16Array.from({ length: samples }, (_, i) => Math.round(Math.sin((i + seed) / 7) * 12_000))
+const tone = (samples: number, seed = 1): Int16Array =>
+  Int16Array.from({ length: samples }, (_, i) => Math.round(Math.sin((i + seed) / 7) * 12_000))
 
 let dir: string
 let enabled: boolean
@@ -338,7 +339,10 @@ describe('temporary meeting audio spool', () => {
     await spool.begin(STARTED)
     await spool.append(STARTED, 'you', STARTED, tone(SR))
     await spool.finish(STARTED, 'weekly.md')
-    const manifest = JSON.parse(readFileSync(join(rootOf(), String(STARTED), 'manifest.json'), 'utf8')) as { file: string; owner: string }
+    const manifest = JSON.parse(readFileSync(join(rootOf(), String(STARTED), 'manifest.json'), 'utf8')) as {
+      file: string
+      owner: string
+    }
     const plain = (v: string): string => createHash('sha256').update(v).digest('hex').slice(0, 32)
     expect(manifest.file).not.toBe(plain('weekly.md'))
     expect(manifest.owner).not.toBe(plain('owner-a'))
@@ -356,7 +360,10 @@ describe('temporary meeting audio spool', () => {
       return spool
     }
     const tamper: Array<[string, (m: Record<string, unknown>) => Record<string, unknown>]> = [
-      ['a changed creation time (retention stretched)', (m) => ({ ...m, createdAt: (m.createdAt as number) + 3_600_000 })],
+      [
+        'a changed creation time (retention stretched)',
+        (m) => ({ ...m, createdAt: (m.createdAt as number) + 3_600_000 })
+      ],
       ['a changed limited flag', (m) => ({ ...m, limited: true })],
       ['a changed chunk count', (m) => ({ ...m, chunks: { you: 7, them: 0 } })],
       ['a missing mac', ({ mac: _mac, ...rest }) => rest]
