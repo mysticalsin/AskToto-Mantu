@@ -262,6 +262,9 @@ describe('MQA-197 — the overlay height is re-clamped whenever it changes displ
       'const rightEdgeYForDisplay = () => undefined',
       'const parkedHoverReanchor = () => null',
       'const getDisplayMetrics = () => ({})',
+      // "Show Métis on": pointer mode (nothing pinned) keeps a window on the display it is already on.
+      'const displayTarget = { pinned: () => null, onChange: () => {} }',
+      'const followDisplayTarget = (w) => stubs.screen.getDisplayMatching(w.getBounds())',
       'const ISLAND_TOP_MARGIN = 8',
       'const getSettings = () => ({ overlayOrbStyle: stubs.orbStyle ?? "jakub" })',
       'let overlayCursorWatchHovering = false',
@@ -588,6 +591,8 @@ describe('M2-0202 RE-G10 — right-edge window bounds have one writer', () => {
       rightEdgeSession: { readerPending: () => readerPending },
       mainLog: { warn: () => {}, info: () => {} },
       createOverlayReconciler,
+      displayTarget: { pinned: () => null, onChange: () => {} },
+      followDisplayTarget: (w: { getBounds(): EdgeRect }) => stubs.screen.getDisplayMatching(w.getBounds()),
       powerMonitor: { on: () => {}, removeListener: () => {} },
       contentProtectionOn: () => true,
       overlayClickThrough: () => false,

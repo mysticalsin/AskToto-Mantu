@@ -280,6 +280,7 @@ import { pinWindowOnAllWorkspaces } from './overlay-workspace-pinning'
 import { installLinkPolicy } from './features/links'
 import { createOverlayReconciler } from './features/overlay-state'
 import { getDisplayMetrics, registerDisplayMetricsInvalidation } from './island/metrics'
+import { displayTarget, followDisplayTarget } from './display-target-runtime'
 import {
   ASK_REVEAL_MIN_HEIGHT_PX,
   BAR_IDLE_HEIGHT_PX,
@@ -3096,18 +3097,16 @@ function createWindow(targetDisplay?: Electron.Display): void {
     settlePriorExit(observability.priorShutdown)
     emittedAppStarted = true
   }
-  // Crash/recovery guard: render-process-gone recovery and the boot-retry path both rebuild the window
-  // from scratch, but isMinimized/currentWidth are module-level state that otherwise survives from before
-  // the crash. If the overlay had been collapsed to the mini-pill (currentWidth === PILL_WIDTH) at the
-  // moment it died, the freshly-recreated full-size window's mount effect calls setWindowMode() ->
-  // setBounds({ width: currentWidth }), squeezing the recovered Bar down to the 220px pill width — with
-  // resizable:false blocking any manual fix. Reset both so a recovered window always starts full-size.
+  // Crash/recovery guard: render-process-gone recovery and the boot-retry path both rebuild the window, but
+  // isMinimized/currentWidth are module-level state that survives the crash. A mini-pill (currentWidth === PILL_WIDTH)
+  // at the moment it died would make the new window's mount effect call setWindowMode() -> setBounds({ width: currentWidth }),
+  // squeezing the recovered Bar to the 220px pill width, and resizable:false blocks any manual fix. Reset both.
   isMinimized = false
   currentWidth = BAR_WIDTH
   // Wiped-profile onboarding owns the display (exclusiveOnboardingBounds) — never the 880×816 card
   // that overlapped Tony's work. Auto-resize must not shrink this until onboardingDone; exit then
   // parks hide/island at bounds.y (notch strip) so the hardware island can hit. getSettings() is file-keystore-safe here.
-  const placementDisplay = targetDisplay ?? screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+  const placementDisplay = targetDisplay ?? displayTarget.current()
   const onboardingLive = onboardingExclusiveLive()
   const layout = liveOverlayLayout()
   const placement = resolvedOverlayPlacementForDisplay(placementDisplay)
@@ -5049,10 +5048,10 @@ function reanchorOverlayWindow(): void {
   // D10-12: `win` stays non-null (but destroyed) between recreateOverlayWindow()'s destroy() and its closed event.
   if (!win || win.isDestroyed()) return
   if (onboardingExclusiveLive()) {
-    applyExclusiveOnboardingStage(win)
+    applyExclusiveOnboardingStage(win, displayTarget.displayFor(win.getBounds()))
     return
   }
-  const display = screen.getDisplayMatching(win.getBounds())
+  const display = followDisplayTarget(win)
   const layout = liveOverlayLayout()
   const placement = resolvedOverlayPlacementForDisplay(display)
   const park = parkedHoverReanchor(layout, islandResting, getDisplayMetrics(display), ISLAND_TOP_MARGIN, placement)
@@ -5092,6 +5091,7 @@ const overlayReconciler = createOverlayReconciler({
   topEdgePosition: (width, height, display) =>
     overlayPositionForDisplay(width, height, liveOverlayLayout(), display, ISLAND_TOP_MARGIN),
   barMinHeight: BAR_MIN_HEIGHT,
+  target: displayTarget,
   powerMonitor,
   screen,
   onError: (where, error) => mainLog.warn(`[overlay-reconcile] ${where}`, error)

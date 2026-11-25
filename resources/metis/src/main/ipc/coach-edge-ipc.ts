@@ -16,6 +16,7 @@ import {
 import type { DisplayMetrics } from '../island/geometry'
 import { devEnv } from '../dev-env'
 import { getSettings } from '../store'
+import { placeWindowOn } from '../display-target'
 import { createCoachWindow } from '../windows/coach-window'
 import type { AuthorizeSender, SenderEventLike } from './sender-auth'
 
@@ -39,20 +40,24 @@ function metrics(display: Electron.Display): DisplayMetrics {
 export function registerCoachEdgeIpc(deps: {
   ipcMain: Pick<IpcMain, 'handle'>
   authorizeSender: AuthorizeSender
+  /** Where the person asked Métis to show; without it the coach keeps its old display (primary, then where it is). */
+  display?: { current(): Electron.Display; displayFor(bounds: Electron.Rectangle): Electron.Display; onChange(l: () => void): unknown }
 }): void {
   let overlay: WebContents | null = null
   let latest: unknown = null
+  let lastOpen = false
 
   const close = (): void => {
     if (coachWin && !coachWin.isDestroyed()) coachWin.destroy()
     coachWin = null
     latest = null
+    lastOpen = false
   }
 
   const ensure = (): BrowserWindow => {
     if (coachWin && !coachWin.isDestroyed()) return coachWin
     const devServer = devEnv('ELECTRON_RENDERER_URL')
-    const rect = coachEdgeRect(metrics(screen.getPrimaryDisplay()).workArea, false)
+    const rect = coachEdgeRect(metrics(deps.display?.current() ?? screen.getPrimaryDisplay()).workArea, false)
     const win = createCoachWindow({
       bounds: rect,
       preload: join(__dirname, '../preload/coach.js'),
@@ -72,10 +77,14 @@ export function registerCoachEdgeIpc(deps: {
 
   const place = (open: boolean): void => {
     if (!coachWin || coachWin.isDestroyed()) return
-    const display = screen.getDisplayMatching(coachWin.getBounds())
-    coachWin.setBounds(coachEdgeRect(metrics(display).workArea, open), false)
+    const bounds = coachWin.getBounds()
+    const display = deps.display?.displayFor(bounds) ?? screen.getDisplayMatching(bounds)
+    lastOpen = open
+    placeWindowOn(coachWin, coachEdgeRect(metrics(display).workArea, open))
     if (!coachWin.isVisible()) coachWin.showInactive()
   }
+  // "Show Métis on" changed, or the chosen display came or went: the edge handle follows to that display's right edge.
+  deps.display?.onChange(() => place(lastOpen))
 
   deps.ipcMain.handle(COACH_EDGE_IPC, (event: IpcMainInvokeEvent, op: unknown, payload: unknown) => {
     if (op === 'state') {

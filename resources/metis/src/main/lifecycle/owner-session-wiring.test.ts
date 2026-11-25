@@ -23,6 +23,7 @@ const ROUTINE_REQUEST_CHANNELS = [
 ]
 import { WORKSPACE_IPC } from '@shared/conversation-workspace'
 import { HOME_IPC, HOME_WINDOW_CHANNELS } from '@shared/home'
+import { DISPLAY_TARGET_IPC } from '@shared/display-target'
 import { CONVERSATION_IPC } from '@shared/conversations'
 import { DATA_RIGHTS_IPC } from '@shared/data-rights'
 import { CUSTOM_MCP_IPC } from '@shared/custom-mcp'
@@ -137,6 +138,7 @@ describe('owner session wiring', () => {
       ...ROUTINE_REQUEST_CHANNELS,
       ...Object.values(WORKSPACE_IPC),
       ...Object.values(CONVERSATION_IPC),
+      DISPLAY_TARGET_IPC.list,
       HOME_IPC.open,
       ...HOME_WINDOW_CHANNELS,
       ...Object.values(USER_MEMORY_IPC),
@@ -217,6 +219,7 @@ describe('owner session wiring', () => {
             Object.values(WORKSPACE_IPC).length +
             1 +
             HOME_WINDOW_CHANNELS.length +
+            1 +
             Object.values(USER_MEMORY_IPC).length +
             Object.values(MEETING_RECORD_IPC).length +
             Object.values(LIVE_COACH_IPC).length +

@@ -5,6 +5,7 @@ import type { CustomMcpService } from '../features/custom-mcp/custom-mcp-service
 import type { CustomMcpRegistry } from '../features/custom-mcp/registry'
 import { coachModelReady, createCoachAnalyzeFn, type CoachCallDeps } from '../features/live-coach/coach-call'
 import { registerCoachEdgeIpc } from '../ipc/coach-edge-ipc'
+import { displayTarget } from '../display-target-runtime'
 import { createCoachConsent, type CoachConsent } from '../features/live-coach/consent-store'
 import type { QaHarness } from '../features/live-coach/qa-harness'
 import { loadQaHarness } from '../features/live-coach/qa-harness-loader'
@@ -109,7 +110,7 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
       : {})
   })
   // The right-edge coach window: it exists only while the coach is switched on, and is fed by the overlay.
-  registerCoachEdgeIpc({ ipcMain, authorizeSender })
+  registerCoachEdgeIpc({ ipcMain, authorizeSender, display: displayTarget })
   // The timer has to run before anyone asks, so the production brief is built now.
   if (!deps.brief) {
     try {

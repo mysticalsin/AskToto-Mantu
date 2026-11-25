@@ -143,6 +143,8 @@ export interface OverlayPlanInput<D extends DisplayInfo> {
   /** Push the properties the window cannot report back, even if they look current. */
   reassert: boolean
   barMinHeight: number
+  /** The display the person asked Métis to show on (Settings, "Show Métis on"); null in pointer mode. */
+  target?: D | null
   /** DESIGN.md top-edge placement for a window of this size on `display`. */
   topEdgePosition(width: number, height: number, display: D): { x: number; y: number }
 }
@@ -151,15 +153,17 @@ function planBounds<D extends DisplayInfo>(input: OverlayPlanInput<D>): OverlayA
   const { desired, observed, displays } = input
   const anchor = desired.anchor
   const anchorDisplayGone = desired.anchorDisplayId !== null && !displays.some((d) => d.id === desired.anchorDisplayId)
+  const chosen = input.target ? (displays.find((d) => d.id === input.target?.id) ?? null) : null
+  const offChosen = chosen !== null && nearestDisplay(observed.bounds, displays)?.id !== chosen.id
   if (input.mode === 'delegate') {
     const drifted = anchor !== null && !sameRect(anchor, observed.bounds)
-    return input.forceReanchor || anchorDisplayGone || drifted ? [{ kind: 'reanchor' }] : []
+    return input.forceReanchor || anchorDisplayGone || offChosen || drifted ? [{ kind: 'reanchor' }] : []
   }
   if (displays.length === 0) return []
   const from = anchor ?? observed.bounds
   let target: Rect
-  if (anchorDisplayGone) {
-    const display = nearestDisplay(from, displays)
+  if (anchorDisplayGone || offChosen) {
+    const display = chosen ?? nearestDisplay(from, displays)
     if (!display) return []
     const height = clampHeight(observed.bounds.height, display.workArea.height, input.barMinHeight)
     const { x, y } = input.topEdgePosition(observed.bounds.width, height, display)
