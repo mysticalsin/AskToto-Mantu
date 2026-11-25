@@ -212,7 +212,14 @@ describe('careful pass service', () => {
 
   it('keeps cloud-final lines and the other channel untouched, and keeps a manual name', async () => {
     const lines: TranscriptLine[] = [
-      { speaker: 'them', text: 'live one', t: START + 3_200, name: 'Ana', nameState: 'corrected-by-user', lang: 'English' },
+      {
+        speaker: 'them',
+        text: 'live one',
+        t: START + 3_200,
+        name: 'Ana',
+        nameState: 'corrected-by-user',
+        lang: 'English'
+      },
       { speaker: 'them', text: 'provider text', t: START + 7_700, speech: { provider: 'x' } as never }
     ]
     const h = harness({}, lines)

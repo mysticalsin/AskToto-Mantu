@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({ spawn: vi.fn(), managedNodePath: '' }))
 vi.mock('electron')
 vi.mock('node:child_process', async (importOriginal) => ({
-  ...await importOriginal<typeof import('node:child_process')>(),
+  ...(await importOriginal<typeof import('node:child_process')>()),
   spawn: mocks.spawn
 }))
 vi.mock('./managed-node', () => ({
@@ -64,21 +64,23 @@ beforeEach(() => {
   installOptions = undefined
   requested = []
   vi.mocked(app.getPath).mockImplementation(() => userData)
-  mocks.spawn.mockImplementation((_command: string, args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv }) => {
-    const child = childFixture()
-    lastChild = child
-    const checking = args.includes('--version')
-    if (!checking) installOptions = options
-    queueMicrotask(() => {
-      if (!checking) {
-        child.emit('close', 0)
-      } else if (probe !== 'hang') {
-        child.stdout.emit('data', Buffer.from(`Dust CLI v${probe === 'wrong-version' ? '0.4.5' : version}\n`))
-        child.emit('close', probe === 'nonzero' ? 1 : 0)
-      }
-    })
-    return child
-  })
+  mocks.spawn.mockImplementation(
+    (_command: string, args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv }) => {
+      const child = childFixture()
+      lastChild = child
+      const checking = args.includes('--version')
+      if (!checking) installOptions = options
+      queueMicrotask(() => {
+        if (!checking) {
+          child.emit('close', 0)
+        } else if (probe !== 'hang') {
+          child.stdout.emit('data', Buffer.from(`Dust CLI v${probe === 'wrong-version' ? '0.4.5' : version}\n`))
+          child.emit('close', probe === 'nonzero' ? 1 : 0)
+        }
+      })
+      return child
+    }
+  )
 })
 
 afterEach(() => {
@@ -95,7 +97,8 @@ afterEach(() => {
 function writePackage(dir: string) {
   mkdirSync(dir, { recursive: true })
   const manifest = {
-    name: '@dust-tt/dust-cli', version,
+    name: '@dust-tt/dust-cli',
+    version,
     dependencies: { diff: '^8.0.2', keytar: '^7.9.0' },
     devDependencies: { diff: '^8.0.2', 'ts-node': '^10.9.2' }
   }
@@ -114,13 +117,18 @@ function stageDownload(integrityValid = true) {
   const integrity = sri(integrityValid ? bytes : Buffer.from('tampered'))
   // The test pins its own fixture: production pins the real published release (asserted separately below).
   dustSpec.pin = { version, integrity }
-  vi.stubGlobal('fetch', vi.fn(async (input: Parameters<typeof fetch>[0]) => {
-    requested.push(String(input))
-    if (String(input).includes('registry.npmjs.org')) {
-      return new Response(JSON.stringify({ version, dist: { tarball: 'https://example.invalid/dust.tgz', integrity } }))
-    }
-    return new Response(bytes)
-  }))
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: Parameters<typeof fetch>[0]) => {
+      requested.push(String(input))
+      if (String(input).includes('registry.npmjs.org')) {
+        return new Response(
+          JSON.stringify({ version, dist: { tarball: 'https://example.invalid/dust.tgz', integrity } })
+        )
+      }
+      return new Response(bytes)
+    })
+  )
   return { bytes, integrity }
 }
 
@@ -188,7 +196,10 @@ describe('MQA-317 — Dust runtime dependencies and pre-promotion readiness', ()
     expect(existsSync(join(userData, 'managed-cli', 'dust'))).toBe(false)
   })
 
-  it.each(['wrong-version', 'nonzero'] as const)('preserves an existing same-version installation on %s readiness failure', async (failure) => {
+  it.each([
+    'wrong-version',
+    'nonzero'
+  ] as const)('preserves an existing same-version installation on %s readiness failure', async (failure) => {
     stageDownload()
     const previous = previousInstall()
     probe = failure
@@ -241,9 +252,14 @@ describe('MQA-317 — Dust runtime dependencies and pre-promotion readiness', ()
     killBehavior = 'never'
     const controller = new AbortController()
     let settled = false
-    const result = installManagedCli('dust', () => {}, controller.signal).then(
-      () => ({ error: null }), (error: Error) => ({ error })
-    ).finally(() => { settled = true })
+    const result = installManagedCli('dust', () => {}, controller.signal)
+      .then(
+        () => ({ error: null }),
+        (error: Error) => ({ error })
+      )
+      .finally(() => {
+        settled = true
+      })
     await vi.waitFor(() => expect(mocks.spawn.mock.calls.some(([, args]) => args.includes('--version'))).toBe(true))
     const readinessCall = mocks.spawn.mock.calls.find(([, args]) => args.includes('--version'))!
     controller.abort()
@@ -266,7 +282,8 @@ describe('MQA-317 — Dust runtime dependencies and pre-promotion readiness', ()
     probe = 'hang'
     killBehavior = 'never'
     const result = installManagedCli('dust', () => {}).then(
-      () => ({ error: null }), (error: Error) => ({ error })
+      () => ({ error: null }),
+      (error: Error) => ({ error })
     )
     await vi.waitFor(() => expect(mocks.spawn.mock.calls.some(([, args]) => args.includes('--version'))).toBe(true))
     const child = lastChild
@@ -299,7 +316,8 @@ describe('MQA-317 — Dust runtime dependencies and pre-promotion readiness', ()
     killBehavior = 'never'
     const controller = new AbortController()
     const result = installManagedCli('dust', () => {}, controller.signal).then(
-      () => ({ error: null }), (error: Error) => ({ error })
+      () => ({ error: null }),
+      (error: Error) => ({ error })
     )
     await vi.waitFor(() => expect(mocks.spawn.mock.calls.some(([, args]) => args.includes('--version'))).toBe(true))
     const readinessCall = mocks.spawn.mock.calls.find(([, args]) => args.includes('--version'))!
@@ -316,41 +334,55 @@ describe('MQA-317 — Dust runtime dependencies and pre-promotion readiness', ()
     expect(existsSync(readinessCall[2].env.HOME)).toBe(false)
     expect(readFileSync(previous.entry, 'utf8')).toBe('previous working entry')
   })
-describe('SEC-06 — the Dust CLI install is pinned', () => {
-  it('pins the reviewed release in production: an exact version and a sha512 integrity', () => {
-    expect(realPin).toEqual({ version: '0.4.6', integrity: expect.stringMatching(/^sha512-[A-Za-z0-9+/]{86}==$/) })
-  })
+  describe('SEC-06 — the Dust CLI install is pinned', () => {
+    it('pins the reviewed release in production: an exact version and a sha512 integrity', () => {
+      expect(realPin).toEqual({ version: '0.4.6', integrity: expect.stringMatching(/^sha512-[A-Za-z0-9+/]{86}==$/) })
+    })
 
-  it('resolves the pinned version, never the moving latest tag', async () => {
-    stageDownload()
-    await installManagedCli('dust', () => {})
-    const lookup = requested.find((url) => url.includes('registry.npmjs.org'))
-    expect(lookup).toBe(`https://registry.npmjs.org/@dust-tt%2fdust-cli/${version}`)
-    expect(requested.some((url) => url.includes('/latest'))).toBe(false)
-  })
+    it('resolves the pinned version, never the moving latest tag', async () => {
+      stageDownload()
+      await installManagedCli('dust', () => {})
+      const lookup = requested.find((url) => url.includes('registry.npmjs.org'))
+      expect(lookup).toBe(`https://registry.npmjs.org/@dust-tt%2fdust-cli/${version}`)
+      expect(requested.some((url) => url.includes('/latest'))).toBe(false)
+    })
 
-  it('rejects a registry answer for a different version and installs nothing', async () => {
-    const { bytes, integrity } = stageDownload()
-    vi.stubGlobal('fetch', vi.fn(async () =>
-      new Response(JSON.stringify({ version: '0.9.9', dist: { tarball: 'https://example.invalid/dust.tgz', integrity } }))
-    ))
-    await expect(installManagedCli('dust', () => {})).rejects.toThrow(/pinned/i)
-    expect(bytes.length).toBeGreaterThan(0)
-    expect(mocks.spawn).not.toHaveBeenCalled()
-    expect(existsSync(join(userData, 'managed-cli', 'dust'))).toBe(false)
-  })
+    it('rejects a registry answer for a different version and installs nothing', async () => {
+      const { bytes, integrity } = stageDownload()
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(
+          async () =>
+            new Response(
+              JSON.stringify({ version: '0.9.9', dist: { tarball: 'https://example.invalid/dust.tgz', integrity } })
+            )
+        )
+      )
+      await expect(installManagedCli('dust', () => {})).rejects.toThrow(/pinned/i)
+      expect(bytes.length).toBeGreaterThan(0)
+      expect(mocks.spawn).not.toHaveBeenCalled()
+      expect(existsSync(join(userData, 'managed-cli', 'dust'))).toBe(false)
+    })
 
-  it('rejects a registry integrity that differs from the pin, even when the bytes match what the registry says', async () => {
-    const { bytes } = stageDownload()
-    const swapped = Buffer.concat([bytes, Buffer.from('x')]) // a different, self-consistent tarball
-    vi.stubGlobal('fetch', vi.fn(async (input: Parameters<typeof fetch>[0]) =>
-      String(input).includes('registry.npmjs.org')
-        ? new Response(JSON.stringify({ version, dist: { tarball: 'https://example.invalid/dust.tgz', integrity: sri(swapped) } }))
-        : new Response(swapped)
-    ))
-    await expect(installManagedCli('dust', () => {})).rejects.toThrow(/integrity/i)
-    expect(mocks.spawn).not.toHaveBeenCalled()
-    expect(existsSync(join(userData, 'managed-cli', 'dust'))).toBe(false)
+    it('rejects a registry integrity that differs from the pin, even when the bytes match what the registry says', async () => {
+      const { bytes } = stageDownload()
+      const swapped = Buffer.concat([bytes, Buffer.from('x')]) // a different, self-consistent tarball
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: Parameters<typeof fetch>[0]) =>
+          String(input).includes('registry.npmjs.org')
+            ? new Response(
+                JSON.stringify({
+                  version,
+                  dist: { tarball: 'https://example.invalid/dust.tgz', integrity: sri(swapped) }
+                })
+              )
+            : new Response(swapped)
+        )
+      )
+      await expect(installManagedCli('dust', () => {})).rejects.toThrow(/integrity/i)
+      expect(mocks.spawn).not.toHaveBeenCalled()
+      expect(existsSync(join(userData, 'managed-cli', 'dust'))).toBe(false)
+    })
   })
-})
 })

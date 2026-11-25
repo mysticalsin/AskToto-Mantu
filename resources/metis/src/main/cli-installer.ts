@@ -509,6 +509,9 @@ export function managedCliCommand(
   return { command: requireManagedNodePath(), args: [found.entry], env: {} }
 }
 
+// Install scripts stay enabled on purpose (SEC-06, checked against the pinned @dust-tt/dust-cli 0.4.6 tarball):
+// the package has no scripts of its own, but its dependency keytar fetches or builds its native binary in an install
+// script, and dist/index.js requires keytar at startup. `--ignore-scripts` would leave Dust unable to start.
 const NPM_INSTALL_ARGS = ['install', '--omit=dev', '--no-fund', '--no-audit'] as const
 
 export class ManagedNpmMissingError extends Error {
