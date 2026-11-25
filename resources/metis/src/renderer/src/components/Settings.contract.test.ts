@@ -280,18 +280,17 @@ describe('MQA-062 — CLI Integration verifies the real session when the panel o
 })
 
 describe('CLI Connect treats a weekly cap as signed-in, not disconnected', () => {
-  it('the Connect handler keeps weekly-limit on the done path', () => {
-    const body = blockAfter('const connect = async (id: CliId)', 'const cancel =')
-    expect(body).toMatch(/r\.session === 'weekly-limit'/)
-    expect(body).toMatch(/phase: 'done'/)
+  it('the detection counts a weekly-limit verdict as signed in, and a missing tool as not installed', () => {
+    const detect = readFileSync(join(__dirname, '../../../main/ai-cli-detect.ts'), 'utf8')
+    expect(detect).toMatch(/verdict === 'missing'\) return \{ \.\.\.base, installed: false, signedIn: false \}/)
+    expect(detect).toMatch(/signedIn: verdict === 'unknown' \? null : true/) // live and weekly-limit both read as signed in
   })
 
-  it('installs in-flow when the session probe says missing, then proves again', () => {
-    const body = blockAfter('const connect = async (id: CliId)', 'const cancel =')
-    expect(body).toMatch(/r\.session === 'missing'/)
-    expect(body).toMatch(/cliInstall/)
-    expect(body).toMatch(/r\.session === 'signed-out'/)
-    expect(body).toMatch(/cliLogin/)
+  it('nothing in the connect path installs a tool or opens a login; a missing tool only gets "How to install"', () => {
+    const detect = readFileSync(join(__dirname, '../../../main/ai-cli-detect.ts'), 'utf8')
+    const card = readFileSync(join(__dirname, 'AiConnectCard.tsx'), 'utf8')
+    expect(`${detect}\n${card}`).not.toMatch(/cliInstall|cliLogin|installCli|loginCli|runInstall/)
+    expect(card).toMatch(/How to install/)
   })
 })
 
@@ -307,32 +306,37 @@ describe('CLI Integration copy — managed install, not npm i -g', () => {
   })
 })
 
-describe('Connect shows an honest status chip', () => {
-  // The install/connect flows moved to features/settings/cli-card-flow.ts (createCliCardFlow), same steps.
-  const flow = (): string => blockAfter('export function createCliCardFlow', '\n// FILE: ')
-  const cli = (): string =>
-    blockAfter('function CliIntegration(', '\n// FILE: features/settings/CalendarTab.tsx') + flow()
-  const install = (): string => blockAfter('const runInstall = async (id: CliId)', 'const connect = async')
+describe('Connect your AI: one card, read-only detection, nothing installed', () => {
+  const card = (): string => readFileSync(join(__dirname, 'AiConnectCard.tsx'), 'utf8')
+  const detect = (): string => readFileSync(join(__dirname, '../../../main/ai-cli-detect.ts'), 'utf8')
+  const clis = (): string => readFileSync(join(__dirname, '../../../shared/ai-clis.ts'), 'utf8')
+  const cli = (): string => blockAfter('function CliIntegration(', '\n// FILE: features/settings/CalendarTab.tsx')
 
-  it('keeps Connect and walks install → login → Connected', () => {
+  it('Settings shows the one shared card and keeps the real-session check, notice and disconnect', () => {
     const body = cli()
-    // Settings shows the one shared "Connect your AI" card (components/AiConnectCard); the walk lives in the flow.
     expect(body).toMatch(/<AiConnectCard/)
-    expect(body).toMatch(/Waiting for login/)
-    expect(body).toMatch(/canShowConnected/)
-    expect(body).toMatch(/nextCliSetupStep/)
-    expect(install()).toMatch(/api\.cliInstall\(id/)
-    expect(install()).toMatch(/api\.cliTest\(id\)/)
-    expect(install()).toMatch(/api\.cliLogin\(id\)/)
+    expect(body).toMatch(/cliVerifySessions\(\)/)
     expect(body).toMatch(/lastClickedCli/)
     expect(body).toMatch(/CLI Integration/)
   })
 
-  it('a click without a working binary cannot show Connected', () => {
-    const body = install()
-    expect(body).toMatch(/if \(!binaryPresent\)/)
-    expect(body).toMatch(/canShowConnected\(\{ binaryPresent, testOk \}\)/)
-    expect(body).not.toMatch(/phase: 'done'[\s\S]{0,80}binaryPresent: false/)
+  it('the card connects through main and never installs or opens a login', () => {
+    expect(card()).toMatch(/aiClisConnect/)
+    expect(card()).toMatch(/How to install/)
+    expect(card()).not.toMatch(/cliInstall|cliLogin|runInstall|installCli/)
+    expect(card()).toMatch(/allowed\.includes/)
+    expect(card()).toMatch(/limitRow\s*\?\s*'Limit reached'\s*:\s*'Ready'/)
+  })
+
+  it('a tool that is not installed and signed in can never be used or selected', () => {
+    expect(clis()).toMatch(/f\.installed && f\.signedIn === true/)
+    expect(detect()).toMatch(/isUsableAiCli\(f, allowed\)/)
+    expect(detect()).toMatch(/pickBestAiCli\(found, allowed\)/)
+  })
+
+  it('neither the card nor the detection stores a credential', () => {
+    const stripped = `${card()}\n${detect()}`.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+    expect(stripped).not.toMatch(/operatorVault|writeSecret|mcpSecrets|safeStorage\.encrypt|apiKey/)
   })
 })
 

@@ -115,8 +115,7 @@ async function bundleHarness(): Promise<string> {
         enforce: 'pre',
         resolveId: (id: string, importer?: string) => {
           if (id === HARNESS_ID || id === SELF_TEST_ID) return id
-          if (id === '../lib/meeting-audio-test' && importer?.endsWith('/CaptureRightRow.tsx'))
-            return SELF_TEST_ID
+          if (id === '../lib/meeting-audio-test' && importer?.endsWith('/CaptureRightRow.tsx')) return SELF_TEST_ID
           return null
         },
         load: (id: string) => (id === HARNESS_ID ? HARNESS : id === SELF_TEST_ID ? SELF_TEST_MODULE : null)
@@ -188,7 +187,15 @@ describe('C26 — onboarding permission rows ask only from their own Continue', 
     await page.evaluate(
       ({ mic, scr, plat }) => {
         Object.defineProperty(navigator, 'platform', { get: () => plat })
-        window.__rowsState = { microphone: mic, screen: scr, reads: 0, requests: [], opened: [], asked: [], relaunched: 0 }
+        window.__rowsState = {
+          microphone: mic,
+          screen: scr,
+          reads: 0,
+          requests: [],
+          opened: [],
+          asked: [],
+          relaunched: 0
+        }
       },
       { mic: microphone, scr: screen, plat: platform }
     )

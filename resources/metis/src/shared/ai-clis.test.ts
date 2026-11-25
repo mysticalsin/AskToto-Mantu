@@ -1,18 +1,41 @@
 import { describe, expect, it } from 'vitest'
 import { CLI_PROVIDER_IDS } from './ask-routing'
-import { AI_CLI_TOOLS, AI_CLIS_IPC, aiCliStatusText, isUsableAiCli, pickBestAiCli, type AiCliFound } from './ai-clis'
+import {
+  AI_CLI_TOOLS,
+  AI_CLIS_IPC,
+  aiCliStatusText,
+  classifyStatusLogin,
+  isUsableAiCli,
+  pickBestAiCli,
+  type AiCliFound
+} from './ai-clis'
 
 const found = (key: AiCliFound['key'], over: Partial<AiCliFound> = {}): AiCliFound => {
   const tool = AI_CLI_TOOLS.find((t) => t.key === key)!
-  return { key, label: tool.label, installed: true, signedIn: true, askProvider: tool.askProvider, installHow: tool.installHow, ...over }
+  return {
+    key,
+    label: tool.label,
+    installed: true,
+    signedIn: true,
+    askProvider: tool.askProvider,
+    installHow: tool.installHow,
+    ...over
+  }
 }
 
 describe('AI CLI order and adapters', () => {
   it('prefers Claude Code, Codex, Gemini, Cursor agent, Grok, Dust in that order', () => {
-    expect(AI_CLI_TOOLS.map((t) => t.key)).toEqual(['claude-cli', 'codex-cli', 'gemini-cli', 'cursor-cli', 'grok-cli', 'dust-cli'])
+    expect(AI_CLI_TOOLS.map((t) => t.key)).toEqual([
+      'claude-cli',
+      'codex-cli',
+      'gemini-cli',
+      'cursor-cli',
+      'grok-cli',
+      'dust-cli'
+    ])
     expect(AI_CLI_TOOLS.map((t) => t.bin)).toEqual(['claude', 'codex', 'gemini', 'cursor-agent', 'grok', 'dust'])
   })
-  it('only the tools Ask can run have an adapter, and they are the CLI provider ids in the same order', () => {
+  it('only the tools Ask can run have an adapter (Cursor agent is detect-only), in the CLI provider id order', () => {
     const ask = AI_CLI_TOOLS.filter((t) => t.askProvider).map((t) => t.askProvider)
     expect(ask).toEqual([...CLI_PROVIDER_IDS])
   })
@@ -30,6 +53,7 @@ describe('pickBestAiCli', () => {
       found('cursor-cli')
     ]
     expect(pickBestAiCli(all)?.key).toBe('gemini-cli')
+    expect(pickBestAiCli([found('cursor-cli')])).toBeNull() // signed in, but nothing can ask it
   })
   it('never picks a tool Ask cannot run, one that is signed out, or an unconfirmed sign-in', () => {
     expect(pickBestAiCli([found('grok-cli'), found('dust-cli'), found('claude-cli', { signedIn: null })])).toBeNull()
@@ -50,5 +74,16 @@ describe('aiCliStatusText', () => {
     expect(aiCliStatusText(found('claude-cli', { signedIn: false }), false)).toBe('Not signed in')
     expect(aiCliStatusText(found('claude-cli', { signedIn: null }), false)).toBe('Sign-in not confirmed')
     expect(aiCliStatusText(found('dust-cli', { signedIn: null }), false)).toBe('Found')
+  })
+})
+
+describe('classifyStatusLogin', () => {
+  it('reads the one status line: logged in, not logged in, or neither', () => {
+    expect(classifyStatusLogin('✓ Logged in as someone', '')).toBe(true)
+    expect(classifyStatusLogin('', 'Not logged in')).toBe(false)
+    expect(classifyStatusLogin('about this tool', '')).toBeNull()
+  })
+  it('a signed-in detect-only tool says so without offering to use it', () => {
+    expect(aiCliStatusText(found('cursor-cli', { signedIn: true }), false)).toBe('Signed in, not used for answers')
   })
 })

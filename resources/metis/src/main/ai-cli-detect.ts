@@ -2,10 +2,10 @@
  * ai-cli-detect.ts: the read-only sweep behind the "Connect your AI" card. For each tool in AI_CLI_TOOLS it asks
  * whether it is installed and whether it is signed in, using only zero-token checks (the status command each CLI
  * ships, or its login file existing; see checkCliSession). It never installs, signs in or sends a prompt.
- * Dust CLI and Grok CLI are found but not asked: Dust's status needs a terminal and neither has a one-shot Ask
- * adapter. Connecting marks every signed-in tool connected and picks the best one unless the choice already stands.
+ * Cursor agent, Dust CLI and Grok CLI are found but not asked: none has a reliable one-shot Ask adapter (Cursor agent's
+ * status is read, Dust's needs a terminal). Connecting marks every signed-in tool connected and picks the best one unless the choice already stands.
  */
-import { AI_CLI_TOOLS, isUsableAiCli, pickBestAiCli, type AiCliFound } from '@shared/ai-clis'
+import { AI_CLI_TOOLS, classifyStatusLogin, isUsableAiCli, pickBestAiCli, type AiCliFound } from '@shared/ai-clis'
 import { isCliProviderId, type CliProviderId } from '@shared/ask-routing'
 import type { CliSessionVerdict } from '@shared/ipc'
 import type { ProviderId } from '@shared/providers'
@@ -13,6 +13,8 @@ import type { ProviderId } from '@shared/providers'
 export interface DetectDeps {
   resolveBin: (bin: string) => Promise<string | null>
   probe: (id: CliProviderId) => Promise<CliSessionVerdict>
+  /** Runs a detect-only tool's zero-token status command (see AiCliTool.statusArgs). */
+  runStatus?: (bin: string, args: string[]) => Promise<{ stdout: string; stderr: string }>
 }
 
 export async function detectAiClis(deps: DetectDeps): Promise<AiCliFound[]> {
@@ -20,7 +22,12 @@ export async function detectAiClis(deps: DetectDeps): Promise<AiCliFound[]> {
     AI_CLI_TOOLS.map(async (t): Promise<AiCliFound> => {
       const base = { key: t.key, label: t.label, askProvider: t.askProvider, installHow: t.installHow }
       try {
-        if (!t.askProvider) return { ...base, installed: !!(await deps.resolveBin(t.bin)), signedIn: null }
+        if (!t.askProvider) {
+          const installed = !!(await deps.resolveBin(t.bin))
+          if (!installed || !t.statusArgs || !deps.runStatus) return { ...base, installed, signedIn: null }
+          const out = await deps.runStatus(t.bin, t.statusArgs).catch(() => ({ stdout: '', stderr: '' }))
+          return { ...base, installed, signedIn: classifyStatusLogin(out.stdout, out.stderr) }
+        }
         const verdict = await deps.probe(t.askProvider)
         if (verdict === 'missing') return { ...base, installed: false, signedIn: false }
         if (verdict === 'signed-out') return { ...base, installed: true, signedIn: false }

@@ -1375,7 +1375,7 @@ function CliIntegration({
           </div>
         )}
 
-        {/* The one card: Claude Code, Codex, Gemini, Cursor agent (and Grok, Dust when found) */}
+        {/* The one card: Claude Code, Codex, Gemini (and Cursor agent, Grok, Dust when found) */}
         <AiConnectCard
           settings={settings}
           patch={async (p) => {

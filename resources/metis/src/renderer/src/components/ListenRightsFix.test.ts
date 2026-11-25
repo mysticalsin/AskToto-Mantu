@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { listenFixLabel, readyEdge, TURN_ON_MEETING_AUDIO } from './ListenRightsFix'
+import { listenFixLabel, osGrantedRow, readyEdge, TURN_ON_MEETING_AUDIO } from './ListenRightsFix'
 
 const read = (f: string): string => readFileSync(join(__dirname, f), 'utf8')
 
@@ -27,7 +27,26 @@ describe('ListenRightsFix', () => {
     expect(toast).toContain('<ListenRightsFix')
     expect(toast).toContain('onListenRightsReady?.()')
     expect(toast).toMatch(/isOnDeviceWaitNotice\(message\) \|\| rights/)
-    expect(read('../App.tsx')).toContain('onListenRightsReady={toggleListen}')
+    const app = read('../App.tsx')
+    // Only ever starts a stopped Listen: a toggle on a live meeting would END it.
+    expect(app).toContain('onListenRightsReady={() => { if (!listen.listening) toggleListen() }}')
+    expect(app).toMatch(
+      /if \(listen\.listening\) setOperatorGateNotice\(\(n\) => \(isListenRightsNotice\(n\) \? null : n\)\)/
+    )
     expect(read('../App.tsx')).toContain('onSystemAudioReady={listen.recoverSystem}')
+  })
+  it('never plays the self-test tone during a meeting and never mounts the hook on Windows', () => {
+    const src = read('ListenRightsFix.tsx')
+    expect(src).toContain('useCaptureRights({ autoTest: false })')
+    expect(src).not.toContain('autoTest: true')
+    expect(src).toMatch(/isWindows \? null : <ListenRightsFixMac/)
+    expect(read('OnboardingCaptureRight.tsx')).toContain('autoTest: true') // onboarding is the one place that tests
+  })
+  it('Ready here is the OS grant, the rule the preflight uses', () => {
+    expect(osGrantedRow({ status: 'needs-ok', fix: 'test' })).toBe(true)
+    expect(osGrantedRow({ status: 'ready', fix: 'none' })).toBe(true)
+    expect(osGrantedRow({ status: 'needs-ok', fix: 'ask' })).toBe(false)
+    expect(osGrantedRow({ status: 'needs-ok', fix: 'reopen' })).toBe(false)
+    expect(osGrantedRow(null)).toBe(false)
   })
 })

@@ -560,7 +560,8 @@ describe('MQA-201 — scene 4 never fakes a check', () => {
   })
 
   it('MQA-279 — the Listen-only caveat is placed in Act 3 (setup), ahead of the Act 6 Ready reinforcement', () => {
-    expect(src).toMatch(/Métis listens only when you press Listen\./)
+    expect(src).toMatch(/Métis only starts listening when you press Listen and tell the room/)
+    expect(src).toMatch(/Nothing is captured before that/)
   })
 })
 

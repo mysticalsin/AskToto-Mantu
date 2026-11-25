@@ -142,7 +142,12 @@ export function leanReleasePlan({ target, arch, qaIdentity = false, hostArch = p
       env: {
         ...archPin,
         ...(mac ? { ASKTOTO_ADHOC_SIGN: '1' } : {}),
-        ...(signIdentity ? { ASKTOTO_MAC_SIGN_IDENTITY: signIdentity } : {}),
+        // A shell-exported identity must never sign a distributable bundle: blank it unless this is the QA opt-in.
+        ...(signIdentity
+          ? { ASKTOTO_MAC_SIGN_IDENTITY: signIdentity }
+          : mac && !qaIdentity
+            ? { ASKTOTO_MAC_SIGN_IDENTITY: '' }
+            : {}),
         ...(qaIdentity ? { METIS_QA_IDENTITY: '1' } : {})
       }
     },
@@ -165,6 +170,9 @@ export function leanReleasePlan({ target, arch, qaIdentity = false, hostArch = p
 /** One readable line per step, with its environment, for logs and for tests that pin the order. */
 export function formatStep(step) {
   if (step.collect) return `collect ${step.collect.from} -> ${step.collect.to} /${step.collect.pattern}/`
-  const env = Object.entries(step.env ?? {}).map(([key, value]) => `${key}=${value}`)
+  // The signing identity name is the owner's keychain label: logged as <set>, and not at all when blank.
+  const env = Object.entries(step.env ?? {})
+    .filter(([key, value]) => key !== 'ASKTOTO_MAC_SIGN_IDENTITY' || value)
+    .map(([key, value]) => `${key}=${key === 'ASKTOTO_MAC_SIGN_IDENTITY' ? '<set>' : value}`)
   return [...env, step.command, ...step.args].join(' ')
 }

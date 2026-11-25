@@ -9,8 +9,8 @@
  * 6. Seats never store raw LLM keys. Heartbeat fundedProviders are IDs only.
  */
 
-/** Order is the auto-pick order: Claude Code, Codex, Gemini CLI, then Cursor agent. */
-export const CLI_PROVIDER_IDS = ['claude-cli', 'codex-cli', 'gemini-cli', 'cursor-cli'] as const
+/** The CLIs Ask can run, in pick order: Claude Code, Codex, Gemini CLI. (Cursor agent has no reliable stdin one-shot, so it is detect-only.) */
+export const CLI_PROVIDER_IDS = ['claude-cli', 'codex-cli', 'gemini-cli'] as const
 export type CliProviderId = (typeof CLI_PROVIDER_IDS)[number]
 
 /** Provider IDs Operator may host. IDs only — never a raw key, CLI token, Dust, or local. */

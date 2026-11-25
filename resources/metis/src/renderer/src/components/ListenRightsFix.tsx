@@ -1,9 +1,10 @@
 /**
  * ListenRightsFix.tsx: Listen's one compact fix for meeting audio. It is the onboarding row's flow
  * (useCaptureRights: Allow raises the real macOS request, one Reopen step when macOS needs it, System Settings only
- * when still denied, then the 3 s self-tests), shown as ONE button, "Turn on Meeting audio", instead of raw
+ * when still denied), shown as ONE button, "Turn on Meeting audio", instead of raw
  * Settings buttons. It re-checks on focus, and when the right turns Ready it calls `onReady` once so Listen
- * starts (or re-attaches system audio) by itself. Windows needs no grant, so it shows nothing there.
+ * starts (or re-attaches system audio) by itself. Ready here is the OS grant (the preflight's rule): the audible
+ * self-test never runs during a meeting, onboarding runs it. Windows needs no grant: nothing mounts there.
  */
 import { useEffect, useRef } from 'react'
 import { combineCaptureRows, type CaptureRightRow } from '@shared/capture-rights'
@@ -22,10 +23,21 @@ export function readyEdge(wasNotReady: boolean, ready: boolean): boolean {
   return wasNotReady && ready
 }
 
+/** The OS has said yes (the same rule listenPreflight uses): Ready, or only the self-test is left. */
+export function osGrantedRow(row: Pick<CaptureRightRow, 'status' | 'fix'> | null): boolean {
+  return !!row && (row.status === 'ready' || row.fix === 'test')
+}
+
+/** Windows loopback needs no grant, so the hook (and its rights polling) is never mounted there. */
 export function ListenRightsFix({ onReady }: { onReady?: () => void }): JSX.Element | null {
-  const { rows, busyKind, fix, helpFor } = useCaptureRights({ autoTest: true })
+  return isWindows ? null : <ListenRightsFixMac onReady={onReady} />
+}
+
+function ListenRightsFixMac({ onReady }: { onReady?: () => void }): JSX.Element | null {
+  // autoTest stays off: the self-test plays a tone, which must never sound during a live meeting. Onboarding runs it.
+  const { rows, busyKind, fix, helpFor } = useCaptureRights({ autoTest: false })
   const row = combineCaptureRows(rows)
-  const ready = row?.status === 'ready'
+  const ready = osGrantedRow(row)
   const wasNotReady = useRef(false)
   const onReadyRef = useRef(onReady)
   onReadyRef.current = onReady
@@ -36,7 +48,7 @@ export function ListenRightsFix({ onReady }: { onReady?: () => void }): JSX.Elem
       onReadyRef.current?.()
     } else if (!ready) wasNotReady.current = true
   }, [ready, row])
-  if (isWindows || !row) return null
+  if (!row) return null
   if (ready) {
     return (
       <span role="status" className="text-[11px] text-[color:var(--color-ink-2)]">
@@ -44,11 +56,10 @@ export function ListenRightsFix({ onReady }: { onReady?: () => void }): JSX.Elem
       </span>
     )
   }
-  const label = listenFixLabel(row)
   return (
     <div data-listen-rights-fix>
       <CaptureRightRowView
-        row={{ ...row, buttonLabel: label }}
+        row={{ ...row, buttonLabel: listenFixLabel(row) }}
         busy={busyKind === row.kind}
         onFix={(r) => void fix(r)}
         variant="onboarding"

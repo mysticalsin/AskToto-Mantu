@@ -40,5 +40,9 @@ export function isMeetingAudioNote(message: string): boolean {
 
 /** The production preflight for the Listen toggle: this platform, this audio source, the live permissions. */
 export function defaultListenPreflight(source: string | undefined): Promise<ListenPreflightResult> {
-  return listenPreflight({ source: source ?? 'both', windows: isWindows, getPermissions: () => window.toto.getPermissions() })
+  return listenPreflight({
+    source: source ?? 'both',
+    windows: isWindows,
+    getPermissions: () => window.toto.getPermissions()
+  })
 }
