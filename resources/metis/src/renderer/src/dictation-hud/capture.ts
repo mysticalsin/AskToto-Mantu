@@ -8,7 +8,7 @@
  * and a cold start begins streaming from the first frame the graph produces. The microphone is open only while a turn
  * is live, plus the warm hold when the person opted into one.
  */
-import { HUD_FRAME_MAX_SAMPLES, hudLevel, type DictationHudEvent } from '@shared/dictation-hud'
+import { HUD_ARM_MS, HUD_FRAME_MAX_SAMPLES, hudLevel, type DictationHudEvent } from '@shared/dictation-hud'
 import { DICTATION_HUD_WORKLET_NAME, DICTATION_HUD_WORKLET_SRC } from './worklet-src'
 import { PreRollRing, failureForError } from './hud-model'
 
@@ -53,14 +53,70 @@ export class HudCapture {
   #warmMs = 0
   #flushWaiter: (() => void) | null = null
   #generation = 0
+  /**
+   * An early arm (the key is down, the hold not yet confirmed) has started opening the microphone. It has its own
+   * counter because `#generation` is also bumped by `open`, which must keep the microphone the arm was opening;
+   * `#armSeq` moves only when an arm is ended (disarm, a turn taking it over, release), so a late open that finishes
+   * after its arm ended can tell that nobody wants the microphone any more and close it.
+   */
+  #armed = false
+  #armSeq = 0
+  #armTimer: ReturnType<typeof setTimeout> | null = null
+  /** `open` calls in flight: the microphone belongs to them, not to an arm that ended. */
+  #opens = 0
   /** A seal that arrived while the microphone was still opening (the key was released very quickly). */
   #sealWhenOpen: string | null = null
 
   constructor(private readonly options: HudCaptureOptions) {}
 
+  /**
+   * The dictation key went down: start opening the microphone now, so the quarter second the key watcher waits before it
+   * calls a hold overlaps the driver's own start-up. No turn exists yet and nothing is sent to main. A failure here is
+   * silent: the turn that follows opens it again and reports its own failure.
+   */
+  arm(): void {
+    if (this.#turn || this.#opens > 0 || this.#armed) return
+    this.#armed = true
+    const seq = ++this.#armSeq
+    this.#clearWarm()
+    this.#armTimer = setTimeout(() => this.disarm(), HUD_ARM_MS)
+    if (this.#graph && this.#alive(this.#graph)) return
+    this.#acquire().then(
+      () => {
+        // The arm ended while the microphone was still opening: nobody asked for it, so let it go (or park it warm).
+        if (seq !== this.#armSeq && this.#unclaimed()) this.#maybeRelease()
+      },
+      () => {
+        if (seq === this.#armSeq) this.#endArm()
+      }
+    )
+  }
+
+  /** The press ended without a hold: close what `arm` opened (a warm hold keeps it, as after any turn). */
+  disarm(): void {
+    if (!this.#armed) return
+    this.#armSeq += 1
+    this.#endArm()
+    if (this.#unclaimed()) this.#maybeRelease()
+  }
+
+  #endArm(): void {
+    this.#armed = false
+    if (this.#armTimer) clearTimeout(this.#armTimer)
+    this.#armTimer = null
+  }
+
+  #unclaimed(): boolean {
+    return this.#turn === null && !this.#armed && this.#opens === 0
+  }
+
   async open(turnId: string, maxMs: number, warmMs: number): Promise<void> {
     this.#clearWarm()
     this.#warmMs = warmMs
+    // The turn takes over whatever the arm opened.
+    this.#armSeq += 1
+    this.#endArm()
+    this.#opens += 1
     const generation = ++this.#generation
     const warm = this.#graph !== null && this.#alive(this.#graph)
     try {
@@ -82,6 +138,8 @@ export class HudCapture {
       if (generation !== this.#generation) return
       this.options.send({ type: 'failed', turnId, reason: failureForError(error) })
       this.#teardown()
+    } finally {
+      this.#opens -= 1
     }
   }
 
@@ -112,6 +170,8 @@ export class HudCapture {
   /** Close the microphone now, whatever the warm hold says. */
   release(): void {
     this.#sealWhenOpen = null
+    this.#armSeq += 1
+    this.#endArm()
     this.#generation += 1
     this.#turn = null
     this.#warmMs = 0

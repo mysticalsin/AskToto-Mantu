@@ -72,6 +72,13 @@ export interface ChordWatcherDeps {
   now(): number
   timers: { set(callback: () => void, ms: number): unknown; clear(handle: unknown): void }
   onEvent(event: ChordWatcherEvent): void
+  /**
+   * Early signal for a consumer that is slow to get going (opening a microphone): `start` when the chord goes down and
+   * nothing refuses it yet, `cancel` when that press ends without becoming a hold (released early, another key, a
+   * refused gate, a lost helper). A hold that does arm sends no `cancel`: the `armed` event follows instead. Not a chord
+   * event and not part of the helper protocol, so nothing that consumes events changes.
+   */
+  onPending?(phase: 'start' | 'cancel'): void
   onStatus?(status: ChordWatcherStatus): void
   /** Metadata only: kind, counts, event type. Never a key, never text. */
   audit(event: 'voice.chord', data: Record<string, unknown>): void
@@ -106,6 +113,7 @@ export function createChordWatcher(deps: ChordWatcherDeps): ChordWatcher {
   let restartTimes: number[] = []
   let protocolErrorAudited = false
   let turnOpen = false
+  let pendingSignaled = false
   let current: ChordWatcherStatus = 'inert'
 
   const setStatus = (next: ChordWatcherStatus): void => {
@@ -129,9 +137,25 @@ export function createChordWatcher(deps: ChordWatcherDeps): ChordWatcher {
     deps.onEvent(event)
   }
 
+  // Reports a press waiting out the hold threshold (and its end without a hold) to `onPending`, from the recognizer's
+  // state after every input, so no branch of the recognizer has to know about it.
+  const syncPending = (): void => {
+    const waiting = recognizer.state() === 'pending'
+    if (waiting && !pendingSignaled) {
+      if (deps.gate() !== null) return
+      pendingSignaled = true
+      deps.onPending?.('start')
+    } else if (!waiting && pendingSignaled) {
+      pendingSignaled = false
+      // A hold that opened a turn takes over from the early arm; anything else ends it.
+      if (!turnOpen) deps.onPending?.('cancel')
+    }
+  }
+
   const revokeOpenTurn = (cause: ChordRevokeCause): void => {
     clearRecognizerTimer()
     recognizer.reset(deps.now(), 'reset')
+    syncPending()
     if (!turnOpen) return
     turnOpen = false
     emit({ type: 'revoked', cause })
@@ -164,6 +188,7 @@ export function createChordWatcher(deps: ChordWatcherDeps): ChordWatcher {
   function onRecognizerTimer(): void {
     recognizerTimer = null
     for (const event of recognizer.tick(deps.now())) handleRecognizerEvent(event)
+    syncPending()
     armRecognizerTimer()
   }
 
@@ -196,6 +221,7 @@ export function createChordWatcher(deps: ChordWatcherDeps): ChordWatcher {
     const myRun = (run += 1)
     protocolErrorAudited = false
     recognizer.reset(deps.now(), 'reset')
+    syncPending()
     try {
       helper = deps.spawnHelper(spec, {
         onLine: (line) => onHelperLine(myRun, line),
@@ -221,6 +247,7 @@ export function createChordWatcher(deps: ChordWatcherDeps): ChordWatcher {
       return
     }
     for (const event of recognizer.feed(sample, deps.now())) handleRecognizerEvent(event)
+    syncPending()
     armRecognizerTimer()
   }
 
@@ -282,6 +309,7 @@ export function createChordWatcher(deps: ChordWatcherDeps): ChordWatcher {
       deps.now()
     )
     for (const event of configEvents) handleRecognizerEvent(event)
+    syncPending()
     armRecognizerTimer()
     if (helper === null && restartTimer === null) spawnOnce()
   }

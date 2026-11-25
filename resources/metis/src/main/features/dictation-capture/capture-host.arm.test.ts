@@ -1,0 +1,109 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { DictationHudCommand } from '@shared/dictation-hud'
+import { createDictationCaptureHost, type HudPort } from './capture-host'
+
+const flush = async (): Promise<void> => {
+  for (let i = 0; i < 20; i++) await Promise.resolve()
+}
+
+function setup(over: { granted?: boolean; ready?: boolean } = {}) {
+  const sent: DictationHudCommand[] = []
+  const hud: HudPort = {
+    ready: () => over.ready ?? true,
+    send: (command) => void sent.push(command),
+    show: () => undefined,
+    hide: () => undefined,
+    onEvent: () => () => undefined,
+    dispose: () => undefined
+  }
+  const host = createDictationCaptureHost({
+    hud,
+    transcribe: async () => 'hello',
+    micAccess: async () => 'granted',
+    micGranted: over.granted === false ? () => false : () => true,
+    escape: { register: () => true, unregister: () => undefined },
+    focus: { current: () => 'app', onChange: () => () => undefined },
+    now: () => Date.now()
+  })
+  host.attach({ capturing: vi.fn(), failed: vi.fn(), transcript: vi.fn(), nothing: vi.fn(), abandon: vi.fn() })
+  return { host, sent }
+}
+
+describe('early arm of the capture host', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  it('arm tells the HUD to start opening the microphone, and the host is not busy for it', () => {
+    const t = setup()
+    t.host.arm?.()
+    expect(t.sent).toEqual([{ type: 'arm' }])
+    expect(t.host.armed?.()).toBe(true)
+    expect(t.host.busy()).toBe(false)
+  })
+
+  it('disarm cancels it once; a second disarm says nothing', () => {
+    const t = setup()
+    t.host.arm?.()
+    t.host.disarm?.()
+    t.host.disarm?.()
+    expect(t.sent).toEqual([{ type: 'arm' }, { type: 'disarm' }])
+    expect(t.host.armed?.()).toBe(false)
+  })
+
+  it('arming twice sends one command', () => {
+    const t = setup()
+    t.host.arm?.()
+    t.host.arm?.()
+    expect(t.sent).toEqual([{ type: 'arm' }])
+  })
+
+  it('never arms without a microphone permission already granted (it must not raise a prompt)', () => {
+    const t = setup({ granted: false })
+    t.host.arm?.()
+    expect(t.sent).toEqual([])
+    expect(t.host.armed?.()).toBe(false)
+  })
+
+  it('never arms before the HUD page has loaded (a command would only queue)', () => {
+    const t = setup({ ready: false })
+    t.host.arm?.()
+    expect(t.sent).toEqual([])
+  })
+
+  it('never arms while a turn holds the host', async () => {
+    const t = setup()
+    t.host.begin({ turnId: 'turn-1', maxMs: 15_000 })
+    await flush()
+    t.sent.length = 0
+    t.host.arm?.()
+    expect(t.sent).toEqual([])
+  })
+
+  it('a turn that begins takes the arm over: its open is the next command and a later disarm is silent', async () => {
+    const t = setup()
+    t.host.arm?.()
+    t.host.begin({ turnId: 'turn-1', maxMs: 15_000 })
+    await flush()
+    expect(t.sent).toEqual([{ type: 'arm' }, { type: 'open', turnId: 'turn-1', maxMs: 15_000, warmMs: 0 }])
+    expect(t.host.armed?.()).toBe(false)
+    t.host.disarm?.()
+    expect(t.sent).toHaveLength(2)
+  })
+
+  it('a refused dictation start cannot leave the microphone open: the arm expires on its own', () => {
+    const t = setup()
+    t.host.arm?.()
+    vi.advanceTimersByTime(5_000)
+    expect(t.sent).toEqual([{ type: 'arm' }, { type: 'disarm' }])
+    expect(t.host.armed?.()).toBe(false)
+  })
+
+  it('dispose drops the arm without a command of its own beyond release', () => {
+    const t = setup()
+    t.host.arm?.()
+    t.host.dispose()
+    expect(t.host.armed?.()).toBe(false)
+    vi.advanceTimersByTime(5_000)
+    expect(t.sent.filter((c) => c.type === 'disarm')).toEqual([])
+  })
+})

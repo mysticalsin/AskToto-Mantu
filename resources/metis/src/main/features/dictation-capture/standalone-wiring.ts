@@ -81,7 +81,7 @@ export function createStandaloneDictationCapture(
     preload: join(__dirname, '../preload/dictation-hud.js'),
     devUrl: devServer ? new URL('/dictation-hud.html', devServer).toString() : null,
     file: join(__dirname, '../renderer/dictation-hud.html'),
-    micWanted: () => host?.busy() === true,
+    micWanted: () => host?.busy() === true || host?.armed?.() === true,
     warn: (message) => mainLog.warn(message)
   })
   host = createDictationCaptureHost({
@@ -99,6 +99,13 @@ export function createStandaloneDictationCapture(
     },
     transcribe: parakeetTranscribe,
     micAccess: () => micAccess(platform),
+    micGranted: () => {
+      try {
+        return systemPreferences.getMediaAccessStatus('microphone') === 'granted'
+      } catch {
+        return false
+      }
+    },
     escape,
     focus,
     now: Date.now

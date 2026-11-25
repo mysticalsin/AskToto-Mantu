@@ -175,6 +175,14 @@ export function DictationSection({
           disabled={settings.managedKeys.includes('voiceActions') || !on}
           managedChip={managed}
         />
+        <ToggleRow
+          label={DICTATION_COPY.rememberLabel}
+          desc={DICTATION_COPY.rememberDesc}
+          on={dictation.rememberText === true}
+          onChange={(v) => void patch({ voiceActions: { ...voice, dictation: { ...dictation, rememberText: v } } })}
+          disabled={settings.managedKeys.includes('voiceActions') || !on}
+          managedChip={managed}
+        />
 
         {!windows && (
           <div className="flex flex-col gap-1.5 px-1 py-1">

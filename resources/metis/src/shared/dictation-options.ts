@@ -68,6 +68,11 @@ export const DictationSettingsSchema = z.object({
    * default: the microphone is open only while the keys are down (the macOS microphone indicator stays on while warm).
    */
   keepMicWarm: z.boolean().default(false),
+  /**
+   * Keep dictated text on this device (recovery drafts and learned corrections, the dictation memory). Off by default
+   * and never implied by turning dictation on: dictation ships ON, text at rest is the person's own opt-in.
+   */
+  rememberText: z.boolean().default(false),
   /** `auto` detects per utterance; a language tag (`en`, `fr`, `zh-TW`, ...) pins it and wins over detection (G25). */
   language: z.string().regex(DICTATION_LANGUAGE_PATTERN).default(DICTATION_LANGUAGE_AUTO),
   /** See DICTATION_INSERT_MODES. */
@@ -81,6 +86,7 @@ export const DEFAULT_DICTATION_SETTINGS: DictationSettings = {
   handsFreeLatch: true,
   toggleMode: false,
   keepMicWarm: false,
+  rememberText: false,
   language: DICTATION_LANGUAGE_AUTO,
   insertMode: 'auto'
 }
@@ -128,4 +134,9 @@ export function resolveDictationToggle(stored: Pick<DictationSettings, 'toggleMo
 /** Whether the microphone stays warm between dictations. */
 export function resolveDictationKeepWarm(stored: Pick<DictationSettings, 'keepMicWarm'> | undefined): boolean {
   return stored?.keepMicWarm ?? DEFAULT_DICTATION_SETTINGS.keepMicWarm
+}
+
+/** Whether dictated text may be kept at rest (the dictation memory). An explicit opt-in only; unset means no. */
+export function resolveDictationRememberText(stored: Pick<DictationSettings, 'rememberText'> | undefined): boolean {
+  return stored?.rememberText ?? DEFAULT_DICTATION_SETTINGS.rememberText
 }

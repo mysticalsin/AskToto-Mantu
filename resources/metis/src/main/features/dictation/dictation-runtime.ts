@@ -170,6 +170,22 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
         const adapted = adaptChordEvent(gestureMode(), session.active(), event)
         if (adapted) session.onChordEvent(adapted)
       },
+      // The key is down but not yet a hold: start opening the microphone so the hold's confirmation delay is not added
+      // to the microphone's own. Only where a dictation could start right now; a press that never becomes a hold
+      // disarms it (and the host lets go by itself if nothing follows).
+      onPending: (phase) => {
+        if (!capture) return
+        if (phase === 'cancel') capture.disarm?.()
+        else if (
+          effectiveEnabled() &&
+          !session.active() &&
+          !capture.busy() &&
+          !deps.voiceTurnBusy() &&
+          deps.authority.activeLease === null
+        ) {
+          capture.arm?.()
+        }
+      },
       onStatus: () => session.onShortcutChange(),
       audit: (event, data) => auditLog(event, { ...data, chord: 'dictation' })
     })
