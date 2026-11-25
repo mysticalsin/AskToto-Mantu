@@ -559,3 +559,26 @@ describe('transport split (O08)', () => {
     expect(operatorManagedSeat({}, null, none)).toBe(false)
   })
 })
+
+// Owner decision 2026-11-25: the shipped Operator stays the default. Only an explicitly EMPTY configured address
+// (METIS_OPERATOR_URL set to the empty string by IT) means "no Operator".
+describe('explicitly empty Operator address', () => {
+  it('keeps resolving the shipped Operator when nothing is configured', () => {
+    expect(resolveOperatorBaseUrl({}, {})).toBe(DEFAULT_OPERATOR_URL)
+    expect(resolveOperatorBaseUrl({ operatorUrl: '' }, {})).toBe(DEFAULT_OPERATOR_URL)
+    expect(resolveOperatorBaseUrl({}, { METIS_OPERATOR_URL: '   ' })).toBe(DEFAULT_OPERATOR_URL)
+    expect(operatorUrlConfigured({}, {})).toBe(true)
+  })
+
+  it('resolves to no Operator when the address is explicitly cleared to empty', () => {
+    expect(resolveOperatorBaseUrl({}, { METIS_OPERATOR_URL: '' })).toBe('')
+    expect(operatorUrlConfigured({}, { METIS_OPERATOR_URL: '' })).toBe(false)
+    expect(cloudflareConnectHref({}, { METIS_OPERATOR_URL: '' })).toBeNull()
+  })
+
+  it('still lets an explicit Settings address win over a cleared environment value', () => {
+    expect(resolveOperatorBaseUrl({ operatorUrl: 'https://op.example.test' }, { METIS_OPERATOR_URL: '' })).toBe(
+      'https://op.example.test'
+    )
+  })
+})
