@@ -106,3 +106,19 @@ describe('ANSWER_FIRST_RAIL format rules', () => {
     expect(ANSWER_FIRST_RAIL.length).toBeLessThan(1_200)
   })
 })
+
+describe('F10: a code fence is never "the question restated"', () => {
+  const q = 'Show a Python function that reverses a string.'
+  it('keeps an opening fence whose language word appears in the question', () => {
+    const t = '```python\ndef f(s):\n    return s[::-1]\n```'
+    expect(stripLeadingFiller(t, q)).toBe(t)
+    expect(stripRestatedQuestion(t, q)).toBe(t)
+  })
+  it('keeps a short first line that is only a fragment of the question', () => {
+    expect(stripRestatedQuestion('Python\nUse slicing.', q)).toBe('Python\nUse slicing.')
+    expect(stripRestatedQuestion('String reversal. Use s[::-1].', q)).toBe('String reversal. Use s[::-1].')
+  })
+  it('still drops a genuine echo of the whole question', () => {
+    expect(stripRestatedQuestion('Show a Python function that reverses a string. Use s[::-1].', q)).toBe('Use s[::-1].')
+  })
+})

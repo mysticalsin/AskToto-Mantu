@@ -58,6 +58,8 @@ const OCR_COPY_TTL_MS = 60_000
 export function createOcrCopyMemory(opts: { now?: () => number } = {}): {
   remember(image: string, ocrImage: string | undefined): void
   take(image: string): string | undefined
+  /** The held copy for this frame without handing it out (the follow-up memory keeps its own). */
+  peek(image: string): string | undefined
   forget(): void
 } {
   const now = opts.now ?? Date.now
@@ -71,6 +73,72 @@ export function createOcrCopyMemory(opts: { now?: () => number } = {}): {
       const held = slot
       slot = null
       return now() - held.at <= OCR_COPY_TTL_MS ? held.ocrImage : undefined
+    },
+    peek(image) {
+      return slot && slot.image === image && now() - slot.at <= OCR_COPY_TTL_MS ? slot.ocrImage : undefined
+    },
+    forget() {
+      slot = null
+    }
+  }
+}
+
+/** How long the last capture stays available as context for follow-up questions in the same thread. */
+export const CAPTURE_FOLLOW_UP_TTL_MS = 120_000
+
+/** The fields of an ask the follow-up memory reads or fills in. */
+export interface CaptureFollowUpRequest {
+  mode: string
+  prompt: string
+  image?: string
+  screenContext?: string
+  history?: readonly unknown[]
+}
+
+export interface CaptureFollowUpDeps {
+  /** On-device text of one frame (base64 JPEG), or null when there is no engine or nothing legible. */
+  read(image: string): Promise<string | null>
+  redact: boolean
+  /** Private View: a capture must not be reused while it is on. */
+  blocked: boolean
+  log(message: string): void
+}
+
+/**
+ * The last screenshot ask, held in main memory (one slot, two minutes, never on disk, never over IPC) so a follow-up in
+ * the same thread ("What does the document on my screen say about revenue?") is answered from what was captured instead
+ * of "I can't see your screen". The frame is reduced to its on-device text, redacted like the capture path, and the
+ * follow-up carries it as screen context (the model is told to use it only when the question bears on it). A first
+ * question (no history), another thread (`forget` on New chat), Private View, and an ask that already has a screen all
+ * get nothing.
+ */
+export function createCaptureFollowUp(opts: { now?: () => number } = {}): {
+  record(req: { mode: string; image?: string }, ocrImage?: string): void
+  apply(req: CaptureFollowUpRequest, deps: CaptureFollowUpDeps): Promise<boolean>
+  forget(): void
+} {
+  const now = opts.now ?? Date.now
+  let slot: { image: string; at: number } | null = null
+  return {
+    record(req, ocrImage) {
+      if (req.mode === 'vision' && req.image) slot = { image: ocrImage ?? req.image, at: now() }
+    },
+    async apply(req, deps) {
+      if (!slot || req.mode !== 'answer' || req.image || req.screenContext || !req.history?.length) return false
+      if (deps.blocked || now() - slot.at > CAPTURE_FOLLOW_UP_TTL_MS) {
+        slot = null
+        return false
+      }
+      let text: string | null
+      try {
+        text = await deps.read(slot.image)
+      } catch (err) {
+        deps.log(`[screen-ocr] follow-up read failed: ${err instanceof Error ? err.name : 'error'}`)
+        return false
+      }
+      if (!text || !text.trim()) return false
+      req.screenContext = deps.redact ? redactSecrets(text) : text
+      return true
     },
     forget() {
       slot = null

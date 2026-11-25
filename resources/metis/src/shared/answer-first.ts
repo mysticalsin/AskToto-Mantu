@@ -16,11 +16,11 @@ export const ANSWER_FIRST_RAIL = `
 ANSWER FIRST:
 - The first sentence is the answer. A number, a name, a yes or no, the next line to say.
 - Never open with Sure, Of course, Certainly, Absolutely, Great question, Happy to, Let me, or Let's.
-- Never restate the question. Do not write "you asked" or "regarding your question".
-- No greeting and no sign-off. Stop when the question is answered.
+- Never restate the question ("you asked").
+- No greeting or sign-off. Stop once answered.
 
 FORMAT:
-- Write the format the user asks for, even in a terse register. A table is a real markdown table: a header row, then a |---|---| separator row, then one row per line. Lists use - or 1. Math is plain text (x²), never LaTeX.
+- Write the format the user asks for, even in a terse register. A table is a real markdown table: a header row, then a |---|---| separator row, then one row per line. "2x3" means 2 rows by 3 columns, header row included. Lists use - or 1. Math is plain text (x²), never LaTeX.
 - Obey an explicit length or shape ("in 2 sentences", "3 bullets") exactly.
 - Code always goes in a fenced block with a language tag, and only the code goes inside it. Any explanation goes after the fence, outside it.
 - Code is complete and runnable, with no "..." elisions unless asked. One line names any import or version it needs.
@@ -71,11 +71,17 @@ export function stripLeadingFiller(text: string, question?: string): string {
 export function stripRestatedQuestion(text: string, question: string): string {
   const q = normalizeForEcho(question)
   if (q.length < 8) return text
+  // Code, a table or a list is never a restated question, whatever words it shares with it: the fence
+  // "```python" normalizes to "python", a substring of "Show a Python function...", and dropping it
+  // turned the code into prose and the prose after the closing fence into a code block.
+  if (/^\s*(?:`|~~~|\||[-*+]\s|\d+[.)]\s|#)/.test(text)) return text
   const match = text.match(/^([^.!?\n]+)[.!?]?\s*/)
   if (!match) return text
   const first = normalizeForEcho(match[1])
   if (!first) return text
-  if (first === q || q.includes(first) || first.includes(q)) {
+  // An echo is the whole question (or most of it), not any fragment of it.
+  const echoes = first === q || first.includes(q) || (q.includes(first) && first.length >= q.length * 0.7)
+  if (echoes) {
     return text.slice(match[0].length)
   }
   return text
