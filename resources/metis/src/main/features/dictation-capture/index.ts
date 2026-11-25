@@ -2,3 +2,4 @@
 export { createDictationRefiner } from './refine'
 export { createStandaloneDictationCapture } from './standalone-wiring'
 export { createDictationRescue } from './rescue'
+export { shareCaptureHost, type SharedCapture } from './capture-share'

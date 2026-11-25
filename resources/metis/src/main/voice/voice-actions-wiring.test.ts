@@ -18,7 +18,9 @@ vi.mock('../features/dictation-capture', () => ({
     return hostFor.host
   },
   createDictationRefiner: () => (text: string) => `refined:${text}`,
-  createDictationRescue: () => ({ copy: () => true })
+  createDictationRescue: () => ({ copy: () => true }),
+  // The share is a stand-in with distinct faces, so a test can tell which one each session was given.
+  shareCaptureHost: (host: unknown) => ({ dictation: host, voice: { face: 'voice', of: host } })
 }))
 vi.mock('../features/dictation', () => ({ currentDictationMemory: () => null }))
 
@@ -38,6 +40,27 @@ describe('production wiring of voice actions', () => {
     expect(seen.deps?.dictation?.capture).toBe(hostFor.host)
     expect(seen.deps?.dictation?.refine?.('x')).toBe('refined:x')
     expect(seen.deps?.dictation?.rescue?.copy('x')).toBe(true)
+  })
+
+  it('gives hold-to-talk the voice face of the same standalone host, so one window serves both', () => {
+    createVoiceActionsRuntime(base)
+    expect(seen.deps?.voice?.capture).toEqual({ face: 'voice', of: hostFor.host })
+    expect(seen.deps?.dictation?.capture).toBe(hostFor.host)
+  })
+
+  it('leaves hold-to-talk on the renderer where there is no standalone host, or the caller brought its own dictation host', () => {
+    hostFor.host = null
+    createVoiceActionsRuntime(base)
+    expect(seen.deps?.voice?.capture).toBeUndefined()
+    hostFor.host = { tag: 'standalone' } as unknown as DictationCaptureHost
+    createVoiceActionsRuntime({ ...base, dictation: { capture: { tag: 'own' } as unknown as DictationCaptureHost } })
+    expect(seen.deps?.voice?.capture).toBeUndefined()
+  })
+
+  it('keeps a voice capture the caller chose', () => {
+    const own = { tag: 'voice-own' } as unknown as DictationCaptureHost
+    createVoiceActionsRuntime({ ...base, voice: { capture: own } })
+    expect(seen.deps?.voice?.capture).toBe(own)
   })
 
   it('keeps a capture or repair the caller chose, and the other dictation deps with them', () => {

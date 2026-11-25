@@ -20,6 +20,7 @@ import {
   resolveDictationLatch,
   resolveDictationToggle
 } from '@shared/dictation-options'
+import { resolveDictationPasteApps } from '@shared/dictation-app-rules'
 import { HUD_WARM_MS } from '@shared/dictation-hud'
 import type { VoiceActionsSettings } from '@shared/voice-actions-settings'
 import { VOICE_ACTIONS_IPC, type VoiceReport } from '@shared/voice/voice-turn'
@@ -242,6 +243,7 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
             platform,
             now: deps.now,
             allowPaste: () => resolveDictationAllowPaste(dictation()),
+            pasteApps: () => resolveDictationPasteApps(dictation()),
             audit: (detail) => auditLog('dictation.insert', { ...detail })
           })
         : platform === 'win32'

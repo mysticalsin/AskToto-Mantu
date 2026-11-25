@@ -44,7 +44,7 @@ export interface MainVoiceTurnsDeps {
    */
   walkthroughEnabled?(): boolean
   /** V04 and V05 render the outcome (card, pill). Nothing in main depends on it. */
-  onOutcome?(outcome: VoiceTurnOutcome): void
+  onOutcome?(outcome: VoiceTurnOutcome, turnId: string): void
 }
 
 export function createMainVoiceTurns(deps: MainVoiceTurnsDeps): NonNullable<VoiceActionsRuntimeDeps['turns']> {
@@ -145,5 +145,28 @@ export function createMainVoiceTurns(deps: MainVoiceTurnsDeps): NonNullable<Voic
       else if (reason === 'revoked') walkthrough.pause('interrupted')
       lineage = { sessionId: randomUUID(), taskId: randomUUID() }
     }
+  }
+}
+
+interface RevealableWindow {
+  isDestroyed(): boolean
+  isVisible(): boolean
+  showInactive(): void
+}
+
+/**
+ * Reveal the Métis window for a question or action spoken while it was hidden. The reveal controller restores a parked
+ * overlay; `showInactive` then makes sure a window that is still hidden is shown without activating it, so the app the
+ * person is using keeps the keyboard. Never `show()` (see no-show-steals-focus.contract.test.ts).
+ */
+export function createOwnerReveal(deps: {
+  ensureWindow(): RevealableWindow | null
+  reveal(reason: 'hotkey'): void
+}): () => void {
+  return () => {
+    const w = deps.ensureWindow()
+    if (!w) return
+    deps.reveal('hotkey')
+    if (!w.isDestroyed() && !w.isVisible()) w.showInactive()
   }
 }

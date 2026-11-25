@@ -48,7 +48,8 @@ export interface VoiceTurnPipelineDeps {
   executor: VoiceActionExecutorDeps
   /** Push a recognized question to the renderer, which runs it through the same router as a typed submit. */
   sendAsk(ask: VoiceAsk): void
-  onOutcome?(outcome: VoiceTurnOutcome): void
+  /** `turnId` is the turn the outcome belongs to (an action can finish after a newer turn began). */
+  onOutcome?(outcome: VoiceTurnOutcome, turnId: string): void
   /**
    * G35. Present: an incomplete request becomes one clarifying question and the next owner turn is its answer.
    * `binding` is the live owner, session and task lineage (null when main cannot name one: no question is asked).
@@ -178,9 +179,9 @@ export function createVoiceTurnPipeline(deps: VoiceTurnPipelineDeps): VoiceTurnP
     }
   }
 
-  const report = (outcome: VoiceTurnOutcome): void => {
+  const report = (outcome: VoiceTurnOutcome, turnId: string): void => {
     try {
-      deps.onOutcome?.(outcome)
+      deps.onOutcome?.(outcome, turnId)
     } catch {
       /* a subscriber must not break the pipeline */
     }
@@ -192,7 +193,10 @@ export function createVoiceTurnPipeline(deps: VoiceTurnPipelineDeps): VoiceTurnP
       if (clarify?.drop(reason)) audit(`clarify_dropped_${reason}`)
     },
     handle(input, claim) {
-      run(input, claim).then(report, () => report({ kind: 'stale' }))
+      run(input, claim).then(
+        (outcome) => report(outcome, claim.turnId),
+        () => report({ kind: 'stale' }, claim.turnId)
+      )
     }
   }
 }
