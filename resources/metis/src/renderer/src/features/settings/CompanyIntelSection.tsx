@@ -105,7 +105,7 @@ export function CompanyIntelSection({
               {copy.tiers[s.tier]}
             </span>
           </span>
-          <p className="px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{s.slot ? `${s.blurb} ${copy.slot}` : s.blurb}</p>
+          <p className="px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{s.blurb}</p>
           <ToggleRow
             label={copy.switchLabel}
             on={settings.companyIntelSources[s.id] === true}

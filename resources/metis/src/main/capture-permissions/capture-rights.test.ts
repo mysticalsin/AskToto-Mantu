@@ -84,11 +84,11 @@ describe('ask on macOS', () => {
     expect(deps.shell.openExternal).not.toHaveBeenCalled()
   })
 
-  it('screen denied: opens Privacy_ScreenCapture and never probes again', async () => {
+  it('screen denied: makes the registering request once, then opens Privacy_ScreenCapture', async () => {
     const { deps, rights } = setup({ perms: { screenDiagnosis: diag('denied') } })
     expect(await rights.ask('screen')).toEqual({ outcome: 'opened-settings' })
     expect(deps.shell.openExternal).toHaveBeenCalledWith(`${SEC}Privacy_ScreenCapture`)
-    expect(deps.probeScreen).not.toHaveBeenCalled()
+    expect(deps.probeScreen).toHaveBeenCalledTimes(1)
   })
 
   it('screen restricted: blocked, nothing opens', async () => {
@@ -221,5 +221,35 @@ describe('isBlankFrame', () => {
     expect(isBlankFrame(frame(4, 4, () => [9, 9, 9]))).toBe(true)
     expect(isBlankFrame(Buffer.alloc(0))).toBe(true)
     expect(isBlankFrame(frame(4, 4, (i) => (i === 5 ? [255, 255, 255] : [0, 0, 0])))).toBe(false)
+  })
+})
+
+describe('R6: the app is registered with macOS before its pane is opened', () => {
+  it('a denied screen right makes the real capture request first, then opens the pane because it is still refused', async () => {
+    const order: string[] = []
+    const { deps, rights } = setup({ perms: { screenRecording: 'denied', screenDiagnosis: diag('denied') } })
+    deps.probeScreen.mockImplementation(async () => (order.push('probe'), true))
+    deps.shell.openExternal.mockImplementation(async () => void order.push('open'))
+    expect(await rights.ask('screen')).toEqual({ outcome: 'opened-settings' })
+    expect(order).toEqual(['probe', 'open'])
+  })
+
+  it('opens nothing when the request itself turned the right on, and says a prompt was raised', async () => {
+    let calls = 0
+    const { deps, rights } = setup({
+      readPerms: () =>
+        ({ microphone: 'granted', screenRecording: 'granted', screenDiagnosis: diag(calls++ === 0 ? 'denied' : 'needs-relaunch') }) as PlatformPermissions
+    })
+    expect(await rights.ask('meetingAudio')).toEqual({ outcome: 'prompted' })
+    expect(deps.probeScreen).toHaveBeenCalledTimes(1)
+    expect(deps.shell.openExternal).not.toHaveBeenCalled()
+  })
+
+  it('requests only once: the next ask goes straight to the pane', async () => {
+    const { deps, rights } = setup({ perms: { screenRecording: 'denied', screenDiagnosis: diag('denied') } })
+    await rights.ask('screen')
+    await rights.ask('screen')
+    expect(deps.probeScreen).toHaveBeenCalledTimes(1)
+    expect(deps.shell.openExternal).toHaveBeenCalledTimes(2)
   })
 })

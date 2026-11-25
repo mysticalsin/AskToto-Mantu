@@ -20,6 +20,7 @@ import { TextButton } from './ui'
 import { AgentStatus } from './AgentStatus'
 import { ArtifactChips, saveNoteForTurn } from './ArtifactChips'
 import { LinkFailureNotice } from './LinkFailureNotice'
+import { KeepOpenButton } from './KeepOpenButton'
 import { copyText, markdownToPlainText } from '../lib/copy-text'
 import { useFlash } from '../lib/useFlash'
 import { OtherModeNote } from './OtherModeNote'
@@ -352,6 +353,7 @@ export const Answer = memo(function Answer({
               Go deeper
             </TextButton>
           )}
+          <KeepOpenButton />
           {text && (
             <div className="ml-auto flex items-center gap-0.5" title="Was this useful?">
               <button

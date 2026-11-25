@@ -66,7 +66,7 @@ export function browserMeetingAudioDeps(): MeetingAudioTestDeps {
   let ctx: AudioContext | null = null
   const context = (): AudioContext => (ctx ??= new AudioContext())
   return {
-    armAudio: (armed) => window.toto.armAudio(armed),
+    armAudio: (armed) => window.toto.armAudio(armed, 'self-test'),
     acquireLoopback,
     createProbe: (stream) => {
       const c = context()

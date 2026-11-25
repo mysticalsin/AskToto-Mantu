@@ -199,7 +199,7 @@ export function createCliCardFlow(deps: CliCardFlowDeps): CliCardFlow {
         testResult.version ?? null,
         testResult.session === 'weekly-limit'
           ? testResult.error || 'Signed in. Weekly usage limit reached, not disconnected.'
-          : 'Connected'
+          : 'Ready'
       )
       return
     }
@@ -227,7 +227,7 @@ export function createCliCardFlow(deps: CliCardFlowDeps): CliCardFlow {
           again.version ?? null,
           again.session === 'weekly-limit'
             ? again.error || 'Signed in. Weekly usage limit reached, not disconnected.'
-            : 'Connected'
+            : 'Ready'
         )
         return
       }
@@ -300,7 +300,7 @@ export function createCliCardFlow(deps: CliCardFlowDeps): CliCardFlow {
         msg:
           r.session === 'weekly-limit'
             ? r.error || 'Signed in. Weekly usage limit reached, not disconnected.'
-            : 'Connected',
+            : 'Ready',
         version: r.version ?? null,
         binaryPresent: true,
         testOk: true

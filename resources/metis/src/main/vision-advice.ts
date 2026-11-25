@@ -12,3 +12,8 @@ export function visionSwitchAdvice(a: {
     ? "Your organization's approved providers can't read screenshots, so ask without a screen capture."
     : 'Sign in for company AI in Settings, or ask without a screen capture.'
 }
+
+/** What a screenshot ask says when the provider cannot read images and the on-device text reader found nothing on the
+ *  frame (a locked or blank screen, no window in view). It asks for a better frame; it never sends anyone to sign in. */
+export const NO_SCREEN_TEXT_MESSAGE =
+  "I couldn't read any text on your screen. Make sure the window you want is visible, then try again."
