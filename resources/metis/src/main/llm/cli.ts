@@ -1,4 +1,5 @@
 import { runCliStream } from '../cli'
+import { warmCli } from '../cli-warm-wiring'
 import { cliAskIdleMs } from '../cli-lean'
 import { type StreamOptions, type StreamHandle, userText } from './shared'
 
@@ -9,7 +10,7 @@ export function streamCli(opts: StreamOptions): StreamHandle {
     ...opts.req.history.map((t) => `${t.role === 'user' ? 'User' : 'Assistant'}: ${t.content}`),
     userText(opts.req)
   ].join('\n\n')
-  return runCliStream({
+  const ask = {
     providerId: opts.providerId,
     model: opts.model,
     system: opts.system,
@@ -17,5 +18,7 @@ export function streamCli(opts: StreamOptions): StreamHandle {
     // per-tier budget: live suggest must fail over fast, not block 120s; a silent base-tier ask fails over at 25s
     idleMs: cliAskIdleMs({ mode: opts.req.mode, model: opts.model, idleMs: opts.idleMs }),
     handlers: opts.handlers
-  })
+  }
+  // claude-cli: a warm session when one is ready for this model, else the one-shot spawn, unchanged.
+  return warmCli.tryAsk(ask) ?? runCliStream(ask)
 }
