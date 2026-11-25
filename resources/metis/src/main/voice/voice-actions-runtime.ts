@@ -158,7 +158,7 @@ export interface VoiceActionsRuntime {
    */
   onTranscript(text: string): boolean
   /** A finished voice turn's outcome: says one fixed sentence when nothing else on screen would. */
-  notifyOutcome(outcome: VoiceTurnOutcome): void
+  notifyOutcome(outcome: VoiceTurnOutcome, turnId?: string): void
   onRendererReset(): void
   bindWebContents(contents: RendererContentsLike): void
   /** A renderer report (validated here). Applies only to the current turn and only toward failure. */
@@ -250,7 +250,7 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
   }
   // The turn whose text was claimed with the window hidden and so revealed: its outcome notice is still shown after the
   // window became visible (the window shows an answer, not a failure it never saw). One turn, cleared at the next hold.
-  let revealedTurn = false
+  let revealedTurnId: string | null = null
   /** Whether the standalone indicator is currently drawing a voice state (so an idle push hides it, and only then). */
   let hudDrawn = false
   const chord =
@@ -339,7 +339,7 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
       begin: (payload) => {
         quietReplies('voice-hold')
         voiceArmed = false
-        revealedTurn = false
+        revealedTurnId = null
         stopKeepAlive()
         // A voice turn never keeps the microphone warm afterwards, whatever dictation chose.
         if (capture) capture.begin({ turnId: payload.turnId, maxMs: payload.maxMs, warm: false })
@@ -438,7 +438,7 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
       const claim = session.claimTurn()
       if (claim) {
         if (!windowShown()) {
-          revealedTurn = true
+          revealedTurnId = claim.turnId
           try {
             deps.revealOwner?.()
           } catch {
@@ -539,12 +539,12 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
       }
       return true
     },
-    notifyOutcome(outcome) {
+    notifyOutcome(outcome, turnId) {
       const message = voiceOutcomeNotice(outcome)
-      // A shown window has its own feedback (the pill, the answer view, the card); the notice is for the hidden case, and
-      // for the turn that was revealed from it (its window opened because of this turn, and saw nothing of the failure).
-      const revealed = revealedTurn
-      revealedTurn = false
+      // A shown window has its own feedback (pill, answer view, card); the notice is for the hidden case, and for
+      // the turn revealed from it (its window opened because of this turn and saw nothing of the failure).
+      const revealed = turnId !== undefined && turnId === revealedTurnId
+      if (revealed) revealedTurnId = null
       if (message && (revealed || !windowShown())) notifyHidden(message)
     },
     onRendererReset,

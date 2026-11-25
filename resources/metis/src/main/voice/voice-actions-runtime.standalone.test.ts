@@ -593,10 +593,10 @@ describe('hold-to-talk through the standalone capture host', () => {
     h.emit(h.release)
     h.capture.sink.transcript('v-1', 'do something odd')
     h.state.visible = true // the reveal made the window visible before the outcome arrived
-    h.runtime.notifyOutcome({ kind: 'unsupported' })
+    h.runtime.notifyOutcome({ kind: 'unsupported' }, 'v-1')
     expect(h.notified).toEqual(["Métis can't do that by voice yet."])
     // the allowance is for that turn only
-    h.runtime.notifyOutcome({ kind: 'unsupported' })
+    h.runtime.notifyOutcome({ kind: 'unsupported' }, 'v-1')
     expect(h.notified).toHaveLength(1)
   })
 
@@ -615,7 +615,7 @@ describe('hold-to-talk through the standalone capture host', () => {
       h.emit(h.release)
       h.capture.sink.transcript('v-1', 'something')
       h.state.visible = true
-      h.runtime.notifyOutcome(outcome)
+      h.runtime.notifyOutcome(outcome, 'v-1')
       expect(h.notified).toHaveLength(1)
     }
     const ask = setup({ visible: false })
@@ -624,8 +624,35 @@ describe('hold-to-talk through the standalone capture host', () => {
     ask.emit(ask.release)
     ask.capture.sink.transcript('v-1', 'what is on my calendar')
     ask.state.visible = true
-    ask.runtime.notifyOutcome({ kind: 'ask', delivered: true })
+    ask.runtime.notifyOutcome({ kind: 'ask', delivered: true }, 'v-1')
     expect(ask.notified).toEqual([])
+  })
+
+  it('an older turn finishing late cannot consume the notice of a newer hidden turn', () => {
+    const h = setup({ visible: false })
+    h.runtime.start()
+    h.emit({ type: 'armed' })
+    h.emit(h.release)
+    h.capture.sink.transcript('v-1', 'first') // revealed; its action is still running
+    h.emit({ type: 'armed' }) // a new hold while the window is still hidden
+    h.emit(h.release)
+    h.capture.sink.transcript('v-2', 'second') // revealed too
+    h.state.visible = true
+    h.runtime.notifyOutcome({ kind: 'unsupported' }, 'v-1') // the old action finishes late
+    expect(h.notified).toEqual([])
+    h.runtime.notifyOutcome({ kind: 'unsupported' }, 'v-2')
+    expect(h.notified).toHaveLength(1)
+  })
+
+  it('an outcome without a turn id gets the hidden-window rule only', () => {
+    const h = setup({ visible: false })
+    h.runtime.start()
+    h.emit({ type: 'armed' })
+    h.emit(h.release)
+    h.capture.sink.transcript('v-1', 'x')
+    h.state.visible = true
+    h.runtime.notifyOutcome({ kind: 'unsupported' })
+    expect(h.notified).toEqual([])
   })
 
   it('a stale reveal does not leak into the next turn: a visible-window turn gets no notice', () => {
@@ -636,7 +663,7 @@ describe('hold-to-talk through the standalone capture host', () => {
     h.capture.sink.transcript('v-1', 'x') // revealed, but its outcome never arrived
     h.state.visible = true
     h.emit({ type: 'armed' }) // the next turn starts with the window shown
-    h.runtime.notifyOutcome({ kind: 'unsupported' })
+    h.runtime.notifyOutcome({ kind: 'unsupported' }, 'v-1')
     expect(h.notified).toEqual([])
   })
 
