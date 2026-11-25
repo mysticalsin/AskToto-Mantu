@@ -19,14 +19,14 @@ let browserCode = 'fake-code'
 let browserExtra = ''
 let account: M365Account
 
-/** The "browser": reads redirect_uri/state out of the authorize URL and fetches the redirect. */
+/** The "browser": reads redirect_uri/state out of the authorize URL and form_posts the answer to the redirect. */
 async function fakeBrowser(url: string): Promise<void> {
   const u = new URL(url)
   opened.push(url)
   const redirect = u.searchParams.get('redirect_uri') as string
   const state = u.searchParams.get('state')
   const q = browserExtra || `code=${browserCode}&state=${state}`
-  void fetch(`${redirect}/?${q}`)
+  void fetch(`${redirect}/`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: q })
 }
 
 function make(): M365Account {
@@ -138,7 +138,7 @@ describe('m365 account', () => {
           error_description: 'AADSTS65001 needs consent',
           state: u.searchParams.get('state') as string
         })
-        void fetch(`${u.searchParams.get('redirect_uri')}/?${q.toString()}`)
+        void fetch(`${u.searchParams.get('redirect_uri')}/`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: q.toString() })
       }
     })
     const r = await account.connect({ mail: true })

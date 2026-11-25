@@ -27,6 +27,7 @@ import {
 } from './auth-session-policy'
 import { SignInCancelled, beginSignIn, endSignIn, signInInFlight } from './auth-sign-in-attempt'
 import { interactiveSignIn } from './auth-interactive'
+import { purgeUnvalidated, removeOtherAccounts, type PurgeDeps } from './auth-account-purge'
 import { createSessionTenantResolver } from './auth-session-tenant'
 import { readSpeechAuthBoundary as readVerifiedSpeechAuthBoundary } from './auth-speech-boundary'
 import { isAdminManagedEnforced } from './auth-admin-policy'
@@ -691,19 +692,9 @@ export function isSpeechAuthLeaseCurrent(lease: SpeechAuthLease | null): boolean
   return speechAuthLeaseController.isCurrent(lease)
 }
 
-/** Drops an account that never passed the tenant and domain checks; wipes the shared cache only if that fails. */
-async function purgeUnvalidated(pca: PublicClientApplication, account: AccountInfo | null): Promise<void> {
-  if (!account && session) return // no account to name, and a validated session shares the cache
-  try {
-    if (account) await pca.getTokenCache().removeAccount(account)
-    else rmSync(msalCachePath(), { force: true })
-  } catch {
-    try {
-      rmSync(msalCachePath(), { force: true })
-    } catch {
-      /* best-effort */
-    }
-  }
+const purgeDeps: PurgeDeps = {
+  hasSession: () => (loadSession(), !!session),
+  wipeCache: () => rmSync(msalCachePath(), { force: true })
 }
 
 export async function signIn(): Promise<SignInResult> {
@@ -736,7 +727,7 @@ export async function signIn(): Promise<SignInResult> {
     // The browser flow, as in Novance Desktop: auth-interactive.ts (timeout and the wall's Cancel included).
     const result = await interactiveSignIn(pca, SIGN_IN_SCOPES, (url) => shell.openExternal(url), undefined, {
       isValidatedAccount: (username) => !!session && username.toLowerCase() === session.email.toLowerCase(),
-      purge: (account) => purgeUnvalidated(pca, account),
+      purge: (account) => purgeUnvalidated(pca, account, purgeDeps),
       pkce: () => new (msal().CryptoProvider)().generatePkceCodes()
     })
 
@@ -747,7 +738,7 @@ export async function signIn(): Promise<SignInResult> {
 
     // The sign-in already persisted this account's Graph tokens to the encrypted cache. If we then REJECT the
     // account (wrong tenant/domain), purge it so a disallowed account's tokens never linger.
-    const purgeRejected = (): Promise<void> => purgeUnvalidated(pca, result.account ?? null)
+    const purgeRejected = (): Promise<void> => purgeUnvalidated(pca, result.account ?? null, purgeDeps)
     // Case-folded compare: Entra issues `tid` as a lowercase GUID, but the portal's "Directory (tenant)
     // ID" is routinely pasted in uppercase. A raw !== turned that casing difference into a permanent
     // lockout — the config still counts as configured, so the wall stays up and Settings stays locked
@@ -776,6 +767,8 @@ export async function signIn(): Promise<SignInResult> {
       tid,
       at: Date.now()
     })
+    // The cache is shared: nothing but this validated account stays in it (earlier unvalidated attempts go).
+    await removeOtherAccounts(pca, result.account ?? null)
     // Only NOW — a real interactive sign-in has actually validated and established a session — does
     // SSO count as "genuinely usable". See the sticky-configured comment block above readConfig().
     // ORDER MATTERS: write the LKG recovery config BEFORE the sticky flag, so the invariant

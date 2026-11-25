@@ -111,7 +111,8 @@ export function createMsalEntraClient(deps: EntraClientDeps): EntraClient {
         codeChallenge: p.codeChallenge,
         codeChallengeMethod: 'S256',
         state: p.state,
-        loginHint: p.loginHint
+        loginHint: p.loginHint,
+        responseMode: 'form_post'
       })
     },
     async redeemCode(p) {

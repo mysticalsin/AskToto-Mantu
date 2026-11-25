@@ -17,7 +17,7 @@ function assertRedirect(raw: string): void {
     throw new Error('invalid redirect_uri')
   }
   if (u.username || u.password) throw new Error('invalid redirect_uri')
-  const loopback = u.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === '[::1]')
+  const loopback = u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '[::1]')
   if (u.protocol !== 'https:' && !loopback) throw new Error('invalid redirect_uri')
 }
 
