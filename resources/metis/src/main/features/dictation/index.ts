@@ -13,6 +13,14 @@ export {
   type DictationTargetSource,
   type DictationTargetUnavailable
 } from './dictation-ports'
+export type {
+  DictationCaptureEmpty,
+  DictationCaptureFailure,
+  DictationCaptureHost,
+  DictationCaptureSink
+} from './dictation-capture-port'
+export { adaptChordEvent, type DictationGestureMode } from './dictation-gesture'
+export { standaloneStopApplies } from './dictation-standalone'
 export type { DictationReason, DictationSnapshot, DictationUiState } from './dictation-session'
 export {
   createDictationMemory,

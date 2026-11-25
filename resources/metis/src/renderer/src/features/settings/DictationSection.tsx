@@ -159,6 +159,23 @@ export function DictationSection({
           </span>
         </div>
 
+        <ToggleRow
+          label={DICTATION_COPY.toggleModeLabel}
+          desc={DICTATION_COPY.toggleModeDesc}
+          on={dictation.toggleMode === true}
+          onChange={(v) => void patch({ voiceActions: { ...voice, dictation: { ...dictation, toggleMode: v } } })}
+          disabled={settings.managedKeys.includes('voiceActions') || !on}
+          managedChip={managed}
+        />
+        <ToggleRow
+          label={DICTATION_COPY.keepWarmLabel}
+          desc={DICTATION_COPY.keepWarmDesc}
+          on={dictation.keepMicWarm === true}
+          onChange={(v) => void patch({ voiceActions: { ...voice, dictation: { ...dictation, keepMicWarm: v } } })}
+          disabled={settings.managedKeys.includes('voiceActions') || !on}
+          managedChip={managed}
+        />
+
         {!windows && (
           <div className="flex flex-col gap-1.5 px-1 py-1">
             <label htmlFor="dictation-insert-mode" className="text-[13px] text-[color:var(--cl-foreground)]">

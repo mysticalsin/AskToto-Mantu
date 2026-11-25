@@ -21,6 +21,12 @@ export const DICTATION_COPY = {
   clash: 'This is the same shortcut as hold to talk, so dictation is off. Choose a different one.',
   languageLabel: 'Language',
   languageDesc: 'Auto picks the language from what you say. Choose one if Auto gets it wrong.',
+  toggleModeLabel: 'Press once to start, again to stop',
+  toggleModeDesc:
+    'Instead of holding the shortcut, press it once to start and press it again to stop. Off by default.',
+  keepWarmLabel: 'Keep the microphone ready for a few seconds',
+  keepWarmDesc:
+    'Starts the next dictation without losing your first word. The microphone stays open for a few seconds after each one, and your computer shows its microphone indicator meanwhile. Off by default.',
   insertLabel: 'When a field will not take typing',
   insertAuto: 'Paste, then put my clipboard back',
   insertType: 'Keep my words, do not paste',
