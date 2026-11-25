@@ -71,7 +71,8 @@ describe('design-capture renderer entry', () => {
         'annotation',
         'home',
         'confirm-window',
-        'coach'
+        'coach',
+        'dictation-hud'
       ])
     }
   })

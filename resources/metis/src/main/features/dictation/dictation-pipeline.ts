@@ -28,13 +28,34 @@ export type DictationPipelineResult =
       readonly language: ResolvedLanguage
     }
 
-export function runDictationPipeline(raw: string, options: { language?: string } = {}): DictationPipelineResult {
+export interface DictationPipelineOptions {
+  language?: string
+  /**
+   * A conservative, wording-preserving repair of the recognizer's text (vocabulary near misses, spoken numbers). It
+   * runs on the spoken text before cleanup, so `verifyNoInvention` still compares the cleaned text with what was
+   * said after the repair. Raw text (revision 1) is untouched. A throwing or empty repair is ignored.
+   */
+  refine?: (text: string) => string
+}
+
+export function runDictationPipeline(raw: string, options: DictationPipelineOptions = {}): DictationPipelineResult {
   if (isEmptyOrRecognizerSentinel(raw)) return { kind: 'dropped', reason: raw.trim() ? 'wrapper' : 'empty' }
-  const spoken = stripRecognizerMarkers(raw)
+  const stripped = stripRecognizerMarkers(raw)
+  const spoken = refineSpoken(stripped, options.refine)
   const language = resolveLanguage(spoken, options.language)
   const cleaned = cleanupDictationText(spoken, language.code)
   const corrected = verifyNoInvention(spoken, cleaned) ? cleaned : collapseWhitespace(spoken)
   // Nothing left but punctuation or fillers: a silent or near-empty capture inserts nothing.
   if (stripFillerUnits(contentUnits(corrected)).length === 0) return { kind: 'dropped', reason: 'silence' }
   return { kind: 'text', text: corrected, revisions: { raw, corrected }, language }
+}
+
+function refineSpoken(text: string, refine: ((text: string) => string) | undefined): string {
+  if (!refine) return text
+  try {
+    const refined = refine(text)
+    return typeof refined === 'string' && refined.trim().length > 0 ? refined : text
+  } catch {
+    return text
+  }
 }

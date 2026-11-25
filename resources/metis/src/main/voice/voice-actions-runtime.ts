@@ -26,7 +26,7 @@ import {
 } from '@shared/voice/voice-turn'
 import type { CommandMicActivationAuthority, CommandMicActivationFrame } from '../command-mic-activation-authority'
 import type { DictationStatus } from '@shared/dictation-status'
-import { createDictationRuntime, type DictationHostPorts } from '../features/dictation'
+import { createDictationRuntime, type DictationCaptureHost, type DictationHostPorts } from '../features/dictation'
 import type { InputSessionAuthority } from '../input-session-authority'
 import { auditLog } from '../logger'
 import type { ChordWatcherEvent } from './chord-watcher'
@@ -84,7 +84,14 @@ export interface VoiceActionsRuntimeDeps {
    * inserts text (G23 on macOS, G24 on Windows). Absent in production until then: a dictation hold is refused as
    * unsupported before the microphone opens.
    */
-  dictation?: { ports?: DictationHostPorts; chord?: VoiceChordWiring }
+  dictation?: {
+    ports?: DictationHostPorts
+    chord?: VoiceChordWiring
+    /** Standalone capture: a dictation listens in a window of its own and needs no visible Métis window. */
+    capture?: DictationCaptureHost
+    /** Conservative wording repair for recognized dictation (vocabulary, spoken numbers). */
+    refine?(text: string): string
+  }
   /** Quiet the speaker at main-owned input, meeting and lifecycle boundaries. */
   spokenReplies?: {
     bargeIn(reason: 'voice-hold' | 'meeting' | 'hard-stop'): unknown
@@ -283,6 +290,8 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
     chordRecorderActive: () => Date.now() < recorderOpenUntil,
     chord: deps.dictation?.chord,
     ports: deps.dictation?.ports,
+    capture: deps.dictation?.capture,
+    refine: deps.dictation?.refine,
     onBegin: () => quietReplies('voice-hold'),
     notify: notifyHidden,
     newTurnId: deps.newTurnId

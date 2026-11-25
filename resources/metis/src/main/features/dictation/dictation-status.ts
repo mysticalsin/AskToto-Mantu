@@ -24,6 +24,7 @@ export const DICTATION_REASON_COPY: Readonly<Record<DictationReason, string>> = 
   reconcile_required: "The text changed while you spoke, so Métis didn't type.",
   not_ready: 'Dictation is not ready yet. Try again in a moment.',
   microphone_unavailable: 'The microphone is not available.',
+  microphone_denied: 'Allow Métis to use the microphone, then hold the keys again.',
   device_missing: 'No microphone was found.',
   device_lost: 'The microphone was disconnected.',
   device_busy: 'The microphone is in use by another app.',

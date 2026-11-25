@@ -1,0 +1,60 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { DictationCaptureHost } from '../features/dictation'
+import type { VoiceActionsRuntimeDeps } from './voice-actions-runtime'
+
+const seen = vi.hoisted(() => ({ deps: null as VoiceActionsRuntimeDeps | null, platforms: [] as unknown[] }))
+const hostFor = vi.hoisted(() => ({ host: { tag: 'standalone' } as unknown as DictationCaptureHost | null }))
+
+vi.mock('./voice-actions-runtime', () => ({
+  createVoiceActionsRuntime: (deps: VoiceActionsRuntimeDeps) => {
+    seen.deps = deps
+    return {}
+  },
+  createCommandMicAvailability: () => ({ ok: true })
+}))
+vi.mock('../features/dictation-capture', () => ({
+  createStandaloneDictationCapture: (platform: unknown) => {
+    seen.platforms.push(platform)
+    return hostFor.host
+  },
+  createDictationRefiner: () => (text: string) => `refined:${text}`
+}))
+vi.mock('../features/dictation', () => ({ currentDictationMemory: () => null }))
+
+import { createVoiceActionsRuntime } from './voice-actions-wiring'
+
+const base = { qaIdentity: true } as unknown as VoiceActionsRuntimeDeps
+
+beforeEach(() => {
+  seen.deps = null
+  seen.platforms.length = 0
+  hostFor.host = { tag: 'standalone' } as unknown as DictationCaptureHost
+})
+
+describe('production wiring of voice actions', () => {
+  it('gives dictation the standalone capture and the wording repair', () => {
+    createVoiceActionsRuntime(base)
+    expect(seen.deps?.dictation?.capture).toBe(hostFor.host)
+    expect(seen.deps?.dictation?.refine?.('x')).toBe('refined:x')
+  })
+
+  it('keeps a capture or repair the caller chose, and the other dictation deps with them', () => {
+    const own = { tag: 'own' } as unknown as DictationCaptureHost
+    const refine = (text: string): string => text
+    createVoiceActionsRuntime({ ...base, dictation: { capture: own, refine } })
+    expect(seen.deps?.dictation?.capture).toBe(own)
+    expect(seen.deps?.dictation?.refine).toBe(refine)
+    expect(seen.platforms).toEqual([])
+  })
+
+  it('falls back to the window-bound capture where there is no standalone host (other platforms)', () => {
+    hostFor.host = null
+    createVoiceActionsRuntime(base)
+    expect(seen.deps?.dictation?.capture).toBeUndefined()
+  })
+
+  it('asks for the standalone host of the runtime platform', () => {
+    createVoiceActionsRuntime({ ...base, platform: 'win32' })
+    expect(seen.platforms).toEqual(['win32'])
+  })
+})
