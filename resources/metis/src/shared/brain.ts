@@ -697,7 +697,7 @@ export interface BrainStatus {
    *  index flag) — lets a per-meeting indicator distinguish "queued, not yet attempted" (pending) from a
    *  source with no ingest activity at all. */
   backfillRequested?: boolean
-  /** Last successful solid Intelligence index (06:00 / 12:00 / 18:00 America/Toronto or a catch-up). */
+  /** Last successful solid Intelligence index (06:00 / 12:00 / 18:00 local time or a catch-up). */
   lastIndexedAt?: number
   /** Full scheduled/import/manual index pass, including recap writes and final publication. */
   intelligenceIndex?: { running: boolean; lastError?: string }
