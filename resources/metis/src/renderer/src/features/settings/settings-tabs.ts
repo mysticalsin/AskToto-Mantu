@@ -37,7 +37,20 @@ export const TABS: SettingsTab[] = [
     id: 'personalize',
     label: 'Modes & Display',
     icon: Wand2,
-    keywords: ['appearance', 'show métis on', 'display', 'monitor', 'screen', 'transparency', 'opacity', 'glass', 'modes', 'language', 'custom instructions', 'prompt']
+    keywords: [
+      'appearance',
+      'show métis on',
+      'display',
+      'monitor',
+      'screen',
+      'transparency',
+      'opacity',
+      'glass',
+      'modes',
+      'language',
+      'custom instructions',
+      'prompt'
+    ]
   },
   {
     id: 'ai',
@@ -141,7 +154,7 @@ export const TABS: SettingsTab[] = [
       '06:00',
       '12:00',
       '18:00',
-      'America/Toronto',
+      'local time',
       'intelligence index'
     ]
   },
@@ -149,7 +162,17 @@ export const TABS: SettingsTab[] = [
     id: 'coach',
     label: 'Coach',
     icon: Radio,
-    keywords: ['métis coach', 'coach', 'live tips', 'right edge', 'talk share', 'cadence', 'gentle', 'standard', 'strict']
+    keywords: [
+      'métis coach',
+      'coach',
+      'live tips',
+      'right edge',
+      'talk share',
+      'cadence',
+      'gentle',
+      'standard',
+      'strict'
+    ]
   },
   {
     id: 'privacy',
