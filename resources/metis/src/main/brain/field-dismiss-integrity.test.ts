@@ -16,6 +16,7 @@ import { retractMeeting } from './retract-meeting'
 import { computeAttention } from './attention'
 import { lintPerson } from './lint'
 import { addSuppressedForms } from './forget-suppress'
+import { mainLog } from '../logger'
 
 vi.mock('electron')
 
@@ -243,6 +244,16 @@ describe('field dismiss review round', () => {
       expect(readDeal(s, DEAL)!.stage).not.toBe(SECRET)
     })
 
+    it('a confidential retraction leaves no dismissed content outside the meeting extractions', async () => {
+      await ingest(meeting(SECRET), '2026-06-01', 'm1.md')
+      await dismissStage(SECRET)
+      await ingest(meeting('other-stage'), '2026-06-02', 'm2.md')
+      writeFileSync(join(folder, 'm1.md'), md('2026-06-01').replace('---\n\n', 'confidential: true\n---\n\n'))
+      await retractMeeting(s, 'm1.md', { reason: 'confidential' })
+      const leaks = brainFiles(s).filter((f) => !f.path.includes('/meetings/') && f.text.includes(SECRET))
+      expect(leaks.map((f) => f.path)).toEqual([])
+    })
+
     it('reuses the erasure suppression list salt, whichever of the two created it', async () => {
       await ingest(meeting(SECRET), '2026-06-01', 'm1.md')
       await dismissStage(SECRET)
@@ -266,6 +277,61 @@ describe('field dismiss review round', () => {
       const after = readDeal(s, DEAL)!
       expect(isDismissedSuggestion(after.stage_provenance)).toBe(true)
       expect(JSON.stringify(after.stage_provenance!.dismissed)).not.toContain(SECRET)
+    })
+  })
+
+  describe('NB1 an unreadable suppression list is never overwritten', () => {
+    const TORN = '{"v":1,"salt":"0123456789abcdef0123456789abcdef","hashes":["aa11bb22","cc33dd44"'
+    const listPath = (): string => join(brainDir(s), 'forgotten.json')
+
+    it('a dismissal is refused and writes nothing while forgotten.json cannot be read', async () => {
+      await ingest(meeting('discovery', { role: 'CFO' }), '2026-06-01', 'm1.md')
+      await addSuppressedForms(s, ['Someone Else'])
+      writeFileSync(listPath(), TORN)
+      const r = await dismissEntityField(s, { kind: 'person', id: MARIA, field: 'role' }, 'CFO')
+      expect(r.ok).toBe(false)
+      expect(readFileSync(listPath(), 'utf8')).toBe(TORN)
+      expect(readCorrectionsJournal(s).some((e) => e.kind === 'field_dismiss')).toBe(false)
+    })
+
+    it('replay warns and leaves the list and the entities alone', async () => {
+      await ingest(meeting('discovery'), '2026-06-01', 'm1.md')
+      await dismissStage('discovery')
+      await addSuppressedForms(s, ['Someone Else'])
+      const good = readFileSync(listPath(), 'utf8')
+      writeFileSync(listPath(), TORN)
+      expect(purgeBrain(s, { mode: 'rebuild', preserveCorrections: true }).ok).toBe(true)
+      await ingest(meeting('discovery'), '2026-06-01', 'm1.md')
+      const r = await replayCorrections(s)
+      expect(r.warnings.length).toBeGreaterThan(0)
+      expect(readFileSync(listPath(), 'utf8')).toBe(TORN)
+      expect(good).toContain('hashes')
+    })
+
+    it('a later sighting does not turn a dismissed value back into a pending one', async () => {
+      await ingest(meeting('discovery'), '2026-06-01', 'm1.md')
+      await dismissStage('discovery')
+      writeFileSync(listPath(), TORN)
+      await ingest(meeting('discovery'), '2026-06-03', 'm2.md')
+      const d = readDeal(s, DEAL)!
+      expect(isDismissedSuggestion(d.stage_provenance)).toBe(true)
+      expect(d.stage).toBe('')
+      expect(readFileSync(listPath(), 'utf8')).toBe(TORN)
+    })
+  })
+
+  describe('a replayed fingerprint that matches nothing is logged', () => {
+    it('warns once without printing the fingerprint', async () => {
+      await ingest(meeting('discovery'), '2026-06-01', 'm1.md')
+      await dismissStage('discovery')
+      expect(purgeBrain(s, { mode: 'rebuild', preserveCorrections: true }).ok).toBe(true)
+      await ingest(meeting('another-stage'), '2026-06-01', 'm1.md')
+      const warn = vi.spyOn(mainLog, 'warn').mockImplementation(() => {})
+      await replayCorrections(s)
+      const calls = warn.mock.calls.map((c) => String(c[0]))
+      warn.mockRestore()
+      expect(calls.filter((m) => m.includes('matched no value'))).toHaveLength(1)
+      expect(calls.join('\n')).not.toMatch(/fp1:/)
     })
   })
 
