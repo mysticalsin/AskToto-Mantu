@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdtempSync, readFileSync, readdirSync, rmSync, existsSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { meetingAudioBase } from './meeting-audio-root'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMeetingAudioSpool, type MeetingAudioAudit, type SpoolKeyCustody } from './meeting-audio-spool'
 
@@ -25,7 +26,8 @@ const keys: SpoolKeyCustody = {
   }
 }
 
-const tone = (samples: number, seed = 1): Int16Array => Int16Array.from({ length: samples }, (_, i) => Math.round(Math.sin((i + seed) / 7) * 12_000))
+const tone = (samples: number, seed = 1): Int16Array =>
+  Int16Array.from({ length: samples }, (_, i) => Math.round(Math.sin((i + seed) / 7) * 12_000))
 
 let dir: string
 let enabled: boolean
@@ -124,7 +126,7 @@ describe('temporary meeting audio spool', () => {
     expect(manifest).not.toContain('secret-title')
     expect(manifest).not.toContain('owner-a')
     expect(Object.keys(JSON.parse(manifest) as object).sort()).toEqual(
-      ['chunks', 'createdAt', 'file', 'limited', 'owner', 'startedAt', 'state', 'v'].sort()
+      ['chunks', 'createdAt', 'file', 'limited', 'mac', 'owner', 'startedAt', 'state', 'v'].sort()
     )
   })
 
@@ -337,11 +339,86 @@ describe('temporary meeting audio spool', () => {
     await spool.begin(STARTED)
     await spool.append(STARTED, 'you', STARTED, tone(SR))
     await spool.finish(STARTED, 'weekly.md')
-    const manifest = JSON.parse(readFileSync(join(rootOf(), String(STARTED), 'manifest.json'), 'utf8')) as { file: string; owner: string }
+    const manifest = JSON.parse(readFileSync(join(rootOf(), String(STARTED), 'manifest.json'), 'utf8')) as {
+      file: string
+      owner: string
+    }
     const plain = (v: string): string => createHash('sha256').update(v).digest('hex').slice(0, 32)
     expect(manifest.file).not.toBe(plain('weekly.md'))
     expect(manifest.owner).not.toBe(plain('owner-a'))
     await spool.purgeForFile('weekly.md', 'meeting-deleted') // still found by the keyed digest
     expect(folders().filter((f) => /^\d+$/.test(f))).toEqual([])
+  })
+  // SEC-03 item 3: the manifest is authenticated with the per-install secret; a tampered or forged one is rejected.
+  describe('manifest authentication', () => {
+    const manifestPath = (): string => join(rootOf(), String(STARTED), 'manifest.json')
+    async function ready() {
+      const spool = make()
+      await spool.begin(STARTED)
+      await spool.append(STARTED, 'you', STARTED, tone(SR))
+      await spool.finish(STARTED, 'weekly.md')
+      return spool
+    }
+    const tamper: Array<[string, (m: Record<string, unknown>) => Record<string, unknown>]> = [
+      [
+        'a changed creation time (retention stretched)',
+        (m) => ({ ...m, createdAt: (m.createdAt as number) + 3_600_000 })
+      ],
+      ['a changed limited flag', (m) => ({ ...m, limited: true })],
+      ['a changed chunk count', (m) => ({ ...m, chunks: { you: 7, them: 0 } })],
+      ['a missing mac', ({ mac: _mac, ...rest }) => rest]
+    ]
+
+    it('reads an untouched manifest', async () => {
+      const spool = await ready()
+      expect(await spool.info(STARTED)).toEqual({ samples: { you: SR, them: 0 }, limited: false })
+    })
+
+    it.each(tamper)('rejects %s: no info, no audio read', async (_name, change) => {
+      const spool = await ready()
+      const original = JSON.parse(readFileSync(manifestPath(), 'utf8')) as Record<string, unknown>
+      writeFileSync(manifestPath(), JSON.stringify(change(original)))
+      expect(await spool.info(STARTED)).toBeNull()
+      expect(await collect(spool, 'you')).toEqual([])
+    })
+
+    it('removes a tampered spool at the next sweep as unreadable', async () => {
+      const spool = await ready()
+      const original = JSON.parse(readFileSync(manifestPath(), 'utf8')) as { createdAt: number }
+      writeFileSync(manifestPath(), JSON.stringify({ ...original, createdAt: original.createdAt + 1 }))
+      expect(await spool.sweep()).toBe(1)
+      expect(audit).toHaveBeenCalledWith({ phase: 'purged', reason: 'unreadable', files: expect.any(Number) })
+      expect(folders()).toEqual([])
+    })
+
+    it('rejects a manifest copied from another spool', async () => {
+      const spool = await ready()
+      const other = STARTED + 1
+      await spool.begin(other)
+      await spool.append(other, 'you', other, tone(SR))
+      await spool.finish(other, 'other.md')
+      const donor = readFileSync(manifestPath(), 'utf8')
+      writeFileSync(join(rootOf(), String(other), 'manifest.json'), donor)
+      expect(await spool.info(other)).toBeNull()
+    })
+  })
+
+  // SEC-03 item 1: on Windows the spool lives under %LOCALAPPDATA%, never under roaming %APPDATA%.
+  it('writes under the injected Windows local folder and nothing under the roaming userData', async () => {
+    const roaming = join(dir, 'AppData', 'Roaming', 'Metis')
+    const local = join(dir, 'AppData', 'Local')
+    const spool = createMeetingAudioSpool({
+      userDataPath: () => meetingAudioBase(roaming, 'win32', local),
+      enabled: () => true,
+      currentOwnerKey: () => owner,
+      keys,
+      audit,
+      now: () => now
+    })
+    await spool.begin(STARTED)
+    await spool.append(STARTED, 'you', STARTED, tone(SR))
+    await spool.finish(STARTED, 'weekly.md')
+    expect(existsSync(join(local, 'Metis', 'meeting-audio', String(STARTED), 'manifest.json'))).toBe(true)
+    expect(existsSync(roaming)).toBe(false)
   })
 })

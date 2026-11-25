@@ -1,6 +1,6 @@
-import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { lstat, mkdir, readdir, readFile, rmdir, stat, unlink, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import {
   MEETING_AUDIO_BUDGET_BYTES,
   MEETING_AUDIO_MAX_AGE_MS,
@@ -104,6 +104,8 @@ export interface MeetingAudioSpool {
   sweep(options?: { previousProcess?: boolean }): Promise<number>
   /** Meetings whose spool is closed and waiting (launch: the pass is not resumed, the sweep removes them). */
   activeMeetings(): number[]
+  /** The Settings switch (and consent) right now, so a running pass can stop the moment it is revoked. */
+  enabled(): boolean
 }
 
 interface Manifest {
@@ -117,6 +119,8 @@ interface Manifest {
   file?: string
   limited?: boolean
   chunks?: Record<MeetingAudioSpeaker, number>
+  /** HMAC of every field above with the per-install secret: a manifest edited or copied from elsewhere is rejected. */
+  mac: string
 }
 
 interface Session {
@@ -177,7 +181,10 @@ export function createMeetingAudioSpool(deps: MeetingAudioSpoolDeps): MeetingAud
       return randomBytes(32)
     }))
   const digest = async (value: string): Promise<string> =>
-    createHmac('sha256', await getSalt()).update(value).digest('hex').slice(0, 32)
+    createHmac('sha256', await getSalt())
+      .update(value)
+      .digest('hex')
+      .slice(0, 32)
   const ownerDigest = async (): Promise<string> => digest(deps.currentOwnerKey() ?? 'local')
   const audit = (record: MeetingAudioAudit): void => {
     try {
@@ -187,19 +194,44 @@ export function createMeetingAudioSpool(deps: MeetingAudioSpoolDeps): MeetingAud
     }
   }
 
+  // The manifest carries a MAC over all of its fields (same per-install secret, own domain prefix): editing it, dropping
+  // the MAC or copying one spool's manifest into another folder makes it unreadable, and an unreadable spool is swept.
+  const macOf = async (m: Omit<Manifest, 'mac'>): Promise<string> =>
+    createHmac('sha256', await getSalt())
+      .update(
+        'meeting-audio-manifest.v1|' +
+          JSON.stringify([
+            m.v,
+            m.startedAt,
+            m.createdAt,
+            m.owner,
+            m.state,
+            m.file ?? null,
+            m.limited ?? null,
+            m.chunks?.you ?? null,
+            m.chunks?.them ?? null
+          ])
+      )
+      .digest('hex')
+
   async function readManifest(dir: string): Promise<Manifest | null> {
     try {
       const parsed = JSON.parse(await readFile(join(dir, MANIFEST), 'utf8')) as Partial<Manifest>
       if (parsed.v !== 1 || typeof parsed.startedAt !== 'number' || typeof parsed.createdAt !== 'number') return null
       if (typeof parsed.owner !== 'string' || (parsed.state !== 'recording' && parsed.state !== 'ready')) return null
+      if (typeof parsed.mac !== 'string' || String(parsed.startedAt) !== basename(dir)) return null
+      const { mac, ...fields } = parsed as Manifest
+      const expected = Buffer.from(await macOf(fields), 'utf8')
+      const given = Buffer.from(mac, 'utf8')
+      if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null
       return parsed as Manifest
     } catch {
       return null
     }
   }
 
-  const writeManifest = (dir: string, manifest: Manifest): Promise<void> =>
-    writeFile(join(dir, MANIFEST), JSON.stringify(manifest), { mode: 0o600 })
+  const writeManifest = async (dir: string, manifest: Omit<Manifest, 'mac'>): Promise<void> =>
+    writeFile(join(dir, MANIFEST), JSON.stringify({ ...manifest, mac: await macOf(manifest) }), { mode: 0o600 })
 
   /** Removes one spool directory: its regular files, then the directory. Never follows a link, never leaves its root. */
   async function removeDir(name: string): Promise<number> {
@@ -401,7 +433,12 @@ export function createMeetingAudioSpool(deps: MeetingAudioSpoolDeps): MeetingAud
           limited: session.limited,
           chunks: { you: session.seq.you, them: session.seq.them }
         })
-        audit({ phase: 'spooled', chunks: session.seq.you + session.seq.them, bytes: session.bytes, limited: session.limited })
+        audit({
+          phase: 'spooled',
+          chunks: session.seq.you + session.seq.them,
+          bytes: session.bytes,
+          limited: session.limited
+        })
         return info
       } catch {
         await removeDir(String(startedAt))
@@ -421,7 +458,9 @@ export function createMeetingAudioSpool(deps: MeetingAudioSpoolDeps): MeetingAud
         const samples: Record<MeetingAudioSpeaker, number> = { you: 0, them: 0 }
         for (const name of await readdir(dir)) {
           const m = CHUNK_NAME.exec(name)
-          if (m) samples[m[1] as MeetingAudioSpeaker] += Math.max(0, (await stat(join(dir, name))).size - IV_BYTES - TAG_BYTES - 8) / 2
+          if (m)
+            samples[m[1] as MeetingAudioSpeaker] +=
+              Math.max(0, (await stat(join(dir, name))).size - IV_BYTES - TAG_BYTES - 8) / 2
         }
         return { samples, limited: manifest.limited === true }
       } catch {
@@ -532,6 +571,9 @@ export function createMeetingAudioSpool(deps: MeetingAudioSpoolDeps): MeetingAud
       return removed
     },
 
-    activeMeetings: () => [...sessions].filter(([, session]) => now() - session.lastAppendAt <= idleMs).map(([id]) => id)
+    enabled: () => deps.enabled(),
+
+    activeMeetings: () =>
+      [...sessions].filter(([, session]) => now() - session.lastAppendAt <= idleMs).map(([id]) => id)
   }
 }
