@@ -13,10 +13,11 @@ import { z } from 'zod'
 import { VOICE_CHORD_TOKENS, voiceChordMask, type VoiceChordToken } from './voice/chord-tokens'
 
 /**
- * THE release flag for dictation. Flip it to `true` (one line) once the owner's physical checklist passes (the
- * chord in another app, the target field, focus change, secure fields). QA-identity builds are ON regardless.
+ * THE release flag for dictation. ON (owner decision 2026-11-24): dictation ships working. It still needs the OS
+ * microphone permission (and Accessibility on a Mac), which Settings explains when missing. QA-identity builds are ON
+ * regardless.
  */
-export const DICTATION_RELEASE_DEFAULT_ON = false
+export const DICTATION_RELEASE_DEFAULT_ON = true
 
 /** `auto` detects the language per utterance; a language tag pins it (G25). */
 export const DICTATION_LANGUAGE_AUTO = 'auto'

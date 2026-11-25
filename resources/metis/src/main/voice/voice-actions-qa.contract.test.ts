@@ -42,18 +42,18 @@ const rel = (file: string): string =>
     .replace(/\.ts$/, '')
 
 describe('voice actions default: QA on, release Preview (off)', () => {
-  it('a QA identity resolves to on and a release identity resolves to off, with nothing stored', () => {
+  it('a QA identity and a release identity both resolve to on, with nothing stored', () => {
     for (const stored of [undefined, { enabled: null }] as const) {
       expect(resolveVoiceActionsEnabled(stored, { qaIdentity: true })).toBe(true)
-      expect(resolveVoiceActionsEnabled(stored, { qaIdentity: false })).toBe(false)
+      expect(resolveVoiceActionsEnabled(stored, { qaIdentity: false })).toBe(true)
     }
   })
 
-  it('the shipped default setting follows the build (null), and the single release flag is still off', () => {
+  it('the shipped default setting follows the build (null), and the single release flag is on', () => {
     expect(DEFAULT_VOICE_ACTIONS_SETTINGS.enabled).toBeNull()
-    // Flips to true only after the owner's physical checklist passes (voice-actions-settings.ts). Until then a
-    // release build must not listen for the chord, and this fails loudly if someone flips it by accident.
-    expect(VOICE_ACTIONS_RELEASE_DEFAULT_ON).toBe(false)
+    // Hold-to-talk ships working (owner decision 2026-11-24); it still needs the OS permissions, which the
+    // settings page explains when they are missing.
+    expect(VOICE_ACTIONS_RELEASE_DEFAULT_ON).toBe(true)
     expect(resolveVoiceActionsEnabled(undefined, { qaIdentity: false })).toBe(VOICE_ACTIONS_RELEASE_DEFAULT_ON)
   })
 

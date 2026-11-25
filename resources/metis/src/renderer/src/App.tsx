@@ -4141,7 +4141,6 @@ export function App(): JSX.Element {
       <OverlayToasts
         minimized={minimized}
         updateReady={updateReady}
-        onRestartForUpdate={() => void window.toto.installUpdate()}
         onDismissUpdate={() => setUpdateReady({ open: false })}
         newMeetingToast={newMeetingToast}
         onDismissNewMeeting={() => setNewMeetingToast(false)}

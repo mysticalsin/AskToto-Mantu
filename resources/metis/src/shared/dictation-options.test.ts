@@ -37,15 +37,15 @@ describe('dictation settings (G22)', () => {
     expect(parsed.dictation.enabled).toBeNull()
   })
 
-  it('is a Preview feature: OFF in release builds, ON in QA builds, an explicit choice always wins', () => {
-    expect(DICTATION_RELEASE_DEFAULT_ON).toBe(false)
+  it('is ON in release and QA builds by default, an explicit choice always wins', () => {
+    expect(DICTATION_RELEASE_DEFAULT_ON).toBe(true)
     const fresh = DEFAULT_VOICE_ACTIONS_SETTINGS.dictation
-    expect(resolveDictationEnabled(fresh, { qaIdentity: false })).toBe(false)
+    expect(resolveDictationEnabled(fresh, { qaIdentity: false })).toBe(true)
     expect(resolveDictationEnabled(fresh, { qaIdentity: true })).toBe(true)
     expect(resolveDictationEnabled({ ...fresh, enabled: true }, { qaIdentity: false })).toBe(true)
     expect(resolveDictationEnabled({ ...fresh, enabled: false }, { qaIdentity: true })).toBe(false)
-    expect(resolveDictationEnabled(fresh, { qaIdentity: false, releaseDefaultOn: true })).toBe(true)
-    expect(resolveDictationEnabled(undefined, { qaIdentity: false })).toBe(false)
+    expect(resolveDictationEnabled(fresh, { qaIdentity: false, releaseDefaultOn: false })).toBe(false)
+    expect(resolveDictationEnabled(undefined, { qaIdentity: false })).toBe(true)
   })
 
   it('dictation is independent of the voice actions switch', () => {

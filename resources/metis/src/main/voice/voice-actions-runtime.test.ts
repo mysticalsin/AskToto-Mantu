@@ -147,7 +147,7 @@ function setup(
   return { runtime, deps, state, authority, activation, sent, emit, wiring, chord: chordFake }
 }
 
-describe('effective enabled: ON in QA builds, OFF in release builds until the flag flips', () => {
+describe('effective enabled: ON in QA and release builds, an explicit choice wins', () => {
   it('a QA build with a fresh profile is enabled and the watcher is told to reconcile', () => {
     const h = setup({ qaIdentity: true })
     h.runtime.start()
@@ -156,11 +156,12 @@ describe('effective enabled: ON in QA builds, OFF in release builds until the fl
     expect(h.runtime.snapshot()).toMatchObject({ enabled: true, shortcut: 'running', state: 'idle' })
   })
 
-  it('a release build with a fresh profile stays off: the watcher is told it is disabled', () => {
-    const h = setup({ qaIdentity: false })
-    h.runtime.start()
-    expect(h.wiring().enabled()).toBe(false)
-    expect(h.runtime.snapshot()).toMatchObject({ state: 'off', enabled: false, shortcut: 'stopped' })
+  it('a release build with a fresh profile is on, and an explicit off in a release build disables the watcher', () => {
+    expect(setup({ qaIdentity: false }).wiring().enabled()).toBe(true)
+    const off = setup({ qaIdentity: false, stored: { enabled: false } })
+    off.runtime.start()
+    expect(off.wiring().enabled()).toBe(false)
+    expect(off.runtime.snapshot()).toMatchObject({ state: 'off', enabled: false, shortcut: 'stopped' })
   })
 
   it('an explicit ON in a release build (the Preview toggle) enables it, and an explicit OFF in QA disables it', () => {

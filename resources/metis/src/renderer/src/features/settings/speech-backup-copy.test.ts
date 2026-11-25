@@ -3,6 +3,7 @@ import type { SpeechBackupSnapshot } from '@shared/speech-pack'
 import {
   BACKUP_CONTROL_LABEL,
   backupControls,
+  appleSpeechOption,
   backupMessage,
   parakeetOptionLabel,
   runBackupControl
@@ -123,5 +124,17 @@ describe('engine selector label', () => {
     expect(parakeetOptionLabel(true, undefined)).toBe('Parakeet · on-device backup (not ready yet)')
     expect(parakeetOptionLabel(true, backup('ready'))).toBe('Parakeet · European languages')
     expect(parakeetOptionLabel(false, undefined)).toBe('Parakeet · European languages')
+  })
+})
+
+describe('appleSpeechOption', () => {
+  it('is selectable on a Mac', () => {
+    expect(appleSpeechOption(false)).toEqual({ label: 'Apple Speech · on-device', disabled: false })
+  })
+
+  it('is disabled on Windows and says why in one short sentence', () => {
+    const option = appleSpeechOption(true)
+    expect(option.disabled).toBe(true)
+    expect(option.label).toBe('Apple Speech · only on a Mac')
   })
 })

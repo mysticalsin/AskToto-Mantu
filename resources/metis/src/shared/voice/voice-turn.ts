@@ -143,7 +143,7 @@ export function commandMicReasonToVoice(reason: string | undefined): VoiceReason
   return (VOICE_REASONS as readonly string[]).includes(reason) ? (reason as VoiceReason) : null
 }
 
-export const VoiceShortcutSchema = z.enum(['running', 'stopped', 'unavailable'])
+export const VoiceShortcutSchema = z.enum(['running', 'paused', 'stopped', 'unavailable'])
 export type VoiceShortcut = z.infer<typeof VoiceShortcutSchema>
 
 /** What the renderer may know. `enabled` is the effective value (QA, release default and managed policy applied). */

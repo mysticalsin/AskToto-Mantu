@@ -25,6 +25,7 @@ import type { ChordWatcherEvent } from '../../voice/chord-watcher'
 import { createVoiceChordWiring, type VoiceChordWiring } from '../../voice/chord-wiring'
 import { createMacDictationPorts } from './dictation-insert-mac'
 import { createWinDictationPorts } from './dictation-insert-win'
+import { stopWinAxHelper, warmWinAxHelper } from '../../win-ax-helper'
 import { currentDictationMemory } from './dictation-memory-registry'
 import type { DictationMemory, DictationMemorySink } from './dictation-memory'
 import { UNSUPPORTED_DICTATION_PORTS, type DictationHostPorts } from './dictation-ports'
@@ -130,6 +131,11 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
     const win = deps.window()
     return Boolean(win && !win.isDestroyed() && win.isVisible())
   }
+  // The persistent Windows insertion helper (win-ax-server.ts) lives and dies with the dictation watcher.
+  const ownsWinInsertHelper = platform === 'win32' && deps.ports === undefined
+  const warmInsertHelper = (): void => {
+    if (ownsWinInsertHelper && effectiveEnabled()) warmWinAxHelper()
+  }
   const chord =
     deps.chord ??
     createVoiceChordWiring({
@@ -217,11 +223,13 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
     start() {
       chord.start()
       session.refresh()
+      warmInsertHelper()
     },
     refresh() {
       // The watcher reads the same effective setting, so refresh starts, re-aims or stops its helper.
       session.refresh()
       chord.refresh()
+      warmInsertHelper()
     },
     onSignedIn: () => chord.onSignedIn(),
     onHardStop(reason) {
@@ -254,6 +262,7 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
     dispose() {
       chord.stop()
       session.dispose()
+      if (ownsWinInsertHelper) stopWinAxHelper()
     }
   }
 }
