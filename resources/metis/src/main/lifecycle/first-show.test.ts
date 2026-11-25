@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  FIRST_SHOW_FALLBACK_MS,
   isBootFirstShowDeferred,
   navigateWindow,
   scheduleCurrentFirstShow,
@@ -15,13 +16,18 @@ function fakeWindow(opts: { destroyed?: boolean } = {}): EventEmitter & FirstSho
   return win
 }
 
-const flush = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
+// F11: a window is shown on 'ready-to-show', or after this fallback, never in the constructing task or the next one.
+beforeEach(() => vi.useFakeTimers())
+afterEach(() => vi.useRealTimers())
+const flush = async (): Promise<void> => void (await vi.advanceTimersByTimeAsync(FIRST_SHOW_FALLBACK_MS + 1))
 
 describe('scheduleFirstShow (M2-0031)', () => {
-  it('never shows in the constructing task, and shows in the next task without any renderer event', async () => {
+  it('never shows in the constructing task or the next, and shows after the fallback without any renderer event', async () => {
     const win = fakeWindow()
     const show = vi.fn()
     scheduleFirstShow(win, show)
+    expect(show).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(0)
     expect(show).not.toHaveBeenCalled()
     await flush()
     expect(show).toHaveBeenCalledTimes(1)
@@ -39,7 +45,7 @@ describe('scheduleFirstShow (M2-0031)', () => {
     expect(win.listenerCount('ready-to-show')).toBe(0)
   })
 
-  it('releases its ready-to-show listener after the next-task show', async () => {
+  it('releases its ready-to-show listener after the fallback show', async () => {
     const win = fakeWindow()
     scheduleFirstShow(win, vi.fn())
     await flush()
@@ -71,7 +77,7 @@ describe('boot first-show deferral (M2-0031)', () => {
     expect(isBootFirstShowDeferred()).toBe(false)
   })
 
-  it('shows the window in the next task while it is still the current window', async () => {
+  it('shows the window after the fallback while it is still the current window', async () => {
     const win = fakeWindow()
     const show = vi.fn()
     scheduleCurrentFirstShow(win, () => win, show)
@@ -85,9 +91,13 @@ describe('boot first-show deferral (M2-0031)', () => {
     const show = vi.fn()
     scheduleCurrentFirstShow(replaced, () => fakeWindow(), show)
     const headless = fakeWindow()
-    scheduleCurrentFirstShow(headless, () => headless, () => {
-      throw new Error('headless')
-    })
+    scheduleCurrentFirstShow(
+      headless,
+      () => headless,
+      () => {
+        throw new Error('headless')
+      }
+    )
     await flush()
     expect(show).not.toHaveBeenCalled()
   })
@@ -97,8 +107,18 @@ describe('navigateWindow (M2-0516)', () => {
   it('navigates the boot window in its own task: after the constructing task, before a first show scheduled after it', async () => {
     const win = fakeWindow()
     const order: string[] = []
-    navigateWindow(true, win, () => win, (navigated) => order.push(navigated === win ? 'navigate' : 'wrong window'), () => order.push('fail'))
-    scheduleCurrentFirstShow(win, () => win, () => order.push('show'))
+    navigateWindow(
+      true,
+      win,
+      () => win,
+      (navigated) => order.push(navigated === win ? 'navigate' : 'wrong window'),
+      () => order.push('fail')
+    )
+    scheduleCurrentFirstShow(
+      win,
+      () => win,
+      () => order.push('show')
+    )
     expect(order).toEqual([])
     await flush()
     expect(order).toEqual(['navigate', 'show'])
@@ -110,9 +130,15 @@ describe('navigateWindow (M2-0516)', () => {
     navigateWindow(false, win, () => null, navigate, vi.fn())
     expect(navigate).toHaveBeenCalledExactlyOnceWith(win)
     expect(() =>
-      navigateWindow(false, win, () => win, () => {
-        throw new Error('no url')
-      }, vi.fn())
+      navigateWindow(
+        false,
+        win,
+        () => win,
+        () => {
+          throw new Error('no url')
+        },
+        vi.fn()
+      )
     ).toThrow('no url')
   })
 
@@ -131,9 +157,15 @@ describe('navigateWindow (M2-0516)', () => {
     const win = fakeWindow()
     const error = new Error('load refused')
     const fail = vi.fn()
-    navigateWindow(true, win, () => win, () => {
-      throw error
-    }, fail)
+    navigateWindow(
+      true,
+      win,
+      () => win,
+      () => {
+        throw error
+      },
+      fail
+    )
     await flush()
     expect(fail).toHaveBeenCalledExactlyOnceWith(error)
   })
