@@ -193,11 +193,11 @@ const PROBLEM_STORY: string[] = [
 
 // 'license' is deliberately NOT in GUIDED_SCENES. It only appears after personalize when
 // settings.licenseGateEnabled is true. Dots track the guided acts Example walks:
-// problem → reveal → appearance → setup → personalize. See onboarding-flow.ts.
+// problem, reveal, coach, appearance, setup, personalize, interview. See onboarding-flow.ts.
 type Scene = OnboardingScene
 
 // Hero and Ready are the bookends. Dots track the guided acts in between.
-const GUIDED_SCENES: Scene[] = ['problem', 'reveal', 'appearance', 'setup', 'personalize', 'interview']
+const GUIDED_SCENES: Scene[] = ['problem', 'reveal', 'coach', 'appearance', 'setup', 'personalize', 'interview']
 
 // Lives in its own reserved-height row above the scene content (see the render below) rather than an
 // absolute overlay — an overlay collided with scene headings that sit close to the top on taller scenes

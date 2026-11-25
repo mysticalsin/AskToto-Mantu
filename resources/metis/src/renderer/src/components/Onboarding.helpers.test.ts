@@ -541,7 +541,7 @@ describe('MQA-201 — scene 4 never fakes a check', () => {
     expect(src).toMatch(/scene === 'problem'/)
     expect(src).toMatch(/You're in the meeting\./)
     expect(src).toMatch(
-      /GUIDED_SCENES: Scene\[\] = \['problem', 'reveal', 'appearance', 'setup', 'personalize', 'interview'\]/
+      /GUIDED_SCENES: Scene\[\] = \['problem', 'reveal', 'coach', 'appearance', 'setup', 'personalize', 'interview'\]/
     )
   })
 
