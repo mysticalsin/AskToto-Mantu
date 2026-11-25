@@ -55,7 +55,37 @@ describe('purgeUnvalidated', () => {
   })
 })
 
+describe('purge safety with accounts MSAL could not key', () => {
+  it('never calls removeAccount for an account with no homeAccountId (MSAL would match the whole cache)', async () => {
+    const { pca, removed } = cache([])
+    const d = deps(true)
+    await purgeUnvalidated(pca, { username: 'x' } as AccountInfo, d)
+    expect(removed).toEqual([])
+    expect(d.wipeCache).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('removeOtherAccounts (after the newer sign-in validated)', () => {
+  it('keeps a kept account that has no homeAccountId, matched by username in any case', async () => {
+    const stale = acct('stale')
+    const me = { username: 'Me@Example.com' } as AccountInfo
+    const { pca, removed } = cache([stale, { ...me, username: 'me@example.com', homeAccountId: 'h-me' } as AccountInfo])
+    await removeOtherAccounts(pca, me)
+    expect(removed).toEqual(['stale'])
+  })
+  it('keeps every tenant profile of the kept user (they share one homeAccountId)', async () => {
+    const home = { homeAccountId: 'oid.home' }
+    const a = { username: 'me@home.test', tenantId: 't1', ...home } as AccountInfo
+    const b = { username: 'me@guest.test', tenantId: 't2', ...home } as AccountInfo
+    const { pca, removed } = cache([a, b, acct('stale')])
+    await removeOtherAccounts(pca, a)
+    expect(removed).toEqual(['stale'])
+  })
+  it('never removes a cached account that has no homeAccountId', async () => {
+    const { pca, removed } = cache([{ username: 'odd@example.com' } as AccountInfo, acct('me')])
+    await removeOtherAccounts(pca, acct('me'))
+    expect(removed).toEqual([])
+  })
   it('purges a stale account an earlier attempt left, and keeps the validated one', async () => {
     const { pca, removed } = cache([acct('stale'), acct('me'), acct('other')])
     await removeOtherAccounts(pca, acct('me'))

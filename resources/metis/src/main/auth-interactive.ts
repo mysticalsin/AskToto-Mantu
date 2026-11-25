@@ -82,7 +82,10 @@ export async function interactiveSignIn(
       page: (ok) => page(ok ? 'Signed in — you can close this window.' : 'Sign-in failed.')
     })
     const { redirectUri } = loopback
-    if (ended) throw ended
+    if (ended) {
+      closeServer()
+      throw ended
+    }
     const url = await pca.getAuthCodeUrl({
       scopes,
       redirectUri,
