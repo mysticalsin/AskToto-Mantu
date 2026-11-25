@@ -986,7 +986,11 @@ describe('speech auth lease (auth module authority)', () => {
       idTokenClaims: { tid: TENANT_GUID }
     } as Awaited<ReturnType<typeof msal.PublicClientApplication.prototype.acquireTokenByCode>>)
     const browser = vi.spyOn(shell, 'openExternal').mockImplementation(async () => {
-      const response = await fetch(`${callbackUrl}/?code=auth-code&state=${state}`)
+      const response = await fetch(`${callbackUrl}/`, {
+        method: 'POST', // MSAL's loopback (the Novance Desktop flow) takes Entra's form_post to "/"
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: `code=auth-code&state=${state}`
+      })
       await response.text()
       expect(response.status).toBe(200)
     })
@@ -1082,7 +1086,7 @@ describe('speech auth lease (auth module authority)', () => {
       .mockImplementation(async (options) => {
         callbackUrl = options.redirectUri || ''
         state = options.state || ''
-        return 'https://login.example.test/authorize'
+        return `https://login.example.test/authorize?redirect_uri=${encodeURIComponent(callbackUrl)}`
       })
     vi.spyOn(msal.PublicClientApplication.prototype, 'acquireTokenByCode').mockResolvedValue({
       account: { username: 'user@example.com', name: 'Fixture' },
@@ -1105,12 +1109,17 @@ describe('speech auth lease (auth module authority)', () => {
         configured: true,
         error: 'Sign-in was cancelled.'
       })
-      expect([...ownedServers].every((server) => !server.listening)).toBe(true)
+      // MSAL owns its loopback and has no abort: the cancel releases it with an OAuth error, and MSAL closes it.
+      await vi.waitFor(() => expect([...ownedServers].every((server) => !server.listening)).toBe(true))
       expect(auth.signInBackoffRemainingMs()).toBe(0)
       expect(audit.mock.calls.filter(([event]) => event === 'auth.signin_failed')).toEqual([])
-      // Start over: the next attempt reaches the browser and finishes.
+      // Start over: the next attempt reaches the browser and finishes (MSAL takes the code by form_post).
       browser.mockImplementation(async () => {
-        const response = await fetch(`${callbackUrl}/?code=auth-code&state=${state}`)
+        const response = await fetch(`${callbackUrl}/`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: `code=auth-code&state=${state}`
+        })
         await response.text()
       })
       expect(await auth.signIn()).toMatchObject({ ok: true, configured: true, email: 'user@example.com' })
@@ -1188,7 +1197,11 @@ describe('speech auth lease (auth module authority)', () => {
     })
     const { shell } = await import('electron')
     vi.spyOn(shell, 'openExternal').mockImplementation(async () => {
-      const response = await fetch(`${callbackUrl}/?code=auth-code&state=${state}`)
+      const response = await fetch(`${callbackUrl}/`, {
+        method: 'POST', // MSAL's loopback (the Novance Desktop flow) takes Entra's form_post to "/"
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: `code=auth-code&state=${state}`
+      })
       expect(response.status).toBe(200)
     })
 
@@ -1319,7 +1332,11 @@ describe('speech auth lease (auth module authority)', () => {
       } as Awaited<ReturnType<typeof msal.PublicClientApplication.prototype.acquireTokenByCode>>)
       const { shell } = await import('electron')
       vi.spyOn(shell, 'openExternal').mockImplementation(async () => {
-        const response = await fetch(`${callbackUrl}/?code=auth-code&state=${state}`)
+        const response = await fetch(`${callbackUrl}/`, {
+        method: 'POST', // MSAL's loopback (the Novance Desktop flow) takes Entra's form_post to "/"
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: `code=auth-code&state=${state}`
+      })
         await response.text()
       })
       return msal

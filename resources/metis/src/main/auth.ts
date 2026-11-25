@@ -1,7 +1,5 @@
 import { app, shell, safeStorage } from 'electron'
-import { createServer } from 'node:http'
 import { readFileSync, writeFileSync, existsSync, renameSync, rmSync } from 'node:fs'
-import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 import type { ICachePlugin, PublicClientApplication, TokenCacheContext } from '@azure/msal-node'
 import type { AuthStatus, SignInResult } from '@shared/ipc'
@@ -27,7 +25,8 @@ import {
   tenantMatches,
   type AuthSession
 } from './auth-session-policy'
-import { SignInCancelled, armSignInCancel, beginSignIn, endSignIn, signInInFlight } from './auth-sign-in-attempt'
+import { SignInCancelled, beginSignIn, endSignIn, signInInFlight } from './auth-sign-in-attempt'
+import { interactiveSignIn } from './auth-interactive'
 import { createSessionTenantResolver } from './auth-session-tenant'
 import { readSpeechAuthBoundary as readVerifiedSpeechAuthBoundary } from './auth-speech-boundary'
 import { isAdminManagedEnforced } from './auth-admin-policy'
@@ -718,87 +717,23 @@ export async function signIn(): Promise<SignInResult> {
   beginSignIn()
   try {
     // PCA is wired to the encrypted on-disk token cache (makePca) so the Graph token survives for later
-    // calendar reads. (CryptoProvider comes through the lazy msal() accessor — see makePca.)
+    // calendar reads.
     const pca = await makePca(cfg)
-    const crypto = new (msal().CryptoProvider)()
-    const { verifier, challenge } = await crypto.generatePkceCodes()
-    // CSRF nonce echoed back on the loopback redirect; any request that doesn't carry it is ignored.
-    const state = randomBytes(16).toString('hex')
-
-    const captured = await new Promise<{ code: string; redirectUri: string }>((resolve, reject) => {
-      let redirectUri = ''
-      const server = createServer((req, res) => {
-        const url = new URL(req.url || '/', 'http://localhost')
-        const c = url.searchParams.get('code')
-        const err = url.searchParams.get('error_description') || url.searchParams.get('error')
-        // Ignore stray hits (favicon, port probes) — keep listening for the real OAuth redirect.
-        if (!c && !err) {
-          res.writeHead(204)
-          res.end()
-          return
-        }
-        // CSRF check: the redirect MUST echo our state nonce. Reject anything else, keep waiting.
-        if (url.searchParams.get('state') !== state) {
-          auditLog('auth.state_mismatch', {})
-          res.writeHead(400, { 'Content-Type': 'text/plain' })
-          res.end('Invalid state.')
-          return
-        }
-        res.writeHead(200, { 'Content-Type': 'text/html' })
-        res.end(
-          `<html><body style="font-family:system-ui;background:#1a0033;color:#fff;display:grid;place-items:center;height:100vh;margin:0"><div style="text-align:center"><h2>Métis</h2><p>${c ? 'Signed in — you can close this window.' : 'Sign-in failed.'}</p></div></body></html>`
-        )
-        clearTimeout(timer)
-        server.close()
-        if (c) resolve({ code: c, redirectUri })
-        else reject(new Error(err || 'No authorization code returned.'))
-      })
-      server.on('error', reject)
-      // One exit for every early end: timeout, failed browser open, or the wall's cancel.
-      const settle = (error: Error): void => {
-        clearTimeout(timer)
-        server.close()
-        reject(error)
-      }
-      const timer = setTimeout(() => settle(new Error('Sign-in timed out.')), 300000)
-      if (!armSignInCancel(() => settle(new SignInCancelled()))) return
-      server.listen(0, '127.0.0.1', async () => {
-        const addr = server.address()
-        const port = typeof addr === 'object' && addr ? addr.port : 0
-        // Match the literal bind address (127.0.0.1), NOT `localhost`: on Windows `localhost` resolves to
-        // ::1 first, and the browser's callback to an IPv6 address the server never listens on can stall
-        // or drop the OAuth code. Entra's loopback handling accepts http://127.0.0.1 on any port for the
-        // "Mobile and desktop applications" platform exactly like http://localhost.
-        redirectUri = `http://127.0.0.1:${port}`
-        try {
-          const authUrl = await pca.getAuthCodeUrl({
-            scopes: SIGN_IN_SCOPES,
-            redirectUri,
-            codeChallenge: challenge,
-            codeChallengeMethod: 'S256',
-            prompt: 'select_account',
-            state
-          })
-          await shell.openExternal(authUrl)
-        } catch (e) {
-          settle(e instanceof Error ? e : new Error(String(e)))
-        }
-      })
-    })
-
-    const result = await pca.acquireTokenByCode({
-      code: captured.code,
-      scopes: SIGN_IN_SCOPES,
-      redirectUri: captured.redirectUri,
-      codeVerifier: verifier
-    })
+    // The browser flow, as in Novance Desktop: auth-interactive.ts (timeout and the wall's Cancel included).
+    const result = await interactiveSignIn(
+      pca,
+      SIGN_IN_SCOPES,
+      (url) => shell.openExternal(url),
+      undefined,
+      (username) => !!session && username.toLowerCase() === session.email.toLowerCase()
+    )
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const claims = (result.idTokenClaims || {}) as any
     const email = (result.account?.username || claims.preferred_username || claims.email || '').toLowerCase()
     const tid = claims.tid || ''
 
-    // acquireTokenByCode already persisted this account's Graph tokens to the encrypted cache. If we then
+    // The interactive sign-in already persisted this account's Graph tokens to the encrypted cache. If we then
     // REJECT the account (wrong tenant/domain), purge it so a disallowed account's tokens never linger.
     const purgeRejected = async (): Promise<void> => {
       try {
