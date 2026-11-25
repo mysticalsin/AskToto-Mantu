@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => {
     policyChanged: vi.fn(),
     selectionChanged: vi.fn(),
     captureActivityChanged: vi.fn(),
+    hasEngine: vi.fn(() => false),
+    subscribe: vi.fn((_listener: (progress: unknown) => void) => () => {}),
     shutdown: vi.fn(async () => {})
   }
   const unregister = vi.fn()
@@ -344,6 +346,35 @@ describe('speech-pack desktop lifecycle', () => {
     await vi.advanceTimersByTimeAsync(2000)
     expect(mocks.service.policyChanged).toHaveBeenCalledTimes(2)
     expect(mocks.unregister).toHaveBeenCalledOnce()
+  })
+
+  it('does not poll while no speech engine exists and nothing is installing', async () => {
+    vi.useFakeTimers()
+    mocks.service.hasEngine.mockReturnValue(false)
+    const desktop = startSpeechPackDesktop(options())
+    expect(mocks.service.policyChanged).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(mocks.service.policyChanged).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
+    await desktop.shutdown()
+  })
+
+  it('starts polling again when the service reports transfer progress, and stops when it is over', async () => {
+    vi.useFakeTimers()
+    mocks.service.hasEngine.mockReturnValue(false)
+    const desktop = startSpeechPackDesktop(options())
+    const onProgress = mocks.service.subscribe.mock.calls[0][0]
+
+    mocks.service.hasEngine.mockReturnValue(true)
+    onProgress({})
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(mocks.service.policyChanged).toHaveBeenCalledTimes(2)
+
+    mocks.service.hasEngine.mockReturnValue(false)
+    await vi.advanceTimersByTimeAsync(1000)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(mocks.service.policyChanged).toHaveBeenCalledTimes(3)
+    await desktop.shutdown()
   })
 
   it('keeps transfers disallowed when the policy reader throws', async () => {
