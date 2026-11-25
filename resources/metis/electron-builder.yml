@@ -116,7 +116,8 @@ extraResources:
     to: tray
   - from: resources/graphify_runner.py
     to: graphify_runner.py
-  # G24: Windows dictation helper script (UI Automation + SendInput), run by powershell.exe -File. Harmless on macOS.
+  # G24: Windows dictation helper script (UI Automation + SendInput) and the hold-to-talk key helper (metis-keywatch.ps1),
+  # both run by powershell.exe -File. Harmless on macOS.
   - from: resources/win-ax
     to: win-ax
   - from: THIRD_PARTY_NOTICES.md

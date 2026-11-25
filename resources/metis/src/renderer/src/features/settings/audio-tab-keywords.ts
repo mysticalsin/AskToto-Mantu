@@ -31,6 +31,9 @@ export const AUDIO_TAB_KEYWORDS: string[] = [
   'wake word',
   'double press',
   'dictation',
+  'dictate',
+  'voice typing',
+  'test dictation',
   // Spoken replies (G27)
   'spoken replies',
   'read answers aloud',

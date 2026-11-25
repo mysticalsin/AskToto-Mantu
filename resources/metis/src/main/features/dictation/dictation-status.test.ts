@@ -32,14 +32,16 @@ describe('dictation status copy (G30)', () => {
       state: 'failed',
       turnId: 'turn-secret',
       reason: 'secure_field',
-      enabled: true
+      enabled: true,
+      shortcut: 'running'
     }
     const status = toDictationStatus(snapshot)
     expect(status).toEqual({
       revision: 7,
       state: 'failed',
       message: DICTATION_REASON_COPY.secure_field,
-      enabled: true
+      enabled: true,
+      shortcut: 'running'
     })
     expect(JSON.stringify(status)).not.toContain('turn-secret')
     expect(DictationStatusSchema.safeParse(status).success).toBe(true)
@@ -47,13 +49,14 @@ describe('dictation status copy (G30)', () => {
 
   it('has no message without a reason', () => {
     expect(
-      toDictationStatus({ revision: 1, state: 'idle', turnId: null, reason: null, enabled: true }).message
+      toDictationStatus({ revision: 1, state: 'idle', turnId: null, reason: null, enabled: true, shortcut: 'running' })
+        .message
     ).toBeNull()
   })
 })
 
 describe('DictationStatusSchema', () => {
-  const ok = { revision: 1, state: 'listening', message: null, enabled: true }
+  const ok = { revision: 1, state: 'listening', message: null, enabled: true, shortcut: 'running' }
   it('accepts a valid status', () => {
     expect(DictationStatusSchema.safeParse(ok).success).toBe(true)
   })
@@ -65,5 +68,12 @@ describe('DictationStatusSchema', () => {
     expect(DictationStatusSchema.safeParse({ ...ok, state: 'recording' }).success).toBe(false)
     expect(DictationStatusSchema.safeParse({ ...ok, message: 'x'.repeat(121) }).success).toBe(false)
     expect(DictationStatusSchema.safeParse({ revision: 1, state: 'idle', enabled: true }).success).toBe(false)
+  })
+  it('carries whether the key can act, and refuses a state it does not know', () => {
+    for (const shortcut of ['off', 'running', 'paused', 'unavailable', 'stopped']) {
+      expect(DictationStatusSchema.safeParse({ ...ok, shortcut }).success, shortcut).toBe(true)
+    }
+    expect(DictationStatusSchema.safeParse({ ...ok, shortcut: 'broken' }).success).toBe(false)
+    expect(DictationStatusSchema.safeParse({ revision: 1, state: 'idle', message: null, enabled: true }).success).toBe(false)
   })
 })

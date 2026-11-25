@@ -36,6 +36,15 @@ export const DICTATION_CHORD_DEFAULTS: { mac: VoiceChordToken[]; win: VoiceChord
   win: ['leftControl', 'leftAlt']
 }
 
+/**
+ * How the words reach the field. `auto` (default): typed straight into it; on macOS, when the app refuses a direct write,
+ * a paste is the fallback and the clipboard is put back only if nothing else changed it. `type`: never paste, never touch
+ * the clipboard; a field that refuses a direct write keeps the words for the person instead. Windows always types
+ * (SendInput, no clipboard), so the choice only changes macOS.
+ */
+export const DICTATION_INSERT_MODES = ['auto', 'type'] as const
+export type DictationInsertMode = (typeof DICTATION_INSERT_MODES)[number]
+
 export const DictationSettingsSchema = z.object({
   /** `null` follows the build default (QA on, release per DICTATION_RELEASE_DEFAULT_ON). */
   enabled: z.boolean().nullable().default(null),
@@ -49,7 +58,9 @@ export const DictationSettingsSchema = z.object({
   /** Hands-free dictation by a quick double press of the chord (the Clicky gesture). On by default. */
   handsFreeLatch: z.boolean().default(true),
   /** `auto` detects per utterance; a language tag (`en`, `fr`, `zh-TW`, ...) pins it and wins over detection (G25). */
-  language: z.string().regex(DICTATION_LANGUAGE_PATTERN).default(DICTATION_LANGUAGE_AUTO)
+  language: z.string().regex(DICTATION_LANGUAGE_PATTERN).default(DICTATION_LANGUAGE_AUTO),
+  /** See DICTATION_INSERT_MODES. */
+  insertMode: z.enum(DICTATION_INSERT_MODES).default('auto')
 })
 export type DictationSettings = z.infer<typeof DictationSettingsSchema>
 
@@ -57,7 +68,8 @@ export const DEFAULT_DICTATION_SETTINGS: DictationSettings = {
   enabled: null,
   chord: { mac: [...DICTATION_CHORD_DEFAULTS.mac], win: [...DICTATION_CHORD_DEFAULTS.win] },
   handsFreeLatch: true,
-  language: DICTATION_LANGUAGE_AUTO
+  language: DICTATION_LANGUAGE_AUTO,
+  insertMode: 'auto'
 }
 
 /** Whether dictation is on for this build and profile. Pure: the caller names the build. */
@@ -88,4 +100,9 @@ export function resolveDictationChordMask(
 /** The double-press latch for dictation (hands-free). */
 export function resolveDictationLatch(stored: Pick<DictationSettings, 'handsFreeLatch'> | undefined): boolean {
   return stored?.handsFreeLatch ?? DEFAULT_DICTATION_SETTINGS.handsFreeLatch
+}
+
+/** Whether a paste may stand in when the field refuses a direct write (macOS). Only `type` forbids it. */
+export function resolveDictationAllowPaste(stored: Pick<DictationSettings, 'insertMode'> | undefined): boolean {
+  return (stored?.insertMode ?? DEFAULT_DICTATION_SETTINGS.insertMode) !== 'type'
 }

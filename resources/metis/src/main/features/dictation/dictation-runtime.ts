@@ -11,7 +11,12 @@
 import { randomUUID } from 'node:crypto'
 import type { CommandMicAvailabilityResult, CommandSpeechResult } from '@shared/command-speech'
 import type { InputSessionLease, InputSessionStopReason } from '@shared/input-session'
-import { resolveDictationChordMask, resolveDictationEnabled, resolveDictationLatch } from '@shared/dictation-options'
+import {
+  resolveDictationAllowPaste,
+  resolveDictationChordMask,
+  resolveDictationEnabled,
+  resolveDictationLatch
+} from '@shared/dictation-options'
 import type { VoiceActionsSettings } from '@shared/voice-actions-settings'
 import { VOICE_ACTIONS_IPC, type VoiceReport } from '@shared/voice/voice-turn'
 import type { InputSessionAuthority } from '../../input-session-authority'
@@ -23,7 +28,7 @@ import { createWinDictationPorts } from './dictation-insert-win'
 import { currentDictationMemory } from './dictation-memory-registry'
 import type { DictationMemory, DictationMemorySink } from './dictation-memory'
 import { UNSUPPORTED_DICTATION_PORTS, type DictationHostPorts } from './dictation-ports'
-import { DICTATION_STATUS_IPC, type DictationStatus } from '@shared/dictation-status'
+import { DICTATION_STATUS_IPC, type DictationShortcut, type DictationStatus } from '@shared/dictation-status'
 import { toDictationStatus } from './dictation-status'
 import { DictationSession, type DictationAuditPhase, type DictationSnapshot } from './dictation-session'
 
@@ -58,12 +63,17 @@ export interface DictationRuntimeDeps {
   /** The dictation chord's watcher. Defaults to the real one; tests may replace it. */
   chord?: VoiceChordWiring
   /**
-   * The OS ports. Absent: macOS binds the focused field through the helper's Accessibility commands (G23), every
-   * other platform is refused before the microphone opens until G24.
+   * The OS ports. Absent: macOS binds the focused field through the helper's Accessibility commands (G23), Windows
+   * through UI Automation (G24), every other platform is refused before the microphone opens.
    */
   ports?: DictationHostPorts
   /** A dictation turn begins before capture opens, so playback can stop at the boundary. */
   onBegin?(): void
+  /**
+   * A fixed-copy failure sentence for a moment when Metis has no visible window to show it in (hidden to the tray, minimized).
+   * Without it a refusal there would be silent. Never speech, never field text.
+   */
+  notify?(message: string): void
   /**
    * The encrypted segment journal and dictionary (G26). Resolved on every use, because the owner-session wiring that
    * builds it runs after this runtime exists. Defaults to the process's installed memory; null journals nothing.
@@ -116,6 +126,10 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
       /* the renderer may be gone; the turn's own watchdog ends it */
     }
   }
+  const windowVisible = (): boolean => {
+    const win = deps.window()
+    return Boolean(win && !win.isDestroyed() && win.isVisible())
+  }
   const chord =
     deps.chord ??
     createVoiceChordWiring({
@@ -128,6 +142,7 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
       chordMask,
       latchEnabled: () => resolveDictationLatch(dictation()),
       onChordEvent: (event: ChordWatcherEvent) => session.onChordEvent(event),
+      onStatus: () => session.onShortcutChange(),
       audit: (event, data) => auditLog(event, { ...data, chord: 'dictation' })
     })
   const memory = deps.memory ?? currentDictationMemory
@@ -139,14 +154,24 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
   }
   const session: DictationSession = new DictationSession({
     settings: () => ({ enabled: effectiveEnabled(), language: dictation()?.language }),
+    shortcut: (): DictationShortcut => {
+      switch (chord.status()) {
+        case 'running':
+        case 'restarting':
+          return 'running'
+        case 'paused':
+          return 'paused'
+        case 'inert':
+          return 'unavailable'
+        default:
+          return 'stopped'
+      }
+    },
     gate: {
       signedIn: () => deps.requireAuth(),
       meetingReserved: () => deps.authority.hasMeetingReservation,
       onboardingActive: () => deps.onboardingActive(),
-      windowVisible: () => {
-        const win = deps.window()
-        return Boolean(win && !win.isDestroyed() && win.isVisible())
-      },
+      windowVisible,
       captureBusy: () => deps.authority.activeLease !== null || deps.voiceTurnBusy(),
       availability: () => deps.availability()
     },
@@ -161,6 +186,7 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
         ? createMacDictationPorts({
             platform,
             now: deps.now,
+            allowPaste: () => resolveDictationAllowPaste(dictation()),
             audit: (detail) => auditLog('dictation.insert', { ...detail })
           })
         : platform === 'win32'
@@ -171,7 +197,11 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
             })
           : UNSUPPORTED_DICTATION_PORTS),
     memory: memorySink,
-    onSnapshot: (snapshot) => send(DICTATION_STATUS_IPC.state, toDictationStatus(snapshot)),
+    onSnapshot: (snapshot) => {
+      const status = toDictationStatus(snapshot)
+      send(DICTATION_STATUS_IPC.state, status)
+      if (status.state === 'failed' && status.message !== null && !windowVisible()) deps.notify?.(status.message)
+    },
     push: {
       begin: (payload) => {
         deps.onBegin?.()

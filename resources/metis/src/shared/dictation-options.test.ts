@@ -3,10 +3,29 @@ import { MODIFIER_BITS } from './voice/modifier-mask'
 import { DEFAULT_VOICE_ACTIONS_SETTINGS, VoiceActionsSettingsSchema, voiceChordMask } from './voice-actions-settings'
 import {
   DICTATION_RELEASE_DEFAULT_ON,
+  resolveDictationAllowPaste,
   resolveDictationChordMask,
   resolveDictationEnabled,
   resolveDictationLatch
 } from './dictation-options'
+
+describe('dictation insert mode', () => {
+  it('defaults to auto, and a profile saved without it loads as auto', () => {
+    expect(DEFAULT_VOICE_ACTIONS_SETTINGS.dictation.insertMode).toBe('auto')
+    expect(VoiceActionsSettingsSchema.parse({ dictation: {} }).dictation.insertMode).toBe('auto')
+  })
+
+  it('only the explicit type mode forbids a paste fallback', () => {
+    const fresh = DEFAULT_VOICE_ACTIONS_SETTINGS.dictation
+    expect(resolveDictationAllowPaste(fresh)).toBe(true)
+    expect(resolveDictationAllowPaste(undefined)).toBe(true)
+    expect(resolveDictationAllowPaste({ ...fresh, insertMode: 'type' })).toBe(false)
+  })
+
+  it('refuses a mode it does not know', () => {
+    expect(VoiceActionsSettingsSchema.safeParse({ dictation: { insertMode: 'clipboard' } }).success).toBe(false)
+  })
+})
 
 describe('dictation settings (G22)', () => {
   it('a profile saved before dictation existed loads with the dictation defaults', () => {

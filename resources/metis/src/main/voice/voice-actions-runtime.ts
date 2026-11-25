@@ -7,6 +7,7 @@
  * renderer which turn to capture; the renderer then goes through the ordinary lease path with its own purpose.
  */
 import { randomUUID } from 'node:crypto'
+import { Notification } from 'electron'
 import type { ClarifyDropReason } from './clarify-protocol'
 import type { CommandMicAvailabilityResult, CommandSpeechResult } from '@shared/command-speech'
 import { assertCloudOnlyAllowsEngine, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
@@ -90,6 +91,11 @@ export interface VoiceActionsRuntimeDeps {
     refresh?(): void
     dispose?(): void
   }
+  /**
+   * Shows a fixed-copy failure sentence when Metis has no visible window to show it in (hidden, minimized). Defaults to
+   * a system notification. A refusal at that moment is never silent.
+   */
+  notify?(message: string): void
   /** Defaults to the `voice.turn` audit event (phase and machine reason only). */
   audit?(phase: VoiceAuditPhase, detail?: { reason?: string }): void
   newTurnId?(): string
@@ -140,6 +146,17 @@ const CLARIFY_DROPPING_STOPS: Partial<Record<InputSessionStopReason, ClarifyDrop
 }
 
 const PRESENCE_RECHECK_MS = 30_000
+/** The same sentence is not shown twice inside this window (a person pressing the key again and again). */
+const NOTIFY_DEDUPE_MS = 4_000
+
+function systemNotify(message: string): void {
+  try {
+    if (!Notification.isSupported()) return
+    new Notification({ title: 'Métis', body: message, silent: true }).show()
+  } catch {
+    /* a notification is best effort */
+  }
+}
 /** A recorder the renderer never closed (a crash) stops pausing the hold after this long. */
 const RECORDER_MAX_MS = 120_000
 
@@ -164,6 +181,17 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
     } catch {
       /* playback is best effort and cannot interrupt input control */
     }
+  }
+  const windowShown = (): boolean => {
+    const win = deps.window()
+    return Boolean(win && !win.isDestroyed() && win.isVisible())
+  }
+  let lastNotified: { message: string; at: number } | null = null
+  const notifyHidden = (message: string): void => {
+    const now = Date.now()
+    if (lastNotified && lastNotified.message === message && now - lastNotified.at < NOTIFY_DEDUPE_MS) return
+    lastNotified = { message, at: now }
+    ;(deps.notify ?? systemNotify)(message)
   }
   const platform = deps.platform ?? process.platform
   // The Settings chord recorder is open until this time. A timestamp, not a timer: nothing to leak or clear.
@@ -222,7 +250,10 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
         send(VOICE_ACTIONS_IPC.begin, payload)
       },
       end: (payload) => send(VOICE_ACTIONS_IPC.end, payload),
-      state: (snapshot) => send(VOICE_ACTIONS_IPC.state, snapshot)
+      state: (snapshot) => {
+        send(VOICE_ACTIONS_IPC.state, snapshot)
+        if (snapshot.state === 'failed' && snapshot.message !== null && !windowShown()) notifyHidden(snapshot.message)
+      }
     },
     newTurnId: deps.newTurnId ?? randomUUID,
     audit: deps.audit ?? ((phase, detail) => auditLog('voice.turn', { phase, ...detail }))
@@ -253,6 +284,7 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
     chord: deps.dictation?.chord,
     ports: deps.dictation?.ports,
     onBegin: () => quietReplies('voice-hold'),
+    notify: notifyHidden,
     newTurnId: deps.newTurnId
   })
   let presenceCheckedAt = Number.NEGATIVE_INFINITY

@@ -27,6 +27,7 @@
  */
 import type { CommandSpeechResult } from '@shared/command-speech'
 import type { InputSessionStopReason } from '@shared/input-session'
+import type { DictationShortcut } from '@shared/dictation-status'
 import type { VoiceBegin, VoiceReport } from '@shared/voice/voice-turn'
 import { VOICE_TURN_MAX_MS } from '@shared/voice/voice-turn'
 import type { ChordWatcherEvent } from '../../voice/chord-watcher'
@@ -61,6 +62,8 @@ export interface DictationSnapshot {
   readonly turnId: string | null
   readonly reason: DictationReason | null
   readonly enabled: boolean
+  /** Whether the dictation key can do anything right now (see DICTATION_SHORTCUT_STATES). */
+  readonly shortcut: DictationShortcut
 }
 
 export type DictationAuditPhase = 'started' | 'refused' | 'cancelled' | 'finished'
@@ -71,6 +74,8 @@ export interface DictationSessionDeps {
    * `language` is `auto` (or absent) or a language tag; a tag wins over detection (G25).
    */
   settings(): { enabled: boolean; language?: string }
+  /** The key watcher's state as the person needs it. Absent (a test), the key counts as running when enabled. */
+  shortcut?(): DictationShortcut
   gate: {
     signedIn(): boolean
     meetingReserved(): boolean
@@ -183,6 +188,11 @@ export class DictationSession {
   /** The raw and corrected texts of a recent turn (this launch only, in memory), or null for a dropped or unknown turn. */
   revisionsOf(turnId: string): DictationRevisions | null {
     return this.#revisions.get(turnId) ?? null
+  }
+
+  /** The key watcher changed state (started, held back, lost, gave up): push a fresh status. */
+  onShortcutChange(): void {
+    if (!this.#disposed) this.#set(this.#state, this.#reason)
   }
 
   /** Apply the current effective setting. Idempotent and synchronous. */
@@ -699,7 +709,8 @@ export class DictationSession {
       state: this.#state,
       turnId: this.#turnIdShown,
       reason: this.#reason,
-      enabled: this.#enabled
+      enabled: this.#enabled,
+      shortcut: this.#enabled ? (this.deps.shortcut?.() ?? 'running') : 'off'
     }
   }
 }
