@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { confirmAction, type NavigationGuardService } from '../../lib/navigation-guard'
 import { PersonalizeModes } from './PersonalizeModes'
+import { ShowOnDisplay } from './ShowOnDisplay'
 import { IntelligenceTab } from './IntelligenceTab'
 import { OperatorLicenseCard } from './OperatorLicenseCard'
 import { SupportBundleSection } from './SupportBundleSection'
@@ -406,6 +407,11 @@ export function Settings({
                           autoHideOverlay: autoHideOverlayForLayout(id)
                         })
                       }
+                    />
+                    <ShowOnDisplay
+                      value={settings.showOnDisplay}
+                      locked={settings.managedKeys.includes('showOnDisplay')}
+                      onChange={(next) => reportedPatch({ showOnDisplay: next })}
                     />
                     {overlayShowsBarRestPicker(
                       resolveOverlayPresentation({
