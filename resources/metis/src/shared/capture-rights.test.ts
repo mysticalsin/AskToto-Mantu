@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { ScreenDiagnosisState } from './screen-permission'
 import {
+  appBundleName,
+  appBundlePathFromExec,
   captureRightPaneUrl,
+  captureRightPaneUrls,
+  combineCaptureRows,
   deriveCaptureRights,
   macAtLeast,
   type CaptureRightRow,
@@ -85,7 +89,7 @@ describe('deriveCaptureRights on macOS', () => {
     ])
   })
 
-  it('never asked: one Continue button per right that can be asked, and plain status words', () => {
+  it('never asked: one Allow button per right that can be asked, and plain status words', () => {
     const rows = deriveCaptureRights(
       mac({
         microphone: 'unknown',
@@ -95,7 +99,7 @@ describe('deriveCaptureRights on macOS', () => {
       })
     )
     expect(by(rows, 'microphone')).toMatchObject({ status: 'needs-ok', statusText: 'Needs your OK', fix: 'ask' })
-    expect(by(rows, 'screen')).toMatchObject({ status: 'needs-ok', fix: 'ask', buttonLabel: 'Continue' })
+    expect(by(rows, 'screen')).toMatchObject({ status: 'needs-ok', fix: 'ask', buttonLabel: 'Allow' })
     expect(by(rows, 'meetingAudio')).toMatchObject({ status: 'needs-ok', fix: 'ask' })
     expect(by(rows, 'accessibility')).toMatchObject({ status: 'needs-ok', fix: 'open-settings' })
   })
@@ -133,9 +137,9 @@ describe('deriveCaptureRights on macOS', () => {
     }
   })
 
-  it('a Screen Recording grant that waits for a relaunch offers Reopen Métis', () => {
+  it('a Screen Recording grant that waits for a relaunch offers Reopen now', () => {
     const rows = deriveCaptureRights(mac({ screenDiagnosis: diag('needs-relaunch') }))
-    expect(by(rows, 'screen')).toMatchObject({ status: 'needs-ok', fix: 'reopen', buttonLabel: 'Reopen Métis' })
+    expect(by(rows, 'screen')).toMatchObject({ status: 'needs-ok', fix: 'reopen', buttonLabel: 'Reopen now' })
     expect(by(rows, 'meetingAudio')).toMatchObject({ fix: 'reopen' })
   })
 
@@ -268,5 +272,70 @@ describe('copy rules', () => {
       .map((r) => JSON.stringify(r))
       .join('\n')
     expect(everything).not.toMatch(/—/)
+  })
+})
+
+describe('F9: one clear wording per state for meeting audio and screen', () => {
+  const screenOf = (input: RightsInput) => by(deriveCaptureRights(input), 'screen')
+  it('not asked: Allow, with the why', () => {
+    const r = screenOf(mac({ screenDiagnosis: diag('not-asked'), screenRecording: 'denied' }))
+    expect(r.buttonLabel).toBe('Allow')
+    expect(r.fix).toBe('ask')
+    expect(r.hint).toContain('other side of calls')
+  })
+  it('denied after the prompt: Open System Settings, and once opened it says it is waiting for the person', () => {
+    const input = mac({ screenDiagnosis: diag('denied'), screenRecording: 'denied' })
+    expect(screenOf(input).fix).toBe('open-settings')
+    const waiting = screenOf({ ...input, ui: { waiting: true } })
+    expect(waiting.statusText).toBe('Waiting for you in System Settings')
+    expect(waiting.hint).toContain('updates by itself')
+    expect(waiting.buttonLabel).toBe('Open System Settings')
+  })
+  it('granted but needs a reopen: one step, Reopen now', () => {
+    const r = screenOf(mac({ screenDiagnosis: diag('needs-relaunch'), screenRecording: 'denied' }))
+    expect(r).toMatchObject({ fix: 'reopen', buttonLabel: 'Reopen now', statusText: 'Needs reopen' })
+    expect(r.hint).toBe('Métis needs to reopen to finish.')
+  })
+  it('restricted by the organisation: blocked with no button; ready only after the test passed', () => {
+    const blocked = screenOf(mac({ screenDiagnosis: diag('restricted'), screenRecording: 'denied' }))
+    expect(blocked).toMatchObject({ status: 'blocked', buttonLabel: null, statusText: 'Blocked by your organisation' })
+    expect(screenOf(mac()).status).toBe('needs-ok')
+    expect(screenOf(mac({}, { screen: 'passed' })).status).toBe('ready')
+  })
+  it('Windows needs no OS permission: ready after the two self-tests alone', () => {
+    const rows = deriveCaptureRights(win({}, { meetingAudio: 'passed', screen: 'passed' }))
+    expect(by(rows, 'meetingAudio').status).toBe('ready')
+    expect(by(rows, 'screen').status).toBe('ready')
+    expect(by(deriveCaptureRights(win()), 'meetingAudio').fix).toBe('test')
+  })
+})
+
+describe('F9: combined onboarding row', () => {
+  it('is Ready only when both self-tests passed, else the first thing still needed', () => {
+    const rows = (t: RightsInput['tests']) => deriveCaptureRights(mac({}, t))
+    expect(combineCaptureRows(rows({}))?.status).toBe('needs-ok')
+    expect(combineCaptureRows(rows({ meetingAudio: 'passed' }))?.kind).toBe('screen')
+    expect(combineCaptureRows(rows({ meetingAudio: 'passed', screen: 'passed' }))?.status).toBe('ready')
+    expect(combineCaptureRows([])).toBeNull()
+  })
+})
+
+describe('F9: app path helpers and pane fallbacks', () => {
+  it('finds the .app a macOS executable runs from, and the name Settings lists', () => {
+    const exec = '/Applications/Metis QA.app/Contents/MacOS/Metis QA'
+    expect(appBundlePathFromExec(exec)).toBe('/Applications/Metis QA.app')
+    expect(appBundlePathFromExec('/usr/local/bin/node')).toBeNull()
+    expect(appBundleName('/Applications/Metis QA.app')).toBe('Metis QA')
+    expect(appBundleName(null)).toBe('Métis')
+  })
+  it('macOS 13 and later tries the exact anchor, the extension id, then the Privacy & Security page', () => {
+    const urls = captureRightPaneUrls('darwin', '27.2', 'screen')
+    expect(urls).toEqual([
+      'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
+      'x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_ScreenCapture',
+      'x-apple.systempreferences:com.apple.preference.security'
+    ])
+    expect(captureRightPaneUrls('darwin', '12.6', 'screen')).toHaveLength(2)
+    expect(captureRightPaneUrls('linux', '1', 'screen')).toEqual([])
   })
 })

@@ -59,6 +59,6 @@ describe('onboarding reporting caption (O12)', () => {
 
   it('sits under the setup rows in OnboardingExperience', () => {
     const source = readModuleSource(join(__dirname, '..', '..', 'components'), './OnboardingExperience').text
-    expect(source).toMatch(/<OperatorReportingCaption settings=\{settings\} visible=\{scanDone\} \/>/)
+    expect(source).toMatch(/<OperatorReportingCaption settings=\{settings\} visible=\{scanDone\} inline \/>/)
   })
 })

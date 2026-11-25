@@ -30,22 +30,21 @@ import {
   type ProviderId
 } from '@shared/providers'
 import { shouldUseBundledAsr } from '../../lib/asr-offline'
-import { cliDoneLine, cliSetupChip } from '@shared/cli-setup-status'
-import { AgentStatus, InlineOrb } from '../../components/AgentStatus'
+import { InlineOrb } from '../../components/AgentStatus'
 import { TextButton } from '../../components/ui'
 import { ctl } from '../../ui/ctl'
 import { LazyInput } from '../../ui/LazyText'
 import { ManagedChip, managedChipCls } from '../../ui/ManagedChip'
 import { ExpandableSection, Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
-import { createCliCardFlow, type CliCardFlow, type CliCardState } from './cli-card-flow'
+import { CLI_PROVIDER_IDS, type CliProviderId } from '@shared/ask-routing'
+import { AiConnectCard } from '../../components/AiConnectCard'
 import { CloudflareConnectError, useCloudflareConnect } from './CloudflareConnect'
 import { CustomEndpointField } from './CustomEndpointField'
 import { CodingLevelSetting } from './CodingLevelSetting'
 import { DustSetup } from './DustSetup'
 import { PROFILE_CREDENTIAL_STORE, apiKeyStorageNote, isProfileUnlockError } from './credential-store'
 import { prettyModel, providerLimitLabel } from './ai-section-labels'
-import { limitRowFor, ProviderLimitLine } from './ProviderLimitLine'
 import { effectiveProviderPriority, pickReadyProvider } from './provider-readiness'
 import { AskSourceNote } from './AskSourceNote'
 
@@ -1315,28 +1314,6 @@ function CliIntegration({
 }): JSX.Element {
   const provider = settings.provider
   const cliConnected = settings.cliConnected ?? {}
-  const locked = settings.managedKeys.includes('provider')
-  // Latest `settings.provider`, readable from runInstall/connect's async continuations (mirrors AiSection's providerRef guard): compared once the awaited call resolves, so a completed CLI install/connect can't revert a provider switch made meanwhile.
-  const providerRef = useRef(provider)
-  providerRef.current = provider
-  // Independent of `locked`: an org can restrict settings.allowedProviders without locking the 'provider' managed key. Gate the CLI quick-select cards like the provider tiles, so a disallowed provider can't be activated from here.
-  const orgAllowed = settings.allowedProviders
-  const isAllowed = (id: ProviderId): boolean => !orgAllowed || orgAllowed.includes(id)
-
-  // The connect/install flows live in cli-card-flow.ts. dispose() drops results that land after this card
-  // unmounts (e.g. the user closes Settings while cliInstall/cliTest are still in flight — those IPC calls keep
-  // running to completion in the main process regardless of whether this card is still on screen).
-  const patchRef = useRef(patch)
-  patchRef.current = patch
-  const flowRef = useRef<CliCardFlow | null>(null)
-  flowRef.current ??= createCliCardFlow({
-    api: () => window.toto,
-    write: (id, s) => (id === 'claude-cli' ? setClaudeState(s) : setCodexState(s)),
-    getProvider: () => providerRef.current,
-    onConnected: (id) => patchRef.current({ provider: id, lastClickedCli: id })
-  })
-  const flow = flowRef.current
-  useEffect(() => flow.mount(), [flow])
 
   // MQA-062: opening the tab re-checks the real CLI session (main: zero-token status probe, throttled) and connects a
   // CLI that signed in since the last start; the returned snapshot reaches this panel before the next poll.
@@ -1345,34 +1322,25 @@ function CliIntegration({
     if (sessionCheckedRef.current) return
     sessionCheckedRef.current = true
     void window.toto.cliVerifySessions()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-
-  // Per-CLI card state
-  const [claudeState, setClaudeState] = useState<CliCardState>({ phase: 'idle', msg: null, version: null })
-  const [codexState, setCodexState] = useState<CliCardState>({ phase: 'idle', msg: null, version: null })
 
   // One-time notice: show when cliNoticeAck is false and any CLI was just connected
   const [noticeDismissed, setNoticeDismissed] = useState(false)
-  const showNotice =
-    !settings.cliNoticeAck && !noticeDismissed && (!!cliConnected['claude-cli'] || !!cliConnected['codex-cli'])
+  const anyCli = CLI_PROVIDER_IDS.some((id) => !!cliConnected[id])
+  const showNotice = !settings.cliNoticeAck && !noticeDismissed && anyCli
 
   const dismissNotice = (): void => {
     setNoticeDismissed(true)
     patch({ cliNoticeAck: true })
   }
 
-  const getState = (id: 'claude-cli' | 'codex-cli'): CliCardState => (id === 'claude-cli' ? claudeState : codexState)
-  const { startSetup, runInstall, connect, cancel } = flow
-
-  // Disconnect Métis from a CLI provider. Clears the connected flag (the global CLI itself is left
-  // installed — it's the user's own tool) and, if it was the active provider, switches to a ready one.
-  const disconnectCli = (id: 'claude-cli' | 'codex-cli'): void => {
+  // Disconnect Métis from a CLI provider. Clears the connected flag (the CLI itself is left installed, it is the
+  // user's own tool) and, if it was the active provider, switches to a ready one.
+  const disconnectCli = (id: CliProviderId): void => {
     const nextConnected = { ...cliConnected, [id]: false }
     const next: Partial<PublicSettings> = { cliConnected: nextConnected }
     if (settings.lastClickedCli === id) {
-      const other = id === 'claude-cli' ? 'codex-cli' : 'claude-cli'
-      next.lastClickedCli = nextConnected[other] ? other : null
+      next.lastClickedCli = CLI_PROVIDER_IDS.find((other) => other !== id && nextConnected[other]) ?? null
     }
     if (provider === id)
       next.provider = pickReadyProvider(
@@ -1384,209 +1352,6 @@ function CliIntegration({
         settings.allowedProviders
       )
     patch(next)
-    cancel(id)
-  }
-
-  const primaryBtn =
-    'no-drag cl-focus flex items-center gap-1.5 rounded-[8px] bg-[var(--cl-primary)] px-3 py-1.5 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-50'
-  const secondaryBtn =
-    'no-drag cl-focus flex items-center gap-1.5 rounded-[8px] border border-[var(--cl-input)] bg-white/[0.04] px-3 py-1.5 text-[12px] text-[color:var(--cl-foreground)] hover:bg-white/[0.08] disabled:opacity-50'
-  const activePill =
-    'flex shrink-0 items-center gap-1 rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-primary)]'
-
-  const renderCliCard = (id: 'claude-cli' | 'codex-cli'): JSX.Element => {
-    const def = PROVIDERS[id]
-    const st = getState(id)
-    const isActive = provider === id
-    const isConnected = !!cliConnected[id]
-    const limitRow = limitRowFor(settings.unhealthyProviders, id)
-    const chip = cliSetupChip({
-      binaryPresent: !!st.binaryPresent || (st.phase === 'idle' && isConnected),
-      testOk: !!st.testOk || (st.phase === 'done' && isConnected) || (st.phase === 'idle' && isConnected),
-      installing: st.phase === 'installing',
-      loginOpened: st.phase === 'waiting-for-login' || st.phase === 'setup-opened',
-      error: st.phase === 'error' || st.phase === 'install-error' ? st.msg : null
-    })
-    const doneLine = cliDoneLine({ msg: st.msg, version: st.version, chipLabel: chip.label })
-    const showChip =
-      chip.kind !== 'idle' && (chip.kind !== 'failed' || !st.msg) && !(isActive && chip.kind === 'connected')
-    const allowed = isAllowed(id)
-    const cardLocked = locked || !allowed
-    const desc =
-      id === 'claude-cli'
-        ? 'Routes questions through your local Claude Code install. Uses your Pro or Max subscription.'
-        : 'Routes questions through your local OpenAI Codex CLI install. Uses your ChatGPT or API account.'
-    const confirmMsg =
-      id === 'claude-cli'
-        ? 'Sign in to your Claude Pro or Max account on this computer first. If Claude Code is not installed, Métis installs it.'
-        : 'Sign in to your ChatGPT or OpenAI account on this computer first. If Codex is not installed, Métis installs it.'
-
-    return (
-      <div
-        key={id}
-        className={[
-          'flex flex-col gap-2 rounded-[10px] border p-3',
-          isActive
-            ? 'border-[var(--cl-primary)] bg-[var(--cl-primary-soft)]/40'
-            : 'border-[var(--cl-border)] bg-white/[0.02]'
-        ].join(' ')}
-      >
-        <div className="flex min-w-0 items-center justify-between gap-2">
-          <div className="min-w-0 flex flex-col gap-0.5">
-            <span className="text-[12px] font-medium text-[color:var(--cl-foreground)]">{def.label}</span>
-            <span className="min-w-0 break-words text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-              {desc}
-            </span>
-          </div>
-          {isActive ? (
-            <span className={activePill}>
-              <CircleCheck size={12} /> {limitRow ? 'Limit reached' : 'Ready'}
-            </span>
-          ) : locked ? (
-            <span className={managedChipCls}>Managed by your organization</span>
-          ) : (
-            !allowed && <span className={managedChipCls}>Restricted by your organization</span>
-          )}
-        </div>
-
-        {showChip && (
-          <span
-            data-cli-setup-chip={chip.kind}
-            className={
-              chip.kind === 'connected'
-                ? 'inline-flex w-fit items-center gap-1 rounded-full bg-[var(--cl-success)]/15 px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-success)]'
-                : chip.kind === 'failed'
-                  ? 'inline-flex w-fit items-center gap-1 rounded-full bg-[var(--cl-destructive)]/15 px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-destructive)]'
-                  : 'inline-flex w-fit items-center gap-1 rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-primary)]'
-            }
-          >
-            {chip.kind === 'connected' && <CircleCheck size={12} />}
-            {chip.kind === 'installing' && <InlineOrb kind="loading" />}
-            {chip.kind === 'waiting-for-login' && <InlineOrb kind="loading" />}
-            {chip.label}
-          </span>
-        )}
-
-        <ProviderLimitLine
-          row={limitRow}
-          onCheckAgain={() => window.toto.cliTest(id).then(() => window.toto.cliVerifySessions())}
-        />
-        {st.phase === 'confirming' && (
-          <div className="flex flex-col gap-2 rounded-[8px] border border-[var(--cl-border)] bg-white/[0.04] p-2.5">
-            <span className="text-[11px] leading-snug text-[color:var(--cl-foreground)]">{confirmMsg}</span>
-            <div className="flex gap-2">
-              <button type="button" onClick={() => void runInstall(id)} className={primaryBtn}>
-                Continue
-              </button>
-              <button type="button" onClick={() => cancel(id)} className={secondaryBtn}>
-                Cancel
-              </button>
-            </div>
-          </div>
-        )}
-
-        {st.phase === 'installing' && (
-          <div className="flex items-center gap-2 text-[11px] text-[color:var(--cl-muted-foreground)]">
-            <InlineOrb kind="loading" />
-            <span className="min-w-0 flex-1 truncate">{st.msg ?? 'Installing…'}</span>
-          </div>
-        )}
-
-        {/* After setup opened in Terminal */}
-        {(st.phase === 'setup-opened' || st.phase === 'waiting-for-login') &&
-          st.msg &&
-          chip.kind !== 'waiting-for-login' && (
-            <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">{st.msg}</span>
-          )}
-
-        {/* Error */}
-        {(st.phase === 'error' || st.phase === 'install-error') && st.msg && (
-          <div className="flex items-start gap-1.5 text-[11px] text-[color:var(--cl-destructive)]">
-            <AlertCircle size={13} className="mt-px shrink-0" />
-            <span>{st.msg}</span>
-          </div>
-        )}
-
-        {st.phase === 'connecting' && <AgentStatus kind="connecting" size="inline" caption />}
-
-        {st.phase === 'done' && doneLine && (
-          <span className="text-[11px] text-[color:var(--cl-success)]">
-            <CircleCheck size={12} className="mr-1 inline" />
-            {doneLine}
-          </span>
-        )}
-
-        {/* Primary action button — idle state only */}
-        {st.phase === 'idle' && (
-          <div className="flex gap-2">
-            <button type="button" onClick={() => startSetup(id)} disabled={cardLocked} className={primaryBtn}>
-              <Link2 size={12} />
-              {isConnected ? 'Reconnect' : 'Connect'}
-            </button>
-            {isConnected && (
-              <button
-                type="button"
-                onClick={() => disconnectCli(id)}
-                disabled={locked && isActive}
-                className={secondaryBtn}
-                title={`Disconnect ${def.label}`}
-              >
-                <X size={12} />
-                Disconnect
-              </button>
-            )}
-          </div>
-        )}
-
-        {/* Connect button — visible in setup-opened, waiting-for-login, or error phases */}
-        {(st.phase === 'setup-opened' || st.phase === 'waiting-for-login' || st.phase === 'error') && (
-          <div className="flex gap-2">
-            <button type="button" onClick={() => void connect(id)} disabled={cardLocked} className={primaryBtn}>
-              <Link2 size={12} />
-              Connect
-            </button>
-            <button type="button" onClick={() => cancel(id)} className={secondaryBtn}>
-              Cancel
-            </button>
-          </div>
-        )}
-
-        {/* Retry button — visible when the install itself failed (never got as far as a connect test) */}
-        {st.phase === 'install-error' && (
-          <div className="flex gap-2">
-            <button type="button" onClick={() => void runInstall(id)} disabled={cardLocked} className={primaryBtn}>
-              <Link2 size={12} />
-              Retry install
-            </button>
-            <button type="button" onClick={() => cancel(id)} className={secondaryBtn}>
-              Cancel
-            </button>
-          </div>
-        )}
-
-        {/* Reconnect / Disconnect links — shown after a successful connect */}
-        {st.phase === 'done' && (
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => startSetup(id)}
-              disabled={cardLocked}
-              className="no-drag cl-focus text-[11px] text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)] disabled:opacity-50"
-            >
-              Reconnect
-            </button>
-            <button
-              type="button"
-              onClick={() => disconnectCli(id)}
-              disabled={locked && isActive}
-              className="no-drag cl-focus text-[11px] text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-destructive)] disabled:opacity-50"
-            >
-              Disconnect
-            </button>
-          </div>
-        )}
-      </div>
-    )
   }
 
   return (
@@ -1610,14 +1375,19 @@ function CliIntegration({
           </div>
         )}
 
-        {/* Claude Code CLI card */}
-        {renderCliCard('claude-cli')}
-
-        {/* Codex CLI card */}
-        {renderCliCard('codex-cli')}
+        {/* The one card: Claude Code, Codex, Gemini (and Cursor agent, Grok, Dust when found) */}
+        <AiConnectCard
+          settings={settings}
+          patch={async (p) => {
+            patch(p)
+            return settings
+          }}
+          variant="settings"
+          onDisconnect={disconnectCli}
+        />
 
         {/* CLI-vs-API priority — only meaningful once a CLI is connected alongside an API provider. */}
-        {(!!cliConnected['claude-cli'] || !!cliConnected['codex-cli']) && (
+        {anyCli && (
           <div className="flex items-center justify-between gap-3 rounded-[10px] border border-[var(--cl-border)] bg-white/[0.02] p-3">
             <div className="flex flex-col gap-0.5 pr-2">
               <span className="text-[12px] font-medium text-[color:var(--cl-foreground)]">Priority</span>

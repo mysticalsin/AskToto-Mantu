@@ -8,6 +8,7 @@
  * first use, which the boot sequence forces early so the launch-time status is the real one.
  */
 import { app, desktopCapturer, shell, systemPreferences } from 'electron'
+import { appBundlePathFromExec } from '@shared/capture-rights'
 import { getSettings, setSettings } from '../store'
 import { auditLog, mainLog } from '../logger'
 import { getBundleCopies, getCodeIdentity } from '../mac-helper'
@@ -48,7 +49,11 @@ export function screenPermission(): ScreenPermission {
  *  build's signature and installed copies in the background (read-only helper calls). */
 export function initScreenPermission(): void {
   const sp = screenPermission()
-  setScreenDiagnosisProvider(() => ({ screenDiagnosis: sp.diagnose(), identity: sp.identity() }))
+  setScreenDiagnosisProvider(() => ({
+    screenDiagnosis: sp.diagnose(),
+    identity: sp.identity(),
+    appBundlePath: appBundlePathFromExec(process.execPath)
+  }))
   void sp.loadInstallFacts().catch((e) => mainLog.warn('[permissions] install facts unavailable:', e instanceof Error ? e.message : String(e)))
 }
 

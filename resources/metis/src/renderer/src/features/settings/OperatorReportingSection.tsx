@@ -38,13 +38,17 @@ export function operatorSourceLine(origin: OperatorReportingOrigin): string | nu
 /** Onboarding caption (scene `setup`): informational only, no checkbox, because reporting has no opt-out. */
 export function OperatorReportingCaption({
   settings,
-  visible
+  visible,
+  inline = false
 }: {
   settings: PublicSettings | null | undefined
   visible: boolean
+  /** Just the sentence, to sit inside another line (onboarding's one short note under the rows). */
+  inline?: boolean
 }): JSX.Element | null {
   if (!visible || settings?.operatorReporting === 'off-by-policy' || settings?.operatorReporting === 'not-configured')
     return null
+  if (inline) return <> {OPERATOR_REPORTING_DISCLOSURE}</>
   return (
     <p className="fade-up m-0 max-w-[360px] text-[11px] leading-snug text-[color:var(--color-ink-3)]">
       {OPERATOR_REPORTING_DISCLOSURE}

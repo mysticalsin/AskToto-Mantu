@@ -17,3 +17,16 @@ export function execFileNoShell(
 ): void {
   execFile(file, [...args], options, (error) => callback(error))
 }
+
+/**
+ * Same fixed-argv, no-shell one-shot as above, but hands back what the tool printed (status commands of the AI
+ * CLIs).
+ */
+export function execFileNoShellOutput(
+  file: string,
+  args: readonly string[],
+  options: { shell: false; timeout: number; windowsHide: true; env?: NodeJS.ProcessEnv },
+  callback: (error: ExecFileError | null, stdout: string, stderr: string) => void
+): void {
+  execFile(file, [...args], options, (error, stdout, stderr) => callback(error, String(stdout), String(stderr)))
+}

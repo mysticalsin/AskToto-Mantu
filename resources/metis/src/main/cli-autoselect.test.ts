@@ -35,6 +35,7 @@ function fakeCli(name: 'claude' | 'codex', status: 'in' | 'out' | 'capped' | 'ab
 
 /** The production probe's shape (status command, then the real classifier) against the fake binaries. */
 function probeFor(id: CliProviderId): Promise<CliSessionVerdict> {
+  if (id !== 'claude-cli' && id !== 'codex-cli') return Promise.resolve('missing') // Gemini and Cursor are not installed here
   const name = id === 'claude-cli' ? 'claude' : 'codex'
   const bin = join(dir, name)
   if (!existsSync(bin)) return Promise.resolve('missing')
@@ -189,5 +190,25 @@ describe('the user stays in charge', () => {
     Object.assign(h.state, { provider: 'anthropic' })
     await h.go()
     expect(h.state.provider).toBe('anthropic')
+  })
+})
+
+describe('start-up auto-select never connects a new vendor without a click', () => {
+  it('start-up never probes, connects or selects Gemini CLI; Claude Code and Codex still are', async () => {
+    const probed: string[] = []
+    const written: Array<Partial<AutoSelectState>> = []
+    const result = await autoSelectCli({
+      probe: async (id) => {
+        probed.push(id)
+        return 'live'
+      },
+      read: () => ({ cliConnected: {}, lastClickedCli: null, provider: 'cloudflare' }),
+      write: (patch) => void written.push(patch),
+      offered: { has: () => false, add: () => undefined, delete: () => undefined },
+      allowed: () => null
+    })
+    expect(probed).toEqual(['claude-cli', 'codex-cli'])
+    expect(result.selected).toBe('claude-cli')
+    expect(JSON.stringify(written)).not.toContain('gemini')
   })
 })

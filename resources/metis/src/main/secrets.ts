@@ -72,6 +72,7 @@ const PROVIDER_ENV_VARIABLE: Record<ProviderId, string> = {
   dust: 'DUST_API_KEY',
   'claude-cli': '',
   'codex-cli': '',
+  'gemini-cli': '',
   gemini: 'GEMINI_API_KEY',
   // The Worker secret is not a Cloudflare account token; that credential never leaves operator infrastructure.
   cloudflare: 'METIS_PROXY_KEY',

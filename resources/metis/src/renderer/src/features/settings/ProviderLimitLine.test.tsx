@@ -3,9 +3,26 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { providerLimitLabel } from './ai-section-labels'
+import { AiConnectCard } from '../../components/AiConnectCard'
 import { limitRowFor, ProviderLimitLine } from './ProviderLimitLine'
 
 const until = Date.now() + 5 * 60 * 60 * 1000
+const found = [
+  {
+    key: 'claude-cli',
+    label: 'Claude Code',
+    installed: true,
+    signedIn: true,
+    askProvider: 'claude-cli',
+    installHow: ''
+  }
+] as never
+const cardSettings = {
+  lastClickedCli: 'claude-cli',
+  cliConnected: { 'claude-cli': true },
+  allowedProviders: null,
+  managedKeys: []
+} as never
 const rows = [{ provider: 'claude-cli', reason: 'usage-cap', until, error: '', since: 0 }] as never
 
 describe('provider card limit line: one source of truth with Backups & limits', () => {
@@ -27,10 +44,20 @@ describe('provider card limit line: one source of truth with Backups & limits', 
     expect(renderToStaticMarkup(<ProviderLimitLine row={null} />)).toBe('')
   })
 
-  it('AiSection wires the line on the CLI cards from settings.unhealthyProviders', () => {
-    const src = readFileSync(join(__dirname, 'AiSection.tsx'), 'utf8')
-    expect(src).toMatch(/limitRowFor\(settings\.unhealthyProviders, id\)/)
-    expect(src).toMatch(/const limited = settings\.unhealthyProviders/)
+  it('the AI card shows the limit on the selected tool and keeps the AiSection wiring', () => {
+    expect(readFileSync(join(__dirname, 'AiSection.tsx'), 'utf8')).toMatch(
+      /const limited = settings\.unhealthyProviders/
+    )
+    const html = renderToStaticMarkup(
+      <AiConnectCard
+        settings={{ ...cardSettings, unhealthyProviders: rows }}
+        patch={async () => ({}) as never}
+        initialFound={found}
+      />
+    )
+    expect(html).toContain('Limit reached')
+    expect(html).toContain('data-provider-limit')
+    expect(html).not.toContain('>Ready<')
   })
 })
 
@@ -40,9 +67,20 @@ describe('Check again on a parked card', () => {
     expect(renderToStaticMarkup(<ProviderLimitLine row={row} onCheckAgain={async () => {}} />)).toContain('Check again')
     expect(renderToStaticMarkup(<ProviderLimitLine row={row} />)).not.toContain('Check again')
   })
-  it('AiSection wires it to the zero-token session check, and the Ready pill follows the limit', () => {
-    const src = readFileSync(join(__dirname, 'AiSection.tsx'), 'utf8')
-    expect(src).toMatch(/onCheckAgain=\{\(\) => window\.toto\.cliTest\(id\)/)
-    expect(src).toMatch(/limitRow \? 'Limit reached' : 'Ready'/)
+  it('the AI card offers Check again on the parked tool, and says Ready when nothing is parked', () => {
+    const parked = renderToStaticMarkup(
+      <AiConnectCard
+        settings={{ ...cardSettings, unhealthyProviders: rows }}
+        patch={async () => ({}) as never}
+        initialFound={found}
+      />
+    )
+    expect(parked).toContain('Check again')
+    const healthy = renderToStaticMarkup(
+      <AiConnectCard settings={cardSettings} patch={async () => ({}) as never} initialFound={found} />
+    )
+    expect(healthy).toContain('Ready')
+    expect(healthy).not.toContain('Check again')
+    expect(healthy).not.toContain('Limit reached')
   })
 })

@@ -53,6 +53,8 @@ export interface RightsInput {
   tests: { meetingAudio?: CaptureTestState; screen?: CaptureTestState }
   /** The reason behind a `blocked` test, so the row can say what to do instead of looking untested. */
   blocked?: { meetingAudio?: CaptureTestBlock; screen?: CaptureTestBlock }
+  /** What the screen already knows: the pane was opened and the person has not switched it on yet. */
+  ui?: { waiting?: boolean }
 }
 
 const STATUS_TEXT: Record<CaptureRightStatus, string> = {
@@ -67,6 +69,9 @@ const LABEL: Record<CaptureRightKind, string> = {
   accessibility: 'Accessibility'
 }
 const TURN_ON = 'Turn on Métis, then come back.'
+const WAITING_TEXT = 'Waiting for you in System Settings'
+const WAITING_HINT = 'Switch on Métis in the list. This page updates by itself.'
+const REOPEN_HINT = 'Métis needs to reopen to finish.'
 
 /** True when a macOS version string ("14.4.1") is at least major.minor. Unknown or empty is false. */
 export function macAtLeast(version: string, major: number, minor: number): boolean {
@@ -78,6 +83,7 @@ export function macAtLeast(version: string, major: number, minor: number): boole
 }
 
 const MAC_SECURITY = 'x-apple.systempreferences:com.apple.preference.security?'
+const MAC_EXTENSION = 'x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?'
 
 /**
  * The exact pane for a right, or null when there is none. Meeting audio uses the Screen Recording pane (that is
@@ -90,25 +96,39 @@ export function captureRightPaneUrl(
   kind: CaptureRightKind,
   opts: { screenGranted?: boolean } = {}
 ): string | null {
+  return captureRightPaneUrls(platform, systemVersion, kind, opts)[0] ?? null
+}
+
+/**
+ * The same pane as a list to try in order: the classic Privacy anchor first, then the System Settings extension
+ * id newer macOS versions (13 up, including 27) answer to, then the Privacy & Security page itself so the person
+ * always lands somewhere useful if the anchor is not recognised.
+ */
+export function captureRightPaneUrls(
+  platform: string,
+  systemVersion: string,
+  kind: CaptureRightKind,
+  opts: { screenGranted?: boolean } = {}
+): string[] {
   if (platform === 'darwin') {
-    switch (kind) {
-      case 'microphone':
-        return `${MAC_SECURITY}Privacy_Microphone`
-      case 'screen':
-        return `${MAC_SECURITY}Privacy_ScreenCapture`
-      case 'accessibility':
-        return `${MAC_SECURITY}Privacy_Accessibility`
-      case 'meetingAudio':
-        return opts.screenGranted && macAtLeast(systemVersion, 14, 4)
-          ? `${MAC_SECURITY}Privacy_AudioCapture`
-          : `${MAC_SECURITY}Privacy_ScreenCapture`
-    }
+    const anchor =
+      kind === 'microphone'
+        ? 'Privacy_Microphone'
+        : kind === 'accessibility'
+          ? 'Privacy_Accessibility'
+          : kind === 'meetingAudio' && opts.screenGranted && macAtLeast(systemVersion, 14, 4)
+            ? 'Privacy_AudioCapture'
+            : 'Privacy_ScreenCapture'
+    const urls = [`${MAC_SECURITY}${anchor}`]
+    if (macAtLeast(systemVersion, 13, 0)) urls.push(`${MAC_EXTENSION}${anchor}`)
+    urls.push(MAC_SECURITY.slice(0, -1))
+    return urls
   }
   if (platform === 'win32') {
-    if (kind === 'microphone') return 'ms-settings:privacy-microphone'
-    if (kind === 'screen') return 'ms-settings:privacy-graphicscaptureprogrammatic'
+    if (kind === 'microphone') return ['ms-settings:privacy-microphone']
+    if (kind === 'screen') return ['ms-settings:privacy-graphicscaptureprogrammatic']
   }
-  return null
+  return []
 }
 
 function row(
@@ -120,9 +140,9 @@ function row(
 ): CaptureRightRow {
   const settings = windows ? 'Open Settings' : 'Open System Settings'
   const button: Record<CaptureRightFix, string | null> = {
-    ask: 'Continue',
+    ask: 'Allow',
     'open-settings': settings,
-    reopen: 'Reopen Métis',
+    reopen: 'Reopen now',
     repair: 'Repair',
     test: kind === 'screen' ? 'Test screen' : 'Test meeting audio',
     none: null
@@ -139,8 +159,12 @@ function microphoneRow(perms: Perm, windows: boolean): CaptureRightRow {
   return row('microphone', 'needs-ok', 'ask', windows, 'Lets Métis hear your side of the call.')
 }
 
+function waitingRow(windows: boolean): CaptureRightRow {
+  return { ...row('screen', 'needs-ok', 'open-settings', windows, WAITING_HINT), statusText: WAITING_TEXT }
+}
+
 /** What the OS says about Screen Recording on macOS, as one fix (or Ready-pending-test when it is on). */
-function macScreenGate(perms: Perm, windows: boolean): CaptureRightRow | null {
+function macScreenGate(perms: Perm, windows: boolean, waiting = false): CaptureRightRow | null {
   const d = perms.screenDiagnosis
   const state = d?.state ?? (perms.screenRecording === 'granted' ? 'granted' : 'not-asked')
   switch (state) {
@@ -149,13 +173,15 @@ function macScreenGate(perms: Perm, windows: boolean): CaptureRightRow | null {
     case 'restricted':
       return row('screen', 'blocked', 'none', windows, 'Managed by your organisation.')
     case 'needs-relaunch':
-      return row('screen', 'needs-ok', 'reopen', windows, 'macOS turns this on when Métis reopens.')
+      return { ...row('screen', 'needs-ok', 'reopen', windows, REOPEN_HINT), statusText: 'Needs reopen' }
     case 'denied':
-      return row('screen', 'needs-ok', 'open-settings', windows, TURN_ON)
+      return waiting ? waitingRow(windows) : row('screen', 'needs-ok', 'open-settings', windows, TURN_ON)
     case 'not-effective':
       return d?.action === 'repair' || d?.action === 'move-to-applications'
         ? row('screen', 'needs-ok', 'repair', windows, 'It looks on, but not for this copy of Métis.')
-        : row('screen', 'needs-ok', 'open-settings', windows, TURN_ON)
+        : waiting
+          ? waitingRow(windows)
+          : row('screen', 'needs-ok', 'open-settings', windows, TURN_ON)
     default:
       return row('screen', 'needs-ok', 'ask', windows, 'Lets Métis hear the other side of calls and see your screen.')
   }
@@ -227,7 +253,7 @@ export function deriveCaptureRights(input: RightsInput): CaptureRightRow[] {
     )
     return rows
   }
-  const gate = macScreenGate(perms, false)
+  const gate = macScreenGate(perms, false, input.ui?.waiting === true)
   rows.push(gate ? { ...gate, kind: 'meetingAudio', label: LABEL.meetingAudio } : afterGrant('meetingAudio', tests.meetingAudio, false, input.blocked?.meetingAudio))
   rows.push(gate ?? afterGrant('screen', tests.screen, false, input.blocked?.screen))
   const ax = perms.accessibility
@@ -237,4 +263,26 @@ export function deriveCaptureRights(input: RightsInput): CaptureRightRow[] {
       : row('accessibility', 'needs-ok', 'open-settings', false, TURN_ON)
   )
   return rows
+}
+
+/**
+ * Onboarding shows "Meeting audio & screen" as ONE row: the first right still needing something, else the
+ * blocked one, else Ready (only when every self-test passed). The row keeps its own kind so its fix runs.
+ */
+export function combineCaptureRows(rows: CaptureRightRow[]): CaptureRightRow | null {
+  const pair = rows.filter((r) => r.kind === 'meetingAudio' || r.kind === 'screen')
+  if (!pair.length) return null
+  return pair.find((r) => r.status === 'blocked') ?? pair.find((r) => r.status === 'needs-ok') ?? pair[0]
+}
+
+/** The `.app` bundle that contains a macOS executable path, or null when it does not run from one. */
+export function appBundlePathFromExec(execPath: string): string | null {
+  const i = execPath.indexOf('.app/')
+  return i > 0 ? execPath.slice(0, i + 4) : null
+}
+
+/** "Metis QA" for "/Applications/Metis QA.app": the name System Settings lists the app under. */
+export function appBundleName(bundlePath: string | null | undefined): string {
+  const base = (bundlePath ?? '').split('/').pop() ?? ''
+  return base.replace(/\.app$/, '') || 'Métis'
 }
