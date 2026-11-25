@@ -7,7 +7,8 @@ const PACKAGE_REDUCED_POSE_T = 0.6
 
 /**
  * Whose live loop takes over after the first frame:
- * - `package`: stock ThinkingOrb (AgentStatus). Under OS reduce it holds its static pose, so the first frame matches it.
+ * - `package`: stock ThinkingOrb (AgentStatus). Under OS reduce it holds its
+ *   static pose, so the first frame matches it.
  * - `brand`: BrandThinkingOrb (Bar Circle, Settings Circle card). Under OS reduce its clock is slowed, never frozen.
  */
 export type OrbFirstFrameClock = 'package' | 'brand'
