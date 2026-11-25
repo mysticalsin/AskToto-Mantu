@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   canMarkOnboardingDone,
   sceneAfterAppearance,
+  sceneAfterCoach,
   sceneAfterInterview,
   sceneAfterLicense,
   sceneAfterPersonalize,
@@ -21,8 +22,9 @@ describe('lady Next then Sign-to-Metis', () => {
 })
 
 describe('MQA-283 — Ready stays the terminal act; appearance now sits after the demo', () => {
-  it('reveal continues into appearance', () => {
-    expect(sceneAfterReveal()).toBe('appearance')
+  it('reveal continues into the one Coach screen, which continues into appearance', () => {
+    expect(sceneAfterReveal()).toBe('coach')
+    expect(sceneAfterCoach()).toBe('appearance')
   })
 
   it('appearance continues into setup', () => {

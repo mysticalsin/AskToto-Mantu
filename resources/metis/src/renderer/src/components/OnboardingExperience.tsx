@@ -37,6 +37,7 @@ import { PERMISSIONS_POLL_MS } from '../state'
 import { InlineOrb } from './AgentStatus'
 import { OnboardingOperatorName, OnboardingReadyMark } from './OnboardingOperatorName'
 import { ActLicense } from './OnboardingLicenseScene'
+import { OnboardingCoachScene } from './OnboardingCoachScene'
 import { OnboardingInterviewScene, useInterviewAvailability } from './OnboardingInterviewScene'
 export { licenseErrorMessage } from './OnboardingLicenseScene'
 import { HeroWelcome, OnboardingHeroVideo, prefersReducedMotion } from './OnboardingWelcomeScene'
@@ -56,6 +57,7 @@ import {
   canMarkOnboardingDone,
   operatorNameIsTyped,
   sceneAfterAppearance,
+  sceneAfterCoach,
   sceneAfterInterview,
   sceneAfterLicense,
   sceneAfterPersonalize,
@@ -1163,6 +1165,16 @@ export function OnboardingExperience({
                 onPlayVideo={() => playHero()}
               />
             </Suspense>
+          )}
+
+          {scene === 'coach' && (
+            <OnboardingCoachScene
+              patch={patch}
+              onContinue={() => {
+                playHero()
+                setScene(sceneAfterCoach())
+              }}
+            />
           )}
 
           {scene === 'setup' && (
