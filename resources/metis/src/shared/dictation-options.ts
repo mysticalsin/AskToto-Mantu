@@ -10,6 +10,7 @@
  * build default, an explicit boolean is the person's or the organization's choice and wins.
  */
 import { z } from 'zod'
+import { normalizePasteApps } from './dictation-app-rules'
 import { VOICE_CHORD_TOKENS, voiceChordMask, type VoiceChordToken } from './voice/chord-tokens'
 
 /**
@@ -81,7 +82,12 @@ export const DictationSettingsSchema = z.object({
   /** `auto` detects per utterance; a language tag (`en`, `fr`, `zh-TW`, ...) pins it and wins over detection (G25). */
   language: z.string().regex(DICTATION_LANGUAGE_PATTERN).default(DICTATION_LANGUAGE_AUTO),
   /** See DICTATION_INSERT_MODES. */
-  insertMode: z.enum(DICTATION_INSERT_MODES).default('auto')
+  insertMode: z.enum(DICTATION_INSERT_MODES).default('auto'),
+  /**
+   * Apps where the words are pasted instead of typed (slow typing: Office on Windows, terminals). Empty by default; see
+   * dictation-app-rules.ts for what an entry is. The insert mode "never paste" overrides it.
+   */
+  pasteInApps: z.preprocess(normalizePasteApps, z.array(z.string())).default([])
 })
 export type DictationSettings = z.infer<typeof DictationSettingsSchema>
 
@@ -94,7 +100,8 @@ export const DEFAULT_DICTATION_SETTINGS: DictationSettings = {
   sounds: true,
   rememberText: false,
   language: DICTATION_LANGUAGE_AUTO,
-  insertMode: 'auto'
+  insertMode: 'auto',
+  pasteInApps: []
 }
 
 /** Whether dictation is on for this build and profile. Pure: the caller names the build. */

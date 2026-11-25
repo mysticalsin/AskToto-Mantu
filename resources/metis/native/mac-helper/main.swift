@@ -1460,7 +1460,7 @@ struct AxInsertRequest: Decodable {
     let selectionLocation: Int
     let selectionLength: Int
     let text: String
-    let allowPaste: Bool
+    let allowPaste: Bool, preferPaste: Bool? // preferPaste: per-app rule, skip the AX write and paste (needs allowPaste)
 }
 
 struct AxInsertResult: Encodable {
@@ -1615,7 +1615,7 @@ func runAxInsert() -> Never {
 
     // 3. AX insertion by selected-text replacement. Terminals never take this path: their text area is the
     //    scrollback, not the shell, so only a paste reaches the command line.
-    if !terminal, axSettable(snapshot.element, kAXSelectedTextAttribute as String) {
+    if !terminal, axSettable(snapshot.element, kAXSelectedTextAttribute as String), !(request.allowPaste && request.preferPaste == true) {
         let status = AXUIElementSetAttributeValue(snapshot.element, kAXSelectedTextAttribute as CFString, text as CFString)
         if status == .success || !axDefiniteRefusals.contains(status) {
             // Only a definite refusal means nothing was written. A success, a messaging timeout or any other status

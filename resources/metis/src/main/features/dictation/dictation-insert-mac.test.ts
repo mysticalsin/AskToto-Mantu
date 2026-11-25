@@ -152,7 +152,8 @@ describe('helperRequestFor (G23)', () => {
       selectionLocation: 29,
       selectionLength: 0,
       text: TEXT,
-      allowPaste: true
+      allowPaste: true,
+      preferPaste: false
     })
   })
 

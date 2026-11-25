@@ -1,10 +1,11 @@
 /**
- * The personal dictation dictionary (G26): term to preferred spelling, learned only from the owned span.
+ * The personal dictation dictionary (G26): term to preferred spelling, learned from the owned span or typed by the person
+ * ("My words", `addTerm`).
  *
  * What it learns from: a correction the person made inside Métis to text Métis itself dictated for them, passed as a
  * minted `OwnedSpan` (the original, which main holds) and the corrected text. `learnFromCorrection` refuses anything
  * that is not a minted span, so there is no path from a meeting transcript, another person's speech, a screen or a
- * field's readback, and no entry point that takes a term directly.
+ * field's readback. The one other way in is `addTerm`: a word the person typed into My words in Settings.
  *
  * Storage, per partition: `<userData>/dictation-memory/dictionary/<partition>.dd1`, one sealed record (AES-256-GCM,
  * the partition bound in as additional data). The partition is G19's active (tenant, owner) memory partition; with none
@@ -43,8 +44,14 @@ export interface DictationDictionaryDeps {
 
 export interface DictationDictionary {
   list(): Promise<DictionaryList>
-  /** The only way a term is learned. Returns how many entries were added or updated. */
+  /** Learned from a correction of text Métis itself dictated. Returns how many entries were added or updated. */
   learnFromCorrection(span: OwnedSpan, correctedText: string): Promise<{ learned: number }>
+  /**
+   * "My words": a word the person typed themselves (the one other way a term gets in). `preferred` is the spelling to
+   * write; `heard` is optionally how it gets misheard (defaults to the word itself, lower-cased). Adding a word that is
+   * already there replaces its spelling.
+   */
+  addTerm(input: { preferred: string; heard?: string }): Promise<{ added: boolean }>
   remove(id: string): Promise<boolean>
   /** Deletes every entry of this partition. Returns how many there were. */
   clear(): Promise<number>
@@ -75,6 +82,14 @@ type StoredEntry = Stored['entries'][number]
 
 /** G19 ids: `legacy` or 24 hex characters (32 is accepted for synthetic fixtures). */
 const PARTITION = /^(?:legacy|[0-9a-f]{24,32})$/
+// eslint-disable-next-line no-control-regex
+const TERM_CONTROL = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/
+/** One line, spaces collapsed, or null for empty, over-long or control-character input. */
+function cleanTerm(raw: unknown, max: number): string | null {
+  if (typeof raw !== 'string' || TERM_CONTROL.test(raw)) return null
+  const value = raw.trim().replace(/ +/g, ' ')
+  return value.length > 0 && value.length <= max ? value : null
+}
 const isMissing = (error: unknown): boolean => (error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT'
 
 export function createDictationDictionary(deps: DictationDictionaryDeps): DictationDictionary {
@@ -222,6 +237,29 @@ export function createDictationDictionary(deps: DictationDictionaryDeps): Dictat
         return (await save(partition, epoch, { v: 1, partition, entries })) && ownerIsCurrent(partition, epoch)
           ? { learned: pairs.length }
           : { learned: 0 }
+      })
+    },
+
+    async addTerm(input) {
+      const preferred = cleanTerm(input?.preferred, limits.maxTermChars)
+      const heardRaw = typeof input?.heard === 'string' && input.heard.trim().length > 0 ? input.heard : null
+      const heard = heardRaw === null ? preferred?.toLowerCase() : cleanTerm(heardRaw, limits.maxTermChars)?.toLowerCase()
+      const partition = partitionOf()
+      const epoch = ownerEpochOf()
+      if (!preferred || !heard || !partition || epoch === null) return { added: false }
+      return serial(async () => {
+        if (!ownerIsCurrent(partition, epoch)) return { added: false }
+        const loaded = await load(partition, epoch)
+        if (loaded.status !== 'ok' || !ownerIsCurrent(partition, epoch)) return { added: false }
+        const now = deps.now()
+        let entries = [...loaded.stored.entries]
+        const at = entries.findIndex((entry) => entry.heard === heard)
+        if (at >= 0) entries[at] = { ...entries[at], preferred, updatedAtMs: now }
+        else entries.push({ id: newId(), heard, preferred, count: 1, createdAtMs: now, updatedAtMs: now })
+        if (entries.length > limits.maxEntries) {
+          entries = [...entries].sort((a, b) => b.updatedAtMs - a.updatedAtMs).slice(0, limits.maxEntries)
+        }
+        return { added: (await save(partition, epoch, { v: 1, partition, entries })) && ownerIsCurrent(partition, epoch) }
       })
     },
 
