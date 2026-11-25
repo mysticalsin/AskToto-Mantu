@@ -1445,7 +1445,7 @@ export const PublicSettingsSchema = BaseSettingsSchema.extend({
   /** Non-secret transport readiness. Raw Operator credentials never reach the renderer. */
   operatorConfigured: z.boolean().optional(),
   operatorLegacyCredentialConfigured: z.boolean().optional(),
-  operatorReporting: z.enum(['off-by-policy', 'pending', 'enrolled', 'revoked']).optional(),
+  operatorReporting: z.enum(['off-by-policy', 'not-configured', 'pending', 'enrolled', 'revoked']).optional(),
   /** Active provider is actually usable (key present AND any provider-specific setup done) — drives the
    *  "add your key" CTA so it only shows when the app genuinely can't answer yet. */
   /** MQA-261: this build shipped a Cloudflare key, so a user who removed theirs can get it back.
