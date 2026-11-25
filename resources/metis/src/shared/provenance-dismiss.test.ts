@@ -11,9 +11,13 @@ import {
 
 describe('provenantValueKey', () => {
   it('treats amounts and velocities by their identity fields', () => {
-    expect(provenantValueKey({ value: 5, currency: 'EUR', quote: 'a' })).toBe(provenantValueKey({ value: 5, currency: 'EUR', quote: 'b' }))
+    expect(provenantValueKey({ value: 5, currency: 'EUR', quote: 'a' })).toBe(
+      provenantValueKey({ value: 5, currency: 'EUR', quote: 'b' })
+    )
     expect(provenantValueKey({ value: 5, currency: 'EUR' })).not.toBe(provenantValueKey({ value: 5, currency: 'USD' }))
-    expect(provenantValueKey({ signal: 's', evidence: 'e' })).not.toBe(provenantValueKey({ signal: 's', evidence: 'x' }))
+    expect(provenantValueKey({ signal: 's', evidence: 'e' })).not.toBe(
+      provenantValueKey({ signal: 's', evidence: 'x' })
+    )
     expect(provenantValueKey(undefined)).toBe(provenantValueKey(null))
   })
 })
@@ -30,7 +34,12 @@ describe('dismissed suggestions', () => {
   it('mirrors the schema default for a dismissed value and the value otherwise', () => {
     expect(mirrorProvenant({ state: 'extracted', value: 'CFO', dismissed: ['CFO'] }, null)).toBeNull()
     expect(mirrorProvenant({ state: 'extracted', value: 'CTO', dismissed: ['CFO'] }, null)).toBe('CTO')
-    expect(mirrorProvenant({ state: 'extracted', value: { signal: 'x', evidence: 'y' }, dismissed: [{ signal: 'x', evidence: 'y' }] }, { ...EMPTY_VELOCITY })).toEqual(EMPTY_VELOCITY)
+    expect(
+      mirrorProvenant(
+        { state: 'extracted', value: { signal: 'x', evidence: 'y' }, dismissed: [{ signal: 'x', evidence: 'y' }] },
+        { ...EMPTY_VELOCITY }
+      )
+    ).toEqual(EMPTY_VELOCITY)
   })
 
   it('reads a dismissed field as never extracted', () => {
