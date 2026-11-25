@@ -34,6 +34,8 @@ import {
   type JarvisOrbState
 } from './jarvis-orb-state'
 import { createFrameLoop, ORB_FPS_MAX } from './decorative-frame-loop'
+import { subscribeDevicePixelRatio } from './orb-backing'
+import { createOrbLoopController } from './orb-motion'
 export {
   JARVIS_ORB_STATES,
   isJarvisOrbState,
@@ -609,12 +611,6 @@ export function createJarvisOrb(
     },
     () => ORB_FPS_MAX
   )
-  const stop = (): void => loop.stop()
-  const start = (): void => {
-    if (disposed || reduced) return
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-    loop.start()
-  }
 
   const onHostResize = (): void => {
     if (disposed) return
@@ -641,14 +637,20 @@ export function createJarvisOrb(
     ro.observe(canvas)
   }
 
+  // Pause while the document or the overlay window is hidden (backgroundThrottling is off, so main signals it).
+  const controller = createOrbLoopController(loop, {
+    animate: !reduced,
+    documentHidden: () => typeof document !== 'undefined' && document.visibilityState === 'hidden',
+    onScreen: () => true
+  })
   const syncMotion = (): void => {
-    const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden'
-    if (hidden) stop()
-    else start()
+    if (!disposed) controller.sync()
   }
   const onVis = (): void => {
     syncMotion()
   }
+  // The renderer pixel ratio is re-fitted when the window moves to a display with another scale.
+  const unsubscribeDpr = subscribeDevicePixelRatio(() => onHostResize())
   paint()
   syncMotion()
   if (typeof document !== 'undefined') {
@@ -676,7 +678,9 @@ export function createJarvisOrb(
     },
     dispose() {
       disposed = true
-      stop()
+      controller.dispose()
+      loop.stop()
+      unsubscribeDpr()
       ro?.disconnect()
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', onVis)

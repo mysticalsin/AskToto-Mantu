@@ -78,6 +78,8 @@ describe('Circle backing store stays consistent (sharp on 1x and 2x, across disp
 
   it('the Bar Circle passes the same 2x floor to its first frame and to the live loop', () => {
     expect(button).toMatch(/minDpr=\{BAR_PILL_BACKING_DPR\}/)
-    expect(button).toMatch(/paintOrbFirstFrame\(canvas, orbState, BAR_PILL_SIZE_PX, true, BAR_PILL_BACKING_DPR, 'brand'\)/)
+    expect(button).toMatch(
+      /paintOrbFirstFrame\(canvas, orbState, BAR_PILL_SIZE_PX, true, BAR_PILL_BACKING_DPR, 'brand'\)/
+    )
   })
 })

@@ -2,9 +2,13 @@
  * Motion policy shared by every orb (Circle thinking-orb, Jarvis particles, Settings picker previews).
  *
  * Orbs are the product's liveness signal, not decorative chrome: they animate by default in every state.
- * They pause only when the document is hidden, the canvas is off screen, or a Settings picker card is not
+ * They pause only when the overlay is hidden, the canvas is off screen, or a Settings picker card is not
  * the selected one. Window focus and input idleness are not inputs here; they only change the cadence
  * (`orbFrameBudget` in decorative-frame-loop.ts).
+ *
+ * "Hidden" is the document's own state or main's overlay signal (window.toto.overlayVisibility). The overlay
+ * runs with backgroundThrottling off, so its document never reports hidden; main's signal covers hide,
+ * minimize and the tray Show/Hide.
  *
  * OS reduced motion slows the orb clock instead of freezing it: same path, gentler pace.
  */
@@ -68,4 +72,72 @@ export function subscribeReducedMotion(
   const legacy = mql as unknown as LegacyMediaQueryList
   legacy.addListener?.(onChange)
   return () => legacy.removeListener?.(onChange)
+}
+
+/** The preload bridge main's overlay signal arrives on (src/preload/overlay-visibility.ts). */
+export interface OverlayVisibilityBridge {
+  onChange(cb: (visible: boolean) => void): () => void
+}
+
+let overlayHiddenNow = false
+const overlayHiddenListeners = new Set<(hidden: boolean) => void>()
+let bridgeConnected = false
+
+const defaultOverlayBridge = (): OverlayVisibilityBridge | undefined =>
+  (globalThis as { toto?: { overlayVisibility?: OverlayVisibilityBridge } }).toto?.overlayVisibility
+
+/** True while main reports the overlay window hidden or minimized. */
+export function overlayHidden(): boolean {
+  return overlayHiddenNow
+}
+
+/** Record main's overlay signal and tell every orb loop. Exported for tests. */
+export function setOverlayHidden(hidden: boolean): void {
+  if (hidden === overlayHiddenNow) return
+  overlayHiddenNow = hidden
+  for (const listener of [...overlayHiddenListeners]) listener(hidden)
+}
+
+/**
+ * Follow the overlay-hidden signal. The first subscriber connects the preload bridge once for the renderer's
+ * lifetime; a window without the bridge never reports hidden.
+ */
+export function subscribeOverlayHidden(
+  listener: (hidden: boolean) => void,
+  bridge: OverlayVisibilityBridge | undefined = defaultOverlayBridge()
+): () => void {
+  if (!bridgeConnected && bridge && typeof bridge.onChange === 'function') {
+    bridgeConnected = true
+    bridge.onChange((visible) => setOverlayHidden(!visible))
+  }
+  overlayHiddenListeners.add(listener)
+  return () => {
+    overlayHiddenListeners.delete(listener)
+  }
+}
+
+/**
+ * One start/stop decision for an orb loop, shared by the Circle and Jarvis: run while animated, on screen and
+ * neither the document nor the overlay window is hidden. `sync` re-evaluates; the overlay signal calls it itself.
+ */
+export function createOrbLoopController(
+  loop: { start(): void; stop(): void },
+  input: { animate: boolean; documentHidden: () => boolean; onScreen: () => boolean },
+  bridge?: OverlayVisibilityBridge
+): { sync(): void; dispose(): void } {
+  let disposed = false
+  const sync = (): void => {
+    if (disposed) return
+    const hidden = input.documentHidden() || overlayHidden()
+    if (orbLoopRuns({ animate: input.animate, hidden, onScreen: input.onScreen() })) loop.start()
+    else loop.stop()
+  }
+  const unsubscribe = subscribeOverlayHidden(sync, bridge ?? defaultOverlayBridge())
+  return {
+    sync,
+    dispose() {
+      disposed = true
+      unsubscribe()
+    }
+  }
 }

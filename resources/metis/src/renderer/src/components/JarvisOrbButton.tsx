@@ -68,6 +68,7 @@ export function JarvisOrbButton({
           theme={BAR_ORB_THEME}
           speed={BAR_ORB_SPEED}
           animate={animate}
+          minDpr={BAR_PILL_BACKING_DPR}
           className="aw-orb__canvas"
           aria-hidden="true"
           aria-label=""

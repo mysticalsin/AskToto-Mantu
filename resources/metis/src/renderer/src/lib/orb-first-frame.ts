@@ -1,4 +1,5 @@
 import { MODE_DRAWS, resolvePreset, type OrbSize, type OrbState } from 'thinking-orbs'
+import { currentDevicePixelRatio, orbBackingDpr, sizeOrbCanvas } from './orb-backing'
 import { orbClockSeconds, prefersReducedMotion } from './orb-motion'
 
 /** thinking-orbs' own reduced-motion pose (its ThinkingOrb draws t = 0.6 and stops). */
@@ -25,10 +26,9 @@ export function paintOrbFirstFrame(
   minDpr = 1,
   clock: OrbFirstFrameClock = 'package'
 ): void {
-  const reported = Math.min(2, (typeof devicePixelRatio !== 'undefined' && devicePixelRatio) || 1)
-  const dpr = Math.max(minDpr, reported)
-  canvas.width = Math.round(size * dpr)
-  canvas.height = Math.round(size * dpr)
+  // Same backing rule as the live loop (lib/orb-backing.ts), so the handoff never re-sizes the canvas.
+  const dpr = orbBackingDpr(currentDevicePixelRatio(), minDpr)
+  sizeOrbCanvas(canvas, size, dpr)
   const ctx = canvas.getContext('2d')
   if (!ctx) return
   const { mode, speed, opts } = resolvePreset(state, size)
