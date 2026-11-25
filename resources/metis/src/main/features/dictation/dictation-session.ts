@@ -44,6 +44,7 @@ import type { DictationMemorySink } from './dictation-memory'
 import { runDictationPipeline, type DictationRevisions } from './dictation-pipeline'
 import type { DictationHostPorts, DictationInsertionResult, DictationTargetObservation } from './dictation-ports'
 import {
+  isRescuable,
   reasonForGuardError,
   reasonForHardStop,
   reasonForRevoke,
@@ -118,6 +119,13 @@ export interface DictationSessionDeps {
    * journal never changes a dictation. Absent, the session behaves as before.
    */
   memory?: DictationMemorySink
+  /**
+   * Where recognized words go when they cannot be typed into the field (the field refuses, or it changed while the person
+   * spoke) and nothing was written: `copy` hands them over for the person to paste and says whether it did. Never called
+   * for a secure field or an uncertain write, and never with anything but the cleaned text. A throw is contained.
+   * Absent, the words stay in the guard's kept draft as before.
+   */
+  rescue?: { copy(text: string): boolean }
 }
 
 type Phase = 'starting' | 'listening' | 'thinking' | 'inserting'
@@ -506,11 +514,12 @@ export class DictationSession {
     piped: ReturnType<typeof runDictationPipeline>
   ): Promise<void> {
     const actor = DICTATION_ACTOR
-    const settleFailure = (reason: DictationReason): void => {
+    const settleFailure = (reason: DictationReason, nothingWritten = true): void => {
       if (this.#turn !== turn) return
-      this.#audit('finished', { reason })
+      const final = nothingWritten && piped.kind === 'text' && isRescuable(reason) && this.#rescue(piped.text) ? 'copied_instead' : reason
+      this.#audit('finished', { reason: final })
       this.#endTurn()
-      this.#flash(reason)
+      this.#flash(final)
     }
     try {
       this.#guard.revise(lease, { actor, revision: 1, text: raw })
@@ -606,7 +615,20 @@ export class DictationSession {
       this.#flash(null, 'done')
       return
     }
-    settleFailure(result.outcome === 'unsupported' ? 'insertion_unsupported' : 'insertion_failed')
+    // A refusal that wrote nothing can hand the words over; a refused password field never does.
+    const nothingWritten =
+      (result.outcome === 'unsupported' || result.outcome === 'no_effect') &&
+      !('evidenceId' in result && /secure_field/.test(result.evidenceId))
+    settleFailure(result.outcome === 'unsupported' ? 'insertion_unsupported' : 'insertion_failed', nothingWritten)
+  }
+
+  /** Hand the cleaned words to the rescue port. True only when it took them; a throw is a refusal. */
+  #rescue(text: string): boolean {
+    try {
+      return this.deps.rescue?.copy(text) === true
+    } catch {
+      return false
+    }
   }
 
   /** The observation cannot be used for an insertion: unavailable, secure or not editable. */

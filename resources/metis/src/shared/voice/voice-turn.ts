@@ -156,7 +156,13 @@ export const VoiceStateSnapshotSchema = z
     message: z.string().max(200).nullable(),
     enabled: z.boolean(),
     /** `unavailable` while no hold watcher exists on this platform or build. */
-    shortcut: VoiceShortcutSchema
+    shortcut: VoiceShortcutSchema,
+    /**
+     * Only while `listening`: whether the microphone is live yet. False from the hold until the renderer reports its
+     * capture is running, so the pill and the sound do not say "listening" before the first word can be heard.
+     * Absent (any other state, or an older sender) counts as live.
+     */
+    capturing: z.boolean().optional()
   })
   .strict()
 export type VoiceStateSnapshot = z.infer<typeof VoiceStateSnapshotSchema>

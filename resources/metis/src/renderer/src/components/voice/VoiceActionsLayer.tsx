@@ -14,7 +14,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { VoiceStateSnapshot } from '@shared/voice/voice-turn'
 import { playCue } from '../../lib/sound'
 import { ActivityPill } from './ActivityPill'
-import { type VoicePillView, voiceCueFor, voicePillView } from './voice-pill-model'
+import { type VoiceCueState, type VoicePillView, cueStateOf, voiceCueFor, voicePillView } from './voice-pill-model'
 
 /** The exit leg; matches overlay-spring-out (280 ms) so the pill and the overlay leave alike. */
 export const VOICE_PILL_EXIT_MS = 280
@@ -101,7 +101,7 @@ export function VoiceActionsLayer({
   // even if main is slow to move back to idle.
   const [shown, setShown] = useState<VoicePillView | null>(next)
   const [leaving, setLeaving] = useState(false)
-  const previousState = useRef<VoicePillView['state'] | null>(null)
+  const previousState = useRef<VoiceCueState | null>(null)
   const heldSince = useRef<number>(0)
 
   useEffect(() => {
@@ -110,16 +110,17 @@ export function VoiceActionsLayer({
       setLeaving((was) => was || shown !== null)
       return
     }
-    if (previousState.current !== next.state) {
-      const cue = voiceCueFor(previousState.current, next.state)
+    const cueState = cueStateOf(next)
+    if (previousState.current !== cueState) {
+      const cue = voiceCueFor(previousState.current, cueState)
       if (cue && soundCues) playCue(cue)
       heldSince.current = now()
     }
-    previousState.current = next.state
+    previousState.current = cueState
     setShown(next)
     setLeaving(false)
     // `next` is derived from the snapshot each render; its state, title and detail are its identity here.
-  }, [next?.state, next?.title, next?.detail, soundCues])
+  }, [next?.state, next?.ready, next?.title, next?.detail, soundCues])
 
   // A terminal state leaves on its own hold even if main is slow to move back to idle.
   useEffect(() => {

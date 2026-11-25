@@ -36,7 +36,8 @@ export const DICTATION_REASON_COPY: Readonly<Record<DictationReason, string>> = 
   renderer_reset: 'Métis restarted its window, so dictation stopped.',
   timeout: 'Dictation ran too long and stopped.',
   insertion_unsupported: "Métis can't type into this field, so your words were kept.",
-  insertion_failed: "Métis couldn't type that, so your words were kept."
+  insertion_failed: "Métis couldn't type that, so your words were kept.",
+  copied_instead: "Métis couldn't type here, so your words are copied. Paste them where you want them."
 }
 
 /** The renderer-facing status for a session snapshot. The turn id and the raw reason stay in main. */

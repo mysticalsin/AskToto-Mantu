@@ -61,6 +61,8 @@ export type DictationHudCommand =
   | { readonly type: 'view'; readonly view: DictationHudView }
   /** Close the microphone now, whatever the warm setting says (the feature was turned off, the app is quitting). */
   | { readonly type: 'release' }
+  /** Whether the HUD plays its short start, stop and error sounds. Off until told otherwise. */
+  | { readonly type: 'cues'; readonly enabled: boolean }
 
 /** Why the HUD could not capture. `denied` is the microphone permission; the others are devices. */
 export const HUD_FAILURE_REASONS = ['denied', 'missing', 'busy', 'lost', 'unavailable'] as const
