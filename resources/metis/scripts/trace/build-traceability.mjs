@@ -19,7 +19,10 @@ const SOURCE_REFERENCE_EXPECTATIONS = Object.freeze([
     // Re-pinned after G82 (2.12): a conflict copy's pre-erasure entries are dropped (same line numbers).
     // Re-pinned after BRAIN-S1 (2.12): a retracted meeting's journal tombstones are recognised; the journal gate,
     // append-before-apply and locked replay cited below are unchanged at the same line numbers (Opus review).
-    expected_sha256: 'c5323873a332ca6b99fbadb38ee835c108c6b2704060f1124eeb07b62e5cbc8f',
+    // Re-pinned after FRI-02 (dismiss a field suggestion): a `field_dismiss` correction follows the same journal gate,
+    // append-before-apply and locked replay (its code is in field-dismiss*.ts); the cited lines moved
+    // (353->355, 970->972, 1550->1555).
+    expected_sha256: '8cc79ca0e9e4d75701da96d08a355d200770c3e0ace0684e54cb436c0c3cde13',
     hash_policy: SOURCE_REFERENCE_HASH_POLICY
   },
   {
@@ -39,7 +42,8 @@ const SOURCE_REFERENCE_EXPECTATIONS = Object.freeze([
   {
     reference_commit: 'bf38b0bc74c91a7cf35b22829a0aac85746034e8',
     reference_path: 'src/main/brain/publish-provenance.ts',
-    expected_sha256: '9f349c962bff0daf6e715a15ff8f8c3fcf9d534d263168b4996707ae530752b4',
+    // Re-pinned after FRI-02: a dismissed suggestion never renders; the gates are otherwise unchanged.
+    expected_sha256: '93ae0b539d6fb2cad91bd4434d734e7461a764a05130a841e6f5340a7bdcb9ad',
     hash_policy: SOURCE_REFERENCE_HASH_POLICY
   }
 ])
@@ -112,9 +116,9 @@ const ticketActions = [
       text: 'Record that corrections.ts was read in full and no additional public-ticketed defect was found beyond existing correction-journal safeguards.'
     },
     evidence: [
-      'src/main/brain/corrections.ts:353 readCorrectionsJournalSafe gates write paths before mutation.',
-      'src/main/brain/corrections.ts:970 renameEntity appends the correction before applyRename.',
-      'src/main/brain/corrections.ts:1550 replayCorrections reuses apply functions under the entity lock.'
+      'src/main/brain/corrections.ts:355 readCorrectionsJournalSafe gates write paths before mutation.',
+      'src/main/brain/corrections.ts:972 renameEntity appends the correction before applyRename.',
+      'src/main/brain/corrections.ts:1555 replayCorrections reuses apply functions under the entity lock.'
     ]
   },
   {
