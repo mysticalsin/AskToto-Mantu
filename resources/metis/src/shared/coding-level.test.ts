@@ -30,6 +30,9 @@ describe('code quality and format rules in the rail', () => {
     expect(ANSWER_FIRST_RAIL).toMatch(/never LaTeX/)
     expect(ANSWER_FIRST_RAIL).not.toMatch(/—/)
   })
+  it('reads "2x3" as 2 rows by 3 columns, rows first', () => {
+    expect(ANSWER_FIRST_RAIL).toMatch(/"2x3" means 2 rows by 3 columns, header row included/)
+  })
 })
 
 describe('tier for coding asks', () => {
