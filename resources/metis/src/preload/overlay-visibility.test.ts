@@ -42,6 +42,8 @@ describe('overlay visibility preload bridge', () => {
     expect(() => ipc.push({ visible: false, seq: 1 })).not.toThrow()
     expect(seen).toEqual([false])
     off()
+    ipc.push({ visible: true, seq: 2 })
+    expect(seen).toEqual([false])
     expect(ipc.count()).toBe(1)
   })
 })

@@ -2,16 +2,24 @@ import { useEffect, useRef, type CanvasHTMLAttributes } from 'react'
 import { MODE_DRAWS, resolvePreset, type OrbState, type OrbTheme } from 'thinking-orbs'
 import { ORB_STATE } from '../lib/bar-pill-orb'
 import { createFrameLoop, orbFrameBudget } from '../lib/decorative-frame-loop'
-import { orbClockSeconds, orbLoopRuns, prefersReducedMotion, subscribeReducedMotion } from '../lib/orb-motion'
+import { currentDevicePixelRatio, orbBackingDpr, sizeOrbCanvas, subscribeDevicePixelRatio } from '../lib/orb-backing'
+import {
+  createOrbLoopController,
+  orbClockSeconds,
+  prefersReducedMotion,
+  subscribeReducedMotion
+} from '../lib/orb-motion'
 
 /**
  * Jakub thinking-orb for the Métis Bar / Settings Circle.
  * Always animates: Windows Show animations off maps to OS reduce media query
  * and the stock ThinkingOrb freezes to one frame — that killed the product identity.
  * OS reduce slows the clock instead (lib/orb-motion.ts): gentle, never frozen.
- * Pauses only when the document is hidden or the host is off-screen. Focus and input idleness
- * change the cadence (lib/decorative-frame-loop.ts), never stop it: round-7 QA found the resting
- * Circle frozen by the decorative idle gate.
+ * Pauses only when the overlay is hidden (document or main's overlay signal) or the host is off-screen.
+ * Focus and input idleness change the cadence (lib/decorative-frame-loop.ts), never stop it: round-7 QA
+ * found the resting Circle frozen by the decorative idle gate.
+ * The backing store follows lib/orb-backing.ts with the caller's floor, the same rule as the first frame,
+ * and is re-sized when the window moves to a display with another pixel ratio.
  */
 export function BrandThinkingOrb({
   state = 'solving',
@@ -19,6 +27,7 @@ export function BrandThinkingOrb({
   theme = 'dark',
   speed = 1,
   animate = true,
+  minDpr = 1,
   className,
   ...rest
 }: {
@@ -28,6 +37,8 @@ export function BrandThinkingOrb({
   speed?: number
   /** Settings picker: only the selected card keeps a live rAF. */
   animate?: boolean
+  /** Backing-store floor. The Bar Circle passes BAR_PILL_BACKING_DPR, as its first frame does. */
+  minDpr?: number
   className?: string
 } & Omit<CanvasHTMLAttributes<HTMLCanvasElement>, 'style'>): JSX.Element {
   const ref = useRef<HTMLCanvasElement>(null)
@@ -36,9 +47,8 @@ export function BrandThinkingOrb({
   useEffect(() => {
     const canvas = ref.current
     if (!canvas) return
-    const dpr = Math.min(2, typeof devicePixelRatio !== 'undefined' ? devicePixelRatio || 1 : 1)
-    canvas.width = Math.round(size * dpr)
-    canvas.height = Math.round(size * dpr)
+    let dpr = orbBackingDpr(currentDevicePixelRatio(), minDpr)
+    sizeOrbCanvas(canvas, size, dpr)
     const ctx = canvas.getContext('2d')
     if (!ctx) return
     const { mode, speed: presetSpeed, opts } = resolvePreset(state, size)
@@ -57,12 +67,7 @@ export function BrandThinkingOrb({
     let engaged = typeof document.hasFocus === 'function' ? document.hasFocus() : true
     let pointerInside = false
     const loop = createFrameLoop(paintNow, () => orbFrameBudget({ resting, engaged: engaged || pointerInside }))
-    const stop = (): void => loop.stop()
-    const start = (): void => {
-      if (document.visibilityState === 'hidden') return
-      loop.start()
-    }
-    // Assigned once syncLoop exists.
+    // Assigned once the loop controller exists.
     let syncLoop = (): void => {}
     const onFocus = (): void => {
       engaged = true
@@ -81,15 +86,22 @@ export function BrandThinkingOrb({
       syncLoop()
     }
     paintNow()
+    const unsubscribeDpr = subscribeDevicePixelRatio((next) => {
+      dpr = orbBackingDpr(next, minDpr)
+      sizeOrbCanvas(canvas, size, dpr)
+      paintNow()
+    })
     if (!animate) {
-      return () => undefined
+      return unsubscribeDpr
     }
     // No IntersectionObserver: treat the canvas as on screen. With one, wait for its first report.
     let onScreen = typeof IntersectionObserver === 'undefined'
-    syncLoop = (): void => {
-      if (orbLoopRuns({ animate, hidden: document.visibilityState === 'hidden', onScreen })) start()
-      else stop()
-    }
+    const controller = createOrbLoopController(loop, {
+      animate,
+      documentHidden: () => document.visibilityState === 'hidden',
+      onScreen: () => onScreen
+    })
+    syncLoop = controller.sync
     const io =
       typeof IntersectionObserver !== 'undefined'
         ? new IntersectionObserver(([entry]) => {
@@ -110,7 +122,9 @@ export function BrandThinkingOrb({
     })
     syncLoop()
     return () => {
-      stop()
+      controller.dispose()
+      loop.stop()
+      unsubscribeDpr()
       unsubscribeReduced()
       io?.disconnect()
       document.removeEventListener('visibilitychange', onVis)
@@ -119,7 +133,7 @@ export function BrandThinkingOrb({
       document.removeEventListener('pointerover', onPointerOver)
       document.removeEventListener('pointerout', onPointerOut)
     }
-  }, [state, size, dark, speed, animate])
+  }, [state, size, dark, speed, animate, minDpr])
 
   return (
     <canvas
