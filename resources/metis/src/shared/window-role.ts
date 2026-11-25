@@ -47,16 +47,17 @@ export const currentWindowRole = (): WindowRole =>
   windowRoleFromUrl((globalThis as { location?: { href?: string } }).location?.href)
 
 /**
- * The drop for a pending activation observation: an unmarked click clears it, and tells main to drop its grant only
- * from the main window and only when this page actually has one pending. Anything else is a call main can only refuse.
- * Returns the new pending value (always null).
+ * The drop for an unmarked click: the main window always tells main to revoke any activation grant, because main can
+ * hold one this page never observed (the hotkey path, or one past a readiness check), and revocation is a security
+ * control that must not narrow. The onboarding page never sends it: main refuses it as wrong-window. Returns the new
+ * pending observation (always null).
  */
 export function createActivationDrop(
   ipc: { invoke(channel: string): Promise<unknown> },
   role: WindowRole = currentWindowRole()
 ): (pending: Promise<boolean> | null, kind: keyof typeof CANCEL_CHANNEL) => null {
-  return (pending, kind) => {
-    if (role === 'main' && pending !== null) void ipc.invoke(CANCEL_CHANNEL[kind]).catch(() => false)
+  return (_pending, kind) => {
+    if (role === 'main') void ipc.invoke(CANCEL_CHANNEL[kind]).catch(() => false)
     return null
   }
 }
