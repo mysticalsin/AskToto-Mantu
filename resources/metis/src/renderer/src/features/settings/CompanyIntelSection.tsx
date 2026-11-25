@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useSourceToggles } from './useSourceToggles'
 import { Newspaper } from 'lucide-react'
 import type { PublicSettings } from '@shared/ipc'
 import { INTEL_SOURCES, citationOf, type IntelSourceStatus, type IntelTestReply } from '@shared/live-coach/company-intel'
@@ -121,37 +122,7 @@ export function CompanyIntelSection({
 }): JSX.Element {
   const copy = LIVE_COACH_COPY.intel
   const managed = settings.managedKeys.includes('companyIntelSources')
-  const [, bump] = useState(0)
-  const saveSeq = useRef(0)
-  const latestClick = useRef<Record<string, number>>({})
-  const inFlight = useRef<Record<string, number>>({})
-  // Edits not yet confirmed in props stay in pending until settings echo the same on/off value.
-  const pending = useRef<Record<string, boolean>>({})
-  for (const [id, on] of Object.entries(pending.current)) {
-    if ((settings.companyIntelSources[id] === true) === on && inFlight.current[id] === undefined) {
-      delete pending.current[id]
-    }
-  }
-  const setSource = (id: string, on: boolean): void => {
-    const seq = ++saveSeq.current
-    latestClick.current[id] = seq
-    pending.current = { ...pending.current, [id]: on }
-    inFlight.current[id] = seq
-    bump((n) => n + 1)
-    const sourcesPatch = { ...settings.companyIntelSources, ...pending.current }
-    const write = Promise.resolve(patch({ companyIntelSources: sourcesPatch }))
-    void write.then(
-      () => {
-        if (inFlight.current[id] === seq) delete inFlight.current[id]
-        bump((n) => n + 1)
-      },
-      () => {
-        if (latestClick.current[id] === seq) delete pending.current[id]
-        if (inFlight.current[id] === seq) delete inFlight.current[id]
-        bump((n) => n + 1)
-      }
-    )
-  }
+  const { setSource, isOn } = useSourceToggles({ saved: settings.companyIntelSources })
   return (
     <Section title={copy.title} desc={copy.help} icon={Newspaper}>
       {sources === null && <p className="px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.loading}</p>}
@@ -168,8 +139,8 @@ export function CompanyIntelSection({
           <ToggleRow
             label={copy.switchLabel}
             ariaLabel={`${s.label}: ${copy.switchLabel}`}
-            on={pending.current[s.id] ?? settings.companyIntelSources[s.id] === true}
-            onChange={(on) => setSource(s.id, on)}
+            on={isOn(s.id)}
+            onChange={(on) => setSource(s.id, on, (merged) => patch({ companyIntelSources: merged }))}
             disabled={s.slot || settings.managedKeys.includes('companyIntelSources')}
             managedChip={managed}
           />
