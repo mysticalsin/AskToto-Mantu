@@ -157,7 +157,6 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
     'infra/storage/paths.ts::.copied-legacy-asktoto-meetings',
     skip('a content-free marker that the legacy meetings copy-forward ran')
   ],
-  ['fresh-lean-speech-defaults.ts::settings.json', store('settings.json')],
   ['profile-recovery-files.ts::auth-configured.flag', store('auth-configured.flag')],
   ['profile-recovery-files.ts::auth-session.bin', store('auth-session.bin')],
   ['profile-recovery-files.ts::settings.json', store('settings.json')],
