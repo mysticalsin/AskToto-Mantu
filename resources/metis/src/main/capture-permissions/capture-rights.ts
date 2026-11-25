@@ -55,6 +55,7 @@ export function isBlankFrame(bitmap: Uint8Array): boolean {
 export function createCaptureRights(deps: CaptureRightsDeps) {
   const mac = deps.platform === 'darwin'
   const win = deps.platform === 'win32'
+  let screenProbed = false // the registering capture request is made once per run; the pane opens after it
   const open = async (kind: CaptureRightKind, screenGranted = false): Promise<AskResult> => {
     const url = captureRightPaneUrl(deps.platform, deps.systemVersion, kind, { screenGranted })
     if (!url) return { outcome: 'none' }
@@ -68,7 +69,19 @@ export function createCaptureRights(deps: CaptureRightsDeps) {
     if (state === 'restricted') return { outcome: 'blocked' }
     if (state === 'not-asked') {
       await deps.probeScreen()
+      screenProbed = true
       return { outcome: 'prompted' }
+    }
+    // macOS lists an app under Screen & System Audio Recording only after the app has made a real capture request.
+    // A build the OS reports as denied may never have made one (it reads denied until asked), so opening the pane
+    // first leaves nothing to switch on. Make the request once, then open the pane only if it is still refused.
+    if ((state === 'denied' || state === 'not-effective') && !screenProbed) {
+      screenProbed = true
+      await deps.probeScreen().catch(() => false)
+      const after = deps.readPerms()
+      const next = after.screenDiagnosis?.state ?? (after.screenRecording === 'granted' ? 'granted' : 'denied')
+      if (next !== 'denied' && next !== 'not-effective') return { outcome: 'prompted' }
+      return await open(kind)
     }
     return await open(kind, kind === 'meetingAudio' && state === 'granted')
   }

@@ -89,3 +89,26 @@ describe('onboarding screen row is never a dead end', () => {
     expect(screenRowStatus({ screenRecording: 'denied' }, 'idle', true).state).toBe('blocked')
   })
 })
+
+describe('R6: a granted Microphone or Accessibility row in Settings still has an action', () => {
+  const ready = (kind: 'microphone' | 'accessibility'): Row =>
+    row({ kind, label: kind, status: 'ready', statusText: 'Ready', fix: 'none', buttonLabel: null, hint: null })
+  const granted = { micTest: null, onTestMic: noop, onOpenSettings: noop } as const
+
+  it('microphone gets a small Test and an Open settings link', () => {
+    const html = renderToStaticMarkup(createElement(CaptureRightRowView, { row: ready('microphone'), busy: false, onFix: noop, granted }))
+    expect(buttons(html)).toEqual(['Test', 'Open settings'])
+  })
+  it('accessibility gets only Open settings', () => {
+    const html = renderToStaticMarkup(createElement(CaptureRightRowView, { row: ready('accessibility'), busy: false, onFix: noop, granted }))
+    expect(buttons(html)).toEqual(['Open settings'])
+  })
+  it('shows the test result and never appears in onboarding or on a not-ready row', () => {
+    const done = renderToStaticMarkup(createElement(CaptureRightRowView, { row: ready('microphone'), busy: false, onFix: noop, granted: { ...granted, micTest: 'heard' } }))
+    expect(done).toContain('picking you up')
+    const onboarding = renderToStaticMarkup(createElement(CaptureRightRowView, { row: ready('microphone'), busy: false, onFix: noop, granted, variant: 'onboarding' }))
+    expect(buttons(onboarding)).toEqual([])
+    const needs = renderToStaticMarkup(createElement(CaptureRightRowView, { row: row({ kind: 'microphone' }), busy: false, onFix: noop, granted }))
+    expect(buttons(needs)).toEqual(['Open System Settings'])
+  })
+})

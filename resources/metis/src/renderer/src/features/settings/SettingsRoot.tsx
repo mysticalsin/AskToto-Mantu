@@ -414,6 +414,13 @@ export function Settings({
                       locked={settings.managedKeys.includes('showOnDisplay')}
                       onChange={(next) => reportedPatch({ showOnDisplay: next })}
                     />
+                    <ToggleRow
+                      label="Always keep answers open"
+                      desc="An answer stays on screen when the pointer moves away, instead of resting. Esc or Close still closes it."
+                      disabled={settings.managedKeys.includes('keepAnswersOpen')}
+                      on={settings.keepAnswersOpen}
+                      onChange={(v) => reportedPatch({ keepAnswersOpen: v })}
+                    />
                     {overlayShowsBarRestPicker(
                       resolveOverlayPresentation({
                         layout: settings.overlayLayout,

@@ -38,8 +38,6 @@ export const VOICE_ACTIONS_COPY = {
     'Keeps the microphone on to hear “Hey Métis”. Speech is processed on this Mac and never saved. Uses more battery.',
   wakeDescWin:
     'Keeps the microphone on to hear “Hey Métis”. Speech is processed on this computer and never saved. Uses more battery.',
-  wakeUnavailable:
-    'Not available yet. It needs an on-device listener that has passed Métis accuracy and battery checks.',
   micWhy: 'Voice actions listen only while you hold the shortcut. Métis needs your microphone to hear you.',
   conversationLabel: 'Enable continuous conversation',
   conversationDesc: 'Opt in to an ongoing voice conversation. Métis listens in short turns until you stop it.',
@@ -213,16 +211,17 @@ export function VoiceActionsSection({
         >
           {latchNote && <div className={`mt-0.5 ${HINT}`}>{latchNote}</div>}
         </ToggleRow>
-        <ToggleRow
-          label={VOICE_ACTIONS_COPY.wakeLabel}
-          desc={windows ? VOICE_ACTIONS_COPY.wakeDescWin : VOICE_ACTIONS_COPY.wakeDescMac}
-          on={wakeOpen && voice.wakeWord}
-          onChange={(v) => void patch({ voiceActions: { ...voice, wakeWord: v } })}
-          disabled={settings.managedKeys.includes('voiceActions') || !on || !wakeOpen}
-          managedChip={false}
-        >
-          {!wakeOpen && <div className={`mt-0.5 ${HINT}`}>{VOICE_ACTIONS_COPY.wakeUnavailable}</div>}
-        </ToggleRow>
+        {/* An unbuilt feature is not listed: the row appears only once its accuracy and battery gate has passed. */}
+        {wakeOpen && (
+          <ToggleRow
+            label={VOICE_ACTIONS_COPY.wakeLabel}
+            desc={windows ? VOICE_ACTIONS_COPY.wakeDescWin : VOICE_ACTIONS_COPY.wakeDescMac}
+            on={voice.wakeWord}
+            onChange={(v) => void patch({ voiceActions: { ...voice, wakeWord: v } })}
+            disabled={settings.managedKeys.includes('voiceActions') || !on}
+            managedChip={false}
+          />
+        )}
       </div>
 
       {needsMic && permissions && (

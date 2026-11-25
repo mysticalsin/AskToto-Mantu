@@ -886,7 +886,7 @@ export function DustSetup({
           </span>
           {storedAgentMissing ? null : active ? (
             <span className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-primary)]">
-              <CircleCheck size={12} /> Active
+              <CircleCheck size={12} /> Ready
             </span>
           ) : locked ? (
             <span className={managedChipCls}>Managed by your organization</span>

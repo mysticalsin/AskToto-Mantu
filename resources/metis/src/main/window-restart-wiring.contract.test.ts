@@ -52,3 +52,22 @@ describe('M2-0036 Restart Métis window tray state wiring', () => {
     expect(indexSrc.slice(stop, push)).toContain('setCloudSttIpcOwner(null)')
   })
 })
+
+describe('R6: setup self-tests do not pause the speech download', () => {
+  it('the speech pack and model provisioning use the download capture check, not the restart one', () => {
+    expect(indexSrc).toMatch(/captureActive: captureActiveForDownloads,/)
+    expect(indexSrc.match(/captureActive: captureActiveForDownloads,/g)).toHaveLength(2)
+  })
+
+  it('the arm IPC records the self-test purpose and a self-test arm leaves the capture identity alone', () => {
+    const start = indexSrc.indexOf('ipcMain.handle(IPC.armAudio')
+    expect(indexSrc.slice(start, start + 600)).toContain("purpose === 'self-test'")
+    expect(functionBody('setAudioArmed')).toMatch(/if \(!audioSelfTest\) \{\s*speechPackCaptureRevision \+= 1/)
+  })
+
+  it('the onboarding self-tests arm with the self-test purpose', () => {
+    const lib = join(__dirname, '../renderer/src/lib')
+    expect(readFileSync(join(lib, 'loopback-self-test.ts'), 'utf8')).toContain("armAudio(true, 'self-test')")
+    expect(readFileSync(join(lib, 'meeting-audio-test.ts'), 'utf8')).toContain("armAudio(armed, 'self-test')")
+  })
+})

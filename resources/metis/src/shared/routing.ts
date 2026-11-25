@@ -1,3 +1,4 @@
+import { needsDeepCodingTier } from './coding-level'
 import type { ModelTier } from './providers'
 
 /**
@@ -90,5 +91,6 @@ export function routeTier(
   if (req.mode === 'summary') return 'base' // quick recap of a transcript — base is fine
   // chat / vision: quick by default, Sonnet-class only when the ask is genuinely hard.
   const prompt = req.routeOn ?? req.prompt ?? ''
-  return isHardQuestion(prompt) ? 'think' : 'base'
+  // A complex coding ask (design, concurrency, migration) earns think; a plain snippet stays quick.
+  return isHardQuestion(prompt) || needsDeepCodingTier(prompt) ? 'think' : 'base'
 }

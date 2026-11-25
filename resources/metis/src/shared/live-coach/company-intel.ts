@@ -54,13 +54,13 @@ export interface IntelSourceDef {
 export const INTEL_SOURCES: readonly IntelSourceDef[] = [
   { id: 'company-newsroom', label: 'Company newsroom', tier: 'A', slot: false, needsKey: false, blurb: "The company's own press page and feed, read from its website." },
   { id: 'sec-edgar', label: 'SEC filings (EDGAR)', tier: 'A', slot: false, needsKey: false, blurb: 'Recent filings of US-listed companies, from the SEC. The SEC asks for a contact address, which your company sets; until then this source stays quiet.' },
-  { id: 'companies-house', label: 'UK Companies House', tier: 'A', slot: true, needsKey: true, blurb: 'Needs a Companies House key, set up by your company.' },
-  { id: 'exchange-announcements', label: 'Stock exchange announcements', tier: 'A', slot: true, needsKey: false, blurb: 'Not available yet.' },
+  { id: 'companies-house', label: 'UK Companies House', tier: 'A', slot: true, needsKey: true, blurb: 'Your company can connect this.' },
+  { id: 'exchange-announcements', label: 'Stock exchange announcements', tier: 'A', slot: true, needsKey: false, blurb: 'Your company can connect this.' },
   { id: 'gdelt-news', label: 'News mentions (GDELT)', tier: 'B', slot: false, needsKey: false, blurb: 'Headlines from the reputable publishers below. Links only, nothing behind a paywall is read.' },
   { id: 'publisher-feeds', label: 'Publisher feeds', tier: 'B', slot: false, needsKey: false, blurb: 'Headlines from the public feeds of the reputable publishers below.' },
   { id: 'wikipedia', label: 'Wikipedia profile', tier: 'C', slot: false, needsKey: false, blurb: 'A short profile: what the company is and does.' },
-  { id: 'crunchbase', label: 'Crunchbase', tier: 'B', slot: true, needsKey: true, blurb: 'Needs a Crunchbase key, set up by your company.' },
-  { id: 'pitchbook', label: 'PitchBook', tier: 'B', slot: true, needsKey: true, blurb: 'Needs a PitchBook key, set up by your company.' }
+  { id: 'crunchbase', label: 'Crunchbase', tier: 'B', slot: true, needsKey: true, blurb: 'Your company can connect this.' },
+  { id: 'pitchbook', label: 'PitchBook', tier: 'B', slot: true, needsKey: true, blurb: 'Your company can connect this.' }
 ]
 
 /** The publishers the news sources trust. A headline from any other site is dropped. `feed` is its public feed, if it has one. */

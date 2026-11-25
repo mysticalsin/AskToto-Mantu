@@ -416,9 +416,9 @@ describe('restored disclosures (review fixes)', () => {
     expect(ai).toMatch(/<\/svg>Connect<\/button>/)
   })
 
-  it('an active connected CLI shows Active only', () => {
+  it('an active connected CLI shows Ready only', () => {
     const active = render('ai', { provider: 'claude-cli', cliConnected: { 'claude-cli': true } })
-    expect(active).toContain('Active')
+    expect(active).toContain('Ready')
     expect(active).not.toContain('data-cli-setup-chip="connected"')
   })
 

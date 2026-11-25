@@ -33,6 +33,8 @@ describe('runLoopbackSelfTest', () => {
     expect(audio.stop).toHaveBeenCalled()
     expect(video.stop).toHaveBeenCalled()
     expect(armAudio.mock.calls.map((c) => c[0])).toEqual([true, false])
+    // A setup self-test says so, so it never pauses the speech download.
+    expect(armAudio.mock.calls.every((c) => c[1] === 'self-test')).toBe(true)
   })
 
   it('waits for the system audio track that arrives after the video stream', async () => {
@@ -80,6 +82,6 @@ describe('runLoopbackSelfTest', () => {
   it('fails (never throws) when main denies the capture, and still disarms', async () => {
     const { armAudio } = install(async () => Promise.reject(new DOMException('Permission denied', 'NotAllowedError')))
     await expect(runLoopbackSelfTest()).resolves.toEqual({ state: 'blocked', reason: 'permission' })
-    expect(armAudio).toHaveBeenLastCalledWith(false)
+    expect(armAudio).toHaveBeenLastCalledWith(false, 'self-test')
   })
 })

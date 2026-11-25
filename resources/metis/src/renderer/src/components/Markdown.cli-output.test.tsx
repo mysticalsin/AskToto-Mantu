@@ -40,4 +40,22 @@ describe('CLI answers render as markdown', () => {
     expect(html).not.toMatch(/>\s*code\s*</i)
     expect(html).toContain('ls -la')
   })
+
+  it('R6: a fence folded onto its neighbours still renders as a block holding the code, not a prose line', () => {
+    for (const raw of [
+      '```python\r\ndef reverse_string(s: str) -> str:\r\n    return s[::-1]\r\n```',
+      '```python def reverse_string(s: str) -> str: return s[::-1]```',
+      'Here:```python\ndef reverse_string(s: str) -> str:\n    return s[::-1]```'
+    ]) {
+      const html = renderToStaticMarkup(<Markdown>{raw}</Markdown>)
+      expect(html, raw).toMatch(/<pre[^>]*>[\s\S]*reverse_string[\s\S]*<\/pre>|data-block|Copy/)
+      expect(html, raw).not.toContain('```')
+    }
+  })
+
+  it('R6: LaTeX math reads as plain text', () => {
+    const html = renderToStaticMarkup(<Markdown>{'Rayleigh scattering is $\\propto 1/\\lambda^4$.'}</Markdown>)
+    expect(html).toContain('∝ 1/λ⁴')
+    expect(html).not.toContain('\\propto')
+  })
 })
