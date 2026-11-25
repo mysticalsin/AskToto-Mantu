@@ -290,6 +290,7 @@
     "src/renderer/src/components/CommandListeningPill.contract.test.ts": 1,
     "src/renderer/src/components/Copilot.copy.test.tsx": 1,
     "src/renderer/src/components/IdentitySection.test.tsx": 3,
+    "src/renderer/src/components/ListenRightsFix.test.ts": 3,
     "src/renderer/src/components/ObsidianOrb.contract.test.ts": 3,
     "src/renderer/src/components/Onboarding.helpers.test.ts": 6,
     "src/renderer/src/components/OnboardingExperience.mqa283.test.ts": 2,

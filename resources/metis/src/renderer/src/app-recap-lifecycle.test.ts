@@ -12,6 +12,7 @@ import { retiringMeeting } from './lib/retiring-meeting'
 import * as meetingSession from './lib/meeting-session'
 import { createLatestGate } from './lib/latest-request'
 import { STOP_STILL_FINISHING_MSG } from './lib/listen-toggle'
+import { LISTEN_RIGHTS_MSG, rememberRights, runPendingStart, type RightsEntry } from './lib/listen-preflight'
 import { createSurfaceExit, createViewSetter, type ViewRequestListener } from './lib/surface-exit'
 import { openedMeetingStillWanted } from './lib/past-meeting'
 import { IDLE_SESSION, meetingSessionNext } from './lib/meeting-session'
@@ -75,6 +76,18 @@ function evaluate<T>(expression: string, context: vm.Context): T {
   // New meeting and Resume start through the rights preflight (lib/listen-preflight.test.ts covers it); here the rights
   // are on, so the start runs at once, which is what these lifecycle tests drive.
   context.startUnlessRightsOff ??= (_source: unknown, _notify: unknown, start: () => void) => start()
+  if (!context.rightsStart) {
+    const remembered = { current: null as RightsEntry | null }
+    const notifyFor = (entry: RightsEntry) =>
+      rememberRights(remembered, entry, (m) => (context.setOperatorGateNotice as (m: string) => void)(m))
+    context.rightsStart = {
+      refuseTo: notifyFor,
+      start: (entry: RightsEntry, source: unknown, run: () => void) =>
+        (context.startUnlessRightsOff as (...a: unknown[]) => void)(source, notifyFor(entry), run),
+      runPending: (handlers: Record<RightsEntry, () => void>, listening: boolean) =>
+        runPendingStart(remembered, handlers, listening)
+    }
+  }
   if (!('settings' in context)) context.settings = undefined
   context.setOperatorGateNotice ??= () => undefined
   const code = ts.transpileModule(`globalThis.result = (${expression});`, {
@@ -2743,3 +2756,48 @@ describe('the cancel latch after reset', () => {
     }
   })
 })
+
+describe('New meeting and Resume go through the Listen rights preflight', () => {
+  /** A preflight that refuses: the rights message is posted and the start is never run. */
+  const refuse = (ctx: { startUnlessRightsOff?: unknown }): void => {
+    ctx.startUnlessRightsOff = (_source: unknown, notify: (m: string) => void) => notify(LISTEN_RIGHTS_MSG)
+  }
+  const allow = (ctx: { startUnlessRightsOff?: unknown }): void => {
+    ctx.startUnlessRightsOff = (_source: unknown, _notify: unknown, start: () => void) => start()
+  }
+
+  it('a refused New meeting saves nothing, starts nothing and says why once', () => {
+    const s = stopHost({ providerReady: true, audioSource: 'both' })
+    refuse(s.ctx)
+    s.newMeeting()
+    expect(s.listen.start).not.toHaveBeenCalled()
+    expect(s.listen.clear).not.toHaveBeenCalled()
+    expect(s.h.saveTranscript).not.toHaveBeenCalled()
+    expect(s.ctx.setOperatorGateNotice).toHaveBeenCalledExactlyOnceWith(LISTEN_RIGHTS_MSG)
+  })
+
+  it('a refused Resume keeps the Review on screen and starts nothing', () => {
+    const s = stopHost({ providerReady: true, audioSource: 'both' })
+    refuse(s.ctx)
+    s.ctx.pastMeeting = { recap: 'Earlier synthetic recap.' }
+    s.resumePastMeeting()
+    expect(s.ctx.setPastMeeting).not.toHaveBeenCalled()
+    expect(s.listen.start).not.toHaveBeenCalled()
+    expect(s.ctx.setOperatorGateNotice).toHaveBeenCalledExactlyOnceWith(LISTEN_RIGHTS_MSG)
+  })
+
+  it('a refused Resume, then Ready, runs Resume (not a new meeting) and only then clears the Review', () => {
+    const s = stopHost({ providerReady: true, audioSource: 'both' })
+    refuse(s.ctx)
+    s.ctx.pastMeeting = { recap: 'Earlier synthetic recap.' }
+    s.resumePastMeeting()
+    expect(s.ctx.setPastMeeting).not.toHaveBeenCalled()
+    allow(s.ctx) // the grant landed: the preflight now passes
+    const toggle = vi.fn()
+    const rightsStart = s.ctx.rightsStart as { runPending: (h: Record<RightsEntry, () => void>, l: boolean) => void }
+    rightsStart.runPending({ listen: toggle, 'new-meeting': s.newMeeting, resume: s.resumePastMeeting }, false)
+    expect(toggle).not.toHaveBeenCalled()
+    expect(s.ctx.setPastMeeting).toHaveBeenCalledWith(null)
+  })
+})
+

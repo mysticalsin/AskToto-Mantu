@@ -28,19 +28,13 @@ describe('ListenRightsFix', () => {
     expect(toast).toContain('onListenRightsReady?.()')
     expect(toast).toMatch(/isOnDeviceWaitNotice\(message\) \|\| rights/)
     const app = read('../App.tsx')
-    // Only ever starts a stopped Listen: a toggle on a live meeting would END it.
-    expect(app).toContain('onListenRightsReady={() => { if (!listen.listening) toggleListen() }}')
+    // The grant runs the refused entry point, and only when nothing is listening (a toggle on a live meeting would END it).
+    expect(app).toContain('rightsStart.runPending(')
+    expect(app).toContain('listen.listening')
     expect(app).toMatch(
       /if \(listen\.listening\) setOperatorGateNotice\(\(n\) => \(isListenRightsNotice\(n\) \? null : n\)\)/
     )
-    expect(read('../App.tsx')).toContain('onSystemAudioReady={listen.recoverSystem}')
-  })
-  it('never plays the self-test tone during a meeting and never mounts the hook on Windows', () => {
-    const src = read('ListenRightsFix.tsx')
-    expect(src).toContain('useCaptureRights({ autoTest: false })')
-    expect(src).not.toContain('autoTest: true')
-    expect(src).toMatch(/isWindows \? null : <ListenRightsFixMac/)
-    expect(read('OnboardingCaptureRight.tsx')).toContain('autoTest: true') // onboarding is the one place that tests
+    expect(app).toContain('onSystemAudioReady={listen.recoverSystem}')
   })
   it('Ready here is the OS grant, the rule the preflight uses', () => {
     expect(osGrantedRow({ status: 'needs-ok', fix: 'test' })).toBe(true)

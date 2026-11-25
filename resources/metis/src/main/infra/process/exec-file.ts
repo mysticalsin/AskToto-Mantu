@@ -18,7 +18,10 @@ export function execFileNoShell(
   execFile(file, [...args], options, (error) => callback(error))
 }
 
-/** Same fixed-argv, no-shell one-shot as above, but hands back what the tool printed (status commands of the AI CLIs). */
+/**
+ * Same fixed-argv, no-shell one-shot as above, but hands back what the tool printed (status commands of the AI
+ * CLIs).
+ */
 export function execFileNoShellOutput(
   file: string,
   args: readonly string[],

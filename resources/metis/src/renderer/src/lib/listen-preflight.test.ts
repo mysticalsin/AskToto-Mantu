@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { PlatformPermissions, ScreenDiagnosisState } from '@shared/screen-permission'
 import {
@@ -7,7 +5,10 @@ import {
   isMeetingAudioNote,
   LISTEN_RIGHTS_MSG,
   listenPreflight,
-  startUnlessRightsOff
+  rememberRights,
+  runPendingStart,
+  startUnlessRightsOff,
+  type RightsEntry
 } from './listen-preflight'
 import { runListenToggle, type StartWatchdog } from './listen-toggle'
 
@@ -119,17 +120,62 @@ describe('every Listen entry point goes through the rights preflight', () => {
     expect(start).toHaveBeenCalledTimes(1)
     expect(notify).not.toHaveBeenCalled()
   })
+})
 
-  it('New meeting and Resume both start through it; a refused Resume leaves the Review on screen', () => {
-    const app = readFileSync(join(__dirname, '../App.tsx'), 'utf8')
-    const newMeeting = app.slice(app.indexOf('const newMeeting = useCallback('), app.indexOf('const flushLiveMeeting'))
-    expect(newMeeting).toContain('startUnlessRightsOff(settings?.audioSource, setOperatorGateNotice')
-    expect(newMeeting.indexOf('startUnlessRightsOff')).toBeLessThan(newMeeting.indexOf('beginOwnedMeetingExit'))
-    const resume = app.slice(app.indexOf('const resumePastMeeting = useCallback('), app.indexOf('const handlersRef'))
-    expect(resume).toContain('startUnlessRightsOff(settings?.audioSource, setOperatorGateNotice')
-    expect(resume.indexOf('startUnlessRightsOff')).toBeLessThan(resume.indexOf('setPastMeeting(null)'))
-    expect(resume.indexOf('startUnlessRightsOff')).toBeLessThan(resume.indexOf('startListen('))
-    // the same notice, toast and button as the main Listen button
-    expect((app.match(/startUnlessRightsOff\(/g) ?? []).length).toBe(2)
+describe('the refused entry point resumes when meeting audio turns Ready', () => {
+  const handlers = () => ({ listen: vi.fn(), 'new-meeting': vi.fn(), resume: vi.fn() })
+  const refused = (entry: RightsEntry) => {
+    const ref = { current: null as RightsEntry | null }
+    const shown = vi.fn()
+    rememberRights(ref, entry, shown)(LISTEN_RIGHTS_MSG)
+    return { ref, shown }
+  }
+
+  it('remembers who was refused, and shows the message either way', () => {
+    const { ref, shown } = refused('resume')
+    expect(ref.current).toBe('resume')
+    expect(shown).toHaveBeenCalledWith(LISTEN_RIGHTS_MSG)
+  })
+
+  it('ignores any other message, so an unrelated notice never rewrites the memory', () => {
+    const ref = { current: 'resume' as RightsEntry | null }
+    const shown = vi.fn()
+    rememberRights(ref, 'listen', shown)('Saving your meeting...')
+    expect(ref.current).toBe('resume')
+    expect(shown).toHaveBeenCalledWith('Saving your meeting...')
+  })
+
+  it('Ready runs the refused entry point once and nothing else', () => {
+    for (const entry of ['listen', 'new-meeting', 'resume'] as const) {
+      const { ref } = refused(entry)
+      const h = handlers()
+      runPendingStart(ref, h, false)
+      expect(h[entry]).toHaveBeenCalledTimes(1)
+      for (const other of (['listen', 'new-meeting', 'resume'] as const).filter((e) => e !== entry)) {
+        expect(h[other]).not.toHaveBeenCalled()
+      }
+      expect(ref.current).toBeNull() // spent
+      runPendingStart(ref, h, false)
+      expect(h.listen).toHaveBeenCalledTimes(entry === 'listen' ? 2 : 1) // no memory: the plain Listen button, as before
+    }
+  })
+
+  it('never starts when Listen is already running, and still spends the memory', () => {
+    const { ref } = refused('new-meeting')
+    const h = handlers()
+    runPendingStart(ref, h, true)
+    expect(h['new-meeting']).not.toHaveBeenCalled()
+    expect(h.listen).not.toHaveBeenCalled()
+    expect(ref.current).toBeNull()
+  })
+
+  it('the second refusal replaces the first', () => {
+    const ref = { current: null as RightsEntry | null }
+    rememberRights(ref, 'resume', vi.fn())(LISTEN_RIGHTS_MSG)
+    rememberRights(ref, 'new-meeting', vi.fn())(LISTEN_RIGHTS_MSG)
+    const h = handlers()
+    runPendingStart(ref, h, false)
+    expect(h['new-meeting']).toHaveBeenCalledTimes(1)
+    expect(h.resume).not.toHaveBeenCalled()
   })
 })

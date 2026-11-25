@@ -47,7 +47,8 @@ export function AiConnectCard({
   settings,
   patch,
   variant = 'settings',
-  onDisconnect
+  onDisconnect,
+  initialFound
 }: {
   settings: Pick<PublicSettings, 'lastClickedCli' | 'cliConnected' | 'allowedProviders' | 'managedKeys'> &
     Partial<Pick<PublicSettings, 'unhealthyProviders'>>
@@ -55,9 +56,11 @@ export function AiConnectCard({
   variant?: Variant
   /** Settings only: stop using one connected tool (it stays installed). */
   onDisconnect?: (id: CliProviderId) => void
+  /** A known sweep result to show at once (server render, tests); the live sweep replaces it. */
+  initialFound?: AiCliFound[]
 }): JSX.Element {
   const st = STYLE[variant]
-  const [found, setFound] = useState<AiCliFound[] | null>(null)
+  const [found, setFound] = useState<AiCliFound[] | null>(initialFound ?? null)
   const [busy, setBusy] = useState(false)
   const [picked, setPicked] = useState<string | null>(null)
   const [howOpen, setHowOpen] = useState<string | null>(null)
