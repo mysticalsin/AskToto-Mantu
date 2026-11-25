@@ -67,7 +67,7 @@ export type OperatorLicenseOrigin = 'admin' | 'sso' | 'token'
 export type OperatorEnrollState = 'unenrolled' | 'enrolled' | 'revoked'
 
 /** What the UI shows about organisation reporting. */
-export type OperatorReportingStatus = 'off-by-policy' | 'pending' | 'enrolled' | 'revoked'
+export type OperatorReportingStatus = 'off-by-policy' | 'not-configured' | 'pending' | 'enrolled' | 'revoked'
 
 export interface OperatorTransportSettings {
   operatorUrl?: string
@@ -112,11 +112,23 @@ export function operatorManagedSeat(
   return true
 }
 
-/** HTTPS Operator `/cloudflare/connect`. Null if the base is not https. */
+/**
+ * True when the Operator address was explicitly cleared to empty (`METIS_OPERATOR_URL` set to the empty string, no
+ * Settings address). That is the one way to run with no Operator: an unset address still means the shipped default.
+ */
+export function operatorAddressCleared(
+  settings: { operatorUrl?: string } | null | undefined = {},
+  env: Record<string, string | undefined> = nodeEnv()
+): boolean {
+  return !settings?.operatorUrl?.trim() && env.METIS_OPERATOR_URL === ''
+}
+
+/** HTTPS Operator `/cloudflare/connect`. Null if the base is not https or the address was cleared. */
 export function cloudflareConnectHref(
   settings: { operatorUrl?: string } | null | undefined = {},
   env: Record<string, string | undefined> = nodeEnv()
 ): string | null {
+  if (operatorAddressCleared(settings, env)) return null
   const raw = (settings?.operatorUrl || env.METIS_OPERATOR_URL || DEFAULT_OPERATOR_URL).trim()
   if (!/^https:\/\//i.test(raw)) return null
   return `${raw.replace(/\/$/, '')}${CF_CONNECT_PATH}`
@@ -126,12 +138,13 @@ export function cloudflareConnectHref(
  * HTTPS Operator base for heartbeat / ingest / skills / Open Operator.
  * Settings → METIS_OPERATOR_URL → DEFAULT_OPERATOR_URL. Whitespace-only values are empty.
  * Empty Settings resolves to the shipped Worker, which every install reports to once it has enrolled.
- * Non-https overrides stay empty.
+ * Non-https overrides stay empty. An explicitly cleared address (see operatorAddressCleared) resolves to ''.
  */
 export function resolveOperatorBaseUrl(
   settings: { operatorUrl?: string } | null | undefined = {},
   env: Record<string, string | undefined> = nodeEnv()
 ): string {
+  if (operatorAddressCleared(settings, env)) return ''
   const fromSettings = settings?.operatorUrl?.trim() ?? ''
   const fromEnv = env.METIS_OPERATOR_URL?.trim() ?? ''
   const raw = (fromSettings || fromEnv || DEFAULT_OPERATOR_URL).replace(/\/$/, '')
