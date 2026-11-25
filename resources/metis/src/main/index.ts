@@ -704,7 +704,8 @@ import {
   type SecurityLimitBucket
 } from './security-limits'
 import { safeMeetingBasename } from './meeting-path'
-import { asrModelDownloadState, isHighTierAsrModelReady, removeHighTierAsrModel } from './asr-model-download'
+import { isHighTierAsrModelReady, removeHighTierAsrModel } from './asr-model-download'
+import { asrImportModelState } from './asr-import-model-state'
 import { asrModelBytes } from './asr-model-manifest'
 import { hasHighMemoryWhisperImportHeadroom } from '@shared/asr-hardware-preference'
 import { beginBootWatch, endBootWatch, describeEarlyDeath } from './boot-sentinel'
@@ -7397,13 +7398,12 @@ function registerIpc(): void {
     return listLocalModels(localModelDownloadState())
   })
   // MQA-247: the high-accuracy transcription model. Same shape as the LLM weights above — paths stay in
-  // main, the renderer learns only readiness, a status word and a fraction.
-  //
-  // Fetch is EXPLICIT. 1.61 GB is not a transfer to begin on someone's behalf, and the bundled floor
+  // main, the renderer learns only readiness, a status word and a fraction. Fetch is EXPLICIT. 1.61 GB is not a
+  // transfer to begin on someone's behalf, and the bundled floor
   // model already works, so nothing here runs on a timer or on first import. The user asks.
   ipcMain.handle(IPC.asrModelState, async (e) => {
     assertMainWindow(e)
-    return { ...asrModelDownloadState(), ready: await isHighTierAsrModelReady(), bytes: asrModelBytes() }
+    return asrImportModelState()
   })
   registerOptionalModelProvisioningIpc({
     ipcMain,
