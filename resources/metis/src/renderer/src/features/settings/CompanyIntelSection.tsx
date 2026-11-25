@@ -122,7 +122,6 @@ export function CompanyIntelSection({
   const copy = LIVE_COACH_COPY.intel
   const managed = settings.managedKeys.includes('companyIntelSources')
   const [, bump] = useState(0)
-  const [saveError, setSaveError] = useState<string | null>(null)
   const saveSeq = useRef(0)
   const latestClick = useRef<Record<string, number>>({})
   const inFlight = useRef<Record<string, number>>({})
@@ -138,7 +137,6 @@ export function CompanyIntelSection({
     latestClick.current[id] = seq
     pending.current = { ...pending.current, [id]: on }
     inFlight.current[id] = seq
-    setSaveError(null)
     bump((n) => n + 1)
     const sourcesPatch = { ...settings.companyIntelSources, ...pending.current }
     const write = Promise.resolve(patch({ companyIntelSources: sourcesPatch }))
@@ -150,18 +148,12 @@ export function CompanyIntelSection({
       () => {
         if (latestClick.current[id] === seq) delete pending.current[id]
         if (inFlight.current[id] === seq) delete inFlight.current[id]
-        setSaveError(copy.saveFailed)
         bump((n) => n + 1)
       }
     )
   }
   return (
     <Section title={copy.title} desc={copy.help} icon={Newspaper}>
-      {saveError ? (
-        <p role="alert" className="px-1 text-[12px] text-[color:var(--cl-destructive)]">
-          {saveError}
-        </p>
-      ) : null}
       {sources === null && <p className="px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.loading}</p>}
       {!settings.liveCoach && <p className="px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.coachOff}</p>}
       {withCatalogue(sources).map((s) => (
