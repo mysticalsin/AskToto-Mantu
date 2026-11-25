@@ -117,17 +117,19 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     kind: 'personal',
     title: 'Meeting audio',
     reads: 'Your microphone and system audio while you record, turned into text.',
-    storedAt: 'The text is saved with the meeting. Raw audio storage: not yet stated.',
+    storedAt: 'Text: saved with the meeting. Audio: a short-lived encrypted copy on this device (Settings › Privacy › Meeting audio).',
     privacyClass: 'P2',
     leavesDevice: 'on-your-action',
     leavesDeviceDetail:
       "The speech model runs on this device. A cloud engine (Deepgram, Cloudflare, Soniox, or the Operator speech relay to a nova-3 engine) gets audio only after you accept its prompt. Apple speech uses the OS. When cloud speech isn't available and the on-device backup is ready, the meeting continues on this computer.",
     retention:
-      'Operator relay: the Operator stores session metadata, not audio or text. Any cloud engine: kept by that provider under its own terms.',
+      'Temporary copy: deleted once the transcript is improved, within 24 hours or at the next launch after a crash. A cloud engine keeps audio under its own terms.',
     howToDelete:
-      'Choose an on-device engine in Settings › Audio to stop sending audio out. Delete the meeting to remove its text.',
+      'Choose on-device speech in Settings › Audio to keep audio here. Turn off Privacy › Meeting audio, or Erase in Settings › Meetings › Your data.',
+    userDataEntries: ['meeting-audio'],
     speechEngines: [...SpeechEngineIdSchema.options],
     evidence: [
+      'src/main/features/meetings/meeting-audio-spool',
       'src/renderer/src/lib/cloud-speech-consent',
       'src/shared/contracts/stt-provider',
       'src/shared/contracts/capability/index',

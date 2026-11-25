@@ -154,6 +154,8 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['features/context-grants/snapshot-io.ts::${id}.sealed', store('context-snapshots')],
   ['features/meetings/live-meeting-journal.ts::meeting-journal', store('meeting-journal')],
   ['infra/storage/meeting-journal-purge.ts::meeting-journal', store('meeting-journal')],
+  ['features/meetings/meeting-audio-spool.ts::meeting-audio', store('meeting-audio')],
+  ['features/meetings/meeting-audio-spool.ts::manifest.json', store('meeting-audio')],
   [
     'infra/storage/paths.ts::.copied-legacy-asktoto-meetings',
     skip('a content-free marker that the legacy meetings copy-forward ran')
