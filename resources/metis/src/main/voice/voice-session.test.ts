@@ -649,8 +649,9 @@ describe('VoiceSession snapshots, audit and privacy', () => {
     const h = harness()
     h.session.refresh()
     h.emit('armed')
+    // `capturing` rides on a listening snapshot only (whether the microphone is live yet): a boolean, never audio or text.
     expect(Object.keys(h.session.snapshot()).sort()).toEqual(
-      ['enabled', 'message', 'reason', 'revision', 'shortcut', 'state', 'turnId'].sort()
+      ['capturing', 'enabled', 'message', 'reason', 'revision', 'shortcut', 'state', 'turnId'].sort()
     )
   })
 })

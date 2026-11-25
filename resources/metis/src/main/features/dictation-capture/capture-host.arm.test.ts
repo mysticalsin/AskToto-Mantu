@@ -7,6 +7,7 @@ const flush = async (): Promise<void> => {
 }
 
 function setup(over: { granted?: boolean; ready?: boolean } = {}) {
+  const warm = vi.fn()
   const sent: DictationHudCommand[] = []
   const hud: HudPort = {
     ready: () => over.ready ?? true,
@@ -23,10 +24,11 @@ function setup(over: { granted?: boolean; ready?: boolean } = {}) {
     micGranted: over.granted === false ? () => false : () => true,
     escape: { register: () => true, unregister: () => undefined },
     focus: { current: () => 'app', onChange: () => () => undefined },
-    now: () => Date.now()
+    now: () => Date.now(),
+    warm
   })
   host.attach({ capturing: vi.fn(), failed: vi.fn(), transcript: vi.fn(), nothing: vi.fn(), abandon: vi.fn() })
-  return { host, sent }
+  return { host, sent, warm }
 }
 
 describe('early arm of the capture host', () => {
@@ -105,5 +107,37 @@ describe('early arm of the capture host', () => {
     expect(t.host.armed?.()).toBe(false)
     vi.advanceTimersByTime(5_000)
     expect(t.sent.filter((c) => c.type === 'disarm')).toEqual([])
+  })
+})
+
+describe('recognizer warm-up from the key', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  it('an early arm starts the recognizer loading, so a first dictation does not wait for it after the key goes up', () => {
+    const t = setup()
+    t.host.arm?.()
+    expect(t.warm).toHaveBeenCalledTimes(1)
+  })
+
+  it('a turn that begins without an arm warms it too', () => {
+    const t = setup()
+    t.host.begin({ turnId: 't1', maxMs: 15_000 })
+    expect(t.warm).toHaveBeenCalledTimes(1)
+  })
+
+  it('an arm that cannot happen (no permission yet) warms nothing', () => {
+    const t = setup({ granted: false })
+    t.host.arm?.()
+    expect(t.warm).not.toHaveBeenCalled()
+  })
+
+  it('a throwing warm-up never reaches the key path', () => {
+    const t = setup()
+    t.warm.mockImplementation(() => {
+      throw new Error('boom')
+    })
+    expect(() => t.host.arm?.()).not.toThrow()
+    expect(t.sent).toEqual([{ type: 'arm' }])
   })
 })

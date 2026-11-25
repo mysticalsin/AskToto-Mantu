@@ -60,8 +60,9 @@ export interface DictationCaptureHost {
   show(status: DictationStatus): void
   /**
    * Dictation is on (`enabled`, so the host can get its window ready ahead of the first press) and how long to keep the
-   * microphone warm between dictations (`warmMs`; 0 keeps it closed whenever the key is up).
+   * microphone warm between dictations (`warmMs`; 0 keeps it closed whenever the key is up) and whether the indicator
+   * plays its short start, stop and error sounds (`cues`; absent means no sounds).
    */
-  configure(options: { readonly enabled: boolean; readonly warmMs: number }): void
+  configure(options: { readonly enabled: boolean; readonly warmMs: number; readonly cues?: boolean }): void
   dispose(): void
 }

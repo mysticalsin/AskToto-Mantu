@@ -72,6 +72,11 @@ export interface DictationCaptureHostDeps {
   escape: EscapeKeyPort
   focus: FocusPort
   now(): number
+  /**
+   * Get the recognizer ready: the key just went down, so a model that loads lazily loads while the person speaks, not
+   * after they let go. Fire and forget; must be cheap when already loaded. Absent, nothing is warmed.
+   */
+  warm?(): void
   /** How long to wait for the HUD to confirm a seal before sealing with what arrived. */
   sealTimeoutMs?: number
   openDeadlineMs?: number
@@ -113,6 +118,7 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
   let sink: DictationCaptureSink | null = null
   let turn: Turn | null = null
   let warmMs = 0
+  let cues: boolean | null = null
   let escapeHeld = false
   let disposed = false
   let armTimer: ReturnType<typeof setTimeout> | null = null
@@ -121,6 +127,14 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
     clearTimeout(armTimer)
     armTimer = null
     return true
+  }
+
+  const warmRecognizer = (): void => {
+    try {
+      deps.warm?.()
+    } catch {
+      /* a warm-up only hides a wait; it can never stop a dictation */
+    }
   }
 
   const clearTimers = (t: Turn): void => {
@@ -173,7 +187,12 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
 
   const onHudEvent = (event: DictationHudEvent): void => {
     const t = turn
-    if (!t || event.type === 'ready') return
+    if (event.type === 'ready') {
+      // A page that has just (re)loaded knows nothing of the choice made before it existed.
+      if (cues !== null) deps.hud.send({ type: 'cues', enabled: cues })
+      return
+    }
+    if (!t) return
     if (event.turnId !== t.id) return
     switch (event.type) {
       case 'opened':
@@ -223,6 +242,7 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
         deps.hud.send({ type: 'disarm' })
       }, HUD_ARM_MS)
       deps.hud.send({ type: 'arm' })
+      warmRecognizer()
     },
 
     disarm() {
@@ -235,6 +255,7 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
       if (disposed || turn) return
       // The turn's own `open` takes the early arm over: nothing is left to disarm.
       dropArm()
+      warmRecognizer()
       const cap = Math.min(HUD_MAX_TURN_MS, Math.max(1, Math.floor(maxMs)))
       const t: Turn = {
         id: turnId,
@@ -312,6 +333,9 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
     configure(options) {
       if (options.enabled) deps.hud.prepare?.()
       else deps.hud.idle?.()
+      const wantCues = options.cues === true
+      if (options.enabled && wantCues !== (cues ?? false)) deps.hud.send({ type: 'cues', enabled: wantCues })
+      if (options.enabled) cues = wantCues
       const next = Math.max(0, Math.floor(options.warmMs))
       const wasWarm = warmMs > 0
       warmMs = next

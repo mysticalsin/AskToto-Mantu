@@ -91,6 +91,8 @@ export interface VoiceActionsRuntimeDeps {
     capture?: DictationCaptureHost
     /** Conservative wording repair for recognized dictation (vocabulary, spoken numbers). */
     refine?(text: string): string
+    /** Where dictated words go when they cannot be typed (the person's copy buffer). */
+    rescue?: { copy(text: string): boolean }
   }
   /** Quiet the speaker at main-owned input, meeting and lifecycle boundaries. */
   spokenReplies?: {
@@ -292,6 +294,7 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
     ports: deps.dictation?.ports,
     capture: deps.dictation?.capture,
     refine: deps.dictation?.refine,
+    rescue: deps.dictation?.rescue,
     onBegin: () => quietReplies('voice-hold'),
     notify: notifyHidden,
     newTurnId: deps.newTurnId

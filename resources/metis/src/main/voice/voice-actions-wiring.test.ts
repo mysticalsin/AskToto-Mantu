@@ -17,7 +17,8 @@ vi.mock('../features/dictation-capture', () => ({
     seen.platforms.push(platform)
     return hostFor.host
   },
-  createDictationRefiner: () => (text: string) => `refined:${text}`
+  createDictationRefiner: () => (text: string) => `refined:${text}`,
+  createDictationRescue: () => ({ copy: () => true })
 }))
 vi.mock('../features/dictation', () => ({ currentDictationMemory: () => null }))
 
@@ -36,6 +37,7 @@ describe('production wiring of voice actions', () => {
     createVoiceActionsRuntime(base)
     expect(seen.deps?.dictation?.capture).toBe(hostFor.host)
     expect(seen.deps?.dictation?.refine?.('x')).toBe('refined:x')
+    expect(seen.deps?.dictation?.rescue?.copy('x')).toBe(true)
   })
 
   it('keeps a capture or repair the caller chose, and the other dictation deps with them', () => {

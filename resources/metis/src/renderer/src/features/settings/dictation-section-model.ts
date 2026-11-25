@@ -4,6 +4,7 @@
  * dash. Nothing here reads speech, a transcript or a field: the status it is given carries fixed enums and fixed copy.
  */
 import type { DictationShortcut } from '@shared/dictation-status'
+import type { PermissionStatus } from '@shared/screen-permission'
 import type { VoiceChordToken } from '@shared/voice/chord-tokens'
 import { canonicalChord } from '@shared/voice/chord-recorder'
 
@@ -27,6 +28,9 @@ export const DICTATION_COPY = {
   keepWarmLabel: 'Keep the microphone ready for a few seconds',
   keepWarmDesc:
     'Starts the next dictation without losing your first word. The microphone stays open for a few seconds after each one, and your computer shows its microphone indicator meanwhile. Off by default.',
+  soundsLabel: 'Play a sound when dictation starts and stops',
+  soundsDesc:
+    'A short, quiet tone tells you when to speak and when Métis has stopped listening. Turning off Interface sounds in Audio settings silences it too.',
   rememberLabel: 'Remember what I dictate on this computer',
   rememberDesc:
     'Keeps recovery drafts and learns the corrections you make, so dictation gets your words right. Stored encrypted on this computer. Off by default.',
@@ -37,6 +41,7 @@ export const DICTATION_COPY = {
     'Most fields take typing directly. For the few that do not, Métis can paste instead and restore what you had copied, but only if nothing else changed the clipboard.',
   accessibilityWhy:
     'Métis needs Accessibility to type into other apps. If dictation says it cannot type, turn Métis on there.',
+  accessibilityOn: 'Accessibility is on, so Métis can type into other apps.',
   accessibilityButton: 'Open Accessibility settings',
   testLabel: 'Try it here',
   testButton: 'Test dictation',
@@ -100,3 +105,10 @@ export const DICTATION_LANGUAGE_CHOICES: ReadonlyArray<{ value: string; label: s
   { value: 'th', label: 'Thai' },
   { value: 'ko', label: 'Korean' }
 ]
+
+/** The Accessibility card: whether macOS already lets Métis type into other apps, and what to tell the person. */
+export function accessibilityCardView(status: PermissionStatus | undefined): { allowed: boolean; text: string } {
+  return status === 'granted'
+    ? { allowed: true, text: DICTATION_COPY.accessibilityOn }
+    : { allowed: false, text: DICTATION_COPY.accessibilityWhy }
+}

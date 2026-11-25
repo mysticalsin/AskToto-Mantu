@@ -40,6 +40,8 @@ export type DictationReason =
   | 'timeout'
   | 'insertion_unsupported'
   | 'insertion_failed'
+  /** The words could not be typed into the field, so they were copied for the person to paste. */
+  | 'copied_instead'
 
 export function reasonForHardStop(reason: InputSessionStopReason): DictationReason | null {
   switch (reason) {
@@ -120,3 +122,21 @@ export function reasonForTarget(target: DictationTarget): DictationReason | null
   if (!target.editable) return 'target_not_editable'
   return null
 }
+
+/**
+ * The failures after which the recognized words are still worth handing over: the field could not take them, and nothing
+ * was typed. Never a secure field, never an uncertain write (the words may already be in the field), never a failure
+ * before there were words.
+ */
+const RESCUABLE: ReadonlySet<DictationReason> = new Set([
+  'target_unsupported',
+  'no_target',
+  'target_not_editable',
+  'permission_needed',
+  'target_changed',
+  'reconcile_required',
+  'insertion_unsupported',
+  'insertion_failed'
+])
+
+export const isRescuable = (reason: DictationReason): boolean => RESCUABLE.has(reason)
