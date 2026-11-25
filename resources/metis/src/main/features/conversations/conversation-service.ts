@@ -74,6 +74,19 @@ export interface ConversationService {
 
 type Refusal = ConversationRefusal['reason']
 
+/**
+ * A meeting thread opened when a listen starts and never given a turn (an empty or aborted listen). It is created
+ * eagerly because the surface needs an id to append to, so it is hidden from the list and replaced by the next open
+ * instead of piling up as a live thread with no turns (R7-P2-06).
+ */
+const MEETING_ASSISTANT_ID = 'sys-meeting'
+const isEmptyMeetingShell = (r: ConversationRecord): boolean =>
+  r.assistantId === MEETING_ASSISTANT_ID &&
+  r.turnCount === 0 &&
+  r.lastSeq === 0 &&
+  r.linkedFrom === null &&
+  r.supersededBy === null
+
 export function createConversationService(deps: ConversationServiceDeps): ConversationService {
   let lock: Promise<unknown> = Promise.resolve()
   /** Every operation runs alone: one that writes the turn file and then the index must not interleave with another. */
@@ -135,7 +148,13 @@ export function createConversationService(deps: ConversationServiceDeps): Conver
         const ctx = await context()
         if (ctx === null) return refuse('unavailable')
         const read = await deps.store.index.transact(
-          (doc, s) => ({ commit: false, value: doc.conversations.filter(mine(s)).sort(byRecent) }),
+          (doc, s) => ({
+            commit: false,
+            value: doc.conversations
+              .filter(mine(s))
+              .filter((r) => !isEmptyMeetingShell(r))
+              .sort(byRecent)
+          }),
           scope
         )
         return read.ok ? { ok: true, conversations: read.value.map((r) => viewOf(r, ctx)) } : fromTx(read.reason)
@@ -170,7 +189,9 @@ export function createConversationService(deps: ConversationServiceDeps): Conver
             savingOff = true
             return { commit: false, value: null }
           }
-          if (own.length >= CONVERSATION_LIMIT_PER_OWNER) return { commit: false, value: null }
+          // Empty meeting shells of earlier listens are dropped (with their drafts) as the new thread is made.
+          const shells = new Set(own.filter(isEmptyMeetingShell).map((r) => r.id))
+          if (own.length - shells.size >= CONVERSATION_LIMIT_PER_OWNER) return { commit: false, value: null }
           const now = ctx.now
           const record: ConversationRecord = {
             id: newConversationId(),
@@ -190,7 +211,11 @@ export function createConversationService(deps: ConversationServiceDeps): Conver
           }
           return {
             commit: true,
-            doc: { ...doc, conversations: [...doc.conversations, record] },
+            doc: {
+              ...doc,
+              conversations: [...doc.conversations.filter((r) => !shells.has(r.id)), record],
+              drafts: doc.drafts.filter((d) => !(mine(s)(d) && shells.has(d.conversationId)))
+            },
             value: { record, created: true }
           }
         }, scope)
