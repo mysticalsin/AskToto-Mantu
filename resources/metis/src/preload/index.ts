@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { createSpeechPackBridge } from './speech-pack'
 import { createFeaturePreloadApis } from './feature-apis'
+import { createActivationDrop, currentWindowRole, gateMainOnlyApis } from '../shared/window-role'
 import { createStartDenialTracker, type MeetingStartDenial } from './meeting-start-denial'
 import { PERMISSION_HELPER_IPC, type HelperKind } from '../shared/permission-helper'
 import type { CloudSttStartResult } from '../shared/cloud-stt-start'
@@ -121,6 +122,7 @@ function sub<T>(channel: string, cb: (payload: T) => void): Unsub {
 
 // A private, trusted DOM gesture observation. The page receives only readiness booleans; the opaque
 // single-use meeting-start grant is created, retained, validated, and consumed in main.
+const dropActivation = createActivationDrop(ipcRenderer)
 let observedMeetingStartActivation: Promise<boolean> | null = null
 let observedCommandMicActivation: Promise<boolean> | null = null
 type TrustedDomClick = { isTrusted: boolean; composedPath(): unknown[] }
@@ -165,8 +167,7 @@ if (preloadDocument) {
         commandControl.hasAttribute?.('data-metis-command-mic-start') === true &&
         (commandControl.getClientRects?.().length ?? 0) > 0
       if (!markedStart) {
-        observedMeetingStartActivation = null
-        void ipcRenderer.invoke(IPC.meetingStartActivationCancel).catch(() => false)
+        observedMeetingStartActivation = dropActivation(observedMeetingStartActivation, 'meeting')
       } else {
         observedMeetingStartActivation = ipcRenderer
           .invoke(IPC.meetingStartActivationObserved)
@@ -174,8 +175,7 @@ if (preloadDocument) {
           .catch(() => false)
       }
       if (!markedCommandMic) {
-        observedCommandMicActivation = null
-        void ipcRenderer.invoke(IPC.commandMicActivationCancel).catch(() => false)
+        observedCommandMicActivation = dropActivation(observedCommandMicActivation, 'command')
       } else {
         observedCommandMicActivation = ipcRenderer
           .invoke(IPC.commandMicActivationObserved)
@@ -793,6 +793,6 @@ const api = {
     ipcRenderer.invoke(IPC.licenseConfig, payload)
 }
 
-contextBridge.exposeInMainWorld('toto', api)
+contextBridge.exposeInMainWorld('toto', gateMainOnlyApis(currentWindowRole(), api))
 
 export type TotoApi = typeof api
