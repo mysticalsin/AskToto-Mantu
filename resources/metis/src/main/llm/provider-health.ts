@@ -14,7 +14,7 @@
  *   usage-cap     Claude Pro / Codex subscription window spent              until the stated reset (5 h / 24 h)
  *
  * Design constraints (unchanged):
- * - **Never persisted.** State lives for the process; a restored key / re-enabled billing / elapsed window
+ * - **Not persisted here.** State lives for the process (cli-limit-store alone keeps a CLI usage limit and its reset); a restored key / re-enabled billing / elapsed window
  *   all recover on restart without a stale file lying that a provider is broken. Cooldown is a latency
  *   optimisation, not a durable verdict.
  * - **Never a hard block.** `isCoolingDown` is advisory: routing consults it to DEMOTE a provider, and a
@@ -57,6 +57,22 @@ interface Health {
 }
 
 const health = new Map<ProviderId, Health>()
+
+const listeners = new Set<() => void>()
+/** Told after a provider's verdict is recorded or lifted. Only cli-limit-store listens, to persist usage limits. */
+export function onProviderHealthChange(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => void listeners.delete(listener)
+}
+function changed(): void {
+  for (const l of listeners) {
+    try {
+      l()
+    } catch {
+      /* a listener must never break the breaker */
+    }
+  }
+}
 
 function entry(provider: ProviderId): Health {
   let h = health.get(provider)
@@ -141,11 +157,12 @@ function setCooling(provider: ProviderId, reason: HealthReason, until: number, m
   // A rate-limit / quota / usage-cap is a different failure class than an auth strike — don't let a prior
   // auth strike count carry over and prematurely escalate a later credential blip.
   if (reason !== 'auth') h.consecutiveAuthFailures = 0
+  if (reason === 'usage-cap') changed()
 }
 
 /** Any successful use clears the record — the provider demonstrably works again (half-open → closed). */
 export function recordSuccess(provider: ProviderId): void {
-  health.delete(provider)
+  if (health.delete(provider)) changed()
 }
 
 /**
@@ -154,7 +171,7 @@ export function recordSuccess(provider: ProviderId): void {
  * like it fixed nothing until the cooldown expired.
  */
 export function resetProviderHealth(provider: ProviderId): void {
-  health.delete(provider)
+  if (health.delete(provider)) changed()
 }
 
 /** Test seam / full reset. */
