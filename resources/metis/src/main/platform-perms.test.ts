@@ -254,6 +254,7 @@ describe('screen diagnosis provider', () => {
     expect(getPlatformPermissions()).toEqual({
       microphone: 'denied',
       screenRecording: 'denied',
+      accessibility: 'unknown',
       screenDiagnosis,
       identity
     })

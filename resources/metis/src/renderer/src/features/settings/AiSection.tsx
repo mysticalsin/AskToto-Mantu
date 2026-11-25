@@ -45,6 +45,7 @@ import { DustSetup } from './DustSetup'
 import { PROFILE_CREDENTIAL_STORE, apiKeyStorageNote, isProfileUnlockError } from './credential-store'
 import { prettyModel, providerLimitLabel } from './ai-section-labels'
 import { pickReadyProvider } from './provider-readiness'
+import { AskSourceNote } from './AskSourceNote'
 
 // Providers excluded from generic provider tiles because they have dedicated setup cards.
 // The retired on-device provider is also excluded wherever `selectable`/`keyEntrySection` is computed.
@@ -1341,20 +1342,13 @@ function CliIntegration({
   const flow = flowRef.current
   useEffect(() => flow.mount(), [flow])
 
-  // MQA-062: live session check on open, the same rule dust-live-check.ts states for this credential
-  // class — "Persisted state can lie: the user may have run `dust logout` … so opening Settings must
-  // verify the real session instead of taking 'already connected' for granted." `cliConnected` is
-  // written when the user connects and, until the ask path learned to retire it on a rejection, never
-  // written back; a `claude logout` in a terminal leaves these cards reading Connected/Active forever.
-  // Main does the work (zero-token status probe, throttled, retires only on an explicit negative) and
-  // returns the refreshed snapshot, which `patch`-free `onSettings` polling would otherwise deliver late.
+  // MQA-062: opening the tab re-checks the real CLI session (main: zero-token status probe, throttled) and connects a
+  // CLI that signed in since the last start; the returned snapshot reaches this panel before the next poll.
   const sessionCheckedRef = useRef(false)
   useEffect(() => {
     if (sessionCheckedRef.current) return
-    if (!cliConnected['claude-cli'] && !cliConnected['codex-cli']) return
     sessionCheckedRef.current = true
     void window.toto.cliVerifySessions()
-    // Once per mount, for the already-connected case only — connect/disconnect handle the rest.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -1600,6 +1594,7 @@ function CliIntegration({
   return (
     <Section title="CLI Integration" chip="Local install" icon={Link2}>
       <div className="flex flex-col gap-3">
+        <AskSourceNote settings={settings} patch={patch} />
         {/* One-time notice */}
         {showNotice && (
           <div className="flex items-start justify-between gap-2 rounded-[8px] border border-[var(--cl-primary)]/30 bg-[var(--cl-primary-soft)]/50 px-3 py-2.5">

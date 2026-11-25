@@ -926,6 +926,7 @@ import {
 import { asrManifestComplete } from './asr-manifest'
 import { createAsrModelProtocolHandler } from './asr-model-protocol'
 import { detectCli, setupCli, installCli, loginCli, prewarmCli, checkCliSession, connectCliSession } from './cli'
+import { autoSelectCliSessions } from './cli-autoselect-wiring'
 import { connectMcp } from './mcp/mcpClient'
 import { mcpCallRuntime, mcpTargetFor, type McpCallResult } from './features/connectors/mcp-call-runtime'
 import { createMcpPushTransport } from './features/connectors/mcp-refresh-transport'
@@ -6539,13 +6540,12 @@ function registerIpc(): void {
     if (r.ok) markCliConnected(p)
     return r
   })
-  // MQA-062: the Settings AI tab calls this on open, the way Settings already live-checks Dust. Gated
-  // and shaped like every other settings-writing handler (main window, requireAuth) — it can clear a
-  // cliConnected flag, so an unauthenticated caller must not reach it. Returns the fresh snapshot so a
-  // retired flag lands in the panel that asked, without waiting for the next settings poll.
+  // MQA-062: the Settings AI tab calls this on open (as Settings live-checks Dust): connect a newly signed-in CLI, then
+  // re-verify the flagged ones. Gated like every settings-writing handler; returns the fresh snapshot.
   ipcMain.handle(IPC.cliVerifySessions, async (e) => {
     assertMainWindow(e)
     if (!requireAuth()) return publicSettings()
+    await autoSelectCliSessions()
     await verifyCliSessions()
     return publicSettings()
   })
@@ -9277,15 +9277,15 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       } catch (e) {
         mainLog.warn('[net] egress guard not installed:', e)
       }
-      // At boot: build the brain's match keys (no first-ask stall), and when a CLI provider is connected warm its
-      // binary lookup and session. M2-0518: both start behind the first show.
-      bootWork.run('warmCliSessions', () => {
+      // At boot (M2-0518, behind the first show): build the brain's match keys, connect the user's own signed-in CLI
+      // (read-only detection, never an install), and when a CLI is connected warm its session.
+      bootWork.run('warmCliSessions', async () => {
+        void prewarmBrainMatchKeys(getSettings())
+        if (await autoSelectCliSessions()) notifySettingsChanged()
         const s0 = getSettings()
-        void prewarmBrainMatchKeys(s0)
         if (s0.cliConnected['claude-cli'] || s0.cliConnected['codex-cli']) {
           prewarmCli()
-          // MQA-062: and check the session those flags claim, once per launch. A `claude logout` between
-          // runs otherwise leaves the app asserting a provider it cannot use until the first ask fails.
+          // MQA-062: check the session those flags claim, once per launch (a `claude logout` between runs).
           void verifyCliSessions()
         }
       })

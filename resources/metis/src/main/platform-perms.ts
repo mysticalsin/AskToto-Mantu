@@ -124,6 +124,15 @@ export function getNativeSpeechPermissions(): Pick<PlatformPermissions, 'microph
   return { microphone: 'not-required', screenRecording: 'not-required' }
 }
 
+/** Read-only Accessibility trust: the prompt flag is never passed, so this can never raise a system prompt. */
+function macAccessibilityStatus(): PermissionStatus {
+  try {
+    return systemPreferences.isTrustedAccessibilityClient(false) ? 'granted' : 'denied'
+  } catch {
+    return 'unknown'
+  }
+}
+
 export function getPlatformPermissions(): PlatformPermissions {
   const base = basePlatformPermissions()
   return screenDiagnosisProvider ? { ...base, ...screenDiagnosisProvider() } : base
@@ -136,7 +145,8 @@ function basePlatformPermissions(): PlatformPermissions {
     const screen = macStatus('screen')
     return {
       microphone: macStatus('microphone'),
-      screenRecording: screen === 'unknown' ? (screenProbeResult ?? 'unknown') : screen
+      screenRecording: screen === 'unknown' ? (screenProbeResult ?? 'unknown') : screen,
+      accessibility: macAccessibilityStatus()
     }
   }
   if (process.platform === 'win32') {

@@ -201,7 +201,10 @@ describe('ASR engine fallback and fresh-setup contracts', () => {
     expect(onboard).toMatch(/asrAssetsEnsure\(\)/)
     expect(onboard).not.toMatch(/models missing in this build/)
     expect(onboard).toMatch(/asrRowNeedsRepair/)
-    expect(onboard).toMatch(/Reinstall Métis with the official installer, then reopen it\./)
+    // The row's actions live in OnboardingAccessSetup.tsx so OnboardingExperience.tsx does not grow.
+    expect(read('src/renderer/src/components/OnboardingAccessSetup.tsx')).toMatch(
+      /Reinstall Métis with the official installer, then reopen it\./
+    )
     expect(read('src/preload/index.ts')).toMatch(/asrAssetsStatus/)
     expect(IPC.asrAssetsEnsure).toBe('asr:assets-ensure')
   })

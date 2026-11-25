@@ -31,6 +31,8 @@ import type {
 import type { CloudSpeechCapability } from '@shared/cloud-speech'
 import { ScreenSetupActions, resumeSetupAtLoad, screenRowStatus, useScreenSetup } from './OnboardingScreenSetup'
 import { MicSetupActions, requestSetupMic } from './OnboardingMicSetup'
+import { answerSourceSentence } from '@shared/cli-autoselect'
+import { AccessSetupActions, AsrRowActions, freshCliSettings, openAccessPane } from './OnboardingAccessSetup'
 import type { OverlayLayout } from '@shared/overlay-chrome'
 import { PROVIDERS, type ProviderId } from '@shared/providers'
 import { PERMISSIONS_POLL_MS } from '../state'
@@ -116,7 +118,7 @@ import {
   ASR_SETUP_RETRY_TIMEOUT_MS,
   asrAssetsRowStatus,
   asrEnsureFailureStatus,
-  asrRowNeedsRepair,
+  accessRowStatus,
   asrRowNeedsRetry,
   asrStatusIsReady,
   asrStatusWhileStillDownloading,
@@ -273,11 +275,16 @@ function TellTheRoomCard({
  *  generic releases. A non-Cloudflare provider also reads as ready only when main confirms it.
  *  Never gates onboarding's Continue — adding a personal key stays optional, exactly as it is once
  *  onboarding finishes (Settings → AI). */
-export function aiRowStatus(settings: Pick<PublicSettings, 'providerReady' | 'provider'> | null | undefined): {
+export function aiRowStatus(
+  settings: (Pick<PublicSettings, 'providerReady' | 'provider'> & Partial<Pick<PublicSettings, 'cliConnected' | 'lastClickedCli'>>) | null | undefined
+): {
   state: SetupRowState
   detail: string
 } {
   if (!settings) return { state: 'checking', detail: '' }
+  // The user's own signed-in CLI is the Ask source whenever one is connected (see shared/cli-autoselect.ts).
+  const own = answerSourceSentence(settings)
+  if (own) return { state: 'ready', detail: `Ready: ${own.charAt(0).toLowerCase()}${own.slice(1)}` }
   if (settings.providerReady) {
     return settings.provider === 'cloudflare'
       ? { state: 'ready', detail: 'Ready: Cloudflare AI connected' }
@@ -893,6 +900,8 @@ export function OnboardingExperience({
       ])
       const mic = micRowStatus(perms?.microphone)
       set('mic', mic.state, mic.detail)
+      const access = accessRowStatus(perms)
+      set('access', access.state, access.detail)
       await delay(350)
       // Windows has no per-app Screen Recording permission: the row is available unless a capture probe was
       // refused (then it offers Open Settings). On macOS it follows the diagnosis and the loopback self-test.
@@ -905,7 +914,9 @@ export function OnboardingExperience({
       // already a settled fact by the time this scene mounts (main seeds the embedded Cloudflare
       // credential, if any, before the first window even shows), so one staged resolution is enough.
       await delay(350)
-      const ai = await settleAiRowStatus(() => settingsRef.current, aiRowStatus)
+      // The boot sweep already connected the user's own signed-in CLI; this waits for it (bounded) so the row is true.
+      const fresh = await freshCliSettings()
+      const ai = await settleAiRowStatus(() => fresh ?? settingsRef.current, aiRowStatus)
       set('ai', ai.state, ai.detail)
     })()
     return () => {
@@ -952,6 +963,7 @@ export function OnboardingExperience({
             const mic = micRowStatus(perms.microphone)
             return { ...r, state: mic.state, detail: mic.detail }
           }
+          if (r.key === 'access') return { ...r, ...accessRowStatus(perms) }
           return r
         })
       )
@@ -992,6 +1004,9 @@ export function OnboardingExperience({
     const mic = micRowStatus(perms?.microphone)
     setRows((rs) => rs.map((r) => (r.key === 'mic' ? { ...r, state: mic.state, detail: mic.detail } : r)))
   }
+
+  const setAccess = (perms: Parameters<typeof accessRowStatus>[0]): void =>
+    setRows((rs) => rs.map((r) => (r.key === 'access' ? { ...r, ...accessRowStatus(perms) } : r)))
 
   const restartApp = (): void => {
     setRestarting(true)
@@ -1201,46 +1216,21 @@ export function OnboardingExperience({
                       )}
                       {/* Why-before-prompt: shown before the button that triggers the OS dialog / deep link, not
                       after — so the user knows what they're being asked for before they're asked. */}
-                      {r.key === 'asr' && productPackageMode === 'legacy' && asrRowNeedsRetry(r) && (
-                        <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                          <span className="text-[11px] leading-snug text-[color:var(--color-ink-3)]">
-                            Transcription files download when you first set up Métis. Check your connection.
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => void retryAsr()}
-                            className="no-drag focus-ring rounded-full bg-[var(--color-accent)]/15 px-2.5 py-1 text-[11px] font-semibold text-[color:var(--color-accent-2)] hover:bg-[var(--color-accent)]/25"
-                          >
-                            Try again
-                          </button>
-                        </div>
-                      )}
-                      {r.key === 'asr' && productPackageMode === 'lean' && cloudCheckFailed && (
-                        <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => cloudSpeech.refresh(true)}
-                            className="no-drag focus-ring rounded-full bg-[var(--color-accent)]/15 px-2.5 py-1 text-[11px] font-semibold text-[color:var(--color-accent-2)] hover:bg-[var(--color-accent)]/25"
-                          >
-                            Try Again
-                          </button>
-                        </div>
-                      )}
-                      {r.key === 'asr' && productPackageMode === 'legacy' && asrRowNeedsRepair(r) && (
-                        <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                          <span className="text-[11px] leading-snug text-[color:var(--color-ink-3)]">
-                            Reinstall Métis with the official installer, then reopen it.
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => void window.toto.quit()}
-                            className="no-drag focus-ring rounded-full bg-[var(--color-accent)]/15 px-2.5 py-1 text-[11px] font-semibold text-[color:var(--color-accent-2)] hover:bg-[var(--color-accent)]/25"
-                          >
-                            Quit Métis
-                          </button>
-                        </div>
-                      )}
+                      <AsrRowActions
+                        row={r}
+                        productPackageMode={productPackageMode}
+                        cloudCheckFailed={cloudCheckFailed}
+                        onRetry={() => void retryAsr()}
+                        onCloudRefresh={() => cloudSpeech.refresh(true)}
+                      />
                       {r.key === 'mic' && <MicSetupActions state={r.state} onContinue={() => void requestMic()} />}
+                      {r.key === 'access' && (
+                        <AccessSetupActions
+                          state={r.state}
+                          onOpen={() => void openAccessPane().then((p) => setAccess(p))}
+                          onRecheck={() => void window.toto.getPermissions().then(setAccess, () => {})}
+                        />
+                      )}
                       {r.key === 'screen' && (r.state === 'action' || r.state === 'blocked') && (
                         <ScreenSetupActions
                           perms={screenSetup.perms}
