@@ -98,7 +98,7 @@ describe('Permissions grant access with one or two buttons', () => {
   it('the settings section is not a per-permission manual list', () => {
     const src = readModuleSource(__dirname, './PermissionsSection').text
     const body = src.slice(src.indexOf('export function PermissionsSection'))
-    expect(body).toMatch(/Allow microphone and screen/)
+    expect(body).toMatch(/<CaptureRightsPanel/)
     expect(body).not.toMatch(/<PermissionRow/)
     expect(body).not.toMatch(/<ScreenPermissionRow/)
     expect(body).toMatch(/Check screen capture/)

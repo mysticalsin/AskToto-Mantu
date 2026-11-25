@@ -11,7 +11,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { PlatformPermissions } from '@shared/screen-permission'
 import { isWindows } from '../lib/keys'
-import { runLoopbackSelfTest } from '../lib/loopback-self-test'
+import { runBrowserMeetingAudioTest } from '../lib/meeting-audio-test'
 import { MEETING_AUDIO_SCREEN_WHY, runScreenRepair, screenPermissionCopy } from '../lib/screen-permission-copy'
 import { RELAUNCH_TITLE, openSettingsTitle, osSettingsWhere } from '../lib/os-settings-copy'
 
@@ -38,9 +38,11 @@ export function screenRowStatus(
   windows: boolean
 ): { state: ScreenRowState; detail: string } {
   if (windows) {
-    return perms?.screenRecording === 'denied'
-      ? { state: 'blocked', detail: 'screen capture is off' }
-      : { state: 'ready', detail: 'available' }
+    // Windows needs no grant for loopback, so only a real tone test turns this green (never "available" by default).
+    if (perms?.screenRecording === 'denied') return { state: 'blocked', detail: 'screen capture is off' }
+    if (check === 'passed') return { state: 'ready', detail: 'meeting audio works' }
+    if (check === 'failed' || check.startsWith('blocked-')) return { state: 'action', detail: 'meeting audio test failed' }
+    return { state: 'checking', detail: 'testing meeting audio…' }
   }
   if (!perms) return { state: 'checking', detail: '' }
   switch (diagnosisState(perms)) {
@@ -123,11 +125,11 @@ export function useScreenSetup(onSetup: boolean) {
       /* storage unavailable */
     }
   }, [onSetup])
-  const captureReady = !!perms && diagnosisState(perms) === 'granted'
+  const captureReady = isWindows || (!!perms && diagnosisState(perms) === 'granted')
   useEffect(() => {
-    if (!onSetup || isWindows || !captureReady || check !== 'idle') return
+    if (!onSetup || !captureReady || check !== 'idle') return
     setCheck('running')
-    void runLoopbackSelfTest().then((result) => {
+    void runBrowserMeetingAudioTest().then((result) => {
       if (result.state === 'passed') setCheck('passed')
       else if (result.state === 'failed') setCheck('failed')
       else if (result.reason === 'permission') setCheck('blocked-permission')
@@ -207,6 +209,18 @@ export function ScreenSetupActions({
     return (
       <div className="mt-1.5 flex flex-wrap items-center gap-2">
         {note(hearing)}
+        {check === 'blocked-permission' && !windows && (
+          <>
+            {note('Turn on Métis, then come back.')}
+            <button
+              type="button"
+              onClick={() => void window.toto.captureRightAsk('meetingAudio').catch(() => undefined)}
+              className={SETUP_SOFT_BUTTON}
+            >
+              {openSettingsTitle(false)}
+            </button>
+          </>
+        )}
         <button type="button" onClick={onRecheck} className={SETUP_SOFT_BUTTON}>
           Try again
         </button>

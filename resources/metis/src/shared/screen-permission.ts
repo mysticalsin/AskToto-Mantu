@@ -76,6 +76,8 @@ export interface PlatformPermissions {
   screenRecording: PermissionStatus
   /** macOS Accessibility (dictation insertion, hold-to-talk key watching); not-required elsewhere. */
   accessibility?: PermissionStatus
+  /** The microphone is held off by a profile or parental control: nothing the person can switch on. */
+  microphoneRestricted?: boolean
   /** M2-0429: the diagnosis behind screenRecording, and (macOS) this build's signing identity. */
   screenDiagnosis?: ScreenDiagnosis
   identity?: CodeIdentity | null
