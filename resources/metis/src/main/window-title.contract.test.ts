@@ -66,6 +66,7 @@ describe('M2-0420 — no window is ever titled with the package name', () => {
       'windows/artifact-preview-window.ts: win',
       'windows/coach-window.ts: coachWin',
       'windows/connector-confirm-window.ts: win',
+      'windows/dictation-hud-window.ts: created',
       'windows/home-window.ts: win',
       'windows/permission-helper-window.ts: win',
       'windows/task-browser-window.ts: win'
