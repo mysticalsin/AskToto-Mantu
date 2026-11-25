@@ -7,7 +7,6 @@ vi.mock('react', async (original) =>
   (await import('../../test-helpers/hook-runtime')).installHookRuntime(await original<typeof import('react')>())
 )
 
-const ids = ['a', 'b', 'c'] as const
 const probe: { flip(id: string, on: boolean): void; on(id: string): boolean } = {
   flip: () => undefined,
   on: () => false,
