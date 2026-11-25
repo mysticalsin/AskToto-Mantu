@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { prefFromDisplay } from '@shared/display-target'
+import { prefFromDisplay, type DisplayRect } from '@shared/display-target'
 import { createDisplayTarget } from '../display-target'
-import { FOLD, TOP, FakeScreen, type FakeDisplay } from '../display-target-fake-screen.test'
+import { BUILT_IN, FOLD, TOP, FakeScreen, type FakeDisplay } from '../display-target-fake-screen.test'
 import { HUD_BOTTOM_MARGIN, HUD_WINDOW_SIZE } from '../features/dictation-capture/hud-geometry'
 
 const hoisted = vi.hoisted(() => ({ made: [] as unknown[] }))
@@ -9,10 +9,22 @@ const made = hoisted.made as FakeHud[]
 class FakeHud {
   bounds = { x: 0, y: 0, width: 0, height: 0 }
   shown = 0
+  visible = false
+  events: string[] = []
   webContents = { on: vi.fn(), setWindowOpenHandler: vi.fn() }
-  setBounds = (b: typeof this.bounds) => void (this.bounds = b)
-  showInactive = () => void (this.shown += 1)
+  setBounds = (b: typeof this.bounds) => {
+    this.bounds = b
+    this.events.push('bounds')
+  }
+  showInactive = () => {
+    this.shown += 1
+    this.visible = true
+    this.events.push('show')
+  }
+  isVisible = () => this.visible
+  hide = () => void (this.visible = false)
   setAlwaysOnTop = vi.fn()
+  destroy = vi.fn()
   setIgnoreMouseEvents = vi.fn()
   setFocusable = vi.fn()
   setContentProtection = vi.fn()
@@ -41,7 +53,14 @@ vi.mock('../dev-env', () => ({ devToolsEnabled: () => false }))
 import { createDictationHudWindow } from './dictation-hud-window'
 
 const make = (workArea?: () => FakeDisplay['workArea']) =>
-  createDictationHudWindow({ platform: 'darwin', preload: 'p', devUrl: null, file: 'f', micWanted: () => false, workArea })
+  createDictationHudWindow({
+    platform: 'darwin',
+    preload: 'p',
+    devUrl: null,
+    file: 'f',
+    micWanted: () => false,
+    workArea
+  })
 
 beforeEach(() => {
   made.length = 0
@@ -61,7 +80,7 @@ describe('dictation HUD placement', () => {
     expect(made[0]!.shown).toBe(1)
   })
 
-  it('in pointer mode follows the display under the pointer, even in its menu bar strip, with negative coordinates', () => {
+  it('in pointer mode follows the display under the pointer, even in its menu bar strip (negative coordinates)', () => {
     const hud = make()
     fakeScreen.pointer = { x: 500, y: -1078 }
     hud.show()
@@ -81,5 +100,49 @@ describe('dictation HUD placement', () => {
     expect(w.setContentProtection).toHaveBeenCalledWith(true)
     expect(w.setAlwaysOnTop).toHaveBeenCalledWith(true, 'screen-saver')
     expect(w.setFocusable).toHaveBeenCalledWith(false)
+  })
+})
+
+describe('dictation HUD stays on one display (F11)', () => {
+  const intersects = (a: DisplayRect, b: DisplayRect): boolean =>
+    a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+  const displaysTouched = (r: DisplayRect): number =>
+    [BUILT_IN, TOP, FOLD].filter((d) => intersects(r, d.bounds)).length
+
+  it('never straddles two displays when the work area it is given is stale (spans Built-in and Fold)', () => {
+    // A work area computed for another display's size and scale: 3000 wide from x=300 centres across the gap.
+    const hud = make(() => ({ x: 300, y: 100, width: 3000, height: 800 }))
+    hud.show()
+    const b = made[0]!.bounds
+    expect(displaysTouched(b)).toBe(1)
+  })
+
+  it('sets its bounds before it is shown', () => {
+    const hud = make()
+    hud.show()
+    expect(made[0]!.events).toEqual(['bounds', 'show'])
+  })
+
+  it('follows a display unplug while it is visible, ending on a remaining display', () => {
+    fakeScreen.pointer = { x: 2000, y: 400 }
+    const hud = make()
+    hud.show()
+    expect(made[0]!.bounds.x).toBeGreaterThan(FOLD.bounds.x)
+    fakeScreen.remove(FOLD)
+    fakeScreen.pointer = { x: 400, y: 400 }
+    fakeScreen.emit('display-metrics-changed')
+    const b = made[0]!.bounds
+    expect(intersects(b, FOLD.bounds)).toBe(false)
+    expect(displaysTouched(b)).toBe(1)
+  })
+
+  it('removes its screen listeners on dispose', () => {
+    const hud = make()
+    hud.prepare()
+    expect(fakeScreen.listenerCount('display-removed')).toBe(1)
+    hud.dispose()
+    for (const e of ['display-added', 'display-removed', 'display-metrics-changed']) {
+      expect(fakeScreen.listenerCount(e)).toBe(0)
+    }
   })
 })

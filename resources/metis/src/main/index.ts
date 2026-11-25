@@ -281,7 +281,7 @@ import { pinWindowOnAllWorkspaces } from './overlay-workspace-pinning'
 import { installLinkPolicy } from './features/links'
 import { createOverlayReconciler } from './features/overlay-state'
 import { getDisplayMetrics, registerDisplayMetricsInvalidation } from './island/metrics'
-import { displayTarget, followDisplayTarget } from './display-target-runtime'
+import { clampToDisplayBounds, containOnOneDisplay, displayTarget, followDisplayTarget } from './display-target-runtime'
 import {
   ASK_REVEAL_MIN_HEIGHT_PX,
   BAR_IDLE_HEIGHT_PX,
@@ -3113,7 +3113,7 @@ function createWindow(targetDisplay?: Electron.Display): void {
   const layout = liveOverlayLayout()
   const placement = resolvedOverlayPlacementForDisplay(placementDisplay)
   const placementMetrics = getDisplayMetrics(placementDisplay)
-  const firstPaint = firstPaintOverlayBounds({
+  const firstPaint = clampToDisplayBounds(firstPaintOverlayBounds({
     onboardingDone: !onboardingLive,
     bounds: placementDisplay.bounds,
     workArea: placementDisplay.workArea,
@@ -3122,7 +3122,7 @@ function createWindow(targetDisplay?: Electron.Display): void {
     topMargin: ISLAND_TOP_MARGIN,
     placement,
     anchor: placement === 'right-edge' ? rightEdgeAnchors.fraction(placementDisplay) : undefined
-  })
+  }), placementDisplay)
   if (onboardingLive) {
     currentWidth = firstPaint.width
     lastBarHeight = firstPaint.height
@@ -3488,7 +3488,8 @@ function createWindow(targetDisplay?: Electron.Display): void {
       (firstShown) =>
         timeBootStage(observability, 'createWindow.firstShow', () =>
           onboardingLive ? showForExclusiveOnboarding(firstShown) : firstShown.isVisible() || firstShown.show()
-        )
+        ),
+      containOnOneDisplay // F11: the last setBounds of the first run, before the show
     )
   const overlay = win
   let exclusiveRevealed = false

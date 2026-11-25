@@ -123,3 +123,45 @@ export function centeredTopRect(area: DisplayRect, size: { width: number; height
     height
   }
 }
+
+/**
+ * Keeps `bounds` wholly inside one display: the rect moved the least that fits, and shrunk only when it is larger
+ * than the display. `area` is the work area by default; the bar that lives in the menu-bar band passes `'bounds'`.
+ * Pure, works for negative origins. A window held to this never shows as cut in two across displays.
+ */
+export function clampToDisplay(
+  bounds: DisplayRect,
+  display: DisplayLike,
+  area: 'workArea' | 'bounds' = 'workArea'
+): DisplayRect {
+  const box = display[area]
+  const width = Math.min(bounds.width, box.width)
+  const height = Math.min(bounds.height, box.height)
+  return {
+    x: Math.min(Math.max(bounds.x, box.x), box.x + box.width - width),
+    y: Math.min(Math.max(bounds.y, box.y), box.y + box.height - height),
+    width,
+    height
+  }
+}
+
+/**
+ * The display `bounds` belongs on (the one holding its centre, else `fallback`, the display the window is meant for)
+ * and `bounds` clamped to it. A window computed for one display's work area and scale, then applied on another,
+ * straddles two; this puts it back on one.
+ */
+export function clampToDisplays<D extends DisplayLike>(
+  bounds: DisplayRect,
+  displays: readonly D[],
+  fallback: D,
+  area: 'workArea' | 'bounds' = 'workArea'
+): DisplayRect {
+  const cx = bounds.x + bounds.width / 2
+  const cy = bounds.y + bounds.height / 2
+  const home =
+    displays.find(
+      (d) =>
+        cx >= d.bounds.x && cx < d.bounds.x + d.bounds.width && cy >= d.bounds.y && cy < d.bounds.y + d.bounds.height
+    ) ?? fallback
+  return clampToDisplay(bounds, home, area)
+}

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { COACH_EDGE_ACT, COACH_EDGE_IPC, COACH_EDGE_STATE, COACH_EDGE_OFF } from '@shared/coach-edge'
 
 const created: FakeWin[] = []
@@ -7,6 +7,12 @@ class FakeWin {
   visible = false
   protection: boolean | null = null
   bounds = { x: 0, y: 0, width: 24, height: 72 }
+  events: string[] = []
+  handlers = new Map<string, () => void>()
+  once = (event: string, listener: () => void) => void this.handlers.set(event, listener)
+  removeListener = (event: string) => void this.handlers.delete(event)
+  /** The compositor's first paint: the window becomes showable. */
+  readyToShow = () => this.handlers.get('ready-to-show')?.()
   sent: unknown[][] = []
   webContents = {
     isLoading: () => false,
@@ -15,26 +21,32 @@ class FakeWin {
   }
   isDestroyed = () => this.destroyed
   isVisible = () => this.visible
-  showInactive = () => void (this.visible = true)
+  showInactive = () => {
+    this.visible = true
+    this.events.push('show')
+  }
   destroy = () => void (this.destroyed = true)
   on = vi.fn()
-  setBounds = vi.fn()
+  setBounds = vi.fn((b: typeof this.bounds) => {
+    this.bounds = { ...b }
+    this.events.push('bounds')
+  })
   getBounds = () => this.bounds
   setContentProtection = (on: boolean) => void (this.protection = on)
 }
 let settings = { contentProtection: true, onboardingDone: true }
 
+let fakeScreenForElectron: FakeScreen
 vi.mock('electron', () => ({
   BrowserWindow: class {},
-  screen: {
-    getPrimaryDisplay: () => ({ bounds: WORK, workArea: WORK }),
-    getDisplayMatching: () => ({ bounds: WORK, workArea: WORK })
+  get screen() {
+    return fakeScreenForElectron
   }
 }))
-const WORK = { x: 0, y: 0, width: 1440, height: 900 }
 vi.mock('../windows/coach-window', () => ({
-  createCoachWindow: vi.fn((opts: { contentProtection: boolean }) => {
+  createCoachWindow: vi.fn((opts: { contentProtection: boolean; bounds: FakeWin['bounds'] }) => {
     const win = new FakeWin()
+    win.bounds = { ...opts.bounds }
     win.protection = opts.contentProtection
     created.push(win)
     return win
@@ -47,7 +59,7 @@ import { coachEdgeRect } from '@shared/coach-edge'
 import { createCoachWindow } from '../windows/coach-window'
 import { prefFromDisplay } from '@shared/display-target'
 import { createDisplayTarget } from '../display-target'
-import { FOLD, TOP, FakeScreen, type FakeDisplay } from '../display-target-fake-screen.test'
+import { BUILT_IN, FOLD, TOP, FakeScreen, type FakeDisplay } from '../display-target-fake-screen.test'
 import { registerCoachEdgeIpc } from './coach-edge-ipc'
 
 type Handler = (event: unknown, op: unknown, payload: unknown) => unknown
@@ -59,6 +71,7 @@ const live = { enabled: true, contentProtection: true, listening: true }
 
 beforeEach(() => {
   created.length = 0
+  fakeScreenForElectron = new FakeScreen()
   settings = { contentProtection: true, onboardingDone: true }
   overlayEvent.sender.send.mockClear()
   authorize = vi.fn()
@@ -86,6 +99,8 @@ describe('coach edge window in main', () => {
     handler(overlayEvent, 'state', live)
     expect(created).toHaveLength(1)
     expect(created[0]!.protection).toBe(true)
+    expect(created[0]!.visible).toBe(false)
+    created[0]!.readyToShow()
     expect(created[0]!.visible).toBe(true)
     expect(created[0]!.sent).toContainEqual([COACH_EDGE_STATE, live])
     handler(overlayEvent, 'state', live)
@@ -118,6 +133,8 @@ describe('coach edge window in main', () => {
 
   it('takes open, shut and taps only from the edge window itself', () => {
     handler(overlayEvent, 'state', live)
+    created[0]!.readyToShow()
+    created[0]!.setBounds.mockClear()
     const edge = { sender: created[0]!.webContents }
     const stranger = { sender: { id: 9 } }
     handler(stranger, 'open', undefined)
@@ -181,5 +198,73 @@ describe('coach edge window on the chosen display', () => {
     target.refresh()
     expect(win.setBounds).toHaveBeenLastCalledWith(coachEdgeRect(FOLD.workArea, true), false)
     h(overlayEvent, 'state', COACH_EDGE_OFF)
+  })
+})
+
+describe('coach edge window first show and display changes (F11)', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('is not shown before ready-to-show, and is shown once at its final bounds when it comes', () => {
+    handler(overlayEvent, 'state', live)
+    handler(overlayEvent, 'state', live)
+    expect(created[0]!.visible).toBe(false)
+    created[0]!.readyToShow()
+    handler(overlayEvent, 'state', live)
+    expect(created[0]!.visible).toBe(true)
+    expect(created[0]!.events.filter((e) => e === 'show')).toHaveLength(1)
+    expect(created[0]!.events.indexOf('show')).toBeGreaterThanOrEqual(0)
+    expect(created[0]!.events.slice(0, created[0]!.events.indexOf('show')).every((e) => e === 'bounds')).toBe(true)
+  })
+
+  it('falls back to a timeout when ready-to-show never comes', async () => {
+    vi.useFakeTimers()
+    handler(overlayEvent, 'state', live)
+    await vi.advanceTimersByTimeAsync(10)
+    expect(created[0]!.visible).toBe(false)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(created[0]!.visible).toBe(true)
+  })
+
+  it('moves onto a remaining display when the one it is on is unplugged (pointer mode)', () => {
+    fakeScreenForElectron.pointer = { x: 2000, y: 400 }
+    let h!: Handler
+    const display = createDisplayTarget<FakeDisplay>({ screen: fakeScreenForElectron, readPref: () => null })
+    display.start()
+    registerCoachEdgeIpc({
+      ipcMain: { handle: vi.fn((_c: string, fn: Handler) => void (h = fn)) } as never,
+      authorizeSender: vi.fn() as never,
+      display: display as never
+    })
+    h(overlayEvent, 'state', live)
+    const win = created.at(-1)!
+    win.readyToShow()
+    expect(win.bounds.x).toBeGreaterThan(FOLD.bounds.x)
+    fakeScreenForElectron.remove(FOLD)
+    fakeScreenForElectron.pointer = { x: 400, y: 400 }
+    const b = win.bounds
+    const touches = [BUILT_IN, TOP].filter(
+      (d) =>
+        b.x < d.bounds.x + d.bounds.width &&
+        d.bounds.x < b.x + b.width &&
+        b.y < d.bounds.y + d.bounds.height &&
+        d.bounds.y < b.y + b.height
+    )
+    expect(touches).toHaveLength(1)
+    h(overlayEvent, 'state', COACH_EDGE_OFF)
+  })
+
+  it('removes its screen listeners when the window closes, and installs them once per window', () => {
+    const events = ['display-added', 'display-removed', 'display-metrics-changed']
+    const count = (): number[] => events.map((e) => fakeScreenForElectron.listenerCount(e))
+    handler(overlayEvent, 'state', live)
+    handler(overlayEvent, 'state', live)
+    expect(count()).toEqual([1, 1, 1])
+    handler(overlayEvent, 'state', COACH_EDGE_OFF)
+    expect(count()).toEqual([0, 0, 0])
+    handler(overlayEvent, 'state', live)
+    expect(count()).toEqual([1, 1, 1])
+    const closedHandler = created[1]!.on.mock.calls.find(([e]) => e === 'closed')![1] as () => void
+    closedHandler()
+    expect(count()).toEqual([0, 0, 0])
   })
 })

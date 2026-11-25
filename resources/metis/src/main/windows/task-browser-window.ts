@@ -5,6 +5,7 @@
 import { BrowserWindow, session as electronSession } from 'electron'
 import { TASK_BROWSER_PARTITION } from '@shared/task-browser'
 import { devToolsEnabled } from '../dev-env'
+import { scheduleFirstShow } from '../lifecycle/first-show'
 import type { TaskBrowserSession, TaskBrowserSurface } from '../task-browser/task-browser-manager'
 import {
   applyTaskBrowserSessionPolicy,
@@ -31,17 +32,19 @@ export function createTaskBrowserSession(): TaskBrowserSession {
 export function createTaskBrowserSurface(contentProtection: boolean): TaskBrowserSurface {
   const taskSession = taskBrowserElectronSession()
   applyTaskBrowserSessionPolicy(taskSession as unknown as TaskBrowserSessionLike)
-  // The page gets no bridge to Métis (the window has no script injected before it loads). The window is an ordinary, titled, user-closable window.
+  // The page gets no bridge to Métis (the window has no script injected before it loads).
+  // The window is an ordinary, titled, user-closable window.
   const win = new BrowserWindow({
     width: 1100,
     height: 760,
     // Must equal TASK_BROWSER_WINDOW_TITLE (held by a test); a literal so the window-title audit can read it.
     title: 'Métis task browser',
-    show: true,
+    show: false, // shown on ready-to-show (or its fallback), so no unpainted frame is ever on screen
     webPreferences: taskBrowserWebPreferences(devToolsEnabled())
   })
   // Hide from screen capture: the one setting every Métis window follows (R038).
   win.setContentProtection(contentProtection)
+  scheduleFirstShow(win, () => win.show())
   const contents = win.webContents
   // A page may not retitle the window: it always says whose window it is.
   win.on('page-title-updated', (event) => event.preventDefault())
