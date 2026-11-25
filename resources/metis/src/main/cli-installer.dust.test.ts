@@ -547,15 +547,44 @@ describe('MQA-317 — Dust runtime dependencies and pre-promotion readiness', ()
       nothingWritten()
     })
 
-    it('refuses a lockfile whose root dependencies differ from the package, before npm runs', async () => {
+    it('refuses a lockfile whose root dependencies differ from the package, before anything is written', async () => {
       stageDownload({
         lock: (lock) => {
           ;(lock.packages[''].dependencies as Record<string, string>).diff = '^9.0.0'
         }
       })
       await expect(installManagedCli('dust', () => {})).rejects.toThrow(/lockfile.*package\.json/i)
-      expect(mocks.spawn).not.toHaveBeenCalled()
-      expect(readdirSync(join(userData, 'managed-cli', 'dust'))).toEqual([])
+      expect(requested).not.toContain(keytarUrl)
+      nothingWritten()
+    })
+
+    it('stops reading a keytar download once it passes the 4 MB cap, without buffering the rest', async () => {
+      stageDownload()
+      const staged = fetch
+      let pulled = 0
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+          if (String(input) !== keytarUrl) return staged(input, init)
+          const body = new ReadableStream<Uint8Array>({
+            pull(controller) {
+              pulled += 1
+              if (pulled > 40) controller.close()
+              else controller.enqueue(new Uint8Array(1024 * 1024))
+            }
+          })
+          return new Response(body)
+        })
+      )
+      await expect(installManagedCli('dust', () => {})).rejects.toThrow(/larger than expected/i)
+      expect(pulled).toBeLessThan(10)
+      nothingWritten()
+    })
+
+    it('keeps the installer under the 800-line file limit by holding the pinned-deps code in its own module', () => {
+      const lines = readFileSync(join(__dirname, 'cli-installer.ts'), 'utf8').split('\n').length
+      expect(lines).toBeLessThanOrEqual(800)
+      expect(existsSync(join(__dirname, 'cli-installer-pinned-deps.ts'))).toBe(true)
     })
 
     it('ships a reviewed lockfile and a sha256 for every supported keytar build', () => {
