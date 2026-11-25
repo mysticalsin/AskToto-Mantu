@@ -28,9 +28,9 @@ const onboardingSrc = readFileSync(
 )
 
 describe('fresh-question boundary at the askStart choke point', () => {
-  it('askFollowUpMemory defaults to OFF — every plain question starts clean unless the user opts in', () => {
-    expect(BaseSettingsSchema.shape.askFollowUpMemory.parse(undefined)).toBe(false)
-    expect(DEFAULT_SETTINGS.askFollowUpMemory).toBe(false)
+  it('askFollowUpMemory defaults to ON — a follow-up ("make it shorter") carries the turn it refers to', () => {
+    expect(BaseSettingsSchema.shape.askFollowUpMemory.parse(undefined)).toBe(true)
+    expect(DEFAULT_SETTINGS.askFollowUpMemory).toBe(true)
   })
 
   it('the gate targets exactly the plain interactive surface: answer/vision, no overrides, not listening', () => {

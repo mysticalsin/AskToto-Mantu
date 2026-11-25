@@ -979,11 +979,12 @@ export const BaseSettingsSchema = z.object({
   providerModelsSpotlightRef: z.record(z.string(), z.string()).default({}),
   // Routing policy: 'auto' = Haiku basic / Sonnet heavier / Opus coding+deep; 'always' = always Opus; 'never' = always Haiku.
   thinkingMode: z.enum(['auto', 'always', 'never']).default('auto'),
-  // Carry recent Q&A into the next typed/screen question OUTSIDE a live meeting. Off by default: each
-  // fresh question answers on its own, with no contamination from the previous one (main enforces this at
-  // the ask choke point AND resets the server-side Dust conversation in the same breath — see IPC.askStart
-  // in main/index.ts). Mid-meeting continuity (Copilot, fact-check during Listen) is unaffected either way.
-  askFollowUpMemory: z.boolean().default(false),
+  // Carry recent Q&A of the CURRENT conversation into the next typed/screen question OUTSIDE a live meeting,
+  // so a follow-up ("make it shorter") has the turn it refers to. On by default; it expires after 10 idle minutes
+  // and New chat, a mode switch or a new meeting clears it. Turn it off and each question answers on its own
+  // (main enforces that at the ask choke point AND resets the server-side Dust conversation in the same breath,
+  // see IPC.askStart in main/index.ts). Mid-meeting continuity (Copilot, fact-check during Listen) is unaffected.
+  askFollowUpMemory: z.boolean().default(true),
   // Ask answer register (JuliusBrussee/caveman, locked like humanizer). Default full. Persists in the
   // existing settings store until "stop caveman" / "normal mode" / `/caveman off`. Live suggest, recap,
   // summary, and fact-check skip it. Not an Operator skill pack.
@@ -1589,7 +1590,7 @@ export const DEFAULT_SETTINGS: Settings = {
   routingMode: 'api',
   resilience: { preferFreeOnExhaustion: true, budgetPreempt: true, hedge: true },
   thinkingMode: 'auto',
-  askFollowUpMemory: false,
+  askFollowUpMemory: true,
   askCaveman: 'full',
   customBaseUrl: '',
   cloudflareBaseUrl: METIS_WORKER_URL,
