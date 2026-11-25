@@ -498,8 +498,8 @@ describe('hold-to-talk through the standalone capture host', () => {
       const a = setup()
       a.runtime.start()
       a.wiring().onPending?.('start')
-      vi.advanceTimersByTime(5_000)
-      expect(a.capture.keeps).toBeGreaterThanOrEqual(4)
+      vi.advanceTimersByTime(2_500)
+      expect(a.capture.keeps).toBe(2)
       expect(a.capture.disarms).toBe(0)
       a.emit({ type: 'armed' }) // confirmed: the turn owns the microphone now
       const kept = a.capture.keeps
@@ -547,6 +547,97 @@ describe('hold-to-talk through the standalone capture host', () => {
     const hidden = setup({ visible: false })
     hidden.runtime.notifyOutcome({ kind: 'unsupported' })
     expect(hidden.notified).toHaveLength(1)
+  })
+
+  it('renews a pending arm at most three times, then takes the microphone back', () => {
+    vi.useFakeTimers()
+    try {
+      const h = setup()
+      h.runtime.start()
+      h.wiring().onPending?.('start')
+      vi.advanceTimersByTime(10_000)
+      expect(h.capture.keeps).toBe(3)
+      expect(h.capture.disarms).toBe(1)
+      // a late cancel does not disarm a second time, and a fresh press can arm again
+      h.wiring().onPending?.('cancel')
+      expect(h.capture.disarms).toBe(1)
+      h.wiring().onPending?.('start')
+      expect(h.capture.arms).toBe(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('disposing while a press is pending disarms the microphone and stops the renewals', () => {
+    vi.useFakeTimers()
+    try {
+      const h = setup()
+      h.runtime.start()
+      h.wiring().onPending?.('start')
+      vi.advanceTimersByTime(1_000)
+      expect(h.capture.keeps).toBe(1)
+      h.runtime.dispose()
+      expect(h.capture.disarms).toBe(1)
+      vi.advanceTimersByTime(10_000)
+      expect(h.capture.keeps).toBe(1)
+      expect(h.capture.disarms).toBe(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a turn revealed from the hidden window still shows its failure notice after the window is visible', () => {
+    const h = setup({ visible: false })
+    h.runtime.start()
+    h.emit({ type: 'armed' })
+    h.emit(h.release)
+    h.capture.sink.transcript('v-1', 'do something odd')
+    h.state.visible = true // the reveal made the window visible before the outcome arrived
+    h.runtime.notifyOutcome({ kind: 'unsupported' })
+    expect(h.notified).toEqual(["Métis can't do that by voice yet."])
+    // the allowance is for that turn only
+    h.runtime.notifyOutcome({ kind: 'unsupported' })
+    expect(h.notified).toHaveLength(1)
+  })
+
+  it('every silent-failure outcome of a revealed turn is shown; a spoken question that was delivered is not', () => {
+    for (const outcome of [
+      { kind: 'unsupported' },
+      { kind: 'incomplete', missing: 'title' },
+      { kind: 'cancelled' },
+      { kind: 'action', result: { status: 'refused', reason: 'not_allowed', actionId: 'x' } },
+      { kind: 'action', result: { status: 'failed', actionId: 'x' } },
+      { kind: 'action', result: { status: 'uncertain', actionId: 'x' } }
+    ] as never[]) {
+      const h = setup({ visible: false })
+      h.runtime.start()
+      h.emit({ type: 'armed' })
+      h.emit(h.release)
+      h.capture.sink.transcript('v-1', 'something')
+      h.state.visible = true
+      h.runtime.notifyOutcome(outcome)
+      expect(h.notified).toHaveLength(1)
+    }
+    const ask = setup({ visible: false })
+    ask.runtime.start()
+    ask.emit({ type: 'armed' })
+    ask.emit(ask.release)
+    ask.capture.sink.transcript('v-1', 'what is on my calendar')
+    ask.state.visible = true
+    ask.runtime.notifyOutcome({ kind: 'ask', delivered: true })
+    expect(ask.notified).toEqual([])
+  })
+
+  it('a stale reveal does not leak into the next turn: a visible-window turn gets no notice', () => {
+    const h = setup({ visible: false })
+    h.runtime.start()
+    h.emit({ type: 'armed' })
+    h.emit(h.release)
+    h.capture.sink.transcript('v-1', 'x') // revealed, but its outcome never arrived
+    h.state.visible = true
+    h.emit({ type: 'armed' }) // the next turn starts with the window shown
+    h.runtime.notifyOutcome({ kind: 'unsupported' })
+    expect(h.notified).toEqual([])
   })
 
   it('without a capture host the renderer path is unchanged (begin goes to the window, a hidden window refuses)', () => {
