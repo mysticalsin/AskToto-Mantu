@@ -52,6 +52,40 @@ describe('createRightsWatch: re-check on focus and on a 2 s poll while the pane 
     watch.stop()
   })
 
+  it('the pane-open poll ends after five minutes even if a right stays off', async () => {
+    const { watch, refresh } = build()
+    watch.start()
+    watch.paneOpened()
+    await vi.advanceTimersByTimeAsync(5 * 60_000 + 10_000)
+    const calls = refresh.mock.calls.length
+    expect(calls).toBeGreaterThanOrEqual(149)
+    expect(calls).toBeLessThanOrEqual(151)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(refresh.mock.calls.length).toBe(calls)
+    watch.stop()
+  })
+
+  it('asked() polls every second for a minute, then stops on its own', async () => {
+    const { watch, refresh } = build()
+    watch.start()
+    watch.asked()
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(refresh).toHaveBeenCalledTimes(3)
+    await vi.advanceTimersByTimeAsync(90_000)
+    expect(refresh.mock.calls.length).toBeGreaterThanOrEqual(60)
+    expect(refresh.mock.calls.length).toBeLessThanOrEqual(61)
+    watch.stop()
+  })
+
+  it('asked() stops as soon as everything is settled', async () => {
+    const { watch, refresh } = build(2)
+    watch.start()
+    watch.asked()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(refresh).toHaveBeenCalledTimes(2)
+    watch.stop()
+  })
+
   it('stop() ends the poll and the focus subscription', async () => {
     const { watch, refresh, fire } = build()
     watch.start()
@@ -72,11 +106,11 @@ describe('runRightFix: the one button does the right thing', () => {
 
   it('ask and open-settings go through the one ask channel and report whether a pane opened', async () => {
     const toto = api()
-    expect(await runRightFix('open-settings', 'screen', toto)).toEqual({ paneOpened: true })
+    expect(await runRightFix('open-settings', 'screen', toto)).toEqual({ paneOpened: true, prompted: false })
     expect(toto.captureRightAsk).toHaveBeenCalledWith('screen')
     const prompt = api()
     prompt.captureRightAsk.mockResolvedValue({ outcome: 'prompted' })
-    expect(await runRightFix('ask', 'microphone', prompt)).toEqual({ paneOpened: false })
+    expect(await runRightFix('ask', 'microphone', prompt)).toEqual({ paneOpened: false, prompted: true })
   })
 
   it('reopen relaunches and marks onboarding to resume where it was', async () => {
@@ -90,7 +124,7 @@ describe('runRightFix: the one button does the right thing', () => {
   it('a failed relaunch is swallowed, never thrown into the click', async () => {
     const toto = api()
     toto.relaunch.mockRejectedValue(new Error('no'))
-    await expect(runRightFix('reopen', 'screen', toto)).resolves.toEqual({ paneOpened: false })
+    await expect(runRightFix('reopen', 'screen', toto)).resolves.toEqual({ paneOpened: false, prompted: false })
   })
 
   it('repair uses the existing repair path', async () => {

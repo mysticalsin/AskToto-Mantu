@@ -81,9 +81,9 @@ describe('meeting audio test reasons', () => {
   })
 
   it('the setup row tells a blocked test apart from a hearing failure', () => {
-    const src = readFileSync(new URL('../components/OnboardingScreenSetup.tsx', import.meta.url), 'utf8')
-    expect(src).toContain('blocked-permission')
-    expect(src).toContain('blocked-not-armed')
-    expect(src).not.toMatch(/blocked-permission[\s\S]{0,240}could not hear system audio/)
+    // The setup row now runs the shared capture-rights flow: a test that could not run is 'blocked', never 'failed'.
+    const src = readFileSync(new URL('../components/CaptureRightRow.tsx', import.meta.url), 'utf8')
+    expect(src).toMatch(/state === 'passed' \? 'passed' : state === 'failed' \? 'failed' : 'blocked'/)
+    expect(src).toContain('runBrowserMeetingAudioTest')
   })
 })

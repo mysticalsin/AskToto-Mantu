@@ -1,3 +1,5 @@
+import { defaultListenPreflight, isListenRightsNotice } from './lib/listen-preflight'
+import { useRightsStart } from './lib/use-rights-start'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, startTransition } from 'react'
 import { Bar } from './components/Bar'
 /** FITO-185-J: sync OnboardingV2 — exclusive Act 1 must not wait on a lazy chunk (DemoScene stays lazy inside Experience). */
@@ -304,10 +306,8 @@ export function App(): JSX.Element {
   const [bootSlow, setBootSlow] = useState(false)
 
   // ── License enforcement master switch ──────────────────────────────────────────────────────────
-  // OFF for now: every copy is treated as valid and the activation gate never renders, regardless of
-  // the stored `licenseGateEnabled` setting — including a machine-wide managed-config that sets (and
-  // locks) licenseGateEnabled:true, which is completely inert while this is off. All the licensing code
-  // (main/license.ts, the LicenseGate component, the settings toggle, the heartbeat) is intact.
+  // OFF for now: every copy is treated as valid and the activation gate never renders, regardless of the stored
+  // `licenseGateEnabled` (even a locked managed-config one is inert while this is off). The licensing code is intact.
   // Flipping this constant ALONE ships a brick: Settings.tsx's LICENSE_UI_ENABLED gates the only
   // activation form in the app, and main's 12h heartbeat is gated on `licenseValid`, which nothing but a
   // successful activation can set. Both switches move together, in one change, or not at all.
@@ -370,14 +370,9 @@ export function App(): JSX.Element {
 
   const ask = useAsk() // answer view + recap
   const suggest = useAsk() // live copilot card
-  // MQA-269 (retires the MQA-053/MQA-059 force-refetch that lived here): provider health used to be
-  // re-fetched the instant a visible ask stopped streaming, purely so the dead-key notice could appear
-  // IMMEDIATELY after the failover that had just answered the question correctly. That timing is what
-  // turned a standing state into an event — the user gets their answer and, in the same breath, a banner
-  // announces the hop they were never supposed to notice. Failover is meant to be silent; the honest
-  // record (`Answered by X`, and the unhealthy list in Settings → Backups & limits) still exists. The
-  // snapshot now refreshes on the next natural window focus, so the dead-key notice still arrives — just
-  // not as a stinger on the answer.
+  // MQA-269 (retires the MQA-053/MQA-059 force-refetch that lived here): provider health no longer re-fetches
+  // the instant a visible ask stops streaming (that turned a standing state into an event: a banner announcing a
+  // silent failover). The snapshot refreshes on the next window focus; `Answered by X` keeps the record.
   const followup = useAsk() // Review screen's follow-up draft — must NOT reuse `ask`, which already holds the recap there
   // After-meeting coach (see maybeFireRecap): on when a cloud coach is configured, plus the manual
   // "Book meetings" draft built from its notes. Separate instances so neither clobbers the recap.
@@ -515,6 +510,7 @@ export function App(): JSX.Element {
   // include Listen (or Operator hasn't confirmed the seat yet, or the grace window lapsed).
   const [operatorGateNotice, setOperatorGateNotice] = useState<string | null>(null)
   const cloudConsentFlow = useCloudSpeechConsent(latestSettingsRef, setOperatorGateNotice)
+  const rightsStart = useRightsStart(operatorGateNotice, setOperatorGateNotice)
   // The saved-meeting file an in-flight recapGen run will persist its result to — set by
   // generateSavedRecap, cleared once the persist-on-settle effect below has written (or given up on) it.
   const [recapGenTarget, setRecapGenTarget] = useState<RecapPersistTarget | null>(null)
@@ -2181,9 +2177,7 @@ export function App(): JSX.Element {
       advanceMeetingSession(meetingSessionRef, 'start')
       writeupSpansRef.current.reset() // spans belong to the Stop of the session being left, never the next one
       setRecapSkipped(false)
-      // A previous session's transcript can still sit unsaved in listen state (ASR crash, abandoned recap) and
-      // listen.clear() below would wipe it: rescue first. Idempotent via savedRef; ref-indirected because
-      // saveMeetingNow is defined later in this component.
+      // Rescue a previous session's unsaved transcript before listen.clear() wipes it (idempotent via savedRef).
       if (rescueExisting && !listen.listening && listen.lines.length) {
         beginOwnedMeetingExit(ask.cancel, (snapshot) => {
           void persistLiveMeetingOnExitRef.current?.(snapshot)
@@ -2218,9 +2212,7 @@ export function App(): JSX.Element {
       memory.newThread()
       copilotHistoryRef.current = []
       pendingUserRef.current = null
-      // A new meeting always starts the LIVE transcript panel from the persisted default — this only seeds
-      // the ephemeral per-session state (transcriptShown), it never writes back to settings.showLiveTranscript
-      // (see that state's own comment for why: it's a saved preference, not per-session state).
+      // A new meeting seeds the ephemeral transcriptShown from the saved default; it never writes back.
       setTranscriptShown(settings?.showLiveTranscript ?? false)
       if (settings?.playListenChime ?? true) playListenChime()
       {
@@ -2302,12 +2294,8 @@ export function App(): JSX.Element {
       ask.clear()
       return
     }
-    // Transcription is free and works without any AI provider — but the recap is an LLM call. Firing it
-    // anyway here would always dead-end in a red "No API key"-style error on the Review screen, even
-    // though the user was explicitly told during onboarding that deciding on a provider later was fine.
-    // Skip it and let Review show a neutral "connect a provider" affordance instead (recapUnavailable).
-    // Local-summary readiness (and the fallback safety net) count too — import already honored them;
-    // live stop used to skip and leave Notes empty when only Métis Local was ready.
+    // Transcription needs no AI provider but the recap does: with none, skip it and let Review show a neutral
+    // "connect a provider" affordance (recapUnavailable). Local-summary readiness and the safety net count too.
     const canSummarize = !!settings?.providerReady || !!settings?.localSummaryReady || !!settings?.localFallbackReady
     const spans = writeupSpansRef.current
     const markSaved = (path: string | null): void => {
@@ -2398,12 +2386,15 @@ export function App(): JSX.Element {
     setCollapsed(false)
     maybeFireRecap() // covers the rare case where listen.listening is already false (no drain pending)
   }, [listen.stop, listen.text, maybeFireRecap])
-
   const startWatchdog = useStartWatchdog(
     listen.listening,
     !!(operatorGateNotice || listen.error || cloudConsentFlow.request || navigationGuardRequest),
     setOperatorGateNotice
   )
+  // A start that began elsewhere clears the stale rights notice.
+  useEffect(() => {
+    if (listen.listening) setOperatorGateNotice((n) => (isListenRightsNotice(n) ? null : n))
+  }, [listen.listening])
   const toggleListen = useCallback(
     () =>
       runListenToggle(
@@ -2415,11 +2406,12 @@ export function App(): JSX.Element {
               onStarted()
             }, true),
           endReview,
-          notify: setOperatorGateNotice,
-          watchdog: startWatchdog
+          notify: rightsStart.refuseTo('listen'),
+          watchdog: startWatchdog,
+          preflight: () => defaultListenPreflight(settings?.audioSource)
         }
       ),
-    [listen.listening, endReview, startListen, guardReviewNav, startWatchdog]
+    [listen.listening, endReview, startListen, guardReviewNav, startWatchdog, settings?.audioSource]
   )
 
   // Persist a meeting's transcript immediately when a session is abandoned without a recap.
@@ -2583,9 +2575,8 @@ export function App(): JSX.Element {
     () => persistAndRetireLiveMeeting(ask.cancel(), 0)
   )
 
-  // "New meeting" from the bar: save the meeting being left (startListen does that from the drain callback while a
-  // stop drains), then start fresh; the timer snapping to 0:00 is easy to miss on a misclick, so a toast confirms it.
-  const newMeeting = useCallback(() => {
+  // "New meeting" from the bar: preflight the rights, save the meeting being left, start fresh, toast to confirm.
+  const newMeeting = useCallback(() => rightsStart.start('new-meeting', settings?.audioSource, () => {
     if (!(listen.listening && stopInProgress(meetingSessionRef.current))) {
       beginOwnedMeetingExit(ask.cancel, (snapshot) => {
         void persistAndRetireLiveMeeting(snapshot)
@@ -2593,10 +2584,9 @@ export function App(): JSX.Element {
     }
     startListen(false)
     setNewMeetingToast(true)
-  }, [ask.cancel, persistAndRetireLiveMeeting, startListen, listen.listening])
+  }), [ask.cancel, persistAndRetireLiveMeeting, startListen, listen.listening, settings?.audioSource])
 
-  // Quit / Log out / quit-flush: stop a running capture, wait for its drain (capped), then one best-effort
-  // save (maxAttempts=0) so teardown never blocks on the retry loop. (Reset / New meeting use the durable path.)
+  // Quit / Log out / quit-flush: stop a running capture, wait for its drain (capped), then one best-effort save.
   const flushLiveMeeting = useCallback(async (): Promise<void> => {
     if (meetingStartRef.current <= 0) return
     const retiring = retiringMeeting(meetingStartRef.current, liveRecapTargetRef.current, listen.lines, listen.getLines)
@@ -3117,7 +3107,8 @@ export function App(): JSX.Element {
   const resumePastMeeting = useCallback(() => {
     if (newMeetingWaitRef.current) return // a start already waits for this drain and wins; the Review stays until it lands
     const pm = pastMeeting
-    setPastMeeting(null)
+    rightsStart.start('resume', settings?.audioSource, () => {
+    setPastMeeting(null) // only once the start is allowed: a refused start leaves the Review on screen
     startListen(true, undefined, () => {
       copilotHistoryRef.current = [] // drop the prior session's memory before (maybe) seeding the recap
       if (pm?.recap?.trim()) {
@@ -3127,7 +3118,8 @@ export function App(): JSX.Element {
         ]
       }
     })
-  }, [pastMeeting, startListen])
+    })
+  }, [pastMeeting, startListen, settings?.audioSource])
 
   const handlersRef = useRef<(a: HotkeyAction | 'quit-flush') => void>(() => {})
   handlersRef.current = (a: HotkeyAction | 'quit-flush'): void => {
@@ -3562,6 +3554,7 @@ export function App(): JSX.Element {
   const copilotBody = useMemo(
     () => (
       <Copilot
+        onSystemAudioReady={listen.recoverSystem}
         lines={listen.lines}
         suggestion={
           showSpec &&
@@ -4164,6 +4157,12 @@ export function App(): JSX.Element {
         onDismissOpenMeetingError={() => setOpenMeetingError(null)}
         operatorGateNotice={operatorGateNotice}
         onDismissOperatorGate={() => setOperatorGateNotice(null)}
+        onListenRightsReady={() =>
+          rightsStart.runPending(
+            { listen: toggleListen, 'new-meeting': newMeeting, resume: resumePastMeeting },
+            listen.listening
+          )
+        }
         listening={showListeningChrome}
         lastConsentReminderAt={settings?.lastConsentReminderAt ?? 0}
         requireConsentIndicator={settings?.requireConsentIndicator ?? false}

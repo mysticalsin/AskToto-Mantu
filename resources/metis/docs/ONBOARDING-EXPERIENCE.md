@@ -125,3 +125,28 @@ hero -> problem -> reveal -> appearance -> setup -> personalize -> [license, onl
   settings won't change."). It patches `onboardingDone: false` and closes the Settings panel — the
   same gate `App.tsx` checks on every render, so the very next render remounts the six-act experience
   fresh from hero, with no separate replay state machine to keep in sync.
+
+## Meeting audio & screen, end to end (F9)
+
+One flow, three places: onboarding's "Meeting audio & screen" row, Settings, and Listen's start toast and banner all
+run `useCaptureRights` (see `src/shared/capture-rights.ts`). Allow raises the real macOS request (a capture probe, never
+only a Settings pane); the rights are polled every second for a minute and on every return to the app; a grant that
+macOS applies only after a relaunch gets one step, "Reopen now", and onboarding resumes on the same step; System
+Settings opens only if macOS still says no (exact pane, with fallback addresses for newer macOS). The row is Ready
+only after the two 3 s self-tests pass (a tone through the loopback, one screen frame that is not blank). Windows loopback
+needs no grant: the row reads Ready after the tests and the Listen preflight always starts.
+
+Listen asks first (`lib/listen-preflight.ts`): rights not granted means no microphone-only meeting with a red banner;
+the start toast says "Meeting audio is off" with one button, "Turn on Meeting audio", and starts Listen by itself once
+Ready. A grant during a meeting re-attaches system audio (`listen.recoverSystem`) without a manual restart.
+
+### Why grants disappear after a rebuild, and the fix for QA builds
+
+macOS ties a Screen Recording grant to the app's designated requirement. An ad-hoc signed build's requirement is its
+code-directory hash, which changes on every build, so a grant from an earlier build never applies to the next one (the
+app can even be missing from the list). A QA build signed with a stable local identity keeps one requirement across
+rebuilds, so the grant survives. Opt in for `--qa-identity` builds only:
+
+    METIS_QA_SIGN_IDENTITY="<keychain identity name>" node scripts/lean-release.mjs mac arm64 --qa-identity
+
+Distributable builds never use it and stay ad-hoc or Developer ID signed by their own lanes.

@@ -12,6 +12,7 @@ import { auditLog } from '../logger'
 import { repairScreenPermission } from '../permission-repair'
 import { execFileNoShell } from '../infra/process/exec-file'
 import { APP_BUNDLE_ID, screenPermission } from '../capture-permissions/screen-permission-runtime'
+import { registerAiClisIpc } from './ai-clis-ipc'
 import { registerCaptureRightsIpc } from './capture-rights-ipc'
 import { registerPermissionHelperIpc } from './permission-helper-ipc'
 
@@ -50,6 +51,7 @@ function relaunch(): void {
 
 export function registerScreenPermissionIpc(assertMainWindow: AssertMainWindow): void {
   registerCaptureRightsIpc(assertMainWindow)
+  registerAiClisIpc(assertMainWindow) // same sender-checked registration point; no extra line in index.ts
   // Deep-link to the exact privacy pane once a permission has been denied: getUserMedia never re-prompts after
   // a Deny, so without this a denied user has no in-app path back to granting it. Only the allowlisted
   // kinds open anything (permissionSettingsUrl).

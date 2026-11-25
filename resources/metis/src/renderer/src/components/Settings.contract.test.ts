@@ -257,7 +257,7 @@ describe('MQA-095 — provider auto-selection respects the org allowlist', () =>
 // Settings must verify the real session instead of taking 'already connected' for granted") and
 // implements it for itself; this is the same check for the two CLI providers.
 describe('MQA-062 — CLI Integration verifies the real session when the panel opens', () => {
-  const block = (): string => blockAfter('const sessionCheckedRef = useRef(false)', 'const [claudeState')
+  const block = (): string => blockAfter('const sessionCheckedRef = useRef(false)', 'const [noticeDismissed')
 
   it('probes through main, not by spawning a billed testCli from the renderer', () => {
     expect(block()).toMatch(/window\.toto\.cliVerifySessions\(\)/)
@@ -279,22 +279,6 @@ describe('MQA-062 — CLI Integration verifies the real session when the panel o
   })
 })
 
-describe('CLI Connect treats a weekly cap as signed-in, not disconnected', () => {
-  it('the Connect handler keeps weekly-limit on the done path', () => {
-    const body = blockAfter('const connect = async (id: CliId)', 'const cancel =')
-    expect(body).toMatch(/r\.session === 'weekly-limit'/)
-    expect(body).toMatch(/phase: 'done'/)
-  })
-
-  it('installs in-flow when the session probe says missing, then proves again', () => {
-    const body = blockAfter('const connect = async (id: CliId)', 'const cancel =')
-    expect(body).toMatch(/r\.session === 'missing'/)
-    expect(body).toMatch(/cliInstall/)
-    expect(body).toMatch(/r\.session === 'signed-out'/)
-    expect(body).toMatch(/cliLogin/)
-  })
-})
-
 describe('CLI Integration copy — managed install, not npm i -g', () => {
   it('does not advertise npm i -g as the happy path', () => {
     const block = blockAfter('title="CLI Integration"', 'icon={Link2}')
@@ -307,32 +291,15 @@ describe('CLI Integration copy — managed install, not npm i -g', () => {
   })
 })
 
-describe('Connect shows an honest status chip', () => {
-  // The install/connect flows moved to features/settings/cli-card-flow.ts (createCliCardFlow), same steps.
-  const flow = (): string => blockAfter('export function createCliCardFlow', '\n// FILE: ')
-  const cli = (): string =>
-    blockAfter('function CliIntegration(', '\n// FILE: features/settings/CalendarTab.tsx') + flow()
-  const install = (): string => blockAfter('const runInstall = async (id: CliId)', 'const connect = async')
+describe('Connect your AI: Settings hosts the one shared card', () => {
+  const cli = (): string => blockAfter('function CliIntegration(', '\n// FILE: features/settings/CalendarTab.tsx')
 
-  it('keeps Connect and walks install → login → Connected', () => {
+  it('keeps the real-session check, the notice and the disconnect, and shows the one card', () => {
     const body = cli()
-    expect(body).toMatch(/'Reconnect' : 'Connect'/)
-    expect(body).toMatch(/data-cli-setup-chip/)
-    expect(body).toMatch(/Waiting for login/)
-    expect(body).toMatch(/canShowConnected/)
-    expect(body).toMatch(/nextCliSetupStep/)
-    expect(install()).toMatch(/api\.cliInstall\(id/)
-    expect(install()).toMatch(/api\.cliTest\(id\)/)
-    expect(install()).toMatch(/api\.cliLogin\(id\)/)
+    expect(body).toMatch(/<AiConnectCard/)
+    expect(body).toMatch(/cliVerifySessions\(\)/)
     expect(body).toMatch(/lastClickedCli/)
     expect(body).toMatch(/CLI Integration/)
-  })
-
-  it('a click without a working binary cannot show Connected', () => {
-    const body = install()
-    expect(body).toMatch(/if \(!binaryPresent\)/)
-    expect(body).toMatch(/canShowConnected\(\{ binaryPresent, testOk \}\)/)
-    expect(body).not.toMatch(/phase: 'done'[\s\S]{0,80}binaryPresent: false/)
   })
 })
 

@@ -1,4 +1,5 @@
 import { app, net, powerMonitor } from 'electron'
+import { isCliProviderId } from '@shared/ask-routing'
 import { randomUUID } from 'node:crypto'
 import { hostname as osHostname } from 'node:os'
 import { filterFundedProviders } from '@shared/ask-routing'
@@ -667,7 +668,7 @@ export function pathTagForSeatProvider(
   if (viaOperator) {
     return provider === 'cloudflare' ? 'portal-cf' : 'portal-direct'
   }
-  if (provider === 'claude-cli' || provider === 'codex-cli' || provider === 'gemini-cli') return 'cli'
+  if (isCliProviderId(provider)) return 'cli'
   return 'seat-local'
 }
 

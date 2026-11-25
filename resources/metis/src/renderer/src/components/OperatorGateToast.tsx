@@ -1,22 +1,47 @@
 import { useEffect, useRef } from 'react'
-import { ShieldAlert } from 'lucide-react'
+import { ShieldAlert, X } from 'lucide-react'
 import { isOnDeviceWaitNotice } from '../lib/on-device-speech-wait'
+import { isListenRightsNotice } from '../lib/listen-preflight'
+import { ListenRightsFix } from './ListenRightsFix'
 
 const AUTO_DISMISS_MS = 4200
+
+/**
+ * The rights toast waits for a grant, so the person must be able to withdraw it (that also forgets the start it
+ * held).
+ */
+export function RightsToastClose({ onDismiss }: { onDismiss: () => void }): JSX.Element {
+  return (
+    <button
+      type="button"
+      aria-label="Close"
+      onClick={onDismiss}
+      className={
+        "no-drag focus-ring shrink-0 rounded-full p-1 text-[color:var(--color-ink-3)] " +
+        "hover:text-[color:var(--color-ink)]"
+      }
+    >
+      <X size={13} aria-hidden="true" />
+    </button>
+  )
+}
 
 export interface OperatorGateToastProps {
   message: string | null
   onDismiss: () => void
+  /** The meeting-audio right turned Ready from the toast's own fix: start Listen now. */
+  onListenRightsReady?: () => void
 }
 
 /** PLAN.md P2.2b #2: an Operator-gated action (Listen today) refused because this seat's tier doesn't
  *  include it, Operator hasn't confirmed the seat yet, or the grace window has elapsed. Mirrors
  *  MeetingOpenErrorToast's shape (auto-dismiss, role="alert") — same toast family, different reason. */
-export function OperatorGateToast({ message, onDismiss }: OperatorGateToastProps): JSX.Element | null {
+export function OperatorGateToast({ message, onDismiss, onListenRightsReady }: OperatorGateToastProps): JSX.Element | null {
   const onDismissRef = useRef(onDismiss)
   onDismissRef.current = onDismiss
   // A held Listen start says what it is waiting for and stays until the start goes ahead; it is not a refusal.
-  const waiting = isOnDeviceWaitNotice(message)
+  const rights = isListenRightsNotice(message)
+  const waiting = isOnDeviceWaitNotice(message) || rights
   useEffect(() => {
     if (!message || waiting) return
     const t = setTimeout(() => onDismissRef.current(), AUTO_DISMISS_MS)
@@ -32,9 +57,18 @@ export function OperatorGateToast({ message, onDismiss }: OperatorGateToastProps
           <ShieldAlert size={14} className="text-[var(--color-danger)]" />
         </div>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[13px] font-medium text-[color:var(--color-ink)]">{waiting ? 'On-device speech' : 'Not available'}</div>
-          <div className="truncate text-[11px] leading-snug text-[color:var(--color-ink-2)]">{message}</div>
+          <div className="truncate text-[13px] font-medium text-[color:var(--color-ink)]">{rights ? 'Meeting audio' : waiting ? 'On-device speech' : 'Not available'}</div>
+          <div className={`${rights ? '' : 'truncate '}text-[11px] leading-snug text-[color:var(--color-ink-2)]`}>{message}</div>
+          {rights && (
+            <ListenRightsFix
+              onReady={() => {
+                onDismiss()
+                onListenRightsReady?.()
+              }}
+            />
+          )}
         </div>
+        {rights && <RightsToastClose onDismiss={onDismiss} />}
       </div>
     </div>
   )

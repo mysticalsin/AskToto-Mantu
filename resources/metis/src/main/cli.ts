@@ -40,6 +40,8 @@ import type { ProviderId } from '@shared/providers'
 import { PROVIDERS } from '@shared/providers'
 import type { CliActionResult, CliInstallResult, CliSessionVerdict } from '@shared/ipc'
 import { managedCliEntry, managedCliCommand, installManagedCli, requireManagedNodePath } from './cli-installer'
+import type { CliConfig } from './cli-config'
+import { EXTRA_CLI_CONFIGS, scrubExtraCliEnv } from './cli-extra-adapters'
 import { classifyExhaustion } from './llm/exhaustion'
 import { noteCliProbe } from './llm/cli-limit-park'
 import { CODEX_STREAM, LEAN_CLAUDE_ARGS, cliWarmHooks, codexModelArgs, isProtocolLine, withCodexModelFallback } from './cli-lean'
@@ -314,7 +316,7 @@ export function cliEnv(provider: ProviderId): NodeJS.ProcessEnv {
     env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1' // no update/telemetry round trips during an answer
   } else if (provider === 'codex-cli') {
     delete env.OPENAI_BASE_URL
-  }
+  } else scrubExtraCliEnv(env, provider)
   return env
 }
 
@@ -434,30 +436,6 @@ export function resolveSpawnTarget(
 
 // ─── Per-provider CLI config ─────────────────────────────────────────────────────
 
-interface CliConfig {
-  bin: string
-  // Builds the argv list. Prompt and system content are delivered via stdin, never as argv
-  // args — prevents transcript/system text from appearing in `ps -ww` / /proc/<pid>/cmdline.
-  buildArgs(opts: { model: string }): string[]
-  parseLine(line: string): string | null
-  /** True when `line` is the stream's own verified terminal marker. Optional — only implemented where
-   *  the terminal-line schema is confirmed (claude-cli's `type:'result'`); left unset for providers
-   *  whose terminal marker is unverified. When it matches, runCliStream settles + aborts immediately
-   *  instead of waiting for process exit — claude-cli's own global hooks can keep the child alive well
-   *  past the result line, which would otherwise trip the idle watchdog into a false timeout. */
-  isResultLine?(line: string): boolean
-  /** The CLI's own error text when `line` is a terminal marker reporting a FAILED run, else null.
-   *  Optional, and only meaningful next to isResultLine: a failure-shaped terminal line ships zero text
-   *  deltas, so settling it as success hands the renderer a blank answer AND strands the ask — the
-   *  caller's provider waterfall only ever advances from onError. */
-  errorResultLine?(line: string): string | null
-  /** Set where a delta is the finished answer: a stall after it still completes the ask, unless this returns
-   *  true for a line that arrived after the last delta (more work started), which fails over instead. */
-  startsNewWork?(line: string): boolean
-  /** Both CLIs run in a throwaway empty temp cwd: never the user's project, and no project instructions load. */
-  useTmpCwd: boolean
-}
-
 /** claude-cli flags a failed run on the very same terminal `type:'result'` line it uses for a good one:
  *  `is_error:true` with an `error_*` subtype (error_during_execution, error_max_turns, …). A subscription
  *  limit reached mid-waterfall is the everyday case, and it produces no text at all. */
@@ -556,7 +534,8 @@ export const CLI_CONFIGS: Partial<Record<ProviderId, CliConfig>> = {
     },
     ...CODEX_STREAM,
     useTmpCwd: true
-  }
+  },
+  ...EXTRA_CLI_CONFIGS
 }
 
 // ─── runCliStream ────────────────────────────────────────────────────────────────
@@ -734,7 +713,7 @@ function runCliStreamOnce(opts: RunCliStreamOpts): { abort: () => void } {
       // unpingable for the whole `codex exec` run — a live suggest (15s) or a base ask (45s) was
       // killed while the model was still reasoning, discarding an answer already in flight (MQA-040).
       // Free-text chatter deliberately does NOT ping, so a genuinely hung CLI still times out.
-      if (running && isProtocolLine(line)) wd.ping()
+      if (running && (isProtocolLine(line) || cfg.pingOnText)) wd.ping()
       try {
         const text = cfg.parseLine(line)
         delivered = text !== null ? delivered || text !== '' : delivered && !cfg.startsNewWork?.(line)
@@ -847,23 +826,15 @@ const SESSION_PROBE_TIMEOUT_MS = 8_000
 /**
  * MQA-062: is a CLI provider we recorded as connected actually able to serve an ask RIGHT NOW?
  *
- * `cliConnected` was write-once until the ask path learned to retire it on a credential rejection — which
- * means the app still asserts a dead CLI is ready until the user asks something and gets an error. Dust
- * solves the identical problem by re-verifying the real session when Settings opens (see
- * renderer/lib/dust-live-check.ts: "Persisted state can lie"); this is the CLI equivalent.
+ * `cliConnected` was write-once, so the app asserted a dead CLI was ready until an ask failed. Like Dust (see
+ * renderer/lib/dust-live-check.ts), the real session is re-verified when Settings opens.
  *
- * Deliberately NOT `testCli`. That runs a real one-turn completion: a 45 s timeout, a spawned child, and a
- * turn billed against the user's own CLI subscription — unacceptable to fire whenever a settings panel
- * opens. Both CLIs instead ship a documented, zero-token status command that reads their stored
- * credential and prints (`claude auth status`, which emits JSON carrying `loggedIn`; `codex login
- * status`, which prints a line and exits non-zero when there is no session), which is what this uses.
- * Both were exercised live against the installed CLIs before this was written — `claude auth status`
- * takes no `--output-format` flag, it is already JSON.
+ * Deliberately NOT `testCli` (a billed one-turn completion). Each CLI instead has a zero-token status command that
+ * reads its stored credential (`claude auth status` emits JSON with `loggedIn`; `codex login status` prints a line
+ * and exits non-zero with no session); Gemini CLI has none, so its login file is only checked to exist.
  *
- * Five-valued ON PURPOSE. 'unknown' is the safe default for an unreadable probe — a false "signed out"
- * would retire a live connection. 'missing' is distinct from 'signed-out' so Settings can say
- * "not installed" instead of "log in". 'weekly-limit' is signed-in-but-capped: Claude's weekly cap
- * (and the same wording from Codex) must never look like "not connected".
+ * Five-valued ON PURPOSE. 'unknown' (an unreadable probe) must not retire a live connection; 'missing' is distinct
+ * from 'signed-out' so Settings can say "not installed"; 'weekly-limit' is signed-in-but-capped, never "not connected".
  *
  * Only an explicit 'signed-out' or 'missing' retires the flag. A weekly cap stays connected.
  */
@@ -931,7 +902,8 @@ export async function checkCliSession(provider: ProviderId): Promise<CliSessionV
   let absBin = await resolveBin(cfg.bin)
   if (!absBin) absBin = await resolveBin(cfg.bin)
   if (!absBin) return 'missing'
-  const args = provider === 'claude-cli' ? ['auth', 'status'] : ['login', 'status']
+  if (cfg.loginPresent) return (await cfg.loginPresent()) ? 'live' : 'signed-out'
+  const args = cfg.statusArgs ?? (provider === 'claude-cli' ? ['auth', 'status'] : ['login', 'status'])
   let spawnTarget: { command: string; args: string[]; env?: Record<string, string>; windowsVerbatimArguments?: boolean }
   try {
     spawnTarget = resolveSpawnTarget(absBin, args)

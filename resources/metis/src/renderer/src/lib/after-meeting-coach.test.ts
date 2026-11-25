@@ -152,7 +152,7 @@ describe('afterMeetingCoachEnabled', () => {
   })
 
   it('matches the provider spec for every provider and every model override, in both modes', () => {
-    expect(CLI_PROVIDER_IDS).toEqual(['claude-cli', 'codex-cli'])
+    expect(CLI_PROVIDER_IDS).toEqual(['claude-cli', 'codex-cli', 'gemini-cli'])
     for (const id of PROVIDER_IDS) {
       for (const override of MODEL_OVERRIDES) {
         const providerModels = override ? { [id]: override } : {}

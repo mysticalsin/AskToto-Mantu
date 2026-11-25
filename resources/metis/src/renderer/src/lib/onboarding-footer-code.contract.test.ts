@@ -7,7 +7,6 @@ const root = join(__dirname, '..')
 const read = (rel: string, kind = 'tsx'): string => readFileSync(join(root, `${rel}.${kind}`), 'utf8')
 
 const demo = read('components/OnboardingDemoScene')
-const code = read('components/OnboardingCodeSection')
 const experience = read('components/OnboardingExperience')
 const picker = read('components/OverlayPlacementPicker')
 const settings = read('features/settings/SettingsRoot')
@@ -40,37 +39,25 @@ describe('HAM-MET-001 OB-FOOT shared footer', () => {
   })
 })
 
-describe('HAM-MET-003 OB-CODE restored Code section', () => {
-  it('OB-CODE-1 mounts the Code section on the setup scene', () => {
-    expect(experience).toContain('<OnboardingCodeSection')
+describe('HAM-MET-003 OB-CODE one Connect your AI row', () => {
+  const card = read('components/AiConnectCard')
+  it('OB-CODE-1 the setup scene hosts the one AI card and no separate Code section', () => {
+    expect(experience).toContain('<AiConnectCard')
+    expect(experience).not.toContain('OnboardingCodeSection')
     expect(experience).toMatch(/scene === 'setup'/)
-    expect(code).toContain('aria-label="Code"')
-    expect(code).toContain('>Code<')
   })
 
-  it('OB-CODE-2 keeps the connect copy and the No key needed badge', () => {
-    expect(code).toContain('No key needed')
-    expect(code).toContain('Already use Claude Code or Codex in your terminal? Connect it.')
-    expect(code).toContain('Nothing extra to pay, nothing to paste.')
+  it('OB-CODE-2 one button, no separate Claude Code / Codex connect buttons', () => {
+    expect(card).toContain('Connect your AI')
+    expect(card).not.toMatch(/Connect (Claude Code|Codex)/)
+    expect(experience).not.toMatch(/Connect (Claude Code|Codex)/)
   })
 
-  it('OB-CODE-3 shows a Terminal visual', () => {
-    expect(code).toContain('<Terminal')
-  })
-
-  it('OB-CODE-4 drives the real CLI detect, install, and test flow', () => {
-    expect(code).toContain('createCliCardFlow')
-    expect(code).toContain('flow.startSetup')
-    expect(code).toContain('flow.runInstall')
-    expect(code).toContain('flow.connect')
-    expect(code).toContain('cliDetect')
-    expect(read('features/settings/cli-card-flow', 'ts')).toContain('cliTest')
-  })
-
-  it('OB-CODE-5 locks through providerTileDisabledReason and proves Connected with canShowConnected', () => {
-    expect(code).toContain('providerTileDisabledReason')
-    expect(code).toContain('canShowConnected')
-    expect(code).not.toMatch(/cliConnected\[id\][\s\S]{0,80}Connected/)
+  it('OB-CODE-3 detects read-only, never installs: How to install only', () => {
+    expect(card).toContain('aiClisDetect')
+    expect(card).toContain('aiClisConnect')
+    expect(card).toContain('How to install')
+    expect(card).not.toMatch(/cliInstall|installCli|runInstall/)
   })
 })
 
