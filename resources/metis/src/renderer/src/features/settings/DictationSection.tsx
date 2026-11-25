@@ -196,7 +196,11 @@ export function DictationSection({
         />
 
         <MyWords disabled={false} />
-        <DictationHistory remember={dictation.rememberText === true} refreshKey={status?.state ?? ''} disabled={false} />
+        <DictationHistory
+          remember={dictation.rememberText === true}
+          refreshKey={status?.state ?? ''}
+          disabled={false}
+        />
 
         {!windows && (
           <div className="flex flex-col gap-1.5 px-1 py-1">

@@ -163,6 +163,19 @@ describe('HudCapture early arm', () => {
     expect(w.tracks[0].stopped).toBe(true)
   })
 
+  it('a second arm while armed renews the expiry: a press still pending is not dropped at two seconds', async () => {
+    capture.arm()
+    w.gum[0]()
+    await settle()
+    vi.advanceTimersByTime(1_500)
+    capture.arm()
+    vi.advanceTimersByTime(1_500)
+    expect(w.tracks[0].stopped).toBe(false)
+    expect(w.gum).toHaveLength(1)
+    vi.advanceTimersByTime(1_000)
+    expect(w.tracks[0].stopped).toBe(true)
+  })
+
   it('an arm no turn ever claims closes itself', async () => {
     capture.arm()
     w.gum[0]()

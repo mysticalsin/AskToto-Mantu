@@ -57,7 +57,9 @@ describe('native windows follow the layering and capture matrix (R038)', () => {
       const protects = new RegExp(`\\b${v}\\??\\.setContentProtection\\(`).test(src)
       // A literal level, or the one named constant the capture HUD takes its level from.
       const level = [
-        ...src.matchAll(new RegExp(`\\b${v}\\??\\.setAlwaysOnTop\\(true, (?:'(\\w[\\w-]*)'|(HUD_ALWAYS_ON_TOP_LEVEL))\\)`, 'g'))
+        ...src.matchAll(
+          new RegExp(`\\b${v}\\??\\.setAlwaysOnTop\\(true, (?:'(\\w[\\w-]*)'|(HUD_ALWAYS_ON_TOP_LEVEL))\\)`, 'g')
+        )
       ].map((m) => (m[2] ? HUD_ALWAYS_ON_TOP_LEVEL : m[1]))
       const hasAlwaysOnTopOption = /alwaysOnTop:\s*true/.test(options)
 

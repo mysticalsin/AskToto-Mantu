@@ -153,7 +153,8 @@ export function useVoiceAsk(deps: VoiceAskDeps): void {
           d.setView('answer')
           d.setCollapsed(false)
         },
-        run: ({ prompt, inputOrigin }) => d.ask.run({ mode: 'answer', prompt, inputOrigin, history: d.historyRef.current }),
+        run: ({ prompt, inputOrigin }) =>
+          d.ask.run({ mode: 'answer', prompt, inputOrigin, history: d.historyRef.current }),
         remember: (id, q) => {
           d.pendingUserRef.current = { id, q }
         }

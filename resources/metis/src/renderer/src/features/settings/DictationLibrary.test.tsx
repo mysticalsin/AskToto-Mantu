@@ -19,7 +19,9 @@ describe('Dictation library surfaces', () => {
   })
 
   it('the paste list shows what is stored, empty by default, and says the never-paste choice wins', () => {
-    const empty = renderToStaticMarkup(<PasteInApps apps={[]} disabled={false} neverPaste={false} onCommit={() => undefined} />)
+    const empty = renderToStaticMarkup(
+      <PasteInApps apps={[]} disabled={false} neverPaste={false} onCommit={() => undefined} />
+    )
     expect(empty).toContain('value=""')
     expect(empty).not.toContain(LIBRARY_COPY.pasteNeverNote)
     const set = renderToStaticMarkup(

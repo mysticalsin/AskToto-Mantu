@@ -48,6 +48,8 @@ export interface DictationCaptureHost {
   arm?(): void
   /** The press ended without a hold: undo `arm`. Silent if there is nothing armed (a turn took it over). */
   disarm?(): void
+  /** The press is still pending: renew the arm's expiry (both here and in the HUD) so it is not dropped before the hold is confirmed or refused. */
+  keepArm?(): void
   /** An arm is waiting for its turn (the HUD may open the microphone for it, though no turn exists yet). */
   armed?(): boolean
   /** Hold (true) or give back (false) the Escape key for a turn whose indicator is not drawn. Idempotent. */

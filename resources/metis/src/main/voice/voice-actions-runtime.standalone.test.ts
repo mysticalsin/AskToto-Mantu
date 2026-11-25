@@ -39,6 +39,7 @@ interface FakeCapture extends DictationCaptureHost {
   state: { busy: boolean; canShow: boolean }
   arms: number
   disarms: number
+  keeps: number
   escapeHeld: boolean
   begunWarm: Array<boolean | undefined>
 }
@@ -54,8 +55,10 @@ function fakeCapture(): FakeCapture {
     state,
     arms: 0,
     disarms: 0,
+    keeps: 0,
     escapeHeld: false,
     begunWarm: [],
+    keepArm: () => void (cap.keeps += 1),
     escape: (on) => void (cap.escapeHeld = on),
     arm: () => void (cap.arms += 1),
     disarm: () => void (cap.disarms += 1),
@@ -117,7 +120,11 @@ function setup(over: { visible?: boolean; stored?: Partial<typeof DEFAULT_VOICE_
     }),
     onboardingActive: () => false,
     availability: () => ({ ok: true }),
-    parakeet: { refreshPresence: vi.fn(async () => true), ensure: vi.fn(async () => {}), release: vi.fn(async () => {}) },
+    parakeet: {
+      refreshPresence: vi.fn(async () => true),
+      ensure: vi.fn(async () => {}),
+      release: vi.fn(async () => {})
+    },
     speechBusy: () => false,
     voice: { capture },
     turns: {
@@ -154,7 +161,11 @@ describe('hold-to-talk through the standalone capture host', () => {
   it.each([
     ['signed out', (h: ReturnType<typeof setup>) => void (h.state.auth = false)],
     ['a meeting', (h: ReturnType<typeof setup>) => void (h.state.meeting = true)],
-    ['a panel lease', (h: ReturnType<typeof setup>) => void (h.state.lease = { source: 'click', purpose: 'command', activation: 'explicit' } as never)],
+    [
+      'a panel lease',
+      (h: ReturnType<typeof setup>) =>
+        void (h.state.lease = { source: 'click', purpose: 'command', activation: 'explicit' } as never)
+    ],
     ['a live capture', (h: ReturnType<typeof setup>) => void (h.capture.state.busy = true)]
   ])('does not open the microphone on key-down when %s', (_name, prepare) => {
     const h = setup()
@@ -479,6 +490,63 @@ describe('hold-to-talk through the standalone capture host', () => {
     h.runtime.notifyOutcome({ kind: 'ask', delivered: true })
     h.runtime.notifyOutcome({ kind: 'stale' })
     expect(h.notified).toEqual(["Métis can't do that by voice yet."])
+  })
+
+  it('keeps the key-down arm alive while the press is pending, and stops when it is confirmed, cancelled or refused', () => {
+    vi.useFakeTimers()
+    try {
+      const a = setup()
+      a.runtime.start()
+      a.wiring().onPending?.('start')
+      vi.advanceTimersByTime(5_000)
+      expect(a.capture.keeps).toBeGreaterThanOrEqual(4)
+      expect(a.capture.disarms).toBe(0)
+      a.emit({ type: 'armed' }) // confirmed: the turn owns the microphone now
+      const kept = a.capture.keeps
+      vi.advanceTimersByTime(5_000)
+      expect(a.capture.keeps).toBe(kept)
+
+      const b = setup()
+      b.runtime.start()
+      b.wiring().onPending?.('start')
+      b.wiring().onPending?.('cancel')
+      const keptB = b.capture.keeps
+      vi.advanceTimersByTime(5_000)
+      expect(b.capture.keeps).toBe(keptB)
+
+      const c = setup()
+      c.runtime.start()
+      c.wiring().onPending?.('start')
+      c.state.meeting = true
+      c.emit({ type: 'armed' }) // refused
+      const keptC = c.capture.keeps
+      vi.advanceTimersByTime(5_000)
+      expect(c.capture.keeps).toBe(keptC)
+      expect(c.capture.disarms).toBe(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('Escape stays held when the window is shown mid-turn after the turn started hidden, until the turn ends', () => {
+    const h = setup({ visible: false })
+    h.runtime.start()
+    h.emit({ type: 'armed' })
+    h.state.visible = true
+    h.capture.sink.capturing('v-1') // a new snapshot is pushed with the window now shown
+    expect(h.capture.escapeHeld).toBe(true)
+    h.emit(h.release)
+    h.capture.sink.transcript('v-1', 'x')
+    expect(h.capture.escapeHeld).toBe(false)
+  })
+
+  it('outcome notices appear only while the window is hidden; a shown window has its own feedback', () => {
+    const shown = setup({ visible: true })
+    shown.runtime.notifyOutcome({ kind: 'unsupported' })
+    expect(shown.notified).toEqual([])
+    const hidden = setup({ visible: false })
+    hidden.runtime.notifyOutcome({ kind: 'unsupported' })
+    expect(hidden.notified).toHaveLength(1)
   })
 
   it('without a capture host the renderer path is unchanged (begin goes to the window, a hidden window refuses)', () => {

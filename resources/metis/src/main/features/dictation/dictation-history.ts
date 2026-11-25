@@ -113,15 +113,15 @@ export function createDictationHistory(deps: DictationHistoryDeps): DictationHis
       bytes = await readFile(pathOf(partition))
     } catch (error) {
       if (!current(partition, epoch)) return { status: 'unavailable' }
-      return isMissing(error)
-        ? { status: 'ok', stored: { v: 1, partition, entries: [] } }
-        : { status: 'unavailable' }
+      return isMissing(error) ? { status: 'ok', stored: { v: 1, partition, entries: [] } } : { status: 'unavailable' }
     }
     try {
       const opened = await deps.keyring.open(bytes, aadOf(partition))
       if (!opened || !current(partition, epoch)) return { status: 'unavailable' }
       const parsed = FileSchema.safeParse(JSON.parse(opened.toString('utf8')))
-      return parsed.success && parsed.data.partition === partition ? { status: 'ok', stored: parsed.data } : { status: 'unavailable' }
+      return parsed.success && parsed.data.partition === partition
+        ? { status: 'ok', stored: parsed.data }
+        : { status: 'unavailable' }
     } catch {
       return { status: 'unavailable' }
     }
@@ -142,7 +142,11 @@ export function createDictationHistory(deps: DictationHistoryDeps): DictationHis
     }
   }
 
-  const view = (entry: Stored['entries'][number]): DictationHistoryEntry => ({ id: entry.id, text: entry.text, atMs: entry.atMs })
+  const view = (entry: Stored['entries'][number]): DictationHistoryEntry => ({
+    id: entry.id,
+    text: entry.text,
+    atMs: entry.atMs
+  })
 
   return {
     async list() {

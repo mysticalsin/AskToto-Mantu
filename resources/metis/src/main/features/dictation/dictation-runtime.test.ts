@@ -35,7 +35,9 @@ vi.mock('../../win-ax-helper', () => ({
 }))
 
 // The real macOS adapter is wrapped only to see what the runtime hands it (the insert mode).
-const macPortsDeps = vi.hoisted(() => ({ calls: [] as Array<{ allowPaste?: () => boolean; pasteApps?: () => readonly string[] }> }))
+const macPortsDeps = vi.hoisted(() => ({
+  calls: [] as Array<{ allowPaste?: () => boolean; pasteApps?: () => readonly string[] }>
+}))
 vi.mock('./dictation-insert-mac', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./dictation-insert-mac')>()
   return {

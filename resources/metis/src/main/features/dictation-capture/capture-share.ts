@@ -109,6 +109,9 @@ export function shareCaptureHost(host: DictationCaptureHost): SharedCapture {
       armedBy = null
       host.disarm?.()
     },
+    keepArm() {
+      if (armedBy === client) host.keepArm?.()
+    },
     escape(on) {
       const owner = live()
       if (owner && owner.client !== client) return
