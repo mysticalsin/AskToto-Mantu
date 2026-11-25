@@ -48,18 +48,18 @@ function intelSection(intel: IntelBrief | null | undefined): JSX.Element | null 
   )
 }
 
-/** Progress while the brief builds: the first line at once, and after a few seconds the line that says when it will stop. */
-function LoadingNote(): JSX.Element {
+/** True once the brief has been building for a few seconds, so the slower line that says when it will stop can show. */
+function useSlowLoading(active: boolean): boolean {
   const [slow, setSlow] = useState(false)
   useEffect(() => {
+    if (!active) return undefined
     const timer = setTimeout(() => setSlow(true), 3_000)
-    return () => clearTimeout(timer)
-  }, [])
-  return (
-    <p aria-live="polite" className={`${LINE} ${QUIET}`}>
-      {slow ? copy.loadingSlow : copy.loading}
-    </p>
-  )
+    return () => {
+      clearTimeout(timer)
+      setSlow(false)
+    }
+  }, [active])
+  return slow
 }
 
 function briefBody(brief: CoachBrief): JSX.Element {
@@ -120,6 +120,7 @@ export function CoachBriefCard(): JSX.Element {
 
 /** The same card drawn from a brief the caller holds, as in the edge window, where the overlay does the asking. */
 export function CoachBriefView({ brief }: { brief: CoachBriefApi }): JSX.Element {
+  const slow = useSlowLoading(brief.shown && (brief.loading || brief.result === null))
   if (!brief.shown) {
     return (
       <section aria-label={copy.title} className="no-drag flex w-full px-1">
@@ -144,7 +145,9 @@ export function CoachBriefView({ brief }: { brief: CoachBriefApi }): JSX.Element
         </div>
       </div>
       {brief.loading || result === null ? (
-        <LoadingNote />
+        <p aria-live="polite" className={`${LINE} ${QUIET}`}>
+          {slow ? copy.loadingSlow : copy.loading}
+        </p>
       ) : result.kind === 'ready' ? (
         briefBody(result.brief)
       ) : (

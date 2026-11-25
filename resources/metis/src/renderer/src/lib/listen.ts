@@ -1316,7 +1316,8 @@ export function useListen(
       createListenAudioRecovery(() => ({
         currentEpoch: () => sessionEpochRef.current,
         admissionOpen: captureAdmissionIsOpen,
-        wantsSystemAudio: () => systemAudioWanted(wantsSystemRef.current, themDegradedRef.current),
+        wantsSystemAudio: () => wantsSystemRef.current,
+        wantsSystemReconnect: () => systemAudioWanted(wantsSystemRef.current, themDegradedRef.current),
         wantsMic: () => wantsMicRef.current && liveRef.current && !pausedRef.current && !stoppingRef.current,
         micDeviceId: () => micDeviceIdRef.current,
         meetingStartedAt: () => sessionStartedAtRef.current,

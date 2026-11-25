@@ -136,6 +136,7 @@ export function startSpeechPackDesktopFromMain(options: {
   >
   captureActive: () => boolean
   captureIdentity: () => string
+  requireAuth: () => boolean
   ipcMain: Parameters<typeof registerSpeechPackIpc>[0]['ipcMain']
   assertMainWindow: Parameters<typeof registerSpeechPackIpc>[0]['assertMainWindow']
   sendProgress: Parameters<typeof registerSpeechPackIpc>[0]['sendProgress']
@@ -264,6 +265,8 @@ export function startSpeechPackDesktop(options: {
   rollbackAuthorityCurrent?: Parameters<typeof createSpeechPackService>[0]['rollbackAuthorityCurrent']
   captureActive: () => boolean
   captureIdentity?: () => string
+  /** Signed-in gate for the meeting-bar mark IPC; the marks handler is registered only when given. */
+  requireAuth?: () => boolean
   packageRuntimeContract?: Parameters<typeof createSpeechPackService>[0]['packageRuntimeContract']
   engineModelReady?: Parameters<typeof createSpeechPackService>[0]['engineModelReady']
   engineRuntimeReady?: Parameters<typeof createSpeechPackService>[0]['engineRuntimeReady']
@@ -333,11 +336,14 @@ export function startSpeechPackDesktop(options: {
     backupUsable: speechBackupUsable,
     captureEpoch: options.captureIdentity
   })
-  const unregisterMarks = registerMeetingMarksIpc({
-    ipcMain: options.ipcMain,
-    assertMainWindow: options.assertMainWindow,
-    requireAuth: options.requireAuth
-  })
+  const requireAuthForMarks = options.requireAuth
+  const unregisterMarks = requireAuthForMarks
+    ? registerMeetingMarksIpc({
+        ipcMain: options.ipcMain,
+        assertMainWindow: options.assertMainWindow,
+        requireAuth: requireAuthForMarks
+      })
+    : (): void => {}
   const offload = options.offload
     ? startComponentOffload({
         service,
