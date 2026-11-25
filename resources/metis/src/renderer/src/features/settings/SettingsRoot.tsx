@@ -59,6 +59,7 @@ import { ManagedChip } from '../../ui/ManagedChip'
 import { ctl } from '../../ui/ctl'
 import { DustSetup } from './DustSetup'
 import { PrivacyObservationSections } from './PrivacyObservationSections'
+import { MeetingAudioSection } from './MeetingAudioSection'
 import { SensitiveDataSection } from './SensitiveDataSection'
 import { UserMemorySection } from './UserMemorySection'
 import { OperatorReportingSection, OperatorSourceLine } from './OperatorReportingSection'
@@ -542,6 +543,7 @@ export function Settings({
                   />
                 </Section>
                 <PrivacyObservationSections />
+                <MeetingAudioSection settings={settings} patch={reportedPatch} />
                 <Section title="Conversation memory" icon={MessageSquare}>
                   <ToggleRow
                     label="Carry context into follow-up questions"

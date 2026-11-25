@@ -47,6 +47,7 @@ import {
   meetingTime
 } from './review/review-format'
 import { ReviewTranscript } from './review/ReviewTranscript'
+import { useCarefulPass } from './review/useCarefulPass'
 import { EmptyMeetingNote, disregardHandler } from './review/empty-meeting'
 import { TalkShareChip } from './review/TalkShareChip'
 import {
@@ -98,9 +99,8 @@ export type { EditedRecap } from './review/review-recap'
 
 /**
  * MQA-092 — a push that landed before the meeting had a file yet. A LIVE meeting's `savedPath` stays null until
- * autosave lands (up to 5 retries with backoff), so a push in that window has nothing to stamp the durable marker
- * onto and would be forgotten at quit. One slot suffices: only the live meeting can have a null savedPath. The flush
- * is guarded on the fingerprint matching the CURRENT payload, so writing to the wrong file is impossible.
+ * autosave lands (up to 5 retries), so a push in that window has nothing to stamp the marker onto. One slot suffices:
+ * only the live meeting can have a null savedPath. The flush is guarded on the fingerprint matching the CURRENT payload.
  */
 let pendingCrmMarker: string | null = null
 
@@ -108,7 +108,7 @@ export const Review = memo(function Review({
   mode = 'general',
   recap,
   recapStatus,
-  lines,
+  lines: liveLines,
   savedPath,
   saveError,
   saveAttempts,
@@ -230,14 +230,14 @@ export const Review = memo(function Review({
   coach?: ReviewCoachInput
 }): JSX.Element {
   const askToConfirm = useConfirm()
+  const { note: carefulNote, lines } = useCarefulPass(savedPath, liveLines) // quiet "Improving transcript..." and the better lines
   const [copied, flashCopied] = useFlash(1500)
   const [notesCopied, flashNotesCopied] = useFlash(1500)
   const [jsonCopied, flashJsonCopied] = useFlash(1500)
   const [exportError, setExportError] = useState<string | null>(null)
   const [transcriptOpen, setTranscriptOpen] = useState(!!showTranscript)
   useEffect(() => setTranscriptOpen(!!showTranscript), [showTranscript])
-  // Task MI-5 — confidential flag: excludes this meeting from every published wiki surface. Local state seeded
-  // from the `confidential` prop (the saved value for a reopened meeting, false for a live one), updated on toggle.
+  // Task MI-5 — confidential flag (excludes the meeting from published wiki surfaces), seeded from the `confidential` prop.
   const [confidentialFlag, setConfidentialFlag] = useState(!!confidential)
   const [confidentialBusy, setConfidentialBusy] = useState(false)
   // Q07 (D4-1): why the last change did not fully take, and the value a retry should aim for.
@@ -255,8 +255,7 @@ export const Review = memo(function Review({
     try {
       const r = await window.toto.recallSetConfidential(file, next)
       if (!r.ok) {
-        // `flagSaved`: the frontmatter write is durable and only the republish failed, so the toggle keeps the
-        // value the file really has and the reason says what is still wrong. Anything else did not save.
+        // `flagSaved`: the write is durable and only the republish failed, so the toggle keeps the file's real value.
         if (!r.flagSaved) setConfidentialFlag(!next)
         setConfidentialError({ message: r.error || "Couldn't change the confidential flag. Try again.", target: next })
       }
@@ -901,6 +900,7 @@ export const Review = memo(function Review({
           )}
           <span className="rounded-full bg-white/[0.06] px-2 py-0.5">{speakerCountLabel}</span>
           <TalkShareChip lines={lines.filter((l) => !isNonSpeechLine(l.text))} />
+          {carefulNote && <span className="text-[color:var(--color-ink-3)]">{carefulNote}</span>}
         </div>
         <div className="flex items-center gap-1.5">
           {onResume && (

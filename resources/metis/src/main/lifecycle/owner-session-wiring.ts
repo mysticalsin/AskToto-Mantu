@@ -45,6 +45,7 @@ import { createProductionDataRights } from './data-rights-host'
 import { bootstrapDictationMemory } from './dictation-memory-wiring'
 import { bootstrapUserMemory } from './user-memory-wiring'
 import { bootstrapMeetingRecord } from './meeting-record-wiring'
+import { bootstrapMeetingAudio } from './meeting-audio-wiring'
 import { bootstrapLiveCoach } from './live-coach-wiring'
 import { readBrainRetentionPolicy } from '../brain/retention-stage'
 import { bootstrapSuggestions } from './suggestions-wiring'
@@ -216,6 +217,18 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     audit: (event, record) => auditLog(event, { ...record }),
     auditRecovery: (record) => auditLog('meeting.journal.recovery', { ...record }),
     currentOwnerKey: () => ownerSession.currentOwnerKey(),
+    onWillQuit: (listener) => app.once('will-quit', listener)
+  })
+  // Temporary meeting audio (Settings > Privacy): encrypted spool while Listen runs, one careful pass after Stop, then deleted.
+  bootstrapMeetingAudio({
+    ipcMain,
+    authorizeSender,
+    requireAuth: () => requireAuth(),
+    ownerSession,
+    readSettings: getPublishedSettingsObservation,
+    userDataPath: () => app.getPath('userData'),
+    currentOwnerKey: () => ownerSession.currentOwnerKey(),
+    audit: (record) => auditLog('meeting.audio', { ...record }),
     onWillQuit: (listener) => app.once('will-quit', listener)
   })
   // G26 dictation memory: the encrypted segment journal (single recovery) and the owned-span personal dictionary.

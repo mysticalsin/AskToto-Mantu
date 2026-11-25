@@ -23,6 +23,7 @@ export type DataStoreId =
   | 'participant-notes'
   | 'meeting-drafts'
   | 'meeting-journal'
+  | 'meeting-audio'
   | 'save-receipts'
   | 'import-jobs'
   | 'dictation-memory'
@@ -185,6 +186,9 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     owner: 'infra/storage/meeting-journal-purge.ts',
     paths: ['meeting-journal']
   }),
+  row({ id: 'meeting-audio', label: 'Temporary meeting audio', dataClass: 'meeting-content', location: 'user-data', phase: 2,
+    encryptedAtRest: 'always', scope: 'device', recreatedBy: ['Listen with the temporary audio setting on'], onMeetingDelete: 'scrub-or-delete',
+    names: ['meeting-audio'], owner: 'features/meetings/meeting-audio-spool.ts', paths: ['meeting-audio'] }),
   row({
     id: 'save-receipts',
     label: 'Saved-transcript receipts',

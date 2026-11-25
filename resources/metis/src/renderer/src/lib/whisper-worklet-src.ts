@@ -19,6 +19,7 @@
  * ./vad — embedded here via `.toString()` so the unit-tested logic and the realtime logic are ONE source.
  */
 import { makeVad, isSpeechLikeWindow } from './vad'
+import { makeAgc } from './agc'
 import { FIRST_PARTIAL_SAMPLES } from '@shared/asr-latency'
 import { PCM_16K_RESAMPLER_SRC } from './pcm-format'
 
@@ -31,7 +32,9 @@ const CUT_SEARCH = Math.round(SAMPLE_RATE * 1.5) // at the cap, look for the qui
 const CUT_WINDOW = SAMPLE_RATE / 10   // 100 ms analysis window for that search
 const CUT_HOP = SAMPLE_RATE / 100     // 10 ms step
 const MIN_TAIL = SAMPLE_RATE / 2      // a carried remainder shorter than 0.5 s is merged into the chunk instead
+const SPOOL_SAMPLES = SAMPLE_RATE * 2 // meeting-audio spool chunk (only when processorOptions.spool is set)
 const makeVad = ${makeVad.toString()}
+const makeAgc = ${makeAgc.toString()}
 const isSpeechLikeWindow = ${isSpeechLikeWindow.toString()}
 const Pcm16kResampler = ${PCM_16K_RESAMPLER_SRC}
 class WhisperWorklet extends AudioWorkletProcessor {
@@ -44,6 +47,9 @@ class WhisperWorklet extends AudioWorkletProcessor {
     this.partialSent = false
     this.sealed = false
     this.vad = makeVad()
+    this.agc = makeAgc() // lifts quiet speech before the floors and the VAD see it
+    this.spool = options?.processorOptions?.spool === true ? new Float32Array(SPOOL_SAMPLES) : null
+    this.spoolFill = 0
     // The requested AudioContext rate is not guaranteed. Use the context's actual worklet rate and
     // reject a mismatched option rather than passing malformed PCM into the fixed 16 kHz pipeline.
     const requestedRate = options?.processorOptions?.sourceSampleRate
@@ -55,6 +61,7 @@ class WhisperWorklet extends AudioWorkletProcessor {
     this.port.onmessage = (e) => {
       if (e.data === 'flush') {
         this.emit() // pause(): reset the partial buffer without ending the channel
+        this.flushSpool()
         return
       }
       if (e.data?.type === 'seal-and-flush' && typeof e.data.requestId === 'string') {
@@ -62,9 +69,18 @@ class WhisperWorklet extends AudioWorkletProcessor {
         // preserves sender order: any final audio emit is observed before its matching acknowledgement.
         this.sealed = true
         this.emit()
+        this.flushSpool()
         this.port.postMessage({ type: 'flush-ack', requestId: e.data.requestId })
       }
     }
+  }
+  flushSpool() {
+    const n = this.spoolFill
+    if (!this.spool || n === 0) return
+    this.spoolFill = 0
+    const pcm = new Int16Array(n)
+    for (let i = 0; i < n; i++) { const v = this.spool[i]; pcm[i] = (v > 1 ? 1 : v < -1 ? -1 : v) * 32767 }
+    this.port.postMessage({ type: 'spool', pcm, sampleRate: SAMPLE_RATE }, [pcm.buffer])
   }
   keepable(n) {
     if (n === 0) return false
@@ -119,6 +135,13 @@ class WhisperWorklet extends AudioWorkletProcessor {
     const data = input[0]
     const n = this.resampler.write(data, this.resampled)
     if (n === 0) return true
+    this.agc.process(this.resampled, n)
+    if (this.spool) {
+      for (let i = 0; i < n; i++) {
+        this.spool[this.spoolFill++] = this.resampled[i]
+        if (this.spoolFill >= SPOOL_SAMPLES) this.flushSpool()
+      }
+    }
     // Energy of this quantum (~128 samples ≈ 8ms) → drives the VAD's speech/silence endpointing.
     let fs = 0
     for (let i = 0; i < n; i++) { const v = this.resampled[i]; fs += v * v }

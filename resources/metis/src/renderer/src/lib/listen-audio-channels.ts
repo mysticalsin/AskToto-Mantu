@@ -1,5 +1,6 @@
 import type { CaptureHealth } from './listen-capture-state'
 import { watchTrackMute } from './track-mute-watch'
+import { meetingAudioClient } from './meeting-audio-client'
 
 export type ListenSpeaker = 'them' | 'you'
 
@@ -221,6 +222,8 @@ export function createListenAudioChannels(
     let limiter: DynamicsCompressorNode | null = null
     let channel: ListenAudioChannel | undefined
     try {
+      // Temporary meeting audio for the careful pass (Settings > Privacy): only the on-device worklet, only when main agrees.
+      const spoolReady = !brokerCapture && channelStartedAt !== undefined ? meetingAudioClient.begin(channelStartedAt) : false
       ctx = new AudioContext({ sampleRate: 16000 })
       const context = ctx
       pending.ctx = context
@@ -229,6 +232,7 @@ export function createListenAudioChannels(
       const source = src
       if (brokerCapture) await ctx.suspend()
       await context.audioWorklet.addModule(brokerCapture ? deps.cloudWorkletUrl() : deps.whisperWorkletUrl())
+      const spool = spoolReady === false ? false : await spoolReady // no extra tick on the cloud path
       deps = host()
       if (pending.cancelled || !pendingOpen[speaker]?.has(pending) || !deps.isAdmissionOpen(admissionEpoch)) {
         releasePending(speaker, pending)
@@ -240,13 +244,13 @@ export function createListenAudioChannels(
         channelCount: 1,
         channelCountMode: 'explicit',
         channelInterpretation: 'speakers',
-        processorOptions: { sourceSampleRate: context.sampleRate }
+        processorOptions: { sourceSampleRate: context.sampleRate, ...(spool ? { spool: true } : {}) }
       })
       worklet = processor
       pending.worklet = processor
       gain = speaker === 'them' ? context.createGain() : null
       pending.gain = gain
-      if (gain) gain.gain.value = 3.0
+      if (gain) gain.gain.value = 1.0 // level is the worklet's automatic gain now (it lifts quiet speech, never noise)
       limiter = gain ? context.createDynamicsCompressor() : null
       pending.limiter = limiter
       if (limiter) {
@@ -266,6 +270,11 @@ export function createListenAudioChannels(
             audio?: Float32Array
             sampleRate?: number
             partial?: boolean
+            pcm?: Int16Array
+          }
+          if (data.type === 'spool' && data.pcm instanceof Int16Array && channelStartedAt !== undefined) {
+            meetingAudioClient.push(channelStartedAt, speaker, data.pcm)
+            return
           }
           if (data.type === 'flush-ack' && typeof data.requestId === 'string') {
             host().onFlushAck(speaker, data.requestId)
