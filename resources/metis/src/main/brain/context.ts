@@ -25,7 +25,7 @@ import {
   type BrainEntityKind
 } from './store'
 import { excludeConfidentialFromEntity } from './context-retention'
-import { readConfidentialMeetings } from './publish'
+import { readConfidentialMeetingsMemo } from './confidential-memo'
 import { areBrainContextSourcesCurrent as validateBrainContextSourcesCurrent } from './inputs'
 import {
   getMatchKeyCache,
@@ -323,7 +323,6 @@ export async function areBrainContextRecordsCurrent(
   fingerprints: readonly BrainContextRecordFingerprint[] | undefined
 ): Promise<boolean> {
   if (!Array.isArray(fingerprints) || fingerprints.length < 1 || fingerprints.length > MAX_CONTEXT_RECORDS) return false
-  let totalBytes = 0
   const seen = new Set<string>()
   for (const expected of fingerprints) {
     if (
@@ -338,8 +337,15 @@ export async function areBrainContextRecordsCurrent(
     const key = `${expected.kind}/${expected.slug}`
     if (seen.has(key)) return false
     seen.add(key)
-    const actual = await fingerprintEntityRecord(s, expected.kind, expected.slug)
-    if (!actual || actual.fingerprint.digest !== expected.digest) return false
+  }
+  // Every shape is valid; the files are independent, so they are read together.
+  const actuals = await Promise.all(
+    fingerprints.map((expected) => fingerprintEntityRecord(s, expected.kind, expected.slug))
+  )
+  let totalBytes = 0
+  for (let i = 0; i < fingerprints.length; i++) {
+    const actual = actuals[i]
+    if (!actual || actual.fingerprint.digest !== fingerprints[i]!.digest) return false
     totalBytes += actual.size
     if (totalBytes > MAX_CONTEXT_RECORD_TOTAL_BYTES) return false
   }
@@ -378,6 +384,8 @@ export async function buildBrainContextWithSources(s: Settings, text: string): P
   let recordFingerprintsComplete = true
   let totalRecordBytes = 0
   let sourceReferencesComplete = true
+  // Set when an entity's sources do not fit under the cap: that entity is left out whole (see undoIfOverflow).
+  let sourceOverflow = false
   const ingestionReceipts = readIndex(s).ingested
   const sourceOwners = new Map<string, MeetingRef[]>()
   let confidentialSet: Set<string> | undefined
@@ -397,7 +405,7 @@ export async function buildBrainContextWithSources(s: Settings, text: string): P
     recordFingerprints.push({ kind, slug, digest: snapshot.digest })
     totalRecordBytes += snapshot.size
     // D3: derived data from confidential meetings never reaches ask context (read once, only when an entity matched).
-    confidentialSet ??= await readConfidentialMeetings(s)
+    confidentialSet ??= await readConfidentialMeetingsMemo(s)
     return excludeConfidentialFromEntity(snapshot.value, confidentialSet)
   }
   const addSource = (kind: BrainContextSourceReference['kind'], source: string, date?: string): void => {
@@ -445,7 +453,7 @@ export async function buildBrainContextWithSources(s: Settings, text: string): P
         continue
       }
       if (sourceReferences.length >= MAX_BRAIN_CONTEXT_SOURCE_REFERENCES) {
-        sourceReferencesComplete = false
+        sourceOverflow = true
         continue
       }
       sourceReferences.push(item)
@@ -473,7 +481,7 @@ export async function buildBrainContextWithSources(s: Settings, text: string): P
         continue
       }
       if (!sourceReferences.some((item) => item.source === bounded && item.sourceRootId === receipt.sourceRootId)) {
-        if (sourceReferences.length >= MAX_BRAIN_CONTEXT_SOURCE_REFERENCES) sourceReferencesComplete = false
+        if (sourceReferences.length >= MAX_BRAIN_CONTEXT_SOURCE_REFERENCES) sourceOverflow = true
         else
           sourceReferences.push({
             kind: 'meeting',
@@ -491,7 +499,34 @@ export async function buildBrainContextWithSources(s: Settings, text: string): P
     }
   }
 
+  /** Where the block stood before one entity was added. */
+  const markEntity = (): { lines: number; refs: number; records: number; bytes: number } => ({
+    lines: lines.length,
+    refs: sourceReferences.length,
+    records: recordFingerprints.length,
+    bytes: totalRecordBytes
+  })
+  /**
+   * An entity whose sources pass the cap, after another entity already fit, is dropped whole: its line, its record
+   * proof and its sources. Before, that made the whole block incomplete and every entity lost its grounding, the
+   * people met most often included. What stays still carries its full proof, and nothing is ever half-proved.
+   */
+  const undoIfOverflow = (mark: ReturnType<typeof markEntity>): void => {
+    if (!sourceOverflow) return
+    sourceOverflow = false
+    // Nothing fit before it: keep the long-standing rule that a truncated contributor list is an incomplete block.
+    if (mark.lines === 0) {
+      sourceReferencesComplete = false
+      return
+    }
+    lines.length = mark.lines
+    sourceReferences.length = mark.refs
+    recordFingerprints.length = mark.records
+    totalRecordBytes = mark.bytes
+  }
+
   for (const slug of matchedSlugs(s, 'person', hay).slice(0, MAX_PEOPLE)) {
+    const mark = markEntity()
     const p = await readStableRecord('person', slug)
     if (p) {
       lines.push(formatPersonWithCommitments(p))
@@ -504,9 +539,11 @@ export async function buildBrainContextWithSources(s: Settings, text: string): P
         addSource('meeting', commitment.meeting, commitment.date)
       }
     }
+    undoIfOverflow(mark)
   }
 
   for (const slug of matchedSlugs(s, 'account', hay).slice(0, MAX_ACCOUNTS)) {
+    const mark = markEntity()
     const a = await readStableRecord('account', slug)
     if (a) {
       lines.push(formatAccount(a))
@@ -519,9 +556,11 @@ export async function buildBrainContextWithSources(s: Settings, text: string): P
       if (loss) addSource('meeting', loss.meeting)
       if (win) addSource('meeting', win.meeting)
     }
+    undoIfOverflow(mark)
   }
 
   for (const slug of matchedSlugs(s, 'deal', hay).slice(0, MAX_DEALS)) {
+    const mark = markEntity()
     const d = await readStableRecord('deal', slug)
     if (d) {
       lines.push(formatDeal(d))
