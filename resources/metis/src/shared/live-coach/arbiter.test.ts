@@ -3,7 +3,17 @@ import { type ArbiterState, arbiterStep, cueTypeBlocked, initialArbiter } from '
 import { type CoachCue, type CueType, INTENSITY } from './types'
 
 const T = 1_000_000
-const PRIORITY: Record<CueType, number> = { close: 50, pace: 40, clarity: 30, commitment: 20, discovery: 10, next: 1 }
+const PRIORITY: Record<CueType, number> = {
+  close: 50,
+  pace: 40,
+  clarity: 30,
+  action: 22,
+  commitment: 20,
+  reference: 15,
+  context: 12,
+  discovery: 10,
+  next: 1
+}
 const mk = (type: CueType, key: string, createdAtMs: number): CoachCue => ({
   id: key,
   type,
