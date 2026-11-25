@@ -113,7 +113,8 @@ describe('MQA-176 — every window Métis puts on screen is covered by the Priva
     const audit = auditWindows(mainSources())
     // The five that exist today: the overlay and the Intelligence dashboard are visible and protected;
     // the import decoder and the recap-PDF printer are `show: false` and never composited. The guided
-    // permission helper is built hidden but shown inactive once ready, so it sets protection itself.
+    // permission helper is built hidden but shown inactive once ready, so it sets protection itself. The dictation HUD
+    // is the same: built hidden, shown inactive while a dictation is live, protected unconditionally.
     expect(audit.windows.sort()).toEqual([
       'index.ts: decoderWin',
       'index.ts: pdfWin',
@@ -123,6 +124,7 @@ describe('MQA-176 — every window Métis puts on screen is covered by the Priva
       'windows/artifact-preview-window.ts: win',
       'windows/coach-window.ts: coachWin',
       'windows/connector-confirm-window.ts: win',
+      'windows/dictation-hud-window.ts: created',
       'windows/home-window.ts: win',
       'windows/permission-helper-window.ts: win',
       'windows/task-browser-window.ts: win'

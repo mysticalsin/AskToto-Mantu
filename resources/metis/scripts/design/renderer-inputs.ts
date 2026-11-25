@@ -20,7 +20,9 @@ export function rendererInputs(rendererRoot: string, env: Record<string, string 
     home: resolve(rendererRoot, 'home.html'),
     // G97: the connector confirm window (the only place a connector write is confirmed).
     'confirm-window': resolve(rendererRoot, 'confirm-window.html'),
-    coach: resolve(rendererRoot, 'coach.html')
+    coach: resolve(rendererRoot, 'coach.html'),
+    // Standalone dictation: the HUD that listens and shows Métis is listening, with no main window.
+    'dictation-hud': resolve(rendererRoot, 'dictation-hud.html')
   }
   if (env.METIS_DESIGN_CAPTURE === '1') {
     inputs[DESIGN_CAPTURE_ENTRY] = resolve(rendererRoot, `${DESIGN_CAPTURE_ENTRY}.html`)

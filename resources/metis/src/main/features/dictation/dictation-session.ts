@@ -74,6 +74,8 @@ export interface DictationSessionDeps {
    * `language` is `auto` (or absent) or a language tag; a tag wins over detection (G25).
    */
   settings(): { enabled: boolean; language?: string }
+  /** The wording-preserving repair run on recognized text before cleanup (vocabulary, spoken numbers). Optional. */
+  refine?(text: string): string
   /** The key watcher's state as the person needs it. Absent (a test), the key counts as running when enabled. */
   shortcut?(): DictationShortcut
   gate: {
@@ -278,6 +280,24 @@ export class DictationSession {
     this.#cancelTurn('renderer_reset', 'renderer-reset', 'renderer-reset')
   }
 
+  /**
+   * The person pressed Escape (`user`) or the focused app changed under a dictation that was still listening or
+   * being recognized (`focus`). Nothing is typed. Escape is silent; a focus change says why. Once the words are on
+   * their way into the field (inserting) it does nothing: a write in flight cannot be recalled.
+   */
+  cancel(why: 'user' | 'focus'): void {
+    const turn = this.#turn
+    if (!turn || turn.phase === 'inserting') return
+    this.#cancelTurn(why === 'focus' ? 'target_changed' : null, why === 'focus' ? 'focus-lost' : 'user-cancel')
+  }
+
+  /** A standalone capture could not open or broke (microphone permission, device). A stale turn id is ignored. */
+  captureFailed(turnId: string, reason: DictationReason): void {
+    const turn = this.#turn
+    if (!turn || turn.id !== turnId || turn.phase === 'inserting') return
+    this.#cancelTurn(reason, 'capture-failed')
+  }
+
   /** The renderer's report. It can only move the current turn toward failure; a stale turn id is ignored. */
   report(report: VoiceReport): void {
     const turn = this.#turn
@@ -345,7 +365,7 @@ export class DictationSession {
     turn.phase = 'inserting'
     this.#set('inserting', null)
     // G25: silence and wrappers are dropped; the rest is cleaned. Raw (revision 1) and corrected (revision 2) stay side by side.
-    const piped = runDictationPipeline(text, { language: this.deps.settings().language })
+    const piped = runDictationPipeline(text, { language: this.deps.settings().language, refine: this.deps.refine })
     if (piped.kind === 'text') {
       this.#revisions.set(turn.id, piped.revisions)
       if (this.#revisions.size > OPERATION_MEMORY) this.#revisions.delete(this.#revisions.keys().next().value as string)

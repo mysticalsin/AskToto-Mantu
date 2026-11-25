@@ -58,6 +58,16 @@ export const DictationSettingsSchema = z.object({
     .default(DICTATION_CHORD_DEFAULTS),
   /** Hands-free dictation by a quick double press of the chord (the Clicky gesture). On by default. */
   handsFreeLatch: z.boolean().default(true),
+  /**
+   * Press once to start and once more to stop, instead of holding the keys. Off by default: the hold is the primary
+   * gesture. Each press still has to be held for the chord's usual quarter second to count.
+   */
+  toggleMode: z.boolean().default(false),
+  /**
+   * Keep the microphone open for a few seconds after a dictation, so the next one loses no first syllable. Off by
+   * default: the microphone is open only while the keys are down (the macOS microphone indicator stays on while warm).
+   */
+  keepMicWarm: z.boolean().default(false),
   /** `auto` detects per utterance; a language tag (`en`, `fr`, `zh-TW`, ...) pins it and wins over detection (G25). */
   language: z.string().regex(DICTATION_LANGUAGE_PATTERN).default(DICTATION_LANGUAGE_AUTO),
   /** See DICTATION_INSERT_MODES. */
@@ -69,6 +79,8 @@ export const DEFAULT_DICTATION_SETTINGS: DictationSettings = {
   enabled: null,
   chord: { mac: [...DICTATION_CHORD_DEFAULTS.mac], win: [...DICTATION_CHORD_DEFAULTS.win] },
   handsFreeLatch: true,
+  toggleMode: false,
+  keepMicWarm: false,
   language: DICTATION_LANGUAGE_AUTO,
   insertMode: 'auto'
 }
@@ -106,4 +118,14 @@ export function resolveDictationLatch(stored: Pick<DictationSettings, 'handsFree
 /** Whether a paste may stand in when the field refuses a direct write (macOS). Only `type` forbids it. */
 export function resolveDictationAllowPaste(stored: Pick<DictationSettings, 'insertMode'> | undefined): boolean {
   return (stored?.insertMode ?? DEFAULT_DICTATION_SETTINGS.insertMode) !== 'type'
+}
+
+/** Press-once-to-start, press-again-to-stop instead of hold-to-talk. */
+export function resolveDictationToggle(stored: Pick<DictationSettings, 'toggleMode'> | undefined): boolean {
+  return stored?.toggleMode ?? DEFAULT_DICTATION_SETTINGS.toggleMode
+}
+
+/** Whether the microphone stays warm between dictations. */
+export function resolveDictationKeepWarm(stored: Pick<DictationSettings, 'keepMicWarm'> | undefined): boolean {
+  return stored?.keepMicWarm ?? DEFAULT_DICTATION_SETTINGS.keepMicWarm
 }

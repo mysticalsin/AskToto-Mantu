@@ -15,8 +15,11 @@ import {
   resolveDictationAllowPaste,
   resolveDictationChordMask,
   resolveDictationEnabled,
-  resolveDictationLatch
+  resolveDictationKeepWarm,
+  resolveDictationLatch,
+  resolveDictationToggle
 } from '@shared/dictation-options'
+import { HUD_WARM_MS } from '@shared/dictation-hud'
 import type { VoiceActionsSettings } from '@shared/voice-actions-settings'
 import { VOICE_ACTIONS_IPC, type VoiceReport } from '@shared/voice/voice-turn'
 import type { InputSessionAuthority } from '../../input-session-authority'
@@ -26,6 +29,9 @@ import { createVoiceChordWiring, type VoiceChordWiring } from '../../voice/chord
 import { createMacDictationPorts } from './dictation-insert-mac'
 import { createWinDictationPorts } from './dictation-insert-win'
 import { stopWinAxHelper, warmWinAxHelper } from '../../win-ax-helper'
+import type { DictationCaptureHost, DictationCaptureSink } from './dictation-capture-port'
+import { adaptChordEvent } from './dictation-gesture'
+import { standaloneStopApplies } from './dictation-standalone'
 import { currentDictationMemory } from './dictation-memory-registry'
 import type { DictationMemory, DictationMemorySink } from './dictation-memory'
 import { UNSUPPORTED_DICTATION_PORTS, type DictationHostPorts } from './dictation-ports'
@@ -68,6 +74,17 @@ export interface DictationRuntimeDeps {
    * through UI Automation (G24), every other platform is refused before the microphone opens.
    */
   ports?: DictationHostPorts
+  /**
+   * The standalone capture host (see dictation-capture-port.ts). With it a dictation listens in a context of its own:
+   * it needs no visible Métis window, no input-session lease, no activation and no renderer, and a window hide or a
+   * renderer reset no longer ends it. Without it (a test, a platform with no host) the renderer captures as before.
+   */
+  capture?: DictationCaptureHost
+  /**
+   * A conservative wording repair run on recognized text before cleanup (vocabulary near misses, spoken numbers).
+   * The raw recognizer text is always kept beside the repaired one.
+   */
+  refine?(text: string): string
   /** A dictation turn begins before capture opens, so playback can stop at the boundary. */
   onBegin?(): void
   /**
@@ -127,10 +144,12 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
       /* the renderer may be gone; the turn's own watchdog ends it */
     }
   }
+  const capture = deps.capture ?? null
   const windowVisible = (): boolean => {
     const win = deps.window()
     return Boolean(win && !win.isDestroyed() && win.isVisible())
   }
+  const gestureMode = (): 'hold' | 'toggle' => (resolveDictationToggle(dictation()) ? 'toggle' : 'hold')
   // The persistent Windows insertion helper (win-ax-server.ts) lives and dies with the dictation watcher.
   const ownsWinInsertHelper = platform === 'win32' && deps.ports === undefined
   const warmInsertHelper = (): void => {
@@ -147,7 +166,10 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
       platform,
       chordMask,
       latchEnabled: () => resolveDictationLatch(dictation()),
-      onChordEvent: (event: ChordWatcherEvent) => session.onChordEvent(event),
+      onChordEvent: (event: ChordWatcherEvent) => {
+        const adapted = adaptChordEvent(gestureMode(), session.active(), event)
+        if (adapted) session.onChordEvent(adapted)
+      },
       onStatus: () => session.onShortcutChange(),
       audit: (event, data) => auditLog(event, { ...data, chord: 'dictation' })
     })
@@ -160,6 +182,7 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
   }
   const session: DictationSession = new DictationSession({
     settings: () => ({ enabled: effectiveEnabled(), language: dictation()?.language }),
+    refine: deps.refine,
     shortcut: (): DictationShortcut => {
       switch (chord.status()) {
         case 'running':
@@ -177,13 +200,17 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
       signedIn: () => deps.requireAuth(),
       meetingReserved: () => deps.authority.hasMeetingReservation,
       onboardingActive: () => deps.onboardingActive(),
-      windowVisible,
-      captureBusy: () => deps.authority.activeLease !== null || deps.voiceTurnBusy(),
+      // Standalone capture does not depend on the Métis window being shown, nor on a lease of the main window.
+      windowVisible: capture ? () => true : windowVisible,
+      captureBusy: () =>
+        capture !== null
+          ? capture.busy() || deps.voiceTurnBusy() || deps.authority.activeLease !== null
+          : deps.authority.activeLease !== null || deps.voiceTurnBusy(),
       availability: () => deps.availability()
     },
-    activation: deps.activation,
+    activation: capture ? { mint: () => true, revoke: () => undefined } : deps.activation,
     stopLease: (reason) => {
-      if (isDictationLease(deps.authority.activeLease)) deps.authority.hardStop(reason)
+      if (!capture && isDictationLease(deps.authority.activeLease)) deps.authority.hardStop(reason)
     },
     speech: { prewarm: () => deps.parakeet.ensure() },
     ports:
@@ -206,43 +233,74 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
     onSnapshot: (snapshot) => {
       const status = toDictationStatus(snapshot)
       send(DICTATION_STATUS_IPC.state, status)
-      if (status.state === 'failed' && status.message !== null && !windowVisible()) deps.notify?.(status.message)
+      capture?.show(status)
+      // With a standalone indicator the failure is shown there. A notification stands in only when it cannot be.
+      const shown = capture ? capture.canShow() : windowVisible()
+      if (status.state === 'failed' && status.message !== null && !shown) deps.notify?.(status.message)
     },
     push: {
       begin: (payload) => {
         deps.onBegin?.()
-        send(VOICE_ACTIONS_IPC.begin, payload)
+        if (capture) capture.begin({ turnId: payload.turnId, maxMs: payload.maxMs })
+        else send(VOICE_ACTIONS_IPC.begin, payload)
       },
-      end: (payload) => send(VOICE_ACTIONS_IPC.end, payload)
+      end: (payload) => {
+        if (capture) capture.end(payload)
+        else send(VOICE_ACTIONS_IPC.end, payload)
+      }
     },
     newTurnId: deps.newTurnId ?? randomUUID,
     now: deps.now ?? Date.now,
     audit: deps.audit ?? ((phase, detail) => auditLog('dictation.turn', { phase, ...detail }))
   })
+  const sink: DictationCaptureSink = {
+    capturing: (turnId) => session.report({ turnId, phase: 'capturing' }),
+    failed: (turnId, reason) => session.captureFailed(turnId, reason),
+    transcript: (turnId, text) => {
+      if (session.ownsTurn(turnId)) session.onTranscript(text)
+    },
+    nothing: (turnId, reason) => {
+      if (session.ownsTurn(turnId)) session.onSpeechFinished({ ok: false, reason })
+    },
+    abandon: (why) => session.cancel(why === 'escape' ? 'user' : 'focus')
+  }
+  capture?.attach(sink)
+  const configureCapture = (): void =>
+    capture?.configure({
+      enabled: effectiveEnabled(),
+      warmMs: resolveDictationKeepWarm(dictation()) && effectiveEnabled() ? HUD_WARM_MS : 0
+    })
   return {
     start() {
       chord.start()
       session.refresh()
+      configureCapture()
       warmInsertHelper()
     },
     refresh() {
       // The watcher reads the same effective setting, so refresh starts, re-aims or stops its helper.
       session.refresh()
       chord.refresh()
+      configureCapture()
       warmInsertHelper()
     },
     onSignedIn: () => chord.onSignedIn(),
     onHardStop(reason) {
       chord.onInputSessionStop(reason)
-      session.onHardStop(reason)
+      // The main window hiding, a renderer reset or a lease change cannot end a capture that is not in that window.
+      if (!capture || standaloneStopApplies(reason)) session.onHardStop(reason)
     },
     onMeetingReserved: () => session.onMeetingReserved(),
-    onRendererReset: () => session.onRendererReset(),
+    onRendererReset() {
+      if (!capture) session.onRendererReset()
+    },
     onSpeechFinished(sessionId, result) {
       const lease = deps.authority.activeLease
       if (isDictationLease(lease) && lease.sessionId === sessionId) session.onSpeechFinished(result)
     },
     onTranscript(text) {
+      // A standalone capture delivers its own text; a transcript from the main window is never a dictation's.
+      if (capture) return false
       if (!isDictationLease(deps.authority.activeLease)) return false
       try {
         session.onTranscript(text)
@@ -262,6 +320,7 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
     dispose() {
       chord.stop()
       session.dispose()
+      capture?.dispose()
       if (ownsWinInsertHelper) stopWinAxHelper()
     }
   }
