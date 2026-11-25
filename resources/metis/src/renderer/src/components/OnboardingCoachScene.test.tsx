@@ -1,0 +1,70 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it } from 'vitest'
+import {
+  coachSettingsPatch,
+  sceneAfterAppearance,
+  sceneAfterCoach,
+  sceneAfterInterview,
+  sceneAfterLicense,
+  sceneAfterPersonalize,
+  sceneAfterReveal,
+  sceneAfterSetup,
+  type OnboardingScene
+} from '../lib/onboarding-flow'
+import { COACH_SCENE_LINES, COACH_SCENE_TITLE, OnboardingCoachScene } from './OnboardingCoachScene'
+
+const SRC = readFileSync(join(__dirname, 'OnboardingExperience.tsx'), 'utf8')
+const html = renderToStaticMarkup(<OnboardingCoachScene onContinue={() => {}} />)
+
+describe('onboarding Coach scene', () => {
+  it('is mounted in the tour and reachable right after the demo', () => {
+    expect(SRC).toMatch(/scene === 'coach' && \(\s*<OnboardingCoachScene/)
+    expect(sceneAfterReveal()).toBe('coach')
+    expect(sceneAfterCoach()).toBe('appearance')
+  })
+
+  it('names the coach and says it is off, consent-gated and right-edge', () => {
+    expect(html).toContain(COACH_SCENE_TITLE)
+    expect(COACH_SCENE_TITLE).toMatch(/right edge/)
+    expect(COACH_SCENE_LINES.join(' ')).toMatch(/off until you turn it on/)
+    expect(COACH_SCENE_LINES.join(' ')).toMatch(/meeting audio.*consent/)
+    expect(html).toContain('data-testid="coach-edge-preview"')
+    expect(html).not.toMatch(/[—–]/)
+  })
+
+  it('offers one choice with identical button styles, later preselected, and the usual Continue', () => {
+    const buttons = [...html.matchAll(/<button[^>]*>/g)].map((m) => m[0])
+    expect(buttons).toHaveLength(3)
+    const [later, now, next] = buttons
+    const cls = (b: string) => /class="([^"]*)"/.exec(b)?.[1]
+    expect(cls(later)).toBe(cls(now))
+    expect(later).toContain('aria-pressed="true"')
+    expect(now).toContain('aria-pressed="false"')
+    expect(cls(next)).toBe('onboard-cta no-drag focus-ring')
+    expect(html).toMatch(/Turn on later<\/button><button[^>]*>Turn on now<\/button>/)
+  })
+
+  it('has no Skip control', () => {
+    expect(html).not.toMatch(/skip/i)
+  })
+
+  it('keeps the coach off by default and on only for "Turn on now"', () => {
+    expect(coachSettingsPatch('later')).toBeNull()
+    expect(coachSettingsPatch('now')).toEqual({ liveCoach: true })
+  })
+
+  it('keeps the other scenes in their order: the Coach is the only insertion', () => {
+    const walk: OnboardingScene[] = ['reveal']
+    for (const next of [sceneAfterReveal, sceneAfterCoach, sceneAfterAppearance, sceneAfterSetup]) {
+      walk.push(next())
+    }
+    walk.push(sceneAfterPersonalize(true, true), sceneAfterInterview(true), sceneAfterLicense())
+    expect(walk).toEqual(['reveal', 'coach', 'appearance', 'setup', 'personalize', 'interview', 'license', 'ready'])
+    expect(walk.filter((s) => s !== 'coach')).toEqual([
+      'reveal', 'appearance', 'setup', 'personalize', 'interview', 'license', 'ready'
+    ])
+    expect(sceneAfterPersonalize(false, false)).toBe('ready')
+  })
+})
