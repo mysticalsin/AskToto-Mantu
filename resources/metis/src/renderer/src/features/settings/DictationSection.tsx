@@ -18,6 +18,7 @@ import { PermissionRow } from './PermissionsSection'
 import {
   DICTATION_COPY,
   DICTATION_LANGUAGE_CHOICES,
+  accessibilityCardView,
   chordsClash,
   dictationLiveLine,
   dictationShortcutNotice
@@ -72,6 +73,7 @@ export function DictationSection({
   const notice = on ? dictationShortcutNotice(status?.shortcut) : null
   const live = on ? dictationLiveLine(status?.state, status?.message) : null
   const micStatus = permissions?.microphone
+  const accessibility = accessibilityCardView(permissions?.accessibility)
   const needsMic = on && (micStatus === 'denied' || micStatus === 'unknown')
 
   const change = (next: Partial<DictationSettings>): void =>
@@ -176,6 +178,14 @@ export function DictationSection({
           managedChip={managed}
         />
         <ToggleRow
+          label={DICTATION_COPY.soundsLabel}
+          desc={DICTATION_COPY.soundsDesc}
+          on={dictation.sounds !== false}
+          onChange={(v) => void patch({ voiceActions: { ...voice, dictation: { ...dictation, sounds: v } } })}
+          disabled={settings.managedKeys.includes('voiceActions') || !on}
+          managedChip={managed}
+        />
+        <ToggleRow
           label={DICTATION_COPY.rememberLabel}
           desc={DICTATION_COPY.rememberDesc}
           on={dictation.rememberText === true}
@@ -243,14 +253,16 @@ export function DictationSection({
         <div className="cl-card mt-2 flex items-start gap-2 px-2.5 py-2" data-dictation-accessibility>
           <div className="flex-1">
             <div className="text-[13px] font-medium text-[color:var(--cl-foreground)]">Accessibility</div>
-            <div className={HINT}>{DICTATION_COPY.accessibilityWhy}</div>
-            <button
-              type="button"
-              onClick={() => void window.toto.openPermissionHelper('accessibility').catch(() => null)}
-              className="no-drag cl-focus mt-0.5 text-[11px] font-medium text-[color:var(--cl-primary)] hover:underline"
-            >
-              {DICTATION_COPY.accessibilityButton}
-            </button>
+            <div className={HINT}>{accessibility.text}</div>
+            {!accessibility.allowed && (
+              <button
+                type="button"
+                onClick={() => void window.toto.openPermissionHelper('accessibility').catch(() => null)}
+                className="no-drag cl-focus mt-0.5 text-[11px] font-medium text-[color:var(--cl-primary)] hover:underline"
+              >
+                {DICTATION_COPY.accessibilityButton}
+              </button>
+            )}
           </div>
         </div>
       )}

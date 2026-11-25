@@ -73,6 +73,11 @@ export const DictationSettingsSchema = z.object({
    * and never implied by turning dictation on: dictation ships ON, text at rest is the person's own opt-in.
    */
   rememberText: z.boolean().default(false),
+  /**
+   * A short sound when listening starts and stops and when a dictation could not finish. On by default; the interface
+   * sounds master switch silences it too.
+   */
+  sounds: z.boolean().default(true),
   /** `auto` detects per utterance; a language tag (`en`, `fr`, `zh-TW`, ...) pins it and wins over detection (G25). */
   language: z.string().regex(DICTATION_LANGUAGE_PATTERN).default(DICTATION_LANGUAGE_AUTO),
   /** See DICTATION_INSERT_MODES. */
@@ -86,6 +91,7 @@ export const DEFAULT_DICTATION_SETTINGS: DictationSettings = {
   handsFreeLatch: true,
   toggleMode: false,
   keepMicWarm: false,
+  sounds: true,
   rememberText: false,
   language: DICTATION_LANGUAGE_AUTO,
   insertMode: 'auto'
@@ -134,6 +140,14 @@ export function resolveDictationToggle(stored: Pick<DictationSettings, 'toggleMo
 /** Whether the microphone stays warm between dictations. */
 export function resolveDictationKeepWarm(stored: Pick<DictationSettings, 'keepMicWarm'> | undefined): boolean {
   return stored?.keepMicWarm ?? DEFAULT_DICTATION_SETTINGS.keepMicWarm
+}
+
+/** Whether the indicator plays its start, stop and error sounds. `uiSounds` is the app-wide interface sounds switch. */
+export function resolveDictationSounds(
+  stored: Pick<DictationSettings, 'sounds'> | undefined,
+  uiSounds: boolean | undefined
+): boolean {
+  return (stored?.sounds ?? DEFAULT_DICTATION_SETTINGS.sounds) && uiSounds !== false
 }
 
 /** Whether dictated text may be kept at rest (the dictation memory). An explicit opt-in only; unset means no. */

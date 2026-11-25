@@ -3,6 +3,7 @@ import {
   DEFAULT_DICTATION_SETTINGS,
   DictationSettingsSchema,
   resolveDictationKeepWarm,
+  resolveDictationSounds,
   resolveDictationToggle
 } from './dictation-options'
 
@@ -24,5 +25,14 @@ describe('standalone dictation options', () => {
     const parsed = DictationSettingsSchema.parse({ toggleMode: true, keepMicWarm: true })
     expect(resolveDictationToggle(parsed)).toBe(true)
     expect(resolveDictationKeepWarm(parsed)).toBe(true)
+  })
+
+  it('start, stop and error sounds are on by default, and the interface sounds master switch silences them', () => {
+    expect(DEFAULT_DICTATION_SETTINGS.sounds).toBe(true)
+    expect(DictationSettingsSchema.parse({ enabled: true }).sounds).toBe(true)
+    expect(resolveDictationSounds(undefined, undefined)).toBe(true)
+    expect(resolveDictationSounds({ sounds: false }, undefined)).toBe(false)
+    expect(resolveDictationSounds({ sounds: true }, false)).toBe(false)
+    expect(resolveDictationSounds({ sounds: true }, true)).toBe(true)
   })
 })

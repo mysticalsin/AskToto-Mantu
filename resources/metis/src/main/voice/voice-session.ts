@@ -264,8 +264,11 @@ export class VoiceSession {
     const turn = this.#turn
     if (!turn || turn.id !== report.turnId) return
     if (report.phase === 'capturing') {
+      const first = !turn.capturing
       turn.capturing = true
       this.#clearWatchdog()
+      // The pill and its sound were waiting for this: the microphone is live.
+      if (first && this.#state === 'listening') this.#publish()
       return
     }
     if (report.phase === 'device_changed') {
@@ -503,7 +506,8 @@ export class VoiceSession {
       reason: this.#reason,
       message: this.#reason ? voiceReasonCopy(this.#reason) : null,
       enabled: this.#enabled,
-      shortcut: this.#shortcut()
+      shortcut: this.#shortcut(),
+      ...(this.#state === 'listening' && this.#turn ? { capturing: this.#turn.capturing } : {})
     }
   }
 
@@ -515,7 +519,8 @@ export class VoiceSession {
       prev.turnId === next.turnId &&
       prev.reason === next.reason &&
       prev.enabled === next.enabled &&
-      prev.shortcut === next.shortcut
+      prev.shortcut === next.shortcut &&
+      prev.capturing === next.capturing
     if (same && this.#revision > 0) return
     this.#revision = next.revision
     this.#snapshot = next

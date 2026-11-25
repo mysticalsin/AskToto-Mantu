@@ -16,6 +16,7 @@ import {
   resolveDictationChordMask,
   resolveDictationEnabled,
   resolveDictationKeepWarm,
+  resolveDictationSounds,
   resolveDictationLatch,
   resolveDictationToggle
 } from '@shared/dictation-options'
@@ -51,7 +52,7 @@ export interface DictationRuntimeDeps {
   /** The QA-identity build: dictation is ON by default there and OFF (Preview) in release builds. */
   qaIdentity: boolean
   /** The stored settings; `voiceActions.dictation` has the managed policy already overlaid by the store. */
-  getSettings(): { voiceActions?: VoiceActionsSettings }
+  getSettings(): { voiceActions?: VoiceActionsSettings; uiSounds?: boolean }
   requireAuth(): boolean
   authority: Pick<InputSessionAuthority, 'activeLease' | 'hasMeetingReservation' | 'hardStop'>
   /** Mints and revokes the `hardware-dictation` activation from main's own window frame (never a renderer value). */
@@ -85,6 +86,11 @@ export interface DictationRuntimeDeps {
    * The raw recognizer text is always kept beside the repaired one.
    */
   refine?(text: string): string
+  /**
+   * Where words go that could not be typed (see DictationSessionDeps.rescue). The person's insert choice decides whether
+   * it is used at all: `type` promises the system's shared copy buffer is never touched.
+   */
+  rescue?: { copy(text: string): boolean }
   /** A dictation turn begins before capture opens, so playback can stop at the boundary. */
   onBegin?(): void
   /**
@@ -246,6 +252,7 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
             })
           : UNSUPPORTED_DICTATION_PORTS),
     memory: memorySink,
+    rescue: deps.rescue ? { copy: (text) => resolveDictationAllowPaste(dictation()) && deps.rescue?.copy(text) === true } : undefined,
     onSnapshot: (snapshot) => {
       const status = toDictationStatus(snapshot)
       send(DICTATION_STATUS_IPC.state, status)
@@ -284,7 +291,8 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
   const configureCapture = (): void =>
     capture?.configure({
       enabled: effectiveEnabled(),
-      warmMs: resolveDictationKeepWarm(dictation()) && effectiveEnabled() ? HUD_WARM_MS : 0
+      warmMs: resolveDictationKeepWarm(dictation()) && effectiveEnabled() ? HUD_WARM_MS : 0,
+      cues: resolveDictationSounds(dictation(), deps.getSettings().uiSounds)
     })
   return {
     start() {

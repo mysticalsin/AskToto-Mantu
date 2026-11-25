@@ -11,11 +11,12 @@ import { globalShortcut, systemPreferences } from 'electron'
 import { startForegroundWatcher, type ForegroundWatcher } from '../../foreground-watcher'
 import { devEnv } from '../../dev-env'
 import { mainLog } from '../../logger'
-import { parakeetTranscribe } from '../../parakeet'
+import { ensureParakeetModel, parakeetModelReady, parakeetTranscribe } from '../../parakeet'
 import { displayTarget } from '../../display-target-runtime'
 import { createDictationHudWindow } from '../../windows/dictation-hud-window'
 import type { DictationCaptureHost } from '../dictation'
 import { createDictationCaptureHost, type EscapeKeyPort, type FocusPort } from './capture-host'
+import { createModelWarmer } from './model-warmer'
 
 async function micAccess(platform: NodeJS.Platform): Promise<'granted' | 'denied'> {
   try {
@@ -74,6 +75,13 @@ export function createStandaloneDictationCapture(
     }
   }
 
+  // The recognizer loads its model on first use; the key going down starts that load (never a download).
+  const recognizer = createModelWarmer({
+    ready: parakeetModelReady,
+    warmup: () => ensureParakeetModel(),
+    now: Date.now
+  })
+
   // The permission handler asks the host, which exists only after the window; bind it late.
   let host: DictationCaptureHost | null = null
   const devServer = devEnv('ELECTRON_RENDERER_URL')
@@ -100,6 +108,7 @@ export function createStandaloneDictationCapture(
       }
     },
     transcribe: parakeetTranscribe,
+    warm: () => recognizer.warm(),
     micAccess: () => micAccess(platform),
     micGranted: () => {
       try {

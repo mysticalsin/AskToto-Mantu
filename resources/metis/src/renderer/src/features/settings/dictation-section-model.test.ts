@@ -4,6 +4,7 @@ import {
   DICTATION_COPY,
   DICTATION_LANGUAGE_CHOICES,
   chordsClash,
+  accessibilityCardView,
   dictationLiveLine,
   dictationShortcutNotice
 } from './dictation-section-model'
@@ -56,5 +57,23 @@ describe('dictation language choices', () => {
   it('every choice is a value the setting accepts, and Auto comes first', () => {
     expect(DICTATION_LANGUAGE_CHOICES[0]).toEqual({ value: 'auto', label: 'Auto' })
     for (const choice of DICTATION_LANGUAGE_CHOICES) expect(choice.value).toMatch(DICTATION_LANGUAGE_PATTERN)
+  })
+})
+
+describe('dictation Accessibility card', () => {
+  it('says it is on when Accessibility is granted, and offers no button', () => {
+    expect(accessibilityCardView('granted')).toEqual({ allowed: true, text: DICTATION_COPY.accessibilityOn })
+  })
+
+  it('asks for it, with the button, when it is off or not known yet', () => {
+    for (const status of ['denied', 'unknown', undefined] as const) {
+      expect(accessibilityCardView(status), String(status)).toEqual({ allowed: false, text: DICTATION_COPY.accessibilityWhy })
+    }
+  })
+
+  it('both sentences stay single sentences without dashes', () => {
+    for (const text of [DICTATION_COPY.accessibilityOn, DICTATION_COPY.accessibilityWhy]) {
+      expect(text).not.toMatch(/[\u2013\u2014]/)
+    }
   })
 })

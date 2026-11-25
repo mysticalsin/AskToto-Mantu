@@ -470,15 +470,19 @@ describe('standalone dictation: the indicator', () => {
   it('tells the capture host whether dictation is on, and whether to keep the microphone warm', () => {
     const off = setupStandalone({ stored: { dictation: { ...DEFAULT_VOICE_ACTIONS_SETTINGS.dictation, enabled: false } } })
     off.runtime.start()
-    expect(off.capture.configured.at(-1)).toEqual({ enabled: false, warmMs: 0 })
+    expect(off.capture.configured.at(-1)).toEqual({ enabled: false, warmMs: 0, cues: true })
 
     const warm = setupStandalone({ stored: { dictation: { ...DEFAULT_VOICE_ACTIONS_SETTINGS.dictation, keepMicWarm: true } } })
     warm.runtime.start()
-    expect(warm.capture.configured.at(-1)).toEqual({ enabled: true, warmMs: 8_000 })
+    expect(warm.capture.configured.at(-1)).toEqual({ enabled: true, warmMs: 8_000, cues: true })
 
     const cold = setupStandalone()
     cold.runtime.start()
-    expect(cold.capture.configured.at(-1)).toEqual({ enabled: true, warmMs: 0 })
+    expect(cold.capture.configured.at(-1)).toEqual({ enabled: true, warmMs: 0, cues: true })
+
+    const quiet = setupStandalone({ stored: { dictation: { ...DEFAULT_VOICE_ACTIONS_SETTINGS.dictation, sounds: false } } })
+    quiet.runtime.start()
+    expect(quiet.capture.configured.at(-1)).toEqual({ enabled: true, warmMs: 0, cues: false })
   })
 
   it('disposes the capture host with the runtime', () => {
