@@ -19,7 +19,8 @@ export function rendererInputs(rendererRoot: string, env: Record<string, string 
     // G51: the Home window.
     home: resolve(rendererRoot, 'home.html'),
     // G97: the connector confirm window (the only place a connector write is confirmed).
-    'confirm-window': resolve(rendererRoot, 'confirm-window.html')
+    'confirm-window': resolve(rendererRoot, 'confirm-window.html'),
+    coach: resolve(rendererRoot, 'coach.html')
   }
   if (env.METIS_DESIGN_CAPTURE === '1') {
     inputs[DESIGN_CAPTURE_ENTRY] = resolve(rendererRoot, `${DESIGN_CAPTURE_ENTRY}.html`)

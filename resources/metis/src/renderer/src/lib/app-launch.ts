@@ -8,7 +8,7 @@ export function initialViewFromLaunch(): RendererView {
 }
 
 /** The Settings tabs the overlay can open on directly. Speech keeps the id `audio`. */
-export type OpenTab = 'personalize' | 'calendar' | 'ai' | 'audio' | 'profile'
+export type OpenTab = 'personalize' | 'meetings' | 'ai' | 'audio' | 'profile'
 
 export function initialSettingsTabFromLaunch(): 'ai' | undefined {
   if (typeof location === 'undefined') return undefined

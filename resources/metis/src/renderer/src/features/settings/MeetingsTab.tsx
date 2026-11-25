@@ -8,6 +8,7 @@ import { unreportedPatch } from '../../lib/report-settings-patch'
 import { ManagedChip } from '../../ui/ManagedChip'
 import { Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
+import { CalendarTab } from './CalendarTab'
 import { DangerZoneSection } from './DangerZoneSection'
 import { DataRightsSection } from './DataRightsSection'
 import { loginItemView, useSettingsOsState } from './os-state'
@@ -30,13 +31,19 @@ export function teamFolderAddError(result: PublicSettings | TeamFolderRefusal): 
 export const FOLDER_CHANGED_NOTE =
   'Meetings already in the previous folder stay there. Métis now saves, lists and cleans up only this folder.'
 
-/** Settings → Meetings: where meetings are saved, team transcript folders, encryption, login item, retention. */
+/**
+ * Settings → Meetings: the calendar connection and alerts first, then where meetings are saved, team transcript
+ * folders, encryption, login item, retention.
+ */
 export function MeetingsTab({
   settings,
-  patch
+  patch,
+  onSignOut
 }: {
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => Promise<PublicSettings>
+  /** Passed to the calendar cards: the app's full log-out, so a live meeting is flushed first. */
+  onSignOut?: () => void | Promise<void>
 }): JSX.Element {
   // openMeetingsFolder resolves a non-empty string on failure (e.g. the folder was deleted/unmounted) —
   // surface it instead of silently discarding it (was `void window.toto.openMeetingsFolder()`).
@@ -57,6 +64,7 @@ export function MeetingsTab({
   const loginItem = loginItemView(settings.launchAtLogin, settings.loginItemOpenAtLogin, osState?.loginItem)
   return (
     <>
+      <CalendarTab settings={settings} patch={patch} onSignOut={onSignOut} />
       <Section
         title="Meetings & transcripts"
         desc="Meetings are saved here as notes your Dust agents can read."

@@ -21,7 +21,6 @@ import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { ConfirmSheet } from ${modulePath('ui/ConfirmSheet.tsx')}
 import { NavigationGuardService } from ${modulePath('lib/navigation-guard.ts')}
-import { CalendarTab } from ${modulePath('features/settings/CalendarTab.tsx')}
 import { DangerZoneSection } from ${modulePath('features/settings/DangerZoneSection.tsx')}
 import { MeetingsTab } from ${modulePath('features/settings/MeetingsTab.tsx')}
 import { CustomEndpointField } from ${modulePath('features/settings/CustomEndpointField.tsx')}
@@ -85,8 +84,7 @@ function Host() {
   const [request, setRequest] = useState(guard.current())
   useEffect(() => guard.subscribe(() => setRequest(guard.current())), [])
   let section = null
-  if (config.section === 'calendar') section = createElement(CalendarTab, { settings, patch })
-  if (config.section === 'calendar-logout') section = createElement(CalendarTab, { settings, patch, onSignOut: appLogout })
+  if (config.section === 'meetings-logout') section = createElement(MeetingsTab, { settings, patch, onSignOut: appLogout })
   if (config.section === 'shortcuts') section = createElement(Shortcuts, { settings, patch })
   if (config.section === 'operator') section = createElement(OperatorUrlField, { value: settings.operatorUrl, disabled: false, patch })
   if (config.section === 'root') section = createElement(Settings, {
@@ -223,7 +221,7 @@ describe('Settings HIG behaviour (C25)', () => {
   const inspect = (): Promise<Inspect> => page.evaluate(() => window.__hig.inspect())
 
   it('Outlook Sign out asks first: Escape cancels without signing out, Sign Out signs out', async () => {
-    await mount({ section: 'calendar', settings: SETTINGS })
+    await mount({ section: 'meetings', settings: SETTINGS })
     const signOut = page.getByRole('button', { name: 'Sign out', exact: true })
     await signOut.click()
     const sheet = page.getByRole('alertdialog', { name: 'Sign out of your Microsoft account?' })
@@ -381,7 +379,7 @@ describe('Settings HIG behaviour (C25)', () => {
 
   it('Meeting alerts reflect an OS that cannot show notifications', async () => {
     await mount({
-      section: 'calendar',
+      section: 'meetings',
       settings: SETTINGS,
       osState: {
         loginItem: { supported: true, enabled: false, requiresApproval: false },
@@ -541,8 +539,18 @@ describe('Settings HIG behaviour (C25)', () => {
     expect((await inspect()).patches).toEqual([])
   })
 
+  it('Meetings tab shows every former calendar control', async () => {
+    await mount({ section: 'meetings', settings: SETTINGS })
+    await page.getByText('Meetings & transcripts', { exact: true }).waitFor()
+    for (const title of ['Microsoft / Outlook', "Today's agenda"]) {
+      expect(await page.getByText(title, { exact: true }).count(), title).toBe(1)
+    }
+    await expect.poll(() => page.getByRole('button', { name: 'Sign out', exact: true }).count()).toBe(1)
+    expect(await page.getByRole('switch', { name: 'Meeting alerts' }).count()).toBe(1)
+  })
+
   it('Calendar Sign out routes through the app logout, not the bare IPC (Q10, D7-2)', async () => {
-    await mount({ section: 'calendar-logout', settings: SETTINGS })
+    await mount({ section: 'meetings-logout', settings: SETTINGS })
     await page.getByRole('button', { name: 'Sign out', exact: true }).click()
     const sheet = page.getByRole('alertdialog', { name: 'Sign out of your Microsoft account?' })
     await sheet.waitFor()
@@ -554,7 +562,7 @@ describe('Settings HIG behaviour (C25)', () => {
 
   it('a failed Save IDs ends its busy state and says why instead of sticking (Q10, D6-7)', async () => {
     await mount({
-      section: 'calendar',
+      section: 'meetings',
       settings: SETTINGS,
       rejectPatch: true,
       authStatus: { configured: false, signedIn: false, email: '', domain: '' }

@@ -24,7 +24,8 @@ const policy = (proactiveSuggestion: QuietPolicy['proactiveSuggestion']): QuietP
   sound: 'allow',
   spokenReply: 'allow',
   proactiveSuggestion,
-  autoAnswerCard: 'allow'
+  autoAnswerCard: 'allow',
+  coachCue: 'allow'
 })
 const handlers = {
   onPrev: vi.fn(),

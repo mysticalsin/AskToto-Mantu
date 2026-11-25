@@ -506,18 +506,17 @@ describe('Dust instant validate proves a live connection', () => {
   })
 })
 
-describe('Settings placement-aware overlay controls', () => {
-  it('places position first and resolves Bar rest from the normalized placement', () => {
+describe('Settings overlay controls', () => {
+  it('offers no position picker (the right edge is the Coach) and resolves Bar rest from the migrated placement', () => {
     expect(source).toMatch(/overlayShowsBarRestPicker/)
     expect(source).toMatch(
       /resolveOverlayPresentation\(\{\s*layout: settings\.overlayLayout,\s*placement: settings\.overlayPlacement\s*\}\)\.layout/
     )
-    expect(source).toMatch(/persistOverlayPlacement\(id, settings\.overlayLayout, patch\)/)
+    expect(source).not.toMatch(/OverlayPlacementPicker|persistOverlayPlacement/)
     expect(source).toMatch(/OverlayOrbPicker/)
     expect(source).toMatch(/overlayOrbStyle: id/)
     expect(source).not.toMatch(/Applies when Overlay chrome is Bar/)
     const appearance = source.slice(source.indexOf('title="Appearance"'), source.indexOf('title="Language"'))
-    expect(appearance.indexOf('<OverlayPlacementPicker')).toBeLessThan(appearance.indexOf('<OverlayChromePicker'))
     expect(appearance).toMatch(/overlayShowsBarRestPicker\(\s*resolveOverlayPresentation/)
     const barRestStart = appearance.search(/overlayShowsBarRestPicker\(\s*resolveOverlayPresentation/)
     const orbStart = appearance.indexOf('<OverlayOrbPicker', barRestStart)

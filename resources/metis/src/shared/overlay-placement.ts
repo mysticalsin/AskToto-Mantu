@@ -14,6 +14,14 @@ export function parseOverlayPlacement(value: unknown): OverlayPlacement {
   return value === 'right-edge' ? 'right-edge' : 'top-center'
 }
 
+/** The one placement the chat uses. Settings offers no other; the right edge is kept for the Coach. */
+export const CHAT_PLACEMENT = 'top-center' satisfies OverlayPlacement
+
+/** A saved right edge reads back as top center. Anything else needs no change. */
+export function migrateOverlayPlacement(raw: Record<string, unknown>): 'top-center' | undefined {
+  return raw.overlayPlacement === 'right-edge' ? CHAT_PLACEMENT : undefined
+}
+
 /**
  * Local-only key for one Electron display. It is intentionally an opaque OS
  * display id rather than hardware metadata, so normalized placement state

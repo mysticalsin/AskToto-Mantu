@@ -59,7 +59,8 @@ function readModel(over: Partial<HomeReadModelDeps> = {}): HomeReadModelDeps {
       sound: 'allow',
       spokenReply: 'allow',
       proactiveSuggestion: 'allow',
-      autoAnswerCard: 'allow'
+      autoAnswerCard: 'allow',
+      coachCue: 'allow'
     }),
     listening: () => false,
     ...over
@@ -116,7 +117,8 @@ describe('Home read model (G51)', () => {
           sound: 'drop',
           spokenReply: 'drop',
           proactiveSuggestion: 'defer',
-          autoAnswerCard: 'defer'
+          autoAnswerCard: 'defer',
+          coachCue: 'defer'
         })
       }),
       []
