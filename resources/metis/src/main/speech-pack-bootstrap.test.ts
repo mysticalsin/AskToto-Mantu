@@ -83,6 +83,7 @@ vi.mock('./logger', () => ({ mainLog: { warn: vi.fn(), info: vi.fn() } }))
 afterEach(() => {
   vi.useRealTimers()
   vi.clearAllMocks()
+  mocks.service.hasEngine.mockReturnValue(false)
 })
 
 const options = () => ({
@@ -334,6 +335,7 @@ describe('speech-pack desktop lifecycle', () => {
 
   it('refreshes current policy, selection and capture without starting a transfer', async () => {
     vi.useFakeTimers()
+    mocks.service.hasEngine.mockReturnValue(true) // the poll only runs while an engine exists
     const active = vi.fn().mockReturnValue(false)
     const desktop = startSpeechPackDesktop({ ...options(), captureActive: active })
     expect(mocks.service.captureActivityChanged).toHaveBeenLastCalledWith(false)
@@ -413,6 +415,7 @@ describe('speech-pack desktop lifecycle', () => {
     it('polls the backup with the authority refresh and hands it the service', async () => {
       vi.useFakeTimers()
       const backup = fakeBackup()
+      backup.status.mockReturnValue({ state: 'waiting' } as never) // a waiting backup keeps the poll running
       const factory = vi.fn(() => backup as never)
       const desktop = startSpeechPackDesktop({ ...options(), autoBackup: factory })
       expect(factory).toHaveBeenCalledExactlyOnceWith(mocks.service)
