@@ -32,6 +32,12 @@ if (bridge && host) {
   })
   bridge.onCommand((command) => {
     switch (command.type) {
+      case 'arm':
+        capture.arm()
+        return
+      case 'disarm':
+        capture.disarm()
+        return
       case 'open':
         history.length = 0
         draw()

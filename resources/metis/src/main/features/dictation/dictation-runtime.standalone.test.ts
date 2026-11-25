@@ -88,6 +88,8 @@ interface FakeCapture extends DictationCaptureHost {
   shown: string[]
   configured: Array<{ enabled: boolean; warmMs: number }>
   state: { busy: boolean; canShow: boolean }
+  arms: number
+  disarms: number
 }
 
 function fakeCapture(): FakeCapture {
@@ -99,6 +101,14 @@ function fakeCapture(): FakeCapture {
     shown: [] as string[],
     configured: [] as Array<{ enabled: boolean; warmMs: number }>,
     state,
+    arms: 0,
+    disarms: 0,
+    arm() {
+      cap.arms += 1
+    },
+    disarm() {
+      cap.disarms += 1
+    },
     attach(sink: DictationCaptureSink) {
       cap.sink = sink
     },
@@ -504,5 +514,61 @@ describe('standalone dictation: hold and toggle', () => {
   it('toggle mode is off by default', () => {
     expect(DEFAULT_VOICE_ACTIONS_SETTINGS.dictation.toggleMode).toBe(false)
     expect(DEFAULT_VOICE_ACTIONS_SETTINGS.dictation.keepMicWarm).toBe(false)
+  })
+})
+
+describe('standalone dictation: early arm of the microphone on key-down', () => {
+  const pending = (h: ReturnType<typeof setupStandalone>, phase: 'start' | 'cancel'): void =>
+    wiringCalls[0]?.onPending?.(phase)
+
+  it('a key-down that may become a hold arms the capture host, and a short press disarms it', () => {
+    const h = setupStandalone()
+    h.runtime.start()
+    pending(h, 'start')
+    expect(h.capture.arms).toBe(1)
+    pending(h, 'cancel')
+    expect(h.capture.disarms).toBe(1)
+  })
+
+  it('arms nothing while dictation is off, busy, under another input session or already listening', async () => {
+    const off = setupStandalone({ stored: { dictation: { ...DEFAULT_VOICE_ACTIONS_SETTINGS.dictation, enabled: false } } })
+    off.runtime.start()
+    pending(off, 'start')
+    expect(off.capture.arms).toBe(0)
+
+    const busy = setupStandalone()
+    busy.runtime.start()
+    busy.state.voiceBusy = true
+    pending(busy, 'start')
+    expect(busy.capture.arms).toBe(0)
+
+    const listening = setupStandalone()
+    listening.runtime.start()
+    listening.fire(armed)
+    await flush()
+    pending(listening, 'start')
+    expect(listening.capture.arms).toBe(0)
+
+    const held = setupStandalone()
+    held.runtime.start()
+    held.state.lease = { sessionId: 'x' } as InputSessionLease
+    pending(held, 'start')
+    expect(held.capture.arms).toBe(0)
+  })
+
+  it('a hold that follows the arm still opens exactly one turn', async () => {
+    const h = setupStandalone()
+    h.runtime.start()
+    pending(h, 'start')
+    h.fire(armed)
+    await flush()
+    expect(h.capture.begins).toEqual([{ turnId: 'turn-a', maxMs: 15_000 }])
+    expect(h.capture.disarms).toBe(0)
+  })
+
+  it('without a capture host (the renderer captures) the key-down signal is ignored', () => {
+    const h = setupStandalone({ capture: undefined })
+    h.runtime.start()
+    expect(() => pending(h, 'start')).not.toThrow()
   })
 })

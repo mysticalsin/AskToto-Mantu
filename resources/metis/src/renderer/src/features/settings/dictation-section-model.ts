@@ -27,6 +27,9 @@ export const DICTATION_COPY = {
   keepWarmLabel: 'Keep the microphone ready for a few seconds',
   keepWarmDesc:
     'Starts the next dictation without losing your first word. The microphone stays open for a few seconds after each one, and your computer shows its microphone indicator meanwhile. Off by default.',
+  rememberLabel: 'Remember what I dictate on this computer',
+  rememberDesc:
+    'Keeps recovery drafts and learns the corrections you make, so dictation gets your words right. Stored encrypted on this computer. Off by default.',
   insertLabel: 'When a field will not take typing',
   insertAuto: 'Paste, then put my clipboard back',
   insertType: 'Keep my words, do not paste',

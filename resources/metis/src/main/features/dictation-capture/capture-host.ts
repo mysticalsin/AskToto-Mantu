@@ -16,6 +16,7 @@
  */
 import type { DictationStatus } from '@shared/dictation-status'
 import {
+  HUD_ARM_MS,
   HUD_FRAME_MAX_SAMPLES,
   HUD_MAX_TURN_MS,
   HUD_OPEN_DEADLINE_MS,
@@ -66,6 +67,8 @@ export interface DictationCaptureHostDeps {
   transcribe(samples: Float32Array): Promise<string>
   /** Whether the system lets Métis use the microphone. May ask the person once. Never throws into the host. */
   micAccess(): Promise<'granted' | 'denied'>
+  /** Whether the microphone is already allowed, answered without asking. An early arm needs it; absent means never arm. */
+  micGranted?(): boolean
   escape: EscapeKeyPort
   focus: FocusPort
   now(): number
@@ -112,6 +115,13 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
   let warmMs = 0
   let escapeHeld = false
   let disposed = false
+  let armTimer: ReturnType<typeof setTimeout> | null = null
+  const dropArm = (): boolean => {
+    if (armTimer === null) return false
+    clearTimeout(armTimer)
+    armTimer = null
+    return true
+  }
 
   const clearTimers = (t: Turn): void => {
     if (t.openTimer) clearTimeout(t.openTimer)
@@ -206,8 +216,25 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
       sink = next
     },
 
+    arm() {
+      if (disposed || turn || armTimer !== null || !deps.hud.ready() || deps.micGranted?.() !== true) return
+      armTimer = setTimeout(() => {
+        armTimer = null
+        deps.hud.send({ type: 'disarm' })
+      }, HUD_ARM_MS)
+      deps.hud.send({ type: 'arm' })
+    },
+
+    disarm() {
+      if (dropArm()) deps.hud.send({ type: 'disarm' })
+    },
+
+    armed: () => armTimer !== null,
+
     begin({ turnId, maxMs }) {
       if (disposed || turn) return
+      // The turn's own `open` takes the early arm over: nothing is left to disarm.
+      dropArm()
       const cap = Math.min(HUD_MAX_TURN_MS, Math.max(1, Math.floor(maxMs)))
       const t: Turn = {
         id: turnId,
@@ -296,6 +323,7 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
     dispose() {
       if (disposed) return
       disposed = true
+      dropArm()
       if (turn) finish(turn)
       releaseEscape()
       stopListening()

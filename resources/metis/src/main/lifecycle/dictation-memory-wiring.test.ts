@@ -8,6 +8,7 @@ import { makeTempRoot, syntheticKeys } from '../features/dictation/__fixtures__/
 import type { AuthorizeSender } from '../ipc/sender-auth'
 import { readModuleSource } from '../../test-helpers/module-source'
 import { DEFAULT_SETTINGS } from '@shared/ipc'
+import { resolveDictationEnabled } from '@shared/dictation-options'
 import { DEFAULT_VOICE_ACTIONS_SETTINGS } from '@shared/voice-actions-settings'
 import { configureMemoryPartitions, resetMemoryAccessForTests } from '../memory-partition/memory-access'
 import type { MemoryAccess, MemoryPartitions } from '../memory-partition/memory-partitions'
@@ -21,7 +22,7 @@ const observe = (patch: Record<string, unknown> = {}, readable = true): Settings
     ...DEFAULT_SETTINGS,
     voiceActions: {
       ...DEFAULT_VOICE_ACTIONS_SETTINGS,
-      dictation: { ...DEFAULT_VOICE_ACTIONS_SETTINGS.dictation, enabled: true }
+      dictation: { ...DEFAULT_VOICE_ACTIONS_SETTINGS.dictation, enabled: true, rememberText: true }
     },
     ...patch
   } as never,
@@ -100,15 +101,34 @@ describe('dictationMemoryAllowed (G26)', () => {
     ).toBe(true)
   })
 
-  it('follows the build default when the person has not chosen: on in the QA identity and in release', () => {
+  it('dictation follows the build default, but text at rest is a separate opt-in that is off until the person turns it on', () => {
     const unset = observe({
       voiceActions: {
         ...DEFAULT_VOICE_ACTIONS_SETTINGS,
-        dictation: { ...DEFAULT_VOICE_ACTIONS_SETTINGS.dictation, enabled: null }
+        dictation: { ...DEFAULT_VOICE_ACTIONS_SETTINGS.dictation, enabled: null, rememberText: false }
       }
     })
-    expect(dictationMemoryAllowed(unset, true, true)).toBe(true)
-    expect(dictationMemoryAllowed(unset, true, false)).toBe(true)
+    // dictation itself is on by default (QA and release), yet nothing is recorded or learned
+    expect(resolveDictationEnabled(unset.settings.voiceActions?.dictation, { qaIdentity: false })).toBe(true)
+    expect(dictationMemoryAllowed(unset, true, true)).toBe(false)
+    expect(dictationMemoryAllowed(unset, true, false)).toBe(false)
+    // turning dictation on explicitly is still not consent to keep its text
+    const dictationOnly = observe({
+      voiceActions: {
+        ...DEFAULT_VOICE_ACTIONS_SETTINGS,
+        dictation: { ...DEFAULT_VOICE_ACTIONS_SETTINGS.dictation, enabled: true, rememberText: false }
+      }
+    })
+    expect(dictationMemoryAllowed(dictationOnly, true, false)).toBe(false)
+    expect(dictationMemoryAllowed(dictationOnly, true, true)).toBe(false)
+    const optedIn = observe({
+      voiceActions: {
+        ...DEFAULT_VOICE_ACTIONS_SETTINGS,
+        dictation: { ...DEFAULT_VOICE_ACTIONS_SETTINGS.dictation, enabled: null, rememberText: true }
+      }
+    })
+    expect(dictationMemoryAllowed(optedIn, true, false)).toBe(true)
+    expect(DEFAULT_VOICE_ACTIONS_SETTINGS.dictation.rememberText).toBe(false)
     const chosenOff = observe({
       voiceActions: {
         ...DEFAULT_VOICE_ACTIONS_SETTINGS,

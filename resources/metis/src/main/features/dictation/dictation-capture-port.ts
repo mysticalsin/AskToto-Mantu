@@ -40,6 +40,16 @@ export interface DictationCaptureHost {
   attach(sink: DictationCaptureSink): void
   /** Open the microphone for a turn. Fire and forget: the outcome arrives through the sink. */
   begin(turn: { readonly turnId: string; readonly maxMs: number }): void
+  /**
+   * Early arm: the dictation key just went down and may become a hold. Start opening the microphone so the hold's
+   * confirmation delay is not added to the microphone's own. Optional: a host without it simply opens at `begin`.
+   * Never prompts, never opens without an existing permission, and expires on its own if no turn follows.
+   */
+  arm?(): void
+  /** The press ended without a hold: undo `arm`. Silent if there is nothing armed (a turn took it over). */
+  disarm?(): void
+  /** An arm is waiting for its turn (the HUD may open the microphone for it, though no turn exists yet). */
+  armed?(): boolean
   /** Seal the turn and recognize it, or (cancelled) drop the audio without recognizing anything. */
   end(turn: { readonly turnId: string; readonly cancelled: boolean }): void
   /** A turn holds the host (opening, listening or recognizing). */

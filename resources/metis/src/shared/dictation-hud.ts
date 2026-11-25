@@ -30,6 +30,12 @@ export const HUD_FRAME_MAX_SAMPLES = 4_096
 export const HUD_PRE_ROLL_MS = 450
 /** A warm microphone is released after this long without a dictation (only when the person opted in). */
 export const HUD_WARM_MS = 8_000
+/**
+ * How long an early arm (the microphone opened on key-down, before the hold is confirmed) may wait for its turn. A hold
+ * confirms after a quarter second, so this only ever runs out when the turn was refused or its command was lost; the
+ * microphone then closes by itself. Both main and the HUD enforce it.
+ */
+export const HUD_ARM_MS = 2_000
 /** A dictation never captures more than this (matches the voice turn cap). */
 export const HUD_MAX_TURN_MS = 15_000
 /** The HUD's own deadline for the microphone to open, after which main fails the turn. */
@@ -45,6 +51,10 @@ export interface DictationHudView {
 }
 
 export type DictationHudCommand =
+  /** Start opening the microphone now (the dictation key went down); a later `open` finds it live. No turn yet. */
+  | { readonly type: 'arm' }
+  /** The key came up before it became a hold: close what `arm` opened (unless the warm hold keeps it). */
+  | { readonly type: 'disarm' }
   | { readonly type: 'open'; readonly turnId: string; readonly maxMs: number; readonly warmMs: number }
   | { readonly type: 'seal'; readonly turnId: string }
   | { readonly type: 'cancel'; readonly turnId: string }

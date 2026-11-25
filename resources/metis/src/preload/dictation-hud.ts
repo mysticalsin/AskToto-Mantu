@@ -10,7 +10,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 const COMMAND_CHANNEL = 'dictation-hud:command'
 const EVENT_CHANNEL = 'dictation-hud:event'
 
-const COMMANDS = new Set(['open', 'seal', 'cancel', 'view', 'release'])
+const COMMANDS = new Set(['arm', 'disarm', 'open', 'seal', 'cancel', 'view', 'release'])
 const VIEW_STATES = new Set(['starting', 'listening', 'thinking', 'inserting', 'done', 'failed'])
 const EVENTS = new Set(['ready', 'opened', 'frame', 'sealed', 'failed'])
 

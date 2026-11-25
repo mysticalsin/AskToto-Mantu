@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import type { IpcMain } from 'electron'
 import { isSummaryOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
-import { resolveDictationEnabled } from '@shared/dictation-options'
+import { resolveDictationEnabled, resolveDictationRememberText } from '@shared/dictation-options'
 import type { OwnerSessionRef, OwnerSessionRevokeReason } from '@shared/contracts/owner-session'
 import {
   createDictationMemory,
@@ -58,8 +58,9 @@ function activePartition(): string | null {
 
 /**
  * Whether dictated text may be recorded or learned right now. Fails closed: signed out, an unreadable or absent
- * settings snapshot, dictation not effectively on (the person's or the organization's choice) and a managed
- * summary-only profile (the organization chose that no transcript is kept) all say no.
+ * settings snapshot, dictation not effectively on (the person's or the organization's choice), text at rest not
+ * opted into (`rememberText`, off by default and never implied by dictation being on) and a managed summary-only
+ * profile (the organization chose that no transcript is kept) all say no.
  */
 export function dictationMemoryAllowed(
   published: SettingsObservation | null,
@@ -69,6 +70,7 @@ export function dictationMemoryAllowed(
   if (!signedIn || !published || !published.readable) return false
   const settings = published.settings
   if (!resolveDictationEnabled(settings.voiceActions?.dictation, { qaIdentity })) return false
+  if (!resolveDictationRememberText(settings.voiceActions?.dictation)) return false
   return dictationTextAtRest(published) === 'allowed'
 }
 

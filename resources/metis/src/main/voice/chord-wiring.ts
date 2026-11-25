@@ -101,6 +101,8 @@ export interface VoiceChordWiringDeps {
   log?(message: string): void
   /** The consumer of chord events (the voice turn, V02). */
   onChordEvent?(event: ChordWatcherEvent): void
+  /** The chord went down and may become a hold (`start`), or that press ended without one (`cancel`). See chord-watcher.ts. */
+  onPending?(phase: 'start' | 'cancel'): void
   /**
    * Let the QA chord FIFO source (qa-voice-hooks.ts, V08) replace the helper as the line source. Only the voice hold sets
    * this: a second watcher on the same FIFO would split its lines. Honoured only by the QA-identity build.
@@ -168,6 +170,7 @@ export function createVoiceChordWiring(deps: VoiceChordWiringDeps): VoiceChordWi
       clear: (handle) => clearTimeout(handle as NodeJS.Timeout)
     },
     onEvent: (event) => deps.onChordEvent?.(event),
+    onPending: deps.onPending,
     onStatus: (status) => {
       ;(deps.log ?? ((message) => mainLog.info(message)))(`[voice-chord] ${status}`)
       deps.onStatus?.(status)
