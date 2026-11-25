@@ -612,7 +612,7 @@ import {
 import { installAppQuitLifecycle } from './lifecycle/app-quit-lifecycle'
 import { registerQuitIpc } from './ipc/quit-ipc'
 import { QA_IDENTITY_BUILD, installQaFaultHook } from './qa-hooks'
-import { createCommandMicAvailability, createVoiceActionsRuntime } from './voice/voice-actions-runtime'
+import { createCommandMicAvailability, createVoiceActionsRuntime } from './voice/voice-actions-wiring'
 import { createMainVoiceTurns } from './voice/voice-turns-main'
 import { registerVoiceActionsIpc } from './ipc/voice-actions-ipc'
 import { createSpokenRepliesWiring } from './spoken-replies-wiring'

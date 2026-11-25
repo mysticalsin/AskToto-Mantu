@@ -27,6 +27,7 @@ export type DictationReason =
   | 'reconcile_required'
   | 'not_ready'
   | 'microphone_unavailable'
+  | 'microphone_denied'
   | 'device_missing'
   | 'device_lost'
   | 'device_busy'
