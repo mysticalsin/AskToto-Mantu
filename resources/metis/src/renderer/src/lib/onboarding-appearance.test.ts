@@ -33,6 +33,7 @@ import { shouldMountKineticGrid, KINETIC_GRID_SCENES } from './onboarding-kineti
 import { shouldMountStarfield } from './onboarding-starfield-spec'
 import {
   sceneAfterAppearance,
+  sceneAfterCoach,
   sceneAfterLicense,
   sceneAfterPersonalize,
   sceneAfterReveal,
@@ -445,7 +446,8 @@ describe('onboarding appearance — live preview, no lag', () => {
 
 describe('onboarding appearance — scene hop sits after the demo', () => {
   it('sits after the demo and before Your setup; KineticGrid is the bed, not skip', () => {
-    expect(sceneAfterReveal()).toBe('appearance')
+    expect(sceneAfterReveal()).toBe('coach')
+    expect(sceneAfterCoach()).toBe('appearance')
     expect(sceneAfterAppearance()).toBe('setup')
     expect(sceneAfterSetup()).toBe('personalize')
     expect(sceneAfterPersonalize(false)).toBe('ready')

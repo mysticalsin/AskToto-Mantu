@@ -2,7 +2,7 @@
  * Exclusive-tour hops. Independently testable so JSX onClick handlers cannot drift.
  * Contract: docs/design/ONBOARDING-FLOW.md (Tony 11:52–11:53pm Totos-Mac).
  *
- *   hero -> problem -> reveal -> appearance -> setup -> personalize -> [interview, signed in]
+ *   hero -> problem -> reveal -> coach -> appearance -> setup -> personalize -> [interview, signed in]
  *     -> [license, only if enabled] -> ready
  *
  * Appearance (Hidden, Pill, or Bar, always at the top) sits right after the demo, then Your setup, then
@@ -14,6 +14,7 @@ export type OnboardingScene =
   | 'hero'
   | 'problem'
   | 'reveal'
+  | 'coach'
   | 'setup'
   | 'personalize'
   | 'interview'
@@ -47,9 +48,20 @@ export function screenAfterLadyNext(signInRequired: boolean): 'sign-in' | 'probl
   return signInRequired ? 'sign-in' : 'problem'
 }
 
-/** Demo Continue: ask where Métis lives before setup. */
+/** Demo Continue: one short Coach screen (off unless turned on), then ask where Métis lives. */
 export function sceneAfterReveal(): OnboardingScene {
+  return 'coach'
+}
+
+/** Coach Continue lands on Appearance. */
+export function sceneAfterCoach(): OnboardingScene {
   return 'appearance'
+}
+
+/** Only "Turn on now" switches the coach on; the default and "Turn on later" leave it off. */
+export type CoachChoice = 'later' | 'now'
+export function coachSettingsPatch(choice: CoachChoice): { liveCoach: true } | null {
+  return choice === 'now' ? { liveCoach: true } : null
 }
 
 /** Appearance Continue lands on Your setup. */
