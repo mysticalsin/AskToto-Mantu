@@ -41,12 +41,12 @@ import { PROVIDERS } from '@shared/providers'
 import type { CliActionResult, CliInstallResult, CliSessionVerdict } from '@shared/ipc'
 import { managedCliEntry, managedCliCommand, installManagedCli, requireManagedNodePath } from './cli-installer'
 import { classifyExhaustion } from './llm/exhaustion'
-import { CODEX_STREAM, LEAN_CLAUDE_ARGS, codexModelArgs, isProtocolLine, withCodexModelFallback } from './cli-lean'
+import { CODEX_STREAM, LEAN_CLAUDE_ARGS, cliWarmHooks, codexModelArgs, isProtocolLine, withCodexModelFallback } from './cli-lean'
 
 const execFileAsync = promisify(execFile)
 
 // ─── Idle watchdog (mirrors llm.ts) ────────────────────────────────────────────
-const STREAM_IDLE_MS = 120_000
+export const STREAM_IDLE_MS = 120_000
 // exported for unit tests (cli.test.ts) — security/reliability-critical, must stay covered
 export function idleWatchdog(
   onIdle: () => void,
@@ -1670,12 +1670,11 @@ export async function loginCli(provider: ProviderId): Promise<{ ok: boolean; err
 // ─── prewarmCli ────────────────────────────────────────────────────────────────
 
 /**
- * Pre-resolve the 'claude' and 'codex' binaries (in parallel) to warm the binCache, so the first CLI ask
- * doesn't pay the ~100-200ms login-shell lookup mid-stream. Fire-and-forget; errors are cached as null and
- * handled gracefully downstream. Cheap to call repeatedly — a cache hit is instant. Mirrors prewarmCapture().
+ * Pre-resolve 'claude' and 'codex' (in parallel) so the first CLI ask skips the login-shell lookup, then let the warm
+ * claude session start (cli-warm.ts; its gate decides). Fire-and-forget, best-effort, cheap to repeat.
  */
 export function prewarmCli(): void {
-  void Promise.all([resolveBin('claude'), resolveBin('codex')]).catch(() => {
-    /* best-effort warm */
-  })
+  void Promise.all([resolveBin('claude'), resolveBin('codex')])
+    .then(() => cliWarmHooks.onPrewarm?.())
+    .catch(() => undefined) // best-effort warm
 }
