@@ -50,11 +50,7 @@ export function CoachSourcesSection({
 }): JSX.Element {
   const copy = LIVE_COACH_COPY.sources
   const managed = settings.managedKeys.includes('liveCoachSources')
-  const { setSource, isOn } = useSourceToggles({
-    saved: settings.liveCoachSources,
-    buildPatch: (merged) => ({ liveCoachSources: merged }),
-    patch,
-  })
+  const { setSource, isOn } = useSourceToggles({ saved: settings.liveCoachSources })
   return (
     <Section title={copy.settingsTitle} desc={copy.settingsHelp} icon={Plug}>
       {sources === null && <p className="px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.loading}</p>}
@@ -72,7 +68,7 @@ export function CoachSourcesSection({
               label={copy.switchLabel}
               ariaLabel={`${s.label}: ${copy.switchLabel}`}
               on={isOn(s.id)}
-              onChange={(on) => setSource(s.id, on)}
+              onChange={(on) => setSource(s.id, on, (merged) => patch({ liveCoachSources: merged }))}
               disabled={!usable || settings.managedKeys.includes('liveCoachSources')}
               managedChip={managed}
             />

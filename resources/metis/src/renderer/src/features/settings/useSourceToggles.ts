@@ -1,16 +1,18 @@
 import { useRef, useState } from 'react'
-import type { PublicSettings } from '@shared/ipc'
 
 /** Pending source on/off edits with per-save sequencing, for settings maps replaced wholesale by main. */
 export function useSourceToggles({
   saved,
-  buildPatch,
-  patch,
 }: {
   saved: Record<string, boolean>
-  buildPatch: (merged: Record<string, boolean>) => Partial<PublicSettings>
-  patch: (p: Partial<PublicSettings>) => void | Promise<unknown>
-}): { setSource(id: string, on: boolean): void; isOn(id: string): boolean } {
+}): {
+  setSource(
+    id: string,
+    on: boolean,
+    writeFn: (merged: Record<string, boolean>) => void | Promise<unknown>
+  ): void
+  isOn(id: string): boolean
+} {
   const [, bump] = useState(0)
   const saveSeq = useRef(0)
   const latestClick = useRef<Record<string, number>>({})
@@ -21,14 +23,17 @@ export function useSourceToggles({
       delete pending.current[id]
     }
   }
-  const setSource = (id: string, on: boolean): void => {
+  const setSource = (
+    id: string,
+    on: boolean,
+    writeFn: (merged: Record<string, boolean>) => void | Promise<unknown>
+  ): void => {
     const seq = ++saveSeq.current
     latestClick.current[id] = seq
     pending.current = { ...pending.current, [id]: on }
     inFlight.current[id] = seq
     bump((n) => n + 1)
-    const merged = { ...saved, ...pending.current }
-    const write = Promise.resolve(patch(buildPatch(merged)))
+    const write = Promise.resolve(writeFn({ ...saved, ...pending.current }))
     void write.then(
       () => {
         if (inFlight.current[id] === seq) delete inFlight.current[id]
