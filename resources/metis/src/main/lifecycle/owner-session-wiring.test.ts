@@ -32,6 +32,7 @@ import { USER_MEMORY_IPC } from '@shared/user-memory'
 import { MEETING_RECORD_IPC } from '@shared/meeting-record'
 import { COACH_EDGE_IPC } from '@shared/coach-edge'
 import { LIVE_COACH_IPC } from '@shared/live-coach/analysis'
+import { COACH_SOURCES_IPC } from '@shared/live-coach/sources'
 import { SUGGESTION_IPC } from '@shared/suggestions'
 import { IPC } from '@shared/ipc'
 import { SESSION_CONTEXT_IPC } from '@shared/session-context-request'
@@ -143,13 +144,9 @@ describe('owner session wiring', () => {
       // The coach registers its checks and consent reads first, then the pre-call brief, then the consent write and
       // the model-ready read.
       LIVE_COACH_IPC.analyze,
-      LIVE_COACH_IPC.orgStatus,
-      LIVE_COACH_IPC.consentGet,
-      LIVE_COACH_IPC.briefGet,
-      LIVE_COACH_IPC.briefRefresh,
-      LIVE_COACH_IPC.briefInProgress,
-      LIVE_COACH_IPC.consentSet,
-      'live-coach:model-ready',
+      ...[LIVE_COACH_IPC.orgStatus, LIVE_COACH_IPC.consentGet, LIVE_COACH_IPC.briefGet, LIVE_COACH_IPC.briefRefresh],
+      ...[LIVE_COACH_IPC.briefInProgress, LIVE_COACH_IPC.consentSet, 'live-coach:model-ready'],
+      ...Object.values(COACH_SOURCES_IPC),
       COACH_EDGE_IPC,
       ...Object.values(SUGGESTION_IPC),
       ...Object.values(DATA_RIGHTS_IPC)
@@ -223,6 +220,7 @@ describe('owner session wiring', () => {
             Object.values(USER_MEMORY_IPC).length +
             Object.values(MEETING_RECORD_IPC).length +
             Object.values(LIVE_COACH_IPC).length +
+            Object.values(COACH_SOURCES_IPC).length +
             1 +
             Object.values(SUGGESTION_IPC).length +
             Object.values(DATA_RIGHTS_IPC).length

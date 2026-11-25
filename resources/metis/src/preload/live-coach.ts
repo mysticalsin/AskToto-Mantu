@@ -15,6 +15,13 @@ import {
 } from '../shared/live-coach/brief'
 import { ConsentReplySchema, type ConsentState } from '../shared/live-coach/consent'
 import {
+  COACH_SOURCES_IPC,
+  CoachSourcesListReplySchema,
+  CoachSourcesQueryReplySchema,
+  type CoachSourceStatus,
+  type CoachSourceTip
+} from '../shared/live-coach/sources'
+import {
   COACH_QA_ARG,
   QA_CHANNELS,
   QA_EVENT_SOURCE,
@@ -110,6 +117,10 @@ export function createLiveCoachPreloadApi(
     briefInProgress(meetingKey: string): Promise<boolean>
     /** Main says a brief is ready for the next meeting. Returns the unsubscribe. */
     onBriefDue(listener: (meetingKey: string) => void): () => void
+    /** The connections the person can switch on for the coach. An unreadable reply is an empty list. */
+    sourcesList(): Promise<CoachSourceStatus[]>
+    /** Tips from the allowed connections for this meeting. An unreadable reply is no tips. */
+    sourcesQuery(request: { meetingStartedAt: number; query: string }): Promise<CoachSourceTip[]>
   }
 } {
   /** An unreadable or malformed reply is `unavailable`: the brief shows nothing it could not read. */
@@ -171,6 +182,22 @@ export function createLiveCoachPreloadApi(
           return parsed.success && parsed.data.inProgress
         } catch {
           return false
+        }
+      },
+      async sourcesList() {
+        try {
+          const parsed = CoachSourcesListReplySchema.safeParse(await ipc.invoke(COACH_SOURCES_IPC.list))
+          return parsed.success ? parsed.data.sources : []
+        } catch {
+          return []
+        }
+      },
+      async sourcesQuery(request) {
+        try {
+          const parsed = CoachSourcesQueryReplySchema.safeParse(await ipc.invoke(COACH_SOURCES_IPC.query, request))
+          return parsed.success ? parsed.data.tips : []
+        } catch {
+          return []
         }
       },
       onBriefDue(listener) {

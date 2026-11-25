@@ -8,7 +8,12 @@ describe('live coach settings', () => {
     expect(Object.keys(BaseSettingsSchema.shape)).toEqual(expect.arrayContaining(['liveCoach', 'liveCoachIntensity']))
     expect(BaseSettingsSchema.shape.liveCoach.parse(undefined)).toBe(false)
     expect(BaseSettingsSchema.shape.liveCoachIntensity.parse(undefined)).toBe('standard')
-    expect(LIVE_COACH_SETTINGS_DEFAULTS).toEqual({ liveCoach: false, liveCoachIntensity: 'standard' })
+    expect(LIVE_COACH_SETTINGS_DEFAULTS).toEqual({
+      liveCoach: false,
+      liveCoachIntensity: 'standard',
+      liveCoachSources: {}
+    })
+    expect((DEFAULT_SETTINGS as Record<string, unknown>).liveCoachSources).toEqual({})
     expect((DEFAULT_SETTINGS as Record<string, unknown>).liveCoach).toBe(false)
     expect((DEFAULT_SETTINGS as Record<string, unknown>).liveCoachIntensity).toBe('standard')
   })

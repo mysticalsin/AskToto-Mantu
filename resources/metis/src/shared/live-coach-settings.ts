@@ -10,8 +10,14 @@ export const LIVE_COACH_FEATURE = defineSettingsFeature({
   id: 'live-coach',
   shape: {
     liveCoach: z.boolean().default(false),
-    liveCoachIntensity: z.enum(COACH_INTENSITIES).default('standard')
+    liveCoachIntensity: z.enum(COACH_INTENSITIES).default('standard'),
+    // Which connections the coach may use, by connection id. A missing id is off: every connection starts off.
+    liveCoachSources: z.record(z.string().min(1).max(64), z.boolean()).default({})
   }
 })
 
-export const LIVE_COACH_SETTINGS_DEFAULTS = { liveCoach: false, liveCoachIntensity: 'standard' as const }
+export const LIVE_COACH_SETTINGS_DEFAULTS = {
+  liveCoach: false,
+  liveCoachIntensity: 'standard' as const,
+  liveCoachSources: {} as Record<string, boolean>
+}

@@ -1,4 +1,14 @@
-export const CUE_TYPES = ['pace', 'commitment', 'discovery', 'clarity', 'close', 'next'] as const
+export const CUE_TYPES = [
+  'pace',
+  'commitment',
+  'discovery',
+  'clarity',
+  'close',
+  'next',
+  'reference',
+  'context',
+  'action'
+] as const
 export type CueType = (typeof CUE_TYPES)[number]
 
 export const CHECKLIST_ITEMS = ['context', 'pain', 'impact', 'tools', 'stakeholders', 'timeline', 'nextStep'] as const
@@ -30,7 +40,7 @@ export const INTENSITY: Record<CoachIntensity, IntensityConfig> = {
     monologueMs: 120_000,
     shareMax: 0.7,
     discoveryAt: 0.5,
-    shownTypes: ['pace', 'clarity', 'close', 'next']
+    shownTypes: ['pace', 'clarity', 'close', 'next', 'reference', 'action']
   },
   standard: {
     minGapMs: 10_000,
@@ -63,12 +73,27 @@ export interface CueLine {
   why: string
 }
 
+/**
+ * A write the coach suggests, built by this app from your own words (never from a connection's reply). It is only a
+ * proposal: nothing is sent until you press its button, and then the existing confirm step in main runs.
+ */
+export interface CoachActionProposal {
+  connectionId: 'clickup' | 'plane' | 'bidstack'
+  connectionLabel: string
+  toolName: string
+  args: { title: string; description: string }
+  /** Exactly what will be written and where, in one line. */
+  preview: string
+}
+
 export interface CoachCue extends CueLine {
   id: string
   type: CueType
   key: string
   /** The checklist item the cue asks about: set on discovery cues, and `nextStep` on the close cue. */
   item?: ChecklistItem
+  /** Set only on an `action` cue. */
+  action?: CoachActionProposal
   createdAtMs: number
   evidenceT: number | null
   priority: number

@@ -23,6 +23,7 @@ export const COACH_EDGE_ACTIONS = [
   'brief-open',
   'brief-close',
   'brief-refresh',
+  'cue-action',
   'hide-it'
 ] as const
 export type CoachEdgeAction = (typeof COACH_EDGE_ACTIONS)[number]

@@ -21,7 +21,17 @@ import {
   type TranscriptHealth
 } from './types'
 
-const PRIORITY = { close: 50, pace: 40, clarity: 30, commitment: 20, discovery: 10, next: 1 } as const
+const PRIORITY = {
+  close: 50,
+  pace: 40,
+  clarity: 30,
+  action: 22,
+  commitment: 20,
+  reference: 15,
+  context: 12,
+  discovery: 10,
+  next: 1
+} as const
 const DEFAULT_PLANNED_MS = 30 * 60_000
 const SHARE_MIN_AGE_MS = 300_000
 const CLOSE_WINDOW_MS = 300_000
@@ -57,6 +67,8 @@ export interface CoachInput {
   health: TranscriptHealth
   /** The other side of the call is being captured. When it is not, the talk share and the monologue say nothing true. */
   farSideHeard: boolean
+  /** Cues from the connections the person allowed (a reference, a context line, a suggested action). Made once, held by the caller. */
+  sourceCues?: readonly CoachCue[]
 }
 
 export function initialCoachState(): CoachState {
@@ -165,6 +177,8 @@ function offersFor(
     const untimed = plannedEndMs === null && detectNoDecisionEnding(speech.slice(), meetingStartMs, nowMs).honk
     if (timed || untimed) offers.push(cue('close', 'close', cueLine('close', { timed }), nowMs, null, 'nextStep'))
   }
+
+  offers.push(...(input.sourceCues ?? []))
 
   const shown = offers.filter((c) => cfg.shownTypes.includes(c.type))
   // The slowest the coach may stay quiet: past it, the next open item becomes the next line to say.
