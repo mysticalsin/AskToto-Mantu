@@ -36,11 +36,21 @@ describe('the boot window variant (M2-0516)', () => {
 
   it('reaches the audit trail with the constructor stage, and the navigation stage is admitted too', () => {
     const bootId = '123e4567-e89b-42d3-a456-426614174000'
-    const construct = { bootId, stage: 'createWindow.construct', ms: 700, transparent: true, windowVariant: 'prewarm-spellchecker' }
+    const construct = {
+      bootId,
+      stage: 'createWindow.construct',
+      ms: 700,
+      transparent: true,
+      windowVariant: 'prewarm-spellchecker'
+    }
     expect(projectEvent('app.boot.stage', construct)).toEqual(construct)
-    expect(projectEvent('app.boot.stage', { ...construct, windowVariant: 'not-a-variant' })).not.toHaveProperty('windowVariant')
+    expect(projectEvent('app.boot.stage', { ...construct, windowVariant: 'not-a-variant' })).not.toHaveProperty(
+      'windowVariant'
+    )
     // M2-0519: the view prewarm ships, so it is no longer a variant of its own.
-    expect(projectEvent('app.boot.stage', { ...construct, windowVariant: 'prewarm-view' })).not.toHaveProperty('windowVariant')
+    expect(projectEvent('app.boot.stage', { ...construct, windowVariant: 'prewarm-view' })).not.toHaveProperty(
+      'windowVariant'
+    )
     expect(projectEvent('app.boot.stage', { bootId, stage: 'createWindow.navigate', ms: 30 })).toEqual({
       bootId,
       stage: 'createWindow.navigate',
@@ -49,7 +59,13 @@ describe('the boot window variant (M2-0516)', () => {
   })
 
   it('reaches the audit trail with the prewarm stage, its chrome and variant (M2-0519)', () => {
-    const prewarm = { bootId: '123e4567-e89b-42d3-a456-426614174000', stage: 'createWindow.prewarm', ms: 93, transparent: false, windowVariant: 'shipped' }
+    const prewarm = {
+      bootId: '123e4567-e89b-42d3-a456-426614174000',
+      stage: 'createWindow.prewarm',
+      ms: 93,
+      transparent: false,
+      windowVariant: 'shipped'
+    }
     expect(projectEvent('app.boot.stage', prewarm)).toEqual(prewarm)
   })
 })
@@ -63,7 +79,28 @@ describe('bootWindowOptions (M2-0516)', () => {
 
   it('changes exactly one constructor option per option variant', () => {
     expect(bootWindowOptions('spellcheck-off')).toEqual({ window: {}, webPreferences: { spellcheck: false } })
-    expect(bootWindowOptions('paint-when-hidden')).toEqual({ window: { paintWhenInitiallyHidden: true }, webPreferences: {} })
+    expect(bootWindowOptions('paint-when-hidden')).toEqual({
+      window: { paintWhenInitiallyHidden: true },
+      webPreferences: {}
+    })
+  })
+
+  it('adds the coach QA launch argument only to an unpackaged run started with the harness flag', () => {
+    const qa = { webPreferences: { additionalArguments: ['--metis-coach-qa'] } }
+    expect(bootWindowOptions('shipped', { isPackaged: false, flag: '1' })).toMatchObject(qa)
+    expect(bootWindowOptions('spellcheck-off', { isPackaged: false, flag: '1' }).webPreferences).toEqual({
+      spellcheck: false,
+      additionalArguments: ['--metis-coach-qa']
+    })
+    for (const coach of [
+      { isPackaged: true, flag: '1' },
+      { isPackaged: false, flag: undefined },
+      { isPackaged: false, flag: '0' },
+      { isPackaged: false, flag: 'true' },
+      { isPackaged: undefined, flag: '1' }
+    ]) {
+      expect(bootWindowOptions('shipped', coach)).toEqual({ window: {}, webPreferences: {} })
+    }
   })
 })
 
@@ -108,7 +145,12 @@ describe('bootWindowYield (M2-0516)', () => {
     const { order, yieldTask } = recorder()
     const error = new Error('no web contents')
     const fail = vi.fn()
-    const throwing = { spellchecker: vi.fn(), view: () => { throw error } }
+    const throwing = {
+      spellchecker: vi.fn(),
+      view: () => {
+        throw error
+      }
+    }
     await bootWindowYield('shipped', throwing, yieldTask, fail)()
     expect(fail).toHaveBeenCalledExactlyOnceWith(error)
     expect(order).toEqual(['yield', 'yield'])

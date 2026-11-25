@@ -12,12 +12,12 @@
 const TEST_FILE = '\\.(test|spec)\\.tsx?$'
 
 // Modules the app loads by file path rather than by import: the electron-vite inputs in
-// electron.vite.config.ts (including the meeting speech worker), the scripts of src/renderer/{index,decoder,permission-helper,annotation,home,confirm-window}.html,
+// electron.vite.config.ts (including the meeting speech worker), the scripts of src/renderer/{index,decoder,permission-helper,annotation,home,confirm-window,coach}.html,
 // and the `new Worker(new URL(...))` target in listen.ts.
 const ENTRY_POINTS = [
   '^src/main/(index|meeting-speech-worker|parakeet-asr-host|parakeet-extract-host|speaker-embedding-host|whisper-asr-host)\\.ts$',
   '^src/preload/(index|intelligence|import-decoder|permission-helper|annotation|home|confirm-window)\\.ts$',
-  '^src/renderer/src/(main\\.tsx|import-decoder\\.ts|design-capture/main\\.tsx|permission-helper/main\\.tsx|annotation/main\\.tsx|home/main\\.tsx|confirm-window/main\\.tsx)$',
+  '^src/renderer/src/(main\\.tsx|import-decoder\\.ts|design-capture/main\\.tsx|permission-helper/main\\.tsx|annotation/main\\.tsx|home/main\\.tsx|confirm-window/main\\.tsx|coach/main\\.tsx)$',
   '^src/renderer/src/lib/whisper\\.worker\\.ts$',
 ]
 

@@ -25,9 +25,9 @@ vi.mock('react', async (importOriginal) => {
   return { ...react, useLayoutEffect: react.useEffect }
 })
 
-type Tab = 'personalize' | 'ai' | 'audio' | 'calendar' | 'meetings' | 'intelligence' | 'privacy' | 'profile' | 'about'
+type Tab = 'personalize' | 'ai' | 'audio' | 'meetings' | 'intelligence' | 'coach' | 'privacy' | 'profile' | 'about'
 
-function render(tab: Tab, patch: Partial<PublicSettings> = {}): string {
+function render(tab: Tab | undefined, patch: Partial<PublicSettings> = {}): string {
   const settings = PublicSettingsSchema.parse({
     ...DEFAULT_SETTINGS,
     hasApiKey: false,
@@ -62,17 +62,7 @@ const stub = (): unknown =>
 beforeEach(() => vi.stubGlobal('window', { navigator: { platform: 'MacIntel' }, toto: stub() }))
 afterEach(() => vi.unstubAllGlobals())
 
-const TABS: Tab[] = [
-  'personalize',
-  'ai',
-  'audio',
-  'calendar',
-  'meetings',
-  'intelligence',
-  'privacy',
-  'profile',
-  'about'
-]
+const TABS: Tab[] = ['personalize', 'ai', 'audio', 'meetings', 'intelligence', 'coach', 'privacy', 'profile', 'about']
 
 const TAB_SUBTITLES = [
   'How Métis looks, and what each mode says',
@@ -92,6 +82,14 @@ describe('Settings shell', () => {
     for (const line of TAB_SUBTITLES) expect(html).not.toContain(line)
   })
 
+  it('a saved calendar pane reopens on Meetings', () => {
+    vi.stubGlobal('localStorage', { getItem: () => 'calendar', setItem: () => undefined })
+    const html = render(undefined)
+    expect(html).toMatch(/id="settings-tab-meetings"[^>]*aria-selected="true"/)
+    expect(html).not.toContain('settings-tab-calendar')
+    expect(html).toContain('Microsoft / Outlook')
+  })
+
   it('footer: Log out and Quit do not use the close X glyph; Done is the one primary action', () => {
     const html = render('personalize')
     const footer = html.slice(html.indexOf('<footer'))
@@ -101,6 +99,20 @@ describe('Settings shell', () => {
     expect(footer.match(/bg-\[var\(--cl-primary\)\]/g)?.length).toBe(1)
     // the header close button keeps the X
     expect(html.slice(0, html.indexOf('<footer'))).toMatch(/lucide-x[" ]/)
+  })
+})
+
+describe('Coach tab', () => {
+  it('holds the live coach card, off until the owner turns it on', () => {
+    const html = render('coach')
+    expect(html).toMatch(/id="settings-tab-coach"[^>]*aria-selected="true"/)
+    expect(html).toContain('Live coach')
+    expect(html).toContain('How often')
+    expect(html).not.toMatch(/role="switch"[^>]*aria-checked="true"/)
+  })
+
+  it('moved the live coach card out of the Speech tab', () => {
+    expect(render('audio')).not.toContain('How often')
   })
 })
 

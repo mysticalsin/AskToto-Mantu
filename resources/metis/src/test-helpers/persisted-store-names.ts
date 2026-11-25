@@ -129,6 +129,8 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['features/connectors/account-store.ts::${scopeKey}.json', store('connector-accounts')],
   ['features/custom-mcp/custom-mcp-bootstrap.ts::managed-config.json', store('managed-config.json')],
   ['features/custom-mcp/registry.ts::${scopeKey}.json', store('custom-mcp')],
+  ['features/live-coach/consent-store.ts::${partitionId}.bin', store('live-coach')],
+  ['features/live-coach/brief-cache-store.ts::${partitionId}.bin', store('live-coach-brief')],
   ['features/m365/index.ts::m365-research.json', store('m365-research.json')],
   ['features/m365/m365-state-store.ts::m365-research.json', store('m365-research.json')],
   [

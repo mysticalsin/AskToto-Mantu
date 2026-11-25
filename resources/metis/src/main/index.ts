@@ -801,7 +801,7 @@ import {
   peekParakeetHostFault,
   killParakeetHostForQuit
 } from './parakeet'
-import { createListeningStateHandler } from './listening-state-ipc'
+import { createListeningStateHandler, noteListening } from './listening-state-ipc'
 import { appleSpeechLocale, appleSpeechTranscribe, sweepAppleSpeechTemp } from './apple-speech'
 import {
   startCloudSttLive,
@@ -1295,7 +1295,7 @@ function setListeningActive(on: boolean): void {
     speechDesktop?.runtime.closeInput()
   }
   if (listeningActive === on) return
-  listeningActive = on
+  listeningActive = noteListening(on)
   if (!on) screenObservation.revoke('session-ended') // a stopped session cannot publish a late screen answer
   speechPackCaptureRevision += 1
   speechPackDesktop?.refresh()

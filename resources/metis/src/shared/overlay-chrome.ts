@@ -1,5 +1,5 @@
 import { CIRCLE_REST_HOST_PX, CIRCLE_REST_SHADOW_PAD_PX } from './overlay-orb'
-import type { OverlayPlacement } from './overlay-placement'
+import { migrateOverlayPlacement, type OverlayPlacement } from './overlay-placement'
 import { SETTINGS_SURFACE_BACKGROUND, SETTINGS_WINDOW_MIN } from './settings-bounds'
 
 /**
@@ -305,4 +305,12 @@ export function migrateOverlayLayout(raw: Record<string, unknown>): OverlayLayou
   if (raw.autoHideOverlay === false) return 'bar'
   if (raw.autoHideOverlay === true) return 'island'
   return undefined
+}
+
+/** Read-time overlay migrations for one settings layer (user or managed); writes the results into `raw`. */
+export function applyOverlayMigrations(raw: Record<string, unknown>): void {
+  const overlayLayout = migrateOverlayLayout(raw)
+  if (overlayLayout) raw.overlayLayout = overlayLayout
+  const overlayPlacement = migrateOverlayPlacement(raw)
+  if (overlayPlacement) raw.overlayPlacement = overlayPlacement
 }

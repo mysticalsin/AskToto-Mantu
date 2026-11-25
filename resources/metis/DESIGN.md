@@ -202,6 +202,82 @@ Home is the one window that composes the person's assistants, conversations and 
 - **Motion.** One 180 ms settle when a conversation opens (opacity and a 4 px rise, `--ease-spring`). Off under Reduce Motion.
 - **Honesty.** Opening a conversation in Home marks it read through its newest reply; following a selection made elsewhere does not. A source Home cannot read is said plainly (sign in, try again), never shown as empty.
 
+## Live coach
+
+Short private cues while the user records a call. The engine is pure and reads the transcript lines the overlay already holds; `src/shared/live-coach/copy.ts` is the single source of every string below.
+
+- **Placement.** The coach has its own transparent window on the display's right edge, never part of the chat overlay (the chat stays top center). Shut it is a 24 by 72 handle flush with the edge; hovering opens the panel (cue card, next question, follow-ups line) and it stays open a moment after the pointer leaves. A pending consent question opens it by itself. The window exists only while the coach is on: with the switch off there is no window, no model check and no listening. The engine runs in the overlay, where the transcript is, and publishes plain data to the edge window; the edge window sends back only a fixed set of taps. It follows Hide from screen capture like every other window. The panel is never blank: a calm line shows while it waits.
+- **Consent.** Once per meeting, before anything else, the panel asks one question with two buttons, Accept and Refuse. They are the same element with the same classes and size, and neither is primary. While the question shows, nothing else renders and the coach does nothing: no tick, no cue, no model check. Refuse keeps the coach silent for that meeting; the next meeting asks again. Main enforces it, so a model check without a recorded Accept answers unavailable. The wording is a placeholder until the owner approves the legal text.
+- **Simplicity.** The checklist, the stage, the talk ratio and the captured items are never shown during a call. They pick the next line and feed the scorecard.
+- **One cue.** At most one cue card is visible: a chip, the line to say in quotes, and a short why. It lives 20 s, or until Used it or Skip. Each level has a fastest and a slowest: Strict 5 s and 10 s, Standard 10 s and 30 s, Gentle 15 s and 60 s. Fastest is the least time between two cues; slowest is the longest the coach stays silent, after which the next open item is offered as the next line to say (a Next line cue, shown at every level). No gap goes under 5 s or over 60 s, and a visible cue gives way when the next one is due. The model check runs every 5 s (Strict), 10 s (Standard) or 15 s (Gentle), never while the previous check is still running. Two Skips on one cue type mute that type for the meeting.
+- **Next question.** One fixed question for the first item the coach has checked and found still open, never an item it could not check and never the one the visible cue already asks. It shows under Then ask, or under Next question when no cue is visible.
+- **Follow-ups.** When a commitment was captured, a quiet line says how many are saved for after the call.
+- **States.** On, paused (transcript unavailable), paused (quiet), paused (user), off (setting or organisation). Each state has words and an icon, never colour alone. Pausing keeps what the coach has noted.
+- **Quiet.** Cues are allowed during a call. They are held when Quiet mode is Always, when a readable screen share is active, or when text Focus is on.
+- **Keyboard.** Card buttons are real buttons. Enter on the focused card means Used it, Escape means Skip. Nothing in the coach is modal and nothing takes focus on its own.
+- **Motion.** Reduced motion: no slide, fade only, and the 20 s progress hairline is static.
+- **Privacy line.** The panel says it is private while content protection is on, and warns (with a Hide it button) while it is off.
+- **Pre-call brief.** Before a call (never during one, never while stopping), in the same right-edge slot: a small Pre-call brief button that opens on a click, or by itself ten minutes before the next meeting. It lists the last meeting, what you promised, what they promised, the people and their roles, the concerns they raised, and up to five questions. Every line ends with `[meeting, date]`, and the card says when it was last refreshed (Refresh rebuilds it). It is built from the owner's own meeting notes with no model. Confidential meetings never appear, and a meeting the calendar marks private or confidential gets no brief. Nothing from document grants or the screen is used. Recent company news is a later round.
+
+Copy, English in this release:
+
+| Key | Text |
+|---|---|
+| Chips | Hand over (pace) / Keep it short (clarity) / Pin a date (commitment) / Go deeper (discovery) / Wrap up (close) / Next line (silence) |
+| Cue, pace, monologue | Say: What does that look like on your side? Why: You have talked for {n} min. |
+| Cue, pace, share | Say: What is your take on this? Why: You are doing most of the talking. |
+| Cue, clarity, long | Say: Let me put that more simply. Why: That question ran long. |
+| Cue, clarity, check | Say: What is your first reaction? Why: A short question lands better than asking if it was clear. |
+| Cue, commitment, you | Say: When do you need that from me? Why: You promised: {text} |
+| Cue, commitment, them | Say: When could you get that to me? Why: They promised: {text} |
+| Cue, close, timed | Say: Before we wrap up, who does what, and by when? Why: Five minutes left, no next step yet. |
+| Cue, close, untimed | Say: Before we wrap up, who does what, and by when? Why: The call is wrapping up, no next step yet. |
+| Question, context | Tell me about your team and what you do day to day. (Why: Their context has not come up yet.) |
+| Question, pain | What is the hardest part of this today? (Why: No pain point yet.) |
+| Question, impact | How many hours a week does this take? (Why: No number yet.) |
+| Question, tools | Which tools do you use for this today? (Why: Their current tools have not come up yet.) |
+| Question, stakeholders | Who else is involved in this decision? (Why: Nobody else has been named yet.) |
+| Question, timeline | When do you need this in place? (Why: No date yet.) |
+| Question, next step | What should we each do next, and by when? (Why: No next step yet.) |
+| Card buttons | Used it / Skip |
+| Question labels | Then ask (a cue is visible) / Next question (no cue) |
+| Follow-ups | {n} follow-ups saved for after the call / 1 follow-up saved for after the call |
+| Idle | Listening. I will speak up only when it helps. |
+| Waiting (paused, nothing to show) | Nothing to add right now. I am here if you need me. |
+| Paused, transcript | Coach paused: transcript unavailable. Cues come back when the transcript does. |
+| Paused, quiet | Cues are held while Quiet mode is on. |
+| Paused, user | Cues paused. (button: Resume) |
+| Consent (placeholder) | Use the live coach for this meeting? (buttons: Accept / Refuse) |
+| Pause control | Pause cues |
+| Model off | AI checks are off right now. Pace and clarity cues still work. |
+| Lock | Only you can see this. |
+| Unprotected | Others can see this if you share your screen. (button: Hide it) |
+| Organisation off | Your organisation has turned coaching off. |
+| Strip | The chip and the line to say, or the idle line (button: Open coach / Close coach) |
+| Settings title | Live coach |
+| Settings description | Off until you turn it on, and every call still asks first. Short private cues while you record a call, one at a time. Short parts of the transcript go to your company AI to check things off. Nothing is shown to other people on the call. |
+| Settings toggle | Live coach |
+| Settings intensity label | How often |
+| Gentle | Gentle: a tip every 15 to 60 seconds |
+| Standard | Standard: a tip every 10 to 30 seconds |
+| Strict | Strict: a tip every 5 to 10 seconds |
+| Brief | Before the call / Pre-call brief / Close brief / Refresh / Reading your notes. / Last refreshed {time} |
+| Brief sections | Last meeting / You promised / They promised / People / Concerns they raised / Questions to ask |
+| Brief empty | Nothing on file for this meeting yet. |
+| Brief unavailable | The brief is not available right now. |
+| Scorecard title | Call scorecard |
+| Scorecard dimensions | Framing / Discovery depth / Impact quantified / Listening / Stakeholder map / Next steps |
+| Scorecard levels | Strong / OK / Work on this / Not enough evidence |
+| Tip heading | One thing to try next time |
+| Actions heading | Commitments |
+| Action buttons | Draft email / Copy Teams message / Save as action / Copy for agenda (Copy email when Outlook cannot draft) |
+| Actions note | Nothing is sent until you click. |
+| Action done | Draft created in Outlook. / Copied. / Saved to actions. |
+| Action failed | That did not work. Try again. |
+| Scorecard row | Label, level as text and icon, the quote, and a time button (mm:ss) that jumps to the line. A row with no evidence says Not enough evidence and shows no quote. |
+
+The say line is set in the serif face, italic, 16 px, between typographic quotes. The chip is a small pill, and the why is 12 px in the secondary ink.
+
 ## Copy
 
 Métis voice. Do not clone Vibe Island strings.

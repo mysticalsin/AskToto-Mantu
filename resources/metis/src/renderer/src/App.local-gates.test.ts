@@ -22,6 +22,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it, expect } from 'vitest'
 import { sourceIndexOf, sourceSnippet } from '../../../scripts/lib/source-layout'
+import { noDecisionAsk } from './lib/ask-context'
 
 const source = readFileSync(join(__dirname, 'App.tsx'), 'utf8')
 
@@ -51,8 +52,11 @@ describe('No-Decision Honk gate (H2)', () => {
 
   const honkBlock = source.slice(honkStart, honkEnd)
 
-  it('fires suggest.run with mode "answer" — confirms the fired mode this gate must protect', () => {
-    expect(honkBlock).toMatch(/suggest\.run\(\{\s*mode:\s*'answer'/)
+  // The request moved out of the effect into the redacting builder (ask-context.ts), so the effect fires the builder
+  // and the builder's own mode is pinned here as a value, not as source text.
+  it('fires suggest.run with the no-decision builder, whose mode is "answer" — the mode this gate must protect', () => {
+    expect(honkBlock).toMatch(/suggest\.run\(noDecisionAsk\(\)\)/)
+    expect(noDecisionAsk().mode).toBe('answer')
   })
 
   // Isolate the actual runtime gate condition (not the surrounding explanatory comments, which

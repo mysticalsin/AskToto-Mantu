@@ -73,9 +73,9 @@ describe('MQA-066 — Settings is reachable from behind the sign-in wall', () =>
       '// Azure AD gate — after the tour, blocks the app when SSO is configured OR enforced',
       'const panelOpen = (body != null && !collapsed)'
     )
-    // Calendar, not Account: the Entra client/tenant/domain fields live on the Calendar tab, and there is
-    // no Account tab at all — the old copy pointed at a screen that does not exist.
-    expect(code(wall)).toMatch(/onOpenSettings=\{\(\) =>\s*\n?\s*openSettings\('calendar'/)
+    // Meetings, not Account: the Entra client/tenant/domain fields live on the Meetings tab (Calendar merged
+    // into it), and there is no Account tab at all — the old copy pointed at a screen that does not exist.
+    expect(code(wall)).toMatch(/onOpenSettings=\{\(\) =>\s*\n?\s*openSettings\('meetings'/)
   })
 
   it("lets 'settings' — and only 'settings' — through the sign-in hotkey gate", () => {

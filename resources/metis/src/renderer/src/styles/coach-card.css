@@ -13,6 +13,14 @@
   pointer-events: auto;
 }
 
+/* The live coach on the overlay: an opaque surface, so its light text reads over any desktop behind the window. */
+.live-coach-surface {
+  padding: 8px;
+  border: 1px solid rgba(157, 82, 255, 0.27);
+  border-radius: 16px;
+  background: linear-gradient(180deg, var(--color-coach-surface-top) 0%, var(--color-coach-surface-bottom) 100%);
+}
+
 /* G45 walkthrough coach card (DESIGN.md "Transient pointers"). Tokens only. */
 .coach-card {
   flex: 0 0 auto;
