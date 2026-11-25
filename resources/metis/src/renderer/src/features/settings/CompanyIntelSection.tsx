@@ -117,21 +117,51 @@ export function CompanyIntelSection({
 }: {
   sources: readonly IntelSourceStatus[] | null
   settings: PublicSettings
-  patch(p: Partial<PublicSettings>): void
+  patch(p: Partial<PublicSettings>): void | Promise<unknown>
 }): JSX.Element {
   const copy = LIVE_COACH_COPY.intel
   const managed = settings.managedKeys.includes('companyIntelSources')
+  const [, bump] = useState(0)
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const saveSeq = useRef(0)
+  const latestClick = useRef<Record<string, number>>({})
+  const inFlight = useRef<Record<string, number>>({})
   // Edits not yet confirmed in props stay in pending until settings echo the same on/off value.
   const pending = useRef<Record<string, boolean>>({})
   for (const [id, on] of Object.entries(pending.current)) {
-    if ((settings.companyIntelSources[id] === true) === on) delete pending.current[id]
+    if ((settings.companyIntelSources[id] === true) === on && inFlight.current[id] === undefined) {
+      delete pending.current[id]
+    }
   }
   const setSource = (id: string, on: boolean): void => {
+    const seq = ++saveSeq.current
+    latestClick.current[id] = seq
     pending.current = { ...pending.current, [id]: on }
-    patch({ companyIntelSources: { ...settings.companyIntelSources, ...pending.current } })
+    inFlight.current[id] = seq
+    setSaveError(null)
+    bump((n) => n + 1)
+    const sourcesPatch = { ...settings.companyIntelSources, ...pending.current }
+    const write = Promise.resolve(patch({ companyIntelSources: sourcesPatch }))
+    void write.then(
+      () => {
+        if (inFlight.current[id] === seq) delete inFlight.current[id]
+        bump((n) => n + 1)
+      },
+      () => {
+        if (latestClick.current[id] === seq) delete pending.current[id]
+        if (inFlight.current[id] === seq) delete inFlight.current[id]
+        setSaveError(copy.saveFailed)
+        bump((n) => n + 1)
+      }
+    )
   }
   return (
     <Section title={copy.title} desc={copy.help} icon={Newspaper}>
+      {saveError ? (
+        <p role="alert" className="px-1 text-[12px] text-[color:var(--cl-destructive)]">
+          {saveError}
+        </p>
+      ) : null}
       {sources === null && <p className="px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.loading}</p>}
       {!settings.liveCoach && <p className="px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.coachOff}</p>}
       {withCatalogue(sources).map((s) => (
