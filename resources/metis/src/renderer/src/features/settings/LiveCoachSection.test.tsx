@@ -6,15 +6,30 @@ import { ToggleRow } from '../../ui/Toggle'
 import { LiveCoachSection } from './LiveCoachSection'
 
 function setup(
-  opts: { managedKeys?: string[]; orgCoachingOff?: boolean; intensity?: string; liveCoach?: boolean } = {}
+  opts: {
+    managedKeys?: string[]
+    orgCoachingOff?: boolean
+    intensity?: string
+    liveCoach?: boolean
+    asking?: boolean
+  } = {}
 ) {
   const patch = vi.fn()
+  const onAsk = vi.fn()
+  const onAnswer = vi.fn()
   const settings = {
     liveCoach: opts.liveCoach ?? true,
     liveCoachIntensity: opts.intensity ?? 'standard',
     managedKeys: opts.managedKeys ?? []
   } as unknown as PublicSettings
-  const tree = LiveCoachSection({ settings, patch, orgCoachingOff: opts.orgCoachingOff ?? false }) as unknown as El
+  const tree = LiveCoachSection({
+    settings,
+    patch,
+    orgCoachingOff: opts.orgCoachingOff ?? false,
+    asking: opts.asking ?? false,
+    onAsk,
+    onAnswer
+  }) as unknown as El
   const all = elementsOf(tree)
   const toggle = all.find((e) => e.type === ToggleRow)
   const radios = all.filter((e) => e.type === 'input' && e.props.type === 'radio')
@@ -23,7 +38,7 @@ function setup(
     expect(found, `a ${value} option`).toBeDefined()
     return found as El
   }
-  return { patch, tree, toggle, radios, radio }
+  return { patch, onAsk, onAnswer, tree, toggle, radios, radio }
 }
 
 describe('LiveCoachSection', () => {
@@ -33,6 +48,39 @@ describe('LiveCoachSection', () => {
     expect(toggle?.props.on).toBe(true)
     toggle?.props.onChange(false)
     expect(patch).toHaveBeenCalledWith({ liveCoach: false })
+  })
+
+  it('asks before turning on: the switch opens the gate and saves nothing yet', () => {
+    const { toggle, patch, onAsk } = setup({ liveCoach: false })
+    toggle?.props.onChange(true)
+    expect(onAsk).toHaveBeenCalledOnce()
+    expect(patch).not.toHaveBeenCalled()
+  })
+
+  it('shows Accept and Refuse in the same size and style while asking, and runs nothing else', () => {
+    const { tree, toggle, radios, onAnswer } = setup({ liveCoach: false, asking: true })
+    expect(toggle?.props.on).toBe(true)
+    expect(radios.every((r) => r.props.disabled === true)).toBe(true)
+    const buttons = elementsOf(tree).filter((e) => e.type === 'button')
+    const labels = buttons.map((b) => textOf(b))
+    expect(labels).toEqual([LIVE_COACH_COPY.consent.accept, LIVE_COACH_COPY.consent.refuse])
+    expect(buttons[0].props.className).toBe(buttons[1].props.className)
+    buttons[0].props.onClick()
+    buttons[1].props.onClick()
+    expect(onAnswer).toHaveBeenNthCalledWith(1, true)
+    expect(onAnswer).toHaveBeenNthCalledWith(2, false)
+    expect(textOf(tree)).toContain(LIVE_COACH_COPY.consent.settingsText)
+  })
+
+  it('shows no gate when not asking, and no gate once the coach is on', () => {
+    expect(elementsOf(setup({ liveCoach: false }).tree).filter((e) => e.type === 'button')).toHaveLength(0)
+    expect(elementsOf(setup({ liveCoach: true, asking: true }).tree).filter((e) => e.type === 'button')).toHaveLength(0)
+  })
+
+  it('updates the description when the coach is on', () => {
+    expect(String(setup({ liveCoach: true }).tree.props.desc)).toBe(LIVE_COACH_COPY.settings.descriptionOn)
+    expect(String(setup({ liveCoach: false }).tree.props.desc)).toBe(LIVE_COACH_COPY.settings.description)
+    expect(LIVE_COACH_COPY.settings.descriptionOn).not.toBe(LIVE_COACH_COPY.settings.description)
   })
 
   it('offers three intensity options with the plain copy', () => {

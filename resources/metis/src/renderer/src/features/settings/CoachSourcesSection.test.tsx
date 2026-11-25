@@ -67,12 +67,12 @@ describe('Coach tab connections', () => {
   })
   it('turning one on writes only that connection under liveCoachSources', () => {
     const { toggles, patch } = setup([deals()], { other: true })
-    toggles[0].props.onChange(true)
+    toggles[1].props.onChange(true)
     expect(patch).toHaveBeenCalledWith({ liveCoachSources: { other: true, [`cmcp-${'a'.repeat(24)}`]: true } })
   })
   it('reads the switch from the setting, not from a stale list', () => {
     const { toggles } = setup([deals({ allowed: false })], { [`cmcp-${'a'.repeat(24)}`]: true })
-    expect(toggles[0].props.on).toBe(true)
+    expect(toggles[1].props.on).toBe(true)
   })
   it('explains a connection with no read-only search, and a push connection', () => {
     expect(setup([deals({ note: 'no-read-tool' })]).text).toContain(copy.noReadTool)
@@ -85,6 +85,26 @@ describe('Coach tab connections', () => {
     expect(setup(null).text).toContain(copy.loading)
     const empty = setup([])
     expect(empty.text).toContain(copy.none)
-    expect(empty.toggles).toHaveLength(0)
+  })
+  it('always lists the Spotlight Ref slot, even while loading or when the list is empty', () => {
+    for (const list of [null, []]) {
+      const { text, toggles } = setup(list)
+      expect(text).toContain('Spotlight Ref')
+      expect(text).toContain(copy.notConnected)
+      expect(toggles).toHaveLength(1)
+      expect(toggles[0].props.label).toBe(copy.switchLabel)
+      expect(toggles[0].props.on).toBe(false)
+    }
+  })
+  it('points the empty state at where to connect', () => {
+    expect(copy.none).toMatch(/Settings/)
+    expect(setup([]).text).toContain(copy.none)
+  })
+  it('keeps a switch for every connection that exists beside the slot', () => {
+    const { toggles, text } = setup([deals({ label: 'Mail' }), clickup])
+    expect(toggles).toHaveLength(3)
+    expect(text).toContain('Spotlight Ref')
+    expect(text).toContain('Mail')
+    expect(text).not.toContain(copy.none)
   })
 })

@@ -46,6 +46,22 @@ describe('the right-edge coach window', () => {
     expect(html).not.toContain('data-live-coach-panel')
   })
 
+  it('says it is waiting when no call is live, so the open window is never blank', () => {
+    const html = draw(view({ listening: false }), true)
+    expect(html).toContain('data-coach-waiting')
+    expect(html).toContain(LIVE_COACH_COPY.edgeWaiting)
+  })
+
+  it('says it is waiting when the coach has nothing to show yet during a call', () => {
+    const off = { ...initialCoachState(), status: 'off' as const }
+    expect(draw(view({ listening: true, state: off }), true)).toContain(LIVE_COACH_COPY.edgeWaiting)
+  })
+
+  it('shows no waiting line over the consent gate or a live panel', () => {
+    expect(draw(view({ consentNeeded: true }), true)).not.toContain('data-coach-waiting')
+    expect(draw(view({ listening: true }), true)).not.toContain('data-coach-waiting')
+  })
+
   it('asks for consent first, with identical Accept and Refuse, and shows no cue or question before a yes', () => {
     const html = draw(view({ consentNeeded: true }), true)
     const copy = LIVE_COACH_COPY.consent

@@ -286,6 +286,18 @@ export async function loadOwnerKeySalt(
   }
 }
 
+/**
+ * The documented no-SSO pass-through (unpackaged dev, managed-config allowNoSso, ASKTOTO_ALLOW_NO_SSO=1) has no
+ * account to sign in with. It is a single-user install, so the one local owner stands in for the signed-in identity.
+ * It never applies when SSO is configured or enforced: `enforced` already folds in a packaged build with no config
+ * and no allowNoSso, an org requireAuth override and the sticky-configured flag, exactly as requireAuth() does.
+ */
+const LOCAL_OWNER_IDENTITY = 'local-single-user'
+const LOCAL_OWNER_TENANT = 'local-single-user-tenant'
+function passThroughActive(status: { signedIn: boolean; configured: boolean; enforced?: boolean }): boolean {
+  return !status.signedIn && !status.configured && status.enforced === false
+}
+
 /** The only Electron-touching factory. The salt loads once in the background; mint is null until it resolves. */
 export function createMainOwnerSessionAuthority(currentContextRevision: () => number): OwnerSessionAuthority {
   let salt: Buffer | null = null
@@ -306,9 +318,14 @@ export function createMainOwnerSessionAuthority(currentContextRevision: () => nu
     identityId: () => {
       const status = authStatus()
       const email = status.signedIn && typeof status.email === 'string' ? status.email.trim().toLowerCase() : ''
-      return email.length > 0 ? email : null
+      if (email.length > 0) return email
+      return passThroughActive(status) ? LOCAL_OWNER_IDENTITY : null
     },
-    tenantId: () => (authStatus().signedIn ? authTenantId() : null),
+    tenantId: () => {
+      const status = authStatus()
+      if (status.signedIn) return authTenantId()
+      return passThroughActive(status) ? LOCAL_OWNER_TENANT : null
+    },
     authGeneration: () => authSessionGeneration(),
     currentContextRevision,
     salt: () => salt,

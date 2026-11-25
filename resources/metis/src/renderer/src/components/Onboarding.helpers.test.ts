@@ -8,7 +8,7 @@ import {
   providerTileDisabledReason
 } from '../lib/onboarding-readiness-copy'
 import { Sparkles } from 'lucide-react'
-import { asrStatusWhileStillDownloading } from '../lib/onboarding-setup-rows'
+import { asrStatusWhileStillDownloading, settleAiRowStatus } from '../lib/onboarding-setup-rows'
 import {
   aiRowStatus,
   asrAssetsRowStatus,
@@ -532,7 +532,7 @@ describe('MQA-201 — scene 4 never fakes a check', () => {
   })
 
   it('MQA-279 — the new AI row is derived from providerReady, never asserted for being cloudflare alone', () => {
-    expect(src).toMatch(/aiRowStatus\(settings\)/)
+    expect(src).toMatch(/settleAiRowStatus\(\(\) => settingsRef\.current, aiRowStatus\)/)
     expect(src).toMatch(/settings\.providerReady/)
     // Guards against a future edit collapsing the two-part check back into "provider === 'cloudflare'".
     expect(src).not.toMatch(/state: 'ready'.*provider === 'cloudflare'/)
@@ -601,5 +601,23 @@ describe('Q09 D1-11: a slow download is not an error', () => {
     expect(slow.progress).toBe(0)
     expect(slow.label).toMatch(/still downloading/i)
     expect(asrAssetsRowStatus(slow).state).toBe('loading')
+  })
+})
+
+describe('the Métis AI row always resolves', () => {
+  const nowait = (): Promise<void> => Promise.resolve()
+  it('settles on what settings say once they are there', async () => {
+    const out = await settleAiRowStatus(() => ({ providerReady: true, provider: 'cloudflare' as const }), aiRowStatus, nowait)
+    expect(out.state).toBe('ready')
+  })
+  it('waits for settings that arrive late', async () => {
+    let calls = 0
+    const read = () => (++calls > 3 ? { providerReady: false, provider: 'cloudflare' as const } : null)
+    expect((await settleAiRowStatus(read, aiRowStatus, nowait)).state).toBe('action')
+  })
+  it('never stays on checking: settings that never load read as not available, with a short reason', async () => {
+    const out = await settleAiRowStatus(() => null, aiRowStatus, nowait)
+    expect(out.state).toBe('action')
+    expect(out.detail).toMatch(/not available/i)
   })
 })
