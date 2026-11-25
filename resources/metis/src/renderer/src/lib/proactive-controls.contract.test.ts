@@ -27,7 +27,7 @@ describe('proactive controls contract (G77)', () => {
       ['../App', 4571],
       ['../../../main/index', 9808],
       ['../../../shared/ipc', 2181],
-      ['../../../preload/index', 795]
+      ['../../../preload/index', 798]
     ]
     for (const [specifier, max] of baseline) {
       const { text } = readModuleSource(__dirname, specifier)

@@ -52,7 +52,8 @@ const NOT_OWNER_DATA: ReadonlyMap<string, string> = new Map([
     'empty throwaway file created and deleted at once by the startup probe (WIN-LONGPATH), no content'
   ],
   ['update-receipt.json', 'versions and a timestamp of a staged update, content-free'],
-  ['cli-autoselect.json', 'which CLI logins were already offered at start (provider ids only), no owner content']
+  ['cli-autoselect.json', 'which CLI logins were already offered at start (provider ids only), no owner content'],
+  ['cli-limits.json', 'a CLI login\'s usage-cap reset time and plain limit text, no owner content']
 ])
 
 const topSegment = (path: string): string => path.split('/')[0] ?? path

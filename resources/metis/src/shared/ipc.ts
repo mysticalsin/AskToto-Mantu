@@ -986,6 +986,10 @@ export const BaseSettingsSchema = z.object({
   // (main enforces that at the ask choke point AND resets the server-side Dust conversation in the same breath,
   // see IPC.askStart in main/index.ts). Mid-meeting continuity (Copilot, fact-check during Listen) is unaffected.
   askFollowUpMemory: z.boolean().default(true),
+  // Keep the Ask chats and the half-typed composer text on this computer, so they come back after a restart. Off by
+  // default: follow-up context above lives in memory only (gone after 10 idle minutes, New chat or quitting). Turning
+  // it on is the person's choice, in Settings > Privacy; nothing is written to disk while it is off.
+  askSaveConversations: z.boolean().default(false),
   // Ask answer register (JuliusBrussee/caveman, locked like humanizer). Default full. Persists in the
   // existing settings store until "stop caveman" / "normal mode" / `/caveman off`. Live suggest, recap,
   // summary, and fact-check skip it. Not an Operator skill pack.
@@ -1590,6 +1594,7 @@ export const DEFAULT_SETTINGS: Settings = {
   resilience: { preferFreeOnExhaustion: true, budgetPreempt: true, hedge: true },
   thinkingMode: 'auto',
   askFollowUpMemory: true,
+  askSaveConversations: false,
   askCaveman: 'full',
   customBaseUrl: '',
   cloudflareBaseUrl: METIS_WORKER_URL,

@@ -23,8 +23,14 @@ export interface ConversationPersistenceDeps {
   /** The follow-up memory the Ask surface sends with its next question. */
   history: { current: ChatTurn[] }
   lastTurnAt: { current: number }
-  /** Whether Ask follow-up memory is on: turns are only persisted and replayed while the person has it on. */
+  /** Whether Ask follow-up memory is on: stored turns are only replayed into the context while it is on. */
   memoryEnabled(): boolean
+  /**
+   * Whether the person let Metis keep their chats on this computer (askSaveConversations, off by default). Turns and
+   * composer drafts are only written to or read from disk while it is on, and turns are only kept while follow-up
+   * memory is on as well. Defaults to on when omitted.
+   */
+  persistEnabled?(): boolean
   onActiveId(id: string | null): void
   debounceMs?: number
   seedTurns?: number
@@ -72,6 +78,7 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
   const { bridge } = deps
   const debounceMs = deps.debounceMs ?? 400
   const seedTurns = deps.seedTurns ?? 12
+  const persistOn = (): boolean => (deps.persistEnabled ?? (() => true))()
   let activeId: string | null = null
   /** The assistant (one per conversation mode) whose thread `activeId` is. */
   let activeAssistant: string | null = null
@@ -112,7 +119,7 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
     if (mine !== epoch || refused(opened) || !opened.ok) return
     const id = opened.conversation.id
     setActive(id)
-    if (fresh) return
+    if (fresh || !persistOn()) return
     if (deps.memoryEnabled()) {
       const page = await withChatLoadTimeout(bridge.history(id, { limit: seedTurns }), CHAT_LOAD_TIMEOUT_MS)
       if (mine !== epoch || refused(page) || !page.ok) return
@@ -150,7 +157,7 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
     inputChanged(text) {
       cancelSave()
       const id = activeId
-      if (id === null || text === remembered) return
+      if (id === null || text === remembered || !persistOn()) return
       const mine = epoch
       timer = setTimeout(() => {
         timer = null
@@ -165,7 +172,7 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
     async record(assistantId, runId, question, answer) {
       // The thread of the assistant the request was SENT under: a mode switch since then must not re-home the answer.
       const id = assistantId === activeAssistant ? activeId : (threads.get(assistantId) ?? null)
-      if (id === null || !deps.memoryEnabled() || question === '' || answer === '') return
+      if (id === null || !persistOn() || !deps.memoryEnabled() || question === '' || answer === '') return
       const mine = epoch
       const result = await withChatLoadTimeout(
         bridge.append({
@@ -223,8 +230,9 @@ export function useConversationPersistence(options: {
   history: MutableRefObject<ChatTurn[]>
   lastTurnAt: MutableRefObject<number>
   memoryEnabled: boolean
+  persistEnabled: boolean
 }): ConversationPersistenceHook {
-  const { assistantId, input, memoryEnabled } = options
+  const { assistantId, input, memoryEnabled, persistEnabled } = options
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null)
   const latest = useRef(options)
   latest.current = options
@@ -253,6 +261,7 @@ export function useConversationPersistence(options: {
         }
       },
       memoryEnabled: () => latest.current.memoryEnabled,
+      persistEnabled: () => latest.current.persistEnabled,
       onActiveId: setActiveConversationId
     } as ConversationPersistenceDeps)
   }
@@ -261,7 +270,7 @@ export function useConversationPersistence(options: {
   useEffect(() => {
     void persistence.start(assistantId)
     return () => persistence.dispose()
-  }, [assistantId, memoryEnabled, persistence])
+  }, [assistantId, memoryEnabled, persistEnabled, persistence])
   useEffect(() => persistence.inputChanged(input), [input, persistence])
 
   return {

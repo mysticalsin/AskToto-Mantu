@@ -26,7 +26,7 @@ const turn = (n: number, role: 'user' | 'assistant', text: string, at = 1000 + n
   at
 })
 
-function rig(overrides: Partial<ConversationBridge> = {}, memory = true) {
+function rig(overrides: Partial<ConversationBridge> = {}, memory = true, persist?: boolean) {
   const bridge: ConversationBridge = {
     open: vi.fn(async () => ({ ok: true as const, conversation: view(CID), created: false })),
     history: vi.fn(async () => ({
@@ -62,6 +62,7 @@ function rig(overrides: Partial<ConversationBridge> = {}, memory = true) {
     history: state.history,
     lastTurnAt: state.lastTurnAt,
     memoryEnabled: () => memory,
+    ...(persist === undefined ? {} : { persistEnabled: () => persist }),
     onActiveId: (id) => state.ids.push(id)
   })
   return { bridge, state, controller }
@@ -194,5 +195,36 @@ describe('conversation persistence for the Ask surface (G49)', () => {
     expect(r.bridge.open).toHaveBeenCalledWith('sys-general', undefined, true)
     expect(r.state.history.current).toEqual([])
     expect(r.state.ids.at(-1)).toBe(CID2)
+  })
+})
+
+describe('saving conversations to disk is its own switch (privacy default)', () => {
+  it('with follow-up memory ON but saving OFF, nothing is read from or written to disk', async () => {
+    const a = rig({}, true, false)
+    await a.controller.start('sys-general')
+    expect(a.bridge.history).not.toHaveBeenCalled()
+    expect(a.bridge.draftGet).not.toHaveBeenCalled()
+    a.state.input = 'typing a secret'
+    a.controller.inputChanged('typing a secret')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(a.bridge.draftSet).not.toHaveBeenCalled()
+    await a.controller.record('sys-general', 'r1', 'q', 'a')
+    expect(a.bridge.append).not.toHaveBeenCalled()
+  })
+
+  it('with saving ON, turns are stored and restored as before', async () => {
+    const a = rig({}, true, true)
+    await a.controller.start('sys-general')
+    expect(a.bridge.history).toHaveBeenCalled()
+    await a.controller.record('sys-general', 'r1', 'q', 'a')
+    expect(a.bridge.append).toHaveBeenCalledTimes(1)
+  })
+
+  it('with saving ON but follow-up memory OFF, nothing is replayed or stored (each question answers alone)', async () => {
+    const a = rig({}, false, true)
+    await a.controller.start('sys-general')
+    expect(a.bridge.history).not.toHaveBeenCalled()
+    await a.controller.record('sys-general', 'r1', 'q', 'a')
+    expect(a.bridge.append).not.toHaveBeenCalled()
   })
 })
