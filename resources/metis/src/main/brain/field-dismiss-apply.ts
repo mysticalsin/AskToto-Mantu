@@ -14,8 +14,9 @@ import {
   isDismissedSuggestion,
   mirrorProvenant
 } from '@shared/provenance-dismiss'
+import { mainLog } from '../logger'
 import { cloneEntity, readAccount, readDeal, readPerson, writeAccount, writeDeal, writePerson } from './store'
-import { ensureDismissFingerprinter } from './field-dismiss-fp'
+import { ensureDismissFingerprinter, type DismissFp } from './field-dismiss-fp'
 import { settleDismissals, withDismissed } from './field-dismiss-settle'
 
 // Feature 001 (specs/001-dismiss-field-suggestion): the one implementation of a `field_dismiss` correction. It lives
@@ -50,7 +51,13 @@ export async function applyFieldDismiss(
 ): Promise<{ ok: boolean; error?: string }> {
   const schema = VALUE_SCHEMAS[`${payload.kind}.${payload.field}`]
   if (!schema) return { ok: false, error: `Unsupported field "${payload.field}" for ${payload.kind}.` }
-  const fp = await ensureDismissFingerprinter(s)
+  let fp: DismissFp
+  try {
+    fp = await ensureDismissFingerprinter(s)
+  } catch {
+    // The suppression list exists but cannot be read: write nothing, and let the caller retry or warn.
+    return { ok: false, error: 'Try again shortly.' }
+  }
   let fingerprint: string
   if (payload.fp !== undefined) {
     if (!isDismissFingerprint(payload.fp)) return { ok: false, error: `Invalid dismissal for ${payload.field}.` }
@@ -63,9 +70,17 @@ export async function applyFieldDismiss(
     fingerprint = fp(parsed.data)
   }
   const noSuggestion = { ok: false, error: `"${payload.field}" has no suggestion to dismiss.` }
-  const land = <T>(field: ProvenantField<T>): ProvenantField<T> =>
-    settleDismissals(withDismissed(field, fingerprint, fp), fp)
-  return applyToEntity(s, payload, land, noSuggestion, opts?.dryRun === true)
+  let matched = false
+  const land = <T>(field: ProvenantField<T>): ProvenantField<T> => {
+    const settled = settleDismissals(withDismissed(field, fingerprint, fp), fp)
+    matched = settled.suppressed === true || settled.superseded.some((e) => e.dismissed)
+    return settled
+  }
+  const result = await applyToEntity(s, payload, land, noSuggestion, opts?.dryRun === true)
+  if (result.ok && !opts?.dryRun && !matched) {
+    mainLog.warn(`[brain] a dismissal replayed for ${payload.kind} field ${payload.field} matched no value`)
+  }
+  return result
 }
 
 async function applyToEntity(

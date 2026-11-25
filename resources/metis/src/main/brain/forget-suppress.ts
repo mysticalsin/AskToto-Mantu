@@ -11,10 +11,12 @@
  * `.brain/`).
  */
 import { randomBytes } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Settings } from '@shared/ipc'
 import type { MeetingExtraction } from '@shared/brain'
 import { formHash, makeHashMatcher, scrubExtractionOf } from './forget-scrub'
-import { FORGOTTEN_FILE } from './brain-root'
+import { brainDir, FORGOTTEN_FILE } from './brain-root'
 import { readJson, writeJson } from './store'
 
 const REL = FORGOTTEN_FILE
@@ -57,10 +59,17 @@ export function suppressionSalt(s: Settings): string | null {
   return read(s)?.salt ?? null
 }
 
-/** The list's salt, creating the (still empty) list first when no erasure and no dismissal made one yet. */
+/** The list exists on disk but cannot be read (undecryptable, a cloud placeholder, a torn write). */
+export function suppressionListUnreadable(s: Settings): boolean {
+  return read(s) === null && existsSync(join(brainDir(s), REL))
+}
+
+/** The list's salt, creating the (still empty) list first only when no erasure and no dismissal made one yet. A list
+ *  that exists but cannot be read is never replaced: that would drop every erased person's hashes. */
 export async function ensureSuppressionSalt(s: Settings): Promise<string> {
   const file = read(s)
   if (file) return file.salt
+  if (suppressionListUnreadable(s)) throw new Error('The erasure suppression list cannot be read.')
   const salt = randomBytes(16).toString('hex')
   await writeJson(s, REL, { v: 1 as const, salt, hashes: [] })
   return salt

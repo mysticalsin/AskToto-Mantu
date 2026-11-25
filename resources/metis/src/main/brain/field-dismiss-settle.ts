@@ -36,9 +36,12 @@ export function withDismissed<T>(field: ProvenantField<T>, fingerprint: string, 
 
 /**
  * Derive the field's dismissal state. When the current `extracted` value is dismissed, the best superseded value
- * that is not dismissed becomes current (the dismissed one joins the history); with none left the field is `suppressed`.
+ * that is not dismissed becomes current (the dismissed one joins the history); with none left the field is
+ * `suppressed`. While the salt cannot be read the field is returned as it is: the state is not re-derived, so a
+ * transient read failure never writes a dismissed value back as pending.
  */
 export function settleDismissals<T>(field: ProvenantField<T>, fp: DismissFp): ProvenantField<T> {
+  if (field.dismissed?.length && fp.blocked()) return field
   const list = migrateDismissed(field.dismissed, fp)
   const { suppressed: _s, dismissed: _d, ...rest } = field
   const plain = (e: ProvenantField<T>['superseded'][number]): ProvenantField<T>['superseded'][number] => {

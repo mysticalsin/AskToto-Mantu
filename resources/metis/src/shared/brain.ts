@@ -372,7 +372,8 @@ export function provenantFieldSchema<V extends z.ZodTypeAny>(valueSchema: V) {
     // the fingerprints held the raw value; the host migrates those. Optional with no default so older files stay
     // byte-identical, and an older app version just strips the key.
     dismissed: z.array(z.unknown()).max(DISMISSED_VALUES_MAX).optional(),
-    // Derived by the host: the current `extracted` value is one of the dismissed ones, so it is neither pending nor shown.
+    // Derived by the host: the current `extracted` value is one of the dismissed ones, so it is neither pending
+    // nor shown.
     suppressed: z.literal(true).optional()
   })
 }
@@ -415,8 +416,9 @@ const CorrectionFieldUpdatePayloadSchema = z.object({
   // zod 4 no longer infers a missing `z.unknown()` key as optional; the payload type keeps `value` optional.
   value: z.unknown().optional()
 })
-// Feature 001: the reviewer dismissed `value` as the suggestion for this field. The value is kept so replay can
-// re-apply the same dismissal; like field_update it never reaches audit or logs.
+// Feature 001: the reviewer dismissed a value as the suggestion for this field. Only its salted fingerprint is kept
+// so replay can re-apply the dismissal; a raw `value` appears on entries written before fingerprints, and replay
+// migrates it. Neither reaches audit or logs.
 const CorrectionFieldDismissPayloadSchema = z
   .object({
     kind: EntityKindSchema,
