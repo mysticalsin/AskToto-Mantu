@@ -227,6 +227,24 @@ describe('heartbeat fundedProviders — IDs only, never secrets', () => {
     ).toBe(token)
   })
 
+  it('refuses to activate a licence when the Operator address is explicitly cleared (no request)', async () => {
+    let called = false
+    setOperatorFetchForTests(async () => {
+      called = true
+      return new Response('{}')
+    })
+    const prior = process.env.METIS_OPERATOR_URL
+    process.env.METIS_OPERATOR_URL = ''
+    try {
+      const result = await confirmOperatorLicenseConnection({ operatorLicenseToken: 'METIS-OP-1.test' })
+      expect(result).toEqual({ ok: false, error: 'Set a valid Métis service address before activating.' })
+    } finally {
+      if (prior === undefined) delete process.env.METIS_OPERATOR_URL
+      else process.env.METIS_OPERATOR_URL = prior
+    }
+    expect(called).toBe(false)
+  })
+
   it('confirms a licence immediately without changing local grants before the caller saves it', async () => {
     metadata.setSettings.mockClear()
     let requestHeaders: Headers | undefined
