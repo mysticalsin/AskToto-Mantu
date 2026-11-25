@@ -6,7 +6,13 @@ import { createScreenOcr } from './engine'
 import { findPictureRegions, type Bitmap, type NormalizedBox } from './picture-regions'
 import type { ScreenReading } from './screen-layout'
 import { createWinOcrReader, winOcrHelperPresent } from './win-ocr'
-import { answerFromScreenText, createOcrCopyMemory, type VisionFallbackRequest } from './vision-fallback'
+import {
+  answerFromScreenText,
+  createCaptureFollowUp,
+  createOcrCopyMemory,
+  type CaptureFollowUpRequest,
+  type VisionFallbackRequest
+} from './vision-fallback'
 
 // Windows only, and only when the helper script shipped: an engine that can never read must not count as OCR, or
 // screen-preprocess would capture on every window switch for nothing. The helper itself starts on the first read.
@@ -120,6 +126,7 @@ export function cropImage(imageB64: string, box: NormalizedBox): string | null {
 }
 
 const ocrCopies = createOcrCopyMemory()
+const captureFollowUp = createCaptureFollowUp()
 
 /** The capture and screen-preprocess hooks index.ts wires, in one place so its capture code stays short. */
 export const ocrCapture = {
@@ -141,6 +148,22 @@ export const ocrCapture = {
       redact,
       log: (m) => mainLog.warn(m)
     }),
+  /**
+   * Called once per answer/vision ask: remembers a screenshot ask's frame for two minutes, and grounds a follow-up in the
+   * same thread in the last capture's on-device text (so it never answers "I can't see your screen"). Returns whether the
+   * ask now carries screen context. Private View blocks it; `forget` (New chat) drops it.
+   */
+  followUp: async (req: CaptureFollowUpRequest, opts: { redact: boolean; blocked: boolean }): Promise<boolean> => {
+    if (opts.blocked) captureFollowUp.forget()
+    else if (req.image) captureFollowUp.record(req, ocrCopies.peek(req.image))
+    return captureFollowUp.apply(req, {
+      read: async (image) => (screenOcr.read ? screenOcr.read(image) : null),
+      redact: opts.redact,
+      blocked: opts.blocked,
+      log: (m) => mainLog.warn(m)
+    })
+  },
+  forget: (): void => captureFollowUp.forget(),
   /** Spread into screen-preprocess's dependencies next to `extractScreenText: screenOcr.read`. */
   preprocessDeps: { readScreen: screenOcr.readLines ? readScreen : undefined, cropImage }
 }
