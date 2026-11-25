@@ -86,3 +86,23 @@ describe('wordCount', () => {
     expect(wordCount('')).toBe(0)
   })
 })
+
+describe('ANSWER_FIRST_RAIL format rules', () => {
+  it('allows and shapes markdown tables, lists, math and fenced code, even next to a terse register', () => {
+    expect(ANSWER_FIRST_RAIL).toMatch(/FORMAT:/)
+    expect(ANSWER_FIRST_RAIL).toMatch(/real markdown table/)
+    expect(ANSWER_FIRST_RAIL).toMatch(/separator row/)
+    expect(ANSWER_FIRST_RAIL).toMatch(/fenced block with a language tag/)
+    expect(ANSWER_FIRST_RAIL).toMatch(/explanation goes after the fence/i)
+  })
+
+  it('tells the model a follow-up applies to the last Assistant answer, and to reply in the user language', () => {
+    expect(ANSWER_FIRST_RAIL).toMatch(/follow-up/)
+    expect(ANSWER_FIRST_RAIL).toMatch(/last Assistant answer/)
+    expect(ANSWER_FIRST_RAIL).toMatch(/language the user writes in/)
+  })
+
+  it('stays short: the rail rides on every typed ask', () => {
+    expect(ANSWER_FIRST_RAIL.length).toBeLessThan(1_200)
+  })
+})

@@ -1,12 +1,15 @@
 import type { ModelTier } from './providers'
 
 /**
- * Thinking-mode policy (per Tony) — three speed/quality tiers:
- *  - 'auto'   → smart routing: basic questions go to BASE (Haiku, fastest); heavier analytical
- *               questions go to THINK (Sonnet); coding / deep reasoning goes to DEEP (Opus).
- *  - 'always' → every answer uses the DEEP model (Opus — maximum depth).
- *  - 'never'  → every answer uses the BASE model (Haiku — fastest/cheapest).
- * Live suggestions ('suggest') always use BASE regardless of mode — they must be real-time.
+ * Thinking-mode policy (per Tony): quick questions are Haiku-class, hard thinking is Sonnet-class, and nothing a
+ * user waits on reaches Opus on its own.
+ *  - 'auto'   -> BASE (Haiku, fastest) for everything short and ordinary, including a short email or a small
+ *               function; THINK (Sonnet) only for a genuinely hard ask (multi-step reasoning, analysis, long
+ *               input, engineering depth). Auto never picks DEEP.
+ *  - 'always' -> "Deep thinking" is on: every answer uses the DEEP tier (the interactive guardrail still holds
+ *               CLI and API keys to Sonnet).
+ *  - 'never'  -> every answer uses the BASE model (Haiku, fastest and cheapest).
+ * Live suggestions ('suggest') always use BASE regardless of mode: they must be real-time.
  */
 export type ThinkingMode = 'auto' | 'always' | 'never'
 
@@ -21,81 +24,53 @@ export type RoutableMode = 'answer' | 'vision' | 'suggest' | 'summary' | 'recap'
 // instead of whatever context was bolted on for grounding.
 const stripInjectedContext = (t: string): string => t.replace(/"""[\s\S]*?"""/g, ' ').trim()
 
+/** Past this many characters of the user's own words the ask is a long document or a layered brief. */
+const LONG_ASK_CHARS = 500
+
 /**
- * Heuristic: is this a DEEP question — coding / engineering / formal math / explicit "think deeply"?
- * These go to the deepest model (Opus). Deterministic and zero-latency — no extra model call.
- * Intentionally conservative toward escalating coding/eng work.
+ * Heuristic: does this ask genuinely need Sonnet-class thinking? Deterministic and zero-latency (no extra model
+ * call). Short, ordinary requests (a two-line email, a small function, a translation, a definition, a table, a
+ * rewrite) are NOT hard: Haiku answers them well and several seconds sooner. Escalate only for:
+ *  - a long input or a layered, multi-sentence brief,
+ *  - formal math or proof work,
+ *  - engineering depth (debugging, architecture, concurrency, performance, schema or migration design),
+ *  - analysis (compare, evaluate, assess, critique, trade-offs, root cause) and explicit "think harder" cues.
  */
 export function isHardQuestion(text: string): boolean {
   const t = (text || '').trim()
   if (!t) return false
-  // Strip injected context ONCE, up front, and judge every check below — fenced-code, length,
-  // technical/math regexes, "think harder" cues — against the user's own question only (see
-  // stripInjectedContext above). Else an injected transcript/screen-context block riding along with an
-  // ordinary quick action can itself contain backticks, jargon, or "walk me through" phrasing and get a
-  // trivial question silently forced to the deep/Opus tier regardless of how simple it actually is.
+  // Strip injected context ONCE, up front, and judge every check below against the user's own question only
+  // (see stripInjectedContext above): an injected transcript or screen block must not raise a trivial question.
   const stripped = stripInjectedContext(t)
-  // Any fenced code block, or a long multi-part prompt → treat as complex.
-  if (/```/.test(stripped)) return true
-  // Length alone escalates to the expensive deep/Opus tier.
-  if (stripped.length > 600) return true
+  if (stripped.length > LONG_ASK_CHARS) return true
+  // Pasted code to work on (a fence plus real content) is a review or debug job, not a one-liner.
+  if (/```/.test(stripped) && stripped.length > 200) return true
+  // A layered brief: several sentences and not trivially short.
+  if ((stripped.match(/[.!?]+(?:\s|$)/g) || []).length >= 3 && stripped.length > 200) return true
 
   const lower = stripped.toLowerCase()
-  // Engineering / coding / technical-depth signals.
-  const technical =
-    /\b(code|coding|program(?:ming)?|function|method|class\b|algorithm|complexity|big-?o|refactor|debug(?:ging)?|stack ?trace|exception|compiler?|build error|architecture|design pattern|data ?structure|regex|sql|query|schema|database|index(?:ing)?|api\b|endpoint|typescript|javascript|python|java\b|kotlin|swift|rust|golang|c\+\+|c#|ruby|php|kubernetes|docker|terraform|ci\/cd|deploy(?:ment)?|infra(?:structure)?|concurren\w+|async|thread(?:ing)?|race condition|memory leak|optimi[sz]e|performance|latency|throughput|benchmark|cryptograph|webpack|compile|runtime error|null pointer|segfault)\b/
-  if (technical.test(lower)) return true
-
-  // Math / formal-reasoning signals.
+  const engineeringDepth =
+    /\b(debug(?:ging)?|stack ?trace|race condition|deadlock|memory leak|segfault|null pointer|architecture|design pattern|refactor|big-?o|time complexity|concurren\w+|optimi[sz]e|performance|latency|throughput|benchmark|schema design|data model|migrat(?:e|ion)|root cause)\b|\bdesign (?:the |a |an )?(?:[\w-]+ )?(?:system|schema|database|service)\b/
+  if (engineeringDepth.test(lower)) return true
+  if (/\b(prove|theorem|proof|derivative|integral|calculus|eigen\w*|np-hard|combinatori\w*)\b/.test(lower)) return true
+  const analysis =
+    /\b(analy[sz]e|analysis|evaluate|assess|critique|trade-?offs?|pros and cons|weigh|strategi[sz]e|forecast|diagnose|compare|comparison)\b/
+  if (analysis.test(lower)) return true
   if (
-    /\b(prove|theorem|proof|derivative|integral|calculus|matrix|eigen|equation|optimi[sz]ation problem|np-hard|combinatori)\w*/.test(
+    /\b(think (?:hard|harder|deeply|step)|reason through|in depth|in-depth|thoroughly|rigorous(?:ly)?|detailed (?:plan|analysis|report))\b/.test(
       lower
     )
   ) {
     return true
   }
-
-  // Explicit "think harder" cues from the user.
-  if (
-    /\b(think (?:hard|harder|deeply|step)|step[ -]?by[ -]?step|reason through|walk me through|analy[sz]e (?:deeply|in depth)|in depth|thoroughly|rigorous)\b/.test(
-      lower
-    )
-  ) {
-    return true
-  }
-
-  return false
-}
-
-/**
- * Heuristic: is this a HEAVIER (mid-tier) question — analytical/substantive but not deep-technical?
- * These go to the THINK model (Sonnet): the middle ground between a one-liner and a coding deep-dive.
- * Only consulted when the prompt is NOT already a deep question.
- */
-export function isHeavyQuestion(text: string): boolean {
-  const t = (text || '').trim()
-  if (!t) return false
-  // Strip injected context first (mirrors isHardQuestion above) — the length, analytical-verb, and
-  // sentence-count checks below must judge the user's own question, not an injected transcript/
-  // screen-context block (e.g. withContext's ~214-char boilerplate + a long meeting transcript) riding
-  // along with it. Otherwise even a trivial question sent with grounding context exceeds every threshold.
-  const stripped = stripInjectedContext(t)
-  if (stripped.length > 220) return true // a long-ish prose question deserves more than the fast model
-  const lower = stripped.toLowerCase()
-  // Analytical / open-ended verbs that signal real reasoning or drafting work (non-technical).
-  const analytical =
-    /\b(explain|compare|comparison|contrast|why\b|how (?:do|does|can|should|would|might)|summari[sz]e|draft|write|compose|rewrite|outline|plan\b|strategy|strategi[sz]e|recommend|suggest|evaluate|assess|review|critique|brainstorm|pros and cons|trade-?offs?|differen(?:ce|ces|tiate)|implication|should i\b|what'?s the best|best way|help me (?:write|plan|think|decide|figure)|weigh)\b/
-  if (analytical.test(lower)) return true
-  // Multi-sentence and not trivially short → likely a layered ask.
-  const sentences = (stripped.match(/[.!?]+/g) || []).length
-  if (sentences >= 2 && stripped.length > 80) return true
   return false
 }
 
 /**
  * Pick the model tier for a request given the user's thinking-mode policy.
  * The user-facing prompt for chat/vision modes is in `prompt`.
- *  auto → base (Haiku) for basic, think (Sonnet) for heavier, deep (Opus) for coding/deep reasoning.
+ *  auto -> base (Haiku) for quick asks, think (Sonnet) only for a genuinely hard one; never deep.
+ *  always -> deep (the user turned Deep thinking on). never -> base.
  */
 export function routeTier(
   req: { mode: RoutableMode; prompt?: string; routeOn?: string; transcript?: string; kind?: string },
@@ -113,9 +88,7 @@ export function routeTier(
   // auto:
   if (req.mode === 'recap') return 'think' // the post-meeting document — Sonnet's depth is plenty
   if (req.mode === 'summary') return 'base' // quick recap of a transcript — base is fine
-  // chat / vision → 3-way escalation by difficulty.
+  // chat / vision: quick by default, Sonnet-class only when the ask is genuinely hard.
   const prompt = req.routeOn ?? req.prompt ?? ''
-  if (isHardQuestion(prompt)) return 'deep'
-  if (isHeavyQuestion(prompt)) return 'think'
-  return 'base'
+  return isHardQuestion(prompt) ? 'think' : 'base'
 }

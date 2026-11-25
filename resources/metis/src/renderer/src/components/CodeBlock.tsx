@@ -101,7 +101,7 @@ function Block({ code, lang }: { code: string; lang: string }): JSX.Element {
     <div className="group relative my-2 overflow-hidden rounded-xl border border-[var(--color-hair-soft)]">
       <div className="flex items-center justify-between border-b border-[var(--color-hair-soft)] bg-white/[0.05] px-3 py-1.5">
         <span className="min-w-0 truncate font-ui text-[10px] uppercase tracking-wide text-[color:var(--color-ink-2)]">
-          {lang || 'code'}
+          {lang}
         </span>
         <button
           type="button"
