@@ -30,12 +30,14 @@
  */
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { delimiter, dirname, isAbsolute, join, parse, relative } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { createHash, randomBytes } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { app } from 'electron'
 import { ensureManagedNode, resolveManagedNode } from './managed-node'
+import dustLockfile from './dust-cli-lock.generated.json'
 import {
   MANAGED_NODE_MISSING_CLI_ERROR,
   NPM_MISSING_NODE_ERROR,
@@ -66,9 +68,42 @@ export interface ManagedCliSpec {
    * the owner's own provider CLIs and are kept current.
    */
   pin?: { version: string; integrity: string }
+  /**
+   * Hash-pinned dependency tree for a package that needs `npm ci` (Dust). Install scripts never run: the lockfile
+   * fixes every package by sha512 and the one native module (keytar) comes from a sha256-pinned archive.
+   */
+  pinnedDeps?: PinnedNativeDeps
+}
+
+/** The subset of an npm lockfile (lockfileVersion 3) the installer reads and checks. */
+export interface NpmLockfile {
+  name?: string
+  version?: string
+  lockfileVersion?: number
+  packages?: Record<
+    string,
+    {
+      version?: string
+      resolved?: string
+      integrity?: string
+      inBundle?: boolean
+      link?: boolean
+      dependencies?: Record<string, string>
+    }
+  >
+}
+
+export interface PinnedNativeDeps {
+  /** Reviewed lockfile, bundled into the app. Its canonical text must hash to `lockfileSha256`. */
+  lockfile: NpmLockfile
+  lockfileSha256: string
+  /** keytar's N-API prebuilt module per `${process.platform}-${process.arch}`, each pinned by archive sha256. */
+  keytar: { version: string; archives: Record<string, { url: string; sha256: string }> }
 }
 
 export type ManagedCliId = ManagedCliSpec['id']
+
+const KEYTAR_RELEASE = 'https://github.com/atom/node-keytar/releases/download/v7.9.0'
 
 export const MANAGED_CLIS: Record<ManagedCliId, ManagedCliSpec> = {
   claude: {
@@ -93,6 +128,33 @@ export const MANAGED_CLIS: Record<ManagedCliId, ManagedCliSpec> = {
     pin: {
       version: '0.4.6',
       integrity: 'sha512-lqbjyx0p5Nm4dB3+0HSipTWHczjX3kcu2xzJbJx69wTkPkAk+8VUGcXnAi3IyU0gJ8xUQQIIvtFWZ1nHoc9BqQ=='
+    },
+    // SEC-06 follow-up, OBSERVED 2026-11-25. dist/index.js statically imports keytar with no file-based fallback, so
+    // keytar.node is required. Its install script downloads from GitHub unhashed, so scripts are off and the module is
+    // supplied from the archives below instead.
+    // lockfile: `npm install --package-lock-only --ignore-scripts --omit=dev --registry=https://registry.npmjs.org/`
+    //   (npm 11.6.2) over the 0.4.6 package.json without devDependencies. Regenerate with the pin, then review.
+    // keytar archives: sha256 of the files served at the URLs below (keytar 7.9.0, N-API v3, so Node-ABI independent).
+    pinnedDeps: {
+      lockfile: dustLockfile as NpmLockfile,
+      lockfileSha256: '84015aaab7fe423162a063ab9d833885d16b7d5c968d71771ed3f26db9456f1d',
+      keytar: {
+        version: '7.9.0',
+        archives: {
+          'darwin-arm64': {
+            url: `${KEYTAR_RELEASE}/keytar-v7.9.0-napi-v3-darwin-arm64.tar.gz`,
+            sha256: '195f0855e26f83e0d61e228d1b61c7769baa993244518dc9879d9d57104c7cec'
+          },
+          'darwin-x64': {
+            url: `${KEYTAR_RELEASE}/keytar-v7.9.0-napi-v3-darwin-x64.tar.gz`,
+            sha256: '4ce56e3896e76a2deaef13f8a36207efa6d94d96678d30200952d83d327eb5f9'
+          },
+          'win32-x64': {
+            url: `${KEYTAR_RELEASE}/keytar-v7.9.0-napi-v3-win32-x64.tar.gz`,
+            sha256: 'f00156103976f77847f9ff96ca96c3facac2b4527edf41dfee5d50be39736459'
+          }
+        }
+      }
     }
   }
 }
@@ -397,6 +459,9 @@ export async function installManagedCli(
     onProgress({ phase: 'verifying' })
     verifyIntegrity(buf, meta.integrity)
 
+    // Everything the dependency install will trust is checked here, before the first byte is written or spawned.
+    const native = spec.needsNpmInstall ? await verifyPinnedNativeDeps(spec, meta.version, signal) : null
+
     throwIfAborted()
     onProgress({ phase: 'extracting' })
     const versionDir = join(installRoot(id), meta.version)
@@ -417,8 +482,11 @@ export async function installManagedCli(
       // Dust CLI's production deps include keytar — need official Node, not Electron-as-node.
       await ensureManagedNode()
       throwIfAborted()
-      prepareManagedPackageForProduction(join(tmpDir, 'package'))
-      await npmInstallProduction(join(tmpDir, 'package'), signal)
+      const packageDir = join(tmpDir, 'package')
+      prepareManagedPackageForProduction(packageDir)
+      if (native) await writeLockedManifest(packageDir, native.lockText, native.lockfile)
+      await npmInstallProduction(packageDir, signal)
+      if (native) await placeKeytarNative(packageDir, native.keytarNode)
       if (id === 'dust') await verifyManagedDustReady(entryInTmp, meta.version, signal)
     }
 
@@ -509,10 +577,10 @@ export function managedCliCommand(
   return { command: requireManagedNodePath(), args: [found.entry], env: {} }
 }
 
-// Install scripts stay enabled on purpose (SEC-06, checked against the pinned @dust-tt/dust-cli 0.4.6 tarball):
-// the package has no scripts of its own, but its dependency keytar fetches or builds its native binary in an install
-// script, and dist/index.js requires keytar at startup. `--ignore-scripts` would leave Dust unable to start.
-const NPM_INSTALL_ARGS = ['install', '--omit=dev', '--no-fund', '--no-audit'] as const
+// SEC-06: `npm ci` installs exactly the reviewed lockfile (sha512 for every package) and refuses any drift.
+// `--ignore-scripts` keeps keytar's install script (an unhashed GitHub download, else a source build) from running;
+// its native module is placed afterwards from a sha256-pinned archive (placeKeytarNative).
+const NPM_INSTALL_ARGS = ['ci', '--omit=dev', '--ignore-scripts', '--no-fund', '--no-audit'] as const
 
 export class ManagedNpmMissingError extends Error {
   constructor(message: string = NPM_MISSING_NODE_ERROR) {
@@ -565,6 +633,121 @@ export function prepareManagedPackageForProduction(packageDir: string): void {
   if (!duplicates.length) return
   for (const key of duplicates) delete dev[key]
   writeFileSync(path, JSON.stringify(pkg, null, 2) + '\n', 'utf8')
+}
+
+const SHA512_SRI = /^sha512-[A-Za-z0-9+/]{86}==$/
+const NPM_REGISTRY_PREFIX = 'https://registry.npmjs.org/'
+const KEYTAR_NODE_ENTRY = 'build/Release/keytar.node'
+const KEYTAR_ARCHIVE_MAX_BYTES = 4 * 1024 * 1024
+
+/** The text npm writes for a lockfile (two-space JSON, trailing newline); `lockfileSha256` covers exactly this. */
+export function lockfileText(lock: NpmLockfile): string {
+  return JSON.stringify(lock, null, 2) + '\n'
+}
+
+/**
+ * Fail closed unless `lock` is the reviewed lockfile: its text hashes to `sha256`, it describes `expected`, and every
+ * package is fixed by a sha512 integrity at the npm registry. A package bundled inside another package's tarball
+ * (`inBundle`, as the `npm` dependency's own tree is) has no integrity of its own but must sit under a package that
+ * is in the lockfile, whose integrity covers it. No link, git, file or other-host source is accepted.
+ */
+export function assertReviewedLockfile(
+  lock: NpmLockfile,
+  sha256: string,
+  expected: { name: string; version: string }
+): void {
+  if (createHash('sha256').update(lockfileText(lock)).digest('hex') !== sha256) {
+    throw new Error('Dust CLI lockfile does not match the reviewed hash; nothing was installed')
+  }
+  const packages = lock.packages
+  const root = packages?.['']
+  if (lock.lockfileVersion !== 3 || !packages || !root) throw new Error('Dust CLI lockfile has an unexpected format')
+  if (root.version !== expected.version || lock.name !== expected.name) {
+    throw new Error(`Dust CLI lockfile is for ${lock.name}@${root.version}, not ${expected.name}@${expected.version}`)
+  }
+  for (const [path, entry] of Object.entries(packages)) {
+    if (!path) continue
+    const bad = (why: string): Error => new Error(`Dust CLI lockfile entry '${path}' ${why}; nothing was installed`)
+    if (entry.link) throw bad('is a link')
+    if (entry.inBundle) {
+      const at = path.lastIndexOf('/node_modules/')
+      const parent = at < 0 ? '' : path.slice(0, at)
+      if (!parent || !packages[parent]) throw bad('is bundled but its parent package is absent')
+      continue
+    }
+    if (typeof entry.integrity !== 'string' || !SHA512_SRI.test(entry.integrity)) throw bad('lacks a sha512 integrity')
+    if (typeof entry.resolved !== 'string' || !entry.resolved.startsWith(NPM_REGISTRY_PREFIX)) {
+      throw bad('does not resolve to the npm registry')
+    }
+  }
+}
+
+/** Fetch keytar's prebuilt archive for this platform, check its pinned sha256, and return only keytar.node. */
+async function fetchPinnedKeytar(deps: PinnedNativeDeps, signal: AbortSignal | undefined): Promise<Buffer> {
+  const key = `${process.platform}-${process.arch}`
+  const pin = Object.hasOwn(deps.keytar.archives, key) ? deps.keytar.archives[key] : undefined
+  if (!pin) throw new Error(`Dust CLI has no reviewed keytar build for ${key}; nothing was installed`)
+  const res = await fetch(pin.url, { signal })
+  if (!res.ok) throw new Error(`keytar download failed: HTTP ${res.status}; nothing was installed`)
+  const bytes = Buffer.from(await res.arrayBuffer())
+  if (bytes.length > KEYTAR_ARCHIVE_MAX_BYTES) {
+    throw new Error('keytar archive is larger than expected; nothing was installed')
+  }
+  if (createHash('sha256').update(bytes).digest('hex') !== pin.sha256.toLowerCase()) {
+    throw new Error(`keytar archive sha256 does not match the pin for ${key}; nothing was installed`)
+  }
+  const entry = readTarEntries(gunzipSync(bytes)).find(
+    (e) => e.name === KEYTAR_NODE_ENTRY && (e.type === '0' || e.type === '')
+  )
+  if (!entry?.data.length) throw new Error(`keytar archive has no ${KEYTAR_NODE_ENTRY}; nothing was installed`)
+  return entry.data
+}
+
+interface VerifiedNativeDeps {
+  lockfile: NpmLockfile
+  lockText: string
+  keytarNode: Buffer
+}
+
+/** A package that needs `npm ci` must carry reviewed pins; with none, refuse instead of a range install. */
+async function verifyPinnedNativeDeps(
+  spec: ManagedCliSpec,
+  version: string,
+  signal: AbortSignal | undefined
+): Promise<VerifiedNativeDeps> {
+  const deps = spec.pinnedDeps
+  if (!deps) throw new Error(`${spec.npmPackage} has no reviewed dependency lockfile; nothing was installed`)
+  assertReviewedLockfile(deps.lockfile, deps.lockfileSha256, { name: spec.npmPackage, version })
+  const keytarNode = await fetchPinnedKeytar(deps, signal)
+  return { lockfile: deps.lockfile, lockText: lockfileText(deps.lockfile), keytarNode }
+}
+
+/**
+ * Prepare the extracted package for `npm ci`: runtime dependencies only (the lockfile covers no devDependencies, and
+ * npm ci refuses a manifest that disagrees with it), then write the reviewed lockfile as npm-shrinkwrap.json, which
+ * npm prefers over any lockfile the tarball might carry.
+ */
+async function writeLockedManifest(packageDir: string, lockText: string, lock: NpmLockfile): Promise<void> {
+  const manifestPath = join(packageDir, 'package.json')
+  const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as {
+    dependencies?: Record<string, string>
+    devDependencies?: unknown
+  }
+  const sorted = (deps: Record<string, string> | undefined): string =>
+    JSON.stringify(Object.entries(deps ?? {}).sort(([a], [b]) => a.localeCompare(b)))
+  if (sorted(manifest.dependencies) !== sorted(lock.packages?.['']?.dependencies)) {
+    throw new Error('Dust CLI lockfile does not match the package.json dependencies; nothing was installed')
+  }
+  delete manifest.devDependencies
+  await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8')
+  await writeFile(join(packageDir, 'npm-shrinkwrap.json'), lockText, 'utf8')
+}
+
+/** Put the sha256-verified keytar.node where keytar's lib/keytar.js loads it (`../build/Release/keytar.node`). */
+async function placeKeytarNative(packageDir: string, keytarNode: Buffer): Promise<void> {
+  const release = join(packageDir, 'node_modules', 'keytar', 'build', 'Release')
+  await mkdir(release, { recursive: true })
+  await writeFile(join(release, 'keytar.node'), keytarNode)
 }
 
 /** A staged Dust package is not ready until its actual entry loads under the portable runtime. */
@@ -738,7 +921,7 @@ export function npmInstallProductionSpawn(): { command: string; args: string[]; 
   return planNpmInstallSpawn({ portableNode: resolveManagedNode()?.node ?? null })
 }
 
-/** Local `npm install --omit=dev` inside the extracted package — not `npm i -g`, not a system Node. */
+/** Local `npm ci --omit=dev --ignore-scripts` inside the extracted package, not `npm i -g`, not a system Node. */
 export function npmInstallProduction(packageDir: string, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     let spec: { command: string; args: string[]; env: Record<string, string> }
@@ -771,7 +954,7 @@ export function npmInstallProduction(packageDir: string, signal?: AbortSignal): 
         return
       }
       if (code !== 0) {
-        const raw = `npm install --omit=dev failed in ${packageDir} (exit ${code})`
+        const raw = `npm ci --omit=dev failed in ${packageDir} (exit ${code})`
         reject(new Error(npmInstallLooksLikeMissingBinary(code) ? humanizeNpmInstallError(new Error(raw)) : raw))
         return
       }
