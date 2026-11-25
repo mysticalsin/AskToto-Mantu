@@ -30,7 +30,7 @@ export function OnDeviceSpeechSettings({
   return (
     <>
       <ActiveSpeechEngine engine={settings.asrEngine} />
-      <CoreAsrAssetsRow />
+      <CoreAsrAssetsRow backup={speech.backup} />
       {/* A lean package has no reviewed install: it downloads an on-device backup by itself and reports its real state. */}
       {speech.lean === true ? (
         <SpeechBackupStatus

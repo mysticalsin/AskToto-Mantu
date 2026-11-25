@@ -116,10 +116,24 @@ export function audioPickerParent(win: BrowserWindow | null): BrowserWindow | nu
 
 /** Open a native multi-file picker filtered to audio extensions. Stats each result so the 500 MB source
  *  cap and the mtime the saved meeting will use as startedAt are both known before any bytes are read.
- *  The app is brought forward first (an accessory app has no key window), so the dialog always shows. */
-export async function pickAudioFile(win: BrowserWindow | null): Promise<ImportAudioPickResult> {
+ *  The app is brought forward first (an accessory app has no key window), so the dialog always shows.
+ *  The overlay is a click-through, content-protected, always-on-top window, so on a Mac the dialog is a plain
+ *  window (never a sheet on it) and the overlay steps below it while it is open. Windows keeps the owner window. */
+export async function pickAudioFile(
+  win: BrowserWindow | null,
+  platform: NodeJS.Platform = process.platform
+): Promise<ImportAudioPickResult> {
   const opts = audioPickerDialogOptions()
-  const parent = audioPickerParent(win)
+  const parent = platform === 'darwin' ? null : audioPickerParent(win)
+  let steppedDown: BrowserWindow | null = null
+  try {
+    if (win && !win.isDestroyed() && win.isAlwaysOnTop()) {
+      win.setAlwaysOnTop(false)
+      steppedDown = win
+    }
+  } catch {
+    /* the dialog still opens */
+  }
   try {
     app.focus({ steal: true })
   } catch {
@@ -131,6 +145,12 @@ export async function pickAudioFile(win: BrowserWindow | null): Promise<ImportAu
     return offerAudioPaths(r.filePaths)
   } catch {
     return { error: 'Could not open the file window. Try again.' }
+  } finally {
+    try {
+      if (steppedDown && !steppedDown.isDestroyed()) steppedDown.setAlwaysOnTop(true, 'screen-saver')
+    } catch {
+      /* the overlay re-asserts its own level on the next move */
+    }
   }
 }
 

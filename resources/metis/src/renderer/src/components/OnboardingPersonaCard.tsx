@@ -49,10 +49,10 @@ export function OnboardingPersonaCard({
         {selected && (
           <Check
             data-persona-check=""
-            size={13}
-            strokeWidth={2.4}
+            size={15}
+            strokeWidth={2.8}
             aria-hidden="true"
-            className="ml-auto text-[color:var(--color-accent)]"
+            className="ml-auto text-[color:var(--color-ink)]"
           />
         )}
       </div>

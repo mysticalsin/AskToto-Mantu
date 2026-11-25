@@ -12,8 +12,12 @@ vi.mock('electron', () => ({
 import type { BrowserWindow } from 'electron'
 import { audioPickerParent, pickAudioFile } from './import-audio'
 
-const fakeWin = (over: Partial<{ destroyed: boolean; visible: boolean; minimized: boolean; w: number; h: number }> = {}) =>
+const fakeWin = (
+  over: Partial<{ destroyed: boolean; visible: boolean; minimized: boolean; w: number; h: number; top: boolean }> = {}
+) =>
   ({
+    isAlwaysOnTop: () => over.top ?? false,
+    setAlwaysOnTop: vi.fn(),
     isDestroyed: () => over.destroyed ?? false,
     isVisible: () => over.visible ?? true,
     isMinimized: () => over.minimized ?? false,
@@ -51,11 +55,37 @@ describe('pickAudioFile always shows the native dialog', () => {
     expect(r).toEqual({ cancelled: true })
   })
 
-  it('parents the dialog to a visible window', async () => {
+  it('parents the dialog to a visible window on Windows', async () => {
     electron.showOpenDialog.mockResolvedValue({ canceled: true, filePaths: [] })
     const w = fakeWin()
-    await pickAudioFile(w)
+    await pickAudioFile(w, 'win32')
     expect(electron.showOpenDialog.mock.calls[0][0]).toBe(w)
+  })
+
+  it('on a Mac the dialog is never a sheet on the overlay: a sheet on a click-through, content-protected window never shows', async () => {
+    electron.showOpenDialog.mockResolvedValue({ canceled: true, filePaths: [] })
+    await pickAudioFile(fakeWin(), 'darwin')
+    expect(electron.showOpenDialog.mock.calls[0]).toHaveLength(1)
+    expect(electron.focus).toHaveBeenCalledWith({ steal: true })
+  })
+
+  it('an always-on-top overlay steps down while the dialog is open and is put back after, even on cancel or error', async () => {
+    const w = fakeWin({ top: true }) as unknown as { setAlwaysOnTop: ReturnType<typeof vi.fn> }
+    let during: unknown[][] = []
+    electron.showOpenDialog.mockImplementation(async () => {
+      during = [...w.setAlwaysOnTop.mock.calls]
+      throw new Error('boom')
+    })
+    await pickAudioFile(w as unknown as BrowserWindow, 'darwin')
+    expect(during).toEqual([[false]])
+    expect(w.setAlwaysOnTop.mock.calls.at(-1)).toEqual([true, 'screen-saver'])
+  })
+
+  it('a window that was not on top is left alone', async () => {
+    electron.showOpenDialog.mockResolvedValue({ canceled: true, filePaths: [] })
+    const w = fakeWin({ top: false }) as unknown as { setAlwaysOnTop: ReturnType<typeof vi.fn> }
+    await pickAudioFile(w as unknown as BrowserWindow, 'darwin')
+    expect(w.setAlwaysOnTop).not.toHaveBeenCalled()
   })
 
   it('a dialog that cannot open reports an error, never a silent hang', async () => {
