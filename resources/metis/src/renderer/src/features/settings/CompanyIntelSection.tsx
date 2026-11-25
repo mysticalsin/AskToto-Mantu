@@ -121,18 +121,14 @@ export function CompanyIntelSection({
 }): JSX.Element {
   const copy = LIVE_COACH_COPY.intel
   const managed = settings.managedKeys.includes('companyIntelSources')
-  // The settings object is the last one the parent rendered. Two clicks before it comes back must merge onto
-  // the map this row already saved, not onto that stale copy.
-  const sourcesRef = useRef(settings.companyIntelSources)
-  const seen = useRef(settings.companyIntelSources)
-  if (seen.current !== settings.companyIntelSources) {
-    seen.current = settings.companyIntelSources
-    sourcesRef.current = settings.companyIntelSources
+  // Edits not yet confirmed in props stay in pending until settings echo the same on/off value.
+  const pending = useRef<Record<string, boolean>>({})
+  for (const [id, on] of Object.entries(pending.current)) {
+    if ((settings.companyIntelSources[id] === true) === on) delete pending.current[id]
   }
   const setSource = (id: string, on: boolean): void => {
-    const next = { ...sourcesRef.current, [id]: on }
-    sourcesRef.current = next
-    patch({ companyIntelSources: next })
+    pending.current = { ...pending.current, [id]: on }
+    patch({ companyIntelSources: { ...settings.companyIntelSources, ...pending.current } })
   }
   return (
     <Section title={copy.title} desc={copy.help} icon={Newspaper}>
@@ -150,7 +146,7 @@ export function CompanyIntelSection({
           <ToggleRow
             label={copy.switchLabel}
             ariaLabel={`${s.label}: ${copy.switchLabel}`}
-            on={settings.companyIntelSources[s.id] === true}
+            on={pending.current[s.id] ?? settings.companyIntelSources[s.id] === true}
             onChange={(on) => setSource(s.id, on)}
             disabled={s.slot || settings.managedKeys.includes('companyIntelSources')}
             managedChip={managed}
