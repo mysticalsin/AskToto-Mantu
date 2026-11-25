@@ -1,0 +1,93 @@
+/**
+ * dictation-section-model.ts: the words and small decisions of Settings > Speech > Dictation, kept out of the component
+ * so one pure test can read them together. Every sentence says what is wrong and what to do about it, and none uses a
+ * dash. Nothing here reads speech, a transcript or a field: the status it is given carries fixed enums and fixed copy.
+ */
+import type { DictationShortcut } from '@shared/dictation-status'
+import type { VoiceChordToken } from '@shared/voice/chord-tokens'
+import { canonicalChord } from '@shared/voice/chord-recorder'
+
+export const DICTATION_COPY = {
+  title: 'Dictation',
+  desc: 'Hold the shortcut in any app, speak, then let go. Métis types your words where your cursor is.',
+  toggleLabel: 'Use dictation',
+  toggleDesc:
+    'Hold the shortcut, speak, and let go. Speech is recognized on this computer, and the words are typed into the field you were in.',
+  preview: 'Off until you turn it on.',
+  managed: "Your organization sets this. You can't change it here.",
+  cloudOnly: 'Your organization requires cloud speech. Dictation uses on-device speech.',
+  chordLabel: 'Dictation',
+  chordHint: 'Hold the shortcut, speak, then let go.',
+  clash: 'This is the same shortcut as hold to talk, so dictation is off. Choose a different one.',
+  languageLabel: 'Language',
+  languageDesc: 'Auto picks the language from what you say. Choose one if Auto gets it wrong.',
+  insertLabel: 'When a field will not take typing',
+  insertAuto: 'Paste, then put my clipboard back',
+  insertType: 'Keep my words, do not paste',
+  insertDescMac:
+    'Most fields take typing directly. For the few that do not, Métis can paste instead and restore what you had copied, but only if nothing else changed the clipboard.',
+  accessibilityWhy:
+    'Métis needs Accessibility to type into other apps. If dictation says it cannot type, turn Métis on there.',
+  accessibilityButton: 'Open Accessibility settings',
+  testLabel: 'Try it here',
+  testButton: 'Test dictation',
+  testHint: (chord: string): string => `Click the box, hold ${chord}, say a sentence, then let go. Your words appear in the box.`,
+  testPlaceholder: 'Your dictated words appear here',
+  micWhy: 'Dictation listens only while you hold the shortcut. Métis needs your microphone to hear you.'
+} as const
+
+export type DictationNoticeKind = 'paused' | 'unavailable' | 'stopped'
+
+/** One sentence for a shortcut that cannot do anything right now, or null when it can (or dictation is off). */
+export function dictationShortcutNotice(shortcut: DictationShortcut | undefined): string | null {
+  switch (shortcut) {
+    case 'paused':
+      return 'Dictation is paused until you sign in to Métis or unlock your screen.'
+    case 'unavailable':
+      return "Dictation isn't available on this computer yet."
+    case 'stopped':
+      return 'The dictation shortcut stopped working, so restart Métis to bring it back.'
+    default:
+      return null
+  }
+}
+
+/** What the live line under the test box says while a dictation is in progress. Null at rest. */
+export function dictationLiveLine(state: string | undefined, message: string | null | undefined): string | null {
+  switch (state) {
+    case 'starting':
+      return 'Getting ready'
+    case 'listening':
+      return 'Listening. Let go when you are done.'
+    case 'thinking':
+      return 'Writing it out'
+    case 'inserting':
+      return 'Typing'
+    case 'done':
+      return 'Done'
+    case 'failed':
+      return message ?? 'Dictation did not finish. Try again.'
+    default:
+      return null
+  }
+}
+
+/** The same set of keys: one hold can never mean two things (resolveDictationChordMask switches dictation off). */
+export function chordsClash(a: readonly VoiceChordToken[], b: readonly VoiceChordToken[]): boolean {
+  return canonicalChord(a).join() === canonicalChord(b).join()
+}
+
+/** Language tags the Settings list offers. `auto` detects per utterance; a tag pins it (G25). */
+export const DICTATION_LANGUAGE_CHOICES: ReadonlyArray<{ value: string; label: string }> = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'en', label: 'English' },
+  { value: 'fr', label: 'French' },
+  { value: 'es', label: 'Spanish' },
+  { value: 'pt', label: 'Portuguese' },
+  { value: 'de', label: 'German' },
+  { value: 'it', label: 'Italian' },
+  { value: 'ja', label: 'Japanese' },
+  { value: 'zh', label: 'Chinese' },
+  { value: 'th', label: 'Thai' },
+  { value: 'ko', label: 'Korean' }
+]

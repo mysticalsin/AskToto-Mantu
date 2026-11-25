@@ -191,19 +191,27 @@ describe('createVoiceChordWiring', () => {
   })
 })
 
-describe('winKeywatchSpawnSpec (BLOCKED until the artifact is built and shipped)', () => {
+describe('winKeywatchSpawnSpec (the shipped Windows hold-chord helper)', () => {
   const resources = join('C:', 'synthetic', 'resources')
-  const expected = join(resources, 'win-keywatch', 'metis-keywatch.exe')
+  const script = join(resources, 'win-ax', 'metis-keywatch.ps1')
+  const powershell = join('C:', 'Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
 
-  it('is null while the binary is absent, which is every build today', () => {
+  it('is null only when the script is missing from the package', () => {
     expect(winKeywatchSpawnSpec({ resourcesPath: resources, exists: () => false })).toBeNull()
   })
 
-  it('names the shipped binary and the shared protocol arguments once it exists', () => {
-    expect(winKeywatchSpawnSpec({ resourcesPath: resources, exists: (p) => p === expected })).toEqual({
-      command: expected,
-      args: ['--interval-ms', '40']
+  it('runs the shipped script under the pinned powershell with the interval and the parent pid as plain words', () => {
+    expect(
+      winKeywatchSpawnSpec({ resourcesPath: resources, exists: (p) => p === script, parentPid: 4321, powershell })
+    ).toEqual({
+      command: powershell,
+      args: ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, '40', '4321']
     })
+  })
+
+  it('never passes a dash-prefixed helper word (PowerShell would read it as a parameter name)', () => {
+    const spec = winKeywatchSpawnSpec({ resourcesPath: resources, exists: () => true, parentPid: 7 })
+    expect(spec?.args.slice(6).every((word) => /^\d+$/.test(word))).toBe(true)
   })
 
   it('without a resources path there is nothing to spawn', () => {

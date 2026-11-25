@@ -55,7 +55,9 @@ export function HoldChordRecorder({
   platform,
   disabled = false,
   onCommit,
-  onRecordingChange
+  onRecordingChange,
+  label = 'Hold to talk',
+  idleHint = 'Hold the shortcut, speak, then let go.'
 }: {
   tokens: readonly VoiceChordToken[]
   defaultTokens: readonly VoiceChordToken[]
@@ -63,6 +65,9 @@ export function HoldChordRecorder({
   disabled?: boolean
   onCommit: (tokens: VoiceChordToken[]) => void
   onRecordingChange?: (recording: boolean) => void
+  /** The row's name; the voice hold's by default, the dictation chord passes its own. */
+  label?: string
+  idleHint?: string
 }): JSX.Element {
   const [recording, setRecording] = useState(false)
   const [live, setLive] = useState<VoiceChordToken[]>([])
@@ -180,9 +185,9 @@ export function HoldChordRecorder({
     <div className="flex min-w-0 flex-col gap-1" data-voice-chord-recorder={recording ? 'recording' : 'idle'}>
       <div className="flex items-start justify-between gap-3 px-1 py-2">
         <div className="min-w-0 flex-1">
-          <div className="text-[13px] text-[color:var(--cl-foreground)]">Hold to talk</div>
+          <div className="text-[13px] text-[color:var(--cl-foreground)]">{label}</div>
           <div className="mt-0.5 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-            {recording ? 'Hold the keys you want, then let go.' : 'Hold the shortcut, speak, then let go.'}
+            {recording ? 'Hold the keys you want, then let go.' : idleHint}
           </div>
         </div>
         {recording ? (
@@ -195,7 +200,7 @@ export function HoldChordRecorder({
               onKeyDown={onKeyDown}
               onKeyUp={onKeyUp}
               onBlur={() => active.current && stop(false)}
-              aria-label="Hold to talk shortcut"
+              aria-label={`${label} shortcut`}
               aria-describedby={noteId}
               title="Hold the keys you want, then let go"
               className="no-drag cl-input font-ui w-[168px] cursor-pointer select-none border-[var(--cl-primary)] bg-[var(--cl-primary-soft)] px-2 py-1 text-[12px] text-[color:var(--cl-primary)] outline-none ring-1 ring-[var(--cl-primary)] transition-colors"
@@ -211,7 +216,7 @@ export function HoldChordRecorder({
               disabled={disabled}
               onClick={start}
               aria-describedby={chipsId}
-              aria-label={`Change hold to talk shortcut, now ${spoken}`}
+              aria-label={`Change ${label.toLowerCase()} shortcut, now ${spoken}`}
               className={`${TEXT_BUTTON} text-[color:var(--cl-primary)]`}
             >
               Change…

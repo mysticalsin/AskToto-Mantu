@@ -116,7 +116,8 @@ describe('VoiceSession watcher lifecycle', () => {
 
   it.each([
     ['running', 'running'],
-    ['paused', 'running'],
+    // Held back (signed out, screen locked, asleep): the key does nothing, so it must not read as "running".
+    ['paused', 'paused'],
     ['restarting', 'running'],
     ['inert', 'unavailable'],
     ['failed', 'stopped'],

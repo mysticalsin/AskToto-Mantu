@@ -61,6 +61,8 @@ export interface MacDictationPortsDeps {
   /** The clock the guard measures target freshness with. */
   now?: () => number
   audit?: (detail: MacInsertAudit) => void
+  /** Read at every insertion: may a paste stand in when the field refuses a direct write? Defaults to yes. */
+  allowPaste?: () => boolean
 }
 
 const fnv32 = (text: string): number => {
@@ -143,7 +145,7 @@ export function targetFromSnapshot(snapshot: AxFocusSnapshot | null, observedAtM
 type HelperRequest = Parameters<AxHelperClient['insert']>[0]
 
 /** The helper request that re-states exactly what the target bound, or null when the target is not one of ours. */
-export function helperRequestFor(request: DictationInsertRequest): HelperRequest | null {
+export function helperRequestFor(request: DictationInsertRequest, allowPaste = true): HelperRequest | null {
   const { target, text } = request.args
   const revision = REVISION.exec(target.documentRevision)
   const instance = PROCESS_INSTANCE.exec(target.processInstanceId)
@@ -162,7 +164,7 @@ export function helperRequestFor(request: DictationInsertRequest): HelperRequest
     selectionLocation: Number(revision[3]),
     selectionLength: Number(revision[4]),
     text,
-    allowPaste: true
+    allowPaste
   }
 }
 
@@ -223,7 +225,7 @@ export function createMacDictationPorts(deps: MacDictationPortsDeps = {}): Dicta
   const insertion: DictationInsertionPort = {
     async insert(request: DictationInsertRequest): Promise<DictationInsertionResult> {
       if (!usable()) return { outcome: 'unsupported' }
-      const helperRequest = helperRequestFor(request)
+      const helperRequest = helperRequestFor(request, deps.allowPaste?.() ?? true)
       if (helperRequest === null) {
         auditOnly({ kind: 'refused', reason: 'target_changed' }, request, null)
         return { outcome: 'no_effect', evidenceId: 'ax:refused:target_changed' }

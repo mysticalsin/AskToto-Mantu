@@ -45,6 +45,7 @@ export function toDictationStatus(snapshot: DictationSnapshot): DictationStatus 
     revision: snapshot.revision,
     state: snapshot.state,
     message: copy !== null && copy.length <= DICTATION_STATUS_MESSAGE_MAX ? copy : null,
-    enabled: snapshot.enabled
+    enabled: snapshot.enabled,
+    shortcut: snapshot.shortcut
   }
 }

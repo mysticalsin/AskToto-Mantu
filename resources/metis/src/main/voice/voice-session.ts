@@ -484,9 +484,10 @@ export class VoiceSession {
     if (!this.#enabled) return 'stopped'
     switch (this.deps.chord.status()) {
       case 'running':
-      case 'paused':
       case 'restarting':
         return 'running'
+      case 'paused':
+        return 'paused'
       case 'inert':
         return 'unavailable'
       default:
