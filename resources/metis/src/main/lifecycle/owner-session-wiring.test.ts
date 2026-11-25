@@ -30,6 +30,7 @@ import { M365_IPC } from '@shared/m365'
 import { DICTATION_MEMORY_IPC } from '@shared/dictation-memory'
 import { USER_MEMORY_IPC } from '@shared/user-memory'
 import { MEETING_RECORD_IPC } from '@shared/meeting-record'
+import { MEETING_AUDIO_IPC } from '@shared/meeting-audio'
 import { COACH_EDGE_IPC } from '@shared/coach-edge'
 import { LIVE_COACH_IPC } from '@shared/live-coach/analysis'
 import { COACH_SOURCES_IPC } from '@shared/live-coach/sources'
@@ -124,6 +125,7 @@ describe('owner session wiring', () => {
       ...Object.values(M365_IPC),
       SESSION_CONTEXT_IPC.appendLine,
       IPC.appendMeetingJournal,
+      ...Object.values(MEETING_AUDIO_IPC),
       ...Object.values(DICTATION_MEMORY_IPC),
       ARTIFACT_IPC.forTurn,
       ARTIFACT_IPC.open,
@@ -208,6 +210,7 @@ describe('owner session wiring', () => {
             Object.values(APPLE_CALENDAR_IPC).length +
             Object.values(CUSTOM_MCP_IPC).length +
             Object.values(M365_IPC).length +
+            Object.values(MEETING_AUDIO_IPC).length +
             Object.values(DICTATION_MEMORY_IPC).length +
             7 +
             Object.values(ASSISTANT_IPC).length +

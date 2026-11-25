@@ -1,6 +1,7 @@
 import { editMeetingIndex, removeMeetingFile } from '../meeting-files'
 import { removeMeetingRecordEdits } from '../features/meeting-record'
 import { defaultRecordEditsDeps } from '../features/meeting-record/default-deps'
+import { meetingAudioDeleted } from '../features/meetings/meeting-audio-lifecycle'
 import { deleteMemoryForLocalMeeting } from './meeting-deletion'
 
 /** Keep local deletion authoritative, then propagate a path-free source tombstone when the server is configured. */
@@ -35,4 +36,5 @@ export async function deleteMeetingWithMemoryPropagation(
 /** Called after local file removal succeeds; the scoped adapter hashes the basename before sending it. */
 export async function propagateMeetingMemoryDeletion(file: string): Promise<void> {
   await deleteMemoryForLocalMeeting(file)
+  await meetingAudioDeleted(file) // the temporary audio and any running careful pass go with the meeting
 }

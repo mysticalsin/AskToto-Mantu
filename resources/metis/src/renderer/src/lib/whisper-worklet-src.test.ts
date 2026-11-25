@@ -8,7 +8,7 @@ interface Proc {
   port: { onmessage: ((event: { data: unknown }) => void) | null; postMessage: ReturnType<typeof vi.fn> }
 }
 
-function instantiate(): Proc {
+function instantiate(processorOptions: Record<string, unknown> = {}): Proc {
   let ctor: (new (options?: unknown) => unknown) | null = null
   class FakeAudioWorkletProcessor {
     port = { onmessage: null as ((event: { data: unknown }) => void) | null, postMessage: vi.fn() }
@@ -21,7 +21,7 @@ function instantiate(): Proc {
     SR
   )
   if (!ctor) throw new Error('worklet did not register')
-  return new ctor({ processorOptions: { sourceSampleRate: SR } }) as Proc
+  return new ctor({ processorOptions: { sourceSampleRate: SR, ...processorOptions } }) as Proc
 }
 
 /** Voiced-looking signal: a tone with a 4 Hz envelope, silent inside each [from, to) gap (seconds). */
@@ -71,5 +71,98 @@ describe('live capture worklet hard-cap cut', () => {
     feed(proc, signal(7, [[5.7, 5.9]]))
     const chunks = emitted(proc)
     expect(chunks[0].length).toBe(6 * SR)
+  })
+})
+
+/** Speech-like signal at a chosen RMS (tone under a 4 Hz syllable envelope), silent inside each gap (seconds). */
+function speechAt(seconds: number, rms: number, gaps: Array<[number, number]> = []): Float32Array {
+  const out = signal(seconds, gaps)
+  let e = 0
+  let n = 0
+  for (const v of out) if (v !== 0) {
+    e += v * v
+    n++
+  }
+  const scale = rms / Math.sqrt(e / Math.max(1, n))
+  return out.map((v) => v * scale)
+}
+
+function lcg(seconds: number, rms: number): Float32Array {
+  let x = 12345
+  const out = new Float32Array(Math.round(seconds * SR))
+  for (let i = 0; i < out.length; i++) {
+    x = (x * 1664525 + 1013904223) >>> 0
+    out[i] = ((x / 0xffffffff) * 2 - 1) * rms * Math.sqrt(3)
+  }
+  return out
+}
+
+const rms = (x: Float32Array): number => Math.sqrt(x.reduce((s, v) => s + v * v, 0) / Math.max(1, x.length))
+
+describe('live capture worklet automatic gain', () => {
+  it('reaches the decoder with speech recorded at -55 dBFS, which the fixed floors used to drop', () => {
+    const proc = instantiate()
+    feed(proc, speechAt(8, 0.0018, [[3.5, 4.5]]))
+    proc.port.onmessage?.({ data: 'flush' })
+    const chunks = emitted(proc)
+    expect(chunks.length).toBeGreaterThan(0)
+    expect(chunks.reduce((n, c) => n + c.length, 0)).toBeGreaterThan(5 * SR)
+    expect(Math.max(...chunks.map(rms))).toBeGreaterThan(0.02)
+  })
+
+  it('still drops digital silence, room noise and a steady hum (no hallucinated windows)', () => {
+    for (const level of [0, 0.0003, 0.001, 0.003]) {
+      const proc = instantiate()
+      feed(proc, level === 0 ? new Float32Array(20 * SR) : lcg(20, level))
+      proc.port.onmessage?.({ data: 'flush' })
+      expect(emitted(proc), `noise rms ${level}`).toHaveLength(0)
+    }
+  })
+
+  it('does not window a quiet pause between two quiet sentences', () => {
+    const proc = instantiate()
+    const quiet = speechAt(14, 0.002, [[4, 10]])
+    const room = lcg(14, 0.0004)
+    feed(proc, quiet.map((v, i) => v + room[i]))
+    proc.port.onmessage?.({ data: 'flush' })
+    const total = emitted(proc).reduce((n, c) => n + c.length, 0)
+    expect(total).toBeLessThan(11 * SR) // the 6 s pause is not carried into windows (14 s in, 8 s of speech)
+  })
+
+  it('leaves speech that is already at a normal level untouched', () => {
+    const proc = instantiate()
+    const pcm = signal(5, [])
+    feed(proc, pcm)
+    proc.port.onmessage?.({ data: 'flush' })
+    const chunks = emitted(proc)
+    expect(chunks[0][1000]).toBeCloseTo(pcm[1000], 5)
+  })
+})
+
+describe('live capture worklet audio spool feed', () => {
+  const spools = (proc: Proc): Int16Array[] =>
+    proc.port.postMessage.mock.calls
+      .map(([message]) => message as { type?: string; pcm?: Int16Array })
+      .filter((message) => message.type === 'spool' && message.pcm)
+      .map((message) => message.pcm as Int16Array)
+
+  it('posts nothing unless the spool is asked for', () => {
+    const proc = instantiate()
+    feed(proc, signal(5, []))
+    proc.port.onmessage?.({ data: 'flush' })
+    expect(spools(proc)).toHaveLength(0)
+  })
+
+  it('posts the continuous audio, silence included, in two-second int16 chunks with the tail flushed at stop', () => {
+    const proc = instantiate({ spool: true })
+    feed(proc, signal(5.3, [[1, 3]]))
+    expect(spools(proc).map((c) => c.length)).toEqual([2 * SR, 2 * SR])
+    proc.port.onmessage?.({ data: { type: 'seal-and-flush', requestId: 'r1' } })
+    const all = spools(proc)
+    expect(all.reduce((n, c) => n + c.length, 0)).toBe(Math.round(5.3 * SR))
+    expect(all[0]).toBeInstanceOf(Int16Array)
+    // the flush ack comes after the final spool chunk, so the tail is observed before the stop completes
+    const kinds = proc.port.postMessage.mock.calls.map(([m]) => (m as { type?: string }).type)
+    expect(kinds.lastIndexOf('spool')).toBeLessThan(kinds.indexOf('flush-ack'))
   })
 })
