@@ -82,7 +82,7 @@ window.__unmountRows = () => root.unmount()
 `
 
 // Not under test here, and it would open real loopback audio: the self-test only runs once screen is granted.
-const SELF_TEST_MODULE = `export async function runLoopbackSelfTest() { return true }`
+const SELF_TEST_MODULE = `export async function runBrowserMeetingAudioTest() { return { state: 'passed' } }`
 
 async function bundleHarness(): Promise<string> {
   const rendererRoot = resolve(rendererSrc, '..')
@@ -99,7 +99,7 @@ async function bundleHarness(): Promise<string> {
         enforce: 'pre',
         resolveId: (id: string, importer?: string) => {
           if (id === HARNESS_ID || id === SELF_TEST_ID) return id
-          if (id === '../lib/loopback-self-test' && importer?.endsWith('/OnboardingScreenSetup.tsx'))
+          if (id === '../lib/meeting-audio-test' && importer?.endsWith('/OnboardingScreenSetup.tsx'))
             return SELF_TEST_ID
           return null
         },

@@ -461,6 +461,9 @@ export type AuditEvent =
   | 'screen.preprocess.suspended'
   // M2-0429: the user ran Repair, which resets only this app's Screen Recording entry ({ ok, exitCode }).
   | 'permission.repair'
+  // One guided permissions flow: a right was asked for ({ kind, outcome }) or its self-test ran ({ kind, state }). No pixels, no audio.
+  | 'permission.ask'
+  | 'permission.test'
   // Support diagnosability: the user exported the log trail to a folder (metadata only — file count).
   | 'diagnostics.export'
   | 'llm.call'
