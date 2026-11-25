@@ -1,11 +1,13 @@
 /**
  * Gate for decorative motion that keeps the GPU process awake while the overlay is idle.
  *
- * The resting orb's frame loop and the stealth rim's opacity breathe both ask the compositor for
- * frames even when nobody is using the window. Hidden, unfocused, or no real input for
- * DECORATIVE_IDLE_MS pauses that chrome. Pointer movement does not count: an always-on-top bar
- * sits under the cursor and was keeping the GPU helper awake. States that animate for a reason
- * (listening, working, searching, connecting) are not decorative and keep their loop.
+ * The stealth rim's opacity breathe asks the compositor for frames even when nobody is using the
+ * window. Hidden, unfocused, or no real input for DECORATIVE_IDLE_MS pauses that chrome. Pointer
+ * movement does not count: an always-on-top bar sits under the cursor and was keeping the GPU helper awake.
+ *
+ * Orbs are not decorative and do not read this gate. In round-7 QA it froze the resting Circle and the
+ * idle Jarvis cloud within 500 ms of the last click ("the orbs don't seem to have the animations").
+ * Orb cadence lives in decorative-frame-loop.ts and orb pausing in orb-motion.ts.
  */
 
 /** Focused and quiet. Short on purpose: Gauge still measured ~2.2% GPU helper while "quiet". */

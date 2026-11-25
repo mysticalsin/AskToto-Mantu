@@ -773,7 +773,7 @@ import { applyAmbientScreenContext, composeContextGrants, createManifestCollecto
 import type { ContextGrants } from './features/context-grants'
 import { recoverOrphanDrafts } from './features/meetings/draft-recovery'
 import { writeMeetingOnce } from './features/meetings/save-identity'
-import { holdAppSuspensionWhileVisible } from './lifecycle/overlay-suspension-hold'
+import { bindOverlayShownState } from './lifecycle/overlay-visibility'
 import { startRunObservability, timeBootStage, type RunObservability } from './infra/observability/run-observability'
 import { noteUserInput, runAsMaintenance, settlePriorExit, startMaintenanceGate } from './infra/scheduler/maintenance'
 import { createResponsivenessTracker } from './infra/observability/responsiveness-tracker'
@@ -3260,8 +3260,8 @@ function createWindow(targetDisplay?: Electron.Display): void {
   // freshly-recreated one (render-process-gone recovery reassigns `win` before the old one's 'closed'
   // may fire). Only clear the module ref when it still points at the window that closed.
   const self = win
-  // M2-0518: App Nap must not throttle the shown overlay once the boot power-save hold ends.
-  holdAppSuspensionWhileVisible(self, powerSaveBlocker)
+  // M2-0518 App Nap hold, plus the orbs' hidden signal (backgroundThrottling is off, so the page never reports hidden).
+  bindOverlayShownState(self, powerSaveBlocker)
   // `closed` fires after Electron destroys WebContents. Capture the exact wrappers and owner ID while
   // live so cleanup never reads a destroyed getter or revokes a replacement renderer.
   const selfWebContents = self.webContents

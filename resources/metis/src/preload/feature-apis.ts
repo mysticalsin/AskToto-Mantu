@@ -52,6 +52,7 @@ import { createLiveCoachPreloadApi, exposeLiveCoachQa } from './live-coach'
 import { createSignInCancelPreloadApi } from './sign-in-cancel'
 import { createCoachEdgePreloadApi } from './coach-edge'
 import { createDisplayTargetPreloadApi } from './display-target'
+import { createOverlayVisibilityPreloadApi } from './overlay-visibility'
 
 /** The preload bridges that are one self-contained feature each, composed here so index.ts stays under its size cap. */
 export function createFeaturePreloadApis(ipc: IpcRenderer) {
@@ -116,6 +117,7 @@ export function createFeaturePreloadApis(ipc: IpcRenderer) {
     ...createLiveCoachPreloadApi(ipc),
     ...createCoachEdgePreloadApi(ipc),
     ...createDisplayTargetPreloadApi(ipc),
+    ...createOverlayVisibilityPreloadApi(ipc),
     ...createSignInCancelPreloadApi(ipc),
     ...createCaptureRightsPreloadApi(ipc)
   }

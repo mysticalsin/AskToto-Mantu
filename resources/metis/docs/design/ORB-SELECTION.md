@@ -82,7 +82,8 @@ Reference: `tonys-jarvis` / `mysticalsin/jarvis2.0` `frontend/src/orb.ts`. Tree 
 - **States.** `idle` / `listening` / `thinking` / `speaking`.
 - **Host.** 41×41 visible box. Never `window.innerWidth`. Not a fullscreen canvas. Pill density and point size are retuned for that host.
 - **Engine.** Three.js `WebGLRenderer` + `Points` + `LineSegments`. CSS rings / spark / purple halo is a fail.
-- **Reduced-motion.** One static representative frame. Must still read as the particle cloud.
+- **Reduced-motion.** Slowed cloud (`motionScale`, `lib/orb-motion.ts`), never frozen. Must still read as the particle cloud.
+- **Motion.** Every state moves, idle included, focused or not (round 7: the idle-gated cloud read as broken). One loop capped at 60 fps: the physics steps per frame and was tuned at 60 Hz. Pause only while the overlay is hidden (main's `overlay:visibility` signal; `document.hidden` never flips with background throttling off) and resume on show. The renderer pixel ratio is re-fitted when the window changes display. In the Settings picker only the selected card runs a loop.
 - **First paint.** Circular dark disc behind a transparent canvas. Do not flash a white hole or a square gray box. If WebGL is missing, keep that disc.
 - **Captions.** None.
 

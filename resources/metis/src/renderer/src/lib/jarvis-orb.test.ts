@@ -178,3 +178,19 @@ describe('Jarvis particle orb (Bar Circle / second pill)', () => {
     expect(css).not.toMatch(/\.aw-orb canvas \{/)
   })
 })
+
+describe('Jarvis animates in every state (round-7 QA) and pauses while the overlay is hidden', () => {
+  it('one 60 fps-capped loop, no decorative gate, through the shared orb loop controller', () => {
+    expect(engine).not.toMatch(/decorative-motion/)
+    expect(engine).not.toMatch(/subscribeDecorativeMotion|decorativeLoopRuns/)
+    expect(engine).toMatch(/createFrameLoop\(/)
+    expect(engine).toMatch(/ORB_FPS_MAX/)
+    expect(engine).toMatch(/createOrbLoopController\(loop, \{/)
+    expect(engine).toMatch(/visibilitychange/)
+    expect(engine).toMatch(/motionScale/)
+  })
+
+  it('re-fits the renderer pixel ratio when the window moves between displays', () => {
+    expect(engine).toMatch(/subscribeDevicePixelRatio\(\(\) => onHostResize\(\)\)/)
+  })
+})
