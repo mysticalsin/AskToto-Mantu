@@ -3,7 +3,8 @@
  * whether it is installed and whether it is signed in, using only zero-token checks (the status command each CLI
  * ships, or its login file existing; see checkCliSession). It never installs, signs in or sends a prompt.
  * Cursor agent, Dust CLI and Grok CLI are found but not asked: none has a reliable one-shot Ask adapter (Cursor agent's
- * status is read, Dust's needs a terminal). Connecting marks every signed-in tool connected and picks the best one unless the choice already stands.
+ * status is read, Dust's needs a terminal). Connecting marks every signed-in tool connected and picks the best one
+ * unless the choice already stands.
  */
 import { AI_CLI_TOOLS, classifyStatusLogin, isUsableAiCli, pickBestAiCli, type AiCliFound } from '@shared/ai-clis'
 import { isCliProviderId, type CliProviderId } from '@shared/ask-routing'

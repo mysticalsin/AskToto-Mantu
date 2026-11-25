@@ -33,6 +33,19 @@ export async function listenPreflight(input: {
   }
 }
 
+/**
+ * Every Listen entry point (the toggle, New meeting, Resume) starts through here: when meeting audio is off the start
+ * does not happen mic-only, `notify` gets the one rights message instead (its toast offers "Turn on Meeting audio"),
+ * and nothing else is touched (a meeting on screen stays as it is).
+ */
+export function startUnlessRightsOff(
+  source: string | undefined,
+  notify: (message: string) => void,
+  start: () => void
+): void {
+  void defaultListenPreflight(source).then((result) => (result === 'fix' ? notify(LISTEN_RIGHTS_MSG) : start()))
+}
+
 /** True for the Listen notes that mean meeting audio is the problem (not the microphone). */
 export function isMeetingAudioNote(message: string): boolean {
   return /system audio|screen recording|screen[- ]capture permission/i.test(message)

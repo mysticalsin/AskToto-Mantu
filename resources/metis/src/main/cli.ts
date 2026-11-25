@@ -40,6 +40,7 @@ import type { ProviderId } from '@shared/providers'
 import { PROVIDERS } from '@shared/providers'
 import type { CliActionResult, CliInstallResult, CliSessionVerdict } from '@shared/ipc'
 import { managedCliEntry, managedCliCommand, installManagedCli, requireManagedNodePath } from './cli-installer'
+import type { CliConfig } from './cli-config'
 import { EXTRA_CLI_CONFIGS, scrubExtraCliEnv } from './cli-extra-adapters'
 import { classifyExhaustion } from './llm/exhaustion'
 import { noteCliProbe } from './llm/cli-limit-park'
@@ -434,35 +435,6 @@ export function resolveSpawnTarget(
 }
 
 // ─── Per-provider CLI config ─────────────────────────────────────────────────────
-
-export interface CliConfig {
-  bin: string
-  // Builds the argv list. Prompt and system content are delivered via stdin, never as argv
-  // args — prevents transcript/system text from appearing in `ps -ww` / /proc/<pid>/cmdline.
-  buildArgs(opts: { model: string }): string[]
-  parseLine(line: string): string | null
-  /** True when `line` is the stream's own verified terminal marker. Optional — only implemented where
-   *  the terminal-line schema is confirmed (claude-cli's `type:'result'`); left unset for providers
-   *  whose terminal marker is unverified. When it matches, runCliStream settles + aborts immediately
-   *  instead of waiting for process exit — claude-cli's own global hooks can keep the child alive well
-   *  past the result line, which would otherwise trip the idle watchdog into a false timeout. */
-  isResultLine?(line: string): boolean
-  /** The CLI's own error text when `line` is a terminal marker reporting a FAILED run, else null.
-   *  Optional, and only meaningful next to isResultLine: a failure-shaped terminal line ships zero text
-   *  deltas, so settling it as success hands the renderer a blank answer AND strands the ask — the
-   *  caller's provider waterfall only ever advances from onError. */
-  errorResultLine?(line: string): string | null
-  /** Set where a delta is the finished answer: a stall after it still completes the ask, unless this returns
-   *  true for a line that arrived after the last delta (more work started), which fails over instead. */
-  startsNewWork?(line: string): boolean
-  /** Both CLIs run in a throwaway empty temp cwd: never the user's project, and no project instructions load. */
-  useTmpCwd: boolean
-  /** Zero-token status command for checkCliSession (default: the claude / codex ones). */
-  statusArgs?: string[]
-  /** For a CLI with no status command: true when its stored login exists (a file check, never read). */
-  loginPresent?: () => boolean
-  pingOnText?: boolean // plain-text output: any output line is a sign of life (a long answer is not idle)
-}
 
 /** claude-cli flags a failed run on the very same terminal `type:'result'` line it uses for a good one:
  *  `is_error:true` with an `error_*` subtype (error_during_execution, error_max_turns, …). A subscription
@@ -930,7 +902,7 @@ export async function checkCliSession(provider: ProviderId): Promise<CliSessionV
   let absBin = await resolveBin(cfg.bin)
   if (!absBin) absBin = await resolveBin(cfg.bin)
   if (!absBin) return 'missing'
-  if (cfg.loginPresent) return cfg.loginPresent() ? 'live' : 'signed-out'
+  if (cfg.loginPresent) return (await cfg.loginPresent()) ? 'live' : 'signed-out'
   const args = cfg.statusArgs ?? (provider === 'claude-cli' ? ['auth', 'status'] : ['login', 'status'])
   let spawnTarget: { command: string; args: string[]; env?: Record<string, string>; windowsVerbatimArguments?: boolean }
   try {

@@ -72,6 +72,11 @@ function namedExpression(source: ts.SourceFile, name: string): string {
 }
 
 function evaluate<T>(expression: string, context: vm.Context): T {
+  // New meeting and Resume start through the rights preflight (lib/listen-preflight.test.ts covers it); here the rights
+  // are on, so the start runs at once, which is what these lifecycle tests drive.
+  context.startUnlessRightsOff ??= (_source: unknown, _notify: unknown, start: () => void) => start()
+  if (!('settings' in context)) context.settings = undefined
+  context.setOperatorGateNotice ??= () => undefined
   const code = ts.transpileModule(`globalThis.result = (${expression});`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None }
   }).outputText

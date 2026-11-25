@@ -5,17 +5,26 @@
  * pinned by tier (see shared/cli-extra-providers). Plain-text output: every line is a piece of the answer, and the
  * process exit ends the ask.
  *
- * Gemini CLI has no status command, so its stored OAuth login is checked by the file existing (never opened).
+ * Hardening, from the official docs (read 2026-11-25; the CLI is not installed on the dev Mac, so flags are docs-only):
+ *  - `--approval-mode plan` is the documented read-only mode, so the one-shot can neither edit files nor run commands.
+ *  - The docs list NO flag that turns extensions or MCP servers off for one run (`-e none` is not documented, and
+ *    `--allowed-tools` is deprecated), so none is passed. Instead the run is confined: an empty throwaway cwd (never a
+ *    project folder, so no project settings, GEMINI.md or workspace files load) and the person's own user-level config
+ *    untouched. A person who has installed user-level extensions or MCP servers keeps them, as in their terminal.
+ *
+ * Sign-in: the docs name NO read-only status command (`/auth` and `/about` exist only inside the interactive session).
+ * So the check stays a file check: the cached OAuth login file existing (never opened). It cannot see an expired
+ * token, so Settings may say "Signed in" for a login that needs refreshing; the first real ask then reports it.
  *
  * Cursor agent has no adapter on purpose: its one-shot mode ignores stdin in stream-json (the only mode that reports
  * a reliable end) and repeats output in text mode when it reconnects, so a prompt could only travel in argv. It is
  * detected and shown, never asked (see shared/ai-clis).
  */
-import { existsSync } from 'node:fs'
+import { access } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { PROVIDER_IDS, type ProviderId } from '@shared/providers'
-import type { CliConfig } from './cli'
+import type { CliConfig } from './cli-config'
 import { providerEnvironmentVariable } from './secrets'
 
 /** Told to the CLI as its one argv prompt: the real request arrives on stdin. */
@@ -25,13 +34,17 @@ export const EXTRA_CLI_CONFIGS: Partial<Record<ProviderId, CliConfig>> = {
   'gemini-cli': {
     bin: 'gemini',
     buildArgs({ model }) {
-      return ['-m', model || 'gemini-2.5-flash', '-p', STDIN_PROMPT]
+      return ['-m', model || 'gemini-2.5-flash', '--approval-mode', 'plan', '-p', STDIN_PROMPT]
     },
     parseLine: (line) => `${line}\n`,
     // Plain text has no protocol lines, so any output line proves the CLI is alive (a long answer is not an idle one).
     pingOnText: true,
-    // Gemini CLI has no status command: its OAuth login file is checked for existence only.
-    loginPresent: () => existsSync(join(homedir(), '.gemini', 'oauth_creds.json')),
+    // No read-only status command exists (see the header): the cached OAuth login file is checked for existence only.
+    loginPresent: () =>
+      access(join(homedir(), '.gemini', 'oauth_creds.json')).then(
+        () => true,
+        () => false
+      ),
     useTmpCwd: true
   }
 }
@@ -39,7 +52,7 @@ export const EXTRA_CLI_CONFIGS: Partial<Record<ProviderId, CliConfig>> = {
 /** Keys a third-party CLI must never inherit besides the provider ones (the speech vendor's). */
 const OTHER_SECRET_ENV = ['SONIOX_API_KEY']
 const VENDOR_ENV: Partial<Record<ProviderId, string[]>> = {
-  'gemini-cli': ['GOOGLE_GENAI_USE_VERTEXAI', 'GOOGLE_GEMINI_BASE_URL']
+  'gemini-cli': ['GOOGLE_API_KEY', 'GOOGLE_GENAI_USE_VERTEXAI', 'GOOGLE_GEMINI_BASE_URL']
 }
 
 /**

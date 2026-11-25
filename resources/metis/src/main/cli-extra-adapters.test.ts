@@ -30,6 +30,21 @@ describe('Gemini CLI adapter', () => {
     expect(cfg.buildArgs({ model: '' })).toContain(PROVIDERS['gemini-cli'].fastModel) // never the person's own default
   })
 
+  it('is read-only and confined: plan mode, an empty temp cwd, and no undocumented extension or MCP flags', () => {
+    const cfg = CLI_CONFIGS['gemini-cli']!
+    expect(cfg.buildArgs({ model: 'gemini-2.5-flash' })).toEqual([
+      '-m',
+      'gemini-2.5-flash',
+      '--approval-mode',
+      'plan',
+      '-p',
+      'Answer the request given on stdin.'
+    ])
+    const args = cfg.buildArgs({ model: 'x' }).join(' ')
+    expect(args).not.toMatch(/--yolo|-y\b|auto_edit|--extensions|-e |--sandbox/)
+    expect(cfg.useTmpCwd).toBe(true) // never the person's project folder
+  })
+
   it('streams each output line as answer text and treats any line as a sign of life', () => {
     expect(CLI_CONFIGS['gemini-cli']!.parseLine('Hello')).toBe('Hello\n')
     expect(CLI_CONFIGS['gemini-cli']!.pingOnText).toBe(true)
@@ -48,7 +63,9 @@ describe('Gemini CLI adapter', () => {
       'DUST_API_KEY',
       'ASKTOTO_CUSTOM_API_KEY',
       'SONIOX_API_KEY',
-      'GOOGLE_GENAI_USE_VERTEXAI'
+      'GOOGLE_API_KEY',
+      'GOOGLE_GENAI_USE_VERTEXAI',
+      'GOOGLE_GEMINI_BASE_URL'
     ]
     for (const k of keys) vi.stubEnv(k, 'secret')
     const env = cliEnv('gemini-cli')
@@ -63,7 +80,7 @@ describe('Gemini CLI adapter', () => {
 })
 
 describe('Cursor agent is detect-only', () => {
-  it('has no Ask adapter, no provider id and no auto-connect, because its one-shot mode cannot take a stdin prompt reliably', () => {
+  it('has no Ask adapter, provider id or auto-connect (its one-shot mode cannot take a stdin prompt)', () => {
     const tool = AI_CLI_TOOLS.find((t) => t.key === 'cursor-cli')!
     expect(tool.askProvider).toBeNull()
     expect(tool.statusArgs).toEqual(['status'])
