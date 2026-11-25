@@ -15,7 +15,13 @@ import { BrowserWindow, screen, session, type IpcMainEvent } from 'electron'
 import { DICTATION_HUD_IPC, type DictationHudCommand, type DictationHudEvent } from '@shared/dictation-hud'
 import { registerDictationHudIpc } from '../ipc/dictation-hud-ipc'
 import { devToolsEnabled } from '../dev-env'
-import { HUD_ALWAYS_ON_TOP_LEVEL, HUD_WINDOW_SIZE, hudPlacement, hudWindowSpec } from '../features/dictation-capture/hud-geometry'
+import {
+  HUD_ALWAYS_ON_TOP_LEVEL,
+  HUD_WINDOW_SIZE,
+  hudPlacement,
+  hudWindowSpec
+} from '../features/dictation-capture/hud-geometry'
+import { clampToDisplays } from '@shared/display-target'
 import { placeWindowOn } from '../display-target'
 import type { HudPort } from '../features/dictation-capture/capture-host'
 
@@ -44,6 +50,7 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
   let win: BrowserWindow | null = null
   let loaded = false
   let disposed = false
+  let stopWatchingScreen: (() => void) | null = null
   const pending: DictationHudCommand[] = []
   const listeners = new Set<(event: DictationHudEvent) => void>()
 
@@ -78,6 +85,16 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
     for (const command of pending.splice(0)) current.webContents.send(DICTATION_HUD_IPC.command, command)
   }
 
+  /** Bottom centre of the target display's work area, then held wholly inside one display (F11), in one move. */
+  const place = (current: BrowserWindow): void => {
+    // The display's work area, not a hit test of the pointer against work areas: a pointer in the menu bar or
+    // over the taskbar is outside every work area and used to fall back to the first (primary) display.
+    const area = opts.workArea?.() ?? screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
+    const rect = hudPlacement([area], { x: area.x, y: area.y })
+    const home = screen.getDisplayMatching(rect)
+    placeWindowOn(current, clampToDisplays(rect, screen.getAllDisplays(), home), platform)
+  }
+
   const create = (): void => {
     if (disposed || (win && !win.isDestroyed())) return
     loaded = false
@@ -88,7 +105,11 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
       const audioOnly =
         Array.isArray(media.mediaTypes) && media.mediaTypes.length > 0 && media.mediaTypes.every((t) => t === 'audio')
       callback(
-        permission === 'media' && audioOnly && contents === win?.webContents && media.isMainFrame === true && opts.micWanted()
+        permission === 'media' &&
+          audioOnly &&
+          contents === win?.webContents &&
+          media.isMainFrame === true &&
+          opts.micWanted()
       )
     })
     ses.setPermissionCheckHandler(
@@ -127,6 +148,21 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
       if (win === created) win = null
       loaded = false
     })
+    // A display added, removed or resized while the HUD is up moves it onto a display that is still there.
+    if (!stopWatchingScreen) {
+      const follow = (): void => {
+        if (win && !win.isDestroyed() && win.isVisible()) place(win)
+      }
+      screen.on('display-added', follow)
+      screen.on('display-removed', follow)
+      screen.on('display-metrics-changed', follow)
+      stopWatchingScreen = () => {
+        screen.removeListener('display-added', follow)
+        screen.removeListener('display-removed', follow)
+        screen.removeListener('display-metrics-changed', follow)
+        stopWatchingScreen = null
+      }
+    }
     if (opts.devUrl) void created.loadURL(opts.devUrl)
     else void created.loadFile(opts.file)
   }
@@ -145,10 +181,7 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
       create()
       const current = win
       if (!current || current.isDestroyed()) return
-      // The display's work area, not a hit test of the pointer against work areas: a pointer in the menu bar or
-      // over the taskbar is outside every work area and used to fall back to the first (primary) display.
-      const area = opts.workArea?.() ?? screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
-      placeWindowOn(current, hudPlacement([area], { x: area.x, y: area.y }), platform)
+      place(current)
       current.showInactive()
     },
     hide() {
@@ -162,6 +195,7 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
       if (disposed) return
       disposed = true
       unregister()
+      stopWatchingScreen?.()
       listeners.clear()
       pending.length = 0
       if (win && !win.isDestroyed()) win.destroy()
