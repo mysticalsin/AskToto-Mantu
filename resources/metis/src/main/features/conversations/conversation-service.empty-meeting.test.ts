@@ -114,4 +114,17 @@ describe('an empty or aborted listen leaves no meeting thread behind (R7-P2-06)'
     })
     expect(ok(linked).linkedFrom).toBe(first.conversation.id)
   })
+
+  it('hidden meeting shells do not count toward the cap when another thread is opened (U4b4)', async () => {
+    const h = withMeeting()
+    const service = h.newService()
+    for (let i = 0; i < CONVERSATION_LIMIT_PER_OWNER - 1; i += 1) {
+      h.assistants.push({ id: `sys-x${i}`, archived: false })
+      ok(await service.open({ assistantId: `sys-x${i}` }))
+    }
+    ok(await service.open({ assistantId: 'sys-meeting' })) // the hidden shell is the last stored record
+    expect(ok(await service.list()).conversations).toHaveLength(CONVERSATION_LIMIT_PER_OWNER - 1)
+    const opened = await service.open({ assistantId: 'sys-general' })
+    expect(ok(opened).created).toBe(true)
+  })
 })
