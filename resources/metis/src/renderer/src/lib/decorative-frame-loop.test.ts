@@ -64,7 +64,7 @@ function fakeDisplay(hz: number) {
 }
 
 describe('orbFrameBudget', () => {
-  it('paints the resting orb at 60 fps while engaged and keeps a real ambient cadence (never 0: that froze the orb)', () => {
+  it('paints the resting orb at 60 fps engaged and 30 fps ambient (never 0: that froze the orb)', () => {
     expect(orbFrameBudget({ resting: true, engaged: true })).toBe(REST_ORB_FPS_ENGAGED)
     expect(orbFrameBudget({ resting: true, engaged: false })).toBe(REST_ORB_FPS_AMBIENT)
     expect(REST_ORB_FPS_ENGAGED).toBe(60)

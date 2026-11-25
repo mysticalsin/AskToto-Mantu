@@ -45,7 +45,7 @@ describe('C30 contract: the resting Bar orb has no unconditional per-vsync loop'
   })
 })
 
-describe('Orbs are not frozen by the decorative idle gate (round-7 QA: "the orbs don\'t seem to have the animations")', () => {
+describe('Orbs are not frozen by the decorative idle gate (round-7 QA)', () => {
   it('Circle runs through the shared loop controller: no decorative gate, no unfocused hard stop', () => {
     expect(brand).not.toMatch(/decorative-motion/)
     expect(brand).not.toMatch(/subscribeDecorativeMotion|decorativeLoopRuns/)

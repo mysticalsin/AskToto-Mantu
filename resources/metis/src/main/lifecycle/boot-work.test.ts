@@ -276,7 +276,7 @@ describe('boot wiring in index.ts (M2-0518)', () => {
     expect(asrIpcBeforePrime).not.toMatch(/\.primeBundledStatus\(/)
   })
 
-  it('opens the gate on the boot window, and binds the shown-state hold and visibility signal for every overlay window', () => {
+  it('opens the gate on the boot window, and binds shown state and visibility for every overlay', () => {
     expect(bootCallback).toBeDefined()
     expect(findAll(bootCallback!, (node) => isCallTo(node, 'bootWork.releaseAfterFirstShow'))).toHaveLength(1)
     const createWindow = indexSource.statements.find(
