@@ -283,6 +283,21 @@ describe('careful pass service', () => {
     expect(service.status('m.md').state).toBe('none')
   })
 
+  it('does not merge into the meeting when the setting goes off while the meeting file is being read', async () => {
+    const h = harness()
+    const read = h.deps.readMeeting
+    h.deps.readMeeting = async (file) => {
+      h.state.enabled = false // switched off during the (possibly slow) read, after the last revoke check
+      return read(file)
+    }
+    const service = createCarefulPassService(h.deps)
+    await service.schedule(START, 'm.md')
+    await service.idle()
+    expect(h.written).toEqual([])
+    expect(h.purged).toContain('setting-off')
+    expect(service.status('m.md').state).toBe('none')
+  })
+
   it('does not start a queued job once the setting is off, and deletes its audio', async () => {
     const h = harness()
     h.deps.spool.finish = vi.fn(async () => {
