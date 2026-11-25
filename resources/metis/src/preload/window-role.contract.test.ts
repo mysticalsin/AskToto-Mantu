@@ -1,3 +1,4 @@
+import { CONVERSATION_IPC } from '../shared/conversation/conversation-session'
 import { IPC } from '../shared/ipc'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -51,6 +52,24 @@ describe('createActivationDrop (IPC-01)', () => {
     const onboarding = run('onboarding', Promise.resolve(true))
     expect(onboarding.invoke).not.toHaveBeenCalled()
     expect(onboarding.result).toBeNull()
+  })
+})
+
+describe('conversation start activation cancel (U4b2)', () => {
+  const drop = (role: 'main' | 'onboarding', pending: Promise<boolean> | null) => {
+    const invoke = vi.fn(async (_channel: string) => true)
+    createActivationDrop({ invoke }, role)(pending, 'conversation')
+    return invoke
+  }
+  it('uses the conversation cancel channel, main role only, only while a grant is pending', () => {
+    expect(drop('main', Promise.resolve(true))).toHaveBeenCalledWith(CONVERSATION_IPC.startActivationCancel)
+    expect(drop('main', null)).not.toHaveBeenCalled()
+    expect(drop('onboarding', Promise.resolve(true))).not.toHaveBeenCalled()
+  })
+  it('conversation.ts no longer cancels unconditionally', () => {
+    const source = readFileSync(join(__dirname, 'conversation.ts'), 'utf8')
+    expect(source).toMatch(/createActivationDrop\(/)
+    expect(source).not.toMatch(/void ipc\.invoke\(CONVERSATION_IPC\.startActivationCancel\)/)
   })
 })
 
