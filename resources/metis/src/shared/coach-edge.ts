@@ -91,6 +91,16 @@ export function reduceCoachHover(state: CoachHoverState, event: CoachHoverEvent)
   }
 }
 
+/** How long the window stays expanded on its first open, so the waiting line is readable before it collapses to the tab. */
+export const COACH_FIRST_OPEN_MS = 6000
+
+/** The edge window shows itself expanded once when the coach first goes live and again when consent is accepted. */
+export function coachRevealTrigger(prev: CoachEdgeView | null, next: CoachEdgeView | null): boolean {
+  if (!next || !next.enabled) return false
+  if (!prev) return true
+  return prev.consentNeeded && !next.consentNeeded
+}
+
 /** A live consent question opens the edge by itself, so the gate is never hidden behind a closed handle. */
-export const coachEdgeWantsOpen = (view: CoachEdgeView | null, hoverOpen: boolean): boolean =>
-  hoverOpen || (view?.enabled === true && view.consentNeeded && view.listening && !view.stopping)
+export const coachEdgeWantsOpen = (view: CoachEdgeView | null, hoverOpen: boolean, reveal = false): boolean =>
+  hoverOpen || (view?.enabled === true && (reveal || (view.consentNeeded && view.listening && !view.stopping)))

@@ -48,7 +48,7 @@ import { isWindows } from '../lib/keys'
 import { onAppActive } from '../lib/permission-ask'
 import { ONBOARDING_PERSONAS, type OnboardingPersonaId } from '../lib/persona-vibe'
 import {
-  canMarkOnboardingDone,
+  canContinueFromPersonalize, canMarkOnboardingDone,
   operatorNameIsTyped,
   sceneAfterAppearance,
   sceneAfterCoach,
@@ -99,7 +99,7 @@ import { playOnboardingVideo } from '../lib/onboarding-hero-video'
 export { speechPackAllowsEnsure, speechPackSetupRowVisible } from '../lib/local-speech-pack-policy'
 import { speechPackAllowsEnsure } from '../lib/local-speech-pack-policy'
 import { packageModeFromStateSnapshot } from '../lib/package-profile-readiness'
-import { allowsAutomaticAsrSetup, leanSpeechRow, type OnboardingPackageMode } from '../lib/product-speech-onboarding'
+import { allowsAutomaticAsrSetup, leanSpeechRow, setupSpeechNote, type OnboardingPackageMode } from '../lib/product-speech-onboarding'
 import { useOnDeviceSpeech } from '../lib/use-on-device-speech'
 import { MiniToggle } from './OnboardingMiniToggle'
 import { useSceneHeadingFocus } from '../lib/use-scene-heading-focus'
@@ -1035,6 +1035,7 @@ export function OnboardingExperience({
 
   const { scanDone, allReady } = summarizeSetupRows(rows)
   const asrBlocksContinue = setupAsrBlocksContinue(rows, asrStatus, setupAccessFailOpen)
+  const speechNote = setupSpeechNote(productPackageMode, onDeviceBackup, asrBlocksContinue && scanDone)
 
   // Lady stays first. Next still records the problem scene; while sign-in is required that
   // click shows Sign-to-Metis instead, with no Skip and no way through without Microsoft.
@@ -1303,12 +1304,7 @@ export function OnboardingExperience({
                 </p>
               )}
               <OperatorReportingCaption settings={settings} visible={scanDone} />
-              {asrBlocksContinue && scanDone && (
-                <p className="fade-up m-0 max-w-[360px] text-[11px] leading-snug text-[color:var(--color-ink-3)]">
-                  Transcription files are still finishing in the background. You can Continue now and finish them in
-                  Settings.
-                </p>
-              )}
+              {speechNote && <p className="fade-up m-0 max-w-[360px] text-[11px] leading-snug text-[color:var(--color-ink-3)]">{speechNote}</p>}
               {scanDone && setupNotReadyNote(rows) && (
                 <p className="fade-up m-0 max-w-[360px] text-[11px] leading-snug text-[color:var(--color-ink-3)]">
                   {setupNotReadyNote(rows)}
@@ -1356,8 +1352,8 @@ export function OnboardingExperience({
                     playHero()
                     setScene(sceneAfterPersonalize(settings?.licenseGateEnabled, interview.available))
                   }}
-                  disabled={!consent}
-                  className={'onboard-cta no-drag focus-ring' + (consent ? '' : ' onboard-cta--muted')}
+                  disabled={!canContinueFromPersonalize({ consent, operatorName })}
+                  className={'onboard-cta no-drag focus-ring' + (canContinueFromPersonalize({ consent, operatorName }) ? '' : ' onboard-cta--muted')}
                 >
                   Continue
                 </button>

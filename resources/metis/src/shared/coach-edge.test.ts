@@ -3,7 +3,9 @@ import { RIGHT_EDGE_HANDLE, anchorY, legacyDrawerRect, restRect } from './right-
 import {
   COACH_EDGE_ACTIONS,
   COACH_EDGE_OFF,
+  COACH_FIRST_OPEN_MS,
   COACH_HOVER_GRACE_MS,
+  coachRevealTrigger,
   coachEdgeRect,
   coachEdgeWantsOpen,
   initialCoachHover,
@@ -76,5 +78,21 @@ describe('coach display edge', () => {
   it('knows only the fixed taps', () => {
     for (const a of COACH_EDGE_ACTIONS) expect(isCoachEdgeAction(a)).toBe(true)
     for (const bad of ['', 'quit', 'DONE', null, 3, {}]) expect(isCoachEdgeAction(bad)).toBe(false)
+  })
+})
+
+describe('first open after Accept', () => {
+  it('reveals once when the coach first goes live, and again when consent is accepted', () => {
+    expect(coachRevealTrigger(null, view())).toBe(true)
+    expect(coachRevealTrigger(view(), view())).toBe(false)
+    expect(coachRevealTrigger(view({ consentNeeded: true }), view({ consentNeeded: false }))).toBe(true)
+    expect(coachRevealTrigger(view(), null)).toBe(false)
+    expect(coachRevealTrigger(null, null)).toBe(false)
+    expect(COACH_FIRST_OPEN_MS).toBeGreaterThanOrEqual(3000)
+  })
+  it('a reveal opens the window without a hover, and only while the coach is on', () => {
+    expect(coachEdgeWantsOpen(view({ listening: false }), false, true)).toBe(true)
+    expect(coachEdgeWantsOpen(view({ listening: false }), false, false)).toBe(false)
+    expect(coachEdgeWantsOpen(null, false, true)).toBe(false)
   })
 })

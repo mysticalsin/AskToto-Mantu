@@ -152,7 +152,7 @@ import {
   resetProviderHealth,
   unhealthyProviders
 } from './llm/provider-health'
-import { markCliConnected, withParkReason } from './llm/provider-park'
+import { markCliConnected, restoreCliLimits, withParkReason } from './llm/provider-park'
 
 /** Wave 2 — session-scoped last successful failover hop for the one-shot UI chip. Never persisted. */
 let lastFailoverNotice: { from: string; to: string; at: number; reason: string } | null = null
@@ -9280,7 +9280,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         if (s0.cliConnected['claude-cli'] || s0.cliConnected['codex-cli']) {
           prewarmCli()
           // MQA-062: check the session those flags claim, once per launch (a `claude logout` between runs).
-          void verifyCliSessions()
+          restoreCliLimits(join(app.getPath('userData'), 'cli-limits.json')); void verifyCliSessions()
         }
       })
       // Seed an optional installer-embedded Cloudflare proxy key, once per profile, so a fresh install of
