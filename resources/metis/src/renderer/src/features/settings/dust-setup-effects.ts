@@ -7,6 +7,7 @@ import { useEffect, useRef, type Dispatch, type SetStateAction } from 'react'
 import type { PublicSettings } from '@shared/ipc'
 import { decideDustLiveCheck } from '../../lib/dust-live-check'
 import { DUST_CREDENTIAL_STORE } from './credential-store'
+import { autoPickDustWorkspace } from '../dust-signin/dust-sign-in-flow'
 
 /** 'starting' covers CLI install + device-code mint. 'waiting' polls dustLoginPoll until the browser consent finishes. */
 export type DustOAuthPhase = 'idle' | 'starting' | 'waiting' | 'picking' | 'finishing' | 'error'
@@ -77,6 +78,16 @@ export function useDustOAuthPolling(oauth: DustOAuthState, setOauth: Dispatch<Se
     // key this lives in main now and never reaches the renderer.)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [oauth.phase])
+}
+
+/** The saved or policy workspace, or the only one, is used without asking; several with no match still show the picker. */
+export function useAutoPickDustWorkspace(
+  oauth: DustOAuthState,
+  preferredId: string,
+  pick: (sId: string) => Promise<void>
+): void {
+  const auto = oauth.phase === 'picking' ? autoPickDustWorkspace(oauth.workspaces ?? [], preferredId) : null
+  useEffect(() => void (auto && pick(auto.sId)), [auto?.sId]) // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 // Live session probe on open. When the settings look connected VIA THE CLI, don't take that at face

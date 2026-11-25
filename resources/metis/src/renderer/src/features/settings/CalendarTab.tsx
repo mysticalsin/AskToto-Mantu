@@ -13,6 +13,7 @@ import { notificationsView, useSettingsOsState } from './os-state'
 import { OsSettingsHint } from './OsSettingsHint'
 import { OUTLOOK_SIGN_OUT_CONFIRMATION } from './settings-confirmations'
 import { SIGN_IN_TO_ENABLE, accountSurfaceForMicrosoftAuth } from '@shared/sso-onboarding'
+import { TEAMS_NOTICE_TEXT } from '@shared/teams-chat-notice'
 
 // ---------------------------------------------------------------------------
 // Calendar tab
@@ -203,6 +204,14 @@ export function CalendarTab({
           describedBy={alerts.hint ? alertsHintId : undefined}
         />
         {alerts.hint && <OsSettingsHint id={alertsHintId} text={alerts.hint} pane="notifications" />}
+        <ToggleRow
+          label="Tell the Teams meeting chat"
+          desc={`Off by default. When on, and you start Listen in a Teams meeting from your calendar, Métis posts this one line in that meeting's chat, as you: "${TEAMS_NOTICE_TEXT}" Once per meeting. Needs the ChatMessage.Send permission for the Métis app.`}
+          on={settings.teamsChatNotice === true}
+          onChange={(v) => void patch({ teamsChatNotice: v })}
+          disabled={settings.managedKeys.includes('teamsChatNotice')}
+          icon={Calendar}
+        />
       </Section>
 
       {/* Microsoft / Outlook */}

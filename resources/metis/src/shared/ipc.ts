@@ -1023,20 +1023,18 @@ export const BaseSettingsSchema = z.object({
   // the final recap/summary + answers are written in this language ('auto' = match the conversation).
   outputLanguage: z.string().max(40).default('auto'),
   summaryLanguage: z.string().max(40).default('auto'), // recap/summary language ('auto' = follow outputLanguage)
-  // Encrypt saved transcripts/notes at rest (OS keychain). On by default: recorded third-party speech
-  // usually lands in a OneDrive-synced folder, so plaintext should be the opt-out, not the opt-in. Turn
-  // this off only if something outside Métis (a separate Dust/knowledge-graph pipeline pointed directly
-  // at the meetings folder) needs to read the raw markdown — Métis's own recall/search already decrypts
-  // transparently either way. See main/transcripts.ts.
+  // Encrypt saved transcripts/notes at rest (OS keychain). On by default: recorded third-party speech usually lands
+  // in a OneDrive-synced folder, so plaintext is the opt-out. Turn off only if something outside Métis (a Dust or
+  // knowledge-graph pipeline reading the meetings folder) needs the raw markdown; recall/search decrypts either way.
+  // See main/transcripts.ts.
   encryptTranscripts: z.boolean().default(true),
   meetingSpeechWorker: z.boolean().default(true), // WP03 kill switch: off runs speech codecs inline, same output
   liveMeetingJournal: z.boolean().default(true), // WP03 kill switch: off = no live-journal I/O at all
-  // Task MI-5 — publish a plaintext markdown mirror (entity pages + per-meeting note cards + an
-  // llms.txt-shaped index) under `<meetingsFolder>/wiki/` so Dust/graphify/any agent can read the
-  // CRM-corrected brain even while encryptTranscripts keeps the raw transcripts locked. First-run
-  // default is derived from `!encryptTranscripts` (see main/store.ts's getSettings — computed once,
-  // only while the key has never been explicitly chosen); the schema default below only matters for a
-  // brand-new BaseSettingsSchema.parse() call site that doesn't go through that derivation (e.g. tests).
+  // Task MI-5 — publish a plaintext markdown mirror (entity pages + per-meeting note cards + an llms.txt-shaped
+  // index) under `<meetingsFolder>/wiki/` so Dust/graphify/any agent can read the CRM-corrected brain even while
+  // encryptTranscripts keeps the raw transcripts locked. First-run default is derived from `!encryptTranscripts`
+  // (main/store.ts getSettings, once, while the key was never chosen); the schema default below only matters for a
+  // BaseSettingsSchema.parse() call site that skips that derivation (e.g. tests).
   // Every publish.ts entry point re-checks this flag itself, so it's always safe to leave off.
   publishBrainPages: z.boolean().default(false),
   // Auto-delete saved meetings older than N days (GDPR/CCPA storage-limitation control). 0 = off, keep
@@ -1058,6 +1056,8 @@ export const BaseSettingsSchema = z.object({
     .default([]),
   // Fire a native notification 1 minute before each calendar meeting starts (gated; off by default).
   meetingNotifications: z.boolean().default(false),
+  teamsChatNotice: z.boolean().default(false), // Opt-in: posts one line in the Teams meeting chat, as the user, on Listen
+  keepOnTop: z.boolean().default(false), // Windows only: float above other apps; off = an ordinary window (owner 2026-11-18)
   temperature: z.number().min(0).max(1),
   // Hide the Métis window from screen capture and sharing. Opt-in: the default is off, so
   // onboarding and the bar stay in a screen share until the user turns the eye on. Never blocks
@@ -1146,8 +1146,7 @@ export const BaseSettingsSchema = z.object({
   // not a runtime/language availability guarantee. apple = on-device Apple Speech
   // (SFSpeechRecognizer via the mac-helper sidecar), macOS 13+ only — see main/apple-speech.ts.
   // Completed sparse legacy profiles keep Parakeet; every explicit or managed engine remains authoritative.
-  // NOTE: this zod default is effectively dead — store.ts layers DEFAULT_SETTINGS under the user file
-  // before parsing, so the key is always present. Keep both declarations identical so neither lies.
+  // NOTE: this zod default is effectively dead (store.ts layers DEFAULT_SETTINGS first); keep both declarations identical.
   asrEngine: z.enum(['whisper', 'parakeet', 'apple']).default('parakeet'),
   ...CloudSpeechSettingsSchema.shape,
   ...VOICE_SETTINGS_SHAPE,
@@ -1220,11 +1219,10 @@ export const BaseSettingsSchema = z.object({
   // old single-connection bidstackEndpointUrl/bidstackConnected/bidstackTools fields — see
   // migrateLegacyBidstackConnection in main/store.ts for how an existing user's data carries forward.
   mcpConnections: z.array(McpConnectionSchema).max(10).default([]),
-  // ClickUp's Dynamic Client Registration (RFC 7591) client_id — public, not a secret, so it lives in
-  // plain settings rather than mcpSecrets.ts. ClickUp binds each client_id to the exact redirect_uri
-  // from that registration (no RFC 8252 port flexibility). Each Connect run in clickupOAuth.ts
-  // registers a fresh client with this run's loopback URI and stores the new id here for token refresh;
-  // a leftover portless/mismatched client_id is never reused for /authorize.
+  // ClickUp's Dynamic Client Registration (RFC 7591) client_id: public, not a secret, so it lives in plain settings.
+  // ClickUp binds each client_id to the exact redirect_uri of its registration (no RFC 8252 port flexibility), so each
+  // Connect run in clickupOAuth.ts registers a fresh client for its loopback URI and stores the id here for token
+  // refresh; a leftover portless/mismatched client_id is never reused for /authorize.
   clickupClientId: z.string().default(''),
   // Plane DCR client_id — public, like clickupClientId. The matching client_secret is encrypted in
   // mcpSecrets (`key-mcp-plane-client.bin`) because Plane's token endpoint requires client_secret_post.
@@ -1622,6 +1620,8 @@ export const DEFAULT_SETTINGS: Settings = {
   contextDocs: {},
   customModes: [],
   meetingNotifications: false,
+  teamsChatNotice: false,
+  keepOnTop: false,
   temperature: 0.4,
   contentProtection: CONTENT_PROTECTION_DEFAULT,
   privateView: false,

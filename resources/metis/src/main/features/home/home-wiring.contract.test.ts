@@ -21,10 +21,9 @@ describe('Home wiring (G51)', () => {
   })
 
   it('the Dock reaches an open Home before the overlay reveal, and only then', () => {
-    const activate = index.slice(
-      index.indexOf("app.on('activate'"),
-      index.indexOf("reveal('activate', { focus: true })")
-    )
+    // Search for the reveal from the handler on: the Windows overlay's restore listener reveals with 'activate' too.
+    const start = index.indexOf("app.on('activate'")
+    const activate = index.slice(start, index.indexOf("reveal('activate', { focus: true })", start))
     expect(activate).toContain('if (homeHandlesActivate()) return')
   })
 
