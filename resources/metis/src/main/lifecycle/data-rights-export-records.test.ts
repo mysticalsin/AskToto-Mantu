@@ -9,6 +9,7 @@ function sources(over: Partial<ExportRecordSources> = {}): ExportRecordSources {
     assistants: async () => [],
     userMemory: async () => ({ status: 'ok', items: [], tombstones: 0 }),
     dictionary: async () => ({ status: 'ok', entries: [] }),
+    dictationHistory: async () => ({ status: 'ok', entries: [] }),
     brainEntities: async () => [],
     ...over
   }
@@ -80,6 +81,40 @@ describe('data export records beyond meetings (G82)', () => {
     expect(byStore['dictation-memory']).toMatchObject({ origin: 'user-typed', modifiedAt: 7 })
     expect(byStore.brain).toMatchObject({ origin: 'derived', derivedFrom: [sourceIdOf(MEETING_FILE)], modifiedAt: 8 })
     expect(JSON.parse(byStore.brain?.text ?? '{}')).toMatchObject({ kind: 'person', record: { name: 'Synthetic' } })
+  })
+
+  it('exports the dictation history as owner-typed text with its own kind', async () => {
+    const records = await collectExtraRecords(
+      sources({
+        dictationHistory: async () => ({
+          status: 'ok',
+          entries: [{ id: 'd'.repeat(32), text: 'synthetic dictated sentence', atMs: 9 }]
+        })
+      })
+    )
+    expect(records).toHaveLength(1)
+    expect(records[0]).toMatchObject({
+      store: 'dictation-memory',
+      name: 'd'.repeat(32),
+      sourceId: sourceIdOf('d'.repeat(32)),
+      origin: 'user-typed',
+      modifiedAt: 9
+    })
+    expect(JSON.parse(records[0]?.text ?? '{}')).toEqual({ kind: 'history', text: 'synthetic dictated sentence' })
+  })
+
+  it('an unavailable history is skipped, and a failing one never stops the others', async () => {
+    const unavailable = await collectExtraRecords(sources({ dictationHistory: async () => ({ status: 'unavailable', entries: [] }) }))
+    expect(unavailable).toEqual([])
+    const failing = await collectExtraRecords(
+      sources({
+        dictationHistory: async () => {
+          throw new Error('/Users/someone/private/path')
+        },
+        assistants: async () => [{ assistantId: 'a1', name: 'N', base: 'meeting', instructions: 'I', updatedAt: 1 }]
+      })
+    )
+    expect(failing.map((r) => r.store)).toEqual(['assistants'])
   })
 
   it('an unavailable or failing source is skipped and never stops the others', async () => {

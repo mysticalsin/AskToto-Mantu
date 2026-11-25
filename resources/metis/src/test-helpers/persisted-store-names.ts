@@ -22,7 +22,7 @@ export interface PersistedHit {
 
 export type NameReview = { store: string } | { skip: string }
 
-const FILE_LITERAL = /['"`]([A-Za-z0-9_.${}-]+\.(?:bin|jsonl?|um1|dd1|dj1|log|flag|txt|sealed))['"`]/g
+const FILE_LITERAL = /['"`]([A-Za-z0-9_.${}-]+\.(?:bin|jsonl?|um1|dd1|dh1|dj1|log|flag|txt|sealed))['"`]/g
 const USER_DATA_CONST = /(?:[\w.]*[uU]serData\w*(?:\(\s*\))?|getPath\(\s*'userData'\s*\))\s*,\s*([A-Z][A-Z0-9_]+)\b/g
 const CONST_DECL = /\bconst\s+([A-Z][A-Z0-9_]+)\s*=\s*'([^'\\]+)'/g
 
@@ -141,6 +141,7 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['features/data-rights/receipt-log.ts::erasure-receipts.jsonl', store('data-rights')],
   ['features/data-rights/person-erasure.ts::person-erasure-receipts.jsonl', store('data-rights')],
   ['features/dictation/dictation-dictionary.ts::${partition}.dd1', store('dictation-memory')],
+  ['features/dictation/dictation-history.ts::${partition}.dh1', store('dictation-memory')],
   ['features/dictation/dictation-journal.ts::${id}.dj1', store('dictation-memory')],
   ['features/user-memory/user-memory-store.ts::${partition}.um1', store('user-memory')],
   ['features/export/diagnostics-bundle.ts::boot-incomplete.json', store('boot-incomplete.json')],

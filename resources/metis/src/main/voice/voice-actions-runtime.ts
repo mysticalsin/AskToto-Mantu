@@ -45,6 +45,8 @@ import { onSpeechBackupUsableChange, speechBackupAvailability } from '../speech-
 import type { WalkthroughIpcSurface } from '../ipc/walkthrough-ipc'
 import { VoiceSession, type VoiceAuditPhase, type VoiceTurnClaim } from './voice-session'
 import { voiceHudStatus } from './voice-hud-status'
+import { voiceOutcomeNotice } from './voice-outcome-notice'
+import type { VoiceTurnOutcome } from './voice-turn-handler'
 
 interface WindowLike {
   isDestroyed(): boolean
@@ -112,6 +114,12 @@ export interface VoiceActionsRuntimeDeps {
   voice?: {
     capture?: DictationCaptureHost
   }
+  /**
+   * Show the Métis window without taking focus, for a question or action asked by voice while it was hidden: the answer
+   * and the confirmation card live there, and an action needs the owner window visible. Called once per claimed turn,
+   * before the text is handed on. Never `show()`: a spoken question must not steal the keyboard from the app in use.
+   */
+  revealOwner?(): void
   /** Quiet the speaker at main-owned input, meeting and lifecycle boundaries. */
   spokenReplies?: {
     bargeIn(reason: 'voice-hold' | 'meeting' | 'hard-stop'): unknown
@@ -149,6 +157,8 @@ export interface VoiceActionsRuntime {
    * a voice turn's text and the caller keeps its own path.
    */
   onTranscript(text: string): boolean
+  /** A finished voice turn's outcome: says one fixed sentence when nothing else on screen would. */
+  notifyOutcome(outcome: VoiceTurnOutcome): void
   onRendererReset(): void
   bindWebContents(contents: RendererContentsLike): void
   /** A renderer report (validated here). Applies only to the current turn and only toward failure. */
@@ -227,6 +237,7 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
   const effectiveEnabled = (): boolean => resolveVoiceActionsEnabled(voice(), { qaIdentity: deps.qaIdentity })
   // One effective setting feeds both the session and the watcher: no second default, no second chord vocabulary.
   let voiceArmed = false
+  let escapeHeld = false
   /** Whether the standalone indicator is currently drawing a voice state (so an idle push hides it, and only then). */
   let hudDrawn = false
   const chord =
@@ -297,7 +308,8 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
       begin: (payload) => {
         quietReplies('voice-hold')
         voiceArmed = false
-        if (capture) capture.begin({ turnId: payload.turnId, maxMs: payload.maxMs })
+        // A voice turn never keeps the microphone warm afterwards, whatever dictation chose.
+        if (capture) capture.begin({ turnId: payload.turnId, maxMs: payload.maxMs, warm: false })
         else send(VOICE_ACTIONS_IPC.begin, payload)
       },
       end: (payload) => {
@@ -310,6 +322,17 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
         // its pill, and the indicator is touched only to take down what it drew.
         let drawn = false
         if (capture) {
+          // A hold refused after the key-down arm (the state left listening without a turn opening) takes the arm back now.
+          if (voiceArmed && snapshot.state !== 'listening') {
+            capture.disarm?.()
+            voiceArmed = false
+          }
+          // A turn with the window shown has no indicator to hold Escape for it: hold the key here so it can be ended.
+          const wantEscape = windowShown() && (snapshot.state === 'listening' || snapshot.state === 'thinking')
+          if (wantEscape !== escapeHeld) {
+            capture.escape?.(wantEscape)
+            escapeHeld = wantEscape
+          }
           const status = voiceHudStatus(snapshot)
           const wanted = !windowShown() && status.state !== 'idle' && status.state !== 'off'
           if (wanted || hudDrawn) capture.show(wanted ? status : { ...status, state: 'idle', message: null })
@@ -373,6 +396,13 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
       if (!session.ownsTurn(turnId)) return
       const claim = session.claimTurn()
       if (claim) {
+        if (!windowShown()) {
+          try {
+            deps.revealOwner?.()
+          } catch {
+            /* the answer still goes to the window; a failed reveal only delays seeing it */
+          }
+        }
         try {
           deps.turns?.handle(text, claim)
         } catch {
@@ -462,6 +492,10 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
         }
       }
       return true
+    },
+    notifyOutcome(outcome) {
+      const message = voiceOutcomeNotice(outcome)
+      if (message) notifyHidden(message)
     },
     onRendererReset,
     bindWebContents(contents) {

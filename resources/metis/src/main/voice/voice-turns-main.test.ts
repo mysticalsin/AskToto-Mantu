@@ -1,9 +1,11 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { DesktopActionRequest } from '@shared/desktop-actions'
 import { VOICE_ACTIONS_IPC } from '@shared/voice/voice-turn'
 import { WALKTHROUGH_IPC } from '@shared/walkthrough-view'
 import type { CommandImmediateRunGate } from '../command-confirmation'
-import { createMainVoiceTurns } from './voice-turns-main'
+import { createMainVoiceTurns, createOwnerReveal } from './voice-turns-main'
 import type { VoiceTurnClaim } from './voice-session'
 
 vi.mock('../logger', () => ({ auditLog: vi.fn() }))
@@ -178,5 +180,44 @@ describe('main voice turn composition', () => {
       await vi.waitFor(() => expect(h.outcomes).toHaveLength(1))
       expect(h.send.mock.calls.filter(([channel]) => channel === WALKTHROUGH_IPC.view)).toHaveLength(0)
     })
+  })
+})
+
+describe('revealing the Métis window for a spoken question', () => {
+  const win = (visible: boolean, destroyed = false) => {
+    const calls: string[] = []
+    return {
+      calls,
+      w: {
+        isDestroyed: () => destroyed,
+        isVisible: () => visible,
+        showInactive: () => void calls.push('showInactive')
+      }
+    }
+  }
+
+  it('runs the reveal controller, then shows a still hidden window without activating it', () => {
+    const { w, calls } = win(false)
+    const order: string[] = []
+    createOwnerReveal({
+      ensureWindow: () => w,
+      reveal: (reason) => void order.push(`reveal:${reason}`)
+    })()
+    expect(order).toEqual(['reveal:hotkey'])
+    expect(calls).toEqual(['showInactive'])
+  })
+
+  it('leaves a window that is already visible alone, and does nothing without a window', () => {
+    const shown = win(true)
+    createOwnerReveal({ ensureWindow: () => shown.w, reveal: () => undefined })()
+    expect(shown.calls).toEqual([])
+    const reveal = vi.fn()
+    createOwnerReveal({ ensureWindow: () => null, reveal })()
+    expect(reveal).not.toHaveBeenCalled()
+  })
+
+  it('never calls show(): a spoken question must not take the keyboard from the app in use', () => {
+    const text = readFileSync(join(__dirname, 'voice-turns-main.ts'), 'utf8')
+    expect(text).not.toMatch(/\.show\(/)
   })
 })

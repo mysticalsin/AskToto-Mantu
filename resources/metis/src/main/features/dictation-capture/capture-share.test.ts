@@ -11,6 +11,8 @@ interface FakeHost extends DictationCaptureHost {
   configured: Array<{ enabled: boolean; warmMs: number; cues?: boolean }>
   state: { busy: boolean }
   arms: number
+  disarms: number
+  escapes: boolean[]
   disposed: number
 }
 
@@ -24,6 +26,8 @@ function fakeHost(): FakeHost {
     configured: [],
     state,
     arms: 0,
+    disarms: 0,
+    escapes: [],
     disposed: 0,
     attach: (sink) => void (host.sink = sink),
     begin: (turn) => {
@@ -35,7 +39,8 @@ function fakeHost(): FakeHost {
       if (turn.cancelled) state.busy = false
     },
     arm: () => void (host.arms += 1),
-    disarm: () => undefined,
+    disarm: () => void (host.disarms += 1),
+    escape: (on) => void host.escapes.push(on),
     armed: () => false,
     busy: () => state.busy,
     canShow: () => true,
@@ -79,6 +84,7 @@ describe('shared capture host: one window, two sessions', () => {
     host.sink.transcript('v1', 'hello')
     expect(v.calls).toEqual(['capturing:v1', 'transcript:v1:hello'])
     expect(d.calls).toEqual([])
+    host.state.busy = false // the voice turn is over, so the host is free for the next turn
     dictation.begin({ turnId: 'd1', maxMs: 15_000 })
     host.sink.nothing('d1', 'no_speech')
     expect(d.calls).toEqual(['nothing:d1:no_speech'])
@@ -183,5 +189,47 @@ describe('shared capture host: one window, two sessions', () => {
     voice.begin({ turnId: 'v1', maxMs: 1000 })
     expect(voice.busy()).toBe(true)
     expect(vi.isMockFunction(voice.arm)).toBe(false)
+  })
+
+  it('only the session that armed the microphone can take the arm back', () => {
+    const host = fakeHost()
+    const { dictation, voice } = shareCaptureHost(host)
+    dictation.arm?.()
+    voice.disarm?.()
+    expect(host.disarms).toBe(0)
+    dictation.disarm?.()
+    expect(host.disarms).toBe(1)
+    voice.arm?.()
+    voice.begin({ turnId: 'v1', maxMs: 1000 })
+    // the turn took the arm over: nothing is left to disarm
+    voice.disarm?.()
+    expect(host.disarms).toBe(1)
+  })
+
+  it('a begin while the host is busy records no ownership and does not reach the host', () => {
+    const host = fakeHost()
+    const { dictation, voice } = shareCaptureHost(host)
+    const d = sinkFake()
+    const v = sinkFake()
+    dictation.attach(d)
+    voice.attach(v)
+    dictation.begin({ turnId: 'd1', maxMs: 1000 })
+    voice.begin({ turnId: 'v1', maxMs: 1000 })
+    expect(host.begins).toEqual(['d1'])
+    host.sink.transcript('v1', 'stray')
+    host.sink.abandon('escape')
+    expect(v.calls).toEqual([])
+    expect(d.calls).toEqual(['abandon:escape'])
+  })
+
+  it('Escape for a session passes through unless the other session has a live turn', () => {
+    const host = fakeHost()
+    const { dictation, voice } = shareCaptureHost(host)
+    voice.escape?.(true)
+    expect(host.escapes).toEqual([true])
+    dictation.attach(sinkFake())
+    dictation.begin({ turnId: 'd1', maxMs: 1000 })
+    voice.escape?.(false)
+    expect(host.escapes).toEqual([true])
   })
 })

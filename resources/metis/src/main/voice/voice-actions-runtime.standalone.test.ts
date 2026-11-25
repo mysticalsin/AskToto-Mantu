@@ -39,6 +39,8 @@ interface FakeCapture extends DictationCaptureHost {
   state: { busy: boolean; canShow: boolean }
   arms: number
   disarms: number
+  escapeHeld: boolean
+  begunWarm: Array<boolean | undefined>
 }
 
 function fakeCapture(): FakeCapture {
@@ -52,10 +54,14 @@ function fakeCapture(): FakeCapture {
     state,
     arms: 0,
     disarms: 0,
+    escapeHeld: false,
+    begunWarm: [],
+    escape: (on) => void (cap.escapeHeld = on),
     arm: () => void (cap.arms += 1),
     disarm: () => void (cap.disarms += 1),
     attach: (sink) => void (cap.sink = sink),
     begin: (turn) => {
+      cap.begunWarm.push((turn as { warm?: boolean }).warm)
       cap.begins.push(turn)
       state.busy = true
     },
@@ -77,6 +83,7 @@ function setup(over: { visible?: boolean; stored?: Partial<typeof DEFAULT_VOICE_
   const sent: Array<{ channel: string; payload: unknown }> = []
   const notified: string[] = []
   const handled: Array<{ text: string; claim: VoiceTurnClaim }> = []
+  const order: string[] = []
   const state = {
     lease: null as InputSessionLease | null,
     meeting: false,
@@ -113,7 +120,13 @@ function setup(over: { visible?: boolean; stored?: Partial<typeof DEFAULT_VOICE_
     parakeet: { refreshPresence: vi.fn(async () => true), ensure: vi.fn(async () => {}), release: vi.fn(async () => {}) },
     speechBusy: () => false,
     voice: { capture },
-    turns: { handle: (text, claim) => void handled.push({ text, claim }) },
+    turns: {
+      handle: (text, claim) => {
+        order.push('handle')
+        handled.push({ text, claim })
+      }
+    },
+    revealOwner: () => void order.push('reveal'),
     notify: (message) => void notified.push(message),
     audit: vi.fn(),
     newTurnId: (() => {
@@ -125,7 +138,7 @@ function setup(over: { visible?: boolean; stored?: Partial<typeof DEFAULT_VOICE_
   const wiring = (): VoiceChordWiringDeps => wiringCalls[0] as VoiceChordWiringDeps
   const emit = (event: ChordWatcherEvent): void => runtime.onChordEvent(event)
   const release: ChordWatcherEvent = { type: 'released', reason: 'release' }
-  return { runtime, deps, state, authority, activation, capture, sent, notified, handled, wiring, emit, release }
+  return { runtime, deps, state, authority, activation, capture, sent, notified, handled, order, wiring, emit, release }
 }
 
 describe('hold-to-talk through the standalone capture host', () => {
@@ -162,7 +175,7 @@ describe('hold-to-talk through the standalone capture host', () => {
     const h = setup({ visible: false })
     h.runtime.start()
     h.emit({ type: 'armed' })
-    expect(h.capture.begins).toEqual([{ turnId: 'v-1', maxMs: 15_000 }])
+    expect(h.capture.begins).toEqual([{ turnId: 'v-1', maxMs: 15_000, warm: false }])
     expect(h.sent.filter((m) => m.channel === VOICE_ACTIONS_IPC.begin)).toEqual([])
     expect(h.runtime.snapshot()).toMatchObject({ state: 'listening', capturing: false })
   })
@@ -360,6 +373,112 @@ describe('hold-to-talk through the standalone capture host', () => {
     h.runtime.start()
     h.emit({ type: 'armed' })
     expect(h.deps.audit).toHaveBeenCalledWith('started', { reason: 'standalone' })
+  })
+
+  it('a question asked with the window hidden reveals it before the pipeline gets the text; a shown window is left alone', () => {
+    const hidden = setup({ visible: false })
+    hidden.runtime.start()
+    hidden.emit({ type: 'armed' })
+    hidden.emit(hidden.release)
+    hidden.capture.sink.transcript('v-1', 'what is on my calendar')
+    expect(hidden.order).toEqual(['reveal', 'handle'])
+
+    const shown = setup({ visible: true })
+    shown.runtime.start()
+    shown.emit({ type: 'armed' })
+    shown.emit(shown.release)
+    shown.capture.sink.transcript('v-1', 'what is on my calendar')
+    expect(shown.order).toEqual(['handle'])
+  })
+
+  it('reveals only for a claimed turn: a stale transcript reveals nothing', () => {
+    const h = setup({ visible: false })
+    h.runtime.start()
+    h.emit({ type: 'armed' })
+    h.emit(h.release)
+    h.capture.sink.transcript('other', 'x')
+    expect(h.order).toEqual([])
+  })
+
+  it('a failing reveal never stops the text from being handled', () => {
+    const h = setup({ visible: false })
+    ;(h.deps as { revealOwner?: () => void }).revealOwner = () => {
+      throw new Error('window gone')
+    }
+    const runtime = createVoiceActionsRuntime(h.deps)
+    runtime.start()
+    runtime.onChordEvent({ type: 'armed' })
+    runtime.onChordEvent(h.release)
+    h.capture.sink.transcript('v-1', 'hello there')
+    expect(h.handled.map((x) => x.text)).toEqual(['hello there'])
+  })
+
+  it('shutdown and a lost key helper end a live turn as cancelled in the capture host', () => {
+    const a = setup()
+    a.runtime.start()
+    a.emit({ type: 'armed' })
+    a.runtime.onHardStop('shutdown')
+    expect(a.capture.ends.at(-1)).toEqual({ turnId: 'v-1', cancelled: true })
+    expect(a.runtime.snapshot().state).not.toBe('listening')
+
+    const b = setup()
+    b.runtime.start()
+    b.emit({ type: 'armed' })
+    b.emit({ type: 'revoked', cause: 'helper-lost' })
+    expect(b.capture.ends.at(-1)).toEqual({ turnId: 'v-1', cancelled: true })
+    expect(b.runtime.snapshot()).toMatchObject({ state: 'failed', reason: 'not_ready' })
+  })
+
+  it('sign-out ends the capture as cancelled, not just the state', () => {
+    const h = setup()
+    h.runtime.start()
+    h.emit({ type: 'armed' })
+    h.runtime.onHardStop('sign-out')
+    expect(h.capture.ends.at(-1)).toEqual({ turnId: 'v-1', cancelled: true })
+  })
+
+  it('a hold refused after the key-down arm takes the microphone back at once', () => {
+    const h = setup()
+    h.runtime.start()
+    h.wiring().onPending?.('start')
+    expect(h.capture.arms).toBe(1)
+    h.state.meeting = true // the hold is confirmed, but is refused
+    h.emit({ type: 'armed' })
+    expect(h.capture.disarms).toBe(1)
+    expect(h.capture.begins).toEqual([])
+  })
+
+  it('only the party that armed the microphone takes it back', () => {
+    const h = setup()
+    h.runtime.start()
+    // nothing armed by voice: a voice press that never became a hold must not disarm somebody else's arm
+    h.wiring().onPending?.('cancel')
+    expect(h.capture.disarms).toBe(0)
+  })
+
+  it('Escape is held for a latched turn while the Métis window is shown, so the turn can be ended', () => {
+    const h = setup({ visible: true })
+    h.runtime.start()
+    h.emit({ type: 'armed' })
+    expect(h.capture.escapeHeld).toBe(true)
+    h.emit(h.release)
+    h.capture.sink.transcript('v-1', 'x')
+    expect(h.capture.escapeHeld).toBe(false)
+  })
+
+  it('a voice turn opens the microphone without the warm hold, whatever dictation chose', () => {
+    const h = setup()
+    h.runtime.start()
+    h.emit({ type: 'armed' })
+    expect(h.capture.begunWarm).toEqual([false])
+  })
+
+  it('a finished voice turn that would end silently says one fixed sentence in a system notice', () => {
+    const h = setup()
+    h.runtime.notifyOutcome({ kind: 'unsupported' })
+    h.runtime.notifyOutcome({ kind: 'ask', delivered: true })
+    h.runtime.notifyOutcome({ kind: 'stale' })
+    expect(h.notified).toEqual(["Métis can't do that by voice yet."])
   })
 
   it('without a capture host the renderer path is unchanged (begin goes to the window, a hidden window refuses)', () => {

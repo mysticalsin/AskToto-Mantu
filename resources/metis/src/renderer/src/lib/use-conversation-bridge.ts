@@ -9,6 +9,7 @@ import {
 } from '@shared/conversation/conversation-session'
 import type { ChatTurn } from '@shared/ipc'
 import type { useAsk } from '../state'
+import { intakeVoiceAsk } from './voice-ask-intake'
 import { CommandMicController, conversationAskMatchesSnapshot, conversationCaptureMatches } from './use-command-mic'
 
 type ConversationEvents = {
@@ -122,4 +123,41 @@ export function useConversationBridge(deps: ConversationBridgeDeps): void {
       disposeCapture()
     }
   }, [historyRef, pendingUserRef, setCollapsed])
+}
+
+export interface VoiceAskDeps extends ConversationBridgeDeps {
+  /** Read at the moment a question arrives, so it sees the current gates and not the ones of the last subscription. */
+  gates(): { blocked: boolean; providerReady(): boolean; expand(): void }
+}
+
+/**
+ * A question spoken with hold-to-talk. Main routed it as a question and revealed the window without focus; this
+ * subscribes to `voiceActions.onAsk` and, once per turn id and only past the onboarding and sign-in gates, expands the bar,
+ * shows the answer view and asks (see voice-ask-intake.ts).
+ */
+export function useVoiceAsk(deps: VoiceAskDeps): void {
+  const latest = useRef(deps)
+  latest.current = deps
+  const seen = useRef<string | null>(null)
+  useEffect(() => {
+    const bridge = window.toto.voiceActions
+    if (!bridge || typeof bridge.onAsk !== 'function') return
+    return bridge.onAsk((message) => {
+      const d = latest.current
+      const gates = d.gates()
+      intakeVoiceAsk(seen, message, {
+        blocked: () => gates.blocked,
+        providerReady: gates.providerReady,
+        expand: gates.expand,
+        showAnswer: () => {
+          d.setView('answer')
+          d.setCollapsed(false)
+        },
+        run: ({ prompt, inputOrigin }) => d.ask.run({ mode: 'answer', prompt, inputOrigin, history: d.historyRef.current }),
+        remember: (id, q) => {
+          d.pendingUserRef.current = { id, q }
+        }
+      })
+    })
+  }, [])
 }
