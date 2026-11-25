@@ -10,7 +10,7 @@ import {
   reviewOf,
   scanPersistedNames
 } from '../../../test-helpers/persisted-store-names'
-import { createProductionErasers, type ErasureHost } from './erasers'
+import { createProductionErasers, pathsOf, type ErasureHost } from './erasers'
 
 const MAIN = join(__dirname, '..', '..')
 /** Repository-relative path with forward slashes, so the reviewed lists match on Windows too. */
@@ -177,5 +177,14 @@ describe('data store inventory completeness (G82)', () => {
       const paths = (entry.paths?.length ?? 0) + (entry.partitionPaths?.length ?? 0)
       expect(paths > 0 || hooked.has(entry.id), entry.id).toBe(true)
     }
+  })
+  // SEC-03 item 4: deleting one meeting removes its temporary audio, and the inventory says so.
+  it('the temporary meeting audio row names its meeting-delete policy and is erased from both roots', () => {
+    const row = DATA_STORES.find((e) => e.id === 'meeting-audio')
+    expect(row?.onMeetingDelete).toBe('scrub-or-delete')
+    const host = { userData: () => '/u/Metis', partitionId: () => 'legacy' } as unknown as ErasureHost
+    expect(pathsOf(row as NonNullable<typeof row>, host)).toContain(join('/u/Metis', 'meeting-audio'))
+    const source = readFileSync(join(MAIN, 'lifecycle', 'meeting-audio-wiring.ts'), 'utf8')
+    expect(source).toMatch(/deleted:[\s\S]*purgeForFile\(file, 'meeting-deleted'\)/)
   })
 })
