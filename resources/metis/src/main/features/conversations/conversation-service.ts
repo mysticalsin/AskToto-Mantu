@@ -74,6 +74,34 @@ export interface ConversationService {
 
 type Refusal = ConversationRefusal['reason']
 
+/**
+ * A meeting thread opened when a listen starts and never given a turn (an empty or aborted listen). It is created
+ * eagerly because the surface needs an id to append to, so it is hidden from the list while it is empty, and replaced
+ * by the next meeting thread instead of piling up as a live thread with no turns (R7-P2-06). A thread that holds a
+ * draft is not empty.
+ */
+const MEETING_ASSISTANT_ID = 'sys-meeting'
+const emptyMeetingShells = (own: readonly ConversationRecord[], drafts: IndexDoc['drafts']): Set<string> => {
+  const drafted = new Set(drafts.map((d) => d.conversationId))
+  return new Set(
+    own
+      .filter(
+        (r) =>
+          r.assistantId === MEETING_ASSISTANT_ID &&
+          r.meetingFile === null &&
+          r.turnCount === 0 &&
+          r.lastSeq === 0 &&
+          r.linkedFrom === null &&
+          r.supersededBy === null &&
+          !drafted.has(r.id)
+      )
+      .map((r) => r.id)
+  )
+}
+
+/** Whether the owner is at the thread cap. Hidden empty meeting shells are not threads the person can see. */
+const atThreadCap = (stored: number, hidden: number): boolean => stored - hidden >= CONVERSATION_LIMIT_PER_OWNER
+
 export function createConversationService(deps: ConversationServiceDeps): ConversationService {
   let lock: Promise<unknown> = Promise.resolve()
   /** Every operation runs alone: one that writes the turn file and then the index must not interleave with another. */
@@ -135,7 +163,11 @@ export function createConversationService(deps: ConversationServiceDeps): Conver
         const ctx = await context()
         if (ctx === null) return refuse('unavailable')
         const read = await deps.store.index.transact(
-          (doc, s) => ({ commit: false, value: doc.conversations.filter(mine(s)).sort(byRecent) }),
+          (doc, s) => {
+            const own = doc.conversations.filter(mine(s))
+            const shells = emptyMeetingShells(own, doc.drafts.filter(mine(s)))
+            return { commit: false, value: own.filter((r) => !shells.has(r.id)).sort(byRecent) }
+          },
           scope
         )
         return read.ok ? { ok: true, conversations: read.value.map((r) => viewOf(r, ctx)) } : fromTx(read.reason)
@@ -170,7 +202,11 @@ export function createConversationService(deps: ConversationServiceDeps): Conver
             savingOff = true
             return { commit: false, value: null }
           }
-          if (own.length >= CONVERSATION_LIMIT_PER_OWNER) return { commit: false, value: null }
+          // A new meeting thread replaces the empty, draft-free meeting shells of earlier listens. Any other
+          // assistant's open leaves them alone: a first answer may still be on its way to one.
+          const hidden = emptyMeetingShells(own, doc.drafts.filter(mine(s)))
+          const shells = assistantId === MEETING_ASSISTANT_ID ? hidden : new Set<string>()
+          if (atThreadCap(own.length, hidden.size)) return { commit: false, value: null }
           const now = ctx.now
           const record: ConversationRecord = {
             id: newConversationId(),
@@ -190,7 +226,10 @@ export function createConversationService(deps: ConversationServiceDeps): Conver
           }
           return {
             commit: true,
-            doc: { ...doc, conversations: [...doc.conversations, record] },
+            doc: {
+              ...doc,
+              conversations: [...doc.conversations.filter((r) => !shells.has(r.id)), record]
+            },
             value: { record, created: true }
           }
         }, scope)
@@ -261,11 +300,14 @@ export function createConversationService(deps: ConversationServiceDeps): Conver
         const ctx = await context()
         if (ctx === null) return refuse('unavailable')
         const snapshot = await deps.store.index.transact(
-          (doc, s) => ({ commit: false, value: doc.conversations.filter(mine(s)) }),
+          (doc, s) => {
+            const own = doc.conversations.filter(mine(s))
+            return { commit: false, value: { own, hidden: emptyMeetingShells(own, doc.drafts.filter(mine(s))).size } }
+          },
           scope
         )
         if (!snapshot.ok) return fromTx(snapshot.reason)
-        const own = snapshot.value
+        const { own, hidden } = snapshot.value
         const requested = own.find((r) => r.id === req.conversationId)
         if (!requested) return refuse('not-found')
 
@@ -296,7 +338,7 @@ export function createConversationService(deps: ConversationServiceDeps): Conver
         if (link) {
           if (!ctx.assistantIds.has(req.assistantId) || ctx.assistantArchived.has(req.assistantId))
             return refuse('not-found')
-          if (own.length >= CONVERSATION_LIMIT_PER_OWNER) return refuse('limit')
+          if (atThreadCap(own.length, hidden)) return refuse('limit')
         }
         if ((link ? 0 : tail.turnCount) + req.turns.length > CONVERSATION_TURN_LIMIT) return refuse('limit')
         const now = ctx.now

@@ -9,7 +9,7 @@ import {
   recapPromptFor,
   retargetForTypedAsk
 } from '@shared/prompts'
-import { ANSWER_FIRST_RAIL } from '@shared/answer-first'
+import { ANSWER_FIRST_RAIL, answerLengthInstruction } from '@shared/answer-first'
 import { codingLevelLine } from '@shared/coding-level'
 import { lockedSkillsAppendix } from './mode-skills'
 
@@ -208,9 +208,15 @@ export function buildSystemParts(
   return {
     cachedPrefix: lead + prefix + prompt + locked + profileTail + ctx + rail + answerFirst + lang,
     // The coding level can follow the question, so it rides outside the cached prefix.
-    volatile: typedAsk ? `\n\n${codingLevelLine(codingLevel, req.prompt)}` : '',
+    volatile: typedAsk ? `\n\n${codingLevelLine(codingLevel, req.prompt)}${lengthLine(req.prompt)}` : '',
     mode
   }
+}
+
+/** The length the question names, last in the prompt where a model keeps it; '' when none (MISC-01). */
+function lengthLine(question: string): string {
+  const line = answerLengthInstruction(question)
+  return line ? `\n\n${line}` : ''
 }
 
 /**
