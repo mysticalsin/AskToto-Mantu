@@ -1730,8 +1730,8 @@ function denyIfLimited(bucket: SecurityLimitBucket): boolean {
 }
 
 /** brain:status/brain:read (pure reads) and brain:backfill/brain:intelligencePass/brain:field-decision
- *  (narrow, guarded writes — a backfill request, the Update Intelligence pass, and promoting one
- *  already-`extracted` field the human reviewed) are ALSO callable from the Mantu Intelligence window's
+ *  (narrow, guarded writes — a backfill request, the Update Intelligence pass, and accepting or dismissing
+ *  one already-`extracted` field the human reviewed) are ALSO callable from the Mantu Intelligence window's
  *  top frame; that preload exposes nothing beyond these (see src/preload/intelligence.ts). Every other
  *  privileged write stays main-window-only via assertMainWindow. */
 function assertBrainReader(event: Electron.IpcMainInvokeEvent): void {

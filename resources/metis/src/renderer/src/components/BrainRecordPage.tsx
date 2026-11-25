@@ -249,8 +249,8 @@ function MoneyCard({
   const [pinning, setPinning] = useState<'amount' | 'close_date' | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  const amountMode = moneyFieldMode(deal.amount, formatAmount)
-  const dateMode = moneyFieldMode(deal.close_date, (v) => v)
+  const amountMode = moneyFieldMode(visibleField(deal.amount), formatAmount)
+  const dateMode = moneyFieldMode(visibleField(deal.close_date), (v) => v)
 
   const pinExtracted = async (field: 'amount' | 'close_date', value: unknown): Promise<void> => {
     setPinning(field)

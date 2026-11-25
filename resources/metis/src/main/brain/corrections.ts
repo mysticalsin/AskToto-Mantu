@@ -20,8 +20,10 @@ import {
   type MeetingExtraction,
   type ProvenantField
 } from '@shared/brain'
-import { EMPTY_VELOCITY, isDismissedSuggestion, mirrorProvenant, unionDismissed } from '@shared/provenance-dismiss'
+import { EMPTY_VELOCITY, isDismissedSuggestion, mirrorProvenant } from '@shared/provenance-dismiss'
 import { applyFieldDismiss } from './field-dismiss-apply'
+import { dismissFingerprinter, type DismissFp } from './field-dismiss-fp'
+import { migrateDismissed, settleDismissals } from './field-dismiss-settle'
 import { readSavedFile, decodeSaved, resolveMeetingsFolder } from '../transcripts'
 import { classifyAll, storageAt } from '../infra/storage/meetings-storage'
 import { mainLog } from '../logger'
@@ -999,7 +1001,8 @@ export async function renameEntity(
 function foldProvenant<T>(
   fromField: ProvenantField<T> | undefined,
   intoField: ProvenantField<T> | undefined,
-  valuesEqual: (a: T, b: T) => boolean
+  valuesEqual: (a: T, b: T) => boolean,
+  fp?: DismissFp
 ): ProvenantField<T> | undefined {
   if (!fromField) return intoField
   if (!intoField) return fromField
@@ -1018,9 +1021,12 @@ function foldProvenant<T>(
       valuesEqual
     )
   }
-  // Feature 001: a value either side's reviewer dismissed stays dismissed on the survivor.
-  const dismissed = unionDismissed(winner.dismissed, loser.dismissed)
-  return { ...winner, superseded, ...(dismissed ? { dismissed } : {}) }
+  // Feature 001: a value either side's reviewer dismissed stays dismissed on the survivor, and the survivor's
+  // dismissal state is derived again from the folded sightings.
+  const folded = { ...winner, superseded }
+  if (!fp || !(winner.dismissed || loser.dismissed)) return folded
+  const both = migrateDismissed([...(winner.dismissed ?? []), ...(loser.dismissed ?? [])], fp)
+  return settleDismissals({ ...folded, ...(both ? { dismissed: both } : {}) }, fp)
 }
 
 async function applyMerge(
@@ -1053,6 +1059,7 @@ async function applyMerge(
   // Mutate a clone, never `into` itself — see cloneEntity's doc comment (readTypedEntity can return the
   // SAME cached reference as an earlier, unrelated read of this same file).
   const target = cloneEntity(into)
+  const fp = dismissFingerprinter(s)
 
   target.aliases = unionAliases(target.aliases, [...from.aliases, from.name, from.id])
 
@@ -1064,9 +1071,9 @@ async function applyMerge(
     for (const q of f.quotes) pushUnique(t.quotes, q, (x) => `${x.quote}|${x.meeting}`)
     for (const st of f.stance_trail) pushUnique(t.stance_trail, st, (x) => x.meeting + x.statement)
     // Provenance fold + plain-field mirror (the sidecar sync invariant holds through a merge too).
-    t.role_provenance = foldProvenant(f.role_provenance, t.role_provenance, eqStrict)
+    t.role_provenance = foldProvenant(f.role_provenance, t.role_provenance, eqStrict, fp)
     if (t.role_provenance) t.role = mirrorProvenant<string | null>(t.role_provenance, null)
-    t.org_provenance = foldProvenant(f.org_provenance, t.org_provenance, eqStrict)
+    t.org_provenance = foldProvenant(f.org_provenance, t.org_provenance, eqStrict, fp)
     if (t.org_provenance) t.account = mirrorProvenant<string | null>(t.org_provenance, null)
   } else if (payload.kind === 'account') {
     const f = from as AccountEntity
@@ -1076,7 +1083,7 @@ async function applyMerge(
     for (const d of f.deals) pushUnique(t.deals, d, (x) => x)
     for (const w of f.win_reasons) pushUnique(t.win_reasons, w, (x) => x.statement + x.meeting)
     for (const l of f.loss_reasons) pushUnique(t.loss_reasons, l, (x) => x.statement + x.meeting)
-    t.sector_provenance = foldProvenant(f.sector_provenance, t.sector_provenance, eqStrict)
+    t.sector_provenance = foldProvenant(f.sector_provenance, t.sector_provenance, eqStrict, fp)
     if (t.sector_provenance) {
       t.sector = mirrorProvenant(t.sector_provenance, 'other')
       t.sector_confidence = t.sector_provenance.confidence
@@ -1089,22 +1096,22 @@ async function applyMerge(
     for (const sig of f.signals) pushUnique(t.signals, sig, (x) => x.meeting + x.statement)
     for (const ms of f.missed_signals) pushUnique(t.missed_signals, ms, (x) => x.meeting + x.statement)
     for (const fb of f.feedback) pushUnique(t.feedback, fb, (x) => x.meeting + x.note)
-    t.stage_provenance = foldProvenant(f.stage_provenance, t.stage_provenance, eqStrict)
+    t.stage_provenance = foldProvenant(f.stage_provenance, t.stage_provenance, eqStrict, fp)
     if (t.stage_provenance) t.stage = mirrorProvenant(t.stage_provenance, '')
     t.win_likelihood_band_provenance = foldProvenant(
       f.win_likelihood_band_provenance,
       t.win_likelihood_band_provenance,
-      eqStrict
+      eqStrict, fp
     )
     if (t.win_likelihood_band_provenance) {
       const bandDismissed = isDismissedSuggestion(t.win_likelihood_band_provenance)
       t.win_likelihood_band = bandDismissed ? null : t.win_likelihood_band_provenance.value
       t.band_evidence = bandDismissed ? '' : (t.win_likelihood_band_provenance.quote ?? '')
     }
-    t.velocity_provenance = foldProvenant(f.velocity_provenance, t.velocity_provenance, eqVelocity)
+    t.velocity_provenance = foldProvenant(f.velocity_provenance, t.velocity_provenance, eqVelocity, fp)
     if (t.velocity_provenance) t.velocity = mirrorProvenant(t.velocity_provenance, { ...EMPTY_VELOCITY })
-    t.amount = foldProvenant(f.amount, t.amount, eqAmount)
-    t.close_date = foldProvenant(f.close_date, t.close_date, eqStrict)
+    t.amount = foldProvenant(f.amount, t.amount, eqAmount, fp)
+    t.close_date = foldProvenant(f.close_date, t.close_date, eqStrict, fp)
   }
 
   await writeTypedEntity(s, payload.kind, payload.intoId, target)

@@ -135,7 +135,12 @@ export function AccountsView({ data }: Props) {
                   value={account.sector}
                   extra={
                     account.field_state?.sector === 'extracted' && (
-                      <AcceptSuggestion entityKind="account" entityId={account.slug} field="sector" />
+                      <AcceptSuggestion
+                        entityKind="account"
+                        entityId={account.slug}
+                        field="sector"
+                        expectedValue={account.field_value?.sector}
+                      />
                     )
                   }
                 />

@@ -8,7 +8,9 @@ import {
   type ProvenantField,
   type EntityKind
 } from '@shared/brain'
-import { EMPTY_VELOCITY, isDismissedSuggestion, isDismissedValue, mirrorProvenant } from '@shared/provenance-dismiss'
+import { EMPTY_VELOCITY, isDismissedSuggestion, mirrorProvenant } from '@shared/provenance-dismiss'
+import { dismissFingerprinter, type DismissFp } from './field-dismiss-fp'
+import { settleDismissals } from './field-dismiss-settle'
 import {
   slugify,
   commitmentKey,
@@ -80,14 +82,11 @@ type ProvenantIncoming<T> = {
 // machine-extracted candidates by the same order and cannot import from this module. Its
 // date-comparison caveat and totality note moved with it.
 
-function mergeProvenant<T>(
+function mergeProvenantRaw<T>(
   current: ProvenantField<T> | undefined,
   incoming: ProvenantIncoming<T>,
   valuesEqual: (a: T, b: T) => boolean
 ): ProvenantField<T> {
-  // Feature 001: a value the reviewer dismissed for this field is never suggested again. Ignored outright: no
-  // metadata refresh and no superseded entry, so re-sightings of it leave the field exactly as it is.
-  if (current && isDismissedValue(current.dismissed, incoming.value)) return current
   if (!current) {
     return {
       value: incoming.value,
@@ -163,6 +162,18 @@ function mergeProvenant<T>(
   }
 }
 
+/** One sighting merged like any other, then the dismissals applied (FRI-02): a dismissed value is recorded, never
+ *  suggested, and never hides a different value that is pending, whatever order the sightings arrived in. */
+function mergeProvenant<T>(
+  current: ProvenantField<T> | undefined,
+  incoming: ProvenantIncoming<T>,
+  valuesEqual: (a: T, b: T) => boolean,
+  fp: DismissFp
+): ProvenantField<T> {
+  const merged = mergeProvenantRaw(current, incoming, valuesEqual)
+  return merged.dismissed || current?.dismissed ? settleDismissals(merged, fp) : merged
+}
+
 /** Merge one meeting's extraction into the entity + graph files. Pure data transforms — no LLM here. */
 export async function mergeExtraction(
   s: Settings,
@@ -185,6 +196,12 @@ export async function mergeExtraction(
   // extraction fields don't exist on any pre-MI-4 test fixture either).
   preparedText?: string
 ): Promise<void> {
+  const fp = dismissFingerprinter(s)
+  const mergeProv = <T>(
+    current: ProvenantField<T> | undefined,
+    incoming: ProvenantIncoming<T>,
+    valuesEqual: (a: T, b: T) => boolean
+  ): ProvenantField<T> => mergeProvenant(current, incoming, valuesEqual, fp)
   // Every read below clones before it mutates (see cloneEntity): readJson hands back the cached instance
   // for an unchanged file, so mutating it in place would leave the cache serving this meeting's facts to
   // every other reader even when one of the awaited writes here fails and the merge aborts unpersisted.
@@ -220,7 +237,7 @@ export async function mergeExtraction(
     // A1/B3: latest-MEETING-DATE-wins (not latest-ingested-wins), never downgrade EXTRACTED to INFERRED,
     // and a human pin/edit is never overwritten — all generalized in mergeProvenant (defect D1 for the
     // three deal fields below; sector's own "never downgrade" rule folds into the same implementation).
-    acc.sector_provenance = mergeProvenant(
+    acc.sector_provenance = mergeProv(
       acc.sector_provenance,
       { value: x.account.sector, source_file: ref.file, date: ref.date, confidence: x.account.sector_confidence },
       eqStrict
@@ -270,7 +287,7 @@ export async function mergeExtraction(
     // overwrite" rule meant a person's account froze at whichever meeting mentioned them first.
     const org = p.org || x.account?.name || null
     if (org) {
-      person.org_provenance = mergeProvenant(
+      person.org_provenance = mergeProv(
         person.org_provenance,
         { value: org, source_file: ref.file, date: ref.date, confidence: p.confidence },
         eqStrict
@@ -278,7 +295,7 @@ export async function mergeExtraction(
       person.account = mirrorProvenant<string | null>(person.org_provenance, null)
     }
     if (p.role) {
-      person.role_provenance = mergeProvenant(
+      person.role_provenance = mergeProv(
         person.role_provenance,
         { value: p.role, source_file: ref.file, date: ref.date, confidence: p.confidence },
         eqStrict
@@ -342,7 +359,7 @@ export async function mergeExtraction(
     }
     // A1 fix (D1): latest-MEETING-DATE-wins, not latest-ingested-wins — see mergeProvenant above.
     if (x.deal.stage) {
-      deal.stage_provenance = mergeProvenant(
+      deal.stage_provenance = mergeProv(
         deal.stage_provenance,
         { value: x.deal.stage, source_file: ref.file, date: ref.date, confidence: 'EXTRACTED' },
         eqStrict
@@ -360,7 +377,7 @@ export async function mergeExtraction(
           : verifyBandEvidence(x.deal.band_evidence, preparedText)
             ? 'EXTRACTED'
             : 'AMBIGUOUS'
-      deal.win_likelihood_band_provenance = mergeProvenant(
+      deal.win_likelihood_band_provenance = mergeProv(
         deal.win_likelihood_band_provenance,
         {
           value: x.deal.win_likelihood_band,
@@ -382,7 +399,7 @@ export async function mergeExtraction(
     // breaking the order-independence guarantee. Deals whose meetings never surface a real signal
     // simply keep the bland default `velocity` with no provenance, exactly like a v1 file.
     if (x.deal.velocity.signal !== 'no-hard-date-found') {
-      deal.velocity_provenance = mergeProvenant(
+      deal.velocity_provenance = mergeProv(
         deal.velocity_provenance,
         { value: x.deal.velocity, source_file: ref.file, date: ref.date, confidence: 'EXTRACTED' },
         eqVelocity
@@ -398,7 +415,7 @@ export async function mergeExtraction(
     // context.ts's formatDeal) never shows a bare figure for that latter case.
     if (x.deal.amount) {
       const verified = verifyDealAmount(x.deal.amount, preparedText ?? '')
-      deal.amount = mergeProvenant(
+      deal.amount = mergeProv(
         deal.amount,
         {
           value: { value: x.deal.amount.value, currency: x.deal.amount.currency },
@@ -413,7 +430,7 @@ export async function mergeExtraction(
     }
     if (x.deal.close_date) {
       const verified = verifyDealCloseDate(x.deal.close_date, preparedText ?? '')
-      deal.close_date = mergeProvenant(
+      deal.close_date = mergeProv(
         deal.close_date,
         {
           value: x.deal.close_date.value,

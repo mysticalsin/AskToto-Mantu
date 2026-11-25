@@ -21,8 +21,8 @@ const SOURCE_REFERENCE_EXPECTATIONS = Object.freeze([
     // append-before-apply and locked replay cited below are unchanged at the same line numbers (Opus review).
     // Re-pinned after FRI-02 (dismiss a field suggestion): a `field_dismiss` correction follows the same journal gate,
     // append-before-apply and locked replay (its code is in field-dismiss*.ts); the cited lines moved
-    // (353->355, 970->972, 1550->1555).
-    expected_sha256: '8cc79ca0e9e4d75701da96d08a355d200770c3e0ace0684e54cb436c0c3cde13',
+    // (353->357, 970->974, 1550->1562) after the dismissals became order independent and content free.
+    expected_sha256: '1ef9b5284e993e626ffe4680360db939f888cd56d2bcd0680824d16eb7fabf7f',
     hash_policy: SOURCE_REFERENCE_HASH_POLICY
   },
   {
@@ -116,9 +116,9 @@ const ticketActions = [
       text: 'Record that corrections.ts was read in full and no additional public-ticketed defect was found beyond existing correction-journal safeguards.'
     },
     evidence: [
-      'src/main/brain/corrections.ts:355 readCorrectionsJournalSafe gates write paths before mutation.',
-      'src/main/brain/corrections.ts:972 renameEntity appends the correction before applyRename.',
-      'src/main/brain/corrections.ts:1555 replayCorrections reuses apply functions under the entity lock.'
+      'src/main/brain/corrections.ts:357 readCorrectionsJournalSafe gates write paths before mutation.',
+      'src/main/brain/corrections.ts:974 renameEntity appends the correction before applyRename.',
+      'src/main/brain/corrections.ts:1562 replayCorrections reuses apply functions under the entity lock.'
     ]
   },
   {

@@ -146,7 +146,12 @@ export function PeopleView({ data }: Props) {
                   value={person.role ?? 'Unknown'}
                   extra={
                     person.field_state?.role === 'extracted' && (
-                      <AcceptSuggestion entityKind="person" entityId={person.slug} field="role" />
+                      <AcceptSuggestion
+                        entityKind="person"
+                        entityId={person.slug}
+                        field="role"
+                        expectedValue={person.field_value?.role}
+                      />
                     )
                   }
                 />
@@ -157,7 +162,12 @@ export function PeopleView({ data }: Props) {
                   linkTitle={person.account ? `Open ${person.account} in Accounts` : undefined}
                   extra={
                     person.field_state?.org === 'extracted' && (
-                      <AcceptSuggestion entityKind="person" entityId={person.slug} field="org" />
+                      <AcceptSuggestion
+                        entityKind="person"
+                        entityId={person.slug}
+                        field="org"
+                        expectedValue={person.field_value?.org}
+                      />
                     )
                   }
                 />
