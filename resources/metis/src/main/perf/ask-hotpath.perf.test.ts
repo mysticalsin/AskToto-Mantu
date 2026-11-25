@@ -29,7 +29,7 @@ import {
 import { createBrainContextEnvelope } from '../brain/context-envelope'
 import type { BrainContextOwner } from '../brain/context-envelope'
 import { createBrainContextDispatch } from '../brain/context-dispatch'
-import { writePerson, writeAccount, writeDeal, readIndex, writeIndex } from '../brain/store'
+import { writePerson, writeAccount, writeDeal, readIndex, writeIndex, listEntities, readPerson, readAccount, readDeal } from '../brain/store'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { configureMeetingSpeechReadLimitBytes } from '../features/meetings/meeting-speech'
@@ -105,15 +105,57 @@ describe('ask hot path latency', () => {
     out['meetings'] = N_MEETINGS
 
     const question = `what did ${personSlug(5)} and ${personSlug(77)} say about acct-corp-12 and deal-prog-30, also ${personSlug(250)} on acct-corp-400`
+    // Longest stretch the main thread was held while an ask ran (a synchronous match-key build shows as one long gap).
+    const withLoopGap = async <T,>(label: string, fn: () => Promise<T>): Promise<T> => {
+      let last = performance.now()
+      let gap = 0
+      let on = true
+      const tick = (): void => {
+        const now = performance.now()
+        gap = Math.max(gap, now - last)
+        last = now
+        if (on) setImmediate(tick)
+      }
+      tick()
+      const t = performance.now()
+      const r = await fn()
+      out[`${label}_ms`] = Math.round(performance.now() - t)
+      on = false
+      await new Promise((res) => setImmediate(res))
+      out[`${label}_max_loop_gap_ms`] = Math.round(gap)
+      return r
+    }
+    // The match-key build alone: the old synchronous way (every entity read on the main thread, as the base tree did on
+    // the first ask after a change) against the async build the new tree runs ahead of the ask.
+    const tSync = performance.now()
+    for (const slug of listEntities(s, 'person')) readPerson(s, slug)
+    for (const slug of listEntities(s, 'account')) readAccount(s, slug)
+    for (const slug of listEntities(s, 'deal')) readDeal(s, slug)
+    out['match_key_build_sync_ms'] = Math.round(performance.now() - tSync)
+    const prewarmCold = (await import('../brain/context') as { prewarmBrainMatchKeys?: (s: Settings) => Promise<void> }).prewarmBrainMatchKeys
+    if (prewarmCold) {
+      resetMatchKeyCacheForTests()
+      await withLoopGap('match_key_build_async', () => prewarmCold(s))
+    }
     resetMatchKeyCacheForTests()
     const tc = performance.now()
-    const cold = await buildBrainContextWithSources(s, question)
+    const cold = await withLoopGap('brain_cold_ask', () => buildBrainContextWithSources(s, question))
     out['brain_build_cold_ms'] = Math.round(performance.now() - tc)
     out['brain_matched_records'] = cold.recordFingerprints?.length ?? 0
     out['brain_source_refs'] = cold.sourceReferences.length
     out['dbg_ingested'] = Object.keys(readIndex(s).ingested).length
     out['dbg_complete'] = String(cold.sourceReferencesComplete) + '/' + String(cold.recordFingerprintsComplete) + '/' + String(cold.matched)
     await time('brain_build_warm_ms', 15, () => buildBrainContextWithSources(s, question))
+    // First ask after a brain change (a writer lands), without and with the background prewarm having run.
+    const changed = PersonEntitySchema.parse({ id: personSlug(5), name: personSlug(5), aliases: ['alias-x'], meetings: meetingsFor(5) })
+    await writePerson(s, personSlug(5), changed)
+    await withLoopGap('brain_first_ask_after_change', () => buildBrainContextWithSources(s, question))
+    await writePerson(s, personSlug(5), { ...changed, aliases: ['alias-y'] })
+    const prewarm = (await import('../brain/context') as { prewarmBrainMatchKeys?: (s: Settings) => Promise<void> }).prewarmBrainMatchKeys
+    if (prewarm) {
+      await prewarm(s)
+      await withLoopGap('brain_first_ask_after_change_prewarmed', () => buildBrainContextWithSources(s, question))
+    }
     const hit = await buildBrainContextWithSources(s, question)
     await time('proof_sources_ms', 10, () => areBrainContextSourcesCurrent(s, hit.sourceReferences))
     await time('proof_records_ms', 10, () => areBrainContextRecordsCurrent(s, hit.recordFingerprints))

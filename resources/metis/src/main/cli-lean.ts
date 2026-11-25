@@ -8,6 +8,9 @@
 import type { StreamCacheUsage } from '@shared/operator'
 import { CODEX_BASE_MODEL, CODEX_THINK_MODEL, PROVIDERS } from '@shared/providers'
 
+/** Set by cli-warm-wiring so cli.ts's boot warm-up can start the warm session without importing it (a cycle). */
+export const cliWarmHooks: { onPrewarm?: () => void } = {}
+
 /** claude-cli: no MCP servers beyond an explicit config (none), no settings files, nothing written to disk.
  *  Authentication is untouched: the login lives in the CLI's credential store, not in a settings source. */
 export const LEAN_CLAUDE_ARGS = [

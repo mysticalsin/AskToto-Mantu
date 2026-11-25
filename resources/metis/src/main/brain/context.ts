@@ -27,16 +27,11 @@ import {
 import { excludeConfidentialFromEntity } from './context-retention'
 import { readConfidentialMeetingsMemo } from './confidential-memo'
 import { areBrainContextSourcesCurrent as validateBrainContextSourcesCurrent } from './inputs'
-import {
-  getMatchKeyCache,
-  entityDirMtime,
-  entityDirStamp,
-  stampsEqual,
-  invalidateMatchKeyDir,
-  resetMatchKeyCacheForTests
-} from './match-key-cache'
+import { invalidateMatchKeyDir, resetMatchKeyCacheForTests } from './match-key-cache'
+import { matchEntries, prewarmBrainMatchKeys } from './match-key-build'
+import type { MatchKeyEntry } from './match-key-cache'
 
-export { resetMatchKeyCacheForTests }
+export { resetMatchKeyCacheForTests, prewarmBrainMatchKeys }
 
 /**
  * Receipt Mode (innovation #3) — assemble the slice of the meeting brain that is RELEVANT to the
@@ -81,14 +76,6 @@ function slugInText(slug: string, haystack: string): boolean {
   return haystack.includes(` ${spaced} `)
 }
 
-/** Task MI-5 — an entity matches when its OWN id appears in the question, OR any of its `aliases[]`
- *  does (a corrected-away surface form — "Acme Corp" after a rename to "Acme" — still hits the
- *  canonical record, instead of Receipt Mode going silent on a question phrased the old way). Aliases
- *  are slugified so every key shares slugInText's hyphen-joined shape with the id. */
-function matchKeys(id: string, aliases: string[]): string[] {
-  return [id, ...aliases.filter((a) => a.trim()).map((a) => slugify(a))].filter(Boolean)
-}
-
 type EntityKind = 'person' | 'account' | 'deal'
 
 /** Invalidate Receipt Mode's match-key cache for one entity kind after a writer lands. */
@@ -96,47 +83,14 @@ export function invalidateEntityMatchKeys(s: Settings, kind: EntityKind): void {
   invalidateMatchKeyDir(join(brainDir(s), 'entities', kind))
 }
 
-/** Deciding whether a file is worth opening only needs `id`/`aliases` — the narrow shape all three
- *  entity kinds share. */
-const ENTITY_READERS: Record<EntityKind, (s: Settings, slug: string) => { id: string; aliases: string[] } | null> = {
-  person: readPerson,
-  account: readAccount,
-  deal: readDeal
-}
-
 /**
- * Match keys per entity kind, keyed by the entity directory.
- *
- * Caching keeps the matchable set identical to a full corpus read while an unchanged brain costs ONE
- * directory `statSync` on the answer ask critical path. Writers call `invalidateEntityMatchKeys` so an
- * alias edit never waits on filesystem mtime; external/OneDrive mutations still invalidate via dir
- * mtime. Full stamp (mtime+count+sizeSum) is taken only on a miss/rebuild.
+ * Match keys per entity kind are cached per entity directory (match-key-build.ts): an unchanged brain costs ONE
+ * directory `statSync` on the answer ask critical path. Writers call `invalidateEntityMatchKeys` so an alias edit
+ * never waits on filesystem mtime; external/OneDrive mutations still invalidate via dir mtime.
  */
 /** Slugs whose id or one of its aliases appears as a whole-token run in the question, in listEntities'
  *  stable sorted order so the MAX_* caps keep selecting the same entities they always did. */
-function matchedSlugs(s: Settings, kind: EntityKind, hay: string): string[] {
-  const dir = join(brainDir(s), 'entities', kind)
-  const matchKeyCache = getMatchKeyCache()
-  const cached = matchKeyCache.get(dir)
-  // Hot path (every answer ask on an unchanged brain): one dir stat. Writers invalidate explicitly, so
-  // a matching mtime is sufficient to reuse — no per-file readdir/stat tax on the ask critical path.
-  if (cached && cached.stamp.mtimeMs === entityDirMtime(dir)) {
-    return cached.entries.filter((e) => e.keys.some((k) => slugInText(k, hay))).map((e) => e.slug)
-  }
-  const stamp = entityDirStamp(dir)
-  // Rare: cache present but mtime drifted without our writer (external sync) — still compare full stamp
-  // so a same-ms size-only change rebuilds rather than serving a stale key list.
-  if (cached && stampsEqual(cached.stamp, stamp)) {
-    matchKeyCache.set(dir, { stamp, entries: cached.entries }) // refresh stamp bookkeeping
-    return cached.entries.filter((e) => e.keys.some((k) => slugInText(k, hay))).map((e) => e.slug)
-  }
-  const read = ENTITY_READERS[kind]
-  const entries: { slug: string; keys: string[] }[] = []
-  for (const slug of listEntities(s, kind)) {
-    const e = read(s, slug)
-    if (e) entries.push({ slug, keys: matchKeys(e.id, e.aliases) })
-  }
-  matchKeyCache.set(dir, { stamp: entityDirStamp(dir), entries })
+function matchedSlugs(entries: readonly MatchKeyEntry[], hay: string): string[] {
   return entries.filter((e) => e.keys.some((k) => slugInText(k, hay))).map((e) => e.slug)
 }
 
@@ -525,7 +479,13 @@ export async function buildBrainContextWithSources(s: Settings, text: string): P
     totalRecordBytes = mark.bytes
   }
 
-  for (const slug of matchedSlugs(s, 'person', hay).slice(0, MAX_PEOPLE)) {
+  // The three kinds' match keys together: a cold or changed brain builds them side by side, off the main thread.
+  const [personKeys, accountKeys, dealKeys] = await Promise.all([
+    matchEntries(s, 'person'),
+    matchEntries(s, 'account'),
+    matchEntries(s, 'deal')
+  ])
+  for (const slug of matchedSlugs(personKeys, hay).slice(0, MAX_PEOPLE)) {
     const mark = markEntity()
     const p = await readStableRecord('person', slug)
     if (p) {
@@ -542,7 +502,7 @@ export async function buildBrainContextWithSources(s: Settings, text: string): P
     undoIfOverflow(mark)
   }
 
-  for (const slug of matchedSlugs(s, 'account', hay).slice(0, MAX_ACCOUNTS)) {
+  for (const slug of matchedSlugs(accountKeys, hay).slice(0, MAX_ACCOUNTS)) {
     const mark = markEntity()
     const a = await readStableRecord('account', slug)
     if (a) {
@@ -559,7 +519,7 @@ export async function buildBrainContextWithSources(s: Settings, text: string): P
     undoIfOverflow(mark)
   }
 
-  for (const slug of matchedSlugs(s, 'deal', hay).slice(0, MAX_DEALS)) {
+  for (const slug of matchedSlugs(dealKeys, hay).slice(0, MAX_DEALS)) {
     const mark = markEntity()
     const d = await readStableRecord('deal', slug)
     if (d) {

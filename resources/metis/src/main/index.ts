@@ -648,7 +648,7 @@ import {
   writeDeal as writeBrainDeal,
   listEntities as listBrainEntities
 } from './brain/store'
-import { buildBrainContextWithSources } from './brain/context'
+import { buildBrainContextWithSources, prewarmBrainMatchKeys } from './brain/context'
 import { contextWaitCapMs, createBrainContextDispatch, raceContextWait } from './brain/context-dispatch'
 import { createBrainContextOwner } from './brain/context-owner'
 import { followUpMemoryContinues, reconcileMemoryAccess } from './memory-partition/memory-access'
@@ -9277,11 +9277,11 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       } catch (e) {
         mainLog.warn('[net] egress guard not installed:', e)
       }
-      // Warm the CLI binary cache at boot when a CLI provider is connected, so the session's FIRST CLI ask
-      // doesn't stall on the login-shell PATH lookup (it only ran on sign-in before — i.e. once ever).
-      // M2-0518: both spawn child processes, so they start behind the first show.
+      // At boot: build the brain's match keys (no first-ask stall), and when a CLI provider is connected warm its
+      // binary lookup and session. M2-0518: both start behind the first show.
       bootWork.run('warmCliSessions', () => {
         const s0 = getSettings()
+        void prewarmBrainMatchKeys(s0)
         if (s0.cliConnected['claude-cli'] || s0.cliConnected['codex-cli']) {
           prewarmCli()
           // MQA-062: and check the session those flags claim, once per launch. A `claude logout` between
