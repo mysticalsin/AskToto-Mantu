@@ -200,7 +200,7 @@ import { registerWriteupIpc } from './ipc/writeup'
 import { registerDustLoginCancelIpc } from './ipc/dust-login-cancel-ipc'
 import * as fmRuntime from './llm/fm-runtime'
 import { macStallWatchCommand } from './mac-helper'
-import { diagnosticsIdentity, screenOcr } from './features/screen-ocr/host'
+import { diagnosticsIdentity, ocrCapture, screenOcr, type OcrCopy } from './features/screen-ocr/host'
 import * as screenPerm from './capture-permissions/screen-permission-runtime'
 import { isOrphanScreenSourcesRejection } from './capture-permissions/loopback-grant'
 import { registerScreenPermissionIpc } from './ipc/screen-permission-ipc'
@@ -4673,17 +4673,17 @@ function handleSmokeReopenProbe(commandLine: readonly string[]): boolean {
 // --- Screen capture (identity, revocation and reuse live in features/screen-observation) --------------------
 type CapturedScreen = { image: string; width: number; height: number; dispId: number; displayMismatch: boolean }
 
-async function captureScreenshotOnce(displayId: number, region?: ScreenRegion): Promise<CapturedScreen> {
+async function captureScreenshotOnce(displayId: number, region?: ScreenRegion): Promise<CapturedScreen & OcrCopy> {
   const disp = screen.getAllDisplays().find(({ id }) => id === displayId)
   if (!disp) throw new Error('The selected display changed before Métis could capture it. Try again.')
   const sf = disp.scaleFactor || 1
-  // Render the thumbnail already capped at VISION_MAX_EDGE (smaller = faster capture + ~50% smaller upload
-  // + ~33% less model prefill). 1280px keeps dense on-screen text legible; q72 JPEG.
+  // Vision copy: 1280px q72 JPEG (faster upload, less prefill). On-device OCR reads a sharper copy (ocrCapture).
   const VISION_MAX_EDGE = 1280
   const VISION_JPEG_Q = 72
+  const CAPTURE_EDGE = ocrCapture.maxEdge(VISION_MAX_EDGE)
   const fullW = Math.round(disp.size.width * sf)
   const fullH = Math.round(disp.size.height * sf)
-  const capScale = region ? 1 : Math.min(1, VISION_MAX_EDGE / Math.max(fullW, fullH)) // a region is cropped at full resolution first
+  const capScale = region ? 1 : Math.min(1, CAPTURE_EDGE / Math.max(fullW, fullH)) // a region is cropped at full resolution first
   const thumbnailSize = {
     width: Math.max(1, Math.round(fullW * capScale)),
     height: Math.max(1, Math.round(fullH * capScale))
@@ -4730,6 +4730,7 @@ async function captureScreenshotOnce(displayId: number, region?: ScreenRegion): 
   }
   let img = src.thumbnail
   if (region) img = cropNormalizedRegion(img, region)
+  const ocrImage = ocrCapture.copyOf(img, VISION_MAX_EDGE)
   const sz = img.getSize()
   const maxEdge = Math.max(sz.width, sz.height)
   if (maxEdge > VISION_MAX_EDGE) {
@@ -4741,20 +4742,16 @@ async function captureScreenshotOnce(displayId: number, region?: ScreenRegion): 
   if (size.width < 1 || size.height < 1 || jpeg.length < 1) {
     throw new Error('Screen capture returned an empty image. Try again in a moment.')
   }
-  // MQA-081: the single-source case is NOT proof that the source is the requested display — getScreenSources
-  // WithRetry drops zero-pixel sources, so the cursor's own monitor can be filtered out (asleep/waking, HDR
-  // switch, protected content) while another one survives. The old `sources.length > 1` test read that as
-  // "necessarily the requested display" and sent the other monitor to the vision provider with no signal at
-  // all. Flag it instead — this is the field CaptureResult documents and the renderer's soft "captured a
-  // different monitor" notice already consumes. A blank display_id (some platforms report none) proves
-  // nothing either way, so it is not treated as a mismatch.
+  // MQA-081: a single source is NOT proof it is the requested display — getScreenSourcesWithRetry drops zero-pixel
+  // sources, so the cursor's own monitor can be filtered out (asleep/waking, HDR switch, protected content) while another
+  // survives. Flag it (CaptureResult's field; the renderer's soft "captured a different monitor" notice consumes it)
+  // rather than send the other monitor to the vision provider silently. A blank display_id proves nothing: no mismatch.
   const capturedId = String(src.display_id ?? '')
   const displayMismatch = !matched && capturedId !== ''
-  // Report the display actually captured, not the one requested. This is what makes getScreenshot's
-  // "captured a different display" guard a real check rather than a comparison of disp.id with itself, and
-  // it keeps a wrong-monitor frame from being cached under the cursor's display for the capture TTL.
+  // Report the display actually captured, not the one requested: that makes getScreenshot's "captured a different
+  // display" guard a real check, and keeps a wrong-monitor frame from being cached under the cursor's display.
   const dispId = /^\d+$/.test(capturedId) ? Number(capturedId) : disp.id
-  return { image: jpeg.toString('base64'), width: size.width, height: size.height, dispId, displayMismatch }
+  return { image: jpeg.toString('base64'), width: size.width, height: size.height, dispId, displayMismatch, ocrImage }
 }
 
 /** The one wording for the one promise. getScreenshot() throws it when Private View blocks a LIVE capture;
@@ -4778,7 +4775,7 @@ const screenMarks = createScreenMarksRuntime((m) => mainLog.warn(m), assertMainW
 /** Admission, identity, reuse and revocation of every screen capture (G16, features/screen-observation). */
 const screenObservation = createScreenObservation({
   ...screenMarks.hooks,
-  captureOnce: (request) => captureScreenshotOnce(request.displayId, request.region),
+  captureOnce: (request) => captureScreenshotOnce(request.displayId, request.region).then(ocrCapture.remember),
   cursorDisplayId: () => screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id,
   privateViewOn,
   privateViewBlockedError: () => new PrivateViewBlockedError(),
@@ -4914,7 +4911,7 @@ const screenPreprocess: ScreenPreprocess = createScreenPreprocess({
     startForegroundWatcher(onChange, {
       onError: (message) => mainLog.warn(`[screen-preprocess] watcher: ${message}`)
     }),
-  // macOS Vision OCR is tried before the VLM caption; undefined on Windows (no OCR engine, VLM-only).
+  ...ocrCapture.preprocessDeps, // on-device OCR lines + picture regions before any VLM caption (features/screen-ocr)
   extractScreenText: screenOcr.read,
   // macOS: never let this background loop be the thing that asks for Screen Recording at boot.
   // Undefined off darwin: Windows has no queryable screen grant and its capture prompts nothing.
@@ -7471,7 +7468,7 @@ function registerIpc(): void {
     assertMainWindow(event)
     if (!requireAuth()) throw new Error('Not signed in.')
     if (!takeHotPath('capture-screen')) throw new Error('Could not capture the screen.')
-    return getScreenshot(undefined, ScreenScopeSchema.parse(rawScope ?? { kind: 'display' }))
+    return getScreenshot(undefined, ScreenScopeSchema.parse(rawScope ?? { kind: 'display' })).then(ocrCapture.strip)
   })
   // Pre-warm: prime the cache + spin up the OS capture pipeline so the next real vision ask is instant.
   ipcMain.handle(IPC.prewarmCapture, (e) => {
@@ -7653,7 +7650,7 @@ function registerIpc(): void {
         if (hold.release()) return
       }
       // Screen fast-path (M13, MQA-009, MQA-180): main's own cached description; the manifest names it ambient.
-      const screenGrounded = applyAmbientScreenContext(req, {
+      let screenGrounded = applyAmbientScreenContext(req, {
         fresh: () => screenPreprocess.currentFreshContext(),
         redact: s.redactSensitive,
         log: (message) => mainLog.warn(message)
@@ -7673,9 +7670,7 @@ function registerIpc(): void {
       const orgAllowed = getAllowedProviders()
       const route = planAsk({ req, settings: s, allowed, orgAllowed, policy: getActiveModelPolicy(s) })
       if (route.unavailable) return askTurns.fail(req.id, route.unavailable)
-      // Screen-vision capability. Static per provider, EXCEPT Dust: its ability to read a screenshot depends
-      // on the selected agent's underlying model (it uploads the shot as a content fragment), so consult the
-      // per-agent capability instead of the static flag. Everything else uses PROVIDERS[p].vision.
+      // Screen-vision capability: static per provider (PROVIDERS[p].vision), except Dust, whose selected agent decides.
       const providerVisionOk = (p: ProviderId): boolean => {
         if (p === 'dust') return dustSelectedAgentVision(s.providerModels['dust'])
         if (!getApiKey(p) && operatorFundedProviders().includes(p)) {
@@ -8464,6 +8459,9 @@ function registerIpc(): void {
       // on every ask (measured 6.5–9.3s wasted against a 15s live-suggest budget). It stays in `attempted` so
       // the walk never circles back to it. pickFailover returns null for a pinned Dust-agent request, so a
       // pinned ask is never silently substituted.
+      // A screenshot ask for a primary that cannot read images is answered from the frame's on-device text instead.
+      if (req.mode === 'vision' && primary !== 'local' && !providerVisionOk(primary))
+        screenGrounded = (await ocrCapture.textOnlyAsk(req, s.redactSensitive)) || screenGrounded
       const primaryUnavailable = isCoolingDown(primary) || (s.resilience.budgetPreempt && isBudgetExhausted(primary))
       const skipDeadPrimary = primaryUnavailable ? pickFailover([primary]) : null
 
