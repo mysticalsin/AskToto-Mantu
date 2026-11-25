@@ -35,6 +35,7 @@ function fakeCli(name: 'claude' | 'codex', status: 'in' | 'out' | 'capped' | 'ab
 
 /** The production probe's shape (status command, then the real classifier) against the fake binaries. */
 function probeFor(id: CliProviderId): Promise<CliSessionVerdict> {
+  if (id !== 'claude-cli' && id !== 'codex-cli') return Promise.resolve('missing') // Gemini and Cursor are not installed here
   const name = id === 'claude-cli' ? 'claude' : 'codex'
   const bin = join(dir, name)
   if (!existsSync(bin)) return Promise.resolve('missing')

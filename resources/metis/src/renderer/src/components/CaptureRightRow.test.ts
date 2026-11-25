@@ -3,9 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { CaptureRightRow as Row } from '@shared/capture-rights'
 import { CaptureRightRowView, CaptureRightsList } from './CaptureRightRow'
-import { screenRowStatus } from './OnboardingScreenSetup'
-import { ScreenSetupActions } from './OnboardingScreenSetup'
-import type { PlatformPermissions } from '@shared/screen-permission'
+import { setupReportForRow } from './OnboardingCaptureRight'
 
 const buttons = (html: string): string[] => [...html.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/g)].map((m) => m[1])
 const noop = (): void => {}
@@ -62,31 +60,51 @@ describe('CaptureRightRowView', () => {
 })
 
 describe('onboarding screen row is never a dead end', () => {
-  const perms: PlatformPermissions = {
-    microphone: 'granted',
-    screenRecording: 'granted',
-    screenDiagnosis: { state: 'granted', reasons: [], action: 'none', duplicates: [], grantedFor: null, repairFailed: false }
-  }
-
-  it('"not available for this test" now comes with the one fix button, not only Try again', () => {
+  it('after two failed tries the row says what to check, shows the app path and offers Copy path', () => {
     const html = renderToStaticMarkup(
-      createElement(ScreenSetupActions, {
-        perms,
-        check: 'blocked-permission',
-        onRequest: noop,
-        onRecheck: noop,
-        windows: false
+      createElement(CaptureRightRowView, {
+        row: row({}),
+        busy: false,
+        onFix: noop,
+        help: { appName: 'Metis QA', appPath: '/Applications/Metis QA.app' }
       })
     )
-    expect(buttons(html)).toContain('Open System Settings')
-    expect(html).toContain('Turn on Métis, then come back.')
+    expect(html).toContain('Is &quot;Metis QA&quot; switched on in the list?')
+    expect(html).toContain('/Applications/Metis QA.app')
+    expect(buttons(html)).toEqual(['Open System Settings', 'Copy path'])
+    expect(html).not.toContain('Try again')
   })
 
-  it('Windows is Ready only after the silent meeting audio test passed', () => {
-    expect(screenRowStatus({ screenRecording: 'granted' }, 'idle', true).state).toBe('checking')
-    expect(screenRowStatus({ screenRecording: 'granted' }, 'passed', true).state).toBe('ready')
-    expect(screenRowStatus({ screenRecording: 'granted' }, 'failed', true).state).toBe('action')
-    expect(screenRowStatus({ screenRecording: 'denied' }, 'idle', true).state).toBe('blocked')
+  it('no help lines on a Ready row or before the second try', () => {
+    const none = renderToStaticMarkup(createElement(CaptureRightRowView, { row: row({}), busy: false, onFix: noop, help: null }))
+    expect(none).not.toContain('switched on in the list')
+    const ready = renderToStaticMarkup(
+      createElement(CaptureRightRowView, {
+        row: row({ status: 'ready', statusText: 'Ready', fix: 'none', buttonLabel: null, hint: null }),
+        busy: false,
+        onFix: noop,
+        help: { appName: 'Metis QA', appPath: null }
+      })
+    )
+    expect(ready).not.toContain('switched on in the list')
+  })
+
+  it('hideLabel leaves the name to the surrounding onboarding card', () => {
+    const html = renderToStaticMarkup(createElement(CaptureRightRowView, { row: row({}), busy: false, onFix: noop, hideLabel: true }))
+    expect(html).not.toContain('>Screen<')
+  })
+})
+
+describe('onboarding row report', () => {
+  const r = (over: Partial<Row>): Row => row(over)
+  it('maps the combined capture row onto the setup list states', () => {
+    expect(setupReportForRow(null).state).toBe('checking')
+    expect(setupReportForRow(r({ status: 'ready', fix: 'none' })).state).toBe('ready')
+    expect(setupReportForRow(r({ status: 'blocked', fix: 'none' })).state).toBe('blocked')
+    expect(setupReportForRow(r({ fix: 'reopen' })).state).toBe('restart')
+    expect(setupReportForRow(r({ fix: 'none' })).state).toBe('checking')
+    expect(setupReportForRow(r({ fix: 'ask' })).state).toBe('action')
+    expect(setupReportForRow(r({ fix: 'open-settings' })).state).toBe('action')
   })
 })
 

@@ -257,7 +257,7 @@ describe('MQA-095 — provider auto-selection respects the org allowlist', () =>
 // Settings must verify the real session instead of taking 'already connected' for granted") and
 // implements it for itself; this is the same check for the two CLI providers.
 describe('MQA-062 — CLI Integration verifies the real session when the panel opens', () => {
-  const block = (): string => blockAfter('const sessionCheckedRef = useRef(false)', 'const [claudeState')
+  const block = (): string => blockAfter('const sessionCheckedRef = useRef(false)', 'const [noticeDismissed')
 
   it('probes through main, not by spawning a billed testCli from the renderer', () => {
     expect(block()).toMatch(/window\.toto\.cliVerifySessions\(\)/)
@@ -316,8 +316,8 @@ describe('Connect shows an honest status chip', () => {
 
   it('keeps Connect and walks install → login → Connected', () => {
     const body = cli()
-    expect(body).toMatch(/'Reconnect' : 'Connect'/)
-    expect(body).toMatch(/data-cli-setup-chip/)
+    // Settings shows the one shared "Connect your AI" card (components/AiConnectCard); the walk lives in the flow.
+    expect(body).toMatch(/<AiConnectCard/)
     expect(body).toMatch(/Waiting for login/)
     expect(body).toMatch(/canShowConnected/)
     expect(body).toMatch(/nextCliSetupStep/)

@@ -9,6 +9,9 @@
 import type { AskResult, CaptureRightFix, CaptureRightKind } from '@shared/capture-rights'
 
 export const RIGHTS_POLL_MS = 2000
+/** After Allow raises the system prompt: look every second for a minute, so a grant shows the moment it lands. */
+export const ASK_POLL_MS = 1000
+export const ASK_POLL_WINDOW_MS = 60_000
 /** Equals ONBOARDING_RESUME_SETUP_KEY (OnboardingScreenSetup): kept here so this module imports no component. */
 const RESUME_SETUP_KEY = 'metis.onboarding.resumeSetup'
 
@@ -22,13 +25,14 @@ export interface RightsWatchDeps {
 export function createRightsWatch(deps: RightsWatchDeps) {
   let unsubscribe: (() => void) | null = null
   let timer: ReturnType<typeof setInterval> | null = null
+  let deadline = Infinity
   const stopPoll = (): void => {
     if (timer !== null) clearInterval(timer)
     timer = null
   }
   const check = (): void => {
     void deps.refresh().then((settled) => {
-      if (settled) stopPoll()
+      if (settled || Date.now() >= deadline) stopPoll()
     }, () => undefined)
   }
   return {
@@ -38,7 +42,15 @@ export function createRightsWatch(deps: RightsWatchDeps) {
     /** A pane was opened: poll until the rights settle. */
     paneOpened(): void {
       if (unsubscribe === null || timer !== null) return
+      deadline = Infinity
       timer = setInterval(check, RIGHTS_POLL_MS)
+    },
+    /** The system prompt was raised: poll every second for a minute, or until the rights settle. */
+    asked(): void {
+      if (unsubscribe === null) return
+      stopPoll()
+      deadline = Date.now() + ASK_POLL_WINDOW_MS
+      timer = setInterval(check, ASK_POLL_MS)
     },
     stop(): void {
       stopPoll()
@@ -60,12 +72,12 @@ export async function runRightFix(
   kind: CaptureRightKind,
   api: RightFixApi,
   opts: { resumeOnboarding?: boolean; storage?: Pick<Storage, 'setItem' | 'removeItem'> } = {}
-): Promise<{ paneOpened: boolean }> {
+): Promise<{ paneOpened: boolean; prompted: boolean }> {
   switch (fix) {
     case 'ask':
     case 'open-settings': {
       const result = await api.captureRightAsk(kind).catch((): AskResult => ({ outcome: 'none' }))
-      return { paneOpened: result.outcome === 'opened-settings' }
+      return { paneOpened: result.outcome === 'opened-settings', prompted: result.outcome === 'prompted' }
     }
     case 'reopen':
       // Relaunch from setup resumes setup where the person was (the marker is consumed on the next start).
@@ -77,11 +89,11 @@ export async function runRightFix(
         }
       }
       await api.relaunch().catch(() => undefined)
-      return { paneOpened: false }
+      return { paneOpened: false, prompted: false }
     case 'repair':
       await api.repairScreenPermission().catch(() => undefined)
-      return { paneOpened: false }
+      return { paneOpened: false, prompted: false }
     default:
-      return { paneOpened: false }
+      return { paneOpened: false, prompted: false }
   }
 }

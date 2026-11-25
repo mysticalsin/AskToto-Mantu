@@ -27,10 +27,10 @@ describe('provider card limit line: one source of truth with Backups & limits', 
     expect(renderToStaticMarkup(<ProviderLimitLine row={null} />)).toBe('')
   })
 
-  it('AiSection wires the line on the CLI cards from settings.unhealthyProviders', () => {
-    const src = readFileSync(join(__dirname, 'AiSection.tsx'), 'utf8')
-    expect(src).toMatch(/limitRowFor\(settings\.unhealthyProviders, id\)/)
-    expect(src).toMatch(/const limited = settings\.unhealthyProviders/)
+  it('the one AI card wires the line from settings.unhealthyProviders', () => {
+    const src = readFileSync(join(__dirname, '../../components/AiConnectCard.tsx'), 'utf8')
+    expect(src).toMatch(/limitRowFor\(settings\.unhealthyProviders \?\? \[\], f\.askProvider\)/)
+    expect(readFileSync(join(__dirname, 'AiSection.tsx'), 'utf8')).toMatch(/const limited = settings\.unhealthyProviders/)
   })
 })
 
@@ -40,9 +40,9 @@ describe('Check again on a parked card', () => {
     expect(renderToStaticMarkup(<ProviderLimitLine row={row} onCheckAgain={async () => {}} />)).toContain('Check again')
     expect(renderToStaticMarkup(<ProviderLimitLine row={row} />)).not.toContain('Check again')
   })
-  it('AiSection wires it to the zero-token session check, and the Ready pill follows the limit', () => {
-    const src = readFileSync(join(__dirname, 'AiSection.tsx'), 'utf8')
-    expect(src).toMatch(/onCheckAgain=\{\(\) => window\.toto\.cliTest\(id\)/)
-    expect(src).toMatch(/limitRow \? 'Limit reached' : 'Ready'/)
+  it('the one AI card wires it to the zero-token session check, and the Ready pill follows the limit', () => {
+    const src = readFileSync(join(__dirname, '../../components/AiConnectCard.tsx'), 'utf8')
+    expect(src).toMatch(/window\.toto\.cliTest\(f\.askProvider as CliProviderId\)/)
+    expect(src).toMatch(/limitRow\s*\?\s*'Limit reached'\s*:\s*'Ready'/)
   })
 })

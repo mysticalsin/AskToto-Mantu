@@ -4,6 +4,8 @@ import { Eye, EyeOff, AudioLines, AlertTriangle } from 'lucide-react'
 import type { TranscriptLine } from '@shared/ipc'
 import { transcriptDisplayName } from '@shared/speaker-names'
 import { isScreenCapturePermissionError, needsAppRelaunchForScreenCapture } from '@shared/screen-capture'
+import { isMeetingAudioNote } from '../lib/listen-preflight'
+import { ListenRightsFix } from './ListenRightsFix'
 import type { AnswerState } from '../state'
 import { Markdown } from './Markdown'
 import { TextButton } from './ui'
@@ -79,6 +81,7 @@ export const Copilot = memo(function Copilot({
   autosaveWarning,
   showTranscript,
   youLabel,
+  onSystemAudioReady,
   onEnd: _onEnd
 }: {
   lines: TranscriptLine[]
@@ -98,6 +101,8 @@ export const Copilot = memo(function Copilot({
    *  free disk / fix permissions before the meeting ends and the recap save also fails. */
   autosaveWarning?: boolean
   showTranscript: boolean
+  /** Meeting audio turned Ready from the banner's own fix: re-attach system audio without a manual restart. */
+  onSystemAudioReady?: () => void
   onEnd: () => void
 }): JSX.Element {
   const scroller = useRef<HTMLDivElement>(null)
@@ -273,30 +278,9 @@ export const Copilot = memo(function Copilot({
       {error && (
         <div className="flex flex-col gap-1.5 text-[13px] text-[var(--color-danger)] break-words">
           <span>{error}</span>
-          {/* Make a screen-capture permission error actionable. On macOS the IPC opens the System
-              Settings pane; on Windows it opens the relevant system privacy settings. */}
-          {isScreenCapturePermissionError(error) &&
-            (needsAppRelaunchForScreenCapture(error) ? (
-              <button
-                type="button"
-                onClick={() => void window.toto.relaunch()}
-                className="no-drag focus-ring w-fit rounded-full bg-[var(--color-danger)]/15 px-2.5 py-1 text-[11px] font-semibold text-[var(--color-danger)] hover:bg-[var(--color-danger)]/25"
-              >
-                Restart Métis
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => void window.toto.openPermissionSettings('screenRecording')}
-                className="no-drag focus-ring w-fit rounded-full bg-[var(--color-danger)]/15 px-2.5 py-1 text-[11px] font-semibold text-[var(--color-danger)] hover:bg-[var(--color-danger)]/25"
-              >
-                Open Screen Recording settings
-              </button>
-            ))}
-          {/* Mirrors the Screen-Recording branch above for the mic-denied message (listen.ts's "Couldn't
-              start the microphone…" / "Could not start the microphone…" / "mic access") —
-              window.toto.openPermissionSettings is already wired for 'microphone' (used in Onboarding). */}
-          {/start the microphone|microphone|mic access/i.test(error) && (
+          {/* Meeting audio missing (or Screen Recording refused): ONE action, the same flow as onboarding. */}
+          {isMeetingAudioNote(error) && <ListenRightsFix onReady={onSystemAudioReady} />}
+          {!isMeetingAudioNote(error) && /start the microphone|microphone|mic access/i.test(error) && (
             <button
               type="button"
               onClick={() => void window.toto.openPermissionSettings('microphone')}

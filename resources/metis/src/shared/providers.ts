@@ -1,3 +1,11 @@
+import {
+  CURSOR_CLI_BASE_MODEL,
+  CURSOR_CLI_THINK_MODEL,
+  EXTRA_CLI_PROVIDERS,
+  GEMINI_CLI_BASE_MODEL,
+  GEMINI_CLI_THINK_MODEL
+} from './cli-extra-providers'
+
 export type ProviderId =
   | 'anthropic'
   | 'openai'
@@ -13,6 +21,8 @@ export type ProviderId =
   | 'dust'
   | 'claude-cli'
   | 'codex-cli'
+  | 'gemini-cli'
+  | 'cursor-cli'
   | 'gemini'
   | 'cloudflare'
   | 'local'
@@ -299,6 +309,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     vision: false,
     keyUrl: ''
   },
+  ...EXTRA_CLI_PROVIDERS,
   gemini: {
     id: 'gemini',
     freeTier: true,
@@ -637,6 +648,8 @@ export function applyInteractiveGuardrail(id: ProviderId, tier: ModelTier, model
     return tier === 'base' ? PROVIDERS['claude-cli'].fastModel : (PROVIDERS['claude-cli'].thinkModel ?? 'sonnet')
   }
   if (id === 'codex-cli') return tier === 'base' ? CODEX_BASE_MODEL : CODEX_THINK_MODEL
+  if (id === 'gemini-cli') return tier === 'base' ? GEMINI_CLI_BASE_MODEL : GEMINI_CLI_THINK_MODEL
+  if (id === 'cursor-cli') return tier === 'base' ? CURSOR_CLI_BASE_MODEL : CURSOR_CLI_THINK_MODEL
   if (id === 'anthropic') {
     return tier === 'base' ? PROVIDERS.anthropic.fastModel : (PROVIDERS.anthropic.thinkModel ?? model)
   }

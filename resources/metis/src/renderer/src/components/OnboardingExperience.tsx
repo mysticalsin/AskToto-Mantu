@@ -20,7 +20,8 @@ import type {
   SignInResult
 } from '@shared/ipc'
 import type { CloudSpeechCapability } from '@shared/cloud-speech'
-import { ScreenSetupActions, resumeSetupAtLoad, screenRowStatus, useScreenSetup } from './OnboardingScreenSetup'
+import { resumeSetupAtLoad, useResumeSetupMarker } from './OnboardingScreenSetup'
+import { OnboardingCaptureRight, type SetupRowReport } from './OnboardingCaptureRight'
 import { MicSetupActions, requestSetupMic } from './OnboardingMicSetup'
 import { answerSourceSentence } from '@shared/cli-autoselect'
 import { AccessSetupActions, AsrRowActions, freshCliSettings, openAccessPane } from './OnboardingAccessSetup'
@@ -35,7 +36,9 @@ import { OnboardingInterviewScene, useInterviewAvailability } from './Onboarding
 export { licenseErrorMessage } from './OnboardingLicenseScene'
 import { HeroWelcome, OnboardingHeroVideo, prefersReducedMotion } from './OnboardingWelcomeScene'
 import { SignInWall } from './SignInWall'
-import { OnboardingCodeSection } from './OnboardingCodeSection'
+import { AiConnectCard } from './AiConnectCard'
+import { OperatorReportingCaption } from '../features/settings/OperatorReportingSection'
+import { SETUP_ROW_CLASS, SetupFooter, SetupFrame, SetupRows } from './OnboardingSetupFrame'
 import { prefetchOnboardingDemoChunks } from '../lib/onboarding-demo-prefetch'
 // Keep the scripted demo ready when the user reaches Reveal; its heavy Answer/Copilot
 // children remain lazy inside the demo scene.
@@ -103,7 +106,6 @@ import { allowsAutomaticAsrSetup, leanSpeechRow, setupSpeechNote, type Onboardin
 import { useOnDeviceSpeech } from '../lib/use-on-device-speech'
 import { MiniToggle } from './OnboardingMiniToggle'
 import { useSceneHeadingFocus } from '../lib/use-scene-heading-focus'
-import { OperatorReportingCaption } from '../features/settings/OperatorReportingSection'
 import { useCloudSpeechCapability } from '../lib/use-cloud-speech-capability'
 import {
   IDLE_ASR_STATUS,
@@ -118,7 +120,6 @@ import {
   firstRunCanFinish,
   micRowStatus,
   setupContinueLabel,
-  setupNotReadyNote,
   setupRowLoadingPercent, settleAiRowStatus,
   setupRowsForSpeechPackPolicy,
   summarizeSetupRows,
@@ -639,8 +640,12 @@ export function OnboardingExperience({
   }, [])
   const [scene, setScene] = useState<Scene>(() => (resumeSetupAtLoad() ? 'setup' : 'hero'))
   const [rows, setRows] = useState<SetupRow[]>([])
-  // M2-0429: the latest permission snapshot and the real loopback self-test behind the screen row.
-  const screenSetup = useScreenSetup(scene === 'setup')
+  useResumeSetupMarker(scene === 'setup') // a relaunch from here (a fresh grant needs one) resumes this scene
+  const onScreenStatus = useCallback(
+    (s: SetupRowReport) =>
+      setRows((rs) => rs.map((r) => (r.key === 'screen' ? { ...r, state: s.state, detail: s.detail } : r))),
+    []
+  )
   const [mode, setMode] = useState<ConversationMode>(() => seedOnboardingMode(settings))
   const [operatorName, setOperatorName] = useState(() => settings?.profile.name ?? '')
   // Replay keeps the saved persona: only a card the user actually picks is written back at Ready.
@@ -807,12 +812,6 @@ export function OnboardingExperience({
       unsub?.()
     }
   }, [autoAsrSetup])
-  const [restarting, setRestarting] = useState(false)
-  useEffect(() => {
-    if (scene !== 'setup') return
-    const s = screenRowStatus(screenSetup.perms, screenSetup.check, isWindows)
-    setRows((rs) => rs.map((r) => (r.key === 'screen' ? { ...r, state: s.state, detail: s.detail } : r)))
-  }, [scene, screenSetup.perms, screenSetup.check])
   const tourSlotRef = useSceneHeadingFocus<HTMLDivElement>(scene)
   // P0: any post-hero scene must keep portal mask open (Example: after Next → black).
   useEffect(() => {
@@ -885,11 +884,7 @@ export function OnboardingExperience({
       const access = accessRowStatus(perms)
       set('access', access.state, access.detail)
       await delay(350)
-      // Windows has no per-app Screen Recording permission: the row is available unless a capture probe was
-      // refused (then it offers Open Settings). On macOS it follows the diagnosis and the loopback self-test.
-      if (live) screenSetup.setPerms(perms)
-      const screenRow = screenRowStatus(perms, screenSetup.checkRef.current, isWindows)
-      set('screen', screenRow.state, screenRow.detail)
+      // The "Meeting audio & screen" row is owned by OnboardingCaptureRight (the Settings flow); it reports here.
       // C26 (Apple HIG): landing here only READS status. Each row says why, then its own Continue raises the
       // system prompt (MicSetupActions, ScreenSetupActions); nothing asks or opens the mic on entry.
       // AI readiness has no OS prompt to fire and no permission to live-poll — `providerReady` is
@@ -928,8 +923,6 @@ export function OnboardingExperience({
       if (asrStatusNow) setAsrStatus(asrStatusNow)
       const current = settingsRef.current
       const asr = asrStatusNow ? asrAssetsRowStatus(asrStatusNow, current?.asrEngine) : null
-      // The screen row re-derives from this snapshot; a fresh grant mid-scene reads needs-relaunch (macOS).
-      if (perms) screenSetup.setPerms(perms)
       setRows((rs) =>
         rs.map((r) => {
           if (r.key === 'asr' && asr) {
@@ -989,11 +982,6 @@ export function OnboardingExperience({
 
   const setAccess = (perms: Parameters<typeof accessRowStatus>[0]): void =>
     setRows((rs) => rs.map((r) => (r.key === 'access' ? { ...r, ...accessRowStatus(perms) } : r)))
-
-  const restartApp = (): void => {
-    setRestarting(true)
-    void window.toto.relaunch().catch(() => setRestarting(false))
-  }
 
   // Act 6 (Ready, MQA-283): this is now the narrative's actual finish — invoked from the Ready scene's
   // CTA, not personalize's Start (which now only advances to license/appearance, see sceneAfterPersonalize).
@@ -1167,19 +1155,24 @@ export function OnboardingExperience({
           )}
 
           {scene === 'setup' && (
-            <div key="setup" className="scene-enter flex flex-col items-center gap-6">
-              <h2 className="m-0 text-[22px] font-semibold text-[color:var(--color-ink)]">Your setup</h2>
-              <div className="flex w-full max-w-[440px] flex-col gap-2">
+            <SetupFrame key="setup">
+              <SetupRows>
                 {rows.map((r, i) => (
                   <div
                     key={r.key}
-                    className="glass-strong fade-up flex items-start gap-3 rounded-[12px] px-3.5 py-2.5 text-left"
+                    className={SETUP_ROW_CLASS}
                     style={{ animationDelay: `${i * 70}ms`, animationFillMode: 'backwards' }}
                   >
                     <r.icon size={16} className="mt-0.5 shrink-0 text-[color:var(--color-ink-2)]" />
                     <div className="min-w-0 flex-1">
-                      <p className="m-0 truncate text-[13px] text-[color:var(--color-ink)]">{r.label}</p>
-                      {r.detail && <p className="m-0 text-[11px] text-[color:var(--color-ink-3)]">{r.detail}</p>}
+                      <div className="flex items-baseline gap-2">
+                        <p className="m-0 shrink-0 text-[13px] text-[color:var(--color-ink)]">{r.label}</p>
+                        {r.detail && (
+                          <p className="m-0 min-w-0 truncate text-[11px] text-[color:var(--color-ink-3)]" title={r.detail}>
+                            {r.detail}
+                          </p>
+                        )}
+                      </div>
                       {r.key === 'asr' && r.progress != null && (
                         <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/10">
                           <div
@@ -1205,29 +1198,7 @@ export function OnboardingExperience({
                           onRecheck={() => void window.toto.getPermissions().then(setAccess, () => {})}
                         />
                       )}
-                      {r.key === 'screen' && (r.state === 'action' || r.state === 'blocked') && (
-                        <ScreenSetupActions
-                          perms={screenSetup.perms}
-                          check={screenSetup.check}
-                          onRequest={() => void screenSetup.request()}
-                          onRecheck={screenSetup.recheck}
-                        />
-                      )}
-                      {r.key === 'screen' && r.state === 'restart' && (
-                        <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                          <span className="text-[11px] leading-snug text-[color:var(--color-accent-2)]">
-                            Granted. macOS turns it on when Métis relaunches.
-                          </span>
-                          <button
-                            type="button"
-                            onClick={restartApp}
-                            disabled={restarting}
-                            className="no-drag focus-ring rounded-full bg-[var(--color-accent)] px-2.5 py-1 text-[11px] font-semibold text-white hover:brightness-110 disabled:opacity-60"
-                          >
-                            {restarting ? 'Relaunching…' : 'Relaunch'}
-                          </button>
-                        </div>
-                      )}
+                      {r.key === 'screen' && <OnboardingCaptureRight onStatus={onScreenStatus} />}
                       {/* Opt-out toggle framed as competence (Act 3 brief): screenAsk is a REAL, on-by-default
                       setting (ipc.ts) — never invented for this scene — so it's shown as "already on,
                       your call" rather than a setup step. Independent of the permission grant above: the
@@ -1252,16 +1223,15 @@ export function OnboardingExperience({
                           )}
                         </>
                       )}
-                      {r.key === 'ai' && r.state === 'action' && (
-                        <p className="mt-1 text-[11px] leading-snug text-[color:var(--color-ink-3)]">
-                          Transcription works without an AI connection. Activate Métis Identity in Settings → Identity
-                          for automatic summaries and answers, or connect your own AI provider in Settings → AI.
-                        </p>
-                      )}
-                      {r.key === 'ai' && r.state === 'ready' && (
-                        <p className="mt-1 text-[11px] leading-snug text-[color:var(--color-ink-3)]">
-                          Add your own provider key anytime in Settings (optional, never required).
-                        </p>
+                      {r.key === 'ai' && settings && patch && (
+                        <div className="mt-1.5">
+                          <AiConnectCard settings={settings} patch={patch} variant="onboarding" />
+                          {r.state === 'action' && (
+                            <p className="m-0 mt-1 text-[11px] leading-snug text-[color:var(--color-ink-3)]">
+                              Activate Métis Identity in Settings → Identity for automatic summaries and answers.
+                            </p>
+                          )}
+                        </div>
                       )}
                     </div>
                     {(r.state === 'checking' || r.state === 'loading') && (
@@ -1289,28 +1259,15 @@ export function OnboardingExperience({
                     )}
                   </div>
                 ))}
-              </div>
-              {settings && patch ? <OnboardingCodeSection settings={settings} patch={patch} /> : null}
-              {allReady && (
-                <p className="fade-up m-0 text-[14px] font-medium text-[color:var(--color-ink)]">
-                  Everything’s ready. Nothing to configure.
-                </p>
-              )}
-              {/* Honest caveats, true once scanning settles regardless of allReady; the second is the owner's reporting
-              disclosure (informational, no checkbox: reporting has no user opt-out). */}
+              </SetupRows>
+              {speechNote && <p className="fade-up m-0 text-[11px] leading-snug text-[color:var(--color-ink-3)]">{speechNote}</p>}
               {scanDone && (
-                <p className="fade-up m-0 max-w-[360px] text-[11px] leading-snug text-[color:var(--color-ink-3)]">
-                  Métis only starts listening when you press Listen and tell the room. Nothing is captured before that.
+                <p className="fade-up m-0 text-center text-[11px] leading-snug text-[color:var(--color-ink-3)]">
+                  {allReady ? 'Everything’s ready. ' : ''}Métis listens only when you press Listen.
+                  <OperatorReportingCaption settings={settings} visible={scanDone} inline />
                 </p>
               )}
-              <OperatorReportingCaption settings={settings} visible={scanDone} />
-              {speechNote && <p className="fade-up m-0 max-w-[360px] text-[11px] leading-snug text-[color:var(--color-ink-3)]">{speechNote}</p>}
-              {scanDone && setupNotReadyNote(rows) && (
-                <p className="fade-up m-0 max-w-[360px] text-[11px] leading-snug text-[color:var(--color-ink-3)]">
-                  {setupNotReadyNote(rows)}
-                </p>
-              )}
-              <div className="flex items-center gap-2">
+              <SetupFooter>
                 <button
                   type="button"
                   // Act 6 re-point (MQA-283): setup always advances to personalize now — license (when
@@ -1324,8 +1281,8 @@ export function OnboardingExperience({
                 >
                   {setupContinueLabel()}
                 </button>
-              </div>
-            </div>
+              </SetupFooter>
+            </SetupFrame>
           )}
 
           {scene === 'personalize' && (

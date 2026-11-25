@@ -253,3 +253,26 @@ describe('R6: the app is registered with macOS before its pane is opened', () =>
     expect(deps.shell.openExternal).toHaveBeenCalledTimes(2)
   })
 })
+
+describe('F9: System Settings pane fallbacks (macOS 27)', () => {
+  it('tries the next address when the exact one is refused, and reports none only when all are', async () => {
+    const refuse = vi.fn(async (url: string) => {
+      if (!url.endsWith('Privacy_ScreenCapture') || url.includes('settings.PrivacySecurity')) return undefined
+      throw new Error('unknown anchor')
+    })
+    const t = setup({ systemVersion: '27.2', perms: { screenDiagnosis: diag('denied') }, shell: { openExternal: refuse } })
+    // denied after the one real request: the pane opens, falling back to the next address
+    expect((await t.rights.ask('screen')).outcome).toBe('opened-settings')
+    expect(t.deps.probeScreen).toHaveBeenCalledTimes(1)
+    expect(refuse.mock.calls.map((c) => c[0])).toEqual([
+      `${SEC}Privacy_ScreenCapture`,
+      'x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_ScreenCapture'
+    ])
+    const dead = setup({
+      systemVersion: '27.2',
+      perms: { screenDiagnosis: diag('denied') },
+      shell: { openExternal: vi.fn(async () => Promise.reject(new Error('no'))) }
+    })
+    expect((await dead.rights.ask('screen')).outcome).toBe('none')
+  })
+})

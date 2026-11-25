@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { RELEASE_PACKAGE_PROFILE, formatStep, leanReleasePlan, parseLeanReleaseArgs } from './lean-release-plan.mjs'
+import {
+  RELEASE_PACKAGE_PROFILE,
+  formatStep,
+  leanReleasePlan,
+  parseLeanReleaseArgs,
+  qaSignIdentityFor
+} from './lean-release-plan.mjs'
 
 type Step = { name: string; command?: string; args?: string[]; env?: Record<string, string>; collect?: unknown }
 
@@ -84,6 +90,30 @@ describe('lean is the release profile (G11)', () => {
     const plain = text(plan({ target: 'mac', arch: 'arm64' }).steps).join('\n')
     expect(plain).not.toContain('qa-identity')
     expect(plain).not.toContain('METIS_QA_IDENTITY')
+  })
+
+  it('signs a QA identity build with the named local identity only when asked, and never any other build', () => {
+    const pack = (options: Record<string, unknown>) => {
+      const lines = text(plan(options).steps)
+      return lines[indexOf(lines, 'electron-builder')]
+    }
+    expect(pack({ target: 'mac', arch: 'arm64', qaIdentity: true })).not.toContain('ASKTOTO_MAC_SIGN_IDENTITY')
+    expect(pack({ target: 'mac', arch: 'arm64', qaIdentity: true, qaSignIdentity: 'TotoWhisper Dev' })).toContain(
+      'ASKTOTO_MAC_SIGN_IDENTITY=TotoWhisper Dev'
+    )
+    // A distributable build ignores the opt-in even when it is passed.
+    expect(pack({ target: 'mac', arch: 'arm64', qaSignIdentity: 'TotoWhisper Dev' })).not.toContain('SIGN_IDENTITY')
+    expect(pack({ target: 'mac', arch: 'x64', qaSignIdentity: 'TotoWhisper Dev' })).not.toContain('SIGN_IDENTITY')
+    expect(pack({ target: 'win', arch: 'x64', qaSignIdentity: 'TotoWhisper Dev' })).not.toContain('SIGN_IDENTITY')
+  })
+
+  it('accepts only a plain identity name for the QA signature', () => {
+    const qa = { target: 'mac', qaIdentity: true }
+    expect(qaSignIdentityFor('  ', qa)).toBeNull()
+    expect(qaSignIdentityFor(undefined, qa)).toBeNull()
+    expect(qaSignIdentityFor('TotoWhisper Dev', qa)).toBe('TotoWhisper Dev')
+    expect(() => qaSignIdentityFor('--deep /bin/sh', qa)).toThrow(/plain keychain identity/)
+    expect(() => qaSignIdentityFor('a;rm -rf /', qa)).toThrow(/plain keychain identity/)
   })
 
   it('names each macOS installer by architecture so both can ship side by side', () => {

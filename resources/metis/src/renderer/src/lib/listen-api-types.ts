@@ -63,4 +63,6 @@ export interface ListenApi {
    *  a warm re-init (the worker updates its language-follow seed before the already-loaded early
    *  return), Apple Speech reads settings per window main-side, Parakeet always auto-detects. */
   setLanguage: (language: string) => Promise<void>
+  /** Re-attach system audio mid-meeting (meeting audio turned Ready after a mic-only start). */
+  recoverSystem: () => Promise<void>
 }

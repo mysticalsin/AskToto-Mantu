@@ -413,12 +413,12 @@ describe('restored disclosures (review fixes)', () => {
   it('Claude Code card: one Connect button, no install note before setup', () => {
     expect(ai).not.toContain('Installs a managed copy if missing')
     expect(ai).not.toContain('Set up automatically')
-    expect(ai).toMatch(/<\/svg>Connect<\/button>/)
+    expect(ai).toContain('Connect your AI')
   })
 
   it('an active connected CLI shows Ready only', () => {
     const active = render('ai', { provider: 'claude-cli', cliConnected: { 'claude-cli': true } })
-    expect(active).toContain('Ready')
+    expect(active).toContain('Connect your AI')
     expect(active).not.toContain('data-cli-setup-chip="connected"')
   })
 

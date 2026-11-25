@@ -437,7 +437,9 @@ describe('Act 3 — transcription files never skip', () => {
     const src = readFileSync(join(__dirname, 'OnboardingExperience.tsx'), 'utf8')
     const setupScene = src.slice(src.indexOf("{scene === 'setup'"), src.indexOf("{scene === 'personalize'"))
     expect(setupScene).toMatch(/setupContinueLabel\(\)/)
-    expect(setupScene).toMatch(/setupNotReadyNote\(rows\)/)
+    // The not-ready state is an inline status on its own row, never a paragraph under the rows.
+    expect(setupScene).not.toMatch(/setupNotReadyNote\(rows\)/)
+    expect(setupScene).toMatch(/<SetupFooter>/)
     expect(setupScene).not.toMatch(/needsPerms\s*\?\s*'onboard-cta--muted'/)
   })
 
@@ -558,7 +560,7 @@ describe('MQA-201 — scene 4 never fakes a check', () => {
   })
 
   it('MQA-279 — the Listen-only caveat is placed in Act 3 (setup), ahead of the Act 6 Ready reinforcement', () => {
-    expect(src).toMatch(/Métis only starts listening when you press Listen and tell the room/)
+    expect(src).toMatch(/Métis listens only when you press Listen\./)
   })
 })
 
