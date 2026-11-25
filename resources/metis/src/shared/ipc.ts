@@ -80,7 +80,6 @@ export const ProviderIdSchema = z.enum([
   'claude-cli',
   'codex-cli',
   'gemini-cli',
-  'cursor-cli',
   'gemini',
   'cloudflare',
   'local',
@@ -1201,7 +1200,7 @@ export const BaseSettingsSchema = z.object({
   asrEntityBias: z.boolean().default(true),
   // CLI provider connection state, keyed by CLI ProviderId. lastClickedCli: the CLI Ask uses first (not a secret).
   cliConnected: z.record(z.string(), z.boolean()).default({}),
-  lastClickedCli: z.enum(['claude-cli', 'codex-cli', 'gemini-cli', 'cursor-cli']).nullable().default(null),
+  lastClickedCli: z.enum(['claude-cli', 'codex-cli', 'gemini-cli']).nullable().default(null),
   // Epoch ms of the last Dust CLI token import. Gates the startup eager refresh: while the ~1h OAuth
   // token is still fresh, launch does NOT touch the Dust CLI keychain item (each `security` read can
   // cost a macOS keychain password prompt on identity-unstable dev builds). 0 = never imported.

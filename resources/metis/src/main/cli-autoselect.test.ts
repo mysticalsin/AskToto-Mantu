@@ -192,3 +192,23 @@ describe('the user stays in charge', () => {
     expect(h.state.provider).toBe('anthropic')
   })
 })
+
+describe('start-up auto-select never connects a new vendor without a click', () => {
+  it('a signed-in Gemini CLI is not probed, connected or selected at start-up; Claude Code and Codex still are', async () => {
+    const probed: string[] = []
+    const written: Array<Partial<AutoSelectState>> = []
+    const result = await autoSelectCli({
+      probe: async (id) => {
+        probed.push(id)
+        return 'live'
+      },
+      read: () => ({ cliConnected: {}, lastClickedCli: null, provider: 'cloudflare' }),
+      write: (patch) => void written.push(patch),
+      offered: { has: () => false, add: () => undefined, delete: () => undefined },
+      allowed: () => null
+    })
+    expect(probed).toEqual(['claude-cli', 'codex-cli'])
+    expect(result.selected).toBe('claude-cli')
+    expect(JSON.stringify(written)).not.toContain('gemini')
+  })
+})

@@ -2,59 +2,74 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('electron', () => ({ app: { getPath: () => '/tmp' }, shell: { openPath: vi.fn() } }))
 
-import { applyInteractiveGuardrail, PROVIDERS } from '@shared/providers'
+import { applyInteractiveGuardrail, PROVIDER_IDS, PROVIDERS } from '@shared/providers'
 import { CLI_PROVIDER_IDS, isCliProviderId } from '@shared/ask-routing'
+import { AI_CLI_TOOLS } from '@shared/ai-clis'
+import { CLI_AUTO_ORDER } from '@shared/cli-autoselect'
 import { CLI_CONFIGS, cliEnv } from './cli'
 import { EXTRA_CLI_CONFIGS } from './cli-extra-adapters'
+import { providerEnvironmentVariable } from './secrets'
 
 const SECRET_PROMPT = 'SECRET-TRANSCRIPT-TEXT'
 
-describe('Gemini CLI and Cursor agent adapters', () => {
-  it('are registered beside Claude Code and Codex, in the auto-pick order', () => {
-    expect([...CLI_PROVIDER_IDS]).toEqual(['claude-cli', 'codex-cli', 'gemini-cli', 'cursor-cli'])
-    expect(isCliProviderId('gemini-cli') && isCliProviderId('cursor-cli')).toBe(true)
+describe('Gemini CLI adapter', () => {
+  it('is registered beside Claude Code and Codex, and only Claude Code and Codex connect at start-up', () => {
+    expect([...CLI_PROVIDER_IDS]).toEqual(['claude-cli', 'codex-cli', 'gemini-cli'])
+    expect([...CLI_AUTO_ORDER]).toEqual(['claude-cli', 'codex-cli']) // a new vendor connects only on a click
+    expect(isCliProviderId('gemini-cli')).toBe(true)
     expect(CLI_CONFIGS['gemini-cli']).toBe(EXTRA_CLI_CONFIGS['gemini-cli'])
-    expect(CLI_CONFIGS['cursor-cli']).toBe(EXTRA_CLI_CONFIGS['cursor-cli'])
     expect(PROVIDERS['gemini-cli'].kind).toBe('cli')
-    expect(PROVIDERS['cursor-cli'].tier).toBe('cli')
   })
 
-  it('keep the transcript out of argv (stdin only), pin the model and run in a throwaway cwd', () => {
-    for (const id of ['gemini-cli', 'cursor-cli'] as const) {
-      const cfg = CLI_CONFIGS[id]!
-      const args = cfg.buildArgs({ model: 'some-model' })
-      expect(args.join(' ')).not.toContain(SECRET_PROMPT)
-      expect(args).toContain('some-model')
-      expect(cfg.useTmpCwd).toBe(true)
-      // an empty model can never inherit the person's own (possibly premium) default
-      expect(cfg.buildArgs({ model: '' })).toContain(PROVIDERS[id].fastModel)
-    }
-    expect(CLI_CONFIGS['cursor-cli']!.buildArgs({ model: 'm' })).toEqual(expect.arrayContaining(['-p', '--mode', 'ask']))
+  it('keeps the transcript out of argv (stdin only), pins the model and runs in a throwaway cwd', () => {
+    const cfg = CLI_CONFIGS['gemini-cli']!
+    const args = cfg.buildArgs({ model: 'some-model' })
+    expect(args.join(' ')).not.toContain(SECRET_PROMPT)
+    expect(args).toContain('some-model')
+    expect(cfg.useTmpCwd).toBe(true)
+    expect(cfg.buildArgs({ model: '' })).toContain(PROVIDERS['gemini-cli'].fastModel) // never the person's own default
   })
 
-  it('stream every output line as answer text', () => {
+  it('streams each output line as answer text and treats any line as a sign of life', () => {
     expect(CLI_CONFIGS['gemini-cli']!.parseLine('Hello')).toBe('Hello\n')
-    expect(CLI_CONFIGS['cursor-cli']!.parseLine('World')).toBe('World\n')
+    expect(CLI_CONFIGS['gemini-cli']!.pingOnText).toBe(true)
   })
 
-  it('status is zero-token: cursor-agent status, and a login-file check for Gemini (no status command)', () => {
-    expect(CLI_CONFIGS['cursor-cli']!.statusArgs).toEqual(['status'])
+  it('status is zero-token: a login-file check, no status command to spawn', () => {
     expect(CLI_CONFIGS['gemini-cli']!.statusArgs).toBeUndefined()
     expect(typeof CLI_CONFIGS['gemini-cli']!.loginPresent).toBe('function')
   })
 
-  it('scrub the env so the person’s own login is used, never a key left in the environment', () => {
-    vi.stubEnv('GEMINI_API_KEY', 'k')
-    vi.stubEnv('GOOGLE_API_KEY', 'k')
-    vi.stubEnv('CURSOR_API_KEY', 'k')
-    vi.stubEnv('CURSOR_API_ENDPOINT', 'https://example.invalid')
-    const g = cliEnv('gemini-cli')
-    expect(g.GEMINI_API_KEY).toBeUndefined()
-    expect(g.GOOGLE_API_KEY).toBeUndefined()
-    const c = cliEnv('cursor-cli')
-    expect(c.CURSOR_API_KEY).toBeUndefined()
-    expect(c.CURSOR_API_ENDPOINT).toBeUndefined()
+  it('the env carries no provider credential at all, nor the speech key', () => {
+    const keys = [
+      'ANTHROPIC_API_KEY',
+      'OPENAI_API_KEY',
+      'METIS_PROXY_KEY',
+      'DUST_API_KEY',
+      'ASKTOTO_CUSTOM_API_KEY',
+      'SONIOX_API_KEY',
+      'GOOGLE_GENAI_USE_VERTEXAI'
+    ]
+    for (const k of keys) vi.stubEnv(k, 'secret')
+    const env = cliEnv('gemini-cli')
+    for (const k of keys) expect(env[k], k).toBeUndefined()
+    for (const id of PROVIDER_IDS) {
+      const name = providerEnvironmentVariable(id)
+      if (name) expect(env[name], name).toBeUndefined()
+    }
+    expect(env.PATH).toBe(process.env.PATH) // everything else is untouched
     vi.unstubAllEnvs()
+  })
+})
+
+describe('Cursor agent is detect-only', () => {
+  it('has no Ask adapter, no provider id and no auto-connect, because its one-shot mode cannot take a stdin prompt reliably', () => {
+    const tool = AI_CLI_TOOLS.find((t) => t.key === 'cursor-cli')!
+    expect(tool.askProvider).toBeNull()
+    expect(tool.statusArgs).toEqual(['status'])
+    expect(PROVIDER_IDS as string[]).not.toContain('cursor-cli')
+    expect(Object.keys(CLI_CONFIGS)).not.toContain('cursor-cli')
+    expect(isCliProviderId('cursor-cli')).toBe(false)
   })
 })
 
@@ -63,9 +78,5 @@ describe('model tiers: quick is small and fast, deep is stronger, never the most
     expect(applyInteractiveGuardrail('gemini-cli', 'base', 'anything')).toBe('gemini-2.5-flash')
     expect(applyInteractiveGuardrail('gemini-cli', 'think', 'anything')).toBe('gemini-2.5-pro')
     expect(applyInteractiveGuardrail('gemini-cli', 'deep', 'anything')).toBe('gemini-2.5-pro')
-  })
-  it('Cursor agent: composer fast for quick, composer for think and deep, whatever the stored model says', () => {
-    expect(applyInteractiveGuardrail('cursor-cli', 'base', 'claude-opus-4-8')).toBe('composer-2.5-fast')
-    expect(applyInteractiveGuardrail('cursor-cli', 'deep', 'claude-opus-4-8')).toBe('composer-2.5')
   })
 })

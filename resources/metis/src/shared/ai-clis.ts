@@ -8,7 +8,7 @@ import type { CliProviderId } from './ask-routing'
 
 export const AI_CLIS_IPC = { detect: 'aiClis:detect', connect: 'aiClis:connect' } as const
 
-export type AiCliKey = CliProviderId | 'grok-cli' | 'dust-cli'
+export type AiCliKey = CliProviderId | 'cursor-cli' | 'grok-cli' | 'dust-cli'
 
 export interface AiCliTool {
   key: AiCliKey
@@ -17,15 +17,51 @@ export interface AiCliTool {
   /** The provider adapter Ask can run, or null when the tool is only detected (no one-shot adapter). */
   askProvider: CliProviderId | null
   installHow: string
+  /** A zero-token status command for a detect-only tool whose sign-in can be read (never a prompt). */
+  statusArgs?: string[]
 }
 
-/** Preference order: Claude Code, Codex, Gemini, Cursor agent, Grok, Dust. */
+/**
+ * Preference order: Claude Code, Codex, Gemini, Cursor agent, Grok, Dust. Only the first three can answer Ask; the rest
+ * are found and shown (Cursor agent's one-shot mode ignores stdin and repeats output on reconnect, so it is detect-only).
+ */
 export const AI_CLI_TOOLS: readonly AiCliTool[] = [
-  { key: 'claude-cli', bin: 'claude', label: 'Claude Code', askProvider: 'claude-cli', installHow: 'npm install -g @anthropic-ai/claude-code' },
-  { key: 'codex-cli', bin: 'codex', label: 'Codex', askProvider: 'codex-cli', installHow: 'npm install -g @openai/codex' },
-  { key: 'gemini-cli', bin: 'gemini', label: 'Gemini CLI', askProvider: 'gemini-cli', installHow: 'npm install -g @google/gemini-cli' },
-  { key: 'cursor-cli', bin: 'cursor-agent', label: 'Cursor agent', askProvider: 'cursor-cli', installHow: 'curl https://cursor.com/install -fsS | bash' },
-  { key: 'grok-cli', bin: 'grok', label: 'Grok CLI', askProvider: null, installHow: 'Install the Grok CLI from its publisher, then sign in.' },
+  {
+    key: 'claude-cli',
+    bin: 'claude',
+    label: 'Claude Code',
+    askProvider: 'claude-cli',
+    installHow: 'npm install -g @anthropic-ai/claude-code'
+  },
+  {
+    key: 'codex-cli',
+    bin: 'codex',
+    label: 'Codex',
+    askProvider: 'codex-cli',
+    installHow: 'npm install -g @openai/codex'
+  },
+  {
+    key: 'gemini-cli',
+    bin: 'gemini',
+    label: 'Gemini CLI',
+    askProvider: 'gemini-cli',
+    installHow: 'npm install -g @google/gemini-cli'
+  },
+  {
+    key: 'cursor-cli',
+    bin: 'cursor-agent',
+    label: 'Cursor agent',
+    askProvider: null,
+    installHow: 'curl https://cursor.com/install -fsS | bash',
+    statusArgs: ['status']
+  },
+  {
+    key: 'grok-cli',
+    bin: 'grok',
+    label: 'Grok CLI',
+    askProvider: null,
+    installHow: 'Install the Grok CLI from its publisher, then sign in.'
+  },
   { key: 'dust-cli', bin: 'dust', label: 'Dust CLI', askProvider: null, installHow: 'npm install -g @dust-tt/dust-cli' }
 ]
 
@@ -44,7 +80,10 @@ export function isUsableAiCli(f: AiCliFound, allowed: readonly string[] | null =
 }
 
 /** The best usable tool in preference order, or null. */
-export function pickBestAiCli(found: readonly AiCliFound[], allowed: readonly string[] | null = null): AiCliFound | null {
+export function pickBestAiCli(
+  found: readonly AiCliFound[],
+  allowed: readonly string[] | null = null
+): AiCliFound | null {
   return AI_CLI_TOOLS.map((t) => found.find((f) => f.key === t.key)).find((f) => f && isUsableAiCli(f, allowed)) ?? null
 }
 
@@ -54,5 +93,13 @@ export function aiCliStatusText(f: AiCliFound, selected: boolean): string {
   if (selected) return 'Ready'
   if (f.signedIn === false) return 'Not signed in'
   if (f.signedIn === null) return f.askProvider ? 'Sign-in not confirmed' : 'Found'
-  return f.askProvider ? 'Signed in' : 'Found'
+  if (!f.askProvider) return f.signedIn === true ? 'Signed in, not used for answers' : 'Found'
+  return 'Signed in'
+}
+
+/** Reads the one line a status command prints: true "Logged in", false "Not logged in", null when it says neither. */
+export function classifyStatusLogin(stdout: string, stderr: string): boolean | null {
+  const text = `${stdout}\n${stderr}`
+  if (/\bnot logged in\b/i.test(text)) return false
+  return /\blogged in\b/i.test(text) ? true : null
 }

@@ -3,27 +3,44 @@ import type { CliProviderId } from '@shared/ask-routing'
 import type { CliSessionVerdict } from '@shared/ipc'
 import { connectAiClis, detectAiClis, type ConnectState } from './ai-cli-detect'
 
-const detectWith = (verdicts: Partial<Record<CliProviderId, CliSessionVerdict>>, bins: string[] = []) =>
+const detectWith = (
+  verdicts: Partial<Record<CliProviderId, CliSessionVerdict>>,
+  bins: string[] = [],
+  status = 'Logged in as someone'
+) =>
   detectAiClis({
     resolveBin: async (bin) => (bins.includes(bin) ? `/usr/local/bin/${bin}` : null),
-    probe: async (id) => verdicts[id] ?? 'missing'
+    probe: async (id) => verdicts[id] ?? 'missing',
+    runStatus: async () => ({ stdout: status, stderr: '' })
   })
 
 describe('detectAiClis (read-only)', () => {
   it('maps each verdict to installed and signed-in, in the preferred order', async () => {
-    const found = await detectWith(
-      { 'claude-cli': 'live', 'codex-cli': 'signed-out', 'gemini-cli': 'missing', 'cursor-cli': 'unknown' },
-      ['grok', 'dust']
-    )
+    const found = await detectWith({ 'claude-cli': 'live', 'codex-cli': 'signed-out', 'gemini-cli': 'missing' }, [
+      'cursor-agent',
+      'grok',
+      'dust'
+    ])
     expect(found.map((f) => [f.key, f.installed, f.signedIn])).toEqual([
       ['claude-cli', true, true],
       ['codex-cli', true, false],
       ['gemini-cli', false, false],
-      ['cursor-cli', true, null],
+      ['cursor-cli', true, true],
       ['grok-cli', true, null],
       ['dust-cli', true, null]
     ])
   })
+  it('Cursor agent is read from its status command and never reported as usable', async () => {
+    const out = await detectWith({}, ['cursor-agent'], 'Not logged in')
+    expect(out.find((f) => f.key === 'cursor-cli')).toMatchObject({
+      installed: true,
+      signedIn: false,
+      askProvider: null
+    })
+    const none = await detectWith({}, [])
+    expect(none.find((f) => f.key === 'cursor-cli')).toMatchObject({ installed: false, signedIn: null })
+  })
+
   it('a weekly cap still counts as signed in, and a throwing probe is just not found', async () => {
     const found = await detectAiClis({
       resolveBin: async () => null,
@@ -55,10 +72,10 @@ describe('connectAiClis', () => {
   }
 
   it('connects every signed-in tool and selects the best one', async () => {
-    const { result, write } = await run({ 'codex-cli': 'live', 'cursor-cli': 'live', 'claude-cli': 'signed-out' })
+    const { result, write } = await run({ 'codex-cli': 'live', 'gemini-cli': 'live', 'claude-cli': 'signed-out' })
     expect(result.selected).toBe('codex-cli')
     expect(write).toHaveBeenCalledWith({
-      cliConnected: { 'codex-cli': true, 'cursor-cli': true },
+      cliConnected: { 'codex-cli': true, 'gemini-cli': true },
       lastClickedCli: 'codex-cli',
       provider: 'codex-cli'
     })

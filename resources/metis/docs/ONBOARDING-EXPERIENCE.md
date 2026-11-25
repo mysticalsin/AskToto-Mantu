@@ -147,6 +147,6 @@ code-directory hash, which changes on every build, so a grant from an earlier bu
 app can even be missing from the list). A QA build signed with a stable local identity keeps one requirement across
 rebuilds, so the grant survives. Opt in for `--qa-identity` builds only:
 
-    METIS_QA_SIGN_IDENTITY="TotoWhisper Dev" node scripts/lean-release.mjs mac arm64 --qa-identity
+    METIS_QA_SIGN_IDENTITY="<keychain identity name>" node scripts/lean-release.mjs mac arm64 --qa-identity
 
 Distributable builds never use it and stay ad-hoc or Developer ID signed by their own lanes.

@@ -39,7 +39,9 @@ describe('Listen preflight (the capture-rights source of truth)', () => {
   it('recognises its own message and the meeting-audio notes, not microphone ones', () => {
     expect(isListenRightsNotice(LISTEN_RIGHTS_MSG)).toBe(true)
     expect(isListenRightsNotice('Saving your meeting...')).toBe(false)
-    expect(isMeetingAudioNote('System audio needs Screen Recording permission. Listening to microphone only; grant it')).toBe(true)
+    expect(
+      isMeetingAudioNote('System audio needs Screen Recording permission. Listening to microphone only; grant it')
+    ).toBe(true)
     expect(isMeetingAudioNote("Couldn't start the microphone.")).toBe(false)
   })
 })
@@ -47,7 +49,13 @@ describe('Listen preflight (the capture-rights source of truth)', () => {
 describe('the Listen toggle with a preflight', () => {
   const watchdog = (): StartWatchdog => ({ arm: vi.fn(), disarm: vi.fn(), dispose: vi.fn() })
   const run = async (result: 'start' | 'fix') => {
-    const actions = { startListen: vi.fn(), endReview: vi.fn(), notify: vi.fn(), watchdog: watchdog(), preflight: async () => result }
+    const actions = {
+      startListen: vi.fn(),
+      endReview: vi.fn(),
+      notify: vi.fn(),
+      watchdog: watchdog(),
+      preflight: async () => result
+    }
     runListenToggle({ listening: false, stopInProgress: false }, actions)
     await Promise.resolve()
     await Promise.resolve()
@@ -65,7 +73,10 @@ describe('the Listen toggle with a preflight', () => {
   })
   it('without a preflight the start is still synchronous', () => {
     const startListen = vi.fn()
-    runListenToggle({ listening: false, stopInProgress: false }, { startListen, endReview: vi.fn(), notify: vi.fn(), watchdog: watchdog() })
+    runListenToggle(
+      { listening: false, stopInProgress: false },
+      { startListen, endReview: vi.fn(), notify: vi.fn(), watchdog: watchdog() }
+    )
     expect(startListen).toHaveBeenCalledTimes(1)
   })
 })

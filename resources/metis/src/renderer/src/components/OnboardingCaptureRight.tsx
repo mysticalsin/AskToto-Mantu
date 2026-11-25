@@ -21,7 +21,11 @@ export function setupReportForRow(row: CaptureRightRow | null): SetupRowReport {
   return { state: 'action', detail: '' }
 }
 
-export function OnboardingCaptureRight({ onStatus }: { onStatus: (report: SetupRowReport) => void }): JSX.Element | null {
+export function OnboardingCaptureRight({
+  onStatus
+}: {
+  onStatus: (report: SetupRowReport) => void
+}): JSX.Element | null {
   const { rows, busyKind, fix, helpFor } = useCaptureRights({ resumeOnboarding: true, autoTest: true })
   const row = combineCaptureRows(rows)
   const report = setupReportForRow(row)

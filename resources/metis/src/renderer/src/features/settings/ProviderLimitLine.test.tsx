@@ -30,7 +30,9 @@ describe('provider card limit line: one source of truth with Backups & limits', 
   it('the one AI card wires the line from settings.unhealthyProviders', () => {
     const src = readFileSync(join(__dirname, '../../components/AiConnectCard.tsx'), 'utf8')
     expect(src).toMatch(/limitRowFor\(settings\.unhealthyProviders \?\? \[\], f\.askProvider\)/)
-    expect(readFileSync(join(__dirname, 'AiSection.tsx'), 'utf8')).toMatch(/const limited = settings\.unhealthyProviders/)
+    expect(readFileSync(join(__dirname, 'AiSection.tsx'), 'utf8')).toMatch(
+      /const limited = settings\.unhealthyProviders/
+    )
   })
 })
 

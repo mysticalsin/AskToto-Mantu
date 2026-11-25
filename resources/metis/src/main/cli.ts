@@ -461,6 +461,7 @@ export interface CliConfig {
   statusArgs?: string[]
   /** For a CLI with no status command: true when its stored login exists (a file check, never read). */
   loginPresent?: () => boolean
+  pingOnText?: boolean // plain-text output: any output line is a sign of life (a long answer is not idle)
 }
 
 /** claude-cli flags a failed run on the very same terminal `type:'result'` line it uses for a good one:
@@ -740,7 +741,7 @@ function runCliStreamOnce(opts: RunCliStreamOpts): { abort: () => void } {
       // unpingable for the whole `codex exec` run — a live suggest (15s) or a base ask (45s) was
       // killed while the model was still reasoning, discarding an answer already in flight (MQA-040).
       // Free-text chatter deliberately does NOT ping, so a genuinely hung CLI still times out.
-      if (running && isProtocolLine(line)) wd.ping()
+      if (running && (isProtocolLine(line) || cfg.pingOnText)) wd.ping()
       try {
         const text = cfg.parseLine(line)
         delivered = text !== null ? delivered || text !== '' : delivered && !cfg.startsNewWork?.(line)
@@ -858,8 +859,7 @@ const SESSION_PROBE_TIMEOUT_MS = 8_000
  *
  * Deliberately NOT `testCli` (a billed one-turn completion). Each CLI instead has a zero-token status command that
  * reads its stored credential (`claude auth status` emits JSON with `loggedIn`; `codex login status` prints a line
- * and exits non-zero with no session; `cursor-agent status` prints "Logged in as"); Gemini CLI has none, so its
- * login file is only checked to exist.
+ * and exits non-zero with no session); Gemini CLI has none, so its login file is only checked to exist.
  *
  * Five-valued ON PURPOSE. 'unknown' (an unreadable probe) must not retire a live connection; 'missing' is distinct
  * from 'signed-out' so Settings can say "not installed"; 'weekly-limit' is signed-in-but-capped, never "not connected".

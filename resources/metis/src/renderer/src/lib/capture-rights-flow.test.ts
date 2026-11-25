@@ -52,6 +52,19 @@ describe('createRightsWatch: re-check on focus and on a 2 s poll while the pane 
     watch.stop()
   })
 
+  it('the pane-open poll ends after five minutes even if a right stays off', async () => {
+    const { watch, refresh } = build()
+    watch.start()
+    watch.paneOpened()
+    await vi.advanceTimersByTimeAsync(5 * 60_000 + 10_000)
+    const calls = refresh.mock.calls.length
+    expect(calls).toBeGreaterThanOrEqual(149)
+    expect(calls).toBeLessThanOrEqual(151)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(refresh.mock.calls.length).toBe(calls)
+    watch.stop()
+  })
+
   it('asked() polls every second for a minute, then stops on its own', async () => {
     const { watch, refresh } = build()
     watch.start()

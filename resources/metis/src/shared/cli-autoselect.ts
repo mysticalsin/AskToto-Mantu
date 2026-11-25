@@ -9,14 +9,16 @@
 import type { CliSessionVerdict } from './ipc'
 import { CLI_PROVIDER_IDS, pickWorkingCliPrimary, type CliProviderId } from './ask-routing'
 
-/** Detection order: Claude Code, Codex, Gemini CLI, Cursor agent. */
-export const CLI_AUTO_ORDER: readonly CliProviderId[] = CLI_PROVIDER_IDS
+/**
+ * What start-up auto-select may connect without a click: Claude Code, then Codex, as before. Gemini CLI connects only
+ * when the person presses "Connect your AI" (a new vendor never receives meeting text unasked).
+ */
+export const CLI_AUTO_ORDER: readonly CliProviderId[] = ['claude-cli', 'codex-cli']
 
 const LOGIN_LABEL: Record<CliProviderId, string> = {
   'claude-cli': 'Claude Code',
   'codex-cli': 'Codex',
-  'gemini-cli': 'Gemini CLI',
-  'cursor-cli': 'Cursor agent'
+  'gemini-cli': 'Gemini CLI'
 }
 
 export function cliLoginLabel(id: CliProviderId): string {
@@ -55,5 +57,5 @@ export function answerSourceSentence(s: AnswerSourceInput): string | null {
 
 /** The connected CLIs, in the order the user can switch between them. */
 export function connectedClis(s: AnswerSourceInput): CliProviderId[] {
-  return CLI_AUTO_ORDER.filter((id) => s.cliConnected?.[id] === true)
+  return CLI_PROVIDER_IDS.filter((id) => s.cliConnected?.[id] === true)
 }

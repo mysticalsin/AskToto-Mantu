@@ -204,6 +204,8 @@ export function useCaptureRights(opts: { resumeOnboarding?: boolean; autoTest?: 
   const refresh = useCallback(async (): Promise<boolean> => {
     const next = await window.toto.getPermissions()
     setPerms(next)
+    const gate = next.screenDiagnosis?.state
+    if (gate !== 'denied' && gate !== 'not-effective') setWaiting(false) // the switch was flipped: stop saying we wait
     return derive(next, testsRef.current, waitingRef.current).every((r) => r.status !== 'needs-ok')
   }, [derive])
 

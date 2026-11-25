@@ -7,7 +7,7 @@
 // Runs the plan in scripts/lib/lean-release-plan.mjs: embed, provision, compile with the lean profile, package
 // unsigned, check the embedded blobs in the package, measure, then move the installers to release/ for
 // scripts/qa/provenance.mjs. It never signs with a Developer ID, publishes or tags. Only a --qa-identity build can
-// opt in to a local keychain identity (METIS_QA_SIGN_IDENTITY, e.g. the owner's "TotoWhisper Dev"); the default is ad-hoc. The lean profile and exact
+// opt in to a local keychain identity (METIS_QA_SIGN_IDENTITY, the name of a keychain identity); the default is ad-hoc. The lean profile and exact
 // architecture are pinned per step, so an exported METIS_PACKAGE_PROFILE cannot change what is built.
 import { spawn } from 'node:child_process'
 import { mkdir, readdir, rename } from 'node:fs/promises'
@@ -66,9 +66,12 @@ export async function runLeanRelease(plan, options = {}) {
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   try {
     const parsed = parseLeanReleaseArgs(process.argv.slice(2))
-    process.exitCode = await runLeanRelease(leanReleasePlan({ ...parsed, qaSignIdentity: process.env.METIS_QA_SIGN_IDENTITY }), {
-      dryRun: parsed.dryRun
-    })
+    process.exitCode = await runLeanRelease(
+      leanReleasePlan({ ...parsed, qaSignIdentity: process.env.METIS_QA_SIGN_IDENTITY }),
+      {
+        dryRun: parsed.dryRun
+      }
+    )
   } catch (error) {
     console.error(`[lean-release] ${error.message}`)
     process.exitCode = 2

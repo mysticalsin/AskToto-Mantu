@@ -1,7 +1,7 @@
 /**
  * AiConnectCard.tsx: the ONE "Connect your AI" card, shared by Settings > AI and onboarding's setup row. A single
  * button sweeps the AI command-line tools on this computer (read-only: installed, signed in), connects every
- * signed-in one and picks the best in the app's order (Claude Code, Codex, Gemini, Cursor agent; Grok and Dust are
+ * signed-in one and picks the best in the app's order (Claude Code, Codex, Gemini; Cursor agent, Grok and Dust are
  * listed only) unless the organisation's allowlist says otherwise. Each tool found is one line: name, status, one
  * action. Nothing is ever installed from here: a missing tool only offers "How to install".
  */
@@ -12,7 +12,10 @@ import type { PublicSettings } from '@shared/ipc'
 import { limitRowFor, ProviderLimitLine } from '../features/settings/ProviderLimitLine'
 
 type Variant = 'settings' | 'onboarding'
-const STYLE: Record<Variant, { primary: string; soft: string; muted: string; text: string; selected: string; row: string }> = {
+const STYLE: Record<
+  Variant,
+  { primary: string; soft: string; muted: string; text: string; selected: string; row: string }
+> = {
   settings: {
     primary:
       'no-drag cl-focus rounded-[8px] bg-[var(--cl-primary)] px-3 py-1.5 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-50',
@@ -63,7 +66,10 @@ export function AiConnectCard({
 
   useEffect(() => {
     let live = true
-    void window.toto.aiClisDetect().then((f) => live && setFound(f), () => live && setFound([]))
+    void window.toto.aiClisDetect().then(
+      (f) => live && setFound(f),
+      () => live && setFound([])
+    )
     return () => {
       live = false
     }
@@ -82,7 +88,9 @@ export function AiConnectCard({
     }
   }, [])
 
-  const selected = picked ?? (settings.lastClickedCli && settings.cliConnected[settings.lastClickedCli] ? settings.lastClickedCli : null)
+  const selected =
+    picked ??
+    (settings.lastClickedCli && settings.cliConnected[settings.lastClickedCli] ? settings.lastClickedCli : null)
   const use = (f: AiCliFound): void => {
     if (!f.askProvider) return
     setPicked(f.askProvider)
@@ -111,52 +119,65 @@ export function AiConnectCard({
       {found && (
         <ul className="m-0 flex list-none flex-col gap-1 p-0">
           {rowsToShow(found, variant).map((f) => {
-              const isSel = !!f.askProvider && selected === f.askProvider
-              const blocked = !!f.askProvider && !!allowed && !allowed.includes(f.askProvider)
-              const limitRow = isSel && f.askProvider ? limitRowFor(settings.unhealthyProviders ?? [], f.askProvider) : null
-              return (
-                <li
-                  key={f.key}
-                  data-ai-cli={f.key}
-                  data-selected={isSel ? 'true' : undefined}
-                  className={`flex flex-col rounded-[8px] border px-2.5 py-1 ${isSel ? st.selected : st.row}`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className={`text-[12px] font-medium ${st.text}`}>{f.label}</span>
-                    <span className="flex items-center gap-2">
-                      <span className={`text-[11px] ${isSel ? st.text : st.muted}`}>
-                        {blocked
-                          ? 'Restricted by your organization'
-                          : isSel
-                            ? limitRow
-                              ? 'Limit reached'
-                              : 'Ready'
-                            : aiCliStatusText(f, false)}
-                      </span>
-                      {!f.installed ? (
-                        <button type="button" className={st.soft} onClick={() => setHowOpen(howOpen === f.key ? null : f.key)}>
-                          How to install
-                        </button>
-                      ) : isSel && onDisconnect && f.askProvider && !locked ? (
-                        <button type="button" className={st.soft} onClick={() => onDisconnect(f.askProvider as CliProviderId)}>
-                          Disconnect
-                        </button>
-                      ) : isUsableAiCli(f, allowed) && !isSel && !locked ? (
-                        <button type="button" className={st.soft} onClick={() => use(f)}>
-                          Use
-                        </button>
-                      ) : null}
+            const isSel = !!f.askProvider && selected === f.askProvider
+            const blocked = !!f.askProvider && !!allowed && !allowed.includes(f.askProvider)
+            const limitRow =
+              isSel && f.askProvider ? limitRowFor(settings.unhealthyProviders ?? [], f.askProvider) : null
+            return (
+              <li
+                key={f.key}
+                data-ai-cli={f.key}
+                data-selected={isSel ? 'true' : undefined}
+                className={`flex flex-col rounded-[8px] border px-2.5 py-1 ${isSel ? st.selected : st.row}`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className={`text-[12px] font-medium ${st.text}`}>{f.label}</span>
+                  <span className="flex items-center gap-2">
+                    <span className={`text-[11px] ${isSel ? st.text : st.muted}`}>
+                      {blocked
+                        ? 'Restricted by your organization'
+                        : isSel
+                          ? limitRow
+                            ? 'Limit reached'
+                            : 'Ready'
+                          : aiCliStatusText(f, false)}
                     </span>
-                  </div>
-                  {limitRow && f.askProvider && (
-                    <ProviderLimitLine
-                      row={limitRow}
-                      onCheckAgain={() => window.toto.cliTest(f.askProvider as CliProviderId).then(() => window.toto.cliVerifySessions())}
-                    />
-                  )}
-                  {howOpen === f.key && <span className={`select-text break-all text-[11px] ${st.muted}`}>{f.installHow}</span>}
-                </li>
-              )
+                    {!f.installed ? (
+                      <button
+                        type="button"
+                        className={st.soft}
+                        onClick={() => setHowOpen(howOpen === f.key ? null : f.key)}
+                      >
+                        How to install
+                      </button>
+                    ) : isSel && onDisconnect && f.askProvider && !locked ? (
+                      <button
+                        type="button"
+                        className={st.soft}
+                        onClick={() => onDisconnect(f.askProvider as CliProviderId)}
+                      >
+                        Disconnect
+                      </button>
+                    ) : isUsableAiCli(f, allowed) && !isSel && !locked ? (
+                      <button type="button" className={st.soft} onClick={() => use(f)}>
+                        Use
+                      </button>
+                    ) : null}
+                  </span>
+                </div>
+                {limitRow && f.askProvider && (
+                  <ProviderLimitLine
+                    row={limitRow}
+                    onCheckAgain={() =>
+                      window.toto.cliTest(f.askProvider as CliProviderId).then(() => window.toto.cliVerifySessions())
+                    }
+                  />
+                )}
+                {howOpen === f.key && (
+                  <span className={`select-text break-all text-[11px] ${st.muted}`}>{f.installHow}</span>
+                )}
+              </li>
+            )
           })}
         </ul>
       )}

@@ -1,4 +1,4 @@
-import { defaultListenPreflight } from './lib/listen-preflight'
+import { defaultListenPreflight, isListenRightsNotice } from './lib/listen-preflight'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, startTransition } from 'react'
 import { Bar } from './components/Bar'
 /** FITO-185-J: sync OnboardingV2 — exclusive Act 1 must not wait on a lazy chunk (DemoScene stays lazy inside Experience). */
@@ -2383,12 +2383,12 @@ export function App(): JSX.Element {
     setCollapsed(false)
     maybeFireRecap() // covers the rare case where listen.listening is already false (no drain pending)
   }, [listen.stop, listen.text, maybeFireRecap])
-
   const startWatchdog = useStartWatchdog(
     listen.listening,
     !!(operatorGateNotice || listen.error || cloudConsentFlow.request || navigationGuardRequest),
     setOperatorGateNotice
   )
+  useEffect(() => { if (listen.listening) setOperatorGateNotice((n) => (isListenRightsNotice(n) ? null : n)) }, [listen.listening]) // a start that began elsewhere clears the stale rights notice
   const toggleListen = useCallback(
     () =>
       runListenToggle(
@@ -4151,7 +4151,7 @@ export function App(): JSX.Element {
         onDismissOpenMeetingError={() => setOpenMeetingError(null)}
         operatorGateNotice={operatorGateNotice}
         onDismissOperatorGate={() => setOperatorGateNotice(null)}
-        onListenRightsReady={toggleListen}
+        onListenRightsReady={() => { if (!listen.listening) toggleListen() }}
         listening={showListeningChrome}
         lastConsentReminderAt={settings?.lastConsentReminderAt ?? 0}
         requireConsentIndicator={settings?.requireConsentIndicator ?? false}
