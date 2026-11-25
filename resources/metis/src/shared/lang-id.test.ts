@@ -134,3 +134,25 @@ describe('detectLanguages: candidate restriction', () => {
     expect(detectLanguage(pt, { candidates: ['portuguese', 'ENGLISH'] }).lang).toBe('Portuguese')
   })
 })
+
+describe('detectLanguages: expanded EN/FR/PT/ES coverage and strong switch confidence', () => {
+  it('identifies short realistic meeting utterances that rely on common prepositions and verbs', () => {
+    expect(detectLanguage('Send the proposal before Monday morning from Paris.').lang).toBe('English')
+    expect(detectLanguage('TotalEnergies veut un point sur la migration vendredi.').lang).toBe('French')
+    expect(detectLanguage('A equipe precisa revisar tudo antes de amanhã.').lang).toBe('Portuguese')
+    expect(detectLanguage('Nuestro equipo tiene que revisar cada entrega mañana.').lang).toBe('Spanish')
+  })
+
+  it('marks an unmistakable single-language switch window as strong, but leaves thin detections non-strong', () => {
+    const clearFr = detectLanguages('Nous devons revoir le pipeline du quatrième trimestre avec vous avant vendredi.')
+    expect(clearFr.primary).toBe('French')
+    expect(clearFr.strong).toBe(true)
+
+    const clearPt = detectLanguages('A equipe vai apresentar o roteiro do projeto às 10 e meia.')
+    expect(clearPt.primary).toBe('Portuguese')
+    expect(clearPt.strong).toBe(true)
+
+    const thin = detectLanguages('de la migration')
+    expect(thin.strong).toBe(false)
+  })
+})

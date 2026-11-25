@@ -80,7 +80,7 @@ export function isSpeechLikeWindow(buf: Float32Array, n: number): boolean {
   return false
 }
 
-export function makeVad(): { step: (rms: number, n: number) => boolean; reset: () => void } {
+export function makeVad(): { step: (rms: number, n: number) => boolean; reset: () => void; hasSpeech: () => boolean } {
   const SR = 16000
   const ENDPOINT = Math.round(SR * 0.6) // continuous trailing silence that ends a turn (~0.6s). Tuned for
   // low turn-detection latency: still 2× a typical inter-word gap (~0.3s) so it never cuts mid-sentence,
@@ -152,9 +152,15 @@ export function makeVad(): { step: (rms: number, n: number) => boolean; reset: (
         quietRiseAge = 0
       } else {
         silence += n
+        // A short sub-threshold transient (cough/click < MIN_SPEECH) followed by a full endpoint silence
+        // is noise, not an open utterance: clear `speech` so idle pre-roll compaction can resume.
+        if (speech > 0 && speech < MIN_SPEECH && silence >= ENDPOINT) speech = 0
       }
       previousRms = rms
       return speech >= MIN_SPEECH && silence >= ENDPOINT
+    },
+    hasSpeech() {
+      return active || speech > 0
     },
     reset() {
       // `floor` deliberately survives: it describes the channel's background, not the turn. The worklet

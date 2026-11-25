@@ -194,3 +194,52 @@ describe('MQA-247 — the fetched high tier must actually win over the bundled f
     expect(hostSrc).toMatch(/function tierAndRoot\(dir: string \| null\)/)
   })
 })
+
+describe('whisper-asr-host vocabulary initial prompt', () => {
+  it('primes decoder_input_ids when pinned with vocabulary, strips echoed prompt, and drops faint echoes', async () => {
+    const { decodeWhisperWithVocabulary } = await import('./whisper-asr-host')
+    const calls: Array<Record<string, unknown>> = []
+    const model = Object.assign(
+      vi.fn(async (_samples: Float32Array, opts: Record<string, unknown>) => {
+        calls.push(opts)
+        return { text: 'Métis, Mantu, Azure DevOps Let us review Mantu.' }
+      }),
+      {
+        tokenizer: {
+          model: { tokens_to_ids: new Map([['<|startofprev|>', 50361]]) },
+          encode: () => [101, 102, 103]
+        },
+        model: {
+          generation_config: {
+            decoder_start_token_id: 50258,
+            no_timestamps_token_id: 50363,
+            is_multilingual: true,
+            lang_to_id: { '<|en|>': 50259 },
+            task_to_id: { transcribe: 50359 }
+          }
+        }
+      }
+    )
+
+    const normalPcm = new Float32Array(1600).fill(0.1)
+    const out = await decodeWhisperWithVocabulary(model, normalPcm, {
+      language: 'english',
+      task: 'transcribe',
+      vocabulary: ['Métis', 'Mantu', 'Azure DevOps']
+    })
+    expect(calls[0]).toEqual({
+      return_timestamps: false,
+      decoder_input_ids: [50361, 101, 102, 103, 50258, 50259, 50359, 50363]
+    })
+    expect(out).toBe('Let us review Mantu.')
+
+    const faintPcm = new Float32Array(1600).fill(0.004)
+    model.mockResolvedValueOnce({ text: 'Métis, Mantu, Azure DevOps Métis, Mantu.' })
+    const faintOut = await decodeWhisperWithVocabulary(model, faintPcm, {
+      language: 'english',
+      task: 'transcribe',
+      vocabulary: ['Métis', 'Mantu', 'Azure DevOps']
+    })
+    expect(faintOut).toBe('')
+  })
+})

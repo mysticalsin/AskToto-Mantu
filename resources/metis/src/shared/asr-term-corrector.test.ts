@@ -69,4 +69,35 @@ describe('asr term corrector — never changes ordinary words', () => {
     const once = fix('Mantue uses Azure Dev OPS in Latam.')
     expect(fix(once)).toBe(once)
   })
+
+  it('repairs four-token splits, phonetic vowel/double-letter slips, and preserves existing accents', () => {
+    expect(fix('La migration vers Azure Dev au PS coûte cher.')).toBe('La migration vers Azure DevOps coûte cher.')
+    expect(fix('O pipeline do Azure D Eve Ops falhou.')).toBe('O pipeline do Azure DevOps falhou.')
+    expect(fix('El tablero de azure de Vox de Mantu.')).toBe('El tablero de Azure DevOps de Mantu.')
+    expect(fix('Total Energy veut un point vendredi.', ['TotalEnergies'])).toBe('TotalEnergies veut un point vendredi.')
+    expect(fix('Priya from Carfor wants the rollout.', ['Carrefour'])).toBe('Priya from Carrefour wants the rollout.')
+    // Unaccented duplicate before accented spelling must never strip an existing accent from the transcript.
+    expect(fix('Jean-Luc y Sofía revisarán la propuesta.', ['Sofia', 'Sofía'])).toBe(
+      'Jean-Luc y Sofía revisarán la propuesta.'
+    )
+    expect(fix('Jean-Luc y Sofía revisarán la propuesta.', ['Sofia'])).toBe(
+      'Jean-Luc y Sofía revisarán la propuesta.'
+    )
+    // All-caps acronyms still normalise stray ASR accents ("Látam" -> "LATAM").
+    expect(fix('O projeto Látam da Natura depende da aprovação.', ['Natura'])).toBe(
+      'O projeto LATAM da Natura depende da aprovação.'
+    )
+  })
+
+  it('never swallows a leading or trailing article, preposition, or possessive adjacent to a term', () => {
+    expect(fix('Our Azure DevOps pipeline for Petrobras failed.', ['Petrobras'])).toBe(
+      'Our Azure DevOps pipeline for Petrobras failed.'
+    )
+    expect(fix('A equipe da Mantu vai apresentar para a Petrobras.', ['Petrobras'])).toBe(
+      'A equipe da Mantu vai apresentar para a Petrobras.'
+    )
+    expect(fix('A Ambev quer migrar o SharePoint para o Azure DevOps.', ['Ambev', 'SharePoint'])).toBe(
+      'A Ambev quer migrar o SharePoint para o Azure DevOps.'
+    )
+  })
 })

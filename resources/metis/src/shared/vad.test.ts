@@ -137,6 +137,15 @@ describe('makeVad — voice-activity endpointing', () => {
     for (let i = 0; i < frames(1.0); i++) emitted ||= vad.step(SILENCE, FRAME)
     expect(emitted).toBe(false)
   })
+
+  it('tracks hasSpeech() and clears rejected sub-threshold transients after trailing silence', () => {
+    const vad = makeVad()
+    expect(vad.hasSpeech()).toBe(false)
+    for (let i = 0; i < frames(0.15); i++) vad.step(SPEECH, FRAME)
+    expect(vad.hasSpeech()).toBe(true)
+    for (let i = 0; i < frames(0.7); i++) expect(vad.step(SILENCE, FRAME)).toBe(false)
+    expect(vad.hasSpeech()).toBe(false)
+  })
 })
 
 /** Build a zero-mean buffer from per-segment RMS levels: samples alternate ±rms (exact RMS, exact mean 0),

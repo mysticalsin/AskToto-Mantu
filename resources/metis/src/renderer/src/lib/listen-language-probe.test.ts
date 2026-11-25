@@ -57,3 +57,26 @@ describe('shouldProbeLanguageWindow — an open switch run is confirmed on the v
     expect([1, 2, 3, 4, 5].map((i) => shouldProbeLanguageWindow(i, false))).toEqual([true, true, true, true, true])
   })
 })
+
+describe('advanceLanguageProbe — strong mid-conversation switch lands in one window', () => {
+  it('re-pins immediately when a mid-meeting probe is strongly confident in a new language', () => {
+    const next = advanceLanguageProbe({
+      detected: 'French',
+      pinnedLang: 'English',
+      switchRun: null,
+      strong: true
+    })
+    expect(next).toEqual({ pinnedLang: 'French', switchRun: null, shouldPin: true })
+  })
+
+  it('still requires SWITCH_AFTER confirmations for the first pin even when strong is true', () => {
+    const first = advanceLanguageProbe({
+      detected: 'French',
+      pinnedLang: null,
+      switchRun: null,
+      strong: true
+    })
+    expect(first.shouldPin).toBe(false)
+    expect(first.pinnedLang).toBeNull()
+  })
+})

@@ -577,4 +577,45 @@ describe('Whisper worker holds the opening window until the language probe lands
     await worker.onmessage?.(audio())
     expect(asrFn.mock.calls.at(-1)?.[1].language).toBe('spanish')
   })
+
+  it('passes vocabulary via decoder_input_ids on pinned decodes and strips echoed prompt prefix', async () => {
+    const worker: Worker = { navigator: {}, postMessage: vi.fn(), onmessage: undefined }
+    vi.stubGlobal('self', worker)
+    const asrFn = Object.assign(
+      vi.fn().mockResolvedValue({ text: 'Métis, Mantu Bonjour Mantu.' }),
+      {
+        tokenizer: {
+          model: { tokens_to_ids: new Map([['<|startofprev|>', 50361]]) },
+          encode: () => [201, 202]
+        },
+        model: {
+          generation_config: {
+            decoder_start_token_id: 50258,
+            no_timestamps_token_id: 50363,
+            is_multilingual: true,
+            lang_to_id: { '<|fr|>': 50265 },
+            task_to_id: { transcribe: 50359 }
+          }
+        }
+      }
+    )
+    transformers.pipeline.mockResolvedValueOnce(asrFn)
+    await import('./whisper.worker')
+    await worker.onmessage?.({
+      data: { type: 'init', quality: 'fast', bundled: false, language: 'French', vocabulary: ['Métis', 'Mantu'] }
+    } as MessageEvent)
+    await worker.onmessage?.({
+      data: { type: 'audio', audio: new Float32Array(160).fill(0.1), speaker: 'them' }
+    } as MessageEvent)
+    expect(asrFn.mock.calls[0][1]).toEqual({
+      return_timestamps: false,
+      decoder_input_ids: [50361, 201, 202, 50258, 50265, 50359, 50363]
+    })
+    expect(worker.postMessage).toHaveBeenCalledWith({
+      type: 'text',
+      text: 'Bonjour Mantu.',
+      speaker: 'them',
+      partial: false
+    })
+  })
 })

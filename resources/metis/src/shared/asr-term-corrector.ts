@@ -16,12 +16,14 @@
 export const BUILTIN_TERMS: readonly string[] = ['Métis', 'Mantu', 'Azure DevOps', 'LATAM']
 
 const MIN_TERM_LETTERS = 4
-const MAX_WINDOW_TOKENS = 3
-const PHONETIC_PAIRS: Record<string, string> = { d: 't', b: 'p', v: 'f', g: 'k', z: 's' }
+const MAX_WINDOW_TOKENS = 4
+const PHONETIC_PAIRS: Record<string, string> = { d: 't', b: 'p', v: 'f', g: 'k', z: 's', y: 'i', q: 'k', c: 'k' }
 
 interface CompiledTerm {
   canonical: string
   key: string
+  folded: string
+  hasAccent: boolean
   tokenCount: number
   maxDistance: number
   needsCapital: boolean
@@ -34,14 +36,30 @@ export interface TermCorrector {
 function foldLetters(s: string): string {
   return s
     .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '')
+    .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]/gu, '')
 }
 
+function stripDiacritics(s: string): string {
+  return s.normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+}
+
+function hasDiacritic(s: string): boolean {
+  return s.normalize('NFD') !== s.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+}
+
 function phonetic(folded: string): string {
+  const vowelNorm = folded.replace(/ou/g, 'o').replace(/x/g, 'ks')
   let out = ''
-  for (const ch of folded) out += PHONETIC_PAIRS[ch] ?? ch
+  let prev = ''
+  for (const ch of vowelNorm) {
+    const mapped = PHONETIC_PAIRS[ch] ?? ch
+    if (mapped !== prev) {
+      out += mapped
+      prev = mapped
+    }
+  }
   return out
 }
 
@@ -65,18 +83,29 @@ function editDistance(a: string, b: string, limit: number): number {
 }
 
 export function compileTermCorrector(extraTerms: readonly string[] = []): TermCorrector {
-  const seen = new Set<string>()
+  const indexByKey = new Map<string, number>()
   const terms: CompiledTerm[] = []
   for (const raw of [...BUILTIN_TERMS, ...extraTerms]) {
     const canonical = raw.trim()
-    const key = phonetic(foldLetters(canonical))
-    if (key.length < MIN_TERM_LETTERS || seen.has(key)) continue
-    seen.add(key)
+    const folded = foldLetters(canonical)
+    const key = phonetic(folded)
+    if (key.length < MIN_TERM_LETTERS) continue
     const tokenCount = canonical.split(/[\s-]+/).filter(Boolean).length
     if (tokenCount > MAX_WINDOW_TOKENS) continue
+    const accent = hasDiacritic(canonical)
+    const existingIdx = indexByKey.get(key)
+    if (existingIdx !== undefined) {
+      if (accent && !terms[existingIdx].hasAccent) {
+        terms[existingIdx] = { ...terms[existingIdx], canonical, hasAccent: true }
+      }
+      continue
+    }
+    indexByKey.set(key, terms.length)
     terms.push({
       canonical,
       key,
+      folded,
+      hasAccent: accent,
       tokenCount,
       maxDistance: key.length < 5 ? 0 : allowedDistance(key.length),
       needsCapital: /\p{Lu}/u.test(canonical)
@@ -123,21 +152,40 @@ export function applyTermCorrector(corrector: TermCorrector, text: string): stri
     if (tokens[i].start < cursor) continue
     let best: { j: number; to: string | null; distance: number } | null = null
     for (const term of corrector.terms) {
-      for (let size = Math.max(1, term.tokenCount - 1); size <= term.tokenCount + 1 && i + size <= tokens.length; size += 1) {
+      const maxSize = Math.min(MAX_WINDOW_TOKENS, term.tokenCount + (term.key.length >= 9 ? 2 : 1))
+      for (let size = Math.max(1, term.tokenCount - 1); size <= maxSize && i + size <= tokens.length; size += 1) {
         const j = i + size - 1
         if (!adjacent(text, tokens, i, j)) continue
         const window = tokens.slice(i, j + 1)
         const slice = text.slice(window[0].start, window[window.length - 1].end)
-        const key = phonetic(foldLetters(slice))
+        const sliceFolded = foldLetters(slice)
+        const key = phonetic(sliceFolded)
         const distance = editDistance(key, term.key, term.maxDistance)
         if (distance > term.maxDistance) continue
+        // Never swallow a stray leading or trailing word (such as "a", "o", "Our") when the inner span
+        // already matches the term at equal or better edit distance.
+        if (size > 1) {
+          const innerRight = phonetic(foldLetters(text.slice(window[1].start, window[size - 1].end)))
+          if (editDistance(innerRight, term.key, distance) <= distance) continue
+          const innerLeft = phonetic(foldLetters(text.slice(window[0].start, window[size - 2].end)))
+          if (editDistance(innerLeft, term.key, distance) <= distance) continue
+        }
         if (distance > 0) {
-          if (!term.needsCapital || !capitalOk(window)) continue
+          const relaxedMultiWord =
+            window.length >= 2 &&
+            distance === 1 &&
+            term.key.length >= 9 &&
+            window.some((t) => /^\p{Lu}/u.test(t.text))
+          if (!term.needsCapital || (!capitalOk(window) && !relaxedMultiWord)) continue
           if (term.key.length < 6 && size > 1) continue
         }
+        // Never strip an accent already present in the transcript when the term itself has none, unless
+        // canonical casing differs (for example "Látam" still normalises to all-caps "LATAM").
+        const preserveAccent =
+          distance === 0 && !term.hasAccent && hasDiacritic(slice) && stripDiacritics(slice) === term.canonical
         // An already-correct span still claims its tokens, so a longer fuzzy window cannot swallow its neighbours.
         if (!best || distance < best.distance || (distance === best.distance && j > best.j)) {
-          best = { j, to: slice === term.canonical ? null : term.canonical, distance }
+          best = { j, to: slice === term.canonical || preserveAccent ? null : term.canonical, distance }
         }
       }
     }

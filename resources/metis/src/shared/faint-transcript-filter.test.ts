@@ -27,4 +27,16 @@ describe('isFaintAudioHallucination', () => {
     expect(isFaintAudioHallucination('Metis, Parakeet, Azure.', normal, vocabulary)).toBe(false)
     expect(isFaintAudioHallucination('Metis runs on Azure', faint, vocabulary)).toBe(false)
   })
+
+  it.each([
+    'Merci beaucoup.',
+    'Sous-titres réalisés par la communauté',
+    'Obrigado por assistir!',
+    'Legendas pela comunidade Amara.org',
+    'Gracias por ver el video.',
+    'Subtítulos realizados por la comunidad'
+  ])('drops multilingual stock hallucination %j only on faint audio', (text) => {
+    expect(isFaintAudioHallucination(text, faint)).toBe(true)
+    expect(isFaintAudioHallucination(text, normal)).toBe(false)
+  })
 })

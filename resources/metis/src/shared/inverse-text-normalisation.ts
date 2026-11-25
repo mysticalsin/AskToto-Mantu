@@ -177,6 +177,16 @@ function rewriteEnglishRelative(text: string): string {
   })
 }
 
+/** English compact 3-4 digit clock times after a preposition ("at 1030" -> "at 10:30", never years like 1930/2030). */
+function rewriteEnglishCompactDigits(text: string): string {
+  const preps = LOCALES.English.prepositions
+  const re = new RegExp(`${BEFORE}(?<p>${preps})(?<gap>\\s+)(?<h>1[0-2]|[1-9])(?<m>15|30|45)${AFTER}`, 'giu')
+  return text.replace(re, (...args: unknown[]) => {
+    const g = args[args.length - 1] as { p: string; gap: string; h: string; m: string }
+    return `${g.p}${g.gap}${g.h}:${g.m}`
+  })
+}
+
 function rewriteDigitTimes(text: string, loc: Locale): string {
   return text.replace(loc.digitTime, (whole, h: string, m: string) => (Number(h) > 23 ? whole : loc.digitOut(String(Number(h)), m)))
 }
@@ -193,7 +203,10 @@ export function formatSpokenNumbers(text: string, language?: string | null): str
   if (!lang) return text
   const loc = LOCALES[lang]
   let out = rewriteDigitTimes(text, loc)
-  if (lang === 'English') out = rewriteEnglishRelative(out)
+  if (lang === 'English') {
+    out = rewriteEnglishCompactDigits(out)
+    out = rewriteEnglishRelative(out)
+  }
   out = rewriteClock(out, lang)
   return out.replace(loc.percent, (_whole, n: string) => loc.percentOut(n))
 }

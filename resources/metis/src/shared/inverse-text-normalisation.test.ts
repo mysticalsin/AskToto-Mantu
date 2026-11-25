@@ -10,6 +10,7 @@ describe('inverse text normalisation: English', () => {
     ['See you at half past ten', 'See you at 10:30'],
     ['Before quarter past nine', 'Before 9:15'],
     ['The window is 10h30 to 12h', 'The window is 10:30 to 12h'],
+    ['Marie will present on March 12 at 1030.', 'Marie will present on March 12 at 10:30.'],
     ['That is 50 percent of it', 'That is 50% of it'],
     ['Growth was 3.5 percent', 'Growth was 3.5%']
   ])('%s', (input, expected) => {
