@@ -388,8 +388,8 @@ describe('restored disclosures (review fixes)', () => {
     expect(privacy).toContain('Separate from the eye button on the bar, which only hides Métis in a screen share.')
   })
 
-  it('Conversation memory says Off is the default and meeting context is always kept', () => {
-    expect(privacy).toContain('Off by default.')
+  it('Conversation memory says On is the default and meeting context is always kept', () => {
+    expect(privacy).toContain('On by default.')
     expect(privacy).toContain('During a live meeting, the meeting context is always kept.')
   })
 

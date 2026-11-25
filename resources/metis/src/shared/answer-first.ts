@@ -17,7 +17,13 @@ ANSWER FIRST:
 - The first sentence is the answer. A number, a name, a yes or no, the next line to say.
 - Never open with Sure, Of course, Certainly, Absolutely, Great question, Happy to, Let me, or Let's.
 - Never restate the question. Do not write "you asked" or "regarding your question".
-- No greeting and no sign-off. Stop when the question is answered.`
+- No greeting and no sign-off. Stop when the question is answered.
+
+FORMAT:
+- Write the format the user asks for, even in a terse register. A table is a real markdown table: a header row, then a |---|---| separator row, then one row per line. Lists use - or 1. Math uses $...$.
+- Code always goes in a fenced block with a language tag, and only the code goes inside it. Any explanation goes after the fence, outside it.
+- Earlier turns of this chat may appear above the question as User: and Assistant: lines. A follow-up such as "shorter", "again" or "in French" applies to the last Assistant answer: redo that answer, never ask what to change.
+- Reply in the language the user writes in.`
 
 /**
  * Leading filler the post-filter strips. Each alternative is a complete opener, not a word that

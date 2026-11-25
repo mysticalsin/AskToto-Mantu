@@ -45,7 +45,7 @@ import { DustSetup } from './DustSetup'
 import { PROFILE_CREDENTIAL_STORE, apiKeyStorageNote, isProfileUnlockError } from './credential-store'
 import { prettyModel, providerLimitLabel } from './ai-section-labels'
 import { limitRowFor, ProviderLimitLine } from './ProviderLimitLine'
-import { pickReadyProvider } from './provider-readiness'
+import { effectiveProviderPriority, pickReadyProvider } from './provider-readiness'
 import { AskSourceNote } from './AskSourceNote'
 
 // Providers excluded from generic provider tiles because they have dedicated setup cards.
@@ -966,14 +966,14 @@ export function AiSection({
         </div>
         <span className="mt-1.5 block text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
           {settings.thinkingMode === 'auto'
-            ? // routeTier (shared/routing.ts) actually escalates in 3 steps — base → think ("heavy") → deep
-              // ("hard"). Dust collapses think/deep into the same Thinking agent (see prettyModel), so its
-              // caption only needs two clauses; raw providers have a real, distinct middle tier to name.
+            ? // routeTier (shared/routing.ts) escalates in 2 steps in Auto: base, then think for a genuinely hard
+              // ask. Deep is only for Deep thinking (the 'always' mode below). Auto never reaches the deep tier.
+              // Short requests such as a two-line email or a small function stay on the fast model.
               provider === 'dust'
-              ? `Auto: simple questions use ${prettyModel(guardedBaseModelName, provider, 'base')}; anything harder goes to ${prettyModel(guardedDeepModelName, provider, 'deep')}.`
-              : `Auto: simple questions use ${prettyModel(guardedBaseModelName, provider, 'base')}; heavier ones use ${prettyModel(guardedThinkModelName, provider, 'think')}; coding, engineering & the hardest go to ${prettyModel(guardedDeepModelName, provider, 'deep')}.`
+              ? `Auto: quick questions use ${prettyModel(guardedBaseModelName, provider, 'base')}; hard ones use ${prettyModel(guardedThinkModelName, provider, 'think')}.`
+              : `Auto: quick questions use ${prettyModel(guardedBaseModelName, provider, 'base')}; hard ones (analysis, long input, debugging) use ${prettyModel(guardedThinkModelName, provider, 'think')}.`
             : settings.thinkingMode === 'always'
-              ? `Every answer uses ${prettyModel(guardedThinkModelName, provider, 'think')} (deep mode).`
+              ? `Every answer uses ${prettyModel(guardedDeepModelName, provider, 'deep')} (deep mode).`
               : `Every answer uses ${prettyModel(guardedBaseModelName, provider, 'base')} (fastest & cheapest).`}
         </span>
       </Section>
@@ -1622,7 +1622,7 @@ function CliIntegration({
             <div className="flex flex-col gap-0.5 pr-2">
               <span className="text-[12px] font-medium text-[color:var(--cl-foreground)]">Priority</span>
               <span className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                {settings.providerPriority === 'cli'
+                {effectiveProviderPriority(settings) === 'cli'
                   ? 'Use a connected CLI first (your subscription), fall back to your API key.'
                   : 'Use your chosen API provider first, fall back to a CLI.'}
               </span>
@@ -1637,11 +1637,11 @@ function CliIntegration({
                   key={opt}
                   type="button"
                   role="radio"
-                  aria-checked={settings.providerPriority === opt}
+                  aria-checked={effectiveProviderPriority(settings) === opt}
                   onClick={() => patch({ providerPriority: opt })}
                   className={[
                     'no-drag cl-focus rounded-[6px] px-3 py-1 text-[12px] font-medium transition-colors',
-                    settings.providerPriority === opt
+                    effectiveProviderPriority(settings) === opt
                       ? 'bg-[var(--cl-primary)] text-white'
                       : 'text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]'
                   ].join(' ')}

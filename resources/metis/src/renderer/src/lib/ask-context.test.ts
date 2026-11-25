@@ -148,9 +148,9 @@ describe('fixed screen actions stay on the base tier (what the ask:start payload
     expect(tierOf(prompt, true)).toBe('base')
   })
 
-  it('without the fixed action the same instruction text would raise the tier (the guard is what holds it)', () => {
-    expect(tierOf(prompts.explain, false)).not.toBe('base')
-    expect(tierOf(prompts.summarize, false)).not.toBe('base')
+  it('the instruction scaffold alone does not raise the tier either: routing judges the question, not the boilerplate', () => {
+    expect(tierOf(prompts.explain, false)).toBe('base')
+    expect(tierOf(prompts.summarize, false)).toBe('base')
   })
 
   it('keeps every other option of the action untouched', () => {
