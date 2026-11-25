@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { allowsAutomaticAsrSetup, LEAN_BACKUP_NOTE, leanCloudRow, leanSpeechRow } from './product-speech-onboarding'
+import { readFileSync } from 'node:fs'
+import {
+  allowsAutomaticAsrSetup,
+  LEAN_BACKUP_NOTE,
+  leanCloudRow,
+  leanSpeechRow,
+  setupSpeechNote
+} from './product-speech-onboarding'
 
 describe('product package onboarding speech setup', () => {
   it('keeps automatic ASR ensure in the legacy full flow only', () => {
@@ -65,5 +72,26 @@ describe('the lean setup row follows the on-device model, since Parakeet is the 
     const row = leanSpeechRow({ brokerSpeech: { transport: 'broker-v1' } }, null, false, 'offered', backup('downloading'))
     expect(row.label).toBe('Cloud speech')
     expect(row.detail).toBe(`Checking the approved cloud speech route… ${LEAN_BACKUP_NOTE}`)
+  })
+})
+
+describe('setup speech note while the model downloads', () => {
+  const backup = (state: 'downloading' | 'waiting' | 'ready', done: number) =>
+    ({ state, bytesDone: done, bytesTotal: 100, nextAttemptAt: null }) as const
+  it('says the percent and that Continue is open, with no em dash', () => {
+    const note = setupSpeechNote('lean', backup('downloading', 91), false)
+    expect(note).toBe('On-device speech is downloading, 91%. You can continue; Listen starts when it is ready.')
+    expect(note).not.toMatch(/[\u2014\u2013]/)
+    expect(setupSpeechNote('lean', backup('waiting', 0), false)).toMatch(/downloading, 0%/)
+  })
+  it('stays quiet once ready, and keeps the full-package note', () => {
+    expect(setupSpeechNote('lean', backup('ready', 100), false)).toBeNull()
+    expect(setupSpeechNote('legacy', undefined, true)).toMatch(/still finishing/)
+    expect(setupSpeechNote('legacy', undefined, false)).toBeNull()
+  })
+  it('the setup Continue is never disabled and the note shows before the scan settles', () => {
+    const src = readFileSync(new URL('../components/OnboardingExperience.tsx', import.meta.url), 'utf8')
+    expect(src).toMatch(/setupSpeechNote\(/)
+    expect(src).not.toMatch(/\{speechNote && scanDone/)
   })
 })

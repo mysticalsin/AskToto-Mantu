@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useReducer, useState } from 'react'
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import {
+  COACH_FIRST_OPEN_MS,
   COACH_HOVER_GRACE_MS,
+  coachRevealTrigger,
   coachEdgeWantsOpen,
   initialCoachHover,
   isCoachEdgeLive,
@@ -20,9 +22,27 @@ export function CoachEdge(): JSX.Element | null {
   const [view, setView] = useState<CoachEdgeView | null>(null)
   const [hover, dispatch] = useReducer(reduceCoachHover, initialCoachHover())
 
-  useEffect(() => window.toto.coachEdge.onView((next) => setView(isCoachEdgeLive(next) ? next : null)), [])
+  const [reveal, setReveal] = useState(false)
+  const lastView = useRef<CoachEdgeView | null>(null)
 
-  const open = coachEdgeWantsOpen(view, hover.open)
+  useEffect(
+    () =>
+      window.toto.coachEdge.onView((payload) => {
+        const next = isCoachEdgeLive(payload) ? payload : null
+        if (coachRevealTrigger(lastView.current, next)) setReveal(true)
+        lastView.current = next
+        setView(next)
+      }),
+    []
+  )
+  // First open after Accept shows the waiting line for a few seconds, then collapses to the tab.
+  useEffect(() => {
+    if (!reveal) return
+    const timer = window.setTimeout(() => setReveal(false), COACH_FIRST_OPEN_MS)
+    return () => window.clearTimeout(timer)
+  }, [reveal])
+
+  const open = coachEdgeWantsOpen(view, hover.open, reveal)
   useEffect(() => void (open ? window.toto.coachEdge.open() : window.toto.coachEdge.shut()), [open])
   useEffect(() => {
     if (!hover.grace) return

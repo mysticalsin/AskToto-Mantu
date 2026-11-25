@@ -57,3 +57,19 @@ export function leanSpeechRow(
     ...(pending && backup.bytesTotal > 0 ? { progress: backup.bytesDone / backup.bytesTotal } : {})
   }
 }
+
+/** The one note under "Your setup" about speech. A lean download is never a reason to wait: Continue stays open and
+ *  Listen itself waits for the model. A full package keeps its own "still finishing" note. */
+export function setupSpeechNote(
+  mode: OnboardingPackageMode,
+  backup: SpeechBackupSnapshot | undefined,
+  legacyStillFinishing: boolean
+): string | null {
+  if (mode === 'lean' && backup && (backup.state === 'downloading' || backup.state === 'waiting')) {
+    const percent = backup.bytesTotal > 0 ? Math.floor((100 * backup.bytesDone) / backup.bytesTotal) : 0
+    return `On-device speech is downloading, ${percent}%. You can continue; Listen starts when it is ready.`
+  }
+  return legacyStillFinishing
+    ? 'Transcription files are still finishing in the background. You can Continue now and finish them in Settings.'
+    : null
+}

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { canMarkOnboardingDone } from './onboarding-flow'
+import { canContinueFromPersonalize, canMarkOnboardingDone } from './onboarding-flow'
 
 describe('typing your name at setup is mandatory', () => {
   it('boundary: blank, whitespace, and digit-only names cannot finish setup', () => {
@@ -22,5 +22,15 @@ describe('typing your name at setup is mandatory', () => {
     const experience = readFileSync(new URL('../components/OnboardingExperience.tsx', import.meta.url), 'utf8')
     expect(experience).toMatch(/OnboardingOperatorName/)
     expect(experience).toMatch(/canMarkOnboardingDone\(\{ scene, asrReady, consent, operatorName \}\)/)
+  })
+
+  it('the persona step Continue needs a typed name whether or not the consent box is ticked', () => {
+    expect(canContinueFromPersonalize({ consent: true, operatorName: '' })).toBe(false)
+    expect(canContinueFromPersonalize({ consent: true, operatorName: '   ' })).toBe(false)
+    expect(canContinueFromPersonalize({ consent: true, operatorName: '42' })).toBe(false)
+    expect(canContinueFromPersonalize({ consent: false, operatorName: 'Ada' })).toBe(false)
+    expect(canContinueFromPersonalize({ consent: true, operatorName: 'Ada' })).toBe(true)
+    const experience = readFileSync(new URL('../components/OnboardingExperience.tsx', import.meta.url), 'utf8')
+    expect(experience).toMatch(/disabled=\{!canContinueFromPersonalize\(\{ consent, operatorName \}\)\}/)
   })
 })

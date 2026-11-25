@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Check, ExternalLink, RefreshCw, RotateCcw } from 'lucide-react'
 import type { AsrAssetsStatus } from '@shared/ipc'
+import type { SpeechBackupSnapshot } from '@shared/speech-pack'
 import {
   bundleFailureUserMessage,
   isRepairRequiredBundleMessage,
@@ -30,7 +31,19 @@ export const CORE_ASR_STATUS_TIMEOUT_MS = 5_000
  * This derives the only honest recovery action for the immutable packaged payload versus a retryable
  * development/download failure.
  */
-export function coreAsrAssetsView(status: AsrAssetsStatus | null | undefined): CoreAsrAssetsView {
+export function coreAsrAssetsView(
+  status: AsrAssetsStatus | null | undefined,
+  backup?: SpeechBackupSnapshot
+): CoreAsrAssetsView {
+  // One source of truth: on a lean package the on-device backup decides, so this row never says the backup is missing
+  // while the backup row below says it is ready or still downloading.
+  if (status?.reason === 'lean-pack-not-installed' && backup) {
+    if (backup.state === 'ready') return { state: 'ready', detail: 'Transcription files ready.' }
+    if (backup.state === 'waiting' || backup.state === 'downloading' || backup.state === 'verifying') {
+      const progress = backup.bytesTotal > 0 ? backup.bytesDone / backup.bytesTotal : 0
+      return { state: 'downloading', detail: 'Getting transcription files…', progress }
+    }
+  }
   if (!status) return { state: 'checking', detail: 'Checking transcription files…' }
   if (status.ready || status.status === 'ready') return { state: 'ready', detail: 'Transcription files ready.' }
 
@@ -90,7 +103,10 @@ export async function retryCoreAsrAssets(ensure: () => Promise<AsrAssetsStatus>)
  * Settings-side recovery route for the required transcription assets. The onboarding view can safely
  * finish while these are deferred only because this route remains available afterwards.
  */
-export function CoreAsrAssetsRow({ initialStatus }: { initialStatus?: AsrAssetsStatus | null } = {}): JSX.Element {
+export function CoreAsrAssetsRow({
+  initialStatus,
+  backup
+}: { initialStatus?: AsrAssetsStatus | null; backup?: SpeechBackupSnapshot } = {}): JSX.Element {
   const [status, setStatus] = useState<AsrAssetsStatus | null>(initialStatus ?? null)
   const [retrying, setRetrying] = useState(false)
   const live = useRef(true)
@@ -137,7 +153,7 @@ export function CoreAsrAssetsRow({ initialStatus }: { initialStatus?: AsrAssetsS
       })
   }
 
-  const view = coreAsrAssetsView(status)
+  const view = coreAsrAssetsView(status, backup)
   const percent = Math.round(Math.max(0, Math.min(1, view.progress ?? 0)) * 100)
 
   return (

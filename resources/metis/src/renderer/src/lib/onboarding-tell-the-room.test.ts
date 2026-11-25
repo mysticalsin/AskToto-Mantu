@@ -42,7 +42,7 @@ describe('tell the room — designed consent on personalize', () => {
     expect(block.indexOf('Continue')).toBeGreaterThan(block.indexOf('TellTheRoomCard'))
     expect(experience.match(/function TellTheRoomCard/g)?.length).toBe(1)
     expect(experience.match(/type="checkbox"/g)?.length).toBe(1)
-    expect(block).toMatch(/disabled=\{\!consent\}/)
+    expect(block).toMatch(/disabled=\{!canContinueFromPersonalize\(\{ consent, operatorName \}\)\}/)
     expect(block).not.toMatch(/Ready when you are/)
     expect(css).toMatch(/\.onboard-tell-card\s*\{/)
     expect(css).toMatch(/backdrop-filter:\s*blur\(12px\)/)

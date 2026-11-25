@@ -11,7 +11,7 @@ const read = (p: string): string => readFileSync(join(__dirname, p), 'utf8')
 describe('gap 7: Import meetings always ends in a visible state', () => {
   it('says plainly that the file window is open, and that nothing was chosen when it closes empty', () => {
     expect(PICKER_OPEN_NOTICE).toMatch(/file window/i)
-    expect(PICKER_CANCELLED_NOTICE).toMatch(/no recordings/i)
+    expect(PICKER_CANCELLED_NOTICE).toBe('No recordings were chosen.')
     for (const t of [PICKER_OPEN_NOTICE, PICKER_CANCELLED_NOTICE]) expect(t).not.toMatch(/[—–]/)
   })
 

@@ -33,6 +33,11 @@ export function operatorNameIsTyped(name: string | null | undefined): boolean {
   return trimmed.length > 0 && /[\p{L}]/u.test(trimmed)
 }
 
+/** The persona step's Continue: the typed name is mandatory on its own, and the recording-consent box is also required. */
+export function canContinueFromPersonalize(input: { consent: boolean; operatorName?: string | null }): boolean {
+  return input.consent && operatorNameIsTyped(input.operatorName)
+}
+
 /** Ready Get started is the only path that may persist onboardingDone, and only after a typed name. */
 export function canMarkOnboardingDone(input: {
   scene: OnboardingScene | string
