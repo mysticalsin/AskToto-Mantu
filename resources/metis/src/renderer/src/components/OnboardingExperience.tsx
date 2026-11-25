@@ -123,7 +123,7 @@ import {
   firstRunCanFinish,
   micRowStatus,
   setupContinueLabel,
-  setupRowLoadingPercent,
+  setupRowLoadingPercent, settleAiRowStatus,
   setupRowsForSpeechPackPolicy,
   summarizeSetupRows,
   type SetupRow,
@@ -905,7 +905,7 @@ export function OnboardingExperience({
       // already a settled fact by the time this scene mounts (main seeds the embedded Cloudflare
       // credential, if any, before the first window even shows), so one staged resolution is enough.
       await delay(350)
-      const ai = aiRowStatus(settings)
+      const ai = await settleAiRowStatus(() => settingsRef.current, aiRowStatus)
       set('ai', ai.state, ai.detail)
     })()
     return () => {

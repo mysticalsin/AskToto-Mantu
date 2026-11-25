@@ -80,7 +80,7 @@ export const LIVE_COACH_COPY = {
     notConnected: 'Not connected yet',
     noReadTool: 'Connected, but it has no read-only search the coach can use',
     actionOnly: 'The coach may suggest adding a task here. You confirm each one.',
-    none: 'No connections yet. Add one in Brain, then switch it on here.',
+    none: 'No other connections yet. Connect one in Settings, Connections, then switch it on here.',
     loading: 'Loading connections.'
   },
   buttons: { done: 'Used it', notUseful: 'Skip' },
@@ -97,7 +97,14 @@ export const LIVE_COACH_COPY = {
     resume: 'Resume'
   },
   /** Placeholder wording until the owner approves the legal text. The two buttons are deliberately equal. */
-  consent: { text: 'Use the live coach for this meeting?', accept: 'Accept', refuse: 'Refuse' },
+  consent: {
+    text: 'Use the live coach for this meeting?',
+    settingsText: 'Turn on the live coach? It listens to your calls and shows short private cues.',
+    accept: 'Accept',
+    refuse: 'Refuse'
+  },
+  /** The right-edge window while no call is live: never an empty panel. */
+  edgeWaiting: 'Waiting for a call. Cues appear here when you start listening.',
   /** The short name of each state's icon, for people who cannot see it. The words beside the icon say the rest. */
   statusIcon: {
     on: 'Listening',
@@ -117,6 +124,8 @@ export const LIVE_COACH_COPY = {
     title: 'Live coach',
     description:
       'Off until you turn it on, and every call still asks first. Short private cues while you record a call, one at a time. Short parts of the transcript go to your company AI to check things off. Nothing is shown to other people on the call.',
+    descriptionOn:
+      'On. Every call still asks first. Short private cues while you record a call, one at a time. Short parts of the transcript go to your company AI to check things off. Nothing is shown to other people on the call.',
     toggle: 'Live coach',
     intensityLabel: 'How often',
     calm: 'Gentle: a tip every 15 to 60 seconds',

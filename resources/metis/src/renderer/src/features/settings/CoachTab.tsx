@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import type { PublicSettings } from '@shared/ipc'
 import { useCoachSourcesList } from '../../lib/live-coach/use-coach-sources-list'
 import { useOrgCoachingOff } from '../../lib/live-coach/use-org-coaching'
@@ -14,9 +15,22 @@ export function CoachTab({
 }): JSX.Element {
   const orgCoachingOff = useOrgCoachingOff()
   const sources = useCoachSourcesList()
+  const [asking, setAsking] = useState(false)
+  // Turning the coach on asks first. Accept saves the switch on; Refuse drops it back to off and saves nothing.
+  const answer = (accepted: boolean): void => {
+    setAsking(false)
+    if (accepted) void patch({ liveCoach: true })
+  }
   return (
     <>
-      <LiveCoachSection settings={settings} patch={(p) => void patch(p)} orgCoachingOff={orgCoachingOff} />
+      <LiveCoachSection
+        settings={settings}
+        patch={(p) => void patch(p)}
+        orgCoachingOff={orgCoachingOff}
+        asking={asking}
+        onAsk={() => setAsking(true)}
+        onAnswer={answer}
+      />
       {/* Every switch here starts off, and the coach reads from none of them until it is on too. */}
       <CoachSourcesSection sources={sources} settings={settings} patch={(p) => void patch(p)} />
     </>

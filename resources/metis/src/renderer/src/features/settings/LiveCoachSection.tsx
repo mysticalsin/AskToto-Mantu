@@ -6,28 +6,53 @@ import { ManagedChip } from '../../ui/ManagedChip'
 import { Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
 
+/** One class string for both buttons: Accept and Refuse are the same size and style, and neither is the primary one. */
+const GATE_BUTTON =
+  'no-drag cl-focus inline-flex min-w-24 items-center justify-center rounded-full border border-[color:var(--cl-border)] px-4 py-1.5 text-[13px] font-medium text-[color:var(--cl-foreground)] hover:bg-[color:var(--cl-muted)]'
+
 export function LiveCoachSection({
   settings,
   patch,
-  orgCoachingOff
+  orgCoachingOff,
+  asking = false,
+  onAsk,
+  onAnswer
 }: {
   settings: PublicSettings
   patch(p: Partial<PublicSettings>): void
   orgCoachingOff: boolean
+  /** Turning the coach on asks first: while true the gate shows, the switch reads on, and nothing runs. */
+  asking?: boolean
+  onAsk?(): void
+  onAnswer?(accepted: boolean): void
 }): JSX.Element {
   const copy = LIVE_COACH_COPY.settings
-  const intensityLocked = orgCoachingOff || !settings.liveCoach || settings.managedKeys.includes('liveCoachIntensity')
+  const gate = LIVE_COACH_COPY.consent
+  const intensityLocked = orgCoachingOff || !settings.liveCoach || asking || settings.managedKeys.includes('liveCoachIntensity')
   return (
-    <Section title={copy.title} desc={copy.description} icon={Radio}>
+    <Section title={copy.title} desc={settings.liveCoach ? copy.descriptionOn : copy.description} icon={Radio}>
       {orgCoachingOff && (
         <p className="px-1 pb-2 text-[12px] text-[color:var(--cl-muted-foreground)]">{LIVE_COACH_COPY.orgOff}</p>
       )}
       <ToggleRow
         label={copy.toggle}
-        on={settings.liveCoach}
-        onChange={(on) => patch({ liveCoach: on })}
+        on={settings.liveCoach || asking}
+        onChange={(on) => (on && onAsk ? onAsk() : patch({ liveCoach: on }))}
         disabled={orgCoachingOff || settings.managedKeys.includes('liveCoach')}
       />
+      {asking && !settings.liveCoach && (
+        <div role="group" aria-label={copy.title} data-coach-consent className="flex flex-col gap-2 px-1 py-2">
+          <p className="m-0 text-[13px] text-[color:var(--cl-foreground)]">{gate.settingsText}</p>
+          <div className="flex gap-2">
+            <button type="button" onClick={() => onAnswer?.(true)} className={GATE_BUTTON}>
+              {gate.accept}
+            </button>
+            <button type="button" onClick={() => onAnswer?.(false)} className={GATE_BUTTON}>
+              {gate.refuse}
+            </button>
+          </div>
+        </div>
+      )}
       <fieldset disabled={intensityLocked} className="m-0 flex flex-col gap-1 border-0 px-1 py-2">
         <legend className="flex items-center gap-2 p-0 text-[13px] text-[color:var(--cl-foreground)]">
           {copy.intensityLabel} <ManagedChip keys={settings.managedKeys} k="liveCoachIntensity" />

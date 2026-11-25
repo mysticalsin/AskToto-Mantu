@@ -4,6 +4,7 @@ import { isWindows } from '../../lib/keys'
 import { FieldHint } from '../../components/ui'
 import { ManagedChip } from '../../ui/ManagedChip'
 import { ctl } from '../../ui/ctl'
+import { ActiveSpeechEngine } from './ActiveSpeechEngine'
 import { WhisperQualityRow } from './AiSection'
 import { CoreAsrAssetsRow } from './CoreAsrAssetsRow'
 import { OptionalComponentsSection, type OptionalComponentsBridge } from './OptionalComponentsSection'
@@ -28,6 +29,7 @@ export function OnDeviceSpeechSettings({
   const speech = useSpeechBackup(bridge)
   return (
     <>
+      <ActiveSpeechEngine engine={settings.asrEngine} />
       <CoreAsrAssetsRow />
       {/* A lean package has no reviewed install: it downloads an on-device backup by itself and reports its real state. */}
       {speech.lean === true ? (
