@@ -14,6 +14,7 @@ import type {
 } from '@shared/ipc'
 import type { ProviderId } from '@shared/providers'
 import { composerAttachments } from './lib/composer-attachments'
+import { signInUntilSessionVisible } from './lib/post-auth-load'
 import { reportCardOutcomeAfterReceipt, reportDisplayReceiptWhenPainted } from './lib/display-receipt'
 import { lexicalDuplicateScore, SuggestionCardController } from './lib/duplicate-review'
 import { buildAskStart } from './lib/ask-start'
@@ -740,7 +741,12 @@ export function useAuth(): {
     }
   }, [refresh])
   const signIn = useCallback(async () => {
-    const r = await window.toto.signIn()
+    const r = await signInUntilSessionVisible({
+      signIn: () => window.toto.signIn(),
+      status: () => window.toto.authStatus(),
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      now: () => Date.now()
+    })
     await refresh()
     return r
   }, [refresh])

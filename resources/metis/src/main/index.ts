@@ -788,6 +788,7 @@ import {
   completeSpeechAuthProfileReset,
   ssoBootstrapAllowed
 } from './auth'
+import { handoffAfterSignIn } from './auth-sign-in-handoff'
 import { calendarToday } from './calendar'
 import { createMeetingAlert } from './calendar/meeting-alert'
 import { createRendererCrashThrottle, pruneCrashLogs } from './crash-log-prune'
@@ -7032,7 +7033,12 @@ function registerIpc(): void {
     assertMainWindow(e)
     const status = await authSignIn()
     if (status.ok && status.configured !== false) setSettings({ microsoftAuth: 'signedIn' })
-    if (status.ok && status.configured) await credentialLifecycle.onSignedIn(enrollmentOnSignedIn) // account-switch check first
+    // The session is already saved. Account-switch cleanup still runs before enrolment, but a
+    // clearer that never settles must not keep the sign-in reply — that is the spinner that stays
+    // up after Microsoft has finished.
+    if (status.ok && status.configured) {
+      await handoffAfterSignIn(() => credentialLifecycle.onSignedIn(enrollmentOnSignedIn))
+    }
     // MQA-236: no prewarmCapture() here anymore — it takes a REAL frame, and signing in is not screen
     // intent. The warm rides hovering the Capture button (Bar.tsx), the moment intent is signalled.
     prewarmCli() // warm the CLI binary cache so the first CLI ask doesn't stall on a login-shell lookup
