@@ -10,17 +10,22 @@
  * There is no skip scene and no Skip control anywhere (owner decision 2026-11-24): Ready is the only finish.
  */
 
-export type OnboardingScene =
-  | 'hero'
-  | 'problem'
-  | 'reveal'
-  | 'coach'
-  | 'setup'
-  | 'personalize'
-  | 'interview'
-  | 'license'
-  | 'appearance'
-  | 'ready'
+/** Every scene, in tour order. The type is derived from this list, so a new scene must be added here,
+ *  and everything keyed off it (the KineticGrid bed) picks the new scene up on its own. */
+export const ONBOARDING_SCENES = [
+  'hero',
+  'problem',
+  'reveal',
+  'coach',
+  'appearance',
+  'setup',
+  'personalize',
+  'interview',
+  'license',
+  'ready'
+] as const
+
+export type OnboardingScene = (typeof ONBOARDING_SCENES)[number]
 
 /** A typed name contains a letter. Blank, whitespace, and digit-only values are not a name. */
 export function operatorNameIsTyped(name: string | null | undefined): boolean {

@@ -29,7 +29,7 @@ Guided act after the demo, before Your setup. See [ONBOARDING-FLOW.md](./ONBOARD
 hero -> problem -> reveal -> appearance -> setup -> personalize -> [license] -> ready
 ```
 
-- `GUIDED_SCENES` is `problem | reveal | appearance | setup | personalize`.
+- `GUIDED_SCENES` is `problem | reveal | coach | appearance | setup | personalize | interview`.
 - `sceneAfterReveal()` → `appearance`.
 - `sceneAfterAppearance()` → `setup`.
 - `sceneAfterSetup()` → `personalize`.
