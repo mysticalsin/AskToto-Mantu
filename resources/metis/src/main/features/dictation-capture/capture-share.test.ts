@@ -12,6 +12,7 @@ interface FakeHost extends DictationCaptureHost {
   state: { busy: boolean }
   arms: number
   disarms: number
+  keeps: number
   escapes: boolean[]
   disposed: number
 }
@@ -27,6 +28,7 @@ function fakeHost(): FakeHost {
     state,
     arms: 0,
     disarms: 0,
+    keeps: 0,
     escapes: [],
     disposed: 0,
     attach: (sink) => void (host.sink = sink),
@@ -40,6 +42,7 @@ function fakeHost(): FakeHost {
     },
     arm: () => void (host.arms += 1),
     disarm: () => void (host.disarms += 1),
+    keepArm: () => void (host.keeps += 1),
     escape: (on) => void host.escapes.push(on),
     armed: () => false,
     busy: () => state.busy,
@@ -231,5 +234,15 @@ describe('shared capture host: one window, two sessions', () => {
     dictation.begin({ turnId: 'd1', maxMs: 1000 })
     voice.escape?.(false)
     expect(host.escapes).toEqual([true])
+  })
+
+  it('only the session that armed the microphone can keep the arm alive', () => {
+    const host = fakeHost()
+    const { dictation, voice } = shareCaptureHost(host)
+    dictation.arm?.()
+    voice.keepArm?.()
+    expect(host.keeps).toBe(0)
+    dictation.keepArm?.()
+    expect(host.keeps).toBe(1)
   })
 })

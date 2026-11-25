@@ -104,7 +104,9 @@ describe('data export records beyond meetings (G82)', () => {
   })
 
   it('an unavailable history is skipped, and a failing one never stops the others', async () => {
-    const unavailable = await collectExtraRecords(sources({ dictationHistory: async () => ({ status: 'unavailable', entries: [] }) }))
+    const unavailable = await collectExtraRecords(
+      sources({ dictationHistory: async () => ({ status: 'unavailable', entries: [] }) })
+    )
     expect(unavailable).toEqual([])
     const failing = await collectExtraRecords(
       sources({

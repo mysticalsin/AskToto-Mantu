@@ -140,4 +140,23 @@ describe('recognizer warm-up from the key', () => {
     expect(() => t.host.arm?.()).not.toThrow()
     expect(t.sent).toEqual([{ type: 'arm' }])
   })
+
+  it('keepArm renews the expiry and tells the HUD, so a press that is still pending is not dropped at two seconds', () => {
+    const t = setup()
+    t.host.arm?.()
+    vi.advanceTimersByTime(1_500)
+    t.host.keepArm?.()
+    vi.advanceTimersByTime(1_500)
+    expect(t.host.armed?.()).toBe(true)
+    expect(t.sent.filter((c) => c.type === 'arm')).toHaveLength(2)
+    vi.advanceTimersByTime(1_000)
+    expect(t.host.armed?.()).toBe(false)
+    expect(t.sent.at(-1)).toEqual({ type: 'disarm' })
+  })
+
+  it('keepArm with nothing armed does nothing', () => {
+    const t = setup()
+    t.host.keepArm?.()
+    expect(t.sent).toEqual([])
+  })
 })

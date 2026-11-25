@@ -95,7 +95,7 @@ describe('dictation history (opt-in, encrypted, last 50)', () => {
     expect((await history.list()).entries[0].text).toBe('hello world')
   })
 
-  it('is sealed at rest and a sealed file of one partition is not another partition\'s', async () => {
+  it("is sealed at rest and a sealed file of one partition is not another partition's", async () => {
     const root = makeTempRoot()
     roots.push(root)
     let partition = PARTITION_A

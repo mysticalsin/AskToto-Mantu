@@ -1529,8 +1529,14 @@ voiceActions = createVoiceActionsRuntime({
   onboardingActive: onboardingExclusiveLive,
   availability: commandMicAvailability,
   parakeet: { refreshPresence, ensure: ensureParakeetModel, release: parakeetRelease },
-  speechBusy: () => listeningActive || importJobs?.hasMemoryHeavyWork() === true, revealOwner: createOwnerReveal({ ensureWindow, reveal }),
-  turns: createMainVoiceTurns({ commandControl, authority: inputSessionAuthority, window: () => win, onOutcome: (outcome) => voiceActions?.notifyOutcome(outcome) })
+  speechBusy: () => listeningActive || importJobs?.hasMemoryHeavyWork() === true,
+  revealOwner: createOwnerReveal({ ensureWindow, reveal }),
+  turns: createMainVoiceTurns({
+    commandControl,
+    authority: inputSessionAuthority,
+    window: () => win,
+    onOutcome: (outcome) => voiceActions?.notifyOutcome(outcome)
+  })
 })
 const meetingMicCaptureAuthority = new MeetingMicCaptureAuthority({
   currentState: () => ({

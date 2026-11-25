@@ -110,11 +110,17 @@ function rig(clip: Float32Array, warmOn: boolean) {
         queueMicrotask(() => {
           listener?.({ type: 'opened', turnId: command.turnId, warm: false })
           for (let i = 0; i < frames; i++) {
-            listener?.({ type: 'frame', turnId: command.turnId, sequence: i, samples: clip.slice(i * FRAME, (i + 1) * FRAME) })
+            listener?.({
+              type: 'frame',
+              turnId: command.turnId,
+              sequence: i,
+              samples: clip.slice(i * FRAME, (i + 1) * FRAME)
+            })
           }
         })
       }
-      if (command.type === 'seal') queueMicrotask(() => listener?.({ type: 'sealed', turnId: command.turnId, frameCount: frames }))
+      if (command.type === 'seal')
+        queueMicrotask(() => listener?.({ type: 'sealed', turnId: command.turnId, frameCount: frames }))
     },
     show: () => undefined,
     hide: () => undefined,

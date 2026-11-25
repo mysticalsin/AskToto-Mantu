@@ -35,3 +35,16 @@ export function intakeVoiceAsk(
   if (id) deps.remember(id, ask.text)
   return true
 }
+
+/**
+ * Whether the renderer must hold a spoken question back: onboarding is not finished, or sign-in is required and not
+ * satisfied. An auth status that has not arrived yet counts as not signed in.
+ */
+export function voiceAskBlocked(
+  settings: { onboardingDone?: boolean } | null | undefined,
+  auth: { configured?: boolean; enforced?: boolean; signedIn?: boolean } | null | undefined
+): boolean {
+  if (!settings?.onboardingDone) return true
+  if (!auth) return true
+  return !!(auth.configured || auth.enforced) && !auth.signedIn
+}

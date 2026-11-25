@@ -212,7 +212,8 @@ describe('owner session wiring', () => {
             Object.values(APPLE_CALENDAR_IPC).length +
             Object.values(CUSTOM_MCP_IPC).length +
             Object.values(M365_IPC).length +
-            Object.values({ ...DICTATION_MEMORY_IPC, ...DICTATION_LIBRARY_IPC }).length + 7 +
+            Object.values({ ...DICTATION_MEMORY_IPC, ...DICTATION_LIBRARY_IPC }).length +
+            7 +
             Object.values(ASSISTANT_IPC).length +
             Object.values(ONBOARDING_INTERVIEW_IPC).length +
             ROUTINE_REQUEST_CHANNELS.length +

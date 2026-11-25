@@ -44,6 +44,7 @@ import { QuickActions, type QuickKind } from './components/QuickActions'
 import { ConfirmSheet } from './ui/ConfirmSheet'
 import { answerEnding, useAsk, useAutoResize, useSettings, useAuth, useQuietRelease, type AnswerState } from './state'
 import { useConversationBridge, useVoiceAsk } from './lib/use-conversation-bridge'
+import { voiceAskBlocked } from './lib/voice-ask-intake'
 import { useLimitRecheckOnFocus } from './lib/limit-recheck'
 import { VoiceActionsLayer } from './components/voice/VoiceActionsLayer'
 import { useWindowDrag } from './lib/window-drag'
@@ -549,7 +550,18 @@ export function App(): JSX.Element {
   const lastTurnAtRef = useRef(0)
   const pendingUserRef = useRef<{ id: string; q: string } | null>(null)
   useConversationBridge({ ask, setView, setCollapsed, historyRef, pendingUserRef })
-  useVoiceAsk({ ask, setView, setCollapsed, historyRef, pendingUserRef, gates: () => ({ blocked: !settings?.onboardingDone || (!!(auth.status?.configured || auth.status?.enforced) && !auth.status?.signedIn), providerReady: () => requireProvider(), expand: () => (minimized ? unminimize() : undefined) }) })
+  useVoiceAsk({
+    ask,
+    setView,
+    setCollapsed,
+    historyRef,
+    pendingUserRef,
+    gates: () => ({
+      blocked: voiceAskBlocked(settings, auth.status),
+      providerReady: () => requireProvider(),
+      expand: () => (minimized ? unminimize() : undefined)
+    })
+  })
   const meetingStartRef = useRef(0)
   const modesUsedFor = useModesUsed(mode, meetingStartRef)
   const interventionGate = useInterventionGate({

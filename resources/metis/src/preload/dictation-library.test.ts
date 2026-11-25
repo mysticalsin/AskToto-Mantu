@@ -3,7 +3,9 @@ import { DICTATION_LIBRARY_IPC } from '../shared/dictation-library'
 import { createDictationLibraryPreloadApi } from './dictation-library'
 
 const ID = 'a'.repeat(32)
-const fakeIpc = (replies: Record<string, unknown> = {}) => ({ invoke: vi.fn(async (channel: string) => replies[channel]) })
+const fakeIpc = (replies: Record<string, unknown> = {}) => ({
+  invoke: vi.fn(async (channel: string) => replies[channel])
+})
 
 describe('dictation library preload bridge', () => {
   it('exposes only add word, list history, delete one, delete all', () => {

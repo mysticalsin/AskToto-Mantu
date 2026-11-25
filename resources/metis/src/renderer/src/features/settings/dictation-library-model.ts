@@ -3,10 +3,7 @@
  * list in Settings > Speech > Dictation, kept out of the components so one pure test can read them together. Every
  * sentence says what is wrong and what to do about it, and none uses a dash. Nothing here reads speech or a field.
  */
-import {
-  DICTATION_WORD_MAX_CHARS,
-  type DictationHistoryList
-} from '@shared/dictation-library'
+import { DICTATION_WORD_MAX_CHARS, type DictationHistoryList } from '@shared/dictation-library'
 import { normalizePasteApps } from '@shared/dictation-app-rules'
 
 export const LIBRARY_COPY = {
@@ -69,7 +66,11 @@ export function historyWhen(atMs: number, nowMs: number, locale = 'en-US', timeZ
   if (diff < 60_000) return 'Just now'
   if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} min ago`
   if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} h ago`
-  return new Date(atMs).toLocaleDateString(locale, { month: 'short', day: 'numeric', ...(timeZone ? { timeZone } : {}) })
+  return new Date(atMs).toLocaleDateString(locale, {
+    month: 'short',
+    day: 'numeric',
+    ...(timeZone ? { timeZone } : {})
+  })
 }
 
 /** The paste list from the text box: commas or lines, cleaned the way main cleans it. */

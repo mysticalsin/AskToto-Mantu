@@ -35,7 +35,11 @@ export function normalizePasteApps(raw: unknown): string[] {
 }
 
 /** Lower case, without the Windows adapter's `win:` prefix and without `.exe`, so `WINWORD`, `winword.exe` and `win:WINWORD` agree. */
-const stripExe = (value: string): string => value.toLowerCase().replace(/^win:/, '').replace(/\.exe$/, '')
+const stripExe = (value: string): string =>
+  value
+    .toLowerCase()
+    .replace(/^win:/, '')
+    .replace(/\.exe$/, '')
 
 /** Whether `appId` (a bundle id or a process name) is on the list. */
 export function pasteInsteadForApp(rules: readonly string[], appId: string): boolean {

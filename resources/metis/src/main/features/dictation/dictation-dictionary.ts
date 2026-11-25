@@ -243,7 +243,8 @@ export function createDictationDictionary(deps: DictationDictionaryDeps): Dictat
     async addTerm(input) {
       const preferred = cleanTerm(input?.preferred, limits.maxTermChars)
       const heardRaw = typeof input?.heard === 'string' && input.heard.trim().length > 0 ? input.heard : null
-      const heard = heardRaw === null ? preferred?.toLowerCase() : cleanTerm(heardRaw, limits.maxTermChars)?.toLowerCase()
+      const heard =
+        heardRaw === null ? preferred?.toLowerCase() : cleanTerm(heardRaw, limits.maxTermChars)?.toLowerCase()
       const partition = partitionOf()
       const epoch = ownerEpochOf()
       if (!preferred || !heard || !partition || epoch === null) return { added: false }
@@ -259,7 +260,9 @@ export function createDictationDictionary(deps: DictationDictionaryDeps): Dictat
         if (entries.length > limits.maxEntries) {
           entries = [...entries].sort((a, b) => b.updatedAtMs - a.updatedAtMs).slice(0, limits.maxEntries)
         }
-        return { added: (await save(partition, epoch, { v: 1, partition, entries })) && ownerIsCurrent(partition, epoch) }
+        return {
+          added: (await save(partition, epoch, { v: 1, partition, entries })) && ownerIsCurrent(partition, epoch)
+        }
       })
     },
 

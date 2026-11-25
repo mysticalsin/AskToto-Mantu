@@ -129,7 +129,12 @@ describe('paste instead of type, per app', () => {
     })
 
     it('a "verified" paste answer from the script is still downgraded to unverified', () => {
-      const verifiedPaste = { ...refused, outcome: 'verified', method: 'paste', clipboard: 'restored' } as AxInsertResult
+      const verifiedPaste = {
+        ...refused,
+        outcome: 'verified',
+        method: 'paste',
+        clipboard: 'restored'
+      } as AxInsertResult
       expect(trustWindowsAnswer(verifiedPaste)?.outcome).toBe('unverified')
     })
   })

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { readModuleSource } from '../../../test-helpers/module-source'
-import { intakeVoiceAsk, type VoiceAskIntakeDeps } from './voice-ask-intake'
+import { intakeVoiceAsk, voiceAskBlocked, type VoiceAskIntakeDeps } from './voice-ask-intake'
 
 function deps(over: Partial<VoiceAskIntakeDeps> = {}) {
   const calls: string[] = []
@@ -55,10 +55,28 @@ describe('a spoken question reaching the renderer', () => {
   it('App subscribes to the bridge and routes through the intake, never to a settings write', () => {
     const app = readModuleSource(__dirname, '../App').text
     expect(app).toContain('useVoiceAsk({')
-    expect(app).toMatch(/blocked: !settings\?\.onboardingDone \|\|/)
+    expect(app).toContain('voiceAskBlocked(')
     const hook = readModuleSource(__dirname, './use-conversation-bridge').text
     expect(hook).toMatch(/bridge\.onAsk\(/)
     expect(hook).toContain('intakeVoiceAsk(seen, message')
     expect(readModuleSource(__dirname, './voice-ask-intake').text).toContain("'user-spoken-by-owner'")
+  })
+})
+
+describe('the renderer gate for a spoken question', () => {
+  const signedIn = { configured: true, enforced: true, signedIn: true }
+  it('is open only when onboarding is done and sign-in is satisfied', () => {
+    expect(voiceAskBlocked({ onboardingDone: true }, signedIn)).toBe(false)
+    expect(voiceAskBlocked({ onboardingDone: true }, { configured: false, enforced: false, signedIn: false })).toBe(
+      false
+    )
+    expect(voiceAskBlocked({ onboardingDone: false }, signedIn)).toBe(true)
+    expect(voiceAskBlocked(undefined, signedIn)).toBe(true)
+    expect(voiceAskBlocked({ onboardingDone: true }, { configured: true, enforced: false, signedIn: false })).toBe(true)
+  })
+
+  it('an auth status that has not arrived yet counts as not signed in', () => {
+    expect(voiceAskBlocked({ onboardingDone: true }, null)).toBe(true)
+    expect(voiceAskBlocked({ onboardingDone: true }, undefined)).toBe(true)
   })
 })

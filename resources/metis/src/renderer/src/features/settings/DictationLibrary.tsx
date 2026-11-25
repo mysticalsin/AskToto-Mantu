@@ -163,7 +163,10 @@ export function DictationHistory({
       {history.entries.length > 0 && (
         <ul className="flex max-h-64 flex-col gap-1.5 overflow-y-auto" aria-label={LIBRARY_COPY.historyTitle}>
           {history.entries.map((entry) => (
-            <li key={entry.id} className="flex items-start justify-between gap-2 rounded-md border border-[var(--cl-border)] px-2 py-1.5">
+            <li
+              key={entry.id}
+              className="flex items-start justify-between gap-2 rounded-md border border-[var(--cl-border)] px-2 py-1.5"
+            >
               <div className="min-w-0 flex-1">
                 <div className="line-clamp-3 whitespace-pre-wrap break-words text-[13px]">{entry.text}</div>
                 <div className={HINT}>{historyWhen(entry.atMs, now)}</div>

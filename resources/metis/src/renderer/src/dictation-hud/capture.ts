@@ -75,7 +75,13 @@ export class HudCapture {
    * silent: the turn that follows opens it again and reports its own failure.
    */
   arm(): void {
-    if (this.#turn || this.#opens > 0 || this.#armed) return
+    if (this.#turn || this.#opens > 0) return
+    if (this.#armed) {
+      // Main says the press is still pending: renew the expiry, nothing else (the microphone is already opening or open).
+      if (this.#armTimer) clearTimeout(this.#armTimer)
+      this.#armTimer = setTimeout(() => this.disarm(), HUD_ARM_MS)
+      return
+    }
     this.#armed = true
     const seq = ++this.#armSeq
     this.#clearWarm()

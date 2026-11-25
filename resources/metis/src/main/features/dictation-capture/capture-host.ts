@@ -249,6 +249,16 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
       if (dropArm()) deps.hud.send({ type: 'disarm' })
     },
 
+    keepArm() {
+      if (disposed || armTimer === null) return
+      clearTimeout(armTimer)
+      armTimer = setTimeout(() => {
+        armTimer = null
+        deps.hud.send({ type: 'disarm' })
+      }, HUD_ARM_MS)
+      deps.hud.send({ type: 'arm' })
+    },
+
     armed: () => armTimer !== null,
 
     begin({ turnId, maxMs, warm }) {

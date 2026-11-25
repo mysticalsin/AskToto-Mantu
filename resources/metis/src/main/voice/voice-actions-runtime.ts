@@ -183,6 +183,8 @@ const CLARIFY_DROPPING_STOPS: Partial<Record<InputSessionStopReason, ClarifyDrop
 }
 
 const PRESENCE_RECHECK_MS = 30_000
+/** How often a pending key-down arm is renewed (the arm itself expires after two seconds). */
+const KEEP_ARM_MS = 1_000
 /** The same sentence is not shown twice inside this window (a person pressing the key again and again). */
 const NOTIFY_DEDUPE_MS = 4_000
 
@@ -238,6 +240,12 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
   // One effective setting feeds both the session and the watcher: no second default, no second chord vocabulary.
   let voiceArmed = false
   let escapeHeld = false
+  // While the press is pending the arm is renewed, so it is dropped only when the hold is confirmed or refused.
+  let keepAlive: ReturnType<typeof setInterval> | null = null
+  const stopKeepAlive = (): void => {
+    if (keepAlive) clearInterval(keepAlive)
+    keepAlive = null
+  }
   /** Whether the standalone indicator is currently drawing a voice state (so an idle push hides it, and only then). */
   let hudDrawn = false
   const chord =
@@ -259,11 +267,19 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
       onPending: (phase) => {
         if (!capture) return
         if (phase === 'cancel') {
+          stopKeepAlive()
           if (voiceArmed) capture.disarm?.()
           voiceArmed = false
-        } else if (session.canStart() && !capture.busy() && !dictation.active() && deps.authority.activeLease === null) {
+        } else if (
+          session.canStart() &&
+          !capture.busy() &&
+          !dictation.active() &&
+          deps.authority.activeLease === null
+        ) {
           capture.arm?.()
           voiceArmed = true
+          stopKeepAlive()
+          keepAlive = setInterval(() => capture.keepArm?.(), KEEP_ARM_MS)
         }
       },
       onStatus: () => session.onChordStatus()
@@ -308,6 +324,7 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
       begin: (payload) => {
         quietReplies('voice-hold')
         voiceArmed = false
+        stopKeepAlive()
         // A voice turn never keeps the microphone warm afterwards, whatever dictation chose.
         if (capture) capture.begin({ turnId: payload.turnId, maxMs: payload.maxMs, warm: false })
         else send(VOICE_ACTIONS_IPC.begin, payload)
@@ -324,22 +341,30 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
         if (capture) {
           // A hold refused after the key-down arm (the state left listening without a turn opening) takes the arm back now.
           if (voiceArmed && snapshot.state !== 'listening') {
+            stopKeepAlive()
             capture.disarm?.()
             voiceArmed = false
           }
-          // A turn with the window shown has no indicator to hold Escape for it: hold the key here so it can be ended.
-          const wantEscape = windowShown() && (snapshot.state === 'listening' || snapshot.state === 'thinking')
-          if (wantEscape !== escapeHeld) {
-            capture.escape?.(wantEscape)
-            escapeHeld = wantEscape
-          }
+
           const status = voiceHudStatus(snapshot)
           const wanted = !windowShown() && status.state !== 'idle' && status.state !== 'off'
           if (wanted || hudDrawn) capture.show(wanted ? status : { ...status, state: 'idle', message: null })
           hudDrawn = wanted
           drawn = wanted && capture.canShow()
+          // A turn with the window shown has no indicator to hold Escape for it: hold the key here so it can be ended.
+          // Asserted after the indicator is touched (taking it down releases the key), on every push while it applies, so
+          // a window shown mid-turn keeps it. Released only when the indicator is not the one holding it.
+          const wantEscape = windowShown() && (snapshot.state === 'listening' || snapshot.state === 'thinking')
+          if (wantEscape) {
+            capture.escape?.(true)
+            escapeHeld = true
+          } else if (escapeHeld) {
+            escapeHeld = false
+            if (!wanted) capture.escape?.(false)
+          }
         }
-        if (snapshot.state === 'failed' && snapshot.message !== null && !windowShown() && !drawn) notifyHidden(snapshot.message)
+        if (snapshot.state === 'failed' && snapshot.message !== null && !windowShown() && !drawn)
+          notifyHidden(snapshot.message)
       }
     },
     newTurnId: deps.newTurnId ?? randomUUID,
@@ -421,7 +446,11 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
   }
   capture?.attach(voiceSink)
   const configureCapture = (): void =>
-    capture?.configure({ enabled: effectiveEnabled(), warmMs: 0, cues: resolveDictationSounds(voice()?.dictation, deps.getSettings().uiSounds) })
+    capture?.configure({
+      enabled: effectiveEnabled(),
+      warmMs: 0,
+      cues: resolveDictationSounds(voice()?.dictation, deps.getSettings().uiSounds)
+    })
   let presenceCheckedAt = Number.NEGATIVE_INFINITY
   // A renderer that went away cannot have its recorder open any more.
   const onRendererReset = (): void => {
@@ -495,7 +524,8 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
     },
     notifyOutcome(outcome) {
       const message = voiceOutcomeNotice(outcome)
-      if (message) notifyHidden(message)
+      // A shown window has its own feedback (the pill, the answer view, the card); the notice is for the hidden case.
+      if (message && !windowShown()) notifyHidden(message)
     },
     onRendererReset,
     bindWebContents(contents) {
@@ -524,6 +554,7 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
       return { ok: true }
     },
     dispose() {
+      stopKeepAlive()
       chord.stop()
       session.dispose()
       dictation.dispose()

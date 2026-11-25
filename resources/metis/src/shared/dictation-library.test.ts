@@ -21,7 +21,13 @@ describe('dictation library contract (My words and History)', () => {
   it('validates a word strictly', () => {
     expect(DictionaryAddSchema.safeParse({ preferred: 'Métis' }).success).toBe(true)
     expect(DictionaryAddSchema.safeParse({ preferred: 'Kubernetes', heard: 'cooper nettie' }).success).toBe(true)
-    for (const bad of [{}, { preferred: '' }, { preferred: 'x'.repeat(65) }, { preferred: 'a', extra: 1 }, { preferred: 'a', heard: '' }]) {
+    for (const bad of [
+      {},
+      { preferred: '' },
+      { preferred: 'x'.repeat(65) },
+      { preferred: 'a', extra: 1 },
+      { preferred: 'a', heard: '' }
+    ]) {
       expect(DictionaryAddSchema.safeParse(bad).success).toBe(false)
     }
   })
@@ -32,6 +38,8 @@ describe('dictation library contract (My words and History)', () => {
     const entry = { id: ID, text: 'hello', atMs: 3 }
     expect(DictationHistoryListSchema.safeParse({ status: 'ok', entries: [entry] }).success).toBe(true)
     expect(DictationHistoryListSchema.safeParse({ status: 'ok', entries: Array(51).fill(entry) }).success).toBe(false)
-    expect(DictationHistoryListSchema.safeParse({ status: 'ok', entries: [{ ...entry, extra: 1 }] }).success).toBe(false)
+    expect(DictationHistoryListSchema.safeParse({ status: 'ok', entries: [{ ...entry, extra: 1 }] }).success).toBe(
+      false
+    )
   })
 })
