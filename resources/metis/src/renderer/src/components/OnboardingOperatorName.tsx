@@ -36,10 +36,8 @@ export function OnboardingOperatorName({
 }): JSX.Element {
   const id = useId()
   return (
-    <label htmlFor={id} className="flex w-full max-w-[360px] flex-col items-start gap-1 text-left">
-      <span className="text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
-        Your name
-      </span>
+    <label htmlFor={id} className="flex w-full max-w-[420px] flex-col items-start gap-2 text-left">
+      <span className="text-[16px] font-semibold text-[color:var(--color-ink)]">Your name</span>
       <input
         id={id}
         value={name}
@@ -47,8 +45,11 @@ export function OnboardingOperatorName({
         placeholder="Type your name"
         autoComplete="name"
         required
-        className="no-drag focus-ring w-full rounded-lg border border-[var(--color-hair-soft)] bg-white/[0.03] px-2 py-1 text-[13px] text-[color:var(--color-ink)]"
+        className="no-drag focus-ring w-full rounded-xl border-2 border-[color:var(--color-ink-3)] bg-white/[0.06] px-4 py-3 text-[18px] text-[color:var(--color-ink)]"
       />
+      <span className="text-[12px] text-[color:var(--color-ink-3)]">
+        Your lines in meeting transcripts are labelled with it.
+      </span>
     </label>
   )
 }

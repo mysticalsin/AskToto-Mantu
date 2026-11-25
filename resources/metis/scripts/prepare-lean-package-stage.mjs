@@ -3,7 +3,12 @@ import { createHash } from 'node:crypto'
 import { cp, lstat, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { inventoryCoreFiles, packageInventoryIdentity, validatePackageInventory } from './lib/package-inventory.mjs'
+import {
+  inventoryCoreFiles,
+  packageInventoryIdentity,
+  signedPayloadPaths,
+  validatePackageInventory
+} from './lib/package-inventory.mjs'
 import { copyContainedTree } from './lib/contained-tree-copy.mjs'
 import { removeKnownLeanPackagePlaceholders } from './lib/lean-package-stage.mjs'
 
@@ -108,11 +113,7 @@ await writeFile(packageProfilePath, '{"schema":1,"profile":"lean"}\n', { flag: '
 
 // Installer signing rewrites executable files. Their presence and platform shape are checked against
 // the existing signed-sidecar gates; the immutable core inventory records stable staged resources.
-const signedPayloads = new Set([
-  `ffmpeg/${targetFolder}/${platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`,
-  `managed-node/${managedNodeFolder}/${platform === 'win32' ? 'node.exe' : 'bin/node'}`,
-  ...(platform === 'darwin' ? ['mac-helper/metis-mac-helper'] : ['vcredist/vc_redist.x64.exe'])
-])
+const signedPayloads = new Set(signedPayloadPaths(platform, arch))
 const allCoreFiles = await inventoryCoreFiles(resourcesRoot)
 const coreFiles = allCoreFiles.filter((file) => !signedPayloads.has(file.path))
 const inventory = {

@@ -182,7 +182,32 @@ async function inventoriedFileMatches(
   return createHash('sha256').update(bytes).digest('hex') === entry.sha256
 }
 
-async function hasUnlistedStagedFile(resourcesRoot: string, listed: ReadonlySet<string>): Promise<boolean> {
+/**
+ * Names the inventory cannot list because the packager adds them after staging. This mirrors the build-time gate
+ * in scripts/check-lean-package.mjs: the asar and its unpacked tree, the files electron-builder generates, and the
+ * executables the installer signer rewrites (scripts/lib/package-inventory.mjs signedPayloadPaths).
+ */
+export function packagerOwnedResources(platform: 'darwin' | 'win32', arch: string): ReadonlySet<string> {
+  const archFolder = `${platform}-${arch}`
+  const win = platform === 'win32'
+  return new Set([
+    'app-update.yml',
+    win ? 'elevate.exe' : 'icon.icns',
+    `ffmpeg/${archFolder}/${win ? 'ffmpeg.exe' : 'ffmpeg'}`,
+    `managed-node/${win ? 'win-x64' : archFolder}/${win ? 'node.exe' : 'bin/node'}`,
+    win ? 'vcredist/vc_redist.x64.exe' : 'mac-helper/metis-mac-helper'
+  ])
+}
+
+function isPackagerOwned(rel: string, owned: ReadonlySet<string>): boolean {
+  return rel === 'app.asar' || rel.startsWith('app.asar.unpacked/') || owned.has(rel)
+}
+
+async function hasUnlistedStagedFile(
+  resourcesRoot: string,
+  listed: ReadonlySet<string>,
+  owned: ReadonlySet<string>
+): Promise<boolean> {
   const allowed = new Set<string>()
   const remember = async (path: string): Promise<void> => {
     try {
@@ -199,12 +224,14 @@ async function hasUnlistedStagedFile(resourcesRoot: string, listed: ReadonlySet<
       const full = join(directory, entry.name)
       if (entry.isSymbolicLink()) return true
       if (entry.isDirectory()) {
+        // The unpacked asar tree is packager-owned; scripts/check-lean-package.mjs inspects its contents at build time.
+        if (relative(resourcesRoot, full) === 'app.asar.unpacked') continue
         if (await walk(full)) return true
         continue
       }
       if (!entry.isFile()) return true
       const rel = relative(resourcesRoot, full).split(sep).join('/')
-      if (rel === INVENTORY_FILE || listed.has(rel)) continue
+      if (rel === INVENTORY_FILE || listed.has(rel) || isPackagerOwned(rel, owned)) continue
       const stat = await lstat(full)
       if (!allowed.has(`${stat.dev}:${stat.ino}`)) return true
     }
@@ -311,9 +338,9 @@ export async function readPackageRuntimeContract(
   for (const entry of inventory.coreFiles) {
     if (!(await inventoriedFileMatches(options.resourcesRoot, entry, bundleUid))) return invalid('inventory-invalid')
   }
-  if (await hasUnlistedStagedFile(options.resourcesRoot, new Set(inventory.coreFiles.map((entry) => entry.path)))) {
-    return invalid('inventory-invalid')
-  }
+  const listedPaths = new Set(inventory.coreFiles.map((entry) => entry.path))
+  const owned = packagerOwnedResources(inventory.platform, inventory.arch)
+  if (await hasUnlistedStagedFile(options.resourcesRoot, listedPaths, owned)) return invalid('inventory-invalid')
   return { status: 'verified', profile: profileRead.profile, inventory }
 }
 
