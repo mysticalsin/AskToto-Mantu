@@ -61,7 +61,7 @@ hero → problem → reveal → appearance → setup → personalize → [licens
 | `sceneAfterPersonalize(license)` | `license` or `ready` (never appearance) |
 | `sceneAfterLicense()` | `ready` |
 
-`GUIDED_SCENES` = `problem, reveal, appearance, setup, personalize`.
+`GUIDED_SCENES` = `problem, reveal, coach, appearance, setup, personalize` (plus `interview`, below).
 
 Reveal Continue uses `sceneAfterReveal()`, not a hardcoded `setScene('setup')`.
 
