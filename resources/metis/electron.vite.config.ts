@@ -122,7 +122,9 @@ export default defineConfig({
           // G97: the connector confirm window's preload; it reaches the connector-confirm:* channels only.
           'confirm-window': resolve(__dirname, 'src/preload/confirm-window.ts'),
           // Standalone dictation: the HUD window's preload (src/main/windows/dictation-hud-window.ts); two fixed channels.
-          'dictation-hud': resolve(__dirname, 'src/preload/dictation-hud.ts')
+          'dictation-hud': resolve(__dirname, 'src/preload/dictation-hud.ts'),
+          // The right-edge Coach window's preload (src/main/windows/coach-window.ts); the coach-edge channels only.
+          coach: resolve(__dirname, 'src/preload/coach.ts')
         }
       }
     },

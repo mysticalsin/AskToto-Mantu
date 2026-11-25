@@ -348,7 +348,7 @@ export function OnboardingDemoScene({
         <p className="m-0 text-[13px] text-[color:var(--color-ink-2)]">
           {hasNext
             ? 'This clip plays on its own. Next starts the next one.'
-            : 'That’s the full pass. Continue when you’re ready.'}
+            : 'That’s the full pass. Press Next when you’re ready.'}
         </p>
         <p
           id={statusId}
@@ -384,7 +384,7 @@ export function OnboardingDemoScene({
         {/* Illustrative only: the real Bar and QuickActions run with no-op handlers, so the whole preview is
       inert (no focus, no pointer, hidden from assistive tech). Playback and Continue stay outside it.
       React 18 does not know `inert`; a blank string renders the boolean attribute. */}
-        <div id={previewId} className="w-full max-w-[880px]" {...({ inert: '' } as Record<string, string>)}>
+        <div id={previewId} className="demo-preview w-full max-w-[880px]" {...({ inert: '' } as Record<string, string>)}>
           <OnboardingDemoPreviewBoundary key={`${beat}:${replayKey}`}>
             {!frame.meetingEnded ? (
               <div ref={wrapRef} className="relative w-full max-w-[880px]">

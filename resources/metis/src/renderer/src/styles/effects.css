@@ -351,3 +351,14 @@ html.metis-decor-paused .onboard-hero-video video {
     display: none;
   }
 }
+
+/* The onboarding demo's bar is a recording of the real one, not a live control: its input shows no caret, keeps the
+   default cursor and reads dimmer than a field you can type in. The preview is also inert, so it cannot take focus. */
+.demo-preview input {
+  caret-color: transparent;
+  cursor: default;
+  user-select: none;
+}
+.demo-preview input::placeholder {
+  opacity: 0.6;
+}
