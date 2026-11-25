@@ -257,7 +257,7 @@ describe('MQA-345 — constructor swaps keep the retiring renderer trusted until
 
     const localModels = sliceBetween('ipcMain.handle(IPC.localModelsList', '// MQA-247:')
     const park = sliceBetween('ipcMain.handle(IPC.overlayParkAfterHide', '// Renderer ErrorBoundary')
-    const asrIpc = sliceBetween("runStep('asrAssetsIpc'", "runStep('asrModelProtocol'")
+    const asrIpc = sliceBetween("runStep('asrAssetsIpc'", 'if (onboardingExclusiveLive()) {')
     expect(localModels.indexOf('isRecentlyRetiredOverlaySender(e)')).toBeLessThan(
       localModels.indexOf('assertMainWindow(e)')
     )
@@ -306,5 +306,18 @@ describe('MQA-345 — constructor swaps keep the retiring renderer trusted until
     expect(rendererGone).toMatch(/reloadOverlay\(self\)/)
     expect(rendererGone).toMatch(/if \(retainedOwnership\) \{[\s\S]*?showForExclusiveOnboarding\(self\)/)
     expect(rendererGone).not.toMatch(/applyExclusiveOnboardingStage\(win\)/)
+  })
+})
+
+describe('QA blocker 1: asr:bundled is registered before the early onboarding window can ask for it', () => {
+  it('registers the ASR asset IPC and runStep ahead of the early exclusive-onboarding createWindow', () => {
+    const early = sourceIndexOf(indexSrc, "mainLog.warn('[boot] FITO-185-Z early exclusive window failed:'")
+    const asr = sourceIndexOf(indexSrc, "runStep('asrAssetsIpc'")
+    const define = sourceIndexOf(indexSrc, 'const runStep = (name: string, fn: () => void): void => {')
+    expect(early).toBeGreaterThan(-1)
+    expect(define).toBeGreaterThan(-1)
+    expect(asr).toBeGreaterThan(define)
+    expect(asr).toBeLessThan(early)
+    expect(sourceIndexOf(indexSrc, 'withBootFirstShowDeferred(createWindow)')).toBeGreaterThan(asr)
   })
 })
