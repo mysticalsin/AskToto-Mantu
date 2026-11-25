@@ -23,13 +23,13 @@ interface Harness {
   deps: CarefulPassServiceDeps
   purged: string[]
   written: TranscriptLine[][]
-  state: { live: boolean; power: PowerSnapshot; decodes: number }
+  state: { live: boolean; power: PowerSnapshot; decodes: number; enabled: boolean }
 }
 
 function harness(over: Partial<CarefulPassServiceDeps> = {}, lines?: TranscriptLine[]): Harness {
   const purged: string[] = []
   const written: TranscriptLine[][] = []
-  const state = { live: false, power: AC, decodes: 0 }
+  const state = { live: false, power: AC, decodes: 0, enabled: true }
   const stored: TranscriptLine[] = lines ?? [
     { speaker: 'them', text: 'live one', t: START + 3_200 },
     { speaker: 'you', text: 'live mine', t: START + 3_200 },
@@ -45,7 +45,8 @@ function harness(over: Partial<CarefulPassServiceDeps> = {}, lines?: TranscriptL
       purge: vi.fn(async (_startedAt: number, reason: string) => {
         purged.push(reason)
       }),
-      activeMeetings: () => (state.live ? [START + 1] : [])
+      activeMeetings: () => (state.live ? [START + 1] : []),
+      enabled: () => state.enabled
     },
     readMeeting: async () => ({ ok: true, lines: stored }),
     writeLines: async (_file, next) => {
@@ -211,7 +212,14 @@ describe('careful pass service', () => {
 
   it('keeps cloud-final lines and the other channel untouched, and keeps a manual name', async () => {
     const lines: TranscriptLine[] = [
-      { speaker: 'them', text: 'live one', t: START + 3_200, name: 'Ana', nameState: 'corrected-by-user', lang: 'English' },
+      {
+        speaker: 'them',
+        text: 'live one',
+        t: START + 3_200,
+        name: 'Ana',
+        nameState: 'corrected-by-user',
+        lang: 'English'
+      },
       { speaker: 'them', text: 'provider text', t: START + 7_700, speech: { provider: 'x' } as never }
     ]
     const h = harness({}, lines)
@@ -249,5 +257,65 @@ describe('careful pass service', () => {
     await service.idle()
     expect(h.written).toHaveLength(0)
     expect(service.status('m.md')).toEqual({ state: 'none' })
+  })
+  // SEC-03 item 2: consent revoked / setting switched off cancels the in-flight job.
+  it('stops mid-pass, writes nothing and deletes the audio when the setting is switched off', async () => {
+    const h = harness()
+    h.deps.transcribe = async () => {
+      h.state.decodes += 1
+      if (h.state.decodes === 1) h.state.enabled = false
+      return `improved ${h.state.decodes}`
+    }
+    const service = createCarefulPassService(h.deps)
+    await service.schedule(START, 'm.md')
+    await service.idle()
+    expect(h.written).toEqual([])
+    expect(h.purged).toContain('setting-off')
+    expect(h.state.decodes).toBeLessThan(6) // it did not decode every window of both channels
+    expect(service.status('m.md').state).toBe('none')
+  })
+
+  it('does not merge decoded text into the meeting when the setting went off during the last window', async () => {
+    const h = harness()
+    h.deps.transcribe = async () => {
+      h.state.decodes += 1
+      if (h.state.decodes === 6) h.state.enabled = false // the very last window of the last channel
+      return `improved ${h.state.decodes}`
+    }
+    const service = createCarefulPassService(h.deps)
+    await service.schedule(START, 'm.md')
+    await service.idle()
+    expect(h.written).toEqual([])
+    expect(h.purged).toContain('setting-off')
+    expect(service.status('m.md').state).toBe('none')
+  })
+
+  it('does not merge into the meeting when the setting goes off while the meeting file is being read', async () => {
+    const h = harness()
+    const read = h.deps.readMeeting
+    h.deps.readMeeting = async (file) => {
+      h.state.enabled = false // switched off during the (possibly slow) read, after the last revoke check
+      return read(file)
+    }
+    const service = createCarefulPassService(h.deps)
+    await service.schedule(START, 'm.md')
+    await service.idle()
+    expect(h.written).toEqual([])
+    expect(h.purged).toContain('setting-off')
+    expect(service.status('m.md').state).toBe('none')
+  })
+
+  it('does not start a queued job once the setting is off, and deletes its audio', async () => {
+    const h = harness()
+    h.deps.spool.finish = vi.fn(async () => {
+      h.state.enabled = false // switched off between Stop and the job's first turn
+      return { samples: { you: 12 * SR, them: 12 * SR }, limited: false }
+    })
+    const service = createCarefulPassService(h.deps)
+    await service.schedule(START, 'm.md')
+    await service.idle()
+    expect(h.state.decodes).toBe(0)
+    expect(h.written).toEqual([])
+    expect(h.purged).toContain('setting-off')
   })
 })

@@ -59,6 +59,13 @@ export interface ManagedCliSpec {
   binRelPath: string
   /** Dust CLI is ESM + node_modules (keytar). Claude/Codex ship a self-contained JS entry. */
   needsNpmInstall?: boolean
+  /**
+   * Exact reviewed release. When set, the registry is asked for this version (never `latest`), must answer with this
+   * version and this `dist.integrity`, and the tarball bytes are verified against the pinned value, so a moved tag or
+   * a republished package cannot change what gets installed. Claude and Codex are intentionally unpinned: they are
+   * the owner's own provider CLIs and are kept current.
+   */
+  pin?: { version: string; integrity: string }
 }
 
 export type ManagedCliId = ManagedCliSpec['id']
@@ -81,7 +88,12 @@ export const MANAGED_CLIS: Record<ManagedCliId, ManagedCliSpec> = {
     id: 'dust',
     npmPackage: '@dust-tt/dust-cli',
     binRelPath: 'dist/index.js',
-    needsNpmInstall: true
+    needsNpmInstall: true,
+    // OBSERVED 2026-11-25: registry.npmjs.org/@dust-tt%2fdust-cli/0.4.6 dist.integrity. Bump both together after review.
+    pin: {
+      version: '0.4.6',
+      integrity: 'sha512-lqbjyx0p5Nm4dB3+0HSipTWHczjX3kcu2xzJbJx69wTkPkAk+8VUGcXnAi3IyU0gJ8xUQQIIvtFWZ1nHoc9BqQ=='
+    }
   }
 }
 
@@ -206,12 +218,16 @@ interface NpmLatestMeta {
 /** The npm registry's per-version packument lookup. Scoped package names contain a literal '/' between
  *  scope and name, which must be percent-encoded (the registry treats an unescaped '/' as a path
  *  separator); the leading '@' is conventionally left unescaped. */
-function registryLatestUrl(npmPackage: string): string {
-  return `https://registry.npmjs.org/${npmPackage.replace('/', '%2f')}/latest`
+function registryVersionUrl(npmPackage: string, version: string): string {
+  return `https://registry.npmjs.org/${npmPackage.replace('/', '%2f')}/${version}`
 }
 
-async function fetchLatestMeta(npmPackage: string, signal: AbortSignal | undefined): Promise<NpmLatestMeta> {
-  const res = await fetch(registryLatestUrl(npmPackage), { signal })
+async function fetchLatestMeta(
+  npmPackage: string,
+  signal: AbortSignal | undefined,
+  pin?: ManagedCliSpec['pin']
+): Promise<NpmLatestMeta> {
+  const res = await fetch(registryVersionUrl(npmPackage, pin?.version ?? 'latest'), { signal })
   if (!res.ok) {
     throw new Error(`npm registry lookup failed for ${npmPackage}: HTTP ${res.status}`)
   }
@@ -220,7 +236,13 @@ async function fetchLatestMeta(npmPackage: string, signal: AbortSignal | undefin
   if (typeof version !== 'string' || typeof dist?.tarball !== 'string' || typeof dist?.integrity !== 'string') {
     throw new Error(`npm registry response for ${npmPackage} is missing version/dist.tarball/dist.integrity`)
   }
-  return { version, tarball: dist.tarball, integrity: dist.integrity }
+  if (pin && version !== pin.version) {
+    throw new Error(`npm registry answered ${npmPackage}@${version}, not the pinned ${pin.version}`)
+  }
+  if (pin && dist.integrity !== pin.integrity) {
+    throw new Error(`${npmPackage}@${version} integrity does not match the pinned value; nothing was installed`)
+  }
+  return { version, tarball: dist.tarball, integrity: pin ? pin.integrity : dist.integrity }
 }
 
 /** Verify the downloaded tarball bytes against npm's published `dist.integrity` (a Subresource-Integrity
@@ -366,7 +388,7 @@ export async function installManagedCli(
   try {
     throwIfAborted()
     onProgress({ phase: 'resolving' })
-    const meta = await fetchLatestMeta(spec.npmPackage, signal)
+    const meta = await fetchLatestMeta(spec.npmPackage, signal, spec.pin)
 
     throwIfAborted()
     const buf = await downloadTarball(meta.tarball, onProgress, signal)
@@ -487,6 +509,9 @@ export function managedCliCommand(
   return { command: requireManagedNodePath(), args: [found.entry], env: {} }
 }
 
+// Install scripts stay enabled on purpose (SEC-06, checked against the pinned @dust-tt/dust-cli 0.4.6 tarball):
+// the package has no scripts of its own, but its dependency keytar fetches or builds its native binary in an install
+// script, and dist/index.js requires keytar at startup. `--ignore-scripts` would leave Dust unable to start.
 const NPM_INSTALL_ARGS = ['install', '--omit=dev', '--no-fund', '--no-audit'] as const
 
 export class ManagedNpmMissingError extends Error {
