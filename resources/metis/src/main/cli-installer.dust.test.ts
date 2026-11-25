@@ -18,7 +18,7 @@ vi.mock('./managed-node', () => ({
 }))
 
 import { app } from 'electron'
-import { installManagedCli, managedCliEntry, prepareManagedPackageForProduction } from './cli-installer'
+import { installManagedCli, managedCliEntry, MANAGED_CLIS, prepareManagedPackageForProduction } from './cli-installer'
 
 let root: string
 let userData: string
@@ -28,6 +28,11 @@ let killBehavior: 'close' | 'never'
 let lastChild: ReturnType<typeof childFixture>
 let installOptions: { cwd?: string; env?: NodeJS.ProcessEnv } | undefined
 const version = '0.4.6'
+type Pin = { version: string; integrity: string }
+const dustSpec = MANAGED_CLIS.dust as typeof MANAGED_CLIS.dust & { pin?: Pin }
+const realPin = dustSpec.pin
+const sri = (bytes: Buffer): string => 'sha512-' + createHash('sha512').update(bytes).digest('base64')
+let requested: string[]
 
 function childFixture() {
   const child = Object.assign(new EventEmitter(), {
@@ -57,6 +62,7 @@ beforeEach(() => {
   probe = 'success'
   killBehavior = 'close'
   installOptions = undefined
+  requested = []
   vi.mocked(app.getPath).mockImplementation(() => userData)
   mocks.spawn.mockImplementation((_command: string, args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv }) => {
     const child = childFixture()
@@ -76,6 +82,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  if (realPin) dustSpec.pin = realPin
+  else delete dustSpec.pin
   vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -103,13 +111,17 @@ function stageDownload(integrityValid = true) {
   const archive = join(root, 'dust.tgz')
   execFileSync('tar', ['-czf', archive, '-C', source, 'package'])
   const bytes = readFileSync(archive)
-  const integrity = 'sha512-' + createHash('sha512').update(integrityValid ? bytes : Buffer.from('tampered')).digest('base64')
+  const integrity = sri(integrityValid ? bytes : Buffer.from('tampered'))
+  // The test pins its own fixture: production pins the real published release (asserted separately below).
+  dustSpec.pin = { version, integrity }
   vi.stubGlobal('fetch', vi.fn(async (input: Parameters<typeof fetch>[0]) => {
-    if (String(input).includes('/latest')) {
+    requested.push(String(input))
+    if (String(input).includes('registry.npmjs.org')) {
       return new Response(JSON.stringify({ version, dist: { tarball: 'https://example.invalid/dust.tgz', integrity } }))
     }
     return new Response(bytes)
   }))
+  return { bytes, integrity }
 }
 
 function previousInstall(previousVersion = version) {
@@ -304,4 +316,41 @@ describe('MQA-317 — Dust runtime dependencies and pre-promotion readiness', ()
     expect(existsSync(readinessCall[2].env.HOME)).toBe(false)
     expect(readFileSync(previous.entry, 'utf8')).toBe('previous working entry')
   })
+describe('SEC-06 — the Dust CLI install is pinned', () => {
+  it('pins the reviewed release in production: an exact version and a sha512 integrity', () => {
+    expect(realPin).toEqual({ version: '0.4.6', integrity: expect.stringMatching(/^sha512-[A-Za-z0-9+/]{86}==$/) })
+  })
+
+  it('resolves the pinned version, never the moving latest tag', async () => {
+    stageDownload()
+    await installManagedCli('dust', () => {})
+    const lookup = requested.find((url) => url.includes('registry.npmjs.org'))
+    expect(lookup).toBe(`https://registry.npmjs.org/@dust-tt%2fdust-cli/${version}`)
+    expect(requested.some((url) => url.includes('/latest'))).toBe(false)
+  })
+
+  it('rejects a registry answer for a different version and installs nothing', async () => {
+    const { bytes, integrity } = stageDownload()
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      new Response(JSON.stringify({ version: '0.9.9', dist: { tarball: 'https://example.invalid/dust.tgz', integrity } }))
+    ))
+    await expect(installManagedCli('dust', () => {})).rejects.toThrow(/pinned/i)
+    expect(bytes.length).toBeGreaterThan(0)
+    expect(mocks.spawn).not.toHaveBeenCalled()
+    expect(existsSync(join(userData, 'managed-cli', 'dust'))).toBe(false)
+  })
+
+  it('rejects a registry integrity that differs from the pin, even when the bytes match what the registry says', async () => {
+    const { bytes } = stageDownload()
+    const swapped = Buffer.concat([bytes, Buffer.from('x')]) // a different, self-consistent tarball
+    vi.stubGlobal('fetch', vi.fn(async (input: Parameters<typeof fetch>[0]) =>
+      String(input).includes('registry.npmjs.org')
+        ? new Response(JSON.stringify({ version, dist: { tarball: 'https://example.invalid/dust.tgz', integrity: sri(swapped) } }))
+        : new Response(swapped)
+    ))
+    await expect(installManagedCli('dust', () => {})).rejects.toThrow(/integrity/i)
+    expect(mocks.spawn).not.toHaveBeenCalled()
+    expect(existsSync(join(userData, 'managed-cli', 'dust'))).toBe(false)
+  })
+})
 })
