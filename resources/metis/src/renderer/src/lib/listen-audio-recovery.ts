@@ -171,6 +171,8 @@ export interface ListenAudioRecoveryHost {
   currentEpoch(): number
   admissionOpen(epoch: number): boolean
   wantsSystemAudio(): boolean
+  /** Whether a device change or probation may try to reconnect system audio; a mic-only far side stays quiet. Defaults to wantsSystemAudio. */
+  wantsSystemReconnect?(): boolean
   /** True while the session is live and unpaused and its source includes the microphone (D2-3). */
   wantsMic(): boolean
   micDeviceId(): string
@@ -345,7 +347,7 @@ export function createListenAudioRecovery(host: () => ListenAudioRecoveryHost): 
       const channel = latest.themChannel()
       const hasDeathEvidence = !latest.themHeard() || themTracksLookDead(channel?.stream.getAudioTracks() ?? [])
       const verdict = latest.themDeviceChangeAction(
-        latest.wantsSystemAudio(),
+        (latest.wantsSystemReconnect ?? latest.wantsSystemAudio)(),
         !!channel,
         latest.themWindowSeen(),
         hasDeathEvidence
@@ -379,7 +381,11 @@ export function createListenAudioRecovery(host: () => ListenAudioRecoveryHost): 
           // came back or an input was plugged in. Give recovery a fresh budget (D2-3).
           latest.recoverMicNow()
         }
-        const action = latest.themDeviceChangeAction(latest.wantsSystemAudio(), latest.hasChannel('them'), null)
+        const action = latest.themDeviceChangeAction(
+          (latest.wantsSystemReconnect ?? latest.wantsSystemAudio)(),
+          latest.hasChannel('them'),
+          null
+        )
         if (action === 'watch') armThemProbation()
         else if (action === 'recover') {
           retryAttempts = 0

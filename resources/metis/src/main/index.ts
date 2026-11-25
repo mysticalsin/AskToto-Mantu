@@ -9205,6 +9205,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
           verifiedPackageContract,
           captureActive: captureActiveForDownloads,
           captureIdentity: () => `capture:${speechPackCaptureRevision}`,
+          requireAuth,
           ipcMain,
           assertMainWindow,
           sendProgress: (progress) => {
