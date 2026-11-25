@@ -28,6 +28,16 @@ export function downloadingSentence(bytesDone: number, bytesTotal: number): stri
   return `Downloading on-device speech${amount}. Listen starts as soon as it is ready.`
 }
 
+/** True for the sentences of a start that is only waiting for on-device speech. They are progress, not a refusal. */
+export function isOnDeviceWaitNotice(message: string | null): boolean {
+  return (
+    message !== null &&
+    /^(Downloading on-device speech|Checking the on-device speech files|The on-device speech download was interrupted)/.test(
+      message
+    )
+  )
+}
+
 export function onDeviceStartPlan(snapshot: OnDeviceSnapshot): OnDeviceStartPlan {
   const backup = snapshot?.backup
   // A package that bundles Parakeet has no backup, and facts that cannot be read keep today's behaviour.
@@ -69,7 +79,7 @@ export function onDeviceStartPlan(snapshot: OnDeviceSnapshot): OnDeviceStartPlan
       return {
         action: 'stop',
         message:
-          "On-device speech couldn't finish downloading. Check your internet connection, then open Settings, Speech and choose Retry now."
+          "On-device speech couldn't finish downloading. Check your internet connection, then open Settings, Speech and choose Try again."
       }
   }
 }

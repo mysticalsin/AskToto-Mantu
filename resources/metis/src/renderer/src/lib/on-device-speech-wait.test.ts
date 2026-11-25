@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { downloadingSentence, onDeviceStartPlan, waitForOnDeviceSpeech } from './on-device-speech-wait'
+import { downloadingSentence, isOnDeviceWaitNotice, onDeviceStartPlan, waitForOnDeviceSpeech } from './on-device-speech-wait'
 
 const lean = (backup: Record<string, unknown>) =>
   ({ packageProfile: { profile: 'lean' }, backup: { bytesDone: 0, bytesTotal: 670_000_000, nextAttemptAt: null, ...backup } }) as never
@@ -33,7 +33,7 @@ describe('onDeviceStartPlan', () => {
     ['needs-space', { requiredBytes: 1_400_000_000 }, /needs 1\.4 GB of free disk space/],
     ['blocked-by-policy', {}, /Ask your administrator/],
     ['off', {}, /Turn it on in Settings/],
-    ['failed', {}, /Retry now/]
+    ['failed', {}, /Try again/]
   ])('stops for %s and says what to do', (state, extra, text) => {
     const plan = onDeviceStartPlan(lean({ state, ...extra }))
     expect(plan.action).toBe('stop')
@@ -59,5 +59,19 @@ describe('waitForOnDeviceSpeech', () => {
     }
     await expect(waitForOnDeviceSpeech(host)).resolves.toBe('cancelled')
     expect(host.say).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('isOnDeviceWaitNotice', () => {
+  it('recognises every sentence of a held start and none of the refusals', () => {
+    for (const state of ['waiting', 'downloading', 'verifying', 'retrying']) {
+      const plan = onDeviceStartPlan(lean({ state, bytesDone: 400_000_000 })) as { message: string }
+      expect(isOnDeviceWaitNotice(plan.message), state).toBe(true)
+    }
+    for (const state of ['needs-space', 'blocked-by-policy', 'off', 'failed']) {
+      const plan = onDeviceStartPlan(lean({ state })) as { message: string }
+      expect(isOnDeviceWaitNotice(plan.message), state).toBe(false)
+    }
+    expect(isOnDeviceWaitNotice(null)).toBe(false)
   })
 })

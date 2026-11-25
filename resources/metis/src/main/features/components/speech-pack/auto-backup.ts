@@ -152,12 +152,13 @@ export function createAutoBackup(ports: AutoBackupPorts) {
       }
       return
     }
-    if (reason !== 'closing') await fail('http')
+    if (reason !== 'closing') await fail('http', undefined, `refused: ${reason}`)
   }
 
   async function fail(
     kind: SpeechBackupErrorKind,
-    bytes?: { requiredBytes?: number; freeBytes?: number }
+    bytes?: { requiredBytes?: number; freeBytes?: number },
+    cause?: string
   ): Promise<void> {
     if (!state) return
     inFlight = false
@@ -171,23 +172,31 @@ export function createAutoBackup(ports: AutoBackupPorts) {
       nextAttemptAt,
       ...(kind === 'disk' ? { requiredBytes: bytes?.requiredBytes, freeBytes: bytes?.freeBytes } : {})
     })
-    ports.audit('speech.backup.failed', { componentId: ports.componentId, kind, attempt: attempts })
+    ports.audit('speech.backup.failed', { componentId: ports.componentId, kind, attempt: attempts, cause })
     if (plan.delayMs !== null) schedule(plan.delayMs)
     await persist({ attempts, consecutiveTamper, lastErrorKind: kind, nextAttemptAt })
+  }
+
+  /** Content-free record of why a transfer stopped without failing, so a restart is never unexplained. */
+  const interrupted = (what: string): void => {
+    const cause = ports.captureActive() ? 'capture-active' : (ports.blockReason() ?? what)
+    ports.audit('speech.backup.interrupted', { componentId: ports.componentId, cause, bytesDone: status.bytesDone })
   }
 
   async function onError(): Promise<void> {
     if (stopped || !inFlight) return
     const engineState = ports.engineState()
     const kind = engineState.status === 'error' ? engineState.kind : 'http'
+    const cause = engineState.status === 'error' ? engineState.detail : undefined
     if (kind === 'cancelled' || kind === 'policy') {
       inFlight = false
+      interrupted(kind === 'policy' ? 'authority-changed' : 'cancelled')
       if (state?.userDisabled || blocked !== null) return
       if (kind === 'policy' && applyBlock()) return
       setStatus({ state: 'waiting' })
       return schedule(RECHECK_MS)
     }
-    await fail(kind, engineState.status === 'error' ? engineState : undefined)
+    await fail(kind, engineState.status === 'error' ? engineState : undefined, cause)
   }
 
   const onProgress = (progress: SpeechPackProgress): void => {
@@ -215,6 +224,7 @@ export function createAutoBackup(ports: AutoBackupPorts) {
     } else if (progress.state === 'paused') {
       // Paused by a meeting (the capture fence), the user or a policy block: not a failure. Range resumes it later.
       inFlight = false
+      interrupted('paused')
       if (state?.userDisabled || blocked !== null) return
       setStatus({ state: 'waiting', bytesDone: status.bytesDone })
       schedule(RECHECK_MS)

@@ -929,7 +929,7 @@ export function OnboardingExperience({
     const status = leanRow()
     setRows((current) =>
       current.map((row) =>
-        row.key === 'asr' ? { ...row, label: status.label, state: status.state, detail: status.detail, progress: status.progress } : row
+        row.key === 'asr' ? { ...row, label: status.label, state: status.state, detail: status.detail, progress: status.progress, retry: status.retry } : row
       )
     )
   }, [scene, productPackageMode, cloudCapability, cloudCheckFailed, speechPackPolicy, settings?.brokerSpeech?.transport, onDeviceBackup])
