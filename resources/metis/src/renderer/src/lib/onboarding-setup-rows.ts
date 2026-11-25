@@ -22,6 +22,8 @@ export interface SetupRow {
   state: SetupRowState
   detail?: string
   progress?: number
+  /** The row's download is waiting or has stopped, so it offers "Try again" (lean on-device speech only). */
+  retry?: boolean
 }
 
 export function setupRowsForSpeechPackPolicy(policy: LocalSpeechPackSetting, windows: boolean = isWindows): SetupRow[] {

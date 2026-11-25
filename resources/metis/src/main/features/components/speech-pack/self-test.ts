@@ -12,7 +12,8 @@ import { PARAKEET_TDT_V3_INT8, SELF_TEST_FIXTURE, WHISPER_BASE_Q8, type SpeechPa
 const START_TIMEOUT_MS = 30_000
 const RECOGNITION_TIMEOUT_MS = 120_000
 const TEARDOWN_TIMEOUT_MS = 5_000
-const MAX_FIXTURE_SAMPLES = 16_000 * 30
+const HOST_SAMPLE_RATE = 16_000
+const MAX_FIXTURE_SAMPLES = HOST_SAMPLE_RATE * 30
 // Published output for the exact sherpa-onnx Parakeet v3 test_wavs/en.wav fixture.
 // Source: k2-fsa/sherpa-onnx docs commit c02f72ca1540163a54019e845127fa52d5de175b.
 const FIXTURE_TRANSCRIPT = 'ask not what your country can do for you ask what you can do for your country'
@@ -36,6 +37,31 @@ export function recognitionMatchesFixture(value: string): boolean {
 
 type HostPort = UtilityHostPort
 export type SpeechPackHostFork = UtilityHostFork
+
+/**
+ * The recognizer host takes 16 kHz mono. A triangular window as wide as the rate ratio low-passes while it interpolates,
+ * so a higher-rate fixture (the shipped en.wav is 24 kHz) reaches the host at 16 kHz without aliasing it.
+ */
+export function resampleToHostRate(samples: Float32Array, sourceRate: number): Float32Array {
+  if (sourceRate === HOST_SAMPLE_RATE) return samples
+  const ratio = sourceRate / HOST_SAMPLE_RATE
+  const half = Math.max(1, ratio)
+  const out = new Float32Array(Math.floor(samples.length / ratio))
+  for (let index = 0; index < out.length; index++) {
+    const centre = index * ratio
+    const from = Math.max(0, Math.ceil(centre - half))
+    const to = Math.min(samples.length - 1, Math.floor(centre + half))
+    let sum = 0
+    let weight = 0
+    for (let at = from; at <= to; at++) {
+      const w = 1 - Math.abs(at - centre) / half
+      sum += samples[at] * w
+      weight += w
+    }
+    out[index] = weight > 0 ? sum / weight : 0
+  }
+  return out
+}
 
 function parseFixturePcm(bytes: Buffer): ArrayBuffer {
   if (bytes.length < 44 || bytes.toString('ascii', 0, 4) !== 'RIFF' || bytes.toString('ascii', 8, 12) !== 'WAVE') {
@@ -69,7 +95,8 @@ function parseFixturePcm(bytes: Buffer): ArrayBuffer {
     ![1, 3].includes(format) ||
     channels < 1 ||
     channels > 2 ||
-    sampleRate !== 16_000 ||
+    sampleRate < 8_000 ||
+    sampleRate > 48_000 ||
     !supportedSamples
   ) {
     throw new Error('The pinned self-test fixture uses an unsupported WAV format.')
@@ -79,7 +106,7 @@ function parseFixturePcm(bytes: Buffer): ArrayBuffer {
   if (dataBytes === 0 || dataBytes % frameBytes !== 0)
     throw new Error('The pinned self-test fixture has invalid audio data.')
   const frames = dataBytes / frameBytes
-  if (frames > MAX_FIXTURE_SAMPLES) throw new Error('The pinned self-test fixture exceeds the recognition bound.')
+  if (frames > MAX_FIXTURE_SAMPLES * Math.max(1, sampleRate / HOST_SAMPLE_RATE)) throw new Error('The pinned self-test fixture exceeds the recognition bound.')
   const samples = new Float32Array(frames)
   for (let frame = 0; frame < frames; frame++) {
     let sum = 0
@@ -96,7 +123,9 @@ function parseFixturePcm(bytes: Buffer): ArrayBuffer {
     }
     samples[frame] = sum / channels
   }
-  return samples.buffer
+  const pcm = resampleToHostRate(samples, sampleRate)
+  if (pcm.length > MAX_FIXTURE_SAMPLES) throw new Error('The pinned self-test fixture exceeds the recognition bound.')
+  return pcm.slice().buffer
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number, signal: AbortSignal): Promise<T> {

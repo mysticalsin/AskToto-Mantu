@@ -349,6 +349,10 @@ describe('automatic Parakeet backup', () => {
     env.captureId = 'capture-1'
     service.captureActivityChanged(true)
     await waitFor(() => backup.status().state === 'waiting' && sched.pending().length === 1, 'the pause')
+    // A restart is never unexplained: the pause is audited with its cause and the bytes already on disk.
+    expect(audited('speech.backup.interrupted')).toEqual([
+      { componentId: component.id, cause: 'capture-active', bytesDone: expect.any(Number) }
+    ])
     env.capture = false
     env.captureId = 'capture-2'
     service.captureActivityChanged(false)
@@ -397,7 +401,9 @@ describe('automatic Parakeet backup', () => {
     await backup.start()
     sched.fire()
     await waitFor(() => backup.status().state === 'retrying', 'the tamper retry')
-    expect(audited('speech.backup.failed')).toEqual([{ componentId: component.id, kind: 'tamper', attempt: 1 }])
+    expect(audited('speech.backup.failed')).toEqual([
+      { componentId: component.id, kind: 'tamper', attempt: 1, cause: 'downloaded file does not match its pin' }
+    ])
     expect((await resolveSpeechPack(packsRoot(), component)).status).not.toBe('ready')
     expect(existsSync(join(packsRoot(), component.id, 'active.json'))).toBe(false)
     expect(selfTest).not.toHaveBeenCalled()
@@ -435,6 +441,7 @@ describe('automatic Parakeet backup', () => {
       waits.push(first.sched.pending()[0].ms)
     }
     expect(waits).toEqual([MIN, 5 * MIN, 15 * MIN])
+    expect(audited('speech.backup.failed').map((detail) => detail.cause)).toEqual(['http 503', 'http 503', 'http 503'])
     expect(first.backup.status()).toMatchObject({ state: 'retrying', nextAttemptAt: clock.t + 15 * MIN })
     await waitFor(async () => (await readState()).attempts === 3, 'the persisted attempts')
     expect((await readState()).nextAttemptAt).toBe(clock.t + 15 * MIN)
@@ -456,6 +463,7 @@ describe('automatic Parakeet backup', () => {
     await waitFor(() => backup.status().state === 'retrying', 'the offline retry')
     expect(backup.status().nextAttemptAt).toBe(clock.t + MIN)
     expect(audited('speech.backup.failed')[0]).toMatchObject({ kind: 'offline', attempt: 1 })
+    expect(String(audited('speech.backup.failed')[0].cause)).toMatch(/^network /)
     server.refuseConnections(false)
     await waitFor(() => sched.pending().length === 1, 'the retry timer')
     sched.fire()

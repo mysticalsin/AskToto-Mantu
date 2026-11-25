@@ -2318,7 +2318,7 @@ function initializeImportJobs(): void {
     void ensureImportAsrAssets((pct) => {
       publishAsrAssetsProgress({ ...asrAssetsProgress(), progress: pct / 100 })
     }).catch((err) => {
-      mainLog.warn('[asr-assets] background ensure failed:', err instanceof Error ? err.message : err)
+      mainLog[(err as { code?: string } | null)?.code === 'ASR_SPEECH_PACK_NOT_READY' ? 'info' : 'warn']('[asr-assets] background ensure failed:', err instanceof Error ? err.message : err)
       publishAsrAssetsProgress()
     })
   }
