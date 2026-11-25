@@ -1,3 +1,4 @@
+import { CONVERSATION_IPC } from './conversation/conversation-session'
 import { IPC } from './ipc'
 
 /**
@@ -37,7 +38,8 @@ export function gateMainOnlyApis<T extends { conversations: object }>(role: Wind
 
 const CANCEL_CHANNEL = {
   meeting: IPC.meetingStartActivationCancel,
-  command: IPC.commandMicActivationCancel
+  command: IPC.commandMicActivationCancel,
+  conversation: CONVERSATION_IPC.startActivationCancel
 } as const
 
 /** This page's role, read from its own URL. A page with no location (a unit test) is the main window. */
@@ -52,7 +54,7 @@ export const currentWindowRole = (): WindowRole =>
 export function createActivationDrop(
   ipc: { invoke(channel: string): Promise<unknown> },
   role: WindowRole = currentWindowRole()
-): (pending: Promise<boolean> | null, kind: 'meeting' | 'command') => null {
+): (pending: Promise<boolean> | null, kind: keyof typeof CANCEL_CHANNEL) => null {
   return (pending, kind) => {
     if (role === 'main' && pending !== null) void ipc.invoke(CANCEL_CHANNEL[kind]).catch(() => false)
     return null

@@ -26,6 +26,7 @@ import {
   type InputSessionResult
 } from '../shared/input-session'
 import { IPC } from '../shared/ipc'
+import { createActivationDrop } from '../shared/window-role'
 
 type Unsub = () => void
 type TrustedClick = { isTrusted: boolean; composedPath(): unknown[] }
@@ -80,8 +81,7 @@ export function createConversationPreloadApi(ipc: Pick<IpcRenderer, 'invoke' | '
         button.getClientRects().length > 0 &&
         doc?.querySelectorAll('[data-metis-conversation-start]').length === 1
       if (!valid) {
-        trustedStart = null
-        void ipc.invoke(CONVERSATION_IPC.startActivationCancel).catch(() => false)
+        trustedStart = createActivationDrop(ipc)(trustedStart, 'conversation')
         return
       }
       trustedStart = ipc
