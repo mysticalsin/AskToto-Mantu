@@ -46,6 +46,34 @@ export function startUnlessRightsOff(
   void defaultListenPreflight(source).then((result) => (result === 'fix' ? notify(LISTEN_RIGHTS_MSG) : start()))
 }
 
+export type RightsEntry = 'listen' | 'new-meeting' | 'resume'
+
+/** Wraps a notifier so a refused start remembers which entry point asked (only the rights message counts). */
+export function rememberRights(
+  ref: { current: RightsEntry | null },
+  entry: RightsEntry,
+  notify: (message: string) => void
+): (message: string) => void {
+  return (message) => {
+    if (isListenRightsNotice(message)) ref.current = entry
+    notify(message)
+  }
+}
+
+/**
+ * Meeting audio turned Ready: run the CURRENT handler of the entry point that was refused (a refused Resume resumes,
+ * it does not become a new meeting), once, and only when nothing is listening yet. The memory is spent either way.
+ */
+export function runPendingStart(
+  ref: { current: RightsEntry | null },
+  handlers: Record<RightsEntry, () => void>,
+  listening: boolean
+): void {
+  const entry = ref.current ?? 'listen'
+  ref.current = null
+  if (!listening) handlers[entry]()
+}
+
 /** True for the Listen notes that mean meeting audio is the problem (not the microphone). */
 export function isMeetingAudioNote(message: string): boolean {
   return /system audio|screen recording|screen[- ]capture permission/i.test(message)

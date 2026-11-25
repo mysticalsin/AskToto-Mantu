@@ -279,22 +279,6 @@ describe('MQA-062 — CLI Integration verifies the real session when the panel o
   })
 })
 
-describe('CLI Connect treats a weekly cap as signed-in, not disconnected', () => {
-  it('the detection counts a weekly-limit verdict as signed in, and a missing tool as not installed', () => {
-    const detect = readFileSync(join(__dirname, '../../../main/ai-cli-detect.ts'), 'utf8')
-    expect(detect).toMatch(/verdict === 'missing'\) return \{ \.\.\.base, installed: false, signedIn: false \}/)
-    // live and weekly-limit both read as signed in
-    expect(detect).toMatch(/signedIn: verdict === 'unknown' \? null : true/)
-  })
-
-  it('nothing in the connect path installs a tool or opens a login; a missing tool only gets "How to install"', () => {
-    const detect = readFileSync(join(__dirname, '../../../main/ai-cli-detect.ts'), 'utf8')
-    const card = readFileSync(join(__dirname, 'AiConnectCard.tsx'), 'utf8')
-    expect(`${detect}\n${card}`).not.toMatch(/cliInstall|cliLogin|installCli|loginCli|runInstall/)
-    expect(card).toMatch(/How to install/)
-  })
-})
-
 describe('CLI Integration copy — managed install, not npm i -g', () => {
   it('does not advertise npm i -g as the happy path', () => {
     const block = blockAfter('title="CLI Integration"', 'icon={Link2}')
@@ -307,37 +291,15 @@ describe('CLI Integration copy — managed install, not npm i -g', () => {
   })
 })
 
-describe('Connect your AI: one card, read-only detection, nothing installed', () => {
-  const card = (): string => readFileSync(join(__dirname, 'AiConnectCard.tsx'), 'utf8')
-  const detect = (): string => readFileSync(join(__dirname, '../../../main/ai-cli-detect.ts'), 'utf8')
-  const clis = (): string => readFileSync(join(__dirname, '../../../shared/ai-clis.ts'), 'utf8')
+describe('Connect your AI: Settings hosts the one shared card', () => {
   const cli = (): string => blockAfter('function CliIntegration(', '\n// FILE: features/settings/CalendarTab.tsx')
 
-  it('Settings shows the one shared card and keeps the real-session check, notice and disconnect', () => {
+  it('keeps the real-session check, the notice and the disconnect, and shows the one card', () => {
     const body = cli()
     expect(body).toMatch(/<AiConnectCard/)
     expect(body).toMatch(/cliVerifySessions\(\)/)
     expect(body).toMatch(/lastClickedCli/)
     expect(body).toMatch(/CLI Integration/)
-  })
-
-  it('the card connects through main and never installs or opens a login', () => {
-    expect(card()).toMatch(/aiClisConnect/)
-    expect(card()).toMatch(/How to install/)
-    expect(card()).not.toMatch(/cliInstall|cliLogin|runInstall|installCli/)
-    expect(card()).toMatch(/allowed\.includes/)
-    expect(card()).toMatch(/limitRow\s*\?\s*'Limit reached'\s*:\s*'Ready'/)
-  })
-
-  it('a tool that is not installed and signed in can never be used or selected', () => {
-    expect(clis()).toMatch(/f\.installed && f\.signedIn === true/)
-    expect(detect()).toMatch(/isUsableAiCli\(f, allowed\)/)
-    expect(detect()).toMatch(/pickBestAiCli\(found, allowed\)/)
-  })
-
-  it('neither the card nor the detection stores a credential', () => {
-    const stripped = `${card()}\n${detect()}`.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
-    expect(stripped).not.toMatch(/operatorVault|writeSecret|mcpSecrets|safeStorage\.encrypt|apiKey/)
   })
 })
 

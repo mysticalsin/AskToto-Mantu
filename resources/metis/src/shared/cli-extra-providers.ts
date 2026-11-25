@@ -6,7 +6,8 @@
 export const GEMINI_CLI_BASE_MODEL = 'gemini-2.5-flash'
 export const GEMINI_CLI_THINK_MODEL = 'gemini-2.5-pro'
 
-// Typed by PROVIDERS (Record<ProviderId, ProviderDef>), not here: importing the type would make a cycle with providers.ts.
+// Typed by PROVIDERS (Record<ProviderId, ProviderDef>), not here: importing the type would make a cycle with
+// providers.ts.
 const gemini = {
   id: 'gemini-cli' as const,
   label: 'Gemini · Google CLI',
