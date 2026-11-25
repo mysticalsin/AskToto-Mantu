@@ -21,12 +21,8 @@
  *   - `current.json` (the version pointer managedCliEntry()/managedCliCommand() read) is written via a
  *     temp-file + rename, so a crash mid-write can never leave a torn/partial pointer on disk.
  *
- * KNOWN LIMITATION: the vendored tar reader below is intentionally minimal — plain ustar headers only
- * (name/prefix fields, octal sizes, 512-byte blocks/padding). It does NOT understand GNU longname or PAX
- * extended-header records for paths over the ustar 100-char name limit; such an entry would extract under
- * its truncated ustar name instead of the intended long path. It silently skips (but correctly seeks past)
- * any header type it doesn't recognize — including PAX global headers, which real npm-published tarballs
- * commonly carry — so those do not break extraction of the regular files/dirs we actually need.
+ * KNOWN LIMITATION: the vendored tar reader (cli-installer-tar.ts) is intentionally minimal: plain ustar headers
+ * only, no GNU longname or PAX extended records. The full note is in that module's header.
  */
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -36,6 +32,15 @@ import { createHash, randomBytes } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { app } from 'electron'
 import { ensureManagedNode, resolveManagedNode } from './managed-node'
+import dustLockfile from './dust-cli-lock.generated.json'
+import { readTarEntries } from './cli-installer-tar'
+import {
+  placeKeytarNative,
+  verifyPinnedNativeDeps,
+  writeLockedManifest,
+  type NpmLockfile,
+  type PinnedNativeDeps
+} from './cli-installer-pinned-deps'
 import {
   MANAGED_NODE_MISSING_CLI_ERROR,
   NPM_MISSING_NODE_ERROR,
@@ -66,9 +71,19 @@ export interface ManagedCliSpec {
    * the owner's own provider CLIs and are kept current.
    */
   pin?: { version: string; integrity: string }
+  /**
+   * Hash-pinned dependency tree for a package that needs `npm ci` (Dust). Install scripts never run: the lockfile
+   * fixes every package by sha512 and the one native module (keytar) comes from a sha256-pinned archive.
+   */
+  pinnedDeps?: PinnedNativeDeps
 }
 
+export { assertReviewedLockfile } from './cli-installer-pinned-deps'
+export type { NpmLockfile, PinnedNativeDeps }
+
 export type ManagedCliId = ManagedCliSpec['id']
+
+const KEYTAR_RELEASE = 'https://github.com/atom/node-keytar/releases/download/v7.9.0'
 
 export const MANAGED_CLIS: Record<ManagedCliId, ManagedCliSpec> = {
   claude: {
@@ -93,6 +108,33 @@ export const MANAGED_CLIS: Record<ManagedCliId, ManagedCliSpec> = {
     pin: {
       version: '0.4.6',
       integrity: 'sha512-lqbjyx0p5Nm4dB3+0HSipTWHczjX3kcu2xzJbJx69wTkPkAk+8VUGcXnAi3IyU0gJ8xUQQIIvtFWZ1nHoc9BqQ=='
+    },
+    // SEC-06 follow-up, OBSERVED 2026-11-25. dist/index.js statically imports keytar with no file-based fallback, so
+    // keytar.node is required. Its install script downloads from GitHub unhashed, so scripts are off and the module is
+    // supplied from the archives below instead.
+    // lockfile: `npm install --package-lock-only --ignore-scripts --omit=dev --registry=https://registry.npmjs.org/`
+    //   (npm 11.6.2) over the 0.4.6 package.json without devDependencies. Regenerate with the pin, then review.
+    // keytar archives: sha256 of the files served at the URLs below (keytar 7.9.0, N-API v3, so Node-ABI independent).
+    pinnedDeps: {
+      lockfile: dustLockfile as NpmLockfile,
+      lockfileSha256: '84015aaab7fe423162a063ab9d833885d16b7d5c968d71771ed3f26db9456f1d',
+      keytar: {
+        version: '7.9.0',
+        archives: {
+          'darwin-arm64': {
+            url: `${KEYTAR_RELEASE}/keytar-v7.9.0-napi-v3-darwin-arm64.tar.gz`,
+            sha256: '195f0855e26f83e0d61e228d1b61c7769baa993244518dc9879d9d57104c7cec'
+          },
+          'darwin-x64': {
+            url: `${KEYTAR_RELEASE}/keytar-v7.9.0-napi-v3-darwin-x64.tar.gz`,
+            sha256: '4ce56e3896e76a2deaef13f8a36207efa6d94d96678d30200952d83d327eb5f9'
+          },
+          'win32-x64': {
+            url: `${KEYTAR_RELEASE}/keytar-v7.9.0-napi-v3-win32-x64.tar.gz`,
+            sha256: 'f00156103976f77847f9ff96ca96c3facac2b4527edf41dfee5d50be39736459'
+          }
+        }
+      }
     }
   }
 }
@@ -127,57 +169,6 @@ function isCancellation(err: unknown, signal: AbortSignal | undefined): boolean 
   return !!signal?.aborted
 }
 
-// ─── Vendored minimal tar reader (see KNOWN LIMITATION in the module doc comment) ──────────────────
-
-const TAR_BLOCK = 512
-
-interface TarEntry {
-  name: string
-  type: string
-  data: Buffer
-}
-
-/** Read a NUL-terminated (or fully-padded) ASCII field out of a tar header block. */
-function readTarField(header: Buffer, start: number, length: number): string {
-  const slice = header.subarray(start, start + length)
-  const nul = slice.indexOf(0)
-  return slice.toString('utf8', 0, nul === -1 ? slice.length : nul)
-}
-
-/** Tar sizes are ASCII octal, NUL/space padded. Empty/garbage fields read as 0 rather than throwing —
- *  this is a minimal reader, not a validating one (see module doc comment). */
-function readOctalField(header: Buffer, start: number, length: number): number {
-  const raw = readTarField(header, start, length).trim()
-  if (!raw) return 0
-  const n = parseInt(raw, 8)
-  return Number.isFinite(n) ? n : 0
-}
-
-/** Parse a ustar byte buffer into entries. Stops at the first all-zero header block (standard tar
- *  end-of-archive marker) or when fewer than 512 bytes remain. Every entry's data is fully materialized
- *  in memory — fine for CLI-sized npm packages (single-digit MB), not meant for huge archives. */
-function readTarEntries(tarBuf: Buffer): TarEntry[] {
-  const entries: TarEntry[] = []
-  let offset = 0
-  while (offset + TAR_BLOCK <= tarBuf.length) {
-    const header = tarBuf.subarray(offset, offset + TAR_BLOCK)
-    if (header.every((b) => b === 0)) break
-
-    const name = readTarField(header, 0, 100)
-    const type = String.fromCharCode(header[156] || 0)
-    const size = readOctalField(header, 124, 12)
-    const prefix = readTarField(header, 345, 155)
-    const fullName = prefix ? `${prefix}/${name}` : name
-
-    offset += TAR_BLOCK
-    const data = Buffer.from(tarBuf.subarray(offset, offset + size))
-    offset += Math.ceil(size / TAR_BLOCK) * TAR_BLOCK
-
-    entries.push({ name: fullName, type, data })
-  }
-  return entries
-}
-
 /** Zip-slip guard: reject an absolute path (POSIX or a Windows drive letter) or any path containing a
  *  '..' segment. Called before a single byte of the entry is written. */
 function assertSafeTarPath(name: string): void {
@@ -191,7 +182,7 @@ function assertSafeTarPath(name: string): void {
 
 /** Gunzip + extract a npm tarball into `destDir`. Only regular files ('0'/'') and directories ('5') are
  *  materialized; every other tar entry type (symlinks, PAX headers, etc.) is skipped — see the module doc
- *  comment's KNOWN LIMITATION. */
+ *  note's KNOWN LIMITATION in cli-installer-tar.ts. */
 function extractTarball(gz: Buffer, destDir: string): void {
   const tarBuf = gunzipSync(gz)
   for (const entry of readTarEntries(tarBuf)) {
@@ -397,6 +388,9 @@ export async function installManagedCli(
     onProgress({ phase: 'verifying' })
     verifyIntegrity(buf, meta.integrity)
 
+    // Everything the dependency install will trust is checked here, before the first byte is written or spawned.
+    const native = spec.needsNpmInstall ? await verifyPinnedNativeDeps(spec, meta.version, buf, signal) : null
+
     throwIfAborted()
     onProgress({ phase: 'extracting' })
     const versionDir = join(installRoot(id), meta.version)
@@ -417,8 +411,11 @@ export async function installManagedCli(
       // Dust CLI's production deps include keytar — need official Node, not Electron-as-node.
       await ensureManagedNode()
       throwIfAborted()
-      prepareManagedPackageForProduction(join(tmpDir, 'package'))
-      await npmInstallProduction(join(tmpDir, 'package'), signal)
+      const packageDir = join(tmpDir, 'package')
+      prepareManagedPackageForProduction(packageDir)
+      if (native) await writeLockedManifest(packageDir, native.lockText)
+      await npmInstallProduction(packageDir, signal)
+      if (native) await placeKeytarNative(packageDir, native.keytarNode)
       if (id === 'dust') await verifyManagedDustReady(entryInTmp, meta.version, signal)
     }
 
@@ -509,10 +506,10 @@ export function managedCliCommand(
   return { command: requireManagedNodePath(), args: [found.entry], env: {} }
 }
 
-// Install scripts stay enabled on purpose (SEC-06, checked against the pinned @dust-tt/dust-cli 0.4.6 tarball):
-// the package has no scripts of its own, but its dependency keytar fetches or builds its native binary in an install
-// script, and dist/index.js requires keytar at startup. `--ignore-scripts` would leave Dust unable to start.
-const NPM_INSTALL_ARGS = ['install', '--omit=dev', '--no-fund', '--no-audit'] as const
+// SEC-06: `npm ci` installs exactly the reviewed lockfile (sha512 for every package) and refuses any drift.
+// `--ignore-scripts` keeps keytar's install script (an unhashed GitHub download, else a source build) from running;
+// its native module is placed afterwards from a sha256-pinned archive (placeKeytarNative).
+const NPM_INSTALL_ARGS = ['ci', '--omit=dev', '--ignore-scripts', '--no-fund', '--no-audit'] as const
 
 export class ManagedNpmMissingError extends Error {
   constructor(message: string = NPM_MISSING_NODE_ERROR) {
@@ -738,7 +735,7 @@ export function npmInstallProductionSpawn(): { command: string; args: string[]; 
   return planNpmInstallSpawn({ portableNode: resolveManagedNode()?.node ?? null })
 }
 
-/** Local `npm install --omit=dev` inside the extracted package — not `npm i -g`, not a system Node. */
+/** Local `npm ci --omit=dev --ignore-scripts` inside the extracted package, not `npm i -g`, not a system Node. */
 export function npmInstallProduction(packageDir: string, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     let spec: { command: string; args: string[]; env: Record<string, string> }
@@ -771,7 +768,7 @@ export function npmInstallProduction(packageDir: string, signal?: AbortSignal): 
         return
       }
       if (code !== 0) {
-        const raw = `npm install --omit=dev failed in ${packageDir} (exit ${code})`
+        const raw = `npm ci --omit=dev failed in ${packageDir} (exit ${code})`
         reject(new Error(npmInstallLooksLikeMissingBinary(code) ? humanizeNpmInstallError(new Error(raw)) : raw))
         return
       }

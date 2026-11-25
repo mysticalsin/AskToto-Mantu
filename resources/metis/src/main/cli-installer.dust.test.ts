@@ -18,7 +18,14 @@ vi.mock('./managed-node', () => ({
 }))
 
 import { app } from 'electron'
-import { installManagedCli, managedCliEntry, MANAGED_CLIS, prepareManagedPackageForProduction } from './cli-installer'
+import {
+  assertReviewedLockfile,
+  installManagedCli,
+  managedCliEntry,
+  MANAGED_CLIS,
+  prepareManagedPackageForProduction,
+  type PinnedNativeDeps
+} from './cli-installer'
 
 let root: string
 let userData: string
@@ -27,10 +34,16 @@ let probe: 'success' | 'wrong-version' | 'nonzero' | 'hang'
 let killBehavior: 'close' | 'never'
 let lastChild: ReturnType<typeof childFixture>
 let installOptions: { cwd?: string; env?: NodeJS.ProcessEnv } | undefined
+let lockAtSpawn: string | null
+let manifestAtSpawn: string | null
+let keytarAtReadiness: boolean
 const version = '0.4.6'
 type Pin = { version: string; integrity: string }
-const dustSpec = MANAGED_CLIS.dust as typeof MANAGED_CLIS.dust & { pin?: Pin }
+const dustSpec = MANAGED_CLIS.dust as typeof MANAGED_CLIS.dust & { pin?: Pin; pinnedDeps?: PinnedNativeDeps }
 const realPin = dustSpec.pin
+const realDeps = dustSpec.pinnedDeps
+const hostKey = `${process.platform}-${process.arch}`
+const keytarUrl = 'https://example.invalid/keytar.tgz'
 const sri = (bytes: Buffer): string => 'sha512-' + createHash('sha512').update(bytes).digest('base64')
 let requested: string[]
 
@@ -62,6 +75,9 @@ beforeEach(() => {
   probe = 'success'
   killBehavior = 'close'
   installOptions = undefined
+  lockAtSpawn = null
+  manifestAtSpawn = null
+  keytarAtReadiness = false
   requested = []
   vi.mocked(app.getPath).mockImplementation(() => userData)
   mocks.spawn.mockImplementation(
@@ -69,7 +85,16 @@ beforeEach(() => {
       const child = childFixture()
       lastChild = child
       const checking = args.includes('--version')
-      if (!checking) installOptions = options
+      if (!checking) {
+        installOptions = options
+        const read = (name: string): string | null =>
+          existsSync(join(options.cwd ?? '', name)) ? readFileSync(join(options.cwd ?? '', name), 'utf8') : null
+        lockAtSpawn = read('npm-shrinkwrap.json')
+        manifestAtSpawn = read('package.json')
+      } else {
+        const native = join(dirname(dirname(args[0])), 'node_modules', 'keytar', 'build', 'Release', 'keytar.node')
+        keytarAtReadiness = existsSync(native)
+      }
       queueMicrotask(() => {
         if (!checking) {
           child.emit('close', 0)
@@ -86,6 +111,8 @@ beforeEach(() => {
 afterEach(() => {
   if (realPin) dustSpec.pin = realPin
   else delete dustSpec.pin
+  if (realDeps) dustSpec.pinnedDeps = realDeps
+  else delete dustSpec.pinnedDeps
   vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -106,7 +133,52 @@ function writePackage(dir: string) {
   return manifest
 }
 
-function stageDownload(integrityValid = true) {
+type LockEntry = Record<string, unknown>
+type Lock = { packages: Record<string, LockEntry> } & Record<string, unknown>
+const nativeBytes = Buffer.from('fake keytar native module')
+const lockSha = (lock: unknown): string =>
+  createHash('sha256')
+    .update(JSON.stringify(lock, null, 2) + '\n')
+    .digest('hex')
+
+function fixtureLock(): Lock {
+  const entry = (name: string, v: string): LockEntry => ({
+    version: v,
+    resolved: `https://registry.npmjs.org/${name}/-/${name}-${v}.tgz`,
+    integrity: sri(Buffer.from(name))
+  })
+  return {
+    name: '@dust-tt/dust-cli',
+    version,
+    lockfileVersion: 3,
+    requires: true,
+    packages: {
+      '': { name: '@dust-tt/dust-cli', version, dependencies: { diff: '^8.0.2', keytar: '^7.9.0' } },
+      'node_modules/diff': entry('diff', '8.0.2'),
+      'node_modules/keytar': { ...entry('keytar', '7.9.0'), hasInstallScript: true }
+    }
+  }
+}
+
+interface StageOptions {
+  integrityValid?: boolean
+  lock?: (lock: Lock) => void
+  lockSha256?: string
+  keytar?: 'good' | 'tampered' | 'no-entry'
+  keytarPlatforms?: string[]
+}
+
+function keytarArchive(kind: 'good' | 'no-entry'): Buffer {
+  const source = join(root, 'keytar-source')
+  mkdirSync(join(source, 'build', 'Release'), { recursive: true })
+  if (kind === 'good') writeFileSync(join(source, 'build', 'Release', 'keytar.node'), nativeBytes)
+  writeFileSync(join(source, 'build', 'Release', 'extra.txt'), 'must not be placed')
+  const archive = join(root, 'keytar.tgz')
+  execFileSync('tar', ['-czf', archive, '-C', source, 'build'])
+  return readFileSync(archive)
+}
+
+function stageDownload(opts: StageOptions = {}) {
   const source = join(root, 'archive-source')
   writePackage(join(source, 'package'))
   mkdirSync(join(source, 'package', 'dist'), { recursive: true })
@@ -114,9 +186,25 @@ function stageDownload(integrityValid = true) {
   const archive = join(root, 'dust.tgz')
   execFileSync('tar', ['-czf', archive, '-C', source, 'package'])
   const bytes = readFileSync(archive)
-  const integrity = sri(integrityValid ? bytes : Buffer.from('tampered'))
+  const integrity = sri(opts.integrityValid === false ? Buffer.from('tampered') : bytes)
   // The test pins its own fixture: production pins the real published release (asserted separately below).
   dustSpec.pin = { version, integrity }
+  const lock = fixtureLock()
+  opts.lock?.(lock)
+  const kind = opts.keytar === 'no-entry' ? 'no-entry' : 'good'
+  const keytarBytes = keytarArchive(kind)
+  const pinned = opts.keytar === 'tampered' ? Buffer.from('not the pinned archive') : keytarBytes
+  const archives = Object.fromEntries(
+    (opts.keytarPlatforms ?? [hostKey]).map((key) => [
+      key,
+      { url: keytarUrl, sha256: createHash('sha256').update(keytarBytes).digest('hex') }
+    ])
+  )
+  dustSpec.pinnedDeps = {
+    lockfile: lock as PinnedNativeDeps['lockfile'],
+    lockfileSha256: opts.lockSha256 ?? lockSha(lock),
+    keytar: { version: '7.9.0', archives }
+  }
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: Parameters<typeof fetch>[0]) => {
@@ -126,10 +214,11 @@ function stageDownload(integrityValid = true) {
           JSON.stringify({ version, dist: { tarball: 'https://example.invalid/dust.tgz', integrity } })
         )
       }
+      if (String(input) === keytarUrl) return new Response(pinned)
       return new Response(bytes)
     })
   )
-  return { bytes, integrity }
+  return { bytes, integrity, lock, nativeBytes }
 }
 
 function previousInstall(previousVersion = version) {
@@ -173,9 +262,10 @@ describe('MQA-317 — Dust runtime dependencies and pre-promotion readiness', ()
     expect(managedCliEntry('dust')).toEqual(installed)
     const normalized = JSON.parse(readFileSync(join(dirname(dirname(installed.entry)), 'package.json'), 'utf8'))
     expect(normalized.dependencies.diff).toBe('^8.0.2')
-    expect(normalized.devDependencies).toEqual({ 'ts-node': '^10.9.2' })
-    const npmCall = mocks.spawn.mock.calls.find(([, args]) => args.includes('install'))
+    expect(normalized.devDependencies).toBeUndefined()
+    const npmCall = mocks.spawn.mock.calls.find(([, args]) => args.includes('ci'))
     expect(npmCall?.[1]).toContain('--omit=dev')
+    expect(npmCall?.[1]).toContain('--ignore-scripts')
     const readinessCall = mocks.spawn.mock.calls.find(([, args]) => args.includes('--version'))
     expect(readinessCall?.[0]).toBe(managedNodePath)
     expect(readinessCall?.[1]).toEqual([expect.stringContaining('.tmp-'), '--version'])
@@ -190,7 +280,7 @@ describe('MQA-317 — Dust runtime dependencies and pre-promotion readiness', ()
   })
 
   it('does not normalize, install dependencies, or run a readiness process when SRI is invalid', async () => {
-    stageDownload(false)
+    stageDownload({ integrityValid: false })
     await expect(installManagedCli('dust', () => {})).rejects.toThrow(/integrity/i)
     expect(mocks.spawn).not.toHaveBeenCalled()
     expect(existsSync(join(userData, 'managed-cli', 'dust'))).toBe(false)
@@ -383,6 +473,129 @@ describe('MQA-317 — Dust runtime dependencies and pre-promotion readiness', ()
       await expect(installManagedCli('dust', () => {})).rejects.toThrow(/integrity/i)
       expect(mocks.spawn).not.toHaveBeenCalled()
       expect(existsSync(join(userData, 'managed-cli', 'dust'))).toBe(false)
+    })
+  })
+  describe('SEC-06 follow-up — reviewed lockfile, no install scripts, hash-pinned keytar', () => {
+    const nothingWritten = (): void => {
+      expect(mocks.spawn).not.toHaveBeenCalled()
+      expect(existsSync(join(userData, 'managed-cli', 'dust'))).toBe(false)
+    }
+
+    it('installs from the lockfile with npm ci --ignore-scripts, never npm install', async () => {
+      const { lock } = stageDownload()
+      await installManagedCli('dust', () => {})
+      const npmCall = mocks.spawn.mock.calls.find(([, args]) => !args.includes('--version'))
+      expect(npmCall?.[1].slice(1)).toEqual(['ci', '--omit=dev', '--ignore-scripts', '--no-fund', '--no-audit'])
+      expect(JSON.parse(lockAtSpawn ?? 'null')).toEqual(lock)
+      expect(JSON.parse(manifestAtSpawn ?? '{}').devDependencies).toBeUndefined()
+    })
+
+    it('places only keytar.node from the hash-verified archive, before the readiness check', async () => {
+      stageDownload()
+      const installed = await installManagedCli('dust', () => {})
+      const release = join(dirname(dirname(installed.entry)), 'node_modules', 'keytar', 'build', 'Release')
+      expect(readFileSync(join(release, 'keytar.node'))).toEqual(nativeBytes)
+      expect(readdirSync(release)).toEqual(['keytar.node'])
+      expect(keytarAtReadiness).toBe(true)
+    })
+
+    it('refuses a keytar archive whose sha256 differs from the pin, writing and spawning nothing', async () => {
+      stageDownload({ keytar: 'tampered' })
+      await expect(installManagedCli('dust', () => {})).rejects.toThrow(/keytar.*sha256/i)
+      nothingWritten()
+    })
+
+    it('refuses a pinned keytar archive that has no build/Release/keytar.node entry', async () => {
+      stageDownload({ keytar: 'no-entry' })
+      await expect(installManagedCli('dust', () => {})).rejects.toThrow(/keytar\.node/i)
+      nothingWritten()
+    })
+
+    it('refuses a platform with no reviewed keytar build before fetching it', async () => {
+      stageDownload({ keytarPlatforms: [] })
+      await expect(installManagedCli('dust', () => {})).rejects.toThrow(/no reviewed keytar build/i)
+      expect(requested).not.toContain(keytarUrl)
+      nothingWritten()
+    })
+
+    it('refuses a lockfile whose bytes do not match the reviewed sha256, before any fetch of keytar', async () => {
+      stageDownload({ lockSha256: 'f'.repeat(64) })
+      await expect(installManagedCli('dust', () => {})).rejects.toThrow(/lockfile.*reviewed/i)
+      expect(requested).not.toContain(keytarUrl)
+      nothingWritten()
+    })
+
+    it.each([
+      ['has no integrity', (e: LockEntry) => delete e.integrity],
+      ['has a sha1 integrity', (e: LockEntry) => (e.integrity = 'sha1-2jmj7l5rSw0yVb/vlWAYkK/YBwI=')],
+      ['resolves outside the npm registry', (e: LockEntry) => (e.resolved = 'https://example.invalid/diff.tgz')],
+      ['resolves to a git source', (e: LockEntry) => (e.resolved = 'git+ssh://git@example.invalid/diff.git')]
+    ])('refuses a lockfile entry that %s, even when the reviewed hash matches', async (_name, mutate) => {
+      stageDownload({ lock: (lock) => mutate(lock.packages['node_modules/diff']) })
+      await expect(installManagedCli('dust', () => {})).rejects.toThrow(/lockfile.*node_modules\/diff/i)
+      expect(requested).not.toContain(keytarUrl)
+      nothingWritten()
+    })
+
+    it('refuses a bundled entry whose parent package is not in the lockfile', async () => {
+      stageDownload({
+        lock: (lock) => {
+          lock.packages['node_modules/ghost/node_modules/x'] = { version: '1.0.0', inBundle: true }
+        }
+      })
+      await expect(installManagedCli('dust', () => {})).rejects.toThrow(/lockfile.*node_modules\/ghost/i)
+      nothingWritten()
+    })
+
+    it('refuses a lockfile whose root dependencies differ from the package, before anything is written', async () => {
+      stageDownload({
+        lock: (lock) => {
+          ;(lock.packages[''].dependencies as Record<string, string>).diff = '^9.0.0'
+        }
+      })
+      await expect(installManagedCli('dust', () => {})).rejects.toThrow(/lockfile.*package\.json/i)
+      expect(requested).not.toContain(keytarUrl)
+      nothingWritten()
+    })
+
+    it('stops reading a keytar download once it passes the 4 MB cap, without buffering the rest', async () => {
+      stageDownload()
+      const staged = fetch
+      let pulled = 0
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+          if (String(input) !== keytarUrl) return staged(input, init)
+          const body = new ReadableStream<Uint8Array>({
+            pull(controller) {
+              pulled += 1
+              if (pulled > 40) controller.close()
+              else controller.enqueue(new Uint8Array(1024 * 1024))
+            }
+          })
+          return new Response(body)
+        })
+      )
+      await expect(installManagedCli('dust', () => {})).rejects.toThrow(/larger than expected/i)
+      expect(pulled).toBeLessThan(10)
+      nothingWritten()
+    })
+
+    it('ships a reviewed lockfile and a sha256 for every supported keytar build', () => {
+      const deps = realDeps as PinnedNativeDeps
+      expect(deps.keytar.version).toBe('7.9.0')
+      expect(Object.keys(deps.keytar.archives).sort()).toEqual(['darwin-arm64', 'darwin-x64', 'win32-x64'])
+      for (const archive of Object.values(deps.keytar.archives)) {
+        expect(archive.sha256).toMatch(/^[0-9a-f]{64}$/)
+        const file = 'keytar-v7.9.0-napi-v3-'
+        expect(archive.url).toMatch(/^https:\/\/github\.com\/.+\/download\/v7\.9\.0\//)
+        expect(archive.url).toContain(file)
+        expect(archive.url).toMatch(/\.tar\.gz$/)
+      }
+      expect(() =>
+        assertReviewedLockfile(deps.lockfile, deps.lockfileSha256, { name: '@dust-tt/dust-cli', version })
+      ).not.toThrow()
+      expect(deps.lockfile.packages?.['node_modules/keytar']?.version).toBe(deps.keytar.version)
     })
   })
 })
