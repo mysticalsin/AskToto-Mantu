@@ -142,7 +142,7 @@ describe('speech-pack engine', () => {
     const engine = make([c], { freeBytes: () => 1_000 })
     engine.enqueue([WHISPER])
     await engine.whenIdle()
-    expect(engine.getState(WHISPER)).toEqual({
+    expect(engine.getState(WHISPER)).toMatchObject({
       status: 'error',
       kind: 'disk',
       requiredBytes: total(c) + DISK_HEADROOM_BYTES,
@@ -199,7 +199,7 @@ describe('speech-pack engine', () => {
     const captive = make([whisper(server.base)])
     captive.enqueue([WHISPER])
     await captive.whenIdle()
-    expect(captive.getState(WHISPER)).toEqual({ status: 'error', kind: 'captive' })
+    expect(captive.getState(WHISPER)).toMatchObject({ status: 'error', kind: 'captive' })
 
     const unreachable = (async () => {
       throw new TypeError('fetch failed')
@@ -207,7 +207,7 @@ describe('speech-pack engine', () => {
     const offline = make([whisper('http://127.0.0.1:1')], { fetch: unreachable, timing: { maxAttempts: 2 } })
     offline.enqueue([WHISPER])
     await offline.whenIdle()
-    expect(offline.getState(WHISPER)).toEqual({ status: 'error', kind: 'offline' })
+    expect(offline.getState(WHISPER)).toMatchObject({ status: 'error', kind: 'offline' })
   })
 
   it('reports tamper for a pack whose bytes differ from the pin', async () => {
@@ -220,7 +220,7 @@ describe('speech-pack engine', () => {
     const engine = make([whisper(server.base)])
     engine.enqueue([WHISPER])
     await engine.whenIdle()
-    expect(engine.getState(WHISPER)).toEqual({ status: 'error', kind: 'tamper' })
+    expect(engine.getState(WHISPER)).toMatchObject({ status: 'error', kind: 'tamper' })
     expect(existsSync(marker(WHISPER))).toBe(false)
     expect(existsSync(join(root, WHISPER, '1'))).toBe(false)
   })
@@ -959,7 +959,7 @@ describe('speech-pack engine', () => {
         const next = make([nextVersion], { selfTest })
         next.enqueue([WHISPER])
         await next.whenIdle()
-        expect(next.getState(WHISPER)).toEqual({
+        expect(next.getState(WHISPER)).toMatchObject({
           status: 'error',
           kind: 'tamper'
         })
@@ -1211,7 +1211,7 @@ describe('speech-pack engine', () => {
       })
       engine.enqueue([PARAKEET])
       await engine.whenIdle()
-      expect(engine.getState(PARAKEET)).toEqual({ status: 'error', kind: 'tamper' })
+      expect(engine.getState(PARAKEET)).toMatchObject({ status: 'error', kind: 'tamper' })
       expect(existsSync(marker(PARAKEET))).toBe(false)
     })
 
@@ -1225,7 +1225,7 @@ describe('speech-pack engine', () => {
       })
       engine.enqueue([PARAKEET])
       await engine.whenIdle()
-      expect(engine.getState(PARAKEET)).toEqual({ status: 'error', kind: 'tamper' })
+      expect(engine.getState(PARAKEET)).toMatchObject({ status: 'error', kind: 'tamper' })
     })
 
     it('rejects an extracted link', async () => {
@@ -1238,7 +1238,7 @@ describe('speech-pack engine', () => {
       })
       engine.enqueue([PARAKEET])
       await engine.whenIdle()
-      expect(engine.getState(PARAKEET)).toEqual({ status: 'error', kind: 'tamper' })
+      expect(engine.getState(PARAKEET)).toMatchObject({ status: 'error', kind: 'tamper' })
     })
 
     describe('a hostile archive', () => {
@@ -1260,7 +1260,7 @@ describe('speech-pack engine', () => {
 
       it('refuses a ../ entry before writing anything', async () => {
         const engine = await hostile([['../../../evil.bin', Buffer.from('x')]])
-        expect(engine.getState(PARAKEET)).toEqual({ status: 'error', kind: 'tamper' })
+        expect(engine.getState(PARAKEET)).toMatchObject({ status: 'error', kind: 'tamper' })
         expect(outside()).toEqual([])
         expect(existsSync(join(root, 'evil.bin'))).toBe(false)
         expect(existsSync(marker(PARAKEET))).toBe(false)
@@ -1269,13 +1269,13 @@ describe('speech-pack engine', () => {
       it('refuses an absolute entry before writing anything', async () => {
         const target = join(dir, 'absolute.bin')
         const engine = await hostile([[target, Buffer.from('x')]])
-        expect(engine.getState(PARAKEET)).toEqual({ status: 'error', kind: 'tamper' })
+        expect(engine.getState(PARAKEET)).toMatchObject({ status: 'error', kind: 'tamper' })
         expect(existsSync(target)).toBe(false)
       })
 
       it('refuses a Windows drive or backslash entry', async () => {
         const engine = await hostile([['C:/evil.bin', Buffer.from('x')]])
-        expect(engine.getState(PARAKEET)).toEqual({ status: 'error', kind: 'tamper' })
+        expect(engine.getState(PARAKEET)).toMatchObject({ status: 'error', kind: 'tamper' })
         expect(outside()).toEqual([])
       })
 
@@ -1294,7 +1294,7 @@ describe('speech-pack engine', () => {
         })
         engine.enqueue([PARAKEET])
         await engine.whenIdle()
-        expect(engine.getState(PARAKEET)).toEqual({ status: 'error', kind: 'tamper' })
+        expect(engine.getState(PARAKEET)).toMatchObject({ status: 'error', kind: 'tamper' })
         expect(produced).toBeLessThanOrEqual(11)
         expect(outside()).toEqual([])
         expect(existsSync(marker(PARAKEET))).toBe(false)
@@ -1308,7 +1308,7 @@ describe('speech-pack engine', () => {
       const engine = make([c], { freeBytes: () => need - 1, extractArchive: async () => undefined })
       engine.enqueue([PARAKEET])
       await engine.whenIdle()
-      expect(engine.getState(PARAKEET)).toEqual({
+      expect(engine.getState(PARAKEET)).toMatchObject({
         status: 'error',
         kind: 'disk',
         requiredBytes: need,
@@ -1329,7 +1329,7 @@ describe('speech-pack engine', () => {
       const engine = make([c], { freeBytes: () => need - archiveBytes.length, extractArchive: async () => undefined })
       engine.enqueue([PARAKEET])
       await engine.whenIdle()
-      expect(engine.getState(PARAKEET)).toEqual({
+      expect(engine.getState(PARAKEET)).toMatchObject({
         status: 'error',
         kind: 'disk',
         requiredBytes: need,

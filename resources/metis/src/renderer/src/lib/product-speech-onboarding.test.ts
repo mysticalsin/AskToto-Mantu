@@ -46,7 +46,14 @@ describe('the lean setup row follows the on-device model, since Parakeet is the 
   it('says what to do when the download cannot finish, without a code', () => {
     const row = leanSpeechRow(local, null, false, 'offered', backup('failed'))
     expect(row.state).toBe('action')
-    expect(row.detail).toMatch(/Retry now/)
+    expect(row.detail).toMatch(/Try again/)
+  })
+
+  it('offers Try again while the download waits, is interrupted or has stopped, and not while bytes flow', () => {
+    for (const state of ['waiting', 'retrying', 'failed'])
+      expect(leanSpeechRow(local, null, false, 'offered', backup(state)).retry, state).toBe(true)
+    for (const state of ['downloading', 'verifying', 'ready'])
+      expect(leanSpeechRow(local, null, false, 'offered', backup(state)).retry, state).toBeUndefined()
   })
 
   it('checks first, and respects an organization that blocked the local pack', () => {

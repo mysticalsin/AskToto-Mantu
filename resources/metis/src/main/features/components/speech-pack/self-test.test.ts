@@ -4,11 +4,12 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import * as fsPromises from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { PARAKEET_TDT_V3_INT8, WHISPER_BASE_Q8 } from './manifest'
+import { PARAKEET_TDT_V3_INT8, SELF_TEST_FIXTURE, WHISPER_BASE_Q8 } from './manifest'
 import {
   recognitionMatchesFixture,
   readPinnedFixtureFile,
   runSpeechPackHostProtocol,
+  runSpeechPackSelfTest,
   speechPackHostEntryPath,
   type SpeechPackHostFork
 } from './self-test'
@@ -152,6 +153,37 @@ describe('speech-pack utility host protocol', () => {
     host.emit('message', { type: 'result', id: 'speech-pack-startup' })
     await host.waitForMessages(2)
     expect(host.messages[1]).toMatchObject({ type: 'transcribe', id: 'speech-pack-self-test' })
+    host.emit('message', {
+      type: 'result',
+      id: 'speech-pack-self-test',
+      text: 'Ask not what your country can do for you, ask what you can do for your country.'
+    })
+    await expect(result).resolves.toContain('Ask not what your country')
+  })
+
+  it('runs the pinned production fixture (24 kHz) end to end and hands the host 16 kHz audio', async () => {
+    // The shipped en.wav is 24 kHz mono 16-bit. It used to be rejected as "unsupported", every pack then failed its
+    // self-test and was reported as tamper even though all four files matched their pins.
+    const fixture = join(__dirname, '../../../../../resources/speech-pack-fixtures/en.wav')
+    expect((await readPinnedFixtureFile(fixture, SELF_TEST_FIXTURE)).readUInt32LE(24)).toBe(24_000)
+    const host = new MockHost()
+    const result = runSpeechPackSelfTest({
+      componentId: PARAKEET_TDT_V3_INT8.id,
+      packDir: '/pack',
+      wavPath: fixture,
+      signal: new AbortController().signal,
+      fork: (() => host) as SpeechPackHostFork
+    })
+    await host.waitForMessages(1)
+    host.emit('message', { type: 'result', id: 'speech-pack-startup' })
+    await host.waitForMessages(2)
+    const sent = host.messages[1] as { type: string; pcm: ArrayBuffer }
+    expect(sent.type).toBe('transcribe')
+    // 92,282 frames at 24 kHz are 3.845 s: 61,521 frames at 16 kHz.
+    expect(sent.pcm.byteLength / 4).toBe(61_521)
+    const samples = new Float32Array(sent.pcm)
+    expect(samples.every((sample) => Number.isFinite(sample) && Math.abs(sample) <= 1)).toBe(true)
+    expect(samples.some((sample) => Math.abs(sample) > 0.01)).toBe(true)
     host.emit('message', {
       type: 'result',
       id: 'speech-pack-self-test',

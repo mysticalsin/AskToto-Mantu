@@ -135,7 +135,7 @@ describe('Listen on a lean install while the on-device model is downloading', ()
     expect(render().authorizeSettingsStart(onDeviceSettings, true)).toBe(false)
     await flush()
     expect(onNotice).toHaveBeenCalledExactlyOnceWith(
-      "On-device speech couldn't finish downloading. Check your internet connection, then open Settings, Speech and choose Retry now."
+      "On-device speech couldn't finish downloading. Check your internet connection, then open Settings, Speech and choose Try again."
     )
     expect(render().deferredStart).toBeNull()
   })

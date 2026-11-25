@@ -27,7 +27,7 @@ export interface BackupStatus {
 export type BackupBlockReason = 'policy' | 'egress' | 'cloud-only'
 export type BackupAction = 'backup-disable' | 'backup-enable' | 'backup-retry'
 export type BackupActionResult = { ok: true } | { ok: false; reason: 'policy-blocked' | 'unavailable' }
-export type BackupAuditEvent = `speech.backup.${'started' | 'ready' | 'failed' | 'blocked' | 'disabled_by_user'}`
+export type BackupAuditEvent = `speech.backup.${'started' | 'ready' | 'failed' | 'interrupted' | 'blocked' | 'disabled_by_user'}`
 
 export interface AutoBackupPorts {
   componentId: SpeechPackComponentId

@@ -25,7 +25,7 @@ export function leanCloudRow(
   return speechPackAllowsEnsure(policy) ? { ...status, detail: `${status.detail} ${LEAN_BACKUP_NOTE}` } : status
 }
 
-export type LeanSpeechRow = CloudSpeechRowStatus & { label: string; progress?: number }
+export type LeanSpeechRow = CloudSpeechRowStatus & { label: string; progress?: number; retry?: boolean }
 
 /**
  * The lean "Your setup" speech row. Parakeet on the device is the default engine, so the row follows the model download
@@ -45,11 +45,14 @@ export function leanSpeechRow(
   if (!backup) return { label, state: 'checking', detail: 'Checking on-device speech…' }
   const plan = onDeviceStartPlan({ packageProfile: { profile: 'lean' }, backup })
   if (plan.action === 'start') return { label, state: 'ready', detail: 'Ready. Listening works on this computer, offline too.' }
-  if (plan.action === 'stop') return { label, state: 'action', detail: plan.message }
+  // The person can ask for another attempt whenever the download is waiting for its turn or has stopped.
+  const retry = backup.state === 'waiting' || backup.state === 'retrying' || backup.state === 'failed'
+  if (plan.action === 'stop') return { label, state: 'action', detail: plan.message, ...(retry ? { retry } : {}) }
   const pending = backup.state === 'downloading' || backup.state === 'waiting'
   return {
     label,
     state: 'checking',
+    ...(retry ? { retry } : {}),
     detail: pending ? downloadingSentence(backup.bytesDone, backup.bytesTotal).replace(' Listen starts as soon as it is ready.', ' You can keep setting up.') : plan.message,
     ...(pending && backup.bytesTotal > 0 ? { progress: backup.bytesDone / backup.bytesTotal } : {})
   }

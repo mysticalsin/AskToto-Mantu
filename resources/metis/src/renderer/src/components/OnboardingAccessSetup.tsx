@@ -9,6 +9,7 @@
 import type { PublicSettings } from '@shared/ipc'
 import type { PlatformPermissions } from '@shared/screen-permission'
 import { isWindows } from '../lib/keys'
+import { nudgeOnDeviceDownload } from '../lib/on-device-speech-wait'
 import { openSettingsTitle, osSettingsWhere } from '../lib/os-settings-copy'
 import { asrRowNeedsRepair, asrRowNeedsRetry, type SetupRow, type SetupRowState } from '../lib/onboarding-setup-rows'
 
@@ -57,6 +58,14 @@ export async function freshCliSettings(waitMs = 8_000): Promise<PublicSettings |
   return await Promise.race([window.toto.cliVerifySessions().catch(() => null), timeout])
 }
 
+/** Asks the lean on-device backup to try now, through the same backup action Settings uses (best effort). */
+function retryOnDeviceSpeech(): void {
+  void window.toto
+    .speechPackState()
+    .then((snapshot) => nudgeOnDeviceDownload(window.toto as never, snapshot as never))
+    .catch(() => undefined)
+}
+
 export function AsrRowActions({
   row,
   productPackageMode,
@@ -77,6 +86,13 @@ export function AsrRowActions({
         <div className="mt-1.5 flex flex-wrap items-center gap-2">
           <span className={NOTE}>Transcription files download when you first set up Métis. Check your connection.</span>
           <button type="button" onClick={onRetry} className={SOFT_BUTTON}>
+            Try again
+          </button>
+        </div>
+      )}
+      {productPackageMode === 'lean' && row.retry && (
+        <div className="mt-1.5 flex flex-wrap items-center gap-2">
+          <button type="button" onClick={retryOnDeviceSpeech} className={SOFT_BUTTON}>
             Try again
           </button>
         </div>
