@@ -114,7 +114,7 @@ export function rankAndDedupe(items: readonly IntelItem[], nowMs: number): Intel
 export function createIntelPipeline(deps: IntelPipelineDeps) {
   const adapters: IntelAdapter[] = buildAdapters()
   const timeoutMs = deps.timeoutMs ?? INTEL_FETCH_TIMEOUT_MS
-  const cache = new Map<string, { at: number; sources: string; brief: IntelBrief | null }>()
+  const cache = new Map<string, { at: number; sources: string; brief: IntelBrief | null; failed: string[] }>()
   const inFlight = new Map<string, Promise<IntelBrief | null>>()
 
   const enabled = (): IntelAdapter[] => {
@@ -133,7 +133,7 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
     )
   }
 
-  async function runAdapter(a: IntelAdapter, company: CompanyRef): Promise<IntelItem[]> {
+  async function runAdapter(a: IntelAdapter, company: CompanyRef): Promise<{ items: IntelItem[]; failed: boolean }> {
     const s = deps.settings()
     const publishers = publishersFrom(s.companyIntelFeeds)
     const hosts = a.hosts(company, publishers)
@@ -143,14 +143,17 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
       allow: (h) => hostAllowed(h, hosts) && (deps.egressAllowed ? deps.egressAllowed(h) : true)
     })
     let timer: ReturnType<typeof setTimeout> | undefined
-    const late = new Promise<IntelItem[]>((resolve) => {
+    const late = new Promise<{ items: IntelItem[]; failed: boolean }>((resolve) => {
       timer = setTimeout(() => {
         ac.abort()
-        resolve([])
+        resolve({ items: [], failed: true })
       }, timeoutMs)
     })
     try {
-      const work = a.run(company, { http, signal: ac.signal, today: new Date(deps.now()).toISOString().slice(0, 10), nowMs: deps.now(), contact: s.companyIntelContact ?? '', publishers }).catch(() => [] as IntelItem[])
+      const work = a.run(company, { http, signal: ac.signal, today: new Date(deps.now()).toISOString().slice(0, 10), nowMs: deps.now(), contact: s.companyIntelContact ?? '', publishers }).then(
+        (items) => ({ items, failed: false }),
+        () => ({ items: [] as IntelItem[], failed: true })
+      )
       return await Promise.race([work, late])
     } finally {
       if (timer) clearTimeout(timer)
@@ -158,10 +161,12 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
     }
   }
 
-  async function build(company: CompanyRef, active: IntelAdapter[]): Promise<IntelBrief | null> {
-    const gathered = (await Promise.all(active.map((a) => runAdapter(a, company)))).flat()
+  async function build(company: CompanyRef, active: IntelAdapter[]): Promise<{ brief: IntelBrief | null; failed: string[] }> {
+    const runs = await Promise.all(active.map(async (a) => ({ a, ...(await runAdapter(a, company)) })))
+    const failed = runs.filter((r) => r.failed).map((r) => r.a.def.label)
+    const gathered = runs.flatMap((r) => r.items)
     const ranked = rankAndDedupe(screenItems(gathered), deps.now()).slice(0, INTEL_ITEMS_MAX)
-    if (ranked.length === 0) return null
+    if (ranked.length === 0) return { brief: null, failed }
     const top = ranked.slice(0, MODEL_ITEMS)
     let bullets = headlineBullets(top)
     if (deps.summarise) {
@@ -174,7 +179,7 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
         // The headlines stand: no model, no summary, still cited.
       }
     }
-    return bullets.length > 0 ? { company: company.name, generatedAtMs: deps.now(), bullets } : null
+    return { brief: bullets.length > 0 ? { company: company.name, generatedAtMs: deps.now(), bullets } : null, failed }
   }
 
   return {
@@ -203,15 +208,20 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
       const running = inFlight.get(`${key}|${sources}`)
       if (running) return running
       const job = build(company, active)
-        .then((brief) => {
+        .then(({ brief, failed }) => {
           if (cache.size >= 50) cache.clear()
-          cache.set(key, { at: deps.now(), sources, brief })
+          cache.set(key, { at: deps.now(), sources, brief, failed })
           return brief
         })
         .catch(() => null)
         .finally(() => inFlight.delete(`${key}|${sources}`))
       inFlight.set(`${key}|${sources}`, job)
       return job
+    },
+
+    /** The sources (by label) that failed or ran late in the last lookup for this company. Empty when none did. */
+    failed(company: CompanyRef): string[] {
+      return cache.get(keyOf(company))?.failed ?? []
     },
 
     forget(): void {

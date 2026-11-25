@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { feedParakeetWindow, PARAKEET_STALLED_MSG, parakeetStallNote, withParakeetStallNote } from './listen-parakeet-window'
+import { feedParakeetWindow, PARAKEET_STALLED_MSG, parakeetStallNote, windowHadSpeech, withParakeetStallNote } from './listen-parakeet-window'
 
 describe('feedParakeetWindow', () => {
   it('returns the first successful result without retrying', async () => {
@@ -43,5 +43,16 @@ describe('withParakeetStallNote', () => {
     const state = { error: null, listening: true }
     expect(withParakeetStallNote(state, 0)).toBe(state)
     expect(withParakeetStallNote(state, 3)).toEqual({ error: PARAKEET_STALLED_MSG, listening: true })
+  })
+})
+
+describe('windowHadSpeech', () => {
+  it('is false for silence, an empty window and an echo-cancelled (near zero) window, so a lost decode there is not a failure', () => {
+    expect(windowHadSpeech(new Float32Array(16_000))).toBe(false)
+    expect(windowHadSpeech(new Float32Array(0))).toBe(false)
+    expect(windowHadSpeech(new Float32Array(16_000).fill(0.0002))).toBe(false)
+  })
+  it('is true for a window with real speech level', () => {
+    expect(windowHadSpeech(new Float32Array(16_000).fill(0.05))).toBe(true)
   })
 })

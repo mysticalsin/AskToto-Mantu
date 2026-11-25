@@ -27,6 +27,7 @@ import type { CaptureDegraded, CaptureHealth, RecognizerStatus } from '../lib/li
 import { CaptureRightFix } from './CaptureRightRow'
 import { ObsidianOrb } from './ObsidianOrb'
 import { JarvisOrbButton } from './JarvisOrbButton'
+import { MarkMomentButton } from './MarkMomentButton'
 import { BAR_MARK_SIZE_PX, type OrbMood } from '../lib/bar-pill-orb'
 import { overlayUsesJarvisOrb, type OverlayOrbStyle } from '@shared/overlay-orb'
 
@@ -761,8 +762,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
                   <Pause size={16} strokeWidth={ICON_STROKE} />
                 )}
               </button>
-              {/* Stop — ends the meeting (recap + save), identical to the rec-dot; an explicit
-                      square makes "end" discoverable next to Pause instead of hiding behind the dot. */}
+              <MarkMomentButton startedAt={props.startedAt} />{/* Stop (below) ends the meeting, same as the rec-dot. */}
               <button
                 type="button"
                 title="Stop & end meeting"

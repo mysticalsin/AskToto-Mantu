@@ -6,6 +6,7 @@
  */
 import type { CompanyRef, IntelBrief, IntelSourceStatus, IntelTestReply } from '@shared/live-coach/company-intel'
 import type { IntelPipeline } from './pipeline'
+import { guessDomain } from './adapters'
 import { resolveCompany, validCompanyName } from './resolve'
 
 export interface IntelMeeting {
@@ -16,7 +17,7 @@ export interface IntelMeeting {
 }
 
 export interface CompanyIntelDeps {
-  pipeline: Pick<IntelPipeline, 'lookup' | 'cached' | 'sources' | 'forget'>
+  pipeline: Pick<IntelPipeline, 'lookup' | 'cached' | 'sources' | 'forget'> & Partial<Pick<IntelPipeline, 'failed'>>
   /** The owner's own organisation domains: never the company. */
   ownDomains(): string[]
 }
@@ -74,8 +75,11 @@ export function createCompanyIntel(deps: CompanyIntelDeps) {
       if (!validCompanyName(clean)) return { kind: 'unclear', brief: null }
       const anyOn = deps.pipeline.sources().some((s) => s.allowed && !s.slot)
       if (!anyOn) return { kind: 'off', brief: null }
-      const brief = await deps.pipeline.lookup({ name: clean, domain: null, country: null, ticker: null, confidence: 1 })
-      return brief ? { kind: 'ready', brief } : { kind: 'empty', brief: null }
+      const company: CompanyRef = { name: clean, domain: guessDomain(clean), country: null, ticker: null, confidence: 1 }
+      const brief = await deps.pipeline.lookup(company)
+      if (brief) return { kind: 'ready', brief }
+      const failed = deps.pipeline.failed?.(company) ?? []
+      return failed.length > 0 ? { kind: 'empty', brief: null, failed } : { kind: 'empty', brief: null }
     }
   }
 }

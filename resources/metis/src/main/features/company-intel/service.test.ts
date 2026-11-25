@@ -88,5 +88,34 @@ describe('company intel service', () => {
     const wire = t.calls.join('\n').toLowerCase()
     for (const secret of ['ann.lee', 'ann%20lee', '40000', 'pricing', 'confidential', 'mantu', 'bob']) expect(wire).not.toContain(secret)
   })
+  it('test: a typed name alone finds the newsroom (its .com), even when the main site hangs, and cites the items', async () => {
+    const RSS = '<rss><channel><item><title>Microsoft opens Paris hub</title><link>https://news.microsoft.com/source/p</link><pubDate>Mon, 23 Nov 2026 19:37:01 +0000</pubDate></item></channel></rss>'
+    const HTML = '<link rel="alternate" type="application/rss+xml" href="https://news.microsoft.com/source/feed/">'
+    const calls: string[] = []
+    const fetchFn = vi.fn(async (url: string, init: { signal?: AbortSignal }) => {
+      calls.push(url)
+      const ok = (body: string) => ({ status: 200, headers: { get: () => null }, text: async () => body })
+      if (url === 'https://news.microsoft.com/') return ok(HTML)
+      if (url.includes('news.microsoft.com/source/feed')) return ok(RSS)
+      await new Promise((_, rej) => init.signal?.addEventListener('abort', () => rej(new Error('aborted'))))
+      return ok('')
+    })
+    const pipeline = createIntelPipeline({ settings: () => ({ liveCoach: true, companyIntelSources: { 'company-newsroom': true }, companyIntelFeeds: [] }), fetchFn, now: () => NOW })
+    const intel = createCompanyIntel({ pipeline, ownDomains: () => [] })
+    const t0 = Date.now()
+    const reply = await intel.test('Microsoft')
+    expect(Date.now() - t0).toBeLessThan(5000)
+    expect(reply.kind).toBe('ready')
+    expect(reply.brief?.bullets[0]).toMatchObject({ text: 'Microsoft opens Paris hub', sourceName: 'Microsoft newsroom' })
+    expect(calls.every((u) => new URL(u).hostname.endsWith('microsoft.com'))).toBe(true)
+  }, 8000)
+  it('test: says which source failed when nothing could be reached', async () => {
+    const fetchFn = vi.fn(async () => {
+      throw new Error('offline')
+    })
+    const pipeline = createIntelPipeline({ settings: () => ({ liveCoach: true, companyIntelSources: { 'company-newsroom': true }, companyIntelFeeds: [] }), fetchFn, now: () => NOW })
+    const reply = await createCompanyIntel({ pipeline, ownDomains: () => [] }).test('Microsoft')
+    expect(reply).toEqual({ kind: 'empty', brief: null, failed: ['Company newsroom'] })
+  })
 })
 
