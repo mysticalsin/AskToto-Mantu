@@ -29,10 +29,13 @@ export function operatorUrlError(url: string): string | null {
 export function OperatorUrlField({
   value,
   disabled,
+  notConfigured = false,
   patch
 }: {
   value: string
   disabled: boolean
+  /** The address was cleared to empty, so no Operator is connected (status `not-configured`). */
+  notConfigured?: boolean
   patch: (p: Partial<PublicSettings>) => Promise<PublicSettings> | void
 }): JSX.Element {
   const inputId = useId()
@@ -84,9 +87,15 @@ export function OperatorUrlField({
           {error}
         </p>
       )}
+      {notConfigured && (
+        <p role="status" className="m-0 text-[11px] font-medium text-[color:var(--cl-foreground)]">
+          Not configured: no Operator is connected, so nothing is reported.
+        </p>
+      )}
       <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-        Leave empty to use {DEFAULT_OPERATOR_URL}. Changing this address disconnects your licence; activate it again for
-        the new service. Only change it when instructed by your administrator.
+        {notConfigured ? 'Cleared by IT: no Operator is used.' : <>Leave empty to use {DEFAULT_OPERATOR_URL}.</>}{' '}
+        Changing this address disconnects your licence; activate it again for the new service. Only change it when
+        instructed by your administrator.
       </span>
     </div>
   )

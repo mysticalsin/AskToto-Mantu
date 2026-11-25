@@ -10,6 +10,13 @@ describe('cloudflareConnectTarget', () => {
     })
   })
 
+  it('is unavailable when the Operator address is explicitly cleared to empty', () => {
+    expect(cloudflareConnectTarget({}, { METIS_OPERATOR_URL: '' })).toEqual({
+      ok: false,
+      error: 'No Operator is configured, so Cloudflare login is unavailable.'
+    })
+  })
+
   it('uses Settings operatorUrl when https', () => {
     expect(cloudflareConnectTarget({ operatorUrl: 'https://op.example.workers.dev/' }, {})).toEqual({
       ok: true,

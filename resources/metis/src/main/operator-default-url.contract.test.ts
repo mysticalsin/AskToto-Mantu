@@ -163,6 +163,72 @@ describe('operatorHeartbeat DEFAULT_OPERATOR_URL fallback', () => {
   })
 })
 
+// Owner decision 2026-11-25: the shipped Operator stays the default; an explicitly cleared address means none.
+describe('explicitly cleared Operator address: nothing phones home', () => {
+  let prior: string | undefined
+  beforeEach(() => {
+    prior = process.env.METIS_OPERATOR_URL
+    process.env.METIS_OPERATOR_URL = ''
+  })
+  afterEach(() => {
+    if (prior === undefined) delete process.env.METIS_OPERATOR_URL
+    else process.env.METIS_OPERATOR_URL = prior
+  })
+
+  it('sends no heartbeat even with a credential', async () => {
+    const calls: string[] = []
+    setOperatorFetchForTests((async (input: string | URL | Request) => {
+      calls.push(String(input))
+      return new Response('{"ok":true}', { status: 200, headers: { 'content-type': 'application/json' } })
+    }) as typeof fetch)
+    const r = await operatorHeartbeat({ operatorUrl: '', operatorIngestSecret: 'shared-secret-for-tests' })
+    expect(r.ok).toBe(false)
+    expect(calls).toHaveLength(0)
+  })
+
+  it('drops usage events instead of queueing them', async () => {
+    const calls: string[] = []
+    setOperatorFetchForTests((async (input: string | URL | Request) => {
+      calls.push(String(input))
+      return new Response('{"ok":true}', { status: 200 })
+    }) as typeof fetch)
+    await recordOperatorAsk({ operatorUrl: '', operatorIngestSecret: '' }, { id: 'ask-cleared', mode: 'answer' })
+    expect(calls).toHaveLength(0)
+    expect(loadQueueState(queueDir).items).toHaveLength(0)
+  })
+
+  it('does not enrol, even with an embedded token for another URL', async () => {
+    const calls: string[] = []
+    configureOperatorEnrollment({
+      getSettings: () => ({ operatorUrl: '', operatorEnrollState: 'unenrolled' }),
+      now: () => 1_800_000_000_000,
+      fetch: (async (input: string | URL | Request) => {
+        calls.push(String(input))
+        return new Response('{"ok":true}', { status: 200 })
+      }) as typeof fetch,
+      deviceId: () => 'device-hash',
+      idToken: async () => ({ idToken: 'synthetic-id-token' }),
+      signedIn: () => true,
+      embeddedToken: () => ({
+        token: 'METIS-ENR-1.kid0kid0.secretsecret',
+        operatorUrl: 'https://operator.example.test'
+      }),
+      currentLicense: () => null,
+      applyAutoLicense: async () => ({ ok: false }),
+      promote: () => {},
+      demote: () => {},
+      drop: () => {},
+      revoke: () => {},
+      noteRevokedChecked: () => {},
+      appVersion: () => '2.12.0-test',
+      os: () => 'test'
+    })
+    await enrollmentTick('contract')
+    expect(calls).toEqual([])
+    configureOperatorEnrollment(null)
+  })
+})
+
 describe('Open Operator uses resolveOperatorBaseUrl', () => {
   const source = readFileSync(join(__dirname, 'index.ts'), 'utf8').replace(/\r\n/g, '\n')
 
