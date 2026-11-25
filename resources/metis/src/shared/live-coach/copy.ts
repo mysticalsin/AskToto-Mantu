@@ -97,6 +97,7 @@ export const LIVE_COACH_COPY = {
     testOff: 'Switch on at least one source above, and the coach, first.',
     testUnclear: 'That does not look like a company name.',
     testEmpty: 'Nothing from your sources in the last 90 days.',
+    testFailed: 'Could not reach: {sources}.',
     tiers: { A: 'Official', B: 'Reputable news', C: 'Reference' }
   },
   buttons: { done: 'Used it', notUseful: 'Skip' },
@@ -155,6 +156,7 @@ export const LIVE_COACH_COPY = {
     close: 'Close brief',
     refresh: 'Refresh',
     loading: 'Reading your notes.',
+    loadingSlow: 'Still reading your notes. After 10 seconds this shows what was saved.',
     refreshed: 'Last refreshed {time}',
     lastMeeting: 'Last meeting',
     youOwe: 'You promised',

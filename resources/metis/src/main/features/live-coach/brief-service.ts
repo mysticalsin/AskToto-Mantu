@@ -6,6 +6,11 @@ import type { Counterpart, CounterpartSource } from './counterpart'
 /** A saved brief may be shown again for this long. A meeting marked confidential in between must not outlive it. */
 export const BRIEF_CACHE_FRESH_MS = 60_000
 
+/** A brief that takes longer than this to build is answered from the saved one instead, and the build carries on behind it. */
+export const BRIEF_BUILD_MAX_MS = 10_000
+/** How old a saved brief may be when it stands in for a build that ran out of time. */
+export const BRIEF_STALE_MAX_MS = 24 * 60 * 60_000
+
 export interface BriefCachePort {
   /**
    * The saved brief for a meeting, or null when none is saved, it is older than `freshMs`, or it was saved under another
@@ -30,6 +35,8 @@ export interface BriefServiceDeps {
    * written only for that scope. Null is no owner: the brief is unavailable.
    */
   scope?(): SealedScope | null
+  /** Test seam: the time a build may take before the saved brief answers. */
+  buildLimitMs?: number
 }
 
 export interface BriefService {
@@ -60,7 +67,12 @@ const EMPTY: BriefResult = { kind: 'empty' }
  * and a brain that cannot answer for the verified owner is `unavailable`.
  */
 export function createBriefService(deps: BriefServiceDeps): BriefService {
-  async function build(meetingKey: string | undefined, useCache: boolean, cacheOnly = false): Promise<BriefResult> {
+  async function build(
+    meetingKey: string | undefined,
+    useCache: boolean,
+    cacheOnly = false,
+    fallback: { read?: () => Promise<CoachBrief | null> } = {}
+  ): Promise<BriefResult> {
     if (!deps.coachingAllowed()) return UNAVAILABLE
     const live = deps.callLive()
     if (live && !cacheOnly) return UNAVAILABLE
@@ -77,6 +89,8 @@ export function createBriefService(deps: BriefServiceDeps): BriefService {
       const brainGuard = await deps.brain.guard()
       if (brainGuard === null) return UNAVAILABLE
       const guard = scope ? `${scope.partitionId}:${scope.ownerKey}:${brainGuard}` : brainGuard
+      // Known from here on: what answers if the read below runs out of time. Same owner and guard, so never another's.
+      fallback.read = () => deps.store.get(next.meetingKey, BRIEF_STALE_MAX_MS, guard, ...via).catch(() => null)
       if (useCache) {
         const saved = await deps.store.get(next.meetingKey, BRIEF_CACHE_FRESH_MS, guard, ...via).catch(() => null)
         if (saved) return { kind: 'ready', brief: saved }
@@ -91,9 +105,27 @@ export function createBriefService(deps: BriefServiceDeps): BriefService {
       return UNAVAILABLE
     }
   }
+  /** The build, capped: past the limit the saved brief answers (or `unavailable`), and the build finishes behind it. */
+  async function capped(meetingKey: string | undefined, useCache: boolean, cacheOnly = false): Promise<BriefResult> {
+    const fallback: { read?: () => Promise<CoachBrief | null> } = {}
+    const job = build(meetingKey, useCache, cacheOnly, fallback)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<'late'>((resolve) => {
+      timer = setTimeout(() => resolve('late'), deps.buildLimitMs ?? BRIEF_BUILD_MAX_MS)
+    })
+    try {
+      const first = await Promise.race([job, late])
+      if (first !== 'late') return first
+      if (cacheOnly || deps.callLive()) return UNAVAILABLE
+      const saved = await fallback.read?.()
+      return saved ? { kind: 'ready', brief: saved } : UNAVAILABLE
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
+  }
   return {
-    get: (k) => build(k, true),
-    refresh: (k, options) => build(k, false, options?.cacheOnly === true),
+    get: (k) => capped(k, true),
+    refresh: (k, options) => capped(k, false, options?.cacheOnly === true),
     async inProgress(meetingKey) {
       if (!deps.coachingAllowed() || (deps.scope && deps.scope() === null)) return false
       try {

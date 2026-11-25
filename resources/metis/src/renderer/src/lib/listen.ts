@@ -51,7 +51,7 @@ import {
   sameCaptureHealth,
   speakerEmbedResultIsStale,
   shouldShowNoSpeechWarning,
-  themRecoveryFailureIsNoop
+  systemAudioWanted, themRecoveryFailureIsNoop
 } from './listen-capture-state'
 import type { CaptureDegraded, CaptureHealth, CaptureSelectionOutcome } from './listen-capture-state'
 import {
@@ -117,7 +117,7 @@ import { cloudTrackListeners, isCloudTrackNote, withoutCloudTrackNotes } from '.
 import { gateStartEngine, loadParakeet, noteAfterCapture, whisperFallbackGate } from './listen-engine-fallback'
 import { createOnDeviceSwitch, legacyStartRefusal } from './listen-on-device-switch'
 import { liveEngineForLanguage } from '@shared/parakeet-languages'
-import { feedParakeetWindow, withParakeetStallNote } from './listen-parakeet-window'
+import { feedParakeetWindow, windowHadSpeech, withParakeetStallNote } from './listen-parakeet-window'
 import { applyTermCorrector, compileTermCorrector } from './asr-term-corrector'
 import type { AudioSource, BrokerStartInput, ListenApi } from './listen-api-types'
 export type { AudioSource, ListenApi } from './listen-api-types'
@@ -777,7 +777,7 @@ export function useListen(
           if (sessionEpochRef.current !== jobEpoch) return // meeting moved on — drop stale text
           clearProvisional() // settle the decode placeholder before a same-timestamp partial is committed
           if (!out.ok) {
-            parakeetFailures.current += 1
+            parakeetFailures.current += windowHadSpeech(job.audio) ? 1 : 0 // a silent or echo-cancelled window lost no speech
             console.warn(`[listen] parakeet window lost (${parakeetFailures.current}):`, (out.error as Error)?.message)
             if (parakeetFailures.current >= PARAKEET_MAX_FAILURES) parakeetStalled()
             return
@@ -1316,7 +1316,7 @@ export function useListen(
       createListenAudioRecovery(() => ({
         currentEpoch: () => sessionEpochRef.current,
         admissionOpen: captureAdmissionIsOpen,
-        wantsSystemAudio: () => wantsSystemRef.current,
+        wantsSystemAudio: () => systemAudioWanted(wantsSystemRef.current, themDegradedRef.current),
         wantsMic: () => wantsMicRef.current && liveRef.current && !pausedRef.current && !stoppingRef.current,
         micDeviceId: () => micDeviceIdRef.current,
         meetingStartedAt: () => sessionStartedAtRef.current,

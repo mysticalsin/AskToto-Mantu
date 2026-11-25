@@ -35,10 +35,16 @@ function service(
     cachedGuard?: string
     /** What the brain answers for its guard; null is a brain that cannot answer for the owner. */
     guard?: string | null
+    /** A brain read that never answers in time. */
+    slowRead?: boolean
+    buildLimitMs?: number
   } = {}
 ) {
   const brain = {
-    read: vi.fn(async (): Promise<BrainBriefRead> => options.read ?? { kind: 'ready', input: INPUT }),
+    read: vi.fn(async (): Promise<BrainBriefRead> => {
+      if (options.slowRead) await new Promise((r) => setTimeout(r, 400))
+      return options.read ?? { kind: 'ready', input: INPUT }
+    }),
     guard: vi.fn(async () => (options.guard === undefined ? 'g1' : options.guard))
   } satisfies BrainBriefPort
   const counterpart = {
@@ -57,7 +63,8 @@ function service(
     coachingAllowed: () => options.allowed ?? true,
     callLive: () => options.live ?? false,
     store,
-    now: () => NOW
+    now: () => NOW,
+    ...(options.buildLimitMs ? { buildLimitMs: options.buildLimitMs } : {})
   })
   return { svc, brain, counterpart, store }
 }
@@ -388,5 +395,22 @@ describe('brief service', () => {
       })
       await expect(svc.inProgress(RUNNING.meetingKey)).resolves.toBe(false)
     })
+  })
+  it('a slow brain read is cut off at the limit: the saved brief answers, whatever its age, and the build finishes behind it', async () => {
+    const saved: CoachBrief = { ...(await service().svc.get().then((r) => (r.kind === 'ready' ? r.brief : (undefined as never)))), refreshedAtMs: NOW - 3_600_000 }
+    const { svc, store } = service({ slowRead: true, buildLimitMs: 50, cached: saved })
+    const t0 = Date.now()
+    const result = await svc.refresh()
+    expect(Date.now() - t0).toBeLessThan(300)
+    expect(result).toEqual({ kind: 'ready', brief: saved })
+    expect(store.get).toHaveBeenCalledWith(NEXT.meetingKey, expect.any(Number), 'g1')
+    await new Promise((r) => setTimeout(r, 450))
+    expect(store.put).toHaveBeenCalled()
+  })
+  it('a slow read with nothing saved is unavailable at the limit, not a wait', async () => {
+    const { svc } = service({ slowRead: true, buildLimitMs: 50 })
+    const t0 = Date.now()
+    expect(await svc.get()).toEqual({ kind: 'unavailable' })
+    expect(Date.now() - t0).toBeLessThan(300)
   })
 })

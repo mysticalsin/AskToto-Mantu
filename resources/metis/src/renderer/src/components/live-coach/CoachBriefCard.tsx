@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { citation, type BriefFact, type CoachBrief } from '@shared/live-coach/brief'
 import { citationOf, type IntelBrief } from '@shared/live-coach/company-intel'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
@@ -44,6 +45,20 @@ function intelSection(intel: IntelBrief | null | undefined): JSX.Element | null 
         {b.tip ? <span className={QUIET}>{` · ${b.tip}`}</span> : null}
       </li>
     ))
+  )
+}
+
+/** Progress while the brief builds: the first line at once, and after a few seconds the line that says when it will stop. */
+function LoadingNote(): JSX.Element {
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), 3_000)
+    return () => clearTimeout(timer)
+  }, [])
+  return (
+    <p aria-live="polite" className={`${LINE} ${QUIET}`}>
+      {slow ? copy.loadingSlow : copy.loading}
+    </p>
   )
 }
 
@@ -129,9 +144,7 @@ export function CoachBriefView({ brief }: { brief: CoachBriefApi }): JSX.Element
         </div>
       </div>
       {brief.loading || result === null ? (
-        <p aria-live="polite" className={`${LINE} ${QUIET}`}>
-          {copy.loading}
-        </p>
+        <LoadingNote />
       ) : result.kind === 'ready' ? (
         briefBody(result.brief)
       ) : (
