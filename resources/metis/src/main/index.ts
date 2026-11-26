@@ -286,6 +286,7 @@ import {
 import { pinWindowOnAllWorkspaces } from './overlay-workspace-pinning'
 import { installLinkPolicy } from './features/links'
 import { createOverlayReconciler } from './features/overlay-state'
+import { applyOverlayChrome, readOverlayChrome } from './features/overlay-state/overlay-state'
 import { getDisplayMetrics, registerDisplayMetricsInvalidation } from './island/metrics'
 import { clampToDisplayBounds, containOnOneDisplay, displayTarget, followDisplayTarget } from './display-target-runtime'
 import {
@@ -1163,7 +1164,7 @@ const commandControl = new CommandConfirmation({
   isAuthenticated: requireAuth,
   hasListenEntitlement: () => operatorGate('listen').allowed,
   getOwner: () => win,
-  isOnboardingExclusive: () => onboardingExclusiveLive() || islandResting,
+  isOnboardingExclusive: () => onboardingExclusiveLive() || islandResting(),
   audit: (event, metadata) => auditLog(event as Parameters<typeof auditLog>[0], metadata)
 })
 
@@ -1295,7 +1296,7 @@ function setAudioArmed(on: boolean): void {
 
 function presenterState(): PresenterState {
   if (!win || win.isDestroyed() || !win.isVisible()) return { kind: 'HIDDEN' }
-  if (islandResting) return { kind: 'PARKED', layout: liveOverlayLayout() }
+  if (islandResting()) return { kind: 'PARKED', layout: liveOverlayLayout() }
   return { kind: 'REVEALED' }
 }
 const captureActiveForDownloads = (): boolean => // real capture pauses optional downloads; a setup self-test does not
@@ -1322,22 +1323,19 @@ let lastBarHeight = BAR_HEIGHT // remember the bar's content height to restore o
 // Keeping the anchor separate lets the slide be temporary — up to fit, back down when the content shrinks.
 const userAnchor = createUserAnchor(() => win, screen)
 let currentWidth = BAR_WIDTH // window width; narrows to PILL_WIDTH while collapsed to the control mini-pill
-// True while collapsed to the control mini-pill. Guards lastBarHeight below: the pill's own (much shorter)
-// content height must never overwrite the remembered full-bar height, or expanding back out would apply
-// the tiny pill height first and squish/flash before the renderer's next resize report corrects it.
-let isMinimized = false
-// Hide/island rest after exclusive onboarding. Stale exclusive / 880×816 measures must not grow the park.
-let islandResting = false
-let overlayPinned = false // "Keep open": resting modes must not park the overlay while this is set (session only)
-// Settings is a full surface, not Hide 8×2 / Island peek. Cursor watch and park must not crush it.
-let settingsSurfaceOpen = false
+// Session chrome lives in overlay-state.ts. These read it; applyOverlayChrome is the only writer.
+// Mini-pill. Its short height must not replace lastBarHeight, or expanding flashes that tiny height.
+function isMinimized(): boolean { return readOverlayChrome().minimized }
+function islandResting(): boolean { return readOverlayChrome().islandResting }
+function overlayPinned(): boolean { return readOverlayChrome().pinned }
+function settingsSurfaceOpen(): boolean { return readOverlayChrome().settingsSurfaceOpen }
+function overlayParkLatched(): boolean { return readOverlayChrome().parkLatched }
 let overlayCursorWatchTimer: ReturnType<typeof setTimeout> | null = null
 let overlayCursorWatchLastPoint: { x: number; y: number } | null = null
 let overlayCursorWatchLastGeometryAt = 0
 let overlayCursorWatchEnteredAt: number | null = null
 let overlayCursorWatchHovering = false
 let overlayCursorWatchHeldCursor: { x: number; y: number } | null = null // latched pointer on the last tick that kept the bar open
-let overlayParkLatched = false // explicit Hide: no reopen from the zone the pointer is in until it leaves
 let rightEdgeUnhoveredRevealAt: number | null = null // right-edge reveal the pointer has not visited yet
 // Electron can accept an onboarding setBounds request and then let the compositor clamp it into a
 // normal-window card. Keep this narrowly scoped to the opaque onboarding owner; normal overlay layouts
@@ -2682,9 +2680,7 @@ function replaceTransparentOverlayWithExclusiveOnboarding(): void {
   const previousWindowState = {
     currentWidth,
     lastBarHeight,
-    isMinimized,
-    islandResting,
-    settingsSurfaceOpen,
+    chrome: readOverlayChrome(),
     userAnchor: userAnchor.save(),
     postOnboardingDestination
   }
@@ -2708,9 +2704,7 @@ function replaceTransparentOverlayWithExclusiveOnboarding(): void {
     overlayWindowTransparent = previousTransparent
     currentWidth = previousWindowState.currentWidth
     lastBarHeight = previousWindowState.lastBarHeight
-    isMinimized = previousWindowState.isMinimized
-    islandResting = previousWindowState.islandResting
-    settingsSurfaceOpen = previousWindowState.settingsSurfaceOpen
+    applyOverlayChrome({ type: 'restore-session', ...previousWindowState.chrome })
     userAnchor.restore(previousWindowState.userAnchor)
     postOnboardingDestination = previousWindowState.postOnboardingDestination
     stopExclusiveBoundsWatch()
@@ -2760,7 +2754,7 @@ function applyOverlaySurfaceChrome(): void {
     }
     return
   }
-  if (settingsSurfaceOpen) {
+  if (settingsSurfaceOpen()) {
     try {
       applySettingsSurfaceChrome(chrome)
     } catch {
@@ -2770,7 +2764,7 @@ function applyOverlaySurfaceChrome(): void {
   }
   try {
     const layout = parkLayoutForDisplay(liveOverlayLayout(), screen.getDisplayMatching(win.getBounds()))
-    applyRestChrome(chrome, OVERLAY_REST_BACKGROUND, hideParkWindowOpacity(layout, islandResting && !isMinimized))
+    applyRestChrome(chrome, OVERLAY_REST_BACKGROUND, hideParkWindowOpacity(layout, islandResting() && !isMinimized()))
   } catch {
     /* headless */
   }
@@ -2891,9 +2885,7 @@ function applyExclusiveOnboardingStage(w: BrowserWindow, display = screen.getDis
   const stage = exclusiveOnboardingBounds(display.bounds, display.workArea)
   currentWidth = stage.width
   lastBarHeight = stage.height
-  isMinimized = false
-  islandResting = false
-  settingsSurfaceOpen = false
+  applyOverlayChrome({ type: 'exclusive-onboarding' })
   try {
     w.setIgnoreMouseEvents(false)
   } catch {
@@ -2954,7 +2946,7 @@ function exitExclusiveOnboardingStage(): void {
     /* ignore */
   }
   applyOverlayAlwaysOnTop(win)
-  isMinimized = false
+  applyOverlayChrome({ type: 'clear-minimized' })
   lastBarHeight = BAR_HEIGHT
   const display = screen.getDisplayMatching(win.getBounds())
   const layout = liveOverlayLayout()
@@ -2969,7 +2961,7 @@ function exitExclusiveOnboardingStage(): void {
           liveOverlayPlacement()
         )
   currentWidth = park.width
-  islandResting = overlayUsesHover(layout)
+  applyOverlayChrome({ type: 'set-resting', islandResting: overlayUsesHover(layout) })
   commitParkedOverlayBounds(park)
   startOverlayCursorWatch()
   applyHideClickThrough()
@@ -3065,10 +3057,10 @@ function createWindow(targetDisplay?: Electron.Display): void {
     emittedAppStarted = true
   }
   // Crash/recovery guard: render-process-gone recovery and the boot-retry path both rebuild the window, but
-  // isMinimized/currentWidth are module-level state that survives the crash. A mini-pill (currentWidth === PILL_WIDTH)
-  // at the moment it died would make the new window's mount effect call setWindowMode() -> setBounds({ width: currentWidth }),
+  // the pill flag and currentWidth survive the crash. A mini-pill (currentWidth === PILL_WIDTH) at the moment
+  // it died would make the new window's mount effect call setWindowMode() -> setBounds({ width: currentWidth }),
   // squeezing the recovered Bar to the 220px pill width, and resizable:false blocks any manual fix. Reset both.
-  isMinimized = false
+  applyOverlayChrome({ type: 'clear-minimized' })
   currentWidth = BAR_WIDTH
   // Wiped-profile onboarding owns the display (exclusiveOnboardingBounds) — never the 880×816 card
   // that overlapped Tony's work. Auto-resize must not shrink this until onboardingDone; exit then
@@ -3091,11 +3083,11 @@ function createWindow(targetDisplay?: Electron.Display): void {
   if (onboardingLive) {
     currentWidth = firstPaint.width
     lastBarHeight = firstPaint.height
-    islandResting = false
+    applyOverlayChrome({ type: 'set-resting', islandResting: false })
   } else {
     currentWidth = firstPaint.width
     lastBarHeight = BAR_HEIGHT
-    islandResting = overlayUsesHover(layout)
+    applyOverlayChrome({ type: 'set-resting', islandResting: overlayUsesHover(layout) })
   }
   const chrome = overlayWindowChrome(onboardingLive)
   const tourChrome = currentOverlayAppWindow(chrome.transparent)
@@ -3193,7 +3185,7 @@ function createWindow(targetDisplay?: Electron.Display): void {
     if (process.platform === 'win32') {
       const overlay = win // capture THIS instance — the module-level `win` binding is reassignable
       const reassertSkipTaskbar = (): void => overlay.setSkipTaskbar(currentOverlayAppWindow().skipTaskbar)
-      overlay.on('restore', () => islandResting && overlay === win && reveal('activate', { focus: true }))
+      overlay.on('restore', () => islandResting() && overlay === win && reveal('activate', { focus: true }))
       overlay.on('show', reassertSkipTaskbar)
       overlay.on('restore', reassertSkipTaskbar)
       overlay.on('focus', reassertSkipTaskbar)
@@ -3351,7 +3343,7 @@ function createWindow(targetDisplay?: Electron.Display): void {
     // mount-effect windowMode('bar') would setBounds({ width: currentWidth }) with the surviving pill
     // width — squeezing the recovered bar into a ~130px sliver that resizable:false makes unfixable. Same
     // two lines createWindow's crash guard uses, for the reload path that never reaches it.
-    isMinimized = false
+    applyOverlayChrome({ type: 'renderer-gone' })
     currentWidth = BAR_WIDTH
     if (onboardingExclusiveLive() && !self.isDestroyed()) {
       const retainedOwnership = applyExclusiveOnboardingStage(self)
@@ -3527,7 +3519,7 @@ function resizeTo(height: number): void {
   // MQA-286 — Settings hug reports ~325px. Never keep park / bar height while Settings is open.
   // Circle rest must not take this branch: settingsSurfaceOpen leftover + isMinimized was the
   // 880×1017 gray Settings sheet under the Ask bar.
-  if (settingsSurfaceOpen && !isMinimized) {
+  if (settingsSurfaceOpen() && !isMinimized()) {
     const display = screen.getDisplayMatching(win.getBounds())
     const open = settingsOpenRect(getDisplayMetrics(display), ISLAND_TOP_MARGIN)
     const rect = fitSettingsSurface(open, display.workArea.height, BAR_MIN_HEIGHT, settingsContentHeight(height))
@@ -3543,19 +3535,19 @@ function resizeTo(height: number): void {
   if (placement === 'right-edge') return
   const rest = overlayRestSize(layout, getDisplayMetrics(display))
   // Hide rest is a 1–8px hairline. BAR_MIN_HEIGHT (44) must never grow it into Tony's slab.
-  if (!settingsSurfaceOpen && islandResting && layout === 'hide') return
-  if (!settingsSurfaceOpen && shouldIgnoreResizeWhilePeekResting(islandResting, height, rest.height)) return
+  if (!settingsSurfaceOpen() && islandResting() && layout === 'hide') return
+  if (!settingsSurfaceOpen() && shouldIgnoreResizeWhilePeekResting(islandResting(), height, rest.height)) return
   // Clamp + reposition against the display the OVERLAY is actually on (not the cursor's). Otherwise, on a
   // laptop + external monitor of different heights, a streaming answer clamps to the wrong monitor and the
   // window jumps vertically while the cursor sits on the other screen.
   const { workArea } = display
   // OverlayPeek can still report 2–20px after restoreBarWidth. clampHeight would floor that
   // to BAR_MIN_HEIGHT 44 (880×44 Show Métis). Revealed Hide/Island stays the Ask bar.
-  const circleRest = circleRestAt(isMinimized, layout, getSettings().overlayOrbStyle, currentWidth)
+  const circleRest = circleRestAt(isMinimized(), layout, getSettings().overlayOrbStyle, currentWidth)
   const lifted = overlayRevealedContentHeight({
-    islandResting,
-    minimized: isMinimized,
-    settingsOpen: settingsSurfaceOpen,
+    islandResting: islandResting(),
+    minimized: isMinimized(),
+    settingsOpen: settingsSurfaceOpen(),
     reportedHeight: overlayRestReportedHeight(height, circleRest),
     minBarHeight: ASK_REVEAL_MIN_HEIGHT_PX,
     usesHover: overlayUsesHover(layout)
@@ -3565,13 +3557,13 @@ function resizeTo(height: number): void {
   if (h === b.height && currentWidth === b.width) {
     // Only remember this height for restore-on-expand when it's the real bar, not the mini-pill's
     // much shorter content — see isMinimized comment above. Never store Settings 800+ (ghost slab).
-    if (!isMinimized && !islandResting) lastBarHeight = rememberBarContentHeight(h, lastBarHeight)
+    if (!isMinimized() && !islandResting()) lastBarHeight = rememberBarContentHeight(h, lastBarHeight)
     return // idempotent — skip a no-op setBounds (belt-and-braces with the renderer-side resize dedup)
   }
-  if (!isMinimized && !islandResting) lastBarHeight = rememberBarContentHeight(h, lastBarHeight)
+  if (!isMinimized() && !islandResting()) lastBarHeight = rememberBarContentHeight(h, lastBarHeight)
   // Resting hide/island stay at hoverRestTop (island hit). Revealed chrome sits at islandSafeTop
   // (below the notch). Do not fight macOS by writing y=0 on the full bar every tick. A dragged Bar keeps userAnchorY.
-  const y = resizeTopFor(display, layout, islandResting, h)
+  const y = resizeTopFor(display, layout, islandResting(), h)
   // When the width changes (collapse to / expand from the mini-pill), recenter around the old midpoint
   // so the overlay stays put; otherwise keep the left edge. Clamp x into the work area either way.
   const x = recenterXForWidth(b.x, b.width, currentWidth, workArea, RESIZE_EDGE_MARGIN)
@@ -3589,9 +3581,8 @@ function setMinimizedWidth(narrow: boolean): void {
   // Flip BEFORE resizeTo so the pill's own resize reports (while narrow) never clobber lastBarHeight,
   // and so expanding restores the last real bar height instead of the pill's tiny one.
   if (narrow) {
-    if (settingsSurfaceOpen) leaveSettingsSurface()
-    islandResting = false
-    isMinimized = true
+    if (settingsSurfaceOpen()) leaveSettingsSurface()
+    applyOverlayChrome({ type: 'minimize' })
     applyHideClickThrough()
     // Circle rest is the 41 host. A Settings-tall lastBarHeight was the gray box under Jarvis.
     const circleRest = minimizedCircleRestBounds({
@@ -3607,8 +3598,8 @@ function setMinimizedWidth(narrow: boolean): void {
     resizeTo(rememberBarContentHeight(lastBarHeight, BAR_IDLE_HEIGHT_PX))
     return
   }
-  const leavingPill = isMinimized
-  isMinimized = false
+  const leavingPill = isMinimized()
+  applyOverlayChrome({ type: 'expand-pill' })
   // Leaving the pill on Hide/island with the pointer outside the island/bar must PARK the rest
   // (Tony live: 560×103 stub at Y=39). The pill itself is not the bar.
   if (
@@ -3844,7 +3835,7 @@ function tickOverlayCursorWatch(): void {
   if (win.isMinimized()) return // a window the person minimized is not revealed by hovering the top edge
   // The Reader is a document the user opened (spec v3 §6): no leave-park, unhovered auto-park or dwell park
   // applies to it. It parks only on an explicit Hide, Escape, the hotkey, the tray or a window blur.
-  if (!islandResting && rightEdgeSession.readerPending()) {
+  if (!islandResting() && rightEdgeSession.readerPending()) {
     overlayCursorWatchEnteredAt = null
     return
   }
@@ -3852,8 +3843,9 @@ function tickOverlayCursorWatch(): void {
   // pointer is in the top-edge strip, fall through: that pointer is a hover, so
   // reveal instead of stalling on the ghost until the mouse leaves.
   if (healHideGhostSlab()) return noteOverlay('cursor-watch')
-  if (settingsSurfaceOpen && islandResting) leaveSettingsSurface() // a parked strip is never Settings: let it re-expand
-  if (settingsSurfaceOpen) {
+  // A parked strip is never Settings: let it re-expand.
+  if (settingsSurfaceOpen() && islandResting()) leaveSettingsSurface()
+  if (settingsSurfaceOpen()) {
     overlayCursorWatchEnteredAt = null
     return
   }
@@ -3865,15 +3857,15 @@ function tickOverlayCursorWatch(): void {
   const bounds = win.getBounds()
   const cursor = screen.getCursorScreenPoint()
   // An explicit Hide parks under the pointer. Reopening from the zone it is still in would undo the Hide.
-  if (overlayParkLatched && islandResting && pointInRect(cursor, rest)) return
-  overlayParkLatched = false
+  if (overlayParkLatched() && islandResting() && pointInRect(cursor, rest)) return
+  applyOverlayChrome({ type: 'clear-latch' })
   // overlayCursorWatchHovering is the OS-hover latch: main saw the cursor in the
   // strip or on the bar since the last park. Only a latched reveal parks on leave.
   const step = overlayWatchStep({
     cursor,
     restRect: rest,
     revealedRect: bounds,
-    islandResting,
+    islandResting: islandResting(),
     windowVisible,
     osHoverSeen: overlayCursorWatchHovering,
     hugStub: isIncompleteAskReveal(bounds),
@@ -3881,11 +3873,11 @@ function tickOverlayCursorWatch(): void {
     holdRegion: placement === 'right-edge' ? rightEdgeAnchors.hold(display, cursor) : undefined,
     placement
   })
-  if (islandResting || step.osHoverSeen) rightEdgeUnhoveredRevealAt = null
+  if (islandResting() || step.osHoverSeen) rightEdgeUnhoveredRevealAt = null
   // Polling previously bypassed the renderer's 150ms dwell and sent reveal-now on the first tick.
   // A quick menu-bar crossing therefore flashed the whole bar open. Measure continuous native
   // hover before latching it; a leave resets this below. Already-visible reentry stays immediate. OD-23 dwell.
-  if (step.action === 'restore' && (islandResting || !windowVisible)) {
+  if (step.action === 'restore' && (islandResting() || !windowVisible)) {
     const now = performance.now()
     overlayCursorWatchEnteredAt ??= now
     if (now - overlayCursorWatchEnteredAt < cursorRevealDwellMs(placement)) return
@@ -3893,7 +3885,7 @@ function tickOverlayCursorWatch(): void {
   overlayCursorWatchEnteredAt = null
   overlayCursorWatchHovering = step.osHoverSeen
   if (step.action === 'restore') {
-    const restoredFromParkedRail = islandResting
+    const restoredFromParkedRail = islandResting()
     cancelOverlayLeavePark()
     // A pointer reveal opens the island, never a parked Reader: the Reader ignores the pointer, so it would
     // stay open with nothing to park it. The page keeps the Reader for the next explicit reveal.
@@ -3931,7 +3923,7 @@ function tickOverlayCursorWatch(): void {
     rightEdgeUnhoveredRevealAt = null
     notifyOverlayCursorHover(false)
   }
-  overlayCursorWatchHeldCursor = overlayCursorWatchHovering && !islandResting ? cursor : null
+  overlayCursorWatchHeldCursor = overlayCursorWatchHovering && !islandResting() ? cursor : null
   /* stay / leave-ignored: never setBounds on a stay tick — that was the 40fps hide/reveal stutter */
 }
 
@@ -3955,7 +3947,7 @@ function scheduleOverlayLeavePark(): void {
   if (overlayLeaveParkTimer) return
   overlayLeaveParkTimer = setTimeout(() => {
     overlayLeaveParkTimer = null
-    if (!win || win.isDestroyed() || islandResting || settingsSurfaceOpen) return
+    if (!win || win.isDestroyed() || islandResting() || settingsSurfaceOpen()) return
     if (pointerInIslandOrBar()) return
     parkOverlayAfterHideSpring()
     noteOverlay('cursor-watch')
@@ -3972,10 +3964,10 @@ function pointerInIslandOrBar(opts?: { ignoreWindow?: boolean }): boolean {
   const cursor = screen.getCursorScreenPoint()
   if (pointInRect(cursor, rest)) return true
   // The pill window is not the bar. Expanding it must not count as "pointer in bar".
-  if (opts?.ignoreWindow || isMinimized || islandResting) return false
+  if (opts?.ignoreWindow || isMinimized() || islandResting()) return false
   const bounds = win.getBounds()
   // A Settings-tall ghost is not the Ask bar. (900, 600) over 880×1017 must still park 8×2.
-  if (isSettingsTallHeight(bounds.height) && !settingsSurfaceOpen) return false
+  if (isSettingsTallHeight(bounds.height) && !settingsSurfaceOpen()) return false
   const placement = resolvedOverlayPlacementForDisplay(display)
   return (
     decideCursorWatch({
@@ -3998,14 +3990,14 @@ function healHideGhostSlab(): boolean {
   const layout = liveOverlayLayout()
   if (!overlayUsesHover(layout)) return false
   // Circle pill is Bar-only. Hide + Expand Métis is the 880×1017 ghost.
-  if (isMinimized) {
-    if (settingsSurfaceOpen) leaveSettingsSurface()
-    isMinimized = false
+  if (isMinimized()) {
+    if (settingsSurfaceOpen()) leaveSettingsSurface()
+    applyOverlayChrome({ type: 'clear-minimized' })
     return parkOverlayAfterHideSpring()
   }
   // Parked Hide/Island with a leftover Settings-tall window (launch activate slab).
   // A refused park (pointer in the strip) returns false so the tick can reveal.
-  if (!settingsSurfaceOpen && islandResting && isSettingsTallHeight(win.getBounds().height)) {
+  if (!settingsSurfaceOpen() && islandResting() && isSettingsTallHeight(win.getBounds().height)) {
     return parkOverlayAfterHideSpring()
   }
   return false
@@ -4014,15 +4006,15 @@ function healHideGhostSlab(): boolean {
 /** Returns true only when the window was actually parked on this call. */
 function parkOverlayAfterHideSpring(force = false): boolean {
   if (!win || win.isDestroyed() || onboardingExclusiveLive()) return false
-  if (settingsSurfaceOpen || (overlayPinned && !force)) return false
-  if (force) overlayPinned = false // Hide, Esc and Close still close, and drop the pin
+  if (settingsSurfaceOpen() || (overlayPinned() && !force)) return false
+  if (force) applyOverlayChrome({ type: 'drop-pin' })
   // Do not refuse park because the hover latch is stuck. If the pointer is
   // still on the bar or the top-edge strip, stay. An explicit dock close is the exception: its cursor
   // remains inside the disappearing drawer until after the exit spring, so refusing to park would leave
   // a 360px transparent hit target on screen despite the renderer showing only the 52px rail.
   if (!force && pointerInIslandOrBar()) return false
   if (
-    !islandResting &&
+    !islandResting() &&
     resolvedOverlayPlacementForDisplay(screen.getDisplayMatching(win.getBounds())) === 'right-edge' &&
     !rightEdgeSession.parkAllowed(force ? 'explicit' : 'pointer-leave')
   )
@@ -4034,7 +4026,7 @@ function parkOverlayAfterHideSpring(force = false): boolean {
   const before = win.getBounds()
   const park = parkedOverlayBounds(layout, display)
   currentWidth = park.width
-  islandResting = true
+  applyOverlayChrome({ type: 'begin-park' })
   try {
     win.setMinimumSize(1, 1)
   } catch {
@@ -4044,9 +4036,10 @@ function parkOverlayAfterHideSpring(force = false): boolean {
   commitParkedOverlayBounds(park)
   overlayCursorWatchHovering = false
   rightEdgeUnhoveredRevealAt = null
-  // A forced park is an explicit Hide. It latches only while the pointer is in the reveal band: a pointer
-  // already elsewhere has left the band, so its next approach reveals at once.
-  overlayParkLatched = force && pointInRect(screen.getCursorScreenPoint(), overlayHoverRestRect(layout, display))
+  applyOverlayChrome({
+    type: 'latch-park',
+    latched: force && pointInRect(screen.getCursorScreenPoint(), overlayHoverRestRect(layout, display))
+  })
   applyHideClickThrough()
   // Hide rest is an always-on invisible hairline. Tray hide() must not leave
   // the LSUIElement window gone — hover still needs a live window + watch.
@@ -4077,10 +4070,10 @@ function applyHideClickThrough(): void {
 function overlayClickThrough(): boolean {
   return (
     !!win &&
-    !settingsSurfaceOpen &&
-    islandResting &&
+    !settingsSurfaceOpen() &&
+    islandResting() &&
     parkLayoutForDisplay(liveOverlayLayout(), screen.getDisplayMatching(win.getBounds())) === 'hide' &&
-    !isMinimized &&
+    !isMinimized() &&
     !onboardingExclusiveLive()
   )
 }
@@ -4094,9 +4087,8 @@ function parkOverlayForLayoutChange(): void {
   const display = screen.getDisplayMatching(win.getBounds())
   const park = parkedOverlayBounds(liveOverlayLayout(), display)
   overlayCursorWatchHovering = false
-  overlayParkLatched = false
   currentWidth = park.width
-  islandResting = true
+  applyOverlayChrome({ type: 'layout-park' })
   commitParkedOverlayBounds(park)
   notifyOverlayCursorHover(false, false, resolvedOverlayPlacementForDisplay(display) === 'right-edge')
 }
@@ -4111,14 +4103,14 @@ function anchorTopCenter(): void {
   }
   // Hide/island already parked: re-apply the rest rect. Do not slide a hide rest down to
   // islandSafeTop (~39) — that was the 560×103 stub at Y=39.
-  if (islandResting && overlayUsesHover(liveOverlayLayout())) {
+  if (islandResting() && overlayUsesHover(liveOverlayLayout())) {
     overlayCursorWatchHovering = false
     parkOverlayAfterHideSpring()
     return
   }
   const display = screen.getDisplayMatching(win.getBounds())
   if (resolvedOverlayPlacementForDisplay(display) === 'right-edge') {
-    applyRightEdgeBounds(islandResting ? 'rest' : 'open', display)
+    applyRightEdgeBounds(islandResting() ? 'rest' : 'open', display)
     return
   }
   const b = win.getBounds()
@@ -4133,10 +4125,9 @@ function restoreBarWidth(): void {
   if (!win || onboardingExclusiveLive()) return
   // Do not un-park Hide just to bounce off Settings. That left islandResting
   // false on a 880×1017 slab so mouse-away could not park 8×2.
-  if (settingsSurfaceOpen) return
+  if (settingsSurfaceOpen()) return
   cancelOverlayLeavePark()
-  overlayParkLatched = false
-  islandResting = false
+  applyOverlayChrome({ type: 'reveal' })
   applyHideClickThrough()
   try {
     win.setAlwaysOnTop(true, 'screen-saver')
@@ -4174,8 +4165,8 @@ function repairOverlayBoundsForReveal(): void {
   const b = win.getBounds()
   const display = screen.getDisplayMatching(b)
   // Right-edge rects lie inside the work area by construction; a generic height clamp would cut the drawer.
-  if (!settingsSurfaceOpen && resolvedOverlayPlacementForDisplay(display) === 'right-edge') {
-    applyRightEdgeBounds(islandResting ? 'rest' : 'open', display)
+  if (!settingsSurfaceOpen() && resolvedOverlayPlacementForDisplay(display) === 'right-edge') {
+    applyRightEdgeBounds(islandResting() ? 'rest' : 'open', display)
     return
   }
   const { workArea } = display
@@ -4199,9 +4190,7 @@ function repairOverlayBoundsForReveal(): void {
  */
 function applySettingsSurface(): void {
   if (!win || win.isDestroyed() || onboardingExclusiveLive()) return
-  settingsSurfaceOpen = true
-  islandResting = false
-  isMinimized = false
+  applyOverlayChrome({ type: 'open-settings' })
   currentWidth = SETTINGS_WINDOW_MIN.width
   try {
     win.setMinimumSize(SETTINGS_WINDOW_MIN.width, SETTINGS_WINDOW_MIN.height)
@@ -4219,12 +4208,10 @@ function applySettingsSurface(): void {
 }
 
 function leaveSettingsSurface(): void {
-  settingsSurfaceOpen = false
+  const hover = overlayUsesHover(liveOverlayLayout())
+  applyOverlayChrome({ type: 'leave-settings', hover })
   lastBarHeight = rememberBarContentHeight(lastBarHeight, BAR_IDLE_HEIGHT_PX)
-  if (overlayUsesHover(liveOverlayLayout())) {
-    islandResting = true
-    startOverlayCursorWatch()
-  }
+  if (hover) startOverlayCursorWatch()
   if (!win || win.isDestroyed()) return
   try {
     win.setMinimumSize(1, 1)
@@ -4242,7 +4229,7 @@ function setWindowMode(): void {
     applyExclusiveOnboardingStage(win)
     return
   }
-  if (islandResting) {
+  if (islandResting()) {
     const display = screen.getDisplayMatching(win.getBounds())
     const park = parkedOverlayBounds(liveOverlayLayout(), display)
     currentWidth = park.width
@@ -4266,7 +4253,7 @@ function setWindowMode(): void {
     /* headless */
   }
   try {
-    win.setOpacity(hideParkWindowOpacity(liveOverlayLayout(), islandResting && !isMinimized))
+    win.setOpacity(hideParkWindowOpacity(liveOverlayLayout(), islandResting() && !isMinimized()))
   } catch {
     /* headless / lifted placement stub */
   }
@@ -4275,7 +4262,7 @@ function setWindowMode(): void {
     return
   }
   const nextHeight = clampHeight(height, workArea.height)
-  const y = resizeTopFor(display, liveOverlayLayout(), islandResting, nextHeight) // not Settings' b.y
+  const y = resizeTopFor(display, liveOverlayLayout(), islandResting(), nextHeight) // not Settings' b.y
   const x = recenterXForWidth(b.x, b.width, currentWidth, workArea, 16)
   win.setBounds({ x, y, width: currentWidth, height: nextHeight }, false)
 }
@@ -4284,7 +4271,7 @@ const reveals = createRevealTrace({
   audit: auditLog,
   window: () => win,
   layout: liveOverlayLayout,
-  parked: () => islandResting
+  parked: () => islandResting()
 })
 
 /** Self-heal a null `win` (e.g. a one-time createWindow() throw during boot) by retrying the window
@@ -4320,7 +4307,7 @@ const rightEdgeSession = createRightEdgeSession({
  *  the page crossfades once its report is answered (spec v3 §6). A parked window keeps its rest. */
 function applyRightEdgeReaderBounds(reader: boolean): void {
   if (reader) cancelOverlayLeavePark()
-  if (!win || win.isDestroyed() || islandResting || settingsSurfaceOpen) return
+  if (!win || win.isDestroyed() || islandResting() || settingsSurfaceOpen()) return
   const display = screen.getDisplayMatching(win.getBounds())
   if (resolvedOverlayPlacementForDisplay(display) === 'right-edge') applyRightEdgeBounds('open', display)
 }
@@ -4328,7 +4315,7 @@ function applyRightEdgeReaderBounds(reader: boolean): void {
 /** A window blur parks an open Reader, like an explicit Hide. A tray click blurs the window first, so the tray
  *  toggle that follows within RE_BLUR_TOGGLE_GRACE_MS is that Hide (toggleOverlayVisibility). */
 function parkRightEdgeReaderOnBlur(): void {
-  if (!win || win.isDestroyed() || islandResting || !rightEdgeSession.readerPending()) return
+  if (!win || win.isDestroyed() || islandResting() || !rightEdgeSession.readerPending()) return
   if (!parkOverlayAfterHideSpring(true)) return
   rightEdgeSession.noteBlurPark(performance.now())
   startOverlayCursorWatch()
@@ -4346,7 +4333,7 @@ function currentRightEdgeSurface(): RightEdgeSurfaceState {
   const state = rightEdgeSurfaceState({
     placement: liveOverlayPlacement(),
     layout: liveOverlayLayout(),
-    resting: islandResting,
+    resting: islandResting(),
     metrics,
     otherDisplays: others,
     anchor
@@ -4374,7 +4361,7 @@ function noteOverlay(cause: OverlayTransitionCause): void {
     layout: liveOverlayLayout()
   }
   const detail = `bounds=${b.width}x${b.height}@(${b.x},${b.y}) cursor=(${c.x},${c.y})`
-  if (islandResting || !win.isVisible()) overlayRevealLog.parked(cause, context, detail)
+  if (islandResting() || !win.isVisible()) overlayRevealLog.parked(cause, context, detail)
   else overlayRevealLog.revealed(cause, context, detail)
 }
 
@@ -4464,9 +4451,9 @@ function sendHotkey(action: HotkeyAction): void {
     }
     return
   }
-  if (!w.isVisible() || islandResting) {
+  if (!w.isVisible() || islandResting()) {
     // The ask hotkey opens the composer, so it reveals the island even over a parked Reader.
-    if (action === 'ask' && islandResting) rightEdgeSession.noteIslandReveal()
+    if (action === 'ask' && islandResting()) rightEdgeSession.noteIslandReveal()
     reveal('hotkey', { focus: action === 'ask' })
   }
   if (action === 'toggle-listen' && !listeningActive) {
@@ -4544,7 +4531,7 @@ function legacyReveal(reason: RevealReason, options: { focus: boolean }): void {
 /** A keyboard/tray/relaunch reveal of the right-edge dock opens the page's drawer too (never a stretched
  *  rail) and parks again once the pointer stays away. Top-center reveals are unchanged. */
 function revealRightEdgeDockInPage(): void {
-  if (!win || win.isDestroyed() || islandResting || settingsSurfaceOpen || !overlayUsesHover(liveOverlayLayout()))
+  if (!win || win.isDestroyed() || islandResting() || settingsSurfaceOpen() || !overlayUsesHover(liveOverlayLayout()))
     return
   if (resolvedOverlayPlacementForDisplay(screen.getDisplayMatching(win.getBounds())) !== 'right-edge') return
   if (!overlayCursorWatchTimer) startOverlayCursorWatch()
@@ -4555,7 +4542,7 @@ function revealRightEdgeDockInPage(): void {
 
 /** Keyboard/tray/relaunch reveal of top-center Hide/Island: the page paints it; main holds it until a pointer visits and leaves. */
 function revealTopCenterHoverInPage(): void {
-  if (!win || win.isDestroyed() || islandResting || settingsSurfaceOpen || !overlayUsesHover(liveOverlayLayout()))
+  if (!win || win.isDestroyed() || islandResting() || settingsSurfaceOpen() || !overlayUsesHover(liveOverlayLayout()))
     return
   if (resolvedOverlayPlacementForDisplay(screen.getDisplayMatching(win.getBounds())) === 'right-edge') return
   if (!overlayCursorWatchTimer) startOverlayCursorWatch()
@@ -4569,8 +4556,8 @@ const revealController = createRevealController({
   presenterState,
   cancelPendingRepark: cancelOverlayLeavePark,
   restoreInteractiveLayout: () => {
-    if (settingsSurfaceOpen) leaveSettingsSurface()
-    isMinimized = false
+    if (settingsSurfaceOpen()) leaveSettingsSurface()
+    applyOverlayChrome({ type: 'clear-minimized' })
     restoreBarWidth()
     revealRightEdgeDockInPage()
     revealTopCenterHoverInPage()
@@ -4599,7 +4586,7 @@ function writeSmokeParkState(w: Electron.BrowserWindow): void {
       join(app.getPath('userData'), 'smoke-park-state.json'),
       JSON.stringify({
         at: Date.now(),
-        parked: islandResting === true,
+        parked: islandResting() === true,
         visible: !w.isDestroyed() && w.isVisible(),
         layout: liveOverlayLayout()
       })
@@ -4618,7 +4605,7 @@ function handleSmokeReopenProbe(commandLine: readonly string[]): boolean {
   const w = ensureWindow()
   if (!w) return true
   // HIST leaves Settings/History surfaces that refuse park; clear before force-park.
-  if (settingsSurfaceOpen) leaveSettingsSurface()
+  if (settingsSurfaceOpen()) leaveSettingsSurface()
   if (action === 'park-window' || action === 'hide-window') {
     if (!parkOverlayAfterHideSpring(true)) w.hide()
     noteOverlay('toggle')
@@ -4962,7 +4949,7 @@ function refitToDisplay(next: Electron.Rectangle, fromDisplayId: number): Electr
 
 const orbDrag = createOrbDrag({
   window: () => win,
-  enabled: () => circleRestActive(isMinimized, liveOverlayLayout(), getSettings().overlayOrbStyle),
+  enabled: () => circleRestActive(isMinimized(), liveOverlayLayout(), getSettings().overlayOrbStyle),
   workAreas: () => screen.getAllDisplays().map((d) => d.workArea),
   onSettled: (b) => userAnchor.set(b.y, screen.getDisplayMatching(b).id)
 })
@@ -4978,13 +4965,13 @@ function moveBy(dx: number, dy: number): void {
   // Right edge is a vertical-only sidecar. Keeping ownership on its current display avoids a
   // misleading cross-display drag while preserving a stable per-display anchor A, which every rect follows.
   const display = screen.getDisplayMatching(b)
-  if (!settingsSurfaceOpen && resolvedOverlayPlacementForDisplay(display) === 'right-edge') {
+  if (!settingsSurfaceOpen() && resolvedOverlayPlacementForDisplay(display) === 'right-edge') {
     if (dy !== 0) rightEdgeAnchors.drag(display, rightEdgeAnchors.y(display) + dy)
-    applyRightEdgeBounds(islandResting ? 'rest' : 'open', display)
+    applyRightEdgeBounds(islandResting() ? 'rest' : 'open', display)
     return
   }
   // Top-center Hide/Island stays anchored under the notch; a drag would move its park position (M2-0431).
-  if (!settingsSurfaceOpen && overlayUsesHover(liveOverlayLayout())) return
+  if (!settingsSurfaceOpen() && overlayUsesHover(liveOverlayLayout())) return
   const next = resolveDragBounds({
     from: b,
     dx,
@@ -5019,9 +5006,9 @@ function reanchorOverlayWindow(): void {
   const display = followDisplayTarget(win)
   const layout = liveOverlayLayout()
   const placement = resolvedOverlayPlacementForDisplay(display)
-  const park = parkedHoverReanchor(layout, islandResting, getDisplayMetrics(display), ISLAND_TOP_MARGIN, placement)
+  const park = parkedHoverReanchor(layout, islandResting(), getDisplayMetrics(display), ISLAND_TOP_MARGIN, placement)
   if (!park) {
-    if (!settingsSurfaceOpen && placement === 'right-edge') applyRightEdgeBounds('open', display)
+    if (!settingsSurfaceOpen() && placement === 'right-edge') applyRightEdgeBounds('open', display)
     return
   }
   overlayCursorWatchHovering = false
@@ -5040,15 +5027,15 @@ const overlayReconciler = createOverlayReconciler({
   displays: () => screen.getAllDisplays(),
   live: () => ({
     layout: liveOverlayLayout(),
-    parked: islandResting,
+    parked: islandResting(),
     contentProtection: contentProtectionOn(),
     clickThrough: overlayClickThrough(),
     exclusive: onboardingExclusiveLive(),
     delegateBounds:
       !win ||
       onboardingExclusiveLive() ||
-      (islandResting && overlayUsesHover(liveOverlayLayout())) ||
-      (!settingsSurfaceOpen &&
+      (islandResting() && overlayUsesHover(liveOverlayLayout())) ||
+      (!settingsSurfaceOpen() &&
         resolvedOverlayPlacementForDisplay(screen.getDisplayMatching(win.getBounds())) === 'right-edge')
   }),
   delegateReanchor: reanchorOverlayWindow,
@@ -5077,8 +5064,8 @@ function toggleOverlayVisibility(reason: Extract<RevealReason, 'hotkey' | 'tray'
   const w = ensureWindow()
   if (!w) return
   // The tray click that sent this toggle blurred the window first, and that blur already parked the Reader.
-  if (islandResting && rightEdgeSession.toggleAbsorbedByBlur(reason, performance.now())) return
-  if (!hadNoWindow && w.isVisible() && !islandResting) {
+  if (islandResting() && rightEdgeSession.toggleAbsorbedByBlur(reason, performance.now())) return
+  if (!hadNoWindow && w.isVisible() && !islandResting()) {
     // A hidden right-edge window reopens from the band on the next dwell. Park it instead: the forced park
     // latches until the pointer leaves the band. An IME composition refuses it and the window stays.
     const rightEdge = resolvedOverlayPlacementForDisplay(screen.getDisplayMatching(w.getBounds())) === 'right-edge'
@@ -5958,9 +5945,9 @@ function registerIpc(): void {
         if (layoutChanged) {
           // Switching to Hide/Island must park. A leftover Circle pill or Settings-tall
           // ghost was Ultron 880×1017 + Expand Métis. Keep a real Settings panel open.
-          isMinimized = false
+          applyOverlayChrome({ type: 'clear-minimized' })
           if (
-            !settingsSurfaceOpen &&
+            !settingsSurfaceOpen() &&
             shouldParkHoverRestAfterLeavingSurface({
               layout,
               pointerInIslandOrBar: pointerInIslandOrBar({ ignoreWindow: true })
@@ -5971,15 +5958,15 @@ function registerIpc(): void {
           // Re-apply the new layout's opacity and click-through whether or not it parked here.
           applyOverlaySurfaceChrome()
           applyHideClickThrough()
-        } else if (placementChanged && !settingsSurfaceOpen) {
+        } else if (placementChanged && !settingsSurfaceOpen()) {
           // Physical placement changes do not imply a chrome change. Preserve whether the overlay is
           // parked or revealed, but move it immediately to its valid position.
           const display = screen.getDisplayMatching(win.getBounds())
-          if (islandResting) {
+          if (islandResting()) {
             const park = parkedOverlayBounds(layout, display)
             currentWidth = park.width
             overlayCursorWatchHovering = false
-            overlayParkLatched = false // the band moved: an earlier Hide's latch no longer applies
+            applyOverlayChrome({ type: 'placement-moved' }) // band moved; Hide latch ends
             applyOverlaySurfaceChrome()
             commitParkedOverlayBounds(park)
             applyHideClickThrough()
@@ -8967,7 +8954,7 @@ function registerIpc(): void {
     if (display && resolvedOverlayPlacementForDisplay(display) === 'right-edge') return
     // Hide rest stays the 1–8px hairline. The 120px hug floor and BAR_MIN_HEIGHT (44) must not
     // grow it into a visible slab.
-    if (!settingsSurfaceOpen && islandResting && liveOverlayLayout() === 'hide') return
+    if (!settingsSurfaceOpen() && islandResting() && liveOverlayLayout() === 'hide') return
     // A view can opt into reporting its own visible width (the collapsed control mini-pill, and a toast
     // that widens the pill to fit itself while minimized) instead of relying on the fixed
     // BAR_WIDTH/PILL_WIDTH guess. Without this the pill's real content (~170px) sat centered inside the
@@ -8983,14 +8970,14 @@ function registerIpc(): void {
       const nextWidth = overlayHugNextWidth({
         reportedWidth: payload.width,
         maxWidth: BAR_WIDTH,
-        circleRest: circleRestActive(isMinimized, layout, getSettings().overlayOrbStyle)
+        circleRest: circleRestActive(isMinimized(), layout, getSettings().overlayOrbStyle)
       })
       const rest = overlayRestSize(layout)
       // Revealed Hide/Island keeps BAR_WIDTH. Hug 120 + height 44 was the Ultron Show Métis stub.
       if (
         overlayAllowsHugWidth({
-          minimized: isMinimized,
-          islandResting,
+          minimized: isMinimized(),
+          islandResting: islandResting(),
           restWidth: rest.width,
           nextWidth
         })
@@ -9008,8 +8995,9 @@ function registerIpc(): void {
     assertMainWindow(e)
     if (mode === 'settings') applySettingsSurface()
     else {
-      if (settingsSurfaceOpen) leaveSettingsSurface()
-      if (mode === 'surface') islandResting = false // History or another surface took over from Settings: stay open
+      if (settingsSurfaceOpen()) leaveSettingsSurface()
+      // History or another surface took over from Settings: stay open.
+      if (mode === 'surface') applyOverlayChrome({ type: 'surface-open' })
       setWindowMode()
     }
     noteOverlay('settings')
@@ -9029,7 +9017,8 @@ function registerIpc(): void {
     restoreBarWidth()
     noteOverlay('renderer')
   })
-  ipcMain.handle(IPC.overlayPin, (e, on: unknown) => void (assertMainWindow(e), (overlayPinned = on === true)))
+  ipcMain.handle(IPC.overlayPin, (e, on: unknown) => void (assertMainWindow(e),
+    applyOverlayChrome({ type: 'set-pin', pinned: on === true })))
   ipcMain.handle(IPC.overlayParkAfterHide, (e, force?: unknown) => {
     if (isRecentlyRetiredOverlaySender(e)) return
     assertMainWindow(e)

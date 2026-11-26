@@ -18,22 +18,29 @@ describe('leaving Settings for History keeps the window open', () => {
     expect(effects).toMatch(/windowMode\(view === 'answer' \? 'bar' : 'surface'\)/)
   })
   it('main re-opens a rest state before sizing the window for the surface', () => {
-    expect(body("ipcMain.handle(IPC.windowMode")).toMatch(/mode === 'surface'\) islandResting = false[\s\S]*setWindowMode\(\)/)
+    expect(body('ipcMain.handle(IPC.windowMode')).toMatch(
+      /mode === 'surface'\) applyOverlayChrome\(\{ type: 'surface-open' \}\)[\s\S]*setWindowMode\(\)/
+    )
   })
 })
 
 describe('a parked strip always re-expands', () => {
   it('a stale Settings flag on a parked strip is cleared so the hover watch can reveal', () => {
     const tick = body('function tickOverlayCursorWatch', 1800)
-    expect(tick).toMatch(/if \(settingsSurfaceOpen && islandResting\) leaveSettingsSurface\(\)[\s\S]*if \(settingsSurfaceOpen\) \{/)
+    expect(tick).toMatch(
+      new RegExp(
+        'if \\(settingsSurfaceOpen\\(\\) && islandResting\\(\\)\\) leaveSettingsSurface\\(\\)' +
+          '[\\s\\S]*if \\(settingsSurfaceOpen\\(\\)\\) \\{'
+      )
+    )
   })
 })
 
 describe('Keep open', () => {
   it('a pinned overlay refuses a pointer-driven park, but an explicit close parks and unpins', () => {
     const park = body('function parkOverlayAfterHideSpring', 500)
-    expect(park).toMatch(/settingsSurfaceOpen \|\| \(overlayPinned && !force\)\) return false/)
-    expect(park).toMatch(/if \(force\) overlayPinned = false/)
+    expect(park).toMatch(/settingsSurfaceOpen\(\) \|\| \(overlayPinned\(\) && !force\)\) return false/)
+    expect(park).toMatch(/if \(force\) applyOverlayChrome\(\{ type: 'drop-pin' \}\)/)
   })
   it('the pin is session state: set only through the IPC, never persisted', () => {
     expect(src).toMatch(/ipcMain\.handle\(IPC\.overlayPin/)

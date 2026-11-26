@@ -66,7 +66,7 @@ describe('MQA-286 — Settings open path sets min bounds', () => {
     expect(index).toMatch(/if \(mode === 'settings'\) applySettingsSurface\(\)/)
     expect(index).toMatch(/win\.setMinimumSize\(SETTINGS_WINDOW_MIN\.width, SETTINGS_WINDOW_MIN\.height\)/)
     expect(index).toMatch(/settingsOpenRect/)
-    expect(index).toMatch(/if \(settingsSurfaceOpen\)/)
+    expect(index).toMatch(/if \(settingsSurfaceOpen\(\)/)
     expect(index).toMatch(/settingsContentHeight/)
     expect(index).toMatch(/sendHotkey\('settings'\)/)
     expect(windowEffects).toMatch(/windowMode\('settings'\)/)

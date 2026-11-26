@@ -149,7 +149,10 @@ describe('MQA-172 — a second launch after a failed boot window recreates it in
     // ensureWindow() may now run during the async gap between the handler registration and boot's own
     // runStep('createWindow'). Without this guard the boot step would overwrite `win` with a second
     // BrowserWindow, leaving the first visible, always-on-top and unreferenced.
-    const head = sliceBetween('function createWindow(targetDisplay?: Electron.Display): void {', 'isMinimized = false')
+    const head = sliceBetween(
+      'function createWindow(targetDisplay?: Electron.Display): void {',
+      "applyOverlayChrome({ type: 'clear-minimized' })"
+    )
     expect(head).toMatch(/if \(win && !win\.isDestroyed\(\)\) return/)
   })
 

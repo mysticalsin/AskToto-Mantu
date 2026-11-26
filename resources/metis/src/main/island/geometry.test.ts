@@ -836,7 +836,7 @@ describe('exclusive onboarding stage (never a mid-flow card)', () => {
     const create = index.slice(index.indexOf('function createWindow'), index.indexOf('function resizeTo'))
     expect(create).toMatch(/firstPaintOverlayBounds/)
     expect(create).toMatch(/width: firstPaint.width/)
-    expect(create).toMatch(/islandResting = overlayUsesHover\(layout\)/)
+    expect(create).toMatch(/islandResting: overlayUsesHover\(layout\)/)
     expect(create).not.toMatch(/width: onboardingLive \? stage.width : BAR_WIDTH/)
     expect(create).not.toMatch(/onboardingLive \? stage.width : restPark.width/)
     const live = index.slice(
