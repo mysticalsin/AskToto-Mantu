@@ -671,8 +671,8 @@ export function useListen(
           found.mixed && pinnedLangRef.current
             ? (found.langs.find((l) => l !== pinnedLangRef.current) ?? detected)
             : detected
-        // MQA-235 (live): require SWITCH_AFTER consecutive confirming probes before the FIRST pin too —
-        // a greeting in the wrong language used to latch the whole meeting (import already majority-votes).
+        // MQA-235: SWITCH_AFTER confirmations before the first pin, so a greeting cannot latch the meeting.
+        // A held pin needs a second consecutive probe; one strong window must not flip it.
         const next = advanceLanguageProbe({
           detected: switchTo,
           pinnedLang: probePinnedRef.current ? pinnedLangRef.current : null,

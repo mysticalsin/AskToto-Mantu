@@ -23,6 +23,7 @@ import { asrModelRoot, isHighTierAsrModelReady } from './asr-model-download'
 import { ensureWhisperFloorAssets, resolveWhisperModelsRoot } from './asr-bundled-ensure'
 import { assertLegacyRuntimeClosure } from './features/components/speech-pack/package-runtime-state'
 import { isSilentChunk } from './silence-gate'
+import { resolveAsrVocabulary } from './asr-vocabulary'
 
 /** resources/models — or userData/asr-models when the floor was fetched after install. */
 function modelsDir(): Promise<string> {
@@ -263,7 +264,12 @@ export async function stopWhisperHost(): Promise<void> {
   await requestHostStop()
 }
 
-async function transcribeRemote(samples: Float32Array, language?: string, task?: string): Promise<string> {
+async function transcribeRemote(
+  samples: Float32Array,
+  language?: string,
+  task?: string,
+  vocabulary?: readonly string[]
+): Promise<string> {
   const child = await ensureHost()
   const id = nextRequestId++
   // Copy into an owned, transfer-safe buffer: `samples` may be a view over a decoder buffer the caller
@@ -276,7 +282,14 @@ async function transcribeRemote(samples: Float32Array, language?: string, task?:
     }, HOST_REQUEST_TIMEOUT_MS)
     pending.set(id, { resolve, reject, timer })
     try {
-      child.postMessage({ type: 'transcribe', id, pcm, ...(language ? { language } : {}), ...(task ? { task } : {}) })
+      child.postMessage({
+        type: 'transcribe',
+        id,
+        pcm,
+        ...(language ? { language } : {}),
+        ...(task ? { task } : {}),
+        ...(vocabulary && vocabulary.length > 0 ? { vocabulary: [...vocabulary] } : {})
+      })
     } catch (e) {
       pending.delete(id)
       clearTimeout(timer)
@@ -500,7 +513,8 @@ export function finalizeDecodedText(rawText: string): string {
 export async function whisperImportTranscribe(
   samples: Float32Array,
   language: string,
-  probe?: LanguageProbe
+  probe?: LanguageProbe,
+  options?: { vocabulary?: readonly string[] }
 ): Promise<string> {
   // An all-quiet chunk has nothing to decode: skip the host round trip and the language follow for it.
   if (isSilentChunk(samples)) return ''
@@ -513,6 +527,7 @@ export async function whisperImportTranscribe(
   if (probeText !== undefined && !probePinned && userLanguage === 'auto') return finalizeDecodedText(probeText)
   await reprobeForSwitch(samples, probe)
   const opts = nextDecodeOptions()
-  const rawText = await transcribeRemote(samples, opts.language, opts.task)
+  const vocabulary = await resolveAsrVocabulary(options?.vocabulary)
+  const rawText = await transcribeRemote(samples, opts.language, opts.task, vocabulary)
   return finalizeDecodedText(rawText)
 }

@@ -166,3 +166,63 @@ describe('live capture worklet audio spool feed', () => {
     expect(kinds.lastIndexOf('spool')).toBeLessThan(kinds.indexOf('flush-ack'))
   })
 })
+
+describe('live capture worklet pre-roll and post-cut continuity', () => {
+  it('keeps a bounded pre-roll during long pauses so a following 4.5 s sentence is not chopped by the 6 s cap', () => {
+    const proc = instantiate()
+    // 4 s of quiet pause, then a 4.5 s utterance, then 1 s of silence.
+    // Without pre-roll compaction, 4 s of silence eats the 6 s cap and slices the utterance in half at 2 s.
+    feed(proc, signal(9.5, [[0, 4.0], [8.5, 9.5]]))
+    proc.port.onmessage?.({ data: 'flush' })
+    const chunks = emitted(proc)
+    expect(chunks).toHaveLength(1)
+    expect(chunks[0].length).toBeGreaterThanOrEqual(Math.round(4.5 * SR))
+    expect(chunks[0].length).toBeLessThanOrEqual(Math.round(5.9 * SR))
+  })
+
+  it('endpoints a short sentence tail shortly after a 6 s hard cap instead of holding it forever', () => {
+    const proc = instantiate()
+    // 6.2 s continuous speech (hits hard cap at 6 s with a ~1.1 s carried tail), then 1.0 s silence.
+    // Carried tail plus 0.2 s more speech must endpoint ~0.6 s after speech stops without waiting for flush.
+    feed(proc, signal(7.2, [[4.7, 4.9], [6.2, 7.2]]))
+    const chunks = emitted(proc)
+    expect(chunks).toHaveLength(2)
+  })
+
+  it('keeps a short reply that is followed by a pause', () => {
+    const proc = instantiate()
+    // 2 s silence + 0.2 s tone + 1.5 s silence. A sub-0.3 s reply must survive the pause.
+    feed(
+      proc,
+      signal(3.7, [
+        [0, 2],
+        [2.2, 3.7]
+      ])
+    )
+    proc.port.onmessage?.({ data: 'flush' })
+    const chunks = emitted(proc)
+    const peak = chunks.reduce((max, chunk) => {
+      for (const sample of chunk) max = Math.max(max, Math.abs(sample))
+      return max
+    }, 0)
+    expect(peak).toBeGreaterThanOrEqual(0.1)
+  })
+
+  it('a compacted window re-arms the first partial', () => {
+    const proc = instantiate()
+    // 0.5 s silence + 0.2 s tone + 1.0 s silence, then a separate 1.5 s tone.
+    feed(
+      proc,
+      signal(1.7, [
+        [0, 0.5],
+        [0.7, 1.7]
+      ])
+    )
+    const callsBeforeSecondTone = proc.port.postMessage.mock.calls.length
+    feed(proc, signal(1.5, []))
+    const partialDuringSecondTone = proc.port.postMessage.mock.calls
+      .slice(callsBeforeSecondTone)
+      .some(([message]) => (message as { partial?: boolean }).partial === true)
+    expect(partialDuringSecondTone).toBe(true)
+  })
+})

@@ -17,10 +17,44 @@ const STOCK_PHRASES = new Set([
   'thank you for watching',
   'thank you for listening',
   'please subscribe',
-  'bye'
+  'bye',
+  // French
+  'merci',
+  'merci beaucoup',
+  'merci d avoir regarde',
+  'merci de votre attention',
+  'au revoir',
+  // Portuguese
+  'obrigado',
+  'obrigada',
+  'muito obrigado',
+  'muito obrigada',
+  'obrigado por assistir',
+  'obrigada por assistir',
+  'tchau',
+  // Spanish
+  'gracias',
+  'muchas gracias',
+  'gracias por ver',
+  'gracias por ver el video',
+  'gracias por su atencion',
+  'suscribete',
+  'adios'
 ])
 
-const STOCK_PREFIXES = ['subtitles by', 'subtitled by', 'captions by', 'transcribed by', 'translated by']
+const STOCK_PREFIXES = [
+  'subtitles by',
+  'subtitled by',
+  'captions by',
+  'transcribed by',
+  'translated by',
+  'sous titres realises par',
+  'sous titrage',
+  'legendas por',
+  'legendas pela comunidade',
+  'subtitulos por',
+  'subtitulos realizados por'
+]
 
 function words(text: string): string[] {
   return text

@@ -137,6 +137,17 @@ describe('makeVad — voice-activity endpointing', () => {
     for (let i = 0; i < frames(1.0); i++) emitted ||= vad.step(SILENCE, FRAME)
     expect(emitted).toBe(false)
   })
+
+  it('keeps hasSpeech() after a short burst so batch windows do not move', () => {
+    const vad = makeVad()
+    expect(vad.hasSpeech()).toBe(false)
+    expect(vad.transientEnded()).toBe(false)
+    for (let i = 0; i < frames(0.15); i++) vad.step(SPEECH, FRAME)
+    expect(vad.hasSpeech()).toBe(true)
+    for (let i = 0; i < frames(0.7); i++) expect(vad.step(SILENCE, FRAME)).toBe(false)
+    expect(vad.hasSpeech()).toBe(true)
+    expect(vad.transientEnded()).toBe(true)
+  })
 })
 
 /** Build a zero-mean buffer from per-segment RMS levels: samples alternate ±rms (exact RMS, exact mean 0),
@@ -415,5 +426,16 @@ describe('MQA-309 batch caps preserve speech at observed pauses', () => {
       if (index) expect(window.start).toBeGreaterThanOrEqual(windows[index - 1].end)
     }
     expectSpeechCoveredOnce(pcm, windows)
+  })
+
+  it('batch windows are unchanged by the live transient rule', () => {
+    const word = sineBurst(0.2, 0.3)
+    const gap = silence(0.8)
+    const pcm = concat(word, gap, word, gap, word, gap, sineBurst(1, 0.3), silence(1))
+    // Pinned from the pre-STT4 state machine (af541de1): short words accumulate instead of being zeroed.
+    expect(vadWindowsFromPcm(pcm, SR)).toEqual([
+      { start: 0, end: 21600 },
+      { start: 29600, end: 66400 }
+    ])
   })
 })

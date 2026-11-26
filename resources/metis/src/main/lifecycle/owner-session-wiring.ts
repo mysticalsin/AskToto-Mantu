@@ -24,6 +24,7 @@ import { createOutputsStalePush } from '../ipc/push-outputs-stale'
 import { registerOwnerSessionIpc } from '../ipc/register-owner-session'
 import { registerSignInCancelIpc } from '../ipc/sign-in-cancel-ipc'
 import type { AuthorizeSender } from '../ipc/sender-auth'
+import { ensureDefaultAsrVocabularyProvider } from '../asr-vocabulary'
 import { authSessionGeneration, authStatus, requireAuth } from '../auth'
 import { cancelSignIn } from '../auth-sign-in-attempt'
 import { auditLog, mainLog } from '../logger'
@@ -243,6 +244,7 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     audit: (record) => auditLog('dictation.memory', { ...record }),
     onWillQuit: (listener) => app.once('will-quit', listener)
   })
+  ensureDefaultAsrVocabularyProvider()
   // G53: real files a turn produced, by artifactId; the registry is the seam producers (export, tools) register into.
   const artifacts = composeArtifacts({ ipcMain, assertMainWindow, requireAuth: () => requireAuth() })
   // G48 assistants: the sealed, owner- and tenant-scoped assistant store; built-in modes are its read-only system assistants.
