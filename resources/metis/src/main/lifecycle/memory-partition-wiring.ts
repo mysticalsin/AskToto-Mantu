@@ -1,6 +1,7 @@
 import { app } from 'electron'
 import { authSessionGeneration, authStatus, requireAuth, sessionTenant } from '../auth'
 import { ownerRecordStore } from '../credential-account-switch'
+import { purgeDecryptedTemps } from '../decrypted-temps'
 import { clearHistoryReadCache } from '../history-read'
 import { resetDustConversation } from '../llm/dust'
 import { auditLog } from '../logger'
@@ -22,9 +23,11 @@ export function bootMainMemoryPartitions(ownerSession: MemoryPartitionBootDeps['
     legacyOwnerHint: () => remembered.read(),
     audit: (event, detail) => auditLog(event, detail),
     onPartitionChange: () => {
-      // The follow-up conversation and the decrypted History text belong to the owner they were built for.
+      // The follow-up conversation and the decrypted History text, in memory and as temp copies, belong to the
+      // owner they were built for.
       resetDustConversation()
       clearHistoryReadCache()
+      void purgeDecryptedTemps()
     }
   })
   void partitions.activate() // a restored session resolves its partition before the first read

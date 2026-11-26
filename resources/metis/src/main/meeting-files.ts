@@ -7,11 +7,15 @@
  */
 import { unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { purgeDecryptedTemps } from './decrypted-temps'
 import { storageAt } from './infra/storage/meetings-storage'
 
-/** Removes one file from the meetings folder. Rejects as unlink does (code ENOENT when it is missing). */
-export function removeMeetingFile(folder: string, name: string): Promise<void> {
-  return unlink(join(folder, name))
+/** Removes one file from the meetings folder, then the decrypted temp copies made from it. Rejects as unlink does
+ *  (code ENOENT when it is missing); the copies go only once the file is gone. */
+export async function removeMeetingFile(folder: string, name: string): Promise<void> {
+  const path = join(folder, name)
+  await unlink(path)
+  await purgeDecryptedTemps(path)
 }
 
 /** Rewrites index.md with `edit`'s result when that changes it. A missing or unreadable index is left
