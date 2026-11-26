@@ -1,0 +1,9 @@
+node_modules/
+data/licenses.json
+data/audit.jsonl
+data/*.tmp
+*.tmp
+backups/
+.env
+*.bak
+data/*.pre-restore-*.bak
