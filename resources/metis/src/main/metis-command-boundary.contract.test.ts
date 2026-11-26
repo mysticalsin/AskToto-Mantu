@@ -127,7 +127,8 @@ describe('Cap2 command authority boundary', () => {
 
   it('keeps cloud STT transcript-only because renderer PCM has no hardware provenance', () => {
     const callbacks = between(main, 'onFinal: (line) => {', 'onError: (message, info) => {')
-    expect(callbacks).toMatch(/if \(!isCurrentCloudSttOwner\(owner, e\.sender\)\) return/)
+    expect(callbacks).toMatch(/if \(!isCurrent\(\)\) return/)
+    expect(main).toMatch(/isCurrent: \(owner\) => isCurrentCloudSttOwner\(owner, e\.sender\)/)
     expect(callbacks).toMatch(/e\.sender\.send\(IPC\.cloudSttFinal, line\)/)
     expect(callbacks).toMatch(/e\.sender\.send\(IPC\.cloudSttInterim, \{ channel, text \}\)/)
     expect(callbacks).not.toContain('ingestMetisCommandFromAsr')
