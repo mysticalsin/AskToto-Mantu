@@ -188,4 +188,41 @@ describe('live capture worklet pre-roll and post-cut continuity', () => {
     const chunks = emitted(proc)
     expect(chunks).toHaveLength(2)
   })
+
+  it('keeps a short reply that is followed by a pause', () => {
+    const proc = instantiate()
+    // 2 s silence + 0.2 s tone + 1.5 s silence. A sub-0.3 s reply must survive the pause.
+    feed(
+      proc,
+      signal(3.7, [
+        [0, 2],
+        [2.2, 3.7]
+      ])
+    )
+    proc.port.onmessage?.({ data: 'flush' })
+    const chunks = emitted(proc)
+    const peak = chunks.reduce((max, chunk) => {
+      for (const sample of chunk) max = Math.max(max, Math.abs(sample))
+      return max
+    }, 0)
+    expect(peak).toBeGreaterThanOrEqual(0.1)
+  })
+
+  it('a compacted window re-arms the first partial', () => {
+    const proc = instantiate()
+    // 0.5 s silence + 0.2 s tone + 1.0 s silence, then a separate 1.5 s tone.
+    feed(
+      proc,
+      signal(1.7, [
+        [0, 0.5],
+        [0.7, 1.7]
+      ])
+    )
+    const callsBeforeSecondTone = proc.port.postMessage.mock.calls.length
+    feed(proc, signal(1.5, []))
+    const partialDuringSecondTone = proc.port.postMessage.mock.calls
+      .slice(callsBeforeSecondTone)
+      .some(([message]) => (message as { partial?: boolean }).partial === true)
+    expect(partialDuringSecondTone).toBe(true)
+  })
 })

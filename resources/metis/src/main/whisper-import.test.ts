@@ -40,6 +40,17 @@ vi.mock('./asr-model-download', () => ({
   asrModelRoot: () => '/tmp/metis-test-fetched-models',
   isHighTierAsrModelReady: highTierFiles.ready
 }))
+const onDevice = vi.hoisted(() => ({
+  requireAuth: vi.fn(() => false),
+  getSettings: vi.fn(() => ({ asrEntityBias: false, asrCorrections: [] as { to?: string }[] })),
+  loadEntityDisplayNames: vi.fn(async () => ({ names: [] as string[] }))
+}))
+
+vi.mock('./auth', () => ({ requireAuth: () => onDevice.requireAuth() }))
+vi.mock('./store', () => ({ getSettings: () => onDevice.getSettings() }))
+vi.mock('./brain/store', () => ({
+  loadEntityDisplayNames: () => onDevice.loadEntityDisplayNames()
+}))
 vi.mock('./asr-bundled-ensure', () => ({
   ensureWhisperFloorAssets: vi.fn(async () => undefined),
   resolveWhisperModelsRoot: modelsPath.resolve
@@ -668,13 +679,13 @@ describe('whisper-import holds an un-pinned window on the probe instead of decod
 
   it('forwards vocabulary from registered read-only providers to the whisper host', async () => {
     const { clearAsrVocabularyProviders, registerAsrVocabularyProvider } = await import('./asr-vocabulary')
-    registerAsrVocabularyProvider('test-dict', { getTerms: () => ['Métis', 'Petrobras'] })
+    registerAsrVocabularyProvider('test-dict', { getTerms: () => ['Métis', 'Contoso'] })
     try {
       const pending = whisperImportTranscribe(speechChunk(), 'Portuguese')
       const req = await waitForRequest(child, 'transcribe')
-      expect(req.vocabulary).toEqual(['Métis', 'Petrobras'])
-      child.emit('message', { type: 'result', id: req.id, text: 'Petrobras' })
-      await expect(pending).resolves.toBe('Petrobras')
+      expect(req.vocabulary).toEqual(['Métis', 'Contoso'])
+      child.emit('message', { type: 'result', id: req.id, text: 'Contoso' })
+      await expect(pending).resolves.toBe('Contoso')
     } finally {
       clearAsrVocabularyProviders()
     }

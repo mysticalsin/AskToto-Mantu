@@ -72,7 +72,7 @@ describe('whisper-asr-host — the isolated transformers child (MQA-234)', () =>
     expect(lastMessage()).toEqual({ type: 'ready', tier: 'Xenova/whisper-base', degraded: true })
   })
 
-  it('is inert (never throws) when process.parentPort is absent — a stray node invocation or a plain import', async () => {
+  it('is inert when process.parentPort is absent — a stray node invocation or a plain import', async () => {
     delete (process as unknown as { parentPort?: FakePort }).parentPort
     await expect(loadHost()).resolves.toBeUndefined()
   })
@@ -83,7 +83,7 @@ describe('whisper-asr-host — the isolated transformers child (MQA-234)', () =>
   // with nothing in it fails FAST (no network attempt — allowRemoteModels stays false) with a message an
   // end user can act on, mirroring parakeet.ts's/the pre-MQA-234 whisper-import.ts reinstall-guidance
   // pattern rather than leaking transformers.js's internal `local_files_only` wording.
-  it('a transcribe against an empty models dir fails fast with an actionable message, no network use (MQA-234, MQA-235)', async () => {
+  it('an empty models dir fails fast with an actionable message and no network use (MQA-234, MQA-235)', async () => {
     await loadHost()
     port.emit('message', { data: { type: 'init', modelsPath: tempDir } })
     port.emit('message', { data: { type: 'transcribe', id: 1, pcm: new Float32Array(16_000).buffer } })
@@ -96,7 +96,7 @@ describe('whisper-asr-host — the isolated transformers child (MQA-234)', () =>
     expect(String(msg.message)).not.toMatch(/[Rr]einstall/)
   }, 20_000)
 
-  it('never imports sherpa — the whole point of process isolation is that this child never touches it (MQA-234)', () => {
+  it('never imports sherpa — process isolation means this child never touches it (MQA-234)', () => {
     const src = readFileSync(join(__dirname, 'whisper-asr-host.ts'), 'utf8')
     // The file's own comments discuss sherpa at length (why the isolation exists) — what must never
     // appear is an actual import/require of it, so match only real module-load statements.
@@ -117,7 +117,10 @@ describe('whisper-asr-host — the isolated transformers child (MQA-234)', () =>
 describe('MQA-246 — an import must not silently run on the floor transcription model', () => {
   const src = readFileSync(join(__dirname, 'whisper-asr-host.ts'), 'utf8')
   const importer = readFileSync(join(__dirname, 'whisper-import.ts'), 'utf8')
-  const settingsUi = readFileSync(join(__dirname, '..', 'renderer', 'src', 'features', 'settings', 'AudioTab.tsx'), 'utf8')
+  const settingsUi = readFileSync(
+    join(__dirname, '..', 'renderer', 'src', 'features', 'settings', 'AudioTab.tsx'),
+    'utf8'
+  )
 
   it('the ready message names the tier it resolved, and whether that is a degradation', () => {
     // Resolvable at init because the tier is decided by file presence alone — the model load is lazy, so
@@ -142,7 +145,7 @@ describe('MQA-246 — an import must not silently run on the floor transcription
 
 describe('MQA-247 — the fetched high tier must actually win over the bundled floor', () => {
   const hostSrc = readFileSync(join(__dirname, 'whisper-asr-host.ts'), 'utf8')
-  it('uses the compact bundled floor when a fetched high tier is present but the current import was not admitted for it', async () => {
+  it('uses the bundled floor when a fetched high tier was not admitted for this import', async () => {
     // The whole point of the feature: the packaged resources directory can never hold this model, so if
     // the probe only ever searched that root the 1.61 GB fetch would land in a directory nothing reads.
     const fetched = mkdtempSync(join(tmpdir(), 'metis-asr-fetched-'))
@@ -241,5 +244,26 @@ describe('whisper-asr-host vocabulary initial prompt', () => {
       vocabulary: ['Métis', 'Mantu', 'Azure DevOps']
     })
     expect(faintOut).toBe('')
+  })
+
+  it('keeps a quiet whole-line thank-you when the import has no vocabulary', async () => {
+    const { decodeWhisperWithVocabulary } = await import('./whisper-asr-host')
+    const model = Object.assign(
+      vi.fn(async () => ({ text: 'Thank you.' })),
+      {
+        tokenizer: { encode: () => [] },
+        model: { generation_config: {} }
+      }
+    )
+    const quiet = new Float32Array(1600).fill(0.001)
+    await expect(decodeWhisperWithVocabulary(model, quiet, { language: 'english' })).resolves.toBe('Thank you.')
+    model.mockResolvedValueOnce({ text: 'Merci.' })
+    await expect(decodeWhisperWithVocabulary(model, quiet, { language: 'french' })).resolves.toBe('Merci.')
+    model.mockResolvedValueOnce({ text: 'Gracias.' })
+    await expect(decodeWhisperWithVocabulary(model, quiet, { language: 'spanish' })).resolves.toBe('Gracias.')
+    model.mockResolvedValueOnce({ text: 'Thank you.' })
+    await expect(
+      decodeWhisperWithVocabulary(model, quiet, { language: 'english', vocabulary: ['Métis'] })
+    ).resolves.toBe('')
   })
 })
