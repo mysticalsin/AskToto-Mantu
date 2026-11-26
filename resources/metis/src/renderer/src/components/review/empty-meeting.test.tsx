@@ -1,13 +1,23 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { NavigationGuardService } from '../../lib/navigation-guard'
-import { EmptyMeetingNote, NOTHING_TO_SAVE, confirmEmptyDisregard, disregardHandler } from './empty-meeting'
+import {
+  ALREADY_SAVED,
+  EmptyMeetingNote,
+  NOTHING_TO_SAVE,
+  NOTHING_TO_SAVE_OR_GENERATE,
+  WAIT_FOR_SUMMARY,
+  coachingCanGenerate,
+  confirmEmptyDisregard,
+  disregardHandler,
+  saveBlockedReason
+} from './empty-meeting'
 
 describe('Empty meeting (PE-8)', () => {
   it('explains why there is nothing to save', () => {
     expect(NOTHING_TO_SAVE).toBe('Nothing to save: no speech was heard.')
     const html = renderToStaticMarkup(<EmptyMeetingNote />)
-    expect(html).toContain(NOTHING_TO_SAVE)
+    expect(html).toContain('Nothing was transcribed, so there is nothing to generate or save.')
     expect(html).toContain('role="status"')
   })
 
@@ -53,5 +63,20 @@ describe('Empty meeting (PE-8)', () => {
     disregardHandler(guard, 0, onDiscard, '/notes/meeting.md')()
     await vi.waitFor(() => expect(onDiscard).toHaveBeenCalledTimes(1))
     expect(request).not.toHaveBeenCalled()
+  })
+
+  it('offers coaching only for committed speech, never blank or provisional lines', () => {
+    expect(coachingCanGenerate([])).toBe(false)
+    expect(coachingCanGenerate([{ text: '   ' }])).toBe(false)
+    expect(coachingCanGenerate([{ text: 'hello', provisional: true }])).toBe(false)
+    expect(coachingCanGenerate([{ text: 'hello', provisional: true }, { text: ' \n ' }])).toBe(false)
+    expect(coachingCanGenerate([{ text: 'The pilot starts Friday.' }])).toBe(true)
+  })
+
+  it('names every reason Save stays disabled, and lets a real listen through', () => {
+    expect(saveBlockedReason(0, null, false)).toBe(NOTHING_TO_SAVE_OR_GENERATE)
+    expect(saveBlockedReason(2, '/notes/meeting.md', true)).toBe(ALREADY_SAVED)
+    expect(saveBlockedReason(2, null, true)).toBe(WAIT_FOR_SUMMARY)
+    expect(saveBlockedReason(1, null, false)).toBeUndefined()
   })
 })

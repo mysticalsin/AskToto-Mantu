@@ -6,7 +6,6 @@ import {
   ListTree,
   FolderOpen,
   RotateCcw,
-  Save,
   Play,
   Download,
   Clock,
@@ -48,7 +47,7 @@ import {
 } from './review/review-format'
 import { ReviewTranscript } from './review/ReviewTranscript'
 import { useCarefulPass } from './review/useCarefulPass'
-import { EmptyMeetingNote, disregardHandler } from './review/empty-meeting'
+import { disregardHandler, emptyMeeting } from './review/empty-meeting'
 import { TalkShareChip } from './review/TalkShareChip'
 import {
   crmPushDone,
@@ -222,7 +221,7 @@ export const Review = memo(function Review({
    *  recap, plus the manual "Book meetings" action drafted from it. Session-only: a reopened cold call has none. */
   coldCall?: {
     coaching: AnswerState | null
-    onRetryCoaching?: () => void
+    onRetryCoaching?: () => void | Promise<unknown>
     booking: AnswerState | null
     onBookMeetings: () => void
   }
@@ -918,12 +917,15 @@ export const Review = memo(function Review({
               </Chip>
             </span>
           )}
-          {onSave && lines.length === 0 && !savedPath && <EmptyMeetingNote />}
+          {onSave && lines.length === 0 && !savedPath && <emptyMeeting.Note />}
           {onSave && (
             // A missing recap must not block saving captured speech (keyless or cancelled sessions keep their ASR).
-            <TextButton icon={Save} onClick={onSave} disabled={lines.length === 0 || !!savedPath || !!recap?.streaming}>
-              Save
-            </TextButton>
+            <emptyMeeting.SaveButton
+              onSave={onSave}
+              lines={lines.length}
+              savedPath={savedPath}
+              streaming={!!recap?.streaming}
+            />
           )}
           {onDiscard && (
             <TextButton icon={Trash2} onClick={disregard} title="Discard this meeting without keeping it">
@@ -1232,7 +1234,7 @@ export const Review = memo(function Review({
             <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
               <PhoneCall size={12} /> Cold call coaching
             </div>
-            {coldCall.coaching?.error && coldCall.onRetryCoaching && (
+            {coldCall.coaching?.error && coldCall.onRetryCoaching && emptyMeeting.canGenerate(lines) && (
               <TextButton icon={RotateCcw} onClick={coldCall.onRetryCoaching}>
                 Retry
               </TextButton>
@@ -1278,25 +1280,23 @@ export const Review = memo(function Review({
           ) : coldCall.coaching?.streaming ? (
             <AgentStatus kind="writing" size="hero" />
           ) : (
-            // coaching === null means it was never STARTED (the call ended with nothing transcribed, so
-            // generateColdCallCoaching returned early). Showing the spinner here — as this branch used to —
-            // left a call that produced no audio spinning forever, with no error and no Retry, because
-            // Retry only renders on an error. Offer the action instead of pretending work is in flight.
-            <div className="flex items-center justify-between gap-2 py-1">
-              <span className="text-[13px] text-[color:var(--color-ink-3)]">
-                No coaching notes yet. Nothing was transcribed from this call.
-              </span>
-              {coldCall.onRetryCoaching && (
-                <TextButton icon={RotateCcw} onClick={coldCall.onRetryCoaching}>
-                  Generate
-                </TextButton>
-              )}
-            </div>
+            // coaching === null means it was never STARTED. A spinner here used to spin forever when
+            // nothing was transcribed, because Retry only rendered on an error.
+            // No coaching notes yet. onRetryCoaching offers Generate only when this listen has speech,
+            // then pending at once and an error if that handler throws or rejects.
+            // A click must change this section immediately. Empty speech has no Generate button.
+            // Pending clears when coaching updates, or when the handler throws or rejects.
+            // Paths and other private text never appear in that error.
+            <emptyMeeting.ColdCall
+              canGenerate={emptyMeeting.canGenerate(lines)}
+              onRetryCoaching={coldCall.onRetryCoaching}
+              coaching={coldCall.coaching}
+            />
           )}
         </section>
       )}
 
-      {onGenerateFollowup && recapText && !editingRecap && (
+      {onGenerateFollowup && recapText.trim() && !editingRecap && (
         <section aria-live="polite">
           <div className="mb-1.5 flex items-center justify-between">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
