@@ -58,23 +58,46 @@ describe('shouldProbeLanguageWindow — an open switch run is confirmed on the v
   })
 })
 
-describe('advanceLanguageProbe — strong mid-conversation switch lands in one window', () => {
-  it('re-pins immediately when a mid-meeting probe is strongly confident in a new language', () => {
-    const next = advanceLanguageProbe({
+describe('advanceLanguageProbe — a held pin needs two consecutive probes', () => {
+  it('re-pins a mixed window in one probe and keeps a single probe from flipping the pin', () => {
+    const mixed = advanceLanguageProbe({
       detected: 'French',
       pinnedLang: 'English',
       switchRun: null,
-      strong: true
+      mixed: true
     })
-    expect(next).toEqual({ pinnedLang: 'French', switchRun: null, shouldPin: true })
+    expect(mixed).toEqual({ pinnedLang: 'French', switchRun: null, shouldPin: true })
+    const once = advanceLanguageProbe({
+      detected: 'French',
+      pinnedLang: 'English',
+      switchRun: null
+    })
+    expect(once.shouldPin).toBe(false)
+    expect(once.pinnedLang).toBe('English')
   })
 
-  it('still requires SWITCH_AFTER confirmations for the first pin even when strong is true', () => {
+  it('requires two consecutive probes before flipping a pinned language', () => {
+    const once = advanceLanguageProbe({
+      detected: 'Spanish',
+      pinnedLang: 'Portuguese',
+      switchRun: null
+    })
+    expect(once.shouldPin).toBe(false)
+    expect(once.pinnedLang).toBe('Portuguese')
+    const twice = advanceLanguageProbe({
+      detected: 'Spanish',
+      pinnedLang: 'Portuguese',
+      switchRun: once.switchRun
+    })
+    expect(twice.shouldPin).toBe(true)
+    expect(twice.pinnedLang).toBe('Spanish')
+  })
+
+  it('still requires SWITCH_AFTER confirmations for the first pin', () => {
     const first = advanceLanguageProbe({
       detected: 'French',
       pinnedLang: null,
-      switchRun: null,
-      strong: true
+      switchRun: null
     })
     expect(first.shouldPin).toBe(false)
     expect(first.pinnedLang).toBeNull()

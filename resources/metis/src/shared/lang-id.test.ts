@@ -28,7 +28,9 @@ describe('detectLanguage — script-based (unambiguous writing systems)', () => 
 
 describe('detectLanguage — stopword-based (Latin scripts)', () => {
   it('detects each Latin-script language from a realistic transcript line', () => {
-    expect(detectLanguage('então a gente vai ver isso com você, não é? vamos fechar o contrato').lang).toBe('Portuguese')
+    expect(detectLanguage('então a gente vai ver isso com você, não é? vamos fechar o contrato').lang).toBe(
+      'Portuguese'
+    )
     expect(detectLanguage('entonces vamos a ver esto con usted, pero no es para hoy').lang).toBe('Spanish')
     expect(detectLanguage("alors nous allons voir ça avec vous, mais pas pour aujourd'hui").lang).toBe('French')
     expect(detectLanguage('so we are going to look at this with you, but not for today').lang).toBe('English')
@@ -99,7 +101,9 @@ describe('LANGUAGE_NAMES contract — 60+ Whisper tokens, one list', () => {
 describe('detectLanguage: near-neighbour discriminators', () => {
   it('reads ordinary Portuguese as Portuguese, never Galician', () => {
     expect(detectLanguage('A Maria vai apresentar o roteiro do projeto no dia doze de março').lang).toBe('Portuguese')
-    expect(detectLanguage('Nós precisamos revisar o relatório que a equipe enviou para o cliente').lang).toBe('Portuguese')
+    expect(detectLanguage('Nós precisamos revisar o relatório que a equipe enviou para o cliente').lang).toBe(
+      'Portuguese'
+    )
     expect(detectLanguage('O contrato custa muito e a migração foi para o próximo mês').lang).toBe('Portuguese')
   })
 
@@ -119,9 +123,10 @@ describe('detectLanguages: candidate restriction', () => {
   const pt = 'Nós precisamos revisar o relatório que a equipe enviou para o cliente'
 
   it('only ever returns a language the user speaks when candidates are given', () => {
-    expect(detectLanguage('Non temos unha resposta e moi pouco tempo tamén', { candidates: ['Portuguese', 'English'] }).lang).not.toBe(
-      'Galician'
-    )
+    const galician = detectLanguage('Non temos unha resposta e moi pouco tempo tamén', {
+      candidates: ['Portuguese', 'English']
+    })
+    expect(galician.lang).not.toBe('Galician')
     expect(detectLanguages(pt, { candidates: ['English', 'French'] }).langs).not.toContain('Portuguese')
   })
 
@@ -138,7 +143,7 @@ describe('detectLanguages: candidate restriction', () => {
 describe('detectLanguages: expanded EN/FR/PT/ES coverage and strong switch confidence', () => {
   it('identifies short realistic meeting utterances that rely on common prepositions and verbs', () => {
     expect(detectLanguage('Send the proposal before Monday morning from Paris.').lang).toBe('English')
-    expect(detectLanguage('TotalEnergies veut un point sur la migration vendredi.').lang).toBe('French')
+    expect(detectLanguage('Tailspinergy veut un point sur la migration vendredi.').lang).toBe('French')
     expect(detectLanguage('A equipe precisa revisar tudo antes de amanhã.').lang).toBe('Portuguese')
     expect(detectLanguage('Nuestro equipo tiene que revisar cada entrega mañana.').lang).toBe('Spanish')
   })
@@ -154,5 +159,14 @@ describe('detectLanguages: expanded EN/FR/PT/ES coverage and strong switch confi
 
     const thin = detectLanguages('de la migration')
     expect(thin.strong).toBe(false)
+  })
+
+  it('keeps Portuguese and French when the words are also used in Spanish', () => {
+    const portuguese = 'Esta é a nossa reunião de hoje, todos estão aqui desde cedo.'
+    expect(detectLanguage(portuguese).lang).toBe('Portuguese')
+    expect(detectLanguages(portuguese).mixed).toBe(false)
+    const french = detectLanguages('Son équipe présente le projet avec nous.')
+    expect(french.primary).toBe('French')
+    expect(french.mixed).toBe(false)
   })
 })

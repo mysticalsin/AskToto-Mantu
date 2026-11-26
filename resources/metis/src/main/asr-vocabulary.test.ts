@@ -1,13 +1,25 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import {
-  clearAsrVocabularyProviders,
-  registerAsrVocabularyProvider,
-  resolveAsrVocabulary
-} from './asr-vocabulary'
+
+const onDevice = vi.hoisted(() => ({
+  requireAuth: vi.fn(() => false),
+  getSettings: vi.fn(() => ({ asrEntityBias: false, asrCorrections: [] as { to?: string }[] })),
+  loadEntityDisplayNames: vi.fn(async () => ({ names: [] as string[] }))
+}))
+
+vi.mock('./auth', () => ({ requireAuth: () => onDevice.requireAuth() }))
+vi.mock('./store', () => ({ getSettings: () => onDevice.getSettings() }))
+vi.mock('./brain/store', () => ({
+  loadEntityDisplayNames: () => onDevice.loadEntityDisplayNames()
+}))
+
+import { clearAsrVocabularyProviders, registerAsrVocabularyProvider, resolveAsrVocabulary } from './asr-vocabulary'
 
 describe('main ASR vocabulary provider registry', () => {
   afterEach(() => {
     clearAsrVocabularyProviders()
+    onDevice.requireAuth.mockReset().mockReturnValue(false)
+    onDevice.getSettings.mockReset().mockReturnValue({ asrEntityBias: false, asrCorrections: [] })
+    onDevice.loadEntityDisplayNames.mockReset().mockResolvedValue({ names: [] })
   })
 
   it('returns empty when no provider is registered and no explicit terms are supplied', async () => {
@@ -19,15 +31,15 @@ describe('main ASR vocabulary provider registry', () => {
       getTerms: () => ['Marie Dupont', 'metis', 'Mantu']
     })
     registerAsrVocabularyProvider('dictionary', {
-      getTerms: async () => ['Métis', 'Petrobras', 'Azure DevOps']
+      getTerms: async () => ['Métis', 'Contoso', 'Northwind Cloud']
     })
 
-    const merged = await resolveAsrVocabulary(['SharePoint', 'mantu'])
-    expect(merged).toEqual(['Marie Dupont', 'Métis', 'Mantu', 'Petrobras', 'Azure DevOps', 'SharePoint'])
+    const merged = await resolveAsrVocabulary(['Fabrikam Portal', 'mantu'])
+    expect(merged).toEqual(['Marie Dupont', 'Métis', 'Mantu', 'Contoso', 'Northwind Cloud', 'Fabrikam Portal'])
 
     offA()
     const afterUnregister = await resolveAsrVocabulary()
-    expect(afterUnregister).toEqual(['Métis', 'Petrobras', 'Azure DevOps'])
+    expect(afterUnregister).toEqual(['Métis', 'Contoso', 'Northwind Cloud'])
   })
 
   it('isolates a failing provider so transcription still gets terms from healthy providers', async () => {
@@ -37,9 +49,9 @@ describe('main ASR vocabulary provider registry', () => {
       })
     })
     registerAsrVocabularyProvider('healthy', {
-      getTerms: () => ['TotalEnergies', 'LATAM']
+      getTerms: () => ['Tailspinergy', 'Woodgrove']
     })
 
-    await expect(resolveAsrVocabulary()).resolves.toEqual(['TotalEnergies', 'LATAM'])
+    await expect(resolveAsrVocabulary()).resolves.toEqual(['Tailspinergy', 'Woodgrove'])
   })
 })

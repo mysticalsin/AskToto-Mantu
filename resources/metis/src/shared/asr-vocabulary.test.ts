@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { afterAll, describe, expect, it } from 'vitest'
+import { AutoTokenizer, env as transformersEnv } from '@huggingface/transformers'
 import {
   buildWhisperDecoderInputIds,
   buildWhisperInitialPrompt,
@@ -6,8 +9,23 @@ import {
   stripWhisperPromptPrefix
 } from './asr-vocabulary'
 
+/** Byte-level BPE fixture loaded from this package's __fixtures__ directory. */
+const WHISPER_TOKENIZER_FIXTURE = join(
+  dirname(fileURLToPath(import.meta.url)),
+  '__fixtures__',
+  'whisper-byte-tokenizer'
+)
+
+/** Pinned to added_tokens in src/shared/__fixtures__/whisper-byte-tokenizer. */
+const WHISPER_FIXTURE_GENERATION = {
+  decoder_start_token_id: 257,
+  no_timestamps_token_id: 260,
+  lang_to_id: { '<|en|>': 258 },
+  task_to_id: { transcribe: 259 }
+}
+
 describe('normalizeAsrVocabulary', () => {
-  it('trims, collapses whitespace, drops control chars and short/overlong entries, and deduplicates preferring richer spelling', () => {
+  it('trims, collapses whitespace, drops short or overlong entries, and prefers a richer spelling', () => {
     const out = normalizeAsrVocabulary([
       '  ',
       'a',
@@ -40,10 +58,7 @@ describe('stripWhisperPromptPrefix', () => {
   it('removes the echoed prompt prefix while keeping the spoken transcript intact', () => {
     const prompt = 'Métis, Mantu, Azure DevOps, Q4'
     expect(
-      stripWhisperPromptPrefix(
-        'Métis, Mantu, Azure DevOps, Q4 Let us review the Q4 pipeline for Mantu.',
-        prompt
-      )
+      stripWhisperPromptPrefix('Métis, Mantu, Azure DevOps, Q4 Let us review the Q4 pipeline for Mantu.', prompt)
     ).toBe('Let us review the Q4 pipeline for Mantu.')
   })
 
@@ -95,8 +110,16 @@ describe('buildWhisperDecoderInputIds', () => {
   }
 
   it('prepends <|startofprev|> and encoded prompt tokens before the pinned Whisper init tokens', () => {
-    const ids = buildWhisperDecoderInputIds(fakePipeline({ withRetrieve: true }), 'Métis, Mantu', 'french', 'transcribe')
-    expect(ids).toEqual([50361, 100, 101, 50258, 50265, 50359, 50363])
+    const built = buildWhisperDecoderInputIds(
+      fakePipeline({ withRetrieve: true }),
+      'Métis, Mantu',
+      'french',
+      'transcribe'
+    )
+    expect(built).toEqual({
+      ids: [50361, 100, 101, 50258, 50265, 50359, 50363],
+      promptText: 'Métis, Mantu'
+    })
   })
 
   it('returns null when un-pinned (no language), when prompt is empty, or when model metadata is absent', () => {
@@ -108,9 +131,109 @@ describe('buildWhisperDecoderInputIds', () => {
 
   it('caps prompt tokens so long vocabularies never exceed Whisper context bounds', () => {
     const pipe = fakePipeline({ withRetrieve: true })
-    const longPrompt = Array.from({ length: 150 }, (_, i) => `term${i}`).join(' ')
-    const ids = buildWhisperDecoderInputIds(pipe, longPrompt, 'english', 'transcribe')
-    expect(ids).not.toBeNull()
-    expect(ids!.length).toBeLessThanOrEqual(1 + 100 + 4)
+    const longPrompt = Array.from({ length: 150 }, (_, i) => `term${i}`).join(', ')
+    const built = buildWhisperDecoderInputIds(pipe, longPrompt, 'english', 'transcribe')
+    expect(built).not.toBeNull()
+    const promptIds = built!.ids.slice(1, -4)
+    expect(promptIds.length).toBeGreaterThan(0)
+    expect(promptIds.length).toBeLessThanOrEqual(100)
+    expect(built!.ids.length).toBeLessThanOrEqual(1 + 100 + 4)
+  })
+
+  it('drops a single term that would need more than 100 tokens instead of slicing it', () => {
+    const blob = Array.from({ length: 150 }, (_, i) => `word${i}`).join(' ')
+    const pipe = {
+      tokenizer: {
+        model: { tokens_to_ids: new Map([['<|startofprev|>', 50361]]) },
+        encode: (text: string) =>
+          text
+            .split(/\s+/)
+            .filter(Boolean)
+            .map((_, index) => index)
+      },
+      model: {
+        generation_config: {
+          decoder_start_token_id: 50258,
+          no_timestamps_token_id: 50363,
+          lang_to_id: { '<|en|>': 50259 },
+          task_to_id: { transcribe: 50359 }
+        }
+      }
+    }
+    expect(buildWhisperDecoderInputIds(pipe, blob, 'english', 'transcribe')).toBeNull()
+  })
+
+  it('strips the echoed prompt when the vocabulary encodes past 100 tokens', () => {
+    const terms = Array.from({ length: 150 }, (_, i) => `T${i}`)
+    const prompt = terms.join(', ')
+    const encode = (text: string): number[] =>
+      text
+        .split(/,\s*/)
+        .filter(Boolean)
+        .map((_, index) => 1000 + index)
+    const decode = (ids: number[]): string =>
+      ids
+        .map((id) => terms[id - 1000] ?? '')
+        .filter(Boolean)
+        .join(', ')
+    const pipe = {
+      tokenizer: {
+        model: { tokens_to_ids: new Map([['<|startofprev|>', 50361]]) },
+        encode,
+        decode: (ids: number[]) => decode(ids)
+      },
+      model: {
+        generation_config: {
+          decoder_start_token_id: 50258,
+          no_timestamps_token_id: 50363,
+          lang_to_id: { '<|en|>': 50259 },
+          task_to_id: { transcribe: 50359 }
+        }
+      }
+    }
+    const fullIds = encode(prompt)
+    expect(fullIds).toHaveLength(150)
+    const built = buildWhisperDecoderInputIds(pipe, prompt, 'english', 'transcribe')
+    expect(built).not.toBeNull()
+    if (!built) return
+    const promptIds = built.ids.slice(1, -4)
+    expect(promptIds.length).toBeLessThanOrEqual(100)
+    const echoed = `${built.promptText} Hello there.`
+    expect(stripWhisperPromptPrefix(echoed, built.promptText)).toBe('Hello there.')
+    expect(stripWhisperPromptPrefix(echoed, built.promptText)).not.toMatch(/\bT\d+\b/)
+  })
+})
+
+describe('buildWhisperDecoderInputIds with a fixture Whisper tokenizer', () => {
+  const previousAllowRemote = transformersEnv.allowRemoteModels
+  afterAll(() => {
+    transformersEnv.allowRemoteModels = previousAllowRemote
+  })
+
+  it('bounds the prompt by real tokens and strips that exact decoded text', async () => {
+    expect(WHISPER_TOKENIZER_FIXTURE.endsWith(join('__fixtures__', 'whisper-byte-tokenizer'))).toBe(true)
+    transformersEnv.allowRemoteModels = false
+    const tokenizer = await AutoTokenizer.from_pretrained(WHISPER_TOKENIZER_FIXTURE, { local_files_only: true })
+    expect(transformersEnv.allowRemoteModels).toBe(false)
+    expect(WHISPER_TOKENIZER_FIXTURE).not.toContain('Xenova')
+    expect(WHISPER_TOKENIZER_FIXTURE).not.toContain('whisper-base')
+    const pipe = { tokenizer, model: { generation_config: WHISPER_FIXTURE_GENERATION } }
+    const terms = Array.from({ length: 80 }, (_, i) => `ContosoLabel${String(i).padStart(2, '0')}`)
+    const prompt = terms.join(', ')
+    const encoded = tokenizer.encode(prompt, { add_special_tokens: false })
+    expect(encoded.length).toBeGreaterThan(100)
+    expect(tokenizer.decode(encoded, { skip_special_tokens: true }).trim()).toBe(prompt)
+    const built = buildWhisperDecoderInputIds(pipe, prompt, 'english', 'transcribe')
+    expect(built).not.toBeNull()
+    if (!built) return
+    const promptIds = built.ids.slice(1, -4)
+    expect(promptIds.length).toBeGreaterThan(0)
+    expect(promptIds.length).toBeLessThanOrEqual(100)
+    expect(built.promptText.startsWith(terms[0])).toBe(true)
+    expect(built.promptText).toBe(tokenizer.decode(promptIds, { skip_special_tokens: true }).trim())
+    expect(built.promptText).not.toContain(terms[terms.length - 1])
+    expect(built.promptText).not.toContain('<|endoftext|>')
+    const echoed = `${built.promptText} Hello there.`
+    expect(stripWhisperPromptPrefix(echoed, built.promptText)).toBe('Hello there.')
   })
 })
