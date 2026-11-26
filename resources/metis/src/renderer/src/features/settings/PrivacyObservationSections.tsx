@@ -8,7 +8,12 @@ import { AmbientObservationSection } from './AmbientObservationSection'
  */
 export function PrivacyObservationSections(): JSX.Element {
   return (
-    <Section title="Background observation" desc="What Métis notices in the background, and what it keeps." icon={Eye}>
+    <Section
+      title="Background observation"
+      desc="What Métis notices in the background, and what it keeps."
+      notice="privacy"
+      icon={Eye}
+    >
       <AmbientObservationSection />
     </Section>
   )

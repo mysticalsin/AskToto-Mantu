@@ -95,6 +95,7 @@ export function M365ConnectSection(): JSX.Element {
       <Section
         title="Microsoft 365"
         desc="Sign in to Microsoft 365 with read-only access. Ask does not use it in this version."
+        notice="privacy"
         icon={Cloud}
       >
         {accountSurface ? (
@@ -107,6 +108,7 @@ export function M365ConnectSection(): JSX.Element {
     <Section
       title="Microsoft 365"
       desc="Sign in to Microsoft 365 with read-only access. Ask does not use it in this version."
+      notice="privacy"
       icon={Cloud}
     >
       <div className="flex flex-col gap-3">

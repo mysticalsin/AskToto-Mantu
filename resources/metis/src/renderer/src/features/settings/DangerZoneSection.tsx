@@ -153,6 +153,7 @@ export function DangerZoneSection({
     <Section
       title="Danger zone"
       desc="Meeting recordings capture other people's speech too, not just yours, so these controls bound or fully erase what's stored on this device."
+      notice="data-loss"
       icon={AlertCircle}
     >
       <label className="mb-1 flex items-center gap-2 text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">

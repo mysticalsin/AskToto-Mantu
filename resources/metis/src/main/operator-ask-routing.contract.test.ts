@@ -23,7 +23,8 @@ describe('Operator-funded Ask consumption — seat never stores raw LLM keys', (
     // The connect write itself (lastClickedCli) is covered behaviourally in llm/provider-park.test.ts.
     expect(indexSrc).toMatch(/nextLastClickedCli/)
     expect(indexSrc).not.toMatch(/operatorVault|writeSecret/)
-    expect(settingsSrc).toMatch(/CLI Integration/)
+    expect(settingsSrc).toMatch(/AI from your CLI/)
+    expect(settingsSrc).not.toMatch(/CLI Integration/)
     expect(settingsSrc).toMatch(/lastClickedCli/)
     expect(settingsSrc).not.toMatch(/kind:\s*'vault'/)
   })

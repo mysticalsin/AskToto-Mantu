@@ -23,7 +23,7 @@ export function MeetingAudioSection({
   patch(p: Partial<PublicSettings>): void
 }): JSX.Element {
   return (
-    <Section title={MEETING_AUDIO_COPY.title} desc={MEETING_AUDIO_COPY.desc} icon={Mic}>
+    <Section title={MEETING_AUDIO_COPY.title} desc={MEETING_AUDIO_COPY.desc} notice="privacy" icon={Mic}>
       <ToggleRow
         label={MEETING_AUDIO_COPY.toggle}
         on={settings.keepMeetingAudioForCarefulPass}
