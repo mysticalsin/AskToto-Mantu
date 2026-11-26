@@ -1,0 +1,30 @@
+/**
+ * Honest wording for encryption at rest. On macOS Métis forces the local keystore (main/index.ts sets
+ * ASKTOTO_LOCAL_KEYSTORE). The AES key then lives in one of two places, and the copy says which:
+ *  - the login Keychain (secrets.ts moves it there from userData/secret-key.bin, owner decision 2026-10-26): a copy
+ *    of the Métis folder, a backup or a sync cannot be decrypted, but another app running as you could still ask
+ *    the Keychain for it;
+ *  - userData/secret-key.bin, mode 0600, when the Keychain is unavailable or the profile is an explicit file-keystore
+ *    one: readable by any process running as the user. It is then never described as Keychain- or OS-protected.
+ * Windows wraps its key with DPAPI via safeStorage, so its wording stays as it was.
+ */
+export type CopyPlatform = 'mac' | 'windows'
+
+export function encryptionAtRestCopy(platform: CopyPlatform, keyInKeychain = false): string {
+  if (platform === 'windows') {
+    return "Encrypts your saved transcripts and notes with the Windows credential store, so copies of your files can't be read."
+  }
+  if (keyInKeychain) {
+    return "Encrypts your saved transcripts and notes. The key is in your login Keychain, so copies of the Métis folder (backups, sync) can't be decrypted. Other apps running as you could still ask the Keychain for it."
+  }
+  return 'Encrypts your saved transcripts and notes. The key is stored next to them on this Mac, and any app running as you can read it, so this protects against copies of your meeting files, not against other software on this Mac.'
+}
+
+export function apiKeyStorageCopy(platform: CopyPlatform, hasEncryption: boolean, keyInKeychain = false): string {
+  if (!hasEncryption) return 'Stored locally (encryption unavailable).'
+  if (platform === 'windows') return 'Stored encrypted on this device.'
+  if (keyInKeychain) {
+    return 'Stored encrypted on this device; the key is kept in your login Keychain, so other software running as you could still request it.'
+  }
+  return 'Stored encrypted on this device; the key is kept next to it, so other software running as you could read it.'
+}

@@ -1,0 +1,89 @@
+# xcodegen spec for the Métis native app — roadmap step 1 (native-app/README.md).
+#
+# Generate + open the Xcode project:
+#     brew install xcodegen
+#     cd native-app && xcodegen generate
+#     open Metis.xcodeproj         # run on a Mac, or an iOS/iPad simulator/device
+#
+# Local QA artifact (pure Mac native, NOT the Electron DMG):
+#     node scripts/build-native-mac.mjs
+#     → release/Metis-Native-<version>.zip  (contains Metis.app)
+#
+# One multiplatform app target depends on the local MetisKit package; only App/ (audio + windowing) is
+# platform-conditional. The app's LOGIC (MeetingController, Intelligence, App Intents) lives in MetisKit
+# and is covered by `swift test` — this target adds the SwiftUI shell + audio. If the installed xcodegen
+# predates `supportedDestinations`, split into per-platform targets or add the target in Xcode directly.
+name: Metis
+options:
+  bundleIdPrefix: com.mantu.metis
+  createIntermediateGroups: true
+  deploymentTarget:
+    macOS: "14.0"
+    iOS: "17.0"
+packages:
+  MetisKit:
+    path: MetisKit
+targets:
+  Metis:
+    type: application
+    # Local packaging (scripts/build-native-mac.mjs) builds the macOS destination only and zips
+    # Metis.app as Metis-Native-<version>.zip. It is not a public release asset until it has its own
+    # Developer ID signing and notarization lane. iOS remains a supported destination for local Xcode runs.
+    supportedDestinations: [macOS, iOS]
+    sources:
+      - App
+    dependencies:
+      - package: MetisKit
+    settings:
+      base:
+        PRODUCT_NAME: Metis
+        PRODUCT_BUNDLE_IDENTIFIER: com.mantu.metis.native
+        # Synced from package.json by scripts/build-native-mac.mjs before every release build.
+        MARKETING_VERSION: "2.12.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "6.0"
+        SWIFT_STRICT_CONCURRENCY: complete
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: YES
+        # Branding lives in App/Assets.xcassets (AccentColor + AppIcon). Drop real icon PNGs into
+        # AppIcon.appiconset before an App Store build — the set ships as a valid scaffold today.
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        INFOPLIST_KEY_CFBundleDisplayName: "Métis"
+        INFOPLIST_KEY_LSApplicationCategoryType: "public.app-category.productivity"
+        # Purpose strings (Apple HIG, C26): one brief, specific, active sentence ending with a period, in the same
+        # voice as the Electron app (electron-builder.yml); pinned by scripts/macos-purpose-strings.test.ts.
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: "Métis uses the microphone to transcribe your side of the meetings you start."
+        # Speech recognition drives the on-device live transcript. Screen Recording (system-audio loopback,
+        # the two-sided macOS copilot) needs no usage key here: ScreenCaptureKit shows the system's own alert
+        # when it first runs, and onboarding explains it before that happens. (The Electron app still declares
+        # NSScreenCaptureUsageDescription; Apple documents no such key for ScreenCaptureKit, so it is harmless there.)
+        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "Métis uses speech recognition to transcribe your meetings on this Mac."
+        INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription: "Métis uses your calendar to add events you confirm and to check they were saved."
+        INFOPLIST_KEY_NSCalendarsUsageDescription: "Métis uses your calendar to add events you confirm and to check they were saved."
+  MetisPersistenceTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: App/Store/PersistedModels.swift
+      - path: Tests/MeetingPersistenceTests.swift
+    dependencies:
+      - package: MetisKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mantu.metis.persistence-tests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "6.0"
+        SWIFT_STRICT_CONCURRENCY: complete
+schemes:
+  Metis:
+    build:
+      targets:
+        Metis: all
+  MetisPersistenceTests:
+    build:
+      targets:
+        MetisPersistenceTests: [test]
+    test:
+      targets:
+        - MetisPersistenceTests

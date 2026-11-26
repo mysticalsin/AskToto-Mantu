@@ -1,0 +1,51 @@
+import { describe, expect, it, vi } from 'vitest'
+import { createCustomMcpPreloadApi } from './custom-mcp'
+
+describe('custom MCP preload bridge (G63-1)', () => {
+  it('exposes no approval surface: no confirm, proposeCall or confirmCall; requestEnable only asks main for its card', () => {
+    const { customMcp } = createCustomMcpPreloadApi({ invoke: vi.fn() })
+    expect(Object.keys(customMcp).sort()).toEqual([
+      'disable',
+      'draft',
+      'list',
+      'refresh',
+      'remove',
+      'requestEnable',
+      'setResearchTools'
+    ])
+  })
+
+  it('setResearchTools sends only the id and tool names, validated', async () => {
+    const invoke = vi.fn(async () => ({ ok: true }))
+    const { customMcp } = createCustomMcpPreloadApi({ invoke })
+    const id = `cmcp-${'a'.repeat(24)}`
+    await customMcp.setResearchTools(id, ['search_docs'])
+    expect(invoke).toHaveBeenCalledWith('custom-mcp:set-research-tools', { id, tools: ['search_docs'] })
+    expect(await customMcp.setResearchTools('../x', [])).toEqual({ ok: false, error: 'invalid_input' })
+    expect(await customMcp.setResearchTools(id, ['bad name!'])).toEqual({ ok: false, error: 'invalid_input' })
+    expect(invoke).toHaveBeenCalledTimes(1)
+  })
+
+  it('requestEnable sends only the registration id and tool names, never an approval id', async () => {
+    const invoke = vi.fn(async () => ({ ok: true }))
+    const { customMcp } = createCustomMcpPreloadApi({ invoke })
+    const id = `cmcp-${'a'.repeat(24)}`
+    await customMcp.requestEnable(id, ['search_docs'])
+    expect(invoke).toHaveBeenCalledWith('custom-mcp:request-enable', { id, allowedTools: ['search_docs'] })
+    // A hand-built payload with extra fields (an id that "authorises") is dropped before it leaves the preload.
+    const forged = { id, proposalId: 'a'.repeat(32), nonce: 'b'.repeat(64) } as never
+    expect(await (customMcp.requestEnable as (...a: unknown[]) => Promise<unknown>)(forged)).toEqual({
+      ok: false,
+      error: 'invalid_input'
+    })
+  })
+
+  it('forwards only the management channels, validated', async () => {
+    const invoke = vi.fn(async () => ({ ok: true }))
+    const { customMcp } = createCustomMcpPreloadApi({ invoke })
+    await customMcp.list()
+    await customMcp.remove(`cmcp-${'a'.repeat(24)}`)
+    expect(invoke.mock.calls.map((c) => (c as unknown[])[0])).toEqual(['custom-mcp:list', 'custom-mcp:remove'])
+    expect(await customMcp.remove('../x')).toEqual({ ok: false, error: 'invalid_input' })
+  })
+})
