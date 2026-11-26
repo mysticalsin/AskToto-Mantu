@@ -6,6 +6,7 @@ import {
   type CoachInput,
   applyAnalysis,
   coachFeedback,
+  coachHold,
   coachStep,
   initialCoachState,
   markModelUnavailable
@@ -397,4 +398,56 @@ describe('model results', () => {
     expect(fromThem.arbiter.visible?.key).toBe(`commit:${theirs.t}`)
     expect(fromThem.arbiter.visible?.say).toBe('When could you get that to me?')
   })
+
+  it('recaps undated promises when the close window opens, and skips dated ones', () => {
+    const plannedEndMs = T0 + 30 * MIN
+    const undated = [line('you', T0 + 1_000, "I'll send the deck")]
+    const s = coachStep(initialCoachState(), input({ lines: undated, plannedEndMs, nowMs: T0 + 26 * MIN }))
+    expect(s.arbiter.visible?.type).toBe('recap')
+    expect(s.arbiter.visible?.say).toMatch(/1 open promise|One open promise/)
+    expect((s.arbiter.visible?.say.length ?? 99) <= 90).toBe(true)
+    expect(s.arbiter.visible?.why.length ?? 99).toBeLessThanOrEqual(90)
+    const again = coachStep(s, input({ lines: undated, plannedEndMs, nowMs: T0 + 27 * MIN }))
+    expect(again.arbiter.queue.filter((c) => c.key === 'recap:undated')).toEqual([])
+    const dated = [line('you', T0 + 1_000, "I'll send the offer by Friday")]
+    const quiet = coachStep(initialCoachState(), input({ lines: dated, plannedEndMs, nowMs: T0 + 26 * MIN }))
+    expect(quiet.arbiter.visible?.type).not.toBe('recap')
+    expect(quiet.arbiter.queue.some((c) => c.type === 'recap')).toBe(false)
+    const seen = initialCoachState()
+    seen.arbiter.seenKeys = ['recap:model']
+    const held = coachStep(seen, input({ lines: undated, plannedEndMs, nowMs: T0 + 26 * MIN }))
+    expect(held.arbiter.visible?.type).not.toBe('recap')
+    expect(held.arbiter.queue.some((c) => c.type === 'recap')).toBe(false)
+    const modelKey = initialCoachState()
+    modelKey.arbiter.seenKeys = ['insight:recap:42']
+    const blocked = coachStep(modelKey, input({ lines: undated, plannedEndMs, nowMs: T0 + 26 * MIN }))
+    expect(blocked.arbiter.visible?.type).not.toBe('recap')
+    expect(blocked.arbiter.queue.some((c) => c.type === 'recap')).toBe(false)
+    const two = [
+      line('you', T0 + 1_000, "I'll send the deck"),
+      line('them', T0 + 2_000, "I'll share the notes")
+    ]
+    const pair = coachStep(initialCoachState(), input({ lines: two, plannedEndMs, nowMs: T0 + 26 * MIN }))
+    expect(pair.arbiter.visible?.say).toBe('2 open promises still have no date.')
+    expect(pair.arbiter.visible?.say.length ?? 99).toBeLessThanOrEqual(90)
+  })
 })
+
+describe('coachHold', () => {
+  it('forwards a hold to the arbiter and clears it when the coach is off', () => {
+    const shown = coachStep(initialCoachState(), input({ lines: monologue, nowMs: T0 + 100_000 }))
+    expect(shown.arbiter.visible?.type).toBe('pace')
+    const held = coachHold(shown, true, T0 + 101_000, 'standard')
+    expect(held.arbiter.pausedAtMs).toBe(T0 + 101_000)
+    expect(held.arbiter.visible?.key).toBe(shown.arbiter.visible?.key)
+    const resumed = coachHold(held, false, T0 + 104_000, 'standard')
+    expect(resumed.arbiter.pausedAtMs).toBeNull()
+    expect(resumed.arbiter.shownAtMs).toBe((shown.arbiter.shownAtMs ?? 0) + 3_000)
+    const off = coachStep(held, input({ lines: monologue, nowMs: T0 + 102_000, enabled: false }))
+    expect(off.status).toBe('off')
+    expect(off.arbiter.visible).toBeNull()
+    expect(off.arbiter.pausedAtMs).toBeNull()
+    expect(coachHold(off, true, T0 + 103_000, 'standard').arbiter.pausedAtMs).toBeNull()
+  })
+})
+

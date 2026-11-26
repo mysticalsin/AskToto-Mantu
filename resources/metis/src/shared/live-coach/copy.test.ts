@@ -126,6 +126,20 @@ describe('live coach copy', () => {
     }
   })
 
+  it('names the grounded insight chips in one short line', () => {
+    expect(LIVE_COACH_COPY.chips).toMatchObject({
+      objection: 'Handle objection',
+      answer: 'From memory',
+      risk: 'Spot risk',
+      'next-move': 'Next move',
+      recap: 'Wrap up'
+    })
+    for (const chip of Object.values(LIVE_COACH_COPY.chips)) {
+      expect(chip.length, chip).toBeLessThanOrEqual(90)
+      expect(chip).not.toMatch(/[\u2013\u2014]/)
+    }
+  })
+
   it('never treats a quote as a replacement pattern', () => {
     expect(cueLine('commitment', { by: 'you', text: "cost is $& and $' ok" }).why).toBe(
       "You promised: cost is $& and $' ok"

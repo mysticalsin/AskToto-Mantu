@@ -57,6 +57,17 @@ describe('the overlay side of the edge coach', () => {
     expect(h.hideIt).toHaveBeenCalledOnce()
   })
 
+  it('pauses and resumes the cue when the edge window holds it', () => {
+    const h = handlers()
+    const setHold = vi.fn()
+    const withHold = { ...h, coach: { ...h.coach, setHold } }
+    applyCoachEdgeAction('hover-pause', withHold)
+    applyCoachEdgeAction('hover-resume', withHold)
+    expect(setHold.mock.calls).toEqual([[true], [false]])
+    expect(() => applyCoachEdgeAction('hover-pause', handlers())).not.toThrow()
+    expect(() => applyCoachEdgeAction('hover-resume', handlers())).not.toThrow()
+  })
+
   it('ignores a tap it does not know, so a consent can only come from Accept', () => {
     const h = handlers()
     for (const bad of ['consent', 'accept', '', null, 5, { type: 'consent-accept' }]) applyCoachEdgeAction(bad, h)

@@ -6,6 +6,7 @@ import {
   COACH_WINDOW_MAX_LINES,
   CoachAnalyzeRequestSchema,
   CoachAnalyzeResultSchema,
+  CoachModelOutputSchema,
   coachWindow,
   nextAnalysisDue,
   verifyAnalysis,
@@ -171,5 +172,35 @@ describe('schemas', () => {
     expect(CoachAnalyzeResultSchema.safeParse({ kind: 'ok', output: empty }).success).toBe(true)
     expect(CoachAnalyzeResultSchema.safeParse({ kind: 'ok' }).success).toBe(false)
     expect(CoachAnalyzeResultSchema.safeParse({ kind: 'nope' }).success).toBe(false)
+  })
+
+  it('keeps a calm intensity and an authoritative source map on an ok result', () => {
+    const parsed = CoachAnalyzeRequestSchema.safeParse({ ...request, intensity: 'calm' })
+    expect(parsed.success).toBe(true)
+    if (parsed.success) expect(parsed.data.intensity).toBe('calm')
+    const insight = {
+      kind: 'answer',
+      say: 'The renewal is in May.',
+      why: 'The kickoff note says so.',
+      evidenceQuote: 'the renewal is in may this year',
+      sourceRef: 'B1',
+      confidence: 0.9
+    }
+    const output = CoachModelOutputSchema.safeParse({ checklist: [], captures: [], insights: [insight] })
+    expect(output.success).toBe(true)
+    if (output.success) expect(output.data.insights?.[0]?.kind).toBe('answer')
+    const bad = CoachModelOutputSchema.safeParse({
+      checklist: [],
+      captures: [],
+      insights: [{ ...insight, sourceRef: 'B9' }]
+    })
+    expect(bad.success).toBe(false)
+    const ok = CoachAnalyzeResultSchema.safeParse({
+      kind: 'ok',
+      output: empty,
+      sources: [{ ref: 'B1', source: 'Acme Kickoff', date: '10 Nov', text: 'Renewal is in May.' }]
+    })
+    expect(ok.success).toBe(true)
+    if (ok.success && ok.data.kind === 'ok') expect(ok.data.sources?.[0]?.ref).toBe('B1')
   })
 })

@@ -52,6 +52,28 @@ describe('company intel feed', () => {
     await flush()
     expect(bad.cues(0)).toEqual([])
   })
+  it('keeps polling mentions but does not dump bullets while the model is on', async () => {
+    const intelCues = vi.fn(async () => BRIEF)
+    const feed = createCompanyIntelFeed({ intelCues })
+    feed.tick({ meetingStartedAt: 5, now: 0, lines: [line('we pay Acme Corp')] })
+    await flush()
+    expect(intelCues).toHaveBeenCalledWith({ meetingStartedAt: 5, mentions: ['Acme Corp'] })
+    expect(feed.cues(1_000, { modelAvailable: true, silentForMs: 1_000 })).toEqual([])
+    expect(feed.cues(1_000 + INTEL_CUE_GAP_MS, { modelAvailable: true, silentForMs: 1_000 })).toEqual([])
+    const warm = feed.cues(90_000, { modelAvailable: true, silentForMs: 90_000 })
+    expect(warm).toHaveLength(1)
+    expect(warm[0]?.say).toBe('First fact')
+    expect(feed.cues(91_000, { modelAvailable: true, silentForMs: 200_000 })).toEqual(warm)
+    expect(feed.cues(90_000 + 61_000, { modelAvailable: true, silentForMs: 200_000 })).toEqual([])
+  })
+
+  it('keeps the cited two-minute fallback while the model is off', async () => {
+    const feed = createCompanyIntelFeed({ intelCues: async () => BRIEF })
+    feed.tick({ meetingStartedAt: 5, now: 0, lines: [] })
+    await flush()
+    expect(feed.cues(1_000, { modelAvailable: false, silentForMs: 1_000 })[0]?.say).toBe('First fact')
+  })
+
   it('reset forgets the held cue and drops an answer still on its way', async () => {
     let release: (b: IntelBrief) => void = () => undefined
     const feed = createCompanyIntelFeed({ intelCues: () => new Promise((r) => (release = r)) })
