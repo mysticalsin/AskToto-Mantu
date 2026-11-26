@@ -604,3 +604,81 @@ describe('AiConnectCard detect timeout', () => {
     expect(host.textContent).not.toContain(AI_DETECT_TIMEOUT_COPY)
   })
 })
+
+describe('Gemini CLI row while the lockdown check is unrecorded', () => {
+  it('shows Not available yet and does not offer Use', () => {
+    const html = renderToStaticMarkup(
+      createElement(AiConnectCard, {
+        settings,
+        patch: async () => ({}) as never,
+        variant: 'settings',
+        initialFound: [f('gemini-cli', { label: 'Gemini CLI' })]
+      })
+    )
+    expect(html).toContain('Gemini CLI')
+    expect(html).toContain('Not available yet')
+    expect(html.replace(/\s+/g, '')).not.toContain('>Use</button>')
+  })
+
+  it('does not offer install while the row is held, even when the binary is missing', () => {
+    const html = renderToStaticMarkup(
+      createElement(AiConnectCard, {
+        settings,
+        patch: async () => ({}) as never,
+        variant: 'settings',
+        initialFound: [f('gemini-cli', { label: 'Gemini CLI', installed: false, signedIn: false })]
+      })
+    )
+    expect(html).toContain('Not available yet')
+    expect(html).not.toContain('How to install')
+    expect(html).not.toContain('Not installed')
+  })
+
+  it('stays Not available yet when Gemini was already selected', () => {
+    const html = renderToStaticMarkup(
+      createElement(AiConnectCard, {
+        settings: { ...settings, lastClickedCli: 'gemini-cli', cliConnected: { 'gemini-cli': true } },
+        patch: async () => ({}) as never,
+        variant: 'settings',
+        initialFound: [f('gemini-cli', { label: 'Gemini CLI' })]
+      })
+    )
+    expect(html).toContain('Not available yet')
+    expect(html).not.toContain('Ready')
+    expect(html.replace(/\s+/g, '')).not.toContain('>Use</button>')
+  })
+
+  it('shows the same unavailable state on the onboarding row', () => {
+    const html = renderToStaticMarkup(
+      createElement(AiConnectCard, {
+        settings,
+        patch: async () => ({}) as never,
+        variant: 'onboarding',
+        initialFound: [f('gemini-cli', { label: 'Gemini CLI' })]
+      })
+    )
+    expect(html).toContain('Not available yet')
+    expect(html.replace(/\s+/g, '')).not.toContain('>Use</button>')
+  })
+
+  it('keeps Claude Code usable on the same card', () => {
+    const html = renderToStaticMarkup(
+      createElement(AiConnectCard, {
+        settings,
+        patch: async () => ({}) as never,
+        variant: 'settings',
+        initialFound: [f('claude-cli', { label: 'Claude Code' }), f('gemini-cli', { label: 'Gemini CLI' })]
+      })
+    )
+    const claudeAt = html.indexOf('data-ai-cli="claude-cli"')
+    const geminiAt = html.indexOf('data-ai-cli="gemini-cli"')
+    expect(claudeAt).toBeGreaterThan(-1)
+    expect(geminiAt).toBeGreaterThan(claudeAt)
+    const claude = html.slice(claudeAt, geminiAt).replace(/\s+/g, '')
+    const gemini = html.slice(geminiAt).replace(/\s+/g, '')
+    expect(claude).toContain('>Use</button>')
+    expect(gemini).toContain('Notavailableyet')
+    expect(gemini).not.toContain('>Use</button>')
+    expect(gemini).not.toContain('>Ready<')
+  })
+})
