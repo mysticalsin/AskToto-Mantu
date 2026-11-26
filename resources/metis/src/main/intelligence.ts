@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { existsSync } from 'node:fs'
 import { getSettings } from './store'
+import { sameFileDocument, stripQueryAndHash } from './file-url'
 import { devEnv, devToolsEnabled } from './dev-env'
 
 /** Private View (content protection) for the dashboard — mirrors the overlay's contentProtectionOn().
@@ -34,7 +35,7 @@ let intelUrl = '' // file:// URL of the bundled index.html, set at open — the 
 export function isIntelligenceSender(wc: Electron.WebContents): boolean {
   if (!intelWin || intelWin.isDestroyed() || wc !== intelWin.webContents) return false
   try {
-    return !!intelUrl && new URL(wc.getURL()).pathname === new URL(intelUrl).pathname
+    return !!intelUrl && sameFileDocument(stripQueryAndHash(wc.getURL()), intelUrl)
   } catch {
     return false
   }

@@ -9,7 +9,6 @@ import { screen, type IpcMain, type IpcMainInvokeEvent } from 'electron'
 import type { HomeOpenReason } from '@shared/home'
 import type { HomeDisplay } from '@shared/home-geometry'
 import { devEnv } from '../../dev-env'
-import { onMemoryPartitionChange } from '../../memory-partition/memory-access'
 import { readQuietPolicy } from '../../quiet-output'
 import { getPublishedSettingsObservation } from '../../settings-observation'
 import { getSettings, setSettings } from '../../store'
@@ -66,7 +65,6 @@ export function bootstrapHome(deps: HomeWiringDeps): HomeRuntime {
     contentProtection: () => !devEnv('ASKTOTO_DISABLE_CP') && getSettings().contentProtection,
     canOpen: () => getSettings().onboardingDone === true,
     now: Date.now,
-    onPartitionChange: onMemoryPartitionChange,
     audit: (event, detail) => deps.audit({ phase: event, ...detail }),
     warn: deps.warn
   })

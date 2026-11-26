@@ -12,8 +12,9 @@
  *  3. Main mints its own hardware activation and tells the renderer to capture with the `dictation` purpose. The
  *     renderer goes through the ordinary lease path; the meeting pipeline is never touched.
  *  4. On release the capture is sealed. The recognized text becomes the guard's draft, the target is observed again
- *     twice (prepare, then dispatch) and, only if it is the same field, handed to the insertion port. The port is
- *     unsupported in production until G23, so today the draft is kept and the person is told.
+ *     twice (prepare, then dispatch) and, only if it is the same field, handed to the insertion port (the macOS
+ *     and Windows ports are wired in dictation-runtime.ts). When no port can insert, the draft is kept and the person
+ *     is told.
  *
  * Invariants:
  * - Stop is idempotent: a double stop, a stop during start (nothing opened, nothing bound) and a stop after a

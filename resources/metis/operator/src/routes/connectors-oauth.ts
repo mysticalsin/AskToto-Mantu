@@ -32,7 +32,6 @@ import {
   verifyOAuthState,
   type OAuthTokenPayload
 } from '../connectors/oauth'
-import { catalogAllows, dynamicsScopeAllowed } from '../connectors/host-pin'
 import type { ProbeDeps } from '../connectors/probe'
 import type { IntegrationRow } from '../store'
 import { defineRoute, type RouteMatch } from './registry'
@@ -139,17 +138,7 @@ export function registerConnectorsOAuthRoutes(): void {
       }
       const kind = param(match, 'kind')
       const entry = getConnectorCatalogEntry(kind)
-      if (!entry?.oauth) {
-        return json({ ok: false, error: 'not an authorization-code OAuth connector', code: 'not-oauth' }, 400)
-      }
-      if (kind === 'dynamics365') {
-        const instanceUrl = (ctx.url.searchParams.get('instanceUrl') || '').trim()
-        const scope = instanceUrl.endsWith('/') ? `${instanceUrl}.default` : `${instanceUrl}/.default`
-        if (instanceUrl && !dynamicsScopeAllowed(instanceUrl, scope)) {
-          return json({ ok: false, error: 'host not allowed', code: 'off-pin' }, 400)
-        }
-      }
-      if (entry.oauth.flow !== 'auth-code') {
+      if (!entry?.oauth || entry.oauth.flow !== 'auth-code') {
         return json({ ok: false, error: 'not an authorization-code OAuth connector', code: 'not-oauth' }, 400)
       }
       const credentials = oauthClientCredentials(entry, ctx.env)
@@ -189,8 +178,7 @@ export function registerConnectorsOAuthRoutes(): void {
         config: Object.keys(config).length ? config : undefined
       })
 
-      const authorizeTarget = renderOAuthTemplate(entry.oauth.authorizeUrl, config)
-      const authorizeUrl = new URL(authorizeTarget)
+      const authorizeUrl = new URL(renderOAuthTemplate(entry.oauth.authorizeUrl, config))
       authorizeUrl.searchParams.set('client_id', credentials.clientId)
       authorizeUrl.searchParams.set('redirect_uri', oauthRedirectUri(request))
       authorizeUrl.searchParams.set('response_type', 'code')
@@ -199,9 +187,6 @@ export function registerConnectorsOAuthRoutes(): void {
       if (pkce) {
         authorizeUrl.searchParams.set('code_challenge', pkce.challenge)
         authorizeUrl.searchParams.set('code_challenge_method', 'S256')
-      }
-      if (!catalogAllows(kind, authorizeUrl.toString())) {
-        return json({ ok: false, error: 'host not allowed', code: 'off-pin' }, 400)
       }
 
       // (e): the tenant value is audited only once it has passed the allowlist/shape check above, and

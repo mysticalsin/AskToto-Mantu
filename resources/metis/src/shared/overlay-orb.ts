@@ -15,11 +15,11 @@ export const OVERLAY_ORB_COPY: Record<OverlayOrbStyle, { title: string; desc: st
   },
   jakub: {
     title: 'Circle',
-    desc: 'A small glowing circle. The default.'
+    desc: 'Original thinking orb. Default rest.'
   },
   obsidian: {
-    title: 'Sparkle',
-    desc: 'A small cloud of moving dots.'
+    title: 'Jarvis',
+    desc: 'Particle sphere. Small rest pill.'
   }
 }
 

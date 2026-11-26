@@ -21,7 +21,6 @@ import { Panel } from './components/Panel'
 import { FailoverChip } from './components/FailoverChip'
 import { ApiKeyPrompt } from './components/ApiKeyPrompt'
 import { startDraftAutosave } from './lib/draft-autosave'
-import { storedMeetingDurationMs } from '@shared/meeting-length'
 import { isOnboardingBoot, provisionalOnboardingSettings } from './lib/onboarding-boot'
 import { installOnboardingAudioLockHooks, lockOnboardingAudio } from './lib/onboarding-music'
 // Code-split views, their intent preloads and idle warm-ups: lib/lazy-views.ts. Every lazy surface loads
@@ -38,10 +37,12 @@ import { OverlayToasts } from './components/OverlayToasts'
 import { CloudSpeechConsentPrompt } from './components/CloudSpeechConsentPrompt'
 import { QuickActions, type QuickKind } from './components/QuickActions'
 import { ConfirmSheet } from './ui/ConfirmSheet'
-import { answerEnding, useAsk, useAutoResize, useSettings, useAuth, useQuietRelease, type AnswerState } from './state'
+import { useAsk, useAutoResize, useSettings, useAuth, useQuietRelease, type AnswerState } from './state'
 import { useConversationBridge } from './lib/use-conversation-bridge'
 import { VoiceActionsLayer } from './components/voice/VoiceActionsLayer'
 import { useWindowDrag } from './lib/window-drag'
+import { useAirClickThrough } from './lib/air-click-through'
+import { DustAskPrompt, shouldShowDustAskPrompt } from './features/dust-signin/DustAskPrompt'
 import { noteCrashContext } from './lib/crash-context'
 import { useTransitionView } from './lib/history-transition'
 import { NavigationGuardService, askReviewGuard, type NavigationGuardRequest } from './lib/navigation-guard'
@@ -165,7 +166,7 @@ import {
 import { micSpeakerLabel } from '@shared/speaker-names'
 import { useRevokedMeetingSave } from './lib/revoked-meeting-save'
 import { initialSettingsTabFromLaunch, initialViewFromLaunch, type OpenTab } from './lib/app-launch'
-import { rendererOwnerKey, useRecoveredDraftCount } from './lib/recovered-draft-count'
+import { useRecoveredDraftCount } from './lib/recovered-draft-count'
 import { DEMO, DEMO_ANSWER, DEMO_LINES, DEMO_SUG } from './lib/app-demo'
 import {
   CAPTURE_DISPLAY_MISMATCH_NOTICE,
@@ -256,6 +257,7 @@ export function saveFailureReason(err: unknown): string {
 export function App(): JSX.Element {
   const autoResizeRoot = useAutoResize() // callback ref — tracks the live root across view switches
   const rootElementRef = useRef<HTMLElement | null>(null)
+  useAirClickThrough(rootElementRef)
   const setRoot = useCallback(
     (el: HTMLElement | null) => {
       rootElementRef.current = el
@@ -460,6 +462,7 @@ export function App(): JSX.Element {
   }, [listen.captureDegraded, patch])
 
   const [input, setInput] = useState('')
+  const [dustSignInOpen, setDustSignInOpen] = useState(false) // feature 003 FR-007: sign in where the answer goes
   // Every view except the idle bar is a lazy chunk. A view switch inside a click handler renders on
   // React 18's synchronous discrete lane — if the target chunk isn't loaded yet the component
   // suspends DURING sync input and React throws #426 ("A component suspended while responding to
@@ -611,9 +614,10 @@ export function App(): JSX.Element {
   const MAX_SAVE_RETRIES = 5
   const [updateReady, setUpdateReady] = useState<UpdateReadyState>({ open: false })
   const [newMeetingToast, setNewMeetingToast] = useState(false)
-  // One owner key for every per-owner store this renderer holds.
-  const ownerKey = rendererOwnerKey(auth.status, settings)
-  const [recoveredDraftCount, setRecoveredDraftCount] = useRecoveredDraftCount(ownerKey)
+  const [recoveredDraftCount, setRecoveredDraftCount] = useRecoveredDraftCount(
+    auth.status?.signedIn,
+    settings?.profile?.name
+  )
   const [visibilityToast, setVisibilityToast] = useState<VisibilityToastState>(null)
 
   // ── Vibe-Island-style auto-hide overlay (MQA-274) ──────────────────────────────────────────────
@@ -1094,7 +1098,6 @@ export function App(): JSX.Element {
           mode,
           modesUsed: modesUsedFor(startedAt),
           startedAt,
-          durationMs: storedMeetingDurationMs(startedAt, lines, Date.now()),
           lines,
           recap: action?.text ?? '',
           ...(action ? { recapStatus: action.recapStatus } : {})
@@ -1221,7 +1224,6 @@ export function App(): JSX.Element {
             mode,
             modesUsed: modesUsedFor(startedAt),
             startedAt,
-            durationMs: storedMeetingDurationMs(startedAt, lines, Date.now()),
             lines,
             recap: action.text,
             recapStatus: action.recapStatus
@@ -1303,7 +1305,7 @@ export function App(): JSX.Element {
     copilotHistory: copilotHistoryRef,
     lastTurnAt: lastTurnAtRef,
     pendingUser: pendingUserRef,
-    persist: { mode, input, setInput, owner: ownerKey }
+    persist: { mode, input, setInput }
   })
 
   // Auto-refocus the ask input once an answer finishes (not on error/cancel) — so the very next keystroke
@@ -1397,6 +1399,7 @@ export function App(): JSX.Element {
         !!settings?.provider &&
         requiresUserBaseUrl(settings.provider) &&
         !providerBaseUrl(settings.provider, settings).trim()
+      if (settings?.provider === 'dust' && !blockedByOrg) return (setDustSignInOpen(true), false)
       openSettings(
         'ai',
         blockedByOrg
@@ -2019,7 +2022,7 @@ export function App(): JSX.Element {
     // not dead-end a connected workspace. A failed/empty list is inconclusive — run the pin.
     void (async () => {
       if (!isDustReady(hasKeys, workspaceId, spotlightModels) || !refAgent) {
-        ask.fail(spotlightRefUnavailableMessage(), 'Find similar past deals')
+        ask.fail(spotlightRefUnavailableMessage(), 'Spotlight Ref')
         return
       }
       // Do not gate on the REST agent picker / view:list — a managed agent omitted from
@@ -2421,7 +2424,8 @@ export function App(): JSX.Element {
     [listen.listening, endReview, startListen, guardReviewNav, startWatchdog]
   )
 
-  // Persist a meeting's transcript immediately when a session is abandoned without a recap.
+  // Persist a meeting's transcript immediately (used when a session is abandoned without a recap — e.g.
+  // "New meeting" or reset — so a started meeting is never lost). Idempotent per meeting via savedRef.
   const saveMeetingNow = useCallback(
     async (
       lines: TranscriptLine[],
@@ -2430,10 +2434,14 @@ export function App(): JSX.Element {
       maxAttempts = MAX_SAVE_RETRIES,
       recapStatus?: RecapStatus
     ): Promise<string | null> => {
-      // Persist a meeting being left. Retries until it lands, and does not write the live session's
-      // savedRef or savedPath, so a late write cannot pollute the next session. Idempotent against the
-      // recap auto-save and claimedSavesRef. maxAttempts=0 is one try so quitting is not blocked.
-      // Resolves to the path written, or null when skipped or given up, so a live caller can pin it.
+      // Persist a meeting that's being LEFT (New meeting / reset / quit / logout) so a started meeting is never
+      // lost. Self-contained: retries with backoff until it lands, and deliberately does NOT write the live
+      // session's savedRef/savedPath — the meeting being saved is gone, and writing them here (async, after the
+      // next session has started) would pollute the new session's state. Idempotent against the recap auto-save
+      // (which DOES pin savedRef) via the read-only guard, and against ITSELF via claimedSavesRef, which closes
+      // the window between a save starting and savedRef being pinned. maxAttempts=0 on exit paths: a single
+      // best-effort try, so quitting is never blocked. Resolves to the path it wrote (null when it skipped or
+      // gave up) so a caller still on the live session can pin that state itself — see saveLiveMeetingNow.
       const id = String(started)
       if (discardPendingOwnerRef.current === id || discardedMeetingRef.current === id) return null
       if (meetingSaveIsRedundant(lines.length, id, savedRef.current, claimedSavesRef.current)) return null
@@ -2444,7 +2452,6 @@ export function App(): JSX.Element {
         mode,
         modesUsed: modesUsedFor(started),
         startedAt: started,
-        durationMs: storedMeetingDurationMs(started, lines, Date.now()),
         lines,
         recap: recapText,
         ...(recapStatus ? { recapStatus } : {})
@@ -2626,11 +2633,11 @@ export function App(): JSX.Element {
     // instead, so e.g. stopping Listen while a background Answer-view follow-up was still streaming during
     // a live copilot session could cancel the (invisible) copilot stream while the visible one kept going.
     if (view === 'copilot') {
-      if (suggest.answer?.streaming) suggest.cancel('user')
-      else if (ask.answer?.streaming) ask.cancel('user')
+      if (suggest.answer?.streaming) suggest.cancel()
+      else if (ask.answer?.streaming) ask.cancel()
     } else {
-      if (ask.answer?.streaming) ask.cancel('user')
-      else if (suggest.answer?.streaming) suggest.cancel('user')
+      if (ask.answer?.streaming) ask.cancel()
+      else if (suggest.answer?.streaming) suggest.cancel()
     }
   }, [view, ask.answer, ask.cancel, suggest.answer, suggest.cancel])
 
@@ -3705,7 +3712,7 @@ export function App(): JSX.Element {
         recapUnavailable={
           !pm && recapSkipped
             ? {
-                message: 'Connect an AI provider to summarize.',
+                message: 'Connect a provider to get an AI summary. Your transcript is saved either way.',
                 onOpenSettings: () => openSettings('ai')
               }
             : undefined
@@ -3792,12 +3799,13 @@ export function App(): JSX.Element {
         usedScreen={ask.answer?.usedScreen}
         modeId={ask.answer?.modeId}
         provider={ask.answer?.provider}
-        completion={capturing ? undefined : answerEnding(ask.answer)}
         // ask.fail() (the quick-action "unavailable" paths) always sets prompt:'' — there's nothing for
         // retryAnswer to replay, so the button must not render at all instead of looking clickable and
-        // silently doing nothing.
+        // silently doing nothing (retryAnswer's own `if (!p) return` already knew this; the button just
+        // never checked).
         onRetry={capturing || !ask.answer?.prompt ? undefined : retryAnswer}
         onOpenSettings={() => openSettings('ai')}
+        onSignInDust={() => setDustSignInOpen(true)}
         onGoDeeper={capturing ? undefined : goDeeper}
         captureAccel={captureAccel}
         askId={capturing ? undefined : ask.answer?.id}
@@ -3962,6 +3970,7 @@ export function App(): JSX.Element {
             onOpenAiSettings={() => openSettings('ai')}
             onDone={() => void refresh()}
             authReady={auth.status !== null}
+            refreshSettings={refresh}
           />
         </div>
       </div>
@@ -4303,6 +4312,7 @@ export function App(): JSX.Element {
                   null
                 )}
                 onHistory={onBarHistory}
+                onAgenda={() => handlersRef.current('agenda')}
                 onSettings={onBarSettings}
                 onMinimize={onBarMinimize}
                 canMinimize={canMinimize}
@@ -4479,7 +4489,11 @@ export function App(): JSX.Element {
                   running Métis Local with no cloud provider does not need one — that install is finished, not
                   half-configured. Telling them to "Add your Cloudflare API key" while the local model answers
                   every question is the app contradicting itself. Same flag the requireProvider gate reads. */}
+              {shouldShowDustAskPrompt({ settings, open: dustSignInOpen, nudgeAllowed: !rightEdgeDockVisible && !nudgeExpired && view !== 'settings' && !showListeningChrome }) && (
+                <DustAskPrompt settings={settings} patch={patch} refresh={refresh} open={dustSignInOpen} pendingQuestion={input} onAskAgain={submit} onClose={() => setDustSignInOpen(false)} />
+              )}
               {settings &&
+                settings.provider !== 'dust' &&
                 !rightEdgeDockVisible &&
                 !settings.providerReady &&
                 !settings.localFallbackReady &&

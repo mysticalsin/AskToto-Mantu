@@ -15,6 +15,9 @@ import {
 const MAX_QUEUED_PCM_BYTES = SPEAKER_MAX_SAMPLES * Float32Array.BYTES_PER_ELEMENT * 2
 const MAX_PENDING_REQUESTS = 16
 const REQUEST_TIMEOUT_MS = 15_000
+/** A helper that has not answered yet is still loading its model, often while the local LLM loads too (Mantu laptop,
+ *  2026-11-18: five first embeds timed out together at 15 s). Its requests get this budget instead. */
+const COLD_START_TIMEOUT_MS = 60_000
 const EXIT_TIMEOUT_MS = 5_000
 
 interface PendingRequest {
@@ -37,6 +40,8 @@ interface Generation {
   resolveTermination: (() => void) | null
   rejectTermination: ((error: Error) => void) | null
   exitTimer: NodeJS.Timeout | null
+  /** True once the helper has answered any request: its model is loaded. */
+  warm: boolean
 }
 
 export class SpeakerEmbeddingBusyError extends Error {
@@ -59,6 +64,17 @@ const ownerAdmissionVersion: Record<SpeakerEmbeddingOwner, number> = { live: 0, 
 const admittedWorkByOwner: Record<SpeakerEmbeddingOwner, Set<AdmittedWork>> = {
   live: new Set(),
   import: new Set()
+}
+
+/** True only when the OS confirms no process has this pid (ESRCH); an unknown pid or a permission error is not proof. */
+function processGone(pid: number | undefined): boolean {
+  if (typeof pid !== 'number') return false
+  try {
+    process.kill(pid, 0)
+    return false
+  } catch (error) {
+    return (error as NodeJS.ErrnoException)?.code === 'ESRCH'
+  }
 }
 
 function asError(error: unknown): Error {
@@ -107,13 +123,15 @@ function spawnGeneration(): Generation {
     termination: null,
     resolveTermination: null,
     rejectTermination: null,
-    exitTimer: null
+    exitTimer: null,
+    warm: false
   }
   child.stderr?.on('data', (chunk: Buffer) => mainLog.warn('[speaker-embedding-host]', chunk.toString('utf8').trim()))
   child.stdout?.on('data', () => {})
   child.on('message', (raw: unknown) => {
     const response = raw as SpeakerEmbeddingHostResponse
     if ((response?.type !== 'result' && response?.type !== 'error') || typeof response.id !== 'string') return
+    generation.warm = true
     const pending = generation.pending.get(response.id)
     if (!pending) return
     generation.pending.delete(response.id)
@@ -137,6 +155,8 @@ function terminateGeneration(generation: Generation, error: Error): Promise<void
   releaseGate = generation.termination
   generation.exitTimer = setTimeout(() => {
     if (generation.state !== 'releasing') return
+    // The exit event can be missed; when the OS confirms the process is gone there is nothing left to overlap with.
+    if (processGone(generation.child.pid)) return finishTermination(generation)
     generation.state = 'blocked'
     const failure = new Error(
       'Could not confirm that the speaker embedding helper exited; restart is blocked to prevent overlapping native extractors.'
@@ -182,7 +202,7 @@ async function requestHost(
       void terminateGeneration(generation, failure).catch((terminationError) => {
         mainLog.error('[speaker-embedding] timed-out helper did not exit:', asError(terminationError).message)
       })
-    }, REQUEST_TIMEOUT_MS)
+    }, generation.warm ? REQUEST_TIMEOUT_MS : COLD_START_TIMEOUT_MS)
     generation.pending.set(id, { resolve, reject, timer })
     try {
       generation.child.postMessage({ ...request, id })

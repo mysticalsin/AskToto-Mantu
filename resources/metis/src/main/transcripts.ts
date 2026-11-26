@@ -42,7 +42,6 @@ import { classifyAll, storageAt } from './infra/storage/meetings-storage'
 import { atomicSavedWrite } from './infra/storage/atomic-saved-write'
 import { withMeetingMutation } from './infra/storage/meeting-mutation-lane'
 import { makeDisposableCopyReadOnly } from './infra/storage/readonly-copy'
-import { takeDecryptedTemps, trackDecryptedTemp } from './decrypted-temps'
 import { composeSavedMeeting } from './features/meetings/compose-saved-meeting'
 import {
   draftFilename,
@@ -497,28 +496,30 @@ export async function writeSaved(
   await atomicSavedWrite(file, data, beforeReplace)
 }
 
-// Decrypted temp copies are registered with their source meeting (decrypted-temps.ts) and deleted on quit so an
-// encrypted transcript never leaves a permanent cleartext file behind (the name is randomized as well).
+// Decrypted temp copies are tracked and deleted on quit so an encrypted transcript never leaves a
+// permanent cleartext file behind (the name is randomized so it isn't a predictable target either).
+const decryptedTemps = new Set<string>()
 let tempCleanupHooked = false
 
-function rememberDecryptedTemp(source: string, tmp: string): void {
-  trackDecryptedTemp(source, tmp)
+function trackDecryptedTemp(tmp: string): void {
+  decryptedTemps.add(tmp)
   if (tempCleanupHooked) return
   tempCleanupHooked = true
   app.on('will-quit', () => {
-    for (const path of takeDecryptedTemps()) {
+    for (const path of decryptedTemps) {
       try {
         if (existsSync(path)) unlinkSync(path)
       } catch {
         /* best-effort cleanup */
       }
     }
+    decryptedTemps.clear()
   })
 }
 
 /** Decrypt an encrypted transcript to a temp plaintext file so it can be opened in an editor. The file
- *  lives under the per-user temp dir (user-scoped ACL), has a randomized name, and is removed with its
- *  meeting, at an owner change and on app quit. Confidentiality: POSIX `mode: 0o600` on the write below (owner-only on macOS/Linux) is a no-op
+ *  lives under the per-user temp dir (user-scoped ACL), has a randomized name, and is unlinked on app
+ *  quit. Confidentiality: POSIX `mode: 0o600` on the write below (owner-only on macOS/Linux) is a no-op
  *  on Windows, so on win32 we additionally apply an explicit owner-only DACL via lockPathToCurrentUserWin32.
  *
  *  This is an explicit single-file user read (the only caller is recallOpen's "Open" click), so it opts
@@ -542,7 +543,7 @@ export function decryptToTemp(path: string, bytes?: Buffer): string {
   )
   writeFileSync(tmp, content, { encoding: 'utf8', mode: 0o600 })
   lockPathToCurrentUserWin32(tmp) // mode bits are ignored on Windows; enforce owner-only via DACL
-  rememberDecryptedTemp(path, tmp)
+  trackDecryptedTemp(tmp)
   return tmp
 }
 
@@ -562,7 +563,7 @@ export async function decryptMeetingToTempAsync(path: string, bytes: Buffer): Pr
   await writeSaved(tmp, content, false)
   lockPathToCurrentUserWin32(tmp)
   await makeDisposableCopyReadOnly(tmp)
-  rememberDecryptedTemp(path, tmp)
+  trackDecryptedTemp(tmp)
   return tmp
 }
 

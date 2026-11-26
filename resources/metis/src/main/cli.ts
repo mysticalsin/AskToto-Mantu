@@ -727,30 +727,24 @@ function runCliStreamOnce(opts: RunCliStreamOpts): { abort: () => void } {
     const rl = createInterface({ input: child.stdout!, crlfDelay: Infinity })
     rl.on('line', (line) => {
       if (!line.trim()) return
-      // The budget above is IDLE time, not a ceiling on the run: every protocol line proves the child
-      // is alive and working. codex-cli's parseLine returns text only for the FINISHED answer
-      // (item.completed/agent_message), so pinging from the delta branch alone left the timer
-      // unpingable for the whole `codex exec` run — a live suggest (15s) or a base ask (45s) was
-      // killed while the model was still reasoning, discarding an answer already in flight (MQA-040).
-      // Free-text chatter deliberately does NOT ping, so a genuinely hung CLI still times out.
+      // The budget is IDLE time, not a ceiling on the run: every protocol line proves the child is
+      // alive. codex-cli's parseLine returns text only for the FINISHED answer, so pinging from the
+      // delta branch alone killed runs still reasoning (MQA-040). Free-text chatter does NOT ping,
+      // so a genuinely hung CLI still times out.
       if (running && isProtocolLine(line)) wd.ping()
       try {
         const text = cfg.parseLine(line)
         delivered = text !== null ? delivered || text !== '' : delivered && !cfg.startsNewWork?.(line)
-        if (text !== null && running) {
-          opts.handlers.onDelta(text)
-        }
+        if (text !== null && running) opts.handlers.onDelta(text)
       } catch {
         // Non-JSON lines (e.g. status messages) are silently ignored
       }
-      // Settle on the stream's own terminal marker rather than waiting for process exit: claude-cli's
-      // own global hooks can keep the child alive well after this line ships, which would otherwise
-      // trip the idle watchdog into a false 'stream timed out' error. Abort reuses the existing
-      // signal-linked kill plumbing (incl. killWindowsProcessTree) to tear the child down now.
+      // Settle on the stream's own terminal marker rather than waiting for process exit: lingering
+      // hooks or config keep the child alive well after this line ships, which would trip the idle
+      // watchdog into a false timeout. Abort reuses the signal-linked kill plumbing to tear it down.
       if (running) {
-        // A terminal line can just as well report a FAILED run. It carries no text deltas, so settling
-        // it as success would paint the idle "Ask a question…" placeholder over a dead provider and
-        // stop the waterfall dead — the caller only fails over to the next provider from onError.
+        // A terminal line can just as well report a FAILED run, with no text deltas: settling it as
+        // success would stop the waterfall dead, since the caller only fails over from onError.
         const cliError = cfg.errorResultLine?.(line)
         if (cliError) {
           fail(`${label}: ${cliError}`)

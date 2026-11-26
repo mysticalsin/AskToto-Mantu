@@ -38,10 +38,12 @@ describe('MQA-283 — the narrative experience now ends at Ready, not a legacy p
     expect(experienceSrc).not.toMatch(/initialStep=\{phase === 'legacy-full' \? 1 : 5\}/)
   })
 
-  it('reveal advances to appearance, then setup, then personalize', () => {
+  it('feature 003: Welcome and the optional demo go to Sign in, then setup, then appearance, then Done', () => {
     expect(experienceSrc).toMatch(/setScene\(sceneAfterReveal\(\)\)/)
+    expect(experienceSrc).toMatch(/setScene\(sceneAfterHero\(\)\)/)
+    expect(experienceSrc).toMatch(/setScene\(sceneAfterSignIn\(\)\)/)
     expect(experienceSrc).not.toMatch(/onContinue=\{\(\) => \{\s*playHero\(\)\s*\n\s*setScene\('setup'\)/)
-    expect(experienceSrc).toMatch(/setScene\(sceneAfterAppearance\(\)\)/)
+    expect(experienceSrc).toMatch(/setScene\(sceneAfterAppearance\(settings\?\.licenseGateEnabled\)\)/)
     expect(experienceSrc).toMatch(/setScene\(sceneAfterSetup\(\)\)/)
     expect(experienceSrc).not.toMatch(/setScene\(settings\?\.licenseGateEnabled \? 'license' : 'personalize'\)/)
   })
@@ -190,7 +192,7 @@ describe('Q09 — onboarding correctness structure', () => {
   it('the 2 second fail-open timers never latch asrStatus to error (D1-11)', () => {
     const timer = experienceSrc.slice(
       experienceSrc.indexOf('const asrSetupTimeout'),
-      experienceSrc.indexOf('const poll =')
+      experienceSrc.indexOf('const poll = async')
     )
     expect(timer).toContain('setSetupAccessFailOpen(true)')
     expect(timer).not.toMatch(/status: 'error'/)
@@ -199,8 +201,7 @@ describe('Q09 — onboarding correctness structure', () => {
     expect(experienceSrc).not.toMatch(
       /status: 'error',\s*progress: 0,\s*label: 'Transcription files are still downloading/
     )
-    // The 2 s placeholder now lives in raceAsrSnapshot (lib), exercised by onboarding-asr-status.test.ts.
-    expect(experienceSrc).toContain('raceAsrSnapshot(')
+    expect(experienceSrc).toContain('asrStatusWhileStillDownloading(')
   })
 
   it('locks and explains the managed screen-ask toggle, and catches a rejected patch (D1-4)', () => {

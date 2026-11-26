@@ -309,6 +309,11 @@ describe('after a heartbeat', () => {
 })
 
 describe('operatorReportingStatusFor', () => {
+  it('reports not-configured when no Operator is named anywhere (none ships, feature 002)', () => {
+    expect(operatorReportingStatusFor({})).toBe('not-configured')
+    expect(operatorReportingStatusFor({ operatorUrl: '   ', operatorReportingToken: LICENSE })).toBe('not-configured')
+  })
+
   it('maps the four UI states', () => {
     expect(operatorReportingStatusFor({ operatorUrl: BASE })).toBe('pending')
     expect(operatorReportingStatusFor({ operatorUrl: BASE, operatorReportingToken: LICENSE })).toBe('enrolled')

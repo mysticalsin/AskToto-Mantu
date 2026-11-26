@@ -10,7 +10,7 @@ import {
   retentionDeleteConfirmation,
   retentionDeleteUnknownConfirmation
 } from './settings-confirmations'
-import { confirmRetentionChange, retentionLabel } from './DangerZoneSection'
+import { confirmRetentionChange } from './DangerZoneSection'
 
 const ALL: [string, ConfirmActionInput][] = [
   ['log out', LOG_OUT_CONFIRMATION],
@@ -34,11 +34,6 @@ describe('Settings confirmations follow the HIG alert rules', () => {
     expect(words.length).toBeLessThanOrEqual(3)
     for (const word of words) if (word !== 'and') expect(word[0]).toBe(word[0].toUpperCase())
     expect(c.confirmLabel).not.toMatch(/^(Yes|No|OK|Ok)$/)
-  })
-
-  it('sign out says Sign Out, not Log Out', () => {
-    expect(LOG_OUT_CONFIRMATION.confirmLabel).toBe('Sign Out')
-    expect(LOG_OUT_CONFIRMATION.title).toBe('Sign out of Métis?')
   })
 
   it('screen repair warns that a meeting in progress is saved before the relaunch', () => {
@@ -91,11 +86,5 @@ describe('confirmRetentionChange', () => {
     const failing = vi.fn(async () => ({ ok: false as const, error: 'x' }))
     expect(await confirmRetentionChange(0, 180, confirm, failing)).toBe(true)
     expect(confirm).toHaveBeenCalledWith(retentionDeleteUnknownConfirmation('180 days'))
-  })
-
-  it('a one-day window is singular', () => {
-    expect(retentionLabel(1)).toBe('1 day')
-    expect(retentionLabel(2)).toBe('2 days')
-    expect(retentionLabel(365)).toBe('1 year')
   })
 })

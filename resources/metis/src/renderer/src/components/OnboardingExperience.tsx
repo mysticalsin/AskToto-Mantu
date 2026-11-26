@@ -37,6 +37,8 @@ import { OnboardingSkip } from './OnboardingSkip'
 import { createOnboardingSkip, type OnboardingSkipOutcome } from '../lib/onboarding-skip'
 export { licenseErrorMessage } from './OnboardingLicenseScene'
 import { HeroWelcome, OnboardingHeroVideo, prefersReducedMotion } from './OnboardingWelcomeScene'
+import { OnboardingSignInScene } from './OnboardingSignInScene'
+import { OnboardingWindowControls } from './OnboardingWindowControls'
 import { prefetchOnboardingDemoChunks } from '../lib/onboarding-demo-prefetch'
 // Keep the scripted demo ready when the user reaches Reveal; its heavy Answer/Copilot
 // children remain lazy inside the demo scene.
@@ -56,6 +58,8 @@ import {
   sceneAfterPersonalize,
   sceneAfterReveal,
   sceneAfterSetup,
+  sceneAfterHero,
+  sceneAfterSignIn,
   type OnboardingScene
 } from '../lib/onboarding-flow'
 import {
@@ -113,12 +117,9 @@ import {
   asrRowNeedsRepair,
   asrRowNeedsRetry,
   asrStatusIsReady,
+  asrStatusWhileStillDownloading,
   firstRunCanFinish,
   micRowStatus,
-  createAsrStatusTracker,
-  pollAsrStatus,
-  raceAsrSnapshot,
-  retryAsrEnsure,
   setupContinueLabel,
   setupRowLoadingPercent,
   setupRowsForSpeechPackPolicy,
@@ -159,6 +160,8 @@ const PERSONA_ICONS: Record<OnboardingPersonaId, typeof MessageSquare> = {
 }
 
 export interface OnboardingExperienceProps {
+  /** Re-reads settings from main (feature 003: the Sign in step shows Dust as connected right away). */
+  refreshSettings?: () => Promise<unknown> | void
   /** Act 6 (Ready, MQA-283): durable completion then one-way window replacement. The destination is
    *  carried through the trusted main-process launch path so the optional AI action opens Settings in
    *  the replacement window, not a BrowserWindow about to be destroyed. */
@@ -200,7 +203,7 @@ const PROBLEM_STORY: string[] = [
 type Scene = OnboardingScene
 
 // Hero and Ready are the bookends. Dots track the guided acts in between.
-const GUIDED_SCENES: Scene[] = ['problem', 'reveal', 'appearance', 'setup', 'personalize', 'interview']
+const GUIDED_SCENES: Scene[] = ['signin', 'setup', 'appearance'] // feature 003: the three steps between Welcome and Done
 
 // Lives in its own reserved-height row above the scene content (see the render below) rather than an
 // absolute overlay — an overlay collided with scene headings that sit close to the top on taller scenes
@@ -574,7 +577,8 @@ export function OnboardingExperience({
   settings,
   patch,
   recoverEncryptedProfile,
-  authReady
+  authReady,
+  refreshSettings
 }: OnboardingExperienceProps): JSX.Element {
   const settingsRef = useRef(settings)
   const manualMicRequestRef = useRef<AbortController | null>(null)
@@ -730,7 +734,6 @@ export function OnboardingExperience({
   const interview = useInterviewAvailability()
   const [assistantsCreated, setAssistantsCreated] = useState(0)
   const [asrStatus, setAsrStatus] = useState<AsrAssetsStatus>(IDLE_ASR_STATUS)
-  const [asrTracker] = useState(() => createAsrStatusTracker(IDLE_ASR_STATUS, setAsrStatus))
   const [productPackageMode, setProductPackageMode] = useState<OnboardingPackageMode>('pending')
   /** Once true, Continue stays unlocked even if ASR poll returns loading. */
   const [setupAccessFailOpen, setSetupAccessFailOpen] = useState(false)
@@ -811,7 +814,7 @@ export function OnboardingExperience({
     if (!autoAsrSetup) return
     let live = true
     const apply = (s: AsrAssetsStatus): void => {
-      if (live) asrTracker.ensure(s)
+      if (live) setAsrStatus(s)
     }
     void window.toto
       .asrAssetsEnsure()
@@ -824,16 +827,19 @@ export function OnboardingExperience({
       // download progress. A true failure arrives through the ensure rejection or an 'error' status.
       setSetupAccessFailOpen(true)
     }, ASR_SETUP_FAIL_OPEN_MS)
-    // Never re-lock Continue: the tracker ignores non-terminal status once ready or already error.
-    const poll = (): Promise<void> =>
-      pollAsrStatus(
-        asrTracker,
-        () => window.toto.asrAssetsStatus(),
-        () => live
-      )
+    const poll = async (): Promise<void> => {
+      const s = await window.toto.asrAssetsStatus().catch(() => null)
+      if (!s) return
+      // Never re-lock Continue: ignore non-terminal status once fail-open latched or already error.
+      setAsrStatus((prev) => {
+        if (prev.status === 'error' && s.status !== 'ready' && !s.ready) return prev
+        if (prev.ready || prev.status === 'ready') return s.ready || s.status === 'ready' ? s : prev
+        return s
+      })
+    }
     const interval = setInterval(() => void poll(), PERMISSIONS_POLL_MS)
     const unsub = window.toto.onImportAssetsProgress?.((d) => {
-      if (live) asrTracker.push(d)
+      apply({ ...d, ready: d.status === 'ready' })
     })
     return () => {
       live = false
@@ -880,14 +886,23 @@ export function OnboardingExperience({
         void window.toto
           .asrAssetsEnsure()
           .then((s) => {
-            if (live) asrTracker.ensure(s)
+            if (live) setAsrStatus(s)
           })
           .catch((err) => {
             if (!live) return
-            asrTracker.ensure(asrEnsureFailureStatus(err))
+            setAsrStatus(asrEnsureFailureStatus(err))
           })
-        const asrStatus = await raceAsrSnapshot(asrTracker, window.toto.asrAssetsStatus(), () => live)
-        if (live && (asrStatus.status === 'error' || !asrStatus.ready)) setSetupAccessFailOpen(true)
+        const asrStatus =
+          (await Promise.race([
+            window.toto.asrAssetsStatus().catch((err) => asrEnsureFailureStatus(err)),
+            new Promise<AsrAssetsStatus>((r) =>
+              setTimeout(() => r(asrStatusWhileStillDownloading()), ASR_SETUP_FAIL_OPEN_MS)
+            )
+          ])) || asrEnsureFailureStatus()
+        if (live) {
+          if (asrStatus.status === 'error' || !asrStatus.ready) setSetupAccessFailOpen(true)
+          setAsrStatus(asrStatus)
+        }
         const asr = asrAssetsRowStatus(asrStatus, settingsRef.current?.asrEngine)
         const detail = speechPackManaged ? `${asr.detail} Managed by your organization.` : asr.detail
         set('asr', asr.state, detail, asr.progress)
@@ -945,9 +960,9 @@ export function OnboardingExperience({
     let live = true
     const poll = async (): Promise<void> => {
       const perms = await window.toto.getPermissions().catch(() => null)
-      const asrSnapshot = autoAsrSetup ? await window.toto.asrAssetsStatus().catch(() => null) : null
+      const asrStatusNow = autoAsrSetup ? await window.toto.asrAssetsStatus().catch(() => null) : null
       if (!live) return
-      const asrStatusNow = asrSnapshot ? asrTracker.snapshot(asrSnapshot) : null
+      if (asrStatusNow) setAsrStatus(asrStatusNow)
       const current = settingsRef.current
       const asr = asrStatusNow ? asrAssetsRowStatus(asrStatusNow, current?.asrEngine) : null
       // The screen row re-derives from this snapshot; a fresh grant mid-scene reads needs-relaunch (macOS).
@@ -976,7 +991,7 @@ export function OnboardingExperience({
     const unsub = autoAsrSetup
       ? window.toto.onImportAssetsProgress?.((d) => {
           if (!live) return
-          const asr = asrAssetsRowStatus(asrTracker.rowPush(d), settingsRef.current?.asrEngine)
+          const asr = asrAssetsRowStatus({ ...d, ready: d.status === 'ready' }, settingsRef.current?.asrEngine)
           setRows((rs) =>
             rs.map((r) =>
               r.key === 'asr' ? { ...r, state: asr.state, detail: asr.detail, progress: asr.progress } : r
@@ -994,7 +1009,8 @@ export function OnboardingExperience({
 
   const retryAsr = async (): Promise<void> => {
     if (!autoAsrSetup) return
-    const status = await retryAsrEnsure(asrTracker, () => window.toto.asrAssetsEnsure())
+    const status = await window.toto.asrAssetsEnsure().catch((err) => asrEnsureFailureStatus(err))
+    setAsrStatus(status)
     const asr = asrAssetsRowStatus(status, settingsRef.current?.asrEngine)
     setRows((rs) =>
       rs.map((r) => (r.key === 'asr' ? { ...r, state: asr.state, detail: asr.detail, progress: asr.progress } : r))
@@ -1096,6 +1112,7 @@ export function OnboardingExperience({
         >
           {music.muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
         </button>
+        <OnboardingWindowControls />
         {canSkipOnboarding({ scene, consent }) && <OnboardingSkip onConfirm={skip} />}
         <div className="onboard-tour-chrome flex h-9 shrink-0 items-center justify-center pt-3">
           <ActProgress scene={scene} />
@@ -1103,9 +1120,13 @@ export function OnboardingExperience({
         <div ref={tourSlotRef} className="onboard-tour-slot flex min-h-0 w-full flex-1 flex-col items-center gap-6">
           {scene === 'hero' && (
             <HeroWelcome
+              onShowMe={() => {
+                setScene('problem') // feature 003: the story and demo are optional and rejoin at Sign in
+                playHero()
+              }}
               onBegin={() => {
-                // P0: paint problem FIRST — never wait on music/video/portal (Example: after Next → black/Loading).
-                setScene('problem')
+                // P0: paint the next scene FIRST — never wait on music/video/portal (after Next → black/Loading).
+                setScene(sceneAfterHero())
                 try {
                   music.start()
                 } catch {
@@ -1181,6 +1202,10 @@ export function OnboardingExperience({
                 onPlayVideo={() => playHero()}
               />
             </Suspense>
+          )}
+
+          {scene === 'signin' && settings && patch && (
+            <OnboardingSignInScene settings={settings} patch={patch} refresh={refreshSettings ?? (() => patch({}))} onContinue={() => setScene(sceneAfterSignIn())} />
           )}
 
           {scene === 'setup' && (
@@ -1351,17 +1376,18 @@ export function OnboardingExperience({
                   Settings.
                 </p>
               )}
-              <div className="flex items-center gap-2">
+              <div className="flex flex-col items-center gap-4">
+                <TellTheRoomCard consent={consent} onConsent={setConsent} />
                 <button
                   type="button"
-                  // Act 6 re-point (MQA-283): setup always advances to personalize now — license (when
-                  // enabled) has moved to sit between personalize and ready. See onboarding-flow.ts.
+                  // Feature 003: setup carries the "Tell the room" consent and advances to where Métis sits.
                   onClick={() => {
-                    // P0 nuclear: never block Continue on ASR/access — rows stay informational.
+                    // P0 nuclear: never block Continue on ASR/access — rows stay informational; consent is required.
                     playHero()
                     setScene(sceneAfterSetup())
                   }}
-                  className="onboard-cta no-drag focus-ring"
+                  disabled={!consent}
+                  className={'onboard-cta no-drag focus-ring' + (consent ? '' : ' onboard-cta--muted')}
                 >
                   {setupContinueLabel(needsPerms)}
                 </button>
@@ -1461,7 +1487,7 @@ export function OnboardingExperience({
                 onPlacementChange={(id) => void pickPlacement(id)}
                 onContinue={() => {
                   playHero()
-                  setScene(sceneAfterAppearance())
+                  setScene(sceneAfterAppearance(settings?.licenseGateEnabled))
                 }}
               />
             </div>
@@ -1497,7 +1523,8 @@ export function OnboardingV2({
   patch,
   onOpenAiSettings,
   onDone,
-  authReady
+  authReady,
+  refreshSettings
 }: {
   settings: PublicSettings
   saveKey?: (provider: ProviderId, k: string) => Promise<void>
@@ -1506,9 +1533,11 @@ export function OnboardingV2({
   onOpenAiSettings?: () => void
   onDone: () => void
   authReady: boolean
+  refreshSettings?: () => Promise<unknown> | void
 }): JSX.Element {
   return (
     <OnboardingExperience
+      refreshSettings={refreshSettings}
       settings={settings}
       patch={patch}
       recoverEncryptedProfile={recoverEncryptedProfile}

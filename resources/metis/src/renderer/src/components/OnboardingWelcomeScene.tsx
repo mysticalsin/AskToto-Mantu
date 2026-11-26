@@ -3,7 +3,7 @@ import { MetisMark } from './MetisMark'
 import { requestOnboardingPortalOpen } from '../lib/onboarding-portal'
 import {
   ONBOARDING_HERO_POSTER_SRC,
-  loadOnboardingHeroVideoUrl,
+  ONBOARDING_HERO_VIDEO_SRC,
   preloadOnboardingHeroVideo,
   resolveOnboardingHeroVideoSrc
 } from '../lib/onboarding-hero-video'
@@ -19,7 +19,6 @@ export function prefersReducedMotion(): boolean {
 export function OnboardingHeroVideo({ videoRef }: { videoRef: Ref<HTMLVideoElement> }): JSX.Element {
   const [videoFailed, setVideoFailed] = useState(false)
   const [allowVideo, setAllowVideo] = useState(false)
-  const [videoSrc, setVideoSrc] = useState<string | null>(null)
   const [videoReady, setVideoReady] = useState(false)
   const markReady = useCallback(() => setVideoReady(true), [])
   useEffect(() => {
@@ -30,17 +29,7 @@ export function OnboardingHeroVideo({ videoRef }: { videoRef: Ref<HTMLVideoEleme
   }, [])
   useEffect(() => {
     if (!allowVideo || prefersReducedMotion()) return
-    let cancelled = false
-    void loadOnboardingHeroVideoUrl().then((url) => {
-      if (!cancelled) setVideoSrc(url)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [allowVideo])
-  useEffect(() => {
-    if (!allowVideo || !videoSrc || prefersReducedMotion()) return
-    preloadOnboardingHeroVideo(videoSrc)
+    preloadOnboardingHeroVideo()
     const element = typeof videoRef === 'object' && videoRef ? videoRef.current : null
     if (element) {
       element.load()
@@ -54,7 +43,7 @@ export function OnboardingHeroVideo({ videoRef }: { videoRef: Ref<HTMLVideoEleme
       window.clearTimeout(fallback)
       element?.pause()
     }
-  }, [allowVideo, videoSrc, videoRef])
+  }, [allowVideo, videoRef])
   return (
     <div className="onboard-hero-video" aria-hidden="true">
       <img
@@ -64,7 +53,7 @@ export function OnboardingHeroVideo({ videoRef }: { videoRef: Ref<HTMLVideoEleme
         decoding="sync"
         fetchPriority="high"
       />
-      {allowVideo && videoSrc && !prefersReducedMotion() && !videoFailed && (
+      {allowVideo && !prefersReducedMotion() && !videoFailed && (
         <video
           ref={videoRef}
           muted
@@ -73,7 +62,7 @@ export function OnboardingHeroVideo({ videoRef }: { videoRef: Ref<HTMLVideoEleme
           autoPlay
           preload="auto"
           poster={ONBOARDING_HERO_POSTER_SRC}
-          src={resolveOnboardingHeroVideoSrc(videoSrc)}
+          src={resolveOnboardingHeroVideoSrc(ONBOARDING_HERO_VIDEO_SRC)}
           className={videoReady ? 'onboard-hero-video--ready' : 'onboard-hero-video--pending'}
           onLoadedData={markReady}
           onCanPlay={markReady}
@@ -87,7 +76,7 @@ export function OnboardingHeroVideo({ videoRef }: { videoRef: Ref<HTMLVideoEleme
   )
 }
 
-export function HeroWelcome({ onBegin }: { onBegin: () => void }): JSX.Element {
+export function HeroWelcome({ onBegin, onShowMe }: { onBegin: () => void; onShowMe?: () => void }): JSX.Element {
   const onBeginRef = useRef(onBegin)
   onBeginRef.current = onBegin
   useLayoutEffect(() => {
@@ -131,6 +120,15 @@ export function HeroWelcome({ onBegin }: { onBegin: () => void }): JSX.Element {
         <button type="button" onClick={onBegin} className="onboard-cta no-drag focus-ring">
           Next
         </button>
+        {onShowMe && (
+          <button
+            type="button"
+            onClick={onShowMe}
+            className="no-drag focus-ring rounded-full px-3 py-1 text-[12.5px] text-[color:var(--color-ink-2)] transition-colors hover:text-[color:var(--color-ink)]"
+          >
+            Show me what Métis does
+          </button>
+        )}
         <p
           className="hero-byline onboard-glass onboard-glass-chip fade-up m-0 text-[10px] tracking-wide"
           style={{ animationDelay: '1300ms', animationFillMode: 'backwards' }}
