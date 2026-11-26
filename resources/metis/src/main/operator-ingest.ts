@@ -20,7 +20,14 @@ import { lastIndexedAt } from './brain/intelligence-index'
 import { hashOperatorId, operatorHmacHeaders } from './operator-hmac-sign'
 import { mainLog } from './logger'
 import type { OperatorCrmEvent } from './operator-crm'
-import { drainOperatorQueue, enqueueOperatorItem, enqueuePreEnrolItem, type QueueSendResult } from './operator-queue'
+import {
+  drainOperatorQueue,
+  enqueueOperatorItem,
+  enqueuePreEnrolItem,
+  type QueueDrainReport,
+  type QueueSendResult,
+  type QueueSender
+} from './operator-queue'
 import {
   operatorManaged,
   operatorManagedTransport,
@@ -138,6 +145,20 @@ export function setOperatorQueueDirForTests(dir: string | null): void {
 }
 function queueDir(): string {
   return queueDirOverride ?? app.getPath('userData')
+}
+
+/** One heartbeat drain at a time. A second caller shares the in-flight drain and does not start another. */
+let heartbeatDrain: Promise<QueueDrainReport> | null = null
+
+function drainForHeartbeat(now: number, send: QueueSender, allowed: () => boolean): Promise<QueueDrainReport> {
+  if (heartbeatDrain) return heartbeatDrain
+  const run = drainOperatorQueue(queueDir(), now, send, allowed)
+  heartbeatDrain = run
+  const clear = (): void => {
+    if (heartbeatDrain === run) heartbeatDrain = null
+  }
+  void run.then(clear, clear)
+  return run
 }
 
 /** This Mac's real hostname (os.hostname()). Never a placeholder; sanitized downstream by buildSeatMeta. */
@@ -434,14 +455,18 @@ export async function operatorHeartbeat(settings: OperatorRuntimeSettings): Prom
   const managed = operatorManaged(settings)
   // Drain the durable outbox on every tick, BEFORE the heartbeat itself, so a just-flushed queue is
   // reflected in the {queued, dropped} counts this same heartbeat reports. Heartbeats are never queued.
-  const queueReport = await drainOperatorQueue(queueDir(), Date.now(), async (path, body) => {
-    // Current durable producers only enqueue /v1/ingest. Older/corrupt queue files may contain live
-    // inference paths; consuming those without a request is the only safe recovery because their body
-    // cannot be represented by the telemetry projection and retrying would preserve a poison pill.
-    if (path !== '/v1/ingest') return { ok: true }
-    const res = await signedPost(url, secret, path, body)
-    return { ok: res.ok, status: res.status, retryAfterMs: retryAfterMsFromJson(res.json) }
-  }).catch((e) => {
+  const queueReport = await drainForHeartbeat(
+    Date.now(),
+    async (path, body) => {
+      // Current durable producers only enqueue /v1/ingest. Older/corrupt queue files may contain live
+      // inference paths; consuming those without a request is the only safe recovery because their body
+      // cannot be represented by the telemetry projection and retrying would preserve a poison pill.
+      if (path !== '/v1/ingest') return { ok: true }
+      const res = await signedPost(url, secret, path, body)
+      return { ok: res.ok, status: res.status, retryAfterMs: retryAfterMsFromJson(res.json) }
+    },
+    () => operatorReportingAllowed() && generation === runtimeGeneration
+  ).catch((e) => {
     mainLog.warn('[operator] queue drain failed:', e)
     return { queued: 0, dropped: 0 }
   })
