@@ -76,6 +76,20 @@ interface PendingAudioOpen {
   cancelWait(): void
 }
 
+type AudioContextFactory = new (options?: AudioContextOptions) => AudioContext
+
+/**
+ * Request 16 kHz, then the device rate. Windows throws NotSupportedError for the request on some
+ * hands-free and communications endpoints. The worklet resamples whatever rate comes back.
+ */
+export function openCaptureAudioContext(Factory: AudioContextFactory = AudioContext): AudioContext {
+  try {
+    return new Factory({ sampleRate: 16_000 })
+  } catch {
+    return new Factory()
+  }
+}
+
 /** Owns one Web Audio channel per speaker and serializes replacement opens for that speaker. */
 export function createListenAudioChannels(
   host: () => ListenAudioChannelsHost,
@@ -172,7 +186,11 @@ export function createListenAudioChannels(
         /* continue releasing channel resources */
       }
     }
-    if (!options.retainStream) channel.stream.getTracks().forEach((track) => (track.onended = track.onmute = track.onunmute = null))
+    if (!options.retainStream) {
+      channel.stream.getTracks().forEach((track) => {
+        track.onended = track.onmute = track.onunmute = null
+      })
+    }
     try {
       channel.worklet.port.onmessage = null
       channel.worklet.port.close()
@@ -222,9 +240,10 @@ export function createListenAudioChannels(
     let limiter: DynamicsCompressorNode | null = null
     let channel: ListenAudioChannel | undefined
     try {
-      // Temporary meeting audio for the careful pass (Settings > Privacy): only the on-device worklet, only when main agrees.
-      const spoolReady = !brokerCapture && channelStartedAt !== undefined ? meetingAudioClient.begin(channelStartedAt) : false
-      ctx = new AudioContext({ sampleRate: 16000 })
+      // Temporary meeting audio (Settings > Privacy): the on-device worklet only, and only when main agrees.
+      const spoolReady =
+        !brokerCapture && channelStartedAt !== undefined ? meetingAudioClient.begin(channelStartedAt) : false
+      ctx = openCaptureAudioContext()
       const context = ctx
       pending.ctx = context
       src = context.createMediaStreamSource(stream)
