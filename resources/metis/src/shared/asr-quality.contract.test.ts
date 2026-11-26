@@ -8,7 +8,7 @@ import { readModuleSource } from '../test-helpers/module-source'
 const root = process.cwd()
 const read = (rel: string): string => readFileSync(join(root, rel), 'utf8').replace(/\r\n/g, '\n')
 const settingsSource = (): string =>
-  ['src/renderer/src/features/settings/AiSection.tsx', 'src/renderer/src/features/settings/AudioTab.tsx']
+  ['src/renderer/src/features/settings/WhisperQualityRow.tsx', 'src/renderer/src/features/settings/AudioTab.tsx']
     .map(read)
     .join('\n')
 

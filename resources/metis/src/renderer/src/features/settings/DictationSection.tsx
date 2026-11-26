@@ -26,6 +26,8 @@ import {
 } from './dictation-section-model'
 
 const HINT = 'text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]'
+const DICTATION_OFF_REASON =
+  'Turn on Dictation above to configure language, hold mode, warm mic, cue tone, learning, and per-app paste rules.'
 
 function Notice({ icon, children }: { icon: ReactNode; children: ReactNode }): JSX.Element {
   return (
@@ -70,6 +72,8 @@ export function DictationSection({
   const on = !cloudOnly && (chosen ? dictation.enabled === true : status?.enabled === true)
   const preview = !chosen && status !== null && !status.enabled && !cloudOnly
   const subDisabled = managed || !on
+  const dictationOff = !on && !managed && !cloudOnly
+  const dictationOffReasonId = dictationOff ? 'dictation-off-reason' : undefined
   const clash = chordsClash(chord, holdChord)
   const notice = on ? dictationShortcutNotice(status?.shortcut) : null
   const live = on ? dictationLiveLine(status?.state, status?.message) : null
@@ -126,7 +130,13 @@ export function DictationSection({
           subDisabled ? 'opacity-60' : ''
         ].join(' ')}
         data-dictation-sub-rows={subDisabled ? 'disabled' : 'enabled'}
+        aria-describedby={dictationOffReasonId}
       >
+        {dictationOff ? (
+          <p id="dictation-off-reason" className={HINT}>
+            {DICTATION_OFF_REASON}
+          </p>
+        ) : null}
         <HoldChordRecorder
           tokens={chord}
           defaultTokens={DEFAULT_DICTATION_SETTINGS.chord[chordKey]}
@@ -148,7 +158,9 @@ export function DictationSection({
             value={dictation.language}
             disabled={subDisabled}
             onChange={(e) => change({ language: e.target.value || DICTATION_LANGUAGE_AUTO })}
-            aria-describedby="dictation-language-desc"
+            aria-describedby={
+              dictationOffReasonId ? `${dictationOffReasonId} dictation-language-desc` : 'dictation-language-desc'
+            }
             className={'w-full ' + ctl}
           >
             {DICTATION_LANGUAGE_CHOICES.map((choice) => (
@@ -168,6 +180,7 @@ export function DictationSection({
           on={dictation.toggleMode === true}
           onChange={(v) => void patch({ voiceActions: { ...voice, dictation: { ...dictation, toggleMode: v } } })}
           disabled={settings.managedKeys.includes('voiceActions') || !on}
+          describedBy={dictationOffReasonId}
           managedChip={managed}
         />
         <ToggleRow
@@ -176,6 +189,7 @@ export function DictationSection({
           on={dictation.keepMicWarm === true}
           onChange={(v) => void patch({ voiceActions: { ...voice, dictation: { ...dictation, keepMicWarm: v } } })}
           disabled={settings.managedKeys.includes('voiceActions') || !on}
+          describedBy={dictationOffReasonId}
           managedChip={managed}
         />
         <ToggleRow
@@ -184,6 +198,7 @@ export function DictationSection({
           on={dictation.sounds !== false}
           onChange={(v) => void patch({ voiceActions: { ...voice, dictation: { ...dictation, sounds: v } } })}
           disabled={settings.managedKeys.includes('voiceActions') || !on}
+          describedBy={dictationOffReasonId}
           managedChip={managed}
         />
         <ToggleRow
@@ -192,6 +207,7 @@ export function DictationSection({
           on={dictation.rememberText === true}
           onChange={(v) => void patch({ voiceActions: { ...voice, dictation: { ...dictation, rememberText: v } } })}
           disabled={settings.managedKeys.includes('voiceActions') || !on}
+          describedBy={dictationOffReasonId}
           managedChip={managed}
         />
 
@@ -212,7 +228,9 @@ export function DictationSection({
               value={dictation.insertMode}
               disabled={subDisabled}
               onChange={(e) => change({ insertMode: e.target.value === 'type' ? 'type' : 'auto' })}
-              aria-describedby="dictation-insert-desc"
+              aria-describedby={
+                dictationOffReasonId ? `${dictationOffReasonId} dictation-insert-desc` : 'dictation-insert-desc'
+              }
               className={'w-full ' + ctl}
             >
               <option value="auto">{DICTATION_COPY.insertAuto}</option>
@@ -241,6 +259,7 @@ export function DictationSection({
             <button
               type="button"
               disabled={subDisabled}
+              aria-describedby={dictationOffReasonId}
               onClick={() => setTesting(true)}
               className="no-drag cl-focus rounded-md border border-[var(--cl-border)] px-2.5 py-1.5 text-xs font-medium text-[color:var(--cl-foreground)] disabled:cursor-not-allowed disabled:opacity-50"
             >
@@ -254,7 +273,11 @@ export function DictationSection({
             disabled={subDisabled}
             placeholder={DICTATION_COPY.testPlaceholder}
             onBlur={() => setTesting(false)}
-            aria-describedby="dictation-test-hint dictation-test-live"
+            aria-describedby={
+              dictationOffReasonId
+                ? `${dictationOffReasonId} dictation-test-hint dictation-test-live`
+                : 'dictation-test-hint dictation-test-live'
+            }
             className={'w-full resize-none ' + ctl}
           />
           <span id="dictation-test-hint" className={HINT}>

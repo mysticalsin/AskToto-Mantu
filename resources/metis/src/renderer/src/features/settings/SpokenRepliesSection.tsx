@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { AlertCircle, Lock, Volume2 } from 'lucide-react'
 import type { PublicSettings } from '@shared/ipc'
 import type { SpokenRepliesState, TtsVoice } from '@shared/spoken-replies'
@@ -32,7 +32,10 @@ export const SPOKEN_REPLIES_COPY = {
   speedLabel: 'Speed',
   previewButton: 'Preview voice',
   stopPreviewButton: 'Stop preview',
-  previewFailed: "Couldn't play the preview. Try again."
+  previewStarting: 'Starting preview...',
+  previewStopping: 'Stopping...',
+  previewFailed: "Couldn't play the preview. Try again.",
+  toggleFailed: 'Could not update Read answers aloud. Try again.'
 } as const
 
 /** `1.25` is shown as `1.25x` and `1` as `1x`: no trailing zeros, always the multiplier. */
@@ -115,16 +118,46 @@ export function SpokenRepliesSection({
   const on = spoken.speakReplies
   const voices = useApprovedVoices(!unavailable)
   const [previewFailed, setPreviewFailed] = useState(false)
+  const [pendingOn, setPendingOn] = useState<boolean | null>(null)
+  const [toggleError, setToggleError] = useState<string | null>(null)
+  const [previewPending, setPreviewPending] = useState<'starting' | 'stopping' | null>(null)
+  const previewPendingRef = useRef<'starting' | 'stopping' | null>(null)
+  const mountedRef = useRef(true)
   const previewing = state?.playback === 'preview'
+  const shownOn = pendingOn ?? on
   // A missing or unapproved saved voice uses the first approved installed voice, represented by Automatic.
   const selectedVoice = voices.some((voice) => voice.id === spoken.voiceId) ? (spoken.voiceId ?? '') : ''
   const subDisabled = managed || unavailable
+  const previewLabel =
+    previewPending === 'starting'
+      ? SPOKEN_REPLIES_COPY.previewStarting
+      : previewPending === 'stopping'
+        ? SPOKEN_REPLIES_COPY.previewStopping
+        : previewing
+          ? SPOKEN_REPLIES_COPY.stopPreviewButton
+          : SPOKEN_REPLIES_COPY.previewButton
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    if (pendingOn !== null && spoken.speakReplies === pendingOn) setPendingOn(null)
+  }, [pendingOn, spoken.speakReplies])
 
   const change = (next: Partial<SpokenRepliesSettings>): void => void patch({ spokenReplies: { ...spoken, ...next } })
   const togglePreview = async (): Promise<void> => {
+    if (previewPendingRef.current !== null) return
+    const stopping = previewing
+    const next = stopping ? 'stopping' : 'starting'
+    previewPendingRef.current = next
+    setPreviewPending(next)
+    setPreviewFailed(false)
     try {
-      setPreviewFailed(false)
-      if (previewing) {
+      if (stopping) {
         await window.toto.spokenReplies.stop()
         return
       }
@@ -132,31 +165,55 @@ export function SpokenRepliesSection({
         voiceId: selectedVoice === '' ? null : selectedVoice,
         rate: spoken.rate
       })
-      if (!result.ok) setPreviewFailed(true)
+      if (!result.ok && mountedRef.current) setPreviewFailed(true)
     } catch {
-      setPreviewFailed(true)
+      if (mountedRef.current) setPreviewFailed(true)
+    } finally {
+      previewPendingRef.current = null
+      if (mountedRef.current) setPreviewPending(null)
     }
   }
 
   return (
     <Section title={SPOKEN_REPLIES_COPY.title} desc={SPOKEN_REPLIES_COPY.desc} icon={Volume2}>
-      <ToggleRow
-        label={SPOKEN_REPLIES_COPY.toggleLabel}
-        on={on}
-        onChange={(value) => patch({ spokenReplies: { ...spoken, speakReplies: value } })}
-        disabled={settings.managedKeys.includes('spokenReplies') || managed}
-        managedChip={managed}
-      >
-        {!on && !managed && (
-          <div className={`mt-1 flex flex-wrap items-center gap-2 ${HINT}`}>
-            <span className={managedChipCls}>Preview</span>
-            <span>{SPOKEN_REPLIES_COPY.preview}</span>
-          </div>
-        )}
-      </ToggleRow>
+      <div data-pending={pendingOn !== null ? 'true' : undefined}>
+        <ToggleRow
+          label={SPOKEN_REPLIES_COPY.toggleLabel}
+          on={shownOn}
+          onChange={(value) => {
+            setPendingOn(value)
+            setToggleError(null)
+            const rollback = (): void => {
+              if (!mountedRef.current) return
+              setPendingOn(null)
+              setToggleError(SPOKEN_REPLIES_COPY.toggleFailed)
+            }
+            try {
+              const result = patch({ spokenReplies: { ...spoken, speakReplies: value } })
+              void Promise.resolve(result).catch(rollback)
+            } catch {
+              rollback()
+            }
+          }}
+          disabled={settings.managedKeys.includes('spokenReplies') || managed}
+          managedChip={managed}
+        >
+          {!shownOn && !managed && (
+            <div className={`mt-1 flex flex-wrap items-center gap-2 ${HINT}`}>
+              <span className={managedChipCls}>Preview</span>
+              <span>{SPOKEN_REPLIES_COPY.preview}</span>
+            </div>
+          )}
+          {toggleError ? (
+            <p role="status" aria-live="polite" className={`mt-1 ${HINT}`}>
+              {toggleError}
+            </p>
+          ) : null}
+        </ToggleRow>
+      </div>
       {managed && <Notice icon={<Lock size={12} aria-hidden />}>{SPOKEN_REPLIES_COPY.managed}</Notice>}
       {unavailable && <Notice icon={<AlertCircle size={12} aria-hidden />}>{SPOKEN_REPLIES_COPY.unavailable}</Notice>}
-      {on && !unavailable && state?.muted === 'meeting' && (
+      {shownOn && !unavailable && state?.muted === 'meeting' && (
         <Notice icon={<AlertCircle size={12} aria-hidden />}>{SPOKEN_REPLIES_COPY.meeting}</Notice>
       )}
 
@@ -211,9 +268,10 @@ export function SpokenRepliesSection({
             type="button"
             onClick={() => void togglePreview()}
             disabled={(managed || unavailable) && !previewing}
+            aria-busy={previewPending !== null}
             className={ROW_BUTTON}
           >
-            {previewing ? SPOKEN_REPLIES_COPY.stopPreviewButton : SPOKEN_REPLIES_COPY.previewButton}
+            {previewLabel}
           </button>
           {previewFailed && <span className={HINT}>{SPOKEN_REPLIES_COPY.previewFailed}</span>}
         </div>
