@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   AlertCircle,
   CircleCheck,
@@ -438,17 +438,43 @@ export function GraphSection({
   const [status, setStatus] = useState<GraphStatus | null>(null)
   const [busy, setBusy] = useState(false)
   const [rebuildErr, setRebuildErr] = useState<string | null>(null)
-  const refresh = (): void => void window.toto.graphifyStatus().then(setStatus)
-  useEffect(refresh, [settings.graphifyEnabled])
+  const [statusErr, setStatusErr] = useState(false)
+  // Only the newest read may paint. A slower rejection must not replace a status that already arrived.
+  const refreshGen = useRef(0)
+  const refresh = (): void => {
+    const gen = ++refreshGen.current
+    void window.toto.graphifyStatus().then(
+      (next) => {
+        if (gen !== refreshGen.current) return
+        setStatus(next)
+        setStatusErr(false)
+      },
+      () => {
+        if (gen !== refreshGen.current) return
+        setStatusErr(true)
+      }
+    )
+  }
+  useEffect(() => {
+    refresh()
+    return () => {
+      refreshGen.current += 1
+    }
+  }, [settings.graphifyEnabled])
 
   const rebuild = async (): Promise<void> => {
     setBusy(true)
     setRebuildErr(null)
+    const gen = ++refreshGen.current
     try {
-      setStatus(await window.toto.graphifyRebuild())
+      const next = await window.toto.graphifyRebuild()
+      if (gen !== refreshGen.current) return
+      setStatus(next)
+      setStatusErr(false)
     } catch (e) {
       // e.g. the SSO session expired between opening Settings and clicking Rebuild — without this catch,
       // the rejection propagates past setBusy(false) and the button stays disabled/spinning forever.
+      if (gen !== refreshGen.current) return
       setRebuildErr(e instanceof Error ? e.message : 'Could not rebuild the graph.')
     } finally {
       setBusy(false)
@@ -484,7 +510,24 @@ export function GraphSection({
                 status?.installed ? 'text-[color:var(--cl-primary)]' : 'text-[color:var(--cl-muted-foreground)]'
               }
             />
-            {!status ? (
+            {statusErr ? (
+              <>
+                <span role="alert" className="min-w-0 flex-1 text-[color:var(--color-danger)]">
+                  Could not read the graph status.
+                </span>
+                <button
+                  type="button"
+                  onClick={refresh}
+                  className={
+                    'no-drag cl-focus shrink-0 rounded-[10px] border border-[var(--cl-input)] ' +
+                    'bg-white/[0.04] px-2.5 py-1 text-[12px] text-[color:var(--cl-foreground)] ' +
+                    'hover:bg-white/[0.08]'
+                  }
+                >
+                  Retry
+                </button>
+              </>
+            ) : !status ? (
               <AgentStatus kind="loading" size="inline" caption />
             ) : !status.installed ? (
               <span className="text-[color:var(--cl-muted-foreground)]">
