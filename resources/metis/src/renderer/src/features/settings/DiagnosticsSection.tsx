@@ -1,23 +1,30 @@
 import { useEffect, useState } from 'react'
 import { AlertCircle } from 'lucide-react'
 import type { EvalMetrics } from '@shared/ipc'
-import { AgentStatus } from '../../components/AgentStatus'
+import { Section } from '../../ui/Section'
 
 // Last metrics fetched this session — reusing this on remount lets a tab revisit show the previous
 // numbers instantly instead of flashing "Loading…" again, while the effect below still refreshes it.
 let lastMetrics: EvalMetrics | null = null
 
-/** Usage computed on-device and never sent anywhere. */
-export function DiagnosticsSection(): JSX.Element {
-  return (
-    <div className="flex flex-col gap-4">
-      <UsageMetrics />
-    </div>
-  )
+/** Hide until there are ratings. A failed read is an error block, not a floating sentence. */
+export function ratingsPlacement(
+  metrics: EvalMetrics | null,
+  loadErr: boolean
+): 'hide' | 'error' | 'show' {
+  if (loadErr) return 'error'
+  const ratings = metrics ? metrics.acceptance.up + metrics.acceptance.down : 0
+  if (!metrics || (metrics.answers === 0 && ratings === 0)) return 'hide'
+  return 'show'
+}
+
+/** Usage computed on-device and never sent anywhere. Renders nothing until ratings exist. */
+export function DiagnosticsSection(): JSX.Element | null {
+  return <UsageMetrics />
 }
 
 /** Usage panel from the local audit log. */
-function UsageMetrics(): JSX.Element {
+function UsageMetrics(): JSX.Element | null {
   const [m, setM] = useState<EvalMetrics | null>(lastMetrics)
   // Distinguish a genuine load FAILURE from the still-loading state — previously a failed readMetrics()
   // set m back to null, leaving "Loading…" on screen forever with no way to recover.
@@ -42,32 +49,33 @@ function UsageMetrics(): JSX.Element {
     }
   }, [reloadKey])
 
-  if (loadErr) {
+  const placement = ratingsPlacement(m, loadErr)
+  if (placement === 'error') {
     return (
-      <div className="flex items-center gap-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
-        <span>Couldn’t load usage metrics.</span>
-        <button
-          type="button"
-          onClick={() => setReloadKey((k) => k + 1)}
-          className="no-drag focus-ring rounded-full bg-[var(--cl-card)] px-2.5 py-1 text-[11px] font-semibold text-[color:var(--cl-foreground)] hover:bg-white/10"
-        >
-          Retry
-        </button>
-      </div>
+      <Section title="Ratings">
+        <div className="flex items-center gap-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
+          <span>Couldn’t load usage metrics.</span>
+          <button
+            type="button"
+            onClick={() => setReloadKey((k) => k + 1)}
+            className={[
+              'no-drag focus-ring rounded-full bg-[var(--cl-card)] px-2.5 py-1 text-[11px] font-semibold',
+              'text-[color:var(--cl-foreground)] hover:bg-white/10'
+            ].join(' ')}
+          >
+            Retry
+          </button>
+        </div>
+      </Section>
     )
   }
-  if (!m) {
-    return <AgentStatus kind="searching" size="inline" caption />
-  }
-  if (m.answers === 0 && m.acceptance.up + m.acceptance.down === 0) {
-    return (
-      <div className="text-[12px] text-[color:var(--cl-muted-foreground)]">
-        No data yet. Ask a few questions and rate some answers, then check back.
-      </div>
-    )
-  }
+  if (placement === 'hide' || !m) return null
 
-  return <UsageMetricsView metrics={m} />
+  return (
+    <Section title="Ratings">
+      <UsageMetricsView metrics={m} />
+    </Section>
+  )
 }
 
 /** Tokens, answers, and the provider id, rendered without the responsiveness rows. */

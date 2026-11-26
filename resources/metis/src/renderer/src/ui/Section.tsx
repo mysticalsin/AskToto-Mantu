@@ -6,15 +6,31 @@ import { ChevronDown, type LucideIcon } from 'lucide-react'
 // wins, for the cards that want a more specific glyph than their tab's.
 export const TabIconContext = createContext<LucideIcon | ComponentType<{ size?: number }> | undefined>(undefined)
 
+/** A description stays only for safety, consent, privacy, data-loss, or error copy. */
+export const SECTION_NOTICES = ['safety', 'consent', 'privacy', 'data-loss', 'error'] as const
+export type SectionNotice = (typeof SECTION_NOTICES)[number]
+
+function NoticeLine({ desc, notice }: { desc?: string; notice?: SectionNotice }): JSX.Element | null {
+  if (!desc || !notice || !SECTION_NOTICES.includes(notice)) return null
+  return (
+    <div className="mt-1 text-[12px] text-[color:var(--cl-muted-foreground)]" data-section-notice={notice}>
+      {desc}
+    </div>
+  )
+}
+
 export function Section({
   title,
   desc,
+  notice,
   chip,
   icon,
   children
 }: {
   title: string
   desc?: string
+  /** Show `desc`. Only for safety, consent, privacy, data-loss, or error copy. */
+  notice?: SectionNotice
   /** One short status word beside the title (e.g. "Runs while open"). */
   chip?: string
   icon?: LucideIcon | ComponentType<{ size?: number }>
@@ -39,9 +55,7 @@ export function Section({
               </span>
             )}
           </div>
-          {desc && (
-            <div className="mt-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{desc}</div>
-          )}
+          <NoticeLine desc={desc} notice={notice} />
         </div>
       </div>
       {children}
@@ -55,10 +69,13 @@ export function Section({
 export function ExpandableSection({
   title,
   desc,
+  notice,
   children
 }: {
   title: string
   desc?: string
+  /** Show `desc`. Only for safety, consent, privacy, data-loss, or error copy. */
+  notice?: SectionNotice
   children: ReactNode
 }): JSX.Element {
   const [open, setOpen] = useState(false)
@@ -72,7 +89,7 @@ export function ExpandableSection({
       >
         <div>
           <div className="text-[13px] font-semibold leading-snug text-[color:var(--cl-foreground)]">{title}</div>
-          {desc && <div className="mt-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{desc}</div>}
+          <NoticeLine desc={desc} notice={notice} />
         </div>
         <ChevronDown
           size={14}

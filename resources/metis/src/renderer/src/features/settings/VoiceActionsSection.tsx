@@ -173,7 +173,7 @@ export function VoiceActionsSection({
   const needsMic = on && (micStatus === 'denied' || micStatus === 'unknown')
 
   return (
-    <Section title={VOICE_ACTIONS_COPY.title} desc={VOICE_ACTIONS_COPY.desc} icon={AudioLines}>
+    <Section title={VOICE_ACTIONS_COPY.title} desc={VOICE_ACTIONS_COPY.desc} notice="consent" icon={AudioLines}>
       <ToggleRow
         label={VOICE_ACTIONS_COPY.toggleLabel}
         on={on}

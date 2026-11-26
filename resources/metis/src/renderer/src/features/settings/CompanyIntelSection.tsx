@@ -142,7 +142,7 @@ export function CompanyIntelSection({
   const managed = settings.managedKeys.includes('companyIntelSources')
   const { setSource, isOn } = useSourceToggles({ saved: settings.companyIntelSources })
   return (
-    <Section title={copy.title} desc={copy.help} icon={Newspaper}>
+    <Section title={copy.title} desc={copy.help} notice="privacy" icon={Newspaper}>
       {sources === null && <p className="px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.loading}</p>}
       {!settings.liveCoach && <p className="px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.coachOff}</p>}
       {withCatalogue(sources).map((s) => (

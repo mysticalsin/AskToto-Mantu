@@ -68,7 +68,8 @@ export const TABS: SettingsTab[] = [
       'model',
       'other providers',
       'model provider',
-      'cli integration',
+      'cli integration', // search alias: the card title is now "AI from your CLI"
+      'ai from your cli',
       'fallback',
       'indexing fallback',
       'offline indexing',
@@ -135,6 +136,7 @@ export const TABS: SettingsTab[] = [
       'meetings & follow-up',
       'published wiki',
       'polo pre-sales',
+      'connections',
       'crm',
       'integrations',
       'knowledge graph',
@@ -215,14 +217,16 @@ export const TABS: SettingsTab[] = [
       'license',
       'keyboard shortcuts',
       'hotkeys',
-      'tap control'
+      'tap control',
+      'sign out',
+      'quit'
     ]
   },
   {
     id: 'about',
     label: 'About',
     icon: Info,
-    keywords: ['why métis', 'thanks', 'version', 'credits', 'updates']
+    keywords: ['why métis', 'thanks', 'version', 'credits', 'updates', 'ratings']
   }
 ]
 

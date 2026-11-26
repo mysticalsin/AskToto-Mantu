@@ -281,7 +281,7 @@ describe('MQA-062 — CLI Integration verifies the real session when the panel o
 
 describe('CLI Integration copy — managed install, not npm i -g', () => {
   it('does not advertise npm i -g as the happy path', () => {
-    const block = blockAfter('title="CLI Integration"', 'icon={Link2}')
+    const block = blockAfter('title="AI from your CLI"', 'icon={Link2}')
     expect(block).not.toMatch(/npm i -g/)
     // The install requirement is a chip on the card now; the managed-install behaviour lives in the setup flow.
     expect(block).toMatch(/chip="Local install"/)
@@ -299,7 +299,8 @@ describe('Connect your AI: Settings hosts the one shared card', () => {
     expect(body).toMatch(/<AiConnectCard/)
     expect(body).toMatch(/cliVerifySessions\(\)/)
     expect(body).toMatch(/lastClickedCli/)
-    expect(body).toMatch(/CLI Integration/)
+    expect(body).toMatch(/AI from your CLI/)
+    expect(body).not.toMatch(/title="CLI Integration"/)
   })
 })
 
@@ -612,7 +613,7 @@ describe('Cloudflare tile opens Operator OAuth, not a key-paste card', () => {
 
 describe('M2-0412 fleet model policy — "managed by your organization" banner', () => {
   it('reads modelPolicyCapabilities.askChat (Worker-authoritative, never client-computed) and shows the portal as the source', () => {
-    const block = blockAfter('const askChatPolicy = settings.modelPolicyCapabilities.askChat', '{/* CLI Integration')
+    const block = blockAfter('const askChatPolicy = settings.modelPolicyCapabilities.askChat', '{/* AI from your CLI')
     expect(block).toMatch(/askChatPolicy &&/)
     expect(block).toMatch(/Managed by your organization/)
     expect(block).toMatch(/set on the Operator portal/)

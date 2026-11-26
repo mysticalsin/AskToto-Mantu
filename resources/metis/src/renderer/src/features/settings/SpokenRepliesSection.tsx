@@ -178,7 +178,7 @@ export function SpokenRepliesSection({
   }
 
   return (
-    <Section title={SPOKEN_REPLIES_COPY.title} desc={SPOKEN_REPLIES_COPY.desc} icon={Volume2}>
+    <Section title={SPOKEN_REPLIES_COPY.title} desc={SPOKEN_REPLIES_COPY.desc} notice="privacy" icon={Volume2}>
       <div data-pending={pendingOn !== null ? 'true' : undefined}>
         <ToggleRow
           label={SPOKEN_REPLIES_COPY.toggleLabel}
