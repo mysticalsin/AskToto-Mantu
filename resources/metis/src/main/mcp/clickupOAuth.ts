@@ -1,9 +1,9 @@
 /**
  * clickupOAuth.ts — OAuth 2.1 + PKCE connect flow for ClickUp's MCP server.
  *
- * Structurally mirrors src/main/auth.ts's signIn(): PKCE verifier/challenge, a CSRF state nonce, an
- * ephemeral node:http server bound to 127.0.0.1 on a dynamic port, shell.openExternal to the system
- * browser, a hard 300s timeout, and a single-flight guard against a second concurrent flow. It is NOT
+ * Structurally mirrors src/main/auth.ts's signIn(): PKCE verifier/challenge, a CSRF state nonce, the
+ * shared query loopback on 127.0.0.1 (peer check, constant-time state, body cap), shell.openExternal,
+ * a hard 300s timeout, and a single-flight guard against a second concurrent flow. It is NOT
  * MSAL-based — ClickUp is a plain OAuth 2.1 authorization server (raw fetch() to its token endpoint),
  * so the PKCE/state/loopback mechanics are hand-rolled here with Node's own crypto (RFC 7636) rather
  * than reusing @azure/msal-node's CryptoProvider, which is Microsoft-specific.
@@ -41,10 +41,10 @@
  */
 
 import { shell } from 'electron'
-import { createServer } from 'node:http'
 import { randomBytes, createHash } from 'node:crypto'
 import { getSettings, setSettings } from '../store'
 import { auditLog, mainLog } from '../logger'
+import { listenLoopbackQuery, type QueryLoopbackAnswer, type QueryLoopbackListener } from '../loopback-form-post'
 
 const ISSUER = 'https://mcp.clickup.com'
 const AUTHORIZE_URL = `${ISSUER}/oauth/authorize`
@@ -196,6 +196,8 @@ async function registerClickupClient(redirectUri: string): Promise<string | null
   }
 }
 
+// Query only. ClickUp's metadata lists response_modes_supported: ["query"], not form_post.
+// https://mcp.clickup.com/.well-known/oauth-authorization-server
 function buildAuthorizeUrl(clientId: string, redirectUri: string, challenge: string, state: string): string {
   const u = new URL(AUTHORIZE_URL)
   u.searchParams.set('response_type', 'code')
@@ -244,6 +246,21 @@ export function releaseClickupTokenLock(): void {
   oauthInFlight = false
 }
 
+/** Static callback page. It never includes the code, the state, or the provider error text. */
+function clickupCallbackPage(ok: boolean): string {
+  const detail = ok ? 'ClickUp connected — you can close this window.' : 'ClickUp sign-in failed.'
+  return (
+    '<html><body style="font-family:system-ui;background:#1a0033;color:#fff;display:grid;' +
+    'place-items:center;height:100vh;margin:0"><div style="text-align:center"><h2>Métis</h2><p>' +
+    `${detail}</p></div></body></html>`
+  )
+}
+
+function providerError(answer: Extract<QueryLoopbackAnswer, { kind: 'error' }>): Error {
+  const description = answer.description || 'No authorization code returned.'
+  return new Error(humanizeClickupOAuthError(answer.error, description))
+}
+
 /**
  * Run the full interactive OAuth connect flow and resolve with the granted tokens. Persistence
  * (storing the tokens, marking the connection `connected`, listing tools) is the caller's job — see
@@ -252,69 +269,37 @@ export function releaseClickupTokenLock(): void {
  */
 export async function runClickupOAuth(): Promise<TokenResult> {
   if (!tryAcquireClickupTokenLock()) return { ok: false, error: 'A ClickUp sign-in is already in progress.' }
+  let listener: QueryLoopbackListener | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
   try {
     const { verifier, challenge } = generatePkce()
     const state = randomBytes(16).toString('hex')
-    let clientId = ''
-
-    const captured = await new Promise<{ code: string; redirectUri: string }>((resolve, reject) => {
-      let redirectUri = ''
-      const server = createServer((req, res) => {
-        const url = new URL(req.url || '/', 'http://localhost')
-        const c = url.searchParams.get('code')
-        const errCode = url.searchParams.get('error') || ''
-        const errDesc = url.searchParams.get('error_description') || ''
-        if (!c && !errCode && !errDesc) {
-          res.writeHead(204)
-          res.end()
-          return
-        }
-        if (url.searchParams.get('state') !== state) {
-          auditLog('clickup.oauth.state_mismatch', {})
-          res.writeHead(400, { 'Content-Type': 'text/plain' })
-          res.end('Invalid state.')
-          return
-        }
-        res.writeHead(200, { 'Content-Type': 'text/html' })
-        res.end(
-          `<html><body style="font-family:system-ui;background:#1a0033;color:#fff;display:grid;place-items:center;height:100vh;margin:0"><div style="text-align:center"><h2>Métis</h2><p>${c ? 'ClickUp connected — you can close this window.' : 'ClickUp sign-in failed.'}</p></div></body></html>`
-        )
-        clearTimeout(timer)
-        server.close()
-        if (c) resolve({ code: c, redirectUri })
-        else reject(new Error(humanizeClickupOAuthError(errCode, errDesc || 'No authorization code returned.')))
-      })
-      server.on('error', reject)
-      const timer = setTimeout(() => {
-        server.close()
-        reject(new Error('ClickUp sign-in timed out.'))
-      }, OAUTH_TIMEOUT_MS)
-      server.listen(0, '127.0.0.1', async () => {
-        const addr = server.address()
-        const port = typeof addr === 'object' && addr ? addr.port : 0
-        // Literal 127.0.0.1, not 'localhost' — on Windows 'localhost' can resolve to ::1 first, and the
-        // browser's callback to an address the server never bound stalls or drops the code (see auth.ts).
-        redirectUri = `http://127.0.0.1:${port}/callback`
-        try {
-          const registered = await registerClickupClient(redirectUri)
-          if (!registered) {
-            clearTimeout(timer)
-            server.close()
-            reject(new Error('ClickUp did not accept the automatic sign-in registration request. Try again later.'))
-            return
-          }
-          clientId = registered
-          const authUrl = buildAuthorizeUrl(clientId, redirectUri, challenge, state)
-          await shell.openExternal(authUrl)
-        } catch (e) {
-          clearTimeout(timer)
-          server.close()
-          reject(e instanceof Error ? e : new Error(String(e)))
-        }
-      })
+    const bound = await listenLoopbackQuery({
+      state,
+      callbackPath: '/callback',
+      page: clickupCallbackPage,
+      onStateMismatch() {
+        auditLog('clickup.oauth.state_mismatch', {})
+      }
     })
-
-    const result = await exchangeCodeForTokens(clientId, captured.code, captured.redirectUri, verifier)
+    listener = bound
+    const redirectUri = bound.redirectUri
+    // The 300s budget covers registration, the browser, and the callback, as the old listener did.
+    const capturedPromise = new Promise<QueryLoopbackAnswer>((resolve, reject) => {
+      timer = setTimeout(() => reject(new Error('ClickUp sign-in timed out.')), OAUTH_TIMEOUT_MS)
+      bound.answer.then(resolve, reject)
+    })
+    // A timeout while registration or the browser is still in progress rejects before the await.
+    // The catch marks that rejection handled; the await below still receives it.
+    void capturedPromise.catch(() => undefined)
+    const clientId = await registerClickupClient(redirectUri)
+    if (!clientId) {
+      throw new Error('ClickUp did not accept the automatic sign-in registration request. Try again later.')
+    }
+    await shell.openExternal(buildAuthorizeUrl(clientId, redirectUri, challenge, state))
+    const captured = await capturedPromise
+    if (captured.kind === 'error') throw providerError(captured)
+    const result = await exchangeCodeForTokens(clientId, captured.code, redirectUri, verifier)
     if (!result.ok) {
       auditLog('clickup.oauth.denied', {})
       return result
@@ -324,6 +309,8 @@ export async function runClickupOAuth(): Promise<TokenResult> {
     auditLog('clickup.oauth.failed', { reason: coarseOAuthFailure(e) })
     return { ok: false, error: humanizeClickupOAuthError('', e instanceof Error ? e.message : String(e)) }
   } finally {
+    if (timer) clearTimeout(timer)
+    listener?.close()
     releaseClickupTokenLock()
   }
 }
