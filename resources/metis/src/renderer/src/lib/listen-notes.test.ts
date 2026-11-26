@@ -1,10 +1,18 @@
-import { describe, expect, it } from 'vitest'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it, vi } from 'vitest'
+import { Bar, type BarProps } from '../components/Bar'
+import { Copilot } from '../components/Copilot'
+import { listenFixLabel } from '../components/ListenRightsFix'
+import { isMeetingAudioNote } from './listen-preflight'
+import { noteAfterCapture } from './listen-engine-fallback'
 import {
   ADMISSION_DENIED_MSG,
   CLOUD_LANGUAGE_NEXT_START_MSG,
   LOADING_DROPPED_MSG,
   ON_DEVICE_FALLBACK_NOTE,
   MIC_RECOVERY_FAILED_MSG,
+  missingSideCapture,
   missingSideNote,
   captureStartFailureMessage,
   cloudSpeechStartMessage,
@@ -181,22 +189,169 @@ describe('Q03 fixed notes', () => {
   })
 })
 
-describe('missingSideNote (moved out of Listen unchanged)', () => {
-  it('says nothing when both sides came up, or the source was one side', () => {
+const MEETING_AUDIO_OFF = 'Meeting audio is off. Listening to your microphone only.'
+const MIC_MISSING = 'Microphone unavailable. Listening to system audio only.'
+
+describe('missingSideNote (OA-11)', () => {
+  it('says nothing when both sides came up, the source was one side, or both sides missed', () => {
     expect(missingSideNote('both', true, true, false, false)).toBeNull()
-    expect(missingSideNote('mic', true, false, false, false)).toBeNull()
-    expect(missingSideNote('system', false, true, false, false)).toBeNull()
+    expect(missingSideNote('both', true, true, true, true)).toBeNull()
+    expect(missingSideNote('mic', true, false, true, false)).toBeNull()
+    expect(missingSideNote('mic', false, false, false, true)).toBeNull()
+    expect(missingSideNote('system', false, true, true, true)).toBeNull()
+    expect(missingSideNote('system', true, false, false, false)).toBeNull()
+    expect(missingSideNote('both', false, false, true, false)).toBeNull()
+    expect(missingSideNote('both', false, false, false, true)).toBeNull()
   })
 
-  it('names the missing system audio per platform and permission', () => {
-    expect(missingSideNote('both', true, false, false, true)).toMatch(/default output device/)
-    expect(missingSideNote('both', true, false, true, false)).toMatch(/needs Screen Recording permission/)
-    expect(missingSideNote('both', true, false, false, false)).toMatch(/Grant Screen Recording to hear the other side/)
+  it('Mac, system missing, denied: one short line and no System Settings paragraph', () => {
+    const note = missingSideNote('both', true, false, true, false)
+    expect(note).toBe(MEETING_AUDIO_OFF)
+    expect(note).not.toMatch(/System Settings|Screen Recording|default output device/)
   })
 
-  it('names the missing microphone', () => {
-    expect(missingSideNote('both', false, true, false, false)).toBe(
-      'Microphone unavailable. Listening to system audio only.'
-    )
+  it('Mac, system missing, not denied: the same line', () => {
+    expect(missingSideNote('both', true, false, false, false)).toBe(MEETING_AUDIO_OFF)
+    expect(missingSideNote('both', true, false, true, false)).toBe(missingSideNote('both', true, false, false, false))
+  })
+
+  it('Windows, system missing: no banner, whether or not the grant was denied', () => {
+    expect(missingSideNote('both', true, false, true, true)).toBeNull()
+    expect(missingSideNote('both', true, false, false, true)).toBeNull()
+  })
+
+  it('names the missing microphone on both operating systems', () => {
+    expect(missingSideNote('both', false, true, false, false)).toBe(MIC_MISSING)
+    expect(missingSideNote('both', false, true, true, false)).toBe(MIC_MISSING)
+    expect(missingSideNote('both', false, true, false, true)).toBe(MIC_MISSING)
+    expect(missingSideNote('both', false, true, true, true)).toBe(MIC_MISSING)
+  })
+})
+
+function barProps(overrides: Partial<BarProps> = {}): BarProps {
+  return {
+    value: '',
+    onChange: vi.fn(),
+    onSubmit: vi.fn(),
+    onStop: vi.fn(),
+    busy: false,
+    listening: false,
+    onToggleListen: vi.fn(),
+    paused: false,
+    onTogglePause: vi.fn(),
+    onCapture: vi.fn(),
+    capturing: false,
+    captureAccel: '',
+    onSettings: vi.fn(),
+    onHistory: vi.fn(),
+    onMinimize: vi.fn(),
+    stealth: true,
+    onToggleStealth: vi.fn(),
+    startedAt: 0,
+    panelOpen: false,
+    onTogglePanel: vi.fn(),
+    canTogglePanel: false,
+    focusSignal: 0,
+    mode: 'general',
+    onSetMode: vi.fn(),
+    onSpotlightRef: vi.fn(),
+    ...overrides
+  }
+}
+
+function copilotHtml(error: string | null): string {
+  return renderToStaticMarkup(
+    createElement(Copilot, {
+      lines: [],
+      suggestion: null,
+      mode: 'general',
+      listening: true,
+      loading: false,
+      loadingPct: null,
+      error,
+      showTranscript: false,
+      onEnd: () => undefined
+    })
+  )
+}
+
+/** Same object listen.ts stores: the chip uses `note`, the Copilot error uses `banner`. */
+function degradedFrom(micCaptured: boolean, sysPermDenied: boolean, windows: boolean) {
+  const { note, banner } = missingSideCapture('both', micCaptured, !micCaptured, sysPermDenied, windows)
+  const captureDegraded = note
+    ? { side: micCaptured ? ('them' as const) : ('you' as const), note, permission: micCaptured && sysPermDenied }
+    : null
+  return { note, banner, captureDegraded }
+}
+
+describe('missingSideCapture (Windows keeps the Mic only chip)', () => {
+  it('Windows mic-only still yields captureDegraded and the chip, with no Copilot banner', () => {
+    for (const denied of [true, false]) {
+      const { banner, captureDegraded } = degradedFrom(true, denied, true)
+      expect(banner).toBeNull()
+      expect(captureDegraded).toEqual({ side: 'them', note: MEETING_AUDIO_OFF, permission: denied })
+      expect(captureDegraded?.note).not.toMatch(/System Settings|Screen Recording|default output device/)
+      const chip = renderToStaticMarkup(
+        createElement(Bar, barProps({ listening: true, captureDegraded }))
+      )
+      expect(chip).toContain('Mic only')
+      expect(chip).not.toContain('Heard live')
+      expect(chip).toContain(MEETING_AUDIO_OFF)
+      const copilot = copilotHtml(banner)
+      expect(copilot).not.toContain(MEETING_AUDIO_OFF)
+      expect(copilot).not.toContain('Open Microphone settings')
+      expect(copilot).not.toContain('Turn on Meeting audio')
+      expect(copilot).not.toContain('System Settings')
+      expect(noteAfterCapture('parakeet', null, banner, false)).toBeNull()
+      expect(noteAfterCapture('apple', 'older note', banner, false)).toBeNull()
+      expect(noteAfterCapture('whisper', null, banner, false)).toBeNull()
+      expect(noteAfterCapture('whisper', LOADING_DROPPED_MSG, banner, false)).toBe(LOADING_DROPPED_MSG)
+    }
+  })
+
+  it('Mac mic-only keeps the short banner, so Turn on Meeting audio stays and mic settings do not', () => {
+    for (const denied of [true, false]) {
+      const { banner, note, captureDegraded } = degradedFrom(true, denied, false)
+      expect(banner).toBe(MEETING_AUDIO_OFF)
+      expect(note).toBe(banner)
+      expect(captureDegraded).toEqual({ side: 'them', note: MEETING_AUDIO_OFF, permission: denied })
+      expect(isMeetingAudioNote(banner ?? '')).toBe(true)
+      expect(listenFixLabel({ fix: 'ask', buttonLabel: 'Open System Settings' })).toBe('Turn on Meeting audio')
+      const copilot = copilotHtml(banner)
+      expect(copilot).toContain(MEETING_AUDIO_OFF)
+      expect(copilot).not.toContain('Open Microphone settings')
+      expect(noteAfterCapture('parakeet', null, banner, false)).toBe(MEETING_AUDIO_OFF)
+    }
+  })
+
+  it('a missing microphone still banners on both operating systems and the chip says No mic', () => {
+    for (const windows of [false, true]) {
+      const { banner, note, captureDegraded } = degradedFrom(false, false, windows)
+      expect(banner).toBe(MIC_MISSING)
+      expect(note).toBe(MIC_MISSING)
+      expect(captureDegraded).toEqual({ side: 'you', note: MIC_MISSING, permission: false })
+      expect(isMeetingAudioNote(banner ?? '')).toBe(false)
+      const chip = renderToStaticMarkup(
+        createElement(Bar, barProps({ listening: true, captureDegraded }))
+      )
+      expect(chip).toContain('No mic')
+      expect(chip).not.toContain('Mic only')
+      expect(chip).not.toContain('Heard live')
+      expect(copilotHtml(banner)).toContain('Open Microphone settings')
+    }
+  })
+
+  it('does not invent a chip or a banner when capture is not exactly one missing side', () => {
+    const quiet = [
+      missingSideCapture('both', true, true, false, false),
+      missingSideCapture('both', true, true, true, true),
+      missingSideCapture('mic', true, false, true, true),
+      missingSideCapture('system', false, true, false, false),
+      missingSideCapture('both', false, false, true, true)
+    ]
+    for (const row of quiet) expect(row).toEqual({ banner: null, note: null })
+    const chip = renderToStaticMarkup(createElement(Bar, barProps({ listening: true, captureDegraded: null })))
+    expect(chip).toContain('Heard live')
+    expect(chip).not.toContain('Mic only')
   })
 })

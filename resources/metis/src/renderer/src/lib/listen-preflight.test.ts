@@ -11,6 +11,7 @@ import {
   startUnlessRightsOff,
   type RightsEntry
 } from './listen-preflight'
+import { missingSideNote } from './listen-notes'
 import { runListenToggle, type StartWatchdog } from './listen-toggle'
 
 // The macOS rule is under test; a Windows runner would otherwise always start.
@@ -59,6 +60,37 @@ describe('Listen preflight (the capture-rights source of truth)', () => {
       isMeetingAudioNote('System audio needs Screen Recording permission. Listening to microphone only; grant it')
     ).toBe(true)
     expect(isMeetingAudioNote("Couldn't start the microphone.")).toBe(false)
+  })
+
+  it('the short mic-only sentence keeps Turn on Meeting audio even though it names the microphone', () => {
+    const note = 'Meeting audio is off. Listening to your microphone only.'
+    expect(isMeetingAudioNote(note)).toBe(true)
+    // Copilot shows Open Microphone settings only when this predicate is false and the mic regex hits.
+    expect(/start the microphone|microphone|mic access/i.test(note)).toBe(true)
+    expect(isMeetingAudioNote('Meeting audio is off.')).toBe(false)
+    expect(isMeetingAudioNote(LISTEN_RIGHTS_MSG)).toBe(false)
+    expect(isMeetingAudioNote(`${note} `)).toBe(false)
+    expect(isMeetingAudioNote(note.toUpperCase())).toBe(false)
+    expect(isMeetingAudioNote('')).toBe(false)
+    expect(isMeetingAudioNote('  ')).toBe(false)
+  })
+
+  it('a missing microphone is not a meeting-audio note, even though the line mentions system audio', () => {
+    expect(isMeetingAudioNote('Microphone unavailable. Listening to system audio only.')).toBe(false)
+  })
+
+  it('classifies the note missingSideNote returns, so Turn on Meeting audio matches the banner', () => {
+    const macDenied = missingSideNote('both', true, false, true, false)
+    const macOpen = missingSideNote('both', true, false, false, false)
+    expect(macDenied).toBe('Meeting audio is off. Listening to your microphone only.')
+    expect(macOpen).toBe(macDenied)
+    expect(macDenied).not.toMatch(/System Settings|Screen Recording|default output device/)
+    expect(isMeetingAudioNote(macDenied ?? '')).toBe(true)
+    expect(missingSideNote('both', true, false, true, true)).toBeNull()
+    expect(missingSideNote('both', true, false, false, true)).toBeNull()
+    const mic = missingSideNote('both', false, true, false, true)
+    expect(mic).toBe('Microphone unavailable. Listening to system audio only.')
+    expect(isMeetingAudioNote(mic ?? '')).toBe(false)
   })
 })
 
