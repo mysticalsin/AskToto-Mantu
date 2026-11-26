@@ -7,8 +7,42 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { PassThrough } from 'node:stream'
+import { LOOPBACK_BODY_LIMIT } from '../loopback-form-post'
 
 const openExternal = vi.fn(async (_url: string) => {})
+const loopbackCapture = vi.hoisted(() => ({
+  handlers: [] as Array<(req: unknown, res: unknown) => void>,
+  servers: [] as Array<{ close: () => void; closeAllConnections?: () => void }>,
+  timingSafeEqual: vi.fn<(a: NodeJS.ArrayBufferView, b: NodeJS.ArrayBufferView) => boolean>(),
+  auditLog: vi.fn()
+}))
+
+vi.mock('node:http', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:http')>()
+  return {
+    ...actual,
+    createServer: (...args: unknown[]) => {
+      const handler = args.find((arg) => typeof arg === 'function') as (typeof loopbackCapture.handlers)[number]
+      if (handler) loopbackCapture.handlers.push(handler)
+      const server = (actual.createServer as (...a: unknown[]) => ReturnType<typeof actual.createServer>)(...args)
+      loopbackCapture.servers.push(server)
+      return server
+    }
+  }
+})
+
+vi.mock('node:crypto', async (importOriginal) => {
+  const original = await importOriginal<typeof import('node:crypto')>()
+  loopbackCapture.timingSafeEqual.mockImplementation(original.timingSafeEqual)
+  return { ...original, timingSafeEqual: loopbackCapture.timingSafeEqual }
+})
+
+vi.mock('../logger', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../logger')>()
+  loopbackCapture.auditLog.mockImplementation(original.auditLog as (...args: unknown[]) => void)
+  return { ...original, auditLog: loopbackCapture.auditLog }
+})
 const realFetch = globalThis.fetch.bind(globalThis)
 
 vi.mock('electron', () => ({
@@ -40,10 +74,14 @@ function jsonResponse(body: unknown, ok = true, status = ok ? 200 : 400): Respon
 describe('planeOAuth — OAuth 2.1 + PKCE connect flow', () => {
   let userData: string
   let fetchMock: ReturnType<typeof vi.fn>
+  let active: { flow: Promise<unknown>; redirectUri: string; state: string } | null = null
 
   beforeEach(async () => {
     vi.resetModules()
     openExternal.mockClear()
+    loopbackCapture.handlers.length = 0
+    loopbackCapture.timingSafeEqual.mockClear()
+    loopbackCapture.auditLog.mockClear()
     userData = mkdtempSync(join(tmpdir(), 'asktoto-plane-oauth-test-'))
     const electron = await import('electron')
     ;(electron.app.getPath as ReturnType<typeof vi.fn>).mockImplementation((name: string) =>
@@ -53,7 +91,19 @@ describe('planeOAuth — OAuth 2.1 + PKCE connect flow', () => {
     vi.stubGlobal('fetch', fetchMock)
   })
 
-  afterEach(() => {
+  afterEach(async () => {
+    const current = active
+    active = null
+    if (current) {
+      await hitCallback(current.redirectUri, { code: 'auth-code-release', state: current.state }).catch(() => undefined)
+      await current.flow.catch(() => undefined)
+    }
+    for (const server of loopbackCapture.servers) {
+      server.close()
+      server.closeAllConnections?.()
+    }
+    loopbackCapture.servers.length = 0
+    loopbackCapture.handlers.length = 0
     rmSync(userData, { recursive: true, force: true })
     vi.unstubAllGlobals()
   })
@@ -74,6 +124,46 @@ describe('planeOAuth — OAuth 2.1 + PKCE connect flow', () => {
     const u = new URL(redirectUri)
     for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v)
     return realFetch(u.toString())
+  }
+
+  /** Invoke the live callback handler with a chosen TCP peer. The real socket is always loopback. */
+  async function deliver(remoteAddress: string | undefined, url: string): Promise<number> {
+    const handler = loopbackCapture.handlers.at(-1)
+    expect(handler).toBeTypeOf('function')
+    const req = new PassThrough() as PassThrough & {
+      socket: { remoteAddress?: string }
+      method: string
+      url: string
+    }
+    req.socket = { remoteAddress }
+    req.method = 'GET'
+    req.url = url
+    let status = 0
+    const res = {
+      writeHead(code: number) {
+        status = code
+        return res
+      },
+      end() {
+        return res
+      }
+    }
+    handler!(req, res)
+    req.end()
+    await new Promise((resolve) => setImmediate(resolve))
+    return status
+  }
+
+  function viewText(view: NodeJS.ArrayBufferView): string {
+    return new TextDecoder().decode(view)
+  }
+
+  function stateCompared(left: string, right: string): boolean {
+    return loopbackCapture.timingSafeEqual.mock.calls.some(([a, b]) => {
+      const given = viewText(a)
+      const expected = viewText(b)
+      return given === left && expected === right && given.length === expected.length
+    })
   }
 
   it("registers a fresh confidential client per run whose DCR body is this run's exact ported loopback URI (never a cached portless one)", async () => {
@@ -367,6 +457,107 @@ describe('planeOAuth — OAuth 2.1 + PKCE connect flow', () => {
     const { PLANE_MCP_OAUTH_ENDPOINT, PLANE_MCP_PAT_ENDPOINT } = await import('./planeOAuth')
     expect(PLANE_MCP_OAUTH_ENDPOINT).toBe('https://mcp.plane.so/http/mcp')
     expect(PLANE_MCP_PAT_ENDPOINT).toBe('https://mcp.plane.so/http/api-key/mcp')
+  })
+
+  function installTokenFetch(): { tokenBody: () => string } {
+    let tokenBody = ''
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/register')) return jsonResponse(DCR_RESPONSE)
+      if (String(url).includes('/token')) {
+        tokenBody = String(init?.body || '')
+        return jsonResponse(TOKEN_RESPONSE)
+      }
+      throw new Error(`unexpected fetch: ${url}`)
+    })
+    return { tokenBody: () => tokenBody }
+  }
+
+  it('rejects a callback from a non-loopback peer and still completes for the loopback browser', async () => {
+    const sent = installTokenFetch()
+    const { runPlaneOAuth } = await import('./planeOAuth')
+    const flow = runPlaneOAuth()
+    await vi.waitFor(() => expect(openExternal).toHaveBeenCalledTimes(1))
+    const { redirectUri, state } = capturedAuthorizeParams()
+    active = { flow, redirectUri, state }
+    const attack = `/callback?code=attacker-code&state=${state}`
+    for (const peer of ['198.51.100.8', '::ffff:198.51.100.8', undefined] as const) {
+      expect(await deliver(peer, attack)).toBe(403)
+    }
+    expect(await deliver('127.0.0.1', '/callback')).toBe(204)
+    const good = await hitCallback(redirectUri, { code: 'auth-code-1', state })
+    expect(good.status).toBe(200)
+    expect((await flow).ok).toBe(true)
+    expect(new URLSearchParams(sent.tokenBody()).get('code')).toBe('auth-code-1')
+  })
+
+  it('rejects a same-length wrong state through timingSafeEqual and keeps listening', async () => {
+    installTokenFetch()
+    const { runPlaneOAuth } = await import('./planeOAuth')
+    const flow = runPlaneOAuth()
+    await vi.waitFor(() => expect(openExternal).toHaveBeenCalledTimes(1))
+    const { redirectUri, state } = capturedAuthorizeParams()
+    active = { flow, redirectUri, state }
+    const wrong = `${state.slice(0, -1)}${state.endsWith('a') ? 'b' : 'a'}`
+    expect(wrong).toHaveLength(state.length)
+    loopbackCapture.timingSafeEqual.mockClear()
+    loopbackCapture.auditLog.mockClear()
+    const bad = await hitCallback(redirectUri, { code: 'attacker-code', state: wrong })
+    expect(bad.status).toBe(400)
+    expect(stateCompared(wrong, state)).toBe(true)
+    const mismatch = loopbackCapture.auditLog.mock.calls.filter((call) => call[0] === 'plane.oauth.state_mismatch')
+    expect(mismatch).toEqual([['plane.oauth.state_mismatch', {}]])
+    expect(JSON.stringify(mismatch)).not.toContain(wrong)
+    expect(JSON.stringify(mismatch)).not.toContain('attacker-code')
+    const good = await hitCallback(redirectUri, { code: 'auth-code-1', state })
+    expect(good.status).toBe(200)
+    expect((await flow).ok).toBe(true)
+  })
+
+  it('completes sign-in when the loopback callback carries the right state and code', async () => {
+    const sent = installTokenFetch()
+    const { runPlaneOAuth } = await import('./planeOAuth')
+    const flow = runPlaneOAuth()
+    await vi.waitFor(() => expect(openExternal).toHaveBeenCalledTimes(1))
+    const authUrl = new URL(openExternal.mock.calls[0][0] as string)
+    expect(authUrl.searchParams.get('response_mode')).toBeNull()
+    const { redirectUri, state } = capturedAuthorizeParams()
+    active = { flow, redirectUri, state }
+    loopbackCapture.timingSafeEqual.mockClear()
+    const posted = await realFetch(redirectUri, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: `code=from-body&state=${state}`
+    })
+    expect(posted.status).toBe(204)
+    const good = await hitCallback(redirectUri, { code: 'auth-code-1', state })
+    expect(good.status).toBe(200)
+    expect(stateCompared(state, state)).toBe(true)
+    expect((await flow).ok).toBe(true)
+    expect(new URLSearchParams(sent.tokenBody()).get('code')).toBe('auth-code-1')
+  })
+
+  it('drops an oversized query or body and still accepts a normal callback', async () => {
+    const sent = installTokenFetch()
+    const { runPlaneOAuth } = await import('./planeOAuth')
+    const flow = runPlaneOAuth()
+    await vi.waitFor(() => expect(openExternal).toHaveBeenCalledTimes(1))
+    const { redirectUri, state } = capturedAuthorizeParams()
+    active = { flow, redirectUri, state }
+    const pad = 'b'.repeat(LOOPBACK_BODY_LIMIT)
+    const hugeUrl = `/callback?code=attacker-code&state=${state}&pad=${pad}`
+    expect(hugeUrl.length).toBeGreaterThan(LOOPBACK_BODY_LIMIT)
+    expect(await deliver('127.0.0.1', hugeUrl)).toBe(413)
+    const posted = new URL(redirectUri)
+    posted.searchParams.set('code', 'attacker-code')
+    posted.searchParams.set('state', state)
+    const body = `pad=${pad}`
+    expect(body.length).toBeGreaterThan(LOOPBACK_BODY_LIMIT)
+    const status = await realFetch(posted, { method: 'POST', body }).then((res) => res.status, () => 413)
+    expect(status).toBe(413)
+    const good = await hitCallback(redirectUri, { code: 'auth-code-1', state })
+    expect(good.status).toBe(200)
+    expect((await flow).ok).toBe(true)
+    expect(new URLSearchParams(sent.tokenBody()).get('code')).toBe('auth-code-1')
   })
 })
 
