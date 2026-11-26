@@ -12,20 +12,20 @@ import { CueCard } from './CueCard'
 export function LiveCoachPanel({
   state,
   aiReady,
-  status = true,
   onDone,
   onNotUseful,
-  onAction
+  onAction,
+  actionNotice
 }: {
   variant: 'dock'
-  /** The state lines (no AI, microphone only) show here. The top strip shows them itself and turns this off. */
-  status?: boolean
   /** Main's answer on whether any AI could run the model check. Null or absent means not asked yet. */
   aiReady?: boolean | null
   state: CoachState
   onDone(): void
   onNotUseful(): void
   onAction?(): void
+  /** Set while a suggested action is waiting on confirm, or after that confirm failed. */
+  actionNotice?: 'asking' | 'failed' | null
 }): JSX.Element {
   const cue = visibleCue(state)
   const question = nextQuestion(state)
@@ -42,7 +42,7 @@ export function LiveCoachPanel({
       {!cue && !question && followUps === 0 && !listening && (
         <p className="text-[12px] text-[color:var(--color-ink-2)]">{copy.waiting}</p>
       )}
-      {status && <CoachStatusLines state={state} aiReady={aiReady} />}
+      <CoachStatusLines state={state} aiReady={aiReady} />
       {question && (
         <div className="flex flex-col gap-1">
           <span className="text-[11px] font-medium tracking-wide text-[color:var(--color-ink-2)]">
@@ -59,6 +59,11 @@ export function LiveCoachPanel({
       {modelOff && (
         <p data-live-coach-model-off className="text-[12px] text-[color:var(--color-ink-2)]">
           {copy.modelOff}
+        </p>
+      )}
+      {actionNotice && (
+        <p role="status" data-live-coach-action-notice className="text-[12px] text-[color:var(--color-ink-2)]">
+          {actionNotice === 'failed' ? copy.sources.actionFailed : copy.sources.actionAsked}
         </p>
       )}
     </div>

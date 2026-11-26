@@ -5,6 +5,7 @@ import {
   COACH_EDGE_OFF,
   COACH_FIRST_OPEN_MS,
   COACH_HOVER_GRACE_MS,
+  coachActionNotice,
   coachRevealTrigger,
   coachEdgeRect,
   coachEdgeWantsOpen,
@@ -73,6 +74,16 @@ describe('coach display edge', () => {
   it('the view is plain data that survives the structured clone between windows', () => {
     const v = view()
     expect(structuredClone(v)).toEqual(v)
+  })
+
+  it('keeps only an asking or failed action notice', () => {
+    expect(coachActionNotice('failed')).toBe('failed')
+    expect(coachActionNotice('asking')).toBe('asking')
+    expect(coachActionNotice(null)).toBeNull()
+    expect(coachActionNotice(undefined)).toBeNull()
+    expect(coachActionNotice('nope')).toBeNull()
+    expect(coachActionNotice(1)).toBeNull()
+    expect(coachActionNotice({})).toBeNull()
   })
 
   it('knows only the fixed taps', () => {

@@ -51,6 +51,12 @@ export interface BriefService {
    * answers false whenever the owner, the organisation's switch or the event itself rules the brief out.
    */
   inProgress(meetingKey: string): Promise<boolean>
+  /**
+   * The same pick as `inProgress`, plus that meeting's calendar end. A key that is not the one under way is still
+   * given the end. The live coach times a wrap-up from it only when `inProgress` is true and the recording started
+   * before that end. Restricted or none is null.
+   */
+  inProgressInfo?(meetingKey?: string): Promise<{ inProgress: boolean; plannedEndMs: number | null }>
 }
 
 const latestStart = (meetings: readonly Counterpart[]): Counterpart | null =>
@@ -123,22 +129,32 @@ export function createBriefService(deps: BriefServiceDeps): BriefService {
       if (timer) clearTimeout(timer)
     }
   }
+  async function underWay(): Promise<Counterpart | null> {
+    if (!deps.coachingAllowed() || (deps.scope && deps.scope() === null)) return null
+    try {
+      const nowMs = deps.now()
+      const meetings = await deps.counterpart.underWay(nowMs)
+      // Back to back: the latest meeting that has started is the one under way. One that has not started yet (inside
+      // the early-join window) is only the answer when no earlier meeting is still open.
+      const started = meetings.filter((m) => m.startMs <= nowMs)
+      const pick = started.length > 0 ? latestStart(started) : earliestStart(meetings)
+      return pick !== null && !pick.restricted ? pick : null
+    } catch {
+      return null
+    }
+  }
   return {
     get: (k) => capped(k, true),
     refresh: (k, options) => capped(k, false, options?.cacheOnly === true),
     async inProgress(meetingKey) {
-      if (!deps.coachingAllowed() || (deps.scope && deps.scope() === null)) return false
-      try {
-        const nowMs = deps.now()
-        const meetings = await deps.counterpart.underWay(nowMs)
-        // Back to back: the latest meeting that has started is the one under way. One that has not started yet (inside
-        // the early-join window) is only the answer when no earlier meeting is still open.
-        const started = meetings.filter((m) => m.startMs <= nowMs)
-        const pick = started.length > 0 ? latestStart(started) : earliestStart(meetings)
-        return pick !== null && pick.meetingKey === meetingKey && !pick.restricted
-      } catch {
-        return false
-      }
+      const pick = await underWay()
+      return pick !== null && pick.meetingKey === meetingKey
+    },
+    async inProgressInfo(meetingKey) {
+      const pick = await underWay()
+      if (!pick) return { inProgress: false, plannedEndMs: null }
+      const inProgress = meetingKey === undefined || pick.meetingKey === meetingKey
+      return { inProgress, plannedEndMs: pick.endMs ?? null }
     }
   }
 }

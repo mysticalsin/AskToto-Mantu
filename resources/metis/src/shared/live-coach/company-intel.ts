@@ -15,8 +15,6 @@ export const COMPANY_INTEL_IPC = {
   cues: 'company-intel:cues'
 } as const
 
-/** In a call the page never waits longer than this for intel; a late answer is dropped and the tip is not delayed. */
-export const INTEL_CALL_BUDGET_MS = 1500
 /** Before a call each source has this long. */
 export const INTEL_FETCH_TIMEOUT_MS = 6000
 /** The model call cannot hold a lookup longer than this. Past it, the cited headlines stand. */

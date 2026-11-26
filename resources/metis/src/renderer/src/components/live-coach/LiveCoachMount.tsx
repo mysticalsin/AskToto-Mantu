@@ -7,14 +7,12 @@ import type { CoachBriefApi } from '../../lib/live-coach/use-coach-brief'
 import { CoachBriefCard, CoachBriefView } from './CoachBriefCard'
 import { CoachConsentGate } from './CoachConsentGate'
 import { LiveCoachPanel } from './LiveCoachPanel'
-import { LiveCoachStrip } from './LiveCoachStrip'
 
 export interface LiveCoachMountProps {
   coach: LiveCoachApi
   listening: boolean
   /** Stop was initiated: `listening` stays true while the last audio drains, the coach hides at once. */
   stopping: boolean
-  placement: 'right' | 'top'
   minimized: boolean
   contentProtection: boolean
   /** The "Hide it" button: turns content protection on. */
@@ -77,14 +75,13 @@ function privacyRow(contentProtection: boolean, onHide: () => void): JSX.Element
 }
 
 /**
- * The coach surface in the overlay column: state line with Pause, then the panel (right edge: the one cue card, the
- * next question and the follow-ups line) or the one-line strip (top), then the privacy line. It is part of the overlay window, so it follows content protection.
+ * The coach surface in the overlay column: state line with Pause, then the one cue card, the next question and the
+ * follow-ups line, then the privacy line. It is part of the overlay window, so it follows content protection.
  */
 export function LiveCoachMount({
   coach,
   listening,
   stopping,
-  placement,
   minimized,
   contentProtection,
   onOpenPrivacySettings,
@@ -94,7 +91,7 @@ export function LiveCoachMount({
   if (minimized) return null
   // Before and after a call the brief takes the same place. It is never rendered while a call is live or stopping.
   if (!(listening || coach.harness === true) && !stopping) {
-    if (coach.enabled !== true || placement !== 'right') return null
+    if (coach.enabled !== true) return null
     return brief ? <CoachBriefView brief={brief} /> : <CoachBriefCard />
   }
   if (stopping) return null
@@ -105,27 +102,19 @@ export function LiveCoachMount({
   return (
     <section
       aria-label={LIVE_COACH_COPY.settings.title}
+      data-placement="right"
       className="live-coach-surface no-drag flex w-full flex-col gap-2"
     >
       {statusRow(state.status, coach)}
-      {placement === 'top' ? (
-        <LiveCoachStrip
-          state={state}
-          aiReady={coach.aiReady}
-          onDone={coach.done}
-          onNotUseful={coach.notUseful}
-          {...(coach.confirmAction ? { onAction: coach.confirmAction } : {})}
-        />
-      ) : (
-        <LiveCoachPanel
-          variant="dock"
-          state={state}
-          aiReady={coach.aiReady}
-          onDone={coach.done}
-          onNotUseful={coach.notUseful}
-          {...(coach.confirmAction ? { onAction: coach.confirmAction } : {})}
-        />
-      )}
+      <LiveCoachPanel
+        variant="dock"
+        state={state}
+        aiReady={coach.aiReady}
+        actionNotice={coach.actionNotice}
+        onDone={coach.done}
+        onNotUseful={coach.notUseful}
+        {...(coach.confirmAction ? { onAction: coach.confirmAction } : {})}
+      />
       {privacyRow(contentProtection, onOpenPrivacySettings)}
     </section>
   )

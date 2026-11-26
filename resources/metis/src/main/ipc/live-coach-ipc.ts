@@ -60,7 +60,7 @@ export interface LiveCoachIpcDependencies {
 
 const UNAVAILABLE: CoachAnalyzeResult = { kind: 'unavailable' }
 const BRIEF_UNAVAILABLE: BriefResult = { kind: 'unavailable' }
-const NOT_IN_PROGRESS: BriefInProgressReply = { inProgress: false }
+const NOT_IN_PROGRESS: BriefInProgressReply = { inProgress: false, plannedEndMs: null }
 const UNSET: ConsentReply = { state: 'unset' }
 const NOT_READY: CoachModelReadyReply = { ready: false }
 
@@ -126,7 +126,10 @@ export function registerLiveCoachIpc(deps: LiveCoachIpcDependencies): void {
       owner(event, 'live-coach.brief-in-progress')
       const parsed = BriefInProgressRequestSchema.safeParse(raw)
       if (!deps.requireAuth() || !parsed.success) return NOT_IN_PROGRESS
-      return { inProgress: await deps.brief.inProgress(parsed.data.meetingKey).catch(() => false) }
+      const key = parsed.data.meetingKey
+      const info = deps.brief.inProgressInfo
+      if (info) return info(key).catch(() => NOT_IN_PROGRESS)
+      return { inProgress: await deps.brief.inProgress(key).catch(() => false), plannedEndMs: null }
     }
   )
   deps.ipcMain.handle(LIVE_COACH_IPC.consentSet, async (event: IpcMainInvokeEvent, raw: unknown) => {
