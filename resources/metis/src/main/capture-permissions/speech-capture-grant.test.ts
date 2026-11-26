@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { SpeechCaptureGrantRegistry, type SpeechCaptureContext } from './speech-capture-grant'
 
 function context(overrides: Partial<SpeechCaptureContext> = {}): SpeechCaptureContext {
@@ -76,6 +76,76 @@ describe('SpeechCaptureGrantRegistry', () => {
     registry.setArmed(false)
     expect(registry.hasIssuedLoopbackGrant(owner)).toBe(true)
     expect(latePending && registry.isPendingGrantCurrent(latePending, owner)).toBe(false)
+  })
+
+  it('isArmed reports the arm state until normal stop, invalidation, or a new Listen context clears it', () => {
+    const { registry, owner } = armedRegistry()
+    expect(registry.isArmed()).toBe(true)
+    registry.normalStop(owner)
+    expect(registry.isArmed()).toBe(false)
+    registry.setArmed(true)
+    expect(registry.isArmed()).toBe(true)
+    registry.invalidateAll()
+    expect(registry.isArmed()).toBe(false)
+    registry.setArmed(true)
+    expect(registry.isArmed()).toBe(true)
+    registry.acceptListenContext(context({ listenStartedAt: 2 }))
+    expect(registry.isArmed()).toBe(false)
+  })
+
+  it.each<[string, (registry: SpeechCaptureGrantRegistry, owner: SpeechCaptureContext) => void]>([
+    ['setArmed(false)', (registry) => registry.setArmed(false)],
+    ['normalStop', (registry, owner) => registry.normalStop(owner)],
+    ['invalidateAll', (registry) => registry.invalidateAll()],
+    ['a new Listen context', (registry) => registry.acceptListenContext(context({ listenStartedAt: 2 }))]
+  ])('%s reports the disarm to the change listener once', (_writer, disarm) => {
+    const onArmedChange = vi.fn<(armed: boolean) => void>()
+    const registry = new SpeechCaptureGrantRegistry(onArmedChange)
+    const owner = context()
+    registry.acceptListenContext(owner)
+    registry.setArmed(true)
+    expect(onArmedChange.mock.calls).toEqual([[true]])
+    disarm(registry, owner)
+    expect(registry.isArmed()).toBe(false)
+    expect(onArmedChange.mock.calls).toEqual([[true], [false]])
+    disarm(registry, owner)
+    expect(onArmedChange.mock.calls).toEqual([[true], [false]])
+  })
+
+  it('stays silent when a write leaves the arm bit unchanged', () => {
+    const onArmedChange = vi.fn<(armed: boolean) => void>()
+    const registry = new SpeechCaptureGrantRegistry(onArmedChange)
+    const owner = context()
+    registry.setArmed(false)
+    registry.invalidateAll()
+    registry.acceptListenContext(owner)
+    registry.normalStop(owner)
+    expect(onArmedChange).not.toHaveBeenCalled()
+    registry.acceptListenContext(owner)
+    registry.setArmed(true)
+    registry.setArmed(true)
+    expect(onArmedChange.mock.calls).toEqual([[true]])
+    expect(registry.reconcileListenContext({ ...owner })).toBe(true)
+    expect(onArmedChange.mock.calls).toEqual([[true]])
+  })
+
+  it('reports after the write has settled, and a listener that throws cannot fail the write', () => {
+    const owner = context()
+    const seen: Array<[boolean, boolean, SpeechCaptureContext | null]> = []
+    const registry: SpeechCaptureGrantRegistry = new SpeechCaptureGrantRegistry((armed) => {
+      seen.push([armed, registry.isArmed(), registry.getAcceptedListenContext()])
+      throw new Error('observer failed')
+    })
+    registry.acceptListenContext(owner)
+    expect(() => registry.setArmed(true)).not.toThrow()
+    const pending = registry.beginPendingGrant(owner)
+    expect(pending).not.toBeNull()
+    expect(() => registry.invalidateAll()).not.toThrow()
+    expect(seen).toEqual([
+      [true, true, owner],
+      [false, false, null]
+    ])
+    expect(pending && registry.isPendingGrantCurrent(pending, owner)).toBe(false)
   })
 
   it('normal stop closes new capture admission while preserving only reserved finish owners', () => {

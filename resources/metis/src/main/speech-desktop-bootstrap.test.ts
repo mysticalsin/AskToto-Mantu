@@ -15,7 +15,7 @@ vi.mock('./speech-desktop-runtime', () => ({
   }
 }))
 
-function fixture() {
+function fixture(grants = new SpeechCaptureGrantRegistry()) {
   let settings: Settings = {
     ...DEFAULT_SETTINGS,
     operatorUrl: 'https://operator.test',
@@ -48,7 +48,7 @@ function fixture() {
     readListenContext: () => null,
     isListening: () => false,
     requireAuth: () => true,
-    grants: new SpeechCaptureGrantRegistry(),
+    grants,
     platform: 'darwin',
     enabled: () => true,
     observeSettings: (next) => {
@@ -220,6 +220,27 @@ describe('actual speech bootstrap composition', () => {
       expect(desktop.options?.readState().durableDeviceId).toBeNull()
       expect(desktop.options?.readState().metadataReady).toBe(false)
       expect(desktop.options?.readState().durableDeviceId).not.toBe('synthetic-retired-device')
+    } finally {
+      await f.bootstrap.dispose()
+    }
+  })
+  it('every capture retirement reports the disarm to the grant registry listener once', async () => {
+    const onArmedChange = vi.fn<(armed: boolean) => void>()
+    const grants = new SpeechCaptureGrantRegistry(onArmedChange)
+    const f = fixture(grants)
+    try {
+      await f.bootstrap.prime
+      grants.setArmed(true)
+      f.revokeAuthentication() // expiry or seat revocation: the auth lease listener runs before the session teardown
+      expect(grants.isArmed()).toBe(false)
+      expect(onArmedChange.mock.calls).toEqual([[true], [false]])
+      grants.setArmed(true)
+      f.bootstrap.invalidate('auth-signout') // the sign-out handler retires capture itself
+      f.revokeAuthentication() // then the session clear retires it again
+      expect(onArmedChange.mock.calls).toEqual([[true], [false], [true], [false]])
+      grants.setArmed(true)
+      f.publish({ ...f.settings(), operatorLicenseToken: 'synthetic-credential-change' }) // a speech authority change
+      expect(onArmedChange.mock.calls).toEqual([[true], [false], [true], [false], [true], [false]])
     } finally {
       await f.bootstrap.dispose()
     }

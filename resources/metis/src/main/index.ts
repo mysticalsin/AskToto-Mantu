@@ -142,7 +142,6 @@ import {
   resetProviderHealth,
   unhealthyProviders
 } from './llm/provider-health'
-import { markCliConnected, withParkReason } from './llm/provider-park'
 
 /** Wave 2 — session-scoped last successful failover hop for the one-shot UI chip. Never persisted. */
 let lastFailoverNotice: { from: string; to: string; at: number; reason: string } | null = null
@@ -639,7 +638,7 @@ import {
   listEntities as listBrainEntities
 } from './brain/store'
 import { areBrainContextSourcesCurrent, buildBrainContextWithSources } from './brain/context'
-import { contextWaitCapMs, createBrainContextDispatch, raceContextWait } from './brain/context-dispatch'
+import { createBrainContextDispatch } from './brain/context-dispatch'
 import { createBrainContextOwner } from './brain/context-owner'
 import { followUpMemoryContinues, reconcileMemoryAccess } from './memory-partition/memory-access'
 import {
@@ -669,7 +668,7 @@ import {
 import { classifyQuestionType } from '@shared/question-type'
 import { BoundedSet } from './bounded-set'
 import { installEgressGuard } from './net/egress-guard'
-import { buildCrmIngestEvent, meetingFileHash, operatorRetryEvent, shouldIngestCrm } from './operator-crm'
+import { buildCrmIngestEvent, meetingFileHash, shouldIngestCrm } from './operator-crm'
 import { startOperatorOverlayPoll } from './operator-overlay'
 import { activateOperatorLicenseFromIpc } from './operator-license-service'
 import { enrollmentAfterHeartbeat, enrollmentTick } from './operator-enrollment'
@@ -799,8 +798,7 @@ import { cloudSttRequestBelongsToOwner } from './cloud-stt/session-replacement'
 import { legacyDirectTokenGated, readLegacyCloudflareToken, resolveCloudSttGatewayId } from './cloud-stt/credentials'
 import { resolveEnterpriseLiveProfile } from '../shared/enterprise-live-profile'
 import { cloudSttStartAcknowledgement, resolveCloudSttStartProvider } from '../shared/cloud-stt-start'
-import { scheduleOnboardingExitWakeup } from './infra/scheduler/onboarding-exit-wakeup'
-import { createCompletedOnboardingExitFallback } from './onboarding-exit-fallback'
+import { shouldRecoverCompletedOnboardingExit } from './onboarding-exit-fallback'
 
 import {
   resetLanguageFollow as resetImportLanguageFollow,
@@ -899,7 +897,6 @@ import { credentialLifecycle, disconnectProvider } from './lifecycle/credential-
 import { applySettingsSetGuards } from './settings/settings-set-guards'
 import { redactCredentialSettings } from '@shared/credential-inventory'
 import { abortAllAskStreams, askTiming, boundedAnswerAskId } from './ask-stream-registry'
-import { answerInstantly } from './instant-answer-ask'
 import {
   beginDustDeviceLogin,
   pollDustDeviceLoginOnce,
@@ -973,14 +970,12 @@ import {
   requiresUserBaseUrl,
   resolveModelTier,
   applyInteractiveGuardrail,
-  holdTierClass,
-  pinsDustBaseAgent,
   reasoningEffortFor,
   type ProviderId,
   type ProviderDef
 } from '@shared/providers'
 import { askMetrics, planAsk } from './ask-route'
-import { HedgeRace, HEDGE_DELAY_MS, HEDGE_DELAY_SUGGEST_MS, canHedgePrimary, type HedgeLeg } from './llm/hedge'
+import { HedgeRace, HEDGE_DELAY_MS, HEDGE_DELAY_SUGGEST_MS, type HedgeLeg } from './llm/hedge'
 import { ThinkStripper } from './llm/think-strip'
 import { redactSecrets } from '@shared/redact'
 import { isSafeAccelerator } from '@shared/accelerator'
@@ -1150,8 +1145,7 @@ function privateViewOn(): boolean {
 
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
-let audioArmed = false // loopback capture only granted during an explicit user-initiated Listen
-const speechCaptureGrants = new SpeechCaptureGrantRegistry()
+const speechCaptureGrants = new SpeechCaptureGrantRegistry(onAudioArmedChanged)
 let speechNavigationEpoch = 1
 const commandConfirm = createCommandConfirmRuntime({
   isAuthenticated: requireAuth,
@@ -1292,11 +1286,12 @@ function setListeningActive(on: boolean): void {
 
 function setAudioArmed(on: boolean): void {
   speechCaptureGrants.setArmed(on)
-  if (audioArmed === on) return
-  audioArmed = on
+}
+
+function onAudioArmedChanged(): void {
   speechPackCaptureRevision += 1
-  speechPackDesktop?.refresh()
-  rebuildTrayMenu()
+  queueMicrotask(() => speechPackDesktop?.refresh()) // both read settings; a writer may be inside a settings callback
+  queueMicrotask(() => rebuildTrayMenu())
 }
 
 function presenterState(): PresenterState {
@@ -1308,7 +1303,7 @@ function presenterState(): PresenterState {
 function captureActiveForWindowRestart(): boolean {
   return captureActiveForWindowRestartState({
     listeningActive,
-    audioArmed,
+    audioArmed: speechCaptureGrants.isArmed(),
     legacyListeningActive,
     cloudSttActive: cloudSttIpcOwner !== null
   })
@@ -1566,7 +1561,7 @@ function installInputPowerLifecycleHooks(): boolean {
   return inputSessionLifecycleController.installInputPowerLifecycleHooks(
     (event, callback) => {
       if (event === 'suspend') powerMonitor.on('suspend', callback)
-      else (powerMonitor as NodeJS.EventEmitter).on(event, callback)
+      else powerMonitor.on('lock-screen', callback)
     },
     (ready) => {
       inputPowerLifecycleHooksReady = ready
@@ -2492,7 +2487,7 @@ function publicSettings(): PublicSettings {
     // MQA-004: the honest counterpart to providerReady — which providers actually REJECTED their
     // credentials recently, so the UI can say "your key stopped working" instead of claiming ready.
     unhealthyProviders: unhealthyProviders(),
-    lastFailover: withParkReason(lastFailoverNotice),
+    lastFailover: lastFailoverNotice,
     // Background on-device screen pre-analysis can actually run. Asked of the ENGINE, never recomputed
     // here: the old `s.backgroundScreenContext && localReady` copy missed the macOS OCR engine (Settings
     // said "not running" while it captured every 6s) and could not see a dead foreground watcher at all.
@@ -2563,6 +2558,7 @@ let bootWorkGate: BootWork | null = null
 /** Consumed by the next transparent window created when Act 6 finishes. Never persisted. */
 let postOnboardingDestination: 'answer' | 'settings' = 'answer'
 const ONBOARDING_EXIT_FALLBACK_MS = 5_000
+let completedOnboardingExitFallback: { overlay: BrowserWindow; timer: ReturnType<typeof setTimeout> } | null = null
 
 function leaveExclusiveOsFullscreen(w: BrowserWindow): void {
   try {
@@ -2944,32 +2940,46 @@ function exitExclusiveOnboardingStage(): void {
   applyOverlaySurfaceChrome()
 }
 
+/** Cancel only the fallback owned by this exact onboarding window. */
+function clearCompletedOnboardingExitFallback(overlay?: BrowserWindow): void {
+  const fallback = completedOnboardingExitFallback
+  if (!fallback || (overlay && fallback.overlay !== overlay)) return
+  clearTimeout(fallback.timer)
+  completedOnboardingExitFallback = null
+}
+
 /**
  * `settings:set` replies before the renderer can send onboarding:exit. If that renderer wedges after
  * its durable save, finish the already-authorized opaque-to-transparent handoff from main instead of
  * leaving a completed setup screen frozen forever. Never run this recovery around live audio or STT.
  */
-const { arm: armCompletedOnboardingExitFallback, clear: clearCompletedOnboardingExitFallback } =
-  createCompletedOnboardingExitFallback<BrowserWindow, ReturnType<typeof setTimeout>>({
-    schedule: scheduleOnboardingExitWakeup,
-    cancel: clearTimeout,
-    delayMs: ONBOARDING_EXIT_FALLBACK_MS,
-    readState: (overlay) => ({
-      sameOverlay: win === overlay,
-      overlayDestroyed: overlay.isDestroyed(),
-      onboardingLive: onboardingExclusiveLive(),
-      overlayTransparent: overlayWindowTransparent,
-      listeningActive,
-      audioArmed,
-      cloudSttActive: cloudSttIpcOwner !== null
-    }),
-    recover: () => {
-      postOnboardingDestination = 'answer'
-      mainLog.warn('[onboarding] renderer missed completion handoff; recovering completed setup')
-      auditLog('app.recovery', { kind: 'onboarding-completion-handoff' })
-      exitExclusiveOnboardingStage()
-    }
-  })
+function armCompletedOnboardingExitFallback(overlay: BrowserWindow): void {
+  clearCompletedOnboardingExitFallback()
+  let fallback!: { overlay: BrowserWindow; timer: ReturnType<typeof setTimeout> }
+  const timer = setTimeout(() => {
+    if (completedOnboardingExitFallback !== fallback) return
+    completedOnboardingExitFallback = null
+    if (
+      !shouldRecoverCompletedOnboardingExit({
+        sameOverlay: win === overlay,
+        overlayDestroyed: overlay.isDestroyed(),
+        onboardingLive: onboardingExclusiveLive(),
+        overlayTransparent: overlayWindowTransparent,
+        listeningActive,
+        audioArmed: speechCaptureGrants.isArmed(),
+        cloudSttActive: cloudSttIpcOwner !== null
+      })
+    )
+      return
+    postOnboardingDestination = 'answer'
+    mainLog.warn('[onboarding] renderer missed completion handoff; recovering completed setup')
+    auditLog('app.recovery', { kind: 'onboarding-completion-handoff' })
+    exitExclusiveOnboardingStage()
+  }, ONBOARDING_EXIT_FALLBACK_MS)
+  fallback = { overlay, timer }
+  completedOnboardingExitFallback = fallback
+  timer.unref?.()
+}
 
 function applyOverlayAlwaysOnTop(w: BrowserWindow): void {
   try {
@@ -4722,10 +4732,7 @@ function askVisionForScreenCheck(backend: 'local' | 'api', image: string): Promi
           resolveModelTier(provider, s.providerModels, s.providerModelsThinking, 'base', s.providerModelsDeep) ||
             def.fastModel
         )
-  const model =
-    def.kind === 'cli'
-      ? preManagedModel
-      : holdTierClass(provider, 'base', preManagedModel, resolveManagedModel(s, 'askChat', provider, preManagedModel))
+  const model = def.kind === 'cli' ? preManagedModel : resolveManagedModel(s, 'askChat', provider, preManagedModel)
   return collectVisionStream((handlers) =>
     createStream({
       providerId: provider,
@@ -5167,8 +5174,9 @@ const trackTimer = <T extends ReturnType<typeof setInterval> | ReturnType<typeof
 }
 
 /**
- * Native notification scheduler: a system notification ~1 minute before each calendar event. Polls every 30 s;
- * calendar/meeting-alert.ts owns the cache, edge trigger, dedupe and back-off, all bound to the auth generation.
+ * Native notification scheduler: fires a system notification ~1 minute before each calendar event.
+ * Polls every 30 s; calendar/meeting-alert.ts owns the cache, edge trigger, dedupe and the 5-minute
+ * back-off after an unavailable calendar. Gated on the meetingNotifications setting.
  */
 function startMeetingNotifier(): void {
   if (notifTimer) return
@@ -5176,7 +5184,6 @@ function startMeetingNotifier(): void {
     now: Date.now,
     enabled: () => !!getSettings().meetingNotifications && Notification.isSupported(),
     requireAuth,
-    authGeneration: authSessionGeneration,
     denyIfLimited: () => denyIfLimited('graph-calendar'),
     timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
     fetchToday: calendarToday,
@@ -6389,7 +6396,12 @@ function registerIpc(): void {
     // Zero-token session probe. A billed testCli turn would treat Claude's weekly cap as "not
     // connected" and auto-send a prompt — Connect must never do that. Weekly-limit is ok: true.
     const r = await connectCliSession(p)
-    if (r.ok) markCliConnected(p)
+    if (r.ok) {
+      const s = getSettings()
+      const next: Partial<typeof s> = { cliConnected: { ...s.cliConnected, [p]: true } }
+      if (isCliProviderId(p)) next.lastClickedCli = p
+      setSettings(next)
+    }
     return r
   })
   // MQA-062: the Settings AI tab calls this on open, the way Settings already live-checks Dust. Gated
@@ -6528,17 +6540,24 @@ function registerIpc(): void {
         attempt: 1
       })
       const batch = await pushQueue.processIds([id], retryOutboundAction)
-      const done = operatorRetryEvent({
-        id,
-        title,
-        connector: action.kind,
-        meetingFile: action.meetingFile,
-        action: action.action,
-        latencyMs: Date.now() - started,
-        busy: batch.busy,
-        one: batch.results[0]
-      })
-      if (done) await recordOperatorCrmSend(settings, done)
+      const one = batch.results[0]
+      if (!one || one.skippedConfidential) continue
+      await recordOperatorCrmSend(
+        settings,
+        buildCrmIngestEvent({
+          id,
+          ok: one.ok,
+          deadLetter: one.deadLetter,
+          title,
+          connector: action.kind,
+          meetingFile: action.meetingFile,
+          action: action.action,
+          attempt: one.attempts || 1,
+          latencyMs: Date.now() - started,
+          result: one.result,
+          error: one.error
+        })
+      )
     }
   }
 
@@ -6719,22 +6738,23 @@ function registerIpc(): void {
     const started = Date.now()
     // G64: classified, confirmed on the owner's card and ActionGuard-approved before anything leaves. The ClickUp /
     // Plane 401 refresh-and-retry lives inside the transport and reuses that one approval.
-    const meetingBase = meetingFile ? meetingFile.split(/[/\\]/).pop() || meetingFile : undefined
-    const crmId = outboundActionId({ kind: conn.kind, toolName, meetingFile: meetingBase, payload: args })
-    // The queue's per-action sending mark: the retry tick cannot send this action while the live attempt does.
-    let r: McpPushResult | null = await pushQueue.withSend(crmId, () =>
-      mcpCallRuntime().write({
-        target: mcpTargetFor(conn),
-        toolName,
-        args,
-        ownerWebContentsId: e.sender.id,
-        transport: createMcpPushTransport(conn)
-      })
-    )
-    if (!r) return { ok: false, error: 'This push is already being sent.' }
+    let r: McpPushResult = await mcpCallRuntime().write({
+      target: mcpTargetFor(conn),
+      toolName,
+      args,
+      ownerWebContentsId: e.sender.id,
+      transport: createMcpPushTransport(conn)
+    })
     auditLog('mcp.push', { connectionId, tool: toolName, ok: r.ok })
     const crmTitle = typeof args.title === 'string' ? args.title : undefined
+    const meetingBase = meetingFile ? meetingFile.split(/[/\\]/).pop() || meetingFile : undefined
     const actionKind = inferPushActionKind(toolName)
+    const crmId = outboundActionId({
+      kind: conn.kind,
+      toolName,
+      meetingFile: meetingBase,
+      payload: args
+    })
     if (shouldIngestCrm(false)) {
       void recordOperatorCrmSend(
         getSettings(),
@@ -7250,10 +7270,10 @@ function registerIpc(): void {
     logProvisioningFailure: (error) => mainLog.warn('[localModels:ensure] provisioning failed:', error),
     auditAsrTransfer: () => auditLog('asr.model.fetch_requested', { bytes: asrModelBytes() })
   })
-  ipcMain.handle(IPC.asrModelRemove, async (e) => {
+  ipcMain.handle(IPC.asrModelRemove, (e) => {
     assertMainWindow(e)
     if (!requireAuth()) return { ok: false }
-    await removeHighTierAsrModel()
+    removeHighTierAsrModel()
     auditLog('asr.model.removed', {})
     return { ok: true }
   })
@@ -7406,8 +7426,10 @@ function registerIpc(): void {
         }
       }
       // Fresh-question boundary (see the state block above): a plain interactive ask outside a live meeting
-      // starts clean unless the user opted into follow-up memory (expires after ASK_MEMORY_IDLE_MS idle).
-      // Pinned/cascaded requests and mid-meeting asks keep their continuity; other modes carried no chat history.
+      // starts clean unless the user opted into follow-up memory — and even then the memory expires after
+      // ASK_MEMORY_IDLE_MS of inactivity. Pinned/cascaded requests (agentOverride / providerOverride —
+      // Spotlight Ref, follow-up drafting, recap cascades) and mid-meeting asks keep their deliberate
+      // continuity; recap/suggest/summary modes never carried ad-hoc chat history to begin with.
       if (
         (req.mode === 'answer' || req.mode === 'vision') &&
         !req.agentOverride &&
@@ -7433,7 +7455,6 @@ function registerIpc(): void {
       // G14: a live-meeting ask takes its turn on the meeting's SessionQueue; `turn.send` drops stale output.
       const turn = await askTurns.begin({ id: req.id, mode: req.mode, handle: contextGate.handle(), ask: req })
       if (!turn) return
-      if (answerInstantly(req, turn, s)) return
       // screenContext is a MAIN-ONLY field (like brainContext): never trust a value the renderer sent. Clear
       // it unconditionally after parse, then set it below strictly from main's own on-device screen cache.
       req.screenContext = undefined
@@ -7451,27 +7472,27 @@ function registerIpc(): void {
           (err) => mainLog.warn('[local] early ensure failed', err instanceof Error ? err.message : String(err))
         )
       }
-      // Receipt Mode: ground a typed answer in the user's own past meetings. Match the brain against the question
-      // (which already carries the live transcript tail) and inject the relevant, meeting-cited slice per-turn.
-      // Answer mode only, never the latency-critical suggest line or the vision turn. Best-effort: a CLI answer
-      // waits at most contextWaitCapMs. Excludes fact-check: personas.ts strips GROUNDING_RAIL for it (VERDICT-only).
+      // Receipt Mode: ground a typed answer in the user's own past meetings. Match the brain against the
+      // question (which already carries the live transcript tail via the renderer's withContext) and inject
+      // the relevant, meeting-cited slice per-turn. Answer mode only — never the latency-critical spoken
+      // suggest line or the screen-only vision turn. Best-effort: a brain read must never block an answer.
+      // Excludes fact-check (mode:'answer', kind:'factcheck'): personas.ts strips GROUNDING_RAIL for it
+      // (its contract is a VERDICT-only response), so injecting brainContext here would add citable
+      // material with no citation/anti-fabrication guardrail attached — gate identically to the rail.
       if (req.mode === 'answer' && req.kind !== 'factcheck') {
-        let held: BrainContextOwner | undefined
+        let owner: BrainContextOwner | undefined
         // The brain proofs are async; a cancel arriving meanwhile must still stop this ask before dispatch.
         const hold = brain.hold()
         try {
-          const owner = (held = currentBrainContextOwner(s))
-          const cli = !req.providerOverride && pickWorkingCliPrimary({ ...s, allowed: getAllowedProviders() })
-          const proofs = (async () => {
-            const hit = await buildBrainContextWithSources(s, `${req.prompt}\n${req.transcript ?? ''}`)
-            return !hit.matched || (await areBrainContextSourcesCurrent(s, hit.sourceReferences))
+          owner = currentBrainContextOwner(s)
+          const hit = await buildBrainContextWithSources(s, `${req.prompt}\n${req.transcript ?? ''}`)
+          brain.set(
+            !hit.matched || (await areBrainContextSourcesCurrent(s, hit.sourceReferences))
               ? createBrainContextEnvelope(owner, hit)
               : unavailableBrainContextEnvelope(owner)
-          })()
-          const wait = contextWaitCapMs(cli ? 'cli' : '', req.mode) // also when local outranks the CLI: see its doc
-          brain.set((await raceContextWait(proofs, wait)) ?? unavailableBrainContextEnvelope(owner))
+          )
         } catch (err) {
-          if (held) brain.set(unavailableBrainContextEnvelope(held))
+          if (owner) brain.set(unavailableBrainContextEnvelope(owner))
           console.warn('[brain] context assembly failed', err)
         }
         if (hold.release()) return
@@ -7484,11 +7505,10 @@ function registerIpc(): void {
       })
       // G46: explicit snapshot and granted documents join the prompt as data; the turn's manifest is recorded (no capture).
       const sent = req.image ? screenObservation.checkSend(req.image) : null
-      const prepared = contextGrants?.runtime.prepareTurn(req, manifest.entries(), {
+      await contextGrants?.runtime.prepareTurn(req, manifest.entries(), {
         redact: s.redactSensitive ? redactSecrets : undefined,
         imageSourceId: sent?.ok ? sent.identity?.sourceId : undefined
       })
-      if (await brain.held(prepared)) return // a cancel or sign-out during the preparation still stops this ask
       // M2-0412: the fleet model policy narrows the org allowlist for ask/chat; CLI providers and 'local'
       // are governed by their own connect/routing toggles and never narrowed.
       const allowed = narrowAllowedForCapability(s, getAllowedProviders(), 'askChat', [...CLI_PROVIDER_IDS, 'local'])
@@ -7497,6 +7517,7 @@ function registerIpc(): void {
       const orgAllowed = getAllowedProviders()
       const route = planAsk({ req, settings: s, allowed, orgAllowed, policy: getActiveModelPolicy(s) })
       if (route.unavailable) return askTurns.fail(req.id, route.unavailable)
+
       // Screen-vision capability. Static per provider, EXCEPT Dust: its ability to read a screenshot depends
       // on the selected agent's underlying model (it uploads the shot as a content fragment), so consult the
       // per-agent capability instead of the static flag. Everything else uses PROVIDERS[p].vision.
@@ -7711,8 +7732,7 @@ function registerIpc(): void {
         // Retries, failovers and hedged legs may start after an account/profile/context boundary changed.
         // Revalidate at every provider dispatch and fail closed by omitting anything no longer current. The
         // file proofs are async, so the attempt re-enters itself (`refreshed`) once they settle.
-        const again = (): void => attempt(provider, attempted, retryCount, race, true)
-        if (!refreshed) return brain.dispatch(race?.gate, again, contextWaitCapMs(PROVIDERS[provider].kind, req.mode))
+        if (!refreshed) return brain.dispatch(race?.gate, () => attempt(provider, attempted, retryCount, race, true))
         const def = PROVIDERS[provider]
         if (allowed && !allowed.includes(provider)) {
           auditLog('provider.blocked', { provider })
@@ -7766,17 +7786,25 @@ function registerIpc(): void {
           model = portalFundedCloudflareModel(tier)
         }
         if (viaOperator && req.image) model = operatorVisionModel(provider, model) ?? model
-        // Guardrail (per Tony): base is the fastest model, think and deep one tier up, never Opus here. The fleet
-        // policy picks the model but the tier class holds (holdTierClass); Operator-funded asks keep the policy pick.
+        // Guardrail (per Tony): CLI is Sonnet-only, Anthropic base/think are pinned to Haiku/Sonnet — both
+        // regardless of what routeTier or a user's providerModels override picked. Opus stays reachable only
+        // through the Graph pipeline (brain/ingest.ts, graphify.ts), which never calls this function.
         model = applyInteractiveGuardrail(provider, tier, model)
+        // M2-0412: once the guardrail's own hard pins are applied, let the fleet policy pin the final
+        // model for a provider it governs (cloud API providers only — CLI kind and 'local' pass through
+        // unchanged, see narrowAllowedForCapability above for why).
         if (def.kind !== 'cli' && provider !== 'local') {
-          model = holdTierClass(provider, tier, model, resolveManagedModel(s, 'askChat', provider, model), viaOperator)
+          model = resolveManagedModel(s, 'askChat', provider, model)
         }
         // Dust interactive speed pin: think/deep Dust AGENTS run server-side orchestration before their
         // first token (measured 6.6-28.3s TTFT vs ~2.6s for the base agent) — unusable mid-conversation.
-        // Suggest/vision and base-tier chat use the base agent; think/deep chat, recaps, summaries, background
+        // Interactive asks (chat/vision/suggest) always use the base agent; recaps, summaries, background
         // jobs, and explicit agentOverride (Spotlight Ref) keep the think/deep agents where depth > speed.
-        if (provider === 'dust' && pinsDustBaseAgent({ mode: req.mode, tier, agentOverride: req.agentOverride })) {
+        if (
+          provider === 'dust' &&
+          !req.agentOverride &&
+          (req.mode === 'answer' || req.mode === 'vision' || req.mode === 'suggest')
+        ) {
           model = (s.providerModels['dust'] || '').trim() || model
         }
         // Where this attempt will actually send the request: the user's endpoint for the providers that
@@ -8315,18 +8343,19 @@ function registerIpc(): void {
         // in-scope local suggest. Without a race, the local leg's own terminals run un-suppressed, so the
         // "Nothing was sent to a cloud provider" message is actually delivered rather than markDead-swallowed.
         primary !== 'local' &&
-        canHedgePrimary(primary) &&
         route.tier === 'base' &&
         (req.mode === 'answer' || req.mode === 'vision' || req.mode === 'suggest') &&
         allowCrossProviderFailover(req)
       if (hedgeEligible) {
         const race = new HedgeRace()
-        // TRUE RACE (Tony's call): ANY cloud provider (never a CLI one, see canHedgePrimary) and the on-device
-        // model start TOGETHER and the fastest answer wins. HEDGE_DELAY_MS exists to stop a merely-slow PAID
-        // primary being billed twice for one ask, but an on-device backup has no per-request cost or quota, so
-        // that head start would be pure latency whenever the cloud is the slower of the two. Quality is kept
-        // because HedgeRace declares the winner on FIRST TOKEN, not on start order: a healthy cloud provider
-        // that answers faster still wins; local only takes the ask when it genuinely gets there first.
+        // TRUE RACE (Tony's call): ANY cloud/CLI provider — Cloudflare or otherwise — and the on-device
+        // model start TOGETHER and
+        // the fastest answer wins. HEDGE_DELAY_MS exists to stop a merely-slow PAID primary being billed
+        // twice for one ask, but an on-device backup has no per-request cost and no quota, so that head
+        // start would be pure latency whenever the cloud turns out to be the slower of the two. Quality is
+        // preserved because HedgeRace declares the winner on FIRST TOKEN, not on start order — a healthy
+        // cloud provider that answers faster still wins and still serves its answer; local only takes the
+        // ask when it genuinely gets there first, which is the cloud-is-slow / cloud-is-down case.
         // This early pick decides the DELAY only: startHedgeLeg re-picks the provider at fire time against
         // the live primaryChain, so a primary that fails over in the meantime is still excluded correctly.
         const hedgeDelayMs =
@@ -9266,7 +9295,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         registerListenDisplayMedia({
           session: session.defaultSession,
           getWindow: () => win,
-          isAudioArmed: () => audioArmed,
+          isAudioArmed: () => speechCaptureGrants.isArmed(),
           acquireScreenSource: screenPerm.acquireListenScreenSource,
           denyDisplayMedia: screenPerm.DENY_DISPLAY_MEDIA,
           warn: (message) => mainLog.warn(message),
