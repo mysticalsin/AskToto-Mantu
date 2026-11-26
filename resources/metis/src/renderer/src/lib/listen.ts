@@ -109,7 +109,7 @@ import {
   THEM_SILENT_MSG,
   captureStartFailureMessage,
   looksLikeNetworkError,
-  missingSideNote,
+  missingSideCapture,
   noteAfterDecodedWindow,
   revokedCaptureMessage
 } from './listen-notes'
@@ -2029,10 +2029,8 @@ export function useListen(
           return
         }
 
-        // At least one side is live → we ARE listening. Surface a soft note if the other side is missing.
-        const note = missingSideNote(source, micCaptured, sysCaptured, isSysPermDenied, isWindows)
-        // Keep the missing-side diagnosis in compact chrome, independently of the Copilot error banner.
-        // note is non-null only for both-source capture with exactly one side up; micCaptured identifies that side.
+        // One side is live. Windows keeps the Mic only chip and sends no Copilot banner.
+        const { note, banner } = missingSideCapture(source, micCaptured, sysCaptured, isSysPermDenied, isWindows)
         const captureDegraded: CaptureDegraded | null = note
           ? { side: micCaptured ? 'them' : 'you', note, permission: micCaptured && isSysPermDenied }
           : null
@@ -2045,7 +2043,7 @@ export function useListen(
           captureDegraded,
           listening: true,
           capturing: capturedTracks.length > 0,
-          error: noteAfterCapture(engineRef.current, s.error, note, !!cloudConsent?.onDeviceFallback),
+          error: noteAfterCapture(engineRef.current, s.error, banner, !!cloudConsent?.onDeviceFallback),
           loading: !readyRef.current && (engineRef.current !== 'whisper' || s.error === null || s.loading)
         }))
 
