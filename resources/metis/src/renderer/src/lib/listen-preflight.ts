@@ -8,6 +8,7 @@
  */
 import type { PlatformPermissions } from '@shared/screen-permission'
 import { isWindows } from './keys'
+import { MEETING_AUDIO_OFF_NOTE, MIC_UNAVAILABLE_NOTE } from './listen-notes'
 
 /** The one message the start toast shows; the toast recognises it by this exact text. */
 export const LISTEN_RIGHTS_MSG = 'Meeting audio is off. Turn it on to hear the other side of the call.'
@@ -86,6 +87,9 @@ export function runPendingStart(
 
 /** True for the Listen notes that mean meeting audio is the problem (not the microphone). */
 export function isMeetingAudioNote(message: string): boolean {
+  // The mic-missing line names "system audio", but the problem is the microphone.
+  if (message === MIC_UNAVAILABLE_NOTE) return false
+  if (message === MEETING_AUDIO_OFF_NOTE) return true
   return /system audio|screen recording|screen[- ]capture permission/i.test(message)
 }
 
