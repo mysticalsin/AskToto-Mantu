@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { AlertCircle, AudioLines, Info, Lock } from 'lucide-react'
 import type { PublicSettings } from '@shared/ipc'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
@@ -7,6 +7,7 @@ import {
   VOICE_WAKE_WORD_GATE_PASSED,
   type VoiceActionsSettings
 } from '@shared/voice-actions-settings'
+import { ConversationReasonSchema, conversationReasonCopy } from '@shared/conversation/conversation-session'
 import { latchDictationNote } from '@shared/voice/chord-recorder'
 import type { VoiceStateSnapshot } from '@shared/voice/voice-turn'
 import { usePermissions } from '../../state'
@@ -22,9 +23,11 @@ const HINT = 'text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]'
 /** What the person is told, in one place so Opus reviews the words together. */
 export const VOICE_ACTIONS_COPY = {
   title: 'Voice actions',
-  desc: 'Hold the shortcut and say what you want. Métis answers questions and can open apps, search the web and create notes. It asks before it creates or changes anything.',
+  desc:
+    'Hold the shortcut and say what you want. Métis answers questions and can open apps, ' +
+    'search the web and create notes. It asks before it creates or changes anything.',
   toggleLabel: 'Use voice actions',
-  toggleDesc: 'Starts or stops listening for the shortcut. The change applies right away.',
+  toggleFailed: 'Could not update Use voice actions. Try again.',
   preview: 'Off until you turn it on.',
   managed: "Your organization sets this. You can't change it here.",
   cloudOnly: 'Your organization requires cloud speech. Voice actions use on-device speech.',
@@ -37,12 +40,13 @@ export const VOICE_ACTIONS_COPY = {
   wakeDescMac:
     'Keeps the microphone on to hear “Hey Métis”. Speech is processed on this Mac and never saved. Uses more battery.',
   wakeDescWin:
-    'Keeps the microphone on to hear “Hey Métis”. Speech is processed on this computer and never saved. Uses more battery.',
+    'Keeps the microphone on to hear “Hey Métis”. Speech is processed on this computer and never saved. ' +
+    'Uses more battery.',
   micWhy: 'Voice actions listen only while you hold the shortcut. Métis needs your microphone to hear you.',
   conversationLabel: 'Enable continuous conversation',
   conversationDesc: 'Opt in to an ongoing voice conversation. Métis listens in short turns until you stop it.',
   conversationStart: 'Start conversation',
-  conversationStartHint: 'Starting here opens the conversation. Microphone access is handled when capture begins.',
+  startFailed: 'Could not start the conversation. Try again.',
   conversationNeedsVoice: 'Turn on Voice actions above to use spoken conversations.',
   conversationNeedsToggle: 'Turn on continuous conversation above to start a spoken conversation.'
 } as const
@@ -100,6 +104,12 @@ export function VoiceActionsSection({
   const voice: VoiceActionsSettings = settings.voiceActions ?? DEFAULT_VOICE_ACTIONS_SETTINGS
   const snapshot = useVoiceSnapshot()
   const { permissions } = usePermissions()
+  const [pendingEnabled, setPendingEnabled] = useState<boolean | null>(null)
+  const [toggleError, setToggleError] = useState<string | null>(null)
+  const [startError, setStartError] = useState<string | null>(null)
+  const mountedRef = useRef(true)
+  const writeGen = useRef(0)
+  const startBusy = useRef(false)
   const platform = windows ? 'win32' : 'darwin'
   const chordKey = windows ? 'win' : 'mac'
   const chord = voice.holdChord[chordKey]
@@ -109,7 +119,37 @@ export function VoiceActionsSection({
 
   // `null` follows the build default (on in QA builds, off as a Preview in release builds); a boolean is a choice.
   const chosen = typeof voice.enabled === 'boolean'
-  const on = !cloudOnly && (chosen ? voice.enabled === true : snapshot?.enabled === true)
+  const savedOn = !cloudOnly && (chosen ? voice.enabled === true : snapshot?.enabled === true)
+  const on = cloudOnly ? false : (pendingEnabled ?? savedOn)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    if (pendingEnabled !== null && voice.enabled === pendingEnabled) setPendingEnabled(null)
+  }, [pendingEnabled, voice.enabled])
+
+  const startConversation = (): void => {
+    if (startBusy.current) return
+    startBusy.current = true
+    setStartError(null)
+    void (async () => {
+      try {
+        const result = await window.toto.conversation.start()
+        if (!mountedRef.current || result.ok !== false) return
+        const parsed = ConversationReasonSchema.safeParse(result.reason)
+        setStartError(parsed.success ? conversationReasonCopy(parsed.data) : VOICE_ACTIONS_COPY.startFailed)
+      } catch {
+        if (mountedRef.current) setStartError(VOICE_ACTIONS_COPY.startFailed)
+      } finally {
+        startBusy.current = false
+      }
+    })()
+  }
   const canStartConversation = on && conversationEnabled && !managed && !cloudOnly
   let conversationReason: string | null = null
   if (!on && !managed && !cloudOnly) conversationReason = VOICE_ACTIONS_COPY.conversationNeedsVoice
@@ -136,12 +176,31 @@ export function VoiceActionsSection({
     <Section title={VOICE_ACTIONS_COPY.title} desc={VOICE_ACTIONS_COPY.desc} icon={AudioLines}>
       <ToggleRow
         label={VOICE_ACTIONS_COPY.toggleLabel}
-        desc={VOICE_ACTIONS_COPY.toggleDesc}
         on={on}
-        onChange={(v) => void patch({ voiceActions: { ...voice, enabled: v } })}
+        onChange={(value) => {
+          const gen = ++writeGen.current
+          setPendingEnabled(value)
+          setToggleError(null)
+          const rollback = (): void => {
+            if (!mountedRef.current || writeGen.current !== gen) return
+            setPendingEnabled(null)
+            setToggleError(VOICE_ACTIONS_COPY.toggleFailed)
+          }
+          try {
+            const result = patch({ voiceActions: { ...voice, enabled: value } })
+            void Promise.resolve(result).catch(rollback)
+          } catch {
+            rollback()
+          }
+        }}
         disabled={settings.managedKeys.includes('voiceActions') || cloudOnly}
         managedChip={managed}
       >
+        {toggleError ? (
+          <p role="status" aria-live="polite" className={`mt-1 ${HINT}`}>
+            {toggleError}
+          </p>
+        ) : null}
         {preview && (
           <div className={`mt-1 flex flex-wrap items-center gap-2 ${HINT}`}>
             <span className={managedChipCls}>Preview</span>
@@ -176,12 +235,19 @@ export function VoiceActionsSection({
           data-metis-conversation-start
           disabled={!canStartConversation}
           aria-describedby={conversationReasonId}
-          onClick={() => void window.toto.conversation.start().catch(() => null)}
-          className="no-drag cl-focus w-fit rounded-md border border-[var(--cl-border)] px-2.5 py-1.5 text-xs font-medium text-[color:var(--cl-foreground)] disabled:cursor-not-allowed disabled:opacity-50"
+          onClick={startConversation}
+          className={
+            'no-drag cl-focus w-fit rounded-md border border-[var(--cl-border)] px-2.5 py-1.5 text-xs ' +
+            'font-medium text-[color:var(--cl-foreground)] disabled:cursor-not-allowed disabled:opacity-50'
+          }
         >
           {VOICE_ACTIONS_COPY.conversationStart}
         </button>
-        <div className={HINT}>{VOICE_ACTIONS_COPY.conversationStartHint}</div>
+        {startError ? (
+          <p role="status" className={HINT}>
+            {startError}
+          </p>
+        ) : null}
       </div>
       {on && snapshot?.shortcut === 'stopped' && (
         <Notice icon={<AlertCircle size={12} aria-hidden />}>

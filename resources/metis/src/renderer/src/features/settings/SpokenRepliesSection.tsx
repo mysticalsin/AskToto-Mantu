@@ -15,8 +15,10 @@ import { managedChipCls } from '../../ui/ManagedChip'
 import { ctl } from '../../ui/ctl'
 
 const HINT = 'text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]'
-const ROW_BUTTON =
-  'no-drag cl-focus rounded-full bg-[var(--cl-primary)]/15 px-2.5 py-1 text-[11px] font-semibold text-[color:var(--cl-primary)] hover:bg-[var(--cl-primary)]/25 disabled:opacity-60'
+const ROW_BUTTON = [
+  'no-drag cl-focus rounded-full bg-[var(--cl-primary)]/15 px-2.5 py-1 text-[11px] font-semibold',
+  'text-[color:var(--cl-primary)] hover:bg-[var(--cl-primary)]/25 disabled:opacity-60'
+].join(' ')
 
 /** What the person is told, in one place so Opus reviews the words together. */
 export const SPOKEN_REPLIES_COPY = {
@@ -123,6 +125,7 @@ export function SpokenRepliesSection({
   const [previewPending, setPreviewPending] = useState<'starting' | 'stopping' | null>(null)
   const previewPendingRef = useRef<'starting' | 'stopping' | null>(null)
   const mountedRef = useRef(true)
+  const writeGen = useRef(0)
   const previewing = state?.playback === 'preview'
   const shownOn = pendingOn ?? on
   // A missing or unapproved saved voice uses the first approved installed voice, represented by Automatic.
@@ -181,10 +184,11 @@ export function SpokenRepliesSection({
           label={SPOKEN_REPLIES_COPY.toggleLabel}
           on={shownOn}
           onChange={(value) => {
+            const gen = ++writeGen.current
             setPendingOn(value)
             setToggleError(null)
             const rollback = (): void => {
-              if (!mountedRef.current) return
+              if (!mountedRef.current || writeGen.current !== gen) return
               setPendingOn(null)
               setToggleError(SPOKEN_REPLIES_COPY.toggleFailed)
             }
@@ -273,7 +277,11 @@ export function SpokenRepliesSection({
           >
             {previewLabel}
           </button>
-          {previewFailed && <span className={HINT}>{SPOKEN_REPLIES_COPY.previewFailed}</span>}
+          {previewFailed && (
+            <p role="status" className={HINT}>
+              {SPOKEN_REPLIES_COPY.previewFailed}
+            </p>
+          )}
         </div>
       </div>
     </Section>
