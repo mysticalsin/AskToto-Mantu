@@ -26,6 +26,7 @@ import {
   recapFileIdentity,
   retireRecapWriteKeys
 } from './lib/recap-write-coordinator'
+import { resolveReviewRecap } from './lib/review-recap'
 
 // Execute the application's actual boundary callbacks without importing App (which boots many hooks).
 // Only React refs/setters and IPC storage are supplied by the host; ordering/ownership logic is real.
@@ -2798,6 +2799,191 @@ describe('New meeting and Resume go through the Listen rights preflight', () => 
     rightsStart.runPending({ listen: toggle, 'new-meeting': s.newMeeting, resume: s.resumePastMeeting }, false)
     expect(toggle).not.toHaveBeenCalled()
     expect(s.ctx.setPastMeeting).toHaveBeenCalledWith(null)
+  })
+})
+
+function previousAsk(): AnswerState {
+  return {
+    id: 'ask-2-plus-2',
+    text: '4',
+    streaming: false,
+    error: null,
+    prompt: 'What is 2 + 2?',
+    completion: 'complete'
+  }
+}
+
+/** The recap prop Review receives, from App's real resolver call and real prop expression. */
+function shownReviewRecap(ctx: Record<string, any>): AnswerState | null {
+  ctx.pm = ctx.pastMeeting ?? null
+  ctx.recapGen ??= { answer: null }
+  ctx.recapGenTarget ??= null
+  ctx.recapGenRunIdRef ??= { current: '' }
+  ctx.recapGenPrevTextRef ??= { current: '' }
+  ctx.resolveReviewRecap = resolveReviewRecap
+  const resolved = evaluate<ReturnType<typeof resolveReviewRecap> & { liveRecap?: AnswerState | null }>(
+    `resolveReviewRecap(${appCallArgs('resolveReviewRecap')[0]})`,
+    ctx
+  )
+  ctx.generatingThisPm = resolved.generatingThisPm
+  ctx.recapGenDisplay = resolved.recapGenDisplay
+  ctx.liveRecap = resolved.liveRecap
+  return reviewProp<AnswerState | null>('recap', ctx)
+}
+
+function silence(s: ReturnType<typeof stopHost>): void {
+  s.live.splice(0, s.live.length)
+  s.listen.lines = []
+  s.listen.listening = true
+  s.ctx.liveRecapTargetRef.current = null
+  s.ctx.meetingSessionRef.current = { phase: 'live', epoch: 1 }
+}
+
+describe('a silent listen does not reuse the previous ask as the meeting summary', () => {
+  it('ask, then a silent listen: Review shows no summary and the ask panel keeps the answer', () => {
+    const s = stopHost()
+    const answer = previousAsk()
+    s.ctx.ask.answer = answer
+    silence(s)
+    s.endReview()
+    expect(shownReviewRecap(s.ctx)).toBeNull()
+    expect(s.ctx.ask.answer).toBe(answer)
+    s.finishDrain()
+    expect(s.ctx.ask.clear).not.toHaveBeenCalled()
+    expect(s.ctx.ask.answer).toBe(answer)
+    expect(s.h.saveTranscript).not.toHaveBeenCalled()
+    expect(shownReviewRecap(s.ctx)).toBeNull()
+  })
+
+  it('the none branch leaves the ask in place and Review still has no summary', () => {
+    const s = stopHost()
+    const answer = previousAsk()
+    s.ctx.ask.answer = answer
+    s.live.splice(0, s.live.length)
+    s.listen.lines = []
+    s.listen.listening = false
+    s.ctx.liveRecapTargetRef.current = null
+    s.ctx.meetingSessionRef.current = { phase: 'idle', epoch: 1 }
+    s.maybeFireRecap()
+    expect(s.ctx.ask.clear).not.toHaveBeenCalled()
+    expect(s.ctx.ask.answer).toBe(answer)
+    expect(shownReviewRecap(s.ctx)).toBeNull()
+  })
+
+  it('the save branch with no speech does not show the previous ask as the summary', () => {
+    const s = stopHost()
+    const answer = previousAsk()
+    s.ctx.ask.answer = answer
+    s.live.splice(0, s.live.length)
+    s.listen.lines = []
+    s.listen.listening = false
+    s.ctx.liveRecapTargetRef.current = null
+    s.ctx.meetingSessionRef.current = { phase: 'stopping', recap: 'cancelled', epoch: 2 }
+    s.maybeFireRecap()
+    expect(s.ctx.ask.clear).not.toHaveBeenCalled()
+    expect(s.ctx.ask.answer).toBe(answer)
+    expect(shownReviewRecap(s.ctx)).toBeNull()
+  })
+
+  it('speech that belongs to another answer stays off the summary', () => {
+    const s = stopHost()
+    const answer = previousAsk()
+    s.ctx.ask.answer = answer
+    s.listen.listening = false
+    s.ctx.liveRecapTargetRef.current = null
+    s.ctx.meetingSessionRef.current = { phase: 'review', epoch: 2 }
+    expect(s.ctx.ask.answer).toBe(answer)
+    expect(shownReviewRecap(s.ctx)).toBeNull()
+  })
+
+  it('a matching recap id and speech still show that streaming recap', () => {
+    const s = stopHost()
+    const recap: AnswerState = {
+      id: 'run-recap',
+      text: 'Synthetic summary of the spoken meeting.',
+      streaming: true,
+      error: null,
+      prompt: 'Summarize this meeting.'
+    }
+    s.ctx.ask.answer = recap
+    s.ctx.liveRecapTargetRef.current = { ownerId: '100', runId: 'run-recap', file: null, priorText: '' }
+    s.listen.listening = false
+    s.ctx.meetingSessionRef.current = { phase: 'review', epoch: 2 }
+    expect(shownReviewRecap(s.ctx)).toBe(recap)
+  })
+
+  it('a spoken stop keeps the ask text, then shows the recap once its first token arrives', () => {
+    const s = stopHost()
+    const previous = previousAsk()
+    s.ctx.ask.answer = previous
+    s.listen.listening = false
+    s.ctx.meetingSessionRef.current = { phase: 'stopping', recap: 'armed', epoch: 2 }
+    s.ctx.ask.run = (req: { prompt?: string }) => {
+      s.ctx.ask.answer = {
+        ...previous,
+        id: 'run-spoken',
+        streaming: true,
+        awaitingFirst: true,
+        error: null,
+        prompt: req.prompt ?? '',
+        completion: 'pending'
+      }
+      return 'run-spoken'
+    }
+    s.maybeFireRecap()
+    expect(s.ctx.liveRecapTargetRef.current).toMatchObject({ runId: 'run-spoken' })
+    expect(s.ctx.ask.clear).not.toHaveBeenCalled()
+    expect(s.ctx.ask.answer?.text).toBe('4')
+    expect(shownReviewRecap(s.ctx)).toBeNull()
+    const streaming = {
+      ...s.ctx.ask.answer,
+      text: 'Synthetic summary of the spoken meeting.',
+      awaitingFirst: false
+    }
+    s.ctx.ask.answer = streaming
+    expect(shownReviewRecap(s.ctx)).toBe(streaming)
+  })
+
+  it('does not show the previous ask text while the recap awaits its first token', () => {
+    const s = stopHost()
+    const carried: AnswerState = { ...previousAsk(), id: 'run-recap', streaming: true, awaitingFirst: true }
+    s.ctx.ask.answer = carried
+    s.ctx.liveRecapTargetRef.current = { ownerId: '100', runId: 'run-recap', file: null, priorText: '' }
+    s.listen.listening = false
+    expect(shownReviewRecap(s.ctx)).toBeNull()
+    expect(s.ctx.ask.answer).toBe(carried)
+  })
+
+  it('a whitespace transcript does not show a matching ask as the summary', () => {
+    const s = stopHost()
+    const answer = previousAsk()
+    s.ctx.ask.answer = answer
+    s.ctx.liveRecapTargetRef.current = { ownerId: '100', runId: answer.id, file: null, priorText: '' }
+    s.listen.text = () => '  \n\t'
+    s.listen.listening = false
+    expect(shownReviewRecap(s.ctx)).toBeNull()
+    expect(s.ctx.ask.answer).toBe(answer)
+  })
+
+  it('a past meeting still shows its saved recap, not the live ask', () => {
+    const s = stopHost()
+    s.ctx.ask.answer = previousAsk()
+    s.ctx.pastMeeting = {
+      file: 'notes/synthetic.md',
+      recap: 'Saved synthetic recap.',
+      lines: [],
+      startedAt: 1
+    }
+    s.ctx.recapGenTarget = null
+    s.listen.listening = false
+    expect(shownReviewRecap(s.ctx)).toEqual({
+      id: 'past',
+      text: 'Saved synthetic recap.',
+      streaming: false,
+      error: null,
+      prompt: ''
+    })
+    expect(s.ctx.ask.answer?.text).toBe('4')
   })
 })
 
