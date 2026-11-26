@@ -169,6 +169,7 @@ export function IdentityCard({
 
   const edition = licenseWord(snapshot, managedTier)
   const serialLabel = snapshot.serialKind === 'hardware' ? 'Serial' : 'Install ID'
+  const unassigned = snapshot.memberNumber == null
 
   return (
     <div className="metis-pass-stage">
@@ -216,8 +217,10 @@ export function IdentityCard({
           </div>
           <div className="metis-pass-wordmark">Métis</div>
           <div className="metis-pass-number">
-            <span className="metis-pass-no">Nº</span>
-            <span className="metis-pass-num">{snapshot.memberNumberLabel}</span>
+            {unassigned ? null : <span className="metis-pass-no">Nº</span>}
+            <span className={unassigned ? 'metis-pass-num metis-pass-num--body' : 'metis-pass-num'}>
+              {snapshot.memberNumberLabel}
+            </span>
           </div>
           <div className="metis-pass-meta">
             <div className="metis-pass-eyebrow">This device</div>
@@ -251,6 +254,19 @@ export function IdentityCard({
         <div className="metis-pass-sheen" data-sheen aria-hidden="true" />
         <div className="metis-pass-rim" aria-hidden="true" />
       </div>
+      <button
+        type="button"
+        className="metis-pass-flip no-drag cl-focus"
+        aria-pressed={flipped}
+        onClick={() => flip()}
+        onKeyDown={(e) => {
+          if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+          e.preventDefault()
+          flip()
+        }}
+      >
+        Turn over
+      </button>
     </div>
   )
 }

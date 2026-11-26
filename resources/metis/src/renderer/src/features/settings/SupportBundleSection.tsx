@@ -37,6 +37,7 @@ export function SupportBundleSection(): JSX.Element {
     <Section
       title="Diagnostics"
       desc="Export the app's logs for support. Never includes meetings, notes, or the knowledge graph."
+      notice="privacy"
     >
       <div className="flex flex-col items-center gap-2">
         <TextButton onClick={() => void previewBundle()} disabled={previewing}>
@@ -145,7 +146,7 @@ export function UpdatesSection(): JSX.Element {
   const showError = view.primary === 'download' || view.primary === 'none'
 
   return (
-    <Section title="Updates" desc="Métis only offers tested releases." icon={RefreshCw}>
+    <Section title="Updates" desc="Métis only offers tested releases." notice="safety" icon={RefreshCw}>
       <div className="flex flex-col items-center gap-2">
         {result?.current ? (
           <span className="text-[12px] text-[color:var(--cl-muted-foreground)]">

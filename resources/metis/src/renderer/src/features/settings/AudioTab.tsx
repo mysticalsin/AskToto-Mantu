@@ -414,7 +414,7 @@ export function AudioTab({
       <DictationSection settings={settings} patch={patch} />
       <SpokenRepliesSection settings={settings} patch={patch} />
       <ProactiveControlsSection settings={settings} patch={patch} />
-      <Section title="Listen to" desc="Whose audio Métis transcribes during a meeting." icon={Mic}>
+      <Section title="Listen to" desc="Whose audio Métis transcribes during a meeting." notice="privacy" icon={Mic}>
         <div className="mb-2">
           <ManagedChip keys={settings.managedKeys} k="audioSource" />
         </div>

@@ -14,7 +14,12 @@ export function SensitiveDataSection({
   patch: (p: Partial<PublicSettings>) => Promise<PublicSettings> | void
 }): JSX.Element {
   return (
-    <Section title="Sensitive data" desc="Keep secrets out of what's sent to AI providers." icon={Lock}>
+    <Section
+      title="Sensitive data"
+      desc="Keep secrets out of what's sent to AI providers."
+      notice="privacy"
+      icon={Lock}
+    >
       <ToggleRow
         label="Redact secrets before sending to AI"
         desc="Strips credit-card numbers, API keys, SSNs, and private keys from the captured transcript before it goes to a cloud model. Your typed questions and the saved transcript are never changed."

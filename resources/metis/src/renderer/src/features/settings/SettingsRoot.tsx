@@ -306,7 +306,7 @@ export function Settings({
                   : matched
                     ? 'text-[color:var(--cl-foreground)] ring-1 ring-inset ring-[var(--cl-primary)]/60'
                     : query.trim() !== ''
-                      ? 'text-[color:var(--cl-muted-foreground)] opacity-40'
+                      ? 'text-[color:var(--color-ink-3)]'
                       : 'text-[color:var(--cl-muted-foreground)] hover:bg-white/[0.06] hover:text-[color:var(--cl-foreground)]'
               ].join(' ')}
             >
@@ -574,6 +574,7 @@ export function Settings({
                 <Section
                   title="Recording consent"
                   desc="This reminder is for you. It does not notify other participants, and getting their consent is on you."
+                  notice="consent"
                   icon={ShieldCheck}
                 >
                   <ToggleRow
@@ -603,6 +604,7 @@ export function Settings({
                 <Section
                   title="Usage"
                   desc="On-device performance and quality. Never leaves this device."
+                  notice="privacy"
                   icon={FileSearch}
                 >
                   <SupportBundleSection />
@@ -610,6 +612,7 @@ export function Settings({
                 <Section
                   title="Organisation reporting"
                   desc="What this device reports to your organisation."
+                  notice="privacy"
                   icon={Settings2}
                 >
                   <OperatorReportingSection
@@ -659,6 +662,37 @@ export function Settings({
                 <Section title="Keyboard shortcuts" icon={Settings2}>
                   <Shortcuts settings={settings} patch={reportedPatch} />
                 </Section>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void (async () => {
+                        const logOut = await confirmAction(navigationGuard, LOG_OUT_CONFIRMATION)
+                        if (logOut) onLogout ? onLogout() : void window.toto.signOut()
+                      })()
+                    }}
+                    className={[
+                      'no-drag cl-focus flex items-center gap-1.5 rounded-[10px] border border-[var(--cl-border)]',
+                      'bg-white/[0.03] px-3 py-2 text-[12px] text-[color:var(--cl-foreground)]',
+                      'transition-colors hover:border-[var(--cl-input)] hover:bg-white/[0.08]'
+                    ].join(' ')}
+                  >
+                    <LogOut size={13} className="shrink-0 text-[color:var(--cl-muted-foreground)]" />
+                    Sign out of Métis
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => (onQuit ? onQuit() : void window.toto.quit())}
+                    className={[
+                      'no-drag cl-focus flex items-center gap-1.5 rounded-[10px] border',
+                      'border-[var(--cl-destructive)]/30 bg-[var(--cl-destructive)]/5 px-3 py-2 text-[12px]',
+                      'text-[color:var(--cl-destructive)] transition-colors hover:bg-[var(--cl-destructive)]/15'
+                    ].join(' ')}
+                  >
+                    <Power size={13} className="shrink-0" />
+                    Quit
+                  </button>
+                </div>
               </div>
             )}
 
@@ -692,28 +726,6 @@ export function Settings({
         >
           <RotateCcw size={13} className="shrink-0 text-[color:var(--cl-muted-foreground)]" />
           {replayState.busy ? 'Starting setup…' : 'Replay onboarding'}
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            void (async () => {
-              // Deliberately chosen: Log Out is the default (Return), Cancel leads; no destructive styling.
-              const logOut = await confirmAction(navigationGuard, LOG_OUT_CONFIRMATION)
-              if (logOut) onLogout ? onLogout() : void window.toto.signOut()
-            })()
-          }}
-          className="no-drag cl-focus flex items-center gap-1.5 rounded-[10px] border border-[var(--cl-border)] bg-white/[0.03] px-3 py-2 text-[12px] text-[color:var(--cl-foreground)] transition-colors hover:border-[var(--cl-input)] hover:bg-white/[0.08]"
-        >
-          <LogOut size={13} className="shrink-0 text-[color:var(--cl-muted-foreground)]" />
-          Sign out of Métis
-        </button>
-        <button
-          type="button"
-          onClick={() => (onQuit ? onQuit() : void window.toto.quit())}
-          className="no-drag cl-focus flex items-center gap-1.5 rounded-[10px] border border-[var(--cl-destructive)]/30 bg-[var(--cl-destructive)]/5 px-3 py-2 text-[12px] text-[color:var(--cl-destructive)] transition-colors hover:bg-[var(--cl-destructive)]/15"
-        >
-          <Power size={13} className="shrink-0" />
-          Quit
         </button>
         <button
           type="button"

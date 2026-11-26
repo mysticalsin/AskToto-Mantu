@@ -32,14 +32,17 @@ export function IdentitySection({ managedTier = null }: {
     return () => { mounted = false }
   }, [])
 
-  const caption = reduced
-    ? 'This is your Métis member pass. Tap the pass to turn it over.'
-    : 'This is your Métis member pass. Drag to turn it over. Arrow keys or Space also flip it.'
-
   return (
     <div className="metis-identity">
-      <IdentityCard snapshot={snap} managedTier={managedTier} reducedMotion={reduced} />
-      <p className="metis-identity-caption">{caption}</p>
+      <IdentityCard snapshot={passSnapshot(snap)} managedTier={managedTier} reducedMotion={reduced} />
     </div>
   )
+}
+
+const UNASSIGNED_MEMBER_LINE = 'Your number appears when your licence is active.'
+
+/** An unassigned number is a sentence, not the word pending in the hero slot. */
+export function passSnapshot(snap: IdentitySnapshot): IdentitySnapshot {
+  if (snap.memberNumber != null) return snap
+  return { ...snap, memberNumberLabel: UNASSIGNED_MEMBER_LINE }
 }

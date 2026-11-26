@@ -69,6 +69,7 @@ export function MeetingsTab({
       <Section
         title="Meetings & transcripts"
         desc="Meetings are saved here as notes your Dust agents can read."
+        notice="privacy"
         icon={FolderOpen}
       >
         <div className="cl-card px-3 py-2.5">

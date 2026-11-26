@@ -23,12 +23,8 @@ export function AboutTab(): JSX.Element {
       <Section title="Why “Métis”" icon={Sparkles}>
         <div className="flex flex-col items-center gap-2 pb-1 text-center">
           <MetisMark size={76} />
-          <p className="text-[12px] leading-relaxed text-[color:var(--cl-muted-foreground)]">
-            Métis is the Greek goddess of cunning, wisdom, and prudence, Zeus&apos;s first counselor and the mother of
-            Athena. She&apos;s a fascinating figure because she stands for a very particular kind of intelligence: not
-            just &ldquo;being intelligent,&rdquo; but knowing how to see what&apos;s coming, adapt, maneuver, and choose
-            exactly the right moment. That&apos;s the job of this app. It listens with you, reads the room, and puts the
-            right words within reach at the moment you need them.
+          <p className="text-[13px] leading-relaxed text-[color:var(--cl-muted-foreground)]">
+            Métis is named for wise timing, and it listens with you so the right words are within reach.
           </p>
         </div>
       </Section>
