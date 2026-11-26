@@ -28,6 +28,7 @@ async function startServer(options = {}) {
     leaseSigningKey: options.leaseSigningKey,
     leaseTtlMs: options.leaseTtlMs,
     requireHttps: options.requireHttps,
+    now: options.now,
   });
   server = app.listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
@@ -742,6 +743,102 @@ describe('license-server', () => {
     assert.equal(afterReenable.status, 200);
   });
 
+  it('GET /admin/session is subject to the admin brute-force lockout', async () => {
+    // A dashboard session taken before the guesses. validSession short-circuits ahead of the
+    // lockout, matching requireAdmin, so this cookie must keep working after the IP is locked.
+    const login = await fetch(`${baseUrl}/admin/session`, {
+      method: 'POST',
+      headers: { ...adminHeaders(), 'content-type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(login.status, 200);
+    const line = login.headers.getSetCookie().find((c) => c.startsWith('metis_admin_session='));
+    const id = /metis_admin_session=([a-f0-9]{64})/.exec(line)?.[1];
+    assert.ok(id);
+
+    for (let n = 1; n <= 10; n++) {
+      const attempt = await get('/admin/session', adminHeaders(`guess-${n}`));
+      assert.equal(attempt.status, 401, `attempt ${n} should still be a plain 401`);
+    }
+
+    const eleventh = await get('/admin/session', adminHeaders('guess-11'));
+    assert.equal(eleventh.status, 429);
+    assert.equal(eleventh.json.error, 'too_many_attempts');
+
+    const correctGet = await get('/admin/session', adminHeaders());
+    assert.equal(correctGet.status, 429);
+
+    const correctPost = await post('/admin/session', {}, adminHeaders());
+    assert.equal(correctPost.status, 429);
+
+    const session = await get('/admin/session', { cookie: `metis_admin_session=${id}` });
+    assert.deepEqual(session.json, { ok: true });
+  });
+
+  it('a successful GET /admin/session resets the failure counter', async () => {
+    const bad = adminHeaders('guess-reset');
+    for (let n = 1; n <= 9; n++) {
+      assert.equal((await get('/admin/session', bad)).status, 401);
+    }
+    assert.equal((await get('/admin/session', adminHeaders())).status, 200);
+    for (let n = 1; n <= 9; n++) {
+      assert.equal((await get('/admin/session', bad)).status, 401, `post-reset ${n}`);
+    }
+    assert.equal((await get('/admin/session', adminHeaders())).status, 200);
+  });
+
+  it('GET /admin/session does not count admin-disabled 503s toward the lockout', async () => {
+    delete process.env.LICENSE_ADMIN_TOKEN;
+    for (let n = 0; n < 15; n++) {
+      const r = await get('/admin/session', adminHeaders('anything'));
+      assert.equal(r.status, 503);
+    }
+    process.env.LICENSE_ADMIN_TOKEN = ADMIN_TOKEN;
+    const after = await get('/admin/session', adminHeaders());
+    assert.equal(after.status, 200);
+  });
+
+  it('GET /admin/session lockout logs omit the bearer and the session cookie', async () => {
+    const login = await fetch(`${baseUrl}/admin/session`, {
+      method: 'POST',
+      headers: { ...adminHeaders(), 'content-type': 'application/json' },
+      body: '{}',
+    });
+    const line = login.headers.getSetCookie().find((c) => c.startsWith('metis_admin_session='));
+    const id = /metis_admin_session=([a-f0-9]{64})/.exec(line)?.[1];
+    const secret = 'guess-not-logged-token';
+    const lines = [];
+    const orig = console.warn;
+    console.warn = (...args) => {
+      lines.push(args.map(String).join(' '));
+    };
+    try {
+      await get('/admin/session', { ...adminHeaders(secret), cookie: `metis_admin_session=${id}` });
+      for (let n = 0; n < 12; n++) {
+        await get('/admin/session', adminHeaders(secret));
+      }
+    } finally {
+      console.warn = orig;
+    }
+    const joined = lines.join('\n');
+    assert.match(joined, /admin_auth_failed ip_hash=[a-f0-9]{16}/);
+    assert.doesNotMatch(joined, new RegExp(secret));
+    assert.doesNotMatch(joined, new RegExp(id));
+    assert.doesNotMatch(joined, new RegExp(ADMIN_TOKEN));
+  });
+
+  it('admin bearer compare uses timingSafeEqual', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { fileURLToPath } = await import('node:url');
+    const { dirname, join } = await import('node:path');
+    const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'lib', 'app.mjs'), 'utf8');
+    const start = src.indexOf('function bearerMatches');
+    const end = src.indexOf('function isValidAdminToken');
+    const fn = src.slice(start, end);
+    assert.match(fn, /timingSafeEqual\(a, b\)/);
+    assert.doesNotMatch(fn, /=== token|token ===|value ===/);
+  });
+
   it('GET /health returns version and uptimeSeconds, and does not disclose licenseCount', async () => {
     seedLicense({ licenseKey: 'ATK-HEALTH-0000000000001' });
     seedLicense({ licenseKey: 'ATK-HEALTH-0000000000002' });
@@ -1077,6 +1174,53 @@ describe('license-server (admin trial minting)', () => {
   });
 });
 
+describe('license-server (admin lockout clock)', () => {
+  let prevTok;
+  let prevTp;
+  let now;
+  beforeEach(async () => {
+    prevTok = process.env.LICENSE_ADMIN_TOKEN;
+    prevTp = process.env.TRUST_PROXY;
+    process.env.LICENSE_ADMIN_TOKEN = ADMIN_TOKEN;
+    delete process.env.TRUST_PROXY;
+    now = 1_700_000_000_000;
+    await startServer({ now: () => now });
+  });
+  afterEach(async () => {
+    if (prevTok === undefined) delete process.env.LICENSE_ADMIN_TOKEN;
+    else process.env.LICENSE_ADMIN_TOKEN = prevTok;
+    if (prevTp === undefined) delete process.env.TRUST_PROXY;
+    else process.env.TRUST_PROXY = prevTp;
+    await stopServer();
+  });
+
+  it('GET /admin/session lockout expires when the 15 minute window elapses', async () => {
+    const bad = adminHeaders('guess-expiry');
+    for (let n = 1; n <= 10; n++) {
+      assert.equal((await get('/admin/session', bad)).status, 401);
+    }
+    assert.equal((await get('/admin/session', adminHeaders())).status, 429);
+    now += 15 * 60_000;
+    assert.equal((await get('/admin/session', bad)).status, 401);
+    assert.equal((await get('/admin/session', adminHeaders())).status, 200);
+  });
+});
+
+describe('adminLockout map', () => {
+  it('evicts expired entries after a flood of distinct keys', async () => {
+    const { makeAdminLockout } = await import('./lib/app.mjs');
+    assert.equal(typeof makeAdminLockout, 'function');
+    let now = 1_700_000_000_000;
+    const lock = makeAdminLockout(() => now);
+    for (let i = 0; i < 10_001; i++) lock.recordFailure(`key-${i}`);
+    assert.ok(lock.size() > 10_000);
+    now += 15 * 60_000;
+    lock.recordFailure('after-window');
+    assert.ok(lock.size() < 100);
+    assert.equal(lock.isLocked('key-0'), false);
+  });
+});
+
 // With TRUST_PROXY unset (the safe default for a directly-exposed server), a spoofed X-Forwarded-For
 // must be IGNORED, so an attacker can't rotate it to dodge the admin lockout. Own server, no proxy.
 describe('license-server (trust proxy OFF, anti-spoof)', () => {
@@ -1107,6 +1251,23 @@ describe('license-server (trust proxy OFF, anti-spoof)', () => {
     // A brand-new spoofed XFF must still be locked out, because the real socket IP is what counts.
     const spoofed = await get('/admin/licenses', { ...bad, 'x-forwarded-for': '198.51.100.77' });
     assert.equal(spoofed.status, 429, 'a spoofed XFF must not bypass the lockout with trust proxy off');
+  });
+
+  it('a spoofed X-Forwarded-For cannot reset or dodge the GET /admin/session lockout', async () => {
+    const bad = adminHeaders('guess-xff');
+    for (let n = 1; n <= 9; n++) {
+      const r = await get('/admin/session', { ...bad, 'x-forwarded-for': `203.0.113.${n}` });
+      assert.equal(r.status, 401);
+    }
+    // The success is the real socket, not the spoofed header, so it clears that one counter.
+    const reset = await get('/admin/session', { ...adminHeaders(), 'x-forwarded-for': '198.51.100.9' });
+    assert.equal(reset.status, 200);
+    for (let n = 1; n <= 10; n++) {
+      const r = await get('/admin/session', { ...bad, 'x-forwarded-for': '203.0.113.1' });
+      assert.equal(r.status, 401, `after reset ${n}`);
+    }
+    const locked = await get('/admin/session', { ...adminHeaders(), 'x-forwarded-for': '203.0.113.250' });
+    assert.equal(locked.status, 429);
   });
 
   it('a forged X-Forwarded-Proto earns neither HSTS nor a Secure cookie when trust proxy is off', async () => {
