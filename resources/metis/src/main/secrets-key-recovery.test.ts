@@ -41,11 +41,25 @@ describe('secrets — corrupt wrapped key recovery', () => {
     expect(readFileSync(join(userData, 'secret-key.bin'))).toEqual(original)
   })
 
-  it('recovers a wrapped key on an explicit write even when availability reports false', async () => {
+  it('production refuses to rewrite a wrapped key as raw bytes when availability reports false', async () => {
+    const originalKey = randomBytes(32)
+    const wrapped = Buffer.from(`enc:${originalKey.toString('base64')}`)
+    writeFileSync(join(userData, 'secret-key.bin'), wrapped)
+    ;(safeStorage.isEncryptionAvailable as ReturnType<typeof vi.fn>).mockReturnValue(false)
+    const { prepareFileKeyForWrite, KeychainKeyRecoveryError, resetSecretKeyCache } = await import('./secrets')
+    resetSecretKeyCache()
+
+    expect(() => prepareFileKeyForWrite()).toThrow(KeychainKeyRecoveryError)
+    expect(readFileSync(join(userData, 'secret-key.bin'))).toEqual(wrapped)
+  })
+
+  it('dev still recovers a wrapped key onto the raw file when availability reports false', async () => {
     const originalKey = randomBytes(32)
     writeFileSync(join(userData, 'secret-key.bin'), Buffer.from(`enc:${originalKey.toString('base64')}`))
+    ;(app as unknown as { isPackaged: boolean }).isPackaged = false
     ;(safeStorage.isEncryptionAvailable as ReturnType<typeof vi.fn>).mockReturnValue(false)
-    const { prepareFileKeyForWrite, encryptSecret, decryptSecret } = await import('./secrets')
+    const { prepareFileKeyForWrite, encryptSecret, decryptSecret, resetSecretKeyCache } = await import('./secrets')
+    resetSecretKeyCache()
 
     prepareFileKeyForWrite()
     expect(readFileSync(join(userData, 'secret-key.bin'))).toEqual(originalKey)
