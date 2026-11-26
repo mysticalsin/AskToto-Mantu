@@ -18,10 +18,10 @@ export const ENROLL_TOKEN_RE = /^METIS-ENR-1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/
 /** Path of the packaged blob relative to a resources directory, in forward-slash form for messages. */
 export const PACKAGED_BLOB = 'operator-embed/enroll.json'
 
-/** DEFAULT_OPERATOR_URL, read from the one place it is defined so the two can never drift. */
+/** DEFAULT_OPERATOR_URL, read from the one place it is defined so the two can never drift. Empty: none ships. */
 export function defaultOperatorUrl() {
   const source = readFileSync(join(REPO_ROOT, 'src', 'shared', 'operator.ts'), 'utf8')
-  const match = /export const DEFAULT_OPERATOR_URL\s*=\s*'(https:\/\/[^']+)'/.exec(source)
+  const match = /export const DEFAULT_OPERATOR_URL\s*=\s*'((?:https:\/\/[^']+)?)'/.exec(source)
   if (!match) throw new Error('could not read DEFAULT_OPERATOR_URL from src/shared/operator.ts')
   return match[1]
 }

@@ -121,10 +121,36 @@ describe('createDatalessDetector', () => {
   })
 
   const versionChanges: Array<[string, Partial<Omit<FileVersion, 'path'>>]> = [
-    ['mtimeMs', { mtimeMs: 2_000 }],
+    ['mtimeMs (moved backwards)', { mtimeMs: 1 }],
     ['ctimeMs', { ctimeMs: 2_000 }],
     ['size', { size: 20 }]
   ]
+
+  // Mantu laptop (2026-11-18): the meetings folder itself and files Métis writes were re-probed after every write,
+  // each a PowerShell spawn of 0.5-4.6 s. Eviction to cloud-only changes attributes and ctime, never mtime, so a file
+  // already known local whose content was just rewritten (mtime moved forward) is still local.
+  it('keeps a locally rewritten file (cached local, newer mtime) local without probing', async () => {
+    const probe = vi.fn<PresenceProbe>(async (paths) => paths.map(byName))
+    const detector = createDatalessDetector(probe)
+    const f = fileVersion('/a/local.md')
+    await detector.classify([f])
+    const rewritten = { ...f, mtimeMs: f.mtimeMs + 5_000, ctimeMs: f.ctimeMs + 5_000, size: f.size + 7 }
+    const result = await detector.classify([rewritten])
+    expect(probe).toHaveBeenCalledTimes(1)
+    expect(result.get('/a/local.md')).toBe('local')
+    // The new version is what is cached now.
+    await detector.classify([rewritten])
+    expect(probe).toHaveBeenCalledTimes(1)
+  })
+
+  it('re-probes a cloud-only file even when its mtime moved forward', async () => {
+    const probe = vi.fn<PresenceProbe>(async (paths) => paths.map(byName))
+    const detector = createDatalessDetector(probe)
+    const f = fileVersion('/a/dataless.md')
+    await detector.classify([f])
+    await detector.classify([{ ...f, mtimeMs: f.mtimeMs + 5_000 }])
+    expect(probe).toHaveBeenCalledTimes(2)
+  })
 
   it.each(versionChanges)('re-probes a file whose %s changed', async (_label, change) => {
     const probe = vi.fn<PresenceProbe>(async (paths) => paths.map(byName))

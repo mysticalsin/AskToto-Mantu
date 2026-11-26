@@ -396,8 +396,6 @@ export interface IntegrationGrantRow {
 export interface OperatorStore {
   takeNonce(nonce: string, ts: number): Promise<boolean>
   hitRate(deviceId: string, now: number, windowMs: number, max: number): Promise<boolean>
-  /** In-memory stores only. D1 ages `rate_limits` out through retention instead of exposing a count. */
-  rateBucketCount?(): number
   upsertSeat(row: SeatRow): Promise<void>
   updateSeatApproval(deviceId: string, approval: string): Promise<boolean>
   getSeat(deviceId: string): Promise<SeatRow | null>
@@ -670,22 +668,12 @@ export function memoryStore(): OperatorStore {
     },
     async hitRate(deviceId, now, windowMs, max) {
       const cur = rates.get(deviceId)
-      let limited = false
       if (!cur || now - cur.window_start > windowMs) {
         rates.set(deviceId, { window_start: now, count: 1 })
-      } else {
-        cur.count++
-        limited = cur.count > max
+        return false
       }
-      // Drop expired keys once the map is large, so distinct devices cannot grow it without limit.
-      // A key just written has window_start === now, so this sweep keeps it.
-      if (rates.size > 10_000) {
-        for (const [k, v] of rates) if (now - v.window_start > windowMs) rates.delete(k)
-      }
-      return limited
-    },
-    rateBucketCount() {
-      return rates.size
+      cur.count++
+      return cur.count > max
     },
     async upsertSeat(row) {
       const prev = seats.get(row.device_id)

@@ -85,9 +85,7 @@ const vitestConfig = defineConfig({
       'src/**/*.{test,spec}.{ts,tsx}',
       'intelligence/src/**/*.{test,spec}.{ts,tsx}',
       'scripts/**/*.{test,spec}.{ts,tsx}',
-      'eval/**/*.{test,spec}.{ts,tsx}',
-      // The Métis VibeApps container (landing page + desktop sign-in hand-off), plain Node with no DOM.
-      'vibeapps/**/*.{test,spec}.{ts,tsx}'
+      'eval/**/*.{test,spec}.{ts,tsx}'
     ],
     // MQA-007 — a run's verdict must not depend on what else the machine is doing.
     //

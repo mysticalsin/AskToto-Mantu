@@ -188,14 +188,17 @@ interchangeable. Everything below was run against a live account before being wr
 - **The Workers Free plan refuses some catalogue models** with `is not available on the Workers Free
   plan`. Check `GET /accounts/{id}/ai/models/search` for what your own account actually serves.
 
-## Screen-asks do not go to Cloudflare
+## Screen-asks can go to Cloudflare
 
-`PROVIDERS.cloudflare.vision` is **false**, and not because of the model — Llama 4 Scout is genuinely
-multimodal. This endpoint has no way to carry the image: every `image_url` shape is rejected with
-`Property image_url only supports base64 encoded image data` (code 6004), both a `data:image/jpeg;base64,…`
-URL and bare base64, on Scout and on the dedicated `llama-3.2-11b-vision-instruct` alike. It is a
-transport limit, not a model one (MQA-227). Screen-asks therefore route to the on-device model, which
-works. Re-test against a live endpoint before ever flipping that flag back.
+`PROVIDERS.cloudflare.vision` is **true** (MQA-259, superseding MQA-227). The endpoint once rejected
+every `image_url` shape with code 6004 — a transport limit, never a model one; Llama 4 Scout is
+multimodal. Re-probed live, it now accepts exactly one shape, the nested data URI
+`{type:'image_url', image_url:{url:'data:image/jpeg;base64,…'}}`, which `llm/openai.ts` builds. Bare
+base64 and a string `image_url` still answer 400; `providers.test.ts` pins the shape, so a refactor
+cannot silently break screen-asks.
+
+Screen-asks therefore leave the device for the operator's Worker — the same boundary the transcript and
+the question already cross. To keep them on-device, set Local AI → Use for vision.
 
 ## What AI Gateway adds, whether you ask for it or not
 

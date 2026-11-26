@@ -9,12 +9,9 @@
  * is never logged and never stored outside the MSAL cache.
  */
 import { authStatus, makePca, readConfig } from './auth'
-import { isVibeAppsPolicy } from './auth-identity-config'
 
 export interface EnrollmentIdToken {
   idToken: string
-  /** VibeApps sign-in only: the PKCE verifier Operator checks the Métis enrolment token against. */
-  pkceVerifier?: string
 }
 
 export const ENROLLMENT_ID_TOKEN_SCOPES = ['openid', 'profile', 'email']
@@ -22,9 +19,6 @@ export const ENROLLMENT_ID_TOKEN_SCOPES = ['openid', 'profile', 'email']
 export async function getEnrollmentIdToken(): Promise<EnrollmentIdToken | null> {
   const cfg = readConfig()
   if (!cfg) return null
-  // A VibeApps sign-in yields no proof Operator can verify (no Entra ID token, no signed Métis token): SSO enrolment
-  // is unavailable and the enrolment runtime falls back to the token path embedded in the build.
-  if (isVibeAppsPolicy(cfg)) return null
   try {
     const status = authStatus()
     if (!status.signedIn || !status.email) return null

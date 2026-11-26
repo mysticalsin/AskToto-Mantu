@@ -115,7 +115,6 @@ describe('MQA-176 — every window Métis puts on screen is covered by the Priva
     // the import decoder and the recap-PDF printer are `show: false` and never composited. The guided
     // permission helper is built hidden but shown inactive once ready, so it sets protection itself.
     expect(audit.windows.sort()).toEqual([
-      'auth-vibeapps-window.ts: win',
       'index.ts: decoderWin',
       'index.ts: pdfWin',
       'index.ts: win',

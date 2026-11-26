@@ -13,7 +13,17 @@
       "note": "Cross-compiled on Apple Silicon by scripts/build-ffmpeg-sidecar-mac.sh x64, which adds --enable-cross-compile --target-os=darwin --cc='clang -arch x86_64' to the shared configuration above. Requires nasm on the build host (x86 SIMD) and Rosetta 2 to run the licence-banner check; neither is linked into the result, which depends only on /usr/lib and /System/Library."
     },
     "win32-x64/ffmpeg.exe": {
-      "sha256": "6daa6d8e42ff640c560ac550cd1ff955270b3310494a6b0da54f8659961f071f"
+      "sha256": "382e4a3aec6792acba5d428e39969768829a0ff8abeddc27bdb66926caf85bf0",
+      "version": "n8.1.3-36-ge22a4510c9",
+      "license": "LGPL-3.0-or-later",
+      "licenseFiles": [
+        "LICENSE.LGPL-3.0.txt",
+        "LICENSE.GPL-3.0.txt"
+      ],
+      "source": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-19-12-39/ffmpeg-n8.1.3-36-ge22a4510c9-win64-lgpl-8.1.zip",
+      "sourceSha256": "7de8169d58f330c39fa1a6ab96bfd1a2918ad5d851360fd7d5f99f8b97e2c5aa",
+      "sourcePath": "ffmpeg-n8.1.3-36-ge22a4510c9-win64-lgpl-8.1/bin/ffmpeg.exe",
+      "note": "Owner-approved 2026-11-20: the original reviewed 7.1.1 Windows binary exists only in the original developer's private release. This is the FFmpeg-Builds win64 LGPL static build (--enable-version3, no --enable-gpl, no --enable-nonfree); the top-level version/configuration describe the macOS binaries. Upstream source: https://github.com/FFmpeg/FFmpeg/commit/e22a4510c9"
     }
   }
 }

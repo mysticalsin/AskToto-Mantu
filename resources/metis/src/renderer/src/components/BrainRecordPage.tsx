@@ -11,6 +11,7 @@ import type {
   ProvenanceState
 } from '@shared/brain'
 import { BandSchema, SectorSchema, VELOCITY_LABELS } from '@shared/brain'
+import { visibleProvenantField as visibleField } from '@shared/provenance-dismiss'
 import type { AttentionItem } from '@shared/ipc'
 import { Chip, TextButton } from './ui'
 import { ipcFailure } from '../lib/ipc-failure'
@@ -552,7 +553,7 @@ export function BrainRecordPage({
         <>
           <FieldCard
             label="Role"
-            field={person.role_provenance}
+            field={visibleField(person.role_provenance)}
             defaultValue=""
             formatValue={(v) => v}
             onOpenMeeting={onOpenMeeting}
@@ -568,7 +569,7 @@ export function BrainRecordPage({
           />
           <FieldCard
             label="Organization"
-            field={person.org_provenance}
+            field={visibleField(person.org_provenance)}
             defaultValue=""
             formatValue={(v) => v}
             onOpenMeeting={onOpenMeeting}
@@ -588,7 +589,7 @@ export function BrainRecordPage({
       {account && (
         <FieldCard
           label="Sector"
-          field={account.sector_provenance}
+          field={visibleField(account.sector_provenance)}
           defaultValue={account.sector}
           formatValue={(v) => v.replace(/-/g, ' ')}
           onOpenMeeting={onOpenMeeting}
@@ -614,7 +615,7 @@ export function BrainRecordPage({
         <>
           <FieldCard
             label="Stage"
-            field={deal.stage_provenance}
+            field={visibleField(deal.stage_provenance)}
             defaultValue={deal.stage}
             formatValue={(v) => v}
             onOpenMeeting={onOpenMeeting}
@@ -630,7 +631,7 @@ export function BrainRecordPage({
           />
           <FieldCard
             label="Win likelihood"
-            field={deal.win_likelihood_band_provenance}
+            field={visibleField(deal.win_likelihood_band_provenance)}
             defaultValue={deal.win_likelihood_band}
             formatValue={(v: Band | null) => v ?? 'No read'}
             onOpenMeeting={onOpenMeeting}
@@ -653,7 +654,7 @@ export function BrainRecordPage({
           />
           <FieldCard
             label="Velocity"
-            field={deal.velocity_provenance}
+            field={visibleField(deal.velocity_provenance)}
             defaultValue={deal.velocity}
             formatValue={(v) => `${VELOCITY_LABELS[v.signal]}${v.evidence ? ` (${v.evidence})` : ''}`}
             onOpenMeeting={onOpenMeeting}

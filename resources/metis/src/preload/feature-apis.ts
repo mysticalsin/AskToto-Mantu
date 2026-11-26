@@ -34,7 +34,6 @@ import { createLiveTranslationPreloadApi } from './live-translation'
 import { createRoutinesPreloadApi } from './routines'
 import { createUpdateLifecyclePreloadApi } from './update-lifecycle'
 import { createDataRightsPreloadApi } from './data-rights'
-import { createRecallDeleteAllPreloadApi } from './recall-delete-all'
 import { createConversationPreloadApi } from './conversation'
 import { createHomeOpenPreloadApi } from './home-open'
 import { createCustomMcpPreloadApi } from './custom-mcp'
@@ -84,7 +83,6 @@ export function createFeaturePreloadApis(ipc: IpcRenderer) {
     ...createRoutinesPreloadApi(ipc),
     ...createUpdateLifecyclePreloadApi(ipc),
     ...createDataRightsPreloadApi(ipc),
-    ...createRecallDeleteAllPreloadApi(ipc),
     ...createHomeOpenPreloadApi(ipc),
     ...createConversationPreloadApi(
       ipc,

@@ -22,6 +22,7 @@ export type OperatorReportingOrigin = 'admin' | 'sso' | 'token' | null
 export function operatorReportingStatusLine(status: PublicSettings['operatorReporting']): string {
   if (status === 'enrolled') return 'Connected'
   if (status === 'off-by-policy') return 'Turned off by your IT administrator'
+  if (status === 'not-configured') return 'No Operator connected'
   if (status === 'revoked') return 'This device was removed by your administrator'
   return 'Connects automatically when online'
 }
@@ -42,7 +43,8 @@ export function OperatorReportingCaption({
   settings: PublicSettings | null | undefined
   visible: boolean
 }): JSX.Element | null {
-  if (!visible || settings?.operatorReporting === 'off-by-policy') return null
+  if (!visible || settings?.operatorReporting === 'off-by-policy' || settings?.operatorReporting === 'not-configured')
+    return null
   return (
     <p className="fade-up m-0 max-w-[360px] text-[11px] leading-snug text-[color:var(--color-ink-3)]">
       {OPERATOR_REPORTING_DISCLOSURE}
@@ -96,16 +98,20 @@ export function OperatorReportingSection({
     }
   }
   const off = settings.operatorReporting === 'off-by-policy'
+  // No Operator configured: nothing reports, so the reporting disclosure would be untrue.
+  const none = settings.operatorReporting === 'not-configured'
 
   return (
     <div className="flex flex-col gap-1">
-      <p className="m-0 px-1 text-[12px] leading-relaxed text-[color:var(--cl-foreground)]">
-        {OPERATOR_REPORTING_DISCLOSURE}
-      </p>
+      {!none && (
+        <p className="m-0 px-1 text-[12px] leading-relaxed text-[color:var(--cl-foreground)]">
+          {OPERATOR_REPORTING_DISCLOSURE}
+        </p>
+      )}
       <p role="status" className="m-0 px-1 text-[12px] font-medium text-[color:var(--cl-foreground)]">
         {operatorReportingStatusLine(settings.operatorReporting)}
       </p>
-      {!off && (
+      {!off && !none && (
         <p className="m-0 px-1 text-[11px] leading-relaxed text-[color:var(--cl-muted-foreground)]">
           {OPERATOR_REPORTING_DETAIL}
         </p>

@@ -136,14 +136,14 @@ describe('right-edge dock', () => {
     expect(markup).toContain('Start listening')
     expect(markup).toContain('Capture screen')
     expect(markup).toContain('Mantu Intelligence')
-    expect(markup).toContain('Find similar past deals')
+    expect(markup).toContain('Spotlight Ref')
     expect(markup).toContain('Microphone needs input. Check your microphone connection.')
     expect(markup).toContain('data-right-edge-status="Ready"')
     expect(markup).toContain('data-right-edge-action-rail="true"')
     expect(markup).toContain('aria-label="Start listening"')
     expect(markup).toContain('aria-label="Capture screen"')
     expect(markup).toContain('aria-label="Mantu Intelligence"')
-    expect(markup).toContain('aria-label="Find similar past deals"')
+    expect(markup).toContain('aria-label="Spotlight Ref"')
     expect(markup).toContain('aria-label="Open settings"')
     expect(markup).toContain('aria-label="Open History"')
     expect(markup).toContain('History')
@@ -372,7 +372,7 @@ describe('right-edge dock', () => {
     expect(e2eSmoke).toContain('right-edge Hide control parks the dock and keeps the draft')
   })
 
-  it('keeps Find similar past deals discoverable without claiming Dust is connected', () => {
+  it('keeps Spotlight Ref discoverable without claiming Dust is connected', () => {
     const markup = renderToStaticMarkup(
       <RightEdgeSidecar
         open
@@ -383,7 +383,7 @@ describe('right-edge dock', () => {
       />
     )
 
-    expect(markup).toContain('Find similar past deals')
+    expect(markup).toContain('Spotlight Ref')
     expect(markup).toContain('Connect Dust')
   })
 
@@ -460,7 +460,10 @@ describe('right-edge dock', () => {
     expect(app).toMatch(
       /overlayPeeked\s*\?\s*'p-0'\s*:\s*rightEdgeDockVisible\s*\?\s*'p-0'\s*:\s*overlayShowsSettingsSheet/
     )
-    expect(flattenSource(app)).toContain(flattenSource('settings && !rightEdgeDockVisible && !settings.providerReady'))
+    expect(flattenSource(app)).toContain(
+      flattenSource("settings && settings.provider !== 'dust' && !rightEdgeDockVisible && !settings.providerReady")
+    )
+    expect(flattenSource(app)).toContain(flattenSource('nudgeAllowed: !rightEdgeDockVisible'))
     expect(app).toMatch(/rightEdgeDockVisible \? 'h-full' : ''/)
     expect(app).toMatch(
       /rightEdgeDockVisible\s*\?\s*\(\s*<RightEdgeSidecar[\s\S]*?\)\s*:\s*rightEdgePresentation\s*\?\s*null\s*:\s*\(?\s*<Bar/

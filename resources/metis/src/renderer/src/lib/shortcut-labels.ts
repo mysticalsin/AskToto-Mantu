@@ -12,7 +12,7 @@ export const SHORTCUT_LABELS: Record<HotkeyAction, string> = {
   whatnext: 'What to say next',
   explain: 'Explain',
   summarize: 'Summarize screen',
-  'spotlight-ref': 'Find similar past deals',
+  'spotlight-ref': 'Spotlight Ref',
   'scroll-up': 'Move up',
   'scroll-down': 'Move down',
   'scroll-left': 'Move left',

@@ -4,7 +4,7 @@ Date: 2026-08-31
 
 Status: **Active.** Overlay Hide / Island / Bar stay frozen. Do not pack. READY TO MERGE stays **no** until a Mac-show.
 
-This is the design for a solid Intelligence index: Update Intelligence always does work or fails loudly, recap writes itself in the background, and the product cadence is three named slots in `America/Toronto`.
+This is the design for a solid Intelligence index: Update Intelligence always does work or fails loudly, recap writes itself in the background, and the product cadence is three named slots in the user's local time zone.
 
 ## Outcome
 
@@ -15,7 +15,7 @@ This is the design for a solid Intelligence index: Update Intelligence always do
 
 ## Named slots (HARD)
 
-Timezone: `America/Toronto`. Hours: **06:00, 12:00, 18:00**.
+Timezone: the user's own local zone (owner decision 2026-11-12; was `America/Toronto`). Hours: **06:00, 12:00, 18:00**.
 
 - Scheduled in the Métis **main process** with `setTimeout` to the next slot (`scheduleIntelligenceIndex`). Not a Grok Bot cron. Not a 60-minute poll.
 - If Métis is closed at a slot, **catch up on next launch**: if `lastSuccessAt` is before the most recently elapsed slot, run once (`catchUpIntelligenceIndexIfNeeded`).
@@ -41,7 +41,7 @@ Timezone: `America/Toronto`. Hours: **06:00, 12:00, 18:00**.
 
 ## Tests (required)
 
-- Next-slot math for 06:00 / 12:00 / 18:00 America/Toronto (including DST).
+- Next-slot math for 06:00 / 12:00 / 18:00 in the local zone (including DST).
 - Missed-slot catch-up.
 - Coalesce if a pass is already running.
 - Click with meetings and an empty brain queues work (`queued > 0` or `preparing`), not `upToDate`.

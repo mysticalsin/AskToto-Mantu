@@ -223,7 +223,7 @@ describe('parseLatestRelease — GitHub latest-release payload → UpdateCheckRe
         expect(result.url).toBe('https://github.com/mysticalsin/Metis-Releases/releases/latest')
       } else {
         expect(result.available).toBeUndefined()
-        expect(result.error).toMatch(/isn't ready for this computer yet/)
+        expect(result.error).toMatch(/not yet fully published for this platform/)
       }
     } finally {
       restore()
@@ -298,6 +298,15 @@ describe('MQA-079 — blockedUpdateChannel guards the manual check, not just ini
     const r = await checkForUpdateNow()
     expect(net.fetch).not.toHaveBeenCalled()
     expect(r.error).toMatch(/microsoft store/i)
+  })
+
+  it('never contacts any feed when the build ships no update host (feature 002 placeholder)', async () => {
+    const { readFileSync } = await import('node:fs')
+    vi.mocked(readFileSync).mockReturnValueOnce('provider: generic\nurl: https://REPLACE-WITH-MANTU-UPDATE-HOST/metis/\n')
+    const r = await checkForUpdateNow()
+    expect(net.fetch).not.toHaveBeenCalled()
+    expect(r.ok).toBe(false)
+    expect(r.error).toMatch(/no update feed is configured/i)
   })
 
   it('never contacts the feed on a fleet frozen by an admin managed-config', async () => {
@@ -651,17 +660,19 @@ describe('enterprise private update feed (admin managed-config `updateFeedUrl`)'
 })
 
 describe('MQA-292 Metis-Releases feed rules — QA Latest only', () => {
-  it('the in-app check and electron-builder publish the same public owner/repo', async () => {
+  it('ships no update feed of its own, and the public check is gated on one (feature 002)', async () => {
     const { readFileSync } = await vi.importActual<typeof import('node:fs')>('node:fs')
     const { join } = await vi.importActual<typeof import('node:path')>('node:path')
-    const src = readFileSync(join(__dirname, 'updater.ts'), 'utf8')
+    const src = readFileSync(join(__dirname, 'updater.ts'), 'utf8').replace(/\r\n/g, '\n')
     const yml = readFileSync(join(__dirname, '../../electron-builder.yml'), 'utf8')
-    expect(src).toContain('https://api.github.com/repos/mysticalsin/Metis-Releases/releases/latest')
-    expect(src).toContain('https://github.com/mysticalsin/Metis-Releases/releases/latest')
-    expect(yml).toMatch(/provider:\s*github/)
-    expect(yml).toMatch(/owner:\s*mysticalsin/)
-    expect(yml).toMatch(/repo:\s*Metis-Releases/)
-    expect(yml).toMatch(/releaseType:\s*release/)
+    // The build points at a Mantu placeholder, never the original developer's GitHub releases.
+    expect(yml).toMatch(/provider:\s*generic/)
+    expect(yml).toMatch(/url:\s*https:\/\/REPLACE-WITH-MANTU-UPDATE-HOST\//)
+    expect(yml).not.toMatch(/owner:\s*mysticalsin/)
+    // Both entry points skip a placeholder feed before any network call.
+    expect(src).toMatch(/if \(!builtInFeedConfigured\(\)\) return \{ ok: false, current, error: NO_FEED_MESSAGE \}/)
+    expect(src).toMatch(/\.includes\('REPLACE-WITH'\)/)
+    expect(src.match(/builtInFeedConfigured\(\)/g)?.length).toBeGreaterThanOrEqual(2)
     expect(src).toMatch(/allowPrerelease = false/)
     expect(src).toMatch(/allowDowngrade = false/)
   })
