@@ -12,8 +12,66 @@ import { HUD_ARM_MS, HUD_FRAME_MAX_SAMPLES, hudLevel, type DictationHudEvent } f
 import { DICTATION_HUD_WORKLET_NAME, DICTATION_HUD_WORKLET_SRC } from './worklet-src'
 import { PreRollRing, failureForError } from './hud-model'
 
-const CONSTRAINTS: MediaStreamConstraints = {
-  audio: { autoGainControl: true, channelCount: 1, echoCancellation: true, noiseSuppression: true }
+/** A burst of devicechange events settles into one check this long after the last event. */
+export const DICTATION_DEVICE_SETTLE_MS = 250
+
+/**
+ * Exact processing is mandatory. Windows stereo and hands-free devices reject it with
+ * OverconstrainedError, so dictation never opens. Windows asks for those as a preference.
+ * macOS keeps the exact request.
+ */
+export function dictationMicTrackConstraints(windows: boolean): MediaTrackConstraints {
+  if (windows) {
+    return {
+      autoGainControl: { ideal: true },
+      channelCount: { ideal: 1 },
+      echoCancellation: { ideal: true },
+      noiseSuppression: { ideal: true }
+    }
+  }
+  return { autoGainControl: true, channelCount: 1, echoCancellation: true, noiseSuppression: true }
+}
+
+function captureUsesWindows(): boolean {
+  const platform = typeof navigator === 'undefined' ? undefined : navigator.platform
+  return typeof platform === 'string' && platform.toLowerCase().includes('win')
+}
+
+export interface CaptureDeviceRole {
+  deviceId?: string
+  groupId?: string
+}
+
+/**
+ * The warm microphone should be dropped. The opened device is gone, or neither the default nor the
+ * communications role still names it. An empty report or an empty list stays: enumeration can fail,
+ * and a track that never names itself must not be dropped on every devicechange.
+ */
+export function captureDeviceRoleStale(track: CaptureDeviceRole, inputs: readonly CaptureDeviceRole[]): boolean {
+  const id = typeof track.deviceId === 'string' ? track.deviceId : ''
+  const group = typeof track.groupId === 'string' ? track.groupId : ''
+  if (!id && !group) return false
+  const listed = inputs.filter((device) => device && typeof device.deviceId === 'string')
+  if (listed.length === 0) return false
+  if (id === 'default' || id === 'communications') {
+    const role = listed.find((device) => device.deviceId === id)
+    const roleGroup = typeof role?.groupId === 'string' ? role.groupId : ''
+    if (!group || !roleGroup) return false
+    return group !== roleGroup
+  }
+  const concrete = listed.filter((device) => device.deviceId !== 'default' && device.deviceId !== 'communications')
+  const mine = concrete.find((device) => device.deviceId === id)
+  if (id && !mine) return true
+  const listedGroup = typeof mine?.groupId === 'string' ? mine.groupId : ''
+  const mineGroup = listedGroup || group
+  const roleGroups = new Set(
+    listed
+      .filter((device) => device.deviceId === 'default' || device.deviceId === 'communications')
+      .map((device) => (typeof device.groupId === 'string' ? device.groupId : ''))
+      .filter((value) => value.length > 0)
+  )
+  if (roleGroups.size === 0 || !mineGroup) return false
+  return !roleGroups.has(mineGroup)
 }
 
 interface Graph {
@@ -23,6 +81,7 @@ interface Graph {
   source: MediaStreamAudioSourceNode
   mute: GainNode
   track: MediaStreamTrack
+  stopDeviceWatch?: () => void
 }
 
 interface LiveTurn {
@@ -66,18 +125,21 @@ export class HudCapture {
   #opens = 0
   /** A seal that arrived while the microphone was still opening (the key was released very quickly). */
   #sealWhenOpen: string | null = null
+  #deviceTimer: ReturnType<typeof setTimeout> | null = null
+  /** A devicechange arrived while a turn was live. Recheck once the microphone is idle again. */
+  #deviceDirty = false
 
   constructor(private readonly options: HudCaptureOptions) {}
 
   /**
-   * The dictation key went down: start opening the microphone now, so the quarter second the key watcher waits before it
-   * calls a hold overlaps the driver's own start-up. No turn exists yet and nothing is sent to main. A failure here is
-   * silent: the turn that follows opens it again and reports its own failure.
+   * The dictation key went down: start opening the microphone now, so the quarter second the key watcher
+   * waits before it calls a hold overlaps the driver's own start-up. No turn exists yet and nothing is sent
+   * to main. A failure here is silent: the turn that follows opens it again and reports its own failure.
    */
   arm(): void {
     if (this.#turn || this.#opens > 0) return
     if (this.#armed) {
-      // Main says the press is still pending: renew the expiry, nothing else (the microphone is already opening or open).
+      // The press is still pending: renew the expiry. The microphone is already opening or open.
       if (this.#armTimer) clearTimeout(this.#armTimer)
       this.#armTimer = setTimeout(() => this.disarm(), HUD_ARM_MS)
       return
@@ -87,6 +149,7 @@ export class HudCapture {
     this.#clearWarm()
     this.#armTimer = setTimeout(() => this.disarm(), HUD_ARM_MS)
     if (this.#graph && this.#alive(this.#graph)) return
+    this.#releaseStaleGraph()
     this.#acquire().then(
       () => {
         // The arm ended while the microphone was still opening: nobody asked for it, so let it go (or park it warm).
@@ -124,6 +187,7 @@ export class HudCapture {
     this.#endArm()
     this.#opens += 1
     const generation = ++this.#generation
+    this.#releaseStaleGraph()
     const warm = this.#graph !== null && this.#alive(this.#graph)
     try {
       const graph = warm ? (this.#graph as Graph) : await this.#acquire()
@@ -146,10 +210,12 @@ export class HudCapture {
       this.#teardown()
     } finally {
       this.#opens -= 1
+      const parked = this.#graph
+      if (this.#deviceDirty && parked && !this.#deviceBusy()) void this.#settleDeviceChange(parked)
     }
   }
 
-  /** Stop streaming, push out the tail, tell main how many frames it should have, and release (or park) the microphone. */
+  /** Stop streaming, push the tail, tell main the frame count, and release or park the microphone. */
   async seal(turnId: string): Promise<void> {
     const turn = this.#turn
     if (!turn) {
@@ -191,8 +257,61 @@ export class HudCapture {
     return this.#opening
   }
 
+  #releaseStaleGraph(): void {
+    if (!this.#turn && this.#graph && !this.#alive(this.#graph)) this.#teardown()
+  }
+
+  #watchDevices(graph: Graph): void {
+    const media = navigator.mediaDevices
+    if (!media?.addEventListener || !media.removeEventListener) return
+    const onChange = (): void => {
+      if (this.#deviceTimer) clearTimeout(this.#deviceTimer)
+      this.#deviceTimer = setTimeout(() => {
+        this.#deviceTimer = null
+        void this.#settleDeviceChange(graph)
+      }, DICTATION_DEVICE_SETTLE_MS)
+    }
+    media.addEventListener('devicechange', onChange)
+    graph.stopDeviceWatch = () => {
+      media.removeEventListener('devicechange', onChange)
+      if (this.#deviceTimer) clearTimeout(this.#deviceTimer)
+      this.#deviceTimer = null
+    }
+  }
+
+  async #settleDeviceChange(graph: Graph): Promise<void> {
+    if (this.#graph !== graph) return
+    if (this.#deviceBusy()) {
+      this.#deviceDirty = true
+      return
+    }
+    let inputs: CaptureDeviceRole[] = []
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices()
+      inputs = devices.filter((device) => device.kind === 'audioinput')
+    } catch {
+      this.#deviceDirty = false
+      return
+    }
+    if (this.#graph !== graph) return
+    if (this.#deviceBusy()) {
+      this.#deviceDirty = true
+      return
+    }
+    this.#deviceDirty = false
+    const settings = graph.track.getSettings?.() ?? {}
+    if (!captureDeviceRoleStale(settings, inputs)) return
+    this.#teardown()
+  }
+
+  #deviceBusy(): boolean {
+    return this.#turn !== null || this.#opens > 0 || this.#opening !== null
+  }
+
   async #build(): Promise<Graph> {
-    const stream = await navigator.mediaDevices.getUserMedia(CONSTRAINTS)
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: dictationMicTrackConstraints(captureUsesWindows())
+    })
     try {
       const track = stream.getAudioTracks()[0]
       if (!track) throw Object.assign(new Error('no audio track'), { name: 'NotFoundError' })
@@ -216,6 +335,7 @@ export class HudCapture {
       const graph: Graph = { stream, context, node, source, mute, track }
       track.addEventListener('ended', () => this.#onTrackEnded(graph), { once: true })
       this.#graph = graph
+      this.#watchDevices(graph)
       return graph
     } catch (error) {
       for (const t of stream.getTracks()) t.stop()
@@ -285,6 +405,7 @@ export class HudCapture {
       this.#ring.clear()
       this.#clearWarm()
       this.#warmTimer = setTimeout(() => this.#teardown(), this.#warmMs)
+      if (this.#deviceDirty) void this.#settleDeviceChange(this.#graph)
       return
     }
     this.#teardown()
@@ -296,11 +417,13 @@ export class HudCapture {
   }
 
   #teardown(): void {
+    this.#deviceDirty = false
     this.#clearWarm()
     this.#ring.clear()
     const graph = this.#graph
     this.#graph = null
     if (!graph) return
+    graph.stopDeviceWatch?.()
     graph.node.port.onmessage = null
     try {
       graph.source.disconnect()

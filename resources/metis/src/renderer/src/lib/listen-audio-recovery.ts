@@ -72,13 +72,28 @@ export function themTracksLookDead(tracks: { readyState: string; muted: boolean 
  */
 type MicCapture = ListenMicCapture
 
+/**
+ * Exact channelCount, echoCancellation and noiseSuppression are mandatory constraints. Windows
+ * stereo headsets and hands-free radios reject that request with OverconstrainedError, so the
+ * meeting never opens a microphone. Windows asks for mono and processing as a preference.
+ * macOS keeps the exact request: Core Audio honours it, and the contract test pins it.
+ */
+export function meetingMicTrackConstraints(windows: boolean): MediaTrackConstraints {
+  if (!windows) return { channelCount: 1, echoCancellation: true, noiseSuppression: true }
+  return {
+    channelCount: { ideal: 1 },
+    echoCancellation: { ideal: true },
+    noiseSuppression: { ideal: true }
+  }
+}
+
 export async function acquireMic(
   deviceId: string,
   meetingStartedAt?: number,
   signal?: AbortSignal
 ): Promise<MicCapture> {
   if (!meetingStartedAt) throw new Error('Meeting microphone admission requires an accepted meeting identity.')
-  const base: MediaTrackConstraints = { channelCount: 1, echoCancellation: true, noiseSuppression: true }
+  const base = meetingMicTrackConstraints(isWindows)
   let admitted: Awaited<ReturnType<typeof acquireMeetingMic>>
   let usedFallback = false
   if (!deviceId) {
@@ -149,19 +164,49 @@ async function stripLoopbackProcessing(sys: MediaStream): Promise<void> {
   }
 }
 
+function loopbackRequest(withVideo: boolean): Promise<MediaStream> {
+  return navigator.mediaDevices.getDisplayMedia(
+    withVideo ? { video: { frameRate: 1 }, audio: LOOPBACK_AUDIO } : { audio: LOOPBACK_AUDIO }
+  )
+}
+
+/** A resolved stream can still carry no usable audio (an ended track, or only video). */
+function loopbackHasLiveAudio(stream: MediaStream): boolean {
+  return stream.getAudioTracks().some((track) => track.readyState !== 'ended')
+}
+
+function stopMediaStream(stream: MediaStream): void {
+  for (const track of stream.getTracks()) {
+    try {
+      track.stop()
+    } catch {
+      /* an ended track may throw; the video attempt still has to run */
+    }
+  }
+}
+
 /** The one way a loopback stream is acquired. Windows tries audio-only first so no genuine screen
  *  source is grabbed (and no OS/EDR screen-recording indicator fires) for what the user intended as
- *  system audio; macOS must bind to a 1fps ScreenCaptureKit video stream or the audio never starts. */
+ *  system audio. A resolved audio-only stream with no live audio track is not success: its tracks
+ *  are stopped and the 1fps video-bound request runs once. A throw from the audio-only request takes
+ *  that same video path, and a second miss does not ask for the screen again. macOS must bind to a
+ *  1fps ScreenCaptureKit video stream or the audio never starts. */
 export async function acquireLoopback(): Promise<MediaStream> {
   let sys: MediaStream
-  if (isWindows) {
-    try {
-      sys = await navigator.mediaDevices.getDisplayMedia({ audio: LOOPBACK_AUDIO })
-    } catch {
-      sys = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 1 }, audio: LOOPBACK_AUDIO })
-    }
+  if (!isWindows) {
+    sys = await loopbackRequest(true)
   } else {
-    sys = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 1 }, audio: LOOPBACK_AUDIO })
+    let usedVideo = false
+    try {
+      sys = await loopbackRequest(false)
+    } catch {
+      sys = await loopbackRequest(true)
+      usedVideo = true
+    }
+    if (!loopbackHasLiveAudio(sys) && !usedVideo) {
+      stopMediaStream(sys)
+      sys = await loopbackRequest(true)
+    }
   }
   await stripLoopbackProcessing(sys)
   return sys
@@ -171,7 +216,10 @@ export interface ListenAudioRecoveryHost {
   currentEpoch(): number
   admissionOpen(epoch: number): boolean
   wantsSystemAudio(): boolean
-  /** Whether a device change or probation may try to reconnect system audio; a mic-only far side stays quiet. Defaults to wantsSystemAudio. */
+  /**
+   * Whether a device change may reconnect system audio. A mic-only far side stays quiet.
+   * Defaults to wantsSystemAudio.
+   */
   wantsSystemReconnect?(): boolean
   /** True while the session is live and unpaused and its source includes the microphone (D2-3). */
   wantsMic(): boolean
