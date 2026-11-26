@@ -4,9 +4,9 @@ import type { VerifiedAnalysis } from './analysis'
 import { type ArbiterState, arbiterStep, initialArbiter } from './arbiter'
 import type { CoachBrief } from './brief'
 import { clarityTrigger } from './clarity'
-import { LOCAL_ITEMS, localChecklist } from './checklist'
+import { LOCAL_ITEMS, findDatePhrase, localChecklist } from './checklist'
 import { detectCommitment } from './commitments'
-import { cueLine } from './copy'
+import { LIVE_COACH_COPY, cueLine } from './copy'
 import { paceSignals, speechLines } from './pace'
 import {
   CHECKLIST_ITEMS,
@@ -17,21 +17,29 @@ import {
   type CoachIntensity,
   type CoachStatus,
   type CueLine,
+  type CueType,
   INTENSITY,
   type TranscriptHealth
 } from './types'
 
-const PRIORITY = {
+/** Higher is shown first. Grounded answers outrank the fixed checklist cues. */
+export const CUE_PRIORITY: Record<CueType, number> = {
+  answer: 55,
+  objection: 52,
   close: 50,
+  recap: 50,
+  risk: 46,
   pace: 40,
+  commitment: 35,
   clarity: 30,
+  'next-move': 25,
   action: 22,
-  commitment: 20,
   reference: 15,
   context: 12,
   discovery: 10,
   next: 1
-} as const
+}
+const PRIORITY = CUE_PRIORITY
 const DEFAULT_PLANNED_MS = 30 * 60_000
 const SHARE_MIN_AGE_MS = 300_000
 const CLOSE_WINDOW_MS = 300_000
@@ -172,10 +180,26 @@ function offersFor(
     if (item) offers.push(cue('discovery', `discovery:${item}`, cueLine('discovery', { item }), nowMs, null, item))
   }
 
-  if (read.checklist.nextStep !== 'done') {
-    const timed = plannedEndMs !== null && plannedEndMs > nowMs && plannedEndMs - nowMs <= CLOSE_WINDOW_MS
-    const untimed = plannedEndMs === null && detectNoDecisionEnding(speech.slice(), meetingStartMs, nowMs).honk
-    if (timed || untimed) offers.push(cue('close', 'close', cueLine('close', { timed }), nowMs, null, 'nextStep'))
+  const timed = plannedEndMs !== null && plannedEndMs > nowMs && plannedEndMs - nowMs <= CLOSE_WINDOW_MS
+  const untimed = plannedEndMs === null && detectNoDecisionEnding(speech.slice(), meetingStartMs, nowMs).honk
+  if (read.checklist.nextStep !== 'done' && (timed || untimed)) {
+    offers.push(cue('close', 'close', cueLine('close', { timed }), nowMs, null, 'nextStep'))
+  }
+  if (timed || untimed) {
+    const openPromises = read.captures.filter((c) => c.kind === 'commitment' && findDatePhrase(c.text) === null)
+    const arb = state.arbiter
+    const recapAlready =
+      arb.lastShownByType.recap !== undefined ||
+      arb.visible?.type === 'recap' ||
+      arb.queue.some((c) => c.type === 'recap') ||
+      arb.seenKeys.some((k) => k.startsWith('recap:') || k.startsWith('insight:recap:'))
+    if (openPromises.length > 0 && !recapAlready) {
+      const n = openPromises.length
+      const say = n === 1 ? 'One open promise still has no date.' : `${n} open promises still have no date.`
+      const why = 'Name an owner and a date before you close.'
+      const line = { chip: LIVE_COACH_COPY.chips.recap, say: say.slice(0, 90), why }
+      offers.push(cue('recap', 'recap:undated', line, nowMs, null))
+    }
   }
 
   offers.push(...(input.sourceCues ?? []))
@@ -194,7 +218,20 @@ function offersFor(
 
 export function coachStep(previous: CoachState, input: CoachInput): CoachState {
   const status = statusFor(input)
-  if (status === 'off') return { ...previous, status, arbiter: { ...previous.arbiter, visible: null, queue: [] } }
+  if (status === 'off') {
+    return {
+      ...previous,
+      status,
+      arbiter: {
+        ...previous.arbiter,
+        visible: null,
+        queue: [],
+        pausedAtMs: null,
+        lastShownByType: {},
+        recentTokens: []
+      }
+    }
+  }
 
   const state =
     input.lines.length < previous.processedCount ? { ...initialCoachState(), brief: previous.brief } : previous
@@ -234,6 +271,15 @@ export function coachFeedback(
   return { ...state, arbiter: arbiterStep(state.arbiter, { type: 'feedback', verdict, nowMs }, INTENSITY[intensity]) }
 }
 
+/** Pause or resume the visible cue. Off, and every other non-live status, never starts a hold. */
+export function coachHold(state: CoachState, held: boolean, nowMs: number, intensity: CoachIntensity): CoachState {
+  if (state.status !== 'on') {
+    if (state.arbiter.pausedAtMs === null) return state
+    return { ...state, arbiter: { ...state.arbiter, pausedAtMs: null } }
+  }
+  return { ...state, arbiter: arbiterStep(state.arbiter, { type: 'hold', held, nowMs }, INTENSITY[intensity]) }
+}
+
 /** The items only a model can read. Until one answers they stay `unknown`, never cued. */
 const MODEL_ONLY = CHECKLIST_ITEMS.filter((item) => !LOCAL_ITEMS.includes(item))
 
@@ -255,7 +301,7 @@ export function applyAnalysis(
   state: CoachState,
   analysis: VerifiedAnalysis,
   nowMs: number,
-  offer?: { intensity: CoachIntensity; quiet: boolean }
+  offer?: { intensity: CoachIntensity; quiet: boolean; insights?: readonly CoachCue[] }
 ): CoachState {
   const checklist = { ...state.checklist }
   for (const item of MODEL_ONLY) if (checklist[item] === 'unknown') checklist[item] = 'open'
@@ -270,11 +316,14 @@ export function applyAnalysis(
   const next: CoachState = { ...state, checklist, captures, modelAvailable: true, modelAttempted: true }
   if (!offer) return next
   const cfg = INTENSITY[offer.intensity]
-  const cues = added.flatMap((found) => {
-    if (found.kind !== 'commitment' || found.by === null || !cfg.shownTypes.includes('commitment')) return []
-    const line = cueLine('commitment', { by: found.by, text: found.text })
-    return [cue('commitment', `commit:${found.t}`, line, nowMs, found.t)]
-  })
+  const cues = [
+    ...added.flatMap((found) => {
+      if (found.kind !== 'commitment' || found.by === null || !cfg.shownTypes.includes('commitment')) return []
+      const line = cueLine('commitment', { by: found.by, text: found.text })
+      return [cue('commitment', `commit:${found.t}`, line, nowMs, found.t)]
+    }),
+    ...(offer.insights ?? [])
+  ]
   if (cues.length === 0) return next
   return { ...next, arbiter: arbiterStep(next.arbiter, { type: 'offer', cues, nowMs, quiet: offer.quiet }, cfg) }
 }

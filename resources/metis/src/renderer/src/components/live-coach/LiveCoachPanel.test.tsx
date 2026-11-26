@@ -150,6 +150,18 @@ describe('LiveCoachPanel', () => {
     expect(html(stateOf({ farSideHeard: true }))).not.toContain('Only your microphone is heard.')
   })
 
+  it('shows one quiet count when another cue is waiting, and still only one card', () => {
+    const waiting = { ...cue, id: 'next:budget', key: 'next:budget', say: 'Who owns the budget?' }
+    const state = stateOf({}, cue)
+    state.arbiter.queue = [waiting]
+    const out = html(state)
+    expect(count(out, 'data-cue-card')).toBe(1)
+    expect(out).toContain('data-coach-queue-count')
+    expect(out).toContain('+1')
+    expect(out).not.toContain(waiting.say)
+    expect(html(stateOf({}, cue))).not.toContain('data-coach-queue-count')
+  })
+
   it('shows the action notice, and nothing when there is none', () => {
     const asking = html(stateOf(), null, 'asking')
     expect(asking).toContain(LIVE_COACH_COPY.sources.actionAsked)

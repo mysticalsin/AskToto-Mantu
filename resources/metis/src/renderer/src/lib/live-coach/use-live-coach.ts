@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { PublicSettings } from '@shared/ipc'
 import { type CoachAnalyzeResult, coachWindow, nextAnalysisDue, verifyAnalysis } from '@shared/live-coach/analysis'
+import { verifyInsight } from '@shared/live-coach/insight-verify'
 import { arbiterStep, cueTypeBlocked } from '@shared/live-coach/arbiter'
 import type { CoachBrief } from '@shared/live-coach/brief'
 import {
   type CoachState,
   applyAnalysis,
   coachFeedback,
+  coachHold,
   coachStep,
   initialCoachState,
   markModelUnavailable
@@ -93,6 +95,8 @@ export interface LiveCoachApi {
   confirmAction?(): void
   /** Set while that action is waiting on confirm, or after the confirm failed. */
   actionNotice?: 'asking' | 'failed' | null
+  /** Hold the visible cue while the pointer is on it, and give the time back when it leaves. */
+  setHold?(held: boolean): void
 }
 
 export interface LiveCoachInput {
@@ -211,6 +215,7 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
       })
       const sent = due ? coachWindow(cur.lines, c.lastT) : []
       const open = CHECKLIST_ITEMS.filter((item) => before.checklist[item] !== 'done')
+      const intensity = cur.settings?.liveCoachIntensity ?? 'standard'
       if (sent.length === 0) return
       c.inFlight = true
       c.lastAtMs = now
@@ -223,11 +228,23 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
         const at = Date.now()
         if (result.kind === 'ok') {
           c.failures = 0
-          const intensity = input.current.settings?.liveCoachIntensity ?? 'standard'
+          const insights =
+            result.output.insights?.flatMap((insight) => {
+              const cue = verifyInsight({
+                insight,
+                intensity,
+                sent,
+                sources: result.sources ?? [],
+                nowMs: at,
+                recentTokens: current.current.arbiter.recentTokens
+              })
+              return cue ? [cue] : []
+            }) ?? []
           publish(
             applyAnalysis(current.current, verifyAnalysis(result.output, sent), at, {
               intensity,
-              quiet: quiet.current || current.current.status !== 'on'
+              quiet: quiet.current || current.current.status !== 'on',
+              insights
             })
           )
           return
@@ -245,7 +262,13 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
       }
       const notes = briefDigest(before.brief)
       void window.toto.liveCoach
-        .analyze({ meetingStartedAt: meetingStart.current, lines: sent, open, ...(notes ? { brief: notes } : {}) })
+        .analyze({
+          meetingStartedAt: meetingStart.current,
+          lines: sent,
+          open,
+          intensity,
+          ...(notes ? { brief: notes } : {})
+        })
         .then(finish, () => finish({ kind: 'failed' }))
     },
     [publish]
@@ -308,7 +331,17 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
       plannedEndMs: cur.plannedEndMs ?? calendarEndMs.current,
       intensity,
       enabled: coachEnabled(cur.settings, cur.orgCoachingOff),
-      sourceCues: [...(sourceFeed.current?.cues(now) ?? []), ...(intelFeed.current?.cues(now) ?? [])],
+      sourceCues: [
+        ...(sourceFeed.current?.cues(now) ?? []),
+        ...(intelFeed.current?.cues(now, {
+          modelAvailable: current.current.modelAvailable,
+          silentForMs:
+            now -
+            (current.current.arbiter.lastShownAtMs === Number.NEGATIVE_INFINITY
+              ? cur.meetingStartMs || startedAt.current
+              : current.current.arbiter.lastShownAtMs)
+        }) ?? [])
+      ],
       quiet: quiet.current,
       userPaused: paused.current,
       // A microphone-only source has no far side to hear, whatever the capture reports.
@@ -543,6 +576,13 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
     setUserPaused(paused.current)
     step()
   }, [step])
+  const setHold = useCallback(
+    (held: boolean): void => {
+      const intensity = input.current.settings?.liveCoachIntensity ?? 'standard'
+      publish(coachHold(current.current, held, Date.now(), intensity))
+    },
+    [publish]
+  )
 
   const answerConsent = useCallback((yes: boolean): void => {
     if (consentPending.current) return
@@ -581,7 +621,8 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
       enabled,
       aiReady,
       confirmAction,
-      actionNotice
+      actionNotice,
+      setHold
     }),
     [
       exposed,
@@ -595,7 +636,8 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
       enabled,
       aiReady,
       confirmAction,
-      actionNotice
+      actionNotice,
+      setHold
     ]
   )
 }
