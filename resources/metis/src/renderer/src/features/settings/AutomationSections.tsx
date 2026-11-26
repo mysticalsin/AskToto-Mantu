@@ -16,7 +16,7 @@ export function AutomationSections({
       <Section title="Routines" chip="Runs while open">
         <RoutinesSection />
       </Section>
-      <Section title="Suggestions" desc="Read-only. Nothing is sent or changed.">
+      <Section title="Suggestions" desc="Read-only. Nothing is sent or changed." notice="privacy">
         <SuggestionsSection settings={settings} patch={patch} />
       </Section>
     </>

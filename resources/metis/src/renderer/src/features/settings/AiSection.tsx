@@ -400,6 +400,7 @@ export function AiSection({
       <Section
         title={`${def.label} key`}
         desc="Stored encrypted on this device. Sent only to the provider."
+        notice="privacy"
         icon={Lock}
       >
         <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -705,7 +706,7 @@ export function AiSection({
         </div>
       )}
 
-      {/* CLI Integration — Claude Code CLI and Codex CLI, first so auto-setup is the first thing offered */}
+      {/* AI from your CLI — Claude Code CLI and Codex CLI, first so auto-setup is the first thing offered */}
       <CliIntegration settings={settings} patch={patch} />
 
       {/* Dust — Métis's primary brain (your Second Brain agents). Always here, not a tile. This is the
@@ -994,7 +995,6 @@ function ResilienceSection({
   return (
     <Section
       title="Backups & limits"
-      desc="When a provider runs out of tokens or credit, Métis falls back to a free provider."
       icon={ShieldCheck}
     >
       <div className="flex flex-col gap-3">
@@ -1195,7 +1195,7 @@ function SpeakerIdSection({
 }
 
 // ---------------------------------------------------------------------------
-// CLI Integration section
+// AI from your CLI
 // ---------------------------------------------------------------------------
 
 function CliIntegration({
@@ -1248,7 +1248,7 @@ function CliIntegration({
   }
 
   return (
-    <Section title="CLI Integration" chip="Local install" icon={Link2}>
+    <Section title="AI from your CLI" chip="Local install" icon={Link2}>
       <div className="flex flex-col gap-3">
         <AskSourceNote settings={settings} patch={patch} />
         {/* One-time notice */}

@@ -187,7 +187,7 @@ export function LicenseSection({
       <ToggleRow
         disabled={settings.managedKeys.includes('licenseGateEnabled')}
         label="Require a license to run"
-        desc="When on, Métis requires an active license to run. Leave off until you've deployed a license server and confirmed activation works: turning this on with no valid activation will lock this device out at next launch."
+        desc="Turning this on without a valid activation locks this device out at the next launch."
         on={settings.licenseGateEnabled}
         onChange={(v) => patch({ licenseGateEnabled: v })}
       />

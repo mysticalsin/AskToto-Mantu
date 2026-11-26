@@ -305,11 +305,7 @@ export function IntelligenceTab({
         )}
       </Section>
 
-      <Section
-        title="Published wiki (Dust-readable)"
-        desc="Mirrors your brain pages as markdown in a wiki/ folder next to your meetings, readable by Dust and other agents."
-        icon={FileText}
-      >
+      <Section title="Published wiki (Dust-readable)" icon={FileText}>
         <ToggleRow
           disabled={settings.managedKeys.includes('publishBrainPages')}
           label="Publish meeting intelligence"
@@ -339,25 +335,34 @@ export function IntelligenceTab({
         )}
       </Section>
 
-      <Section title="Polo Pre-Sales" icon={MessageSquare}>
-        <McpConnectionCard
-          settings={settings}
-          patch={patch}
-          kind="bidstack"
-          defaultLabel="Polo Pre-Sales"
-          title="Polo Pre-Sales · your CRM"
-          desc="Sends: meeting recaps. Nothing sends itself."
-          endpointPlaceholder="http://localhost:4001/mcp"
-          apiKeyHint="Bearer token from Polo Pre-Sales → Developer access → API keys (mcp + write scope)"
-        />
-      </Section>
-
-      <Section title="Plane">
-        <PlaneCard settings={settings} patch={patch} />
-      </Section>
-
-      <Section title="ClickUp">
-        <ClickupCard settings={settings} patch={patch} />
+      <Section title="Connections" icon={Link2}>
+        <div className="flex flex-col gap-3">
+          <div data-connection-row="bidstack" className="flex items-start gap-2.5">
+            <MessageSquare
+              size={16}
+              className="mt-3 shrink-0 text-[color:var(--cl-primary)]"
+              aria-hidden
+            />
+            <div className="min-w-0 flex-1">
+              <McpConnectionCard
+                settings={settings}
+                patch={patch}
+                kind="bidstack"
+                defaultLabel="Polo Pre-Sales"
+                title="Polo Pre-Sales · your CRM"
+                desc="Sends: meeting recaps. Nothing sends itself."
+                endpointPlaceholder="http://localhost:4001/mcp"
+                apiKeyHint="Bearer token from Polo Pre-Sales → Developer access → API keys (mcp + write scope)"
+              />
+            </div>
+          </div>
+          <div data-connection-row="plane">
+            <PlaneCard settings={settings} patch={patch} />
+          </div>
+          <div data-connection-row="clickup">
+            <ClickupCard settings={settings} patch={patch} />
+          </div>
+        </div>
       </Section>
 
       <M365ConnectSection />
@@ -398,6 +403,7 @@ export function OperatorMcpServersSection(): JSX.Element | null {
     <Section
       title="Operator-managed connections"
       desc="Delivered by Métis Operator. Credential and endpoint are managed there, not on this device."
+      notice="privacy"
       icon={Link2}
     >
       <div className="flex flex-col gap-2">

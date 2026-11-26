@@ -69,7 +69,11 @@ function ModePromptEditor({
         disabled={locked}
         placeholder={isBuiltin ? 'Customize this mode’s system prompt…' : 'Write a system prompt for this mode…'}
         onCommit={(v) => patch({ modePrompts: { ...settings.modePrompts, [mode]: v } })}
-        className={[ctl, 'h-44 w-full resize-none text-[12px] leading-relaxed', locked ? 'opacity-60' : ''].join(' ')}
+        className={[
+          ctl,
+          'min-h-24 w-full resize-y overflow-y-auto text-[12px] leading-relaxed [field-sizing:content]',
+          locked ? 'opacity-60' : ''
+        ].join(' ')}
       />
       <div className="flex items-center gap-3">
         {isBuiltin && isModified && (
@@ -142,7 +146,7 @@ function ContextDocs({
   const remove = (i: number): void => writeDocs(docs.filter((_, idx) => idx !== i))
 
   return (
-    <Section title="Context documents" desc="Kept per mode and read on this device.">
+    <Section title="Context documents" desc="Kept per mode and read on this device." notice="privacy">
       <label
         htmlFor={inputId}
         onDragOver={(e) => {
