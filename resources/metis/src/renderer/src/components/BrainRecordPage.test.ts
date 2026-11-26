@@ -293,7 +293,7 @@ describe('mergeBannerApplies — the scoping decision behind the MQA-045 banner 
 
 describe('BrainRecordPage money card hides a dismissed amount and close date (FRI-02)', () => {
   const FP = 'fp1:0123456789abcdef01234567'
-  const field = <V,>(value: V, suppressed: boolean) => ({
+  const field = <V>(value: V, suppressed: boolean) => ({
     value,
     source_file: 'm1.md',
     date: '2026-06-01',
