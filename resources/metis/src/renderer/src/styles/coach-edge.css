@@ -16,11 +16,48 @@ body,
   width: 100%;
   height: 100%;
   min-height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
   border: 0;
   padding: 0;
-  border-radius: 4px 0 0 4px;
-  background: var(--color-hair-strong);
+  background: transparent;
   cursor: pointer;
+}
+.coach-edge__pill {
+  position: relative;
+  width: 6px;
+  height: 56px;
+  box-sizing: border-box;
+  border: 1px solid var(--color-hair-strong);
+  border-right: 0;
+  border-radius: 999px 0 0 999px;
+  background: var(--color-coach-surface-top);
+  transition: width 160ms var(--ease-spring);
+}
+.coach-edge__tab:hover .coach-edge__pill,
+.coach-edge__tab:focus-visible .coach-edge__pill {
+  width: 10px;
+}
+.coach-edge__pill[data-listening='true']::before,
+.coach-edge__pill[data-has-cue='true']::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  border-radius: 999px;
+  background: var(--cl-primary);
+}
+.coach-edge__pill[data-listening='true']::before {
+  top: 8px;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+}
+.coach-edge__pill[data-has-cue='true']::after {
+  bottom: 8px;
+  width: 5px;
+  height: 5px;
+  margin-left: -2.5px;
 }
 .coach-edge__panel {
   width: 100%;
@@ -28,10 +65,90 @@ body,
   overflow-y: auto;
   padding: 0;
 }
+.coach-edge__panel--opening {
+  animation: coach-edge-in 300ms var(--ease-spring) both;
+}
+.coach-edge__panel--closing {
+  animation: coach-edge-out 220ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+.coach-edge__surface.live-coach-surface {
+  width: 100%;
+}
+.coach-edge__surface .live-coach-surface {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  border-radius: 0;
+}
+.coach-edge [data-cue-card] {
+  animation: coach-cue-swap 200ms var(--ease-spring) both;
+}
 
 .coach-edge__waiting {
   margin: 0;
   padding: 8px 12px;
   font-size: 13px;
   color: var(--color-ink-2);
+}
+
+@keyframes coach-edge-in {
+  from {
+    transform: translate3d(20px, 0, 0) scale(0.97);
+    opacity: 0;
+  }
+  to {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+}
+@keyframes coach-edge-out {
+  from {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+  to {
+    transform: translate3d(16px, 0, 0) scale(0.98);
+    opacity: 0;
+  }
+}
+@keyframes coach-cue-swap {
+  from {
+    transform: translate3d(0, 6px, 0);
+    opacity: 0;
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+    opacity: 1;
+  }
+}
+@keyframes coach-edge-in-reduced {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes coach-edge-out-reduced {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .coach-edge__pill {
+    transition: none;
+  }
+  .coach-edge__panel--opening {
+    animation: coach-edge-in-reduced 120ms linear both;
+  }
+  .coach-edge__panel--closing {
+    animation: coach-edge-out-reduced 100ms linear both;
+  }
+  .coach-edge [data-cue-card] {
+    animation: none;
+  }
 }

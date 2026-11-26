@@ -14,11 +14,13 @@ export function shown(s: CoachState): string {
     s.arbiter.visible?.id ?? '',
     s.arbiter.visible?.say ?? '',
     s.arbiter.visible?.why ?? '',
+    s.arbiter.visible?.citation ?? '',
     // The next question is derived from the cues already offered, so a new offered key changes the screen.
     s.arbiter.seenKeys.length,
     // So is a context line waiting in the queue: it takes its question out of the running while it waits.
     s.arbiter.queue.filter((c) => c.key.startsWith(CONTEXT_KEY_PREFIX)).length,
     s.arbiter.queue.length,
+    s.arbiter.pausedAtMs ?? '',
     s.farSideHeard,
     checks,
     s.captures.length,

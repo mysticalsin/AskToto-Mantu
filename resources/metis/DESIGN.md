@@ -210,6 +210,21 @@ Short private cues while the user records a call. The engine is pure and reads t
 - **Consent.** Once per meeting, before anything else, the panel asks one question with two buttons, Accept and Refuse. They are the same element with the same classes and size, and neither is primary. While the question shows, nothing else renders and the coach does nothing: no tick, no cue, no model check. Refuse keeps the coach silent for that meeting; the next meeting asks again. Main enforces it, so a model check without a recorded Accept answers unavailable. The wording is a placeholder until the owner approves the legal text.
 - **Simplicity.** The checklist, the stage, the talk ratio and the captured items are never shown during a call. They pick the next line and feed the scorecard.
 - **One cue.** At most one cue card is visible: a chip, the line to say in quotes, and a short why. It lives 20 s, or until Used it or Skip. Each level has a fastest and a slowest: Strict 5 s and 10 s, Standard 10 s and 30 s, Gentle 15 s and 60 s. Fastest is the least time between two cues; slowest is the longest the coach stays silent, after which the next open item is offered as the next line to say (a Next line cue, shown at every level). No gap goes under 5 s or over 60 s, and a visible cue gives way when the next one is due. The model check runs every 5 s (Strict), 10 s (Standard) or 15 s (Gentle), never while the previous check is still running. Two Skips on one cue type mute that type for the meeting.
+- **Grounded insights (D-COACH-01).** A check may return up to two insights:
+  objection, answer, risk, next move, or recap. Main attaches on-device notes
+  and cached company facts as quoted data, inside a 150 ms local budget, and
+  never as instructions. The overlay keeps an insight only when its quote is in
+  the transcript, its confidence clears the level (Gentle 0.85, Standard 0.75,
+  Strict 0.65), and every number is already in that line or the cited fact.
+  Say and why are one line of at most 90 characters. The app stamps
+  `[source, date]`. The model does not write the citation. An answer needs a
+  real source. An objection must quote the other person. The same kind waits
+  before it can repeat, and a recap shows once per meeting. Gentle shows
+  answers, objections and the recap, and holds risk and next-move cues. While
+  AI checks are on, company facts are used when the live check finds them
+  relevant, plus at most one warm line after 90 seconds of silence. While AI
+  checks are off, the cited two-minute fallback stays. A closing window with
+  undated promises adds one local recap.
 - **Next question.** One fixed question for the first item the coach has checked and found still open, never an item it could not check and never the one the visible cue already asks. It shows under Then ask, or under Next question when no cue is visible.
 - **Follow-ups.** When a commitment was captured, a quiet line says how many are saved for after the call.
 - **States.** On, paused (transcript unavailable), paused (quiet), paused (user), off (setting or organisation). Each state has words and an icon, never colour alone. Pausing keeps what the coach has noted.
@@ -224,6 +239,7 @@ Copy, English in this release:
 | Key | Text |
 |---|---|
 | Chips | Hand over (pace) / Keep it short (clarity) / Pin a date (commitment) / Go deeper (discovery) / Wrap up (close) / Next line (silence) |
+| Insight chips | Handle objection / From memory / Spot risk / Next move / Wrap up (recap) |
 | Cue, pace, monologue | Say: What does that look like on your side? Why: You have talked for {n} min. |
 | Cue, pace, share | Say: What is your take on this? Why: You are doing most of the talking. |
 | Cue, clarity, long | Say: Let me put that more simply. Why: That question ran long. |
@@ -232,6 +248,11 @@ Copy, English in this release:
 | Cue, commitment, them | Say: When could you get that to me? Why: They promised: {text} |
 | Cue, close, timed | Say: Before we wrap up, who does what, and by when? Why: Five minutes left, no next step yet. |
 | Cue, close, untimed | Say: Before we wrap up, who does what, and by when? Why: The call is wrapping up, no next step yet. |
+| Cue, objection | Say: What would need to be true for this to work? Why: They raised a concern worth answering. |
+| Cue, answer | Say: Here is what we already have on that. Why: It is in your notes from an earlier meeting. |
+| Cue, risk | Say: Let us name the risk before we move on. Why: Something just said can change the deal. |
+| Cue, next move | Say: The next useful step is a dated owner. Why: The call needs one concrete move. |
+| Cue, recap | Say: Let me recap the open promises and owners. Why: A short recap keeps the close honest. |
 | Question, context | Tell me about your team and what you do day to day. (Why: Their context has not come up yet.) |
 | Question, pain | What is the hardest part of this today? (Why: No pain point yet.) |
 | Question, impact | How many hours a week does this take? (Why: No number yet.) |

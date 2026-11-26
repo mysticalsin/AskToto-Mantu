@@ -6,7 +6,7 @@
 import type { BriefResult } from './live-coach/brief'
 import type { IntelBrief } from './live-coach/company-intel'
 import type { CoachState } from './live-coach/engine'
-import { anchorY, legacyDrawerRect, restRect, type Rect } from './right-edge-geometry'
+import { RIGHT_EDGE_CARD_WIDTH, anchorY, cardTop, restRect, type Rect } from './right-edge-geometry'
 
 export const COACH_EDGE_IPC = 'coach-edge'
 /** Main to the edge window: the latest published view. */
@@ -25,7 +25,9 @@ export const COACH_EDGE_ACTIONS = [
   'brief-close',
   'brief-refresh',
   'cue-action',
-  'hide-it'
+  'hide-it',
+  'hover-pause',
+  'hover-resume'
 ] as const
 export type CoachEdgeAction = (typeof COACH_EDGE_ACTIONS)[number]
 
@@ -65,52 +67,70 @@ export function isCoachEdgeLive(payload: unknown): payload is CoachEdgeView {
   return typeof payload === 'object' && payload !== null && (payload as { enabled?: unknown }).enabled === true
 }
 
-/** Shut handle is 24 by 72 and flush with the display edge. The open drawer keeps that edge. */
-export function coachEdgeRect(workArea: Rect, open: boolean): Rect {
-  const anchor = anchorY(workArea)
-  if (!open) return restRect('handle', workArea, anchor)
-  const drawer = legacyDrawerRect(workArea, anchor)
-  const edge = workArea.x + workArea.width
-  return { ...drawer, x: edge - drawer.width }
-}
+/** Open card width, the same 344 px card the right edge already uses. */
+export const COACH_OPEN_WIDTH = RIGHT_EDGE_CARD_WIDTH
+export const COACH_MIN_OPEN_HEIGHT = 136
+export const COACH_MAX_OPEN_HEIGHT = 460
+export const COACH_DEFAULT_OPEN_HEIGHT = 320
 
 /** How long a hover stays open after the pointer leaves, so the window can grow under it. */
 export const COACH_HOVER_GRACE_MS = 400
 
-export interface CoachHoverState {
-  hovering: boolean
-  open: boolean
-  grace: boolean
-}
-
-export function initialCoachHover(): CoachHoverState {
-  return { hovering: false, open: false, grace: false }
-}
-
-export type CoachHoverEvent = { type: 'enter' } | { type: 'leave' } | { type: 'grace-elapsed' }
-
-/** Leave does not shut at once. The resize that follows enter would otherwise look like the pointer left. */
-export function reduceCoachHover(state: CoachHoverState, event: CoachHoverEvent): CoachHoverState {
-  switch (event.type) {
-    case 'enter':
-      return { hovering: true, open: true, grace: false }
-    case 'leave':
-      return { hovering: false, open: state.open, grace: state.open }
-    case 'grace-elapsed':
-      return state.hovering ? { ...state, grace: false, open: true } : { ...state, grace: false, open: false }
-  }
-}
-
-/** How long the window stays expanded on its first open, so the waiting line is readable before it collapses to the tab. */
+/** How long the window stays expanded on its first open, so the waiting line is readable before it collapses. */
 export const COACH_FIRST_OPEN_MS = 6000
 
-/** The edge window shows itself expanded once when the coach first goes live and again when consent is accepted. */
+/** A cue the panel is actually showing. Same rule as `visibleCue`: off, quiet, and paused hide it. */
+const coachEdgeCueShown = (view: CoachEdgeView): boolean =>
+  view.state.status === 'on' && view.state.arbiter.visible !== null
+
+/** The edge window shows itself once when the coach first goes live, and again when consent is answered. */
 export function coachRevealTrigger(prev: CoachEdgeView | null, next: CoachEdgeView | null): boolean {
-  if (!next || !next.enabled) return false
-  if (!prev) return true
+  if (!next?.enabled) return false
+  if (!prev?.enabled) return true
   return prev.consentNeeded && !next.consentNeeded
 }
 
-/** A live consent question opens the edge by itself, so the gate is never hidden behind a closed handle. */
-export const coachEdgeWantsOpen = (view: CoachEdgeView | null, hoverOpen: boolean, reveal = false): boolean =>
-  hoverOpen || (view?.enabled === true && (reveal || (view.consentNeeded && view.listening && !view.stopping)))
+/**
+ * What keeps the edge open for the scripted-meeting harness. A visible cue, a pre-call brief, or a live consent
+ * question opens it. The first reveal opens only while that call is still live, so ending the meeting closes it.
+ * Hover still holds it. The window itself animates through `coach-edge-machine`.
+ */
+export function coachEdgeWantsOpen(view: CoachEdgeView | null, hoverOpen: boolean, reveal = false): boolean {
+  if (hoverOpen) return true
+  if (view?.enabled !== true) return false
+  if (view.consentNeeded && view.listening && !view.stopping) return true
+  if (view.brief.shown && !view.listening && !view.stopping) return true
+  if (coachEdgeCueShown(view)) return true
+  return reveal && view.listening && !view.stopping
+}
+
+const finiteHeight = (heightPx: number | undefined): number =>
+  typeof heightPx === 'number' && Number.isFinite(heightPx) ? heightPx : COACH_DEFAULT_OPEN_HEIGHT
+
+/**
+ * Shut handle is 24 by 72 and flush with the display edge. Open is a compact card: 12 px in from the right,
+ * height ceiled to 8 px and clamped so the window stays inside the work area.
+ */
+export function coachEdgeRect(workArea: Rect, open: boolean, heightPx?: number): Rect {
+  const anchor = anchorY(workArea)
+  if (!open) return restRect('handle', workArea, anchor)
+  const width = Math.max(0, Math.min(COACH_OPEN_WIDTH, Math.max(0, workArea.width - 24)))
+  const limit = Math.max(0, Math.min(COACH_MAX_OPEN_HEIGHT, workArea.height - 24))
+  const ceiled = Math.ceil(finiteHeight(heightPx) / 8) * 8
+  const height = Math.min(Math.max(ceiled, Math.min(COACH_MIN_OPEN_HEIGHT, limit)), limit)
+  let x = workArea.x + workArea.width - 12 - width
+  if (x < workArea.x) x = workArea.x
+  const fittedW = Math.min(width, Math.max(0, workArea.x + workArea.width - x))
+  const yRaw = cardTop(workArea, anchor, height)
+  const bottom = workArea.y + workArea.height - height
+  const y = Math.min(Math.max(yRaw, workArea.y), Math.max(workArea.y, bottom))
+  return { x, y, width: fittedW, height }
+}
+
+/** The next open height to send, or null when the raw size is unusable or moved by less than 8 px. */
+export function coachEdgeContentHeight(rawPx: number, previousRawPx: number | null): number | null {
+  if (!Number.isFinite(rawPx) || rawPx <= 0) return null
+  if (previousRawPx !== null && Math.abs(rawPx - previousRawPx) < 8) return null
+  const ceiled = Math.ceil(rawPx / 8) * 8
+  return Math.min(COACH_MAX_OPEN_HEIGHT, Math.max(COACH_MIN_OPEN_HEIGHT, ceiled))
+}

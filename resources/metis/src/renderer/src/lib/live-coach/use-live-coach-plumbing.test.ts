@@ -285,4 +285,33 @@ describe('useLiveCoach plumbing', () => {
     await run(2 * SECOND)
     expect(latest.state.arbiter.visible?.why).not.toBe('Five minutes left, no next step yet.')
   })
+
+  it('holds a visible cue while setHold is on, then drops the hold when the call ends', async () => {
+    const you = (text: string, ago: number): TranscriptLine => ({ speaker: 'you', text, t: Date.now() - ago })
+    const m = await start()
+    m.update({
+      lines: [
+        you('So here is the first part', 100 * SECOND),
+        you('and then the second part', 70 * SECOND),
+        you('and then the third part', 40 * SECOND),
+        you('and finally the fourth part', 2 * SECOND)
+      ]
+    })
+    await run(2 * SECOND)
+    expect(latest.state.arbiter.visible).not.toBeNull()
+    expect(typeof latest.setHold).toBe('function')
+    const shownAt = latest.state.arbiter.shownAtMs
+    latest.setHold?.(true)
+    await m.settle()
+    expect(latest.state.arbiter.pausedAtMs).not.toBeNull()
+    await run(20 * SECOND)
+    expect(latest.state.arbiter.visible).not.toBeNull()
+    latest.setHold?.(false)
+    await m.settle()
+    expect(latest.state.arbiter.pausedAtMs).toBeNull()
+    expect(latest.state.arbiter.shownAtMs).toBeGreaterThan(shownAt)
+    m.update({ listening: false })
+    await m.settle()
+    expect(latest.state.arbiter.pausedAtMs).toBeNull()
+  })
 })

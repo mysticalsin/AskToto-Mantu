@@ -12,9 +12,11 @@ export function createCoachEdgePreloadApi(
     /** The overlay publishes the coach's view, or `{ enabled: false }` when the coach is off. */
     publish(view: unknown): Promise<void>
     /** The edge window asks main to open or shut itself, or sends one tap back to the overlay. */
-    open(): Promise<void>
+    open(heightPx?: number): Promise<void>
     shut(): Promise<void>
     act(action: CoachEdgeAction): Promise<void>
+    /** True while the pointer is inside the coach chrome. */
+    hit(inside: boolean): Promise<void>
     /** The edge window listens for the published view. Returns the unsubscribe. */
     onView(listener: (view: unknown) => void): () => void
     /** The overlay listens for taps from the edge window. Returns the unsubscribe. */
@@ -31,9 +33,10 @@ export function createCoachEdgePreloadApi(
   return {
     coachEdge: {
       publish: (view) => call('state', view),
-      open: () => call('open'),
+      open: (heightPx?: number) => call('open', heightPx),
       shut: () => call('shut'),
       act: (action) => call('act', action),
+      hit: (inside: boolean) => call('hit', inside),
       onView: (listener) => listen(COACH_EDGE_STATE, listener),
       onAct: (listener) => listen(COACH_EDGE_ACT, listener)
     }

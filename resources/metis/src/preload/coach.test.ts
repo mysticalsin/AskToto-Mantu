@@ -30,15 +30,23 @@ describe('coach window preload', () => {
     expect(exposed?.key).toBe('toto')
     const coachEdge = exposed?.api.coachEdge ?? {}
     expect(Object.keys(exposed?.api ?? {})).toEqual(['coachEdge'])
-    expect(Object.keys(coachEdge).sort()).toEqual(['act', 'onView', 'open', 'shut'])
+    expect(Object.keys(coachEdge).sort()).toEqual(['act', 'hit', 'onView', 'open', 'shut'])
     await coachEdge.open()
+    await coachEdge.open(220)
     await coachEdge.shut()
     await coachEdge.act('done')
+    await coachEdge.hit(true)
     expect(invoked).toEqual([
       [COACH_EDGE_IPC, 'open', undefined],
+      [COACH_EDGE_IPC, 'open', 220],
       [COACH_EDGE_IPC, 'shut', undefined],
-      [COACH_EDGE_IPC, 'act', 'done']
+      [COACH_EDGE_IPC, 'act', 'done'],
+      [COACH_EDGE_IPC, 'hit', true]
     ])
+    const src = readModuleSource(__dirname, './coach').text
+    expect(src).toContain("const IPC = 'coach-edge'")
+    expect(src).toContain("const STATE = 'coach-edge:state'")
+    expect(src).not.toMatch(/from ['"]@shared|from ['"]\.\.\/shared/)
     coachEdge.onView(() => {})
     expect(listened).toEqual([COACH_EDGE_STATE])
     expect(COACH_EDGE_ACT).toBe('coach-edge:act')

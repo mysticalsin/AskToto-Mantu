@@ -20,11 +20,13 @@ describe('coach edge preload bridge', () => {
     const { coachEdge } = createCoachEdgePreloadApi(ipc as never)
     await coachEdge.publish({ enabled: false })
     await coachEdge.open()
+    await coachEdge.open(220)
     await coachEdge.shut()
     await coachEdge.act('done')
     expect(ipc.invoke.mock.calls).toEqual([
       [COACH_EDGE_IPC, 'state', { enabled: false }],
       [COACH_EDGE_IPC, 'open', undefined],
+      [COACH_EDGE_IPC, 'open', 220],
       [COACH_EDGE_IPC, 'shut', undefined],
       [COACH_EDGE_IPC, 'act', 'done']
     ])

@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { COACH_EDGE_ACT, COACH_EDGE_IPC, COACH_EDGE_STATE, COACH_EDGE_OFF } from '@shared/coach-edge'
+import { readModuleSource } from '../../test-helpers/module-source'
+import { placeWindowOn } from '../display-target'
 
 const created: FakeWin[] = []
 class FakeWin {
@@ -24,6 +26,14 @@ class FakeWin {
   showInactive = () => {
     this.visible = true
     this.events.push('show')
+  }
+  show = vi.fn()
+  focus = vi.fn()
+  ignore: boolean[] = []
+  forwarded = false
+  setIgnoreMouseEvents = (on: boolean, opts?: { forward?: boolean }) => {
+    this.ignore.push(on)
+    this.forwarded = opts?.forward === true
   }
   destroy = () => void (this.destroyed = true)
   on = vi.fn()
@@ -61,6 +71,7 @@ import { prefFromDisplay } from '@shared/display-target'
 import { createDisplayTarget } from '../display-target'
 import { BUILT_IN, FOLD, TOP, FakeScreen, type FakeDisplay } from '../display-target-fake-screen.test'
 import { registerCoachEdgeIpc } from './coach-edge-ipc'
+import * as coachEdgeIpc from './coach-edge-ipc'
 
 type Handler = (event: unknown, op: unknown, payload: unknown) => unknown
 let handler: Handler
@@ -146,6 +157,52 @@ describe('coach edge window in main', () => {
     handler(stranger, 'act', 'consent-accept')
     handler(overlayEvent, 'act', 'consent-accept')
     expect(overlayEvent.sender.send).not.toHaveBeenCalled()
+  })
+
+  it('opens to a compact height, rejects a bad height, and never steals focus', () => {
+    handler(overlayEvent, 'state', live)
+    const win = created[0]!
+    win.readyToShow()
+    const edge = { sender: win.webContents }
+    const stranger = { sender: { id: 9 } }
+    handler(stranger, 'open', 220)
+    expect(win.bounds.height).toBe(72)
+    handler(edge, 'open', 220)
+    expect(win.bounds.width).toBe(344)
+    expect(win.bounds.height).toBe(224)
+    const area = BUILT_IN.workArea
+    expect(area.x + area.width - (win.bounds.x + win.bounds.width)).toBe(12)
+    expect(win.bounds.x).toBeGreaterThanOrEqual(area.x)
+    expect(win.bounds.y).toBeGreaterThanOrEqual(area.y)
+    expect(win.bounds.y + win.bounds.height).toBeLessThanOrEqual(area.y + area.height)
+    handler(edge, 'open', 'bad')
+    expect(win.bounds.height).toBe(320)
+    handler(edge, 'open', Number.NaN)
+    expect(win.bounds.height).toBe(320)
+    handler(edge, 'open', undefined)
+    expect(win.bounds.height).toBe(320)
+    handler(edge, 'shut', undefined)
+    expect(win.bounds.width).toBe(24)
+    expect(win.bounds.height).toBe(72)
+    handler(edge, 'open', 220)
+    handler(edge, 'shut', undefined)
+    handler(edge, 'open', undefined)
+    expect(win.bounds.height).toBe(320)
+    expect(win.show).not.toHaveBeenCalled()
+    expect(win.focus).not.toHaveBeenCalled()
+    const src = readModuleSource(__dirname, './coach-edge-ipc').text
+    expect(src).toContain('placeWindowOn(')
+    expect(src).toContain('showInactive()')
+    expect(src).not.toMatch(/\.show\(/)
+    expect(src).not.toMatch(/\.focus\(/)
+    const placed = { setBounds: vi.fn() }
+    const rect = { x: 1, y: 2, width: 344, height: 224 }
+    placeWindowOn(placed, rect, 'win32')
+    expect(placed.setBounds).toHaveBeenCalledTimes(2)
+    expect(placed.setBounds).toHaveBeenNthCalledWith(1, rect, false)
+    expect(placed.setBounds).toHaveBeenNthCalledWith(2, rect, false)
+    placeWindowOn(placed, rect, 'darwin')
+    expect(placed.setBounds).toHaveBeenCalledTimes(3)
   })
 
   it('forwards a known tap to the overlay and drops an unknown one', () => {
@@ -266,5 +323,47 @@ describe('coach edge window first show and display changes (F11)', () => {
     const closedHandler = created[1]!.on.mock.calls.find(([e]) => e === 'closed')![1] as () => void
     closedHandler()
     expect(count()).toEqual([0, 0, 0])
+  })
+
+  it('does not open a window for transcript lines', () => {
+    handler(overlayEvent, 'lines', { listening: true, lines: [{ text: 'a fictitious sentence' }] })
+    expect(created).toHaveLength(0)
+  })
+
+  it('starts click-through and accepts the pointer only inside the coach chrome', () => {
+    handler(overlayEvent, 'state', live)
+    const win = created[0]!
+    expect(win.ignore).toEqual([true])
+    expect(win.forwarded).toBe(true)
+    const stranger = { sender: { id: 9 } }
+    handler(stranger, 'hit', true)
+    expect(win.ignore).toEqual([true])
+    handler({ sender: win.webContents }, 'hit', true)
+    expect(win.ignore.at(-1)).toBe(false)
+    handler({ sender: win.webContents }, 'hit', false)
+    expect(win.ignore.at(-1)).toBe(true)
+    expect(win.forwarded).toBe(true)
+  })
+
+  it('tears the coach down on sign-out and refuses a late publish until the session moves', () => {
+    let generation = 1
+    let local!: Handler
+    registerCoachEdgeIpc({
+      ipcMain: { handle: vi.fn((_c: string, fn: Handler) => void (local = fn)) } as never,
+      authorizeSender: vi.fn() as never,
+      sessionGeneration: () => generation
+    })
+    local(overlayEvent, 'state', live)
+    const before = created.length
+    expect(before).toBeGreaterThan(0)
+    expect(typeof coachEdgeIpc.revokeCoachSurface).toBe('function')
+    coachEdgeIpc.revokeCoachSurface()
+    expect(created.at(-1)!.destroyed).toBe(true)
+    local(overlayEvent, 'state', live)
+    expect(created).toHaveLength(before)
+    generation = 2
+    local(overlayEvent, 'state', live)
+    expect(created).toHaveLength(before + 1)
+    expect(created.at(-1)!.destroyed).toBe(false)
   })
 })

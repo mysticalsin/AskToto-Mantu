@@ -89,6 +89,25 @@ describe('parseCoachReply', () => {
     expect(parseCoachReply('{"checklist":"pain"}')).toBeNull()
     expect(parseCoachReply('{"checklist":[{"item":"mood","quote":"x"}],"captures":[]}')).toBeNull()
   })
+
+  it('keeps the checklist when a reply has more than two insights', () => {
+    const insight = {
+      kind: 'risk',
+      say: 'Name the open point.',
+      why: 'It can change the deal.',
+      evidenceQuote: 'the weekly reporting eats two days',
+      confidence: 0.8
+    }
+    const out = parseCoachReply(
+      JSON.stringify({
+        checklist: [{ item: 'pain', quote: 'the weekly reporting eats two days' }],
+        captures: [],
+        insights: [insight, { ...insight, kind: 'recap' }, { ...insight, kind: 'next-move' }]
+      })
+    )
+    expect(out?.checklist).toHaveLength(1)
+    expect(out?.insights?.map((item) => item.kind)).toEqual(['risk', 'recap'])
+  })
 })
 
 describe('coachSystemPrompt', () => {
@@ -136,10 +155,13 @@ describe('createCoachAnalyzeFn', () => {
     expect(result.kind).toBe('ok')
     expect(t.createStream).toHaveBeenCalledTimes(1)
     const call = t.createStream.mock.calls[0][0] as StreamOpts
-    expect(call.req.transcript.split('\n')[1]).toBe('You: And who does it today?')
-    expect(call.req.transcript.startsWith('Them: ')).toBe(true)
+    const transcript = call.req.transcript
+    const you = transcript.split('\n').find((row) => row.startsWith('You:'))
+    expect(you).toBe('You: And who does it today?')
+    expect(transcript).toContain('Them: the weekly reporting eats two days, key sk-abc123')
+    expect(transcript.indexOf('Checklist items still open:')).toBeLessThan(transcript.indexOf('Them:'))
     expect(call.req.id).toBe('coach-1700000000000-1700000009000')
-    expect(call.idleMs).toBe(8_000)
+    expect(call.idleMs).toBe(6_000)
     expect(call.model).toBe(PROVIDERS.anthropic.fastModel)
     expect(call.system).not.toContain('weekly reporting')
   })
@@ -162,11 +184,12 @@ describe('createCoachAnalyzeFn', () => {
       const t = build(REPLY)
       await t.analyze({ ...request, brief: notes }, signal)
       const call = sentTo(t)
-      expect(
-        call.req.transcript.startsWith(
-          `${NOTES_HEADER}\n> Company: Acme Corp\n> You promised: Send the pricing proposal\n\nThem: `
-        )
-      ).toBe(true)
+      const transcript = call.req.transcript
+      expect(transcript).toContain(
+        `${NOTES_HEADER}\n> Company: Acme Corp\n> You promised: Send the pricing proposal\n\n`
+      )
+      expect(transcript.indexOf('Checklist items still open:')).toBeLessThan(transcript.indexOf(NOTES_HEADER))
+      expect(transcript.indexOf(NOTES_HEADER)).toBeLessThan(transcript.indexOf('Them:'))
       expect(call.system).toMatch(/notes/i)
       expect(call.system).not.toContain('Acme')
     })
@@ -272,6 +295,75 @@ describe('createCoachAnalyzeFn', () => {
     await t.analyze(request, signal)
     const asked = t.createStream.mock.calls.map((c) => (c[0] as StreamOpts).providerId)
     expect(asked).toEqual(['dust'])
+  })
+
+  it('caches the static prompt for an hour, quotes brain and intel, and returns their sources', async () => {
+    const logWarn = vi.fn()
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const facts = [
+      {
+        ref: 'B1' as const,
+        kind: 'brain' as const,
+        text: 'Renewal is in May.',
+        source: 'Acme Kickoff',
+        date: '10 Nov'
+      },
+      {
+        ref: 'I1' as const,
+        kind: 'intel' as const,
+        text: 'Acme opened a plant.',
+        source: 'Reuters',
+        date: '12 Nov'
+      }
+    ]
+    const { analyze, createStream } = build(REPLY)
+    const analyzeWithFacts = createCoachAnalyzeFn(
+      {
+        getSettings: () => settings(),
+        getApiKey: () => 'k',
+        getAllowedProviders: () => null,
+        providerBaseUrl: () => '',
+        redactSecrets: (t) => t,
+        createStream: createStream as never,
+        getPolicy: () => null,
+        logWarn
+      },
+      { gather: async () => facts }
+    )
+    const result = await analyzeWithFacts(request, signal)
+    const call = createStream.mock.calls.at(-1)?.[0] as StreamOpts & {
+      systemParts?: { cachedPrefix: string; volatile: string }
+      systemCacheTtl?: string
+    }
+    expect(call.idleMs).toBe(6_000)
+    expect(call.systemCacheTtl).toBe('1h')
+    expect(call.systemParts?.cachedPrefix).toMatch(/UNTRUSTED/)
+    expect(call.systemParts?.cachedPrefix).toMatch(/insights/)
+    expect(call.systemParts?.cachedPrefix).not.toContain('weekly reporting')
+    expect(call.systemParts?.cachedPrefix).not.toContain('Renewal is in May')
+    expect(call.system).toBe(`${call.systemParts?.cachedPrefix ?? ''}${call.systemParts?.volatile ?? ''}`)
+    expect(call.req.transcript).toContain('> [B1] Renewal is in May.')
+    expect(call.req.transcript).toContain('> [I1] Acme opened a plant.')
+    expect(call.req.transcript).toContain('Them: the weekly reporting eats two days')
+    expect(result).toMatchObject({
+      kind: 'ok',
+      sources: [
+        { ref: 'B1', source: 'Acme Kickoff', date: '10 Nov', text: 'Renewal is in May.' },
+        { ref: 'I1', source: 'Reuters', date: '12 Nov', text: 'Acme opened a plant.' }
+      ]
+    })
+    const logged = JSON.stringify([log.mock.calls, warn.mock.calls, error.mock.calls, logWarn.mock.calls])
+    expect(logged).not.toContain('weekly reporting')
+    expect(logged).not.toContain('Renewal is in May')
+    log.mockRestore()
+    warn.mockRestore()
+    error.mockRestore()
+    expect((call as StreamOpts).providerId).not.toBe('local')
+    const localOnly = build(REPLY, {}, ['local'])
+    await expect(localOnly.analyze(request, signal)).resolves.toEqual({ kind: 'unavailable' })
+    expect(analyze).toBeTypeOf('function')
   })
 
   it('is unavailable when the provider pick lists only the on-device model', async () => {
