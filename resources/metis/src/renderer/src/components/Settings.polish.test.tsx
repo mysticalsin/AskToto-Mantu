@@ -90,12 +90,14 @@ describe('Settings shell', () => {
     expect(html).toContain('Microsoft / Outlook')
   })
 
-  it('footer: Log out and Quit do not use the close X glyph; Done is the one primary action', () => {
+  it('footer: Done is the one primary action and does not carry Sign out or Quit', () => {
     const html = render('personalize')
     const footer = html.slice(html.indexOf('<footer'))
     expect(footer).not.toMatch(/lucide-x[" ]/)
-    expect(footer).toMatch(/lucide-log-out/)
-    expect(footer).toMatch(/lucide-power/)
+    expect(footer).not.toMatch(/lucide-log-out/)
+    expect(footer).not.toMatch(/lucide-power/)
+    expect(footer).not.toContain('Sign out of Métis')
+    expect(footer).not.toMatch(/>\s*Quit\s*</)
     expect(footer.match(/bg-\[var\(--cl-primary\)\]/g)?.length).toBe(1)
     // the header close button keeps the X
     expect(html.slice(0, html.indexOf('<footer'))).toMatch(/lucide-x[" ]/)
@@ -428,9 +430,19 @@ describe('restored disclosures (review fixes)', () => {
     )
   })
 
-  it('footer says Sign out of Métis', () => {
-    const html = render('personalize')
-    expect(html.slice(html.indexOf('<footer'))).toContain('Sign out of Métis')
+  it('Identity holds Sign out and Quit; other tabs and the footer do not', () => {
+    const identity = render('profile')
+    const identityBody = identity.slice(0, identity.indexOf('<footer'))
+    const footer = identity.slice(identity.indexOf('<footer'))
+    expect(identityBody).toContain('Sign out of Métis')
+    expect(identityBody).toMatch(/>\s*Quit\s*</)
+    expect(identityBody).toMatch(/lucide-log-out/)
+    expect(identityBody).toMatch(/lucide-power/)
+    expect(footer).not.toContain('Sign out of Métis')
+    expect(footer).not.toMatch(/>\s*Quit\s*</)
+    const speech = render('audio')
+    expect(speech).not.toContain('Sign out of Métis')
+    expect(speech).not.toMatch(/>\s*Quit\s*</)
   })
 
   it('the Appearance section names the bar rest picker How Métis rests', () => {
