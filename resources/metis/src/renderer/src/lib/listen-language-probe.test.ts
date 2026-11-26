@@ -57,3 +57,49 @@ describe('shouldProbeLanguageWindow — an open switch run is confirmed on the v
     expect([1, 2, 3, 4, 5].map((i) => shouldProbeLanguageWindow(i, false))).toEqual([true, true, true, true, true])
   })
 })
+
+describe('advanceLanguageProbe — a held pin needs two consecutive probes', () => {
+  it('re-pins a mixed window in one probe and keeps a single probe from flipping the pin', () => {
+    const mixed = advanceLanguageProbe({
+      detected: 'French',
+      pinnedLang: 'English',
+      switchRun: null,
+      mixed: true
+    })
+    expect(mixed).toEqual({ pinnedLang: 'French', switchRun: null, shouldPin: true })
+    const once = advanceLanguageProbe({
+      detected: 'French',
+      pinnedLang: 'English',
+      switchRun: null
+    })
+    expect(once.shouldPin).toBe(false)
+    expect(once.pinnedLang).toBe('English')
+  })
+
+  it('requires two consecutive probes before flipping a pinned language', () => {
+    const once = advanceLanguageProbe({
+      detected: 'Spanish',
+      pinnedLang: 'Portuguese',
+      switchRun: null
+    })
+    expect(once.shouldPin).toBe(false)
+    expect(once.pinnedLang).toBe('Portuguese')
+    const twice = advanceLanguageProbe({
+      detected: 'Spanish',
+      pinnedLang: 'Portuguese',
+      switchRun: once.switchRun
+    })
+    expect(twice.shouldPin).toBe(true)
+    expect(twice.pinnedLang).toBe('Spanish')
+  })
+
+  it('still requires SWITCH_AFTER confirmations for the first pin', () => {
+    const first = advanceLanguageProbe({
+      detected: 'French',
+      pinnedLang: null,
+      switchRun: null
+    })
+    expect(first.shouldPin).toBe(false)
+    expect(first.pinnedLang).toBeNull()
+  })
+})

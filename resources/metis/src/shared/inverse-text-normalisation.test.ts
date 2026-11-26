@@ -10,6 +10,7 @@ describe('inverse text normalisation: English', () => {
     ['See you at half past ten', 'See you at 10:30'],
     ['Before quarter past nine', 'Before 9:15'],
     ['The window is 10h30 to 12h', 'The window is 10:30 to 12h'],
+    ['Marie will present on March 12 at 1030.', 'Marie will present on March 12 at 10:30.'],
     ['That is 50 percent of it', 'That is 50% of it'],
     ['Growth was 3.5 percent', 'Growth was 3.5%']
   ])('%s', (input, expected) => {
@@ -23,6 +24,27 @@ describe('inverse text normalisation: English', () => {
     'Chapter one hundred twenty'
   ])('leaves %s untouched', (text) => {
     expect(formatSpokenNumbers(text, 'English')).toBe(text)
+  })
+
+  it('does not rewrite quantities, ranges, or decimals as clock times', () => {
+    const unchanged = [
+      'Prices went from 245 to 330 dollars',
+      'around 130 people joined',
+      'Set it to 1030.5 hertz',
+      'the stock closed at 145 dollars'
+    ]
+    for (const text of unchanged) expect(formatSpokenNumbers(text, 'English')).toBe(text)
+    // The percent rule still applies; the clock rule must not turn 115 into 1:15.
+    expect(formatSpokenNumbers('Revenue grew by 115 percent', 'English')).toBe('Revenue grew by 115%')
+    expect(formatSpokenNumbers('at 1015 people', 'English')).toBe('at 1015 people')
+    expect(formatSpokenNumbers('at 1030.', 'English')).toBe('at 10:30.')
+    expect(formatSpokenNumbers('at 1130 employees', 'English')).toBe('at 1130 employees')
+    expect(formatSpokenNumbers('before 1045 requests', 'English')).toBe('before 1045 requests')
+    expect(formatSpokenNumbers('after 1215 rows', 'English')).toBe('after 1215 rows')
+    expect(formatSpokenNumbers('at 1030%', 'English')).toBe('at 1030%')
+    expect(formatSpokenNumbers('Meet at 1030 tomorrow', 'English')).toBe('Meet at 1030 tomorrow')
+    expect(formatSpokenNumbers('at 1030 am', 'English')).toBe('at 10:30 am')
+    expect(formatSpokenNumbers('at 930 a.m.', 'English')).toBe('at 9:30 a.m.')
   })
 })
 
@@ -42,7 +64,9 @@ describe('inverse text normalisation: French', () => {
   })
 
   it('leaves a plain count of hours alone', () => {
-    expect(formatSpokenNumbers('Il a attendu dix heures dans le froid', 'French')).toBe('Il a attendu dix heures dans le froid')
+    expect(formatSpokenNumbers('Il a attendu dix heures dans le froid', 'French')).toBe(
+      'Il a attendu dix heures dans le froid'
+    )
   })
 })
 
@@ -61,7 +85,9 @@ describe('inverse text normalisation: Portuguese', () => {
   })
 
   it('leaves a quantity that is not a clock time alone', () => {
-    expect(formatSpokenNumbers('Comprei dez e meia dúzia de ovos', 'Portuguese')).toBe('Comprei dez e meia dúzia de ovos')
+    expect(formatSpokenNumbers('Comprei dez e meia dúzia de ovos', 'Portuguese')).toBe(
+      'Comprei dez e meia dúzia de ovos'
+    )
   })
 })
 

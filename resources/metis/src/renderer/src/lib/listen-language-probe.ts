@@ -71,7 +71,8 @@ export function advanceLanguageProbe(args: {
 } {
   const switchAfter = args.switchAfter ?? SWITCH_AFTER
   const pinned = args.pinnedLang
-  // Mixed evidence only accelerates a MID-meeting switch — first pin still needs SWITCH_AFTER.
+  // Mixed evidence can confirm a mid-meeting switch in one window. A single probe cannot: a pin
+  // already held needs two consecutive readings, so a quoted foreign sentence does not flip it.
   const step = args.mixed && pinned !== null && args.detected !== pinned ? 2 : 1
   if (pinned !== null && args.detected === pinned) return { pinnedLang: pinned, switchRun: null, shouldPin: false }
   let run: SwitchRun

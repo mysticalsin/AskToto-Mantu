@@ -30,7 +30,9 @@ describe('asr term corrector — built-in product and company terms', () => {
 
 describe('asr term corrector — meeting and customer names', () => {
   it('fixes a near miss of a supplied name within the edit threshold', () => {
-    expect(fix('Maridu Pont will present the roadmap.', ['Marie Dupont'])).toBe('Marie Dupont will present the roadmap.')
+    expect(fix('Maridu Pont will present the roadmap.', ['Marie Dupont'])).toBe(
+      'Marie Dupont will present the roadmap.'
+    )
     expect(fix('Jeanluc Morau joined late.', ['Jean-Luc Moreau'])).toBe('Jean-Luc Moreau joined late.')
     expect(fix('Jean Luc Moreau joined late.', ['Jean-Luc Moreau'])).toBe('Jean-Luc Moreau joined late.')
   })
@@ -68,5 +70,45 @@ describe('asr term corrector — never changes ordinary words', () => {
   it('is idempotent', () => {
     const once = fix('Mantue uses Azure Dev OPS in Latam.')
     expect(fix(once)).toBe(once)
+  })
+
+  it('repairs four-token splits, phonetic vowel/double-letter slips, and preserves existing accents', () => {
+    expect(fix('La migration vers Azure Dev au PS coûte cher.')).toBe('La migration vers Azure DevOps coûte cher.')
+    expect(fix('O pipeline do Azure D Eve Ops falhou.')).toBe('O pipeline do Azure DevOps falhou.')
+    expect(fix('El tablero de azure de Vox de Mantu.')).toBe('El tablero de Azure DevOps de Mantu.')
+    expect(fix('Tailspin Energy veut un point vendredi.', ['Tailspinergy'])).toBe(
+      'Tailspinergy veut un point vendredi.'
+    )
+    expect(fix('Priya from Woodgrve wants the rollout.', ['Woodgrove'])).toBe('Priya from Woodgrove wants the rollout.')
+    // Unaccented duplicate before accented spelling must never strip an existing accent from the transcript.
+    expect(fix('Jean-Luc y Sofía revisarán la propuesta.', ['Sofia', 'Sofía'])).toBe(
+      'Jean-Luc y Sofía revisarán la propuesta.'
+    )
+    expect(fix('Jean-Luc y Sofía revisarán la propuesta.', ['Sofia'])).toBe(
+      'Jean-Luc y Sofía revisarán la propuesta.'
+    )
+    // All-caps acronyms still normalise stray ASR accents ("Látam" -> "LATAM").
+    expect(fix('O projeto Látam da Contoso depende da aprovação.', ['Contoso'])).toBe(
+      'O projeto LATAM da Contoso depende da aprovação.'
+    )
+  })
+
+  it('never swallows a leading or trailing article, preposition, or possessive adjacent to a term', () => {
+    expect(fix('Our Fabrikam pipeline for Northwind failed.', ['Northwind'])).toBe(
+      'Our Fabrikam pipeline for Northwind failed.'
+    )
+    expect(fix('A equipe da Contoso vai apresentar para a Fabrikam.', ['Fabrikam'])).toBe(
+      'A equipe da Contoso vai apresentar para a Fabrikam.'
+    )
+    expect(fix('A Tailspin quer migrar o Woodgrove para o Northwind.', ['Tailspin', 'Woodgrove'])).toBe(
+      'A Tailspin quer migrar o Woodgrove para o Northwind.'
+    )
+  })
+
+  it('does not rewrite ordinary lowercase words that only match a name phonetically', () => {
+    expect(fix('a holy day', ['Holly'])).toBe('a holy day')
+    expect(fix('a rosy outlook', ['Rossi'])).toBe('a rosy outlook')
+    expect(fix('na costa do Brasil', ['Kosta'])).toBe('na costa do Brasil')
+    expect(fix('Holly joined', ['Holly'])).toBe('Holly joined')
   })
 })

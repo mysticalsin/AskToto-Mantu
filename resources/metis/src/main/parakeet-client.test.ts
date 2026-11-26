@@ -18,6 +18,17 @@ const paths = vi.hoisted(() => ({ model: '' }))
 
 vi.mock('electron', () => electron)
 vi.mock('./logger', () => ({ mainLog: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }))
+const onDevice = vi.hoisted(() => ({
+  requireAuth: vi.fn(() => false),
+  getSettings: vi.fn(() => ({ asrEntityBias: false, asrCorrections: [] as { to?: string }[] })),
+  loadEntityDisplayNames: vi.fn(async () => ({ names: [] as string[] }))
+}))
+
+vi.mock('./auth', () => ({ requireAuth: () => onDevice.requireAuth() }))
+vi.mock('./store', () => ({ getSettings: () => onDevice.getSettings() }))
+vi.mock('./brain/store', () => ({
+  loadEntityDisplayNames: () => onDevice.loadEntityDisplayNames()
+}))
 vi.mock('./asr-bundled-ensure', () => ({
   ASR_ASSETS_MISSING: 'assets missing',
   PARAKEET_MODEL_NAME: 'parakeet-test',
@@ -91,6 +102,9 @@ async function waitForRequest(target: FakeChild, type: string, occurrence = 1): 
 }
 
 beforeEach(async () => {
+  onDevice.requireAuth.mockReset().mockReturnValue(false)
+  onDevice.getSettings.mockReset().mockReturnValue({ asrEntityBias: false, asrCorrections: [] })
+  onDevice.loadEntityDisplayNames.mockReset().mockResolvedValue({ names: [] })
   electron.app.isPackaged = false
   paths.model = mkdtempSync(join(tmpdir(), 'metis-parakeet-client-'))
   mkdirSync(paths.model, { recursive: true })
@@ -540,5 +554,39 @@ describe('Parakeet utilityProcess client', () => {
 
     await expect(api.parakeetTranscribe(speechChunk(16))).rejects.toThrow(/could not confirm/i)
     expect(electron.utilityProcess.fork).toHaveBeenCalledTimes(2)
+  })
+
+  it('forwards terms from registered read-only vocabulary providers and explicit options to the host', async () => {
+    const { clearAsrVocabularyProviders, registerAsrVocabularyProvider } = await import('./asr-vocabulary')
+    registerAsrVocabularyProvider('test-dict', { getTerms: async () => ['Métis', 'Contoso'] })
+    try {
+      const pending = api.parakeetTranscribe(speechChunk(16), { vocabulary: ['Northwind Cloud'] })
+      const sent = await waitForRequest(child, 'transcribe')
+      expect(sent.vocabulary).toEqual(['Métis', 'Contoso', 'Northwind Cloud'])
+      child.emit('message', { type: 'result', id: sent.id, text: 'Contoso' })
+      await expect(pending).resolves.toBe('Contoso')
+    } finally {
+      clearAsrVocabularyProviders()
+    }
+  })
+
+  it('sends on-device vocabulary with no injected provider', async () => {
+    onDevice.requireAuth.mockReturnValue(true)
+    onDevice.getSettings.mockReturnValue({
+      asrEntityBias: true,
+      asrCorrections: [{ to: 'Contoso' }]
+    })
+    onDevice.loadEntityDisplayNames.mockResolvedValue({ names: ['Fabrikam'] })
+    const { clearAsrVocabularyProviders } = await import('./asr-vocabulary')
+    clearAsrVocabularyProviders()
+    try {
+      const pending = api.parakeetTranscribe(speechChunk(16))
+      const sent = await waitForRequest(child, 'transcribe')
+      expect(sent.vocabulary).toEqual(['Contoso', 'Fabrikam'])
+      child.emit('message', { type: 'result', id: sent.id, text: 'Contoso' })
+      await expect(pending).resolves.toBe('Contoso')
+    } finally {
+      clearAsrVocabularyProviders()
+    }
   })
 })

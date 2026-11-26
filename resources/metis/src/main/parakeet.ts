@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { utilityProcess, type UtilityProcess } from 'electron'
 import { mainLog } from './logger'
 import { SILENCE_RMS_THRESHOLD, isSilentChunk } from './silence-gate'
+import { resolveAsrVocabulary } from './asr-vocabulary'
 import { assertPackagedParakeetRuntime } from './features/components/speech-pack/package-runtime-state'
 import {
   ASR_ASSETS_MISSING,
@@ -236,7 +237,7 @@ async function requestHost(
   request:
     | { type: 'probe' }
     | { type: 'warmup'; files: ModelFiles }
-    | { type: 'transcribe'; files: ModelFiles; pcm: ArrayBuffer },
+    | { type: 'transcribe'; files: ModelFiles; pcm: ArrayBuffer; vocabulary?: string[] },
   revision = operationRevision
 ): Promise<HostResponse> {
   assertCurrentOperation(revision)
@@ -351,7 +352,10 @@ export async function ensureParakeetModel(onProgress?: (pct: number) => void): P
 }
 
 /** Transcribe one mono 16kHz Float32 PCM window. Empty text means genuine silence. */
-export async function parakeetTranscribe(samples: Float32Array): Promise<string> {
+export async function parakeetTranscribe(
+  samples: Float32Array,
+  options?: { vocabulary?: readonly string[] }
+): Promise<string> {
   // Validation and bounded reservation precede authority so the caller cannot mutate an awaited view.
   // Malformed/busy inputs take precedence over a simultaneous runtime refusal; valid work still gates host use.
   if (!(samples instanceof Float32Array)) throw new Error('Parakeet PCM must be Float32 samples.')
@@ -374,7 +378,12 @@ export async function parakeetTranscribe(samples: Float32Array): Promise<string>
     const dir = await modelDir()
     assertCurrentOperation(revision)
     const files = modelFiles(dir)
-    const response = await requestHost({ type: 'transcribe', files, pcm }, revision)
+    const vocabulary = await resolveAsrVocabulary(options?.vocabulary)
+    assertCurrentOperation(revision)
+    const response = await requestHost(
+      { type: 'transcribe', files, pcm, ...(vocabulary.length > 0 ? { vocabulary } : {}) },
+      revision
+    )
     return String(response.text ?? '').trim()
   })
 }

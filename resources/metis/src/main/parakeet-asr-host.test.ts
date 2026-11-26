@@ -108,9 +108,117 @@ describe('parakeet-asr-host native boundary', () => {
     const port = new FakePort()
     attachParakeetHost(port, { loadSherpa: vi.fn(), logError: vi.fn() })
     port.emit('message', { data: { type: 'transcribe', id: 'g1:r1', files, pcm: new ArrayBuffer(3) } })
-    port.emit('message', { data: { type: 'transcribe', id: 'g1:r2', files, pcm: new ArrayBuffer((16_000 * 30 + 1) * 4) } })
+    port.emit('message', {
+      data: { type: 'transcribe', id: 'g1:r2', files, pcm: new ArrayBuffer((16_000 * 30 + 1) * 4) }
+    })
     await waitForCount(port, 2)
     expect(port.sent[0]).toMatchObject({ type: 'error', id: 'g1:r1' })
     expect(port.sent[1]).toMatchObject({ type: 'error', id: 'g1:r2' })
+  })
+
+  it('applies supplied vocabulary to repair near-miss terms and drop faint-audio vocabulary echoes', async () => {
+    const port = new FakePort()
+    const texts = ['Meeting with Mantue and Maridu Pont today.', 'Mantu, Marie Dupont.']
+    let idx = 0
+    class Recognizer {
+      createStream() {
+        return { acceptWaveform: () => {} }
+      }
+      async decodeAsync() {}
+      getResult() {
+        return { text: texts[idx++] ?? '' }
+      }
+    }
+    attachParakeetHost(port, { loadSherpa: () => ({ OfflineRecognizer: Recognizer }), logError: vi.fn() })
+
+    const normal = new Float32Array(1600).fill(0.1).buffer
+    const faint = new Float32Array(1600).fill(0.004).buffer
+    port.emit('message', {
+      data: { type: 'transcribe', id: 'v1', files, pcm: normal, vocabulary: ['Marie Dupont', 'Mantu'] }
+    })
+    port.emit('message', {
+      data: { type: 'transcribe', id: 'v2', files, pcm: faint, vocabulary: ['Marie Dupont', 'Mantu'] }
+    })
+    await waitForCount(port, 2)
+
+    expect(port.sent[0]).toEqual({ type: 'result', id: 'v1', text: 'Meeting with Mantu and Marie Dupont today.' })
+    expect(port.sent[1]).toEqual({ type: 'result', id: 'v2', text: '' })
+  })
+
+  it('decodes steady room noise even when the request still carries a speech-like gate', async () => {
+    const port = new FakePort()
+    const decodeSpy = vi.fn()
+    class Recognizer {
+      createStream() {
+        return { acceptWaveform: () => {} }
+      }
+      async decodeAsync() {
+        decodeSpy()
+      }
+      getResult() {
+        return { text: "It's" }
+      }
+    }
+    attachParakeetHost(port, { loadSherpa: () => ({ OfflineRecognizer: Recognizer }), logError: vi.fn() })
+
+    // 1.5 s of steady -45 dBFS noise (passes the -60 dBFS RMS silence gate, fails speech-likeness).
+    let seed = 7
+    const noise = new Float32Array(16_000 * 1.5)
+    for (let i = 0; i < noise.length; i++) {
+      seed = (seed * 1664525 + 1013904223) >>> 0
+      noise[i] = ((seed / 0xffffffff) * 2 - 1) * 0.0056 * Math.sqrt(3)
+    }
+    port.emit('message', {
+      data: { type: 'transcribe', id: 'n1', files, pcm: noise.buffer, gate: 'speech-like' }
+    })
+    await waitForCount(port, 1)
+
+    expect(decodeSpy).toHaveBeenCalled()
+    expect(port.sent[0]).toEqual({ type: 'result', id: 'n1', text: "It's" })
+  })
+
+  it('decodes a short reply in noise even when a caller passes the speech-like gate', async () => {
+    const decodeSpy = vi.fn()
+    class Recognizer {
+      createStream() {
+        return { acceptWaveform: () => {} }
+      }
+      async decodeAsync() {
+        decodeSpy()
+      }
+      getResult() {
+        return { text: 'No' }
+      }
+    }
+    const noiseRms = 10 ** (-50 / 20)
+    const toneRms = 10 ** (-20 / 20)
+    const pcm = new Float32Array(16_000 * 3)
+    let seed = 11
+    for (let i = 0; i < pcm.length; i++) {
+      seed = (seed * 1664525 + 1013904223) >>> 0
+      pcm[i] = ((seed / 0xffffffff) * 2 - 1) * noiseRms * Math.sqrt(3)
+    }
+    const toneStart = 16_000
+    const toneEnd = toneStart + Math.round(16_000 * 0.25)
+    for (let i = toneStart; i < toneEnd; i++) {
+      const t = i / 16_000
+      pcm[i] = toneRms * Math.sin(2 * Math.PI * 220 * t) * (0.6 + 0.4 * Math.sin(2 * Math.PI * 4 * t))
+    }
+
+    const open = new FakePort()
+    attachParakeetHost(open, { loadSherpa: () => ({ OfflineRecognizer: Recognizer }), logError: vi.fn() })
+    open.emit('message', { data: { type: 'transcribe', id: 'short', files, pcm: pcm.buffer } })
+    await waitForCount(open, 1)
+    expect(decodeSpy).toHaveBeenCalledTimes(1)
+
+    decodeSpy.mockClear()
+    const gated = new FakePort()
+    attachParakeetHost(gated, { loadSherpa: () => ({ OfflineRecognizer: Recognizer }), logError: vi.fn() })
+    gated.emit('message', {
+      data: { type: 'transcribe', id: 'gated', files, pcm: pcm.slice().buffer, gate: 'speech-like' }
+    })
+    await waitForCount(gated, 1)
+    expect(decodeSpy).toHaveBeenCalled()
+    expect(gated.sent[0]).toEqual({ type: 'result', id: 'gated', text: 'No' })
   })
 })
