@@ -8,11 +8,14 @@
  * - the focused element is bound by process id, top-level window handle, UI Automation runtime id (the opaque token)
  *   and the field's value hash, length and selection; the text of a field never crosses;
  * - a password field (IsPassword) is refused first and never read;
- * - text is typed as KEYEVENTF_UNICODE input (no clipboard), line breaks, control and bidi characters are made inert
- *   for every target (a Unicode packet carrying a line feed may submit a form) and Enter is never sent;
+ * - text is typed as KEYEVENTF_UNICODE. A guarded Ctrl+V is used only when paste is allowed, the target is not a
+ *   terminal and not secure, and either the app asks to paste or the field cannot be read back. A non-terminal
+ *   read-only TextPattern surface is refused so the session can copy the words. Office, Teams, and Chromium hosts wait
+ *   longer before the clipboard is put back, and a target that still reports a busy paste is not restored over.
+ *   Line breaks, control and bidi characters are made inert for every target, and Enter is never sent;
  * - the target is also bound by the process start time (a reused pid is another process), the element's own
- *   top-level window and a password-like label; transformed text and terminal or unknown hosts are never `verified`;
- *   `attempted` is true once the OS took any input, so a later refusal is never a "nothing happened" receipt;
+ *   top-level window and a password-like label; transformed text, a terminal, a paste, or any clipboard action is
+ *   never `verified`. `attempted` is true once the OS took any input, so a later refusal is never "nothing happened";
  * - a target in a higher integrity level (an elevated window: UIPI would silently drop the input) is refused as
  *   `permission`; a terminal cannot be read back, so it is `inserted_unverified`.
  */
@@ -23,19 +26,61 @@ import { createMacDictationPorts, type MacInsertAudit } from './dictation-insert
 
 export type WinInsertAudit = MacInsertAudit
 
+/** How long a plain edit keeps dictated text on the clipboard after Ctrl+V. */
+export const PASTE_RESTORE_FAST_MS = 120
+/** How long Word, Outlook, Teams, Chromium, and the other slow hosts keep it. */
+export const PASTE_RESTORE_SLOW_MS = 600
+
+/**
+ * Process names, without `.exe`, whose paste reads the clipboard slowly. `metis-win-ax.ps1` uses this same list.
+ * Anything else, including a name we do not recognise, stays on the short delay.
+ */
+export const SLOW_PASTE_HOSTS: readonly string[] = [
+  'winword',
+  'excel',
+  'powerpnt',
+  'outlook',
+  'onenote',
+  'msaccess',
+  'mspub',
+  'visio',
+  'winproj',
+  'olk',
+  'ms-teams',
+  'teams',
+  'msteams',
+  'chrome',
+  'msedge',
+  'msedgewebview2',
+  'brave',
+  'opera',
+  'vivaldi',
+  'chromium',
+  'electron'
+]
+
+/** Milliseconds to leave a guarded paste on the clipboard. `win:` and `.exe` are ignored. */
+export function windowsPasteRestoreDelayMs(processName: string): number {
+  const name = processName.trim().toLowerCase().replace(/^win:/, '').replace(/\.exe$/, '')
+  return SLOW_PASTE_HOSTS.includes(name) ? PASTE_RESTORE_SLOW_MS : PASTE_RESTORE_FAST_MS
+}
+
 export interface WinDictationPortsDeps {
   client?: AxHelperClient
   helperPresent?: () => boolean
   platform?: NodeJS.Platform
   now?: () => number
   audit?: (detail: WinInsertAudit) => void
+  /** Read at every insertion. Absent keeps the shared adapter's default (paste allowed). */
+  allowPaste?: () => boolean
+  /** Apps where the words are pasted instead of typed. "Never paste" wins over this list. */
+  pasteApps?: () => readonly string[]
 }
 
 /**
- * Defence in depth over whatever the script answers. Windows types KEYEVENTF_UNICODE input: it never pastes and never
- * touches the clipboard, and a terminal (or any host classified like one) cannot be read back. So a "verified" answer
- * that names a terminal, a paste or a clipboard action is not a verified insertion; it is downgraded to unverified,
- * which the shared adapter settles as uncertain (journals nothing, never retried).
+ * Defence in depth over whatever the script answers. A terminal cannot be read back. A "verified" answer that names a
+ * terminal, a paste (`method !== 'ax'`), or any clipboard action (`clipboard !== 'not_used'`) is downgraded to
+ * unverified, which the shared adapter settles as uncertain (journals nothing, never retried).
  */
 export function trustWindowsAnswer(result: AxInsertResult | null): AxInsertResult | null {
   if (result === null || result.outcome !== 'verified') return result
@@ -58,7 +103,9 @@ export function createWinDictationPorts(deps: WinDictationPortsDeps = {}): Dicta
     expectedPlatform: 'win32',
     helperPresent: deps.helperPresent ?? (() => winAxHelperPresent({ platform })),
     now: deps.now,
-    audit: deps.audit
+    audit: deps.audit,
+    allowPaste: deps.allowPaste,
+    pasteApps: deps.pasteApps
   })
 }
 
