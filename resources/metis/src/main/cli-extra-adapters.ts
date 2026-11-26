@@ -5,16 +5,17 @@
  * pinned by tier (see shared/cli-extra-providers). Plain-text output: every line is a piece of the answer, and the
  * process exit ends the ask.
  *
- * Hardening, from the official docs (read 2026-11-25; the CLI is not installed on the dev Mac, so flags are docs-only):
- *  - `--approval-mode plan` is the documented read-only mode, so the one-shot can neither edit files nor run commands.
- *  - The docs list NO flag that turns extensions or MCP servers off for one run (`-e none` is not documented, and
- *    `--allowed-tools` is deprecated), so none is passed. Instead the run is confined: an empty throwaway cwd (never a
- *    project folder, so no project settings, GEMINI.md or workspace files load) and the person's own user-level config
- *    untouched. A person who has installed user-level extensions or MCP servers keeps them, as in their terminal.
+ * D-REPAIR-02 option A: the adapter is registered only when GEMINI_CLI_LOCKDOWN_RECORDED is true. The Gemini CLI docs
+ * (read 2026-11-25) list no flag that turns user extensions or MCP servers off for one run, and this binary was not
+ * checked here. Until a lockdown check is recorded on the QA identity, Métis does not spawn gemini at all.
  *
- * Sign-in: the docs name NO read-only status command (`/auth` and `/about` exist only inside the interactive session).
+ * When that check is recorded, the one-shot stays read-only: `--approval-mode plan`, an empty throwaway cwd (never a
+ * project folder), and no undocumented extension or MCP flag (`-e none` is not documented, `--allowed-tools` is
+ * deprecated).
+ *
+ * Sign-in: the docs name no read-only status command (`/auth` and `/about` exist only inside the interactive session).
  * So the check stays a file check: the cached OAuth login file existing (never opened). It cannot see an expired
- * token, so Settings may say "Signed in" for a login that needs refreshing; the first real ask then reports it.
+ * token. Until the lockdown flag is true, the Connect row shows the unavailable state and this check is not used.
  *
  * Cursor agent has no adapter on purpose: its one-shot mode ignores stdin in stream-json (the only mode that reports
  * a reliable end) and repeats output in text mode when it reconnects, so a prompt could only travel in argv. It is
@@ -23,6 +24,7 @@
 import { access } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { GEMINI_CLI_BASE_MODEL, GEMINI_CLI_LOCKDOWN_RECORDED } from '@shared/cli-extra-providers'
 import { PROVIDER_IDS, type ProviderId } from '@shared/providers'
 import type { CliConfig } from './cli-config'
 import { providerEnvironmentVariable } from './secrets'
@@ -30,24 +32,26 @@ import { providerEnvironmentVariable } from './secrets'
 /** Told to the CLI as its one argv prompt: the real request arrives on stdin. */
 const STDIN_PROMPT = 'Answer the request given on stdin.'
 
-export const EXTRA_CLI_CONFIGS: Partial<Record<ProviderId, CliConfig>> = {
-  'gemini-cli': {
-    bin: 'gemini',
-    buildArgs({ model }) {
-      return ['-m', model || 'gemini-2.5-flash', '--approval-mode', 'plan', '-p', STDIN_PROMPT]
-    },
-    parseLine: (line) => `${line}\n`,
-    // Plain text has no protocol lines, so any output line proves the CLI is alive (a long answer is not an idle one).
-    pingOnText: true,
-    // No read-only status command exists (see the header): the cached OAuth login file is checked for existence only.
-    loginPresent: () =>
-      access(join(homedir(), '.gemini', 'oauth_creds.json')).then(
-        () => true,
-        () => false
-      ),
-    useTmpCwd: true
-  }
+export const geminiCliConfig: CliConfig = {
+  bin: 'gemini',
+  buildArgs({ model }) {
+    return ['-m', model || GEMINI_CLI_BASE_MODEL, '--approval-mode', 'plan', '-p', STDIN_PROMPT]
+  },
+  parseLine: (line) => `${line}\n`,
+  // Plain text has no protocol lines, so any output line proves the CLI is alive (a long answer is not an idle one).
+  pingOnText: true,
+  // No read-only status command exists (see the header): the cached OAuth login file is checked for existence only.
+  loginPresent: () =>
+    access(join(homedir(), '.gemini', 'oauth_creds.json')).then(
+      () => true,
+      () => false
+    ),
+  useTmpCwd: true
 }
+
+export const EXTRA_CLI_CONFIGS: Partial<Record<ProviderId, CliConfig>> = GEMINI_CLI_LOCKDOWN_RECORDED
+  ? { 'gemini-cli': geminiCliConfig }
+  : {}
 
 /** Keys a third-party CLI must never inherit besides the provider ones (the speech vendor's). */
 const OTHER_SECRET_ENV = ['SONIOX_API_KEY']
