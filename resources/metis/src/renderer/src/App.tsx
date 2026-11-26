@@ -2291,7 +2291,6 @@ export function App(): JSX.Element {
     }
     if (!tx.trim()) {
       setRecapSkipped(false)
-      ask.clear()
       return
     }
     // Transcription needs no AI provider but the recap does: with none, skip it and let Review show a neutral
@@ -3600,16 +3599,17 @@ export function App(): JSX.Element {
     ]
   )
   const reviewBody = useMemo(() => {
-    // Two sources: a just-ended live session (ask.answer recap + live lines), or a past meeting opened
-    // from History (pastMeeting — read-only recap + saved lines + a "Resume session" affordance).
+    // Live summary is this meeting's recap run; History shows the saved past-meeting recap.
     const pm = pastMeeting
-    const { generatingThisPm, recapGenDisplay, displayedRecapStatus } = resolveReviewRecap({
+    const { generatingThisPm, recapGenDisplay, displayedRecapStatus, liveRecap } = resolveReviewRecap({
       pastMeeting: pm,
       recapGenTargetFile: recapGenTarget?.file,
       recapGenAnswer: recapGen.answer,
       recapGenRunId: recapGenRunIdRef.current,
       recapGenPrevText: recapGenPrevTextRef.current,
-      liveAnswer: ask.answer
+      liveAnswer: ask.answer,
+      liveRecapRunId: liveRecapTargetRef.current?.runId ?? '',
+      transcriptEmpty: !listen.text().trim()
     })
     return (
       <Review
@@ -3619,7 +3619,7 @@ export function App(): JSX.Element {
             ? recapGenDisplay
             : pm
               ? { id: 'past', text: pm.recap, streaming: false, error: null, prompt: '' }
-              : ask.answer
+              : liveRecap
         }
         recapStatus={displayedRecapStatus}
         lines={pm ? pm.lines : listen.lines}
