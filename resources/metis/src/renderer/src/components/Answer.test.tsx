@@ -20,11 +20,11 @@ describe('Answer capture recovery', () => {
 })
 
 describe('Answer instant answers are never credited to a provider', () => {
-  it('labels a local instant answer "Instant answer", not "Answered by <provider>"', () => {
+  it('drops the instant label and does not credit a provider', () => {
     const html = renderToStaticMarkup(
       <Answer text="4" streaming={false} error={null} provider="claude-cli" instant />
     )
-    expect(html).toContain('Instant answer')
+    expect(html).not.toContain('Instant answer')
     expect(html).not.toContain('Answered by')
     expect(html).not.toContain('Claude Code')
   })

@@ -1,4 +1,4 @@
-import { memo, useState } from 'react'
+import { memo, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import {
   Copy,
   Check,
@@ -10,6 +10,7 @@ import {
   ThumbsDown,
   Eye,
   EyeOff,
+  MoreHorizontal,
   X
 } from 'lucide-react'
 import { PROVIDERS, type ProviderId } from '@shared/providers'
@@ -97,6 +98,157 @@ function describeError(error: string): { sentence: string; detail: string | null
   }
 }
 
+const MENU_ITEM = [
+  'no-drag focus-ring flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-[11px]',
+  'text-[color:var(--color-ink-2)] hover:bg-white/10 hover:text-[color:var(--color-ink)]'
+].join(' ')
+
+/** One secondary menu for the actions that are not Copy. Stays in the tree while closed so the items
+ *  remain one menu, and `hidden` keeps them out of the tab and pointer order until it is opened. */
+function AnswerActionsMenu({ children }: { children: ReactNode }): JSX.Element {
+  const [open, setOpen] = useState(false)
+  const menuId = useId()
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const close = (): void => {
+    setOpen(false)
+    triggerRef.current?.focus()
+  }
+  useEffect(() => {
+    if (!open) return
+    const first = menuRef.current?.querySelector('button') as HTMLButtonElement | null
+    first?.focus()
+    const onPointer = (event: Event): void => {
+      const target = event.target
+      if (!(target instanceof Node)) return
+      if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return
+      setOpen(false)
+    }
+    document.addEventListener('mousedown', onPointer)
+    return () => document.removeEventListener('mousedown', onPointer)
+  }, [open])
+  return (
+    <div className="relative">
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={menuId}
+        aria-label="More actions"
+        onClick={() => setOpen((value) => !value)}
+        className={[
+          'no-drag focus-ring flex items-center rounded-md p-1 text-[11px]',
+          'text-[color:var(--color-ink-3)] hover:bg-white/10 hover:text-[color:var(--color-ink)]'
+        ].join(' ')}
+      >
+        <MoreHorizontal size={13} />
+      </button>
+      <div
+        ref={menuRef}
+        id={menuId}
+        role="menu"
+        aria-label="More actions"
+        hidden={!open}
+        onClick={close}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') {
+            event.stopPropagation()
+            close()
+            return
+          }
+          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+          const items = [...event.currentTarget.querySelectorAll('button')] as HTMLButtonElement[]
+          if (items.length === 0) return
+          event.preventDefault()
+          const at = items.indexOf(document.activeElement as HTMLButtonElement)
+          const step = event.key === 'ArrowDown' ? 1 : -1
+          const next = at < 0 ? (step > 0 ? 0 : items.length - 1) : (at + step + items.length) % items.length
+          items[next]?.focus()
+        }}
+        className={[
+          'absolute bottom-full left-0 z-20 mb-1 flex min-w-[9.5rem] flex-col gap-0.5 rounded-lg border p-1 shadow-lg',
+          'border-[var(--color-hair-soft)] bg-[var(--glass-fill-strong)]'
+        ].join(' ')}
+      >
+        {children}
+      </div>
+    </div>
+  )
+}
+
+function AnswerMenuItem({
+  icon: Icon,
+  title,
+  onClick,
+  iconClass,
+  children
+}: {
+  icon: typeof Copy
+  title?: string
+  onClick: () => void
+  iconClass?: string
+  children: ReactNode
+}): JSX.Element {
+  return (
+    <button type="button" role="menuitem" title={title} onClick={onClick} className={MENU_ITEM}>
+      <Icon size={11} className={iconClass} />
+      {children}
+    </button>
+  )
+}
+
+/** The reply is the panel body: 13px, larger than every other text class in the card. */
+function AnswerBody({
+  text,
+  streaming,
+  kind,
+  appear
+}: {
+  text: string
+  streaming: boolean
+  kind?: 'answer' | 'factcheck'
+  appear?: boolean
+}): JSX.Element {
+  const verdict = kind === 'factcheck' ? parseVerdict(text) : null
+  return (
+    <div
+      className={['text-[13px]', appear ? 'develop-in' : ''].filter(Boolean).join(' ')}
+      data-answer-reply=""
+      aria-live="polite"
+      aria-atomic="false"
+      aria-busy={streaming}
+    >
+      {verdict ? (
+        <div className="flex flex-col gap-2">
+          <span
+            className={[
+              'inline-flex w-fit items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] font-semibold',
+              VERDICTS[verdict.key].chip
+            ].join(' ')}
+          >
+            {VERDICTS[verdict.key].label}
+          </span>
+          <Markdown>{verdict.rest}</Markdown>
+        </div>
+      ) : kind === 'factcheck' && streaming ? (
+        // Hide the raw "VERDICT:" scaffold until the verdict word streams in and parses.
+        <AgentStatus kind="working" size="inline" caption />
+      ) : (
+        <Markdown>{text}</Markdown>
+      )}
+      {streaming && (
+        <span
+          className={[
+            'ml-0.5 inline-block h-[14px] w-[6px] translate-y-[2px] animate-pulse rounded-[1px]',
+            'bg-[var(--color-accent)] align-middle'
+          ].join(' ')}
+        />
+      )}
+    </div>
+  )
+}
+
 export const Answer = memo(function Answer({
   text,
   streaming,
@@ -139,7 +291,7 @@ export const Answer = memo(function Answer({
   /** Who is answering (from streamMeta) — names the brain in the waiting state instead of an anonymous
    *  spinner ("Asking your Dust agent…"). */
   provider?: ProviderId
-  /** Computed on this device: the byline says "Instant answer" and never names a provider. */
+  /** Computed on this device. No byline: an instant answer is never credited to a provider. */
   instant?: boolean
   /** First output of this ask not in yet: show Thinking, never the previous answer's text. */
   awaitingFirst?: boolean
@@ -210,7 +362,12 @@ export const Answer = memo(function Answer({
       <Eye size={12} /> Viewed screen
     </div>
   ) : display ? (
-    <div className="rounded-lg border border-[var(--color-hair-soft)] bg-white/[0.03] px-3 py-2 text-[13px] font-medium text-[color:var(--color-ink)] break-words">
+    <div
+      className={[
+        'rounded-lg border border-[var(--color-hair-soft)] bg-white/[0.03] px-3 py-2',
+        'text-[12px] font-medium text-[color:var(--color-ink)] break-words'
+      ].join(' ')}
+    >
       {kind === 'factcheck' && (
         <>
           <div className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
@@ -289,12 +446,12 @@ export const Answer = memo(function Answer({
   const who = instant ? undefined : provider === 'dust' ? 'your Dust agent' : provider ? PROVIDERS[provider]?.label : undefined
   // Byline on the answer itself: names the brain that actually produced this text, so a failover away from
   // the configured provider is visible instead of silent, and a request streaming under a stale previous
-  // answer still says who is working on it.
+  // answer still says who is working on it. An instant answer has no byline and never names a provider.
   // A run the person stopped is never credited as an answer: only a finished one reads "Answered by".
   const stopped = completion === 'stopped' && !streaming && !error
   const partial = completion === 'incomplete' && !streaming && !error
   const attribution =
-    who || instant || stopped || partial ? (
+    who || stopped || partial || (streaming && instant) ? (
       <div
         role={stopped ? 'status' : undefined}
         className="flex items-center gap-1.5 text-[11px] text-[color:var(--color-ink-3)]"
@@ -310,7 +467,7 @@ export const Answer = memo(function Answer({
         ) : (
           <>
             <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-accent)]" />
-            {instant ? 'Instant answer' : <>Answered by {who}</>}
+            Answered by {who}
           </>
         )}
       </div>
@@ -337,28 +494,35 @@ export const Answer = memo(function Answer({
             {copied ? <Check size={11} className="text-[var(--color-success)]" /> : <Copy size={11} />}
             {copied ? 'Copied' : 'Copy'}
           </TextButton>
-          {text && (
-            <TextButton onClick={saveNote} title="Save this answer as a markdown note">
-              {saved ? <Check size={11} className="text-[var(--color-success)]" /> : <FileDown size={11} />}
-              {saved ? 'Saved' : 'Save note'}
-            </TextButton>
-          )}
-          {showRetry && onRetry && (
-            <TextButton icon={RefreshCw} onClick={onRetry}>
-              Retry
-            </TextButton>
-          )}
-          {text && onGoDeeper && kind !== 'factcheck' && (
-            <TextButton icon={ChevronsDown} onClick={onGoDeeper} title="Re-answer with more depth and detail">
-              Go deeper
-            </TextButton>
-          )}
-          <KeepOpenButton />
+          <AnswerActionsMenu>
+            {text && (
+              <AnswerMenuItem
+                icon={saved ? Check : FileDown}
+                title="Save this answer as a markdown note"
+                onClick={saveNote}
+                iconClass={saved ? 'text-[var(--color-success)]' : undefined}
+              >
+                {saved ? 'Saved' : 'Save note'}
+              </AnswerMenuItem>
+            )}
+            {showRetry && onRetry && (
+              <AnswerMenuItem icon={RefreshCw} onClick={onRetry}>
+                Retry
+              </AnswerMenuItem>
+            )}
+            {text && onGoDeeper && kind !== 'factcheck' && (
+              <AnswerMenuItem icon={ChevronsDown} title="Re-answer with more depth and detail" onClick={onGoDeeper}>
+                Go deeper
+              </AnswerMenuItem>
+            )}
+            <KeepOpenButton />
+          </AnswerActionsMenu>
           {text && (
             <div className="ml-auto flex items-center gap-0.5" title="Was this useful?">
               <button
                 type="button"
                 aria-label="Good answer"
+                aria-pressed={rated === 'up'}
                 onClick={() => rate('up')}
                 className={[
                   'no-drag focus-ring flex items-center rounded-md p-1 transition-colors',
@@ -372,6 +536,7 @@ export const Answer = memo(function Answer({
               <button
                 type="button"
                 aria-label="Bad answer"
+                aria-pressed={rated === 'down'}
                 onClick={() => rate('down')}
                 className={[
                   'no-drag focus-ring flex items-center rounded-md p-1 transition-colors',
@@ -420,7 +585,7 @@ export const Answer = memo(function Answer({
             staring at a red box that hides real, already-streamed content they can still copy. */}
         {text && (
           <>
-            <div aria-live="polite" aria-atomic="false">
+            <div className="text-[13px]" data-answer-reply="" aria-live="polite" aria-atomic="false">
               <Markdown>{text}</Markdown>
             </div>
             {buildFooter(false)}
@@ -433,7 +598,9 @@ export const Answer = memo(function Answer({
           data-answer-error
           {...(setup ? { 'data-answer-status': '' } : {})}
           className={[
-            'flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border px-3 py-2.5 text-[13px] break-words [overflow-wrap:anywhere]',
+            'flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border px-3 py-2.5',
+            'break-words [overflow-wrap:anywhere]',
+            text ? 'text-[12px]' : 'text-[13px]',
             setup
               ? 'border-[var(--color-hair-soft)] bg-white/[0.03] text-[color:var(--color-ink-2)]'
               : 'border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 text-[var(--color-danger)]'
@@ -488,32 +655,12 @@ export const Answer = memo(function Answer({
       </div>
     )
   }
-  const verdict = kind === 'factcheck' ? parseVerdict(text) : null
   return (
     <div className={containerClass}>
       {header}
       {notice}
       {attribution}
-      <div className="develop-in" aria-live="polite" aria-atomic="false" aria-busy={streaming}>
-        {verdict ? (
-          <div className="flex flex-col gap-2">
-            <span
-              className={`inline-flex w-fit items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] font-semibold ${VERDICTS[verdict.key].chip}`}
-            >
-              {VERDICTS[verdict.key].label}
-            </span>
-            <Markdown>{verdict.rest}</Markdown>
-          </div>
-        ) : kind === 'factcheck' && streaming ? (
-          // Hide the raw "VERDICT:" scaffold from view until the verdict word streams in and parses.
-          <AgentStatus kind="working" size="inline" caption />
-        ) : (
-          <Markdown>{text}</Markdown>
-        )}
-        {streaming && (
-          <span className="ml-0.5 inline-block h-[14px] w-[6px] translate-y-[2px] animate-pulse rounded-[1px] bg-[var(--color-accent)] align-middle" />
-        )}
-      </div>
+      <AnswerBody text={text} streaming={streaming} kind={kind} appear />
       {footer}
     </div>
   )
