@@ -809,11 +809,16 @@ import { speechDesktopBoundaryOptions } from './speech-desktop-boundary'
 import {
   ImportJobManager,
   MAX_CONCURRENT_DECODES,
+  armDecoderReadyWait,
+  catchFailDecoder,
   decoderSlotIsStale,
   decodeSkipThrough,
+  scheduleImportRecovery,
+  type DecoderReadyWait,
   type ImportJob,
   type ImportSpeakerAttempt
 } from './import-jobs'
+import { isMainWindowDenial, mainWindowSenderDenial } from './ipc/sender-auth'
 import {
   runImportedRecap as runImportedRecapJob,
   importedTranscriptText as formatImportedTranscriptText
@@ -1352,7 +1357,7 @@ let decoderExpectedUrl = ''
 let closingDecoderJobId: string | null = null
 let sourceAck: { jobId: string; resolve: () => void; reject: (error: Error) => void; timer: NodeJS.Timeout } | null =
   null
-let decoderReady: { resolve: () => void; reject: (error: Error) => void; timer: NodeJS.Timeout } | null = null
+const decoderReadySlot: { current: DecoderReadyWait | null } = { current: null }
 const ffmpegDecoders = new Map<string, FfmpegDecoder>()
 
 /** Imports retain memory ahead of all unattended local starts; active user requests stay untouched. */
@@ -1647,12 +1652,19 @@ function assertMainWindow(event: Electron.IpcMainInvokeEvent | Electron.IpcMainE
     noteIpcDenied('no_window')
     throw new Error('Main window not available')
   }
-  if (event.sender !== contents && event.sender.id !== contents.id) {
+  const denial = mainWindowSenderDenial({
+    windowReady: true,
+    senderId: event.sender.id,
+    mainContentsId: contents.id,
+    sameSender: event.sender === contents,
+    frame: event.senderFrame,
+    mainUrl: () => contents.getURL()
+  })
+  if (denial === 'sender' || (event.sender !== contents && event.sender.id !== contents.id)) {
     noteIpcDenied('sender')
     throw new Error('IPC denied: sender is not the main window')
   }
-  const frame = event.senderFrame
-  if (!frame || frame.parent !== null || frame.url !== win.webContents.getURL()) {
+  if (denial === 'frame') {
     noteIpcDenied('frame')
     throw new Error('IPC denied: not main frame')
   }
@@ -1662,27 +1674,13 @@ function assertMainWindow(event: Electron.IpcMainInvokeEvent | Electron.IpcMainE
 // throw from a one-way listener back to its renderer; it becomes a main-process uncaught exception.
 function isMainWindowSender(event: Electron.IpcMainEvent): boolean {
   rebindExclusiveMainWindow(event)
-  if (!win || win.isDestroyed()) {
-    noteIpcDenied('no_window')
-    return false
-  }
-  let contents: Electron.WebContents
   try {
-    contents = win.webContents
-  } catch {
-    noteIpcDenied('no_window')
-    return false
+    assertMainWindow(event)
+    return true
+  } catch (error) {
+    if (isMainWindowDenial(error)) return false
+    throw error
   }
-  if (event.sender !== contents && event.sender.id !== contents.id) {
-    noteIpcDenied('sender')
-    return false
-  }
-  const frame = event.senderFrame
-  if (!frame || frame.parent !== null || frame.url !== win.webContents.getURL()) {
-    noteIpcDenied('frame')
-    return false
-  }
-  return true
 }
 
 /** Native confirm dialog, sheeted onto the overlay while it exists. */
@@ -1763,20 +1761,14 @@ function rejectSourceAck(error: Error): void {
 }
 
 function rejectDecoderReady(error: Error): void {
-  if (!decoderReady) return
-  clearTimeout(decoderReady.timer)
-  decoderReady.reject(error)
-  decoderReady = null
+  const pending = decoderReadySlot.current
+  if (!pending) return
+  clearTimeout(pending.timer)
+  decoderReadySlot.current = null
+  pending.reject(error)
 }
-
 function waitForDecoderReady(): Promise<void> {
-  return new Promise<void>((resolveReady, rejectReady) => {
-    const timer = setTimeout(() => {
-      decoderReady = null
-      rejectReady(new Error('Import decoder did not start.'))
-    }, 15_000)
-    decoderReady = { resolve: resolveReady, reject: rejectReady, timer }
-  })
+  return armDecoderReadyWait(decoderReadySlot)
 }
 
 async function closeImportDecoder(jobId: string): Promise<void> {
@@ -1945,13 +1937,15 @@ async function startImportDecoder(job: ImportJob): Promise<void> {
     rejectSourceAck(new Error('Import decoder closed.'))
     rejectDecoderReady(new Error('Import decoder closed.'))
     if (closedJobId && closingDecoderJobId !== closedJobId)
-      void importJobs?.failDecoder(closedJobId, 'Audio decoder stopped unexpectedly.')
+      catchFailDecoder(importJobs?.failDecoder(closedJobId, 'Audio decoder stopped unexpectedly.'), (message, error) =>
+        mainLog.warn(message, error))
     closingDecoderJobId = null
   })
   active.webContents.on('render-process-gone', () => {
     if (decoderWin === active && decoderJobId === job.jobId) {
       closeImportDecoder(job.jobId)
-      void importJobs?.failDecoder(job.jobId, 'Audio decoder stopped unexpectedly.')
+      catchFailDecoder(importJobs?.failDecoder(job.jobId, 'Audio decoder stopped unexpectedly.'), (message, error) =>
+        mainLog.warn(message, error))
     }
   })
 
@@ -8771,10 +8765,10 @@ function registerIpc(): void {
       mainLog.warn('[import-decoder] rejected importDecoderReady from an unauthorized sender')
       return
     }
-    if (!decoderReady) return
-    clearTimeout(decoderReady.timer)
-    const ready = decoderReady
-    decoderReady = null
+    const ready = decoderReadySlot.current
+    if (!ready) return
+    clearTimeout(ready.timer)
+    decoderReadySlot.current = null
     ready.resolve()
   })
   ipcMain.on(IPC.importDecoderSourceAck, (e, raw: unknown) => {
@@ -9614,13 +9608,19 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       startOperatorOverlayPoll(() => getSettings())
       // Import checkpoints are encrypted and main-owned. Resume after IPC registration so the hidden decoder
       // can safely report chunks as soon as it starts, without delaying first paint.
-      const recoverImports = (): Promise<unknown> | undefined => {
-        if (!requireAuth()) {
-          setTimeout(recoverImports, 1000)
-          return undefined
-        }
-        return importJobs?.recover().catch((error) => mainLog.warn('[import-jobs] recovery failed:', error))
-      }
+      const importRecoverRetry: { current: ReturnType<typeof setTimeout> | null } = { current: null }
+      const recoverImports = (): Promise<unknown> | undefined => scheduleImportRecovery({
+        signedIn: requireAuth,
+        recover: () => importJobs?.recover() ?? Promise.resolve(),
+        timers: backgroundTimers,
+        pending: importRecoverRetry,
+        warn: (message, error) => mainLog.warn(message, error),
+        delayMs: 1_000,
+        arm: (delayMs, onFire) => setTimeout(() => {
+          onFire()
+          recoverImports()
+        }, delayMs)
+      })
       bootWork.run('recoverImports', recoverImports)
       runStep('registerScreenListeners', registerScreenListeners)
       // Notch/menu-bar metrics for the island top clamp (MQA-275) — invalidate-on-topology-change, same
