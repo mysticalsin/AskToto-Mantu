@@ -683,8 +683,9 @@ export const EntityUpdateFieldPayloadSchema = z.object({
 /** Payload for brain:field-decision (dashboard suggestion accept/dismiss) — the human reviews one
  *  provenance-bearing field (see ProvenantField in shared/brain.ts) and accepts or dismisses it. `field` is
  *  bounded like brain:entityUpdateField's; the legal (kind, field) set is validated in corrections.ts.
- *  `dismiss` is accepted here but always refused by the handler: no mutation clears a field's value. Accept
- *  pins `expectedValue` (the value reviewed, D8-11) and is refused if the stored value has since changed. */
+ *  `dismiss` records the reviewed value as dismissed (dismissEntityField) and is refused unless the field is still
+ *  pending with that value. Accept pins `expectedValue` (the value reviewed, D8-11) and is refused if the stored value
+ *  has since changed. */
 export const FieldDecisionPayloadSchema = z.object({
   entityKind: EntityKindSchema,
   entityId: z.string().min(1).max(200).regex(SLUG_RE, 'Invalid entity id.'),

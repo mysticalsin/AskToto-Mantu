@@ -47,6 +47,7 @@ const api = {
     entityId: string
     field: string
     decision: 'accept' | 'dismiss'
+    expectedValue?: unknown
   }): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('brain:field-decision', payload)
 }
 

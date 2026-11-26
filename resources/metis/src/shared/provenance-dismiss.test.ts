@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   DISMISSED_VALUES_MAX,
   EMPTY_VELOCITY,
+  isDismissFingerprint,
   isDismissedSuggestion,
   mirrorProvenant,
   provenantValueKey,
@@ -22,38 +23,48 @@ describe('provenantValueKey', () => {
   })
 })
 
-describe('dismissed suggestions', () => {
-  it('hides only an extracted value that is on its own dismissed list', () => {
-    expect(isDismissedSuggestion({ state: 'extracted', value: 'CFO', dismissed: ['CFO'] })).toBe(true)
-    expect(isDismissedSuggestion({ value: 'CFO', dismissed: ['CFO'] })).toBe(true)
-    expect(isDismissedSuggestion({ state: 'extracted', value: 'CTO', dismissed: ['CFO'] })).toBe(false)
-    expect(isDismissedSuggestion({ state: 'verified', value: 'CFO', dismissed: ['CFO'] })).toBe(false)
+const FP = 'fp1:0123456789abcdef01234567'
+
+describe('dismissed suggestions (a derived marker, never the raw value)', () => {
+  it('hides only an extracted value the host marked suppressed', () => {
+    expect(isDismissedSuggestion({ state: 'extracted', value: 'CFO', suppressed: true })).toBe(true)
+    expect(isDismissedSuggestion({ value: 'CFO', suppressed: true })).toBe(true)
+    expect(isDismissedSuggestion({ state: 'extracted', value: 'CTO' })).toBe(false)
+    expect(isDismissedSuggestion({ state: 'verified', value: 'CFO', suppressed: true })).toBe(false)
     expect(isDismissedSuggestion(undefined)).toBe(false)
   })
 
-  it('mirrors the schema default for a dismissed value and the value otherwise', () => {
-    expect(mirrorProvenant({ state: 'extracted', value: 'CFO', dismissed: ['CFO'] }, null)).toBeNull()
-    expect(mirrorProvenant({ state: 'extracted', value: 'CTO', dismissed: ['CFO'] }, null)).toBe('CTO')
+  it('a fingerprint list alone never hides a value: the reader cannot match it without the salt', () => {
+    expect(isDismissedSuggestion({ state: 'extracted', value: 'CFO', dismissed: [FP] })).toBe(false)
+  })
+
+  it('mirrors the schema default for a suppressed value and the value otherwise', () => {
+    expect(mirrorProvenant({ state: 'extracted', value: 'CFO', suppressed: true }, null)).toBeNull()
+    expect(mirrorProvenant({ state: 'extracted', value: 'CTO', dismissed: [FP] }, null)).toBe('CTO')
     expect(
       mirrorProvenant(
-        { state: 'extracted', value: { signal: 'x', evidence: 'y' }, dismissed: [{ signal: 'x', evidence: 'y' }] },
-        { ...EMPTY_VELOCITY }
+        { state: 'extracted', value: { signal: 'x', evidence: 'y' }, suppressed: true },
+        {
+          ...EMPTY_VELOCITY
+        }
       )
     ).toEqual(EMPTY_VELOCITY)
   })
 
-  it('reads a dismissed field as never extracted', () => {
-    const f = { state: 'extracted', value: 'CFO', dismissed: ['CFO'] }
+  it('reads a suppressed field as never extracted', () => {
+    const f = { state: 'extracted', value: 'CFO', suppressed: true }
     expect(visibleProvenantField(f)).toBeUndefined()
     expect(visibleProvenantField({ ...f, state: 'edited' })).toEqual({ ...f, state: 'edited' })
   })
 
-  it('a dismissed list survives a save and reload (JSON round trip) and is idempotent', () => {
-    const once = unionDismissed(undefined, ['CFO'])
+  it('a fingerprint list survives a JSON round trip, is idempotent and is recognised as a fingerprint', () => {
+    const once = unionDismissed(undefined, [FP])
     const reloaded = JSON.parse(JSON.stringify({ dismissed: once })).dismissed as string[]
-    expect(unionDismissed(reloaded, ['CFO'])).toEqual(['CFO'])
-    expect(isDismissedSuggestion({ state: 'extracted', value: 'CFO', dismissed: reloaded })).toBe(true)
+    expect(unionDismissed(reloaded, [FP])).toEqual([FP])
     expect(unionDismissed(undefined, undefined)).toBeUndefined()
+    expect(isDismissFingerprint(FP)).toBe(true)
+    expect(isDismissFingerprint('CFO')).toBe(false)
+    expect(isDismissFingerprint(5)).toBe(false)
   })
 
   it('caps the list and drops the oldest first', () => {
