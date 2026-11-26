@@ -142,7 +142,7 @@ describe('MQA-247 — the high-tier ASR manifest', () => {
 describe('MQA-247 — the fetch is reachable and explicit', () => {
   const REPO = join(__dirname, '..', '..')
   const read = (rel: string): string => readFileSync(join(REPO, rel), 'utf8').replace(/\r\n/g, '\n')
-  const readSettings = (): string => read('src/renderer/src/features/settings/AiSection.tsx')
+  const readSettings = (): string => read('src/renderer/src/features/settings/WhisperQualityRow.tsx')
   const mainSource = (): string => read('src/main/index.ts')
 
   it('is exposed end to end: channel, handler, preload, UI', () => {
@@ -156,7 +156,10 @@ describe('MQA-247 — the fetch is reachable and explicit', () => {
     const ui = readSettings()
     const click = ui.slice(ui.indexOf('onClick={async () => {', ui.indexOf('export function AsrModelRow')))
     expect(click).toMatch(
-      /if \(state\.ready\) await window\.toto\.asrModelRemove\(\)\s*else await window\.toto\.asrModelFetch\(\)/
+      new RegExp(
+        'if \\(state\\.ready\\) res = await window\\.toto\\.asrModelRemove\\(\\)\\s*' +
+          'else res = await window\\.toto\\.asrModelFetch\\(\\)'
+      )
     )
   })
 

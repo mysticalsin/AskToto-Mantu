@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import {
   AlertCircle,
   Check,
@@ -29,9 +29,7 @@ import {
   resolveModelTier,
   type ProviderId
 } from '@shared/providers'
-import { shouldUseBundledAsr } from '../../lib/asr-offline'
 import { InlineOrb } from '../../components/AgentStatus'
-import { TextButton } from '../../components/ui'
 import { ctl } from '../../ui/ctl'
 import { LazyInput } from '../../ui/LazyText'
 import { ManagedChip, managedChipCls } from '../../ui/ManagedChip'
@@ -1160,112 +1158,7 @@ function FallbackOrderEditor({
   )
 }
 
-/** The packaged live worker cannot select the larger import model (MQA-311). */
-export function WhisperQualityRow({
-  bundled,
-  settings,
-  patch
-}: {
-  bundled: boolean | null | undefined
-  settings: Pick<PublicSettings, 'asrEngine' | 'asrQuality' | 'managedKeys'>
-  patch: (p: Partial<PublicSettings>) => void
-}): JSX.Element | null {
-  if (settings.asrEngine !== 'whisper') return null
-  if (!shouldUseBundledAsr(import.meta.env.PROD, bundled)) {
-    return (
-      <ToggleRow
-        label="Prefer large live Whisper (development)"
-        on={settings.asrQuality === 'best'}
-        onChange={(v) => patch({ asrQuality: v ? 'best' : 'fast' })}
-        disabled={settings.managedKeys.includes('asrQuality')}
-      />
-    )
-  }
-  return (
-    <p className="m-0 px-1 py-2 text-[12px] leading-snug text-[color:var(--cl-muted-foreground)]">
-      Live Whisper uses the compact Whisper base model in this build. The optional larger model applies to imported
-      recordings, not live transcription.
-    </p>
-  )
-}
-
-type AsrImportModelState = { status: string; progress: number; ready: boolean; bytes: number }
-
-/** Availability and the selected import engine are separate, so an installed model is not called active. */
-export function asrImportModelDescription(state: AsrImportModelState, engine: PublicSettings['asrEngine']): string {
-  const gb = (state.bytes / 1e9).toFixed(2)
-  if (state.status === 'downloading') {
-    return `Downloading Whisper large-v3-turbo for imported recordings: ${Math.round(state.progress * 100)}% of ${gb} GB.`
-  }
-  const availability = state.ready
-    ? `Whisper large-v3-turbo import model installed (${gb} GB).`
-    : `Optional Whisper large-v3-turbo import model: ${gb} GB download. Whisper imports use the compact base model until it is available.`
-  const selection =
-    engine === 'parakeet'
-      ? ' Parakeet is selected, so imports still use Parakeet. Select Whisper to use this model for imports.'
-      : ' Available larger models are used for Whisper imports.'
-  return `${availability}${selection} This does not upgrade live transcription.`
-}
-
-/** Optional import-only model; state its download size before the user starts the transfer. */
-export function AsrModelRow({ engine }: { engine: PublicSettings['asrEngine'] }): JSX.Element | null {
-  const [state, setState] = useState<{
-    status: string
-    progress: number
-    error?: string
-    ready: boolean
-    bytes: number; available?: boolean
-  } | null>(null)
-  const [busy, setBusy] = useState(false)
-
-  const refresh = useCallback(async () => {
-    try {
-      setState(await window.toto.asrModelState())
-    } catch {
-      setState(null)
-    }
-  }, [])
-
-  useEffect(() => {
-    void refresh()
-  }, [refresh])
-
-  // Poll only while a transfer is actually running — 1.61 GB takes minutes, and a progress bar that does
-  // not move is worse than no progress bar.
-  useEffect(() => {
-    if (state?.status !== 'downloading') return
-    const t = setInterval(() => void refresh(), 700)
-    return () => clearInterval(t)
-  }, [state?.status, refresh])
-
-  if (!state || state.available === false) return null // a lean install cannot run this import-only model
-  const gb = (state.bytes / 1e9).toFixed(2)
-
-  return (
-    <div className="-mt-1 flex items-start justify-between gap-3 pl-1 text-[12px] text-[color:var(--color-ink-3)]">
-      <span>
-        {asrImportModelDescription(state, engine)}
-        {state.status === 'error' && state.error ? ` ${state.error}` : ''}
-      </span>
-      {state.status !== 'downloading' && (
-        <TextButton
-          onClick={async () => {
-            setBusy(true)
-            try {
-              if (state.ready) await window.toto.asrModelRemove()
-              else await window.toto.asrModelFetch()
-            } finally {
-              setBusy(false)
-              void refresh()
-            }
-          }}
-        >
-          {busy ? 'Working…' : state.ready ? 'Remove' : `Download ${gb} GB`}
-        </TextButton>
-      )}
-    </div>
-  )
-}
+export { AsrModelRow, WhisperQualityRow, asrImportModelDescription } from './WhisperQualityRow'
 
 /** Speaker identification. Its toggles lived inside the removed Local AI card; the feature is separate. */
 function SpeakerIdSection({

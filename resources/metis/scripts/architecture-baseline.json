@@ -83,7 +83,7 @@
     "src/renderer/src/components/OnboardingExperience.tsx": 1447,
     "src/renderer/src/components/RecallView.tsx": 929,
     "src/renderer/src/components/Review.tsx": 1748,
-    "src/renderer/src/features/settings/AiSection.tsx": 1428,
+    "src/renderer/src/features/settings/AiSection.tsx": 1321,
     "src/renderer/src/features/settings/DustSetup.tsx": 910,
     "src/renderer/src/lib/listen.ts": 2963,
     "src/shared/ipc.ts": 2141
