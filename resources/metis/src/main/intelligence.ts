@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url'
 import { existsSync } from 'node:fs'
 import { getSettings } from './store'
 import { devEnv, devToolsEnabled } from './dev-env'
+import { openExternalLink } from './features/links/open-external-link'
 
 /** Private View (content protection) for the dashboard — mirrors the overlay's contentProtectionOn().
  *  The dashboard aggregates the most sensitive cross-meeting data (people/accounts/deals/quotes/
@@ -153,9 +154,13 @@ export function openIntelligenceWindow(avoid?: {
   intelWin.on('closed', () => {
     intelWin = null
   })
-  // Same discipline as the overlay: external links open in the real browser, never in-window.
+  // Same allow-list as the overlay, including the userinfo refusal. The child window stays denied.
   intelWin.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https:\/\//i.test(url)) void shell.openExternal(url)
+    void openExternalLink(url, {
+      openExternal: (target) => shell.openExternal(target),
+      // No link-failure channel on this window. openExternalLink still settles a rejected browser open.
+      notifyFailure: () => undefined
+    })
     return { action: 'deny' }
   })
   // The dashboard is a single bundled document and never legitimately navigates. Deny every renderer-
