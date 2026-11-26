@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { BUNDLE_REPAIR_MEETING } from '@shared/bundle-response'
 
 const transformers = vi.hoisted(() => ({
   pipeline: vi.fn(),
@@ -62,7 +61,7 @@ describe('Whisper worker bundled mode', () => {
     )
     expect(fetchSpy).not.toHaveBeenCalled()
     expect(worker.postMessage).toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'error', message: BUNDLE_REPAIR_MEETING })
+      expect.objectContaining({ type: 'error', message: expect.stringMatching(/Repair or reinstall Métis/) })
     )
   })
 
@@ -163,7 +162,9 @@ describe('Whisper worker bundled mode', () => {
     await worker.onmessage?.({ data: { type: 'audio', audio: new Float32Array(16), speaker: 'you' } } as MessageEvent)
 
     expect(transformers.pipeline).toHaveBeenCalledTimes(1)
-    expect(asrFn.mock.calls[0][1]).toEqual(expect.objectContaining({ language: 'portuguese', task: 'transcribe' }))
+    expect(asrFn.mock.calls[0][1]).toEqual(
+      expect.objectContaining({ language: 'portuguese', task: 'transcribe' })
+    )
   })
 
   it('an explicit settings language pins EVERY window — the old un-pinned probe cadence is retired', async () => {
@@ -212,9 +213,7 @@ describe('Whisper worker bundled mode', () => {
       data: { type: 'init', quality: 'fast', bundled: false, language: 'Portuguese' }
     } as MessageEvent)
     for (let i = 0; i < 6; i++) {
-      await worker.onmessage?.({
-        data: { type: 'audio', audio: new Float32Array(16), speaker: 'them' }
-      } as MessageEvent)
+      await worker.onmessage?.({ data: { type: 'audio', audio: new Float32Array(16), speaker: 'them' } } as MessageEvent)
     }
 
     const langs = asrFn.mock.calls.map((c) => c[1].language)
@@ -233,9 +232,7 @@ describe('Whisper worker bundled mode', () => {
     transformers.pipeline.mockResolvedValueOnce(asrFn)
 
     await import('./whisper.worker')
-    await worker.onmessage?.({
-      data: { type: 'init', quality: 'fast', bundled: false, language: 'auto' }
-    } as MessageEvent)
+    await worker.onmessage?.({ data: { type: 'init', quality: 'fast', bundled: false, language: 'auto' } } as MessageEvent)
     for (let i = 0; i < 3; i++) {
       await worker.onmessage?.({ data: { type: 'audio', audio: new Float32Array(16), speaker: 'you' } } as MessageEvent)
     }
@@ -257,15 +254,11 @@ describe('Whisper worker bundled mode', () => {
     transformers.pipeline.mockResolvedValueOnce(asrFn)
 
     await import('./whisper.worker')
-    await worker.onmessage?.({
-      data: { type: 'init', quality: 'fast', bundled: false, language: 'auto' }
-    } as MessageEvent)
+    await worker.onmessage?.({ data: { type: 'init', quality: 'fast', bundled: false, language: 'auto' } } as MessageEvent)
     await worker.onmessage?.({ data: { type: 'audio', audio: new Float32Array(16), speaker: 'you' } } as MessageEvent)
     await worker.onmessage?.({ data: { type: 'audio', audio: new Float32Array(16), speaker: 'you' } } as MessageEvent)
     // Converged onto Portuguese; the user now flips Settings to French mid-meeting (warm re-init).
-    await worker.onmessage?.({
-      data: { type: 'init', quality: 'fast', bundled: false, language: 'French' }
-    } as MessageEvent)
+    await worker.onmessage?.({ data: { type: 'init', quality: 'fast', bundled: false, language: 'French' } } as MessageEvent)
     await worker.onmessage?.({ data: { type: 'audio', audio: new Float32Array(16), speaker: 'you' } } as MessageEvent)
 
     expect(transformers.pipeline).toHaveBeenCalledTimes(1) // warm re-init never reloads the model
@@ -273,7 +266,7 @@ describe('Whisper worker bundled mode', () => {
     expect(langs[2]).toBe('french') // window counter reset too: first post-change window is pinned, not a probe
   })
 
-  it("never leaks the previous session's converged language into a new session (resetFollow)", async () => {
+  it('never leaks the previous session\'s converged language into a new session (resetFollow)', async () => {
     const worker = {
       navigator: {},
       postMessage: vi.fn(),
@@ -331,13 +324,9 @@ describe('Whisper worker bundled mode', () => {
     transformers.pipeline.mockResolvedValueOnce(asrFn)
 
     await import('./whisper.worker')
-    await worker.onmessage?.({
-      data: { type: 'init', quality: 'fast', bundled: false, language: 'auto' }
-    } as MessageEvent)
+    await worker.onmessage?.({ data: { type: 'init', quality: 'fast', bundled: false, language: 'auto' } } as MessageEvent)
     for (let i = 0; i < 7; i++) {
-      await worker.onmessage?.({
-        data: { type: 'audio', audio: new Float32Array(16), speaker: 'them' }
-      } as MessageEvent)
+      await worker.onmessage?.({ data: { type: 'audio', audio: new Float32Array(16), speaker: 'them' } } as MessageEvent)
     }
 
     const langs = asrFn.mock.calls.map((c) => c[1].language)
@@ -357,13 +346,13 @@ describe('Whisper worker bundled mode', () => {
     transformers.pipeline.mockResolvedValueOnce(asrFn)
 
     await import('./whisper.worker')
-    await worker.onmessage?.({
-      data: { type: 'init', quality: 'fast', bundled: false, language: 'auto' }
-    } as MessageEvent)
+    await worker.onmessage?.({ data: { type: 'init', quality: 'fast', bundled: false, language: 'auto' } } as MessageEvent)
     await worker.onmessage?.({ data: { type: 'pinLanguage', language: 'French' } } as MessageEvent)
     await worker.onmessage?.({ data: { type: 'audio', audio: new Float32Array(16), speaker: 'you' } } as MessageEvent)
 
-    expect(asrFn.mock.calls[0][1]).toEqual(expect.objectContaining({ language: 'french', task: 'transcribe' }))
+    expect(asrFn.mock.calls[0][1]).toEqual(
+      expect.objectContaining({ language: 'french', task: 'transcribe' })
+    )
   })
 
   it('never un-pins once externally pinned, even under hostile text-shaped switch signals', async () => {
@@ -378,14 +367,10 @@ describe('Whisper worker bundled mode', () => {
     transformers.pipeline.mockResolvedValueOnce(asrFn)
 
     await import('./whisper.worker')
-    await worker.onmessage?.({
-      data: { type: 'init', quality: 'fast', bundled: false, language: 'auto' }
-    } as MessageEvent)
+    await worker.onmessage?.({ data: { type: 'init', quality: 'fast', bundled: false, language: 'auto' } } as MessageEvent)
     await worker.onmessage?.({ data: { type: 'pinLanguage', language: 'French' } } as MessageEvent)
     for (let i = 0; i < 9; i++) {
-      await worker.onmessage?.({
-        data: { type: 'audio', audio: new Float32Array(16), speaker: 'them' }
-      } as MessageEvent)
+      await worker.onmessage?.({ data: { type: 'audio', audio: new Float32Array(16), speaker: 'them' } } as MessageEvent)
     }
 
     // No un-pinned (undefined) window anywhere, including at what would have been the old periodic-probe
@@ -405,9 +390,7 @@ describe('Whisper worker bundled mode', () => {
     transformers.pipeline.mockResolvedValueOnce(asrFn)
 
     await import('./whisper.worker')
-    await worker.onmessage?.({
-      data: { type: 'init', quality: 'fast', bundled: false, language: 'auto' }
-    } as MessageEvent)
+    await worker.onmessage?.({ data: { type: 'init', quality: 'fast', bundled: false, language: 'auto' } } as MessageEvent)
     await worker.onmessage?.({ data: { type: 'pinLanguage', language: 'French' } } as MessageEvent)
     await worker.onmessage?.({ data: { type: 'audio', audio: new Float32Array(16), speaker: 'you' } } as MessageEvent)
     // listen.ts's own reprobe (Parakeet, main-side) confirmed a genuine switch — re-pin to English.
@@ -439,7 +422,7 @@ describe('Whisper worker bundled mode', () => {
     expect(asrFn.mock.calls[0][1].language).toBe('portuguese')
   })
 
-  it("a fresh session (resetFollow) clears a previous session's external pin", async () => {
+  it('a fresh session (resetFollow) clears a previous session\'s external pin', async () => {
     const worker = {
       navigator: {},
       postMessage: vi.fn(),

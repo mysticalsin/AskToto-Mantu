@@ -16,6 +16,7 @@ function fixture(
     meetingGrantState?: 'pending' | 'permission-authorized' | 'established'
     existingPermission?: boolean
     lifecycleReady?: boolean
+    displayCaptureArmed?: boolean
   } = {}
 ): {
   authority: InputSessionAuthority
@@ -24,6 +25,7 @@ function fixture(
   webContents: Electron.WebContents
   setVisible(value: boolean): void
   setAuthenticated(value: boolean): void
+  setDisplayCaptureArmed(value: boolean): void
   setUrl(value: string): void
   setFrame(value: { parent: Electron.WebFrameMain | null; url: string }): void
   setContext(value: { authSessionGeneration: number; contextRevision: number }): void
@@ -31,6 +33,7 @@ function fixture(
 } {
   let visible = true
   let authenticated = true
+  let displayCaptureArmed = options.displayCaptureArmed === true
   let url = CURRENT_URL
   let frame: { parent: Electron.WebFrameMain | null; url: string } = { parent: null, url: CURRENT_URL }
   const webContents = {
@@ -80,6 +83,7 @@ function fixture(
     getWindow: () => browserWindow,
     isAuthenticated: () => authenticated,
     isCaptureLifecycleReady: () => options.lifecycleReady !== false,
+    isDisplayCaptureArmed: () => displayCaptureArmed,
     currentContext: () => context,
     authority,
     hasMeetingCaptureRequestOwner: (webContentsId, startedAt, current, requestingUrl) =>
@@ -131,6 +135,9 @@ function fixture(
     },
     setAuthenticated(value) {
       authenticated = value
+    },
+    setDisplayCaptureArmed(value) {
+      displayCaptureArmed = value
     },
     setUrl(value) {
       url = value
@@ -312,6 +319,53 @@ describe('main microphone permission request gate', () => {
     const deniedByExistingGate = fixture({ lease: false, meeting: true, meetingGrant: true, existingPermission: false })
     expect(permissionRequest(deniedByExistingGate, 'media', audioRequest())).toBe(false)
     expect(deniedByExistingGate.meetingClaimCalls()).toBe(0)
+  })
+})
+
+// Electron 43 routes navigator.mediaDevices.getDisplayMedia through the session permission handler as a 'media'
+// request with an EMPTY mediaTypes list (observed 2026-11-18, before the display-media handler runs). Denying it
+// fails Listen's system-audio loopback with "NotAllowedError: Permission denied" while the microphone keeps working.
+// Admission is the main-owned Listen arm; the display-media handler then applies the loopback grant rules.
+describe('main display-capture (system audio loopback) permission request gate', () => {
+  const displayRequest = (overrides: Partial<Electron.MediaAccessPermissionRequest> = {}) =>
+    audioRequest({ mediaTypes: [], ...overrides })
+
+  it('allows the armed main top frame, with or without a microphone lease, and consumes no capture claim', () => {
+    const armed = fixture({ lease: false, meeting: true, meetingGrant: true, displayCaptureArmed: true })
+    expect(permissionRequest(armed, 'media', displayRequest())).toBe(true)
+    expect(armed.meetingClaimCalls()).toBe(0)
+    // the microphone's own pending meeting claim is still there for its getUserMedia
+    expect(permissionRequest(armed, 'media', audioRequest())).toBe(true)
+    expect(armed.meetingClaimCalls()).toBe(1)
+    expect(permissionRequest(fixture({ displayCaptureArmed: true }), 'media', displayRequest())).toBe(true)
+  })
+
+  it('denies when Listen has not armed the loopback, and after it disarms', () => {
+    expect(permissionRequest(fixture(), 'media', displayRequest())).toBe(false)
+    const env = fixture({ displayCaptureArmed: true })
+    env.setDisplayCaptureArmed(false)
+    expect(permissionRequest(env, 'media', displayRequest())).toBe(false)
+  })
+
+  it('denies subframes, stale or foreign documents, signed-out sessions and the existing-permission gate', () => {
+    const armed = () => fixture({ displayCaptureArmed: true })
+    expect(permissionRequest(armed(), 'media', displayRequest({ isMainFrame: false }))).toBe(false)
+    expect(permissionRequest(armed(), 'media', displayRequest({ requestingUrl: 'https://metis.example/other' }))).toBe(
+      false
+    )
+    expect(permissionRequest(armed(), 'media', displayRequest({ securityOrigin: 'https://other.example' }))).toBe(false)
+    const child = armed()
+    child.setFrame({ parent: {} as Electron.WebFrameMain, url: CURRENT_URL })
+    expect(permissionRequest(child, 'media', displayRequest())).toBe(false)
+    const signedOut = armed()
+    signedOut.setAuthenticated(false)
+    expect(permissionRequest(signedOut, 'media', displayRequest())).toBe(false)
+    expect(
+      permissionRequest(fixture({ displayCaptureArmed: true, existingPermission: false }), 'media', displayRequest())
+    ).toBe(false)
+    expect(permissionRequest(fixture({ displayCaptureArmed: true, lifecycleReady: false }), 'media', displayRequest())).toBe(
+      false
+    )
   })
 })
 

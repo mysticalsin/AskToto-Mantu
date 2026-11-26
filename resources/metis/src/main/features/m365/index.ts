@@ -1,7 +1,6 @@
 import { join } from 'node:path'
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { authStatus, readConfig } from '../../auth'
-import { isVibeAppsPolicy } from '../../auth-identity-config'
 import { registerM365Ipc } from '../../ipc/m365-ipc'
 import { adminConsentUrl } from './admin-consent-url'
 import { m365Scopes } from './scopes'
@@ -37,8 +36,7 @@ export interface M365BootstrapDeps {
 /** The org's admin-consent link for the three read scopes; null without config or when policy denies. */
 function buildAdminLink(deps: M365BootstrapDeps): string | null {
   const cfg = readConfig()
-  // A VibeApps sign-in has no Entra application to consent to.
-  if (!cfg || isVibeAppsPolicy(cfg) || !deps.policyAllows()) return null
+  if (!cfg || !deps.policyAllows()) return null
   try {
     return adminConsentUrl({
       tenant: cfg.tenantId,
@@ -97,8 +95,7 @@ function buildAccount(deps: M365BootstrapDeps, client: EntraClient, state: M365S
     },
     readConfig: () => {
       const cfg = readConfig()
-      // No Entra application behind a VibeApps sign-in: M365 reports not_configured instead of calling MSAL.
-      return cfg && !isVibeAppsPolicy(cfg) ? { tenantId: cfg.tenantId, clientId: cfg.clientId } : null
+      return cfg ? { tenantId: cfg.tenantId, clientId: cfg.clientId } : null
     },
     policyAllows: deps.policyAllows,
     openExternal: deps.openExternal

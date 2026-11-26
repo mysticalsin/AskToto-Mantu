@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { Settings } from '@shared/ipc'
 import type { EntityKind, ProvenantField } from '@shared/brain'
+import { isDismissedSuggestion } from '@shared/provenance-dismiss'
 import { readAccount, readDeal, readPerson, slugify } from './store'
 
 export const VALUE_CHANGED_ERROR = 'This value changed. Review it again.'
@@ -51,5 +52,10 @@ export function acceptIsStale(
   expectedValue: unknown
 ): boolean {
   const current = readFieldProvenance(s, payload)
-  return !current || current.state !== 'extracted' || !isDeepStrictEqual(current.value, expectedValue)
+  return (
+    !current ||
+    current.state !== 'extracted' ||
+    isDismissedSuggestion(current) ||
+    !isDeepStrictEqual(current.value, expectedValue)
+  )
 }

@@ -16,7 +16,6 @@ import { createSurfaceExit, createViewSetter, type ViewRequestListener } from '.
 import { openedMeetingStillWanted } from './lib/past-meeting'
 import { IDLE_SESSION, meetingSessionNext } from './lib/meeting-session'
 import { QUIT_DRAIN_CAP_MS, drainWithCap } from './lib/quit-flush'
-import { storedMeetingDurationMs } from '@shared/meeting-length'
 import {
   OwnedOperationGate,
   RecapWriteCoordinator,
@@ -322,12 +321,6 @@ function lifecycleHost(save: (payload: SaveMeeting) => Promise<{ path: string }>
     Error,
     Promise,
     Set,
-    Date: class extends Date {
-      static now(): number {
-        return 10_000
-      }
-    },
-    storedMeetingDurationMs,
     MAX_SAVE_RETRIES: 0,
     TITLE_BUDGET: 50,
     IPC_INVOKE_WRAPPER: /^Error invoking remote method '[^']*':\s*(?:Error:\s*)?/,
@@ -457,7 +450,6 @@ describe('actual App live recap lifecycle', () => {
       mode: 'meeting',
       modesUsed: ['meeting'],
       startedAt: 100,
-      durationMs: 9000,
       lines,
       recap: 'Current partial notes.',
       recapStatus: 'incomplete'
@@ -588,7 +580,6 @@ describe('actual App live recap lifecycle', () => {
         mode: 'meeting',
         modesUsed: ['meeting'],
         startedAt: 100,
-        durationMs: 9000,
         lines,
         recap: 'Current partial notes.',
         recapStatus: 'incomplete'
@@ -598,7 +589,6 @@ describe('actual App live recap lifecycle', () => {
         mode: 'meeting',
         modesUsed: ['meeting'],
         startedAt: 100,
-        durationMs: 9000,
         lines,
         recap: 'Current partial notes.',
         recapStatus: 'incomplete'
@@ -623,7 +613,6 @@ describe('actual App live recap lifecycle', () => {
       mode: 'meeting',
       modesUsed: ['meeting'],
       startedAt: 100,
-      durationMs: 9000,
       lines,
       recap: ''
     })
@@ -706,7 +695,6 @@ describe('actual App live recap lifecycle', () => {
     expect(h.saveTranscript).toHaveBeenCalledTimes(2)
     expect(h.saveTranscript.mock.calls[0]![0]).toMatchObject({
       startedAt: 100,
-      durationMs: 9000,
       lines,
       recap: 'Meeting A summary.',
       recapStatus: 'complete'
@@ -731,7 +719,6 @@ describe('actual App live recap lifecycle', () => {
       mode: 'meeting',
       modesUsed: ['meeting'],
       startedAt: 100,
-      durationMs: 9000,
       lines,
       recap: ''
     })
@@ -789,7 +776,6 @@ describe('actual App live recap lifecycle', () => {
         mode: 'meeting',
         modesUsed: ['meeting'],
         startedAt: 200,
-        durationMs: 9000,
         lines: h.context.listen.lines,
         recap: 'Meeting B notes.',
         recapStatus: 'incomplete'
@@ -841,7 +827,6 @@ describe('actual App live recap lifecycle', () => {
         mode: 'meeting',
         modesUsed: ['meeting'],
         startedAt: 100,
-        durationMs: 9000,
         lines,
         recap: ''
       })
@@ -2071,7 +2056,6 @@ function stopHost(settings: Record<string, unknown> = { providerReady: true, onb
     ask: { answer: null, cancel: vi.fn(() => null), clear: vi.fn(), run: askRun, fail: vi.fn() },
     suggest: { answer: null, cancel: vi.fn(), clear: vi.fn(), run: suggestRun },
     followup: { clear: vi.fn() },
-    ownerKey: 'owner-a',
     settings,
     view: 'review',
     collapsed: false,

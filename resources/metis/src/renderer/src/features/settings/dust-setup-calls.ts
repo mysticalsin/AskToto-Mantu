@@ -31,8 +31,8 @@ export const listDustAgentsSafe = (): Promise<DustAgentsResponse> =>
 export async function beginDustSignIn(live: () => boolean): Promise<DustOAuthState> {
   const failed = (error: string): DustOAuthState => ({ ...DUST_OAUTH_IDLE, phase: 'error', error })
   try {
-    const installed = await window.toto.dustInstallCli()
-    if (!installed.ok) return failed(installed.error || 'Could not install the Dust CLI.')
+    // Feature 003 FR-004: the CLI (Spotlight Ref only) installs in the background; sign-in never waits on it.
+    void window.toto.dustInstallCli().catch(() => {})
     if (!live()) return DUST_OAUTH_IDLE
     const r = await window.toto.dustLoginBegin()
     if (!r.ok || !r.userCode) return failed(r.error || 'Could not start Dust sign-in.')

@@ -613,13 +613,8 @@ export class CloudSttLiveSession {
       }
     }
     this.finishGracefulClose({ timedOut: true })
-    // Report the failure before the closed status: the IPC owner is cleared on `closed`, and the
-    // renderer must still receive this error as the current owner.
-    try {
-      this.handlers.onError?.(OUTBOUND_QUEUE_OVERFLOW_ERROR)
-    } finally {
-      this.signalClosed()
-    }
+    this.signalClosed()
+    this.handlers.onError?.(OUTBOUND_QUEUE_OVERFLOW_ERROR)
   }
 
   private finishGracefulClose(result: CloudSttLiveStopResult): void {

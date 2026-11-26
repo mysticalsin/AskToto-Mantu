@@ -41,13 +41,12 @@ import {
   clock,
   speakerDisplay,
   formatDuration,
-  meetingLengthLabel,
+  formatDurationMin,
   groupByDate,
   friendlyDate,
   meetingTime
 } from './review/review-format'
 import { ReviewTranscript } from './review/ReviewTranscript'
-import { EmptyMeetingNote, disregardHandler } from './review/empty-meeting'
 import {
   crmPushDone,
   crmPushKey,
@@ -187,7 +186,8 @@ export const Review = memo(function Review({
   followupDraft?: AnswerState | null
   onOpenFolder: () => void
   onSave?: () => void
-  /** Discard this meeting: deletes the saved file (main confirms; an empty meeting confirms here), then leaves. */
+  /** Discard this meeting instead of keeping it — deletes the saved file (main pops a native confirm)
+   *  then leaves the review. Sits next to Save so "keep" vs "throw away" is one clear choice. */
   onDiscard?: () => void
   onDone?: () => void
   onResume?: () => void
@@ -318,8 +318,10 @@ export const Review = memo(function Review({
   }, [savedPath])
   const recapText = displayedRecapText(editedRecap, recap?.text)
 
-  // True while the recap edit panel is open AND the draft differs from the displayed text, so a navigation
-  // would silently throw edits away. Gated on editingRecap: recapDraft keeps its value after Cancel/Save.
+  // True while the recap edit panel is open AND the draft actually differs from the saved/displayed
+  // text — i.e. there is something a navigation would silently throw away. Gated on editingRecap (not
+  // just a draft/text mismatch) because recapDraft is left holding its last value after Cancel/Save, so
+  // comparing the two alone would still read "dirty" once editingRecap is already false.
   const recapDirty = editingRecap && recapDraft !== recapText
   const startEditRecap = (): void => {
     recapEditIdentityRef.current.session += 1
@@ -423,7 +425,6 @@ export const Review = memo(function Review({
     return true
   }
 
-  const disregard = disregardHandler(navigationGuard, lines.length, onDiscard, savedPath)
   useEffect(() => {
     // Keyed on savedPath (not just mount): the meeting's own async save lands AFTER this screen mounts,
     // so a mount-only fetch never includes the meeting you just finished. Re-fetch when the save resolves.
@@ -930,15 +931,15 @@ export const Review = memo(function Review({
               </Chip>
             </span>
           )}
-          {onSave && lines.length === 0 && !savedPath && <EmptyMeetingNote />}
           {onSave && (
-            // A missing recap must not block saving captured speech (keyless or cancelled sessions keep their ASR).
+            // A missing recap must not block saving captured speech: keyless, cancelled-before-token and
+            // hollow-summary sessions still have an ASR transcript worth keeping.
             <TextButton icon={Save} onClick={onSave} disabled={lines.length === 0 || !!savedPath || !!recap?.streaming}>
               Save
             </TextButton>
           )}
           {onDiscard && (
-            <TextButton icon={Trash2} onClick={disregard} title="Discard this meeting without keeping it">
+            <TextButton icon={Trash2} onClick={onDiscard} title="Discard this meeting without keeping it">
               Disregard
             </TextButton>
           )}
@@ -1161,16 +1162,6 @@ export const Review = memo(function Review({
               Esc to cancel.
             </div>
           </div>
-        ) : recapUnavailable ? (
-          // No AI provider is connected. This state comes before a generic start failure.
-          <div className="flex flex-col gap-2">
-            <div className="text-[13px] text-[color:var(--color-ink-2)]">{recapUnavailable.message}</div>
-            {recapUnavailable.onOpenSettings && (
-              <div className="flex items-center gap-1.5">
-                <TextButton onClick={recapUnavailable.onOpenSettings}>Connect</TextButton>
-              </div>
-            )}
-          </div>
         ) : recap?.error ? (
           <div className="flex flex-col gap-2">
             {/* Substantial streamed notes stay visible — a trailing idle-timeout used to hide them
@@ -1222,6 +1213,18 @@ export const Review = memo(function Review({
           </div>
         ) : !recap && lines.length === 0 ? (
           <div className="text-[13px] text-[color:var(--color-ink-2)]">No speech was captured this session.</div>
+        ) : recapUnavailable ? (
+          // No AI provider configured — the recap was never requested (see App.tsx maybeFireRecap), so
+          // without this branch a transcript with no recap would fall through to the spinner below and
+          // spin forever. Neutral, not an error: transcription/recording still worked.
+          <div className="flex flex-col gap-2">
+            <div className="text-[13px] text-[color:var(--color-ink-2)]">{recapUnavailable.message}</div>
+            {recapUnavailable.onOpenSettings && (
+              <div className="flex items-center gap-1.5">
+                <TextButton onClick={recapUnavailable.onOpenSettings}>Open Settings</TextButton>
+              </div>
+            )}
+          </div>
         ) : finishingTranscript ? (
           <div className="flex items-center gap-2 py-1 text-[13px] text-[color:var(--color-ink-2)]">
             <Spinner size={13} /> finishing transcript…
@@ -1737,7 +1740,7 @@ export const Review = memo(function Review({
                       {meetingTime(item.date)}
                     </span>
                     <span className="shrink-0 rounded-full bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-[color:var(--color-ink-3)]">
-                      {meetingLengthLabel(item)}
+                      {formatDurationMin(item.durationMin)}
                     </span>
                   </button>
                 ))}

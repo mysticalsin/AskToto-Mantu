@@ -27,6 +27,10 @@ import { AutomationSections } from './AutomationSections'
 import { CustomMcpSection } from './CustomMcpSection'
 import { M365ConnectSection } from './M365ConnectSection'
 
+// Last recent-meetings list fetched this session — reused on remount so revisiting this tab shows the
+// prior list instantly instead of flashing "Loading…" again, while the effect below still refreshes it.
+let lastMeetings: MeetingSummary[] | null = null
+
 /**
  * Mantu Intelligence tab — everything "what my meetings know" in one place: the Intelligence dashboard
  * (graphs), the knowledge-graph builder, and the recent meetings history with follow-up entry points.
@@ -153,11 +157,14 @@ export function IntelligenceTab({
   onOpenHistory?: () => void
   onOpenMeeting?: (file: string) => void
 }): JSX.Element {
-  const [meetings, setMeetings] = useState<MeetingSummary[] | null>(null)
+  const [meetings, setMeetings] = useState<MeetingSummary[] | null>(lastMeetings)
   useEffect(() => {
     let alive = true
     void window.toto.recallList().then((list) => {
-      if (alive) setMeetings(list)
+      if (alive) {
+        setMeetings(list)
+        lastMeetings = list
+      }
     })
     return () => {
       alive = false
@@ -256,15 +263,15 @@ export function IntelligenceTab({
       <Section title="Brain consolidation" icon={Cpu}>
         <div className="flex items-center justify-between gap-3 px-1 py-1 text-[12px]">
           <span className="text-[color:var(--cl-muted-foreground)]">Index runs</span>
-          <span className="text-[color:var(--cl-foreground)]">06:00 · 12:00 · 18:00 America/Toronto</span>
+          <span className="text-[color:var(--cl-foreground)]">06:00 · 12:00 · 18:00 your local time</span>
         </div>
         <ToggleRow
           disabled={settings.managedKeys.includes('brainConsolidation')}
           label="Extra batch extracts between slots"
           desc={
             settings.brainConsolidation.enabled
-              ? `Named slots stay 06:00, 12:00, and 18:00 America/Toronto. Up to ${settings.brainConsolidation.maxPassesPerDay} extra consolidation pass${settings.brainConsolidation.maxPassesPerDay === 1 ? '' : 'es'} may run between slots. New meetings still save immediately; extracts can wait for the next named pass.`
-              : 'Off: each saved meeting is indexed with an LLM extract as soon as it lands (higher token use). The named 06:00 / 12:00 / 18:00 America/Toronto index still runs.'
+              ? `Named slots stay 06:00, 12:00, and 18:00 in your local time. Up to ${settings.brainConsolidation.maxPassesPerDay} extra consolidation pass${settings.brainConsolidation.maxPassesPerDay === 1 ? '' : 'es'} may run between slots. New meetings still save immediately; extracts can wait for the next named pass.`
+              : 'Off: each saved meeting is indexed with an LLM extract as soon as it lands (higher token use). The named 06:00 / 12:00 / 18:00 local-time index still runs.'
           }
           on={settings.brainConsolidation.enabled}
           onChange={(v) => patch({ brainConsolidation: { ...settings.brainConsolidation, enabled: v } })}
@@ -419,9 +426,6 @@ export function OperatorMcpServersSection(): JSX.Element | null {
   )
 }
 
-/** How long the knowledge graph card waits before reading main's build status again while a build is reported. */
-const GRAPH_BUILD_POLL_MS = 3_000
-
 export function GraphSection({
   settings,
   patch
@@ -434,21 +438,6 @@ export function GraphSection({
   const [rebuildErr, setRebuildErr] = useState<string | null>(null)
   const refresh = (): void => void window.toto.graphifyStatus().then(setStatus)
   useEffect(refresh, [settings.graphifyEnabled])
-  // Main owns the build flag and never pushes it, so a snapshot that reports a build is read again after a pause.
-  // Keying on the snapshot arms one timer per reply: the chain stops at the first idle reply, and unmount clears it.
-  useEffect(() => {
-    if (!status?.building) return
-    let cancelled = false
-    const t = window.setTimeout(() => {
-      void window.toto.graphifyStatus().then((s) => {
-        if (!cancelled) setStatus(s)
-      })
-    }, GRAPH_BUILD_POLL_MS)
-    return () => {
-      cancelled = true
-      window.clearTimeout(t)
-    }
-  }, [status])
 
   const rebuild = async (): Promise<void> => {
     setBusy(true)
@@ -514,11 +503,7 @@ export function GraphSection({
             label="Auto-rebuild after each note"
             on={settings.graphifyAutoRebuild}
             onChange={(v) => patch({ graphifyAutoRebuild: v })}
-          >
-            <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-              Updates the graph shortly after you save a note. Turn this off to update only when you select Rebuild now.
-            </div>
-          </ToggleRow>
+          />
           <div className="flex items-center gap-2">
             <span className="shrink-0 text-[12px] text-[color:var(--cl-muted-foreground)]">Engine</span>
             <select

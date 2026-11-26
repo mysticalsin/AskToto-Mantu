@@ -10,18 +10,19 @@ import { parseTeamsVtt, type VttEntry } from '@shared/transcript-align'
  * meeting to save correctly: every failure path here degrades to a quiet `null`.
  *
  * Two tenant prerequisites, neither of which this code can satisfy on its own:
- *   1. The Entra app registration must be granted the DELEGATED Graph permission
- *      `OnlineMeetingTranscript.Read.All`, with admin consent, IN ADDITION to the scopes already
- *      requested at sign-in (see auth.ts's SIGN_IN_SCOPES). getGraphToken's silent acquisition simply
- *      returns null until that permission exists — this feature stays dormant (never errors) on a
- *      tenant that hasn't enabled it yet.
+ *   1. The Entra app registration must be granted the DELEGATED Graph permissions `OnlineMeetings.Read`
+ *      (resolving the join link to its meeting) and `OnlineMeetingTranscript.Read.All` (the transcript), with
+ *      admin consent, IN ADDITION to the scopes already requested at sign-in (see auth.ts's SIGN_IN_SCOPES).
+ *      getGraphToken's silent acquisition simply returns null until they exist — this feature stays dormant
+ *      (never errors) on a tenant that hasn't enabled them yet. Microsoft documents transcript reads for the
+ *      meeting organizer; for an attendee Graph may return nothing, which is the same quiet null.
  *   2. Teams transcription must have actually been started (and finished processing) for the specific
  *      meeting — Graph reports zero transcripts for a meeting nobody transcribed, which is treated
  *      exactly the same as "not available".
  */
 
 const GRAPH = 'https://graph.microsoft.com/v1.0'
-const TRANSCRIPT_SCOPES = ['OnlineMeetingTranscript.Read.All']
+const TRANSCRIPT_SCOPES = ['OnlineMeetings.Read', 'OnlineMeetingTranscript.Read.All']
 
 // Listen may start a little before, or run past, the calendar invite's own start/end (started manually,
 // joined late, ran over) — pad the calendarView lookup window so the meeting's own calendar event is
@@ -135,7 +136,7 @@ export async function fetchTeamsTranscriptForMeeting(opts: {
   }
   if (!token) {
     mainLog.warn(
-      '[graph-transcript] no Graph token — signed out, SSO unconfigured, or OnlineMeetingTranscript.Read.All not yet granted'
+      '[graph-transcript] no Graph token — signed out, SSO unconfigured, or the Teams meeting permissions are not granted yet'
     )
     return null
   }

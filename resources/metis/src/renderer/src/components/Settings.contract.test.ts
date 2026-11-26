@@ -306,16 +306,16 @@ describe('CLI Integration copy — managed install, not npm i -g', () => {
   })
 })
 
-describe('Connect shows an honest status chip', () => {
+describe('Set up automatically shows an honest status chip', () => {
   // The install/connect flows moved to features/settings/cli-card-flow.ts (createCliCardFlow), same steps.
   const flow = (): string => blockAfter('export function createCliCardFlow', '\n// FILE: ')
   const cli = (): string =>
     blockAfter('function CliIntegration(', '\n// FILE: features/settings/CalendarTab.tsx') + flow()
   const install = (): string => blockAfter('const runInstall = async (id: CliId)', 'const connect = async')
 
-  it('keeps Connect and walks install → login → Connected', () => {
+  it('keeps Set up automatically and walks install → login → Connected', () => {
     const body = cli()
-    expect(body).toMatch(/'Reconnect' : 'Connect'/)
+    expect(body).toMatch(/Set up automatically/)
     expect(body).toMatch(/data-cli-setup-chip/)
     expect(body).toMatch(/Waiting for login/)
     expect(body).toMatch(/canShowConnected/)
@@ -370,13 +370,13 @@ describe('MQA-164 — a failed update download leaves the Settings row with a wa
 })
 
 describe('Set up Dust installs the managed CLI, then signs in', () => {
-  it('startDustOAuth calls dustInstallCli before dustLoginBegin', () => {
-    // The sign-in start moved to dust-setup-calls.ts (beginDustSignIn); startDustOAuth awaits it.
+  it('beginDustSignIn starts the CLI install in the background, then signs in without waiting on it (feature 003 FR-004)', () => {
+    // The sign-in start lives in dust-setup-calls.ts (beginDustSignIn); startDustOAuth awaits it.
     const body = blockAfter('export async function beginDustSignIn', '\n/** What a list answer means')
-    expect(body).toMatch(/window\.toto\.dustInstallCli\(\)/)
+    expect(body).toMatch(/void window\.toto\.dustInstallCli\(\)\.catch\(/)
     expect(body).toMatch(/window\.toto\.dustLoginBegin\(\)/)
     expect(body.indexOf('dustInstallCli()')).toBeLessThan(body.indexOf('dustLoginBegin()'))
-    expect(body).toMatch(/Could not install the Dust CLI/)
+    expect(body).not.toMatch(/await window\.toto\.dustInstallCli/)
   })
 
   it('the Set up Dust button copy is install, not reconnect / No CLI', () => {
@@ -490,11 +490,11 @@ describe('Dust instant validate proves a live connection', () => {
     expect(setup()).toMatch(/Checking Dust connection/)
   })
 
-  it('Reconnect installs the CLI first and surfaces a human install error, not Connected', () => {
+  it('Reconnect starts the CLI install, but a failed install never blocks sign-in (feature 003 FR-004), never Connected', () => {
     const start = blockAfter('export async function beginDustSignIn', '\n/** What a list answer means')
     expect(start).toMatch(/dustInstallCli/)
     expect(start.indexOf('dustInstallCli')).toBeLessThan(start.indexOf('dustLoginBegin'))
-    expect(start).toMatch(/if \(!installed\.ok\)/)
+    expect(start).not.toMatch(/if \(!installed\.ok\)/)
     expect(start).toMatch(/phase: 'error'/)
     expect(start).not.toMatch(/Connected/)
   })
@@ -523,7 +523,7 @@ describe('Settings placement-aware overlay controls', () => {
     const orbStart = appearance.indexOf('<OverlayOrbPicker', barRestStart)
     const gated = appearance.slice(barRestStart, appearance.indexOf(') : null}', orbStart))
     expect(gated).toMatch(/<OverlayOrbPicker/)
-    expect(gated).toMatch(/Minimized bar look/)
+    expect(gated).toMatch(/Bar rest/)
     const orbBlock = source.slice(source.indexOf('<OverlayOrbPicker'), source.indexOf('<OverlayOrbPicker') + 400)
     expect(orbBlock).not.toMatch(/\u2014/)
   })
@@ -591,11 +591,12 @@ describe('Operator control plane lives on Cloudflare, not in Settings', () => {
     expect(source).not.toMatch(/Only operational metadata leaves this device/)
     // Open Operator is for managed seats only: an automatic reporting seat has nothing to open.
     expect(source).toMatch(/\{settings\.operatorConfigured && \(\s*<button[\s\S]{0,240}operatorOpen/)
-    expect(source).toMatch(/DEFAULT_OPERATOR_URL/)
-    expect(source).toMatch(/Leave empty to use \{DEFAULT_OPERATOR_URL\}/)
+    // Feature 002: no Operator ships, so the field never advertises a built-in address.
+    expect(source).not.toMatch(/DEFAULT_OPERATOR_URL/)
+    expect(source).toMatch(/Leave empty for no Operator\./)
     // The sentence now lives in OperatorUrlField, so its line breaks differ; only whitespace is tolerant here.
     expect(source).toMatch(
-      /Changing this address disconnects your licence;\s+activate it again\s+for\s+the new service/
+      /Changing this address disconnects your licence;\s+activate it again\s+for\s+the\s+new\s+service/
     )
     expect(source).not.toMatch(/Empty means no fleet heartbeat/)
     expect(source).not.toMatch(/metis-operator\.example\.workers\.dev/)

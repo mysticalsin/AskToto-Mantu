@@ -76,9 +76,14 @@ if (typeof proxyKey !== 'string' || !proxyKey.trim()) {
 let baseForProbe = embeddedBaseUrl
 if (!baseForProbe) {
   const ipc = readFileSync(join(repoRoot, 'src', 'shared', 'ipc.ts'), 'utf8')
-  const urlMatch = ipc.match(/export const METIS_WORKER_URL = '([^']+)'/)
+  const urlMatch = ipc.match(/export const METIS_WORKER_URL = '([^']*)'/)
   if (!urlMatch) {
     console.error('[check:cf-key] FAIL — could not read METIS_WORKER_URL from src/shared/ipc.ts.')
+    process.exit(1)
+  }
+  if (!urlMatch[1]) {
+    console.error('[check:cf-key] FAIL — a Worker-proxy key is embedded but no Worker endpoint ships with Métis.')
+    console.error('[check:cf-key]   Embed a direct account endpoint (METIS_CLOUDFLARE_ACCOUNT_ID) or do not embed a key.')
     process.exit(1)
   }
   baseForProbe = urlMatch[1].replace(/\/+$/, '')

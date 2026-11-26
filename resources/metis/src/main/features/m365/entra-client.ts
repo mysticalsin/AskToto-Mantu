@@ -3,7 +3,6 @@
  * tokens never leave it: callers get the tenant id claim and granted scope names.
  */
 import { makePca, readConfig } from '../../auth'
-import { isVibeAppsPolicy } from '../../auth-identity-config'
 import { classifyEntraError } from './entra-errors'
 import type { GraphTokenOutcome } from './graph-read'
 import { assertAllowedM365Scope } from './scopes'
@@ -84,7 +83,7 @@ export function createMsalEntraClient(deps: EntraClientDeps): EntraClient {
     deps.pca ??
     (async (): Promise<MsalLike> => {
       const cfg = readConfig()
-      if (!cfg || isVibeAppsPolicy(cfg)) throw new Error('not configured')
+      if (!cfg) throw new Error('not configured')
       return (await makePca(cfg)) as unknown as MsalLike
     })
   const info = (r: MsalResult): EntraTokenInfo => {

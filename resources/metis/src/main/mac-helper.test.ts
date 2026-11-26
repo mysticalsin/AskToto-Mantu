@@ -8,6 +8,7 @@ vi.mock('./logger', () => ({ mainLog: { info: vi.fn(), warn: vi.fn() }, auditLog
 
 import {
   buildOcrContext,
+  ocrResultToScreenText,
   macHelperPath,
   macHelperPresent,
   macScreenMetricsSpawnSpec,
@@ -32,6 +33,7 @@ import {
   type OcrResult
 } from './mac-helper'
 import { formatCommand, releasePlans } from '../../scripts/release/orchestrate.mjs'
+import { SCREEN_TEXT_MAX_CHARS } from './features/screen-ocr/screen-layout'
 
 const REPO_ROOT = process.cwd()
 
@@ -51,8 +53,24 @@ describe('buildOcrContext', () => {
       ]
     })
     expect(ctx).not.toBeNull()
-    const body = ctx!.split('\n').slice(1)
-    expect(body).toEqual(['Top Title Of Document', 'middle paragraph text', 'bottom line of the page'])
+    const texts = ['Top Title Of Document', 'middle paragraph text', 'bottom line of the page']
+    const order = texts.map((t) => ctx!.indexOf(t))
+    expect(order.every((i) => i > 0)).toBe(true)
+    expect([...order].sort((a, b) => a - b)).toEqual(order)
+  })
+
+  it('moves Vision boxes (normalized, bottom-left origin) to pixel boxes with a top-left origin', () => {
+    const screen = ocrResultToScreenText({
+      width: 1000,
+      height: 500,
+      lines: [{ text: 'Top line', confidence: 0.9, box: [0.1, 0.8, 0.5, 0.1] }]
+    })
+    expect(screen.lines).toHaveLength(1)
+    const [l] = screen.lines
+    expect(l.x).toBeCloseTo(100)
+    expect(l.y).toBeCloseTo(50)
+    expect(l.w).toBeCloseTo(500)
+    expect(l.h).toBeCloseTo(50)
   })
 
   it('filters low-confidence fragments and whitespace-only lines', () => {
@@ -77,7 +95,7 @@ describe('buildOcrContext', () => {
   it('caps a dense extract and marks the truncation', () => {
     const lines = Array.from({ length: 200 }, (_, i) => line(`row ${i} — some cell content here`, 1 - i / 200))
     const ctx = buildOcrContext({ width: 1, height: 1, lines })
-    expect(ctx!.length).toBeLessThan(1700)
+    expect(ctx!.length).toBeLessThan(SCREEN_TEXT_MAX_CHARS + 400)
     expect(ctx).toContain('[…]')
   })
 
@@ -87,7 +105,7 @@ describe('buildOcrContext', () => {
       height: 1,
       lines: [line('a sufficiently long single line of screen text content', 0.5)]
     })
-    expect(ctx!.startsWith("Text visible on the user's screen (OCR extract")).toBe(true)
+    expect(ctx!.startsWith("Text visible on the user's screen (on-device OCR")).toBe(true)
   })
 })
 
