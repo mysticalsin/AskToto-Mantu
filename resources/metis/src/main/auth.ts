@@ -374,8 +374,9 @@ setAuditActor(() => session?.email)
 
 /** Cadence of the background session re-validation sweep. */
 const REVALIDATE_INTERVAL_MS = 30 * 60 * 1000 // 30 min
-
 let revalidationTimer: ReturnType<typeof setInterval> | null = null
+let revalidationKick: ReturnType<typeof setTimeout> | null = null
+let revalidationQuitHooked = false // will-quit listener is registered once
 
 let sessionClearedHandler: (() => void) | null = null
 
@@ -480,15 +481,12 @@ async function revalidateSession(): Promise<void> {
   }
 }
 
-/** Stop the background re-validation timer (teardown hook). */
 function stopRevalidationTimer(): void {
-  if (revalidationTimer) {
-    clearInterval(revalidationTimer)
-    revalidationTimer = null
-  }
+  if (revalidationKick) clearTimeout(revalidationKick)
+  if (revalidationTimer) clearInterval(revalidationTimer)
+  revalidationKick = revalidationTimer = null
 }
 
-/** Start the re-validation timer exactly once: a kick shortly after startup, then every interval. */
 function ensureRevalidationTimer(): void {
   if (revalidationTimer) return
   const sweep = (): void => {
@@ -496,13 +494,14 @@ function ensureRevalidationTimer(): void {
       /* re-validation is best-effort */
     })
   }
-  const kick = setTimeout(sweep, 10_000)
-  if (typeof kick.unref === 'function') kick.unref()
+  revalidationKick = setTimeout(sweep, 10_000)
+  if (typeof revalidationKick.unref === 'function') revalidationKick.unref()
   revalidationTimer = setInterval(sweep, REVALIDATE_INTERVAL_MS)
   if (typeof revalidationTimer.unref === 'function') revalidationTimer.unref()
-  // Clear the interval on app quit so it doesn't outlive the process.
+  if (revalidationQuitHooked) return
   try {
     app.on('will-quit', stopRevalidationTimer)
+    revalidationQuitHooked = true
   } catch {
     /* app may be unavailable (e.g. tests) */
   }
@@ -726,7 +725,8 @@ export async function signIn(): Promise<SignInResult> {
     const pca = await makePca(cfg)
     // The browser flow, as in Novance Desktop: auth-interactive.ts (timeout and the wall's Cancel included).
     const result = await interactiveSignIn(pca, SIGN_IN_SCOPES, (url) => shell.openExternal(url), undefined, {
-      isValidatedAccount: (username) => purgeDeps.hasSession() && username.toLowerCase() === session?.email.toLowerCase(),
+      isValidatedAccount: (username) =>
+        purgeDeps.hasSession() && username.toLowerCase() === session?.email.toLowerCase(),
       purge: (account) => purgeUnvalidated(pca, account, purgeDeps),
       pkce: () => new (msal().CryptoProvider)().generatePkceCodes()
     })
