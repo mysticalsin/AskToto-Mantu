@@ -20,10 +20,19 @@ const clock = (ms: number): string => new Date(ms).toLocaleTimeString([], { hour
 export function backupMessage(backup: SpeechBackupSnapshot, formatTime: (ms: number) => string = clock): string | null {
   const at = backup.nextAttemptAt === null ? 'soon' : `at ${formatTime(backup.nextAttemptAt)}`
   switch (backup.state) {
-    case 'waiting':
+    case 'waiting': {
+      if (backup.bytesTotal > 0 && backup.bytesDone > 0) {
+        const percent = Math.floor((100 * backup.bytesDone) / backup.bytesTotal)
+        return `On-device speech: waiting to download (${percent}%).`
+      }
+      return 'On-device speech: waiting to download.'
+    }
     case 'downloading': {
       const percent = backup.bytesTotal > 0 ? Math.floor((100 * backup.bytesDone) / backup.bytesTotal) : 0
-      return `On-device speech: downloading (${percent}%). Listen starts on this computer once it finishes, and it also covers meetings if cloud speech is ever unavailable.`
+      return (
+        `On-device speech: downloading (${percent}%). Listen starts on this computer once it finishes, ` +
+        'and it also covers meetings if cloud speech is ever unavailable.'
+      )
     }
     case 'verifying':
       return 'On-device backup: checking the downloaded files.'
@@ -33,10 +42,12 @@ export function backupMessage(backup: SpeechBackupSnapshot, formatTime: (ms: num
       return `On-device backup: download paused, retrying ${at}.`
     case 'failed':
       return `On-device backup: couldn't finish. Retrying ${at}.`
-    case 'needs-space':
-      return backup.requiredBytes === undefined
-        ? 'On-device backup: needs more free space.'
-        : `On-device backup: needs ${(backup.requiredBytes / 1024 ** 3).toFixed(1)} GB of free space.`
+    case 'needs-space': {
+      if (backup.requiredBytes === undefined) return 'On-device backup: needs more free space.'
+      const need = `On-device backup: needs ${(backup.requiredBytes / 1024 ** 3).toFixed(1)} GB of free space.`
+      if (backup.freeBytes === undefined) return need
+      return `${need} ${(backup.freeBytes / 1024 ** 3).toFixed(1)} GB is free.`
+    }
     case 'blocked-by-policy':
       return 'On-device backup is turned off by your organization.'
     case 'off':
@@ -51,13 +62,13 @@ export function backupControls(backup: SpeechBackupSnapshot): BackupControl[] {
     case 'retrying':
     case 'failed':
     case 'waiting':
+    case 'needs-space':
       return ['backup-retry', 'backup-disable']
     case 'off':
       return ['backup-enable']
     case 'downloading':
     case 'verifying':
     case 'ready':
-    case 'needs-space':
       return ['backup-disable']
     default:
       return []

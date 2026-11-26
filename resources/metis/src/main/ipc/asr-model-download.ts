@@ -1,5 +1,5 @@
 import { IPC } from '@shared/ipc'
-import { ensureHighTierAsrModelExplicit } from '../asr-model-download'
+import { asrModelUserError, ensureHighTierAsrModelExplicit } from '../asr-model-download'
 
 type AsrModelFetchEvent = Electron.IpcMainInvokeEvent
 type AsrModelFetchIpcMain = Pick<Electron.IpcMain, 'handle'>
@@ -15,12 +15,15 @@ export function registerHighTierAsrModelFetch(options: {
 }): void {
   options.ipcMain.handle(IPC.asrModelFetch, async (event) => {
     options.assertMainWindow(event)
-    const ok = await ensureHighTierAsrModelExplicit({
-      authenticated: options.authenticated(),
-      runtimeAvailable: options.runtimeAvailable,
-      authorityReadable: options.authorityReadable,
-      onTransfer: options.onTransfer
-    })
-    return { ok }
+    try {
+      return await ensureHighTierAsrModelExplicit({
+        authenticated: options.authenticated(),
+        runtimeAvailable: options.runtimeAvailable,
+        authorityReadable: options.authorityReadable,
+        onTransfer: options.onTransfer
+      })
+    } catch (error) {
+      return { ok: false, error: asrModelUserError(error) }
+    }
   })
 }

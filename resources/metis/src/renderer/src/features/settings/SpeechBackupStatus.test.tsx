@@ -37,6 +37,10 @@ describe('SpeechBackupView', () => {
     for (const state of STATES.filter((s) => s !== 'downloading')) expect(html(state)).not.toContain('<progress')
   })
 
+  it('offers Try again when the backup needs more disk space', () => {
+    expect(text(html('needs-space'))).toContain('Try again')
+  })
+
   it('renders the controls for each state as buttons with their labels', () => {
     expect(text(html('failed'))).toContain('Try again')
     expect(text(html('failed'))).toContain('Turn off')
