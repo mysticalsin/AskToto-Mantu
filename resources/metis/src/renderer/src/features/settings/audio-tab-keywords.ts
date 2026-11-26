@@ -49,3 +49,16 @@ export const AUDIO_TAB_KEYWORDS: string[] = [
   'auto-answer',
   'questions'
 ]
+
+/** Settings search keywords for the Calendar tab (shown under Meetings & audio); same INVARIANT as above. */
+export const CALENDAR_TAB_KEYWORDS: string[] = [
+  'notifications',
+  'microsoft',
+  'outlook',
+  'microsoft / outlook',
+  "today's agenda",
+  'calendar',
+  'sign in',
+  'teams chat',
+  'tell participants'
+]

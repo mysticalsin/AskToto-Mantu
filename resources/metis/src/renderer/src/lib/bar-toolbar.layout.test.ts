@@ -96,8 +96,8 @@ describe('Bar toolbar reserved boxes (production overlay width)', () => {
     expect(listen).not.toContain('data-bar-history')
 
     expect(idle).toContain('data-bar-listening="false"')
-    expect(idle).toContain('data-bar-history')
-    expect(idle).toContain('History')
+    expect(idle).toContain('data-bar-more') // feature 003: History lives in the More menu
+    expect(idle).toContain('>More<')
     expect(idle).not.toContain('data-bar-listen-timer')
     expect(idle).not.toContain('New meeting')
     expect(idle).toContain('data-bar-mark')

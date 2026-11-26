@@ -87,7 +87,7 @@ describe('starfield is not mounted after the lady beat', () => {
     expect(experience).toMatch(
       /\(scene === 'hero' \|\| scene === 'problem' \|\| scene === 'reveal'\) && \(\s*<OnboardingHeroVideo/
     )
-    expect(KINETIC_GRID_SCENES).toEqual(['problem', 'reveal', 'appearance', 'setup', 'personalize', 'license', 'ready'])
+    expect(KINETIC_GRID_SCENES).toEqual(['problem', 'reveal', 'signin', 'appearance', 'setup', 'personalize', 'license', 'ready'])
     expect(shouldMountKineticGrid('hero')).toBe(false)
     expect(shouldMountStarfield('hero')).toBe(false)
     for (const scene of KINETIC_GRID_SCENES) {

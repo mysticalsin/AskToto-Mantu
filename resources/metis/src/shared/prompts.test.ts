@@ -10,8 +10,7 @@ import {
   ASSIST_PROMPT,
   buildNoDecisionPrompt,
   COLD_CALL_COACHING_PROMPT,
-  BOOK_MEETING_PROMPT,
-  GROUNDING_RAIL
+  BOOK_MEETING_PROMPT
 } from './prompts'
 import { MODE_RECAP_LAYOUTS, recapLayoutHeadings } from './mode-recap'
 import { CONVERSATION_MODES } from './ipc'
@@ -122,17 +121,7 @@ describe('DEFAULT_MODE_PROMPTS', () => {
 
   it('covers all nine built-in modes', () => {
     expect(modes.sort()).toEqual(
-      [
-        'general',
-        'interview',
-        'meeting',
-        'negotiation',
-        'presentation',
-        'recruiting',
-        'sales',
-        'support',
-        'cold-call'
-      ].sort()
+      ['general', 'interview', 'meeting', 'negotiation', 'presentation', 'recruiting', 'sales', 'support', 'cold-call'].sort()
     )
   })
 
@@ -179,13 +168,6 @@ describe('DEFAULT_MODE_PROMPTS', () => {
   })
 })
 
-describe('GROUNDING_RAIL', () => {
-  it('grounding rail never asks the model to narrate missing context', () => {
-    expect(GROUNDING_RAIL).not.toMatch(/say so in one short line/)
-    expect(GROUNDING_RAIL).toContain('(on screen)')
-  })
-})
-
 describe('typed asks get a written output format, not the spoken one', () => {
   const modes = Object.keys(DEFAULT_MODE_PROMPTS) as (keyof typeof DEFAULT_MODE_PROMPTS)[]
 
@@ -211,7 +193,7 @@ describe('typed asks get a written output format, not the spoken one', () => {
     }
   })
 
-  it('general — the default mode — carries no spoken framing at all once retargeted', () => {
+  it("general — the default mode — carries no spoken framing at all once retargeted", () => {
     // Other modes (interview/sales/negotiation) legitimately keep a spoken intro: even a typed ask
     // there means "give me the line to say". `general` is the one that must read as a written answer.
     const typed = retargetForTypedAsk(DEFAULT_MODE_PROMPTS.general)

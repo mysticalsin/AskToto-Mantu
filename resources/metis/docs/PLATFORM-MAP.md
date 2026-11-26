@@ -18,8 +18,10 @@ remain in the repository; a separate native app is not an active delivery target
   keystore, the PowerShell foreground watcher, `resources/llama/win`, and the win `sharp`/sherpa native
   packages. Runtime branch points use `isWindows` / `process.platform === 'win32'`.
 - **Build scripts (`package.json`):** `dist:win`, `release:build:win`, `predist:win`, `installers:win`.
-- **Dispatch / auto-update:** `release/latest.yml` → `electron-updater` (NSIS). Portable + APPX/Store do
-  not auto-update via this feed.
+- **Dispatch / auto-update:** Mantu PCs get Métis and its updates through **Intune** (feature
+  `specs/002-windows-intune-delivery`); the managed policy sets `disableAutoUpdate`. The build ships no feed of its
+  own (`publish` is a `REPLACE-WITH` placeholder) until a Mantu-hosted generic feed exists. Portable + APPX/Store
+  never auto-update.
 
 ## 2. Métis for macOS — Electron `.dmg`
 
@@ -61,12 +63,12 @@ flowchart LR
   bump["Bump package.json version"] --> tag["Tag v&lt;version&gt;"]
   tag --> ci[".github/workflows/release.yml: build + sign mac and win"]
   ci --> verify["check-update-metadata.mjs: asset set + latest*.yml SHA/size parity"]
-  verify --> publish["Publish to mysticalsin/Metis-Releases (mirrored to Forgejo via scripts/push-both.sh)"]
+  verify --> publish["Publish to a Mantu-hosted feed (not set up yet)"]
   publish --> feed["Installed apps poll latest.yml / latest-mac.yml"]
 ```
 
-- The public **update feed** is the `mysticalsin/Metis-Releases` GitHub repo (the "update folder"), not a
-  tracked `release/` directory — `release/` is gitignored build output.
+- Historical: the original developer published to their own `Metis-Releases` GitHub repo. Métis no longer points
+  there (feature 002); `release/` stays gitignored build output.
 - Enterprise fleets can point at a private generic feed via managed-config `updateFeedUrl`.
 
 ### Legacy native macOS sources (Swift)
@@ -133,4 +135,4 @@ There is no active separate-app submission target. These sources do not use the 
 - Settings panel bug → section code in `src/renderer/src/features/settings/**`, shared primitives in
   `src/renderer/src/ui/**`, and the compatibility export at `src/renderer/src/components/Settings.tsx`.
 - Legacy native source maintenance → `native-app/App/**` (UI) or `native-app/MetisKit/**` (logic).
-- "How does it ship" → bump version + tag; CI publishes to `Metis-Releases`; clients poll `latest*.yml`.
+- "How does it ship" → Windows: the Intune package (feature 002); a self-updating channel needs a Mantu-hosted feed first.

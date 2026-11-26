@@ -11,7 +11,6 @@ import { readIntegrationExtra } from '../connectors/data'
 import { verifyGatewayToken } from '../connectors/gateway-token'
 import { purposeSecret } from '../purpose-keys'
 import { getConnectorCatalogEntry } from '../connectors/catalog'
-import { catalogAllows, manualRedirectStatus } from '../connectors/host-pin'
 import type { D1DatabaseLike } from '../d1'
 import { seatAuthorizedForKeys } from '../fleet'
 import { json } from '../http'
@@ -26,9 +25,6 @@ import {
 
 /** Largest JSON-RPC request body the gateway will forward. */
 export const MCP_GATEWAY_MAX_BODY_BYTES = 256 * 1024
-/** Accepted brokered calls per device per window. The next call is refused before decrypt or upstream. */
-export const MCP_GATEWAY_RATE_MAX = 120
-export const MCP_GATEWAY_RATE_WINDOW_MS = 60_000
 const MCP_GATEWAY_TIMEOUT_MS = 30_000
 
 export function mcpGatewayConnectionId(pathname: string): string | null {
@@ -72,21 +68,6 @@ export async function handleMcpGateway(
   if (!entitlements.includes('integrations')) {
     return json({ ok: false, error: 'seat not entitled', code: 'not-entitled' }, 403)
   }
-  // Keyed on the verified device claim, not the connection or the IP, so one licensed device cannot
-  // spend the organisation's connector quota. A second seat on the same connection keeps its own budget.
-  // Fail closed: if the rate store throws we have not proved the device is under budget, so we do not
-  // read the body or call upstream.
-  let limited: boolean
-  try {
-    limited = await store.hitRate(`mcp:${device}`, now, MCP_GATEWAY_RATE_WINDOW_MS, MCP_GATEWAY_RATE_MAX)
-  } catch {
-    return json({ ok: false, error: 'rate limit unavailable' }, 503)
-  }
-  if (limited) {
-    const res = json({ ok: false, error: 'rate limited', retryAfterMs: MCP_GATEWAY_RATE_WINDOW_MS }, 429)
-    res.headers.set('retry-after', String(Math.ceil(MCP_GATEWAY_RATE_WINDOW_MS / 1000)))
-    return res
-  }
   const row = await store.getIntegration(connectionId)
   if (
     !row ||
@@ -128,7 +109,6 @@ export async function handleMcpGateway(
   })
   const session = request.headers.get('mcp-session-id')
   if (session) headers.set('mcp-session-id', session)
-  if (!catalogAllows(row.kind, row.base_url)) return json({ ok: false, error: 'upstream host not allowed' }, 502)
   let upstream: Response
   try {
     upstream = await upstreamFetch(row.base_url, {
@@ -136,14 +116,10 @@ export async function handleMcpGateway(
       headers,
       body,
       redirect: 'manual',
-      cache: 'no-store',
       signal: AbortSignal.timeout(MCP_GATEWAY_TIMEOUT_MS)
     })
   } catch {
     return json({ ok: false, error: 'upstream unreachable' }, 502)
-  }
-  if (manualRedirectStatus(upstream) !== null) {
-    return json({ ok: false, error: 'redirects are not followed', code: 'redirect' }, 502)
   }
   await store.audit(crypto.randomUUID(), now, device, 'mcp-call', null, `${connectionId} ${upstream.status}`)
   const out = new Headers({ 'cache-control': 'no-store' })

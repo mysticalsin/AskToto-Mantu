@@ -10,6 +10,7 @@ import {
   type ReactNode
 } from 'react'
 import { confirmAction, type NavigationGuardService } from '../../lib/navigation-guard'
+import { isWindows } from '../../lib/keys'
 import { TapControlCard } from '../../components/TapCalibration'
 import { PersonalizeModes } from './PersonalizeModes'
 import { IntelligenceTab } from './IntelligenceTab'
@@ -40,6 +41,7 @@ import {
   Wand2,
   X,
   Search,
+  UserRound,
   type LucideIcon
 } from 'lucide-react'
 import { autoHideOverlayForLayout, overlayLayoutCopy } from '@shared/overlay-chrome'
@@ -79,7 +81,8 @@ import { ctl } from '../../ui/ctl'
 import { DustSetup } from './DustSetup'
 import { PrivacyObservationSections } from './PrivacyObservationSections'
 import { SensitiveDataSection } from './SensitiveDataSection'
-import { UserMemorySection } from './UserMemorySection'
+import { ConversationMemorySection } from './ConversationMemorySection'
+import { SHOW_BEYOND_MVP, mvpKeywords } from './mvp-scope'
 import { OperatorReportingSection, OperatorSourceLine } from './OperatorReportingSection'
 import { ReplayHint, SaveErrorLine } from './SettingsNotices'
 import { CalendarTab } from './CalendarTab'
@@ -88,11 +91,12 @@ import { MeetingsTab } from './MeetingsTab'
 import { LOG_OUT_CONFIRMATION, REPLAY_ONBOARDING_CONFIRMATION } from './settings-confirmations'
 import { PermissionsSection, screenRecordingJustGranted } from './PermissionsSection'
 import { AudioTab } from './AudioTab'
-import { AUDIO_TAB_KEYWORDS } from './audio-tab-keywords'
+import { AUDIO_TAB_KEYWORDS, CALENDAR_TAB_KEYWORDS } from './audio-tab-keywords'
 import { AiSection } from './AiSection'
+import { AccountSection } from './AccountSection'
+import { SETTINGS_SECTIONS, settingsSectionFor, type SettingsSectionId, type SettingsTabId } from './settings-sections'
 import { PROFILE_CREDENTIAL_STORE, isProfileUnlockError } from './credential-store'
 import { pickReadyProvider } from './provider-readiness'
-import { searchInput } from './settings-search'
 import { haltAllOnboardingAudio, unlockOnboardingAudio } from '../../lib/onboarding-music'
 import { readLastSettingsPane, writeLastSettingsPane } from '../../lib/settings-last-pane'
 import { SETTINGS_SHEET_FRAME_CLASS } from '../../ui/PanelLoading'
@@ -132,14 +136,18 @@ export function settingsScrollClipsOverflowX(className: string): boolean {
   return allowsY && clipsX && !allowsX
 }
 
-// Phase 1: license activation is OFF (licenseGateEnabled defaults off, nothing enforces a license), so this
-// only hides the Profile section until licensing ships. Flip to true to bring the UI back unchanged.
+// Phase 1: license activation is OFF. The LicenseSection component + main-process license code stay in
+// source (nothing enforces a license today — licenseGateEnabled defaults off), so this only hides the
+// Profile section until we ship licensing. Flip to true to bring the UI back with zero other changes.
 const LICENSE_UI_ENABLED: boolean = false
 
-type TabId = 'ai' | 'personalize' | 'audio' | 'privacy' | 'meetings' | 'intelligence' | 'about' | 'calendar' | 'profile'
+type TabId = SettingsTabId // feature 003: the visible sections are SETTINGS_SECTIONS; older ids open their section
 
-// Icons are Lucide components except Mantu Intelligence (the Mantu "M" mark); both render through `<t.icon size={14} />`.
-// `keywords` seed the search field below: the REAL card titles under each tab (see the `<Section title=...>` calls).
+// Icons are Lucide components except Mantu Intelligence, which carries the official Mantu "M" mark —
+// both render through the same `<t.icon size={14} />` call, so the type is the shared size-taking shape.
+// `keywords` seed the search field below —
+// each list is the REAL card titles living under that tab (see the `<Section title=...>` calls), so a
+// search never promises a match that isn't actually there.
 //
 // INVARIANT: fuzzyIncludes(keyword, query) matches when a KEYWORD contains the typed query as a
 // substring — so a Section's exact title is only findable if some keyword in its tab's list is at
@@ -156,16 +164,23 @@ const TABS: {
   // under it: the transparency/appearance slider AND the Modes editor. A plain rename to just "Appearance"
   // would hide Modes (which onboarding explicitly teaches by that name) behind an unrelated-looking tab.
   {
+    id: 'account',
+    label: 'Account & AI',
+    icon: UserRound,
+    keywords: ['account', 'dust', 'sign in', 'sign out', 'microsoft account', 'when dust is unavailable', 'on-device', 'offline']
+  },
+  {
     id: 'personalize',
-    label: 'Modes & Display',
+    label: 'Appearance',
     icon: Wand2,
     keywords: ['appearance', 'transparency', 'opacity', 'glass', 'modes', 'language', 'custom instructions', 'prompt']
   },
   {
     id: 'ai',
-    label: 'AI',
+    label: 'Advanced',
     icon: Cpu,
     keywords: [
+      'ai',
       'provider',
       'api key',
       'anthropic',
@@ -211,7 +226,7 @@ const TABS: {
     id: 'calendar',
     label: 'Calendar',
     icon: Calendar,
-    keywords: ['notifications', 'microsoft', 'outlook', 'microsoft / outlook', "today's agenda", 'calendar', 'sign in']
+    keywords: CALENDAR_TAB_KEYWORDS
   },
   {
     id: 'meetings',
@@ -261,7 +276,7 @@ const TABS: {
       '06:00',
       '12:00',
       '18:00',
-      'America/Toronto',
+      'local time',
       'intelligence index'
     ]
   },
@@ -317,6 +332,13 @@ const TABS: {
   }
 ]
 
+const VISIBLE_TABS = SETTINGS_SECTIONS.map((s) => ({ ...TABS.find((t) => t.id === s.id)!, label: s.label }))
+// MVP scope (mvp-scope.ts): the Brain tab and the hidden settings' words never match a search.
+const SEARCHABLE_TABS = TABS.filter((t) => SHOW_BEYOND_MVP || t.id !== 'intelligence').map((t) => ({
+  ...t,
+  keywords: mvpKeywords(t.keywords)
+}))
+
 /** Case/diacritic-insensitive substring test — lets "metis" match "Métis" in search. */
 function fuzzyIncludes(haystack: string, needle: string): boolean {
   const norm = (s: string): string =>
@@ -327,12 +349,17 @@ function fuzzyIncludes(haystack: string, needle: string): boolean {
   return norm(haystack).includes(norm(needle))
 }
 
-/** Pure search over TABS (unit-testable without a render harness): a tab's label plus its keywords, see the
- *  INVARIANT above TABS. */
+/**
+ * Pure search over TABS, extracted out of the component so it is unit-testable without a render
+ * harness (Settings.tsx has none — see Settings.contract.test.ts header note). Matches a tab's
+ * label plus its keywords (see the INVARIANT comment above TABS): every real Section title in a
+ * tab must appear in that tab's keywords, so a search for it here is a real proof, not a hope.
+ */
 export function searchSettingsTabs(query: string): ((typeof TABS)[number] & { matchedKeyword?: string })[] {
   const q = query.trim()
   if (!q) return []
-  return TABS.filter((t) => fuzzyIncludes(t.label, q) || t.keywords.some((k) => fuzzyIncludes(k, q))).map((t) => ({
+  const tabs = SEARCHABLE_TABS
+  return tabs.filter((t) => fuzzyIncludes(t.label, q) || t.keywords.some((k) => fuzzyIncludes(k, q))).map((t) => ({
     ...t,
     matchedKeyword: t.keywords.find((k) => fuzzyIncludes(k, q))
   }))
@@ -383,11 +410,13 @@ export function Settings({
   listening?: boolean
 }): JSX.Element {
   // HIG: Settings reopens on the most recently viewed pane unless a caller targets one.
-  const [tab, setTab] = useState<TabId>(
-    () => initialTab ?? readLastSettingsPane(TABS.map((t) => t.id)) ?? 'personalize'
+  const [tab, setSection] = useState<SettingsSectionId>(() =>
+    settingsSectionFor(initialTab ?? readLastSettingsPane(TABS.map((t) => t.id)) ?? 'account')
   )
-  // Guided search: matches the tab label plus its real card keywords (see TABS above) and opens the tab
-  // as soon as exactly one matches.
+  const setTab = (id: TabId): void => setSection(settingsSectionFor(id))
+  // Guided search — jumps between sections instead of the old dig-through-nine-tabs pattern. Matches the
+  // tab label plus its real card keywords (see TABS above), so a hit always points at something that
+  // actually exists on that tab.
   const [query, setQuery] = useState('')
   // Tabs get `reportedPatch`; fields that explain a failure themselves use the raw `patch`.
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -476,11 +505,7 @@ export function Settings({
           />
           <input
             value={query}
-            onChange={(e) => {
-              const next = searchInput(e.target.value, searchSettingsTabs(e.target.value))
-              setQuery(next.query)
-              if (next.tab) setTab(next.tab)
-            }}
+            onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && searchMatches.length > 0) jumpTo(searchMatches[0].id)
               if (e.key === 'Escape') setQuery('')
@@ -503,7 +528,7 @@ export function Settings({
       {/* The redirect nudge (e.g. "Add an API key here") is targeted at a specific tab via
           openSettings(tab, notice), so only show it while the user is ON that tab — once they navigate
           away it no longer points at anything visible. Reappears if they come back to the tab. */}
-      {notice && tab === (initialTab ?? 'personalize') && (
+      {notice && tab === settingsSectionFor(initialTab ?? 'account') && (
         <div className="no-drag shrink-0 border-b border-[var(--cl-primary)]/30 bg-[var(--cl-primary-soft)] px-3.5 py-2 text-[12px] leading-snug text-[color:var(--cl-foreground)]">
           {notice}
         </div>
@@ -515,9 +540,9 @@ export function Settings({
         aria-label="Settings sections"
         className="cl-tabbar no-drag scroll-thin flex shrink-0 items-center justify-between gap-0.5 overflow-x-auto border-b border-[var(--cl-border)] px-2 py-1.5"
       >
-        {TABS.map((t, i) => {
+        {VISIBLE_TABS.map((t, i) => {
           const active = t.id === tab
-          const matched = query.trim() !== '' && searchMatches.some((m) => m.id === t.id)
+          const matched = query.trim() !== '' && searchMatches.some((m) => settingsSectionFor(m.id) === t.id)
           // Roving tabindex per the APG tabs pattern: only the active tab is Tab-reachable; arrow keys
           // move focus and activation between the rest.
           return (
@@ -534,7 +559,7 @@ export function Settings({
                 if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
                 e.preventDefault()
                 const dir = e.key === 'ArrowRight' ? 1 : -1
-                const next = TABS[(i + dir + TABS.length) % TABS.length]
+                const next = VISIBLE_TABS[(i + dir + VISIBLE_TABS.length) % VISIBLE_TABS.length]
                 setTab(next.id)
                 document.getElementById(`settings-tab-${next.id}`)?.focus()
               }}
@@ -591,6 +616,9 @@ export function Settings({
       >
         <TabIconContext.Provider value={TABS.find((t) => t.id === tab)?.icon}>
           <div className="flex min-w-0 max-w-full flex-col gap-6 px-5 pt-5 pb-16">
+            {tab === 'account' && (
+              <AccountSection settings={settings} patch={reportedPatch} refresh={refreshSettings} onOpenAdvanced={() => setTab('ai')} />
+            )}
             {tab === 'ai' && (
               <AiSection
                 settings={settings}
@@ -604,9 +632,6 @@ export function Settings({
 
             {tab === 'personalize' && (
               <div className="flex flex-col gap-6">
-                <Section title="Modes" icon={Wand2}>
-                  <PersonalizeModes settings={settings} patch={reportedPatch} />
-                </Section>
                 <Section title="Appearance" icon={Sparkles}>
                   <label className="flex items-center justify-between gap-3 px-1 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
                     <span className="flex items-center gap-2">
@@ -658,7 +683,7 @@ export function Settings({
                       </p>
                     ) : null}
                     <p className="mt-3 mb-0 text-[12px] font-medium text-[color:var(--cl-foreground)]">
-                      How Métis rests
+                      Overlay chrome
                     </p>
                     <OverlayChromePicker
                       value={settings.overlayLayout}
@@ -679,15 +704,23 @@ export function Settings({
                       }).layout
                     ) ? (
                       <>
-                        <p className="mt-3 mb-0 text-[12px] font-medium text-[color:var(--cl-foreground)]">
-                          Minimized bar look
-                        </p>
+                        <p className="mt-3 mb-0 text-[12px] font-medium text-[color:var(--cl-foreground)]">Bar rest</p>
                         <OverlayOrbPicker
                           value={settings.overlayOrbStyle}
                           locked={settings.managedKeys.includes('overlayOrbStyle')}
                           onChange={(id) => reportedPatch({ overlayOrbStyle: id })}
                         />
                       </>
+                    ) : null}
+                    {isWindows ? (
+                      <ToggleRow
+                        label="Keep Métis above other windows"
+                        desc="On: Métis floats over every app, like a copilot during calls. Off: an ordinary window you can minimize from the taskbar."
+                        on={settings.keepOnTop === true}
+                        onChange={(v) => reportedPatch({ keepOnTop: v })}
+                        disabled={settings.managedKeys.includes('keepOnTop')}
+                        icon={Sparkles}
+                      />
                     ) : null}
                   </div>
                 </Section>
@@ -738,11 +771,15 @@ export function Settings({
                     className={'w-full resize-y ' + ctl}
                   />
                 </Section>
+                {/* Feature 003: how Métis looks comes first; mode prompts (power-user text) sit last. */}
+                <Section title="Modes" icon={Wand2}>
+                  <PersonalizeModes settings={settings} patch={reportedPatch} />
+                </Section>
                 {/* ProfileEditor moved to the Profile tab */}
               </div>
             )}
 
-            {tab === 'audio' && (
+            {tab === 'meetings' && (
               <AudioTab
                 settings={settings}
                 patch={reportedPatch}
@@ -773,7 +810,7 @@ export function Settings({
                     disabled={settings.managedKeys.includes('privateView')}
                   >
                     <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                      Separate from the eye button on the bar, which only hides Métis in a screen share.
+                      Separate from Show in screen share (More menu), which only hides Métis in a screen share.
                     </div>
                   </ToggleRow>
                 </Section>
@@ -788,23 +825,10 @@ export function Settings({
                   />
                 </Section>
                 <PrivacyObservationSections />
-                <Section title="Conversation memory" icon={MessageSquare}>
-                  <ToggleRow
-                    label="Carry context into follow-up questions"
-                    on={settings.askFollowUpMemory}
-                    onChange={(v) => reportedPatch({ askFollowUpMemory: v })}
-                    disabled={settings.managedKeys.includes('askFollowUpMemory')}
-                  >
-                    <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                      Off by default. Follow-ups can refer back to recent answers and expire after 10 idle minutes.
-                      During a live meeting, the meeting context is always kept.
-                    </div>
-                  </ToggleRow>
-                  <UserMemorySection />
-                </Section>
+                <ConversationMemorySection settings={settings} patch={reportedPatch} />
                 <Section
                   title="Recording consent"
-                  desc="This reminder is for you. It does not notify other participants, and getting their consent is on you."
+                  desc="This reminder is for you. Apart from the Teams chat notice (Meetings), Métis tells no one, and getting their consent is on you."
                   icon={ShieldCheck}
                 >
                   <ToggleRow
@@ -855,7 +879,7 @@ export function Settings({
 
             {tab === 'meetings' && <MeetingsTab settings={settings} patch={reportedPatch} />}
 
-            {tab === 'intelligence' && (
+            {SHOW_BEYOND_MVP && tab === 'ai' && (
               <IntelligenceTab
                 settings={settings}
                 patch={reportedPatch}
@@ -865,19 +889,25 @@ export function Settings({
               />
             )}
 
-            {tab === 'calendar' && <CalendarTab settings={settings} patch={reportedPatch} onSignOut={onLogout} />}
+            {tab === 'meetings' && <CalendarTab settings={settings} patch={reportedPatch} onSignOut={onLogout} />}
 
-            {tab === 'profile' && (
+            {tab === 'about' && (
               <div className="flex flex-col gap-6">
-                <OperatorLicenseCard refreshSettings={refreshSettings} showIdentity />
+                <OperatorLicenseCard
+                  refreshSettings={refreshSettings}
+                  showIdentity={SHOW_BEYOND_MVP}
+                  showLicence={!!settings.operatorUrl.trim()}
+                />
                 <OperatorSourceLine />
-                <Section title="About you" icon={User}>
-                  <ProfileEditor
-                    profile={settings.profile}
-                    onChange={(p) => reportedPatch({ profile: p })}
-                    disabled={settings.managedKeys.includes('profile')}
-                  />
-                </Section>
+                {SHOW_BEYOND_MVP && (
+                  <Section title="About you" icon={User}>
+                    <ProfileEditor
+                      profile={settings.profile}
+                      onChange={(p) => reportedPatch({ profile: p })}
+                      disabled={settings.managedKeys.includes('profile')}
+                    />
+                  </Section>
+                )}
                 {/* License activation follows the profile — the last setup step once you're set up as you.
                     OFF for phase 1 (LICENSE_UI_ENABLED); the section + LicenseSection component stay in
                     source and reappear here the moment the flag flips. */}
@@ -936,7 +966,7 @@ export function Settings({
           className="no-drag cl-focus flex items-center gap-1.5 rounded-[10px] border border-[var(--cl-border)] bg-white/[0.03] px-3 py-2 text-[12px] text-[color:var(--cl-foreground)] transition-colors hover:border-[var(--cl-input)] hover:bg-white/[0.08]"
         >
           <LogOut size={13} className="shrink-0 text-[color:var(--cl-muted-foreground)]" />
-          Sign out of Métis
+          Log out
         </button>
         <button
           type="button"

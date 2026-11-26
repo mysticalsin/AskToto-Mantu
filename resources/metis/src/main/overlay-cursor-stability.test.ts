@@ -106,6 +106,8 @@ function nativeHover(
   const win = {
     isDestroyed: () => false,
     isVisible: () => true,
+    // Windows app mode (2026-11-18): the cursor watch stands down while the window is minimized.
+    isMinimized: () => false,
     getBounds: () => bounds,
     setBounds: (next: Rect) => {
       bounds = { ...next }
@@ -293,6 +295,7 @@ function nativeHover(
     let currentWidth = ${bar ? bounds.width : 0};
     let lastBarHeight = 120;
     const userAnchor = createUserAnchor(() => win, screen);
+    const moveSizeLatch = { hold: (b) => b, release: () => {} }; // windows/overlay-pointer.ts: the size latch is unit-tested there
     userAnchor.restore({ y: ${bar ? (bar.anchorY ?? bar.y) : 0}, displayId: ${bar?.anchorDisplayId ?? 1} });
     ${resizeTopForHandler}
     let overlayCursorWatchTimer = 1;

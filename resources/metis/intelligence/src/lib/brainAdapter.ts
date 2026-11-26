@@ -49,12 +49,28 @@ interface BrainCommitment { text: string; by: string; status: string; due_hint?:
 // MI-2.5 Fix C: only the `.state` of a ProvenantField sidecar is needed client-side (to decide whether
 // the dashboard's Accept affordance shows) — the value/quote/source_file/superseded history stay
 // server-side, read fresh by the brain:field-decision handler itself when a decision comes in.
-interface BrainProvenance { state?: string }
+interface BrainProvenance { state?: string; value?: unknown; dismissed?: unknown[] }
 // MI-4: amount/close_date have NO plain sibling field the way stage/velocity do — the provenant
 // sidecar IS the only place the value lives (DealEntitySchema — brain.ts:436-437), so these mirrors
 // need the full { value, quote, state } shape, not just BrainProvenance's bare .state.
-interface BrainAmountField { value: { value: number; currency: string }; quote?: string; state?: string }
-interface BrainCloseDateField { value: string; quote?: string; state?: string }
+interface BrainAmountField { value: { value: number; currency: string }; quote?: string; state?: string; dismissed?: unknown[] }
+interface BrainCloseDateField { value: string; quote?: string; state?: string; dismissed?: unknown[] }
+
+/** Mirrors provenantValueKey / isDismissedSuggestion (src/shared/brain.ts, feature 001): this bundle does not
+ *  import @shared. An `extracted` value the reviewer dismissed is neither a pending suggestion nor shown. */
+function provenantValueKey(value: unknown): string {
+  if (value && typeof value === 'object') {
+    const v = value as Record<string, unknown>
+    if ('currency' in v) return JSON.stringify(['amount', v.value, v.currency])
+    if ('signal' in v) return JSON.stringify(['velocity', v.signal, v.evidence])
+  }
+  return JSON.stringify(['plain', value ?? null])
+}
+function isDismissedSuggestion(f: { state?: string; value?: unknown; dismissed?: unknown[] } | undefined): boolean {
+  if (!f || (f.state ?? 'extracted') !== 'extracted' || !f.dismissed?.length) return false
+  const key = provenantValueKey(f.value)
+  return f.dismissed.some((d) => provenantValueKey(d) === key)
+}
 /** Mirrors DealDecision (src/shared/brain-decision.ts), the `.brain/deal-decisions.json` record. */
 interface BrainDecision {
   result: DecisionResult
@@ -131,7 +147,7 @@ const RENDERABLE_STATES = new Set(['verified', 'pinned', 'edited'])
 /** Split one amount provenance sidecar into the (confirmed, pending) pair Deal.amount/amount_pending
  *  carry — at most one is ever non-null. Absent sidecar (no amount ever extracted) → both null. */
 function amountFrom(f: BrainAmountField | undefined): { amount: DealAmount | null; pending: DealAmount | null } {
-  if (!f) return { amount: null, pending: null }
+  if (!f || isDismissedSuggestion(f)) return { amount: null, pending: null }
   const value: DealAmount = { value: f.value.value, currency: f.value.currency, quote: f.quote ?? '' }
   return RENDERABLE_STATES.has(f.state ?? '') ? { amount: value, pending: null } : { amount: null, pending: value }
 }
@@ -140,7 +156,7 @@ function amountFrom(f: BrainAmountField | undefined): { amount: DealAmount | nul
 function closeDateFrom(
   f: BrainCloseDateField | undefined
 ): { close_date: string | null; pending: { value: string; quote: string } | null } {
-  if (!f) return { close_date: null, pending: null }
+  if (!f || isDismissedSuggestion(f)) return { close_date: null, pending: null }
   const value = { value: f.value, quote: f.quote ?? '' }
   return RENDERABLE_STATES.has(f.state ?? '') ? { close_date: f.value, pending: null } : { close_date: null, pending: value }
 }
@@ -150,6 +166,7 @@ function fieldState(entries: Array<[string, BrainProvenance | undefined]>): Fiel
   const known: readonly State[] = ['extracted', 'verified', 'edited', 'pinned']
   const out: FieldState = {}
   for (const [field, p] of entries) {
+    if (isDismissedSuggestion(p)) continue
     const match = known.find((k) => k === p?.state)
     if (match) out[field] = match
   }

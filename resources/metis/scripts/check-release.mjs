@@ -104,7 +104,8 @@ function checkArtifactSizes() {
 }
 
 const here = dirname(fileURLToPath(import.meta.url))
-const ymlPath = join(here, '..', 'electron-builder.yml')
+// Tests point this at a fixture (ASKTOTO_BUILDER_CONFIG); a real release always reads the shipped config.
+const ymlPath = process.env.ASKTOTO_BUILDER_CONFIG || join(here, '..', 'electron-builder.yml')
 
 let yml
 try {

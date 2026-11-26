@@ -142,6 +142,7 @@ import {
   resetProviderHealth,
   unhealthyProviders
 } from './llm/provider-health'
+import { markCliConnected, withParkReason } from './llm/provider-park'
 
 /** Wave 2 — session-scoped last successful failover hop for the one-shot UI chip. Never persisted. */
 let lastFailoverNotice: { from: string; to: string; at: number; reason: string } | null = null
@@ -189,7 +190,7 @@ import { registerWriteupIpc } from './ipc/writeup'
 import { registerDustLoginCancelIpc } from './ipc/dust-login-cancel-ipc'
 import * as fmRuntime from './llm/fm-runtime'
 import { macStallWatchCommand } from './mac-helper'
-import { diagnosticsIdentity, screenOcr } from './features/screen-ocr/host'
+import { diagnosticsIdentity, ocrCapture, screenOcr, type OcrCopy } from './features/screen-ocr/host'
 import * as screenPerm from './capture-permissions/screen-permission-runtime'
 import { isOrphanScreenSourcesRejection } from './capture-permissions/loopback-grant'
 import { registerScreenPermissionIpc } from './ipc/screen-permission-ipc'
@@ -363,9 +364,12 @@ function completeLiveSpeakerReceipt(startedAt: number): void {
     disposeSpeakerKey(receipt.key)
   }
 
-  void backfillSpeakerNames(receipt.savedFile, snapshot ?? undefined).catch((error) => {
-    warnSpeakerFailure('post-save speaker backfill failed', error)
-  })
+  const savedFile = receipt.savedFile
+  void backfillSpeakerNames(savedFile, snapshot ?? undefined)
+    .then((r) => r.pending && retryWhileTranscriptPending(() => backfillSpeakerNames(savedFile)))
+    .catch((error) => {
+      warnSpeakerFailure('post-save speaker backfill failed', error)
+    })
 }
 
 function closeLiveSpeakerReceipt(startedAt: number): void {
@@ -600,6 +604,8 @@ import {
 } from './lifecycle/cloud-stt-window-owner'
 import { installAppQuitLifecycle } from './lifecycle/app-quit-lifecycle'
 import { registerQuitIpc } from './ipc/quit-ipc'
+import { registerOverlayAirIpc } from './ipc/overlay-air-ipc'
+import { registerWindowControlsIpc } from './ipc/window-controls-ipc'
 import { QA_IDENTITY_BUILD, installQaFaultHook } from './qa-hooks'
 import { createCommandMicAvailability, createVoiceActionsRuntime } from './voice/voice-actions-runtime'
 import { createMainVoiceTurns } from './voice/voice-turns-main'
@@ -638,7 +644,7 @@ import {
   listEntities as listBrainEntities
 } from './brain/store'
 import { areBrainContextSourcesCurrent, buildBrainContextWithSources } from './brain/context'
-import { createBrainContextDispatch } from './brain/context-dispatch'
+import { contextWaitCapMs, createBrainContextDispatch, raceContextWait } from './brain/context-dispatch'
 import { createBrainContextOwner } from './brain/context-owner'
 import { followUpMemoryContinues, reconcileMemoryAccess } from './memory-partition/memory-access'
 import {
@@ -783,6 +789,8 @@ import { createMeetingAutoStartHost } from './calendar/meeting-autostart-host'
 import { createRendererCrashThrottle, pruneCrashLogs } from './crash-log-prune'
 import * as importJobsSnapshotIpc from './import-jobs-snapshot-ipc'
 import { fetchTeamsTranscriptForMeeting } from './graph-transcript'
+import { retryWhileTranscriptPending } from './infra/scheduler/teams-transcript-retry'
+import { tellTeamsMeetingChat } from './teams-meeting-notice'
 import {
   parakeetModelReady,
   ensureParakeetModel,
@@ -859,6 +867,9 @@ import { EncryptedImportJobStore } from './import-job-store'
 import { createImportMeetingWriteAdapters } from './import-meeting-write-adapters'
 import { allowsSpeculativeLocalWork } from './import-memory-pressure'
 import { bundledFfmpegPath, startFfmpegDecode, type FfmpegDecoder } from './ffmpeg-decoder'
+import { sameFileDocument } from './file-url'
+import { overlayAppWindow } from './windows/overlay-app-window'
+import { createMoveSizeLatch, overlayMouseIgnore } from './windows/overlay-pointer'
 import {
   saveMeeting,
   meetingDurationMin,
@@ -902,6 +913,7 @@ import { credentialLifecycle, disconnectProvider } from './lifecycle/credential-
 import { applySettingsSetGuards } from './settings/settings-set-guards'
 import { redactCredentialSettings } from '@shared/credential-inventory'
 import { abortAllAskStreams, askTiming, boundedAnswerAskId } from './ask-stream-registry'
+import { answerInstantly } from './instant-answer-ask'
 import {
   beginDustDeviceLogin,
   pollDustDeviceLoginOnce,
@@ -914,8 +926,8 @@ import {
 import { asrManifestComplete } from './asr-manifest'
 import { createAsrModelProtocolHandler } from './asr-model-protocol'
 import { detectCli, setupCli, installCli, loginCli, prewarmCli, checkCliSession, connectCliSession } from './cli'
-import { connectMcp } from './mcp/mcpClient'
-import { mcpCallRuntime, mcpTargetFor, type McpCallResult } from './features/connectors/mcp-call-runtime'
+import { connectMcp, type McpPushResult } from './mcp/mcpClient'
+import { mcpCallRuntime, mcpTargetFor } from './features/connectors/mcp-call-runtime'
 import { createMcpPushTransport } from './features/connectors/mcp-refresh-transport'
 import { resolveWriteTargets } from './mcp/write-tools'
 import {
@@ -975,12 +987,14 @@ import {
   requiresUserBaseUrl,
   resolveModelTier,
   applyInteractiveGuardrail,
+  holdTierClass,
+  pinsDustBaseAgent,
   reasoningEffortFor,
   type ProviderId,
   type ProviderDef
 } from '@shared/providers'
 import { askMetrics, planAsk } from './ask-route'
-import { HedgeRace, HEDGE_DELAY_MS, HEDGE_DELAY_SUGGEST_MS, type HedgeLeg } from './llm/hedge'
+import { HedgeRace, HEDGE_DELAY_MS, HEDGE_DELAY_SUGGEST_MS, canHedgePrimary, type HedgeLeg } from './llm/hedge'
 import { ThinkStripper } from './llm/think-strip'
 import { redactSecrets } from '@shared/redact'
 import { isSafeAccelerator } from '@shared/accelerator'
@@ -1151,6 +1165,8 @@ function privateViewOn(): boolean {
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
 let audioArmed = false // loopback capture only granted during an explicit user-initiated Listen
+let overlayPointerOverAir = false // renderer report: pointer over the transparent margin (windows/overlay-pointer.ts)
+const moveSizeLatch = createMoveSizeLatch()
 const speechCaptureGrants = new SpeechCaptureGrantRegistry()
 let speechNavigationEpoch = 1
 const commandConfirm = createCommandConfirmRuntime({
@@ -1570,7 +1586,7 @@ function installInputPowerLifecycleHooks(): boolean {
   return inputSessionLifecycleController.installInputPowerLifecycleHooks(
     (event, callback) => {
       if (event === 'suspend') powerMonitor.on('suspend', callback)
-      else powerMonitor.on('lock-screen', callback)
+      else (powerMonitor as NodeJS.EventEmitter).on(event, callback)
     },
     (ready) => {
       inputPowerLifecycleHooksReady = ready
@@ -1706,7 +1722,7 @@ function assertDecoderSender(event: Electron.IpcMainInvokeEvent | Electron.IpcMa
 function isDecoderSender(event: Electron.IpcMainEvent): boolean {
   if (!decoderWin || decoderWin.isDestroyed() || event.sender !== decoderWin.webContents) return false
   const frame = event.senderFrame
-  if (!frame || frame.parent !== null || !decoderExpectedUrl || frame.url !== decoderExpectedUrl) return false
+  if (!frame || frame.parent !== null || !decoderExpectedUrl || !sameFileDocument(frame.url, decoderExpectedUrl)) return false
   return true
 }
 
@@ -2496,7 +2512,7 @@ function publicSettings(): PublicSettings {
     // MQA-004: the honest counterpart to providerReady — which providers actually REJECTED their
     // credentials recently, so the UI can say "your key stopped working" instead of claiming ready.
     unhealthyProviders: unhealthyProviders(),
-    lastFailover: lastFailoverNotice,
+    lastFailover: withParkReason(lastFailoverNotice),
     // Background on-device screen pre-analysis can actually run. Asked of the ENGINE, never recomputed
     // here: the old `s.backgroundScreenContext && localReady` copy missed the macOS OCR engine (Settings
     // said "not running" while it captured every 6s) and could not see a dead foreground watcher at all.
@@ -2786,9 +2802,9 @@ function ensureExclusiveBoundsEventGuard(w: BrowserWindow, displayId: number): v
     expected: () => {
       const display =
         screen.getAllDisplays().find((candidate) => candidate.id === displayId) ?? screen.getPrimaryDisplay()
-      return exclusiveOnboardingBounds(display.bounds, display.workArea)
+      return exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
     },
-    ownsDisplay: () => onboardingExclusiveLive() && !overlayWindowTransparent && win === w
+    ownsDisplay: () => onboardingExclusiveLive() && !overlayWindowTransparent && win === w && !w.isMinimized()
   })
   exclusiveBoundsEventGuard = { window: w, displayId, stop }
 }
@@ -2799,7 +2815,7 @@ function coversExclusiveOnboardingDisplay(w: BrowserWindow, expectedDisplay?: El
     if (w.isDestroyed() || !w.isVisible()) return false
     const bounds = w.getBounds()
     const display = expectedDisplay ?? screen.getDisplayMatching(bounds)
-    return sameRect(bounds, exclusiveOnboardingBounds(display.bounds, display.workArea))
+    return sameRect(bounds, exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform))
   } catch {
     return false
   }
@@ -2807,7 +2823,7 @@ function coversExclusiveOnboardingDisplay(w: BrowserWindow, expectedDisplay?: El
 
 /** Reapply the exact display rect when Electron/macOS has clamped the first onboarding setBounds. */
 function reconcileExclusiveOnboardingBounds(w: BrowserWindow, display: Electron.Display): void {
-  const stage = exclusiveOnboardingBounds(display.bounds, display.workArea)
+  const stage = exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
   try {
     w.setBounds(stage, false)
     if (!sameRect(w.getBounds(), stage)) {
@@ -2829,9 +2845,10 @@ function armExclusiveBoundsWatch(w: BrowserWindow, displayId: number): void {
       stopExclusiveBoundsWatch()
       return
     }
+    if (w.isMinimized()) return // a minimized tour is the person's choice, not a clamp to repair
     const display =
       screen.getAllDisplays().find((candidate) => candidate.id === displayId) ?? screen.getPrimaryDisplay()
-    const stage = exclusiveOnboardingBounds(display.bounds, display.workArea)
+    const stage = exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
     try {
       if (sameRect(w.getBounds(), stage)) {
         if (Date.now() >= expiresAt) stopExclusiveBoundsWatch()
@@ -2861,7 +2878,7 @@ function applyExclusiveOnboardingStage(w: BrowserWindow, display = screen.getDis
     return false
   }
   stopOverlayCursorWatch()
-  const stage = exclusiveOnboardingBounds(display.bounds, display.workArea)
+  const stage = exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
   currentWidth = stage.width
   lastBarHeight = stage.height
   isMinimized = false
@@ -2990,7 +3007,14 @@ function armCompletedOnboardingExitFallback(overlay: BrowserWindow): void {
   timer.unref?.()
 }
 
+/** Windows: an ordinary app window unless Settings keeps it on top; macOS: overlay chrome (windows/overlay-app-window). */
+function currentOverlayAppWindow(transparent = overlayWindowTransparent): ReturnType<typeof overlayAppWindow> {
+  const keepOnTop = getSettings().keepOnTop === true
+  return overlayAppWindow({ platform: process.platform, onboardingLive: onboardingExclusiveLive(), transparent, keepOnTop })
+}
+
 function applyOverlayAlwaysOnTop(w: BrowserWindow): void {
+  if (!currentOverlayAppWindow().pinnedOnTop) return void w.setAlwaysOnTop(false)
   try {
     w.setAlwaysOnTop(true, 'screen-saver')
     pinWindowOnAllWorkspaces(w)
@@ -3052,7 +3076,8 @@ function createWindow(targetDisplay?: Electron.Display): void {
     metrics: placementMetrics,
     topMargin: ISLAND_TOP_MARGIN,
     placement,
-    anchor: placement === 'right-edge' ? rightEdgeAnchors.fraction(placementDisplay) : undefined
+    anchor: placement === 'right-edge' ? rightEdgeAnchors.fraction(placementDisplay) : undefined,
+    platform: process.platform // Windows first run: a centred window that leaves the taskbar visible
   })
   if (onboardingLive) {
     currentWidth = firstPaint.width
@@ -3064,6 +3089,7 @@ function createWindow(targetDisplay?: Electron.Display): void {
     islandResting = overlayUsesHover(layout)
   }
   const chrome = overlayWindowChrome(onboardingLive)
+  const tourChrome = currentOverlayAppWindow(chrome.transparent)
   overlayWindowTransparent = chrome.transparent
   const deferFirstShow = isBootFirstShowDeferred()
   const constructStartedMs = performance.now()
@@ -3078,10 +3104,10 @@ function createWindow(targetDisplay?: Electron.Display): void {
     hasShadow: false, // panel paints its own shadow; window shadow would box the transparent area
     resizable: false,
     movable: !onboardingLive,
-    skipTaskbar: true,
+    skipTaskbar: tourChrome.skipTaskbar,
     fullscreenable: chrome.fullscreenable,
     maximizable: false,
-    minimizable: false,
+    minimizable: tourChrome.minimizable,
     roundedCorners: chrome.roundedCorners,
     // macOS default min height can be ~44. Hide park is 8×2; without this, a display
     // move reports 8×44 (Tony listwins) even after clampHeight lets 2px through.
@@ -3152,13 +3178,12 @@ function createWindow(targetDisplay?: Electron.Display): void {
     win.setContentProtection(contentProtectionOn())
     // Island/bar overlay stays out of Mission Control; exclusive Act 1 must remain findable.
     win.setHiddenInMissionControl?.(!onboardingLive)
-    // Windows: the constructor's skipTaskbar:true is not durable — Electron/Windows re-adds the taskbar
-    // button after certain show/restore/focus transitions (long-standing upstream quirk). Re-assert on
-    // every transition that can resurrect it so the overlay NEVER appears in the taskbar (Tony, 2026-07-16:
-    // an overlay in the taskbar is pointless). Tray remains the discoverable affordance.
+    // Windows: skipTaskbar is not durable (re-evaluated on show/restore/focus), so re-assert the policy on each; since
+    // 2026-11-18 it keeps a taskbar button (an ordinary app window); restoring a parked overlay reveals the bar.
     if (process.platform === 'win32') {
       const overlay = win // capture THIS instance — the module-level `win` binding is reassignable
-      const reassertSkipTaskbar = (): void => overlay.setSkipTaskbar(true)
+      const reassertSkipTaskbar = (): void => overlay.setSkipTaskbar(currentOverlayAppWindow().skipTaskbar)
+      overlay.on('restore', () => islandResting && overlay === win && reveal('activate', { focus: true }))
       overlay.on('show', reassertSkipTaskbar)
       overlay.on('restore', reassertSkipTaskbar)
       overlay.on('focus', reassertSkipTaskbar)
@@ -3757,6 +3782,7 @@ function tickOverlayCursorWatch(): void {
     stopOverlayCursorWatch()
     return
   }
+  if (win.isMinimized()) return // a window the person minimized is not revealed by hovering the top edge
   // The Reader is a document the user opened (spec v3 §6): no leave-park, unhovered auto-park or dwell park
   // applies to it. It parks only on an explicit Hide, Escape, the hotkey, the tray or a window blur.
   if (!islandResting && rightEdgeSession.readerPending()) {
@@ -3981,7 +4007,9 @@ function parkOverlayAfterHideSpring(force = false): boolean {
 function applyHideClickThrough(): void {
   if (!win || win.isDestroyed()) return
   try {
-    win.setIgnoreMouseEvents(overlayClickThrough())
+    const hide = overlayClickThrough()
+    const m = overlayMouseIgnore({ platform: process.platform, hideClickThrough: hide, pointerOverAir: overlayPointerOverAir, onboardingLive: onboardingExclusiveLive() })
+    win.setIgnoreMouseEvents(m.ignore, m.forward ? { forward: true } : undefined)
   } catch {
     /* headless */
   }
@@ -4553,17 +4581,17 @@ function handleSmokeReopenProbe(commandLine: readonly string[]): boolean {
 // --- Screen capture (identity, revocation and reuse live in features/screen-observation) --------------------
 type CapturedScreen = { image: string; width: number; height: number; dispId: number; displayMismatch: boolean }
 
-async function captureScreenshotOnce(displayId: number, region?: ScreenRegion): Promise<CapturedScreen> {
+async function captureScreenshotOnce(displayId: number, region?: ScreenRegion): Promise<CapturedScreen & OcrCopy> {
   const disp = screen.getAllDisplays().find(({ id }) => id === displayId)
   if (!disp) throw new Error('The selected display changed before Métis could capture it. Try again.')
   const sf = disp.scaleFactor || 1
-  // Render the thumbnail already capped at VISION_MAX_EDGE (smaller = faster capture + ~50% smaller upload
-  // + ~33% less model prefill). 1280px keeps dense on-screen text legible; q72 JPEG.
+  // Vision copy: 1280px q72 JPEG (faster upload, less prefill). On-device OCR reads a sharper copy (ocrCapture).
   const VISION_MAX_EDGE = 1280
   const VISION_JPEG_Q = 72
+  const CAPTURE_EDGE = ocrCapture.maxEdge(VISION_MAX_EDGE)
   const fullW = Math.round(disp.size.width * sf)
   const fullH = Math.round(disp.size.height * sf)
-  const capScale = region ? 1 : Math.min(1, VISION_MAX_EDGE / Math.max(fullW, fullH)) // a region is cropped at full resolution first
+  const capScale = region ? 1 : Math.min(1, CAPTURE_EDGE / Math.max(fullW, fullH)) // a region is cropped at full resolution first
   const thumbnailSize = {
     width: Math.max(1, Math.round(fullW * capScale)),
     height: Math.max(1, Math.round(fullH * capScale))
@@ -4610,6 +4638,7 @@ async function captureScreenshotOnce(displayId: number, region?: ScreenRegion): 
   }
   let img = src.thumbnail
   if (region) img = cropNormalizedRegion(img, region)
+  const ocrImage = ocrCapture.copyOf(img, VISION_MAX_EDGE)
   const sz = img.getSize()
   const maxEdge = Math.max(sz.width, sz.height)
   if (maxEdge > VISION_MAX_EDGE) {
@@ -4630,11 +4659,10 @@ async function captureScreenshotOnce(displayId: number, region?: ScreenRegion): 
   // nothing either way, so it is not treated as a mismatch.
   const capturedId = String(src.display_id ?? '')
   const displayMismatch = !matched && capturedId !== ''
-  // Report the display actually captured, not the one requested. This is what makes getScreenshot's
-  // "captured a different display" guard a real check rather than a comparison of disp.id with itself, and
-  // it keeps a wrong-monitor frame from being cached under the cursor's display for the capture TTL.
+  // Report the display actually captured, not the one requested: that makes getScreenshot's "captured a different
+  // display" guard a real check, and keeps a wrong-monitor frame from being cached under the cursor's display.
   const dispId = /^\d+$/.test(capturedId) ? Number(capturedId) : disp.id
-  return { image: jpeg.toString('base64'), width: size.width, height: size.height, dispId, displayMismatch }
+  return { image: jpeg.toString('base64'), width: size.width, height: size.height, dispId, displayMismatch, ocrImage }
 }
 
 /** The one wording for the one promise. getScreenshot() throws it when Private View blocks a LIVE capture;
@@ -4738,7 +4766,10 @@ function askVisionForScreenCheck(backend: 'local' | 'api', image: string): Promi
           resolveModelTier(provider, s.providerModels, s.providerModelsThinking, 'base', s.providerModelsDeep) ||
             def.fastModel
         )
-  const model = def.kind === 'cli' ? preManagedModel : resolveManagedModel(s, 'askChat', provider, preManagedModel)
+  const model =
+    def.kind === 'cli'
+      ? preManagedModel
+      : holdTierClass(provider, 'base', preManagedModel, resolveManagedModel(s, 'askChat', provider, preManagedModel))
   return collectVisionStream((handlers) =>
     createStream({
       providerId: provider,
@@ -4791,7 +4822,7 @@ const screenPreprocess: ScreenPreprocess = createScreenPreprocess({
     startForegroundWatcher(onChange, {
       onError: (message) => mainLog.warn(`[screen-preprocess] watcher: ${message}`)
     }),
-  // macOS Vision OCR is tried before the VLM caption; undefined on Windows (no OCR engine, VLM-only).
+  ...ocrCapture.preprocessDeps, // on-device OCR lines + picture regions before any VLM caption (features/screen-ocr)
   extractScreenText: screenOcr.read,
   // macOS: never let this background loop be the thing that asks for Screen Recording at boot.
   // Undefined off darwin: Windows has no queryable screen grant and its capture prompts nothing.
@@ -4887,7 +4918,7 @@ function moveBy(dx: number, dy: number): void {
   // toggleVisible so scroll/move hotkeys recover instead of staying permanently dead for the process life.
   const w = ensureWindow()
   if (!w) return
-  const b = w.getBounds()
+  const b = moveSizeLatch.hold(w.getBounds()) // windows/overlay-pointer.ts: fractional scaling grew it per step
   // Right edge is a vertical-only sidecar. Keeping ownership on its current display avoids a
   // misleading cross-display drag while preserving a stable per-display anchor A, which every rect follows.
   const display = screen.getDisplayMatching(b)
@@ -5183,6 +5214,7 @@ function startMeetingNotifier(): void {
     now: Date.now,
     enabled: () => !!getSettings().meetingNotifications && Notification.isSupported(),
     requireAuth,
+    authGeneration: authSessionGeneration,
     denyIfLimited: () => denyIfLimited('graph-calendar'),
     timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
     fetchToday: calendarToday,
@@ -5359,9 +5391,9 @@ function setTrayRecording(on: boolean): void {
  * Speaker Intelligence (Phases A/B) — best-effort backfill of resolved human names onto a saved
  * meeting's transcript lines, from the Microsoft Teams transcript of the SAME online meeting (when one
  * exists — see graph-transcript.ts's own doc comment for the tenant prerequisites). Runs fire-and-forget
- * right after a live meeting's normal save (IPC.saveTranscript below); recall:backfillSpeakers has no screen yet, so a
- * first attempt that finds nothing is NOT retried from Review. The Teams transcript can take a few minutes to finish
- * processing after the meeting ends, so that first attempt often legitimately finds nothing yet.
+ * right after a live meeting's normal save (IPC.saveTranscript below). The Teams transcript can take a few minutes to
+ * finish processing after the meeting ends, so a first attempt that finds none reports `pending` and the save paths
+ * try again later (infra/scheduler/teams-transcript-retry.ts); retries carry no enrollment snapshot.
  *
  * Every failure path degrades to a quiet, non-throwing result: a missing Graph permission, a meeting with
  * no Teams transcript, no text/time overlap, or being signed out must never surface as an error to the
@@ -5370,7 +5402,7 @@ function setTrayRecording(on: boolean): void {
 async function backfillSpeakerNames(
   file: string,
   snapshot?: SpeakerEnrollmentSnapshot
-): Promise<{ ok: boolean; named?: number; error?: string }> {
+): Promise<{ ok: boolean; named?: number; error?: string; pending?: boolean }> {
   try {
     if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
     const settings = getSettings()
@@ -5382,7 +5414,8 @@ async function backfillSpeakerNames(
 
     const endedAt = read.lines.length ? read.lines[read.lines.length - 1].t : read.startedAt
     const fetched = await fetchTeamsTranscriptForMeeting({ startedAt: read.startedAt, endedAt })
-    if (!fetched) return { ok: true, named: 0 } // no Teams transcript available yet — quiet no-op
+    // No Teams transcript yet (it takes minutes after the meeting): quiet, and the save paths retry later.
+    if (!fetched) return { ok: true, named: 0, pending: true }
 
     const operatorName = authStatus().name
     const { lines, named } = applySpeakerNames(read.lines, fetched.entries, { operatorName })
@@ -5943,6 +5976,7 @@ function registerIpc(): void {
     // unrelated save is wasteful and, on unsigned/dev builds, logs a noisy "Operation not permitted".
     // The cache is re-read from the OS after the write, so a refused login item never shows as on (HIG).
     if ('launchAtLogin' in p) applyLoginItem(next.launchAtLogin, refreshLoginItemOpenAtLoginCache)
+    if ('keepOnTop' in p && win && !win.isDestroyed()) applyOverlayAlwaysOnTop(win)
     // Shortcuts may have changed — re-register from the new settings, then rebuild the tray menu so its
     // accelerator labels reflect the new bindings instead of the ones baked in at createTray() boot time.
     registerShortcuts()
@@ -6397,12 +6431,7 @@ function registerIpc(): void {
     // Zero-token session probe. A billed testCli turn would treat Claude's weekly cap as "not
     // connected" and auto-send a prompt — Connect must never do that. Weekly-limit is ok: true.
     const r = await connectCliSession(p)
-    if (r.ok) {
-      const s = getSettings()
-      const next: Partial<typeof s> = { cliConnected: { ...s.cliConnected, [p]: true } }
-      if (isCliProviderId(p)) next.lastClickedCli = p
-      setSettings(next)
-    }
+    if (r.ok) markCliConnected(p)
     return r
   })
   // MQA-062: the Settings AI tab calls this on open, the way Settings already live-checks Dust. Gated
@@ -6689,18 +6718,18 @@ function registerIpc(): void {
     let args = parsed.data.args
     const s = getSettings()
     // Wave 4 / QA defense-in-depth: never push confidential meetings. Prefer disk frontmatter over the
-    // renderer flag: a buggy UI could omit args.confidential. Unreadable files fail closed. The same read runs
-    // again after the owner's card (T39): the card can stay open while the Review toggle is still live.
+    // renderer flag — a buggy UI could omit args.confidential. Unreadable files fail closed.
+    const diskConfidential = meetingFile ? await isMeetingConfidentialOnDisk(s, meetingFile) : false
     const argConfidential =
       args && typeof args === 'object' && (args as { confidential?: unknown }).confidential === true
-    const confidentialHold = async (): Promise<string | null> => {
-      const onDisk = meetingFile ? await isMeetingConfidentialOnDisk(getSettings(), meetingFile) : false
-      if (!onDisk && !argConfidential) return null
-      auditLog('mcp.push.skipped_confidential', { connectionId, tool: toolName, source: onDisk ? 'disk' : 'args' })
-      return 'This meeting is marked confidential — push is blocked.'
+    if (diskConfidential || argConfidential) {
+      auditLog('mcp.push.skipped_confidential', {
+        connectionId,
+        tool: toolName,
+        source: diskConfidential ? 'disk' : 'args'
+      })
+      return { ok: false, error: 'This meeting is marked confidential — push is blocked.' }
     }
-    const held = await confidentialHold()
-    if (held) return { ok: false, error: held }
     const conn = s.mcpConnections.find((c) => c.id === connectionId)
     if (!conn || !conn.connected || !conn.endpointUrl || !hasMcpApiKey(connectionId)) {
       return {
@@ -6735,13 +6764,12 @@ function registerIpc(): void {
     const meetingBase = meetingFile ? meetingFile.split(/[/\\]/).pop() || meetingFile : undefined
     const crmId = outboundActionId({ kind: conn.kind, toolName, meetingFile: meetingBase, payload: args })
     // The queue's per-action sending mark: the retry tick cannot send this action while the live attempt does.
-    let r: McpCallResult | null = await pushQueue.withSend(crmId, () =>
+    let r: McpPushResult | null = await pushQueue.withSend(crmId, () =>
       mcpCallRuntime().write({
         target: mcpTargetFor(conn),
         toolName,
         args,
         ownerWebContentsId: e.sender.id,
-        recheck: confidentialHold,
         transport: createMcpPushTransport(conn)
       })
     )
@@ -6776,14 +6804,15 @@ function registerIpc(): void {
       })
     }
     // Wave 4: a FAILURE also goes into the durable retry queue. Idempotent enqueue.
-    if (!r.ok && r.refusal !== 'owner_state_changed') {
+    if (!r.ok) {
       pushQueue.enqueue({
         id: crmId,
         kind: conn.kind,
         action: actionKind,
         toolName,
         payload: args,
-        ...(meetingBase ? { meetingFile: meetingBase } : {})
+        ...(meetingBase ? { meetingFile: meetingBase } : {}),
+        confidential: argConfidential || diskConfidential
       })
       if (connectionId === 'clickup' && r.error) {
         r = { ...r, error: loudClickupError(r.error, r.error) }
@@ -7326,7 +7355,7 @@ function registerIpc(): void {
     assertMainWindow(event)
     if (!requireAuth()) throw new Error('Not signed in.')
     if (!takeHotPath('capture-screen')) throw new Error('Could not capture the screen.')
-    return getScreenshot(undefined, ScreenScopeSchema.parse(rawScope ?? { kind: 'display' }))
+    return getScreenshot(undefined, ScreenScopeSchema.parse(rawScope ?? { kind: 'display' })).then(ocrCapture.strip)
   })
   // Pre-warm: prime the cache + spin up the OS capture pipeline so the next real vision ask is instant.
   ipcMain.handle(IPC.prewarmCapture, (e) => {
@@ -7431,10 +7460,8 @@ function registerIpc(): void {
         }
       }
       // Fresh-question boundary (see the state block above): a plain interactive ask outside a live meeting
-      // starts clean unless the user opted into follow-up memory — and even then the memory expires after
-      // ASK_MEMORY_IDLE_MS of inactivity. Pinned/cascaded requests (agentOverride / providerOverride —
-      // Spotlight Ref, follow-up drafting, recap cascades) and mid-meeting asks keep their deliberate
-      // continuity; recap/suggest/summary modes never carried ad-hoc chat history to begin with.
+      // starts clean unless the user opted into follow-up memory (expires after ASK_MEMORY_IDLE_MS idle).
+      // Pinned/cascaded requests and mid-meeting asks keep their continuity; other modes carried no chat history.
       if (
         (req.mode === 'answer' || req.mode === 'vision') &&
         !req.agentOverride &&
@@ -7460,6 +7487,7 @@ function registerIpc(): void {
       // G14: a live-meeting ask takes its turn on the meeting's SessionQueue; `turn.send` drops stale output.
       const turn = await askTurns.begin({ id: req.id, mode: req.mode, handle: contextGate.handle(), ask: req })
       if (!turn) return
+      if (answerInstantly(req, turn, s)) return
       // screenContext is a MAIN-ONLY field (like brainContext): never trust a value the renderer sent. Clear
       // it unconditionally after parse, then set it below strictly from main's own on-device screen cache.
       req.screenContext = undefined
@@ -7477,27 +7505,27 @@ function registerIpc(): void {
           (err) => mainLog.warn('[local] early ensure failed', err instanceof Error ? err.message : String(err))
         )
       }
-      // Receipt Mode: ground a typed answer in the user's own past meetings. Match the brain against the
-      // question (which already carries the live transcript tail via the renderer's withContext) and inject
-      // the relevant, meeting-cited slice per-turn. Answer mode only — never the latency-critical spoken
-      // suggest line or the screen-only vision turn. Best-effort: a brain read must never block an answer.
-      // Excludes fact-check (mode:'answer', kind:'factcheck'): personas.ts strips GROUNDING_RAIL for it
-      // (its contract is a VERDICT-only response), so injecting brainContext here would add citable
-      // material with no citation/anti-fabrication guardrail attached — gate identically to the rail.
+      // Receipt Mode: ground a typed answer in the user's own past meetings. Match the brain against the question
+      // (which already carries the live transcript tail) and inject the relevant, meeting-cited slice per-turn.
+      // Answer mode only, never the latency-critical suggest line or the vision turn. Best-effort: a CLI answer
+      // waits at most contextWaitCapMs. Excludes fact-check: personas.ts strips GROUNDING_RAIL for it (VERDICT-only).
       if (req.mode === 'answer' && req.kind !== 'factcheck') {
-        let owner: BrainContextOwner | undefined
+        let held: BrainContextOwner | undefined
         // The brain proofs are async; a cancel arriving meanwhile must still stop this ask before dispatch.
         const hold = brain.hold()
         try {
-          owner = currentBrainContextOwner(s)
-          const hit = await buildBrainContextWithSources(s, `${req.prompt}\n${req.transcript ?? ''}`)
-          brain.set(
-            !hit.matched || (await areBrainContextSourcesCurrent(s, hit.sourceReferences))
+          const owner = (held = currentBrainContextOwner(s))
+          const cli = !req.providerOverride && pickWorkingCliPrimary({ ...s, allowed: getAllowedProviders() })
+          const proofs = (async () => {
+            const hit = await buildBrainContextWithSources(s, `${req.prompt}\n${req.transcript ?? ''}`)
+            return !hit.matched || (await areBrainContextSourcesCurrent(s, hit.sourceReferences))
               ? createBrainContextEnvelope(owner, hit)
               : unavailableBrainContextEnvelope(owner)
-          )
+          })()
+          const wait = contextWaitCapMs(cli ? 'cli' : '', req.mode) // also when local outranks the CLI: see its doc
+          brain.set((await raceContextWait(proofs, wait)) ?? unavailableBrainContextEnvelope(owner))
         } catch (err) {
-          if (owner) brain.set(unavailableBrainContextEnvelope(owner))
+          if (held) brain.set(unavailableBrainContextEnvelope(held))
           console.warn('[brain] context assembly failed', err)
         }
         if (hold.release()) return
@@ -7510,10 +7538,11 @@ function registerIpc(): void {
       })
       // G46: explicit snapshot and granted documents join the prompt as data; the turn's manifest is recorded (no capture).
       const sent = req.image ? screenObservation.checkSend(req.image) : null
-      await contextGrants?.runtime.prepareTurn(req, manifest.entries(), {
+      const prepared = contextGrants?.runtime.prepareTurn(req, manifest.entries(), {
         redact: s.redactSensitive ? redactSecrets : undefined,
         imageSourceId: sent?.ok ? sent.identity?.sourceId : undefined
       })
+      if (await brain.held(prepared)) return // a cancel or sign-out during the preparation still stops this ask
       // M2-0412: the fleet model policy narrows the org allowlist for ask/chat; CLI providers and 'local'
       // are governed by their own connect/routing toggles and never narrowed.
       const allowed = narrowAllowedForCapability(s, getAllowedProviders(), 'askChat', [...CLI_PROVIDER_IDS, 'local'])
@@ -7522,7 +7551,6 @@ function registerIpc(): void {
       const orgAllowed = getAllowedProviders()
       const route = planAsk({ req, settings: s, allowed, orgAllowed, policy: getActiveModelPolicy(s) })
       if (route.unavailable) return askTurns.fail(req.id, route.unavailable)
-
       // Screen-vision capability. Static per provider, EXCEPT Dust: its ability to read a screenshot depends
       // on the selected agent's underlying model (it uploads the shot as a content fragment), so consult the
       // per-agent capability instead of the static flag. Everything else uses PROVIDERS[p].vision.
@@ -7737,7 +7765,8 @@ function registerIpc(): void {
         // Retries, failovers and hedged legs may start after an account/profile/context boundary changed.
         // Revalidate at every provider dispatch and fail closed by omitting anything no longer current. The
         // file proofs are async, so the attempt re-enters itself (`refreshed`) once they settle.
-        if (!refreshed) return brain.dispatch(race?.gate, () => attempt(provider, attempted, retryCount, race, true))
+        const again = (): void => attempt(provider, attempted, retryCount, race, true)
+        if (!refreshed) return brain.dispatch(race?.gate, again, contextWaitCapMs(PROVIDERS[provider].kind, req.mode))
         const def = PROVIDERS[provider]
         if (allowed && !allowed.includes(provider)) {
           auditLog('provider.blocked', { provider })
@@ -7791,25 +7820,17 @@ function registerIpc(): void {
           model = portalFundedCloudflareModel(tier)
         }
         if (viaOperator && req.image) model = operatorVisionModel(provider, model) ?? model
-        // Guardrail (per Tony): CLI is Sonnet-only, Anthropic base/think are pinned to Haiku/Sonnet — both
-        // regardless of what routeTier or a user's providerModels override picked. Opus stays reachable only
-        // through the Graph pipeline (brain/ingest.ts, graphify.ts), which never calls this function.
+        // Guardrail (per Tony): base is the fastest model, think and deep one tier up, never Opus here. The fleet
+        // policy picks the model but the tier class holds (holdTierClass); Operator-funded asks keep the policy pick.
         model = applyInteractiveGuardrail(provider, tier, model)
-        // M2-0412: once the guardrail's own hard pins are applied, let the fleet policy pin the final
-        // model for a provider it governs (cloud API providers only — CLI kind and 'local' pass through
-        // unchanged, see narrowAllowedForCapability above for why).
         if (def.kind !== 'cli' && provider !== 'local') {
-          model = resolveManagedModel(s, 'askChat', provider, model)
+          model = holdTierClass(provider, tier, model, resolveManagedModel(s, 'askChat', provider, model), viaOperator)
         }
         // Dust interactive speed pin: think/deep Dust AGENTS run server-side orchestration before their
         // first token (measured 6.6-28.3s TTFT vs ~2.6s for the base agent) — unusable mid-conversation.
-        // Interactive asks (chat/vision/suggest) always use the base agent; recaps, summaries, background
+        // Suggest/vision and base-tier chat use the base agent; think/deep chat, recaps, summaries, background
         // jobs, and explicit agentOverride (Spotlight Ref) keep the think/deep agents where depth > speed.
-        if (
-          provider === 'dust' &&
-          !req.agentOverride &&
-          (req.mode === 'answer' || req.mode === 'vision' || req.mode === 'suggest')
-        ) {
+        if (provider === 'dust' && pinsDustBaseAgent({ mode: req.mode, tier, agentOverride: req.agentOverride })) {
           model = (s.providerModels['dust'] || '').trim() || model
         }
         // Where this attempt will actually send the request: the user's endpoint for the providers that
@@ -8348,19 +8369,18 @@ function registerIpc(): void {
         // in-scope local suggest. Without a race, the local leg's own terminals run un-suppressed, so the
         // "Nothing was sent to a cloud provider" message is actually delivered rather than markDead-swallowed.
         primary !== 'local' &&
+        canHedgePrimary(primary) &&
         route.tier === 'base' &&
         (req.mode === 'answer' || req.mode === 'vision' || req.mode === 'suggest') &&
         allowCrossProviderFailover(req)
       if (hedgeEligible) {
         const race = new HedgeRace()
-        // TRUE RACE (Tony's call): ANY cloud/CLI provider — Cloudflare or otherwise — and the on-device
-        // model start TOGETHER and
-        // the fastest answer wins. HEDGE_DELAY_MS exists to stop a merely-slow PAID primary being billed
-        // twice for one ask, but an on-device backup has no per-request cost and no quota, so that head
-        // start would be pure latency whenever the cloud turns out to be the slower of the two. Quality is
-        // preserved because HedgeRace declares the winner on FIRST TOKEN, not on start order — a healthy
-        // cloud provider that answers faster still wins and still serves its answer; local only takes the
-        // ask when it genuinely gets there first, which is the cloud-is-slow / cloud-is-down case.
+        // TRUE RACE (Tony's call): ANY cloud provider (never a CLI one, see canHedgePrimary) and the on-device
+        // model start TOGETHER and the fastest answer wins. HEDGE_DELAY_MS exists to stop a merely-slow PAID
+        // primary being billed twice for one ask, but an on-device backup has no per-request cost or quota, so
+        // that head start would be pure latency whenever the cloud is the slower of the two. Quality is kept
+        // because HedgeRace declares the winner on FIRST TOKEN, not on start order: a healthy cloud provider
+        // that answers faster still wins; local only takes the ask when it genuinely gets there first.
         // This early pick decides the DELAY only: startHedgeLeg re-picks the provider at fire time against
         // the live primaryChain, so a primary that fails over in the meantime is still excluded correctly.
         const hedgeDelayMs =
@@ -8582,7 +8602,7 @@ function registerIpc(): void {
           const matched = recordLiveSpeakerSave(m.startedAt, savedTranscriptPath)
           if (!matched) {
             const speakerBackfill = backfillSpeakerNames(savedTranscriptPath)
-              .then(() => undefined)
+              .then((r) => void (r.pending && retryWhileTranscriptPending(() => backfillSpeakerNames(savedTranscriptPath))))
               .catch((error) => {
                 warnSpeakerFailure('post-save text backfill failed', error)
               })
@@ -8839,13 +8859,12 @@ function registerIpc(): void {
         if (speakerIdProcessingEnabled()) {
           speakerIdInstance?.resetSession()
         }
-        // A new meeting starting is the one clean boundary for Dust conversation continuity — everything
-        // from here until the NEXT meeting starts shares one conversation (see resetDustConversation).
+        // A new meeting is the one clean boundary for Dust conversation continuity (see resetDustConversation).
         resetDustConversation()
-        // Pre-create the new meeting's conversation in the background (fire-and-forget) so the FIRST
-        // quick action / ask of the meeting doesn't pay the createConversation round trip. Keyed to the
-        // base agent — the interactive speed pin in attempt() routes all mid-meeting asks there.
+        // Pre-create the new meeting's conversation in the background so the FIRST quick action / ask of the
+        // meeting skips the createConversation round trip. Keyed to the base agent (attempt()'s speed pin).
         const s = getSettings()
+        void tellTeamsMeetingChat(s.teamsChatNotice) // In a Teams meeting, tell its chat that notes are being taken.
         const dustKey = getApiKey('dust')
         const baseAgent = (s.providerModels['dust'] || '').trim()
         if (dustKey && s.dustWorkspaceId && baseAgent) {
@@ -8861,6 +8880,7 @@ function registerIpc(): void {
   // --- Window management ---
   ipcMain.handle(IPC.windowResize, (e, payload: { height: number; width?: number }) => {
     assertMainWindow(e)
+    moveSizeLatch.release()
     const display = win ? screen.getDisplayMatching(win.getBounds()) : null
     if (display && resolvedOverlayPlacementForDisplay(display) === 'right-edge') return
     // Hide rest stays the 1–8px hairline. The 120px hug floor and BAR_MIN_HEIGHT (44) must not
@@ -8966,6 +8986,15 @@ function registerIpc(): void {
     hardStopInputSession('window-hidden')
     win?.hide()
     noteOverlay('renderer')
+  })
+  registerWindowControlsIpc({ ipcMain, assertMainWindow, getWindow: () => win })
+  registerOverlayAirIpc({
+    ipcMain,
+    assertMainWindow,
+    setPointerOverAir: (air) => {
+      overlayPointerOverAir = air
+      applyHideClickThrough()
+    }
   })
   ipcMain.handle(IPC.windowToggle, (e) => {
     assertMainWindow(e)
@@ -9319,6 +9348,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
           getWindow: () => win,
           isAuthenticated: requireAuth,
           isCaptureLifecycleReady: () => inputPowerLifecycleHooksReady,
+          isDisplayCaptureArmed: () => audioArmed,
           currentContext: currentInputSessionContext,
           authority: inputSessionAuthority,
           hasMeetingCaptureRequestOwner: (webContentsId, startedAt, context, requestingUrl) =>
@@ -9581,7 +9611,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
                 void reconcileMeetingsInBackground().catch((e) => mainLog.warn('[brain] reconcile tick failed:', e))
               }, BRAIN_RECONCILE_MS)
             )
-            // Product cadence is three named slots (06:00, 12:00, 18:00 America/Toronto), not an hourly
+            // Product cadence is three named slots (06:00, 12:00, 18:00 in the user's local time), not an hourly
             // consolidation poll. Catch up if Métis was closed across a slot; then arm the next timeout.
             try {
               wireIntelligenceIndexWork()

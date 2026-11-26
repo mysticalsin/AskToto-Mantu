@@ -27,7 +27,7 @@ export const ROUTINE_IPC = {
   result: 'routines:result'
 } as const
 
-/** PROPOSED bounds. */
+/** Bounds (owner-confirmed 2026-11-12). */
 export const ROUTINE_TITLE_MAX_CHARS = 80
 export const ROUTINE_LIMIT_PER_OWNER = 64
 export const ROUTINE_PROPOSAL_TTL_MS = 10 * 60_000

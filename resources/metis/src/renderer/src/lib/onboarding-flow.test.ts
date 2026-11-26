@@ -8,20 +8,23 @@ import {
   sceneAfterLicense,
   sceneAfterPersonalize,
   sceneAfterReveal,
-  sceneAfterSetup
+  sceneAfterSetup,
+  sceneAfterHero,
+  sceneAfterSignIn
 } from './onboarding-flow'
 
 describe('MQA-283 — Ready stays the terminal act; appearance now sits after the demo', () => {
   it('reveal continues into appearance', () => {
-    expect(sceneAfterReveal()).toBe('appearance')
+    expect(sceneAfterReveal()).toBe('signin')
   })
 
   it('appearance continues into setup', () => {
-    expect(sceneAfterAppearance()).toBe('setup')
+    expect(sceneAfterAppearance()).toBe('ready')
+    expect(sceneAfterAppearance(true)).toBe('license')
   })
 
   it('setup continues into personalize', () => {
-    expect(sceneAfterSetup()).toBe('personalize')
+    expect(sceneAfterSetup()).toBe('appearance')
   })
 
   it('personalize goes to Ready when the license gate is off', () => {
@@ -74,17 +77,28 @@ describe('G56 role interview and skip (D-27)', () => {
   })
 
   it('skip is offered only after the permissions step, and only with consent', () => {
-    for (const scene of ['hero', 'problem', 'reveal', 'appearance', 'setup', 'ready'] as const) {
+    for (const scene of ['hero', 'problem', 'reveal', 'signin', 'setup', 'ready'] as const) {
       expect(canSkipOnboarding({ scene, consent: true })).toBe(false)
     }
-    for (const scene of ['personalize', 'interview', 'license'] as const) {
+    for (const scene of ['appearance', 'personalize', 'interview', 'license'] as const) {
       expect(canSkipOnboarding({ scene, consent: false })).toBe(false)
       expect(canSkipOnboarding({ scene, consent: true })).toBe(true)
     }
-    expect(SKIPPABLE_SCENES).toEqual(['personalize', 'interview', 'license'])
+    expect(SKIPPABLE_SCENES).toEqual(['appearance', 'personalize', 'interview', 'license'])
   })
 
   it('the interview never marks onboarding done; only Ready does', () => {
     expect(canMarkOnboardingDone({ scene: 'interview', asrReady: true, consent: true })).toBe(false)
+  })
+})
+
+// Feature 003 (owner 2026-11-19): four steps, Welcome -> Sign in -> Your setup -> Where Métis sits -> Done.
+describe('feature 003: the four-step first run', () => {
+  it('walks Welcome -> Sign in -> setup -> appearance -> Done, with the demo rejoining at Sign in', () => {
+    expect(sceneAfterHero()).toBe('signin')
+    expect(sceneAfterSignIn()).toBe('setup')
+    expect(sceneAfterSetup()).toBe('appearance')
+    expect(sceneAfterAppearance(false)).toBe('ready')
+    expect(sceneAfterReveal()).toBe('signin')
   })
 })
