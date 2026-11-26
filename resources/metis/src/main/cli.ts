@@ -451,7 +451,7 @@ export const CLI_CONFIGS: Partial<Record<ProviderId, CliConfig>> = {
       // '-p' with no positional arg puts claude in print/non-interactive mode reading from stdin.
       // system + prompt are written to child.stdin after spawn — never exposed in argv.
       // '--model' is unconditional: an empty model must never silently inherit the user's own CLI
-      // default (which can be a premium model) — floor to the cheapest current model instead.
+      // default (which can be a premium model) — floor to Sonnet instead.
       return [
         '-p',
         '--output-format',

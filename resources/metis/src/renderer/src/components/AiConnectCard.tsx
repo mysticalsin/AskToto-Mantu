@@ -7,6 +7,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { aiCliStatusText, isUsableAiCli, type AiCliFound } from '@shared/ai-clis'
+import { GEMINI_CLI_UNAVAILABLE, geminiCliAskState, geminiCliHeld } from '@shared/cli-extra-providers'
 import type { CliProviderId } from '@shared/ask-routing'
 import type { PublicSettings } from '@shared/ipc'
 import { limitRowFor, ProviderLimitLine } from '../features/settings/ProviderLimitLine'
@@ -125,8 +126,11 @@ export function AiConnectCard({
   const selected =
     picked ??
     (settings.lastClickedCli && settings.cliConnected[settings.lastClickedCli] ? settings.lastClickedCli : null)
+  const geminiState = geminiCliAskState()
+  const geminiHeld =
+    geminiCliHeld() && geminiState.state === 'unavailable' && geminiState.message === GEMINI_CLI_UNAVAILABLE
   const use = (f: AiCliFound): void => {
-    if (!f.askProvider) return
+    if (!f.askProvider || (f.key === 'gemini-cli' && geminiHeld)) return
     setPicked(f.askProvider)
     void patch({
       provider: f.askProvider,
@@ -155,7 +159,8 @@ export function AiConnectCard({
       {found && (
         <ul className="m-0 flex list-none flex-col gap-1 p-0">
           {rowsToShow(found, variant).map((f) => {
-            const isSel = !!f.askProvider && selected === f.askProvider
+            const held = f.key === 'gemini-cli' && geminiHeld
+            const isSel = !held && !!f.askProvider && selected === f.askProvider
             const blocked = !!f.askProvider && !!allowed && !allowed.includes(f.askProvider)
             const limitRow =
               isSel && f.askProvider ? limitRowFor(settings.unhealthyProviders ?? [], f.askProvider) : null
@@ -170,15 +175,17 @@ export function AiConnectCard({
                   <span className={`text-[12px] font-medium ${st.text}`}>{f.label}</span>
                   <span className="flex items-center gap-2">
                     <span className={`text-[11px] ${isSel ? st.text : st.muted}`}>
-                      {blocked
-                        ? 'Restricted by your organization'
-                        : isSel
-                          ? limitRow
-                            ? 'Limit reached'
-                            : 'Ready'
-                          : aiCliStatusText(f, false)}
+                      {held
+                        ? GEMINI_CLI_UNAVAILABLE
+                        : blocked
+                          ? 'Restricted by your organization'
+                          : isSel
+                            ? limitRow
+                              ? 'Limit reached'
+                              : 'Ready'
+                            : aiCliStatusText(f, false)}
                     </span>
-                    {!f.installed ? (
+                    {held ? null : !f.installed ? (
                       <button
                         type="button"
                         className={st.soft}
