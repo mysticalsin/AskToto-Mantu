@@ -216,6 +216,7 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['tasks/desktop-action-task-runtime.ts::desktop-action-acks.json', store('desktop-action-acks.json')],
   ['tasks/desktop-action-task-runtime.ts::desktop-action-tasks.bin', store('desktop-action-tasks.bin')],
   ['task-browser/task-browser-runtime.ts::task-browser-disclosure.txt', store('task-browser-disclosure.txt')],
+  ['teams-meeting-notice.ts::teams-notice-told.json', store('teams-notice-told.json')],
   ['time-saved-log.ts::time-saved.jsonl', store('time-saved.jsonl')],
   [
     'lifecycle/startup-reason.ts::metis-startup-reason.json',

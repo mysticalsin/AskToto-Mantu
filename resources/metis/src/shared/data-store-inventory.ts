@@ -70,6 +70,7 @@ export type DataStoreId =
   | 'memory-server'
   | 'operator-records'
   | 'cloud-sync-copies'
+  | 'teams-notice-told'
 
 export type DataClass =
   | 'meeting-content'
@@ -780,7 +781,10 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     scope: 'remote-tenant',
     erase: 'external',
     reason: 'cloud-sync-recycle-bin'
-  })
+  }),
+  row({ id: 'teams-notice-told', label: 'Teams notice dedupe', dataClass: 'cache', location: 'user-data',
+    encryptedAtRest: 'never', scope: 'device', phase: 4, recreatedBy: ['a Teams notice post'],
+    names: ['teams-notice-told.json'], owner: 'teams-meeting-notice.ts', paths: ['teams-notice-told.json'] })
 ]
 
 export const DATA_STORE_IDS: readonly DataStoreId[] = DATA_STORES.map((entry) => entry.id)
