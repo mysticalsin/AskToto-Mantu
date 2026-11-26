@@ -66,7 +66,7 @@ function connectedAsrProvisioning(mainText: string): boolean {
   return [
     'assertMainWindow(e)',
     'if(!requireAuth())return{ok:false}',
-    'removeHighTierAsrModel()',
+    'awaitremoveHighTierAsrModel()',
     "auditLog('asr.model.removed',{})",
     'return{ok:true}'
   ].every((expected, index) => matches(removalStatements[index], expected))
@@ -186,8 +186,8 @@ describe('MQA-247 — the fetch is reachable and explicit', () => {
       ["} from './speech-pack-bootstrap'", "} from './unused-bootstrap'"],
       ["auditLog('asr.model.fetch_requested', { bytes: asrModelBytes() })", "auditLog('unused', {})"],
       [
-        'ipcMain.handle(IPC.asrModelRemove, (e) => {\n    assertMainWindow(e)\n    if (!requireAuth()) return { ok: false }',
-        'ipcMain.handle(IPC.asrModelRemove, (e) => {\n    assertMainWindow(e)'
+        'ipcMain.handle(IPC.asrModelRemove, async (e) => {\n    assertMainWindow(e)\n    if (!requireAuth()) return { ok: false }',
+        'ipcMain.handle(IPC.asrModelRemove, async (e) => {\n    assertMainWindow(e)'
       ],
       ["auditLog('asr.model.removed', {})", 'void 0']
     ]

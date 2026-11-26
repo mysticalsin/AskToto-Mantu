@@ -113,9 +113,12 @@ import {
   asrRowNeedsRepair,
   asrRowNeedsRetry,
   asrStatusIsReady,
-  asrStatusWhileStillDownloading,
   firstRunCanFinish,
   micRowStatus,
+  createAsrStatusTracker,
+  pollAsrStatus,
+  raceAsrSnapshot,
+  retryAsrEnsure,
   setupContinueLabel,
   setupRowLoadingPercent,
   setupRowsForSpeechPackPolicy,
@@ -727,6 +730,7 @@ export function OnboardingExperience({
   const interview = useInterviewAvailability()
   const [assistantsCreated, setAssistantsCreated] = useState(0)
   const [asrStatus, setAsrStatus] = useState<AsrAssetsStatus>(IDLE_ASR_STATUS)
+  const [asrTracker] = useState(() => createAsrStatusTracker(IDLE_ASR_STATUS, setAsrStatus))
   const [productPackageMode, setProductPackageMode] = useState<OnboardingPackageMode>('pending')
   /** Once true, Continue stays unlocked even if ASR poll returns loading. */
   const [setupAccessFailOpen, setSetupAccessFailOpen] = useState(false)
@@ -807,7 +811,7 @@ export function OnboardingExperience({
     if (!autoAsrSetup) return
     let live = true
     const apply = (s: AsrAssetsStatus): void => {
-      if (live) setAsrStatus(s)
+      if (live) asrTracker.ensure(s)
     }
     void window.toto
       .asrAssetsEnsure()
@@ -820,19 +824,16 @@ export function OnboardingExperience({
       // download progress. A true failure arrives through the ensure rejection or an 'error' status.
       setSetupAccessFailOpen(true)
     }, ASR_SETUP_FAIL_OPEN_MS)
-    const poll = async (): Promise<void> => {
-      const s = await window.toto.asrAssetsStatus().catch(() => null)
-      if (!s) return
-      // Never re-lock Continue: ignore non-terminal status once fail-open latched or already error.
-      setAsrStatus((prev) => {
-        if (prev.status === 'error' && s.status !== 'ready' && !s.ready) return prev
-        if (prev.ready || prev.status === 'ready') return s.ready || s.status === 'ready' ? s : prev
-        return s
-      })
-    }
+    // Never re-lock Continue: the tracker ignores non-terminal status once ready or already error.
+    const poll = (): Promise<void> =>
+      pollAsrStatus(
+        asrTracker,
+        () => window.toto.asrAssetsStatus(),
+        () => live
+      )
     const interval = setInterval(() => void poll(), PERMISSIONS_POLL_MS)
     const unsub = window.toto.onImportAssetsProgress?.((d) => {
-      apply({ ...d, ready: d.status === 'ready' })
+      if (live) asrTracker.push(d)
     })
     return () => {
       live = false
@@ -879,23 +880,14 @@ export function OnboardingExperience({
         void window.toto
           .asrAssetsEnsure()
           .then((s) => {
-            if (live) setAsrStatus(s)
+            if (live) asrTracker.ensure(s)
           })
           .catch((err) => {
             if (!live) return
-            setAsrStatus(asrEnsureFailureStatus(err))
+            asrTracker.ensure(asrEnsureFailureStatus(err))
           })
-        const asrStatus =
-          (await Promise.race([
-            window.toto.asrAssetsStatus().catch((err) => asrEnsureFailureStatus(err)),
-            new Promise<AsrAssetsStatus>((r) =>
-              setTimeout(() => r(asrStatusWhileStillDownloading()), ASR_SETUP_FAIL_OPEN_MS)
-            )
-          ])) || asrEnsureFailureStatus()
-        if (live) {
-          if (asrStatus.status === 'error' || !asrStatus.ready) setSetupAccessFailOpen(true)
-          setAsrStatus(asrStatus)
-        }
+        const asrStatus = await raceAsrSnapshot(asrTracker, window.toto.asrAssetsStatus(), () => live)
+        if (live && (asrStatus.status === 'error' || !asrStatus.ready)) setSetupAccessFailOpen(true)
         const asr = asrAssetsRowStatus(asrStatus, settingsRef.current?.asrEngine)
         const detail = speechPackManaged ? `${asr.detail} Managed by your organization.` : asr.detail
         set('asr', asr.state, detail, asr.progress)
@@ -953,9 +945,9 @@ export function OnboardingExperience({
     let live = true
     const poll = async (): Promise<void> => {
       const perms = await window.toto.getPermissions().catch(() => null)
-      const asrStatusNow = autoAsrSetup ? await window.toto.asrAssetsStatus().catch(() => null) : null
+      const asrSnapshot = autoAsrSetup ? await window.toto.asrAssetsStatus().catch(() => null) : null
       if (!live) return
-      if (asrStatusNow) setAsrStatus(asrStatusNow)
+      const asrStatusNow = asrSnapshot ? asrTracker.snapshot(asrSnapshot) : null
       const current = settingsRef.current
       const asr = asrStatusNow ? asrAssetsRowStatus(asrStatusNow, current?.asrEngine) : null
       // The screen row re-derives from this snapshot; a fresh grant mid-scene reads needs-relaunch (macOS).
@@ -984,7 +976,7 @@ export function OnboardingExperience({
     const unsub = autoAsrSetup
       ? window.toto.onImportAssetsProgress?.((d) => {
           if (!live) return
-          const asr = asrAssetsRowStatus({ ...d, ready: d.status === 'ready' }, settingsRef.current?.asrEngine)
+          const asr = asrAssetsRowStatus(asrTracker.rowPush(d), settingsRef.current?.asrEngine)
           setRows((rs) =>
             rs.map((r) =>
               r.key === 'asr' ? { ...r, state: asr.state, detail: asr.detail, progress: asr.progress } : r
@@ -1002,8 +994,7 @@ export function OnboardingExperience({
 
   const retryAsr = async (): Promise<void> => {
     if (!autoAsrSetup) return
-    const status = await window.toto.asrAssetsEnsure().catch((err) => asrEnsureFailureStatus(err))
-    setAsrStatus(status)
+    const status = await retryAsrEnsure(asrTracker, () => window.toto.asrAssetsEnsure())
     const asr = asrAssetsRowStatus(status, settingsRef.current?.asrEngine)
     setRows((rs) =>
       rs.map((r) => (r.key === 'asr' ? { ...r, state: asr.state, detail: asr.detail, progress: asr.progress } : r))
