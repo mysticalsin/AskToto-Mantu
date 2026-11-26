@@ -439,6 +439,49 @@ describe('ImportJobManager', () => {
       expect(manager.get('job-2')?.state).toBe('decoding')
       expect(decode).toHaveBeenCalledTimes(2)
     })
+
+    it('fails the import and frees the active marker when the transcribing checkpoint cannot be written (vad-v2)', async () => {
+      let nextId = 0
+      const onIdle = vi.fn()
+      const onChange = vi.fn()
+      const { manager, store, decode } = createManager({ onIdle, onChange, newId: () => `job-${++nextId}` })
+      const gate = flakyStore(store)
+      await manager.start({ ...source, name: 'first.m4a' })
+      await manager.acceptDecodedChunk('job-1', 0, 0, oneWindowPcm())
+
+      gate.reject = (job) => job.state === 'transcribing'
+      await expect(manager.finishDecoding('job-1')).resolves.toBeUndefined()
+
+      expect(manager.get('job-1')).toMatchObject({ state: 'failed', error: 'ENOSPC: no space left on device' })
+      expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ jobId: 'job-1', state: 'failed' }))
+      expect(onIdle).toHaveBeenCalledTimes(1)
+
+      await manager.start({ ...source, name: 'second.wav' })
+      expect(manager.get('job-2')?.state).toBe('decoding')
+      expect(decode).toHaveBeenCalledTimes(2)
+    })
+
+    it('fails the import when a per-window transcription checkpoint cannot be written (vad-v2)', async () => {
+      let nextId = 0
+      const onIdle = vi.fn()
+      const onChange = vi.fn()
+      const { manager, store, decode } = createManager({ onIdle, onChange, newId: () => `job-${++nextId}` })
+      const gate = flakyStore(store)
+      await manager.start({ ...source, name: 'first.m4a' })
+      await manager.acceptDecodedChunk('job-1', 0, 0, twoWindowPcm())
+
+      gate.reject = (job) => job.state === 'transcribing' && job.cursor === 1
+      await expect(manager.finishDecoding('job-1')).resolves.toBeUndefined()
+
+      expect(manager.get('job-1')).toMatchObject({ state: 'failed', cursor: 1 })
+      expect(manager.get('job-1')?.lines).toHaveLength(1)
+      expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ jobId: 'job-1', state: 'failed' }))
+      expect(onIdle).toHaveBeenCalledTimes(1)
+
+      await manager.start({ ...source, name: 'second.wav' })
+      expect(manager.get('job-2')?.state).toBe('decoding')
+      expect(decode).toHaveBeenCalledTimes(2)
+    })
   })
 
   it('drops decoder slab references as soon as the contiguous VAD input has been assembled', () => {
@@ -1592,6 +1635,66 @@ describe('ImportJobManager', () => {
       await finishing
 
       expect(deleteMeeting).toHaveBeenCalledWith('saved-import.md')
+      expect(enqueueIngest).not.toHaveBeenCalled()
+    })
+
+    it('deletes the saved meeting when cancelled while the meeting file is being written', async () => {
+      let resolveSave!: (file: string) => void
+      const saveMeeting = vi.fn(
+        (_meeting: unknown, beforeReplace?: () => void) =>
+          new Promise<string>((resolve) => {
+            beforeReplace?.()
+            resolveSave = resolve
+          })
+      )
+      const deleteMeeting = vi.fn(async () => {})
+      const { manager, store, enqueueIngest } = createManager({ saveMeeting, deleteMeeting })
+      await manager.start(source)
+      await manager.acceptDecodedChunk('job-1', 0, 0, oneWindowPcm())
+      const finishing = manager.finishDecoding('job-1')
+      for (let i = 0; i < 10 && !resolveSave; i++) await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(saveMeeting).toHaveBeenCalledTimes(1)
+
+      await manager.cancel('job-1')
+      resolveSave('saved-import.md')
+      await finishing
+
+      expect(deleteMeeting).toHaveBeenCalledWith('saved-import.md')
+      expect(manager.get('job-1')).toMatchObject({ state: 'cancelled' })
+      expect(manager.get('job-1')?.file).toBeUndefined()
+      expect(store.jobs.has('job-1')).toBe(false)
+      expect(enqueueIngest).not.toHaveBeenCalled()
+    })
+
+    it('deletes the saved meeting when cancelled while the saving checkpoint is being written', async () => {
+      const deleteMeeting = vi.fn(async () => {})
+      const { manager, store, enqueueIngest } = createManager({ deleteMeeting })
+      const realSave = store.save.bind(store)
+      let releaseSave: (() => void) | undefined
+      store.save = async (job) => {
+        if (job.state === 'saving')
+          await new Promise<void>((resolve) => {
+            releaseSave = resolve
+          })
+        await realSave(job)
+      }
+      await manager.start(source)
+      await manager.acceptDecodedChunk('job-1', 0, 0, oneWindowPcm())
+      const finishing = manager.finishDecoding('job-1')
+      for (let i = 0; i < 10 && !releaseSave; i++) await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(releaseSave).toBeDefined()
+
+      // cancel() queues its own checkpoint write behind the pending 'saving' write, so release that write
+      // before awaiting the cancel.
+      const cancelling = manager.cancel('job-1')
+      releaseSave!()
+      await cancelling
+      await finishing
+
+      expect(deleteMeeting).toHaveBeenCalledWith('saved-import.md')
+      expect(manager.get('job-1')).toMatchObject({ state: 'cancelled' })
+      expect(manager.get('job-1')?.file).toBeUndefined()
+      expect(store.jobs.has('job-1')).toBe(false)
       expect(enqueueIngest).not.toHaveBeenCalled()
     })
   })

@@ -123,18 +123,6 @@ export class ImportJobManager {
     return this.retention.heldJobIds
   }
 
-  private set heldJobIds(value: string[]) {
-    this.retention.heldJobIds = value
-  }
-
-  private get policyHeldJobIds(): string[] {
-    return this.retention.policyHeldJobIds
-  }
-
-  private set policyHeldJobIds(value: string[]) {
-    this.retention.policyHeldJobIds = value
-  }
-
   constructor(private readonly deps: ImportJobManagerDeps) {
     const n = deps.concurrency ?? MAX_CONCURRENT_DECODES
     this.maxConcurrent = Number.isFinite(n) && n > 0 ? Math.min(1, Math.floor(n)) : 1
@@ -281,16 +269,11 @@ export class ImportJobManager {
    *  silently reappearing after the next restart. */
   async remove(jobId: string): Promise<void> {
     const job = this.jobs.get(jobId)
-    if (!job && this.heldJobIds.includes(jobId)) {
-      await this.deps.store.remove(jobId)
-      this.heldJobIds = this.heldJobIds.filter((id) => id !== jobId)
-      this.policyHeldJobIds = this.policyHeldJobIds.filter((id) => id !== jobId)
-      return
-    }
-    if (!job) throw new Error('Import job not found.')
-    if (!terminal(job.state)) throw new Error('Only a finished, failed, or cancelled import can be dismissed.')
+    if (!job && !this.heldJobIds.includes(jobId)) throw new Error('Import job not found.')
+    if (job && !terminal(job.state)) throw new Error('Only a finished, failed, or cancelled import can be dismissed.')
     await this.deps.store.remove(jobId)
     this.jobs.delete(jobId)
+    this.retention.forget(jobId)
   }
 
   /** Sign-out boundary: stop any decoder/transcription work before the auth session is cleared. Cancels
@@ -494,6 +477,10 @@ export class ImportJobManager {
       let readyToFinalize = false
       try {
         readyToFinalize = await this.consumeVadPcm(job, attempt)
+      } catch (error) {
+        // A checkpoint write failure mid-transcription is a terminal failure like any other, not a job
+        // left 'transcribing' with no attempt for failDecoder to find.
+        if (!terminal(job.state)) await this.fail(job, message(error))
       } finally {
         // consumeVadPcm's stack (and its whole-recording PCM) has unwound before another decoder may
         // allocate. Cancellation/failure requests that arrived mid-ASR intentionally waited here.

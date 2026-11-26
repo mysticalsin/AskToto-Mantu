@@ -308,6 +308,32 @@ describe('ImportJobManager summary-only retention boundary', () => {
     expect(manager.get(job.jobId)).toBeUndefined()
   })
 
+  it('forgets a dismissed in-memory policy-held import so no saved-import card returns', async () => {
+    let canRetain = true
+    const store = new RetentionStore()
+    const { manager } = createManager(store, () => canRetain)
+    const job = await manager.start(source)
+    canRetain = false
+    await manager.acceptDecodedChunk(job.jobId, 0, 1, new Float32Array(1600))
+    expect(store.held.has(job.jobId)).toBe(true)
+    canRetain = true
+    await expect(manager.snapshot()).resolves.toMatchObject({
+      heldJobIds: [job.jobId],
+      policyHeldJobIds: [job.jobId]
+    })
+
+    await manager.remove(job.jobId)
+
+    expect(store.held.has(job.jobId)).toBe(false)
+    expect(store.jobs.has(job.jobId)).toBe(false)
+    await expect(manager.snapshot()).resolves.toMatchObject({
+      jobs: [],
+      heldJobIds: [],
+      policyHeldJobIds: []
+    })
+    await expect(manager.remove(job.jobId)).rejects.toThrow('Import job not found.')
+  })
+
   it('does not let a held recap continuation persist after policy is restored', async () => {
     let canRetain = true
     let resolveRecap!: (value: string | undefined) => void
