@@ -1,4 +1,10 @@
-import { COACH_EDGE_OFF, isCoachEdgeAction, type CoachEdgeAction, type CoachEdgeView } from '@shared/coach-edge'
+import {
+  COACH_EDGE_OFF,
+  coachActionNotice,
+  isCoachEdgeAction,
+  type CoachEdgeAction,
+  type CoachEdgeView
+} from '@shared/coach-edge'
 import type { LiveCoachApi } from './use-live-coach'
 import type { CoachBriefApi } from './use-coach-brief'
 
@@ -21,6 +27,7 @@ export function coachEdgeView(input: {
     consentNeeded: coach.consentNeeded,
     aiReady: coach.aiReady ?? null,
     harness: coach.harness === true,
+    actionNotice: coachActionNotice(coach.actionNotice),
     brief: { shown: brief.shown, loading: brief.loading, result: brief.result, intel: brief.intel }
   }
 }

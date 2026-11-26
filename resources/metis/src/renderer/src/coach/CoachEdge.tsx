@@ -3,6 +3,7 @@ import {
   COACH_FIRST_OPEN_MS,
   COACH_HOVER_GRACE_MS,
   coachRevealTrigger,
+  coachActionNotice,
   coachEdgeWantsOpen,
   initialCoachHover,
   isCoachEdgeLive,
@@ -63,7 +64,8 @@ export function CoachEdge(): JSX.Element | null {
         answerConsent: (accepted) => act(accepted ? 'consent-accept' : 'consent-refuse'),
         harness: view.harness,
         enabled: true,
-        aiReady: view.aiReady
+        aiReady: view.aiReady,
+        actionNotice: coachActionNotice(view.actionNotice)
       },
     [view]
   )
@@ -127,7 +129,6 @@ export function CoachEdgeSurface({
             brief={brief}
             listening={view.listening}
             stopping={view.stopping}
-            placement="right"
             minimized={false}
             contentProtection={view.contentProtection}
             onOpenPrivacySettings={() => act('hide-it')}

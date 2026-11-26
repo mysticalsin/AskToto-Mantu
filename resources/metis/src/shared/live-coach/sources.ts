@@ -24,7 +24,6 @@ export const SOURCE_QUERY_MAX_CHARS = 600
 export const SOURCE_TIPS_MAX = 3
 export const SOURCE_TITLE_MAX = 80
 export const SOURCE_WHY_MAX = 120
-const CUE_LINE_MAX = 90
 
 /** The push connections an action may aim at (the existing confirm-gated push path). */
 export const ACTION_CONNECTION_IDS = ['clickup', 'plane', 'bidstack'] as const

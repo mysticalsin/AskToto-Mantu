@@ -144,6 +144,92 @@ describe('bootstrapLiveCoach', () => {
       expect(intel.reset).toHaveBeenCalledTimes(2)
     })
 
+    it('prefetches company intel with the calendar end when a meeting is due', () => {
+      const prefetch = vi.fn(async () => null)
+      bootstrapLiveCoach({
+        intel: {
+          sources: vi.fn(() => []),
+          test: vi.fn(),
+          cues: vi.fn(() => null),
+          held: vi.fn(() => null),
+          prefetch,
+          reset: vi.fn(),
+          end: vi.fn()
+        } as never,
+        ipcMain: { handle: vi.fn() },
+        authorizeSender: (() => null) as unknown as AuthorizeSender,
+        requireAuth: () => true,
+        providerDeps: () => ({}) as never,
+        coachingAllowed: () => true,
+        coachingOff: () => false,
+        host: {
+          app: { getPath: () => 'synthetic-user-data', isPackaged: true },
+          ownerSession: { currentOwnerKey: () => null, currentTenantKey: () => null }
+        },
+        consent: { get: async () => 'unset', set: async () => false },
+        env: {}
+      })
+      const host = production.createProductionBrief.mock.calls.at(-1)?.[0] as {
+        onMeetingDue?: (meeting: {
+          meetingKey: string
+          title: string
+          startMs: number
+          endMs?: number
+          orgs: string[]
+          domains?: string[]
+          restricted: boolean
+        }) => void
+      }
+      host.onMeetingDue?.({
+        meetingKey: '1400',
+        title: 'Acme weekly',
+        startMs: 1400,
+        endMs: 1700,
+        orgs: ['acme'],
+        domains: ['acme.com'],
+        restricted: false
+      })
+      expect(prefetch).toHaveBeenCalledWith({
+        startMs: 1400,
+        endMs: 1700,
+        title: 'Acme weekly',
+        attendeeDomains: ['acme.com']
+      })
+      production.createProductionBrief.mockClear()
+    })
+
+    it('asks the production brief for the calendar end on the in-progress channel', async () => {
+      const info = vi.fn(async () => ({ inProgress: true, plannedEndMs: 1700 }))
+      production.createProductionBrief.mockImplementationOnce(() => ({
+        service: {
+          get: async () => ({ kind: 'unavailable' as const }),
+          refresh: async () => ({ kind: 'unavailable' as const }),
+          inProgress: async () => false,
+          inProgressInfo: info
+        },
+        stop: () => undefined
+      }))
+      const handlers = new Map<string, (event: unknown, raw?: unknown) => Promise<unknown>>()
+      bootstrapLiveCoach({
+        ipcMain: { handle: (channel: string, fn: never) => void handlers.set(channel, fn) },
+        authorizeSender: (() => null) as unknown as AuthorizeSender,
+        requireAuth: () => true,
+        providerDeps: () => ({}) as never,
+        coachingAllowed: () => true,
+        coachingOff: () => false,
+        host: {
+          app: { getPath: () => 'synthetic-user-data', isPackaged: true },
+          ownerSession: { currentOwnerKey: () => null, currentTenantKey: () => null }
+        },
+        consent: { get: async () => 'unset', set: async () => false },
+        env: {}
+      })
+      const reply = await handlers.get(LIVE_COACH_IPC.briefInProgress)?.({ sender: { id: 1 } }, { meetingKey: '1400' })
+      expect(reply).toEqual({ inProgress: true, plannedEndMs: 1700 })
+      expect(info).toHaveBeenCalledWith('1400')
+      production.createProductionBrief.mockClear()
+    })
+
     it('the end of a recording tells it which meeting ended', async () => {
       const { intel } = bootWithIntel()
       const { noteRecording } = await import('../features/live-coach/recording-session')

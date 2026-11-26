@@ -29,7 +29,8 @@ const coachOf = (v: CoachEdgeView): LiveCoachApi => ({
   consentNeeded: v.consentNeeded,
   answerConsent: vi.fn(),
   enabled: true,
-  aiReady: v.aiReady
+  aiReady: v.aiReady,
+  actionNotice: v.actionNotice ?? null
 })
 const briefOf = (v: CoachEdgeView): CoachBriefApi => ({ ...v.brief, open: vi.fn(), close: vi.fn(), refresh: vi.fn() })
 const draw = (v: CoachEdgeView, open: boolean): string =>

@@ -8,6 +8,8 @@ export interface Counterpart {
   meetingKey: string
   title: string
   startMs: number
+  /** Calendar end, so a live call can time the wrap-up without assuming thirty minutes. */
+  endMs?: number
   orgs: string[]
   /** Attendee address domains, when the calendar gave them. Read by company intel for the outside company only. */
   domains?: string[]
@@ -55,6 +57,7 @@ export function createCounterpartSource(deps: {
     meetingKey: meetingKeyOf(e.startMs),
     title: e.subject,
     startMs: e.startMs,
+    endMs: e.endMs,
     orgs: e.attendeeOrgs,
     ...(e.attendeeDomains ? { domains: e.attendeeDomains } : {}),
     restricted: isRestricted(e.sensitivity)
