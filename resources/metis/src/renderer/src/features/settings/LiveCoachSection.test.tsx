@@ -2,6 +2,9 @@ import { describe, expect, it, vi } from 'vitest'
 import type { PublicSettings } from '@shared/ipc'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import { elementsOf, textOf, type El } from '../../test-helpers/hook-runtime'
+
+const consentOpen = (tree: El): boolean =>
+  elementsOf(tree).some((e) => e.props['data-coach-consent'] !== undefined)
 import { ToggleRow } from '../../ui/Toggle'
 import { LiveCoachSection } from './LiveCoachSection'
 
@@ -55,6 +58,43 @@ describe('LiveCoachSection', () => {
     toggle?.props.onChange(true)
     expect(onAsk).toHaveBeenCalledOnce()
     expect(patch).not.toHaveBeenCalled()
+  })
+
+  it('cancels the open question without saving when the switch goes off', () => {
+    const { toggle, onAnswer, onAsk, patch } = setup({ liveCoach: false, asking: true })
+    toggle?.props.onChange(false)
+    expect(onAnswer).toHaveBeenCalledWith(false)
+    expect(onAsk).not.toHaveBeenCalled()
+    expect(patch).not.toHaveBeenCalled()
+  })
+
+  it('saves the coach off and cancels an ask when the switch goes off', () => {
+    const { toggle, onAnswer, patch } = setup({ liveCoach: true })
+    toggle?.props.onChange(false)
+    expect(patch).toHaveBeenCalledWith({ liveCoach: false })
+    expect(onAnswer).toHaveBeenCalledWith(false)
+  })
+
+  it('stays on the consent question when the switch is clicked again', () => {
+    const { toggle, onAsk, onAnswer, patch, tree } = setup({ liveCoach: false, asking: true })
+    toggle?.props.onChange(true)
+    expect(onAsk).not.toHaveBeenCalled()
+    expect(onAnswer).not.toHaveBeenCalled()
+    expect(patch).not.toHaveBeenCalled()
+    expect(consentOpen(tree)).toBe(true)
+  })
+
+  it('hides the consent question when the organisation turns coaching off', () => {
+    const { tree, toggle } = setup({ liveCoach: false, asking: true, orgCoachingOff: true })
+    expect(consentOpen(tree)).toBe(false)
+    expect(elementsOf(tree).filter((e) => e.type === 'button')).toHaveLength(0)
+    expect(toggle?.props.disabled).toBe(true)
+  })
+
+  it('hides the consent question when live coach is managed', () => {
+    const { tree, toggle } = setup({ liveCoach: false, asking: true, managedKeys: ['liveCoach'] })
+    expect(consentOpen(tree)).toBe(false)
+    expect(toggle?.props.disabled).toBe(true)
   })
 
   it('keeps the switch OFF while the consent question is open, and on Accept only', () => {
