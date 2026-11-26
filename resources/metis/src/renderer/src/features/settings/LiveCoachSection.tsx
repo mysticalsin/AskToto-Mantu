@@ -1,3 +1,4 @@
+import type { ComponentProps } from 'react'
 import { Radio } from 'lucide-react'
 import type { PublicSettings } from '@shared/ipc'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
@@ -6,9 +7,13 @@ import { ManagedChip } from '../../ui/ManagedChip'
 import { Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
 
-/** One class string for both buttons: Accept and Refuse are the same size and style, and neither is the primary one. */
-const GATE_BUTTON =
-  'no-drag cl-focus inline-flex min-w-24 items-center justify-center rounded-full border border-[color:var(--cl-border)] px-4 py-1.5 text-[13px] font-medium text-[color:var(--cl-foreground)] hover:bg-[color:var(--cl-muted)]'
+const ACCEPT_BUTTON =
+  'no-drag cl-focus inline-flex min-w-24 shrink-0 items-center justify-center rounded-full ' +
+  'bg-[var(--cl-primary)] px-4 py-1.5 text-[13px] font-medium text-white hover:opacity-90'
+const REFUSE_BUTTON =
+  'no-drag cl-focus inline-flex min-w-24 shrink-0 items-center justify-center rounded-full border ' +
+  'border-[color:var(--cl-border)] px-4 py-1.5 text-[13px] font-medium text-[color:var(--cl-foreground)] ' +
+  'hover:bg-[color:var(--cl-muted)]'
 
 export function LiveCoachSection({
   settings,
@@ -28,12 +33,20 @@ export function LiveCoachSection({
 }): JSX.Element {
   const copy = LIVE_COACH_COPY.settings
   const gate = LIVE_COACH_COPY.consent
+  const desc = settings.liveCoach ? copy.descriptionOn : copy.description
+  // Section on this base still shows desc. notice keeps the consent sentence when unmarked text is hidden.
+  const section = {
+    title: copy.title,
+    desc,
+    icon: Radio,
+    notice: 'consent' as const
+  }
   const intensityLocked =
     orgCoachingOff || !settings.liveCoach || asking || settings.managedKeys.includes('liveCoachIntensity')
   const showConsent =
     asking && !settings.liveCoach && !orgCoachingOff && !settings.managedKeys.includes('liveCoach')
   return (
-    <Section title={copy.title} desc={settings.liveCoach ? copy.descriptionOn : copy.description} icon={Radio}>
+    <Section {...(section as unknown as ComponentProps<typeof Section>)}>
       {orgCoachingOff && (
         <p className="px-1 pb-2 text-[12px] text-[color:var(--cl-muted-foreground)]">{LIVE_COACH_COPY.orgOff}</p>
       )}
@@ -57,10 +70,10 @@ export function LiveCoachSection({
         <div role="group" aria-label={copy.title} data-coach-consent className="flex flex-col gap-2 px-1 py-2">
           <p className="m-0 text-[13px] text-[color:var(--cl-foreground)]">{gate.settingsText}</p>
           <div className="flex gap-2">
-            <button type="button" onClick={() => onAnswer?.(true)} className={GATE_BUTTON}>
+            <button type="button" onClick={() => onAnswer?.(true)} className={ACCEPT_BUTTON}>
               {gate.accept}
             </button>
-            <button type="button" onClick={() => onAnswer?.(false)} className={GATE_BUTTON}>
+            <button type="button" onClick={() => onAnswer?.(false)} className={REFUSE_BUTTON}>
               {gate.refuse}
             </button>
           </div>

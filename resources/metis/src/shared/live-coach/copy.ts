@@ -115,7 +115,7 @@ export const LIVE_COACH_COPY = {
     user: 'Cues paused.',
     resume: 'Resume'
   },
-  /** Placeholder wording until the owner approves the legal text. The two buttons are deliberately equal. */
+  /** Placeholder wording until the owner approves the legal text. */
   consent: {
     text: 'Use the live coach for this meeting?',
     settingsText: 'Turn on the live coach? It listens to your calls and shows short private cues.',
@@ -142,9 +142,11 @@ export const LIVE_COACH_COPY = {
   settings: {
     title: 'Live coach',
     description:
-      'Off until you turn it on, and every call still asks first. Short private cues while you record a call, one at a time. Short parts of the transcript go to your company AI to check things off. Nothing is shown to other people on the call.',
+      'Off until you turn it on, every call still asks first, short parts of the transcript go to your ' +
+      'company AI to check things off, and nothing is shown to other people on the call.',
     descriptionOn:
-      'On. Every call still asks first. Short private cues while you record a call, one at a time. Short parts of the transcript go to your company AI to check things off. Nothing is shown to other people on the call.',
+      'On, every call still asks first, short parts of the transcript go to your company AI to check ' +
+      'things off, and nothing is shown to other people on the call.',
     toggle: 'Live coach',
     intensityLabel: 'How often',
     calm: 'Gentle: a tip every 15 to 60 seconds',
