@@ -14,6 +14,7 @@ import type {
   Account,
   Person,
   FieldState,
+  FieldValue,
   MeetingFeedRow,
   IngestError,
   StatusCounts,
@@ -46,15 +47,27 @@ import type { BrainCallMetrics, BrainOpportunity } from './opportunity/types.ts'
 type Conf = 'EXTRACTED' | 'INFERRED' | 'AMBIGUOUS'
 interface BrainSignal { kind: 'positive' | 'objection' | 'neutral'; statement: string; quote: string; confidence: Conf; meeting: string }
 interface BrainCommitment { text: string; by: string; status: string; due_hint?: string; quote?: string; confidence?: Conf; meeting?: string; date?: string }
-// MI-2.5 Fix C: only the `.state` of a ProvenantField sidecar is needed client-side (to decide whether
-// the dashboard's Accept affordance shows) — the value/quote/source_file/superseded history stay
-// server-side, read fresh by the brain:field-decision handler itself when a decision comes in.
-interface BrainProvenance { state?: string }
+// MI-2.5 Fix C: the dashboard needs a ProvenantField sidecar's `.state` (does the Accept affordance show), and for a
+// pending one its raw `.value` (the value under review, sent back with a dismissal so the host can refuse a stale one)
+// and the host's derived `.suppressed` marker (a dismissed suggestion is neither pending nor shown). The quote,
+// source_file, superseded history and the dismissed fingerprints stay server-side.
+interface BrainProvenance { state?: string; value?: unknown; suppressed?: boolean }
 // MI-4: amount/close_date have NO plain sibling field the way stage/velocity do — the provenant
 // sidecar IS the only place the value lives (DealEntitySchema — brain.ts:436-437), so these mirrors
 // need the full { value, quote, state } shape, not just BrainProvenance's bare .state.
-interface BrainAmountField { value: { value: number; currency: string }; quote?: string; state?: string }
-interface BrainCloseDateField { value: string; quote?: string; state?: string }
+interface BrainAmountField {
+  value: { value: number; currency: string }
+  quote?: string
+  state?: string
+  suppressed?: boolean
+}
+interface BrainCloseDateField { value: string; quote?: string; state?: string; suppressed?: boolean }
+
+/** Mirrors isDismissedSuggestion (src/shared/provenance-dismiss.ts): this bundle does not import @shared. An
+ *  `extracted` value the host marked suppressed is neither a pending suggestion nor shown. */
+export function isDismissedSuggestion(f: { state?: string; suppressed?: boolean } | undefined): boolean {
+  return !!f && (f.state ?? 'extracted') === 'extracted' && f.suppressed === true
+}
 /** Mirrors DealDecision (src/shared/brain-decision.ts), the `.brain/deal-decisions.json` record. */
 interface BrainDecision {
   result: DecisionResult
@@ -131,7 +144,7 @@ const RENDERABLE_STATES = new Set(['verified', 'pinned', 'edited'])
 /** Split one amount provenance sidecar into the (confirmed, pending) pair Deal.amount/amount_pending
  *  carry — at most one is ever non-null. Absent sidecar (no amount ever extracted) → both null. */
 function amountFrom(f: BrainAmountField | undefined): { amount: DealAmount | null; pending: DealAmount | null } {
-  if (!f) return { amount: null, pending: null }
+  if (!f || isDismissedSuggestion(f)) return { amount: null, pending: null }
   const value: DealAmount = { value: f.value.value, currency: f.value.currency, quote: f.quote ?? '' }
   return RENDERABLE_STATES.has(f.state ?? '') ? { amount: value, pending: null } : { amount: null, pending: value }
 }
@@ -140,19 +153,39 @@ function amountFrom(f: BrainAmountField | undefined): { amount: DealAmount | nul
 function closeDateFrom(
   f: BrainCloseDateField | undefined
 ): { close_date: string | null; pending: { value: string; quote: string } | null } {
-  if (!f) return { close_date: null, pending: null }
+  if (!f || isDismissedSuggestion(f)) return { close_date: null, pending: null }
   const value = { value: f.value, quote: f.quote ?? '' }
   return RENDERABLE_STATES.has(f.state ?? '') ? { close_date: f.value, pending: null } : { close_date: null, pending: value }
 }
+
+type FieldEntry = [string, BrainProvenance | undefined]
+const dealFields = (d: BrainDeal): FieldEntry[] => [
+  ['stage', d.stage_provenance],
+  ['win_likelihood_band', d.win_likelihood_band_provenance],
+  ['velocity', d.velocity_provenance],
+  ['amount', d.amount],
+  ['close_date', d.close_date]
+]
+const personFields = (p: BrainPerson): FieldEntry[] => [
+  ['role', p.role_provenance],
+  ['org', p.org_provenance]
+]
 
 function fieldState(entries: Array<[string, BrainProvenance | undefined]>): FieldState | undefined {
   type State = 'extracted' | 'verified' | 'edited' | 'pinned'
   const known: readonly State[] = ['extracted', 'verified', 'edited', 'pinned']
   const out: FieldState = {}
   for (const [field, p] of entries) {
+    if (isDismissedSuggestion(p)) continue
     const match = known.find((k) => k === p?.state)
     if (match) out[field] = match
   }
+  return Object.keys(out).length ? out : undefined
+}
+/** The raw value of each field that is a pending suggestion, keyed like field_state (sent back with a dismissal). */
+function fieldValue(entries: Array<[string, BrainProvenance | undefined]>): FieldValue | undefined {
+  const out: FieldValue = {}
+  for (const [field, p] of entries) if (p?.state === 'extracted' && !isDismissedSuggestion(p)) out[field] = p.value
   return Object.keys(out).length ? out : undefined
 }
 export interface BrainRead {
@@ -186,6 +219,7 @@ declare global {
         entityId: string
         field: string
         decision: 'accept' | 'dismiss'
+        expectedValue?: unknown
       }) => Promise<{ ok: boolean; error?: string }>
     }
   }
@@ -324,13 +358,8 @@ function toDeal(
     meetings: d.meetings,
     meetingDays,
     ...(record ? { decision: toDecision(record, meetingDays) } : {}),
-    field_state: fieldState([
-      ['stage', d.stage_provenance],
-      ['win_likelihood_band', d.win_likelihood_band_provenance],
-      ['velocity', d.velocity_provenance],
-      ['amount', d.amount],
-      ['close_date', d.close_date]
-    ])
+    field_state: fieldState(dealFields(d)),
+    field_value: fieldValue(dealFields(d))
   }
 }
 
@@ -672,7 +701,8 @@ export function brainToDashboard(b: BrainRead): DashboardData {
     win_reasons: a.win_reasons ?? [],
     loss_reasons: a.loss_reasons ?? [],
     meetings: a.meetings ?? [],
-    field_state: fieldState([['sector', a.sector_provenance]])
+    field_state: fieldState([['sector', a.sector_provenance]]),
+    field_value: fieldValue([['sector', a.sector_provenance]])
   }))
 
   const peopleOut: Person[] = b.people.map((p) => ({
@@ -683,10 +713,8 @@ export function brainToDashboard(b: BrainRead): DashboardData {
     stance_trail: p.stance_trail ?? [],
     commitments: (p.commitments ?? []).filter((c) => c.status !== 'rejected').map(toCommitment),
     meetings: p.meetings ?? [],
-    field_state: fieldState([
-      ['role', p.role_provenance],
-      ['org', p.org_provenance]
-    ])
+    field_state: fieldState(personFields(p)),
+    field_value: fieldValue(personFields(p))
   }))
 
   // Newest first — a feed reads top-down by recency, same convention as an inbox.

@@ -700,3 +700,33 @@ describe('brainToDashboard: deal decisions', () => {
     expect(withDecisions({}, { decisionsUnavailable: true }).decisionsUnavailable).toBe(true)
   })
 })
+
+describe('dismissed suggestions never reach the dashboard (FRI-02)', () => {
+  const FP = 'fp1:0123456789abcdef01234567'
+  const suppressed = (value: unknown) => ({ state: 'extracted', value, suppressed: true, dismissed: [FP] })
+  const dismissedFixture = (): BrainRead => {
+    const base = structuredClone(FIXTURE)
+    const deal = base.deals.find((d) => d.name === 'Acme Platform Deal')!
+    deal.win_likelihood_band_provenance = suppressed('good')
+    ;(deal as unknown as Record<string, unknown>).amount = suppressed({ value: 5, currency: 'EUR' })
+    ;(deal as unknown as Record<string, unknown>).close_date = suppressed('2026-12-31')
+    return base
+  }
+
+  it('leaves a suppressed value out of field_state, the pending amount and the pending date', () => {
+    const d = brainToDashboard(dismissedFixture()).deals.find((x) => x.display_name === 'Acme Platform Deal')!
+    expect(d.field_state).toEqual({ stage: 'pinned' })
+    expect(d.amount).toBeNull()
+    expect(d.amount_pending).toBeNull()
+    expect(d.close_date).toBeNull()
+    expect(d.close_date_pending).toBeNull()
+  })
+
+  it('a fingerprint list without the host marker is not enough to hide a value', () => {
+    const base = dismissedFixture()
+    const deal = base.deals.find((x) => x.name === 'Acme Platform Deal')!
+    deal.win_likelihood_band_provenance = { state: 'extracted', value: 'good', dismissed: [FP] }
+    const d = brainToDashboard(base).deals.find((x) => x.display_name === 'Acme Platform Deal')!
+    expect(d.field_state).toMatchObject({ win_likelihood_band: 'extracted' })
+  })
+})

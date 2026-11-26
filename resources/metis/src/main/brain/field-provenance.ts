@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { Settings } from '@shared/ipc'
 import type { EntityKind, ProvenantField } from '@shared/brain'
+import { isDismissedSuggestion } from '@shared/provenance-dismiss'
 import { readAccount, readDeal, readPerson, slugify } from './store'
 
 export const VALUE_CHANGED_ERROR = 'This value changed. Review it again.'
@@ -10,11 +11,10 @@ export const VALUE_CHANGED_ERROR = 'This value changed. Review it again.'
  *  set field-for-field, so a field this doesn't recognize is one updateEntityField wouldn't accept
  *  either. Returns undefined for an unknown entity/field, never throws.
  *
- *  Used by the dashboard's accept-suggestion action (main/index.ts's brain:field-decision handler) to
- *  confirm a field is genuinely `state: 'extracted'` before calling updateEntityField with the field's
- *  OWN unchanged value — the only correction-engine mutation this task found a legal expression for
- *  (see updateEntityField's doc comment: it always pins to `state: 'pinned'`, never `'verified'`, and
- *  there is no field_update variant that clears/reverts a value, so "dismiss" has no expression here). */
+ *  Used by the dashboard's accept and dismiss actions (brain-ipc.ts's brain:field-decision handler) to
+ *  confirm a field is genuinely `state: 'extracted'`. Accept calls updateEntityField with the field's OWN
+ *  unchanged value (it always pins to `state: 'pinned'`, never `'verified'`); dismiss goes through
+ *  dismissEntityField (field-dismiss.ts), which remembers the value as dismissed instead of clearing it. */
 export function readFieldProvenance(
   s: Settings,
   payload: { kind: EntityKind; id: string; field: string }
@@ -51,5 +51,10 @@ export function acceptIsStale(
   expectedValue: unknown
 ): boolean {
   const current = readFieldProvenance(s, payload)
-  return !current || current.state !== 'extracted' || !isDeepStrictEqual(current.value, expectedValue)
+  return (
+    !current ||
+    current.state !== 'extracted' ||
+    isDismissedSuggestion(current) ||
+    !isDeepStrictEqual(current.value, expectedValue)
+  )
 }

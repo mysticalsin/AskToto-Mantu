@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { DISMISSED_VALUES_MAX, DISMISS_FINGERPRINT_RE } from './provenance-dismiss'
 import type { RecallStatus } from './contracts/memory-partition'
 import { CallTypeSchema, RetentionSkipReasonSchema } from './call-type'
 import { BRAIN_RETENTION_RULES } from './brain-retention-prompt'
@@ -359,11 +360,21 @@ export function provenantFieldSchema<V extends z.ZodTypeAny>(valueSchema: V) {
           value: valueSchema,
           date: z.string(),
           source_file: z.string(),
-          confidence: ConfidenceSchema.optional()
+          confidence: ConfidenceSchema.optional(),
+          // Derived by the host: this superseded value is one the reviewer dismissed (never a suggestion).
+          dismissed: z.literal(true).optional()
         })
       )
       .max(10)
-      .default([])
+      .default([]),
+    // Feature 001 (dismiss a field suggestion): salted fingerprints of the values a reviewer dismissed for THIS
+    // field, never the values (see provenance-dismiss.ts). Entries are unknown on read because a file written before
+    // the fingerprints held the raw value; the host migrates those. Optional with no default so older files stay
+    // byte-identical, and an older app version just strips the key.
+    dismissed: z.array(z.unknown()).max(DISMISSED_VALUES_MAX).optional(),
+    // Derived by the host: the current `extracted` value is one of the dismissed ones, so it is neither pending
+    // nor shown.
+    suppressed: z.literal(true).optional()
   })
 }
 /** Hand-written mirror of `z.infer<ReturnType<typeof provenantFieldSchema<...>>>` — kept as a plain
@@ -376,7 +387,11 @@ export interface ProvenantField<T> {
   quote?: string
   confidence: Confidence
   state: ProvenanceState
-  superseded: Array<{ value: T; date: string; source_file: string; confidence?: Confidence }>
+  superseded: Array<{ value: T; date: string; source_file: string; confidence?: Confidence; dismissed?: true }>
+  /** Fingerprints of the values a reviewer dismissed for this field (feature 001); see provenantFieldSchema. */
+  dismissed?: unknown[]
+  /** Derived: the current extracted value is dismissed. */
+  suppressed?: true
 }
 
 /**
@@ -401,6 +416,22 @@ const CorrectionFieldUpdatePayloadSchema = z.object({
   // zod 4 no longer infers a missing `z.unknown()` key as optional; the payload type keeps `value` optional.
   value: z.unknown().optional()
 })
+// Feature 001: the reviewer dismissed a value as the suggestion for this field. Only its salted fingerprint is kept
+// so replay can re-apply the dismissal; a raw `value` appears on entries written before fingerprints, and replay
+// migrates it. Neither reaches audit or logs.
+const CorrectionFieldDismissPayloadSchema = z
+  .object({
+    kind: EntityKindSchema,
+    id: z.string(),
+    field: z.string(),
+    /** The salted fingerprint of the dismissed value. */
+    fp: z.string().optional(),
+    /** Entries written before fingerprints carry the raw value; replay validates it per field and migrates it. */
+    value: z.unknown().optional()
+  })
+  .refine((p) => (p.fp === undefined ? p.value !== undefined : DISMISS_FINGERPRINT_RE.test(p.fp)), {
+    message: 'field_dismiss needs a fingerprint or a legacy value'
+  })
 const CorrectionCommitmentRejectPayloadSchema = z.object({
   personSlug: z.string(),
   dealSlug: z.string().optional(),
@@ -437,6 +468,13 @@ export const CorrectionEntrySchema = z.discriminatedUnion('kind', [
     kind: z.literal('field_update'),
     payload: CorrectionFieldUpdatePayloadSchema,
     snapshot: z.object({ oldField: z.unknown() }).optional()
+  }),
+  z.object({
+    seq: z.number().int().nonnegative(),
+    at: z.string(),
+    kind: z.literal('field_dismiss'),
+    payload: CorrectionFieldDismissPayloadSchema,
+    snapshot: z.undefined().optional()
   }),
   z.object({
     seq: z.number().int().nonnegative(),

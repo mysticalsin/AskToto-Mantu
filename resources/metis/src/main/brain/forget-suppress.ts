@@ -11,10 +11,12 @@
  * `.brain/`).
  */
 import { randomBytes } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Settings } from '@shared/ipc'
 import type { MeetingExtraction } from '@shared/brain'
 import { formHash, makeHashMatcher, scrubExtractionOf } from './forget-scrub'
-import { FORGOTTEN_FILE } from './brain-root'
+import { brainDir, FORGOTTEN_FILE } from './brain-root'
 import { readJson, writeJson } from './store'
 
 const REL = FORGOTTEN_FILE
@@ -35,8 +37,18 @@ function read(s: Settings): SuppressFile | null {
   })
 }
 
-/** Add the forms of an erased person. Returns how many new entries the list gained. */
+/** The suppression list exists but cannot be read, so it must not be replaced. */
+export class SuppressionListUnreadableError extends Error {
+  constructor() {
+    super('The erasure suppression list cannot be read.')
+    this.name = 'SuppressionListUnreadableError'
+  }
+}
+
+/** Add the forms of an erased person. Returns how many new entries the list gained. A list that exists but cannot be
+ *  read is never replaced (that would forget every earlier erasure): this throws and writes nothing. */
 export async function addSuppressedForms(s: Settings, forms: readonly string[]): Promise<number> {
+  if (suppressionListUnreadable(s)) throw new SuppressionListUnreadableError()
   const file = read(s) ?? { v: 1 as const, salt: randomBytes(16).toString('hex'), hashes: [] }
   const have = new Set(file.hashes)
   let added = 0
@@ -50,6 +62,27 @@ export async function addSuppressedForms(s: Settings, forms: readonly string[]):
   }
   if (added > 0 || !read(s)) await writeJson(s, REL, { ...file, hashes: [...have].slice(-MAX_HASHES) })
   return added
+}
+
+/** The list's salt, or null while none exists yet. The dismissed-field fingerprints reuse it (FRI-02). */
+export function suppressionSalt(s: Settings): string | null {
+  return read(s)?.salt ?? null
+}
+
+/** The list exists on disk but cannot be read (undecryptable, a cloud placeholder, a torn write). */
+export function suppressionListUnreadable(s: Settings): boolean {
+  return read(s) === null && existsSync(join(brainDir(s), REL))
+}
+
+/** The list's salt, creating the (still empty) list first only when no erasure and no dismissal made one yet. A list
+ *  that exists but cannot be read is never replaced: that would drop every erased person's hashes. */
+export async function ensureSuppressionSalt(s: Settings): Promise<string> {
+  const file = read(s)
+  if (file) return file.salt
+  if (suppressionListUnreadable(s)) throw new SuppressionListUnreadableError()
+  const salt = randomBytes(16).toString('hex')
+  await writeJson(s, REL, { v: 1 as const, salt, hashes: [] })
+  return salt
 }
 
 /** True when `form` belongs to an erased person. */
