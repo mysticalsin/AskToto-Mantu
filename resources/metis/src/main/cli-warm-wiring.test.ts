@@ -7,10 +7,19 @@ const h = vi.hoisted(() => ({
   parked: [] as Array<{ provider: string }>,
   access: { status: 'ok', partitionId: 'p1', relRoot: '.brain', legacy: false } as Record<string, unknown>,
   partitionListener: null as null | (() => void),
-  authListener: null as null | (() => void)
+  authListener: null as null | (() => void),
+  quitListener: null as null | (() => void)
 }))
 
-vi.mock('electron', () => ({ app: { getPath: () => '/tmp', once: vi.fn() }, shell: { openPath: vi.fn() } }))
+vi.mock('electron', () => ({
+  app: {
+    getPath: () => '/tmp',
+    once: (event: string, listener: () => void) => {
+      if (event === 'will-quit') h.quitListener = listener
+    }
+  },
+  shell: { openPath: vi.fn() }
+}))
 vi.mock('./store', () => ({ getSettings: () => ({ cliConnected: { 'claude-cli': h.connected } }) }))
 vi.mock('./auth', () => ({
   requireAuth: () => h.auth,
@@ -71,6 +80,8 @@ describe('warm claude-cli gate', () => {
     expect(prewarm).toHaveBeenCalledWith('haiku')
     h.authListener?.()
     h.partitionListener?.()
-    expect(stop).toHaveBeenCalledTimes(2)
+    h.quitListener?.()
+    expect(stop).toHaveBeenCalledTimes(3)
+    expect(h.quitListener).toEqual(expect.any(Function))
   })
 })
