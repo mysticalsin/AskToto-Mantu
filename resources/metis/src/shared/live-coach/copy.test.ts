@@ -113,9 +113,10 @@ describe('live coach copy', () => {
   it('tells the truth in Settings: transcript excerpts are sent to the AI, nobody on the call sees anything', () => {
     const text = LIVE_COACH_COPY.settings.description
     expect(text).not.toContain('Nothing is sent to anyone')
-    expect(text).toContain('Short parts of the transcript go to your company AI to check things off.')
+    expect(text.toLowerCase()).toContain('short parts of the transcript go to your company ai to check things off')
     expect(JSON.stringify(LIVE_COACH_COPY.settings)).not.toContain('tick the checklist')
-    expect(text).toContain('Nothing is shown to other people on the call.')
+    expect(text.toLowerCase()).toContain('nothing is shown to other people on the call')
+    expect(text.split(/[.!?]+/).filter((part) => part.trim()).length).toBe(1)
   })
 
   it('gives every scorecard tip as one short sentence', () => {
