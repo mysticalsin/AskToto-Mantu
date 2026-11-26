@@ -362,3 +362,15 @@
     justify-content: flex-start;
   }
 }
+
+/* KineticGrid is the bed. It stays under the scene and never takes a click. */
+.onboard-root > .onboard-kinetic-grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+.onboard-scene-layer {
+  position: relative;
+  z-index: 2;
+}
