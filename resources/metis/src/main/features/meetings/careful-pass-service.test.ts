@@ -26,6 +26,14 @@ interface Harness {
   state: { live: boolean; power: PowerSnapshot; decodes: number; enabled: boolean }
 }
 
+/** One channel, three voiced windows. The other channel is empty so a single failure is one of three. */
+function themOnly(h: Harness): void {
+  h.deps.spool.read = vi.fn(async function* (_startedAt: number, channel: 'you' | 'them') {
+    if (channel === 'you') return
+    yield { startMs: START, pcm: bursts() }
+  })
+}
+
 function harness(over: Partial<CarefulPassServiceDeps> = {}, lines?: TranscriptLine[]): Harness {
   const purged: string[] = []
   const written: TranscriptLine[][] = []
@@ -317,5 +325,347 @@ describe('careful pass service', () => {
     expect(h.state.decodes).toBe(0)
     expect(h.written).toEqual([])
     expect(h.purged).toContain('setting-off')
+  })
+
+  it('keeps the spool after one failing window of three and reports that failure', async () => {
+    const h = harness()
+    themOnly(h)
+    const events: Array<{ phase: string; failedWindows?: number; windows?: number }> = []
+    const afterFirst: Array<{
+      purged: string[]
+      state?: string
+      event?: { phase: string; failedWindows?: number; windows?: number }
+    }> = []
+    const service = createCarefulPassService({
+      ...h.deps,
+      transcribe: async () => {
+        h.state.decodes += 1
+        if (h.state.decodes === 2) throw new Error('decode failed')
+        return `improved ${h.state.decodes}`
+      },
+      onEvent: (event) => events.push(event),
+      sleep: async () => {
+        if (afterFirst.length === 0) {
+          afterFirst.push({ purged: [...h.purged], state: service.status('m.md').state, event: events[0] })
+        }
+        service.cancel('m.md')
+      }
+    })
+    await service.schedule(START, 'm.md')
+    await service.idle()
+    expect(afterFirst).toHaveLength(1)
+    const first = afterFirst[0]
+    if (!first) throw new Error('first pass did not record')
+    expect(first.purged).toEqual([])
+    expect(first.state).toBe('waiting')
+    expect(first.event).toMatchObject({ phase: 'completed', failedWindows: 1, windows: 2 })
+    expect(h.written).toHaveLength(1)
+    expect(h.purged).toEqual([])
+    expect(service.status('m.md')).toEqual({ state: 'none' })
+    expect(JSON.stringify(events)).not.toContain('improved')
+  })
+
+  it('purges the spool once a retry decodes every window', async () => {
+    const h = harness()
+    themOnly(h)
+    const events: Array<{ phase: string; failedWindows?: number }> = []
+    const service = createCarefulPassService({
+      ...h.deps,
+      transcribe: async () => {
+        h.state.decodes += 1
+        if (h.state.decodes === 2) throw new Error('decode failed')
+        return `improved ${h.state.decodes}`
+      },
+      onEvent: (event) => events.push(event)
+    })
+    await service.schedule(START, 'm.md')
+    await service.idle()
+    expect(events.map((event) => event.failedWindows)).toEqual([1, 0])
+    expect(events.every((event) => event.phase === 'completed')).toBe(true)
+    expect(h.purged).toEqual(['pass-complete'])
+    expect(h.written).toHaveLength(2)
+    expect(h.deps.spool.read).toHaveBeenCalledTimes(4)
+    expect(service.status('m.md')).toMatchObject({ state: 'done', percent: 100, revision: 1 })
+  })
+
+  it('purges a persistent partial failure only after the maximum attempts', async () => {
+    const h = harness()
+    themOnly(h)
+    const events: Array<{ phase: string; failedWindows?: number }> = []
+    const purgedBeforeRetry: number[] = []
+    const service = createCarefulPassService({
+      ...h.deps,
+      transcribe: async () => {
+        h.state.decodes += 1
+        if (h.state.decodes % 3 === 2) throw new Error('decode failed')
+        return `improved ${h.state.decodes}`
+      },
+      onEvent: (event) => events.push(event),
+      sleep: async () => {
+        purgedBeforeRetry.push(h.purged.length)
+      }
+    })
+    await service.schedule(START, 'm.md')
+    await service.idle()
+    expect(purgedBeforeRetry).toEqual([0, 0])
+    expect(h.purged).toEqual(['pass-complete'])
+    expect(h.written).toHaveLength(3)
+    expect(events.filter((event) => event.phase === 'completed')).toHaveLength(3)
+    expect(events.every((event) => event.phase !== 'completed' || event.failedWindows === 1)).toBe(true)
+    expect(events.at(-1)).toEqual({ phase: 'gave-up', failedWindows: 1 })
+    expect(service.status('m.md').state).toBe('none')
+    expect(JSON.stringify(events)).not.toContain('improved')
+  })
+
+  it('reports zero failed windows and purges when every window decodes', async () => {
+    const h = harness()
+    const events: Array<{ phase: string; failedWindows?: number; windows?: number }> = []
+    const service = createCarefulPassService({
+      ...h.deps,
+      onEvent: (event) => events.push(event)
+    })
+    await service.schedule(START, 'm.md')
+    await service.idle()
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({ phase: 'completed', failedWindows: 0, windows: 6 })
+    expect(h.purged).toEqual(['pass-complete'])
+    expect(service.status('m.md')).toMatchObject({ state: 'done', revision: 1 })
+  })
+
+  it('keeps the spool when one channel fails and the other decodes', async () => {
+    const h = harness()
+    const events: Array<{ phase: string; failedWindows?: number; windows?: number }> = []
+    let afterFirst: { purged: string[]; failed?: number } | null = null
+    const service = createCarefulPassService({
+      ...h.deps,
+      transcribe: async () => {
+        h.state.decodes += 1
+        if (h.state.decodes <= 3) throw new Error('decode failed')
+        return `improved ${h.state.decodes}`
+      },
+      onEvent: (event) => events.push(event),
+      sleep: async () => {
+        if (!afterFirst) afterFirst = { purged: [...h.purged], failed: events[0]?.failedWindows }
+        service.cancel('m.md')
+      }
+    })
+    await service.schedule(START, 'm.md')
+    await service.idle()
+    expect(afterFirst).toEqual({ purged: [], failed: 3 })
+    expect(events[0]).toMatchObject({ phase: 'completed', windows: 3, failedWindows: 3 })
+    expect(h.written).toHaveLength(1)
+    expect(h.purged).toEqual([])
+    expect(JSON.stringify(events)).not.toContain('improved')
+  })
+
+  it('deletes the audio for consent when the setting turns off while a partial pass waits to retry', async () => {
+    const h = harness()
+    themOnly(h)
+    const events: Array<{ phase: string; failedWindows?: number }> = []
+    const service = createCarefulPassService({
+      ...h.deps,
+      transcribe: async () => {
+        h.state.decodes += 1
+        if (h.state.decodes === 2) throw new Error('decode failed')
+        return `improved ${h.state.decodes}`
+      },
+      onEvent: (event) => events.push(event),
+      sleep: async () => {
+        h.state.enabled = false
+      }
+    })
+    await service.schedule(START, 'm.md')
+    await service.idle()
+    expect(h.written).toHaveLength(1)
+    expect(h.purged).toEqual(['setting-off'])
+    expect(events).toEqual([expect.objectContaining({ phase: 'completed', failedWindows: 1 })])
+    expect(service.status('m.md')).toEqual({ state: 'none' })
+    expect(JSON.stringify(events)).not.toContain('improved')
+  })
+
+  it('merges a retry onto the lines the partial pass already wrote', async () => {
+    const h = harness()
+    themOnly(h)
+    let current: TranscriptLine[] = [
+      { speaker: 'them', text: 'live one', t: START + 3_200 },
+      { speaker: 'you', text: 'live mine', t: START + 3_200 },
+      { speaker: 'them', text: 'live two', t: START + 7_700 }
+    ]
+    h.deps.readMeeting = async () => ({ ok: true, lines: current.map((line) => ({ ...line })) })
+    h.deps.writeLines = async (_file, next) => {
+      current = next.map((line) => ({ ...line }))
+      h.written.push(next)
+      return true
+    }
+    const service = createCarefulPassService({
+      ...h.deps,
+      transcribe: async () => {
+        h.state.decodes += 1
+        if (h.state.decodes === 2) throw new Error('decode failed')
+        return `improved ${h.state.decodes}`
+      }
+    })
+    await service.schedule(START, 'm.md')
+    await service.idle()
+    expect(h.written).toHaveLength(2)
+    const them = h.written[1].filter((line) => line.speaker === 'them').map((line) => line.text)
+    expect(new Set(them).size).toBe(them.length)
+    expect(them.filter((text) => text.startsWith('improved')).length).toBe(3)
+    expect(h.written[1].some((line) => line.speaker === 'you' && line.text === 'live mine')).toBe(true)
+    expect(h.purged).toEqual(['pass-complete'])
+  })
+
+  it('purges when the last allowed attempt decodes every window', async () => {
+    const h = harness()
+    themOnly(h)
+    const events: Array<{ phase: string; failedWindows?: number }> = []
+    const service = createCarefulPassService({
+      ...h.deps,
+      transcribe: async () => {
+        h.state.decodes += 1
+        if (h.state.decodes === 2 || h.state.decodes === 5) throw new Error('decode failed')
+        return `improved ${h.state.decodes}`
+      },
+      onEvent: (event) => events.push(event)
+    })
+    await service.schedule(START, 'm.md')
+    await service.idle()
+    expect(events.map((event) => event.failedWindows)).toEqual([1, 1, 0])
+    expect(events.every((event) => event.phase === 'completed')).toBe(true)
+    expect(h.purged).toEqual(['pass-complete'])
+    expect(h.written).toHaveLength(3)
+    expect(service.status('m.md')).toMatchObject({ state: 'done', percent: 100, revision: 1 })
+    expect(JSON.stringify(events)).not.toContain('improved')
+  })
+
+  it('counts failed windows on every slab and retries that audio', async () => {
+    const h = harness()
+    h.deps.spool.read = vi.fn(async function* (_startedAt: number, channel: 'you' | 'them') {
+      if (channel === 'you') return
+      yield { startMs: START, pcm: bursts() }
+      yield { startMs: START + 20_000, pcm: bursts() }
+    })
+    const events: Array<{ phase: string; failedWindows?: number; windows?: number }> = []
+    const service = createCarefulPassService({
+      ...h.deps,
+      transcribe: async () => {
+        h.state.decodes += 1
+        if (h.state.decodes === 2 || h.state.decodes === 4) throw new Error('decode failed')
+        return `improved ${h.state.decodes}`
+      },
+      onEvent: (event) => events.push(event)
+    })
+    await service.schedule(START, 'm.md')
+    await service.idle()
+    expect(events.map((event) => event.phase)).toEqual(['completed', 'completed'])
+    expect(events.map((event) => event.failedWindows)).toEqual([2, 0])
+    expect(events.map((event) => event.windows)).toEqual([4, 6])
+    expect(h.purged).toEqual(['pass-complete'])
+    expect(h.deps.spool.read).toHaveBeenCalledTimes(4)
+    expect(JSON.stringify(events)).not.toContain('improved')
+  })
+
+  it('stops without a pass purge when the spool disappears during a partial retry', async () => {
+    const h = harness()
+    themOnly(h)
+    const events: Array<{ phase: string; failedWindows?: number }> = []
+    const service = createCarefulPassService({
+      ...h.deps,
+      transcribe: async () => {
+        h.state.decodes += 1
+        if (h.state.decodes === 2) throw new Error('decode failed')
+        return `improved ${h.state.decodes}`
+      },
+      onEvent: (event) => events.push(event),
+      sleep: async () => {
+        h.deps.spool.info = vi.fn(async () => null)
+      }
+    })
+    await service.schedule(START, 'm.md')
+    await service.idle()
+    expect(events).toEqual([expect.objectContaining({ phase: 'completed', failedWindows: 1, windows: 2 })])
+    expect(h.purged).toEqual([])
+    expect(h.written).toHaveLength(1)
+    expect(service.status('m.md')).toEqual({ state: 'none' })
+    expect(JSON.stringify(events)).not.toContain('improved')
+  })
+
+  it('keeps the live line for a window that fails again on the next partial pass', async () => {
+    const h = harness()
+    themOnly(h)
+    let current: TranscriptLine[] = [
+      { speaker: 'them', text: 'live one', t: START + 3_200 },
+      { speaker: 'you', text: 'live mine', t: START + 3_200 },
+      { speaker: 'them', text: 'live two', t: START + 7_700 }
+    ]
+    h.deps.readMeeting = async () => ({ ok: true, lines: current.map((line) => ({ ...line })) })
+    h.deps.writeLines = async (_file, next) => {
+      current = next.map((line) => ({ ...line }))
+      h.written.push(next)
+      return true
+    }
+    const service = createCarefulPassService({
+      ...h.deps,
+      transcribe: async () => {
+        h.state.decodes += 1
+        if (h.state.decodes === 2 || h.state.decodes === 5) throw new Error('decode failed')
+        return `improved ${h.state.decodes}`
+      },
+      sleep: async () => {
+        if (h.written.length === 2) service.cancel('m.md')
+      }
+    })
+    await service.schedule(START, 'm.md')
+    await service.idle()
+    expect(h.written).toHaveLength(2)
+    const second = h.written[1]
+    expect(second.some((line) => line.text === 'live two' && line.speaker === 'them')).toBe(true)
+    expect(second.some((line) => line.speaker === 'you' && line.text === 'live mine')).toBe(true)
+    expect(second.filter((line) => line.text === 'live two')).toHaveLength(1)
+    expect(h.purged).toEqual([])
+    expect(service.status('m.md')).toEqual({ state: 'none' })
+  })
+
+  it('reports zero failed windows and purges when the spool has no speech', async () => {
+    const h = harness()
+    h.deps.spool.read = vi.fn(async function* () {
+      /* no slabs */
+    })
+    const events: Array<{ phase: string; failedWindows?: number; windows?: number }> = []
+    const service = createCarefulPassService({
+      ...h.deps,
+      onEvent: (event) => events.push(event)
+    })
+    await service.schedule(START, 'm.md')
+    await service.idle()
+    expect(h.state.decodes).toBe(0)
+    expect(events).toEqual([{ phase: 'completed', windows: 0, replaced: 0, inserted: 0, failedWindows: 0 }])
+    expect(h.written).toEqual([])
+    expect(h.purged).toEqual(['pass-complete'])
+    expect(service.status('m.md')).toMatchObject({ state: 'done', revision: 1 })
+  })
+
+  it('a revoked job still stops as gone and does not finish the pass', async () => {
+    const h = harness()
+    const events: Array<{ phase: string }> = []
+    let sleeps = 0
+    h.deps.spool.read = vi.fn(async function* () {
+      h.state.enabled = false
+      throw new Error('spool unreadable')
+    })
+    const service = createCarefulPassService({
+      ...h.deps,
+      onEvent: (event) => events.push(event),
+      sleep: async () => {
+        sleeps += 1
+      }
+    })
+    await service.schedule(START, 'm.md')
+    await service.idle()
+    expect(h.written).toEqual([])
+    expect(h.purged).toEqual(['setting-off'])
+    expect(events).toEqual([])
+    expect(sleeps).toBeLessThanOrEqual(1)
+    expect(service.status('m.md')).toEqual({ state: 'none' })
   })
 })
