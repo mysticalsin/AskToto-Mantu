@@ -364,6 +364,83 @@ describe('ImportJobManager', () => {
     expect(decode).toHaveBeenLastCalledWith(expect.objectContaining({ jobId: 'job-2' }))
   })
 
+  describe('a checkpoint write failure never keeps the decode slot', () => {
+    /** The store rejects every checkpoint `reject` selects, as a full disk or a missing key store would. */
+    function flakyStore(store: MemoryStore) {
+      const realSave = store.save.bind(store)
+      const gate: { reject: (job: ImportJob) => boolean } = { reject: () => false }
+      store.save = async (job) => {
+        if (gate.reject(job)) throw new Error('ENOSPC: no space left on device')
+        return realSave(job)
+      }
+      return gate
+    }
+
+    it('releases the slot, reports the failure and admits the next import when the failure checkpoint cannot be written', async () => {
+      let nextId = 0
+      const onIdle = vi.fn()
+      const onChange = vi.fn()
+      const { manager, store, decode } = createManager({ onIdle, onChange, newId: () => `job-${++nextId}` })
+      const gate = flakyStore(store)
+      await manager.start({ ...source, name: 'first.m4a' })
+      await manager.acceptDecodedChunk('job-1', 0, 0, oneWindowPcm())
+      expect(decode).toHaveBeenCalledTimes(1)
+
+      gate.reject = () => true
+      await expect(manager.failDecoder('job-1', 'decoder stopped')).rejects.toThrow('ENOSPC')
+      gate.reject = () => false
+
+      expect(manager.get('job-1')).toMatchObject({ state: 'failed', error: 'decoder stopped' })
+      expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ jobId: 'job-1', state: 'failed' }))
+      expect(onIdle).toHaveBeenCalledTimes(1)
+
+      await manager.start({ ...source, name: 'second.wav' })
+      expect(manager.get('job-2')?.state).toBe('decoding')
+      expect(decode).toHaveBeenCalledTimes(2)
+      expect(decode).toHaveBeenLastCalledWith(expect.objectContaining({ jobId: 'job-2' }))
+    })
+
+    it('fails the import and frees the slot when the admission checkpoint cannot be written', async () => {
+      const onIdle = vi.fn()
+      const { manager, store, decode } = createManager({ onIdle })
+      const gate = flakyStore(store)
+
+      gate.reject = (job) => job.state !== 'queued'
+      await expect(manager.start(source)).rejects.toThrow('ENOSPC')
+      gate.reject = () => false
+
+      expect(manager.get('job-1')?.state).toBe('failed')
+      expect(onIdle).toHaveBeenCalledTimes(1)
+      expect(decode).not.toHaveBeenCalled()
+
+      await expect(manager.resume('job-1')).resolves.toMatchObject({ state: 'decoding' })
+      expect(decode).toHaveBeenCalledTimes(1)
+      expect(decode).toHaveBeenCalledWith(expect.objectContaining({ jobId: 'job-1' }))
+    })
+
+    it('stops the decoder and frees the slot when the cancel checkpoint cannot be written', async () => {
+      let nextId = 0
+      const onCancel = vi.fn(async () => {})
+      const onChange = vi.fn()
+      const { manager, store, decode } = createManager({ onCancel, onChange, newId: () => `job-${++nextId}` })
+      const gate = flakyStore(store)
+      await manager.start({ ...source, name: 'first.m4a' })
+      await manager.acceptDecodedChunk('job-1', 0, 0, oneWindowPcm())
+
+      gate.reject = () => true
+      await expect(manager.cancel('job-1')).rejects.toThrow('ENOSPC')
+      gate.reject = () => false
+
+      expect(onCancel).toHaveBeenCalledWith('job-1')
+      expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ jobId: 'job-1', state: 'cancelled' }))
+      expect(manager.get('job-1')?.state).toBe('cancelled')
+
+      await manager.start({ ...source, name: 'second.wav' })
+      expect(manager.get('job-2')?.state).toBe('decoding')
+      expect(decode).toHaveBeenCalledTimes(2)
+    })
+  })
+
   it('drops decoder slab references as soon as the contiguous VAD input has been assembled', () => {
     const slabs = [new Float32Array([1, 2]), new Float32Array([3, 4])]
 
