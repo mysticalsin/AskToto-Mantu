@@ -3,12 +3,33 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+const taskkillCalls = vi.hoisted(() => ({ list: [] as unknown[][] }))
+
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:child_process')>()
+  const run = actual.execFile as unknown as (...inner: unknown[]) => unknown
+  const execFile = ((...args: unknown[]) => {
+    const file = String(args[0] ?? '')
+    if (file.includes('taskkill')) {
+      taskkillCalls.list.push(args)
+      const last = args[args.length - 1]
+      if (typeof last === 'function') {
+        const done = last as (err: null, stdout: string, stderr: string) => void
+        done(null, '', '')
+      }
+      return undefined
+    }
+    return run(...args)
+  }) as unknown as typeof actual.execFile
+  return { ...actual, execFile }
+})
+
 vi.mock('electron', () => ({ app: { getPath: () => '/tmp' }, shell: { openPath: vi.fn() } }))
 
 import { CLI_CONFIGS } from './cli'
 import { WARM_IDLE_MS, WarmCli, warmTarget, type WarmGate } from './cli-warm'
 import type { RunCliStreamOpts } from './cli'
-import type { WarmTarget } from './infra/process/warm-claude'
+import { killWarmProcessTree, WarmSession, type WarmTarget } from './infra/process/warm-claude'
 
 /**
  * A stand-in for `claude -p --input-format stream-json`: it speaks the same line protocol, remembers the user
@@ -65,11 +86,19 @@ afterEach(() => {
   for (const c of rigs.splice(0)) c.stop()
 })
 
-function rig(over: { mode?: string; platform?: NodeJS.Platform; timer?: (run: () => void, ms: number) => () => void } = {}): Rig {
+function rig(
+  over: {
+    mode?: string
+    platform?: NodeJS.Platform
+    timer?: (run: () => void, ms: number) => () => void
+    killTree?: (pid: number | undefined) => void
+  } = {}
+): Rig {
   const gate = { eligible: true, generation: 'g1' }
   const launches: string[] = []
   const oneShot = vi.fn((_o: RunCliStreamOpts) => ({ abort: () => {} }))
   const g: WarmGate = { eligible: () => gate.eligible, generation: () => gate.generation }
+  const killTree = over.killTree
   const cli = new WarmCli({
     gate: g,
     platform: over.platform ?? 'darwin',
@@ -80,9 +109,16 @@ function rig(over: { mode?: string; platform?: NodeJS.Platform; timer?: (run: ()
       return {
         command: process.execPath,
         args: [join(dir, 'fake-claude.cjs')],
-        env: { ...process.env, FAKE_MODE: over.mode ?? '' }
+        env: { ...process.env, FAKE_MODE: over.mode ?? '' },
+        windowsVerbatimArguments: over.platform === 'win32'
       }
-    }
+    },
+    ...(killTree
+      ? {
+          createSession: (o: { model: string; target: WarmTarget }): WarmSession =>
+            new WarmSession({ ...o, killTree })
+        }
+      : {})
   })
   rigs.push(cli)
   return { cli, gate, oneShot, launches }
@@ -248,22 +284,107 @@ describe('warm claude-cli session', () => {
     busy.handle?.abort()
   })
 
-  it('never warms when signed out, disconnected or parked (gate), on Windows, or with the kill switch', async () => {
+  it('never warms when signed out, disconnected or parked (gate), or with the kill switch', async () => {
     const r = rig()
     await warmed(r)
     r.gate.eligible = false
     expect(ask(r.cli, 'x').handle).toBeNull()
     expect(r.cli.hasSession()).toBe(false)
-    const w = rig({ platform: 'win32' })
-    w.cli.prewarm('haiku')
-    await new Promise((x) => setTimeout(x, 50))
-    expect(w.launches).toEqual([])
     vi.stubEnv('METIS_WARM_CLI', '0')
     const k = rig()
     k.cli.prewarm('haiku')
     await new Promise((x) => setTimeout(x, 50))
     expect(k.launches).toEqual([])
     vi.unstubAllEnvs()
+  })
+
+  it('warms on Windows, resolves a .cmd shim, answers, and killTree on stop', async () => {
+    const shim = 'C:\\Users\\metis\\AppData\\Roaming\\npm\\claude.cmd'
+    const resolved = warmTarget(shim, 'haiku')
+    expect(resolved?.windowsVerbatimArguments).toBe(true)
+    expect(resolved?.args.slice(0, 3)).toEqual(['/d', '/s', '/c'])
+    expect(resolved?.args[3]).toContain('claude.cmd')
+    const killed: number[] = []
+    const r = rig({
+      platform: 'win32',
+      killTree: (pid) => {
+        if (typeof pid === 'number' && pid > 0) killed.push(pid)
+      }
+    })
+    r.cli.prewarm('haiku')
+    await new Promise((x) => setTimeout(x, 80))
+    expect(r.launches).toEqual(['haiku'])
+    await until(() => r.cli.hasSession())
+    const { out, handle } = ask(r.cli, 'hello')
+    expect(handle).not.toBeNull()
+    await until(() => out.done)
+    expect(out.text).toBe('seen=1')
+    expect(out.error).toBeNull()
+    expect(r.oneShot).not.toHaveBeenCalled()
+    r.cli.stop()
+    expect(r.cli.hasSession()).toBe(false)
+    expect(killed.length).toBeGreaterThan(0)
+
+    vi.stubEnv('METIS_WARM_CLI', '0')
+    const blocked = rig({ platform: 'win32' })
+    blocked.cli.prewarm('haiku')
+    await new Promise((x) => setTimeout(x, 50))
+    expect(blocked.launches).toEqual([])
+    vi.unstubAllEnvs()
+
+    const opus = rig({ platform: 'win32' })
+    opus.cli.prewarm('opus')
+    await new Promise((x) => setTimeout(x, 50))
+    expect(opus.launches).toEqual([])
+
+    const gated = rig({ platform: 'win32' })
+    gated.gate.eligible = false
+    gated.cli.prewarm('haiku')
+    await new Promise((x) => setTimeout(x, 50))
+    expect(gated.launches).toEqual([])
+  })
+
+  it('stops Windows warming after three crashes instead of respawning forever', async () => {
+    const launches: string[] = []
+    const dying = new WarmCli({
+      gate: { eligible: () => true, generation: () => 'g' },
+      platform: 'win32',
+      launch: async () => {
+        launches.push('x')
+        return { command: process.execPath, args: ['-e', 'process.exit(1)'], env: process.env }
+      }
+    })
+    rigs.push(dying)
+    dying.prewarm('haiku')
+    await new Promise((x) => setTimeout(x, 50))
+    expect(launches.length).toBeGreaterThan(0)
+    await until(() => launches.length >= 3)
+    await new Promise((x) => setTimeout(x, 300))
+    expect(launches.length).toBe(3)
+  })
+
+  it('killTree runs when a Windows warm ask is aborted or times out', async () => {
+    const killed: number[] = []
+    const note = (pid: number | undefined): void => {
+      if (typeof pid === 'number' && pid > 0) killed.push(pid)
+    }
+    const r = rig({ platform: 'win32', killTree: note })
+    r.cli.prewarm('haiku')
+    await new Promise((x) => setTimeout(x, 50))
+    expect(r.launches).toEqual(['haiku'])
+    await until(() => r.cli.hasSession())
+    const hanging = ask(r.cli, 'HANG', 'haiku', 60_000)
+    expect(hanging.handle).not.toBeNull()
+    await new Promise((x) => setTimeout(x, 100))
+    hanging.handle?.abort()
+    await until(() => killed.length >= 1)
+
+    const quiet = rig({ platform: 'win32', killTree: note })
+    await warmed(quiet)
+    const before = killed.length
+    const timed = ask(quiet.cli, 'HANG', 'haiku', 150)
+    await until(() => timed.out.error !== null)
+    await until(() => killed.length > before)
   })
 
   it('replaces the child when the owner changes', async () => {
@@ -313,6 +434,63 @@ describe('warm claude-cli session', () => {
     await warmed(r)
     r.cli.stop()
     expect(r.cli.hasSession()).toBe(false)
+  })
+})
+
+describe('Windows warm tree kill', () => {
+  const realPlatform = process.platform
+  afterEach(() => {
+    Object.defineProperty(process, 'platform', { value: realPlatform, configurable: true })
+  })
+
+  it('does not spawn taskkill off Windows', () => {
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+    const exec = vi.fn()
+    expect(killWarmProcessTree(4242, exec as never)).toBeUndefined()
+    expect(exec).not.toHaveBeenCalled()
+  })
+
+  it('waits for taskkill /T /F and rejects when it fails', async () => {
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    const exec = vi.fn((...args: unknown[]) => {
+      const cb = args[3] as (err: Error | null) => void
+      cb(Object.assign(new Error('taskkill failed'), { code: 1 }))
+    })
+    await expect(Promise.resolve(killWarmProcessTree(4242, exec as never))).rejects.toThrow(/taskkill failed/)
+    expect(String(exec.mock.calls[0]?.[0])).toMatch(/System32\\taskkill\.exe$/)
+    expect(exec.mock.calls[0]?.[1]).toEqual(['/pid', '4242', '/T', '/F'])
+    const opts = exec.mock.calls[0]?.[2] as { windowsHide?: boolean; shell?: boolean; timeout?: number }
+    expect(opts.windowsHide).toBe(true)
+    expect(opts.shell).toBeUndefined()
+    expect(opts.timeout).toBeGreaterThan(0)
+  })
+
+  it('resolves after a successful taskkill and ignores a non-positive pid', async () => {
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    const exec = vi.fn((...args: unknown[]) => {
+      const cb = args[3] as (err: Error | null) => void
+      cb(null)
+    })
+    await expect(Promise.resolve(killWarmProcessTree(7, exec as never))).resolves.toBeUndefined()
+    expect(killWarmProcessTree(0, exec as never)).toBeUndefined()
+    expect(killWarmProcessTree(undefined, exec as never)).toBeUndefined()
+    expect(killWarmProcessTree(1.5, exec as never)).toBeUndefined()
+    expect(exec).toHaveBeenCalledTimes(1)
+  })
+
+  it('uses that tree kill for the default Windows session', async () => {
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    taskkillCalls.list.length = 0
+    const r = rig({ platform: 'win32' })
+    r.cli.prewarm('haiku')
+    await until(() => r.cli.hasSession())
+    r.cli.stop()
+    expect(taskkillCalls.list.length).toBeGreaterThan(0)
+    expect(String(taskkillCalls.list[0]?.[0])).toMatch(/System32\\taskkill\.exe$/)
+    expect(taskkillCalls.list[0]?.[1]).toEqual(['/pid', expect.any(String), '/T', '/F'])
+    const opts = taskkillCalls.list[0]?.[2] as { windowsHide?: boolean; shell?: boolean }
+    expect(opts.windowsHide).toBe(true)
+    expect(opts.shell).toBeUndefined()
   })
 })
 

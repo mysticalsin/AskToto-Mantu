@@ -12,13 +12,13 @@
  *    the gate is asked on every ask and every warm-up, and a changed generation replaces the child.
  *  - A cancelled ask ends the child (a running turn cannot be taken back) and a replacement starts at once.
  *  - 10 minutes without an ask ends the child; so does quitting. Three crashes in a row stop warming for 10 minutes.
+ *  - Windows uses the same gate. Stopping, aborting, or timing out kills the `.cmd` shim's process tree.
  */
 import { PROVIDERS } from '@shared/providers'
 import {
   CLI_CONFIGS,
   cliEnv,
   idleWatchdog,
-  killWindowsProcessTree,
   resolveBin,
   resolveSpawnTarget,
   runCliStream,
@@ -27,7 +27,7 @@ import {
 } from './cli'
 import { isProtocolLine } from './cli-lean'
 import { classifyExhaustion } from './llm/exhaustion'
-import { WarmSession, type WarmLease, type WarmTarget } from './infra/process/warm-claude'
+import { killWarmProcessTree, WarmSession, type WarmLease, type WarmTarget } from './infra/process/warm-claude'
 import { scheduleWarmTimer, type WarmTimer } from './infra/scheduler/warm-cli-timer'
 
 /** An idle child is ended after this long without an ask. */
@@ -53,6 +53,7 @@ export interface WarmCliDeps {
   oneShot?: (opts: RunCliStreamOpts) => { abort: () => void }
   timer?: WarmTimer
   now?: () => number
+  /** Test seam. Eligibility ignores it; Windows warms under the same rules as every other host. */
   platform?: NodeJS.Platform
   /** Default true. The benchmark driver sets false: its account is capped, and every reply would end the child. */
   stopOnLimit?: boolean
@@ -147,7 +148,6 @@ export class WarmCli {
   }
 
   private allowed(model: string): boolean {
-    if ((this.deps.platform ?? process.platform) === 'win32') return false
     if (process.env.METIS_WARM_CLI === '0') return false
     if (/opus/i.test(model)) return false
     if (this.now() < this.pausedUntil) return false
@@ -172,7 +172,7 @@ export class WarmCli {
     const target = await (this.deps.launch ?? defaultLaunch)(model).catch(() => null)
     if (token !== this.token) return
     if (!target) return this.noteCrash(false)
-    const create = this.deps.createSession ?? ((o) => new WarmSession({ ...o, killTree: killWindowsProcessTree }))
+    const create = this.deps.createSession ?? ((o) => new WarmSession({ ...o, killTree: killWarmProcessTree }))
     const s = create({ model, target })
     this.session = s
     this.sessionGen = gen

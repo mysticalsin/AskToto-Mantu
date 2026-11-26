@@ -9,7 +9,7 @@
  *
  * This file owns the process only; what a line means for an ask lives in cli-warm.ts.
  */
-import { type ChildProcess, spawn } from 'node:child_process'
+import { execFile, spawn, type ChildProcess, type ExecFileException, type ExecFileOptions } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -49,11 +49,63 @@ const RESET_GRACE_MS = 5_000
 
 const CLEAR_MESSAGE = JSON.stringify({ type: 'user', message: { role: 'user', content: '/clear' } })
 
+function isPending(value: void | Promise<void>): value is Promise<void> {
+  return typeof (value as Promise<void> | undefined)?.then === 'function'
+}
+
+/** How long Windows may take to walk a shim tree before the direct signal runs. */
+const TASKKILL_TIMEOUT_MS = 10_000
+
+export type WarmTaskkill = (
+  file: string,
+  args: readonly string[],
+  options: ExecFileOptions,
+  callback: (error: ExecFileException | null) => void
+) => void
+
+function defaultTaskkill(
+  file: string,
+  args: readonly string[],
+  options: ExecFileOptions,
+  callback: (error: ExecFileException | null) => void
+): void {
+  execFile(file, [...args], options, (error) => callback(error))
+}
+
+/**
+ * Tree-kill a warm Windows `.cmd` shim and report the result. `killWindowsProcessTree` swallows
+ * taskkill's error and returns before the walk finishes, so a following `child.kill()` would
+ * drop cmd.exe and orphan the grandchild. This waits for the same pinned `taskkill /T /F`.
+ * Off Windows it does nothing; the session signals the child itself.
+ */
+export function killWarmProcessTree(
+  pid: number | undefined,
+  exec: WarmTaskkill = defaultTaskkill
+): Promise<void> | void {
+  if (process.platform !== 'win32' || typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0) return
+  const taskkill = `${process.env.SystemRoot || 'C:\\Windows'}\\System32\\taskkill.exe`
+  return new Promise((resolve, reject) => {
+    exec(
+      taskkill,
+      ['/pid', String(pid), '/T', '/F'],
+      { windowsHide: true, timeout: TASKKILL_TIMEOUT_MS },
+      (error) => {
+        if (error) reject(error)
+        else resolve()
+      }
+    )
+  })
+}
+
 export interface WarmSessionOptions {
   model: string
   target: WarmTarget
-  /** Kills a process tree (Windows shims); elsewhere the child is signalled directly. */
-  killTree?: (pid: number | undefined) => void
+  /**
+   * Kills a process tree. A promise is an in-flight Windows taskkill: the child is signalled
+   * only after it settles, so cmd.exe is not dropped before `/T` walks the tree. A void return
+   * (or a throw) signals the child immediately.
+   */
+  killTree?: (pid: number | undefined) => void | Promise<void>
   timer?: WarmTimer
 }
 
@@ -182,8 +234,14 @@ export class WarmSession {
   }
 
   private write(line: string): boolean {
+    const stdin = this.child?.stdin
+    // A destroyed or ended stdin throws EPIPE on Windows. Fail the write; never report it as sent.
+    if (!stdin || stdin.destroyed || stdin.writableEnded) {
+      this.die(false, 'write-failed')
+      return false
+    }
     try {
-      this.child?.stdin?.write(`${line}\n`, 'utf8')
+      stdin.write(`${line}\n`, 'utf8')
       return true
     } catch {
       this.die(false, 'write-failed')
@@ -255,15 +313,7 @@ export class WarmSession {
     this.disarmGrace()
     const child = this.child
     this.child = null
-    if (child) {
-      try {
-        child.stdin?.end()
-      } catch {
-        /* already closed */
-      }
-      if (this.opts.killTree && process.platform === 'win32') this.opts.killTree(child.pid)
-      else child.kill()
-    }
+    if (child) this.endChild(child)
     this.removeCwd()
     const sink = this.sink
     this.sink = null
@@ -272,9 +322,62 @@ export class WarmSession {
     for (const l of this.deadListeners.splice(0)) l(clean)
   }
 
+  /**
+   * Close stdin and reap a live child. `killTree` runs first. When it returns a promise, the
+   * direct signal waits until taskkill has finished: killing cmd.exe earlier orphans the
+   * grandchild. The signal still runs after a successful taskkill (the shim is already gone)
+   * and after a failed one (taskkill's error is otherwise swallowed). A pid that already
+   * exited is not tree-killed: taskkill on it can hit a recycled Windows pid.
+   */
+  private endChild(child: ChildProcess): void {
+    try {
+      child.stdin?.end()
+    } catch {
+      /* already closed */
+    }
+    if (child.exitCode !== null || child.signalCode !== null) return
+    const pid = child.pid
+    const killTree = this.opts.killTree
+    const tree = typeof pid === 'number' && pid > 0 && typeof killTree === 'function'
+    if (!tree) {
+      this.killChild(child)
+      return
+    }
+    let pending: void | Promise<void>
+    try {
+      pending = killTree(pid)
+    } catch {
+      this.killChild(child)
+      return
+    }
+    if (isPending(pending)) {
+      void pending.then(
+        () => this.killChild(child),
+        () => this.killChild(child)
+      )
+      return
+    }
+    this.killChild(child)
+  }
+
+  private killChild(child: ChildProcess): void {
+    try {
+      child.kill()
+    } catch {
+      /* already gone */
+    }
+  }
+
   private removeCwd(): void {
     const dir = this.cwd
     this.cwd = undefined
-    if (dir) void rm(dir, { recursive: true, force: true }).catch(() => undefined)
+    if (!dir) return
+    // EBUSY/EPERM while the shim holds the directory: retry, then swallow.
+    const rmOpts = { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }
+    try {
+      void rm(dir, rmOpts).catch(() => undefined)
+    } catch {
+      /* best-effort */
+    }
   }
 }
