@@ -1,0 +1,173 @@
+# Métis sign-in through VibeApps (full switch, Graph dropped)
+
+Status: `DESIGNED`, not implemented. Owner decision 2026-11-24: Métis stops signing users in with its own Microsoft
+Entra app registration (MSAL in the desktop app) and uses the VibeApps sign-in instead. Every Microsoft Graph feature
+is dropped, because VibeApps never gives an app a Microsoft token.
+
+## 1. What changes for the user
+
+- Sign-in opens the system browser on the Métis page on VibeApps. A user already signed in to VibeApps passes
+  straight through; otherwise VibeApps shows the Microsoft sign-in for the Mantu tenant. The browser then hands the
+  session back to Métis.
+- Access is decided by VibeApps: only people VibeApps lets in can use Métis. Métis still checks the e-mail domain.
+- The Outlook agenda, Outlook drafts and events, Teams transcript speaker names and the Microsoft 365 read tools
+  disappear. Apple Calendar and every non-Microsoft connector stay.
+- Existing users sign in once more after the update. Their local memory stays theirs (section 5.3).
+
+## 2. What the current sign-in does, and what replaces it
+
+| Today (`src/main/auth.ts`, MSAL) | After the switch |
+|---|---|
+| Mantu-only gate: tenant + `ASKTOTO_ALLOWED_DOMAIN` | VibeApps sign-in + domain check in the identity service and in the desktop app |
+| Signed-in identity for the audit log and owner session | Métis session token (section 4) |
+| Graph tokens: `calendar.ts`, `outlook-write.ts`, `graph-transcript.ts`, `features/m365/*`, Outlook connector grants (`graphScopeGrants`) | Removed (section 6) |
+| Entra ID token for Operator enrolment (`auth-enrollment-token.ts` → `operator/src/entra-idtoken.ts`) | Métis enrolment token verified by Operator (section 5.4) |
+| Speech auth lease bound to the session epoch | Unchanged, bound to the new session |
+| Tenant for the memory partition (`auth-session-tenant.ts`) | Tenant claim set by the identity service (section 5.3) |
+
+## 3. Facts this design relies on
+
+| Fact | Label |
+|---|---|
+| `metis-dev` is registered on `dev.vibeapps.mantu.com`; an unsigned visit to `/run/metis-dev/` is redirected to the Mantu tenant's Microsoft sign-in | OBSERVED 2026-11-24 |
+| VibeApps forwards `X-Forwarded-User-Email`, `X-Forwarded-User-Name` and `X-Forwarded-User-Id` to a containerapp, and nothing else about the user (no token, no tenant id) | PROVIDED (VibeApps authoring guide §5) |
+| A container's own address can be reached without going through VibeApps, so those headers can be forged by a direct caller | PROVIDED (guide §5) |
+| Containers must be safe to run as several instances: no in-memory sessions, state in Postgres or signed values | PROVIDED (guide §3a) |
+| VibeApps only admits members of the Mantu tenant (no guests) | ASSUMED, to confirm with the VibeApps admin |
+
+## 4. Design
+
+### 4.1 Identity service on VibeApps
+
+A new `containerapp` resource `identity` in the `metis` VibeApps app, next to the existing `web` page, with a
+`keyvault` dependency for its signing key. It is stateless: nothing is kept in memory between requests.
+
+`GET /run/<slug>/auth/desktop/start?state=<s>&challenge=<c>&port=<p>`
+
+1. Refuse the request unless it came through VibeApps (section 4.3) and the three `X-Forwarded-User-*` headers are
+   present.
+2. Refuse an e-mail outside the allowed domains (`METIS_ALLOWED_DOMAINS`).
+3. Refuse `port` outside 1024–65535 and any `challenge` that is not a base64url SHA-256 (43 characters).
+4. Sign a **session token** (section 4.2) bound to `challenge`.
+5. Answer with an HTML page that auto-submits a `POST` form to `http://127.0.0.1:<p>/callback` carrying `state` and
+   the token. A form post keeps the token out of browser history and server logs, unlike a query string.
+
+The page sends `Cache-Control: no-store` and `Referrer-Policy: no-referrer`, and is never logged with its body.
+
+### 4.2 Métis session token
+
+A compact JWS signed with an Ed25519 key kept in the app's Key Vault (secret `metis-identity-signing-key`, written by
+the app owner with `az keyvault secret set`; the service refuses to start without it).
+
+| Claim | Value |
+|---|---|
+| `iss` | `metis-identity/<registered slug>` (`metis` in prod, `metis-dev` in dev) |
+| `aud` | `metis-desktop` |
+| `sub` | `X-Forwarded-User-Id` |
+| `email`, `name` | from the headers, e-mail lower-cased |
+| `tid` | the configured Mantu tenant id (`METIS_TENANT_ID`), see section 5.3 |
+| `cnf` | the PKCE `challenge` |
+| `iat`, `exp` | `exp = iat + 7 days`, the current `MAX_SESSION_AGE_MS` |
+| `jti` | random 128-bit id |
+
+The public key is built into the desktop app and set as an Operator secret; it is never fetched from behind VibeApps,
+because VibeApps would demand a browser sign-in.
+
+### 4.3 Header trust (blocker)
+
+The service must only believe `X-Forwarded-User-*` on requests that came through VibeApps. Today the guide says the
+container is reachable directly, so anyone could call it with forged headers and obtain a token for any Mantu user.
+**Nothing in this design ships until the VibeApps admin provides one of:** internal-only ingress for the container, an
+IP restriction to the VibeApps proxy, or a proxy-added secret header the container can check. Status:
+`BLOCKED_EXTERNAL`; unblock step: ask the VibeApps admin which of the three the platform supports.
+
+### 4.4 Desktop sign-in (`src/main/auth.ts`)
+
+`signIn()` keeps its current shape (single flight, 300 s timeout, backoff, loopback server on `127.0.0.1` with a
+dynamic port, `shell.openExternal`):
+
+1. Generate `state` and a PKCE verifier; open
+   `<METIS_IDENTITY_URL>/auth/desktop/start?state&challenge&port` in the system browser.
+2. Accept exactly one `POST /callback`; check `state`.
+3. Verify the token: Ed25519 signature with the built-in key, `iss`, `aud`, `exp`, `tid` equal to the configured
+   tenant, e-mail domain allowed, and `cnf` equal to SHA-256(verifier). The verifier never leaves the process, so a
+   token captured from another sign-in is refused.
+4. Store the session as today: encrypted with `safeStorage`, never logged.
+
+`METIS_IDENTITY_URL` replaces `AZURE_CLIENT_ID` / `AZURE_TENANT_ID` in the managed config. A release build points at
+prod (`https://vibeapps.mantu.com/run/metis`); only QA builds may point at dev.
+
+Renewal: there is no silent refresh, because the desktop cannot call VibeApps without a browser cookie. When the
+session reaches seven days the user signs in again; if their VibeApps cookie is still valid this is one browser tab
+that closes itself.
+
+## 5. Knock-on changes
+
+### 5.1 Audit and owner session
+
+`setAuditActor`, `owner-session-authority.ts` and the speech lease read the signed-in e-mail and session epoch from
+`authStatus()`. Their inputs do not change, only where the session comes from.
+
+### 5.2 Admin-managed config (Windows enterprise)
+
+`auth-config.ts` and `auth-admin-policy.ts` read `METIS_IDENTITY_URL` and `ASKTOTO_ALLOWED_DOMAIN` from the trusted
+managed file. Enforced sign-in (`isAdminManagedEnforced`) keeps working.
+
+### 5.3 Memory partition
+
+Local memory is partitioned by tenant. VibeApps forwards no tenant id, so the identity service writes the configured
+Mantu tenant id into `tid`. It is the same value MSAL reported, so a user's partition does not change. This holds only
+if VibeApps admits no guests from other tenants (section 3); if it does, the service must refuse e-mails outside the
+allowed domains (it already does) and the design stays correct for Mantu users only.
+
+### 5.4 Operator enrolment
+
+`POST /v1/enroll` method `sso` accepts a Métis enrolment token instead of an Entra ID token:
+
+- The desktop asks the identity service for it during sign-in (a second token with `aud` `metis-operator`, `exp`
+  10 minutes, same `jti` single-use rule), or enrolment waits for the next sign-in.
+- New `operator/src/metis-idtoken.ts` verifies it: Ed25519 only, issuer and audience pinned, key from the Worker secret
+  `ENROLL_METIS_PUBLIC_KEY`, freshness ≤ 10 minutes, domain allowlist, replay key `jti` through `store.takeNonce`.
+- The Entra verifier stays until every enrolled device runs the new build, then is removed in its own ticket.
+
+### 5.5 Network egress
+
+After section 6, no code calls `graph.microsoft.com` or `login.microsoftonline.com`; the only new host is the VibeApps
+host of the build's environment. `src/main/net/egress-policy.ts` reads its allowed hostnames from settings, so the
+change is in the documented and admin-managed host lists, not in code: update `docs/NETWORK-EGRESS.md` and
+`src/shared/data-disclosure.ts` to match.
+
+## 6. Removed with Microsoft Graph
+
+| Remove | Notes |
+|---|---|
+| `src/main/calendar.ts` and the Outlook agenda UI | Apple Calendar stays |
+| `src/main/outlook-write.ts`, Outlook connector kinds, `graphScopeGrants` in `connector-runtime.ts` | |
+| `src/main/graph-transcript.ts` | Speaker names fall back to audio channels |
+| `src/main/features/m365/*`, `src/renderer/src/features/settings/m365-copy.ts` | CAP-30 read tools |
+| `src/main/auth-enrollment-token.ts`, MSAL parts of `auth.ts` and `auth-session-tenant.ts` | |
+| `@azure/msal-node` in `package.json` | Lockfile change in its own commit |
+| Graph consent prompts and copy in `Review.tsx`, Settings | |
+| Cached MSAL data on disk | Deleted at first start by `credential-clearers.ts` |
+
+Every removal deletes or rewrites its tests in the same change; `npm run check:skips` must stay clean.
+
+## 7. Delivery order
+
+Each step is its own ticket, tests first, tests in CI only (`AGENTS.md` §3).
+
+1. **Header trust** (section 4.3). `BLOCKED_EXTERNAL` until the VibeApps admin answers. Nothing below merges first.
+2. **Identity service**: `identity/` containerapp with unit tests for every refusal in 4.1 and the token in 4.2;
+   deploy to dev as an `update` of the `metis` app with `web`, `identity` and `keyvault` in the manifest.
+3. **Operator verifier** (5.4), accepting both token kinds.
+4. **Desktop sign-in swap** (4.4, 5.1–5.3, 5.5), behind the managed-config URL.
+5. **Graph removal** (section 6).
+6. **Prod**: deploy the `metis` app to prod (human merge plus a second-person approval), point release builds at it.
+7. **Clean-up**: remove the Entra enrolment path from Operator once no enrolled device uses it.
+
+## 8. Deployment caveat
+
+A VibeApps deploy commits only the package to the app repository and deletes everything else on the target branch. The
+first dev deploy removed the Métis source from the `dev` branch of `metis`. A prod deploy opens a pull request into
+`main`: check that it does not delete `resources/metis/` before anyone merges it, and settle with the VibeApps admin how
+the app package and the Métis source share one repository.
