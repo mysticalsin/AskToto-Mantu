@@ -9464,7 +9464,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
           (permission === 'media' || permission === 'clipboard-sanitized-write') && !!win && wc === win.webContents
         installInputMicPermissionHandlers({
           session: session.defaultSession,
-          getWindow: () => win, isDisplayCaptureArmed: () => audioArmed,
+          getWindow: () => win, isDisplayCaptureArmed: () => speechCaptureGrants.isArmed(),
           isAuthenticated: requireAuth,
           isCaptureLifecycleReady: () => inputPowerLifecycleHooksReady,
           currentContext: currentInputSessionContext,
