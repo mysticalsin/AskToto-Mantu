@@ -42,6 +42,7 @@ import type { CliActionResult, CliInstallResult, CliSessionVerdict } from '@shar
 import { managedCliEntry, managedCliCommand, installManagedCli, requireManagedNodePath } from './cli-installer'
 import type { CliConfig } from './cli-config'
 import { EXTRA_CLI_CONFIGS, scrubExtraCliEnv } from './cli-extra-adapters'
+import { childEnv, providerLoginEnv, validatedWindowsSystemRoot } from './child-env'
 import { classifyExhaustion } from './llm/exhaustion'
 import { noteCliProbe } from './llm/cli-limit-park'
 import { CODEX_STREAM, LEAN_CLAUDE_ARGS, cliWarmHooks, codexModelArgs, isProtocolLine, withCodexModelFallback } from './cli-lean'
@@ -73,12 +74,12 @@ export function idleWatchdog(
 // ─── Known Windows system-binary fallbacks, pinned absolute ────────────────────────────────────
 // Windows CreateProcess resolves a bare filename by searching the launching app's own directory, then
 // the CURRENT WORKING DIRECTORY, before it ever consults PATH — so a bare 'cmd.exe'/'where' could be
-// shadowed by a binary planted in an attacker-writable cwd. Pin these known system binaries to their
-// absolute %SystemRoot%\System32 path so that search order can never resolve an impostor.
+// shadowed by a binary planted in an attacker-writable cwd. Pin these known system binaries to the
+// validated Windows System32 path so a planted SystemRoot cannot redirect them.
 function system32(name: string): string {
   // Explicit backslashes, not join(): these paths are only ever consumed by Windows CreateProcess, and
   // host-native join() would emit '/' separators when the win32 branch runs under a platform-pinned test.
-  return `${process.env.SystemRoot || 'C:\\Windows'}\\System32\\${name}`
+  return `${validatedWindowsSystemRoot()}\\System32\\${name}`
 }
 
 /** cmd.exe target for cmdShimSpawn/installCli: prefer a valid absolute ComSpec (the user's real shell)
@@ -102,7 +103,7 @@ function comSpecExe(): string {
  */
 export function killWindowsProcessTree(pid: number | undefined): void {
   if (!pid || process.platform !== 'win32') return
-  execFile(system32('taskkill.exe'), ['/pid', String(pid), '/T', '/F'], () => {
+  execFile(system32('taskkill.exe'), ['/pid', String(pid), '/T', '/F'], { env: childEnv() }, () => {
     /* best-effort — nothing to do if the tree is already gone */
   })
 }
@@ -247,7 +248,7 @@ export async function resolveBin(bin: string): Promise<string | null> {
       // windowsHide: `where` is a console-subsystem binary — without this a child console window
       // flashes on screen even though nothing is printed to it. Absolute System32 path (not bare
       // 'where') so a planted where.exe earlier on PATH/cwd can't hijack the lookup.
-      const { stdout } = await execFileAsync(system32('where.exe'), [bin], { windowsHide: true })
+      const { stdout } = await execFileAsync(system32('where.exe'), [bin], { windowsHide: true, env: childEnv() })
       const resolved = parseWhereOutput(stdout)
       if (resolved) return cacheResolved(bin, resolved)
     } catch {
@@ -264,7 +265,7 @@ export async function resolveBin(bin: string): Promise<string | null> {
   const shell = process.env.SHELL || '/bin/zsh'
   try {
     const { stdout } = await execFileAsync(shell, ['-lc', RESOLVE_BIN_SCRIPT], {
-      env: { ...process.env, [RESOLVE_BIN_VAR]: bin }
+      env: childEnv({ [RESOLVE_BIN_VAR]: bin })
     })
     const resolved = stdout.trim() || null
     // Only cache positive hits; null (not-found) must not be cached so that a subsequent
@@ -298,13 +299,11 @@ function managedBinFallback(bin: string): string | null {
   }
 }
 
-/** Env for spawning a CLI. For claude-cli, strip Claude-Code session + proxy vars so the spawned
- *  `claude` runs as a clean standalone invocation against the user's own keychain login (avoids a
- *  hang when Métis is itself launched from a Claude Code session, and ignores a proxy base URL).
- *  Also strips ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN so the spawned `claude -p` uses the
- *  interactive CLI login (honours the "no key required" contract) and not silent API-key billing. */
+/** Allowlisted env for a CLI child. Claude drops session and API-key vars, then disables
+ *  non-essential traffic, so `claude -p` uses the user's login. Codex drops the OpenAI key
+ *  and base URL. Other CLIs drop vendor credentials. Login dirs are named per provider. */
 export function cliEnv(provider: ProviderId): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env }
+  const env: NodeJS.ProcessEnv = childEnv(providerLoginEnv(provider))
   if (provider === 'claude-cli') {
     for (const k of Object.keys(env)) {
       if (/^CLAUDE_CODE/i.test(k) || k === 'CLAUDECODE' || k === 'CLAUDE_AGENT_SDK_VERSION' || k === 'CLAUDE_TMPDIR') {
@@ -316,6 +315,7 @@ export function cliEnv(provider: ProviderId): NodeJS.ProcessEnv {
     env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1' // no update/telemetry round trips during an answer
   } else if (provider === 'codex-cli') {
     delete env.OPENAI_BASE_URL
+    delete env.OPENAI_API_KEY
   } else scrubExtraCliEnv(env, provider)
   return env
 }
@@ -425,7 +425,7 @@ export function isManagedCliEntry(bin: string): boolean {
  *  Windows .exe binaries; routed through cmd.exe for Windows .cmd shims (see cmdShimSpawn above);
  *  managed-CLI entry scripts (in-app one-click install) run under the vendored managed Node, so the
  *  user never installs Node and the RunAsNode fuse stays off; a missing managed Node throws (no
- *  Electron-as-node fallback). The env additions are merged over cliEnv() by the spawn sites. */
+ *  Electron-as-node fallback). Spawn sites pass cliEnv() alone; this env adds no parent variables. */
 export function resolveSpawnTarget(
   bin: string,
   args: string[]
@@ -655,7 +655,7 @@ function runCliStreamOnce(opts: RunCliStreamOpts): { abort: () => void } {
       // running. Making the explicit listener the single teardown path means nothing races taskkill
       // to kill cmd.exe. Every other target keeps the built-in behaviour.
       signal: spawnTarget.windowsVerbatimArguments ? undefined : controller.signal,
-      env: { ...cliEnv(opts.providerId), ...spawnTarget.env },
+      env: cliEnv(opts.providerId),
       // SECURITY: never use shell:true — args are passed as an array. On Windows, cmd.exe may be the
       // spawn target for a .cmd shim (see resolveSpawnTarget) but it is never invoked as a shell here.
       shell: false,
@@ -808,7 +808,7 @@ export async function detectCli(provider: ProviderId): Promise<CliActionResult> 
     const { stdout } = await execFileAsync(spawnTarget.command, spawnTarget.args, {
       windowsHide: true,
       windowsVerbatimArguments: spawnTarget.windowsVerbatimArguments,
-      env: { ...process.env, ...spawnTarget.env }
+      env: cliEnv(provider)
     })
     return { ok: true, version: stdout.trim().slice(0, 40) }
   } catch {
@@ -922,7 +922,7 @@ export async function checkCliSession(provider: ProviderId): Promise<CliSessionV
       timeout: SESSION_PROBE_TIMEOUT_MS,
       // Same env scrubbing a real ask uses: an ANTHROPIC_API_KEY in the environment must not make a
       // logged-OUT CLI report itself as authenticated (cliEnv strips exactly those vars).
-      env: { ...cliEnv(provider), ...spawnTarget.env }
+      env: cliEnv(provider)
     })
     stdout = String(r.stdout ?? '')
     stderr = String(r.stderr ?? '')
@@ -1051,7 +1051,7 @@ export async function testCli(provider: ProviderId): Promise<CliActionResult> {
 
     const child = spawn(spawnTarget.command, spawnTarget.args, {
       cwd: testCwd,
-      env: { ...cliEnv(provider), ...spawnTarget.env },
+      env: cliEnv(provider),
       // SECURITY: never use shell:true. cmd.exe may be the spawn target for a Windows .cmd shim (see
       // resolveSpawnTarget) but it is never invoked as a shell here.
       shell: false,
@@ -1406,14 +1406,14 @@ export async function installCli(provider: ProviderId, onProgress: (line: string
     const child =
       process.platform === 'win32'
         ? spawn(comSpecExe(), ['/d', '/s', '/c', 'npm', 'i', '-g', pkg], {
-            env: process.env,
+            env: childEnv(),
             shell: false,
             // Avoid a flashing console window for the cmd.exe install step.
             windowsHide: true,
             stdio: ['ignore', 'pipe', 'pipe']
           })
         : spawn(loginShell, ['-lc', `npm i -g ${pkg}`], {
-            env: process.env,
+            env: childEnv(),
             shell: false,
             stdio: ['ignore', 'pipe', 'pipe']
           })

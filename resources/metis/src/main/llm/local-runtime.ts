@@ -21,6 +21,7 @@ import { observeSidecar } from '../infra/observability/sidecar-events'
 import { errMsg } from './shared'
 import { recordSidecarIntent, recordSidecarSpawned, recordSidecarSupervisedSpawned } from '../infra/process/registry'
 import { markSidecarProcessUsable, spawnSidecarProcess, stopSidecarProcess } from '../infra/process/supervisor'
+import { childEnv } from '../child-env'
 import { assertLegacyRuntimeClosure } from '../features/components/speech-pack/package-runtime-state'
 
 export type LlamaPlatform = 'mac' | 'win'
@@ -402,10 +403,10 @@ function spawnAndWaitHealthy(
         {
           stdio: ['ignore', 'pipe', 'pipe'],
           windowsHide: true,
-          env: { ...process.env, LLAMA_API_KEY: apiKey }
+          env: childEnv({ LLAMA_API_KEY: apiKey })
         },
         auditLog,
-        process.env,
+        process.env, // supervision flag only; the child environment is the allowlist above
         process.platform,
         {
           onUnsupervisedFallbackSpawned: (fallback) => recordSidecarSpawned('llama-server', fallback, binaryPath, args)
