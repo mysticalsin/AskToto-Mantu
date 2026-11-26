@@ -1,172 +1,131 @@
 /**
- * Desktop half of the VibeApps sign-in (docs/design/VIBEAPPS-AUTH.md §4.4).
+ * Desktop VibeApps sign-in without an identity service (docs/design/VIBEAPPS-AUTH.md, revision 2).
  *
- * 1. Generate a PKCE verifier and a state nonce, listen on 127.0.0.1 on a free port.
- * 2. Open `<identity url>/auth/desktop/start?state&challenge&port` in the system browser. VibeApps signs the person
- *    in; the identity service shows the account and, on the person's click, posts `state`, the session token and an
- *    enrolment token to `http://127.0.0.1:<port>/callback`.
- * 3. Accept exactly one callback with our state and a session token that verifies: pinned key, issuer, audience,
- *    expiry, tenant, domain, trust, and bound to our verifier. Nothing else ends the wait except timeout or cancel.
+ * 1. Open the Métis app URL on VibeApps in a Métis-owned window with its own throwaway browser session. VibeApps sends
+ *    the person through the Mantu Microsoft sign-in and back.
+ * 2. After every navigation that lands back on the VibeApps origin, ask the platform who is signed in
+ *    (`GET <origin>/api/me`) with that window's session.
+ * 3. The first answer that says an authenticated person with an allowed e-mail ends the sign-in; the window and its
+ *    session are destroyed. Closing the window, the wall's cancel or the timeout end it too.
  *
- * No Electron import: auth.ts passes in what opens the browser and arms the cancel, so this runs under plain Node in
- * tests. The tokens never reach a log.
+ * Trust: the identity comes from VibeApps itself over TLS, through a session only this window holds. Nothing a web
+ * page or another local process sends can stand in for it. The configuration that names the VibeApps origin is
+ * env/admin only (auth-identity-config.ts).
+ *
+ * No Electron import: auth.ts injects the window (auth-vibeapps-window.ts), so the flow runs under plain Node in tests.
  */
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { randomBytes } from 'node:crypto'
-import {
-  METIS_AUDIENCE_DESKTOP,
-  base64urlEncode,
-  pkceChallenge,
-  verifyMetisIdentityToken,
-  type MetisIdentityClaims,
-  type MetisIdentityFailCode
-} from '@shared/metis-identity-token'
-import { identityStartUrl, type IdentityConfig } from './auth-identity-config'
+import { identityMeUrl, type IdentityConfig } from './auth-identity-config'
 
 export const VIBEAPPS_SIGN_IN_TIMEOUT_MS = 300_000
-const MAX_CALLBACK_BYTES = 32 * 1024
 
-/** A sign-in the identity service answered but Métis refused. `code` drives the user-facing copy in auth.ts. */
+export type VibeAppsRefusal = 'domain' | 'invalid'
+
+/** VibeApps answered with a person Métis does not accept. `code` drives the user-facing copy in auth.ts. */
 export class VibeAppsSignInRefused extends Error {
-  constructor(readonly code: MetisIdentityFailCode) {
+  constructor(readonly code: VibeAppsRefusal) {
     super(`VibeApps sign-in refused: ${code}`)
     this.name = 'VibeAppsSignInRefused'
   }
 }
 
-export interface VibeAppsSignInResult {
-  claims: MetisIdentityClaims
-  /** The short-lived Operator enrolment token, when the service sent one, with the verifier it is bound to. */
-  enrollment: { token: string; pkceVerifier: string } | null
+export interface VibeAppsIdentity {
+  /** VibeApps user id (the Entra object id as far as observed). */
+  sub: string
+  email: string
+  name: string
+  /** The configured tenant: VibeApps admits only that tenant and does not report one. */
+  tid: string
+}
+
+export interface VibeAppsWindow {
+  /** GET a URL with the window's own session; JSON body when the response is JSON, else null. */
+  fetchJson(url: string): Promise<{ status: number; body: unknown }>
+  /** Close the window and erase its session. Safe to call more than once. */
+  close(): void
 }
 
 export interface VibeAppsSignInDeps {
-  openExternal: (url: string) => Promise<void>
+  openWindow(url: string, hooks: { onNavigated(url: string): void; onClosed(): void }): VibeAppsWindow
   /** Registers the wall's cancel; returns false when the attempt was already cancelled. */
   armCancel: (cancel: () => void) => boolean
   cancelError: () => Error
-  now?: () => number
   timeoutMs?: number
-  /** Called on a callback that carries the wrong state (audit hook). */
-  onStateMismatch?: () => void
 }
 
-function page(res: ServerResponse, status: number, message: string): void {
-  res.writeHead(status, {
-    'Content-Type': 'text/html; charset=utf-8',
-    'Cache-Control': 'no-store',
-    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'",
-    'Referrer-Policy': 'no-referrer'
-  })
-  res.end(
-    `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Métis</title></head><body style="font-family:system-ui;background:#1a0033;color:#fff;display:grid;place-items:center;height:100vh;margin:0"><div style="text-align:center"><h2>Métis</h2><p>${message}</p></div></body></html>`
-  )
+const EMAIL_RE = /^[^@\s]{1,256}@[^@\s]{1,253}$/
+
+/**
+ * Read `/api/me`. `null` = nobody signed in yet (keep waiting); a refusal = a signed-in person Métis rejects; else the
+ * identity. Observed shape: `{ user: { id, email, name, roles, isAuthenticated } }`.
+ */
+export function parseVibeAppsMe(
+  body: unknown,
+  cfg: IdentityConfig
+): VibeAppsIdentity | { refused: VibeAppsRefusal } | null {
+  const user = body && typeof body === 'object' ? (body as { user?: unknown }).user : undefined
+  if (!user || typeof user !== 'object') return null
+  const u = user as { id?: unknown; email?: unknown; name?: unknown; isAuthenticated?: unknown }
+  if (u.isAuthenticated !== true) return null
+  const email = typeof u.email === 'string' ? u.email.trim().toLowerCase() : ''
+  const sub = typeof u.id === 'string' ? u.id.trim() : ''
+  if (!EMAIL_RE.test(email) || !sub || sub.length > 256) return { refused: 'invalid' }
+  if (email.split('@')[1] !== cfg.allowedDomain) return { refused: 'domain' }
+  const name = typeof u.name === 'string' && u.name.trim() && u.name.length <= 256 ? u.name.trim() : email
+  return { sub, email, name, tid: cfg.tenantId }
 }
 
-function readForm(req: IncomingMessage): Promise<URLSearchParams | null> {
-  return new Promise((resolve) => {
-    const type = (req.headers['content-type'] || '').split(';')[0].trim().toLowerCase()
-    if (type !== 'application/x-www-form-urlencoded') {
-      req.resume()
-      resolve(null)
-      return
-    }
-    const chunks: Buffer[] = []
-    let size = 0
-    let done = false
-    req.on('data', (chunk: Buffer) => {
-      if (done) return
-      size += chunk.length
-      if (size > MAX_CALLBACK_BYTES) {
-        done = true
-        resolve(null)
-        req.resume()
-        return
-      }
-      chunks.push(chunk)
-    })
-    req.on('end', () => {
-      if (done) return
-      done = true
-      resolve(new URLSearchParams(Buffer.concat(chunks).toString('utf8')))
-    })
-    req.on('error', () => {
-      if (done) return
-      done = true
-      resolve(null)
-    })
-  })
-}
+export function runVibeAppsSignIn(cfg: IdentityConfig, deps: VibeAppsSignInDeps): Promise<VibeAppsIdentity> {
+  const origin = new URL(cfg.url).origin
+  const meUrl = identityMeUrl(cfg)
 
-export async function runVibeAppsSignIn(cfg: IdentityConfig, deps: VibeAppsSignInDeps): Promise<VibeAppsSignInResult> {
-  const now = deps.now ?? Date.now
-  const verifier = base64urlEncode(randomBytes(32))
-  const challenge = await pkceChallenge(verifier)
-  const state = base64urlEncode(randomBytes(24))
-
-  return new Promise<VibeAppsSignInResult>((resolve, reject) => {
+  return new Promise<VibeAppsIdentity>((resolve, reject) => {
     let finished = false
-    const server = createServer((req, res) => {
-      void handle(req, res)
-    })
+    let checking = false
+    let recheck = false
+    let win: VibeAppsWindow | null = null
 
-    const finish = (outcome: { ok: true; value: VibeAppsSignInResult } | { ok: false; error: Error }): void => {
+    const finish = (outcome: { ok: true; value: VibeAppsIdentity } | { ok: false; error: Error }): void => {
       if (finished) return
       finished = true
       clearTimeout(timer)
-      server.close()
+      try {
+        win?.close()
+      } catch {
+        /* closing is best-effort; the result stands */
+      }
       if (outcome.ok) resolve(outcome.value)
       else reject(outcome.error)
     }
 
-    async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-      const path = new URL(req.url || '/', 'http://127.0.0.1').pathname
-      // Stray hits (favicon, port probes, a GET of the callback) never end the wait.
-      if (req.method !== 'POST' || path !== '/callback') {
-        req.resume()
-        res.writeHead(404, { 'Cache-Control': 'no-store' })
-        res.end()
+    // One /api/me call at a time; a navigation during a call asks for one more check afterwards.
+    const check = async (): Promise<void> => {
+      if (finished || !win) return
+      if (checking) {
+        recheck = true
         return
       }
-      const form = await readForm(req)
-      if (!form || form.get('state') !== state) {
-        deps.onStateMismatch?.()
-        page(res, 400, 'This sign-in does not match the one Métis started. Start again from Métis.')
-        return
+      checking = true
+      try {
+        do {
+          recheck = false
+          const res = await win.fetchJson(meUrl)
+          if (finished) return
+          if (res.status !== 200) continue
+          const me = parseVibeAppsMe(res.body, cfg)
+          if (!me) continue
+          if ('refused' in me) finish({ ok: false, error: new VibeAppsSignInRefused(me.refused) })
+          else finish({ ok: true, value: me })
+          return
+        } while (recheck && !finished)
+      } catch {
+        // A failed check (offline, page mid-redirect, timed out) is not an answer.
+      } finally {
+        checking = false
       }
-      if (finished) {
-        page(res, 409, 'This sign-in has already finished.')
-        return
-      }
-      const token = form.get('token') ?? ''
-      const verified = await verifyMetisIdentityToken(token, {
-        publicKeys: cfg.publicKeys,
-        issuers: [cfg.issuer],
-        audience: METIS_AUDIENCE_DESKTOP,
-        domains: [cfg.allowedDomain],
-        tenantId: cfg.tenantId,
-        allowUnverified: cfg.allowUnverified,
-        now: now(),
-        pkceVerifier: verifier
-      })
-      if (!verified.ok) {
-        page(res, 403, 'Métis could not accept this sign-in. Return to Métis for details.')
-        finish({ ok: false, error: new VibeAppsSignInRefused(verified.code) })
-        return
-      }
-      const { ok: _ok, ...claims } = verified
-      const enrollmentToken = form.get('enrollment')
-      page(res, 200, 'Signed in. You can close this window and return to Métis.')
-      finish({
-        ok: true,
-        value: {
-          claims,
-          enrollment: enrollmentToken ? { token: enrollmentToken, pkceVerifier: verifier } : null
-        }
-      })
+      // A navigation that arrived while a failed call was pending still deserves its check.
+      if (recheck && !finished) void check()
     }
 
-    server.on('error', (e) => finish({ ok: false, error: e instanceof Error ? e : new Error(String(e)) }))
     const timer = setTimeout(
       () => finish({ ok: false, error: new Error('Sign-in timed out.') }),
       deps.timeoutMs ?? VIBEAPPS_SIGN_IN_TIMEOUT_MS
@@ -175,47 +134,19 @@ export async function runVibeAppsSignIn(cfg: IdentityConfig, deps: VibeAppsSignI
       finish({ ok: false, error: deps.cancelError() })
       return
     }
-    server.listen(0, '127.0.0.1', () => {
-      const addr = server.address()
-      const port = typeof addr === 'object' && addr ? addr.port : 0
-      deps.openExternal(identityStartUrl(cfg, { state, challenge, port })).catch((e: unknown) => {
-        finish({ ok: false, error: e instanceof Error ? e : new Error(String(e)) })
+    try {
+      win = deps.openWindow(cfg.url, {
+        onNavigated: (url) => {
+          try {
+            if (new URL(url).origin === origin) void check()
+          } catch {
+            /* not a URL we care about */
+          }
+        },
+        onClosed: () => finish({ ok: false, error: deps.cancelError() })
       })
-    })
+    } catch (e) {
+      finish({ ok: false, error: e instanceof Error ? e : new Error(String(e)) })
+    }
   })
-}
-
-// ─── Enrolment hand-off ──────────────────────────────────────────────────────
-// The enrolment token is single use and valid ten minutes. It is kept in memory only, never persisted, and handed to
-// the Operator enrolment runtime once, with the verifier Operator checks it against.
-
-const ENROLLMENT_USABLE_MS = 9 * 60 * 1000
-
-let pendingEnrollment: { token: string; pkceVerifier: string; email: string; receivedAt: number } | null = null
-
-export function keepEnrollmentHandOff(
-  enrollment: { token: string; pkceVerifier: string } | null,
-  email: string,
-  now = Date.now()
-): void {
-  pendingEnrollment = enrollment ? { ...enrollment, email, receivedAt: now } : null
-}
-
-/** The pending enrolment token for `email`, at most once, and only while still fresh. */
-export function takeEnrollmentHandOff(
-  email: string,
-  now = Date.now()
-): { token: string; pkceVerifier: string } | null {
-  const pending = pendingEnrollment
-  if (!pending) return null
-  if (pending.email !== email.toLowerCase() || now - pending.receivedAt > ENROLLMENT_USABLE_MS) {
-    pendingEnrollment = null
-    return null
-  }
-  pendingEnrollment = null
-  return { token: pending.token, pkceVerifier: pending.pkceVerifier }
-}
-
-export function clearEnrollmentHandOff(): void {
-  pendingEnrollment = null
 }

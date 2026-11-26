@@ -1,9 +1,47 @@
-# Métis sign-in through VibeApps (full switch, Graph dropped)
+# Métis sign-in through VibeApps
 
-Status: steps 1 and 2 implemented in code (identity service, Operator verifier, desktop sign-in), `LOCALLY_TESTED`
-not reached: tests run in CI only. Graph removal not started. Owner decision 2026-11-24: Métis stops signing users in with its own Microsoft
-Entra app registration (MSAL in the desktop app) and uses the VibeApps sign-in instead. Every Microsoft Graph feature
-is dropped, because VibeApps never gives an app a Microsoft token.
+Status: revision 2 (2026-11-26) implemented in code, see the next section; `LOCALLY_TESTED` not reached: tests run
+in CI only. Graph removal dropped (owner decision 2026-11-26): Graph answers "not configured" under a VibeApps config.
+
+Owner decision 2026-11-24: Métis stops signing users in with its own Microsoft Entra app registration (MSAL in the
+desktop app) and uses the VibeApps sign-in instead.
+
+## Revision 2: no identity service (current design)
+
+Owner decision 2026-11-26: the desktop app uses the VibeApps sign-in directly, without the Métis identity service.
+
+1. `signIn()` opens the Métis app URL on VibeApps in a Métis window with its own in-memory browser session
+   (`src/main/auth-vibeapps-window.ts`: sandboxed, no Node, pop-ups refused, session erased on close).
+2. VibeApps sends the person through the Mantu Microsoft sign-in and back.
+3. After each navigation that lands on the VibeApps origin, Métis calls the platform's `GET <origin>/api/me` with that
+   window's session (`src/main/auth-vibeapps.ts`). The first answer with `isAuthenticated: true` and an e-mail in the
+   allowed domain opens the usual encrypted session; the window and its cookies are destroyed.
+
+Observed on 2026-11-26: `/api/me` answers `{ user: { id, email, name, roles, isAuthenticated, ... } }` for a signed-in
+browser (OBSERVED). It is not in the VibeApps authoring guide: confirm with the VibeApps admin that it is a stable,
+supported endpoint (UNKNOWN).
+
+What this changes against sections 4 and 5 below:
+
+- No identity service, no Key Vault secrets, no signing keys, no degraded mode: the identity comes from VibeApps itself
+  over TLS, through a session only that window holds. Section 4.3's header-trust blocker does not apply.
+- Configuration (env or admin-trusted managed config only, never Settings or the per-user file, because it names the
+  server whose answer about the user is believed): `METIS_IDENTITY_URL` / `url`, `AZURE_TENANT_ID` / `tenantId`,
+  `ASKTOTO_ALLOWED_DOMAIN` / `allowedDomain`. `/api/me` reports no tenant; the session takes the configured one, which
+  assumes VibeApps admits the Mantu tenant only (ASSUMED).
+- The window follows Private View (hide from screen capture), refuses every permission request and pop-up, allows
+  only https navigations, and its session is under the same managed `egressAllowlist` as the rest of the app. A seat
+  with an allowlist must list the VibeApps host and the Microsoft sign-in hosts, or sign-in cannot complete.
+- Each attempt starts from a blank session, so the person types their Microsoft credentials every time (no SSO with the
+  system browser). An embedded window has no OS sign-in broker: a Conditional Access rule that requires a compliant
+  device may refuse it (UNKNOWN for Mantu until tried).
+- No silent re-validation: the session lasts the local maximum age (7 days), then the person signs in again.
+- Operator SSO enrolment is unavailable under a VibeApps config (there is no proof Operator can verify); devices enrol
+  with the token embedded in the build. The Operator Métis-token verifier (section 5.4) stays in the code, unused.
+- The identity service (`vibeapps/app/`, sections 4.1 to 4.3) is not needed. It was deployed to `metis-dev` on
+  2026-11-26 (run 517724) without secrets, so its sign-in answers 503; the landing page it serves is harmless.
+
+Sections 1 to 8 below describe revision 1 and are kept for the record.
 
 ## 1. What changes for the user
 

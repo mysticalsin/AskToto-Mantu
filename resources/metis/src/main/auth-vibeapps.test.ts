@@ -1,194 +1,191 @@
-import { createPublicKey, generateKeyPairSync, sign } from 'node:crypto'
-import { describe, expect, it } from 'vitest'
-import { metisKeyId } from '@shared/metis-identity-token'
+import { describe, expect, it, vi } from 'vitest'
 import type { IdentityConfig } from './auth-identity-config'
 import {
   VibeAppsSignInRefused,
-  clearEnrollmentHandOff,
-  keepEnrollmentHandOff,
+  parseVibeAppsMe,
   runVibeAppsSignIn,
-  takeEnrollmentHandOff,
-  type VibeAppsSignInDeps
+  type VibeAppsSignInDeps,
+  type VibeAppsWindow
 } from './auth-vibeapps'
 
 const TENANT = '00000000-0000-4000-8000-00000000c0de'
-const { privateKey } = generateKeyPairSync('ed25519')
-const PUBLIC = createPublicKey(privateKey).export({ format: 'jwk' }).x as string
-const b64 = (value: unknown): string => Buffer.from(JSON.stringify(value)).toString('base64url')
-
 const cfg: IdentityConfig = {
   url: 'https://vibeapps.example.test/run/metis/',
-  publicKeys: [PUBLIC],
-  issuer: 'metis-identity/metis',
   tenantId: TENANT,
-  allowedDomain: 'example.test',
-  allowUnverified: false
+  allowedDomain: 'example.test'
 }
+const ME = 'https://vibeapps.example.test/api/me'
+const signedIn = (overrides: Record<string, unknown> = {}) => ({
+  user: { id: 'user-1', email: 'Sam.Lee@Example.test', name: 'Sam Lee', roles: [], isAuthenticated: true, ...overrides }
+})
 
-async function mint(challenge: string, overrides: Record<string, unknown> = {}): Promise<string> {
-  const now = Math.floor(Date.now() / 1000)
-  const claims = {
-    iss: 'metis-identity/metis',
-    aud: 'metis-desktop',
-    sub: 'user-1',
-    email: 'sam.lee@example.test',
-    name: 'Sam Lee',
-    tid: TENANT,
-    trust: 'proxy',
-    pkce: challenge,
-    iat: now - 5,
-    exp: now + 3600,
-    jti: 'jti-1',
-    ...overrides
-  }
-  const kid = await metisKeyId(Buffer.from(PUBLIC, 'base64url'))
-  const input = `${b64({ alg: 'EdDSA', typ: 'JWT', kid })}.${b64(claims)}`
-  return `${input}.${sign(null, Buffer.from(input), privateKey).toString('base64url')}`
-}
-
-function post(port: number, form: Record<string, string>, path = '/callback'): Promise<Response> {
-  return fetch(`http://127.0.0.1:${port}${path}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams(form).toString()
-  })
-}
-
-/** Deps whose openExternal hands the start URL's parameters to `browser`, standing in for the identity service. */
-function deps(
-  browser: (q: { state: string; challenge: string; port: number }) => Promise<void>,
-  extra: Partial<VibeAppsSignInDeps> = {}
-): VibeAppsSignInDeps {
-  return {
-    openExternal: async (url) => {
-      const u = new URL(url)
-      expect(u.origin + u.pathname).toBe('https://vibeapps.example.test/run/metis/auth/desktop/start')
-      const q = {
-        state: u.searchParams.get('state')!,
-        challenge: u.searchParams.get('challenge')!,
-        port: Number(u.searchParams.get('port'))
-      }
-      setTimeout(() => void browser(q), 0)
+/**
+ * A fake window: `answers` are the successive /api/me responses; the test drives navigations through `nav`/`close`.
+ */
+function fakeWindow(answers: Array<{ status: number; body: unknown } | Error>) {
+  let hooks: { onNavigated(url: string): void; onClosed(): void } | null = null
+  const fetched: string[] = []
+  const win: VibeAppsWindow & { closed: number } = {
+    closed: 0,
+    async fetchJson(url) {
+      fetched.push(url)
+      const next = answers.shift() ?? { status: 401, body: null }
+      if (next instanceof Error) throw next
+      return next
     },
-    armCancel: () => true,
-    cancelError: () => new Error('cancelled'),
-    timeoutMs: 5_000,
-    ...extra
+    close() {
+      win.closed += 1
+    }
+  }
+  const openWindow = vi.fn((url: string, h: typeof hooks) => {
+    hooks = h
+    return win
+  })
+  return {
+    win,
+    fetched,
+    openWindow: openWindow as unknown as VibeAppsSignInDeps['openWindow'],
+    opened: openWindow,
+    nav: (url: string) => hooks!.onNavigated(url),
+    userClosed: () => hooks!.onClosed()
   }
 }
+
+function deps(w: ReturnType<typeof fakeWindow>, extra: Partial<VibeAppsSignInDeps> = {}): VibeAppsSignInDeps {
+  return { openWindow: w.openWindow, armCancel: () => true, cancelError: () => new Error('cancelled'), ...extra }
+}
+
+const tick = () => new Promise((r) => setTimeout(r, 0))
+
+describe('parseVibeAppsMe', () => {
+  it('reads the observed /api/me shape and lower-cases the e-mail', () => {
+    expect(parseVibeAppsMe(signedIn(), cfg)).toEqual({
+      sub: 'user-1',
+      email: 'sam.lee@example.test',
+      name: 'Sam Lee',
+      tid: TENANT
+    })
+  })
+
+  it('treats anything but an authenticated user as "not yet"', () => {
+    expect(parseVibeAppsMe(null, cfg)).toBeNull()
+    expect(parseVibeAppsMe({}, cfg)).toBeNull()
+    expect(parseVibeAppsMe({ user: null }, cfg)).toBeNull()
+    expect(parseVibeAppsMe(signedIn({ isAuthenticated: false }), cfg)).toBeNull()
+    expect(parseVibeAppsMe(signedIn({ isAuthenticated: 'true' }), cfg)).toBeNull()
+  })
+
+  it('refuses another domain and a malformed authenticated user', () => {
+    expect(parseVibeAppsMe(signedIn({ email: 'sam@elsewhere.test' }), cfg)).toEqual({ refused: 'domain' })
+    expect(parseVibeAppsMe(signedIn({ email: 'not-an-email' }), cfg)).toEqual({ refused: 'invalid' })
+    expect(parseVibeAppsMe(signedIn({ id: '' }), cfg)).toEqual({ refused: 'invalid' })
+  })
+
+  it('falls back to the e-mail when the name is missing', () => {
+    expect(parseVibeAppsMe(signedIn({ name: undefined }), cfg)).toMatchObject({ name: 'sam.lee@example.test' })
+  })
+})
 
 describe('runVibeAppsSignIn', () => {
-  it('accepts the identity service callback and returns the verified claims and enrolment hand-off', async () => {
-    const result = await runVibeAppsSignIn(
-      cfg,
-      deps(async (q) => {
-        const res = await post(q.port, { state: q.state, token: await mint(q.challenge), enrollment: 'enrol-token' })
-        expect(res.status).toBe(200)
-      })
-    )
-    expect(result.claims).toMatchObject({ email: 'sam.lee@example.test', tid: TENANT, trust: 'proxy', name: 'Sam Lee' })
-    expect(result.enrollment?.token).toBe('enrol-token')
-    expect(result.enrollment?.pkceVerifier).toMatch(/^[A-Za-z0-9_-]{43}$/)
+  it('opens the app URL, ignores the Microsoft pages, and finishes on the first signed-in /api/me', async () => {
+    const w = fakeWindow([{ status: 401, body: null }, { status: 200, body: signedIn() }])
+    const pending = runVibeAppsSignIn(cfg, deps(w))
+    expect(w.opened).toHaveBeenCalledWith('https://vibeapps.example.test/run/metis/', expect.anything())
+
+    w.nav('https://login.microsoftonline.com/tenant/oauth2/v2.0/authorize')
+    await tick()
+    expect(w.fetched).toEqual([])
+
+    w.nav('https://vibeapps.example.test/auth/sso/callback')
+    await tick()
+    w.nav('https://vibeapps.example.test/run/metis/')
+    expect(await pending).toEqual({ sub: 'user-1', email: 'sam.lee@example.test', name: 'Sam Lee', tid: TENANT })
+    expect(w.fetched).toEqual([ME, ME])
+    expect(w.win.closed).toBe(1)
   })
 
-  it('ignores stray requests and a wrong state, and keeps waiting for the real callback', async () => {
-    let mismatches = 0
-    const result = await runVibeAppsSignIn(
-      cfg,
-      deps(
-        async (q) => {
-          expect((await fetch(`http://127.0.0.1:${q.port}/favicon.ico`)).status).toBe(404)
-          expect((await fetch(`http://127.0.0.1:${q.port}/callback`)).status).toBe(404)
-          const wrong = await post(q.port, { state: 'wrong-state-0123456789', token: await mint(q.challenge) })
-          expect(wrong.status).toBe(400)
-          expect((await post(q.port, { state: q.state, token: 'x' }, '/elsewhere')).status).toBe(404)
-          await post(q.port, { state: q.state, token: await mint(q.challenge) })
-        },
-        { onStateMismatch: () => mismatches++ }
-      )
-    )
-    expect(result.claims.email).toBe('sam.lee@example.test')
-    expect(result.enrollment).toBeNull()
-    expect(mismatches).toBe(1)
+  it('keeps waiting through a failed /api/me call', async () => {
+    const w = fakeWindow([new Error('offline'), { status: 200, body: signedIn() }])
+    const pending = runVibeAppsSignIn(cfg, deps(w))
+    w.nav('https://vibeapps.example.test/run/metis/')
+    await tick()
+    w.nav('https://vibeapps.example.test/run/metis/')
+    expect((await pending).email).toBe('sam.lee@example.test')
   })
 
-  it('refuses a token bound to another sign-in (a token posted by someone who started their own flow)', async () => {
-    await expect(
-      runVibeAppsSignIn(
-        cfg,
-        deps(async (q) => {
-          await post(q.port, { state: q.state, token: await mint('A'.repeat(43)) })
-        })
-      )
-    ).rejects.toMatchObject({ name: 'VibeAppsSignInRefused', code: 'binding' })
+  it('still checks a navigation that arrived while a failing call was pending', async () => {
+    let failFirst: (e: Error) => void = () => {}
+    let calls = 0
+    let hooks: { onNavigated(url: string): void; onClosed(): void } | null = null
+    const win: VibeAppsWindow = {
+      fetchJson: () => {
+        calls += 1
+        if (calls === 1) return new Promise((_resolve, reject) => (failFirst = reject))
+        return Promise.resolve({ status: 200, body: signedIn() })
+      },
+      close: () => {}
+    }
+    const pending = runVibeAppsSignIn(cfg, {
+      openWindow: (_url, h) => {
+        hooks = h
+        return win
+      },
+      armCancel: () => true,
+      cancelError: () => new Error('cancelled')
+    })
+    hooks!.onNavigated('https://vibeapps.example.test/auth/sso/callback')
+    await tick()
+    hooks!.onNavigated('https://vibeapps.example.test/run/metis/') // lands while call 1 is pending
+    failFirst(new Error('timed out'))
+    expect((await pending).email).toBe('sam.lee@example.test')
+    expect(calls).toBe(2)
   })
 
-  it('refuses a degraded-mode token unless the config allows it', async () => {
-    const run = (c: IdentityConfig) =>
-      runVibeAppsSignIn(
-        c,
-        deps(async (q) => {
-          await post(q.port, { state: q.state, token: await mint(q.challenge, { trust: 'unverified' }) })
-        })
-      )
-    await expect(run(cfg)).rejects.toBeInstanceOf(VibeAppsSignInRefused)
-    expect((await run({ ...cfg, allowUnverified: true })).claims.trust).toBe('unverified')
+  it('refuses an account outside the allowed domain and closes the window', async () => {
+    const w = fakeWindow([{ status: 200, body: signedIn({ email: 'sam@elsewhere.test' }) }])
+    const pending = runVibeAppsSignIn(cfg, deps(w))
+    w.nav('https://vibeapps.example.test/run/metis/')
+    await expect(pending).rejects.toBeInstanceOf(VibeAppsSignInRefused)
+    await expect(pending).rejects.toMatchObject({ code: 'domain' })
+    expect(w.win.closed).toBe(1)
   })
 
-  it('refuses an account outside the allowed domain', async () => {
-    await expect(
-      runVibeAppsSignIn(
-        cfg,
-        deps(async (q) => {
-          await post(q.port, { state: q.state, token: await mint(q.challenge, { email: 'sam@elsewhere.test' }) })
-        })
-      )
-    ).rejects.toMatchObject({ code: 'domain' })
-  })
-
-  it('ends on timeout, on cancel, and when the browser cannot be opened', async () => {
-    await expect(runVibeAppsSignIn(cfg, deps(async () => {}, { timeoutMs: 50 }))).rejects.toThrow('Sign-in timed out.')
+  it('ends as cancelled on window close, on the wall cancel, and when already cancelled', async () => {
+    const w1 = fakeWindow([])
+    const p1 = runVibeAppsSignIn(cfg, deps(w1))
+    w1.userClosed()
+    await expect(p1).rejects.toThrow('cancelled')
 
     let cancel: () => void = () => {}
-    const pending = runVibeAppsSignIn(
+    const w2 = fakeWindow([])
+    const p2 = runVibeAppsSignIn(
       cfg,
-      deps(async () => cancel(), {
+      deps(w2, {
         armCancel: (fn) => {
           cancel = fn
           return true
         }
       })
     )
-    await expect(pending).rejects.toThrow('cancelled')
+    cancel()
+    await expect(p2).rejects.toThrow('cancelled')
+    expect(w2.win.closed).toBe(1)
 
-    await expect(runVibeAppsSignIn(cfg, deps(async () => {}, { armCancel: () => false }))).rejects.toThrow('cancelled')
+    const w3 = fakeWindow([])
+    await expect(runVibeAppsSignIn(cfg, deps(w3, { armCancel: () => false }))).rejects.toThrow('cancelled')
+    expect(w3.opened).not.toHaveBeenCalled()
+  })
 
+  it('ends on timeout and when the window cannot be opened', async () => {
+    const slow = runVibeAppsSignIn(cfg, deps(fakeWindow([]), { timeoutMs: 20 }))
+    await expect(slow).rejects.toThrow('Sign-in timed out.')
     await expect(
       runVibeAppsSignIn(cfg, {
-        ...deps(async () => {}),
-        openExternal: async () => {
-          throw new Error('no browser')
+        ...deps(fakeWindow([])),
+        openWindow: () => {
+          throw new Error('no window')
         }
       })
-    ).rejects.toThrow('no browser')
-  })
-})
-
-describe('enrolment hand-off', () => {
-  it('gives the token once, to the same account, while fresh', () => {
-    keepEnrollmentHandOff({ token: 't', pkceVerifier: 'v' }, 'sam@example.test', 1_000)
-    expect(takeEnrollmentHandOff('other@example.test', 2_000)).toBeNull()
-    expect(takeEnrollmentHandOff('sam@example.test', 2_000)).toBeNull() // a mismatch drops it
-
-    keepEnrollmentHandOff({ token: 't', pkceVerifier: 'v' }, 'sam@example.test', 1_000)
-    expect(takeEnrollmentHandOff('Sam@Example.test', 2_000)).toEqual({ token: 't', pkceVerifier: 'v' })
-    expect(takeEnrollmentHandOff('sam@example.test', 2_000)).toBeNull()
-
-    keepEnrollmentHandOff({ token: 't', pkceVerifier: 'v' }, 'sam@example.test', 1_000)
-    expect(takeEnrollmentHandOff('sam@example.test', 1_000 + 9 * 60 * 1000 + 1)).toBeNull()
-
-    keepEnrollmentHandOff({ token: 't', pkceVerifier: 'v' }, 'sam@example.test', 1_000)
-    clearEnrollmentHandOff()
-    expect(takeEnrollmentHandOff('sam@example.test', 2_000)).toBeNull()
+    ).rejects.toThrow('no window')
   })
 })

@@ -1,32 +1,26 @@
 /**
- * Configuration of the VibeApps sign-in (docs/design/VIBEAPPS-AUTH.md §4.4).
+ * Configuration of the VibeApps sign-in (docs/design/VIBEAPPS-AUTH.md, revision 2: no identity service).
  *
- * When an identity configuration resolves, Métis signs in through the Métis identity service on VibeApps instead of
- * Microsoft Entra. It comes from the environment or from managed configuration only, never from self-serve Settings:
- * whoever sets it chooses which keys sign valid sessions, so a renderer must never be able to write it.
+ * When it resolves, Métis signs the person in to VibeApps inside its own window and reads who they are from the
+ * platform's `/api/me`, instead of using Métis's own Entra app. It comes from the environment or the admin-trusted
+ * managed config only, never Settings or the per-user managed-config file: it names the server whose answer about the
+ * user is believed, so a user-writable source would let its writer point Métis at a server that names anyone.
  *
- *   env                              managed-config.json `identity` block
- *   METIS_IDENTITY_URL               url              app base on VibeApps, e.g. https://vibeapps.mantu.com/run/metis/
- *   METIS_IDENTITY_PUBLIC_KEYS       publicKeys       raw Ed25519 public keys, base64url (comma-separated in env)
- *   METIS_IDENTITY_ISSUER            issuer           e.g. metis-identity/metis
- *   AZURE_TENANT_ID                  tenantId         Mantu tenant id, must equal the token's `tid`
- *   ASKTOTO_ALLOWED_DOMAIN           allowedDomain    e.g. mantu.com
- *   METIS_IDENTITY_ALLOW_UNVERIFIED  allowUnverified  accept degraded-mode tokens (no proof of the VibeApps proxy)
+ *   env                      managed-config `identity` block
+ *   METIS_IDENTITY_URL       url            the Métis app on VibeApps, e.g. https://vibeapps.mantu.com/run/metis/
+ *   AZURE_TENANT_ID          tenantId       Mantu tenant id; VibeApps admits this tenant only, so it is the session's
+ *   ASKTOTO_ALLOWED_DOMAIN   allowedDomain  e.g. mantu.com
  *
  * The rest of auth.ts keeps reasoning about an `AzureConfig` (tenant + domain policy). A VibeApps configuration maps to
  * one whose `clientId` is the VIBEAPPS_CLIENT_ID marker, so every MSAL path can tell it has nothing to do.
  */
-import { isMetisPublicKey, splitMetisList } from '@shared/metis-identity-token'
 import type { AzureConfig } from './auth-config'
 
 export interface IdentityConfig {
-  /** Base URL of the Métis app on VibeApps, always ending with `/`. */
+  /** The Métis app on VibeApps, always https and ending with `/`. Opening it starts the VibeApps sign-in. */
   url: string
-  publicKeys: readonly string[]
-  issuer: string
   tenantId: string
   allowedDomain: string
-  allowUnverified: boolean
 }
 
 /** Marker `clientId` of the policy config a VibeApps identity config maps to. Never a real Entra client id. */
@@ -34,16 +28,8 @@ export const VIBEAPPS_CLIENT_ID = 'metis-vibeapps'
 
 const TENANT_GUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
 const DOMAIN_RE = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/
-const ISSUER_RE = /^metis-identity\/[a-z0-9][a-z0-9-]{0,62}$/
 
-type RawIdentity = {
-  url?: unknown
-  publicKeys?: unknown
-  issuer?: unknown
-  tenantId?: unknown
-  allowedDomain?: unknown
-  allowUnverified?: unknown
-}
+type RawIdentity = { url?: unknown; tenantId?: unknown; allowedDomain?: unknown }
 
 function normaliseUrl(raw: string): string | null {
   try {
@@ -60,31 +46,19 @@ function normaliseUrl(raw: string): string | null {
 export function usableIdentityConfig(raw: RawIdentity | null | undefined): IdentityConfig | null {
   if (!raw || typeof raw !== 'object') return null
   const url = typeof raw.url === 'string' ? normaliseUrl(raw.url) : null
-  const keys = Array.isArray(raw.publicKeys)
-    ? raw.publicKeys.filter((k): k is string => typeof k === 'string').map((k) => k.trim())
-    : typeof raw.publicKeys === 'string'
-      ? splitMetisList(raw.publicKeys)
-      : []
-  const issuer = typeof raw.issuer === 'string' ? raw.issuer.trim() : ''
   const tenantId = typeof raw.tenantId === 'string' ? raw.tenantId.trim().toLowerCase() : ''
   const allowedDomain =
     typeof raw.allowedDomain === 'string' ? raw.allowedDomain.trim().toLowerCase().replace(/^@/, '') : ''
-  if (!url || keys.length === 0 || !keys.every(isMetisPublicKey)) return null
-  if (!ISSUER_RE.test(issuer) || !TENANT_GUID_RE.test(tenantId) || !DOMAIN_RE.test(allowedDomain)) return null
-  const flag = raw.allowUnverified
-  const allowUnverified = flag === true || (typeof flag === 'string' && /^(1|true|yes)$/i.test(flag))
-  return { url, publicKeys: keys, issuer, tenantId, allowedDomain, allowUnverified }
+  if (!url || !TENANT_GUID_RE.test(tenantId) || !DOMAIN_RE.test(allowedDomain)) return null
+  return { url, tenantId, allowedDomain }
 }
 
 export function identityFromEnv(env: NodeJS.ProcessEnv = process.env): IdentityConfig | null {
   if (!env.METIS_IDENTITY_URL) return null
   return usableIdentityConfig({
     url: env.METIS_IDENTITY_URL,
-    publicKeys: env.METIS_IDENTITY_PUBLIC_KEYS,
-    issuer: env.METIS_IDENTITY_ISSUER,
     tenantId: env.AZURE_TENANT_ID,
-    allowedDomain: env.ASKTOTO_ALLOWED_DOMAIN,
-    allowUnverified: env.METIS_IDENTITY_ALLOW_UNVERIFIED
+    allowedDomain: env.ASKTOTO_ALLOWED_DOMAIN
   })
 }
 
@@ -109,11 +83,7 @@ export function isVibeAppsPolicy(cfg: AzureConfig | null | undefined): boolean {
   return cfg?.clientId === VIBEAPPS_CLIENT_ID
 }
 
-/** The sign-in hand-off URL on the identity service. */
-export function identityStartUrl(cfg: IdentityConfig, q: { state: string; challenge: string; port: number }): string {
-  const url = new URL('auth/desktop/start', cfg.url)
-  url.searchParams.set('state', q.state)
-  url.searchParams.set('challenge', q.challenge)
-  url.searchParams.set('port', String(q.port))
-  return url.toString()
+/** The platform's "who is signed in" endpoint, at the root of the VibeApps origin. */
+export function identityMeUrl(cfg: IdentityConfig): string {
+  return new URL('/api/me', cfg.url).toString()
 }

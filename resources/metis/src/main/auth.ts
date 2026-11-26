@@ -39,12 +39,8 @@ import {
   policyFromIdentity,
   type IdentityConfig
 } from './auth-identity-config'
-import {
-  VibeAppsSignInRefused,
-  clearEnrollmentHandOff,
-  keepEnrollmentHandOff,
-  runVibeAppsSignIn
-} from './auth-vibeapps'
+import { VibeAppsSignInRefused, runVibeAppsSignIn } from './auth-vibeapps'
+import { openVibeAppsWindow } from './auth-vibeapps-window'
 import {
   SpeechAuthLeaseController,
   type SpeechAuthLease,
@@ -430,7 +426,6 @@ function clearSession(): void {
   invalidateSpeechAuthLease()
   speechAuthSessionEpoch += 1
   session = null
-  clearEnrollmentHandOff()
   try {
     if (existsSync(sessionPath())) rmSync(sessionPath())
   } catch {
@@ -902,46 +897,37 @@ export async function signIn(): Promise<SignInResult> {
   }
 }
 
-/** Turn a refused VibeApps token into the same copy the Entra path uses (SignInWall keys its wording off it). */
+/** Turn a refused VibeApps answer into the same copy the Entra path uses (SignInWall keys its wording off it). */
 function vibeAppsRefusalMessage(e: VibeAppsSignInRefused, cfg: IdentityConfig): string {
-  if (e.code === 'tenant') return 'That account is outside your organization.'
   if (e.code === 'domain') return `Use your @${cfg.allowedDomain} account.`
-  if (e.code === 'stale') return 'This sign-in has expired. Check the time on this computer and try again.'
   return 'Métis could not verify this sign-in. Try again, and contact IT if it keeps failing.'
 }
 
 /**
- * VibeApps sign-in (auth-vibeapps.ts). Same latch, backoff, session store, sticky flag and audits as the Entra path,
- * so the wall, the lease and the owner boundary behave identically. No LKG is written: the identity config comes only
- * from env or managed config, which a Settings edit cannot clear.
+ * VibeApps sign-in (auth-vibeapps.ts): a Métis window signs the person in to VibeApps, then the platform's /api/me says
+ * who they are. Same latch, backoff, session store, sticky flag and audits as the Entra path, so the wall, the lease and
+ * the owner boundary behave identically. No LKG is written: the identity config comes only from env or admin policy,
+ * which a Settings edit cannot clear.
  */
 async function signInWithVibeApps(cfg: IdentityConfig): Promise<SignInResult> {
   beginSignIn()
-  // Any page or local process that finds the port can post wrong-state callbacks without limit: audit one per attempt.
-  let mismatchAudited = false
   try {
-    const { claims, enrollment } = await runVibeAppsSignIn(cfg, {
-      openExternal: (url) => shell.openExternal(url),
+    const me = await runVibeAppsSignIn(cfg, {
+      openWindow: openVibeAppsWindow,
       armCancel: armSignInCancel,
-      cancelError: () => new SignInCancelled(),
-      onStateMismatch: () => {
-        if (mismatchAudited) return
-        mismatchAudited = true
-        auditLog('auth.state_mismatch', {})
-      }
+      cancelError: () => new SignInCancelled()
     })
     saveSession({
-      email: claims.email,
-      name: claims.name,
+      email: me.email,
+      name: me.name,
       domain: cfg.allowedDomain,
-      tid: claims.tid,
+      tid: me.tid,
       at: Date.now()
     })
-    keepEnrollmentHandOff(enrollment, claims.email)
     writeStickyConfigured()
-    auditLog('auth.signin', { domain: cfg.allowedDomain, provider: 'vibeapps', trust: claims.trust })
+    auditLog('auth.signin', { domain: cfg.allowedDomain, provider: 'vibeapps' })
     signInBackoff.recordSignInSuccess()
-    return { ok: true, configured: true, email: claims.email }
+    return { ok: true, configured: true, email: me.email }
   } catch (e) {
     if (e instanceof SignInCancelled) return { ok: false, configured: true, error: e.message }
     signInBackoff.recordSignInFailure()

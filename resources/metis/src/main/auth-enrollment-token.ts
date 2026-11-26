@@ -10,7 +10,6 @@
  */
 import { authStatus, makePca, readConfig } from './auth'
 import { isVibeAppsPolicy } from './auth-identity-config'
-import { takeEnrollmentHandOff } from './auth-vibeapps'
 
 export interface EnrollmentIdToken {
   idToken: string
@@ -23,14 +22,9 @@ export const ENROLLMENT_ID_TOKEN_SCOPES = ['openid', 'profile', 'email']
 export async function getEnrollmentIdToken(): Promise<EnrollmentIdToken | null> {
   const cfg = readConfig()
   if (!cfg) return null
-  if (isVibeAppsPolicy(cfg)) {
-    // The Métis enrolment token from the last sign-in, once, while fresh. Without it enrolment waits for the next
-    // sign-in, as with a failed Entra refresh.
-    const status = authStatus()
-    if (!status.signedIn || !status.email) return null
-    const handOff = takeEnrollmentHandOff(status.email)
-    return handOff ? { idToken: handOff.token, pkceVerifier: handOff.pkceVerifier } : null
-  }
+  // A VibeApps sign-in yields no proof Operator can verify (no Entra ID token, no signed Métis token): SSO enrolment
+  // is unavailable and the enrolment runtime falls back to the token path embedded in the build.
+  if (isVibeAppsPolicy(cfg)) return null
   try {
     const status = authStatus()
     if (!status.signedIn || !status.email) return null
