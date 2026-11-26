@@ -1,15 +1,7 @@
 import { app, safeStorage } from 'electron'
 import {
-  readFileSync,
-  writeFileSync,
-  existsSync,
-  mkdirSync,
-  rmSync,
-  renameSync,
-  statSync,
-  readdirSync,
-  mkdtempSync,
-  unlinkSync
+  readFileSync, writeFileSync, existsSync, mkdirSync, rmSync, renameSync, statSync,
+  readdirSync, mkdtempSync, unlinkSync, openSync, writeSync, fsyncSync, closeSync
 } from 'node:fs'
 import { join } from 'node:path'
 import { totalmem as physicalTotalMemory } from 'node:os'
@@ -43,6 +35,7 @@ import {
   archiveMasterKeyForRecovery,
   useFileBackend
 } from './secrets'
+import { writeFileDurableSync, type DurableWriteFs } from './infra/storage/durable-write'
 import { clearCredentialReadRefusal as forgetRefusal, lastCredentialReadRefusal } from './credential-read-denial'
 import { openSealedCredential } from './sealed-credential'
 import {
@@ -337,6 +330,17 @@ function tryRecoveredSettings(): Record<string, unknown> | null {
  * not there — means "no overrides". Callers must handle `null` explicitly: getSettings degrades to
  * DEFAULT+managed without memoising a fresh-profile snapshot, and setSettings refuses to write.
  */
+// Temp file, fsync, then rename. These calls stay here; the helper only orders them so a crash
+// cannot publish a torn settings.json over the only copy of the profile.
+const settingsDurableIo: DurableWriteFs = {
+  openSync: (path: string, flags: string, mode?: number) => openSync(path, flags, mode),
+  writeSync: (fd: number, buffer: Buffer, offset: number, length: number) => writeSync(fd, buffer, offset, length),
+  fsyncSync: (fd: number) => fsyncSync(fd),
+  closeSync: (fd: number) => closeSync(fd),
+  renameSync: (from: string, to: string) => renameSync(from, to),
+  unlinkSync: (path: string) => unlinkSync(path)
+}
+
 function readUserRawDecoded(): Record<string, unknown> | null {
   let buf: Buffer
   try {
@@ -391,10 +395,7 @@ function readUserRawDecoded(): Record<string, unknown> | null {
       // Best-effort migration: write the current backend format so subsequent reads don't need safeStorage.
       if (useFileBackend()) {
         try {
-          const p = settingsPath()
-          const tmp = `${p}.tmp`
-          writeFileSync(tmp, serializeUserRaw(parsed), { mode: 0o600 })
-          renameSync(tmp, p)
+          writeFileDurableSync(settingsPath(), serializeUserRaw(parsed), 0o600, settingsDurableIo)
         } catch {
           /* migration is best-effort; old format still works */
         }
@@ -816,17 +817,11 @@ export function setSettings(patch: Partial<Settings>): Settings {
   }
   // Atomic write: a crash mid-write must not corrupt settings.json and wipe every setting + context doc.
   // Encrypted at rest (context docs + profile PII never hit disk as plaintext).
-  const p = settingsPath()
-  const tmp = `${p}.tmp`
   try {
-    writeFileSync(tmp, serializeUserRaw(next), { mode: 0o600 })
-    renameSync(tmp, p)
+    writeFileDurableSync(settingsPath(), serializeUserRaw(next), 0o600, settingsDurableIo)
   } catch (e) {
-    try {
-      if (existsSync(tmp)) rmSync(tmp) // don't leave an orphaned .tmp behind
-    } catch {
-      /* ignore */
-    }
+    // Directory fsync can throw after rename has published the new file. Drop the cache so the next read matches disk.
+    _settingsCache = null
     throw new Error(
       `Couldn't save settings — Métis can't write to its data folder${
         e instanceof Error && e.message ? ` (${e.message})` : ''
