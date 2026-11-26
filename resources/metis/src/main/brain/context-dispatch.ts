@@ -434,6 +434,17 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
       readStartedAt ??= Date.now()
       return holdForCancel(deps.streams, deps.req.id, race, abortResearch)
     },
+    /** Await one pre-dispatch step under a cancel hold: true when a cancel or a session boundary aborted the ask meanwhile. */
+    held: async (pending: Promise<unknown> | undefined): Promise<boolean> => {
+      const hold = holdForCancel(deps.streams, deps.req.id, undefined, abortResearch)
+      let cancelled = false
+      try {
+        await pending
+      } finally {
+        cancelled = hold.release()
+      }
+      return cancelled
+    },
     refresh: (): void | Promise<void> => refresh(),
     /**
      * Refresh, then run `dispatch`; skipped when the ask was cancelled while the proof was in flight. With
