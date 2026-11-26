@@ -5,8 +5,10 @@ import { bandColor, bandLabel } from '../lib/format'
 import { meetingsPerWeek } from '../lib/momentum'
 import { slug } from '../lib/slug'
 import { CallTypeMenu } from '../components/CallTypeMenu'
+import { EmptyState } from '../components/EmptyState'
 import { NeedsCallType } from '../components/NeedsCallType'
 import { useCallTypes } from '../lib/callTypes'
+import { meetingHasContent } from '../lib/meetingContent'
 import type { CallTypeListResult } from '../../../src/shared/call-type-catalog'
 
 interface Props {
@@ -28,7 +30,13 @@ function humanizeDate(dateStr: string): string {
 export function MeetingsView({ data }: Props) {
   const { map: callTypes, refresh } = useCallTypes()
   const [onlyNeeding, setOnlyNeeding] = useState(false)
-  const meetings = onlyNeeding ? data.meetings_feed.filter((m) => m.file && callTypes[m.file]?.needsClassification) : data.meetings_feed
+  const withContent = useMemo(
+    () => data.meetings_feed.filter((m) => meetingHasContent(m)),
+    [data.meetings_feed]
+  )
+  const meetings = onlyNeeding
+    ? withContent.filter((m) => m.file && callTypes[m.file]?.needsClassification)
+    : withContent
 
   // meetingsPerWeek only reads `.date` — pass the minimal shape rather than the full feed row so this
   // stays structurally valid regardless of how MeetingFeedRow's other fields evolve.
@@ -45,11 +53,22 @@ export function MeetingsView({ data }: Props) {
     [data.account_graph.nodes],
   )
 
+  if (withContent.length === 0) {
+    return (
+      <EmptyState
+        title="Meetings"
+        standfirst=""
+        headline="No meeting with a transcript or a note yet."
+        body=""
+      />
+    )
+  }
+
   return (
     <div className="mx-auto max-w-7xl px-6 py-8">
       <h1 className="text-2xl font-semibold text-white/95">Meetings</h1>
       <p className="mt-1 text-xs text-white/40">
-        Every ingested meeting, newest first: {meetings.length} total
+        Newest first: {meetings.length} total
         {density.undated > 0 ? `, ${density.undated} undated (excluded from the cadence strip below)` : ''}.
       </p>
 
