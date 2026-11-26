@@ -61,9 +61,10 @@ describe('fresh-question boundary at the askStart choke point', () => {
   })
 
   it('listeningState keeps the boundary suspended during a live meeting', async () => {
-    const start = sourceIndexOf(indexSrc, 'ipcMain.handle(IPC.listeningState')
+    const meetingPhaseIpc = readModuleSource(join(__dirname, 'ipc'), './meeting-phase-ipc').text
+    const start = sourceIndexOf(meetingPhaseIpc, 'IPC.listeningState')
     expect(start).toBeGreaterThan(-1)
-    expect(indexSrc.slice(start, start + 500)).toMatch(/setListeningActive,/)
+    expect(meetingPhaseIpc.slice(start, start + 500)).toMatch(/setListeningActive,/)
 
     let listeningActive = false
     const handler = createListeningStateHandler({

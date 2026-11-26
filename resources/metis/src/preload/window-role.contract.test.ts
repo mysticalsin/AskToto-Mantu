@@ -29,6 +29,26 @@ describe('gateMainOnlyApis (IPC-01)', () => {
     const api = { conversations, other: 1 }
     expect(gateMainOnlyApis('main', api)).toBe(api)
   })
+  it('refuses meeting-phase calls on onboarding and leaves the main bridge intact', async () => {
+    const getMeetingPhase = vi.fn(async () => ({
+      phase: 'capturing' as const,
+      startedAt: 1,
+      generation: 1,
+      endedBy: null
+    }))
+    const transitionMeetingPhase = vi.fn(async () => true)
+    const onMeetingPhaseChanged = vi.fn(() => () => undefined)
+    const api = { conversations, getMeetingPhase, transitionMeetingPhase, onMeetingPhaseChanged }
+    expect(gateMainOnlyApis('main', api)).toBe(api)
+    const gated = gateMainOnlyApis('onboarding', api)
+    expect(await gated.getMeetingPhase()).toEqual({ phase: 'idle', startedAt: null, generation: 0, endedBy: null })
+    expect(await gated.transitionMeetingPhase()).toBe(false)
+    const unsubscribe = gated.onMeetingPhaseChanged()
+    expect(unsubscribe()).toBeUndefined()
+    expect(getMeetingPhase).not.toHaveBeenCalled()
+    expect(transitionMeetingPhase).not.toHaveBeenCalled()
+    expect(onMeetingPhaseChanged).not.toHaveBeenCalled()
+  })
   it('replaces the conversations bridge on onboarding with refusals that never reach main', async () => {
     const gated = gateMainOnlyApis('onboarding', { conversations, other: 1 })
     expect(gated.other).toBe(1)

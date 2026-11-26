@@ -1,45 +1,55 @@
 import { describe, expect, it } from 'vitest'
-import { captureActiveForDownloads, captureActiveForWindowRestart, type WindowRestartCaptureState } from './window-restart'
+import {
+  captureActiveForDownloads,
+  captureActiveForWindowRestart,
+  type WindowRestartCaptureState
+} from './window-restart'
 
-const idle: WindowRestartCaptureState = {
-  listeningActive: false,
-  audioArmed: false,
-  legacyListeningActive: false,
+const quiet: WindowRestartCaptureState = {
+  meetingPhase: 'idle',
+  loopbackArmed: false,
   cloudSttActive: false
 }
 
-describe('window restart capture guard', () => {
-  it('enables Restart Métis window only while no capture owner is active', () => {
-    expect(captureActiveForWindowRestart(idle)).toBe(false)
+describe('captureActiveForWindowRestart', () => {
+  it('is idle when nothing is capturing', () => {
+    expect(captureActiveForWindowRestart(quiet)).toBe(false)
+    expect(captureActiveForWindowRestart({ ...quiet, meetingPhase: 'drained' })).toBe(false)
   })
 
   it.each([
-    ['renderer listening', { listeningActive: true }],
-    ['armed loopback audio', { audioArmed: true }],
-    ['legacy listening', { legacyListeningActive: true }],
-    ['cloud STT owner', { cloudSttActive: true }]
-  ] as const)('disables Restart Métis window while %s is active', (_label, active) => {
-    expect(captureActiveForWindowRestart({ ...idle, ...active })).toBe(true)
+    ['an admitting meeting', { meetingPhase: 'admitting' as const }],
+    ['a capturing meeting', { meetingPhase: 'capturing' as const }],
+    ['a paused meeting', { meetingPhase: 'paused' as const }],
+    ['a stopping meeting', { meetingPhase: 'stopping' as const }],
+    ['armed loopback audio', { loopbackArmed: true }],
+    ['cloud STT', { cloudSttActive: true }]
+  ] as const)('blocks restart for %s', (_label, patch) => {
+    expect(captureActiveForWindowRestart({ ...quiet, ...patch })).toBe(true)
   })
 })
 
-describe('download capture guard', () => {
-  const quiet = { ...idle, audioSelfTest: false }
+describe('captureActiveForDownloads', () => {
+  it('a setup self-test loopback does not pause downloads', () => {
+    expect(captureActiveForDownloads({ ...quiet, loopbackArmed: true, audioSelfTest: true })).toBe(false)
+  })
 
-  it('a setup self-test (loopback armed for a tone) does not pause a download', () => {
-    expect(captureActiveForDownloads({ ...quiet, audioArmed: true, audioSelfTest: true })).toBe(false)
+  it('a self-test does not hide a live meeting', () => {
+    expect(
+      captureActiveForDownloads({
+        ...quiet,
+        meetingPhase: 'paused',
+        loopbackArmed: true,
+        audioSelfTest: true
+      })
+    ).toBe(true)
   })
 
   it.each([
-    ['a real armed loopback', { audioArmed: true }],
-    ['renderer listening', { listeningActive: true }],
-    ['legacy listening', { legacyListeningActive: true }],
-    ['cloud STT owner', { cloudSttActive: true }]
-  ] as const)('still pauses for %s', (_label, active) => {
-    expect(captureActiveForDownloads({ ...quiet, ...active })).toBe(true)
-  })
-
-  it('a self-test never hides a real meeting that is also running', () => {
-    expect(captureActiveForDownloads({ ...quiet, audioArmed: true, audioSelfTest: true, listeningActive: true })).toBe(true)
+    ['a real armed loopback', { loopbackArmed: true }],
+    ['a capturing meeting', { meetingPhase: 'capturing' as const }],
+    ['cloud STT', { cloudSttActive: true }]
+  ] as const)('pauses downloads for %s', (_label, patch) => {
+    expect(captureActiveForDownloads({ ...quiet, audioSelfTest: false, ...patch })).toBe(true)
   })
 })

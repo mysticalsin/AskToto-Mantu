@@ -632,14 +632,14 @@ describe('the meeting-start boundary resets speaker session labels (MQA-043)', (
   const indexSrc = readFileSync(join(__dirname, 'index.ts'), 'utf8')
 
   it('calls resetSession() at the listeningState meeting-start boundary', () => {
-    const start = sourceIndexOf(indexSrc, 'ipcMain.handle(IPC.listeningState')
+    const start = sourceIndexOf(indexSrc, 'onMeetingStart:')
     expect(start).toBeGreaterThan(-1)
     const body = indexSrc.slice(start, start + 2500)
     expect(body).toMatch(/onMeetingStart:\s*\(\)\s*=>\s*\{[\s\S]{0,1600}?speakerIdInstance\?\.resetSession\(\)/)
   })
 
   it('resets it alongside the Dust conversation — one boundary, not two competing ones', () => {
-    const start = sourceIndexOf(indexSrc, 'ipcMain.handle(IPC.listeningState')
+    const start = sourceIndexOf(indexSrc, 'onMeetingStart:')
     const body = indexSrc.slice(start, start + 2500)
     expect(body).toMatch(
       /onMeetingStart:\s*\(\)\s*=>[\s\S]{0,2000}(?:resetDustConversation\(\)[\s\S]{0,2000}speakerIdInstance\?\.resetSession\(\)|speakerIdInstance\?\.resetSession\(\)[\s\S]{0,2000}resetDustConversation\(\))/

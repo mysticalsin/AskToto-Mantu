@@ -104,7 +104,7 @@ describe('MQA-038 — a renderer crash re-syncs the renderer-owned meeting state
   it('keeps that state at module scope so the crash handler can actually reach it', () => {
     // Recovery reloads the SAME window (pinned by c-main-fixes.contract.test.ts), so createWindow() never
     // re-runs — the state has to outlive the IPC-registration closure it used to be declared in.
-    expect(indexSrc).toMatch(/^let listeningActive = false$/m)
+    expect(indexSrc).toMatch(/^function isMeetingListening\(\): boolean \{$/m)
     expect(indexSrc).toMatch(/^let lastPlainAskAt = 0/m)
   })
 })
