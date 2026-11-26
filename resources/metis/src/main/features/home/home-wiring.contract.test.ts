@@ -36,7 +36,7 @@ describe('Home wiring (G51)', () => {
     const wiring = src('./lifecycle/owner-session-wiring')
     expect(wiring).toContain('bootstrapHome({')
     expect(wiring).toContain('workspace: conversations.workspace')
-    expect(index).toContain('listening: () => listeningActive')
+    expect(index).toContain('listening: () => isMeetingListening()')
   })
 
   it('the window: titled with the contract title, sandboxed, no navigation, normal level, capture by the setting', () => {
