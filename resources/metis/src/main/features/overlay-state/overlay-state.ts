@@ -15,6 +15,7 @@
  *   - Size belongs to the renderer's own resizing. A free-form plan restores POSITION and keeps the live
  *     size, apart from the height ceiling the display imposes.
  *   - A window whose display disappeared goes to the top edge of the nearest work area (DESIGN.md).
+ *   - Session chrome is the one mutable record in this module. The planner does not read it.
  */
 import type { OverlayLayout } from '@shared/overlay-chrome'
 import { clampAxis, clampHeight } from '../../island/geometry'
@@ -190,4 +191,130 @@ export function planOverlayPass<D extends DisplayInfo>(input: OverlayPlanInput<D
     actions.push({ kind: 'clickThrough', on: desired.clickThrough })
   }
   return actions
+}
+
+/** Session chrome for the overlay window. One record, one transition. */
+export interface OverlayChrome {
+  minimized: boolean
+  islandResting: boolean
+  pinned: boolean
+  settingsSurfaceOpen: boolean
+  parkLatched: boolean
+}
+
+export type OverlayChromeEvent =
+  | { type: 'restore-session'; minimized: boolean; islandResting: boolean; settingsSurfaceOpen: boolean }
+  | { type: 'exclusive-onboarding' }
+  | { type: 'clear-minimized' }
+  | { type: 'renderer-gone' }
+  | { type: 'set-resting'; islandResting: boolean }
+  | { type: 'minimize' }
+  | { type: 'expand-pill' }
+  | { type: 'drop-pin' }
+  | { type: 'set-pin'; pinned: boolean }
+  | { type: 'begin-park' }
+  | { type: 'latch-park'; latched: boolean }
+  | { type: 'clear-latch' }
+  | { type: 'layout-park' }
+  | { type: 'reveal' }
+  | { type: 'open-settings' }
+  | { type: 'leave-settings'; hover: boolean }
+  | { type: 'surface-open' }
+  | { type: 'placement-moved' }
+
+export function initialOverlayChrome(): OverlayChrome {
+  return { minimized: false, islandResting: false, pinned: false, settingsSurfaceOpen: false, parkLatched: false }
+}
+
+function copyChrome(record: OverlayChrome | null | undefined): OverlayChrome {
+  if (!record || typeof record !== 'object') return initialOverlayChrome()
+  return {
+    minimized: record.minimized === true,
+    islandResting: record.islandResting === true,
+    pinned: record.pinned === true,
+    settingsSurfaceOpen: record.settingsSurfaceOpen === true,
+    parkLatched: record.parkLatched === true
+  }
+}
+
+/** Next chrome record. Does not mutate `record`. Unknown events leave the flags as they are. */
+export function transitionOverlayChrome(record: OverlayChrome, event: OverlayChromeEvent): OverlayChrome {
+  const next = copyChrome(record)
+  if (!event || typeof event !== 'object' || typeof (event as { type?: unknown }).type !== 'string') return next
+  switch (event.type) {
+    case 'restore-session':
+      next.minimized = event.minimized === true
+      next.islandResting = event.islandResting === true
+      next.settingsSurfaceOpen = event.settingsSurfaceOpen === true
+      break
+    case 'exclusive-onboarding':
+      next.minimized = false
+      next.islandResting = false
+      next.settingsSurfaceOpen = false
+      break
+    case 'clear-minimized':
+    case 'renderer-gone':
+    case 'expand-pill':
+      next.minimized = false
+      break
+    case 'set-resting':
+      next.islandResting = event.islandResting === true
+      break
+    case 'minimize':
+      next.islandResting = false
+      next.minimized = true
+      break
+    case 'drop-pin':
+      next.pinned = false
+      break
+    case 'set-pin':
+      next.pinned = event.pinned === true
+      break
+    case 'begin-park':
+      next.islandResting = true
+      break
+    case 'latch-park':
+      next.parkLatched = event.latched === true
+      break
+    case 'clear-latch':
+    case 'placement-moved':
+      next.parkLatched = false
+      break
+    case 'layout-park':
+      next.parkLatched = false
+      next.islandResting = true
+      break
+    case 'reveal':
+      next.parkLatched = false
+      next.islandResting = false
+      break
+    case 'open-settings':
+      next.settingsSurfaceOpen = true
+      next.islandResting = false
+      next.minimized = false
+      break
+    case 'leave-settings':
+      next.settingsSurfaceOpen = false
+      if (event.hover === true) next.islandResting = true
+      break
+    case 'surface-open':
+      next.islandResting = false
+      break
+    default:
+      return next
+  }
+  return next
+}
+
+let overlayChromeState: OverlayChrome = initialOverlayChrome()
+
+/** A copy of the live session chrome. */
+export function readOverlayChrome(): OverlayChrome {
+  return copyChrome(overlayChromeState)
+}
+
+/** The only writer of session chrome. */
+export function applyOverlayChrome(event: OverlayChromeEvent): OverlayChrome {
+  overlayChromeState = transitionOverlayChrome(overlayChromeState, event)
+  return readOverlayChrome()
 }

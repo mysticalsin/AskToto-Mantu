@@ -9,6 +9,7 @@ import { createReloadBudget } from './lifecycle/reload-budget'
 import { createQuitTrace } from './lifecycle/quit-trace'
 import { createFatalHandler } from './lifecycle/fatal-handler'
 import { isOrphanScreenSourcesRejection } from './capture-permissions/loopback-grant'
+import { applyOverlayChrome } from './features/overlay-state/overlay-state'
 
 const indexText = readFileSync(join(__dirname, 'index.ts'), 'utf8')
 const indexSource = ts.createSourceFile('index.ts', indexText, ts.ScriptTarget.Latest, true)
@@ -133,7 +134,7 @@ describe('exclusive onboarding renderer recovery', () => {
       listeningActive: true,
       lastPlainAskAt: 1,
       audioArmed: true,
-      isMinimized: true,
+      applyOverlayChrome,
       currentWidth: 1,
       BAR_WIDTH: 600,
       self: win,
@@ -185,7 +186,7 @@ describe('render-process-gone reload budget wiring', () => {
       listeningActive: true,
       lastPlainAskAt: 1,
       audioArmed: true,
-      isMinimized: true,
+      applyOverlayChrome,
       currentWidth: 1,
       BAR_WIDTH: 600,
       self: win,

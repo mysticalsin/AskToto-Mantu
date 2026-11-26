@@ -27,9 +27,9 @@ import { createListeningStateHandler } from './listening-state-ipc'
 import { acceptLiveSpeakerTransition as acceptMeetingPhaseTransition } from './lifecycle/meeting-phase-wiring'
 import { createSpeakerId, type SpeakerEnrollmentSnapshot, type SpeakerId } from './speaker-id'
 import { crashDetail } from './infra/observability/crash-taxonomy'
+import { applyOverlayChrome } from './features/overlay-state/overlay-state'
 import { createImportMeetingWriteAdapters } from './import-meeting-write-adapters'
 import { readModuleSource } from '../test-helpers/module-source'
-
 const indexText = readFileSync(join(__dirname, 'index.ts'), 'utf8')
 const indexSource = ts.createSourceFile('index.ts', indexText, ts.ScriptTarget.Latest, true)
 const meetingPhaseIpcText = readModuleSource(__dirname, './ipc/meeting-phase-ipc').text
@@ -419,7 +419,7 @@ function rendererGoneHarness(api: SessionApi): {
     hardStopMeetingCapture: api.hardStopMeetingCapture,
     discardActiveLiveSpeakerSession: api.discardActiveLiveSpeakerSession,
     invalidateCloudSttOwner: vi.fn(),
-    isMinimized: true,
+    applyOverlayChrome,
     onboardingExclusiveLive: () => false,
     currentWidth: 1,
     BAR_WIDTH: 600,

@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { transformWithEsbuild } from 'vite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { sourceIndexOf } from '../../scripts/lib/source-layout'
+import { transitionOverlayChrome } from './features/overlay-state/overlay-state'
 import {
   clampAxis,
   clampAxisMargin,
@@ -114,6 +115,12 @@ describe('MQA-196 — a renderer crash restores the overlay geometry, not just t
       'const { mainLog, auditLog, crashDetail, hardStopInputSession, hardStopMeetingCapture, resetDustConversation, setTrayRecording, setRecordingPowerSaveBlock, discardActiveLiveSpeakerSession, invalidateCloudSttOwner, commandControl, responsiveness, before } = stubs',
       `const BAR_WIDTH = ${constant('BAR_WIDTH')}`,
       'let { listeningActive, lastPlainAskAt, audioArmed, isMinimized, currentWidth } = before',
+      'const applyOverlayChrome = (event) => {',
+      '  const next = stubs.transitionOverlayChrome({',
+      '    minimized: isMinimized, islandResting: false, pinned: false, settingsSurfaceOpen: false, parkLatched: false',
+      '  }, event)',
+      '  isMinimized = next.minimized',
+      '}',
       'const setListeningActive = (on) => { listeningActive = on }',
       'const setAudioArmed = (on) => { audioArmed = on }',
       'let handler = null',
@@ -153,6 +160,7 @@ describe('MQA-196 — a renderer crash restores the overlay geometry, not just t
       invalidateCloudSttOwner: () => {},
       commandControl: { revokeForLifecycleEvent },
       responsiveness: { markGone: () => {} },
+      transitionOverlayChrome,
       before
     })
     expect(revokeForLifecycleEvent).toHaveBeenCalledExactlyOnceWith('renderer_replaced')
@@ -242,7 +250,13 @@ describe('MQA-197 — the overlay height is re-clamped whenever it changes displ
       sliceBetween('function clampHeight(height: number, areaHeight: number): number {', 'function toggleVisible(')
     )
     const preamble = [
-      'const { screen, start, BAR_MIN_HEIGHT, DRAG_VISIBLE_MARGIN, islandClampHeight, islandIsReachable, islandRefitToDisplay, clampAxis, clampAxisMargin, overlayUsesHover, createOverlayReconciler, createOrbDrag, createUserAnchor, resolveDragBounds, circleRestActive, isMinimized, isOrbFullyVisible, overlayOrbRestIsCircle, parseOverlayOrbStyle, CIRCLE_REST_SHADOW_PAD_PX } = stubs',
+      'const {',
+      '  screen, start, BAR_MIN_HEIGHT, DRAG_VISIBLE_MARGIN, islandClampHeight, islandIsReachable,',
+      '  islandRefitToDisplay, clampAxis, clampAxisMargin, overlayUsesHover, createOverlayReconciler,',
+      '  createOrbDrag, createUserAnchor, resolveDragBounds, circleRestActive, isOrbFullyVisible,',
+      '  overlayOrbRestIsCircle, parseOverlayOrbStyle, CIRCLE_REST_SHADOW_PAD_PX',
+      '} = stubs',
+      'const isMinimized = () => !!stubs.isMinimized',
       'let current = { ...start }',
       'const userAnchor = createUserAnchor(() => win, screen)',
       'const win = { getBounds: () => ({ ...current }), setBounds: (b) => { current = { ...current, ...b } }, isDestroyed: () => false, isVisible: () => true, isAlwaysOnTop: () => true, showInactive: () => {}, setContentProtection: () => {}, setIgnoreMouseEvents: () => {}, on: () => {}, removeListener: () => {} }',
@@ -255,8 +269,8 @@ describe('MQA-197 — the overlay height is re-clamped whenever it changes displ
       'const applyExclusiveOnboardingStage = () => {}',
       'const ensureWindow = () => win',
       'const onboardingExclusiveLive = () => false',
-      'const islandResting = false',
-      'const settingsSurfaceOpen = false',
+      'const islandResting = () => false',
+      'const settingsSurfaceOpen = () => false',
       'const liveOverlayLayout = () => "bar"',
       'const resolvedOverlayPlacementForDisplay = () => "top-center"',
       'const rightEdgeYForDisplay = () => undefined',
@@ -431,7 +445,7 @@ describe('MQA-197 — the overlay height is re-clamped whenever it changes displ
       'const BAR_IDLE_HEIGHT_PX = 84',
       'const OVERLAY_REST_BACKGROUND = "#00000000"',
       'const onboardingExclusiveLive = () => false',
-      'const islandResting = false',
+      'const islandResting = () => false',
       'const createRevealTrace = () => ({ trace: (_reason, reveal) => reveal() })',
       'const auditLog = () => {}',
       'const liveOverlayLayout = () => "bar"',
@@ -628,6 +642,7 @@ describe('M2-0202 RE-G10 — right-edge window bounds have one writer', () => {
       BAR_IDLE_HEIGHT_PX: 84,
       BAR_HEIGHT: 120,
       OVERLAY_REST_BACKGROUND: '#00000000',
+      transitionOverlayChrome,
       enterDepth: () => {
         depth += 1
       },
@@ -637,15 +652,33 @@ describe('M2-0202 RE-G10 — right-edge window bounds have one writer', () => {
     }
     const body = [
       `const { ${Object.keys(stubs).join(', ')} } = stubs`,
-      `let islandResting = ${options.resting ?? false}`,
-      'let settingsSurfaceOpen = false',
-      'let isMinimized = false',
+      `let restingFlag = ${options.resting ?? false}`,
+      'let settingsFlag = false',
+      'let minimizedFlag = false',
+      'function islandResting() { return restingFlag }',
+      'function settingsSurfaceOpen() { return settingsFlag }',
+      'function isMinimized() { return minimizedFlag }',
+      'function overlayPinned() { return false }',
+      'function overlayParkLatched() { return latchedFlag }',
+      'function applyOverlayChrome(event) {',
+      '  const next = stubs.transitionOverlayChrome({',
+      '    minimized: minimizedFlag,',
+      '    islandResting: restingFlag,',
+      '    pinned: false,',
+      '    settingsSurfaceOpen: settingsFlag,',
+      '    parkLatched: latchedFlag',
+      '  }, event)',
+      '  minimizedFlag = next.minimized',
+      '  restingFlag = next.islandResting',
+      '  settingsFlag = next.settingsSurfaceOpen',
+      '  latchedFlag = next.parkLatched',
+      '}',
       'let currentWidth = 0',
       'const userAnchor = createUserAnchor(() => win, screen)',
       'const orbDrag = { enabled: () => false, moved: () => {}, resized: () => {} }',
       'let lastBarHeight = 120',
       'let overlayCursorWatchHovering = false',
-      'let overlayParkLatched = false',
+      'let latchedFlag = false',
       lifted,
       'const shippedApply = applyRightEdgeBounds',
       'applyRightEdgeBounds = function (...args) { enterDepth(); try { return shippedApply(...args) } finally { leaveDepth() } }',
@@ -653,7 +686,7 @@ describe('M2-0202 RE-G10 — right-edge window bounds have one writer', () => {
       'registerScreenListeners()',
       'return {',
       '  run: { commitParkedOverlayBounds, parkedOverlayBounds, restoreBarWidth, repairOverlayBoundsForReveal, setWindowMode, anchorTopCenter, moveBy, resizeTo, rightEdgeAnchorY: (d) => rightEdgeAnchors.y(d) },',
-      '  setResting: (resting) => { islandResting = resting }',
+      '  setResting: (resting) => { restingFlag = resting }',
       '}'
     ].join('\n')
     const built = new Function('stubs', body)(stubs) as Pick<Harness, 'run' | 'setResting'>

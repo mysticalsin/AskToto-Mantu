@@ -3,6 +3,8 @@ import { join } from 'node:path'
 import { transformWithEsbuild } from 'vite'
 import { describe, expect, it } from 'vitest'
 import { sourceIndexOf } from '../../scripts/lib/source-layout'
+import { transitionOverlayChrome } from './features/overlay-state/overlay-state'
+import { chromeFlagsForLift } from './overlay-cursor-stability.lift.test'
 import * as cursorWatch from './island/cursor-watch'
 import {
   CURSOR_LEAVE_GRACE_PX,
@@ -52,9 +54,7 @@ import { createRightEdgeSession } from './island/right-edge-session'
 import { RIGHT_EDGE_PINS, type RightEdgePin } from '@shared/right-edge-state'
 import { readerRect } from '@shared/right-edge-geometry'
 import { RE_BLUR_TOGGLE_GRACE_MS } from '@shared/right-edge-timing'
-
 const source = readFileSync(join(__dirname, 'index.ts'), 'utf8').replace(/\r\n/g, '\n')
-
 const DISPLAY: DisplayMetrics = {
   bounds: { x: 0, y: 0, width: 1800, height: 1169 },
   workArea: { x: 0, y: 39, width: 1800, height: 1130 },
@@ -123,7 +123,7 @@ function nativeHover(
     }
   }
   const deps = {
-    ...cursorWatch,
+    ...cursorWatch, transitionOverlayChrome,
     win,
     screen: {
       getDisplayMatching: () => ({ ...display, id: displayId }),
@@ -281,17 +281,16 @@ function nativeHover(
     'function toggleOverlayVisibility(reason) {'
   )
   const blurHandler = lift('function parkRightEdgeReaderOnBlur(): void {', 'function currentRightEdgeSurface')
+  const chromeBoot = chromeFlagsForLift(
+    bar?.minimized ?? false, bar ? false : rightEdge ? rightEdge.resting : true, rightEdge?.latched === true
+  )
   const build = new Function(
     ...Object.keys(deps),
     `
-    let islandResting = ${bar ? false : rightEdge ? rightEdge.resting : true};
-    let settingsSurfaceOpen = false;
-    let overlayPinned = false;
-    let isMinimized = ${bar?.minimized ?? false};
+    ${chromeBoot}
     let overlayCursorWatchHovering = false;
     let overlayCursorWatchHeldCursor = null;
     let overlayCursorWatchEnteredAt = null;
-    let overlayParkLatched = ${rightEdge?.latched === true};
     let rightEdgeUnhoveredRevealAt = ${rightEdge?.unhoveredRevealAt ?? null};
     let currentWidth = ${bar ? bounds.width : 0};
     let lastBarHeight = 120;
@@ -300,8 +299,7 @@ function nativeHover(
     ${resizeTopForHandler}
     let overlayCursorWatchTimer = 1;
     function restoreBarWidth() {
-      overlayParkLatched = false;
-      islandResting = false;
+      applyOverlayChrome({ type: 'reveal' });
       currentWidth = restoreWindow(${rightEdge ? "rightEdgeBounds('open', screen.getDisplayMatching(win.getBounds()))" : ''});
     }
     ${handler}
@@ -310,7 +308,9 @@ function nativeHover(
     ${moveHandler}
     ${resizeHandler}
     ${windowModeHandler}
-    const orbDrag = createOrbDrag({ window: () => win, enabled: () => isMinimized && overlayOrbRestIsCircle(liveOverlayLayout(), parseOverlayOrbStyle(getSettings().overlayOrbStyle)), workAreas: () => [orbWorkArea()], pad: 5, onSettled: () => {} });
+    const orbDrag = createOrbDrag({ window: () => win, pad: 5, onSettled: () => {},
+      enabled: () => isMinimized() && overlayOrbRestIsCircle(liveOverlayLayout(),
+        parseOverlayOrbStyle(getSettings().overlayOrbStyle)), workAreas: () => [orbWorkArea()] });
     for (const name of ['moved', 'resized', 'end']) { const real = orbDrag[name]; orbDrag[name] = () => { orbDragCalls.push(name); real() } }
     ${pageRevealHandler}
     ${boundsHandler}
@@ -319,7 +319,7 @@ function nativeHover(
     // The reveal controller's restoreInteractiveLayout (a hotkey, tray or relaunch reveal) for this placement.
     function summon() { restoreBarWidth(); revealTopCenterHoverInPage(); }
     function reveal(reason) { noteReveal(reason); summon(); }
-    function setMinimizedForTest(minimized, width) { isMinimized = minimized; currentWidth = width; }
+    function setMinimizedForTest(minimized, width) { minimizedFlag = minimized; currentWidth = width; }
     return { endDrag: () => orbDrag.end(), setWindowMode, setMinimizedForTest, tick: tickOverlayCursorWatch, park: parkOverlayAfterHideSpring, layoutChangePark: parkOverlayForLayoutChange, moveBy, resizeTo, summon, toggle: toggleOverlayVisibility, blur: parkRightEdgeReaderOnBlur };
   `
   ) as (...args: unknown[]) => {
@@ -1021,7 +1021,7 @@ describe('the orb drag is wired into index.ts (the lifted callers above stub orb
 
   it('the drag is enabled only on the Circle rest', () => {
     expect(between('const orbDrag = createOrbDrag({', '\nfunction moveBy(')).toContain(
-      'enabled: () => circleRestActive(isMinimized, liveOverlayLayout(), getSettings().overlayOrbStyle)'
+      'enabled: () => circleRestActive(isMinimized(), liveOverlayLayout(), getSettings().overlayOrbStyle)'
     )
   })
 
