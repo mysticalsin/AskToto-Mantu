@@ -80,10 +80,22 @@ describe('meeting audio test reasons', () => {
     expect(video.stop).toHaveBeenCalled()
   })
 
-  it('the setup row tells a blocked test apart from a hearing failure', () => {
-    // The setup row now runs the shared capture-rights flow: a test that could not run is 'blocked', never 'failed'.
-    const src = readFileSync(new URL('../components/CaptureRightRow.tsx', import.meta.url), 'utf8')
-    expect(src).toMatch(/state === 'passed' \? 'passed' : state === 'failed' \? 'failed' : 'blocked'/)
-    expect(src).toContain('runBrowserMeetingAudioTest')
+  it('the setup row tells a blocked test apart from a hearing failure', async () => {
+    // Behaviour of the row's verdict: a test that could not run is 'blocked', never 'failed'.
+    const mod = (await import('../components/CaptureRightRow')) as {
+      toVerdict?: (result: { state: string; reason?: string }) => { state: string; reason?: string }
+    }
+    expect(typeof mod.toVerdict).toBe('function')
+    const verdict = mod.toVerdict!
+    expect(verdict({ state: 'passed' })).toEqual({ state: 'passed' })
+    expect(verdict({ state: 'failed', reason: 'no-system-audio' })).toEqual({ state: 'failed' })
+    expect(verdict({ state: 'blocked', reason: 'permission' })).toEqual({ state: 'blocked', reason: 'permission' })
+    expect(verdict({ state: 'blocked', reason: 'not-armed' })).toEqual({ state: 'blocked', reason: 'not-armed' })
+    expect(verdict({ state: 'blocked', reason: 'unavailable' })).toEqual({
+      state: 'blocked',
+      reason: 'unavailable'
+    })
+    expect(verdict({ state: 'blocked', reason: 'no-system-audio' })).toEqual({ state: 'blocked' })
+    expect(verdict({ state: 'nope' })).toEqual({ state: 'blocked' })
   })
 })

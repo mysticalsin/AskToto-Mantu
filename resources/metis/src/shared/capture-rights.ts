@@ -22,6 +22,8 @@ export const CAPTURE_RIGHT_KINDS: readonly CaptureRightKind[] = ['microphone', '
 export type CaptureRightStatus = 'ready' | 'needs-ok' | 'blocked'
 export type CaptureRightFix = 'ask' | 'open-settings' | 'reopen' | 'repair' | 'test' | 'none'
 export type CaptureTestState = 'idle' | 'running' | 'passed' | 'failed' | 'blocked'
+/** What Settings shows for a self-test. `testing` is the in-flight `running` test. */
+export type CaptureRowTestPhase = 'idle' | 'testing' | 'passed' | 'failed' | 'blocked'
 /** Why a self-test could not run: the system said no, capture was not switched on, or it could not start. */
 export type CaptureTestBlock = 'permission' | 'not-armed' | 'unavailable'
 
@@ -43,6 +45,8 @@ export interface CaptureRightRow {
   fix: CaptureRightFix
   buttonLabel: string | null
   hint: string | null
+  /** Present on meeting audio and screen, whose Ready state is a self-test. */
+  testState?: CaptureRowTestPhase
 }
 
 export interface RightsInput {
@@ -209,34 +213,43 @@ function blockedRow(
   return row(kind, 'needs-ok', 'test', windows, hint)
 }
 
+function publishedPhase(test: CaptureTestState | undefined): CaptureRowTestPhase {
+  if (test === 'running') return 'testing'
+  if (test === 'passed' || test === 'failed' || test === 'blocked') return test
+  return 'idle'
+}
+
 function afterGrant(
   kind: 'meetingAudio' | 'screen',
   test: CaptureTestState | undefined,
   windows: boolean,
   reason?: CaptureTestBlock
 ): CaptureRightRow {
+  const stamp = (built: CaptureRightRow): CaptureRightRow => ({ ...built, testState: publishedPhase(test) })
   switch (test) {
     case 'blocked':
-      return blockedRow(kind, reason, windows)
+      return stamp(blockedRow(kind, reason, windows))
     case 'passed':
-      return row(kind, 'ready', 'none', windows)
+      return stamp(row(kind, 'ready', 'none', windows))
     case 'running':
-      return row(kind, 'needs-ok', 'none', windows, 'Testing, this takes a few seconds.')
+      return stamp(row(kind, 'needs-ok', 'none', windows, 'Testing, this takes a few seconds.'))
     case 'failed':
       if (windows) {
-        return row(
-          kind,
-          'needs-ok',
-          'test',
-          windows,
-          kind === 'meetingAudio'
-            ? 'No sound came through. Check your speakers or headset, then test again.'
-            : 'Windows returned a blank screen. Check your display, then test again.'
+        return stamp(
+          row(
+            kind,
+            'needs-ok',
+            'test',
+            windows,
+            kind === 'meetingAudio'
+              ? 'No sound came through. Check your speakers or headset, then test again.'
+              : 'Windows returned a blank screen. Check your display, then test again.'
+          )
         )
       }
-      return row(kind, 'needs-ok', 'open-settings', windows, TURN_ON)
+      return stamp(row(kind, 'needs-ok', 'open-settings', windows, TURN_ON))
     default:
-      return row(kind, 'needs-ok', 'test', windows)
+      return stamp(row(kind, 'needs-ok', 'test', windows))
   }
 }
 

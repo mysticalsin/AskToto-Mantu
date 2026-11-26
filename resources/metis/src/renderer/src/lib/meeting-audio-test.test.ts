@@ -1,7 +1,9 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { setMeetingLive } from './capture-rights-flow'
 import {
   MEETING_AUDIO_TEST_BUDGET_MS,
   SILENCE_PEAK,
+  browserMeetingAudioDeps,
   framePeak,
   runMeetingAudioTest,
   type MeetingAudioTestDeps
@@ -101,5 +103,40 @@ describe('runMeetingAudioTest', () => {
   it('keeps nothing: the result carries a verdict only', async () => {
     const { deps } = fakes([0.4])
     expect(Object.keys(await runMeetingAudioTest(deps))).toEqual(['state'])
+  })
+
+  it('does not arm audio or play a tone while a meeting is live', async () => {
+    const { deps } = fakes([0.4], { meetingLive: () => true })
+    expect(await runMeetingAudioTest(deps)).toEqual({ state: 'blocked', reason: 'not-armed' })
+    expect(deps.armAudio).not.toHaveBeenCalled()
+    expect(deps.playTone).not.toHaveBeenCalled()
+    expect(deps.acquireLoopback).not.toHaveBeenCalled()
+  })
+
+  it('does not disarm if a meeting starts after the arm and before the tone', async () => {
+    let live = false
+    const { deps, order } = fakes([0.4])
+    const arm = deps.armAudio
+    deps.meetingLive = () => live
+    deps.armAudio = vi.fn(async (on: boolean) => {
+      const ok = await arm(on)
+      if (on) live = true
+      return ok
+    })
+    expect(await runMeetingAudioTest(deps)).toEqual({ state: 'blocked', reason: 'not-armed' })
+    expect(order).toContain('arm:true')
+    expect(order).not.toContain('arm:false')
+    expect(deps.playTone).not.toHaveBeenCalled()
+  })
+})
+
+describe('browser meeting-audio wiring', () => {
+  afterEach(() => setMeetingLive(false))
+
+  it('reports a live meeting so the tone stays off', () => {
+    setMeetingLive(true)
+    expect(browserMeetingAudioDeps().meetingLive?.()).toBe(true)
+    setMeetingLive(false)
+    expect(browserMeetingAudioDeps().meetingLive?.()).toBe(false)
   })
 })
