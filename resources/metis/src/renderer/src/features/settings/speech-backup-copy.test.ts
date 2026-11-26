@@ -32,12 +32,11 @@ const backup = (state: State, over: Partial<SpeechBackupSnapshot> = {}): SpeechB
 const at = (ms: number): string => `T${ms}`
 
 describe('backup copy (exact)', () => {
-  it('downloading and waiting show a percentage and what happens next', () => {
+  it('downloading shows a percentage and what happens next', () => {
     const text =
-      "On-device speech: downloading (42%). Listen starts on this computer once it finishes, and it also covers meetings if cloud speech is ever unavailable."
+      'On-device speech: downloading (42%). Listen starts on this computer once it finishes, ' +
+      'and it also covers meetings if cloud speech is ever unavailable.'
     expect(backupMessage(backup('downloading', { bytesDone: 42, bytesTotal: 100 }))).toBe(text)
-    expect(backupMessage(backup('waiting', { bytesDone: 42, bytesTotal: 100 }))).toBe(text)
-    expect(backupMessage(backup('waiting'))).toContain('(0%)')
   })
 
   it('has the exact copy for every other state', () => {
@@ -64,6 +63,20 @@ describe('backup copy (exact)', () => {
     expect(backupMessage(backup('needs-space'))).toBe('On-device backup: needs more free space.')
   })
 
+  it('does not call a backup that has not started a download', () => {
+    expect(backupMessage(backup('waiting'))).toBe('On-device speech: waiting to download.')
+    expect(backupMessage(backup('waiting'))).not.toMatch(/downloading/i)
+    const partial = backupMessage(backup('waiting', { bytesDone: 42, bytesTotal: 100 }))
+    expect(partial).toBe('On-device speech: waiting to download (42%).')
+    expect(partial).not.toMatch(/downloading/i)
+  })
+
+  it('says how much space is free when a disk block reports it', () => {
+    expect(
+      backupMessage(backup('needs-space', { requiredBytes: 1.2 * 1024 ** 3, freeBytes: 0.4 * 1024 ** 3 }))
+    ).toBe('On-device backup: needs 1.2 GB of free space. 0.4 GB is free.')
+  })
+
   it('HARD RULE: no state but ready says on-device speech is ready or available', () => {
     for (const state of STATES.filter((s) => s !== 'ready')) {
       const text = backupMessage(backup(state, { requiredBytes: 1, nextAttemptAt: 1 }), at) ?? ''
@@ -81,7 +94,8 @@ describe('backup controls', () => {
     expect(backupControls(backup('failed'))).toEqual(['backup-retry', 'backup-disable'])
     expect(backupControls(backup('waiting'))).toEqual(['backup-retry', 'backup-disable'])
     expect(backupControls(backup('off'))).toEqual(['backup-enable'])
-    for (const state of ['downloading', 'verifying', 'ready', 'needs-space'] as const)
+    expect(backupControls(backup('needs-space'))).toEqual(['backup-retry', 'backup-disable'])
+    for (const state of ['downloading', 'verifying', 'ready'] as const)
       expect(backupControls(backup(state))).toEqual(['backup-disable'])
     expect(backupControls(backup('blocked-by-policy'))).toEqual([])
     expect(backupControls(backup('not-applicable'))).toEqual([])
