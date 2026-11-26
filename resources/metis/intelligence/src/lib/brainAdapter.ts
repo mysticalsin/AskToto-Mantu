@@ -24,6 +24,7 @@ import type {
 import { buildGoingCold } from './goingCold.ts'
 import { slug } from './slug.ts'
 import { adaptCalls } from './opportunity/adapt.ts'
+import { evidenceForMeetings, meetingSignal } from './meetingContent.ts'
 import type { BrainCallMetrics, BrainOpportunity } from './opportunity/types.ts'
 
 /**
@@ -718,17 +719,25 @@ export function brainToDashboard(b: BrainRead): DashboardData {
   }))
 
   // Newest first — a feed reads top-down by recency, same convention as an inbox.
+  // wordCount / note / hasTranscript are copied from fields the brain already stored. No estimate is invented here.
+  const meetingEvidence = evidenceForMeetings({ deals: b.deals, people: b.people, accounts: b.accounts })
   const meetingsFeed: MeetingFeedRow[] = [...indexedMeetings]
     .sort((a, b2) => (b2.date || '').localeCompare(a.date || ''))
-    .map((m) => ({
-      slug: slug(m.source_file),
-      file: m.source_file,
-      title24: m.title24,
-      date: (m.date || '').slice(0, 10),
-      account: m.account?.name ?? null,
-      sentiment: m.sentiment,
-      topics: m.topics
-    }))
+    .map((m) => {
+      const row: MeetingFeedRow = {
+        slug: slug(m.source_file),
+        file: m.source_file,
+        title24: m.title24,
+        date: (m.date || '').slice(0, 10),
+        account: m.account?.name ?? null,
+        sentiment: m.sentiment,
+        topics: m.topics
+      }
+      return Object.assign(
+        row,
+        meetingSignal(m, meetingEvidence.notesFor(m.source_file), meetingEvidence.hasQuote(m.source_file))
+      )
+    })
 
   const ingestErrors: IngestError[] = Object.entries(b.index.ingested ?? {})
     // Pending deferred ingest (ok:false, no error, attempts:0) is waiting for consolidation — not a failure.
