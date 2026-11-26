@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Bell, Calendar, CircleCheck, ExternalLink, ShieldCheck } from 'lucide-react'
+import { Bell, Calendar, CircleCheck, ExternalLink, ShieldCheck, Video } from 'lucide-react'
 import type { AuthStatus, PublicSettings } from '@shared/ipc'
 import { AgendaView } from '../../components/AgendaView'
 import { InlineOrb } from '../../components/AgentStatus'
@@ -195,6 +195,14 @@ export function CalendarTab({
           describedBy={alerts.hint ? alertsHintId : undefined}
         />
         {alerts.hint && <OsSettingsHint id={alertsHintId} text={alerts.hint} pane="notifications" />}
+        <ToggleRow
+          label="Auto record meetings"
+          desc="Start recording when a calendar meeting begins. Needs Microsoft sign-in."
+          on={settings.meetingAutoRecord ?? false}
+          onChange={(v) => void patch({ meetingAutoRecord: v })}
+          disabled={settings.managedKeys.includes('meetingAutoRecord')}
+          icon={Video}
+        />
       </Section>
 
       {/* Microsoft / Outlook */}
