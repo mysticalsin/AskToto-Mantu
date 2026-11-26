@@ -14,7 +14,6 @@ import {
 import { type ConsentState, coachMayRun, meetingKeyOf } from '@shared/live-coach/consent'
 import {
   CONTEXT_EVERY_MS,
-  CONTEXT_KEY_PREFIX,
   briefDigest,
   contextKeysOf,
   contextOffer,
@@ -26,7 +25,14 @@ import type { TranscriptLine } from '@shared/transcript-line'
 import type { CaptureDegraded } from '../listen-capture-state'
 import { type CompanyIntelFeed, createCompanyIntelFeed } from './company-intel-feed'
 import { type CoachSourceFeed, createCoachSourceFeed } from './coach-source-feed'
-import { confirmCueAction } from './cue-action'
+import {
+  bindCallClock,
+  requestCueAction,
+  resetActionNotice,
+  resyncedRecordingStart,
+  shown,
+  type NoticeClock
+} from './live-coach-guards'
 import { harnessInput, useCoachHarness } from './use-coach-harness'
 import { recognizerFailed, transcriptHealth } from './transcript-health'
 
@@ -81,10 +87,12 @@ export interface LiveCoachApi {
   /** Main's answer on whether any AI could run the model check. Null until it has answered. */
   aiReady?: boolean | null
   /**
-   * The person's click on the visible cue's suggested action. It hands the proposal to the confirm-gated push, which asks
-   * again in main before anything is written. Nothing else ever sends one.
+   * The person's click on the visible cue's suggested action. It hands the proposal to the confirm-gated push,
+   * which asks again in main before anything is written. Nothing else ever sends one.
    */
   confirmAction?(): void
+  /** Set while that action is waiting on confirm, or after the confirm failed. */
+  actionNotice?: 'asking' | 'failed' | null
 }
 
 export interface LiveCoachInput {
@@ -106,31 +114,6 @@ export interface LiveCoachInput {
 /** No settings, no coach. The person's switch and the organisation's switch must both allow it. */
 export function coachEnabled(settings: Pick<PublicSettings, 'liveCoach'> | null, orgCoachingOff: boolean): boolean {
   return settings !== null && settings.liveCoach && !orgCoachingOff
-}
-
-/** What the screen shows. A tick that changes none of it must not re-render the overlay. */
-function shown(s: CoachState): string {
-  const checks = CHECKLIST_ITEMS.map((item) => s.checklist[item]).join()
-  const share = s.youShare === null ? -1 : Math.round(s.youShare * 100)
-  const f = s.arbiter.feedback
-  return [
-    s.status,
-    s.arbiter.visible?.id ?? '',
-    // The next question is derived from the cues already offered, so a new offered key changes the screen.
-    s.arbiter.seenKeys.length,
-    // So is a context line waiting in the queue: it takes its question out of the running while it waits.
-    s.arbiter.queue.filter((c) => c.key.startsWith(CONTEXT_KEY_PREFIX)).length,
-    s.farSideHeard,
-    checks,
-    s.captures.length,
-    share,
-    f.done,
-    f.notUseful,
-    f.timedOut,
-    s.modelAvailable,
-    s.modelAttempted,
-    s.brief ? `${s.brief.meetingKey}@${s.brief.refreshedAtMs}` : ''
-  ].join('|')
 }
 
 /**
@@ -159,6 +142,11 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
   const current = useRef(state)
   const paused = useRef(false)
   const quiet = useRef(true)
+  const calendarEndMs = useRef<number | null>(null)
+  const asking = useRef(false)
+  const noticeClock = useRef<NoticeClock>({ timer: null })
+  const consentPending = useRef(false)
+  const [actionNotice, setActionNotice] = useState<'asking' | 'failed' | null>(null)
   const offered = useRef(false)
   const startedAt = useRef(0)
   const checks = useRef(freshChecks())
@@ -184,7 +172,7 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
     sourcesQuery: async (request) => (await window.toto?.liveCoach?.sourcesQuery?.(request)) ?? []
   })
 
-  /** Cited company intel (news, filings, profile) from the sources the person switched on: at most one cue at a time. */
+  /** Cited company intel (news, filings, profile) from the sources switched on: at most one cue at a time. */
   const intelFeed = useRef<CompanyIntelFeed | null>(null)
   intelFeed.current ??= createCompanyIntelFeed({
     intelCues: async (request) => (await window.toto?.liveCoach?.intelCues?.(request)) ?? null
@@ -223,7 +211,7 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
       })
       const sent = due ? coachWindow(cur.lines, c.lastT) : []
       const open = CHECKLIST_ITEMS.filter((item) => before.checklist[item] !== 'done')
-      if (sent.length === 0 || open.length === 0) return
+      if (sent.length === 0) return
       c.inFlight = true
       c.lastAtMs = now
       c.sentCount = final
@@ -235,7 +223,13 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
         const at = Date.now()
         if (result.kind === 'ok') {
           c.failures = 0
-          publish(applyAnalysis(current.current, verifyAnalysis(result.output, sent), at))
+          const intensity = input.current.settings?.liveCoachIntensity ?? 'standard'
+          publish(
+            applyAnalysis(current.current, verifyAnalysis(result.output, sent), at, {
+              intensity,
+              quiet: quiet.current || current.current.status !== 'on'
+            })
+          )
           return
         }
         if (result.kind === 'unavailable') {
@@ -311,7 +305,7 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
       lines: cur.lines,
       nowMs: now,
       meetingStartMs: cur.meetingStartMs || startedAt.current,
-      plannedEndMs: cur.plannedEndMs ?? null,
+      plannedEndMs: cur.plannedEndMs ?? calendarEndMs.current,
       intensity,
       enabled: coachEnabled(cur.settings, cur.orgCoachingOff),
       sourceCues: [...(sourceFeed.current?.cues(now) ?? []), ...(intelFeed.current?.cues(now) ?? [])],
@@ -332,11 +326,11 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
         listeningForMs: now - startedAt.current
       })
     })
-    // A context line the arbiter let go (stale in the queue) counts as offered: it is not made again, its question moves on.
+    // A context line the arbiter let go counts as offered: it is not made again, and its question moves on.
     next = markContextTaken(next, contextOffered.current)
     if (next.status === 'on') {
       if (cueTypeBlocked(next.arbiter, 'discovery', INTENSITY[intensity])) {
-        // This level never shows the line, or two Skips muted it: no context line will come, so no question waits for one.
+        // This level never shows the line, or two Skips muted it: no context line comes, so no question waits.
         next = markContextTaken(next, contextKeysOf(next.brief))
       } else {
         // The brief adds at most one line in five minutes, as a low-priority cue in the arbiter like any other.
@@ -347,7 +341,7 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
           const offer = { type: 'offer', cues: [context], nowMs: now, quiet: quiet.current } as const
           next = { ...next, arbiter: arbiterStep(next.arbiter, offer, INTENSITY[intensity]) }
         } else if (now - Math.max(contextAt.current, startedAt.current) >= CONTEXT_EVERY_MS) {
-          // A five-minute turn with no line left to offer: a concern's question has no line, so it goes rather than stand all call.
+          // Five minutes with no line left: a concern's question has nothing to wait for, so it goes.
           next = markContextTaken(next, contextKeysOf(next.brief))
         }
       }
@@ -383,6 +377,7 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
 
   useEffect(() => {
     if (!i.listening || !enabled) return
+    meetingStart.current = resyncedRecordingStart(meetingStart.current, i.meetingStartMs, consentRef.current)
     const mine = meeting.current
     let live = true
     void window.toto.liveCoach.consentGet(meetingKeyOf(meetingStart.current)).then(
@@ -396,7 +391,7 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
     return () => {
       live = false
     }
-  }, [i.listening, enabled])
+  }, [i.listening, enabled, i.meetingStartMs])
 
   useEffect(() => {
     // Also runs when stop starts, so the idle bar never shows the last meeting's coach state.
@@ -412,19 +407,24 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
     aiReadyRef.current = null
     setAiReady(null)
     setUserPaused(false)
+    calendarEndMs.current = null
     if (!i.listening || !accepted) return
-    quiet.current = true
     offered.current = false
     let live = true
-    const readQuiet = (): void => {
-      void window.toto
-        .getQuietPolicy()
-        .then((policy) => {
-          if (live) quiet.current = policy.coachCue !== 'allow'
-        })
-        .catch(() => {})
-    }
-    readQuiet()
+    const readQuiet = bindCallClock({
+      live: () => live,
+      runId: run.current,
+      currentRun: () => run.current,
+      recordingStartMs: meetingStart.current,
+      readPolicy: () => window.toto.getQuietPolicy(),
+      readEnd: window.toto?.liveCoach?.briefInProgressDetail,
+      setQuiet: (next) => {
+        quiet.current = next
+      },
+      setEnd: (end) => {
+        calendarEndMs.current = end
+      }
+    })
     let ticks = 0
     const timer = setInterval(() => {
       ticks += 1
@@ -445,9 +445,9 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
     if (i.listening && accepted) askReady()
   }, [i.listening, accepted, i.settings, askReady])
 
-  // Read the brief while no call is live, when the next meeting is near (main says so) and at the start of a call. Main
-  // builds none once a call is recorded, so an answer that is not a brief keeps the one already held during a call. When
-  // a call ends the held brief goes with it: it was for that call's meeting.
+  // Read the brief while no call is live, when the next meeting is near (main says so) and at the start of a call.
+  // Main builds none once a call is recorded, so a non-brief answer keeps the one already held. When a call ends,
+  // the held brief goes with it: it was for that call's meeting.
   useEffect(() => {
     if (!enabled) {
       setHeldBrief(null)
@@ -500,7 +500,7 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
     }
   }, [i.listening, enabled, heldKey])
 
-  // The brief reaches the coach only inside a call with a recorded yes, for the meeting under way, and only while it is recent.
+  // The brief reaches the coach only inside a call with a recorded yes, for the meeting under way, and while recent.
   useEffect(() => {
     const usable =
       accepted &&
@@ -523,9 +523,18 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
   const done = useCallback((): void => feedback('done'), [feedback])
   const confirmAction = useCallback((): void => {
     const cue = current.current.arbiter.visible
-    if (!cue?.action) return
-    void confirmCueAction(cue, (payload) => window.toto.mcpPush(payload)).then((sent) => {
-      if (sent) feedback('done')
+    const id = cue?.id
+    requestCueAction({
+      cue,
+      asking: asking.current,
+      clock: noticeClock.current,
+      still: () => current.current.arbiter.visible?.id === id,
+      setAsking: (yes) => {
+        asking.current = yes
+      },
+      setNotice: setActionNotice,
+      push: (payload) => window.toto.mcpPush(payload),
+      onSent: () => feedback('done')
     })
   }, [feedback])
   const notUseful = useCallback((): void => feedback('not-useful'), [feedback])
@@ -536,14 +545,25 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
   }, [step])
 
   const answerConsent = useCallback((yes: boolean): void => {
+    if (consentPending.current) return
+    consentPending.current = true
     const mine = meeting.current
     void window.toto.liveCoach.consentSet(meetingKeyOf(meetingStart.current), yes ? 'accepted' : 'refused').then(
       (answer) => {
+        consentPending.current = false
         if (meeting.current === mine) setConsent(answer)
       },
-      () => {}
+      () => {
+        consentPending.current = false
+      }
     )
   }, [])
+
+  useEffect(() => {
+    asking.current = false
+    resetActionNotice(noticeClock.current, setActionNotice)
+    return () => resetActionNotice(noticeClock.current, setActionNotice)
+  }, [state.arbiter.visible?.id])
 
   const consentNeeded = i.listening && enabled && consent === 'unset'
   // Without a recorded yes the coach is off to every reader, whatever the engine last held.
@@ -560,7 +580,8 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
       harness: harnessOn,
       enabled,
       aiReady,
-      confirmAction
+      confirmAction,
+      actionNotice
     }),
     [
       exposed,
@@ -573,7 +594,8 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
       harnessOn,
       enabled,
       aiReady,
-      confirmAction
+      confirmAction,
+      actionNotice
     ]
   )
 }

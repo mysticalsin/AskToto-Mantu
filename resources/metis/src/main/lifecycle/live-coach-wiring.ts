@@ -111,12 +111,22 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
       coachingAllowed: deps.coachingAllowed,
       harnessCalendar: () => harness?.calendar() ?? null,
       harnessCallLive: () => harness?.callLive() ?? false,
-      onMeetingDue: (meeting) => void intel.prefetch({ startMs: meeting.startMs, title: meeting.title, attendeeDomains: meeting.domains ?? [] }).catch(() => undefined)
+      onMeetingDue: (meeting) =>
+        void intel
+          .prefetch({
+            startMs: meeting.startMs,
+            endMs: meeting.endMs,
+            title: meeting.title,
+            attendeeDomains: meeting.domains ?? []
+          })
+          .catch(() => undefined)
     }).service)
   const brief: BriefService = deps.brief ?? {
     get: async (k) => productionBrief().get(k),
     refresh: async (k) => productionBrief().refresh(k),
-    inProgress: async (k) => productionBrief().inProgress(k)
+    inProgress: async (k) => productionBrief().inProgress(k),
+    inProgressInfo: (k) =>
+      productionBrief().inProgressInfo?.(k) ?? Promise.resolve({ inProgress: false, plannedEndMs: null })
   }
   registerLiveCoachIpc({
     ipcMain,

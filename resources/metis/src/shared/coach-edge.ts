@@ -44,7 +44,16 @@ export interface CoachEdgeView {
   consentNeeded: boolean
   aiReady: boolean | null
   harness: boolean
+  /** Set while a suggested action is waiting on confirm, or after that confirm failed. Anything else is absent. */
+  actionNotice?: CoachActionNotice
   brief: { shown: boolean; loading: boolean; result: BriefResult | null; intel?: IntelBrief | null }
+}
+
+export type CoachActionNotice = 'asking' | 'failed' | null
+
+/** Only the two notices the panel knows. A bad value from the other window shows nothing. */
+export function coachActionNotice(value: unknown): CoachActionNotice {
+  return value === 'asking' || value === 'failed' ? value : null
 }
 
 /** The one view that means "show nothing": a coach that is off has no window, no panel and no state. */

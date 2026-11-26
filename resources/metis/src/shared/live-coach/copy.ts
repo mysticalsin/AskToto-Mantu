@@ -138,7 +138,6 @@ export const LIVE_COACH_COPY = {
   lock: 'Only you can see this.',
   unprotected: { text: 'Others can see this if you share your screen.', button: 'Hide it' },
   orgOff: 'Your organisation has turned coaching off.',
-  strip: { open: 'Open coach', close: 'Close coach' },
   settings: {
     title: 'Live coach',
     description:

@@ -251,13 +251,32 @@ function isDuplicate(held: CaptureItem, found: CaptureItem): boolean {
 }
 
 /** Folds a locally verified model result into the state: ticks, captures, and the model items open for cues. */
-export function applyAnalysis(state: CoachState, analysis: VerifiedAnalysis, _nowMs: number): CoachState {
+export function applyAnalysis(
+  state: CoachState,
+  analysis: VerifiedAnalysis,
+  nowMs: number,
+  offer?: { intensity: CoachIntensity; quiet: boolean }
+): CoachState {
   const checklist = { ...state.checklist }
   for (const item of MODEL_ONLY) if (checklist[item] === 'unknown') checklist[item] = 'open'
   for (const tick of analysis.checklist) checklist[tick.item] = 'done'
   const captures = [...state.captures]
-  for (const found of analysis.captures) if (!captures.some((held) => isDuplicate(held, found))) captures.push(found)
-  return { ...state, checklist, captures, modelAvailable: true, modelAttempted: true }
+  const added: CaptureItem[] = []
+  for (const found of analysis.captures) {
+    if (captures.some((held) => isDuplicate(held, found))) continue
+    captures.push(found)
+    added.push(found)
+  }
+  const next: CoachState = { ...state, checklist, captures, modelAvailable: true, modelAttempted: true }
+  if (!offer) return next
+  const cfg = INTENSITY[offer.intensity]
+  const cues = added.flatMap((found) => {
+    if (found.kind !== 'commitment' || found.by === null || !cfg.shownTypes.includes('commitment')) return []
+    const line = cueLine('commitment', { by: found.by, text: found.text })
+    return [cue('commitment', `commit:${found.t}`, line, nowMs, found.t)]
+  })
+  if (cues.length === 0) return next
+  return { ...next, arbiter: arbiterStep(next.arbiter, { type: 'offer', cues, nowMs, quiet: offer.quiet }, cfg) }
 }
 
 /** The model cannot be reached: the items only it could read go back to a dash. What it already ticked stays. */
