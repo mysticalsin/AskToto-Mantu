@@ -1,8 +1,11 @@
-import { getGraphToken } from './auth'
-import { BoundedSet } from './bounded-set'
-import { auditLog, mainLog } from './logger'
+import { createHash } from 'node:crypto'
+import { readFile, stat } from 'node:fs/promises'
+import { join } from 'node:path'
 import { COMMAND_CONFIRM_IPC } from '@shared/metis-command-contract'
 import { TEAMS_NOTICE_LINES, TEAMS_NOTICE_TEXT } from '@shared/teams-chat-notice'
+import { getGraphToken } from './auth'
+import { writeJsonAtomic } from './features/connectors/account-store'
+import { auditLog, mainLog } from './logger'
 
 export { TEAMS_NOTICE_TEXT }
 
@@ -10,8 +13,8 @@ export { TEAMS_NOTICE_TEXT }
  * Teams chat notice. OFF unless the user turns it on in Settings > Calendar (a message posted as the user is
  * never sent without that opt-in). When it is on and Listen starts during a Teams meeting on the signed-in user's
  * calendar, Métis posts one line (TEAMS_NOTICE_TEXT, shown in full next to the setting) in that meeting's chat, as
- * the user, so everyone in the call knows notes are being taken. Once per meeting chat per app run; a second Listen
- * in the same meeting posts nothing.
+ * the user, so everyone in the call knows notes are being taken. Once per meeting chat for 7 days; a restart
+ * inside that window posts nothing. The record is a hash of the chat id and the time.
  *
  * Tenant prerequisite: the Entra app registration needs the delegated Graph permission `ChatMessage.Send` (and
  * `OnlineMeetings.Read`, already there for the Teams transcript) with admin consent. Until then the silent token
@@ -42,6 +45,8 @@ export interface TeamsNoticeDeps {
   log: (message: string) => void
   /** Shows the person the outcome as one line (the overlay's own notice line). */
   notify?: (line: string) => void
+  /** Test seam: directory of the told-thread file. Production uses userData. */
+  toldDir?: string
 }
 
 interface CalendarEventLite {
@@ -107,14 +112,135 @@ const defaultDeps: TeamsNoticeDeps = {
   }
 }
 
-// Meeting chats already told in this app run, and the ones being told right now (two quick Listens).
-const told = new BoundedSet<string>(500)
+const TOLD_FILE = 'teams-notice-told.json'
+const TOLD_TTL_MS = 7 * 24 * 60 * 60 * 1000
+const TOLD_CAP = 500
+const TOLD_MAX_BYTES = 64 * 1024
+const TOLD_HASH = /^[a-f0-9]{64}$/
+
+interface ToldRow {
+  id: string
+  at: number
+}
+
+// sha256(thread id) to time, capped, and the hashes being told right now (two quick Listens).
+const toldAt = new Map<string, number>()
 const telling = new Set<string>()
 
-/** Test seam: forget which chats were told. */
+/** Test seam: forget the in-memory told set. The on-disk record stays. */
 export function resetTeamsNoticeMemory(): void {
-  told.clear()
+  toldAt.clear()
   telling.clear()
+}
+
+function threadHash(threadId: string): string {
+  return createHash('sha256').update(threadId).digest('hex')
+}
+
+function toldDirectory(deps: TeamsNoticeDeps): string {
+  if (deps.toldDir) return deps.toldDir
+  // require, not import(): bytecode-safe. Tests pass toldDir, so they never load Electron.
+  const { app } = require('electron') as typeof import('electron')
+  return app.getPath('userData')
+}
+
+function remember(id: string, at: number): void {
+  toldAt.delete(id)
+  toldAt.set(id, at)
+  while (toldAt.size > TOLD_CAP) {
+    const oldest = toldAt.keys().next().value
+    if (oldest === undefined) break
+    toldAt.delete(oldest)
+  }
+}
+
+function memoryFresh(id: string, now: number): boolean {
+  const at = toldAt.get(id)
+  if (at === undefined) return false
+  if (at > now || now - at > TOLD_TTL_MS) {
+    toldAt.delete(id)
+    return false
+  }
+  return true
+}
+
+function compareTold(a: ToldRow, b: ToldRow): number {
+  return a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+}
+
+function parseTold(text: string, now: number): { rows: ToldRow[]; dirty: boolean } {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return { rows: [], dirty: true }
+  }
+  if (!Array.isArray(parsed)) return { rows: [], dirty: true }
+  const byId = new Map<string, number>()
+  let dirty = false
+  for (const item of parsed) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      dirty = true
+      continue
+    }
+    const rec = item as Record<string, unknown>
+    const id = rec.id
+    const at = rec.at
+    if (Object.keys(rec).some((key) => key !== 'id' && key !== 'at')) dirty = true
+    if (typeof id !== 'string' || !TOLD_HASH.test(id) || typeof at !== 'number' || !Number.isFinite(at)) {
+      dirty = true
+      continue
+    }
+    if (at > now || now - at > TOLD_TTL_MS) {
+      dirty = true
+      continue
+    }
+    const prev = byId.get(id)
+    if (prev !== undefined) dirty = true
+    if (prev === undefined || at > prev) byId.set(id, at)
+  }
+  let rows = [...byId.entries()].map(([id, at]) => ({ id, at }))
+  rows.sort(compareTold)
+  if (rows.length > TOLD_CAP) {
+    rows = rows.slice(rows.length - TOLD_CAP)
+    dirty = true
+  }
+  if (rows.length !== parsed.length) dirty = true
+  return { rows, dirty }
+}
+
+async function loadTold(
+  dir: string,
+  now: number
+): Promise<{ rows: ToldRow[]; dirty: boolean; blocked: boolean }> {
+  const path = join(dir, TOLD_FILE)
+  try {
+    const info = await stat(path)
+    if (!info.isFile()) return { rows: [], dirty: false, blocked: true }
+    if (info.size > TOLD_MAX_BYTES) return { rows: [], dirty: true, blocked: false }
+    const parsed = parseTold(await readFile(path, 'utf8'), now)
+    return { ...parsed, blocked: false }
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT') return { rows: [], dirty: false, blocked: false }
+    if (code === 'EISDIR' || code === 'ENOTDIR') return { rows: [], dirty: false, blocked: true }
+    throw error
+  }
+}
+
+function mergeTold(rows: readonly ToldRow[], id: string, at: number): ToldRow[] {
+  const next = rows.filter((row) => row.id !== id)
+  next.push({ id, at })
+  next.sort(compareTold)
+  return next.length > TOLD_CAP ? next.slice(next.length - TOLD_CAP) : next
+}
+
+async function persistTold(dir: string, rows: readonly ToldRow[], log: (message: string) => void): Promise<void> {
+  try {
+    await writeJsonAtomic(join(dir, TOLD_FILE), rows)
+  } catch {
+    log('[teams-notice] told-store-write-failed')
+  }
 }
 
 async function findThreadId(
@@ -177,13 +303,26 @@ async function tell(enabled: boolean, deps: TeamsNoticeDeps): Promise<TeamsNotic
   const token = await deps.getToken(TEAMS_NOTICE_SCOPES)
   if (!token) return 'no-token'
   const signal = AbortSignal.timeout(CHAIN_TIMEOUT_MS)
-  let threadId = ''
+  let owned = ''
   try {
     const found = await findThreadId(deps, token, signal)
     if (typeof found === 'string') return found
-    if (told.has(found.threadId) || telling.has(found.threadId)) return 'already-told'
-    threadId = found.threadId
-    telling.add(threadId)
+    const threadId = found.threadId
+    const now = deps.now()
+    const hash = threadHash(threadId)
+    if (telling.has(hash) || memoryFresh(hash, now)) return 'already-told'
+    const dir = toldDirectory(deps)
+    const loaded = await loadTold(dir, now)
+    if (telling.has(hash)) return 'already-told'
+    if (loaded.blocked) return 'failed'
+    const known = loaded.rows.find((row) => row.id === hash)
+    if (known) {
+      if (loaded.dirty) await persistTold(dir, loaded.rows, deps.log)
+      remember(hash, known.at)
+      return 'already-told'
+    }
+    owned = hash
+    telling.add(hash)
     const res = await deps.fetch(`${GRAPH}/chats/${encodeURIComponent(threadId)}/messages`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -191,12 +330,13 @@ async function tell(enabled: boolean, deps: TeamsNoticeDeps): Promise<TeamsNotic
       signal
     })
     if (!res.ok) return 'failed'
-    told.add(threadId)
+    remember(hash, now)
+    await persistTold(dir, mergeTold(loaded.rows, hash, now), deps.log)
     auditLog('teams.notice.posted', {}) // the fixed line only: no meeting, chat or user content
     return 'posted'
   } catch {
     return 'failed'
   } finally {
-    if (threadId) telling.delete(threadId)
+    if (owned) telling.delete(owned)
   }
 }

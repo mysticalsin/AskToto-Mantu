@@ -545,6 +545,21 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     evidence: ['src/main/lifecycle/startup-reason']
   },
   {
+    id: 'teams-notice-told',
+    kind: 'app-component',
+    title: 'Teams notice memory',
+    reads:
+      'A one-way hash of a Teams chat already given the notes notice, and the time, so that chat is not told again.',
+    storedAt: ON_THIS_MAC,
+    privacyClass: 'P1',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: '7 days, then the hash is removed.',
+    howToDelete: 'Erase in Settings › Meetings › Your data.',
+    userDataEntries: ['teams-notice-told.json'],
+    evidence: ['src/main/teams-meeting-notice']
+  },
+  {
     id: 'app-components',
     kind: 'app-component',
     title: 'Speech and AI models',
