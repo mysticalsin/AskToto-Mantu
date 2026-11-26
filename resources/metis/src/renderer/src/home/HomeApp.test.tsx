@@ -101,6 +101,20 @@ describe('Home window view (G51)', () => {
     expect(render(state({ snapshot: empty }))).toContain('No conversations yet.')
   })
 
+  it('an empty list keeps the first sentence and drops the bar instruction', () => {
+    const empty = syntheticSnapshot()
+    empty.workspace.items = []
+    const html = render(state({ snapshot: empty }))
+    expect(html).not.toContain('Ask Métis from the bar')
+    expect(html).toContain('<p class="home-empty">No conversations yet.</p>')
+    expect(render(state({ status: 'signed-out', snapshot: null }))).toContain(
+      'Sign in to Métis from the bar to see your conversations.'
+    )
+    const unavailable = render(state({ status: 'unavailable', snapshot: null }))
+    expect(unavailable).toContain('Métis can&#x27;t read your conversations right now.')
+    expect(unavailable).toContain('>Try Again<')
+  })
+
   it('search results replace the list and label archived or ended matches', () => {
     const html = render(
       state({
