@@ -4,7 +4,7 @@ import { createDisplayTarget } from '../display-target'
 import { BUILT_IN, FOLD, TOP, FakeScreen, type FakeDisplay } from '../display-target-fake-screen.test'
 import { HUD_BOTTOM_MARGIN, HUD_WINDOW_SIZE } from '../features/dictation-capture/hud-geometry'
 
-const hoisted = vi.hoisted(() => ({ made: [] as unknown[] }))
+const hoisted = vi.hoisted(() => ({ made: [] as unknown[], hiddenScale: 1 }))
 const made = hoisted.made as FakeHud[]
 class FakeHud {
   bounds = { x: 0, y: 0, width: 0, height: 0 }
@@ -13,7 +13,15 @@ class FakeHud {
   events: string[] = []
   webContents = { on: vi.fn(), setWindowOpenHandler: vi.fn() }
   setBounds = (b: typeof this.bounds) => {
-    this.bounds = b
+    // A hidden Windows HWND still belongs to the primary monitor. setBounds before show
+    // comes back scaled by that monitor; after showInactive the target display's DPI sticks.
+    const scale = this.visible ? 1 : hoisted.hiddenScale
+    this.bounds = {
+      x: b.x,
+      y: b.y,
+      width: Math.round(b.width * scale),
+      height: Math.round(b.height * scale)
+    }
     this.events.push('bounds')
   }
   showInactive = () => {
@@ -52,9 +60,9 @@ vi.mock('../dev-env', () => ({ devToolsEnabled: () => false }))
 
 import { createDictationHudWindow } from './dictation-hud-window'
 
-const make = (workArea?: () => FakeDisplay['workArea']) =>
+const make = (workArea?: () => FakeDisplay['workArea'], platform: NodeJS.Platform = 'darwin') =>
   createDictationHudWindow({
-    platform: 'darwin',
+    platform,
     preload: 'p',
     devUrl: null,
     file: 'f',
@@ -64,6 +72,7 @@ const make = (workArea?: () => FakeDisplay['workArea']) =>
 
 beforeEach(() => {
   made.length = 0
+  hoisted.hiddenScale = 1
   fakeScreen = new FakeScreen()
 })
 
@@ -121,6 +130,27 @@ describe('dictation HUD stays on one display (F11)', () => {
     const hud = make()
     hud.show()
     expect(made[0]!.events).toEqual(['bounds', 'show'])
+  })
+
+  it('corrects Windows per-monitor DPI after the HUD is shown, including a later hide and show', () => {
+    hoisted.hiddenScale = 2
+    fakeScreen.pointer = { x: 2000, y: 400 }
+    const hud = make(undefined, 'win32')
+    hud.show()
+    const shown = made[0]!
+    const expected = {
+      x: Math.round(FOLD.workArea.x + (FOLD.workArea.width - HUD_WINDOW_SIZE.width) / 2),
+      y: FOLD.workArea.y + FOLD.workArea.height - HUD_WINDOW_SIZE.height - HUD_BOTTOM_MARGIN,
+      width: HUD_WINDOW_SIZE.width,
+      height: HUD_WINDOW_SIZE.height
+    }
+    expect(shown.bounds).toEqual(expected)
+    expect(shown.events.indexOf('show')).toBeLessThan(shown.events.lastIndexOf('bounds'))
+    shown.events = []
+    hud.hide()
+    hud.show()
+    expect(shown.bounds).toEqual(expected)
+    expect(shown.events.indexOf('show')).toBeLessThan(shown.events.lastIndexOf('bounds'))
   })
 
   it('follows a display unplug while it is visible, ending on a remaining display', () => {
