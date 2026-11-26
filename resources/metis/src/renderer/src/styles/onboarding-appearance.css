@@ -38,7 +38,9 @@
   align-items: center;
   width: 100%;
   border-color: rgba(255, 255, 255, 0.16);
-  background: rgba(255, 255, 255, 0.12);
+  background: #2a1840;
+  white-space: normal;
+  overflow: visible;
   text-align: center;
   transition:
     background 160ms ease,
@@ -49,6 +51,8 @@
 .onboard-appearance .overlay-chrome-card__desc {
   width: 100%;
   text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 /* The diagram's marks are absolute, so a centered flex card would shrink it to 0.
    Stretch it so Hidden, Pill, and Bar each draw across the card. */
@@ -57,7 +61,7 @@
   width: 100%;
 }
 .onboard-appearance .overlay-chrome-card:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.16);
+  background: #342050;
   transform: translateY(-1px);
 }
 @media (prefers-reduced-motion: reduce) {
@@ -70,7 +74,7 @@
 }
 .onboard-appearance .overlay-chrome-card--selected {
   border-color: rgba(244, 244, 245, 0.55);
-  background: rgba(255, 255, 255, 0.2);
+  background: #3d2468;
 }
 .onboard-appearance .overlay-chrome-card__title {
   color: #fafafa;

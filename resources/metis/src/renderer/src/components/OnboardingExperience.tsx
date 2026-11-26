@@ -251,14 +251,7 @@ function TellTheRoomCard({
   )
 }
 
-/** Act 3's AI row (MQA-279): "Ready" only ever means what `providerReady` means everywhere else in the
- *  app — main/index.ts's `publicSettings()` computes it as the SAME gate askStart's attempt()/failover
- *  chain enforce before a real ask is allowed through, so this can never show competence the product
- *  cannot back up. Cloudflare may be supplied by a verified managed licence or a user's own endpoint;
- *  readiness alone does not establish which credential path was used. No shared key is embedded in
- *  generic releases. A non-Cloudflare provider also reads as ready only when main confirms it.
- *  Never gates onboarding's Continue — adding a personal key stays optional, exactly as it is once
- *  onboarding finishes (Settings → AI). */
+/** AI row "Ready" mirrors providerReady and never gates Continue. */
 export function aiRowStatus(
   settings: (Pick<PublicSettings, 'providerReady' | 'provider'> & Partial<Pick<PublicSettings, 'cliConnected' | 'lastClickedCli'>>) | null | undefined
 ): {
@@ -295,7 +288,7 @@ export function setupAsrBlocksContinue(
 }
 
 /** Act 6, Ready (MQA-283): the terminal act. `onOpenAiSettings` is optional, never a gate. */
-function ActReady({
+export function ActReady({
   mode,
   onFinish,
   onOpenAiSettings,
@@ -323,6 +316,7 @@ function ActReady({
   operatorName: string
 }): JSX.Element {
   const [completion, setCompletion] = useState<OnboardingCompletionState>({ busy: false, error: null })
+  const [relaunchError, setRelaunchError] = useState<string | null>(null)
   const [completionStalled, setCompletionStalled] = useState(false)
   const [recoveryAvailable, setRecoveryAvailable] = useState(false)
   const [recoveryBusy, setRecoveryBusy] = useState(false)
@@ -389,10 +383,7 @@ function ActReady({
             {persona.label} mode
           </p>
         )}
-        {/* The honest empty-state — Métis's equivalent of the teardown's "restart your sessions" last
-            line. Never softened into "you're good to go": nothing is captured until Listen is pressed
-            AND the room has been told, which is exactly what the recording-consent checkbox back in
-            personalize already committed the user to. */}
+        {/* Nothing is captured until Listen, after the room was told. */}
         <p className="m-0 max-w-[380px] text-[13px] leading-snug text-[color:var(--color-ink-2)]">
           {TELL_THE_ROOM_READY}
         </p>
@@ -428,6 +419,9 @@ function ActReady({
           Checking your organization access before setup can finish…
         </p>
       )}
+      {!operatorNameIsTyped(operatorName) && (
+        <p className="onboard-ready-name m-0 text-[11px] text-[color:var(--color-ink-3)]">Add your name to continue.</p>
+      )}
       <button
         type="button"
         onClick={() => attemptFinish('answer')}
@@ -446,9 +440,9 @@ function ActReady({
           {readinessCopy.aiAction}
         </button>
       )}
-      {completion.error && (
+      {(completion.error || relaunchError) && (
         <p role="alert" className="m-0 max-w-[360px] text-[11px] leading-snug text-[color:var(--color-danger)]">
-          {completion.error}
+          {completion.error || relaunchError}
         </p>
       )}
       {completionStalled && (
@@ -462,7 +456,10 @@ function ActReady({
           </p>
           <button
             type="button"
-            onClick={() => void window.toto.relaunch().catch(() => {})}
+            onClick={() => void window.toto.relaunch().catch((error: unknown) => {
+              const detail = error instanceof Error ? error.message : ''
+              setRelaunchError(detail || 'Restart did not start.')
+            })}
             className="no-drag focus-ring rounded-lg bg-[var(--color-accent)] px-3 py-1.5 text-[11px] font-medium text-white hover:brightness-110"
           >
             Restart Métis
@@ -1057,10 +1054,13 @@ export function OnboardingExperience({
         >
           {music.muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
         </button>
-        <div className="onboard-tour-chrome flex h-9 shrink-0 items-center justify-center pt-3">
+        <div className="onboard-tour-chrome onboard-scene-layer flex h-9 shrink-0 items-center justify-center pt-3">
           <ActProgress scene={scene} />
         </div>
-        <div ref={tourSlotRef} className="onboard-tour-slot flex min-h-0 w-full flex-1 flex-col items-center gap-6">
+        <div
+          ref={tourSlotRef}
+          className="onboard-tour-slot onboard-scene-layer flex min-h-0 w-full flex-1 flex-col items-center gap-6"
+        >
           {showsOperatorNameField(scene) && <OnboardingOperatorName name={operatorName} onName={setOperatorName} />}
           {scene === 'hero' && (
             <HeroWelcome
@@ -1260,7 +1260,7 @@ export function OnboardingExperience({
                   </div>
                 ))}
               </SetupRows>
-              {speechNote && <p className="fade-up m-0 text-[11px] leading-snug text-[color:var(--color-ink-3)]">{speechNote}</p>}
+              {speechNote && <p className="onboard-setup-speech fade-up">{speechNote}</p>}
               {scanDone && (
                 <p className="fade-up m-0 text-center text-[11px] leading-snug text-[color:var(--color-ink-3)]">
                   {allReady ? 'Everything’s ready. ' : ''}
@@ -1301,7 +1301,7 @@ export function OnboardingExperience({
                   <OnboardingPersonaCard key={p.id} persona={p} selected={mode === p.id} onPick={() => pickMode(p.id)} />
                 ))}
               </div>
-              <div className="flex flex-col items-center gap-4">
+              <div className="onboard-tell-stack flex flex-col items-center gap-4">
                 <TellTheRoomCard consent={consent} onConsent={setConsent} />
                 <button
                   type="button"
