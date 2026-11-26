@@ -117,3 +117,25 @@ describe('Permissions grant access with one or two buttons', () => {
     expect(plan({ microphone: 'unknown', screen: 'granted', windows: true }).buttons).toEqual(['allow'])
   })
 })
+
+describe('settings pass 1 pinned copy', () => {
+  it('names the CLI card AI from your CLI (the old title described a developer surface)', () => {
+    const ai = readModuleSource(__dirname, './AiSection').text
+    expect(ai).toContain('title="AI from your CLI"')
+    expect(ai).not.toContain('title="CLI Integration"')
+  })
+
+  it('keeps the licence lockout warning and drops the deploy-a-server instruction', () => {
+    const license = readModuleSource(__dirname, './LicenseSection').text
+    expect(license).not.toContain('deployed a license server')
+    expect(license).toContain('locks this device out')
+  })
+
+  it('keeps Why Métis to one sentence', () => {
+    const about = readModuleSource(__dirname, './AboutTab').text
+    expect(about).not.toContain('Greek goddess')
+    expect(about).toContain(
+      'Métis is named for wise timing, and it listens with you so the right words are within reach.'
+    )
+  })
+})
