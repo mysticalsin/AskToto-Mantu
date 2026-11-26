@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PublicSettings } from '@shared/ipc'
-import { INTEL_SOURCES } from '@shared/live-coach/company-intel'
+import { INTEL_SOURCES, type IntelTestReply } from '@shared/live-coach/company-intel'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
-import { deferred, mountComponent, type El } from '../../test-helpers/hook-runtime'
+import { deferred, mountComponent, textOf, type El } from '../../test-helpers/hook-runtime'
 import { Toggle, ToggleRow } from '../../ui/Toggle'
 import { CompanyIntelSection, CompanyIntelTest, withCatalogue } from './CompanyIntelSection'
 
@@ -169,5 +169,131 @@ describe('Coach tab, Company intel', () => {
     expect(m.text()).not.toContain(LIVE_COACH_COPY.intel.testing)
     expect(LIVE_COACH_COPY.intel.testTimeout).toBe('Took too long. Try again.')
     expect(intelTest).toHaveBeenCalledWith('Microsoft')
+  })
+})
+
+const LATE_BULLET = 'Late bullet'
+
+function lateReply(): IntelTestReply {
+  return {
+    kind: 'ready',
+    brief: {
+      company: 'Example Co',
+      generatedAtMs: 1,
+      bullets: [
+        {
+          text: LATE_BULLET,
+          tip: 'Say hello',
+          sourceId: 'example',
+          sourceName: 'Example',
+          date: '2026-11-01',
+          url: 'https://example.com/late'
+        }
+      ]
+    }
+  }
+}
+
+async function startCompanyLookup(company = 'Example Co'): Promise<{
+  m: ReturnType<typeof mountComponent>
+  pending: ReturnType<typeof deferred<IntelTestReply>>
+}> {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const pending = deferred<IntelTestReply>()
+  vi.stubGlobal('window', {
+    toto: { liveCoach: { intelTest: () => pending.promise } }
+  })
+  const m = mountComponent(CompanyIntelTest as never, {} as never)
+  m.one((e) => e.type === 'input', 'company').props.onChange({ target: { value: company } })
+  await m.settle()
+  m.one((e) => e.type === 'button', 'show the brief').props.onClick()
+  await m.settle()
+  return { m, pending }
+}
+
+describe('Company intel test timing', () => {
+  it('keeps the timeout line when the lookup answers after the page gave up', async () => {
+    const { m, pending } = await startCompanyLookup()
+    await vi.advanceTimersByTimeAsync(20_000)
+    await m.settle()
+    expect(m.text()).toContain(LIVE_COACH_COPY.intel.testTimeout)
+    pending.resolve(lateReply())
+    await m.settle()
+    expect(m.text()).toContain(LIVE_COACH_COPY.intel.testTimeout)
+    expect(m.text()).not.toContain(LATE_BULLET)
+    expect(m.text()).not.toContain(LIVE_COACH_COPY.intel.testing)
+  })
+
+  it('clears the pending timer when the page closes and ignores a late reply', async () => {
+    const { m, pending } = await startCompanyLookup()
+    const clear = vi.spyOn(globalThis, 'clearTimeout')
+    try {
+      m.unmount()
+      expect(clear).toHaveBeenCalled()
+      expect(vi.getTimerCount()).toBe(0)
+      pending.resolve(lateReply())
+      await vi.advanceTimersByTimeAsync(20_000)
+      await m.settle()
+    } finally {
+      clear.mockRestore()
+    }
+  })
+
+  it('announces the busy line and the timeout line', async () => {
+    const { m } = await startCompanyLookup()
+    const busy = m.all().find((e) => e.type === 'p' && textOf(e).includes(LIVE_COACH_COPY.intel.testing))
+    expect(busy?.props['aria-live']).toBe('polite')
+    expect(busy?.props.role).toBe('status')
+    await vi.advanceTimersByTimeAsync(20_000)
+    await m.settle()
+    const slow = m.all().find((e) => e.type === 'p' && textOf(e).includes(LIVE_COACH_COPY.intel.testTimeout))
+    expect(slow?.props['aria-live']).toBe('polite')
+    expect(slow?.props.role).toBe('status')
+    const stillBusy = m.all().some((e) => e.type === 'p' && textOf(e).includes(LIVE_COACH_COPY.intel.testing))
+    expect(stillBusy).toBe(false)
+  })
+
+  it('clears the timeout line when the company name is edited', async () => {
+    const { m, pending } = await startCompanyLookup()
+    await vi.advanceTimersByTimeAsync(20_000)
+    await m.settle()
+    expect(m.text()).toContain(LIVE_COACH_COPY.intel.testTimeout)
+    const input = m.one((e) => e.type === 'input', 'company')
+    input.props.onChange({ target: { value: '' } })
+    await m.settle()
+    expect(m.one((e) => e.type === 'input', 'company').props.value).toBe('')
+    expect(m.text()).not.toContain(LIVE_COACH_COPY.intel.testTimeout)
+    await vi.advanceTimersByTimeAsync(20_000)
+    await m.settle()
+    pending.resolve(lateReply())
+    await m.settle()
+    expect(m.text()).not.toContain(LIVE_COACH_COPY.intel.testTimeout)
+    expect(m.text()).not.toContain(LATE_BULLET)
+  })
+
+  it('clears a shown brief when the company name changes', async () => {
+    const { m, pending } = await startCompanyLookup()
+    pending.resolve(lateReply())
+    await m.settle()
+    expect(m.text()).toContain(LATE_BULLET)
+    m.one((e) => e.type === 'input', 'company').props.onChange({ target: { value: 'Other Co' } })
+    await m.settle()
+    expect(m.text()).not.toContain(LATE_BULLET)
+    expect(m.one((e) => e.type === 'input', 'company').props.value).toBe('Other Co')
+  })
+
+  it('drops a lookup that is still waiting when the company name is edited', async () => {
+    const { m, pending } = await startCompanyLookup()
+    expect(m.text()).toContain(LIVE_COACH_COPY.intel.testing)
+    m.one((e) => e.type === 'input', 'company').props.onChange({ target: { value: 'Other Co' } })
+    await m.settle()
+    expect(m.text()).not.toContain(LIVE_COACH_COPY.intel.testing)
+    await vi.advanceTimersByTimeAsync(20_000)
+    await m.settle()
+    pending.resolve(lateReply())
+    await m.settle()
+    expect(m.text()).not.toContain(LIVE_COACH_COPY.intel.testTimeout)
+    expect(m.text()).not.toContain(LATE_BULLET)
+    expect(m.text()).not.toContain(LIVE_COACH_COPY.intel.testing)
   })
 })

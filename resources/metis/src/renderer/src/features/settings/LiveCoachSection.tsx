@@ -28,7 +28,10 @@ export function LiveCoachSection({
 }): JSX.Element {
   const copy = LIVE_COACH_COPY.settings
   const gate = LIVE_COACH_COPY.consent
-  const intensityLocked = orgCoachingOff || !settings.liveCoach || asking || settings.managedKeys.includes('liveCoachIntensity')
+  const intensityLocked =
+    orgCoachingOff || !settings.liveCoach || asking || settings.managedKeys.includes('liveCoachIntensity')
+  const showConsent =
+    asking && !settings.liveCoach && !orgCoachingOff && !settings.managedKeys.includes('liveCoach')
   return (
     <Section title={copy.title} desc={settings.liveCoach ? copy.descriptionOn : copy.description} icon={Radio}>
       {orgCoachingOff && (
@@ -38,13 +41,19 @@ export function LiveCoachSection({
         label={copy.toggle}
         on={settings.liveCoach}
         onChange={(on) => {
-          // Stays off while the consent question is open: it turns on only when Accept saves it.
-          if (on && onAsk) onAsk()
-          else patch({ liveCoach: on })
+          // A second click while the question is open stays there. Off cancels it. Accept is what turns it on.
+          if (on) {
+            if (asking) return
+            if (onAsk) onAsk()
+            else patch({ liveCoach: true })
+            return
+          }
+          onAnswer?.(false)
+          if (settings.liveCoach) patch({ liveCoach: false })
         }}
         disabled={orgCoachingOff || settings.managedKeys.includes('liveCoach')}
       />
-      {asking && !settings.liveCoach && (
+      {showConsent && (
         <div role="group" aria-label={copy.title} data-coach-consent className="flex flex-col gap-2 px-1 py-2">
           <p className="m-0 text-[13px] text-[color:var(--cl-foreground)]">{gate.settingsText}</p>
           <div className="flex gap-2">

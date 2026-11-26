@@ -30,6 +30,16 @@ export function CompanyIntelTest(): JSX.Element {
     attempt.current += 1
     if (timer.current) clearTimeout(timer.current)
   }, [])
+  // Editing the name abandons the lookup in flight, including a timeout already on screen.
+  const onName = (value: string): void => {
+    setName(value)
+    setSlow(false)
+    setBusy(false)
+    setReply(null)
+    attempt.current += 1
+    if (timer.current) clearTimeout(timer.current)
+    timer.current = null
+  }
   const run = (): void => {
     const company = name.trim()
     if (!company || busy) return
@@ -69,7 +79,7 @@ export function CompanyIntelTest(): JSX.Element {
           value={name}
           maxLength={80}
           placeholder={copy.testPlaceholder}
-          onChange={(e) => setName(e.target.value)}
+          onChange={(e) => onName(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && run()}
           className="no-drag cl-focus min-w-0 flex-1 rounded-md border border-[color:var(--cl-border)] bg-transparent px-2 py-1 text-[13px] text-[color:var(--cl-foreground)]"
         />
@@ -82,8 +92,16 @@ export function CompanyIntelTest(): JSX.Element {
           {copy.testButton}
         </button>
       </div>
-      {busy && <p className="text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.testing}</p>}
-      {slow && <p className="text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.testTimeout}</p>}
+      {busy && (
+        <p role="status" aria-live="polite" className="text-[12px] text-[color:var(--cl-muted-foreground)]">
+          {copy.testing}
+        </p>
+      )}
+      {slow && (
+        <p role="status" aria-live="polite" className="text-[12px] text-[color:var(--cl-muted-foreground)]">
+          {copy.testTimeout}
+        </p>
+      )}
       {reply?.kind === 'off' && <p className="text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.testOff}</p>}
       {reply?.kind === 'unclear' && <p className="text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.testUnclear}</p>}
       {reply?.kind === 'empty' && (
