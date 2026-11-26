@@ -228,6 +228,45 @@ describe('spoken replies respond before the slow round trip', () => {
     expect(next.html).not.toContain('data-pending="true"')
   })
 
+  it('keeps a newer Read answers aloud position when an older patch fails', async () => {
+    let rejectFirst: (error: Error) => void = () => undefined
+    const first = new Promise<unknown>((_resolve, reject) => {
+      rejectFirst = reject
+    })
+    first.catch(() => undefined)
+    const patch = vi
+      .fn()
+      .mockImplementationOnce(() => first)
+      .mockImplementationOnce(() => new Promise(() => undefined))
+    const { view } = mount(patch)
+    const opened = view()
+
+    readAloud(opened.all).props.onClick({ stopPropagation() {} })
+    const mid = view()
+    readAloud(mid.all).props.onClick({ stopPropagation() {} })
+    rejectFirst(new Error('offline'))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const next = view()
+
+    expect(patch).toHaveBeenCalledTimes(2)
+    expect(next.html).not.toContain('Could not update Read answers aloud. Try again.')
+    expect(readAloud(next.all).props['aria-checked']).toBe(false)
+  })
+
+  it('puts a failed preview in a status message', async () => {
+    spokenBridge.preview.mockResolvedValue({ ok: false })
+    const { view } = mount(() => undefined)
+    const opened = view()
+    buttonLabelled(opened.all, 'Preview voice').props.onClick()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const next = view()
+    const status = next.all.find(
+      (el) => el.props.role === 'status' && textOf(el).includes('play the preview')
+    )
+
+    expect(status).toBeTruthy()
+  })
+
   it('shows Stopping... before stop resolves and ignores a second click', async () => {
     spokenBridge.getState.mockResolvedValue({
       revision: 1,

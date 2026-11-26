@@ -11,4 +11,11 @@ describe('Voice actions copy', () => {
   it('the off state does not mention testing', () => {
     expect(VOICE_ACTIONS_COPY.preview).toBe('Off until you turn it on.')
   })
+
+  it('does not keep the toggle restatement or the start hint', () => {
+    expect(VOICE_ACTIONS_COPY).not.toHaveProperty('toggleDesc')
+    expect(VOICE_ACTIONS_COPY).not.toHaveProperty('conversationStartHint')
+    expect(Object.values(VOICE_ACTIONS_COPY).join(' ')).not.toMatch(/Starts or stops listening/)
+    expect(Object.values(VOICE_ACTIONS_COPY).join(' ')).not.toMatch(/Starting here opens/)
+  })
 })
