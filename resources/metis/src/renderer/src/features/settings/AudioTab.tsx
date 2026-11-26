@@ -55,10 +55,14 @@ function SonioxKeySeat({
     setBusy(true)
     setMsg(null)
     try {
-      await window.toto.cloudSttSetSonioxKey(trimmed)
-      setKey('')
-      setMsg('Soniox key saved on this device.')
-      onSaved()
+      const res = await window.toto.cloudSttSetSonioxKey(trimmed)
+      if (res?.hasKeys?.soniox === true) {
+        setKey('')
+        setMsg('Soniox key saved on this device.')
+        onSaved()
+      } else {
+        setMsg('Could not save Soniox key. Sign in first and try again.')
+      }
     } catch (e) {
       setMsg(e instanceof Error ? e.message : 'Could not save Soniox key.')
     } finally {
@@ -69,9 +73,13 @@ function SonioxKeySeat({
     setBusy(true)
     setMsg(null)
     try {
-      await window.toto.cloudSttClearSonioxKey()
-      setMsg('Soniox key removed.')
-      onSaved()
+      const res = await window.toto.cloudSttClearSonioxKey()
+      if (res?.hasKeys?.soniox === false) {
+        setMsg('Soniox key removed.')
+        onSaved()
+      } else {
+        setMsg('Could not remove Soniox key. Sign in first and try again.')
+      }
     } catch (e) {
       setMsg(e instanceof Error ? e.message : 'Could not remove Soniox key.')
     } finally {
@@ -117,7 +125,11 @@ function SonioxKeySeat({
           </button>
         )}
       </div>
-      {msg && <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">{msg}</p>}
+      {msg ? (
+        <p role="status" aria-live="polite" className="text-[11px] text-[color:var(--cl-muted-foreground)]">
+          {msg}
+        </p>
+      ) : null}
     </div>
   )
 }
@@ -151,6 +163,9 @@ function getAudioChoices(): {
   ]
 }
 
+const AUDIO_SOURCE_LOCK_REASON =
+  "Your organization chooses whose audio is transcribed. You can't change it here."
+
 function AudioChoices({
   settings,
   patch
@@ -158,17 +173,27 @@ function AudioChoices({
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => void
 }): JSX.Element {
+  const locked = settings.managedKeys.includes('audioSource')
   return (
-    <div className="grid min-w-0 grid-cols-3 gap-2">
+    <div className="flex min-w-0 flex-col gap-1.5">
+      {locked ? (
+        <p
+          id="audio-source-lock-reason"
+          className="m-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]"
+        >
+          {AUDIO_SOURCE_LOCK_REASON}
+        </p>
+      ) : null}
+      <div className="grid min-w-0 grid-cols-3 gap-2">
       {getAudioChoices().map((c) => {
         const active = c.id === settings.audioSource
-        const locked = settings.managedKeys.includes('audioSource')
         return (
           <button
             key={c.id}
             type="button"
             aria-pressed={active}
-            disabled={locked}
+            disabled={settings.managedKeys.includes('audioSource')}
+            aria-describedby={locked ? 'audio-source-lock-reason' : undefined}
             onClick={() => patch({ audioSource: c.id })}
             className={[
               'no-drag cl-focus flex min-w-0 w-full flex-col items-center gap-1 rounded-[var(--cl-radius)] border px-2 py-3 text-center transition-colors',
@@ -188,6 +213,7 @@ function AudioChoices({
           </button>
         )
       })}
+      </div>
     </div>
   )
 }
@@ -205,20 +231,27 @@ function MicPicker({
   const unlockAbortRef = useRef<AbortController | null>(null)
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
   const [needsPerm, setNeedsPerm] = useState(false)
+  const [unlockState, setUnlockState] = useState<'idle' | 'pending' | 'denied'>('idle')
+  const unlockStateRef = useRef<'idle' | 'pending' | 'denied'>('idle')
+  const unlockAttempt = useRef(0)
+  const micLive = useRef(true)
   // Bumped whenever unlockLabels() lands a fresh permission grant — passed to MicLevelMeter so it
   // re-acquires the stream instead of staying stuck on "No signal" (deviceId alone doesn't change here).
   const [permNonce, setPermNonce] = useState(0)
 
   const latestRefresh = useRef(createLatestTicket())
-  const refresh = useCallback(async (): Promise<void> => {
+  const refresh = useCallback(async (): Promise<boolean> => {
     const isLatest = latestRefresh.current.next()
     try {
       const mics = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput')
-      if (!isLatest()) return // a newer device change started its own lookup; this result is out of date
-      setNeedsPerm(mics.length > 0 && mics.every((d) => !d.label)) // labels blank until permission granted
+      if (!isLatest()) return true // a newer device change started its own lookup; this result is out of date
+      const unlabeled = mics.length > 0 && mics.every((d) => !d.label) // labels blank until permission granted
+      setNeedsPerm(unlabeled)
       setDevices(mics)
+      return unlabeled
     } catch {
       if (isLatest()) setDevices([])
+      return true
     }
   }, [])
 
@@ -228,12 +261,28 @@ function MicPicker({
     return () => navigator.mediaDevices.removeEventListener('devicechange', refresh)
   }, [refresh])
 
-  useEffect(() => () => unlockAbortRef.current?.abort(), [])
+  useEffect(() => {
+    micLive.current = true
+    return () => {
+      micLive.current = false
+      unlockAbortRef.current?.abort()
+    }
+  }, [])
 
   const unlockLabels = useCallback(async (): Promise<void> => {
+    if (unlockStateRef.current === 'pending') return
+    const attempt = unlockAttempt.current + 1
+    unlockAttempt.current = attempt
+    unlockStateRef.current = 'pending'
+    setUnlockState('pending')
     const controller = new AbortController()
     unlockAbortRef.current?.abort()
     unlockAbortRef.current = controller
+    const finish = (next: 'idle' | 'denied'): void => {
+      if (!micLive.current || unlockAttempt.current !== attempt) return
+      unlockStateRef.current = next
+      setUnlockState(next)
+    }
     try {
       const { stream: s, admission } = await acquireInteractiveMic(
         { audio: true },
@@ -243,10 +292,14 @@ function MicPicker({
       )
       s.getTracks().forEach((t) => t.stop()) // just needed the grant so labels populate
       await admission.release()
-      await refresh()
-      setPermNonce((n) => n + 1)
+      const unlabeled = await refresh()
+      if (unlabeled) finish('denied')
+      else {
+        finish('idle')
+        if (micLive.current && unlockAttempt.current === attempt) setPermNonce((n) => n + 1)
+      }
     } catch {
-      /* denied — leave the generic names in place */
+      finish('denied')
     } finally {
       if (unlockAbortRef.current === controller) unlockAbortRef.current = null
     }
@@ -278,13 +331,25 @@ function MicPicker({
         />
       </div>
       {needsPerm ? (
-        <button
-          type="button"
-          onClick={() => void unlockLabels()}
-          className="no-drag w-fit text-[11px] text-[color:var(--cl-primary)] hover:underline"
-        >
-          Show device names
-        </button>
+        <>
+          <button
+            type="button"
+            onClick={() => void unlockLabels()}
+            className="no-drag w-fit text-[11px] text-[color:var(--cl-primary)] hover:underline"
+          >
+            Show device names
+          </button>
+          {unlockState === 'pending' ? (
+            <p role="status" aria-live="polite" className="m-0 text-[11px] text-[color:var(--cl-muted-foreground)]">
+              Checking microphone access...
+            </p>
+          ) : null}
+          {unlockState === 'denied' ? (
+            <p role="status" aria-live="polite" className="m-0 text-[11px] text-[color:var(--cl-muted-foreground)]">
+              Microphone access is needed to list device names. Allow it in Privacy settings.
+            </p>
+          ) : null}
+        </>
       ) : (
         <span className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
           Choose a specific mic, or keep the system default. If a chosen device disconnects, Métis falls back to the
