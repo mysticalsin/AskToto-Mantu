@@ -730,3 +730,61 @@ describe('dismissed suggestions never reach the dashboard (FRI-02)', () => {
     expect(d.field_state).toMatchObject({ win_likelihood_band: 'extracted' })
   })
 })
+
+describe('brainToDashboard — per-meeting transcript and note signal', () => {
+  type Signal = { wordCount?: number; note?: string; hasTranscript?: boolean }
+
+  it('copies a feedback note onto that meeting and does not invent a word count', () => {
+    const m2 = dashboard.meetings_feed.find((m) => m.file === 'm2.md') as Signal
+    expect(m2.note).toContain('multi-year')
+    expect(m2.wordCount).toBeUndefined()
+  })
+
+  it('marks a quoted meeting as a transcript without guessing its length', () => {
+    const m1 = dashboard.meetings_feed.find((m) => m.file === 'm1.md') as Signal
+    expect(m1.hasTranscript).toBe(true)
+    expect(m1.wordCount).toBeUndefined()
+    expect(m1.note ?? '').toBe('')
+  })
+
+  it('copies an existing call-metric word count and ignores a content-free meeting', () => {
+    const [first] = FIXTURE.meetings ?? []
+    const data = brainToDashboard({
+      ...FIXTURE,
+      accounts: [],
+      people: [],
+      deals: [],
+      graph: {
+        nodes: [
+          { id: 'meeting:m1-md', type: 'meeting', label: 'Acme Kickoff Call' },
+          { id: 'meeting:empty-md', type: 'meeting', label: 'Empty transcript' }
+        ],
+        edges: []
+      },
+      index: {
+        warnings: [],
+        ingested: {
+          'm1.md': { at: 1, ok: true },
+          'empty.md': { at: 2, ok: true }
+        }
+      },
+      meetings: [
+        { ...first, call_metrics: { words_you: 200, words_others: 160 } },
+        {
+          source_file: 'empty.md',
+          date: '2026-01-02',
+          title24: 'Empty transcript',
+          sentiment: 'mixed',
+          topics: [],
+          account: null
+        }
+      ]
+    } as BrainRead)
+    const counted = data.meetings_feed.find((m) => m.file === 'm1.md') as Signal
+    const empty = data.meetings_feed.find((m) => m.file === 'empty.md') as Signal
+    expect(counted.wordCount).toBe(360)
+    expect(empty.wordCount).toBeUndefined()
+    expect(empty.note).toBeUndefined()
+    expect(empty.hasTranscript).toBeUndefined()
+  })
+})
