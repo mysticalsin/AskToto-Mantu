@@ -10,7 +10,7 @@ import {
 import type { OwnerSessionRef } from '@shared/contracts/owner-session'
 import type { InputSessionAuthority } from '../input-session-authority'
 import type { OwnerSessionAuthority } from '../lifecycle/owner-session-authority'
-import type { AuthorizeSender } from './sender-auth'
+import { gateOverlaySender, type AuthorizeSender } from './sender-auth'
 import { createInputSessionHandlers } from '../input-session-ipc'
 
 type ParseResult<T> = { success: true; data: T } | { success: false }
@@ -96,11 +96,11 @@ export function registerInputCaptureIpc<Frame, Samples>(deps: InputCaptureIpcDep
     if (activeOwnerRef?.leaseId === lease.sessionId) activeOwnerRef = null
   }
   const gate = (event: IpcMainInvokeEvent): void => {
-    if (deps.authorizeSender) {
-      deps.authorizeSender(event, { surface: 'inputSession', requireOwner: false, allowedFrames: 'main-window-top' })
-    } else {
-      deps.assertMainWindow(event)
-    }
+    gateOverlaySender(event, {
+      authorizeSender: deps.authorizeSender,
+      assertMainWindow: deps.assertMainWindow,
+      surface: 'inputSession'
+    })
   }
   const inputSessionHandlers = createInputSessionHandlers<IpcMainInvokeEvent>({
     authority: deps.inputSessionAuthority,
