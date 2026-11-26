@@ -9,6 +9,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import express from "express";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { assertOfficialToolAllowed, enforceBranchToolArgs, filterOfficialTools, orgScopedToolNames, POLICY_MODES } from "./policy.mjs";
+import { assertToolAllowedInOrganization, organizationConfig, resolveTargetOrganization, withOrganizationParameter } from "./org-scope.mjs";
 import { callCustomTool, isCustomTool, listCustomTools } from "./custom-tools.mjs";
 import { environmentApplicationEngineUrl } from "./deployment-environments.mjs";
 import { assertPackageOwner, cleanupExpiredPackages, completeUploadPackage, getDownloadPackage, packageStoreConfigFromEnv } from "./package-store.mjs";
@@ -33,6 +34,8 @@ const ADO_PROJECT = process.env.ADO_MCP_PROJECT || process.env.AZURE_DEVOPS_PROJ
 const ADO_PROJECT_ID = process.env.ADO_MCP_PROJECT_ID || process.env.AZURE_DEVOPS_PROJECT_ID || "";
 const ADO_TEAM = process.env.ADO_MCP_TEAM || process.env.AZURE_DEVOPS_TEAM || "";
 const ADO_ALLOWED_ORG = normalizeOrg(process.env.ADO_ALLOWED_ORG || ADO_ORG);
+// Extra organizations (comma-separated) callers can target with an `organization` argument; see org-scope.mjs.
+const ORG_CONFIG = organizationConfig({ defaultOrg: ADO_ORG, allowedOrg: ADO_ALLOWED_ORG, additionalOrgs: process.env.ADO_ADDITIONAL_ORGS || "" });
 const ENFORCE_ADO_SCOPE = (process.env.ENFORCE_ADO_SCOPE || "true").toLowerCase() !== "false";
 const MCP_POLICY_MODE = (process.env.MCP_POLICY_MODE || "safe").toLowerCase();
 const PACKAGE_CONFIG = packageStoreConfigFromEnv();
@@ -154,12 +157,13 @@ function collectNamedValues(input, names, values = []) {
   return values;
 }
 
-function assertAdoScope(toolName, args) {
+function assertAdoScope(toolName, args, target = null) {
   if (!ENFORCE_ADO_SCOPE) return;
 
+  // Organization names inside arguments must match the call's target organization.
   const orgValues = collectNamedValues(args, new Set(["org", "organization", "organizationname", "orgname", "account"]));
   for (const value of orgValues) {
-    if (normalizeOrg(value) !== ADO_ALLOWED_ORG) {
+    if (normalizeOrg(value) !== (target && !target.isDefault ? normalizeOrg(target.organization) : ADO_ALLOWED_ORG)) {
       throw new Error(`blocked_by_ado_scope: organization '${value}' is not allowed`);
     }
   }
@@ -185,8 +189,8 @@ function assertAdoScope(toolName, args) {
   }
 }
 
-function adoArgs() {
-  const args = [ADO_ORG, "--authentication", "envvar"];
+function adoArgs(organization = ADO_ORG) {
+  const args = [organization, "--authentication", "envvar"];
   for (const domain of TOOL_DOMAINS) args.push("-d", domain);
   return args;
 }
@@ -244,15 +248,17 @@ async function acquireAdoTokenOnBehalfOf(userAssertion) {
   return data.access_token;
 }
 
-async function withAdoClient(adoToken, fn) {
+async function withAdoClient(adoToken, fn, organization = ADO_ORG) {
+  // Default project/team hints belong to the default organization only.
+  const isDefault = organization === ADO_ORG;
   const transport = new StdioClientTransport({
     command: "mcp-server-azuredevops",
-    args: adoArgs(),
+    args: adoArgs(organization),
     env: {
       ...process.env,
-      ado_mcp_project: ADO_PROJECT,
-      ado_mcp_project_id: ADO_PROJECT_ID,
-      ado_mcp_team: ADO_TEAM,
+      ado_mcp_project: isDefault ? ADO_PROJECT : "",
+      ado_mcp_project_id: isDefault ? ADO_PROJECT_ID : "",
+      ado_mcp_team: isDefault ? ADO_TEAM : "",
       ADO_MCP_AUTH_TOKEN: adoToken,
     },
   });
@@ -281,7 +287,12 @@ function vibeAppsUrl(environment) {
 }
 
 function buildServerInstructions() {
-  const org = ADO_ALLOWED_ORG || ADO_ORG;
+  const org = ORG_CONFIG.any
+    ? "any organization the signed-in user can access"
+    : ORG_CONFIG.multi ? [...ORG_CONFIG.organizations.values()].join("', '") : (ADO_ALLOWED_ORG || ADO_ORG);
+  const orgNote = ORG_CONFIG.multi
+    ? `Organizations: ${ORG_CONFIG.any ? org : `'${org}'`}. Default '${ORG_CONFIG.defaultOrganization}'; pass the optional \`organization\` argument to target another one. Only organization-wide tools (those advertising \`organization\`) work outside the default organization; project-scoped tools and VibeApps deployment stay in '${ORG_CONFIG.defaultOrganization}'.`
+    : "";
   const project = ADO_PROJECT || "(configured project)";
   if (MCP_POLICY_MODE === "mantu-vibecoder") {
     return [
@@ -292,16 +303,17 @@ function buildServerInstructions() {
       "Read vibeapps_app_authoring_guide and run vibeapps_app_preflight before vibeapps_app_deploy. Repository package writes use safe feature branches and pull requests.",
       `vibeapps_app_deploy has two environments; always ask the developer which one. dev: own resource group, registers <slug>-dev on ${vibeAppsUrl("dev")}, MCP merges into the dev branch with no human approval. prod: own resource group, registers <slug> on ${vibeAppsUrl("prod")}, deploys only from main after human merge and ManualValidation approval.`,
       "Official pipeline create/run/update tools are not exposed; VibeApps deployment uses the custom deployment workflow. Tool availability and scope are enforced server-side.",
+      ...(orgNote ? [orgNote] : []),
     ].join("\n");
   }
   if (MCP_POLICY_MODE !== "mantu-dev") {
-    return `Azure DevOps MCP OBO Gateway. Policy mode: ${MCP_POLICY_MODE}. All calls are executed on-behalf-of the authenticated user and are restricted to organization '${org}'. Tool availability and scope are enforced server-side; blocked calls fail.`;
+    return `Azure DevOps MCP OBO Gateway. Policy mode: ${MCP_POLICY_MODE}. All calls are executed on-behalf-of the authenticated user and are restricted to organization '${org}'. Tool availability and scope are enforced server-side; blocked calls fail.${orgNote ? ` ${orgNote}` : ""}`;
   }
   return [
     "# Azure DevOps MCP - access & limitations (policy: mantu-dev)",
     "",
     "All calls run on-behalf-of the authenticated user. Scope is enforced server-side; you cannot bypass these limits and out-of-scope calls fail.",
-    `Organization: only '${org}'. Any tool call referencing another organization is rejected.`,
+    ORG_CONFIG.multi ? orgNote : `Organization: only '${org}'. Any tool call referencing another organization is rejected.`,
     "",
     "## Read access - organization-wide",
     "Every read/list/get tool works across ALL projects in the org (the project argument is optional and any project is allowed):",
@@ -338,10 +350,10 @@ function createMcpServer() {
   );
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: [
+    tools: withOrganizationParameter([
       ...filterOfficialTools(await listUpstreamTools(), MCP_POLICY_MODE),
       ...listCustomTools(MCP_POLICY_MODE),
-    ],
+    ], ORG_SCOPED_TOOLS, ORG_CONFIG),
   }));
 
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
@@ -361,8 +373,12 @@ function createMcpServer() {
     try {
       if (!context?.rawToken) throw new Error("missing_authenticated_context");
 
+      const target = resolveTargetOrganization(args, ORG_CONFIG);
+      args = target.args;
+      assertToolAllowedInOrganization(toolName, target, ORG_SCOPED_TOOLS, ORG_CONFIG);
+      logFields.organization = target.organization;
       args = enforceBranchToolArgs(toolName, args, MCP_POLICY_MODE);
-      assertAdoScope(toolName, args);
+      assertAdoScope(toolName, args, target);
       mcpToolCallLog("info", "scope_ok", { ...logFields, durationMs: Date.now() - startedAt });
 
       const adoToken = await acquireAdoTokenOnBehalfOf(context.rawToken);
@@ -374,9 +390,9 @@ function createMcpServer() {
         result = await callCustomTool(toolName, args, {
           adoToken,
           policyMode: MCP_POLICY_MODE,
-          organization: ADO_ORG,
-          defaultProject: ADO_PROJECT,
-          defaultProjectId: ADO_PROJECT_ID,
+          organization: target.organization,
+          defaultProject: target.isDefault ? ADO_PROJECT : "",
+          defaultProjectId: target.isDefault ? ADO_PROJECT_ID : "",
           user: userFromClaims(context.claims),
           publicBaseUrl: process.env.MCP_PUBLIC_BASE_URL || context.requestBaseUrl || "",
         });
@@ -388,7 +404,7 @@ function createMcpServer() {
             name: toolName,
             arguments: args,
           });
-        });
+        }, target.organization);
       }
 
       mcpToolCallLog("info", "call_end", { ...logFields, durationMs: Date.now() - startedAt });

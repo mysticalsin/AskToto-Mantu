@@ -5,9 +5,9 @@ import { createHash } from 'node:crypto';
 const RULES = Object.freeze({
   ca: [32, false, false], cae: [60, false, false], vnet: [60, false, false],
   st: [24, true, true], acr: [50, true, true], kv: [24, false, true],
-  pg: [63, false, true], redis: [63, false, true], stq: [63, false, false],
+  pg: [63, false, true], mysql: [63, false, true], redis: [63, false, true], stq: [63, false, false],
 });
-const PREFIX = {containerapp:'ca', worker:'ca', staticwebsite:'st', storageaccount:'st', keyvault:'kv', postgres:'pg', redis:'redis', queue:'stq'};
+const PREFIX = {containerapp:'ca', worker:'ca', staticwebsite:'st', storageaccount:'st', keyvault:'kv', postgres:'pg', mysql:'mysql', redis:'redis', queue:'stq'};
 const keyOf = r => `${r.type}:${r.name}`;
 const clean = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 const hash = s => createHash('sha256').update(s).digest('hex').slice(0, 8);
@@ -117,7 +117,7 @@ export function createResourceNaming({ metadata, previous = null, previousBicep 
       }
       if (r.persistence?.type === 'nfs' && !entry.nfsStorageName) entry.nfsStorageName = nameFor('st', slug, `${seed}:${key}:nfs`, used);
     }
-    if (metadata.deploymentManifest.resources.some(r => r.type === 'postgres') && !plan.secretsVaultName) plan.secretsVaultName = nameFor('kv', slug, `${seed}:database-secrets`, used);
+    if (metadata.deploymentManifest.resources.some(r => ['postgres', 'mysql'].includes(r.type)) && !plan.secretsVaultName) plan.secretsVaultName = nameFor('kv', slug, `${seed}:database-secrets`, used);
     if (metadata.deploymentManifest.resources.some(r => r.persistence?.type === 'nfs') && !plan.vnetName) plan.vnetName = nameFor('vnet', slug, `${seed}:network`, used);
     // Removed entries deliberately remain reserved; removing/re-adding a manifest entry must
     // not rename a database or make a newly added resource take over an older one's name.

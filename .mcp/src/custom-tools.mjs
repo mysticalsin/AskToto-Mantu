@@ -14,6 +14,8 @@ import { assertSafeBranch } from "./git-policy.mjs";
 import { azureReposUrl, gitClone, gitSetBotIdentity, runGit, withGitWorkspace } from "./git-tools.mjs";
 import { cleanupExpiredPackages, createDownloadPackage, createUploadSession, getPackageZipPath, markPackageUsed, packageStoreConfigFromEnv } from "./package-store.mjs";
 import { extractSafeZip } from "./zip-extract.mjs";
+import { assertDecommissionEnvironment, buildDecommissionPlan, renderPlanMarkdown } from "./decommission.mjs";
+import { assertApprovalGateReady, decommissionConfigFromEnv, decommissionPipelineFile, decommissionPipelineName, generateDecommissionPipeline } from "./decommission-pipeline.mjs";
 
 const PACKAGE_CONFIG = packageStoreConfigFromEnv();
 
@@ -100,7 +102,7 @@ function normalizePackageRelativePath(value, fallback = ".") {
   return parts.join("/");
 }
 
-const SUPPORTED_DEPLOYMENT_RESOURCE_TYPES = ["staticwebsite", "containerapp", "worker", "postgres", "redis", "storageaccount", "keyvault", "queue"];
+const SUPPORTED_DEPLOYMENT_RESOURCE_TYPES = ["staticwebsite", "containerapp", "worker", "postgres", "mysql", "redis", "storageaccount", "keyvault", "queue"];
 const PACKAGE_RESOURCE_TYPES = new Set(["staticwebsite", "containerapp", "worker"]);
 const CONTAINER_RESOURCE_TYPES = new Set(["containerapp", "worker"]);
 const CONTAINERAPP_MAX_REPLICAS_LIMIT = 5;
@@ -154,7 +156,7 @@ function normalizeDeploymentManifest(args) {
       ...(type === "staticwebsite" ? ["indexPath"] : []),
       ...(CONTAINER_RESOURCE_TYPES.has(type) ? ["port", "persistence"] : []),
       ...(type === "containerapp" ? ["maxReplicas"] : []),
-      ...(type === "postgres" ? ["version", "databaseName", "sku"] : []),
+      ...(["postgres", "mysql"].includes(type) ? ["version", "databaseName", "sku"] : []),
       ...(["redis", "storageaccount"].includes(type) ? ["sku"] : []),
       ...(type === "queue" ? ["queueName"] : []),
     ];
@@ -199,8 +201,16 @@ function normalizeDeploymentManifest(args) {
       normalized.databaseName = normalizeOptionalStringField(resource, "databaseName", "app") || "app";
       if (!/^[a-zA-Z][a-zA-Z0-9_]{0,62}$/.test(normalized.databaseName)) throw new Error("invalid_postgres_databaseName");
     }
-    if (["postgres", "redis", "storageaccount"].includes(type)) {
-      const approvedSku = { postgres: "Standard_B1ms", redis: "Basic", storageaccount: "Standard_LRS" }[type];
+    if (type === "mysql") {
+      // Only versions the pinned GA API (2024-12-30) lists are accepted; the template maps 8.0 to the provider's 8.0.21.
+      const version = normalizeOptionalStringField(resource, "version", "8.0");
+      if (version !== "8.0") throw new Error(`invalid_mysql_version:${resource.version}`);
+      normalized.version = version;
+      normalized.databaseName = normalizeOptionalStringField(resource, "databaseName", "app") || "app";
+      if (!/^[a-zA-Z][a-zA-Z0-9_]{0,62}$/.test(normalized.databaseName)) throw new Error("invalid_mysql_databaseName");
+    }
+    if (["postgres", "mysql", "redis", "storageaccount"].includes(type)) {
+      const approvedSku = { postgres: "Standard_B1ms", mysql: "Standard_B1ms", redis: "Basic", storageaccount: "Standard_LRS" }[type];
       normalized.sku = normalizeOptionalStringField(resource, "sku", approvedSku);
       if (normalized.sku !== approvedSku) throw new Error(`unapproved_resource_sku:${type}:${normalized.sku}`);
     }
@@ -226,9 +236,11 @@ function normalizeDeploymentManifest(args) {
       if (dependency === resource.name) throw new Error(`resource_depends_on_self:${resource.name}`);
     }
   }
-  for (const type of ["storageaccount", "keyvault", "postgres", "redis"]) {
+  for (const type of ["storageaccount", "keyvault", "postgres", "mysql", "redis"]) {
     if (resources.filter(r => r.type === type).length > 1) throw new Error(`resource_type_limit_one:${type}`);
   }
+  // Both engines hand their connection to the container as DATABASE_URL, so an app picks one.
+  if (resources.some(r => r.type === "postgres") && resources.some(r => r.type === "mysql")) throw new Error("database_engine_limit_one:postgres_or_mysql");
   if (resources.filter(r => r.persistence).length > 1) throw new Error("nfs_environment_limit_one");
   const byName = new Map(resources.map(r => [r.name, r]));
   for (const r of resources) {
@@ -262,6 +274,7 @@ const BICEP_RESOURCE_CONTRACT = Object.freeze({
   worker: { providerType: "Microsoft.App/containerApps", apiVersion: "2024-03-01", namePrefix: "ca", maxNameLength: 32, module: "containerApp" },
   staticwebsite: { providerType: "Microsoft.Storage/storageAccounts", apiVersion: "2023-05-01", namePrefix: "st", maxNameLength: 24, module: "staticWebsite" },
   postgres: { providerType: "Microsoft.DBforPostgreSQL/flexibleServers", apiVersion: "2026-10-01", namePrefix: "pg", maxNameLength: 63, module: "postgres" },
+  mysql: { providerType: "Microsoft.DBforMySQL/flexibleServers", apiVersion: "2024-12-30", namePrefix: "mysql", maxNameLength: 63, module: "mysql" },
   redis: { providerType: "Microsoft.Cache/redis", apiVersion: "2023-08-01", namePrefix: "redis", maxNameLength: 63, module: "redis" },
   queue: { providerType: "Microsoft.Storage/storageAccounts/queueServices/queues", apiVersion: "2023-05-01", namePrefix: "stq", maxNameLength: 24, module: "queue" },
 });
@@ -277,7 +290,7 @@ function dashedAzureName(value) {
     .replace(/^-+|-+$/g, "") || "app";
 }
 
-// Storage accounts, Postgres servers, Redis caches and Key Vaults have globally unique names, so
+// Storage accounts, Postgres and MySQL servers, Redis caches and Key Vaults have globally unique names, so
 // the dev and the prod deployment of one app must never compute the same name. The registered
 // slug already carries the -dev suffix, but truncating a long name to the provider limit can cut
 // it off and make both environments collide. Reserve room for the environment token instead, and
@@ -372,6 +385,16 @@ function appDeploymentConfig({ required = true, env = process.env, environment =
     }
     privateNetwork = { environmentId: privateEnvironmentId, privateEndpointSubnetId, postgresPrivateDnsZoneId };
   }
+  // Optional addition to the private layout: the zone MySQL private endpoints register in. Apps
+  // that declare a mysql resource cannot be deployed privately until it is configured.
+  const mysqlPrivateDnsZoneId = String(env[`APP_DEPLOYMENT_MYSQL_PRIVATE_DNS_ZONE_ID${suffix}`] || "").trim();
+  if (mysqlPrivateDnsZoneId) {
+    if (!privateNetwork) throw new Error(`app_deployment_mysql_private_dns_zone_requires_private_network:${environmentId}`);
+    if (!/^\/subscriptions\/[0-9a-f-]{36}\/resourceGroups\/[A-Za-z0-9_.()-]{1,90}\/providers\/Microsoft\.Network\/privateDnsZones\/privatelink\.mysql\.database\.azure\.com$/i.test(mysqlPrivateDnsZoneId)) {
+      throw new Error("invalid_app_deployment_mysql_private_dns_zone_id");
+    }
+    privateNetwork.mysqlPrivateDnsZoneId = mysqlPrivateDnsZoneId;
+  }
   // INFRA-01 (opt-in): refuse the public Postgres layout (AllowAzureServices 0.0.0.0 rule) for this environment.
   const flag = (name) => /^(1|true|yes)$/i.test(String(env[`${name}${suffix}`] || "").trim());
   const requirePrivateNetwork = flag("APP_DEPLOYMENT_REQUIRE_PRIVATE_NETWORK");
@@ -430,7 +453,7 @@ function legacyResourceNames(resource, slug, target) {
   const container = ['containerapp', 'worker'].includes(resource.type);
   const azureName = appBasedAzureResourceName({ slug, type: resource.type,
     resourceName: [...['containerapp', 'worker'], 'staticwebsite'].includes(resource.type) ? resource.name : '',
-    dashed: ['containerapp', 'worker', 'postgres', 'redis'].includes(resource.type) });
+    dashed: ['containerapp', 'worker', 'postgres', 'mysql', 'redis'].includes(resource.type) });
   return { azureName, ...(container ? {
     environmentName: appBasedAzureResourceName({slug, type: resource.type, resourceName: resource.name, dashed: true}).replace(/^ca/, 'cae').slice(0, 32).replace(/-+$/g, ''),
     registryName: appBasedAzureResourceName({slug, type: resource.type, resourceName: resource.name, dashed: false}).replace(/^ca/, 'acr').slice(0, 50),
@@ -454,7 +477,7 @@ function buildBicepDeploymentContract({ slug, manifest, location = "swedencentra
     resources: resources.map((resource) => {
       const contract = BICEP_RESOURCE_CONTRACT[resource.type];
       if (!contract) throw new Error(`unsupported_bicep_resource_type:${resource.type}`);
-      const dashed = ["containerapp", "worker", "postgres", "redis"].includes(resource.type);
+      const dashed = ["containerapp", "worker", "postgres", "mysql", "redis"].includes(resource.type);
       const logicalName = resource.name;
       const pinned = namePlan?.resources?.[`${resource.type}:${logicalName}`];
       if (namePlan && !pinned) throw new Error(`resource_name_not_pinned:${resource.type}:${logicalName}`);
@@ -1260,6 +1283,56 @@ function generateBicepMain({ metadata, existingManagedEnvironments = [] }) {
         lines.push("}", "");
       }
     }
+    if (resource.type === "mysql") {
+      lines.push(`@secure()`);
+      lines.push(`param ${symbol}_adminPassword string`);
+      lines.push(`resource ${symbol} 'Microsoft.DBforMySQL/flexibleServers@2024-12-30' = {`);
+      lines.push(`  name: ${bicepString(resource.azureName)}`);
+      pushDependencies();
+      lines.push("  location: location");
+      lines.push("  sku: { name: 'Standard_B1ms', tier: 'Burstable' }");
+      lines.push("  properties: {");
+      // The manifest carries the major version; the provider names 8.0 as 8.0.21.
+      if ((resource.version || "8.0") !== "8.0") throw new Error(`invalid_mysql_version:${resource.version}`);
+      lines.push("    version: '8.0.21'");
+      lines.push("    administratorLogin: 'appadmin'");
+      lines.push(`    administratorLoginPassword: ${symbol}_adminPassword`);
+      lines.push("    storage: { storageSizeGB: 32, autoGrow: 'Enabled' }");
+      if (privateNetwork) lines.push("    network: { publicNetworkAccess: 'Disabled' }");
+      lines.push("  }");
+      lines.push("}", "");
+      lines.push(`resource ${symbol}_db 'Microsoft.DBforMySQL/flexibleServers/databases@2024-12-30' = {`);
+      lines.push(`  parent: ${symbol}`);
+      lines.push(`  name: ${bicepString(resource.databaseName || "app")}`);
+      lines.push("  properties: { charset: 'utf8mb4', collation: 'utf8mb4_0900_ai_ci' }");
+      lines.push("}", "");
+      if (privateNetwork) {
+        // Only the private network reaches the server: private endpoint plus private DNS record.
+        if (!privateNetwork.mysqlPrivateDnsZoneId) throw new Error("mysql_private_dns_zone_not_configured");
+        lines.push(`resource ${symbol}_pe 'Microsoft.Network/privateEndpoints@2023-11-01' = {`);
+        lines.push(`  name: ${bicepString(`pe-${resource.azureName}`.slice(0, 80))}`);
+        lines.push("  location: location");
+        lines.push("  properties: {");
+        lines.push(`    subnet: { id: ${bicepString(privateNetwork.privateEndpointSubnetId)} }`);
+        lines.push(`    privateLinkServiceConnections: [ { name: 'mysql', properties: { privateLinkServiceId: ${symbol}.id, groupIds: [ 'mysqlServer' ] } } ]`);
+        lines.push("  }");
+        lines.push("}", "");
+        lines.push(`resource ${symbol}_pe_dns 'Microsoft.Network/privateEndpoints/privateDnsZoneGroups@2023-11-01' = {`);
+        lines.push(`  parent: ${symbol}_pe`);
+        lines.push("  name: 'default'");
+        lines.push(`  properties: { privateDnsZoneConfigs: [ { name: 'mysql', properties: { privateDnsZoneId: ${bicepString(privateNetwork.mysqlPrivateDnsZoneId)} } } ] }`);
+        lines.push("}", "");
+      } else {
+        // INFRA-01: environments that opted in never get the public layout.
+        if (metadata.deploymentTarget?.requirePrivateNetwork) throw new Error("mysql_private_network_required");
+        // Container Apps reach the server over its public endpoint; 0.0.0.0 means Azure services only.
+        lines.push(`resource ${symbol}_azure 'Microsoft.DBforMySQL/flexibleServers/firewallRules@2024-12-30' = {`);
+        lines.push(`  parent: ${symbol}`);
+        lines.push("  name: 'AllowAzureServices'");
+        lines.push("  properties: { startIpAddress: '0.0.0.0', endIpAddress: '0.0.0.0' }");
+        lines.push("}", "");
+      }
+    }
     if (resource.type === "containerapp" || resource.type === "worker") {
       const envSymbol = privateNetwork ? "privateEnv" : shared ? "sharedEnv" : `cae_${resource.logicalName}`.replace(/[^A-Za-z0-9_]/g, "_");
       // The shared environment hosts many apps, so its NFS storage entry must be app-specific.
@@ -1548,6 +1621,7 @@ async function writeDeploymentRuntime({ repoPath, metadata, appEngineUrls = appE
   }
   for (const name of ["package.json", "package-lock.json"]) await cp(new URL(`../${name}`, import.meta.url), nodePath.join(runtime, name));
   await cp(new URL("../scripts/app-deployment-runner.mjs", import.meta.url), nodePath.join(runtime, "scripts", "app-deployment-runner.mjs"));
+  await cp(new URL("../scripts/app-decommission-runner.mjs", import.meta.url), nodePath.join(runtime, "scripts", "app-decommission-runner.mjs"));
   // Both environments travel with the commit; the pipeline that runs decides which one applies.
   // Registry names are emitted here so the runner never has to recompute template naming rules,
   // and they are keyed per environment: a commit promoted from dev to main must push to the prod
@@ -1701,11 +1775,11 @@ async function ensureMainBranchReviewPolicy(client, project, repository, env = p
 
 // Dev only. A branch push normally triggers the dev pipeline; this covers republishing an
 // unchanged package, where the branch already exists and no new commit is created.
-async function queueDeploymentRun(client, project, pipelineId, branch) {
+async function queueDeploymentRun(client, project, pipelineId, branch, templateParameters = null) {
   const run = await client.post({
     project,
     path: `_apis/pipelines/${pipelineId}/runs`,
-    body: { resources: { repositories: { self: { refName: `refs/heads/${branch}` } } } },
+    body: { resources: { repositories: { self: { refName: `refs/heads/${branch}` } } }, ...(templateParameters ? { templateParameters } : {}) },
     expected: [200, 201],
   });
   return { id: run.id, url: run._links?.web?.href || run.url, state: run.state };
@@ -1752,7 +1826,7 @@ async function ensureIntegrationBranch(client, project, repository, branch) {
 
 // The only merge the MCP may perform. Completing a pull request into any branch other than an
 // auto-merge branch (today: dev) is rejected before the request is sent.
-async function completePullRequestIntoAutoMergeBranch(client, project, repository, pullRequestId, { mergeStrategy = "squash", deleteSourceBranch = true, waitMs = 45000, mergeReadyWaitMs = 30000 } = {}) {
+async function completePullRequestIntoAutoMergeBranch(client, project, repository, pullRequestId, { mergeStrategy = "squash", deleteSourceBranch = true, waitMs = 45000, mergeReadyWaitMs = 30000, mergeCommitMessage = "" } = {}) {
   const id = Number(pullRequestId);
   if (!Number.isInteger(id) || id < 1) throw new Error("invalid_pull_request_id");
   const path = `_apis/git/repositories/${encodeURIComponent(repository)}/pullrequests/${id}`;
@@ -1791,7 +1865,7 @@ async function completePullRequestIntoAutoMergeBranch(client, project, repositor
     await client.patch({
       project,
       path,
-      body: { status: "completed", lastMergeSourceCommit: { commitId }, completionOptions: { mergeStrategy, deleteSourceBranch, bypassPolicy: false, transitionWorkItems: false } },
+      body: { status: "completed", lastMergeSourceCommit: { commitId }, completionOptions: { mergeStrategy, deleteSourceBranch, bypassPolicy: false, transitionWorkItems: false, ...(mergeCommitMessage ? { mergeCommitMessage } : {}) } },
       expected: [200],
     });
   };
@@ -1835,12 +1909,143 @@ async function createPullRequest(client, project, repository, { sourceBranch, ta
   });
 }
 
+// ---- Decommissioning (dev) ---------------------------------------------------------------
+// The decommission pipeline is generated per app, next to its deploy pipelines. It has no
+// trigger, so unlike the deploy definitions it is created on the integration branch and only ever
+// runs when queued.
+async function createDecommissionPipelineIfMissing(client, project, { name, repository, yamlPath, branch }) {
+  const queue = await resolveDeploymentQueue(client, project);
+  const existing = await getPipelineByName(client, project, name);
+  const desired = {
+    queue, name, path: "\\", type: "build", queueStatus: "enabled", jobAuthorizationScope: "project",
+    repository: { id: repository.id, name: repository.name, type: "TfsGit", defaultBranch: `refs/heads/${branch}`, url: repository.remoteUrl || repository.webUrl },
+    process: { type: 2, yamlFilename: yamlPath },
+    triggers: [],
+  };
+  if (existing) {
+    const definition = await client.get({ project, path: `_apis/build/definitions/${existing.id}` });
+    if (definition.repository?.id?.toLowerCase() !== repository.id.toLowerCase() || definition.process?.yamlFilename !== yamlPath) {
+      throw new Error(`decommission_pipeline_identity_conflict:${name}`);
+    }
+    const pipeline = await client.put({ project, path: `_apis/build/definitions/${existing.id}`,
+      body: { ...definition, ...desired, repository: { ...definition.repository, ...desired.repository } }, expected: [200] });
+    return { pipeline, created: false };
+  }
+  const pipeline = await client.post({ project, path: "_apis/build/definitions", body: desired, expected: [200, 201] });
+  return { pipeline, created: true };
+}
+
+async function getAppMetadataFromBranch(client, project, repository, branch) {
+  const response = await client.request({
+    method: "GET", project,
+    path: `_apis/git/repositories/${encodeURIComponent(repository)}/items`,
+    query: { path: "/.appengine/app.json", includeContent: true, versionDescriptor: JSON.stringify({ versionType: "branch", version: branch }) },
+    expected: [200, 404], returnResponse: true,
+  });
+  if (response.status !== 200) return null;
+  const content = typeof response.data === "string" ? response.data : String(response.data?.content || "");
+  if (!content.trim()) return null;
+  try { return JSON.parse(content); } catch { throw new Error("decommission_app_metadata_invalid"); }
+}
+
+// Starts a decommission; deletes nothing itself. The pipeline it queues previews the plan and waits
+// for the approvers of an Azure DevOps Environment before the Delete stage can run.
+async function decommissionApp({ args, context, client, project }) {
+  for (const field of ["queueRun", "serviceConnection", "resourceGroup", "subscriptionId", "approvalEnvironment", "deleteEnabled"]) {
+    if (args[field] !== undefined) throw new Error(`decommission_argument_not_allowed:${field}`);
+  }
+  const environment = assertDecommissionEnvironment(requiredString(args, "environment"));
+  const slug = normalizeSlug(requiredString(args, "slug"));
+  if (requiredString(args, "confirmSlug") !== slug) throw new Error("decommission_confirmation_mismatch:confirmSlug_must_equal_slug");
+  const flags = { deleteData: optionalBoolean(args, "deleteData"), purgeVaults: optionalBoolean(args, "purgeVaults") };
+
+  const config = decommissionConfigFromEnv();
+  const deployTarget = requiredDeploymentTarget({ environment });
+  if (config.serviceConnection.toLowerCase() === String(deployTarget.serviceConnection || "").toLowerCase()) {
+    throw new Error("decommission_service_connection_must_differ_from_deployment");
+  }
+  const integrationBranch = environmentIntegrationBranch(environment);
+  const target = { subscriptionId: deployTarget.subscriptionId, resourceGroup: deployTarget.resourceGroup };
+
+  const repo = await getRepositoryIfExists(client, project, slug);
+  if (!repo) return textResult({ status: "not_found", reason: "app_repository_missing", slug, message: `There is no repository named ${slug}; nothing to decommission.` });
+  const app = await getAppMetadataFromBranch(client, project, slug, integrationBranch);
+  if (!app) return textResult({ status: "not_found", reason: "app_not_deployed_to_environment", slug, environment, message: `Repository ${slug} has no .appengine/app.json on ${integrationBranch}, so there is no ${environment} deployment to remove.` });
+  if (app.slug !== slug) throw new Error("decommission_repository_slug_mismatch");
+
+  // Everything that can be decided without writing anything is decided first.
+  const plan = buildDecommissionPlan({ app, environment, target, flags, protectedNames: config.protectedNames });
+  const gate = await assertApprovalGateReady(client, project, config);
+  const yamlFile = decommissionPipelineFile(environment);
+  const pipelineName = decommissionPipelineName(slug, environment);
+  const yaml = generateDecommissionPipeline({ slug, environment, ...target, serviceConnection: config.serviceConnection,
+    approvalEnvironment: config.approvalEnvironment, deleteEnabled: config.deleteEnabled, protectedNames: config.protectedNames });
+
+  const branch = deploymentBranchName({ changeType: "feature", changeDescription: `decommission ${slug}` });
+  const { urls: applicationEngineUrls, pipelineClientId } = appEngineConfig();
+  const commitMessage = `Add ${environment} decommission pipeline for ${slug} ***NO_CI***`;
+  const push = await withGitWorkspace(async (workspace) => {
+    const repoPath = await gitClone({ token: context.adoToken, repoUrl: azureReposUrl({ organization: context.organization, project, repository: slug }), workspace });
+    await gitSetBotIdentity({ repoPath, owner: context.user });
+    await runGit({ cwd: repoPath, token: context.adoToken, args: ["fetch", "origin", integrationBranch] });
+    const refs = await runGit({ cwd: repoPath, token: context.adoToken, args: ["ls-remote", "--heads", "origin", `refs/heads/${branch}`] });
+    const branchExists = Boolean(refs.stdout.trim());
+    if (branchExists) {
+      await runGit({ cwd: repoPath, token: context.adoToken, args: ["fetch", "origin", branch] });
+      await runGit({ cwd: repoPath, args: ["checkout", "-B", branch, `origin/${branch}`] });
+    } else {
+      await runGit({ cwd: repoPath, args: ["checkout", "-b", branch, `origin/${integrationBranch}`] });
+    }
+    // Old apps carry an older runtime without the decommission runner; refresh it from this server.
+    await writeDeploymentRuntime({ repoPath, metadata: app, appEngineUrls: applicationEngineUrls, pipelineClientId });
+    await writeFile(nodePath.join(repoPath, yamlFile), yaml, { mode: 0o600 });
+    const changed = (await runGit({ cwd: repoPath, args: ["status", "--porcelain"] })).stdout.trim();
+    if (!changed) return { branch, changed: false };
+    await runGit({ cwd: repoPath, args: ["add", "--all", "--", "."] });
+    await runGit({ cwd: repoPath, args: ["commit", "-m", commitMessage] });
+    await runGit({ cwd: repoPath, token: context.adoToken, args: ["push", "origin", `HEAD:refs/heads/${branch}`] });
+    return { branch, changed: true };
+  });
+
+  let pullRequest = null;
+  if (push.changed) {
+    const created = await createPullRequest(client, project, slug, { sourceBranch: branch, targetBranch: integrationBranch,
+      title: `Add ${environment} decommission pipeline for ${slug}`,
+      description: `Adds ${yamlFile} and refreshes the MCP runtime. This only adds the decommission pipeline; nothing is deleted until its Delete stage is approved in Azure DevOps Environment ${config.approvalEnvironment}.` });
+    const merged = await completePullRequestIntoAutoMergeBranch(client, project, slug, created.pullRequestId, { mergeCommitMessage: commitMessage });
+    pullRequest = { id: created.pullRequestId, status: merged.status, targetBranch: merged.targetBranch };
+    if (merged.status !== "completed") {
+      return textResult({ status: "pending_merge", slug, environment, pullRequest, message: `The pull request into ${integrationBranch} is not merged yet. Merge it, then call this tool again; no run was queued.` });
+    }
+  }
+
+  const { pipeline, created: pipelineCreated } = await createDecommissionPipelineIfMissing(client, project, { name: pipelineName, repository: repo, yamlPath: `/${yamlFile}`, branch: integrationBranch });
+  const active = await client.get({ project, path: "_apis/build/builds", query: { definitions: pipeline.id, statusFilter: "notStarted,inProgress,postponed" } });
+  if (active.value?.length) {
+    return textResult({ status: "already_running", slug, environment, pipeline: { id: pipeline.id, name: pipelineName }, run: { id: active.value[0].id, url: active.value[0]._links?.web?.href }, message: "A decommission run for this app is already waiting or running; no second run was queued." });
+  }
+  const run = await queueDeploymentRun(client, project, pipeline.id, integrationBranch, { confirmSlug: slug, deleteData: String(flags.deleteData), purgeVaults: String(flags.purgeVaults) });
+  return textResult({
+    status: "awaiting_approval", slug, registeredSlug: plan.registeredSlug, environment, repository: slug,
+    pipeline: { id: pipeline.id, name: pipelineName, created: pipelineCreated }, pullRequest, run,
+    deleteSwitch: config.deleteEnabled ? "on" : "off",
+    approval: { environment: config.approvalEnvironment, group: config.approverGroup, environmentId: gate.environmentId },
+    plan: { hash: plan.hash, flags: plan.flags, delete: plan.delete.map((item) => ({ type: item.type, name: item.name, data: item.dataBearing })), kept: plan.kept.map((item) => ({ type: item.type, name: item.name, reason: item.reason })) },
+    preview: renderPlanMarkdown(plan, { deleteEnabled: config.deleteEnabled }),
+    notIncluded: [`The app's entry on VibeApps (${plan.registeredSlug}) is not removed by this pipeline.`, "The Azure DevOps repository and pipelines are left in place."],
+    message: config.deleteEnabled
+      ? `Run queued. Nothing is deleted until the ${config.approverGroup} approve the Delete stage in Azure DevOps.`
+      : `Run queued in dry-run mode: the administrator has not enabled deletes (APP_DECOMMISSION_DELETE_ENABLED), so after approval the pipeline only reports what it would delete.`,
+  });
+}
+
 // Hash of the MCP-owned runtime snapshot. Included in app identity so that fixing the runtime
 // always produces a new version, even when the caller package and manifest are unchanged.
 let deploymentRuntimeHashCache = null;
 async function deploymentRuntimeHash() {
   if (deploymentRuntimeHashCache) return deploymentRuntimeHashCache;
-  const files = [["scripts/app-deployment-runner.mjs", new URL("../scripts/app-deployment-runner.mjs", import.meta.url)]];
+  const files = [["scripts/app-deployment-runner.mjs", new URL("../scripts/app-deployment-runner.mjs", import.meta.url)],
+    ["scripts/app-decommission-runner.mjs", new URL("../scripts/app-decommission-runner.mjs", import.meta.url)]];
   for (const name of ["package.json", "package-lock.json"]) files.push([name, new URL(`../${name}`, import.meta.url)]);
   for (const entry of await readdir(new URL("./", import.meta.url), { withFileTypes: true })) {
     if (entry.isFile() && (entry.name.endsWith(".mjs") || entry.name === "appengine-authoring-guide.md")) {
@@ -2362,15 +2567,15 @@ const CUSTOM_APP_TOOLS = [
               items: {
                 type: "object",
                 properties: {
-                  type: { type: "string", enum: ["staticwebsite", "containerapp", "worker", "postgres", "redis", "storageaccount", "keyvault", "queue"], description: "Resource type selected by the AI. For keyvault, the MCP creates the vault and access wiring only; it never accepts, seeds, creates, or updates secret values." },
+                  type: { type: "string", enum: ["staticwebsite", "containerapp", "worker", "postgres", "mysql", "redis", "storageaccount", "keyvault", "queue"], description: "Resource type selected by the AI. For keyvault, the MCP creates the vault and access wiring only; it never accepts, seeds, creates, or updates secret values." },
                   name: { type: "string", description: "Resource name unique within this app manifest." },
                   path: { type: "string", description: "Relative path in the uploaded package for this resource. Defaults to package root for staticwebsite." },
                   indexPath: { type: "string", description: "Static website entry file relative to path. Defaults to index.html." },
                   port: { type: "number", description: "Container listening port, for containerapp and worker resources. Defaults to 8080." },
                   maxReplicas: { type: "number", minimum: 1, maximum: 5, description: "Prod instance count. For a prod deploy ALWAYS ASK the developer first whether prod runs a single instance (1) or multiple instances, and if multiple the maximum (2-5); if there is no answer it defaults to 1. Prod keeps at least one instance running and scales out at 50 concurrent HTTP requests. Ignored for dev: dev always runs one instance that sleeps when idle. Every app must be multi-instance safe in both environments (authoring guide section 3a)." },
-                  databaseName: { type: "string", description: "PostgreSQL database name. Defaults to app." },
-                  version: { type: "string", description: "PostgreSQL major version. Defaults to 16." },
-                  sku: { type: "string", description: "Fixed approved SKU only: Standard_LRS for storage, Standard_B1ms for Postgres, Basic for Redis." },
+                  databaseName: { type: "string", description: "PostgreSQL or MySQL database name. Defaults to app." },
+                  version: { type: "string", description: "Database version. postgres: major version 13-16, defaults to 16. mysql: 8.0 only, the default." },
+                  sku: { type: "string", description: "Fixed approved SKU only: Standard_LRS for storage, Standard_B1ms for Postgres and MySQL, Basic for Redis." },
                   queueName: { type: "string", description: "Storage queue name. Defaults to resource name." },
                   persistence: {
                     type: "object",
@@ -2399,6 +2604,22 @@ const CUSTOM_APP_TOOLS = [
         packageId: { type: "string", description: "Package ID returned by custom_package_create_upload_session after zip upload." },
       },
       required: ["operation", "environment", "changeDescription", "slug", "name", "ownerEmail", "ownerName", "packageId"],
+    },
+  },
+  {
+    name: "vibeapps_app_decommission",
+    description: "Start the controlled removal of an app's Azure resources from DEV (prod is not supported yet). ALWAYS ASK the developer to confirm the app slug and whether to also delete data (databases, caches, storage accounts) before calling. This tool deletes nothing itself: it adds a decommission pipeline to the app's repo (a pull request into dev, merged automatically), then queues a run that first shows the plan and then waits for the approvers of a dedicated Azure DevOps Environment. Only after they approve, and only if an administrator has switched deletes on, does the pipeline delete the app's own container app, registry, vaults and network. Databases, caches and storage accounts are kept unless deleteData is true; Key Vaults are soft-deleted unless purgeVaults is true. Shared platform resources are never touched. The app's entry on VibeApps and its Azure DevOps repo are not removed. Returns the plan, the run link and whether deletes are switched on.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        slug: { type: "string", description: "Slug of the app to decommission. Also its Azure Repos repository name." },
+        confirmSlug: { type: "string", description: "Type the slug again to confirm. Must equal slug exactly." },
+        environment: { type: "string", enum: ["dev", "prod"], description: "Environment to remove the app from, chosen by the developer. Only dev is supported; prod is rejected." },
+        deleteData: { type: "boolean", description: "Also delete databases, caches and storage accounts (irreversible). Defaults to false: they are kept." },
+        purgeVaults: { type: "boolean", description: "Purge the app's soft-deleted Key Vaults (irreversible, frees their names). Defaults to false." },
+        project: { type: "string", description: "Project name. Defaults to configured AZURE_DEVOPS_PROJECT." },
+      },
+      required: ["slug", "confirmSlug", "environment"],
     },
   },
 ];
@@ -2622,6 +2843,10 @@ async function callCustomToolImpl(name, args, context) {
 
   if (name === "vibeapps_app_authoring_guide") {
     return textResult(appengineAuthoringGuide());
+  }
+
+  if (name === "vibeapps_app_decommission") {
+    return await decommissionApp({ args, context, client, project });
   }
 
   if (name === "vibeapps_app_preflight") {

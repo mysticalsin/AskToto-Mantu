@@ -2,11 +2,11 @@
   "workflowVersion": "dual-env-dev-merged-prod-approved-v1",
   "appIdentityVersion": 2,
   "appId": "app_metis_2c7b1ebe11c5",
-  "operation": "create",
-  "applicationType": "staticwebsite",
+  "operation": "update",
+  "applicationType": "manifest",
   "slug": "metis",
   "name": "Métis",
-  "description": "Métis desktop meeting copilot — VibeApps entry page.",
+  "description": "Métis desktop meeting copilot: landing page and desktop sign-in hand-off.",
   "ownerEmail": "tberbessou@mantu.com",
   "ownerName": "Thomas Berbessou",
   "repository": "metis",
@@ -32,28 +32,42 @@
     "version": 1,
     "resources": [
       {
-        "type": "staticwebsite",
-        "name": "web",
-        "path": "web",
-        "indexPath": "index.html",
-        "repoPath": "resources/web"
+        "type": "keyvault",
+        "name": "vault"
+      },
+      {
+        "type": "containerapp",
+        "name": "app",
+        "path": "app",
+        "port": 8080,
+        "dependsOn": [
+          "vault"
+        ],
+        "repoPath": "resources/app"
       }
     ]
   },
   "resources": [
     {
-      "type": "staticwebsite",
-      "name": "web",
-      "path": "web",
-      "indexPath": "index.html",
-      "repoPath": "resources/web"
+      "type": "keyvault",
+      "name": "vault"
+    },
+    {
+      "type": "containerapp",
+      "name": "app",
+      "path": "app",
+      "port": 8080,
+      "dependsOn": [
+        "vault"
+      ],
+      "repoPath": "resources/app"
     }
   ],
-  "contentHash": "sha256:41305c08184b33d55068e38d82fc68f6622f86684637589a67669bad492f06c4",
-  "manifestHash": "sha256:3a66987e9e8d8a18192e90f97c5a07f619562ff62ff280434249ef0cbd8dee81",
-  "runtimeHash": "sha256:000810c1f9878bf72c7259dc9f575a0784b669579490cbfa27c9e7f6f07838ab",
-  "createdAt": "2026-11-17T10:01:08.222Z",
-  "updatedAt": "2026-11-17T10:01:08.222Z",
+  "contentHash": "sha256:a5ef723d5398e93d260af487432a3bc02f4d05c0d093e50ea810ce8cd6d2f43d",
+  "manifestHash": "sha256:b96a588fef7c81bb730dd2c50e6f2fdae1c4924be547cbea7b9052bbac4544f5",
+  "runtimeHash": "sha256:f787f902297d86ef696d93f5452d3de303e076210f8714206375ea84cd1c3e48",
+  "createdAt": "2026-11-26T13:45:43.066Z",
+  "updatedAt": "2026-11-26T13:45:43.066Z",
   "resourceNaming": {
     "version": 2,
     "environments": {
@@ -65,6 +79,16 @@
           "staticwebsite:web": {
             "type": "staticwebsite",
             "azureName": "stmetisdevb483344c"
+          },
+          "keyvault:vault": {
+            "type": "keyvault",
+            "azureName": "kv-metis-dev-f40cc0c5"
+          },
+          "containerapp:app": {
+            "type": "containerapp",
+            "azureName": "ca-metis-dev",
+            "environmentName": "cae-metis-dev",
+            "registryName": "acrmetisdevfb17db97"
           }
         }
       },
@@ -76,6 +100,16 @@
           "staticwebsite:web": {
             "type": "staticwebsite",
             "azureName": "stmetis39442127"
+          },
+          "keyvault:vault": {
+            "type": "keyvault",
+            "azureName": "kv-metis-5d658120"
+          },
+          "containerapp:app": {
+            "type": "containerapp",
+            "azureName": "ca-metis",
+            "environmentName": "cae-metis",
+            "registryName": "acrmetis774b7fc5"
           }
         }
       }

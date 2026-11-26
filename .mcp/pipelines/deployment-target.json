@@ -19,8 +19,12 @@
     }
   },
   "registries": {
-    "dev": {},
-    "prod": {}
+    "dev": {
+      "app": "acrmetisdevfb17db97"
+    },
+    "prod": {
+      "app": "acrmetis774b7fc5"
+    }
   },
   "security": {
     "mode": "simple"
