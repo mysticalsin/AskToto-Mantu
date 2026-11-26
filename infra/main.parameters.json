@@ -6,7 +6,9 @@
       "value": "swedencentral"
     },
     "containerImages": {
-      "value": {}
+      "value": {
+        "app": ""
+      }
     }
   }
 }

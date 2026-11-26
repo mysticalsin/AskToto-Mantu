@@ -3,7 +3,7 @@ import { readdir, readFile } from "node:fs/promises";
 import nodePath from "node:path";
 
 // Versioned so agents and callers can detect changes to the guidance.
-export const APPENGINE_GUIDE_VERSION = "2026-10-22.keyvault-owner-secret-set";
+export const APPENGINE_GUIDE_VERSION = "2026-11-16.mysql-flexible-server";
 
 // The authoring guide is returned on demand by the vibeapps_app_authoring_guide tool.
 // It encodes the concrete rules learned from real VibeApps App deployments so an
@@ -120,11 +120,11 @@ export async function runAppenginePreflight({ rootDir, slug = "" }) {
   if (sqliteInCode) {
     findings.push(finding("sqlite-unsupported", "error", sqliteInDeps || "",
       "SQLite is used in code; it fails on Azure Files (SMB) with 'database is locked'.",
-      "Use a managed Postgres resource in the deployment manifest instead of SQLite.", "2"));
+      "Use a managed postgres or mysql resource in the deployment manifest instead of SQLite.", "2"));
   } else if (sqliteInDeps) {
     findings.push(finding("sqlite-dependency-leftover", "warning", sqliteInDeps,
       "A SQLite dependency (e.g. better-sqlite3) is declared but not used in code; it can cause native build issues and hints at unsupported storage.",
-      "Remove the unused SQLite dependency; use a managed Postgres resource for persistence.", "2"));
+      "Remove the unused SQLite dependency; use a managed postgres or mysql resource for persistence.", "2"));
   }
 
   // 5. Postgres data on Azure Files (SMB): only flag when a pg/postgres-named volume is itself AzureFile.

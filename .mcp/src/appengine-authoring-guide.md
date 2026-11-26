@@ -18,11 +18,13 @@ Apps are presented under `/run/<slug>/` (`/run/<slug>-dev/` in dev; see section 
 
 ## 2. Databases and persistence
 
-Never use SQLite or a Postgres data directory on Azure Files SMB. Container filesystems and `/tmp` are ephemeral; no implicit database storage is provided. Use the `postgres` resource for a managed database, or explicit `persistence: {"type":"nfs", ...}` for supported application files. A storageaccount dependency does not automatically mount storage or select a database. NFS requests are 100–1000 GiB, one NFS-enabled resource per app; they create approved supporting network/storage resources and require human review. Use the emitted `APP_PERSISTENT_MOUNT` environment variable. Do not rely on local files for durable data.
+Never use SQLite or a Postgres data directory on Azure Files SMB. Container filesystems and `/tmp` are ephemeral; no implicit database storage is provided. Use the `postgres` or `mysql` resource for a managed database (one engine per app), or explicit `persistence: {"type":"nfs", ...}` for supported application files. A storageaccount dependency does not automatically mount storage or select a database. NFS requests are 100–1000 GiB, one NFS-enabled resource per app; they create approved supporting network/storage resources and require human review. Use the emitted `APP_PERSISTENT_MOUNT` environment variable. Do not rely on local files for durable data.
 
 Managed Postgres credentials are handled automatically by the approved deployment job. On the first deployment of an app it creates one per-app Key Vault, generates an administrator password and a separate least-privilege application password, and reuses both on every later deployment. Passwords are never accepted from, returned to or logged by the model, and are not stored in the repository. `APP_DEPLOYMENT_POSTGRES_SECRET_JSON` remains supported only to point at an existing administrator secret; it is no longer required.
 
 The deployment job also creates the `appuser` login, grants it rights on the requested database, and injects the connection into every containerapp/worker that declares `dependsOn` on the postgres resource. Those containers receive `DATABASE_URL` plus `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE` and `PGSSLMODE=require`; `DATABASE_URL` and `PGPASSWORD` are container-app secret references. A container that does not declare the dependency receives nothing. TLS is required, so the application must not disable certificate validation. Schema creation and migrations remain the application's responsibility and must be safe to run repeatedly. No database sidecar manifest is supported.
+
+Managed MySQL (Azure Database for MySQL flexible server) works the same way through the `mysql` resource: the same per-app Key Vault, a generated administrator password and a separate `appuser` login that holds rights on the requested database only and may connect over TLS only. Containers that declare `dependsOn` on the mysql resource receive `DATABASE_URL` (`mysql://appuser:...@<host>:3306/<database>?ssl-mode=REQUIRED`) plus `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_DATABASE` and `MYSQL_SSL_MODE=REQUIRED`; `DATABASE_URL` and `MYSQL_PASSWORD` are container-app secret references. The server refuses unencrypted connections, and MySQL drivers do not agree on a URL option for TLS: if the driver ignores `ssl-mode`, enable TLS in the driver configuration (for example `ssl: { rejectUnauthorized: true }` in mysql2) and keep certificate validation on. An app declares either `postgres` or `mysql`, never both, because both provide `DATABASE_URL`.
 
 ## 3. Container application contract
 
@@ -44,7 +46,7 @@ The MCP writes the scale block into the generated template; nothing else in the 
 **Rules:**
 
 - Don't keep state in memory or on local disk between requests. No in-memory sessions, carts, caches people depend on, or uploaded files on disk.
-- Store data in the provided database (`postgres` resource). Store files in Blob Storage (`storageaccount` resource).
+- Store data in the provided database (`postgres` or `mysql` resource). Store files in Blob Storage (`storageaccount` resource).
 - Keep login and session state in signed cookies or the database, not in server memory.
 - Don't use SQLite or any file-based database.
 - Background or scheduled work must be safe to run more than once at the same time (use a database lock or a unique job key), or run as a separate `worker`.
@@ -52,7 +54,7 @@ The MCP writes the scale block into the generated template; nothing else in the 
 - Handle `SIGTERM`: stop accepting new work and finish open requests within 30 seconds.
 - Serve under the `/run/<slug>/` path VibeApps assigns (read `APP_BASE_PATH`), and don't rely on sticky sessions.
 
-There are no container-local volumes and no database sidecars. If an app needs a database, declare a managed `postgres` resource. The only supported mount is an explicit NFS `persistence` share, which all instances share; it is not a place for a database.
+There are no container-local volumes and no database sidecars. If an app needs a database, declare a managed `postgres` or `mysql` resource. The only supported mount is an explicit NFS `persistence` share, which all instances share; it is not a place for a database.
 
 **Preflight blocks** (errors): in-memory session stores, timers and cron jobs in the web process, writes to local disk outside `/tmp`, and uploads saved to disk. A missing `SIGTERM` handler is a warning.
 
@@ -78,9 +80,9 @@ For Microsoft Graph/SharePoint, prefer a least-privilege identity and narrowly s
 
 ## 6. Allowed resource manifest
 
-The only resource types are `staticwebsite`, `containerapp`, `worker`, `postgres`, `redis`, `storageaccount`, `keyvault`, `queue`. At most 16 resources; one each of storageaccount, keyvault, postgres and redis; one NFS-enabled container resource. At least one staticwebsite or containerapp is required for VibeApps registration. Resource names are lowercase app-local identifiers and must be unique. `dependsOn` must refer to existing resource names, may not contain cycles, and is used for provisioning order. A queue must depend on exactly one storageaccount; queue names must satisfy Azure's 3–63 character lowercase queue-name rules.
+The only resource types are `staticwebsite`, `containerapp`, `worker`, `postgres`, `mysql`, `redis`, `storageaccount`, `keyvault`, `queue`. At most 16 resources; one each of storageaccount, keyvault and redis; one database (postgres or mysql, not both); one NFS-enabled container resource. At least one staticwebsite or containerapp is required for VibeApps registration. Resource names are lowercase app-local identifiers and must be unique. `dependsOn` must refer to existing resource names, may not contain cycles, and is used for provisioning order. A queue must depend on exactly one storageaccount; queue names must satisfy Azure's 3–63 character lowercase queue-name rules.
 
-Unknown fields/resource types and unapproved SKUs are rejected. Approved SKUs are Standard_LRS storage, Standard_B1ms Postgres and Basic Redis. PostgreSQL major versions 13–16 are accepted; the default is 16. Supporting ACR/environment/network/file-share resources are generated by the MCP, not arbitrarily requested by the model. No deletion or automatic destructive migration is performed when a resource is removed from a manifest.
+Unknown fields/resource types and unapproved SKUs are rejected. Approved SKUs are Standard_LRS storage, Standard_B1ms Postgres and MySQL, and Basic Redis. PostgreSQL major versions 13–16 are accepted; the default is 16. MySQL version 8.0 is the only accepted version and the default. Supporting ACR/environment/network/file-share resources are generated by the MCP, not arbitrarily requested by the model. No deletion or automatic destructive migration is performed when a resource is removed from a manifest.
 
 ### Example: static app
 
@@ -111,7 +113,7 @@ ZIP root contains `api/Dockerfile` and the application's source. Infrastructure-
 }
 ```
 
-To add managed Postgres: `{"type":"postgres","name":"db","version":"16","databaseName":"app"}` and make the application depend on `db`. This requires the administrator's existing password-secret reference and application/network wiring described above. To mount application file storage, add `"persistence":{"type":"nfs","mountPath":"/mnt/persistent","sizeGiB":100}` to the container resource. Do not use `dependsOn` as a substitute for runtime connection configuration.
+To add managed Postgres: `{"type":"postgres","name":"db","version":"16","databaseName":"app"}` and make the application depend on `db`. This requires the administrator's existing password-secret reference and application/network wiring described above. To add managed MySQL instead: `{"type":"mysql","name":"db","version":"8.0","databaseName":"app"}` and make the application depend on `db`. To mount application file storage, add `"persistence":{"type":"nfs","mountPath":"/mnt/persistent","sizeGiB":100}` to the container resource. Do not use `dependsOn` as a substitute for runtime connection configuration.
 
 ## 7. Mandatory end-to-end tool workflow
 

@@ -14,6 +14,7 @@
     "@modelcontextprotocol/sdk": "1.29.0",
     "express": "^5.1.0",
     "jose": "^6.1.0",
+    "mysql2": "^3.24.6",
     "pg": "^8.23.0",
     "yauzl": "^3.2.0"
   }

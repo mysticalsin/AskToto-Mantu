@@ -12,6 +12,7 @@ import { runAppenginePreflight } from '../src/appengine-guide.mjs';
 import { DEPLOYMENT_WORKFLOW_VERSION, assertMergedIntegrationCommit, settingsHash } from '../src/deployment-security.mjs';
 import { deploymentEnvironment, normalizeDeploymentEnvironment, registeredAppSlug, appBasePath, environmentIntegrationBranch, normalizeApplicationEngineUrl } from '../src/deployment-environments.mjs';
 import { appSecretsVaultName, secretNames, generatePassword, buildConnectionString, ensureAppDatabaseUser, appDatabaseUserSql, databaseEnvironmentVariables } from '../src/postgres-wiring.mjs';
+import { MYSQL_ADMIN_USER, MYSQL_PORT, mysqlSecretNames, buildMysqlConnectionString, ensureMysqlAppUser, mysqlAppUserSql, mysqlEnvironmentVariables } from '../src/mysql-wiring.mjs';
 
 export const ALLOWED_ARM_TYPES = new Set([
   'Microsoft.Storage/storageAccounts', 'Microsoft.Storage/storageAccounts/blobServices',
@@ -20,9 +21,11 @@ export const ALLOWED_ARM_TYPES = new Set([
   'Microsoft.KeyVault/vaults', 'Microsoft.KeyVault/vaults/accessPolicies',
   'Microsoft.DBforPostgreSQL/flexibleServers', 'Microsoft.DBforPostgreSQL/flexibleServers/databases',
   'Microsoft.DBforPostgreSQL/flexibleServers/firewallRules', 'Microsoft.Cache/redis',
+  'Microsoft.DBforMySQL/flexibleServers', 'Microsoft.DBforMySQL/flexibleServers/databases',
+  'Microsoft.DBforMySQL/flexibleServers/firewallRules',
   'Microsoft.ContainerRegistry/registries', 'Microsoft.App/managedEnvironments',
   'Microsoft.App/managedEnvironments/storages', 'Microsoft.App/containerApps', 'Microsoft.Network/virtualNetworks',
-  // Private layout only: Postgres private endpoint and its DNS registration.
+  // Private layout only: database private endpoint and its DNS registration.
   'Microsoft.Network/privateEndpoints', 'Microsoft.Network/privateEndpoints/privateDnsZoneGroups',
   // APP_DEPLOYMENT_ACR_MANAGED_IDENTITY only: the image pull identity. Its role assignment is not
   // allowed in general; assertArmPolicy accepts exactly AcrPull on a registry (see below).
@@ -257,17 +260,23 @@ async function agentPublicIp() {
 // login is created by a short-lived Container Apps job inside the shared private environment;
 // the job, which holds the passwords as secrets, is deleted again whatever the outcome.
 const DB_INIT_IMAGE = 'mcp-tools/postgres:16-alpine';
+const MYSQL_INIT_IMAGE = 'mcp-tools/mysql:8.4';
+// The mysql client reads the admin password from MYSQL_PWD, so it never appears in the command line.
+const MYSQL_INIT_COMMAND = 'printf "%s" "$INIT_SQL" | mysql --protocol=TCP --ssl-mode=REQUIRED --connect-timeout=30 --host="$MYSQL_HOST" --port="$MYSQL_TCP_PORT" --user="$MYSQL_ADMIN" "$MYSQL_DATABASE"';
 const JOBS_API = '2024-03-01';
 function armUrl(id, suffix = '') { return `https://management.azure.com${id}${suffix}?api-version=${JOBS_API}`; }
-async function runPrivateDatabaseInit({ app, contract, fqdn, database, adminPassword, appPassword }) {
+async function runPrivateDatabaseInit({ app, contract, fqdn, database, adminPassword, appPassword, engine = 'postgres' }) {
+  const mysql = engine === 'mysql';
+  const initImage = mysql ? MYSQL_INIT_IMAGE : DB_INIT_IMAGE;
+  const initSource = mysql ? 'docker.io/library/mysql:8.4' : 'docker.io/library/postgres:16-alpine';
   const { subscriptionId, resourceGroup, privateNetwork, acrManagedIdentity } = app.deploymentTarget;
   const [registryOwner, acr] = Object.entries(app.registries || {})[0] || [];
-  if (!acr) throw new Error('private_postgres_requires_container_registry');
-  try { az(['acr', 'repository', 'show', '--name', acr, '--image', DB_INIT_IMAGE, '--output', 'none']); }
-  catch { az(['acr', 'import', '--name', acr, '--source', 'docker.io/library/postgres:16-alpine', '--image', DB_INIT_IMAGE, '--force', '--output', 'none']); }
+  if (!acr) throw new Error(`private_${engine}_requires_container_registry`);
+  try { az(['acr', 'repository', 'show', '--name', acr, '--image', initImage, '--output', 'none']); }
+  catch { az(['acr', 'import', '--name', acr, '--source', initSource, '--image', initImage, '--force', '--output', 'none']); }
   // Admin user disabled: the job pulls with the container app's AcrPull identity instead of registry credentials.
   const ownerApp = contract?.resources?.find(r => r.logicalName === registryOwner);
-  if (acrManagedIdentity && !ownerApp) throw new Error('private_postgres_registry_identity_missing');
+  if (acrManagedIdentity && !ownerApp) throw new Error(`private_${engine}_registry_identity_missing`);
   const pullIdentityId = acrManagedIdentity
     ? `/subscriptions/${subscriptionId}/resourceGroups/${resourceGroup}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/${acrPullIdentityName(ownerApp.azureName)}`
     : null;
@@ -279,14 +288,17 @@ async function runPrivateDatabaseInit({ app, contract, fqdn, database, adminPass
     properties: { environmentId: privateNetwork.environmentId,
     configuration: { triggerType: 'Manual', replicaTimeout: 600, replicaRetryLimit: 0,
       manualTriggerConfig: { parallelism: 1, replicaCompletionCount: 1 },
-      secrets: [{ name: 'admin-password', value: adminPassword }, { name: 'init-sql', value: appDatabaseUserSql(database, appPassword) },
+      secrets: [{ name: 'admin-password', value: adminPassword },
+        { name: 'init-sql', value: mysql ? mysqlAppUserSql(database, appPassword) : appDatabaseUserSql(database, appPassword) },
         ...(credentials ? [{ name: 'registry-password', value: credentials.passwords[0].value }] : [])],
       registries: [credentials
         ? { server: `${acr}.azurecr.io`, username: credentials.username, passwordSecretRef: 'registry-password' }
         : { server: `${acr}.azurecr.io`, identity: pullIdentityId }] },
-    template: { containers: [{ name: 'dbinit', image: `${acr}.azurecr.io/${DB_INIT_IMAGE}`,
-      command: ['/bin/sh', '-c', 'printf "%s" "$INIT_SQL" | psql -X -q -v ON_ERROR_STOP=1'],
-      env: [{ name: 'PGHOST', value: fqdn }, { name: 'PGPORT', value: '5432' }, { name: 'PGUSER', value: 'appadmin' },
+    template: { containers: [{ name: 'dbinit', image: `${acr}.azurecr.io/${initImage}`,
+      command: ['/bin/sh', '-c', mysql ? MYSQL_INIT_COMMAND : 'printf "%s" "$INIT_SQL" | psql -X -q -v ON_ERROR_STOP=1'],
+      env: mysql ? [{ name: 'MYSQL_HOST', value: fqdn }, { name: 'MYSQL_TCP_PORT', value: String(MYSQL_PORT) }, { name: 'MYSQL_ADMIN', value: MYSQL_ADMIN_USER },
+        { name: 'MYSQL_DATABASE', value: database }, { name: 'MYSQL_PWD', secretRef: 'admin-password' }, { name: 'INIT_SQL', secretRef: 'init-sql' }]
+      : [{ name: 'PGHOST', value: fqdn }, { name: 'PGPORT', value: '5432' }, { name: 'PGUSER', value: 'appadmin' },
         { name: 'PGDATABASE', value: database }, { name: 'PGSSLMODE', value: 'require' }, { name: 'PGCONNECT_TIMEOUT', value: '30' },
         { name: 'PGPASSWORD', secretRef: 'admin-password' }, { name: 'INIT_SQL', secretRef: 'init-sql' }],
       resources: { cpu: 0.25, memory: '0.5Gi' } }] } } };
@@ -329,6 +341,51 @@ function assertPrivateEnvironmentMembership(app, contract) {
       throw new Error(`container_app_environment_migration_required:${c.azureName}:delete_it_once_then_redeploy_into_the_private_environment`);
     }
   }
+}
+// MySQL flexible server: creates the least-privilege application login and its connection string.
+async function wireMysqlResources({ app, contract, vault }) {
+  const { resourceGroup } = app.deploymentTarget;
+  const environmentByContainer = new Map();
+  for (const resource of app.deploymentManifest.resources.filter(r => r.type === 'mysql')) {
+    const server = contract.resources.find(c => c.logicalName === resource.name).azureName;
+    const names = mysqlSecretNames(resource.name);
+    const fqdn = az(['mysql', 'flexible-server', 'show', '--resource-group', resourceGroup, '--name', server,
+      '--query', 'fullyQualifiedDomainName', '--output', 'tsv']);
+    const adminPassword = ensureSecretValue(vault.name, names.admin, generatePassword).value;
+    const appPassword = ensureSecretValue(vault.name, names.app, generatePassword).value;
+    if (app.deploymentTarget.privateNetwork) {
+      await runPrivateDatabaseInit({ app, contract, fqdn, database: resource.databaseName, adminPassword, appPassword, engine: 'mysql' });
+    } else {
+      const mysqlClient = await import('mysql2/promise');
+      const rule = `mcp-agent-${process.env.BUILD_BUILDID}`.slice(0, 79);
+      const ip = await agentPublicIp();
+      // az mysql names the server --name and the rule --rule-name (unlike az postgres since 2.87).
+      az(['mysql', 'flexible-server', 'firewall-rule', 'create', '--resource-group', resourceGroup, '--name', server,
+        '--rule-name', rule, '--start-ip-address', ip, '--end-ip-address', ip, '--output', 'none']);
+      let connection = null;
+      try {
+        connection = await mysqlClient.createConnection({ host: fqdn, port: MYSQL_PORT, user: MYSQL_ADMIN_USER, password: adminPassword,
+          database: resource.databaseName, ssl: { rejectUnauthorized: true }, connectTimeout: 30000 });
+        await ensureMysqlAppUser({ connection, database: resource.databaseName, password: appPassword });
+      } catch (error) {
+        // Driver errors can echo connection details; never let a password reach the log.
+        throw new Error(String(error?.message || error).split(adminPassword).join('***').split(appPassword).join('***'));
+      } finally {
+        if (connection) await connection.end().catch(() => {});
+        az(['mysql', 'flexible-server', 'firewall-rule', 'delete', '--resource-group', resourceGroup, '--name', server,
+          '--rule-name', rule, '--yes', '--output', 'none']);
+      }
+    }
+    const connectionString = buildMysqlConnectionString({ fqdn, database: resource.databaseName, password: appPassword });
+    setSecretValue(vault.name, names.url, connectionString);
+    for (const container of app.deploymentManifest.resources) {
+      if (!['containerapp', 'worker'].includes(container.type)) continue;
+      if (!(container.dependsOn || []).includes(resource.name)) continue;
+      environmentByContainer.set(container.name, mysqlEnvironmentVariables(connectionString));
+    }
+    console.log(`Database credentials ready for ${resource.name}; connection string stored in ${vault.name}.`);
+  }
+  return environmentByContainer;
 }
 // Creates the least-privilege application login and its connection string.
 async function wirePostgresResources({ app, config, contract, vault }) {
@@ -380,7 +437,8 @@ async function buildTemplates(app, config, temp, existingManagedEnvironments = [
   params.parameters.containerImages = { value: {} };
   const postgresResources = app.deploymentManifest.resources.filter(r => r.type === 'postgres');
   // One vault per app; created on first deployment and reused afterwards.
-  const vault = postgresResources.length ? ensureAppSecretsVault(app.registeredSlug, app.deploymentTarget, resourceNamePlan(app)?.secretsVaultName) : null;
+  const mysqlResources = app.deploymentManifest.resources.filter(r => r.type === 'mysql');
+  const vault = postgresResources.length || mysqlResources.length ? ensureAppSecretsVault(app.registeredSlug, app.deploymentTarget, resourceNamePlan(app)?.secretsVaultName) : null;
   for (const r of postgresResources) {
     const configured = config.security.postgresAdminSecret;
     const names = secretNames(r.name);
@@ -389,6 +447,12 @@ async function buildTemplates(app, config, temp, existingManagedEnvironments = [
       ? { keyVault: { id: configured.vaultId }, secretName: configured.secretName, ...(configured.secretVersion ? { secretVersion: configured.secretVersion } : {}) }
       : { keyVault: { id: vault.id }, secretName: names.admin };
     params.parameters[`postgres_${r.name.replace(/[^A-Za-z0-9_]/g, '_')}_adminPassword`] = { reference: ref };
+  }
+  // MySQL administrator passwords always live in the per-app vault.
+  for (const r of mysqlResources) {
+    const names = mysqlSecretNames(r.name);
+    ensureSecretValue(vault.name, names.admin, generatePassword);
+    params.parameters[`mysql_${r.name.replace(/[^A-Za-z0-9_]/g, '_')}_adminPassword`] = { reference: { keyVault: { id: vault.id }, secretName: names.admin } };
   }
   await writeFile(paramsPath, JSON.stringify(params), { mode: 0o600 });
   az(['bicep', 'build', '--file', bicep, '--outfile', armPath]);
@@ -507,6 +571,7 @@ async function deploy(root, app, config, output) {
   else await provisionWithReadiness({ readiness, provision: () => az(['deployment', 'group', 'create', '--name', deploymentName, '--resource-group', resourceGroup, '--template-file', armPath, '--parameters', '@' + paramsPath, '--output', 'none']) });
   const contract = buildBicepDeploymentContract({ slug: app.registeredSlug, manifest: app.deploymentManifest, deploymentTarget: app.deploymentTarget, namePlan: resourceNamePlan(app) });
   const databaseEnvironment = vault ? await wirePostgresResources({ app, config, contract, vault }) : new Map();
+  const mysqlEnvironment = vault ? await wireMysqlResources({ app, contract, vault }) : new Map();
   // Each environment registers with its own VibeApps instance (dev.vibeapps / vibeapps).
   const applicationEngineUrl = normalizeApplicationEngineUrl(config.applicationEngineUrls?.[app.environment] || '');
   // AUTH-01: the registered web container gets a per-app gateway secret, kept in the app's vault and
@@ -552,6 +617,13 @@ async function deploy(root, app, config, output) {
         Object.assign(secretRefs, { DATABASE_URL: 'database-url', PGPASSWORD: 'pgpassword' });
         enriched.databaseWired = true;
       }
+      const mysqlEnv = mysqlEnvironment.get(r.name);
+      if (mysqlEnv) {
+        Object.assign(containerEnvironment, { MYSQL_HOST: mysqlEnv.MYSQL_HOST, MYSQL_PORT: mysqlEnv.MYSQL_PORT,
+          MYSQL_USER: mysqlEnv.MYSQL_USER, MYSQL_DATABASE: mysqlEnv.MYSQL_DATABASE, MYSQL_SSL_MODE: mysqlEnv.MYSQL_SSL_MODE });
+        Object.assign(secretRefs, { DATABASE_URL: 'database-url', MYSQL_PASSWORD: 'mysql-password' });
+        enriched.databaseWired = true;
+      }
       const gatewayContainer = gatewayResource?.name === r.name;
       if (gatewayContainer && gatewayWired) secretRefs.GATEWAY_SECRET = GATEWAY_SECRET_CONTAINER_SECRET;
       let running = null;
@@ -564,6 +636,7 @@ async function deploy(root, app, config, output) {
         // Credentials are stored as container-app secrets and referenced by env vars, never as plaintext env values.
         const secrets = {
           ...(environment ? { 'database-url': environment.DATABASE_URL, 'pgpassword': environment.PGPASSWORD } : {}),
+          ...(mysqlEnv ? { 'database-url': mysqlEnv.DATABASE_URL, 'mysql-password': mysqlEnv.MYSQL_PASSWORD } : {}),
           ...(gatewayContainer ? { [GATEWAY_SECRET_CONTAINER_SECRET]: gatewaySecret } : {}),
         };
         if (Object.keys(secrets).length) {
@@ -586,14 +659,14 @@ async function deploy(root, app, config, output) {
       const storage = contract.resources.find(c => c.type === 'storageaccount' && r.dependsOn.includes(c.logicalName));
       Object.assign(enriched, { storageAccountName: storage.azureName, queueName: r.queueName });
     } else {
-      const field = { storageaccount: 'storageAccountName', keyvault: 'vaultName', postgres: 'serverName', redis: 'redisName' }[r.type];
+      const field = { storageaccount: 'storageAccountName', keyvault: 'vaultName', postgres: 'serverName', mysql: 'serverName', redis: 'redisName' }[r.type];
       if (field) enriched[field] = c.azureName;
       if (r.type === 'keyvault') {
         console.log(keyVaultOwnerObjectId(app)
           ? `Key Vault ${c.azureName}: app owner ${app.ownerEmail} can set secrets (set only): az keyvault secret set --vault-name ${c.azureName} --name <secret-name> --value <secret-value>`
           : `Key Vault ${c.azureName}: no app owner recorded, nobody can set secrets yet; redeploy as the owner.`);
       }
-      if (r.type === 'postgres') Object.assign(enriched, { secretsVault: vault?.name, databaseName: r.databaseName });
+      if (r.type === 'postgres' || r.type === 'mysql') Object.assign(enriched, { secretsVault: vault?.name, databaseName: r.databaseName });
     }
     resources.push(enriched);
   }
@@ -636,7 +709,8 @@ export async function main() {
   const validated = appDeploymentConfig({ environment, env: { APP_DEPLOYMENT_SUBSCRIPTION_ID: t.subscriptionId, APP_DEPLOYMENT_RESOURCE_GROUP: t.resourceGroup, APP_DEPLOYMENT_RESOURCE_GROUP_DEV: t.resourceGroup, APP_DEPLOYMENT_RESOURCE_GROUP_PROD: t.resourceGroup, APP_DEPLOYMENT_SERVICE_CONNECTION: t.serviceConnection, APP_DEPLOYMENT_AGENT_POOL: t.agentPool, APP_DEPLOYMENT_VM_IMAGE: t.vmImage,
     ...(t.privateNetwork ? { [`APP_DEPLOYMENT_PRIVATE_ENVIRONMENT_ID${suffix}`]: t.privateNetwork.environmentId,
       [`APP_DEPLOYMENT_PRIVATE_ENDPOINT_SUBNET_ID${suffix}`]: t.privateNetwork.privateEndpointSubnetId,
-      [`APP_DEPLOYMENT_POSTGRES_PRIVATE_DNS_ZONE_ID${suffix}`]: t.privateNetwork.postgresPrivateDnsZoneId } : {}) } });
+      [`APP_DEPLOYMENT_POSTGRES_PRIVATE_DNS_ZONE_ID${suffix}`]: t.privateNetwork.postgresPrivateDnsZoneId,
+      ...(t.privateNetwork.mysqlPrivateDnsZoneId ? { [`APP_DEPLOYMENT_MYSQL_PRIVATE_DNS_ZONE_ID${suffix}`]: t.privateNetwork.mysqlPrivateDnsZoneId } : {}) } : {}) } });
   if (settingsHash(validated) !== settingsHash(t) || config.workflowVersion !== DEPLOYMENT_WORKFLOW_VERSION) throw new Error('deployment_runtime_config_invalid');
   if (!config.applicationEngineUrls?.[environment]) throw new Error(`application_engine_url_not_configured:${environment}`);
   normalizeApplicationEngineUrl(config.applicationEngineUrls[environment]);

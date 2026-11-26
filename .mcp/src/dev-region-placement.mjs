@@ -12,10 +12,10 @@ export const DEV_REGION_FALLBACK = Object.freeze([
   'polandcentral', 'spaincentral', 'austriaeast', 'belgiumcentral', 'denmarkeast',
 ]);
 
-// A failed Postgres/Redis create keeps its name tied to the failed region in Azure for a while,
+// A failed Postgres/MySQL/Redis create keeps its name tied to the failed region in Azure for a while,
 // even though the resource is not listed. Outside the default region those names get the region
 // as suffix (e.g. pg-app-dev-1a2b3c4d-northeurope) so a fallback never reuses a held name.
-const REGIONAL_NAME_TYPES = new Set(['postgres', 'redis']);
+const REGIONAL_NAME_TYPES = new Set(['postgres', 'mysql', 'redis']);
 export function regionalResourceName(base, region) {
   if (!region || region === DEFAULT_DEPLOYMENT_REGION) return base;
   const suffix = String(region).replace(/[^a-z0-9]/g, '');
@@ -41,6 +41,7 @@ export function regionalNameVariants(app, regions = DEV_REGION_FALLBACK) {
 // its exact name; the app never gets a second resource for the same purpose.
 const NAME_FIELDS = {
   postgres: { azureName: 'Microsoft.DBforPostgreSQL/flexibleServers' },
+  mysql: { azureName: 'Microsoft.DBforMySQL/flexibleServers' },
   redis: { azureName: 'Microsoft.Cache/redis' },
   keyvault: { azureName: 'Microsoft.KeyVault/vaults' },
   storageaccount: { azureName: 'Microsoft.Storage/storageAccounts' },
@@ -48,11 +49,17 @@ const NAME_FIELDS = {
   containerapp: { azureName: 'Microsoft.App/containerApps', registryName: 'Microsoft.ContainerRegistry/registries', nfsStorageName: 'Microsoft.Storage/storageAccounts' },
   worker: { azureName: 'Microsoft.App/containerApps', registryName: 'Microsoft.ContainerRegistry/registries', nfsStorageName: 'Microsoft.Storage/storageAccounts' },
 };
-// Only Postgres/Redis can carry a region suffix: the full region name, or the short codes an
+// Only Postgres/MySQL/Redis can carry a region suffix: the full region name, or the short codes an
 // earlier runtime used. Everything else must match exactly, so e.g. ca-app-web never claims
 // ca-app-web-api.
 const REGION_SUFFIXES = new Set([...DEV_REGION_FALLBACK, 'neu', 'weu', 'frc', 'gwc', 'itn', 'plc', 'spc', 'ate', 'bec', 'dke']);
-const SUFFIXED_TYPES = new Set(['microsoft.dbforpostgresql/flexibleservers', 'microsoft.cache/redis']);
+const SUFFIXED_TYPES = new Set(['microsoft.dbforpostgresql/flexibleservers', 'microsoft.dbformysql/flexibleservers', 'microsoft.cache/redis']);
+// Every name a Postgres/MySQL/Redis server may carry in Azure for a planned base name: the base itself,
+// or the base plus any region suffix a fallback or an earlier runtime used. Decommissioning looks
+// for exactly these, never for a pattern, so it cannot reach a resource that is not this app's.
+export function regionalNameCandidates(base) {
+  return [...new Set([base, ...[...REGION_SUFFIXES].filter((region) => region !== DEFAULT_DEPLOYMENT_REGION).map((region) => regionalResourceName(base, region))])];
+}
 const sameFamily = (type, base, name) => {
   const b = String(base).toLowerCase(), n = String(name).toLowerCase();
   if (n === b) return true;
@@ -129,6 +136,7 @@ const REQUIRED_TYPES = {
   queue: [['Microsoft.Storage', 'storageAccounts']],
   keyvault: [['Microsoft.KeyVault', 'vaults']],
   postgres: [['Microsoft.DBforPostgreSQL', 'flexibleServers']],
+  mysql: [['Microsoft.DBforMySQL', 'flexibleServers']],
   redis: [['Microsoft.Cache', 'redis']],
 };
 
@@ -150,13 +158,15 @@ export function createRegionChecker({ app, azJson }) {
     for (const [id, [ns, type]] of required) {
       if (!locationsOf(ns, type).has(region)) throw new Error(`region_unavailable:${region}:${id}_not_offered`);
     }
-    for (const r of resources.filter((x) => x.type === 'postgres')) {
+    // Both flexible-server engines expose the same list-skus command under their own az group.
+    for (const r of resources.filter((x) => x.type === 'postgres' || x.type === 'mysql')) {
+      const engine = r.type;
       const sku = r.sku || 'Standard_B1ms';
       let skus;
-      try { skus = JSON.stringify(azJson(['postgres', 'flexible-server', 'list-skus', '--location', region])); }
-      catch (error) { throw new Error(`region_unavailable:${region}:postgres_skus_unreadable:${String(error.message).slice(0, 200)}`); }
-      if (!skus.toLowerCase().includes(`"${sku.toLowerCase()}"`)) throw new Error(`region_unavailable:${region}:postgres_sku_${sku}_not_offered`);
-      if (/"restricted"\s*:\s*"enabled"/i.test(skus)) throw new Error(`region_unavailable:${region}:postgres_restricted_for_subscription`);
+      try { skus = JSON.stringify(azJson([engine, 'flexible-server', 'list-skus', '--location', region])); }
+      catch (error) { throw new Error(`region_unavailable:${region}:${engine}_skus_unreadable:${String(error.message).slice(0, 200)}`); }
+      if (!skus.toLowerCase().includes(`"${sku.toLowerCase()}"`)) throw new Error(`region_unavailable:${region}:${engine}_sku_${sku}_not_offered`);
+      if (/"restricted"\s*:\s*"enabled"/i.test(skus)) throw new Error(`region_unavailable:${region}:${engine}_restricted_for_subscription`);
     }
   };
 }
@@ -335,6 +345,7 @@ export function generateSharedEnvironmentBicep(spec) {
 // template. The most capacity-sensitive come first so a full region fails before anything exists.
 export const STAGE_ORDER = Object.freeze([
   { name: 'postgres', match: (type) => type.startsWith('Microsoft.DBforPostgreSQL/flexibleServers') },
+  { name: 'mysql', match: (type) => type.startsWith('Microsoft.DBforMySQL/flexibleServers') },
   { name: 'redis', match: (type) => type === 'Microsoft.Cache/redis' },
   { name: 'storage', match: (type) => type.startsWith('Microsoft.Storage/storageAccounts') },
   { name: 'registry', match: (type) => type === 'Microsoft.ContainerRegistry/registries' },
