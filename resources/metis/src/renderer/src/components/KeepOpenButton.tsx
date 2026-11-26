@@ -24,12 +24,21 @@ export function KeepOpenButton(): JSX.Element {
   return (
     <button
       type="button"
+      role="menuitemcheckbox"
+      aria-checked={pinned}
       aria-pressed={pinned}
-      title={pinned ? 'Pinned open. Click to let Métis rest again.' : 'Keep open: stay visible when the pointer moves away'}
+      title={
+        pinned
+          ? 'Pinned open. Click to let Métis rest again.'
+          : 'Keep open: stay visible when the pointer moves away'
+      }
       onClick={() => setPinned(!pinned)}
       className={[
-        'no-drag focus-ring flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] hover:bg-white/10',
-        pinned ? 'bg-white/10 text-[color:var(--color-accent-2)]' : 'text-[color:var(--color-ink-3)] hover:text-[color:var(--color-ink)]'
+        'no-drag focus-ring flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-[11px]',
+        'hover:bg-white/10',
+        pinned
+          ? 'bg-white/10 text-[color:var(--color-accent-2)]'
+          : 'text-[color:var(--color-ink-2)] hover:text-[color:var(--color-ink)]'
       ].join(' ')}
     >
       {pinned ? <PinOff size={11} /> : <Pin size={11} />}
