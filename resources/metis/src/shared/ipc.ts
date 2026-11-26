@@ -1839,6 +1839,9 @@ export interface AuthStatus {
    *  if `configured` is false. Mirrors main/auth.ts requireAuth()'s own gate so the SignInWall can never
    *  disagree with what privileged IPC actually blocks. Optional so existing partial consumers still typecheck. */
   enforced?: boolean
+  /** Which sign-in the configuration selects: `vibeapps` (Métis identity service on VibeApps) or `entra` (Métis's own
+   *  Microsoft sign-in). Absent when nothing is configured. Only changes wording; every gate reads `signedIn`. */
+  provider?: 'vibeapps' | 'entra'
 }
 export interface SignInResult {
   ok: boolean

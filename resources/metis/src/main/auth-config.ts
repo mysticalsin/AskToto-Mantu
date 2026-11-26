@@ -1,5 +1,6 @@
 import type { Settings } from '@shared/ipc'
 import { getSettings } from './store'
+import { identityFromEnv, identityFromManaged, policyFromIdentity } from './auth-identity-config'
 
 export interface AzureConfig {
   clientId: string
@@ -59,6 +60,10 @@ export function resolveLeaseConfig(
   sticky: boolean,
   lkg: Record<string, unknown>
 ): AzureConfig | null {
+  // Same sources and order as auth.ts readIdentityConfig(): env, then admin-trusted managed config, never the
+  // per-user file. A VibeApps identity config then wins over every Entra source.
+  const identity = identityFromEnv() ?? identityFromManaged(admin)
+  if (identity) return policyFromIdentity(identity)
   const env = usableAzureConfig({
     clientId: process.env.AZURE_CLIENT_ID,
     tenantId: process.env.AZURE_TENANT_ID,

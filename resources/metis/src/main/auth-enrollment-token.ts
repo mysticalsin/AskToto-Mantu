@@ -9,9 +9,13 @@
  * is never logged and never stored outside the MSAL cache.
  */
 import { authStatus, makePca, readConfig } from './auth'
+import { isVibeAppsPolicy } from './auth-identity-config'
+import { takeEnrollmentHandOff } from './auth-vibeapps'
 
 export interface EnrollmentIdToken {
   idToken: string
+  /** VibeApps sign-in only: the PKCE verifier Operator checks the Métis enrolment token against. */
+  pkceVerifier?: string
 }
 
 export const ENROLLMENT_ID_TOKEN_SCOPES = ['openid', 'profile', 'email']
@@ -19,6 +23,14 @@ export const ENROLLMENT_ID_TOKEN_SCOPES = ['openid', 'profile', 'email']
 export async function getEnrollmentIdToken(): Promise<EnrollmentIdToken | null> {
   const cfg = readConfig()
   if (!cfg) return null
+  if (isVibeAppsPolicy(cfg)) {
+    // The Métis enrolment token from the last sign-in, once, while fresh. Without it enrolment waits for the next
+    // sign-in, as with a failed Entra refresh.
+    const status = authStatus()
+    if (!status.signedIn || !status.email) return null
+    const handOff = takeEnrollmentHandOff(status.email)
+    return handOff ? { idToken: handOff.token, pkceVerifier: handOff.pkceVerifier } : null
+  }
   try {
     const status = authStatus()
     if (!status.signedIn || !status.email) return null

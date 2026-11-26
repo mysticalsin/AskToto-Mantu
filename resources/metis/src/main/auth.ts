@@ -33,6 +33,19 @@ import { readSpeechAuthBoundary as readVerifiedSpeechAuthBoundary } from './auth
 import { isAdminManagedEnforced } from './auth-admin-policy'
 import { graphTokenFailure, type GraphTokenOutcome } from './auth-graph-token-outcome'
 import {
+  identityFromEnv,
+  identityFromManaged,
+  isVibeAppsPolicy,
+  policyFromIdentity,
+  type IdentityConfig
+} from './auth-identity-config'
+import {
+  VibeAppsSignInRefused,
+  clearEnrollmentHandOff,
+  keepEnrollmentHandOff,
+  runVibeAppsSignIn
+} from './auth-vibeapps'
+import {
   SpeechAuthLeaseController,
   type SpeechAuthLease,
   type SpeechAuthLeaseReaders,
@@ -78,8 +91,26 @@ function readManagedAzure(): Partial<AzureConfig> {
   }
 }
 
-/** Resolve env, managed policy, Settings, then sticky-only LKG without mutating sticky state. */
+/**
+ * VibeApps sign-in configuration (auth-identity-config.ts): env, then the admin-trusted managed config. Never the
+ * per-user managed-config file and never Settings: this config decides which keys sign valid sessions and it wins
+ * over every Entra source, so a user-writable file must not be able to supply it (it would replace a fleet's Entra
+ * policy with a key its writer holds).
+ */
+export function readIdentityConfig(): IdentityConfig | null {
+  const env = identityFromEnv()
+  if (env) return env
+  const admin = readTrustedAdminManaged()
+  return admin ? identityFromManaged(admin) : null
+}
+
+/**
+ * Resolve the sign-in policy. A VibeApps identity config wins (docs/design/VIBEAPPS-AUTH.md: Métis moves off its own
+ * Entra sign-in); otherwise env, managed policy, Settings, then sticky-only LKG without mutating sticky state.
+ */
 export function readConfig(): AzureConfig | null {
+  const identity = readIdentityConfig()
+  if (identity) return policyFromIdentity(identity)
   const env = usableAzureConfig({
     clientId: process.env.AZURE_CLIENT_ID,
     tenantId: process.env.AZURE_TENANT_ID,
@@ -287,7 +318,8 @@ export async function makePca(cfg: AzureConfig): Promise<PublicClientApplication
 export async function getGraphTokenOutcome(scopes: string[]): Promise<GraphTokenOutcome> {
   try {
     const cfg = readConfig()
-    if (!cfg) return { ok: false, reason: 'not_configured' }
+    // A VibeApps sign-in has no Microsoft token behind it: Graph features are simply not available.
+    if (!cfg || isVibeAppsPolicy(cfg)) return { ok: false, reason: 'not_configured' }
     const pca = await makePca(cfg)
     const accounts = await pca.getTokenCache().getAllAccounts()
     // Bind to the validated session account, NOT accounts[0]: a stray cached account must never read another user's data.
@@ -398,6 +430,7 @@ function clearSession(): void {
   invalidateSpeechAuthLease()
   speechAuthSessionEpoch += 1
   session = null
+  clearEnrollmentHandOff()
   try {
     if (existsSync(sessionPath())) rmSync(sessionPath())
   } catch {
@@ -431,7 +464,8 @@ function clearSession(): void {
  */
 async function probeRefreshToken(): Promise<'valid' | 'revoked' | 'unknown'> {
   const cfg = readConfig()
-  if (!cfg) return 'unknown'
+  // A VibeApps session has no refresh token to probe; it lives until its maximum age.
+  if (!cfg || isVibeAppsPolicy(cfg)) return 'unknown'
   try {
     const pca = await makePca(cfg)
     const accounts = await pca.getTokenCache().getAllAccounts() // nothing cached to probe → no account → 'unknown', not a revocation
@@ -641,7 +675,8 @@ export function authStatus(): AuthStatus {
     // survives a cleared Settings azure block, or a packaged build has no SSO at all) — mirrors
     // requireAuth()'s own enforcement check exactly, so the wall and the IPC gate can never disagree
     // about whether sign-in is required.
-    enforced: authEnforced() || isStickyConfigured() || (!cfg && !noSsoAccessAllowed())
+    enforced: authEnforced() || isStickyConfigured() || (!cfg && !noSsoAccessAllowed()),
+    provider: cfg ? (isVibeAppsPolicy(cfg) ? 'vibeapps' : 'entra') : undefined
   }
 }
 
@@ -658,7 +693,7 @@ export const authSessionGeneration = (): number => speechAuthSessionEpoch
 export const sessionTenant = createSessionTenantResolver({
   session: () => session,
   config: readConfig,
-  accounts: async (cfg) => (await makePca(cfg)).getTokenCache().getAllAccounts()
+  accounts: async (cfg) => (isVibeAppsPolicy(cfg) ? [] : (await makePca(cfg)).getTokenCache().getAllAccounts())
 })
 export const authTenantId = (): string | null => sessionTenant.tenantId()
 export const captureAuthSessionBoundary = () => speechAuthLeaseController.captureSessionBoundary(requireAuth)
@@ -715,6 +750,8 @@ export async function signIn(): Promise<SignInResult> {
       error: `Too many failed sign-in attempts. Try again in ${Math.ceil(waitMs / 1000)}s.`
     }
   }
+  const identity = readIdentityConfig()
+  if (identity) return signInWithVibeApps(identity)
   beginSignIn()
   try {
     // PCA is wired to the encrypted on-disk token cache (makePca) so the Graph token survives for later
@@ -861,6 +898,60 @@ export async function signIn(): Promise<SignInResult> {
     return { ok: false, configured: true, error: e instanceof Error ? e.message : String(e) }
   } finally {
     // Always release the latch, whatever the outcome, so a failed attempt never wedges sign-in.
+    endSignIn()
+  }
+}
+
+/** Turn a refused VibeApps token into the same copy the Entra path uses (SignInWall keys its wording off it). */
+function vibeAppsRefusalMessage(e: VibeAppsSignInRefused, cfg: IdentityConfig): string {
+  if (e.code === 'tenant') return 'That account is outside your organization.'
+  if (e.code === 'domain') return `Use your @${cfg.allowedDomain} account.`
+  if (e.code === 'stale') return 'This sign-in has expired. Check the time on this computer and try again.'
+  return 'Métis could not verify this sign-in. Try again, and contact IT if it keeps failing.'
+}
+
+/**
+ * VibeApps sign-in (auth-vibeapps.ts). Same latch, backoff, session store, sticky flag and audits as the Entra path,
+ * so the wall, the lease and the owner boundary behave identically. No LKG is written: the identity config comes only
+ * from env or managed config, which a Settings edit cannot clear.
+ */
+async function signInWithVibeApps(cfg: IdentityConfig): Promise<SignInResult> {
+  beginSignIn()
+  // Any page or local process that finds the port can post wrong-state callbacks without limit: audit one per attempt.
+  let mismatchAudited = false
+  try {
+    const { claims, enrollment } = await runVibeAppsSignIn(cfg, {
+      openExternal: (url) => shell.openExternal(url),
+      armCancel: armSignInCancel,
+      cancelError: () => new SignInCancelled(),
+      onStateMismatch: () => {
+        if (mismatchAudited) return
+        mismatchAudited = true
+        auditLog('auth.state_mismatch', {})
+      }
+    })
+    saveSession({
+      email: claims.email,
+      name: claims.name,
+      domain: cfg.allowedDomain,
+      tid: claims.tid,
+      at: Date.now()
+    })
+    keepEnrollmentHandOff(enrollment, claims.email)
+    writeStickyConfigured()
+    auditLog('auth.signin', { domain: cfg.allowedDomain, provider: 'vibeapps', trust: claims.trust })
+    signInBackoff.recordSignInSuccess()
+    return { ok: true, configured: true, email: claims.email }
+  } catch (e) {
+    if (e instanceof SignInCancelled) return { ok: false, configured: true, error: e.message }
+    signInBackoff.recordSignInFailure()
+    if (e instanceof VibeAppsSignInRefused) {
+      auditLog('auth.denied', { domain: cfg.allowedDomain, provider: 'vibeapps', reason: e.code })
+      return { ok: false, configured: true, error: vibeAppsRefusalMessage(e, cfg) }
+    }
+    auditLog('auth.signin_failed', { reason: coarseSignInFailure(e), consecutive: signInBackoff.failures })
+    return { ok: false, configured: true, error: e instanceof Error ? e.message : String(e) }
+  } finally {
     endSignIn()
   }
 }

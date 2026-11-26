@@ -1,7 +1,7 @@
 # Métis sign-in through VibeApps (full switch, Graph dropped)
 
-Status: step 1 implemented (identity service + Operator verifier), `LOCALLY_TESTED` not reached: tests run in CI
-only. Desktop switch and Graph removal not started. Owner decision 2026-11-24: Métis stops signing users in with its own Microsoft
+Status: steps 1 and 2 implemented in code (identity service, Operator verifier, desktop sign-in), `LOCALLY_TESTED`
+not reached: tests run in CI only. Graph removal not started. Owner decision 2026-11-24: Métis stops signing users in with its own Microsoft
 Entra app registration (MSAL in the desktop app) and uses the VibeApps sign-in instead. Every Microsoft Graph feature
 is dropped, because VibeApps never gives an app a Microsoft token.
 
@@ -127,8 +127,35 @@ dynamic port, `shell.openExternal`):
    token captured from another sign-in is refused.
 4. Store the session as today: encrypted with `safeStorage`, never logged.
 
-`METIS_IDENTITY_URL` replaces `AZURE_CLIENT_ID` / `AZURE_TENANT_ID` in the managed config. A release build points at
-prod (`https://vibeapps.mantu.com/run/metis`); only QA builds may point at dev.
+Code: `src/main/auth-vibeapps.ts` (loopback flow, enrolment hand-off) and `src/main/auth-identity-config.ts`
+(configuration), called from `signIn()` in `auth.ts`. The session, sticky flag, backoff, sign-in latch, audits and
+owner boundary are the existing ones. No last-known-good config is written for this path.
+
+Configuration, from the environment or the admin-trusted managed config only. Never the per-user
+`managed-config.json` and never Settings: it decides which keys sign valid sessions and wins over every Entra source,
+so a user-writable file could otherwise replace a fleet's Entra policy with a key its writer holds:
+
+| env | managed-config `identity` block | |
+|---|---|---|
+| `METIS_IDENTITY_URL` | `url` | app base on VibeApps, https only |
+| `METIS_IDENTITY_PUBLIC_KEYS` | `publicKeys` | raw Ed25519 keys, base64url |
+| `METIS_IDENTITY_ISSUER` | `issuer` | `metis-identity/<slug>` |
+| `AZURE_TENANT_ID` | `tenantId` | must equal the token's `tid` |
+| `ASKTOTO_ALLOWED_DOMAIN` | `allowedDomain` | |
+| `METIS_IDENTITY_ALLOW_UNVERIFIED` | `allowUnverified` | accept degraded-mode tokens; dev only |
+
+A complete identity config wins over every Entra source, in `readConfig()` and in the speech lease's
+`resolveLeaseConfig()` alike. It maps to a tenant + domain policy whose `clientId` is the marker `metis-vibeapps`, so
+the Graph token, refresh probe and tenant back-fill paths answer "not configured" instead of calling MSAL. A release
+build points at prod (`https://vibeapps.mantu.com/run/metis/`); only QA builds may point at dev.
+
+Known edge: a VibeApps sign-in sets the sticky "configured" flag but writes no last-known-good config. If IT later
+removes the identity config, the device stays walled with nothing to sign in with until IT restores a config (identity
+or Entra); a stale Entra LKG from an earlier sign-in would be revived instead. Both need an admin change, so this is
+accepted.
+
+`AuthStatus.provider` tells the sign-in wall which flow runs, so the waiting hint asks the person to select
+**Continue to Métis** in the browser.
 
 Renewal: there is no silent refresh, because the desktop cannot call VibeApps without a browser cookie. When the
 session reaches seven days the user signs in again; if their VibeApps cookie is still valid this is one browser tab
@@ -143,8 +170,9 @@ that closes itself.
 
 ### 5.2 Admin-managed config (Windows enterprise)
 
-`auth-config.ts` and `auth-admin-policy.ts` read `METIS_IDENTITY_URL` and `ASKTOTO_ALLOWED_DOMAIN` from the trusted
-managed file. Enforced sign-in (`isAdminManagedEnforced`) keeps working.
+The `identity` block of the trusted managed file configures the VibeApps sign-in (section 4.4). Enforced sign-in
+(`requireAuth`, `isAdminManagedEnforced`) keeps working unchanged. The Microsoft 365 feature reports
+`not_configured` under a VibeApps config instead of calling MSAL with the marker client id.
 
 ### 5.3 Memory partition
 
@@ -202,7 +230,9 @@ Each step is its own ticket, tests first, tests in CI only (`AGENTS.md` §3).
    run by a person.
 3. **Operator verifier** (done in code): `operator/src/metis-idtoken.ts`, wired into `/v1/enroll` method `sso`. A
    token whose header says `EdDSA` goes to the Métis verifier when its secrets are set; anything else to Entra.
-4. **Desktop sign-in swap** (4.4, 5.1–5.3, 5.5), behind the managed-config URL.
+4. **Desktop sign-in swap** (done in code): active as soon as an identity config resolves (4.4). The enrolment
+   runtime presents the Métis enrolment token once, with its verifier, within nine minutes of sign-in; after that,
+   enrolment waits for the next sign-in.
 5. **Graph removal** (section 6).
 6. **Prod**: deploy the `metis` app to prod (human merge plus a second-person approval), point release builds at it.
 7. **Clean-up**: remove the Entra enrolment path from Operator once no enrolled device uses it.

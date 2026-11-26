@@ -129,6 +129,25 @@ describe('sso path', () => {
     expect(h.deps.applyAutoLicense).toHaveBeenCalledWith(LICENSE, 'sso')
   })
 
+  it('sends the PKCE verifier with a Métis enrolment token (VibeApps sign-in)', async () => {
+    const h = harness({
+      signedIn: () => true,
+      idToken: async () => ({ idToken: 'metis.enrolment.token', pkceVerifier: 'v'.repeat(43) })
+    })
+    await enrollmentTick('test')
+    expect(JSON.parse(String(h.calls[0].init.body))).toMatchObject({
+      method: 'sso',
+      idToken: 'metis.enrolment.token',
+      pkceVerifier: 'v'.repeat(43)
+    })
+  })
+
+  it('sends no verifier field with an Entra ID token', async () => {
+    const h = harness({ signedIn: () => true })
+    await enrollmentTick('test')
+    expect(JSON.parse(String(h.calls[0].init.body))).not.toHaveProperty('pkceVerifier')
+  })
+
   it('an sso refusal blocks SSO until the next sign-in, which re-opens it', async () => {
     const h = harness({ signedIn: () => true, embeddedToken: () => null })
     h.respond(() => jsonResponse({ ok: false, code: 'sso-tenant' }, 403))

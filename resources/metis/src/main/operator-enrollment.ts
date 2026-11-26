@@ -50,8 +50,9 @@ export interface EnrollmentDeps {
   fetch: typeof fetch
   /** Hash of the durable device id, or null when it is not persisted yet. */
   deviceId: () => string | null
-  /** Fresh Entra ID token for the signed-in session, or null. */
-  idToken: () => Promise<{ idToken: string } | null>
+  /** Fresh sign-in proof for the signed-in session, or null: an Entra ID token, or a Métis enrolment token with the
+   *  PKCE verifier of its sign-in (VibeApps sign-in). */
+  idToken: () => Promise<{ idToken: string; pkceVerifier?: string } | null>
   signedIn: () => boolean
   embeddedToken: () => EmbeddedEnrollToken | null
   currentLicense: () => { token: string; expiresAt: number | null } | null
@@ -121,7 +122,11 @@ async function buildRequest(method: EnrollMethod, d: EnrollmentDeps, deviceId: s
   if (method === 'sso') {
     const id = await d.idToken()
     if (!id) return null
-    const body = JSON.stringify({ ...base, idToken: id.idToken })
+    const body = JSON.stringify({
+      ...base,
+      idToken: id.idToken,
+      ...(id.pkceVerifier ? { pkceVerifier: id.pkceVerifier } : {})
+    })
     const headers = operatorHmacHeaders(id.idToken, deviceId, body, d.now())
     // An upgrade from a token seat also proves the device by presenting the licence it already holds.
     if (license) headers[OPERATOR_LICENSE_HEADER] = license.token

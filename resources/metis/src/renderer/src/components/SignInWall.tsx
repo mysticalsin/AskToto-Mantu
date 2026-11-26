@@ -168,7 +168,9 @@ export function SignInWall({
           {busy && (
             <>
               <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                A Microsoft window opened. Finish there, then come back.
+                {status.provider === 'vibeapps'
+                  ? 'Your browser opened. Sign in, then select Continue to Métis.'
+                  : 'A Microsoft window opened. Finish there, then come back.'}
               </p>
               <button
                 type="button"
