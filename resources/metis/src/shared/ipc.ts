@@ -288,10 +288,11 @@ export const IPC = {
   permissionsRepairScreen: 'permissions:repairScreen',
   permissionsAttestScreen: 'permissions:attestScreen',
   permissionsRevealCopy: 'permissions:revealCopy',
-  // Settings / overlay self-check: first pass is the OS probe; second pass is a real vision ask.
-  // Result stays on this device — never forwarded to a teammate, CRM, or askStart overlay chat.
   screenCaptureCheck: 'permissions:screenCaptureCheck',
   listeningState: 'listening:state',
+  meetingPhaseGet: 'meeting:phase-get',
+  meetingPhaseTransition: 'meeting:phase-transition',
+  meetingPhaseChanged: 'meeting:phase-changed',
   inputSessionStart: 'input-session:start',
   inputSessionStop: 'input-session:stop',
   inputSessionConfirm: 'input-session:confirm',
@@ -313,8 +314,6 @@ export const IPC = {
   commandSpeechFinish: 'command-speech:finish',
   commandSpeechCancel: 'command-speech:cancel',
   asrBundled: 'asr:bundled',
-  // Onboarding + Settings: live Parakeet/Whisper-floor readiness (bundled or userData). Distinct from
-  // asrBundled, which only answers “is the installer/repo resources/ manifest complete?”
   asrAssetsStatus: 'asr:assets-status',
   asrAssetsEnsure: 'asr:assets-ensure',
   speechPackState: 'speech-pack:state',
@@ -322,12 +321,8 @@ export const IPC = {
   speechPackPlanPreview: 'speech-pack:plan-preview',
   speechPackInstallWithPlan: 'speech-pack:install-with-plan',
   speechPackProgress: 'speech-pack:progress',
-  // Métis Local (on-device LLM): readiness metadata plus a start/retry that does not require toggling
-  // Local AI (routing) on. Cancel/delete stay off the renderer — main owns the transfer.
   localModelsList: 'localModels:list',
   localModelsEnsure: 'localModels:ensure',
-  // MQA-247: the high-accuracy transcription model. Its own pair rather than folded into the LLM channel above:
-  // different asset, different size, different consent, and a user may want one and not the other.
   asrModelState: 'asrModel:state',
   asrModelFetch: 'asrModel:fetch',
   asrModelRemove: 'asrModel:remove',

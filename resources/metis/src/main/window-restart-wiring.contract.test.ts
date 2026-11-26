@@ -24,7 +24,7 @@ function functionBody(name: string): string {
 }
 
 describe('M2-0036 Restart Métis window tray state wiring', () => {
-  it.each(['setListeningActive', 'setAudioArmed', 'setLegacyListeningActive', 'setCloudSttIpcOwner'])(
+  it.each(['setListeningActive', 'setAudioArmed', 'setCloudSttIpcOwner'])(
     '%s refreshes the tray menu when the capture state changes',
     (name) => {
       const body = functionBody(name)

@@ -52,12 +52,8 @@ export interface InputSessionLifecycleControllerDependencies {
   getWindow(): InputSessionLifecycleWindow | null
   getMeetingCaptureOwnerWebContentsId(): number | null
   setMeetingCaptureOwnerWebContentsId(id: number | null): void
-  getActiveLiveSpeakerStartedAt(): number | null
-  setActiveLiveSpeakerStartedAt(startedAt: number | null): void
   discardActiveLiveSpeakerSession(): void
   closeLiveSpeakerReceipt(startedAt: number): void
-  setLegacyListeningActive(on: boolean): void
-  setListeningActive(on: boolean): void
   setTrayRecording(on: boolean): void
   setRecordingPowerSaveBlock(on: boolean): void
   parakeetRelease(): Promise<unknown>
@@ -177,21 +173,16 @@ export class InputSessionLifecycleController {
       }
     }
     deps.meetingMicCaptureAuthority.revokeMeeting(startedAt, reason)
-    if (speakerDisposition === 'discard' && startedAt !== null && deps.getActiveLiveSpeakerStartedAt() === startedAt) {
+    if (speakerDisposition === 'discard' && startedAt !== null) {
       // Discard releases this exact reservation itself. Continue all teardown below; an early return here
       // would leave native capture and the tray/power indicators running after the renderer died.
       deps.discardActiveLiveSpeakerSession()
     } else {
-      deps.inputSessionAuthority.releaseMeeting(startedAt)
-      if (startedAt !== null && deps.getActiveLiveSpeakerStartedAt() === startedAt) {
-        deps.closeLiveSpeakerReceipt(startedAt)
-        deps.setActiveLiveSpeakerStartedAt(null)
-      }
+      deps.inputSessionAuthority.releaseMeeting(startedAt, { hardStop: true, reason })
+      if (startedAt !== null) deps.closeLiveSpeakerReceipt(startedAt)
     }
     deps.incrementInputSessionContextRevision()
     deps.setMeetingCaptureOwnerWebContentsId(null)
-    deps.setLegacyListeningActive(false)
-    deps.setListeningActive(false)
     deps.setTrayRecording(false)
     deps.setRecordingPowerSaveBlock(false)
     void deps.parakeetRelease().catch(() => {})
