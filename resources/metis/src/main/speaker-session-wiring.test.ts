@@ -24,6 +24,7 @@ import {
 import { InputSessionLifecycleController } from './lifecycle/input-session-lifecycle-controller'
 import { TranscriptSaveReceiptStore } from './transcript-save-receipts'
 import { createListeningStateHandler } from './listening-state-ipc'
+import { acceptLiveSpeakerTransition as acceptMeetingPhaseTransition } from './lifecycle/meeting-phase-wiring'
 import { createSpeakerId, type SpeakerEnrollmentSnapshot, type SpeakerId } from './speaker-id'
 import { crashDetail } from './infra/observability/crash-taxonomy'
 import { createImportMeetingWriteAdapters } from './import-meeting-write-adapters'
@@ -31,6 +32,13 @@ import { readModuleSource } from '../test-helpers/module-source'
 
 const indexText = readFileSync(join(__dirname, 'index.ts'), 'utf8')
 const indexSource = ts.createSourceFile('index.ts', indexText, ts.ScriptTarget.Latest, true)
+const meetingPhaseIpcText = readModuleSource(__dirname, './ipc/meeting-phase-ipc').text
+const meetingPhaseIpcSource = ts.createSourceFile(
+  'meeting-phase-ipc',
+  meetingPhaseIpcText,
+  ts.ScriptTarget.Latest,
+  true
+)
 
 function runSource(sourceText: string, globals: Record<string, unknown>): any {
   const compiled = ts.transpileModule(sourceText, {
@@ -95,21 +103,27 @@ function actualFunction(name: string, globals: Record<string, unknown>): (...arg
 
 function actualIpcHandler(channel: string, globals: Record<string, unknown>): (...args: any[]) => any {
   let callback: ts.Expression | undefined
-  const visit = (node: ts.Node): void => {
-    if (
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      node.expression.expression.getText(indexSource) === 'ipcMain' &&
-      node.expression.name.text === 'handle' &&
-      node.arguments[0]?.getText(indexSource) === `IPC.${channel}`
-    )
-      callback = node.arguments[1]
-    ts.forEachChild(node, visit)
+  let owner: ts.SourceFile = indexSource
+  for (const source of [indexSource, meetingPhaseIpcSource]) {
+    const visit = (node: ts.Node): void => {
+      if (
+        ts.isCallExpression(node) &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        node.expression.expression.getText(source) === 'ipcMain' &&
+        node.expression.name.text === 'handle' &&
+        node.arguments[0]?.getText(source) === `IPC.${channel}`
+      ) {
+        callback = node.arguments[1]
+        owner = source
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(source)
+    if (callback) break
   }
-  visit(indexSource)
   expect(callback, `Actual IPC.${channel} handler was not found`).toBeDefined()
   if (!callback) return () => undefined
-  return runSource(`globalThis.result = (${callback.getText(indexSource)});`, globals)
+  return runSource(`globalThis.result = (${callback.getText(owner)});`, globals)
 }
 
 function actualRendererGoneHarness(globals: Record<string, unknown>): {
@@ -287,12 +301,8 @@ function sessionApi(options: {
     '  getWindow: () => win,',
     '  getMeetingCaptureOwnerWebContentsId: () => meetingCaptureOwnerWebContentsId,',
     '  setMeetingCaptureOwnerWebContentsId: (id) => { meetingCaptureOwnerWebContentsId = id; },',
-    '  getActiveLiveSpeakerStartedAt: () => activeLiveSpeakerStartedAt,',
-    '  setActiveLiveSpeakerStartedAt: (startedAt) => { activeLiveSpeakerStartedAt = startedAt; },',
     '  discardActiveLiveSpeakerSession,',
     '  closeLiveSpeakerReceipt,',
-    '  setLegacyListeningActive,',
-    '  setListeningActive,',
     '  setTrayRecording,',
     '  setRecordingPowerSaveBlock,',
     '  parakeetRelease,',
@@ -320,6 +330,7 @@ function sessionApi(options: {
     meetingMicCaptureAuthority,
     InputSessionLifecycleController,
     ownerSessionLifecycle: { current: () => options.ownerSession ?? null },
+    acceptMeetingPhaseTransition,
     revokeMeetingMicCaptureGrants: lifecycle.revokeMeetingMicCaptureGrants,
     setListeningActive: lifecycle.setListeningActive,
     setTrayRecording: lifecycle.setTrayRecording,
@@ -360,13 +371,18 @@ function actualListeningStateHandler(api: SessionApi): (...args: any[]) => Promi
     assertMainWindow: vi.fn(),
     requireAuth: () => true,
     acceptLiveSpeakerTransition: api.acceptLiveSpeakerTransition,
+    consumeMeetingStartActivation: (event: { sender: { id: number } }) => {
+      const frame = api.activationFrameFromEvent(event)
+      return !!frame && api.meetingStartActivationAuthority.consume(frame, MEETING_START_ACTION)
+    },
+    onMeetingStart: vi.fn(),
     activationFrameFromEvent: api.activationFrameFromEvent,
     meetingStartActivationAuthority: api.meetingStartActivationAuthority,
     MEETING_START_ACTION,
     setListeningActive: api.lifecycle.setListeningActive,
     setTrayRecording: api.lifecycle.setTrayRecording,
     setRecordingPowerSaveBlock: api.lifecycle.setRecordingPowerSaveBlock,
-    parakeetRelease: api.lifecycle.parakeetRelease,
+    releaseParakeet: api.lifecycle.parakeetRelease,
     releaseSpeakerEmbedding: api.lifecycle.releaseSpeakerEmbedding,
     resetDustConversation: vi.fn(),
     tellTeamsMeetingChat: vi.fn(),
@@ -440,7 +456,7 @@ function expectCrashCaptureTeardown(api: SessionApi, startedAt: number): void {
   expect(api.meetingStartedAt()).toBeNull()
   expect(api.lifecycle.parakeetRelease).toHaveBeenCalledTimes(1)
   expect(api.lifecycle.releaseSpeakerEmbedding).toHaveBeenCalledExactlyOnceWith('live')
-  expect(api.lifecycle.setListeningActive).toHaveBeenCalledWith(false)
+  expect(api.inputSessionAuthority.meetingPhase).toBe('idle')
   expect(api.lifecycle.setTrayRecording).toHaveBeenCalledWith(false)
   expect(api.lifecycle.setRecordingPowerSaveBlock).toHaveBeenCalledWith(false)
 }
@@ -656,12 +672,12 @@ describe('authoritative live speaker identity', () => {
     expect(api.acceptLiveSpeakerTransition({ on: true })).toBe(true)
     expect(api.captureLiveSpeakerKey(undefined)).toBeNull()
     expect(api.acceptLiveSpeakerTransition({ on: false })).toBe(true)
-    expect(refresh).toHaveBeenCalledTimes(2)
+    expect(refresh).not.toHaveBeenCalled()
     expect(api.acceptLiveSpeakerTransition({ on: true, startedAt: 300 })).toBe(true)
     expect(api.acceptLiveSpeakerTransition({ on: false })).toBe(false)
     expect(api.acceptLiveSpeakerTransition({ on: true })).toBe(false)
     expect(api.captureLiveSpeakerKey(300)).toBe('live:300')
-    expect(refresh).toHaveBeenCalledTimes(2)
+    expect(refresh).not.toHaveBeenCalled()
   })
 
   it('retains capture ownership but revokes every speaker continuation when privacy turns off', async () => {
