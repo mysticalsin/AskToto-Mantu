@@ -14,6 +14,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
+import { childEnv, validatedWindowsSystemRoot } from '../../child-env'
 import { scheduleWarmTimer, type WarmTimer } from '../scheduler/warm-cli-timer'
 
 export interface WarmTarget {
@@ -83,12 +84,12 @@ export function killWarmProcessTree(
   exec: WarmTaskkill = defaultTaskkill
 ): Promise<void> | void {
   if (process.platform !== 'win32' || typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0) return
-  const taskkill = `${process.env.SystemRoot || 'C:\\Windows'}\\System32\\taskkill.exe`
+  const taskkill = `${validatedWindowsSystemRoot()}\\System32\\taskkill.exe`
   return new Promise((resolve, reject) => {
     exec(
       taskkill,
       ['/pid', String(pid), '/T', '/F'],
-      { windowsHide: true, timeout: TASKKILL_TIMEOUT_MS },
+      { windowsHide: true, timeout: TASKKILL_TIMEOUT_MS, env: childEnv() },
       (error) => {
         if (error) reject(error)
         else resolve()
