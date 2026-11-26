@@ -22,8 +22,18 @@ vi.mock('electron')
 
 const settingsFor = (folder: string): Settings => ({ meetingsFolder: folder, encryptTranscripts: false }) as Settings
 const md = (date: string): string =>
-  ['---', 'type: meeting-transcript', 'mode: "meeting"', `date: ${date}`, '---', '', '## Full transcript', '',
-    '**[10:00:00] Them:** hello', ''].join('\n')
+  [
+    '---',
+    'type: meeting-transcript',
+    'mode: "meeting"',
+    `date: ${date}`,
+    '---',
+    '',
+    '## Full transcript',
+    '',
+    '**[10:00:00] Them:** hello',
+    ''
+  ].join('\n')
 
 const SECRET = 'zzq-secret-stage'
 const DEAL = slugify('Acme Core Banking')
@@ -122,7 +132,12 @@ describe('field dismiss review round', () => {
       expect(d.stage_provenance!.state).toBe('extracted')
       expect(isDismissedSuggestion(d.stage_provenance)).toBe(false)
       const live = stageState()
-      expect(await rebuild([['m1.md', '2026-06-05', 'X'], ['m2.md', '2026-06-01', 'Y']])).toEqual(live)
+      expect(
+        await rebuild([
+          ['m1.md', '2026-06-05', 'X'],
+          ['m2.md', '2026-06-01', 'Y']
+        ])
+      ).toEqual(live)
     })
 
     it('retracting an unrelated meeting of the deal never brings a dismissed stage back', async () => {

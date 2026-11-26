@@ -42,9 +42,12 @@ describe('dismissed suggestions (a derived marker, never the raw value)', () => 
     expect(mirrorProvenant({ state: 'extracted', value: 'CFO', suppressed: true }, null)).toBeNull()
     expect(mirrorProvenant({ state: 'extracted', value: 'CTO', dismissed: [FP] }, null)).toBe('CTO')
     expect(
-      mirrorProvenant({ state: 'extracted', value: { signal: 'x', evidence: 'y' }, suppressed: true }, {
-        ...EMPTY_VELOCITY
-      })
+      mirrorProvenant(
+        { state: 'extracted', value: { signal: 'x', evidence: 'y' }, suppressed: true },
+        {
+          ...EMPTY_VELOCITY
+        }
+      )
     ).toEqual(EMPTY_VELOCITY)
   })
 
