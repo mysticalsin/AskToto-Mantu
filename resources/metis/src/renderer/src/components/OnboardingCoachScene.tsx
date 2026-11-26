@@ -54,7 +54,7 @@ export function OnboardingCoachScene({
 }): JSX.Element {
   const [choice, setChoice] = useState<CoachChoice>('later')
   return (
-    <div key="coach" data-scene="coach" className="scene-enter flex flex-col items-center gap-5">
+    <div key="coach" data-scene="coach" className="scene-enter onboard-coach flex flex-col items-center gap-5">
       <div className="flex flex-col items-center gap-1.5">
         <h2 className="m-0 text-[22px] font-semibold text-[color:var(--color-ink)]">{COACH_SCENE_TITLE}</h2>
         {COACH_SCENE_LINES.map((line) => (
@@ -70,7 +70,7 @@ export function OnboardingCoachScene({
           aria-pressed={choice === 'later'}
           data-chosen={choice === 'later'}
           onClick={() => setChoice('later')}
-          className={CHOICE_CLASS}
+          className={'onboard-coach-choice ' + CHOICE_CLASS}
         >
           <ChoiceCheck chosen={choice === 'later'} />
           Turn on later
@@ -80,7 +80,7 @@ export function OnboardingCoachScene({
           aria-pressed={choice === 'now'}
           data-chosen={choice === 'now'}
           onClick={() => setChoice('now')}
-          className={CHOICE_CLASS}
+          className={'onboard-coach-choice ' + CHOICE_CLASS}
         >
           <ChoiceCheck chosen={choice === 'now'} />
           Turn on now
