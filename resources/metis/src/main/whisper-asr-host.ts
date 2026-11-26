@@ -103,7 +103,9 @@ async function ensureAsr(): Promise<any> {
   if (asr) return asr
   if (loadingAsr) return loadingAsr
   const mod = loadTransformers()
-  if (!mod || !modelsPath) throw new Error('Could not load the transcription files. Check your connection and try again.')
+  if (!mod || !modelsPath) {
+    throw new Error('Could not load the transcription files. Check your connection and try again.')
+  }
   const { pipeline, env } = mod
   env.allowLocalModels = true
   const { tier, root } = tierAndRoot(modelsPath)
@@ -141,20 +143,20 @@ export async function decodeWhisperWithVocabulary(
     ? options.vocabulary.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
     : []
   const prompt = vocab.length > 0 ? buildWhisperInitialPrompt(vocab) : ''
-  const decoderInputIds = prompt
+  const built = prompt
     ? buildWhisperDecoderInputIds(model, prompt, options.language, options.task ?? 'transcribe')
     : null
   const opts: Record<string, unknown> = { return_timestamps: false }
-  if (decoderInputIds) {
-    opts.decoder_input_ids = decoderInputIds
+  if (built) {
+    opts.decoder_input_ids = built.ids
   } else {
     if (options.language) opts.language = options.language
     if (options.task) opts.task = options.task
   }
   const out: any = await model(samples, opts)
   let text = (Array.isArray(out) ? out.map((o: any) => o.text).join(' ') : out?.text || '').trim()
-  if (decoderInputIds && prompt) text = stripWhisperPromptPrefix(text, prompt)
-  if (text && isFaintAudioHallucination(text, chunkRms(samples), vocab)) text = ''
+  if (built) text = stripWhisperPromptPrefix(text, built.promptText)
+  if (text && vocab.length > 0 && isFaintAudioHallucination(text, chunkRms(samples), vocab)) text = ''
   return text
 }
 

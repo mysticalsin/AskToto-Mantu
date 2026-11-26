@@ -165,7 +165,8 @@ function rewriteClock(text: string, lang: Lang): string {
 /** English "half past ten", "quarter past nine", "quarter to ten": unambiguous without a preposition. */
 function rewriteEnglishRelative(text: string): string {
   const hours = LOCALES.English.hours
-  const re = new RegExp(`${BEFORE}(?<kind>half past|quarter past|quarter to)\\s+(?<h>${alternation(hours)})${AFTER}`, 'giu')
+  const kind = 'half past|quarter past|quarter to'
+  const re = new RegExp(`${BEFORE}(?<kind>${kind})\\s+(?<h>${alternation(hours)})${AFTER}`, 'giu')
   return text.replace(re, (...args: unknown[]) => {
     const g = args[args.length - 1] as { kind: string; h: string }
     const h = lookup(hours, g.h)
@@ -177,18 +178,45 @@ function rewriteEnglishRelative(text: string): string {
   })
 }
 
-/** English compact 3-4 digit clock times after a preposition ("at 1030" -> "at 10:30", never years like 1930/2030). */
+/**
+ * Compact clock digits after at/before/after/until/till only.
+ * 3–4 digits convert only with an explicit am/pm/o'clock.
+ * Bare 10xx–12xx (minutes 15/30/45) converts only at a clause end, so a following word stays a quantity.
+ * "at 1030." still becomes "at 10:30." A decimal or percent does not.
+ */
 function rewriteEnglishCompactDigits(text: string): string {
-  const preps = LOCALES.English.prepositions
-  const re = new RegExp(`${BEFORE}(?<p>${preps})(?<gap>\\s+)(?<h>1[0-2]|[1-9])(?<m>15|30|45)${AFTER}`, 'giu')
-  return text.replace(re, (...args: unknown[]) => {
-    const g = args[args.length - 1] as { p: string; gap: string; h: string; m: string }
-    return `${g.p}${g.gap}${g.h}:${g.m}`
-  })
+  const preps = 'at|before|after|until|till'
+  const suffix = "a\\.m\\.|p\\.m\\.|am|pm|o'clock"
+  const withSuffix = new RegExp(
+    `${BEFORE}(?<p>${preps})(?<gap>\\s+)(?<h>1[0-2]|[1-9])(?<m>15|30|45)(?<suf>\\s*(?:${suffix}))${AFTER}`,
+    'giu'
+  )
+  const fourDigit = new RegExp(
+    `${BEFORE}(?<p>${preps})(?<gap>\\s+)(?<h>1[0-2])(?<m>15|30|45)(?<tail>\\s*(?:[.,;:!?]+(?!\\d)|$))`,
+    'giu'
+  )
+  const apply = (re: RegExp): void => {
+    text = text.replace(re, (...args: unknown[]) => {
+      const g = args[args.length - 1] as {
+        p: string
+        gap: string
+        h: string
+        m: string
+        suf?: string
+        tail?: string
+      }
+      return `${g.p}${g.gap}${Number(g.h)}:${g.m}${g.suf ?? ''}${g.tail ?? ''}`
+    })
+  }
+  apply(withSuffix)
+  apply(fourDigit)
+  return text
 }
 
 function rewriteDigitTimes(text: string, loc: Locale): string {
-  return text.replace(loc.digitTime, (whole, h: string, m: string) => (Number(h) > 23 ? whole : loc.digitOut(String(Number(h)), m)))
+  return text.replace(loc.digitTime, (whole, h: string, m: string) =>
+    Number(h) > 23 ? whole : loc.digitOut(String(Number(h)), m)
+  )
 }
 
 function languageOf(text: string, language?: string | null): Lang | null {

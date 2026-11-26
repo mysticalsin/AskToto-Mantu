@@ -64,8 +64,6 @@ export function advanceLanguageProbe(args: {
   switchAfter?: number
   /** Window itself contains the new language alongside another — counts as stronger switch evidence. */
   mixed?: boolean
-  /** Window is unmistakably dominated by the new language — accelerates mid-meeting re-pinning to one window. */
-  strong?: boolean
 }): {
   pinnedLang: string | null
   switchRun: SwitchRun | null
@@ -73,8 +71,9 @@ export function advanceLanguageProbe(args: {
 } {
   const switchAfter = args.switchAfter ?? SWITCH_AFTER
   const pinned = args.pinnedLang
-  // Mixed or strong evidence only accelerates a MID-meeting switch — first pin still needs SWITCH_AFTER.
-  const step = (args.mixed || args.strong) && pinned !== null && args.detected !== pinned ? 2 : 1
+  // Mixed evidence can confirm a mid-meeting switch in one window. A single probe cannot: a pin
+  // already held needs two consecutive readings, so a quoted foreign sentence does not flip it.
+  const step = args.mixed && pinned !== null && args.detected !== pinned ? 2 : 1
   if (pinned !== null && args.detected === pinned) return { pinnedLang: pinned, switchRun: null, shouldPin: false }
   let run: SwitchRun
   if (args.switchRun && args.switchRun.lang === args.detected) {

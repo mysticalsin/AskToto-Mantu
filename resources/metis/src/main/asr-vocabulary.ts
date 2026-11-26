@@ -6,13 +6,11 @@
  * resolve the merged, bounded vocabulary automatically on every decode without coupling the ASR engines
  * to any specific store or UI.
  */
-import {
-  MAX_ASR_VOCABULARY_TERMS,
-  normalizeAsrVocabulary,
-  type AsrVocabularyProvider
-} from '@shared/asr-vocabulary'
+import { MAX_ASR_VOCABULARY_TERMS, normalizeAsrVocabulary, type AsrVocabularyProvider } from '@shared/asr-vocabulary'
+import { ON_DEVICE_ASR_VOCABULARY_ID, registerDefaultAsrVocabularySources } from './asr-vocabulary-sources'
 
 const providers = new Map<string, AsrVocabularyProvider>()
+let defaultInstalled = false
 
 /** Registers a named read-only vocabulary provider and returns an unregister function. */
 export function registerAsrVocabularyProvider(id: string, provider: AsrVocabularyProvider): () => void {
@@ -30,6 +28,18 @@ export function unregisterAsrVocabularyProvider(id: string): void {
 /** Clears all registered providers (intended for tests and session resets). */
 export function clearAsrVocabularyProviders(): void {
   providers.clear()
+  defaultInstalled = false
+}
+
+/**
+ * Installs the on-device source once. Another registered provider does not suppress it.
+ * A caller that already registered `ON_DEVICE_ASR_VOCABULARY_ID` keeps that provider.
+ */
+export function ensureDefaultAsrVocabularyProvider(): void {
+  if (defaultInstalled) return
+  defaultInstalled = true
+  if (providers.has(ON_DEVICE_ASR_VOCABULARY_ID)) return
+  registerDefaultAsrVocabularySources(registerAsrVocabularyProvider)
 }
 
 /**
@@ -40,6 +50,7 @@ export async function resolveAsrVocabulary(
   extraTerms?: readonly string[],
   maxTerms: number = MAX_ASR_VOCABULARY_TERMS
 ): Promise<string[]> {
+  ensureDefaultAsrVocabularyProvider()
   if (providers.size === 0 && (!extraTerms || extraTerms.length === 0)) return []
   const collected: string[] = []
   for (const provider of providers.values()) {

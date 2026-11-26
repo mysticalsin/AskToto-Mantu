@@ -386,12 +386,12 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
       const opts: Record<string, unknown> = { return_timestamps: false }
       const vocab = Array.isArray(msg.vocabulary) ? normalizeAsrVocabulary(msg.vocabulary) : activeVocabulary
       const prompt = vocab.length > 0 ? buildWhisperInitialPrompt(vocab) : ''
-      let decoderInputIds: number[] | null = null
+      let built: { ids: number[]; promptText: string } | null = null
       if (activeLang && !probing) {
         const langToken = activeLang.toLowerCase()
-        decoderInputIds = prompt ? buildWhisperDecoderInputIds(asr, prompt, langToken, 'transcribe') : null
-        if (decoderInputIds) {
-          opts.decoder_input_ids = decoderInputIds
+        built = prompt ? buildWhisperDecoderInputIds(asr, prompt, langToken, 'transcribe') : null
+        if (built) {
+          opts.decoder_input_ids = built.ids
         } else {
           opts.language = langToken
           opts.task = 'transcribe'
@@ -399,7 +399,7 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
       }
       const out: any = await asr(msg.audio, opts)
       let text = (Array.isArray(out) ? out.map((o) => o.text).join(' ') : out?.text || '').trim()
-      if (decoderInputIds && prompt) text = stripWhisperPromptPrefix(text, prompt)
+      if (built) text = stripWhisperPromptPrefix(text, built.promptText)
       if (text && vocab.length > 0 && isFaintAudioHallucination(text, pcmRms(msg.audio), vocab)) text = ''
       if (text) followLanguage(text)
       post({ type: 'text', text, speaker, partial: !!msg.partial })

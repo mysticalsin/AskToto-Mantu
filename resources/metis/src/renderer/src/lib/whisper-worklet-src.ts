@@ -32,7 +32,8 @@ const CUT_SEARCH = Math.round(SAMPLE_RATE * 1.5) // at the cap, look for the qui
 const CUT_WINDOW = SAMPLE_RATE / 10   // 100 ms analysis window for that search
 const CUT_HOP = SAMPLE_RATE / 100     // 10 ms step
 const MIN_TAIL = SAMPLE_RATE / 2      // a carried remainder shorter than 0.5 s is merged into the chunk instead
-const PRE_ROLL_SAMPLES = Math.round(SAMPLE_RATE * 0.5) // keep 0.5 s of lead-in while idle so pauses never consume the 6 s cap
+const PRE_ROLL_SAMPLES = Math.round(SAMPLE_RATE * 0.5)
+// Keep 0.5 s of lead-in while idle so pauses never consume the 6 s cap.
 const PRE_ROLL_COMPACT = PRE_ROLL_SAMPLES + Math.round(SAMPLE_RATE * 0.25)
 const SPOOL_SAMPLES = SAMPLE_RATE * 2 // meeting-audio spool chunk (only when processorOptions.spool is set)
 const makeVad = ${makeVad.toString()}
@@ -47,6 +48,7 @@ class WhisperWorklet extends AudioWorkletProcessor {
     this.buf = new Float32Array(MAX_SAMPLES)
     this.fill = 0
     this.partialSent = false
+    this.speechAt = -1
     this.sealed = false
     this.vad = makeVad()
     this.agc = makeAgc() // lifts quiet speech before the floors and the VAD see it
@@ -102,6 +104,7 @@ class WhisperWorklet extends AudioWorkletProcessor {
     const n = this.fill
     this.fill = 0
     this.partialSent = false
+    this.speechAt = -1
     this.vad.reset()
     if (!this.keepable(n)) return
     const chunk = this.buf.slice(0, n)
@@ -136,7 +139,10 @@ class WhisperWorklet extends AudioWorkletProcessor {
       const blockEnd = Math.min(tail.length, p + 128)
       let sq = 0
       for (let i = p; i < blockEnd; i++) sq += tail[i] * tail[i]
-      if (this.vad.step(Math.sqrt(sq / (blockEnd - p)), blockEnd - p)) {
+      const had = this.vad.hasSpeech()
+      const ended = this.vad.step(Math.sqrt(sq / (blockEnd - p)), blockEnd - p)
+      if (this.speechAt < 0 && !had && this.vad.hasSpeech()) this.speechAt = p - start
+      if (ended) {
         this.fill = blockEnd - start
         this.emit()
         const rest = tail.subarray(blockEnd)
@@ -180,13 +186,25 @@ class WhisperWorklet extends AudioWorkletProcessor {
       }
     }
 
+    const hadSpeech = this.vad.hasSpeech()
     const endpoint = cut ? false : this.vad.step(rms, n)
-    if (endpoint) {
-      this.emit() // end of turn
-    } else if (!this.vad.hasSpeech() && this.fill >= PRE_ROLL_COMPACT) {
-      // Trim old idle silence down to the rolling pre-roll so pauses never eat the 6 s budget of the next sentence.
-      this.buf.copyWithin(0, this.fill - PRE_ROLL_SAMPLES, this.fill)
-      this.fill = PRE_ROLL_SAMPLES
+    if (!cut && this.speechAt < 0 && !hadSpeech && this.vad.hasSpeech()) {
+      this.speechAt = Math.max(0, this.fill - n)
+    }
+    const shortReplyEnded = !cut && this.speechAt >= 0 && this.vad.transientEnded()
+    if (endpoint || shortReplyEnded) {
+      this.emit() // end of turn, or a short reply followed by a full pause
+    } else if (this.fill >= PRE_ROLL_COMPACT) {
+      // Trim only idle lead-in. Samples from the first active quantum, minus 0.5 s, stay in the window.
+      const keepFrom = this.speechAt >= 0
+        ? Math.max(0, this.speechAt - PRE_ROLL_SAMPLES)
+        : Math.max(0, this.fill - PRE_ROLL_SAMPLES)
+      if (keepFrom > 0) {
+        this.buf.copyWithin(0, keepFrom, this.fill)
+        this.fill -= keepFrom
+        if (this.speechAt >= 0) this.speechAt -= keepFrom
+        this.partialSent = false
+      }
     }
     if (this.vad.hasSpeech() && !this.partialSent && this.fill >= PARTIAL_SAMPLES) this.emitPartial()
     return true

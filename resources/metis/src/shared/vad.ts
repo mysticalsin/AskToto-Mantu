@@ -80,7 +80,13 @@ export function isSpeechLikeWindow(buf: Float32Array, n: number): boolean {
   return false
 }
 
-export function makeVad(): { step: (rms: number, n: number) => boolean; reset: () => void; hasSpeech: () => boolean } {
+export function makeVad(): {
+  step: (rms: number, n: number) => boolean
+  reset: () => void
+  hasSpeech: () => boolean
+  /** Sub-MIN_SPEECH burst followed by a full endpoint of silence. Batch windows must not clear `speech`. */
+  transientEnded: () => boolean
+} {
   const SR = 16000
   const ENDPOINT = Math.round(SR * 0.6) // continuous trailing silence that ends a turn (~0.6s). Tuned for
   // low turn-detection latency: still 2× a typical inter-word gap (~0.3s) so it never cuts mid-sentence,
@@ -105,7 +111,7 @@ export function makeVad(): { step: (rms: number, n: number) => boolean; reset: (
   const UP_IDLE = 1.25 // per second
   const DOWN_IDLE = 6
   const UP_HELD = 0.1
-  const CALIBRATION_SAMPLES = Math.round(SR * 0.4) // enough room tone to distinguish quiet speech from a cold-start spike
+  const CALIBRATION_SAMPLES = Math.round(SR * 0.4) // room tone that separates quiet speech from a cold start
   const QUIET_RISES = 2 // two syllabic rises are required; a steady low bed never qualifies by level alone
   const QUIET_RISE_WINDOW = Math.round(SR * 1.2)
   let floor = 0
@@ -152,15 +158,16 @@ export function makeVad(): { step: (rms: number, n: number) => boolean; reset: (
         quietRiseAge = 0
       } else {
         silence += n
-        // A short sub-threshold transient (cough/click < MIN_SPEECH) followed by a full endpoint silence
-        // is noise, not an open utterance: clear `speech` so idle pre-roll compaction can resume.
-        if (speech > 0 && speech < MIN_SPEECH && silence >= ENDPOINT) speech = 0
       }
       previousRms = rms
       return speech >= MIN_SPEECH && silence >= ENDPOINT
     },
     hasSpeech() {
       return active || speech > 0
+    },
+    transientEnded() {
+      // Live-only signal. Zeroing `speech` here would move batch import windows, so the worklet emits instead.
+      return speech > 0 && speech < MIN_SPEECH && silence >= ENDPOINT
     },
     reset() {
       // `floor` deliberately survives: it describes the channel's background, not the turn. The worklet
