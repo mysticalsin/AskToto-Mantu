@@ -75,7 +75,7 @@ export function base64urlEncode(bytes: Uint8Array): string {
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }
 
-export function base64urlDecode(s: string): Uint8Array {
+export function base64urlDecode(s: string): Uint8Array<ArrayBuffer> {
   const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/'))
   const out = new Uint8Array(bin.length)
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
@@ -83,7 +83,8 @@ export function base64urlDecode(s: string): Uint8Array {
 }
 
 async function sha256(bytes: Uint8Array): Promise<Uint8Array> {
-  return new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+  // Copy into an ArrayBuffer-backed view: WebCrypto's BufferSource excludes SharedArrayBuffer-backed arrays (TS 5.9).
+  return new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(bytes)))
 }
 
 /** `kid` of a raw Ed25519 public key: the first 16 characters of base64url(SHA-256(key)). */
@@ -145,7 +146,7 @@ function sameString(a: string, b: string): boolean {
   return diff === 0
 }
 
-async function keyFor(kid: string, publicKeys: readonly string[]): Promise<Uint8Array | null> {
+async function keyFor(kid: string, publicKeys: readonly string[]): Promise<Uint8Array<ArrayBuffer> | null> {
   for (const encoded of publicKeys) {
     if (!isMetisPublicKey(encoded)) continue
     const raw = base64urlDecode(encoded)
@@ -165,7 +166,7 @@ export async function verifyMetisIdentityToken(
 
   let header: unknown
   let payload: unknown
-  let signature: Uint8Array
+  let signature: Uint8Array<ArrayBuffer>
   try {
     header = JSON.parse(dec.decode(base64urlDecode(parts[0])))
     payload = JSON.parse(dec.decode(base64urlDecode(parts[1])))
