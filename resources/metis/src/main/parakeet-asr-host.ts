@@ -9,7 +9,6 @@
 import { cpus } from 'node:os'
 import { isFaintAudioHallucination } from '../shared/faint-transcript-filter'
 import { applyTermCorrector, compileTermCorrector, type TermCorrector } from '../shared/asr-term-corrector'
-import { isSpeechLikeWindow } from '../shared/vad'
 
 const SAMPLE_RATE = 16_000
 const MAX_SAMPLES = SAMPLE_RATE * 30
@@ -49,7 +48,13 @@ interface ModelFiles {
 type HostRequest =
   | { type: 'probe'; id: string }
   | { type: 'warmup'; id: string; files: ModelFiles }
-  | { type: 'transcribe'; id: string; files: ModelFiles; pcm: ArrayBuffer; vocabulary?: string[] }
+  | {
+      type: 'transcribe'
+      id: string
+      files: ModelFiles
+      pcm: ArrayBuffer
+      vocabulary?: string[]
+    }
 
 export interface ParakeetHostPort {
   on(event: 'message', listener: (event: { data?: unknown } | unknown) => void): unknown
@@ -153,10 +158,7 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
       for (const sample of samples) {
         if (!Number.isFinite(sample)) throw new Error('Parakeet PCM samples must be finite.')
       }
-      if (!isSpeechLikeWindow(samples, samples.length)) {
-        port.postMessage({ type: 'result', id: request.id, text: '' })
-        return
-      }
+      // Always decode. Dropping non-speech windows here ate short dictation and command words.
       const rec = getRecognizer(request.files)
       const decode = async (input: Float32Array): Promise<string> => {
         const stream = rec.createStream()

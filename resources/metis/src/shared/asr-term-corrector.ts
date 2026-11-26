@@ -170,7 +170,7 @@ export function applyTermCorrector(corrector: TermCorrector, text: string): stri
           const innerLeft = phonetic(foldLetters(text.slice(window[0].start, window[size - 2].end)))
           if (editDistance(innerLeft, term.key, distance) <= distance) continue
         }
-        if (distance > 0) {
+        if (sliceFolded !== term.folded) {
           const relaxedMultiWord =
             window.length >= 2 &&
             distance === 1 &&

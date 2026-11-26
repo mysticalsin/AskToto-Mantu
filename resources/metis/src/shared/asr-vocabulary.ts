@@ -131,6 +131,12 @@ export function stripWhisperPromptPrefix(text: string, prompt: string): string {
 interface WhisperTokenizerLike {
   model?: { tokens_to_ids?: { get?: (token: string) => number | undefined } }
   encode?: (text: string, options?: { add_special_tokens?: boolean }) => number[]
+  decode?: (ids: number[], options?: { skip_special_tokens?: boolean }) => string
+}
+
+export interface WhisperDecoderPrompt {
+  ids: number[]
+  promptText: string
 }
 
 interface WhisperGenerationConfigLike {
@@ -168,16 +174,55 @@ const COMMON_LANG_CODES: Readonly<Record<string, string>> = {
 }
 
 /**
- * Builds Whisper `decoder_input_ids` = `[<|startofprev|>, ...promptTokens, <|sot|>, <|lang|>, <|task|>, <|notimestamps|>]`
- * for `@huggingface/transformers` pipelines. Returns null when un-pinned (no language), prompt is empty,
- * or the pipeline does not expose Whisper tokenizer/generation metadata (e.g. unit-test stubs).
+ * Builds Whisper decoder_input_ids:
+ * `[<|startofprev|>, ...promptTokens, <|sot|>, <|lang|>, <|task|>, <|notimestamps|>]`.
+ * Returns null when un-pinned, the prompt is empty, or the pipeline has no tokenizer metadata.
+ * Prompt tokens are whole terms only and never exceed 100. `promptText` is the text of those ids.
  */
+function encodeWholeTerms(
+  tokenizer: WhisperTokenizerLike,
+  prompt: string
+): { ids: number[]; promptText: string } | null {
+  if (!tokenizer.encode) return null
+  const terms = prompt
+    .split(/,\s*/)
+    .map((term) => term.trim())
+    .filter(Boolean)
+  const pieces = terms.length > 0 ? terms : [prompt]
+  let kept: string[] = []
+  let ids: number[] | null = null
+  for (const term of pieces) {
+    const candidate = kept.length === 0 ? term : `${kept.join(', ')}, ${term}`
+    let next: number[]
+    try {
+      next = tokenizer.encode(candidate, { add_special_tokens: false })
+    } catch {
+      break
+    }
+    if (!Array.isArray(next) || next.length === 0 || next.length > MAX_WHISPER_PROMPT_TOKENS) break
+    if (!next.every((id) => typeof id === 'number' && Number.isInteger(id))) break
+    kept.push(term)
+    ids = next
+  }
+  if (!ids || kept.length === 0) return null
+  let promptText = kept.join(', ')
+  if (tokenizer.decode) {
+    try {
+      const decoded = tokenizer.decode(ids, { skip_special_tokens: true })
+      if (typeof decoded === 'string' && decoded.trim()) promptText = decoded.trim()
+    } catch {
+      /* joined terms are the exact text that was encoded */
+    }
+  }
+  return { ids, promptText }
+}
+
 export function buildWhisperDecoderInputIds(
   pipeline: unknown,
   prompt: string,
   language?: string,
   task = 'transcribe'
-): number[] | null {
+): WhisperDecoderPrompt | null {
   const cleanPrompt = prompt.trim()
   const cleanLang = language?.trim().toLowerCase()
   if (!cleanPrompt || !cleanLang) return null
@@ -192,14 +237,8 @@ export function buildWhisperDecoderInputIds(
   const startOfPrev = tokenizer.model?.tokens_to_ids?.get?.('<|startofprev|>')
   if (typeof startOfPrev !== 'number' || !Number.isInteger(startOfPrev)) return null
 
-  let promptTokens: number[]
-  try {
-    promptTokens = tokenizer.encode(cleanPrompt, { add_special_tokens: false })
-  } catch {
-    return null
-  }
-  if (!Array.isArray(promptTokens) || promptTokens.length === 0) return null
-  const boundedPrompt = promptTokens.slice(0, MAX_WHISPER_PROMPT_TOKENS)
+  const bounded = encodeWholeTerms(tokenizer, cleanPrompt)
+  if (!bounded) return null
 
   let initTokens: number[] | null = null
   if (typeof model?._retrieve_init_tokens === 'function') {
@@ -224,6 +263,7 @@ export function buildWhisperDecoderInputIds(
     initTokens = typeof notts === 'number' ? [sot, langId, taskId, notts] : [sot, langId, taskId]
   }
 
-  const all = [startOfPrev, ...boundedPrompt, ...initTokens]
-  return all.every((id) => typeof id === 'number' && Number.isInteger(id)) ? all : null
+  const all = [startOfPrev, ...bounded.ids, ...initTokens]
+  if (!all.every((id) => typeof id === 'number' && Number.isInteger(id))) return null
+  return { ids: all, promptText: bounded.promptText }
 }
