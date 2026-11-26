@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { localKeystoreEnabled } from './secrets'
 import { WINDOWS_POWERSHELL } from './win-security'
 
 const exec = promisify(execFile)
@@ -121,8 +122,8 @@ export async function readDustSecret(
   account: string,
   service: string = DUST_KEYCHAIN_SERVICE
 ): Promise<DustSecretRead> {
-  // Only the exact value 1. Any other string still reads the OS store.
-  if (process.env.ASKTOTO_LOCAL_KEYSTORE === '1') return { value: null, accessDenied: false }
+  // Dev/QA honour only the exact value 1. Production ignores it and still reads the OS store.
+  if (localKeystoreEnabled()) return { value: null, accessDenied: false }
   switch (process.platform) {
     case 'darwin':
       return readMac(account, service)

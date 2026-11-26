@@ -7,6 +7,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('electron')
 
 const touches = vi.hoisted(() => ({ safeStorage: 0, security: 0, dust: 0 }))
+/** Existing cases are packaged QA-identity launches. Production refusal sets this false before import. */
+const qaBuild = vi.hoisted(() => ({ identity: true }))
+
+function useQaIdentity(): void {
+  vi.doMock('./qa-identity', () => ({
+    QA_IDENTITY_BUILD: qaBuild.identity,
+    installQaFaultHook(): void {
+      /* the guard tests never raise the QA fault */
+    }
+  }))
+}
 
 function isSecurityBin(file: unknown): boolean {
   const name = String(file)
@@ -63,7 +74,9 @@ describe('local keystore guard', () => {
   const oldPath = process.env.PATH
 
   beforeEach(async () => {
+    qaBuild.identity = true
     vi.resetModules()
+    useQaIdentity()
     touches.safeStorage = 0
     touches.security = 0
     touches.dust = 0
@@ -159,5 +172,38 @@ describe('local keystore guard', () => {
     writeFileSync(meeting, Buffer.concat([Buffer.from('ATKENC1\n'), Buffer.from('legacy-keychain-body')]))
     expect(decryptToTemp(meeting)).not.toBe('refused')
     expect(touches.safeStorage).toBeGreaterThan(0)
+  })
+})
+
+describe('local keystore guard — production refuses a planted env', () => {
+  let userData: string
+  let electron: typeof import('electron')
+
+  beforeEach(async () => {
+    qaBuild.identity = false
+    vi.resetModules()
+    useQaIdentity()
+    userData = mkdtempSync(join(tmpdir(), 'asktoto-keystore-guard-prod-'))
+    process.env.ASKTOTO_LOCAL_KEYSTORE = '1'
+    electron = await import('electron')
+    ;(electron.app as { isPackaged?: boolean }).isPackaged = true
+    ;(electron.app.getPath as ReturnType<typeof vi.fn>).mockImplementation((name: string) =>
+      name === 'userData' ? userData : join(userData, name)
+    )
+    vi.mocked(electron.safeStorage.isEncryptionAvailable).mockClear()
+  })
+
+  afterEach(() => {
+    delete process.env.ASKTOTO_LOCAL_KEYSTORE
+    delete (electron.app as { isPackaged?: boolean }).isPackaged
+    qaBuild.identity = true
+    rmSync(userData, { recursive: true, force: true })
+  })
+
+  it('does not honour ASKTOTO_LOCAL_KEYSTORE=1 and does probe safeStorage', async () => {
+    const { localKeystoreEnabled, useFileBackend } = await import('./secrets')
+    expect(localKeystoreEnabled()).toBe(false)
+    expect(useFileBackend()).toBe(false)
+    expect(electron.safeStorage.isEncryptionAvailable).toHaveBeenCalled()
   })
 })

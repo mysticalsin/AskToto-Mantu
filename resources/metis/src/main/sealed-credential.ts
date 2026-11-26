@@ -15,7 +15,7 @@ import {
   noteCredentialReadDenied,
   noteCredentialReadUnavailable
 } from './credential-read-denial'
-import { decryptSecret } from './secrets'
+import { decryptSecret, localKeystoreEnabled } from './secrets'
 
 export interface SealedCredentialOptions {
   /** Format marker that prefixes the AES-GCM form of this credential family. */
@@ -24,9 +24,8 @@ export interface SealedCredentialOptions {
   /** Identifier-shaped scope for the refusal record (a provider or connection id). */
   readonly scope?: string
   /**
-   * True: a forced local keystore (ASKTOTO_LOCAL_KEYSTORE) means the OS keystore is never consulted, so an old
-   * keystore-only blob is refused instead of prompting. Every reader uses true; the option exists so a caller
-   * that needs the old behaviour must say so.
+   * True: a dev/QA local keystore means the OS keystore is never consulted, so an old keystore-only blob is
+   * refused instead of prompting. Production ignores ASKTOTO_LOCAL_KEYSTORE. Every reader uses true.
    */
   readonly honourLocalKeystore?: boolean
 }
@@ -56,7 +55,7 @@ export function openSealedCredential(buf: Buffer, options: SealedCredentialOptio
       return note(error)
     }
   }
-  if ((options.honourLocalKeystore ?? true) && process.env.ASKTOTO_LOCAL_KEYSTORE === '1') {
+  if ((options.honourLocalKeystore ?? true) && localKeystoreEnabled()) {
     noteCredentialReadUnavailable(credential, 'keychain-locked', scope)
     return EMPTY
   }

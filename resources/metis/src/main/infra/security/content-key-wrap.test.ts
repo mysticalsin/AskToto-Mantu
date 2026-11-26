@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCipheriv, randomBytes } from 'node:crypto'
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -136,11 +137,13 @@ describe('content-key wrap: generate / wrap / unwrap', () => {
     expect(unwrapped.key.equals(key)).toBe(true)
   })
 
-  it('falls back to the file backend when packaged but safeStorage is unavailable', () => {
+  it('does not mint a raw file key when packaged production safeStorage is unavailable', () => {
     appState.isPackaged = true
     vi.mocked(safeStorage.isEncryptionAvailable).mockReturnValue(false)
     const wrapped = wrapContentKey(generateContentKey())
-    expect(wrapped.ok && wrapped.wrapped.startsWith('F:')).toBe(true)
+    expect(wrapped.ok).toBe(false)
+    if (!wrapped.ok) expect(wrapped.reason).toBe('unavailable')
+    expect(existsSync(join(userData, 'secret-key.bin'))).toBe(false)
   })
 
   it("reads a legacy bare-base64 keychain value as 'S:'", () => {
