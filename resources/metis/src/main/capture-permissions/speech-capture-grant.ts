@@ -70,6 +70,7 @@ function requestedTracks(source: SpeechCaptureSource): SpeechCaptureTrack[] | nu
 export class SpeechCaptureGrantRegistry {
   private acceptedContext: SpeechCaptureContext | null = null
   private armed = false
+  private onAudioGranted: ((startedAt: number) => void) | null = null
   private pending: PendingGrantState | null = null
   private issuedContext: SpeechCaptureContext | null = null
   private admittedContext: SpeechCaptureContext | null = null
@@ -93,6 +94,15 @@ export class SpeechCaptureGrantRegistry {
   setArmed(armed: boolean): void {
     this.armed = armed
     if (!armed) this.pending = null
+  }
+
+  isArmed(): boolean {
+    return this.armed
+  }
+
+  /** Fired after a real loopback grant. A throw does not undo the grant. */
+  setOnAudioGranted(listener: ((startedAt: number) => void) | null): void {
+    this.onAudioGranted = listener
   }
 
   getAcceptedListenContext(): SpeechCaptureContext | null {
@@ -127,6 +137,11 @@ export class SpeechCaptureGrantRegistry {
     this.pending = null
     if (!result.callbackSucceeded || !result.audioGranted) return null
     this.issuedContext = copyContext(context)
+    try {
+      this.onAudioGranted?.(context.listenStartedAt)
+    } catch {
+      /* the issued grant stands even if the phase observer fails */
+    }
     return true
   }
 

@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { createSpeechPackBridge } from './speech-pack'
+import { meetingPhasePreload } from './meeting-phase'
 import { createFeaturePreloadApis } from './feature-apis'
 import { createActivationDrop, currentWindowRole, gateMainOnlyApis } from '../shared/window-role'
 import { createStartDenialTracker, type MeetingStartDenial } from './meeting-start-denial'
@@ -120,8 +121,6 @@ function sub<T>(channel: string, cb: (payload: T) => void): Unsub {
   return () => ipcRenderer.removeListener(channel, listener)
 }
 
-// A private, trusted DOM gesture observation. The page receives only readiness booleans; the opaque
-// single-use meeting-start grant is created, retained, validated, and consumed in main.
 const dropActivation = createActivationDrop(ipcRenderer)
 let observedMeetingStartActivation: Promise<boolean> | null = null
 let observedCommandMicActivation: Promise<boolean> | null = null
@@ -211,6 +210,7 @@ async function commandMicActivationReady(): Promise<boolean> {
 }
 
 const api = {
+  ...meetingPhasePreload(sub),
   ...createSpeechPackBridge({ invoke: (channel, payload) => ipcRenderer.invoke(channel, payload), subscribe: sub }),
   ...createFeaturePreloadApis(ipcRenderer),
   getSettings: (): Promise<PublicSettings> => ipcRenderer.invoke(IPC.settingsGet),

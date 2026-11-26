@@ -1,12 +1,13 @@
+import { isMeetingActivePhase, type MeetingPhase } from '@shared/meeting-phase'
+
 export interface WindowRestartCaptureState {
-  listeningActive: boolean
-  audioArmed: boolean
-  legacyListeningActive: boolean
+  meetingPhase: MeetingPhase
+  loopbackArmed: boolean
   cloudSttActive: boolean
 }
 
 export function captureActiveForWindowRestart(state: WindowRestartCaptureState): boolean {
-  return state.listeningActive || state.audioArmed || state.legacyListeningActive || state.cloudSttActive
+  return isMeetingActivePhase(state.meetingPhase) || state.loopbackArmed || state.cloudSttActive
 }
 
 /**
@@ -15,5 +16,8 @@ export function captureActiveForWindowRestart(state: WindowRestartCaptureState):
  * count as a meeting. Real meeting capture still pauses the transfer.
  */
 export function captureActiveForDownloads(state: WindowRestartCaptureState & { audioSelfTest: boolean }): boolean {
-  return captureActiveForWindowRestart({ ...state, audioArmed: state.audioArmed && !state.audioSelfTest })
+  return captureActiveForWindowRestart({
+    ...state,
+    loopbackArmed: state.loopbackArmed && !state.audioSelfTest
+  })
 }
