@@ -12,7 +12,13 @@ interface PublisherProps {
 }
 
 /** Only mounted while the coach is on. It asks for the brief, publishes the view and applies the edge window's taps. */
-function LivePublisher({ coach, listening, stopping, contentProtection, onHideIt }: PublisherProps): null {
+export function CoachEdgeLivePublisher({
+  coach,
+  listening,
+  stopping,
+  contentProtection,
+  onHideIt
+}: PublisherProps): null {
   const brief = useCoachBrief()
   const latest = useRef({ coach, brief, onHideIt })
   latest.current = { coach, brief, onHideIt }
@@ -21,7 +27,7 @@ function LivePublisher({ coach, listening, stopping, contentProtection, onHideIt
     void window.toto?.coachEdge?.publish(coachEdgeView({ coach, brief, listening, stopping, contentProtection }))
     // The hook hands back a new object each render; only what it holds decides whether the view changed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [coach, brief.shown, brief.loading, brief.result, listening, stopping, contentProtection])
+  }, [coach, brief.shown, brief.loading, brief.result, brief.intel, listening, stopping, contentProtection])
 
   useEffect(
     () =>
@@ -45,5 +51,5 @@ export function CoachEdgePublisher(props: PublisherProps): JSX.Element | null {
     if (!on && wasOn.current) void window.toto?.coachEdge?.publish(coachEdgeOff())
     wasOn.current = on
   }, [on])
-  return on ? <LivePublisher {...props} /> : null
+  return on ? <CoachEdgeLivePublisher {...props} /> : null
 }

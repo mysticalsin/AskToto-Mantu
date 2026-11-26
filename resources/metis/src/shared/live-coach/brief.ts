@@ -52,7 +52,9 @@ export type BriefRequest = z.infer<typeof BriefRequestSchema>
 
 /** Asks whether a held brief is for the meeting under way. The answer is a yes or no, never a fact. */
 export const BriefInProgressRequestSchema = z.object({ meetingKey: MeetingKeySchema }).strict()
-export const BriefInProgressReplySchema = z.object({ inProgress: z.boolean() }).strict()
+export const BriefInProgressReplySchema = z
+  .object({ inProgress: z.boolean(), plannedEndMs: z.number().nullable().optional() })
+  .strict()
 export type BriefInProgressReply = z.infer<typeof BriefInProgressReplySchema>
 
 const FactSchema = z

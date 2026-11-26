@@ -11,6 +11,7 @@ import {
   BRIEF_DUE_EVENT,
   BriefInProgressReplySchema,
   BriefResultSchema,
+  type BriefInProgressReply,
   type BriefResult
 } from '../shared/live-coach/brief'
 import { ConsentReplySchema, type ConsentState } from '../shared/live-coach/consent'
@@ -124,6 +125,8 @@ export function createLiveCoachPreloadApi(
     briefRefresh(meetingKey?: string): Promise<BriefResult>
     /** Asks main whether this meeting is the one under way. Only a clear yes is a yes. */
     briefInProgress(meetingKey: string): Promise<boolean>
+    /** The same question, plus the calendar end when main knows it. Unknown is a no and a null end. */
+    briefInProgressDetail(meetingKey: string): Promise<BriefInProgressReply>
     /** Main says a brief is ready for the next meeting. Returns the unsubscribe. */
     onBriefDue(listener: (meetingKey: string) => void): () => void
     /** The connections the person can switch on for the coach. An unreadable reply is an empty list. */
@@ -199,6 +202,17 @@ export function createLiveCoachPreloadApi(
           return parsed.success && parsed.data.inProgress
         } catch {
           return false
+        }
+      },
+      async briefInProgressDetail(meetingKey) {
+        try {
+          const parsed = BriefInProgressReplySchema.safeParse(
+            await ipc.invoke(LIVE_COACH_IPC.briefInProgress, { meetingKey })
+          )
+          if (!parsed.success) return { inProgress: false, plannedEndMs: null }
+          return { inProgress: parsed.data.inProgress, plannedEndMs: parsed.data.plannedEndMs ?? null }
+        } catch {
+          return { inProgress: false, plannedEndMs: null }
         }
       },
       async sourcesList() {
