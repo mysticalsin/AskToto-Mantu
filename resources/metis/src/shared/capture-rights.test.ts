@@ -208,9 +208,22 @@ describe('deriveCaptureRights on macOS', () => {
     expect(by(rows, 'meetingAudio').hint).toContain('sound settings')
   })
 
-  it('a running test has no button', () => {
+  it('a running test has no model button, and the row publishes the self-test phase', () => {
     const rows = deriveCaptureRights(mac({}, { meetingAudio: 'running' }))
     expect(by(rows, 'meetingAudio')).toMatchObject({ fix: 'none', buttonLabel: null })
+    const phase = (
+      kind: 'meetingAudio' | 'screen',
+      tests: RightsInput['tests'],
+      reason?: 'permission'
+    ): string | undefined => {
+      const input = { ...mac({}, tests), blocked: reason ? { [kind]: reason } : {} }
+      return (by(deriveCaptureRights(input), kind) as { testState?: string }).testState
+    }
+    expect(phase('meetingAudio', { meetingAudio: 'running' })).toBe('testing')
+    expect(phase('screen', { screen: 'passed' })).toBe('passed')
+    expect(phase('screen', { screen: 'failed' })).toBe('failed')
+    expect(phase('meetingAudio', { meetingAudio: 'blocked' }, 'permission')).toBe('blocked')
+    expect(phase('screen', {})).toBe('idle')
   })
 
   it('a black or blank frame means the screen is not really on', () => {

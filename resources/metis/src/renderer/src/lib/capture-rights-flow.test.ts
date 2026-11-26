@@ -1,7 +1,13 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createRightsWatch, runRightFix } from './capture-rights-flow'
+import {
+  bindMeetingLiveWatch,
+  createRightsWatch,
+  meetingIsLive,
+  runRightFix,
+  setMeetingLive
+} from './capture-rights-flow'
 import { ADMISSION_DENIED_MSG, ADMISSION_NO_GESTURE_MSG, admissionDeniedMessage } from './listen-notes'
 import { createStartDenialTracker } from '../../../preload/meeting-start-denial'
 import { CAPTURE_RIGHTS_IPC } from '@shared/capture-rights'
@@ -166,6 +172,73 @@ describe('the Listen chip offers the inline one-button fix, not a dead error', (
   it('Bar renders the shared fix for a permission-degraded them side', () => {
     const bar = readFileSync(join(__dirname, '..', 'components', 'Bar.tsx'), 'utf8')
     expect(bar).toMatch(/captureDegraded\.permission && <CaptureRightFix right="meetingAudio"/)
+  })
+})
+
+describe('a live meeting blocks the meeting-audio tone', () => {
+  afterEach(() => {
+    setMeetingLive(false)
+    vi.unstubAllGlobals()
+  })
+
+  it('marks the meeting live only after Listen is admitted, and clears it on a successful stop', async () => {
+    const inner = vi.fn(async () => true)
+    const api = { setListeningState: inner }
+    bindMeetingLiveWatch(() => api)
+    bindMeetingLiveWatch(() => api)
+    expect(meetingIsLive()).toBe(false)
+    await api.setListeningState(true, 10)
+    expect(meetingIsLive()).toBe(true)
+    expect(inner).toHaveBeenCalledTimes(1)
+    await api.setListeningState(false, 10)
+    expect(meetingIsLive()).toBe(false)
+  })
+
+  it('a refused start does not mark the meeting live, and a failed stop leaves it live', async () => {
+    const start = { setListeningState: vi.fn(async () => false) }
+    bindMeetingLiveWatch(() => start)
+    await start.setListeningState(true)
+    expect(meetingIsLive()).toBe(false)
+    setMeetingLive(true)
+    const stop = { setListeningState: vi.fn(async () => false) }
+    bindMeetingLiveWatch(() => stop)
+    await stop.setListeningState(false)
+    expect(meetingIsLive()).toBe(true)
+  })
+
+  it('does not wrap a frozen bridge, and still wraps a later writable one', async () => {
+    const frozenInner = vi.fn(async () => true)
+    const frozen = { setListeningState: frozenInner }
+    Object.freeze(frozen)
+    bindMeetingLiveWatch(() => frozen)
+    await frozen.setListeningState(true)
+    expect(meetingIsLive()).toBe(false)
+    expect(frozen.setListeningState).toBe(frozenInner)
+    const inner = vi.fn(async () => true)
+    const api = { setListeningState: inner }
+    bindMeetingLiveWatch(() => api)
+    await api.setListeningState(true, 4)
+    expect(meetingIsLive()).toBe(true)
+    expect(inner).toHaveBeenCalledTimes(1)
+  })
+
+  it('reads the listening bar or the right-edge meeting controls, and a broken document is not live', () => {
+    setMeetingLive(false)
+    vi.stubGlobal('document', {
+      querySelector: () => {
+        throw new Error('no document')
+      }
+    })
+    expect(meetingIsLive()).toBe(false)
+    vi.stubGlobal('document', {
+      querySelector: (selector: string) => (selector === '[data-bar-listening="true"]' ? {} : null)
+    })
+    expect(meetingIsLive()).toBe(true)
+    setMeetingLive(false)
+    vi.stubGlobal('document', {
+      querySelector: (selector: string) => (selector === '[aria-label="Meeting controls"]' ? {} : null)
+    })
+    expect(meetingIsLive()).toBe(true)
   })
 })
 
