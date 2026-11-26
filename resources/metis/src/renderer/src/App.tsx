@@ -2270,7 +2270,7 @@ export function App(): JSX.Element {
   // Reads the live transcript fresh each call, so a Retry on this session uses the same text.
   const generateColdCallCoaching = useCallback(() => {
     const tx = listen.text()
-    if (!tx.trim()) return
+    if (!tx.trim()) return undefined
     const dustReady = isDustReady(
       settings?.hasKeys ?? {},
       settings?.dustWorkspaceId ?? '',
@@ -3693,13 +3693,13 @@ export function App(): JSX.Element {
               }
             : reset
         }
-        // Live sessions only. Coaching and booking are not persisted, so a reopened past meeting
-        // has nothing to show here. The panel follows a configured cloud coach, not cold-call mode.
         coldCall={
           !pm && cloudCoachOn
             ? {
                 coaching: coaching.answer,
-                onRetryCoaching: generateColdCallCoaching,
+                onRetryCoaching: listen.lines.some((line) => !line.provisional && line.text.trim())
+                  ? generateColdCallCoaching
+                  : undefined,
                 booking: booking.answer,
                 onBookMeetings: generateBookMeetings
               }
