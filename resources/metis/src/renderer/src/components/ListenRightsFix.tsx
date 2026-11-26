@@ -6,7 +6,7 @@
  * starts (or re-attaches system audio) by itself. Ready here is the OS grant (the preflight's rule): the audible
  * self-test never runs during a meeting, onboarding runs it. Windows needs no grant: nothing mounts there.
  */
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { combineCaptureRows, type CaptureRightRow } from '@shared/capture-rights'
 import { isWindows } from '../lib/keys'
 import { CaptureRightRowView, useCaptureRights } from './CaptureRightRow'
@@ -35,20 +35,24 @@ export function ListenRightsFix({ onReady }: { onReady?: () => void }): JSX.Elem
 
 function ListenRightsFixMac({ onReady }: { onReady?: () => void }): JSX.Element | null {
   // autoTest stays off: the self-test plays a tone, which must never sound during a live meeting. Onboarding runs it.
-  const { rows, busyKind, fix, helpFor } = useCaptureRights({ autoTest: false })
+  const { rows, busyKind, fix, helpFor, meetingLive } = useCaptureRights({ autoTest: false })
   const row = combineCaptureRows(rows)
   const ready = osGrantedRow(row)
   const wasNotReady = useRef(false)
+  // Already granted on first sight stays quiet, so an error banner is not contradicted. A live grant still announces.
+  const [becameReady, setBecameReady] = useState(false)
   const onReadyRef = useRef(onReady)
   onReadyRef.current = onReady
   useEffect(() => {
     if (!row) return
     if (readyEdge(wasNotReady.current, ready)) {
       wasNotReady.current = false
+      setBecameReady(true)
       onReadyRef.current?.()
     } else if (!ready) wasNotReady.current = true
   }, [ready, row])
   if (!row) return null
+  if (ready && !wasNotReady.current && !becameReady) return null
   if (ready) {
     return (
       <span role="status" className="text-[11px] text-[color:var(--color-ink-2)]">
@@ -65,6 +69,7 @@ function ListenRightsFixMac({ onReady }: { onReady?: () => void }): JSX.Element 
         variant="onboarding"
         help={helpFor(row)}
         hideLabel
+        meetingLive={meetingLive}
       />
     </div>
   )

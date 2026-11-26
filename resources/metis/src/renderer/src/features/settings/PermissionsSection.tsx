@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AlertCircle, Check } from 'lucide-react'
 import type { PlatformPermissions, ScreenCaptureCheckResult } from '@shared/ipc'
 import type { ScreenDiagnosisAction } from '@shared/screen-permission'
@@ -151,18 +151,28 @@ export function PermissionsSection(): JSX.Element {
   const [lastCheckPass, setLastCheckPass] = useState<ScreenCaptureCheckResult['pass'] | null>(null)
   const [checkBusy, setCheckBusy] = useState(false)
   const [checkResult, setCheckResult] = useState<ScreenCaptureCheckResult | null>(null)
+  const alive = useRef(true)
+  const checkLock = useRef(false)
+  useEffect(() => {
+    return () => {
+      alive.current = false
+    }
+  }, [])
 
   const runScreenCheck = (): void => {
-    if (checkBusy) return
+    if (checkLock.current) return
+    checkLock.current = true
     const pass = nextScreenCheckPass(lastCheckPass)
     setCheckBusy(true)
     void window.toto
       .screenCaptureCheck(pass)
       .then((result) => {
+        if (!alive.current) return
         setLastCheckPass(result.pass)
         setCheckResult(result)
       })
       .catch((err) => {
+        if (!alive.current) return
         setLastCheckPass(pass)
         setCheckResult({
           ok: false,
@@ -170,8 +180,12 @@ export function PermissionsSection(): JSX.Element {
           message: err instanceof Error ? err.message : 'Screen capture check failed.'
         })
       })
-      .finally(() => setCheckBusy(false))
+      .finally(() => {
+        checkLock.current = false
+        if (alive.current) setCheckBusy(false)
+      })
   }
+  const checkState = checkBusy ? 'checking' : checkResult ? (checkResult.ok ? 'passed' : 'failed') : 'idle'
 
   if (!permissions) {
     return <div className="text-[13px] text-[color:var(--cl-muted-foreground)]">Checking permissions…</div>
@@ -205,24 +219,30 @@ export function PermissionsSection(): JSX.Element {
           First check is the OS permission probe. Check again to send a frame to the active API (including Dust when
           that is the provider). The result stays here. It is never sent to a teammate.
         </div>
-        {checkResult && (
-          <div
-            className={[
-              'flex items-start gap-1.5 text-[12px]',
-              checkResult.ok ? 'text-[color:var(--cl-success)]' : 'text-[color:var(--cl-destructive)]'
-            ].join(' ')}
-          >
-            {checkResult.ok ? (
-              <Check size={13} className="mt-0.5 shrink-0" />
-            ) : (
-              <AlertCircle size={13} className="mt-0.5 shrink-0" />
-            )}
-            <span>
-              {checkResult.message}
-              {checkResult.ok && checkResult.preview ? ` ${checkResult.preview}` : ''}
-            </span>
-          </div>
-        )}
+        <div role="status" data-check-state={checkState}>
+          {checkBusy ? (
+            <span className="text-[12px] text-[color:var(--cl-muted-foreground)]">Checking…</span>
+          ) : (
+            checkResult && (
+              <div
+                className={[
+                  'flex items-start gap-1.5 text-[12px]',
+                  checkResult.ok ? 'text-[color:var(--cl-success)]' : 'text-[color:var(--cl-destructive)]'
+                ].join(' ')}
+              >
+                {checkResult.ok ? (
+                  <Check size={13} className="mt-0.5 shrink-0" />
+                ) : (
+                  <AlertCircle size={13} className="mt-0.5 shrink-0" />
+                )}
+                <span>
+                  {checkResult.message}
+                  {checkResult.ok && checkResult.preview ? ` ${checkResult.preview}` : ''}
+                </span>
+              </div>
+            )
+          )}
+        </div>
       </div>
     </div>
   )

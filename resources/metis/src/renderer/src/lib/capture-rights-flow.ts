@@ -99,3 +99,80 @@ export async function runRightFix(
       return { paneOpened: false, prompted: false }
   }
 }
+
+/** Shown on a meeting-audio test while Listen is on. The tone must not play over a live meeting. */
+export const STOP_MEETING_TO_TEST = 'Stop the meeting to test'
+/** How often Settings re-reads the bar while it is open. The click itself does not wait for this. */
+export const MEETING_LIVE_POLL_MS = 1000
+
+type ListeningSetter = (on: boolean, startedAt?: number) => Promise<boolean>
+
+let admittedMeeting = false
+const meetingLiveListeners = new Set<(on: boolean) => void>()
+const wrappedListening = new WeakSet<ListeningSetter>()
+const frozenListening = new WeakSet<ListeningSetter>()
+
+function domMeetingLive(): boolean {
+  const doc = globalThis.document
+  if (!doc || typeof doc.querySelector !== 'function') return false
+  try {
+    return Boolean(
+      doc.querySelector('[data-bar-listening="true"]') || doc.querySelector('[aria-label="Meeting controls"]')
+    )
+  } catch {
+    return false
+  }
+}
+
+/** True while Listen is admitted, or the bar / right-edge dock still shows a live meeting. */
+export function meetingIsLive(): boolean {
+  return admittedMeeting || domMeetingLive()
+}
+
+export function setMeetingLive(on: boolean): void {
+  if (admittedMeeting === on) return
+  admittedMeeting = on
+  for (const listener of [...meetingLiveListeners]) listener(on)
+}
+
+export function subscribeMeetingLive(listener: (on: boolean) => void): () => void {
+  meetingLiveListeners.add(listener)
+  return () => {
+    meetingLiveListeners.delete(listener)
+  }
+}
+
+/**
+ * Remember Listen's admission. The preload bridge is frozen in the packaged app, so a failed wrap leaves the
+ * DOM read (`data-bar-listening`, the right-edge "Meeting controls") as the source Settings can see.
+ */
+export function bindMeetingLiveWatch(
+  read: () => { setListeningState?: ListeningSetter } | null | undefined
+): void {
+  let host: { setListeningState?: ListeningSetter } | null | undefined
+  try {
+    host = read()
+  } catch {
+    return
+  }
+  const current = host?.setListeningState
+  if (!current || wrappedListening.has(current) || frozenListening.has(current)) return
+  const wrapped: ListeningSetter = async (on, startedAt) => {
+    const ok = await current(on, startedAt)
+    if (on) {
+      if (ok !== false) setMeetingLive(true)
+    } else if (ok !== false) setMeetingLive(false)
+    return ok
+  }
+  try {
+    host!.setListeningState = wrapped
+  } catch {
+    frozenListening.add(current)
+    return
+  }
+  if (host!.setListeningState !== wrapped) {
+    frozenListening.add(current)
+    return
+  }
+  wrappedListening.add(wrapped)
+}
