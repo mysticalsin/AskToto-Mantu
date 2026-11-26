@@ -42,6 +42,8 @@ is the contract the `egressAllowlist` policy enforces. Update it in the same cha
 | Operator fleet dashboard | `operatorUrl` (IT or user; empty = the shipped Operator; IT can clear it by setting `METIS_OPERATOR_URL` to the empty string, and then nothing is sent) | Enrolment (`/v1/enroll`) until enrolled, then heartbeat 60 s and usage metadata after each Ask. Reporting is metadata only, never meeting content (the speech relay below is a separate path and does carry audio) | Machine-wide admin policy `operatorReporting: false` (the per-user managed-config is ignored for this key) |
 | Operator meeting-participant note-taker (CAP-41) | `operatorUrl`, `POST /v1/meetings/intent`, `GET /v1/meetings/status`, `POST /v1/meetings/withdraw`, `POST /v1/meetings/objection`, `GET /v1/meetings/packages`, `GET /v1/meetings/package`, `POST /v1/meetings/package/ack` (notes delivery), `POST /v1/meetings/data-rights/export`, `POST /v1/meetings/data-rights/erase` (all device-signed with the per-device licence; the legacy fleet secret is refused) | Only after the user turns on `meetingParticipantOptIn` (default off; no UI yet) and registers a meeting. Sends the meeting join link (it can carry a passcode; the Operator reduces it to a one-way meeting key and keeps the link sealed), the display name, an organiser flag and the notes-delivery choice. Status polls every 15 s per registered meeting, and nothing is sent while none is registered. While opted in, the desktop also asks for pending notes packages about once a minute (more slowly after failures), even with no meeting registered; each filed package is fetched and then acknowledged. The data-rights export and erase calls are sent only when the user runs the data export or erase flow. The display name and organiser flag are no longer trusted from the device: the Operator derives the announced name from the verified company address The meeting audio and transcript never travel on these routes: the note-taker bot is a participant run on the Operator side, not a stream from this device | Leave `meetingParticipantOptIn` off (turning it off withdraws registered meetings). Administrators: the org switch and the kill switch (Operator console) refuse every intent. A participant can send a stop-and-delete request at any time |
 | Operator speech relay (meeting audio) | `operatorUrl` (same host as the row above), WebSocket `wss://<operatorUrl>/v1/speech/sessions/{id}/tracks/{track}` | A cloud-speech meeting whose transport is `broker-v1`: the default (`cloudflare-nova3`) on a fresh lean install, after the cloud speech consent. One stream per track (microphone, system) for the length of the meeting | Choose an on-device speech engine in Settings › Audio. On the Operator side, speech is served only while its speech route is configured and ready |
+| Nova-3 direct token | `gateway.ai.cloudflare.com` | Direct, not via Operator. Meeting audio | On-device engine |
+| Speech engine Soniox | `stt-rt.soniox.com` | Direct, not via Operator. Meeting audio | On-device engine |
 | Custom MCP servers (user-registered) | The `https` hosts the owner registers in Settings (each address is the owner's choice; the app refuses cloud-metadata addresses, and private ranges unless policy allows them) | Adding or refreshing a server, and running one of its tools. Anything that changes something on the server waits for the owner's confirmation first | Remove the server; the admin custom-MCP policy; `egressAllowlist` (the host must be listed when a policy is set) |
 | Microsoft 365 connect (Settings only; Ask does not use it in this version) | `login.microsoftonline.com` for sign-in and consent. `graph.microsoft.com` is not contacted for an Ask in this version (the read-only Graph reader exists in code but nothing passes it to Ask) | Only when the owner presses Connect, and only if the admin policy sets `customMcp.m365.enabled: true`; off by default. No Ask question and no meeting content is sent. Scopes requested: `Mail.Read`, `Calendars.Read`, `Files.Read` (plus `User.Read` for sign-in); never `*.All`, `ReadWrite` or `.default` | Disconnect Microsoft 365 in Settings; sign out; admin `customMcp.m365.enabled: false` or `customMcp.killSwitch: true`; `egressAllowlist` without `graph.microsoft.com` |
 | Custom MCP research tools for Ask | The same hosts as the custom MCP row above | Each Ask the owner types outside a live meeting, for read tools turned on with Use for Ask (at most 3 in parallel). Sends the typed question with secrets removed (at most 1000 characters). Never meeting content: asks built from the transcript, suggestions, screen, fact-check, explain, coaching and ambient turns do not research | Turn off Use for Ask on the tool; remove the server; `customMcp.killSwitch: true` |
@@ -84,6 +86,29 @@ What the Operator does with it (read from `operator/src/speech/`, labelled OBSER
   here as unknown rather than as "none".
 - The WebSocket is opened by the `ws` library, which `egressAllowlist` does not see (the same known gap as raw
   `https.request` sockets below). To restrict it, allow `operatorUrl` on the proxy, or choose an on-device engine.
+
+### Direct live speech sockets
+
+The desktop opens `gateway.ai.cloudflare.com` and `stt-rt.soniox.com` itself
+(`src/main/cloud-stt/live-session.ts`). Each is Direct, not via Operator. They are not the Operator
+speech relay. The broker WebSocket gap above is unchanged.
+
+They open when Listen is on cloud speech and the transport is not `broker-v1` (a cloud-only profile).
+When the transport is `broker-v1`, these sockets stay closed and the relay row carries the audio.
+
+Nova-3 direct token: Transcript source is Cloudflare Nova-3 (an unset cloud-only source resolves to
+it) and the transport is `direct-token`. What leaves is meeting audio as 16 kHz linear PCM, and the
+seated Cloudflare token on the socket header. `broker-v1` does not open `gateway.ai.cloudflare.com`.
+
+Speech engine Soniox: Transcript source is Soniox. There is no Operator route for Soniox. What leaves
+is the same meeting audio, 16 kHz linear PCM, and the seated Soniox key in the session start.
+`broker-v1` does not open `stt-rt.soniox.com` either.
+
+Either socket stays closed when Listen uses an On-device engine. A cloud-only profile has no
+on-device engine: switch Transcript source, or remove the seated credential.
+
+A row here does not add a host to `egressAllowlist`. When an admin allowlist is set, the direct
+socket is still refused if that host is absent. The sample below does not list these hosts.
 
 ### MCP connections through a proxy
 
