@@ -8,7 +8,6 @@ import {
   ChevronLeft,
   Trash2,
   Pencil,
-  Brain,
   Upload,
   Lock
 } from 'lucide-react'
@@ -343,9 +342,7 @@ export function RecallView({
   activeFile,
   onNewChat,
   onOpenMeeting,
-  onIntelligence,
-  onOpenSettings,
-  onDashboardOpen
+  onIntelligence
 }: {
   onOpenFolder: () => void
   /** Optional: ← back button in the header. */
@@ -359,14 +356,10 @@ export function RecallView({
   /** Optional: open a meeting's recap in-app (Cluely recap detail). Falls back to OS-open when absent.
    *  `reportError`, when given, receives the failure instead of the app's window-wide notice. */
   onOpenMeeting?: (file: string, reportError?: (message: string) => void) => void
-  /** Optional: opens the Mantu Intelligence dashboard (brain view). */
+  /** History's only Intelligence action: opens the in-app Intelligence view. */
   onIntelligence?: () => void
-  /** Optional: opens Settings → AI — GraphBar's no-provider message needs a real way out, and this view
-   *  lives in the same window as Settings (just a `setView` swap in App.tsx). */
+  /** The parent still passes these. History does not open Settings or a second Intelligence window. */
   onOpenSettings?: () => void
-  /** Optional: called once the full Mantu Intelligence dashboard window actually opened successfully —
-   *  App.tsx uses this to minimize the History section so it isn't fighting the new window for screen
-   *  space. Never called on failure (the error stays visible in THIS panel for the user to read). */
   onDashboardOpen?: () => void
 }): JSX.Element {
   const [q, setQ] = useState('')
@@ -419,8 +412,8 @@ export function RecallView({
   const listRef = useRef<HTMLDivElement>(null)
   /** T6 6d: per-meeting Mantu Intelligence status feed — indexed/failed filename sets plus whether a
    *  backfill is currently requested, everything meetingIndexStatus needs for the row dot. A separate
-   *  poll from GraphBar's own brainStatus fetch below (that bar's busy/error/backfill-run state is local
-   *  to it and needs a tighter cadence while a batch is running); this one only needs the plain sets.
+   *  poll from GraphBar's own brainStatus fetch below (that bar's status is local to it and the cadence
+   *  tightens while a batch is running); this one only needs the plain sets.
    *  FIX 4: `errors` mirrors the bounded failedDetails payload (main never ships the whole ledger) — file
    *  → the same error string powering BrainView's expandable failure detail, so a failed row's tooltip
    *  can name the actual reason instead of a generic "extraction failed". */
@@ -778,7 +771,7 @@ export function RecallView({
               // search effect above), so this comparison is exact, not just "search settled".
               if (e.key === 'Enter' && !e.nativeEvent.isComposing && q === debouncedQ) openSelected()
             }}
-            placeholder="Ask or search anything"
+            placeholder="Search meetings"
             maxLength={RECALL_SEARCH_MAX_CHARS}
             spellCheck={false}
             aria-label="Search past meetings"
@@ -818,10 +811,12 @@ export function RecallView({
       {/* ── UPCOMING CALENDAR SECTION ───────────────────────────────────── */}
       <UpcomingSection onConnectCalendar={onConnectCalendar} />
 
-      {/* ── KNOWLEDGE GRAPH STATUS ──────────────────────────────────────── */}
-      <div className="mb-2">
-        <GraphBar onOpenSettings={onOpenSettings} onDashboardOpen={onDashboardOpen} />
-      </div>
+      {/* The status strip waits until there is a meeting, or the list is not the empty answer. */}
+      {(items.length > 0 || body !== 'empty') && (
+        <div className="mb-2">
+          <GraphBar />
+        </div>
+      )}
 
       {banner && <DegradedBanner banner={banner} onRetry={retryList} />}
       <CallTypeFilterBar filter={callTypes} />
@@ -904,14 +899,9 @@ export function RecallView({
             Open folder
           </TextButton>
           {onIntelligence && (
-            <button
-              type="button"
-              onClick={onIntelligence}
-              title="Mantu Intelligence: your meeting knowledge dashboard"
-              className="no-drag focus-ring flex items-center gap-1.5 rounded-full bg-[var(--color-accent-soft)] px-2.5 py-1 text-[11px] font-semibold text-[color:var(--color-accent-text)] ring-1 ring-inset ring-[var(--color-accent)]/30 transition-colors hover:bg-[var(--color-accent)]/25"
-            >
-              <Brain size={12} strokeWidth={2.2} /> Intelligence
-            </button>
+            <TextButton onClick={onIntelligence} title="Open Intelligence">
+              Intelligence
+            </TextButton>
           )}
         </div>
 
