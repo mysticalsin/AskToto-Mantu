@@ -20,7 +20,7 @@ import type {
   SignInResult
 } from '@shared/ipc'
 import type { CloudSpeechCapability } from '@shared/cloud-speech'
-import { resumeSetupAtLoad, useResumeSetupMarker } from './OnboardingScreenSetup'
+import { clearOnboardingResumeSetup, resumeSetupAtLoad, useResumeSetupMarker } from './OnboardingScreenSetup'
 import { OnboardingCaptureRight, type SetupRowReport } from './OnboardingCaptureRight'
 import { MicSetupActions, requestSetupMic } from './OnboardingMicSetup'
 import { answerSourceSentence } from '@shared/cli-autoselect'
@@ -120,7 +120,7 @@ import {
   firstRunCanFinish,
   micRowStatus,
   setupContinueLabel,
-  setupRowLoadingPercent, settleAiRowStatus,
+  setupRowLoadingPercent, settleAiRowStatus, beginAiProbeBudget, endAiProbeBudget, raceWithBudget,
   setupRowsForSpeechPackPolicy,
   summarizeSetupRows,
   type SetupRow,
@@ -887,17 +887,16 @@ export function OnboardingExperience({
       // The "Meeting audio & screen" row is owned by OnboardingCaptureRight (the Settings flow); it reports here.
       // C26 (Apple HIG): landing here only READS status. Each row says why, then its own Continue raises the
       // system prompt (MicSetupActions, ScreenSetupActions); nothing asks or opens the mic on entry.
-      // AI readiness has no OS prompt to fire and no permission to live-poll — `providerReady` is
-      // already a settled fact by the time this scene mounts (main seeds the embedded Cloudflare
-      // credential, if any, before the first window even shows), so one staged resolution is enough.
       await delay(350)
-      // The boot sweep already connected the user's own signed-in CLI; this waits for it (bounded) so the row is true.
-      const fresh = await freshCliSettings()
+      // Arm the 8s CLI budget after the stagger so a slow sweep still gets the full wait.
+      const aiProbeBudgetMs = beginAiProbeBudget()
+      const fresh = await raceWithBudget(freshCliSettings(), aiProbeBudgetMs)
       const ai = await settleAiRowStatus(() => fresh ?? settingsRef.current, aiRowStatus)
       set('ai', ai.state, ai.detail)
     })()
     return () => {
       live = false
+      endAiProbeBudget()
     }
   }, [scene, autoAsrSetup, productPackageMode, cloudCapability, cloudCheckFailed, speechPackManaged, speechPackPolicy])
 
@@ -1010,6 +1009,7 @@ export function OnboardingExperience({
       playBarLand(music.muted)
       requestBarLand()
       await onDone({ mode: modeTouchedRef.current ? mode : undefined, recordingConsent: true, destination })
+      try { clearOnboardingResumeSetup(window.localStorage) } catch { /* storage unavailable */ }
       return true
     } catch (error) {
       doneRef.current = false
