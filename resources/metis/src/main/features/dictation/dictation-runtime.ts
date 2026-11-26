@@ -250,6 +250,8 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
           ? createWinDictationPorts({
               platform,
               now: deps.now,
+              allowPaste: () => resolveDictationAllowPaste(dictation()),
+              pasteApps: () => resolveDictationPasteApps(dictation()),
               audit: (detail) => auditLog('dictation.insert', { ...detail, platform })
             })
           : UNSUPPORTED_DICTATION_PORTS),
