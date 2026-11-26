@@ -47,6 +47,38 @@ describe('ForgetPerson after the erasure succeeded', () => {
     expect(onError).not.toHaveBeenCalledWith('Could not forget this person.')
   })
 
+  it('shows the refresh error and keeps the partial result when the refresh rejects', async () => {
+    toto.brainForgetPerson.mockResolvedValueOnce({
+      ok: true,
+      found: true,
+      complete: false,
+      counts: { items: 2, entities: 1 }
+    })
+    const onError = vi.fn()
+    const onDone = vi.fn(async () => {
+      throw new Error('refresh failed')
+    })
+    const m = mountComponent(ForgetPerson, { id: 'p1', name: 'Ada', onDone, onError })
+    button(m, /Forget this person/).props.onClick()
+    await m.settle()
+    button(m, /Forget permanently/).props.onClick()
+    await m.settle()
+
+    expect(toto.brainForgetPerson).toHaveBeenCalledTimes(1)
+    expect(onDone).toHaveBeenCalledTimes(1)
+    expect(m.text()).toContain('Part of the erasure could not finish. Nothing else was lost; try again.')
+    expect(
+      m.all().some((e) => e.type === TextButton && /Try again/.test(String(e.props.children).replace(/,/g, '')))
+    ).toBe(true)
+    expect(m.all().some((e) => e.type === TextButton && /Forget permanently/.test(String(e.props.children)))).toBe(
+      false
+    )
+    expect(onError).toHaveBeenCalledWith(
+      'Part of the erasure could not finish, but this page could not refresh. Reopen it.'
+    )
+    expect(onError).not.toHaveBeenCalledWith('Could not forget this person.')
+  })
+
   it('still returns to the confirm step when main refuses the erasure', async () => {
     toto.brainForgetPerson.mockResolvedValueOnce({ ok: false, error: 'Locked' })
     const onError = vi.fn()
