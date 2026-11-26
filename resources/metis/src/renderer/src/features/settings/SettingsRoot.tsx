@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { clearOnboardingResumeSetup } from '../../components/OnboardingScreenSetup'
 import { confirmAction, type NavigationGuardService } from '../../lib/navigation-guard'
 import { isWindows } from '../../lib/keys'
 import { PersonalizeModes } from './PersonalizeModes'
@@ -194,6 +195,7 @@ export function Settings({
       if (saved.onboardingDone !== false) throw new Error('onboarding replay was not saved')
       haltAllOnboardingAudio()
       unlockOnboardingAudio()
+      try { clearOnboardingResumeSetup(window.localStorage) } catch { /* storage unavailable */ }
       window.toto.onboardingEnter()
     } catch {
       setReplayState({ busy: false, error: "Métis couldn't start setup again. Try again." })
