@@ -18,7 +18,8 @@ import { createKeyedSingleFlight } from '../../screen-capture'
  *  - Identity. Every frame carries a source id, a scope, a monotonic sequence and the generation it was taken in.
  *  - Revocation. `revoke()` moves the generation, forgets the reusable frame and un-shares in-flight captures.
  *    A capture that finishes under an older generation is dropped with a typed refusal and never cached.
- *  - Send. `checkSend()` refuses a frame this module issued whose generation is no longer current.
+ *  - Send. `checkSend()` allows only a fingerprint still in the current generation's map. A missing
+ *    fingerprint, or one issued under an older generation, is refused as stale.
  *
  * Electron-free and dependency-injected, so every rule is tested without a display.
  */
@@ -105,7 +106,7 @@ export interface ScreenObservationDeps {
   now?: () => number
   /** How long a whole-display frame is reused for the next ask. */
   reuseMs?: number
-  /** How many issued frames are remembered for the send check. */
+  /** How many issued frames stay sendable. A fingerprint that leaves the map is refused as stale. */
   issuedLimit?: number
   audit?: (
     event: 'capture.screen' | 'capture.blocked' | 'capture.failed' | 'capture.revoked' | 'capture.dropped',
@@ -114,7 +115,7 @@ export interface ScreenObservationDeps {
 }
 
 export type SendVerdict =
-  | { ok: true; known: boolean; identity?: ScreenObservationIdentity }
+  | { ok: true; known: true; identity: ScreenObservationIdentity }
   | { ok: false; reason: 'stale'; message: string }
 
 export interface ScreenObservation {
@@ -305,8 +306,9 @@ export function createScreenObservation(deps: ScreenObservationDeps): ScreenObse
     checkSend: (image) => {
       reconcile() // a Screen Recording grant withdrawn without an event is still withdrawn at the moment of sending
       const identity = issued.get(fingerprint(image))
-      if (!identity) return { ok: true, known: false }
-      if (identity.generation !== generation) return { ok: false, reason: 'stale', message: STALE_SEND_MESSAGE }
+      if (!identity || identity.generation !== generation) {
+        return { ok: false, reason: 'stale', message: STALE_SEND_MESSAGE }
+      }
       return { ok: true, known: true, identity }
     }
   }
