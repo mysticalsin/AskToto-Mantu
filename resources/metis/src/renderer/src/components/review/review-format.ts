@@ -1,4 +1,6 @@
 import type { MeetingSummary, TranscriptLine } from '@shared/ipc'
+
+export { meetingLengthLabel } from '@shared/meeting-length'
 import { transcriptDisplayName } from '@shared/speaker-names'
 
 /** Display formatting helpers for the Review surface (times, durations, local-day grouping). */

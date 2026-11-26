@@ -6,6 +6,17 @@ import { savedRevisionFrontmatter } from './transcript-checkpoint-binding'
 
 const yamlSafe = (text: string): string => text.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, ' ')
 
+/** Full local-clock offset, so floor(value/1000) is h*3600+m*60+s. No spaces: the reader rejects them. */
+function fullOffsetMs(t: number): number {
+  const date = new Date(t)
+  return date.getHours() * 3_600_000 + date.getMinutes() * 60_000 + date.getSeconds() * 1_000 + date.getMilliseconds()
+}
+
+function offsetFrontmatter(lines: readonly { t: number }[]): string[] {
+  const offsets = lines.map((line) => fullOffsetMs(line.t))
+  return offsets.some((ms) => ms % 1000 !== 0) ? [`offset_ms: [${offsets.join(',')}]`] : []
+}
+
 /** `modesUsed: [a, b]` in order of first use, ids only (non-id characters dropped, deduplicated); absent when none. */
 export function modesUsedFrontmatter(modes: readonly string[] | undefined): string[] {
   const ids = [...new Set((modes ?? []).map((id) => id.replace(/[^A-Za-z0-9_.-]/g, '')).filter(Boolean))]
@@ -39,6 +50,7 @@ export function buildMeetingSaveDocument(input: {
     `participants: [${participants.join(', ')}]`,
     `duration_min: ${durationMin}`,
     ...(measuredDurationMs(m.durationMs) !== undefined ? [`duration_ms: ${measuredDurationMs(m.durationMs)}`] : []),
+    ...offsetFrontmatter(summaryOnly ? [] : m.lines),
     `lines: ${summaryOnly ? 0 : m.lines.length}`,
     ...(m.recapStatus ? [`recap_status: ${m.recapStatus}`] : []),
     ...(tags.length ? [`topics: [${tags.map(yamlSafe).join(', ')}]`] : []),
