@@ -36,6 +36,11 @@ describe('Settings confirmations follow the HIG alert rules', () => {
     expect(c.confirmLabel).not.toMatch(/^(Yes|No|OK|Ok)$/)
   })
 
+  it('sign out says Sign Out, not Log Out', () => {
+    expect(LOG_OUT_CONFIRMATION.confirmLabel).toBe('Sign Out')
+    expect(LOG_OUT_CONFIRMATION.title).toBe('Sign out of Métis?')
+  })
+
   it('screen repair warns that a meeting in progress is saved before the relaunch', () => {
     expect(SCREEN_REPAIR_CONFIRMATION.message).toContain('saves any meeting in progress')
     expect(SCREEN_REPAIR_CONFIRMATION.message).toContain('relaunches')

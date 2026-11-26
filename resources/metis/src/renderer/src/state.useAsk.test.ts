@@ -533,16 +533,16 @@ describe('useAsk completion and cancellation ownership', () => {
     expect(view.result.answer).toEqual(snapshot)
   })
 
-  it('preserves ordinary answer carry-over when cancelled before new output', async () => {
+  it('clears the previous answer when an ordinary ask is stopped before any output (PE-3)', async () => {
     const view = renderAsk()
-    const previous = view.result.run({ mode: 'answer' })
+    const previous = view.result.run({ mode: 'answer', prompt: 'A', label: 'A' })
     await host.__settle()
-    toto.__fireDelta({ id: previous, text: 'Previous answer stays visible' })
+    toto.__fireDelta({ id: previous, text: 'Previous answer must not sit under the new question' })
     toto.__fireDone({ id: previous })
     await host.__settle()
-    const id = view.result.run({ mode: 'answer' })
+    const id = view.result.run({ mode: 'answer', prompt: 'B', label: 'B' })
     const snapshot = view.result.cancel()
-    expect(snapshot).toMatchObject({ id, text: 'Previous answer stays visible', completion: 'incomplete' })
+    expect(snapshot).toMatchObject({ id, text: '', label: 'B', completion: 'incomplete', error: null })
     await host.__settle()
     expect(view.result.answer).toEqual(snapshot)
   })

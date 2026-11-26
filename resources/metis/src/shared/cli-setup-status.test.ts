@@ -2,7 +2,22 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { readModuleSource } from '../test-helpers/module-source'
-import { canShowConnected, cliSetupChip, nextCliSetupStep } from './cli-setup-status'
+import { canShowConnected, cliDoneLine, cliSetupChip, nextCliSetupStep } from './cli-setup-status'
+
+describe('cliDoneLine', () => {
+  it('hides the line when it repeats the Connected chip', () => {
+    expect(cliDoneLine({ msg: 'Connected', version: '2.1.0', chipLabel: 'Connected' })).toBeNull()
+  })
+
+  it('hides a bare version', () => {
+    expect(cliDoneLine({ msg: null, version: '2.1.0', chipLabel: 'Connected' })).toBeNull()
+  })
+
+  it('keeps the weekly limit sentence', () => {
+    const msg = 'Signed in. Weekly usage limit reached, not disconnected.'
+    expect(cliDoneLine({ msg, version: '2.1.0', chipLabel: 'Connected' })).toBe(msg)
+  })
+})
 
 describe('cli setup status machine — Installing → Waiting for login → Connected', () => {
   it('missing binary triggers install and cannot show Connected', () => {
@@ -139,7 +154,7 @@ describe('CLI setup never stores tokens in the Operator vault', () => {
     expect(walk.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')).not.toMatch(/token|apiKey|vault/)
     expect(card).toMatch(/canShowConnected/)
     expect(card).toMatch(/data-cli-setup-chip/)
-    expect(card).toMatch(/Set up automatically/)
+    expect(card).toMatch(/'Reconnect' : 'Connect'/)
     expect(card).toMatch(/Waiting for login/)
     expect(settingsShell).toMatch(/haltAllOnboardingAudio\(\)/)
   })

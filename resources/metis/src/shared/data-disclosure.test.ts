@@ -2,9 +2,22 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { readModuleSource } from '../test-helpers/module-source'
 import { mayLeaveDevice } from './contracts/privacy-class'
-import { DATA_DISCLOSURES, DataDisclosureSchema, LIVE_MEETING_JOURNAL_RETENTION_COPY } from './data-disclosure'
+import {
+  DATA_DISCLOSURES,
+  DISCLOSURE_KIND_LABEL,
+  DataDisclosureSchema,
+  LIVE_MEETING_JOURNAL_RETENTION_COPY
+} from './data-disclosure'
 
 const repoRoot = join(__dirname, '..', '..')
+
+describe('disclosure titles', () => {
+  it('the sign-in row is not titled with the internal kind label', () => {
+    const row = DATA_DISCLOSURES.find((r) => r.id === 'sign-in-and-keys')
+    expect(row?.title).not.toBe(DISCLOSURE_KIND_LABEL.secret)
+    expect(row?.title).toBe('Your sign-in, license and service keys')
+  })
+})
 
 describe('per-data-type disclosure table (G83)', () => {
   it('parses every row with the strict schema', () => {

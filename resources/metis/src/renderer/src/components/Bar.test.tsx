@@ -104,17 +104,27 @@ describe('Bar listening toolbar does not stack New meeting on the timer', () => 
   })
 })
 
-describe('Bar Spotlight Ref control', () => {
-  it('keeps Spotlight Ref discoverable when Dust is not configured', () => {
+describe('Bar past deals control', () => {
+  it('keeps past deals discoverable when Dust is not configured', () => {
     const html = renderToStaticMarkup(<Bar {...props({ spotlightReady: false })} />)
 
-    expect(html).toContain('aria-label="Spotlight Ref · Connect Dust in Settings"')
+    expect(html).toContain('aria-label="Find similar past deals · Connect Dust in Settings"')
   })
 
-  it('uses the concise Spotlight Ref label when Dust is ready', () => {
+  it('uses the concise past deals label when Dust is ready', () => {
     const html = renderToStaticMarkup(<Bar {...props({ spotlightReady: true })} />)
 
-    expect(html).toContain('aria-label="Spotlight Ref"')
+    expect(html).toContain('aria-label="Find similar past deals"')
+  })
+})
+
+describe('Bar deep thinking control', () => {
+  it('deep thinking says the trade-off', () => {
+    const on = renderToStaticMarkup(<Bar {...props({ thinkingOn: true })} />)
+    const off = renderToStaticMarkup(<Bar {...props({ thinkingOn: false })} />)
+
+    expect(on).toMatch(/aria-label="[^"]*slower, more careful answers"/)
+    expect(off).toMatch(/aria-label="[^"]*quicker answers"/)
   })
 })
 

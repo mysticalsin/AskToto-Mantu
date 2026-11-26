@@ -70,7 +70,7 @@ export function spotlightRefMissingCliMessage(): string {
 }
 
 export function spotlightRefMissingAgentMessage(): string {
-  return 'The Spotlight Ref agent is not in this workspace.'
+  return 'The past deals agent is not in this workspace.'
 }
 
 export function messageForDustCliKind(kind: DustChatKind, fallback: string): string {

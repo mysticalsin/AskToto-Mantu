@@ -1,4 +1,5 @@
 import { Image, Eye, EyeOff, AudioLines, LayoutGrid, FileText, Pause } from 'lucide-react'
+import { END_MEETING_LABEL } from '@shared/meeting-labels'
 import { InlineOrb } from './AgentStatus'
 import { accelLabel } from '../lib/keys'
 
@@ -100,7 +101,7 @@ export function ControlBar(props: ControlBarProps): JSX.Element {
       <button
         type="button"
         data-metis-meeting-start={!listening ? '' : undefined}
-        title={listening ? 'End meeting & get summary' : 'Start listening'}
+        title={listening ? END_MEETING_LABEL : 'Start listening'}
         aria-label={listening ? 'End meeting' : 'Start listening'}
         onClick={onToggleListen}
         className={[
