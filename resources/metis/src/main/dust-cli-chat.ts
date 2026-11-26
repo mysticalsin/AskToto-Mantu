@@ -17,6 +17,7 @@ import { dustAgentUnavailableMessage } from '@shared/quick-actions'
 import { installManagedCli, managedCliEntry, type CliInstallProgress } from './cli-installer'
 import { ensureManagedNode, resolveManagedNode, vcredistExePath, vcredistQuietArgs } from './managed-node'
 import { killWindowsProcessTree } from './cli'
+import { childEnv } from './child-env'
 import { localKeystoreEnabled } from './secrets'
 
 export const DUST_SPOTLIGHT_REF_AGENT_NAME = 'Spotlight Ref'
@@ -180,7 +181,11 @@ export async function ensureManagedDustCli(
     const redist = vcredistExePath()
     if (redist) {
       await new Promise<void>((resolve) => {
-        const child = spawn(redist, vcredistQuietArgs(), { windowsHide: true, stdio: 'ignore' })
+        const child = spawn(redist, vcredistQuietArgs(), {
+          windowsHide: true,
+          stdio: 'ignore',
+          env: childEnv()
+        })
         const t = setTimeout(() => {
           child.kill()
           resolve()
@@ -237,7 +242,7 @@ export async function clearSeededDustCliSession(token: string): Promise<{ cleare
     const seed = writeDustKeytarSeedScript(dirname(found.entry))
     return await new Promise<{ cleared: boolean }>((resolve) => {
       const child = spawn(plan.command, [seed, '--clear-if-match'], {
-        env: { ...process.env, ...plan.env, ...dustChatEnv({ apiKey: token }) },
+        env: childEnv(dustChatEnv({ apiKey: token })),
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe']
       })
@@ -301,11 +306,7 @@ export async function runManagedDustChat(opts: {
     return { ok: false, kind: 'missing-cli', error: spotlightRefMissingCliMessage() }
   }
 
-  const env = {
-    ...process.env,
-    ...plan.env,
-    ...dustChatEnv({ apiKey: opts.apiKey, workspaceId: opts.workspaceId })
-  }
+  const env = childEnv(dustChatEnv({ apiKey: opts.apiKey, workspaceId: opts.workspaceId }))
 
   const packageDir = dirname(ensured.entry)
   const seed = writeDustKeytarSeedScript(packageDir)

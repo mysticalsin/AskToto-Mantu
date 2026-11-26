@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import type { DustCliImport } from '@shared/ipc'
 import { killWindowsProcessTree, resolveBin, resolveSpawnTarget } from './cli'
+import { childEnv } from './child-env'
 import { DUST_KEYCHAIN_SERVICE, readDustSecret } from './dust-secret-store'
 import { localKeystoreEnabled } from './secrets'
 
@@ -119,8 +120,8 @@ const DUST_STATUS_TIMEOUT_MS = 25_000
 function runDustStatus(target: ReturnType<typeof resolveSpawnTarget>): Promise<void> {
   return new Promise<void>((resolve) => {
     const child = spawn(target.command, target.args, {
-      // CI=1 suppresses the spinner / update-check UI.
-      env: { ...process.env, CI: '1', ...target.env },
+      // CI=1 suppresses the spinner. Only that name is added; target.env is not copied.
+      env: childEnv({ CI: '1' }),
       // SECURITY: never shell:true — resolveSpawnTarget routes a .cmd shim through cmd.exe as the target
       // *executable*, args stay an array, and cmd.exe never re-interprets a joined string.
       shell: false,
