@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { app, safeStorage, type IpcMain, type IpcMainInvokeEvent } from 'electron'
 import type { OwnerSessionAuthority } from '../../lifecycle/owner-session-authority'
 import { auditLog } from '../../logger'
+import { localKeystoreEnabled } from '../../secrets'
 import { clearMcpApiKey, getMcpApiKey, setMcpApiKey } from '../../mcp/mcpSecrets'
 import {
   connectorCatalog,
@@ -74,7 +75,7 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
   const secretStore = createCustomMcpSecretStore({
     platform: process.platform,
     isPackaged: app.isPackaged,
-    localKeystore: process.env.ASKTOTO_LOCAL_KEYSTORE === '1',
+    localKeystore: localKeystoreEnabled(),
     safeStorage,
     backend: { set: setMcpApiKey, get: getMcpApiKey, clear: clearMcpApiKey }
   })
