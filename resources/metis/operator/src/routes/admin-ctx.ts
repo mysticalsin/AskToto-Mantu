@@ -52,6 +52,15 @@ export interface Env extends SpeechReadinessEnv {
   ENROLL_SSO_CLIENT_IDS?: string
   /** Comma-separated e-mail domains accepted for a verified sign-in. */
   ENROLL_SSO_ALLOWED_DOMAINS?: string
+  /** VibeApps sign-in (docs/design/VIBEAPPS-AUTH.md §5.4): comma-separated raw Ed25519 public keys (base64url) of the
+   *  Métis identity service. With ENROLL_METIS_ISSUERS and ENROLL_SSO_ALLOWED_DOMAINS, `method: 'sso'` also accepts
+   *  Métis enrolment tokens. */
+  ENROLL_METIS_PUBLIC_KEYS?: string
+  /** Comma-separated accepted `iss` values, e.g. `metis-identity/metis`. */
+  ENROLL_METIS_ISSUERS?: string
+  /** Comma-separated issuers (from ENROLL_METIS_ISSUERS) whose degraded-mode tokens are accepted: tokens from an
+   *  identity service without proof the request came through VibeApps. Unset = none. */
+  ENROLL_METIS_ALLOW_UNVERIFIED?: string
   /** Optional Workers Rate Limiting binding, keyed by client IP (never stored). Absent = per-token caps only. */
   ENROLL_IP_LIMITER?: { limit(options: { key: string }): Promise<{ success: boolean }> }
   /** Speech broker deployment policy. Missing values fail closed; never set from request fields. */

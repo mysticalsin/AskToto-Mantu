@@ -1,0 +1,13 @@
+{
+  "name": "metis-vibeapps-app",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Métis on VibeApps: landing page and desktop sign-in hand-off",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server.mjs"
+  }
+}

@@ -1,6 +1,7 @@
 # Métis sign-in through VibeApps (full switch, Graph dropped)
 
-Status: `DESIGNED`, not implemented. Owner decision 2026-11-24: Métis stops signing users in with its own Microsoft
+Status: step 1 implemented (identity service + Operator verifier), `LOCALLY_TESTED` not reached: tests run in CI
+only. Desktop switch and Graph removal not started. Owner decision 2026-11-24: Métis stops signing users in with its own Microsoft
 Entra app registration (MSAL in the desktop app) and uses the VibeApps sign-in instead. Every Microsoft Graph feature
 is dropped, because VibeApps never gives an app a Microsoft token.
 
@@ -39,8 +40,11 @@ is dropped, because VibeApps never gives an app a Microsoft token.
 
 ### 4.1 Identity service on VibeApps
 
-A new `containerapp` resource `identity` in the `metis` VibeApps app, next to the existing `web` page, with a
-`keyvault` dependency for its signing key. It is stateless: nothing is kept in memory between requests.
+One `containerapp` resource `app` in the `metis` VibeApps app (`vibeapps/app/`), with a `keyvault` dependency for its
+secrets. It serves both the landing page and the sign-in hand-off, which avoids depending on how VibeApps splits
+`/run/<slug>/` between a static site and a container (UNKNOWN). It is stateless: nothing is kept in memory between
+requests, and Key Vault secrets are loaded on the first request that needs them (retried after a minute, never on a
+timer).
 
 `GET /run/<slug>/auth/desktop/start?state=<s>&challenge=<c>&port=<p>`
 
@@ -49,15 +53,25 @@ A new `containerapp` resource `identity` in the `metis` VibeApps app, next to th
 2. Refuse an e-mail outside the allowed domains (`METIS_ALLOWED_DOMAINS`).
 3. Refuse `port` outside 1024–65535 and any `challenge` that is not a base64url SHA-256 (43 characters).
 4. Sign a **session token** (section 4.2) bound to `challenge`.
-5. Answer with an HTML page that auto-submits a `POST` form to `http://127.0.0.1:<p>/callback` carrying `state` and
-   the token. A form post keeps the token out of browser history and server logs, unlike a query string.
+5. Answer with an HTML page that names the account and asks the person to click **Continue to Métis**, which posts
+   `state` and both tokens to `http://127.0.0.1:<p>/callback`. A form post keeps the tokens out of browser history and
+   server logs. The page never submits by itself: any web site can open the start URL in a signed-in browser with a
+   challenge and port of its choosing, and an automatic post would hand the tokens to whatever listens on that port.
+   The page has no script and cannot be framed (`frame-ancestors 'none'`, `X-Frame-Options: DENY`).
 
 The page sends `Cache-Control: no-store` and `Referrer-Policy: no-referrer`, and is never logged with its body.
 
 ### 4.2 Métis session token
 
-A compact JWS signed with an Ed25519 key kept in the app's Key Vault (secret `metis-identity-signing-key`, written by
-the app owner with `az keyvault secret set`; the service refuses to start without it).
+A compact JWS signed with an Ed25519 key kept in the app's Key Vault. The format and its verifier live in
+`src/shared/metis-identity-token.ts`; the signer is `vibeapps/app/src/tokens.mjs`. The app owner writes these secrets
+with `az keyvault secret set`; until they exist the sign-in answers 503:
+
+| Secret | Content |
+|---|---|
+| `metis-identity-signing-key` | Ed25519 private key, PKCS#8 PEM (`openssl genpkey -algorithm ed25519`) |
+| `metis-tenant-id` | Mantu tenant id, written into `tid` |
+| `metis-proxy-secret` | trust mode `proxy` only: the value the VibeApps proxy adds as `X-Metis-Proxy-Secret` |
 
 | Claim | Value |
 |---|---|
@@ -66,7 +80,8 @@ the app owner with `az keyvault secret set`; the service refuses to start withou
 | `sub` | `X-Forwarded-User-Id` |
 | `email`, `name` | from the headers, e-mail lower-cased |
 | `tid` | the configured Mantu tenant id (`METIS_TENANT_ID`), see section 5.3 |
-| `cnf` | the PKCE `challenge` |
+| `pkce` | the PKCE `challenge` |
+| `trust` | `proxy` or `unverified` (section 4.3) |
 | `iat`, `exp` | `exp = iat + 7 days`, the current `MAX_SESSION_AGE_MS` |
 | `jti` | random 128-bit id |
 
@@ -77,9 +92,27 @@ because VibeApps would demand a browser sign-in.
 
 The service must only believe `X-Forwarded-User-*` on requests that came through VibeApps. Today the guide says the
 container is reachable directly, so anyone could call it with forged headers and obtain a token for any Mantu user.
-**Nothing in this design ships until the VibeApps admin provides one of:** internal-only ingress for the container, an
-IP restriction to the VibeApps proxy, or a proxy-added secret header the container can check. Status:
-`BLOCKED_EXTERNAL`; unblock step: ask the VibeApps admin which of the three the platform supports.
+The VibeApps admin must provide one of: internal-only ingress for the container, an IP restriction to the VibeApps
+proxy, or a proxy-added secret header the container can check. Status: `BLOCKED_EXTERNAL`; unblock step: ask the
+VibeApps admin which of the three the platform supports.
+
+Until then the service runs in **degraded mode** (owner decision 2026-11-26), bounded so the gap cannot reach users
+unnoticed:
+
+- `METIS_TRUST_MODE=unverified` (the Dockerfile default today) believes the headers without proof. The service refuses
+  to start with it when `APP_ENVIRONMENT` is `prod`, so **a prod deployment of this image crash-loops on purpose**
+  until the Dockerfile switches to `proxy` and the proxy can send its secret.
+- Every token it signs carries `trust: "unverified"`. Every verifier refuses those unless told otherwise: Operator
+  needs the issuer in `ENROLL_METIS_ALLOW_UNVERIFIED`, the desktop will need its own explicit switch.
+- Residual risk, accepted as the usual limit of loopback sign-in for desktop apps: a site can open the start URL with
+  its own challenge and port and talk the person into clicking **Continue**. The tokens then reach whatever listens on
+  that port on the person's own machine (another local user, a low-trust local app). The click, the account shown and
+  the warning are the mitigation.
+- Accented names: Node reads header bytes as Latin-1. If VibeApps forwards `X-Forwarded-User-Name` as raw UTF-8, a
+  name like "Hélène" is signed garbled (UNKNOWN until observed). The e-mail, which is what Métis checks, is ASCII.
+- `METIS_TRUST_MODE=proxy` (the code default) checks `X-Metis-Proxy-Secret` against `metis-proxy-secret` in constant
+  time and signs `trust: "proxy"`. It is ready for the third option above; the first two need no code change beyond
+  switching the mode.
 
 ### 4.4 Desktop sign-in (`src/main/auth.ts`)
 
@@ -90,7 +123,7 @@ dynamic port, `shell.openExternal`):
    `<METIS_IDENTITY_URL>/auth/desktop/start?state&challenge&port` in the system browser.
 2. Accept exactly one `POST /callback`; check `state`.
 3. Verify the token: Ed25519 signature with the built-in key, `iss`, `aud`, `exp`, `tid` equal to the configured
-   tenant, e-mail domain allowed, and `cnf` equal to SHA-256(verifier). The verifier never leaves the process, so a
+   tenant, e-mail domain allowed, and `pkce` equal to the S256 challenge of the verifier. The verifier never leaves the process, so a
    token captured from another sign-in is refused.
 4. Store the session as today: encrypted with `safeStorage`, never logged.
 
@@ -124,10 +157,15 @@ allowed domains (it already does) and the design stays correct for Mantu users o
 
 `POST /v1/enroll` method `sso` accepts a Métis enrolment token instead of an Entra ID token:
 
-- The desktop asks the identity service for it during sign-in (a second token with `aud` `metis-operator`, `exp`
-  10 minutes, same `jti` single-use rule), or enrolment waits for the next sign-in.
-- New `operator/src/metis-idtoken.ts` verifies it: Ed25519 only, issuer and audience pinned, key from the Worker secret
-  `ENROLL_METIS_PUBLIC_KEY`, freshness ≤ 10 minutes, domain allowlist, replay key `jti` through `store.takeNonce`.
+- The identity service issues it with the session token (`aud` `metis-operator`, valid 10 minutes, single use by
+  `jti`). The desktop presents it with the sign-in's PKCE verifier in the body field `pkceVerifier`; otherwise
+  enrolment waits for the next sign-in.
+- `operator/src/metis-idtoken.ts` verifies it: Ed25519 only, issuer and audience pinned, keys from the Worker secret
+  `ENROLL_METIS_PUBLIC_KEYS`, issued no more than 10 minutes ago and not in the future, `pkce` matching the verifier,
+  domain allowlist, replay key `jti` through `store.takeNonce`.
+- Degraded-mode tokens are accepted only from issuers named in `ENROLL_METIS_ALLOW_UNVERIFIED`, so turning it on for
+  `metis-identity/metis-dev` never opens production. A Métis secret that is set but malformed answers
+  `enroll-unconfigured` rather than falling back to Entra.
 - The Entra verifier stays until every enrolled device runs the new build, then is removed in its own ticket.
 
 ### 5.5 Network egress
@@ -156,10 +194,14 @@ Every removal deletes or rewrites its tests in the same change; `npm run check:s
 
 Each step is its own ticket, tests first, tests in CI only (`AGENTS.md` §3).
 
-1. **Header trust** (section 4.3). `BLOCKED_EXTERNAL` until the VibeApps admin answers. Nothing below merges first.
-2. **Identity service**: `identity/` containerapp with unit tests for every refusal in 4.1 and the token in 4.2;
-   deploy to dev as an `update` of the `metis` app with `web`, `identity` and `keyvault` in the manifest.
-3. **Operator verifier** (5.4), accepting both token kinds.
+1. **Header trust** (section 4.3). `BLOCKED_EXTERNAL`; degraded mode in the meantime.
+2. **Identity service** (done in code): `vibeapps/app/`, tests in `vibeapps/app/test/` and
+   `src/shared/metis-identity-token.test.ts`. Not deployed: `docs/vibeapps/AZURE-DEVOPS.md` forbids dev deployments
+   from agents for this repository. The deploy is an `update` of `metis` with manifest
+   `[{type: keyvault, name: vault}, {type: containerapp, name: app, path: app, port: 8080, dependsOn: [vault]}]`,
+   run by a person.
+3. **Operator verifier** (done in code): `operator/src/metis-idtoken.ts`, wired into `/v1/enroll` method `sso`. A
+   token whose header says `EdDSA` goes to the Métis verifier when its secrets are set; anything else to Entra.
 4. **Desktop sign-in swap** (4.4, 5.1–5.3, 5.5), behind the managed-config URL.
 5. **Graph removal** (section 6).
 6. **Prod**: deploy the `metis` app to prod (human merge plus a second-person approval), point release builds at it.

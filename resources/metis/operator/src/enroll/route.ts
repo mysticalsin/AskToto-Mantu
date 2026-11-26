@@ -6,6 +6,7 @@
  *
  *   method   credential                          signed with           mints
  *   sso      body `idToken` (Entra v2 ID token)  the idToken           origin sso-enroll, tier = `enroll.sso_tier`, 90 d
+ *            or a Métis enrolment token (VibeApps sign-in) with body `pkceVerifier`, see metis-idtoken.ts
  *   token    header `x-metis-enroll` token       the enrolment token   origin token-enroll, tier `reporting`, <= 30 d
  *   renew    header `x-metis-license` licence    the licence           same origin and tier as the presented licence
  *
@@ -26,6 +27,7 @@ import { verifyLicenseToken, type PurposeKeyEnv } from '../purpose-keys'
 import { sha256Hex } from '../crypto'
 import { verifyDeviceRequest } from '../device-auth'
 import { ssoConfigFromEnv, verifyEntraIdToken } from '../entra-idtoken'
+import { looksLikeMetisToken, metisEnrollConfigFromEnv, verifyMetisEnrollToken } from '../metis-idtoken'
 import { isApprovedSeat, issuedLicenseActive } from '../fleet'
 import { DEVICE_ID_RE, verifyIngestHmac } from '../hmac'
 import { json } from '../http'
@@ -349,14 +351,27 @@ export async function handleEnroll(
     member = `device:${deviceId}`
     actor = `device:${deviceId}`
   } else if (method === 'sso') {
-    const cfg = ssoConfigFromEnv(env)
-    if (!cfg) return refuse(method, fail('enroll-unconfigured', LATER_MS))
+    // Two sign-in proofs are accepted while devices move to VibeApps sign-in (docs/design/VIBEAPPS-AUTH.md §5.4):
+    // a Métis enrolment token (EdDSA) when its secrets are set, otherwise an Entra ID token.
+    const metisCfg = metisEnrollConfigFromEnv(env)
+    const entraCfg = ssoConfigFromEnv(env)
+    if (metisCfg === 'malformed' || (!metisCfg && !entraCfg)) {
+      return refuse(method, fail('enroll-unconfigured', LATER_MS))
+    }
     const idToken = typeof body.idToken === 'string' ? body.idToken : ''
-    const verified = await verifyEntraIdToken(idToken, cfg, {
-      now,
-      fetchImpl: opts.entraFetch,
-      cache: opts.entraJwksCache
-    })
+    let verified: Awaited<ReturnType<typeof verifyEntraIdToken>>
+    if (metisCfg && looksLikeMetisToken(idToken)) {
+      const pkceVerifier = typeof body.pkceVerifier === 'string' ? body.pkceVerifier : ''
+      verified = await verifyMetisEnrollToken(idToken, metisCfg, { now, pkceVerifier })
+    } else if (entraCfg) {
+      verified = await verifyEntraIdToken(idToken, entraCfg, {
+        now,
+        fetchImpl: opts.entraFetch,
+        cache: opts.entraJwksCache
+      })
+    } else {
+      verified = { ok: false, code: 'sso-invalid' }
+    }
     if (!verified.ok) {
       return refuse(
         method,
