@@ -46,9 +46,13 @@ const clickup: CoachSourceStatus = {
   pushTool: 'clickup_create_task'
 }
 
-function setup(sources: CoachSourceStatus[] | null, sourcesSetting: Record<string, boolean> = {}) {
+function setup(
+  sources: CoachSourceStatus[] | null,
+  sourcesSetting: Record<string, boolean> = {},
+  managedKeys: string[] = []
+) {
   const patch = vi.fn()
-  const settings = { liveCoach: true, liveCoachSources: sourcesSetting, managedKeys: [] } as unknown as PublicSettings
+  const settings = { liveCoach: true, liveCoachSources: sourcesSetting, managedKeys } as unknown as PublicSettings
   const mounted = mountComponent(CoachSourcesSection as never, { sources, settings, patch } as never)
   return { mounted, toggles: mounted.byType(ToggleRow), patch, text: mounted.text(), tree: mounted.tree() as El }
 }
@@ -209,5 +213,19 @@ describe('Coach tab connections', () => {
     expect((dealsRow.props as { on: boolean }).on).toBe(true)
     const mailId = mail().id
     expect(patch).toHaveBeenLastCalledWith({ liveCoachSources: { [dealsId]: true, [mailId]: true } })
+  })
+  it('locks every connection switch when IT manages live coach sources', () => {
+    const sources = [slot({ connected: true, note: 'ready' }), deals(), clickup]
+    const { toggles, patch } = setup(sources, {}, ['liveCoachSources'])
+    expect(toggles).toHaveLength(3)
+    for (const row of toggles) {
+      expect(row.props.disabled).toBe(true)
+      expect(row.props.managedChip).toBe(true)
+      const toggle = mountComponent(ToggleRow as never, row.props).one((e) => e.type === Toggle, 'toggle')
+      const sw = mountComponent(Toggle as never, toggle.props).one((e) => e.props.role === 'switch', 'switch')
+      expect(sw.props.disabled).toBe(true)
+      sw.props.onClick({ stopPropagation(): void {} })
+    }
+    expect(patch).not.toHaveBeenCalled()
   })
 })
