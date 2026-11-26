@@ -85,7 +85,7 @@ function assertHiddenToggleShortcutContract(sourceText: string): void {
   const hiddenToggle = boundedBody(
     shortcut,
     /if \(action === 'toggle-listen' && !listeningActive && !w\.isVisible\(\)\) \{\s*/,
-    /\n[\t ]*\}[\t ]*\n[\t ]*if \(!w\.isVisible\(\) \|\| islandResting\)/
+    /\n[\t ]*\}[\t ]*\n[\t ]*if \(!w\.isVisible\(\) \|\| islandResting\(\)\)/
   )
   const routeAfterShow = boundedBody(
     hiddenToggle,

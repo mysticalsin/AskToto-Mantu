@@ -25,7 +25,7 @@ describe('right-edge placement main-process contract', () => {
     expect(index).toMatch(/function overlayHoverRestRect\(/)
     const cursorWatch = section(index, 'function tickOverlayCursorWatch()', 'function notifyOverlayCursorHover')
     expect(cursorWatch).toMatch(/overlayHoverRestRect\(layout, display\)/)
-    expect(cursorWatch).toMatch(/const restoredFromParkedRail = islandResting/)
+    expect(cursorWatch).toMatch(/const restoredFromParkedRail = islandResting\(\)/)
     expect(cursorWatch).toMatch(/notifyOverlayCursorHover\(true, restoredFromParkedRail\)/)
     const reanchor = section(index, 'function registerScreenListeners()', 'function toggleVisible')
     expect(reanchor).toMatch(/resolvedOverlayPlacementForDisplay\(display\)/)
@@ -41,7 +41,7 @@ describe('right-edge placement main-process contract', () => {
     expect(move).toMatch(/screen\.getDisplayMatching\(b\)/)
     // M2-0202: a drag changes only the anchor A (dy), and every rect follows it from the authority.
     expect(move).toMatch(/rightEdgeAnchors\.drag\(display, rightEdgeAnchors\.y\(display\) \+ dy\)/)
-    expect(move).toMatch(/applyRightEdgeBounds\(islandResting \? 'rest' : 'open', display\)/)
+    expect(move).toMatch(/applyRightEdgeBounds\(islandResting\(\) \? 'rest' : 'open', display\)/)
     expect(move).not.toMatch(/x: b\.x \+ dx/)
     expect(move).not.toMatch(/display\.id !== fromDisplayId/)
     // The debounce, lock and display-key rules run in island/right-edge-anchor.test.ts; this pins main's wiring
@@ -82,7 +82,7 @@ describe('right-edge placement main-process contract', () => {
   it('applies a settings change without treating physical placement as overlay chrome', () => {
     const settings = section(index, 'const layoutChanged = cur.overlayLayout', '// Flipping follow-up memory')
     expect(settings).toMatch(/const placementChanged = cur\.overlayPlacement !== next\.overlayPlacement/)
-    expect(settings).toMatch(/else if \(placementChanged && !settingsSurfaceOpen\)/)
+    expect(settings).toMatch(/else if \(placementChanged && !settingsSurfaceOpen\(\)\)/)
     expect(settings).toMatch(/overlayPositionForDisplay\(/)
   })
 
@@ -94,13 +94,13 @@ describe('right-edge placement main-process contract', () => {
     )
     expect(toggle.indexOf('parkOverlayAfterHideSpring(true)')).toBeLessThan(toggle.indexOf('w.hide()'))
     const park = section(index, 'function parkOverlayAfterHideSpring', 'function applyHideClickThrough')
-    expect(park).toMatch(/overlayParkLatched = force/)
+    expect(park).toMatch(/type: 'latch-park'[\s\S]*latched: force &&/)
     expect(park).toMatch(/=== 'right-edge'\) notifyOverlayCursorHover\(false, false, true\)/)
     const tick = section(index, 'function tickOverlayCursorWatch()', 'function notifyOverlayCursorHover')
-    expect(tick).toMatch(/if \(overlayParkLatched && islandResting && pointInRect\(cursor, rest\)\)/)
+    expect(tick).toMatch(/if \(overlayParkLatched\(\) && islandResting\(\) && pointInRect\(cursor, rest\)\)/)
     expect(tick).toMatch(/placement\s*\}\)/)
     const restore = section(index, 'function restoreBarWidth()', 'function repairOverlayBoundsForReveal')
-    expect(restore).toMatch(/overlayParkLatched = false/)
+    expect(restore).toMatch(/applyOverlayChrome\(\{ type: 'reveal' \}\)/)
     const controller = section(index, 'const revealController = createRevealController({', 'function reveal(')
     expect(controller).toMatch(/restoreBarWidth\(\)\s*revealRightEdgeDockInPage\(\)/)
     const pageReveal = section(index, 'function revealRightEdgeDockInPage()', 'const revealController')
