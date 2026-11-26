@@ -10,6 +10,7 @@ import {
   emptyModelPolicyEntry,
   type ModelPolicyDocument
 } from '@shared/model-policy'
+import { readModuleSource } from '../test-helpers/module-source'
 import {
   getSettings,
   setSettings,
@@ -810,6 +811,48 @@ describe('store', () => {
       const s = getSettings()
       expect(s.provider).toBe(DEFAULT_SETTINGS.provider)
       expect(existsSync(`${settingsFile}.recovered`)).toBe(false)
+    })
+
+    it('an empty settings.json still recovers the profile', () => {
+      const settingsFile = join(userData, 'settings.json')
+      writeFileSync(settingsFile, '')
+      const recovered = JSON.stringify({
+        provider: 'openai',
+        profile: { name: 'Ada Example', company: 'Example Studio' }
+      })
+      writeFileSync(`${settingsFile}.recovered`, recovered, 'utf8')
+
+      const s = getSettings()
+
+      expect(s.profile.name).toBe('Ada Example')
+      expect(s.profile.company).toBe('Example Studio')
+      expect(s.provider).toBe('openai')
+      expect(readFileSync(`${settingsFile}.recovered`, 'utf8')).toBe(recovered)
+    })
+
+    it('a whitespace-only settings.json still recovers the profile', () => {
+      const settingsFile = join(userData, 'settings.json')
+      writeFileSync(settingsFile, ' \n\t')
+      writeFileSync(
+        `${settingsFile}.recovered`,
+        JSON.stringify({ profile: { name: 'Ada Example', company: 'Example Studio' } }),
+        'utf8'
+      )
+
+      const s = getSettings()
+
+      expect(s.profile.name).toBe('Ada Example')
+      expect(s.profile.company).toBe('Example Studio')
+    })
+  })
+
+  describe('durable settings replace', () => {
+    it('writes settings through writeFileDurableSync at the save and the legacy migration', () => {
+      const text = readModuleSource(__dirname, './store').text
+      const calls = text.match(
+        /writeFileDurableSync\(settingsPath\(\), serializeUserRaw\([^)]*\), 0o600, settingsDurableIo\)/g
+      )
+      expect(calls).toHaveLength(2)
     })
   })
 
