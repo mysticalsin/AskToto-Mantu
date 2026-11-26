@@ -42,7 +42,9 @@ export const VOICE_ACTIONS_COPY = {
   conversationLabel: 'Enable continuous conversation',
   conversationDesc: 'Opt in to an ongoing voice conversation. Métis listens in short turns until you stop it.',
   conversationStart: 'Start conversation',
-  conversationStartHint: 'Starting here opens the conversation. Microphone access is handled when capture begins.'
+  conversationStartHint: 'Starting here opens the conversation. Microphone access is handled when capture begins.',
+  conversationNeedsVoice: 'Turn on Voice actions above to use spoken conversations.',
+  conversationNeedsToggle: 'Turn on continuous conversation above to start a spoken conversation.'
 } as const
 
 /** Voice actions state from main: the effective on/off (build default, QA, policy) and whether the shortcut runs. */
@@ -109,6 +111,12 @@ export function VoiceActionsSection({
   const chosen = typeof voice.enabled === 'boolean'
   const on = !cloudOnly && (chosen ? voice.enabled === true : snapshot?.enabled === true)
   const canStartConversation = on && conversationEnabled && !managed && !cloudOnly
+  let conversationReason: string | null = null
+  if (!on && !managed && !cloudOnly) conversationReason = VOICE_ACTIONS_COPY.conversationNeedsVoice
+  else if (on && !conversationEnabled && !managed && !cloudOnly) {
+    conversationReason = VOICE_ACTIONS_COPY.conversationNeedsToggle
+  }
+  const conversationReasonId = conversationReason ? 'voice-actions-conversation-reason' : undefined
   const preview = !chosen && snapshot !== null && !snapshot.enabled && !cloudOnly
   const subDisabled = managed || !on
   const wakeOpen = VOICE_WAKE_WORD_GATE_PASSED
@@ -143,7 +151,15 @@ export function VoiceActionsSection({
       </ToggleRow>
       {managed && <Notice icon={<Lock size={12} aria-hidden />}>{VOICE_ACTIONS_COPY.managed}</Notice>}
       {cloudOnly && <Notice icon={<Info size={12} aria-hidden />}>{VOICE_ACTIONS_COPY.cloudOnly}</Notice>}
-      <div className="mt-1 flex flex-col gap-1 border-t border-[var(--cl-border)] pt-2 pl-3">
+      <div
+        className="mt-1 flex flex-col gap-1 border-t border-[var(--cl-border)] pt-2 pl-3"
+        aria-describedby={conversationReasonId}
+      >
+        {conversationReason ? (
+          <p id="voice-actions-conversation-reason" className={HINT}>
+            {conversationReason}
+          </p>
+        ) : null}
         <ToggleRow
           label={VOICE_ACTIONS_COPY.conversationLabel}
           desc={VOICE_ACTIONS_COPY.conversationDesc}
@@ -152,12 +168,14 @@ export function VoiceActionsSection({
             void patch({ voiceActions: { ...voice, conversation: { ...voice.conversation, enabled } } })
           }
           disabled={!on || settings.managedKeys.includes('voiceActions') || cloudOnly}
+          describedBy={!on && !managed && !cloudOnly ? conversationReasonId : undefined}
           managedChip={managed}
         />
         <button
           type="button"
           data-metis-conversation-start
           disabled={!canStartConversation}
+          aria-describedby={conversationReasonId}
           onClick={() => void window.toto.conversation.start().catch(() => null)}
           className="no-drag cl-focus w-fit rounded-md border border-[var(--cl-border)] px-2.5 py-1.5 text-xs font-medium text-[color:var(--cl-foreground)] disabled:cursor-not-allowed disabled:opacity-50"
         >
