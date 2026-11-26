@@ -1,10 +1,12 @@
+import { meetingIsLive } from './capture-rights-flow'
 import { acquireLoopback } from './listen-audio-recovery'
 import type { MeetingAudioTestResult } from './loopback-self-test'
 
 /**
  * The 3-second "Test meeting audio": a short tone plays on the default output and the loopback stream must hear
- * non-silent frames. Only a level is read; nothing is recorded, kept or sent, and every track, the tone and the
- * arm are released on every path. A capture that never started is blocked, not a hearing failure.
+ * non-silent frames. Only a level is read; nothing is recorded, kept or sent. Tracks and the tone stop on every
+ * path. The arm is released too, unless a meeting started while it was up: that arm stays, so this test cannot
+ * turn a live capture off. A capture that never started is blocked, not a hearing failure.
  */
 export const MEETING_AUDIO_TEST_BUDGET_MS = 3000
 export const SILENCE_PEAK = 0.002
@@ -23,6 +25,8 @@ export interface MeetingAudioTestDeps {
   playTone(): Promise<{ stop(): void }>
   wait(ms: number): Promise<void>
   now(): number
+  /** When true, the tone must not sound and the capture arm must not move. */
+  meetingLive?: () => boolean
 }
 
 export function framePeak(samples: Float32Array): number {
@@ -37,16 +41,20 @@ function permissionError(error: unknown): boolean {
 }
 
 export async function runMeetingAudioTest(deps: MeetingAudioTestDeps): Promise<MeetingAudioTestResult> {
+  if (deps.meetingLive?.()) return { state: 'blocked', reason: 'not-armed' }
   let stream: MediaStream | null = null
   let probe: LevelProbe | null = null
   let tone: { stop(): void } | null = null
   try {
     if ((await deps.armAudio(true)) === false) return { state: 'blocked', reason: 'not-armed' }
+    // Listen can be admitted while the arm is in flight. Leave that arm up and do not play the tone.
+    if (deps.meetingLive?.()) return { state: 'blocked', reason: 'not-armed' }
     stream = await deps.acquireLoopback()
     probe = deps.createProbe(stream)
     tone = await deps.playTone()
     const started = deps.now()
     while (deps.now() - started < MEETING_AUDIO_TEST_BUDGET_MS) {
+      if (deps.meetingLive?.()) return { state: 'blocked', reason: 'not-armed' }
       await deps.wait(POLL_MS)
       if (probe.peak() > SILENCE_PEAK) return { state: 'passed' }
     }
@@ -57,7 +65,7 @@ export async function runMeetingAudioTest(deps: MeetingAudioTestDeps): Promise<M
     tone?.stop()
     probe?.close()
     stream?.getTracks().forEach((t) => t.stop())
-    await deps.armAudio(false).catch(() => false)
+    if (!deps.meetingLive?.()) await deps.armAudio(false).catch(() => false)
   }
 }
 
@@ -67,6 +75,7 @@ export function browserMeetingAudioDeps(): MeetingAudioTestDeps {
   const context = (): AudioContext => (ctx ??= new AudioContext())
   return {
     armAudio: (armed) => window.toto.armAudio(armed, 'self-test'),
+    meetingLive: () => meetingIsLive(),
     acquireLoopback,
     createProbe: (stream) => {
       const c = context()
