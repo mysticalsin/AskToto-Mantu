@@ -1,11 +1,13 @@
 /**
  * Streaming, allocation-free mono PCM conversion for the realtime capture path.
  *
- * AudioContext's requested sample rate is only a preference.  The worklet must
- * therefore convert its actual input rate before passing frames to the 16 kHz
- * VAD and ASR pipeline.  A box filter is deliberately used here: it keeps the
- * exact cumulative duration for arbitrary Web Audio render quanta without
- * retaining a per-frame buffer or allocating on the audio thread.
+ * AudioContext's requested sample rate is only a preference. Bluetooth hands-free
+ * and communications devices often run at 8, 11.025 or 12 kHz. The worklet converts
+ * every integer rate from 8 kHz through 192 kHz, including upsampling, before frames
+ * reach the 16 kHz VAD and ASR pipeline. A box filter keeps the exact cumulative
+ * duration for arbitrary Web Audio render quanta without retaining a per-frame
+ * buffer or allocating on the audio thread. The numeric bounds below are literals
+ * on purpose: this class is stringified into the worklet, which cannot see outer names.
  */
 export class Pcm16kResampler {
   readonly valid: boolean
@@ -21,7 +23,7 @@ export class Pcm16kResampler {
       Number.isInteger(sourceSampleRate) &&
       Number.isInteger(targetSampleRate) &&
       targetSampleRate === 16000 &&
-      sourceSampleRate >= targetSampleRate &&
+      sourceSampleRate >= 8000 &&
       sourceSampleRate <= 192000
     this.outputRemaining = this.valid ? sourceSampleRate : 0
   }

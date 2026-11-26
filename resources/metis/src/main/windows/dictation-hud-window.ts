@@ -183,6 +183,8 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
       if (!current || current.isDestroyed()) return
       place(current)
       current.showInactive()
+      // A hidden HWND still uses the primary DPI, so the pre-show size is wrong on another scale.
+      if (platform === 'win32' && !current.isDestroyed()) place(current)
     },
     hide() {
       if (win && !win.isDestroyed() && win.isVisible()) win.hide()
