@@ -668,7 +668,7 @@ import {
 import { classifyQuestionType } from '@shared/question-type'
 import { BoundedSet } from './bounded-set'
 import { installEgressGuard } from './net/egress-guard'
-import { buildCrmIngestEvent, meetingFileHash, shouldIngestCrm } from './operator-crm'
+import { buildCrmIngestEvent, meetingFileHash, operatorRetryEvent, shouldIngestCrm } from './operator-crm'
 import { startOperatorOverlayPoll } from './operator-overlay'
 import { activateOperatorLicenseFromIpc } from './operator-license-service'
 import { enrollmentAfterHeartbeat, enrollmentTick } from './operator-enrollment'
@@ -792,9 +792,13 @@ import {
 } from './parakeet'
 import { createListeningStateHandler } from './listening-state-ipc'
 import { appleSpeechLocale, appleSpeechTranscribe, sweepAppleSpeechTemp } from './apple-speech'
-import { pushCloudSttPcm, updateCloudSttLiveLanguage } from './cloud-stt/live-session'
-import { createCloudSttIpcLifecycle } from './cloud-stt/ipc-lifecycle'
-import { cloudSttRequestBelongsToOwner } from './cloud-stt/session-replacement'
+import {
+  startCloudSttLive,
+  stopCloudSttLive,
+  pushCloudSttPcm,
+  updateCloudSttLiveLanguage
+} from './cloud-stt/live-session'
+import { cloudSttRequestBelongsToOwner, replaceCloudSttSessionIfCurrent } from './cloud-stt/session-replacement'
 import { legacyDirectTokenGated, readLegacyCloudflareToken, resolveCloudSttGatewayId } from './cloud-stt/credentials'
 import { resolveEnterpriseLiveProfile } from '../shared/enterprise-live-profile'
 import { cloudSttStartAcknowledgement, resolveCloudSttStartProvider } from '../shared/cloud-stt-start'
@@ -909,8 +913,8 @@ import {
 import { asrManifestComplete } from './asr-manifest'
 import { createAsrModelProtocolHandler } from './asr-model-protocol'
 import { detectCli, setupCli, installCli, loginCli, prewarmCli, checkCliSession, connectCliSession } from './cli'
-import { connectMcp, type McpPushResult } from './mcp/mcpClient'
-import { mcpCallRuntime, mcpTargetFor } from './features/connectors/mcp-call-runtime'
+import { connectMcp } from './mcp/mcpClient'
+import { mcpCallRuntime, mcpTargetFor, type McpCallResult } from './features/connectors/mcp-call-runtime'
 import { createMcpPushTransport } from './features/connectors/mcp-refresh-transport'
 import { resolveWriteTargets } from './mcp/write-tools'
 import {
@@ -1145,7 +1149,8 @@ function privateViewOn(): boolean {
 
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
-const speechCaptureGrants = new SpeechCaptureGrantRegistry(onAudioArmedChanged)
+let audioArmed = false // loopback capture only granted during an explicit user-initiated Listen
+const speechCaptureGrants = new SpeechCaptureGrantRegistry()
 let speechNavigationEpoch = 1
 const commandConfirm = createCommandConfirmRuntime({
   isAuthenticated: requireAuth,
@@ -1213,7 +1218,8 @@ function isRecentlyRetiredOverlaySender(event: Electron.IpcMainInvokeEvent): boo
   return !!frame && frame.parent === null && frame.url === sender.url
 }
 
-type CloudSttIpcOwner = { webContentsId: number; captureId?: string }
+type CloudSttIpcOwner = { webContentsId: number; generation: number; captureId?: string }
+let cloudSttIpcGeneration = 0
 let cloudSttIpcOwner: CloudSttIpcOwner | null = null
 
 function setCloudSttIpcOwner(owner: CloudSttIpcOwner | null): void {
@@ -1223,11 +1229,6 @@ function setCloudSttIpcOwner(owner: CloudSttIpcOwner | null): void {
   speechPackDesktop?.refresh()
   rebuildTrayMenu()
 }
-
-const cloudSttIpc = createCloudSttIpcLifecycle<CloudSttIpcOwner>({
-  getOwner: () => cloudSttIpcOwner,
-  setOwner: setCloudSttIpcOwner
-})
 
 /** Only the renderer that opened the current live-STT session may receive its tail callbacks. */
 function isCurrentCloudSttOwner(owner: CloudSttIpcOwner, sender: { id: number; isDestroyed: () => boolean }): boolean {
@@ -1244,7 +1245,9 @@ function invalidateCloudSttOwner(owner?: CloudSttWindowOwner<BrowserWindow, Elec
     speechDesktop?.invalidate('renderer-navigation')
   }
   if (!shouldClearCloudSttIpcOwner(cloudSttIpcOwner?.webContentsId, owner)) return
-  cloudSttIpc.invalidate()
+  cloudSttIpcGeneration += 1
+  setCloudSttIpcOwner(null)
+  void stopCloudSttLive()
 }
 // Fresh-question boundary state (written by IPC.listeningState / IPC.askResetContext / IPC.askStart, all
 // registered below). Module-level rather than closed over the IPC registration so the render-process-gone
@@ -1286,12 +1289,11 @@ function setListeningActive(on: boolean): void {
 
 function setAudioArmed(on: boolean): void {
   speechCaptureGrants.setArmed(on)
-}
-
-function onAudioArmedChanged(): void {
+  if (audioArmed === on) return
+  audioArmed = on
   speechPackCaptureRevision += 1
-  queueMicrotask(() => speechPackDesktop?.refresh()) // both read settings; a writer may be inside a settings callback
-  queueMicrotask(() => rebuildTrayMenu())
+  speechPackDesktop?.refresh()
+  rebuildTrayMenu()
 }
 
 function presenterState(): PresenterState {
@@ -1303,7 +1305,7 @@ function presenterState(): PresenterState {
 function captureActiveForWindowRestart(): boolean {
   return captureActiveForWindowRestartState({
     listeningActive,
-    audioArmed: speechCaptureGrants.isArmed(),
+    audioArmed,
     legacyListeningActive,
     cloudSttActive: cloudSttIpcOwner !== null
   })
@@ -2966,7 +2968,7 @@ function armCompletedOnboardingExitFallback(overlay: BrowserWindow): void {
         onboardingLive: onboardingExclusiveLive(),
         overlayTransparent: overlayWindowTransparent,
         listeningActive,
-        audioArmed: speechCaptureGrants.isArmed(),
+        audioArmed,
         cloudSttActive: cloudSttIpcOwner !== null
       })
     )
@@ -6540,24 +6542,17 @@ function registerIpc(): void {
         attempt: 1
       })
       const batch = await pushQueue.processIds([id], retryOutboundAction)
-      const one = batch.results[0]
-      if (!one || one.skippedConfidential) continue
-      await recordOperatorCrmSend(
-        settings,
-        buildCrmIngestEvent({
-          id,
-          ok: one.ok,
-          deadLetter: one.deadLetter,
-          title,
-          connector: action.kind,
-          meetingFile: action.meetingFile,
-          action: action.action,
-          attempt: one.attempts || 1,
-          latencyMs: Date.now() - started,
-          result: one.result,
-          error: one.error
-        })
-      )
+      const done = operatorRetryEvent({
+        id,
+        title,
+        connector: action.kind,
+        meetingFile: action.meetingFile,
+        action: action.action,
+        latencyMs: Date.now() - started,
+        busy: batch.busy,
+        one: batch.results[0]
+      })
+      if (done) await recordOperatorCrmSend(settings, done)
     }
   }
 
@@ -6695,18 +6690,18 @@ function registerIpc(): void {
     let args = parsed.data.args
     const s = getSettings()
     // Wave 4 / QA defense-in-depth: never push confidential meetings. Prefer disk frontmatter over the
-    // renderer flag — a buggy UI could omit args.confidential. Unreadable files fail closed.
-    const diskConfidential = meetingFile ? await isMeetingConfidentialOnDisk(s, meetingFile) : false
+    // renderer flag: a buggy UI could omit args.confidential. Unreadable files fail closed. The same read runs
+    // again after the owner's card (T39): the card can stay open while the Review toggle is still live.
     const argConfidential =
       args && typeof args === 'object' && (args as { confidential?: unknown }).confidential === true
-    if (diskConfidential || argConfidential) {
-      auditLog('mcp.push.skipped_confidential', {
-        connectionId,
-        tool: toolName,
-        source: diskConfidential ? 'disk' : 'args'
-      })
-      return { ok: false, error: 'This meeting is marked confidential — push is blocked.' }
+    const confidentialHold = async (): Promise<string | null> => {
+      const onDisk = meetingFile ? await isMeetingConfidentialOnDisk(getSettings(), meetingFile) : false
+      if (!onDisk && !argConfidential) return null
+      auditLog('mcp.push.skipped_confidential', { connectionId, tool: toolName, source: onDisk ? 'disk' : 'args' })
+      return 'This meeting is marked confidential — push is blocked.'
     }
+    const held = await confidentialHold()
+    if (held) return { ok: false, error: held }
     const conn = s.mcpConnections.find((c) => c.id === connectionId)
     if (!conn || !conn.connected || !conn.endpointUrl || !hasMcpApiKey(connectionId)) {
       return {
@@ -6738,23 +6733,23 @@ function registerIpc(): void {
     const started = Date.now()
     // G64: classified, confirmed on the owner's card and ActionGuard-approved before anything leaves. The ClickUp /
     // Plane 401 refresh-and-retry lives inside the transport and reuses that one approval.
-    let r: McpPushResult = await mcpCallRuntime().write({
-      target: mcpTargetFor(conn),
-      toolName,
-      args,
-      ownerWebContentsId: e.sender.id,
-      transport: createMcpPushTransport(conn)
-    })
+    const meetingBase = meetingFile ? meetingFile.split(/[/\\]/).pop() || meetingFile : undefined
+    const crmId = outboundActionId({ kind: conn.kind, toolName, meetingFile: meetingBase, payload: args })
+    // The queue's per-action sending mark: the retry tick cannot send this action while the live attempt does.
+    let r: McpCallResult | null = await pushQueue.withSend(crmId, () =>
+      mcpCallRuntime().write({
+        target: mcpTargetFor(conn),
+        toolName,
+        args,
+        ownerWebContentsId: e.sender.id,
+        recheck: confidentialHold,
+        transport: createMcpPushTransport(conn)
+      })
+    )
+    if (!r) return { ok: false, error: 'This push is already being sent.' }
     auditLog('mcp.push', { connectionId, tool: toolName, ok: r.ok })
     const crmTitle = typeof args.title === 'string' ? args.title : undefined
-    const meetingBase = meetingFile ? meetingFile.split(/[/\\]/).pop() || meetingFile : undefined
     const actionKind = inferPushActionKind(toolName)
-    const crmId = outboundActionId({
-      kind: conn.kind,
-      toolName,
-      meetingFile: meetingBase,
-      payload: args
-    })
     if (shouldIngestCrm(false)) {
       void recordOperatorCrmSend(
         getSettings(),
@@ -6782,15 +6777,14 @@ function registerIpc(): void {
       })
     }
     // Wave 4: a FAILURE also goes into the durable retry queue. Idempotent enqueue.
-    if (!r.ok) {
+    if (!r.ok && r.refusal !== 'owner_state_changed') {
       pushQueue.enqueue({
         id: crmId,
         kind: conn.kind,
         action: actionKind,
         toolName,
         payload: args,
-        ...(meetingBase ? { meetingFile: meetingBase } : {}),
-        confidential: argConfidential || diskConfidential
+        ...(meetingBase ? { meetingFile: meetingBase } : {})
       })
       if (connectionId === 'clickup' && r.error) {
         r = { ...r, error: loudClickupError(r.error, r.error) }
@@ -7122,55 +7116,67 @@ function registerIpc(): void {
     // An opaque capture id scopes delayed force-stops to its session; keep the bound modest (renderer IPC input).
     const captureId =
       typeof p.captureId === 'string' && p.captureId.length > 0 && p.captureId.length <= 128 ? p.captureId : undefined
-    const result = await cloudSttIpc.start({
-      createOwner: () => ({ webContentsId: e.sender.id, captureId }),
-      isCurrent: (owner) => isCurrentCloudSttOwner(owner, e.sender),
+    const owner: CloudSttIpcOwner = { webContentsId: e.sender.id, generation: ++cloudSttIpcGeneration, captureId }
+    setCloudSttIpcOwner(owner)
+    // A fresh start is an explicit replacement, not a graceful end of the prior capture.
+    const result = await replaceCloudSttSessionIfCurrent({
+      stop: () => stopCloudSttLive(),
+      isCurrent: () => isCurrentCloudSttOwner(owner, e.sender),
       stale: () => ({ ok: false as const, error: 'Cloud speech session was replaced.', code: 'STALE' }),
-      liveOpts: () => ({
-        provider,
-        asrLanguage: p.asrLanguage ?? settings.asrLanguage,
-        pinnedLang: p.pinnedLang,
-        profile: { name: settings.profile?.name, role: settings.profile?.role },
-        meetingId: p.meetingId,
-        captureId,
-        managedProfile: legacyDirectTokenGated(settings),
-        cloudflareToken: readLegacyCloudflareToken(legacyDirectTokenGated(settings), () => getApiKey('cloudflare')),
-        cloudflareBaseUrl: settings.cloudflareBaseUrl,
-        cloudflareAccountId: settings.cloudflareAccountId,
-        gatewayId: resolveCloudSttGatewayId(settings.cfAiGatewayId),
-        sonioxApiKey: getSonioxApiKey() || null,
-        egressAllowlist: getEgressAllowlist()
-      }),
-      handlers: (isCurrent) => ({
-        onFinal: (line) => {
-          if (!isCurrent()) return
-          e.sender.send(IPC.cloudSttFinal, line)
-        },
-        onInterim: (channel, text) => {
-          if (!isCurrent()) return
-          e.sender.send(IPC.cloudSttInterim, { channel, text })
-        },
-        onError: (message, info) => {
-          if (isCurrent()) e.sender.send(IPC.cloudSttError, { message, ...info })
-        },
-        onTrackRecovered: (channel) => {
-          if (isCurrent()) e.sender.send(IPC.cloudSttTrackRecovered, { channel })
-        }
-      })
+      start: () =>
+        startCloudSttLive(
+          {
+            provider,
+            asrLanguage: p.asrLanguage ?? settings.asrLanguage,
+            pinnedLang: p.pinnedLang,
+            profile: { name: settings.profile?.name, role: settings.profile?.role },
+            meetingId: p.meetingId,
+            captureId,
+            managedProfile: legacyDirectTokenGated(settings),
+            cloudflareToken: readLegacyCloudflareToken(legacyDirectTokenGated(settings), () => getApiKey('cloudflare')),
+            cloudflareBaseUrl: settings.cloudflareBaseUrl,
+            cloudflareAccountId: settings.cloudflareAccountId,
+            gatewayId: resolveCloudSttGatewayId(settings.cfAiGatewayId),
+            sonioxApiKey: getSonioxApiKey() || null,
+            egressAllowlist: getEgressAllowlist()
+          },
+          {
+            onFinal: (line) => {
+              if (!isCurrentCloudSttOwner(owner, e.sender)) return
+              e.sender.send(IPC.cloudSttFinal, line)
+            },
+            onInterim: (channel, text) => {
+              if (!isCurrentCloudSttOwner(owner, e.sender)) return
+              e.sender.send(IPC.cloudSttInterim, { channel, text })
+            },
+            onError: (message, info) => {
+              if (isCurrentCloudSttOwner(owner, e.sender)) e.sender.send(IPC.cloudSttError, { message, ...info })
+            },
+            onTrackRecovered: (channel) => {
+              if (isCurrentCloudSttOwner(owner, e.sender)) e.sender.send(IPC.cloudSttTrackRecovered, { channel })
+            }
+          }
+        )
     })
+    if (!result.ok && cloudSttIpcOwner === owner) {
+      setCloudSttIpcOwner(null)
+    }
     return cloudSttStartAcknowledgement(result, provider)
   })
   ipcMain.handle(IPC.cloudSttStop, async (e, payload: unknown) => {
     assertMainWindow(e)
-    const p = (payload ?? {}) as { force?: unknown; captureId?: unknown }
-    // A start still waiting for the previous flush owns nothing yet; this stop cancels it.
-    if (cloudSttIpc.cancelWaitingStart(e.sender.id, p.captureId)) return { timedOut: false }
     const owner = cloudSttIpcOwner
     if (!owner || !isCurrentCloudSttOwner(owner, e.sender)) return { timedOut: false }
+    const p = (payload ?? {}) as { force?: unknown; captureId?: unknown }
     // A stale renderer continuation must never stop a newer cloud session in the same window. Legacy
     // unscoped stops remain accepted only for a legacy owner that was started without an identity.
     if (!cloudSttRequestBelongsToOwner(owner.captureId, p.captureId)) return { timedOut: false }
-    return cloudSttIpc.stop(owner, p.force === true)
+    const force = p.force === true
+    const result = await stopCloudSttLive({ graceful: !force, timeoutMs: 5_000 })
+    if (cloudSttIpcOwner === owner) {
+      setCloudSttIpcOwner(null)
+    }
+    return result
   })
   ipcMain.handle(IPC.cloudSttPush, (e, payload: unknown) => {
     assertMainWindow(e)
@@ -9295,7 +9301,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         registerListenDisplayMedia({
           session: session.defaultSession,
           getWindow: () => win,
-          isAudioArmed: () => speechCaptureGrants.isArmed(),
+          isAudioArmed: () => audioArmed,
           acquireScreenSource: screenPerm.acquireListenScreenSource,
           denyDisplayMedia: screenPerm.DENY_DISPLAY_MEDIA,
           warn: (message) => mainLog.warn(message),
