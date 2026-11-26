@@ -185,6 +185,42 @@ export function summarizeSetupRows(rows: SetupRow[]): SetupScanSummary {
  * short, bounded time for them and then says plainly that AI is not available yet instead of staying on "checking".
  */
 export const AI_ROW_WAIT_MS = 2_000
+/** The CLI probe, armed when detection starts, must leave "checking" inside this budget. */
+export const AI_PROBE_BUDGET_MS = 8_000
+
+let probeDeadline: number | null = null
+
+/** Arm the clock at the CLI race and return that budget. A later call replaces the deadline.
+ *  The race must use the returned milliseconds: time already spent on the setup stagger does not count. */
+export function beginAiProbeBudget(now = Date.now(), budgetMs = AI_PROBE_BUDGET_MS): number {
+  probeDeadline = now + budgetMs
+  return budgetMs
+}
+
+/** Drop the clock so a caller that never armed it keeps the original settings grace. */
+export function endAiProbeBudget(): void {
+  probeDeadline = null
+}
+
+/** Milliseconds left in the armed clock, or the full budget when no clock is armed. */
+export function aiProbeMsLeft(now = Date.now()): number {
+  if (probeDeadline === null) return AI_PROBE_BUDGET_MS
+  return Math.max(0, probeDeadline - now)
+}
+
+/** Resolve with the probe, or null when it hangs, rejects, or the remaining budget is gone. */
+export async function raceWithBudget<T>(probe: Promise<T>, budgetMs: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), Math.max(0, budgetMs))
+  })
+  try {
+    return await Promise.race([probe.then((value) => value, () => null), timeout])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
 export async function settleAiRowStatus<S>(
   read: () => S | null | undefined,
   status: (s: S | null | undefined) => { state: SetupRowState; detail: string },
@@ -192,7 +228,8 @@ export async function settleAiRowStatus<S>(
   maxMs = AI_ROW_WAIT_MS
 ): Promise<{ state: SetupRowState; detail: string }> {
   const step = 150
-  for (let waited = 0; read() == null && waited < maxMs; waited += step) await wait(step)
+  const cap = probeDeadline === null ? maxMs : Math.min(maxMs, aiProbeMsLeft())
+  for (let waited = 0; read() == null && waited < cap; waited += step) await wait(step)
   const settled = status(read())
   return settled.state === 'checking' ? { state: 'action', detail: 'not available yet: settings did not load' } : settled
 }
