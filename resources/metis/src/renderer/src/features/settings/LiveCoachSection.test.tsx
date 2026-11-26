@@ -103,14 +103,17 @@ describe('LiveCoachSection', () => {
     expect(patch).not.toHaveBeenCalled()
   })
 
-  it('shows Accept and Refuse in the same size and style while asking, and runs nothing else', () => {
+  it('gives Accept the primary style and Refuse the secondary style, and runs nothing else', () => {
     const { tree, toggle, radios, onAnswer } = setup({ liveCoach: false, asking: true })
     expect(toggle?.props.on).toBe(false)
     expect(radios.every((r) => r.props.disabled === true)).toBe(true)
     const buttons = elementsOf(tree).filter((e) => e.type === 'button')
     const labels = buttons.map((b) => textOf(b))
     expect(labels).toEqual([LIVE_COACH_COPY.consent.accept, LIVE_COACH_COPY.consent.refuse])
-    expect(buttons[0].props.className).toBe(buttons[1].props.className)
+    expect(buttons[0].props.className).toMatch(/bg-\[var\(--cl-primary\)\]/)
+    expect(buttons[1].props.className).toMatch(/border/)
+    expect(buttons[1].props.className).not.toMatch(/bg-\[var\(--cl-primary\)\]/)
+    expect(buttons[0].props.className).not.toBe(buttons[1].props.className)
     buttons[0].props.onClick()
     buttons[1].props.onClick()
     expect(onAnswer).toHaveBeenNthCalledWith(1, true)
