@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { initialCoachState } from '@shared/live-coach/engine'
 import {
   ACTION_NOTICE_MS,
   armActionNotice,
@@ -7,8 +8,34 @@ import {
   quietFromPolicy,
   requestCueAction,
   resyncedRecordingStart,
+  shown,
   type NoticeClock
 } from './live-coach-guards'
+
+describe('shown', () => {
+  it('changes when a hold starts or a citation appears, so the hairline and the pill repaint', () => {
+    const base = initialCoachState()
+    const cue = {
+      id: 'c1',
+      type: 'answer' as const,
+      key: 'c1',
+      chip: 'From memory',
+      say: 'Acme renewed last spring.',
+      why: 'From your notes.',
+      createdAtMs: 1,
+      evidenceT: null,
+      priority: 55
+    }
+    const visible = { ...base, arbiter: { ...base.arbiter, visible: cue } }
+    const held = { ...visible, arbiter: { ...visible.arbiter, pausedAtMs: 50 } }
+    const cited = {
+      ...visible,
+      arbiter: { ...visible.arbiter, visible: { ...cue, citation: '[Kickoff, 10 Nov]' } }
+    }
+    expect(shown(held)).not.toBe(shown(visible))
+    expect(shown(cited)).not.toBe(shown(visible))
+  })
+})
 
 describe('quietFromPolicy', () => {
   it('allows cues only when the policy says allow', () => {

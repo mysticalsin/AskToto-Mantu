@@ -1,20 +1,20 @@
 import { describe, expect, it } from 'vitest'
-import { RIGHT_EDGE_HANDLE, anchorY, legacyDrawerRect, restRect } from './right-edge-geometry'
+import { RIGHT_EDGE_HANDLE, anchorY, cardTop, restRect } from './right-edge-geometry'
 import {
   COACH_EDGE_ACTIONS,
   COACH_EDGE_OFF,
   COACH_FIRST_OPEN_MS,
   COACH_HOVER_GRACE_MS,
   coachActionNotice,
-  coachRevealTrigger,
+  coachEdgeContentHeight,
   coachEdgeRect,
   coachEdgeWantsOpen,
-  initialCoachHover,
+  coachRevealTrigger,
   isCoachEdgeAction,
   isCoachEdgeLive,
-  reduceCoachHover,
   type CoachEdgeView
 } from './coach-edge'
+import type { CoachCue } from './live-coach/types'
 import { initialCoachState } from './live-coach/engine'
 
 const WORK = { x: 0, y: 25, width: 1440, height: 800 }
@@ -34,26 +34,63 @@ const view = (over: Partial<CoachEdgeView> = {}): CoachEdgeView => ({
 })
 
 describe('coach display edge', () => {
-  it('places a hoverable handle on the display edge and opens the drawer from that edge', () => {
+  it('places a hoverable handle on the display edge and opens a compact card inside the work area', () => {
     const shut = coachEdgeRect(WORK, false)
-    const open = coachEdgeRect(WORK, true)
+    const open = coachEdgeRect(WORK, true, 180)
     const anchor = anchorY(WORK)
-    const drawer = legacyDrawerRect(WORK, anchor)
     expect(shut).toEqual(restRect('handle', WORK, anchor))
     expect(shut.width).toBe(RIGHT_EDGE_HANDLE.width)
+    expect(shut.height).toBe(RIGHT_EDGE_HANDLE.height)
     expect(shut.x + shut.width).toBe(WORK.x + WORK.width)
-    expect(open).toEqual({ ...drawer, x: WORK.x + WORK.width - drawer.width })
-    expect(open.x + open.width).toBe(WORK.x + WORK.width)
+    expect(open.width).toBe(344)
+    expect(open.height).toBe(184)
+    expect(WORK.x + WORK.width - (open.x + open.width)).toBe(12)
+    expect(open.y).toBe(cardTop(WORK, anchor, open.height))
+    expect(open.x).toBeGreaterThanOrEqual(WORK.x)
+    expect(open.y).toBeGreaterThanOrEqual(WORK.y)
+    expect(open.x + open.width).toBeLessThanOrEqual(WORK.x + WORK.width)
+    expect(open.y + open.height).toBeLessThanOrEqual(WORK.y + WORK.height)
   })
 
-  it('keeps the panel open across the resize that follows a hover, then shuts when the pointer is gone', () => {
-    const entered = reduceCoachHover(initialCoachHover(), { type: 'enter' })
-    expect(entered.open).toBe(true)
-    const left = reduceCoachHover(entered, { type: 'leave' })
-    expect(left).toMatchObject({ open: true, grace: true })
-    expect(reduceCoachHover(left, { type: 'grace-elapsed' }).open).toBe(false)
-    expect(reduceCoachHover({ ...left, hovering: true }, { type: 'grace-elapsed' }).open).toBe(true)
+  it('ceils the open height to 8 px and clamps it, including on a display with a negative origin', () => {
+    expect(coachEdgeRect(WORK, true, 50).height).toBe(136)
+    expect(coachEdgeRect(WORK, true, 900).height).toBe(460)
+    expect(coachEdgeRect(WORK, true, Number.NaN).height).toBe(320)
+    expect(coachEdgeRect(WORK, true, Number.POSITIVE_INFINITY).height).toBe(320)
+    expect(coachEdgeRect(WORK, true).height).toBe(320)
+    const narrow = { x: 10, y: 0, width: 200, height: 800 }
+    const slim = coachEdgeRect(narrow, true, 180)
+    expect(slim.width).toBe(176)
+    expect(slim.x + slim.width).toBeLessThanOrEqual(narrow.x + narrow.width)
+    const top = { x: -70, y: -1055, width: 1920, height: 1055 }
+    const raised = coachEdgeRect(top, true, 180)
+    expect(raised.width).toBe(344)
+    expect(raised.height).toBe(184)
+    expect(top.x + top.width - (raised.x + raised.width)).toBe(12)
+    expect(raised.x).toBeGreaterThanOrEqual(top.x)
+    expect(raised.y).toBeGreaterThanOrEqual(top.y)
+    expect(raised.x + raised.width).toBeLessThanOrEqual(top.x + top.width)
+    expect(raised.y + raised.height).toBeLessThanOrEqual(top.y + top.height)
+    const short = { x: 0, y: 0, width: 800, height: 100 }
+    const fitted = coachEdgeRect(short, true, 400)
+    expect(fitted.y).toBeGreaterThanOrEqual(short.y)
+    expect(fitted.y + fitted.height).toBeLessThanOrEqual(short.y + short.height)
+  })
+
+  it('keeps the hover grace and the first open long enough to read', () => {
     expect(COACH_HOVER_GRACE_MS).toBeGreaterThanOrEqual(300)
+    expect(COACH_FIRST_OPEN_MS).toBeGreaterThanOrEqual(3000)
+  })
+
+  it('ignores sub-8 px jitter and rejects a height that is not a positive number', () => {
+    expect(coachEdgeContentHeight(180, null)).toBe(184)
+    expect(coachEdgeContentHeight(184, 180)).toBeNull()
+    expect(coachEdgeContentHeight(190, 180)).toBe(192)
+    expect(coachEdgeContentHeight(50, null)).toBe(136)
+    expect(coachEdgeContentHeight(900, null)).toBe(460)
+    expect(coachEdgeContentHeight(Number.NaN, null)).toBeNull()
+    expect(coachEdgeContentHeight(0, null)).toBeNull()
+    expect(coachEdgeContentHeight(-4, null)).toBeNull()
   })
 
   it('a pending consent question opens the edge by itself, and only during a live call', () => {
@@ -89,21 +126,47 @@ describe('coach display edge', () => {
   it('knows only the fixed taps', () => {
     for (const a of COACH_EDGE_ACTIONS) expect(isCoachEdgeAction(a)).toBe(true)
     for (const bad of ['', 'quit', 'DONE', null, 3, {}]) expect(isCoachEdgeAction(bad)).toBe(false)
+    expect(isCoachEdgeAction('hover-pause')).toBe(true)
+    expect(isCoachEdgeAction('hover-resume')).toBe(true)
   })
 })
 
 describe('first open after Accept', () => {
-  it('reveals once when the coach first goes live, and again when consent is accepted', () => {
-    expect(coachRevealTrigger(null, view())).toBe(true)
-    expect(coachRevealTrigger(view(), view())).toBe(false)
-    expect(coachRevealTrigger(view({ consentNeeded: true }), view({ consentNeeded: false }))).toBe(true)
-    expect(coachRevealTrigger(view(), null)).toBe(false)
-    expect(coachRevealTrigger(null, null)).toBe(false)
-    expect(COACH_FIRST_OPEN_MS).toBeGreaterThanOrEqual(3000)
-  })
-  it('a reveal opens the window without a hover, and only while the coach is on', () => {
-    expect(coachEdgeWantsOpen(view({ listening: false }), false, true)).toBe(true)
-    expect(coachEdgeWantsOpen(view({ listening: false }), false, false)).toBe(false)
+  it('opens for a visible cue after the first reveal, and that reveal ends with the call', () => {
+    const live = view()
+    expect(coachRevealTrigger(null, live)).toBe(true)
+    expect(coachRevealTrigger(live, live)).toBe(false)
+    expect(coachRevealTrigger(view({ consentNeeded: true }), view())).toBe(true)
+    expect(coachRevealTrigger(live, null)).toBe(false)
+    expect(coachEdgeWantsOpen(live, false, true)).toBe(true)
+    expect(coachEdgeWantsOpen(live, false, false)).toBe(false)
+
+    const state = initialCoachState()
+    const cue: CoachCue = {
+      id: 'c1',
+      type: 'pace',
+      key: 'c1',
+      chip: 'Hand over',
+      say: 'What does that look like on your side?',
+      why: 'You have talked for a while.',
+      createdAtMs: 1,
+      evidenceT: null,
+      priority: 40
+    }
+    const cued = view({ state: { ...state, arbiter: { ...state.arbiter, visible: cue } } })
+    expect(coachEdgeWantsOpen(cued, false, false)).toBe(true)
+
+    const ended = view({ listening: false })
+    expect(coachEdgeWantsOpen(ended, false, true)).toBe(false)
+    expect(coachEdgeWantsOpen(ended, true, true)).toBe(true)
+    const brief = view({ listening: false, brief: { shown: true, loading: false, result: null } })
+    expect(coachEdgeWantsOpen(brief, false, false)).toBe(true)
+    expect(coachEdgeWantsOpen(view({ listening: true, stopping: true }), false, true)).toBe(false)
+    expect(coachEdgeWantsOpen(view({ consentNeeded: true, listening: false }), false, true)).toBe(false)
     expect(coachEdgeWantsOpen(null, false, true)).toBe(false)
+    const hidden = initialCoachState()
+    hidden.status = 'off'
+    const quiet = view({ state: { ...hidden, arbiter: { ...hidden.arbiter, visible: cue } } })
+    expect(coachEdgeWantsOpen(quiet, false, false)).toBe(false)
   })
 })
