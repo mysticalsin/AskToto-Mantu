@@ -193,9 +193,17 @@ export function cloudSpeechStartMessage(code: string | null | undefined, backup?
   }
 }
 
+/** Mac banner when the far side did not come up. The action is "Turn on Meeting audio", not a settings paragraph. */
+export const MEETING_AUDIO_OFF_NOTE = 'Meeting audio is off. Listening to your microphone only.'
+
+/** Both-source capture where the microphone did not come up and system audio did. */
+export const MIC_UNAVAILABLE_NOTE = 'Microphone unavailable. Listening to system audio only.'
+
 /**
- * The soft note for a both-source capture where exactly one side came up (null when nothing is missing). The Mac copy
- * covers both causes of a missing far side: a denied Screen Recording permission, or a loopback that simply failed.
+ * Soft note when a both-source capture brings up exactly one side (null otherwise).
+ * A missing far side is one short line on Mac and no banner on Windows (OA-11).
+ * `sysPermDenied` stays on the signature because listen.ts passes it; the sentence does not use it.
+ * A missing microphone keeps its line on both operating systems.
  */
 export function missingSideNote(
   source: 'mic' | 'system' | 'both',
@@ -204,13 +212,31 @@ export function missingSideNote(
   sysPermDenied: boolean,
   windows: boolean
 ): string | null {
-  if (source === 'both' && micCaptured && !sysCaptured) {
-    return windows
-      ? 'System audio unavailable. Listening to your microphone only. Check that the meeting plays through your default output device.'
-      : sysPermDenied
-        ? 'System audio needs Screen Recording permission. Listening to microphone only; grant it in System Settings → Privacy & Security → Screen Recording, then restart Listen.'
-        : 'System audio unavailable. Listening to your microphone only. Grant Screen Recording to hear the other side.'
-  }
-  if (source === 'both' && !micCaptured && sysCaptured) return 'Microphone unavailable. Listening to system audio only.'
+  if (source === 'both' && micCaptured && !sysCaptured) return windows ? null : MEETING_AUDIO_OFF_NOTE
+  if (source === 'both' && !micCaptured && sysCaptured) return MIC_UNAVAILABLE_NOTE
   return null
+}
+
+export type MissingSideCapture = {
+  /** Copilot error. Null on Windows when only the far side is missing. */
+  banner: string | null
+  /** Compact-chip cause. Set for either missing side, including Windows with no banner. */
+  note: string | null
+}
+
+/**
+ * One-sided both-source capture: the chip cause and the Copilot banner.
+ * Windows keeps the Mic only chip and sends no banner when system audio missed (OA-11).
+ * A missing microphone keeps its banner on both operating systems.
+ */
+export function missingSideCapture(
+  source: 'mic' | 'system' | 'both',
+  micCaptured: boolean,
+  sysCaptured: boolean,
+  sysPermDenied: boolean,
+  windows: boolean
+): MissingSideCapture {
+  const banner = missingSideNote(source, micCaptured, sysCaptured, sysPermDenied, windows)
+  const systemMissing = source === 'both' && micCaptured && !sysCaptured
+  return { banner, note: banner ?? (systemMissing ? MEETING_AUDIO_OFF_NOTE : null) }
 }

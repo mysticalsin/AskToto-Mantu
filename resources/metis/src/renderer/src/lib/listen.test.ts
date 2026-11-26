@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it, expect } from 'vitest'
+import { readModuleSource } from '../../../test-helpers/module-source'
 import {
   advanceLanguageProbe,
   degradedAfterMicRecovery,
@@ -680,5 +681,24 @@ describe('isQuestion — multilingual delegation (G72)', () => {
     const mod = await import('./listen-question')
     const shared = await import('@shared/turn-triggers')
     expect(mod.classifyTurn).toBe(shared.classifyTurn)
+  })
+})
+
+describe('Windows mic-only keeps captureDegraded and drops only the Copilot banner', () => {
+  const listenWiring = readModuleSource(__dirname, './listen').text.replace(/\r\n/g, '\n')
+
+  it('builds the chip from the missing side and passes the banner, not the chip note, to the error', () => {
+    expect(listenWiring).toMatch(
+      /const \{ note, banner \} = missingSideCapture\(source, micCaptured, sysCaptured, isSysPermDenied, isWindows\)/
+    )
+    expect(listenWiring).toMatch(
+      /side: micCaptured \? 'them' : 'you', note, permission: micCaptured && isSysPermDenied/
+    )
+    expect(listenWiring).toMatch(
+      /noteAfterCapture\(engineRef\.current, s\.error, banner, !!cloudConsent\?\.onDeviceFallback\)/
+    )
+    expect(listenWiring).toMatch(
+      /themDegradedRef\.current = captureDegraded\?\.side === 'them' \? captureDegraded : null/
+    )
   })
 })
