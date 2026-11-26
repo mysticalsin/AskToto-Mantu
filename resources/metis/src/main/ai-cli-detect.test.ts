@@ -98,4 +98,30 @@ describe('connectAiClis', () => {
     expect(result.selected).toBeNull()
     expect(write).not.toHaveBeenCalled()
   })
+
+  it('writes only connection choices, never a key, token, or credential field', async () => {
+    const allowed = ['cliConnected', 'lastClickedCli', 'provider']
+    const secretState = {
+      cliConnected: {},
+      lastClickedCli: null,
+      provider: 'cloudflare' as const,
+      apiKey: 'sk-test-should-not-leak',
+      token: 'tok-should-not-leak',
+      credential: 'cred-should-not-leak'
+    }
+    const write = vi.fn()
+    await connectAiClis({
+      detect: () => detectWith({ 'claude-cli': 'live' }),
+      read: () => secretState,
+      write,
+      allowed: () => null
+    })
+    expect(write).toHaveBeenCalledTimes(1)
+    const payload = write.mock.calls[0][0] as Record<string, unknown>
+    expect(Object.keys(payload).length).toBeGreaterThan(0)
+    for (const key of Object.keys(payload)) expect(allowed).toContain(key)
+    const encoded = JSON.stringify(payload)
+    expect(encoded).not.toMatch(/sk-test-should-not-leak|tok-should-not-leak|cred-should-not-leak/)
+    expect(encoded).not.toMatch(/apiKey|token|credential|secret|password|authorization/i)
+  })
 })

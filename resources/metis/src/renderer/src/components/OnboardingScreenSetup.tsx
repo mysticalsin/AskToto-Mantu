@@ -19,6 +19,15 @@ export function markOnboardingResumeSetup(storage: Pick<Storage, 'setItem' | 're
   }
 }
 
+/** Replay and a finished tour must not inherit a setup resume from an earlier visit. */
+export function clearOnboardingResumeSetup(storage: Pick<Storage, 'removeItem'>): void {
+  try {
+    storage.removeItem(ONBOARDING_RESUME_SETUP_KEY)
+  } catch {
+    /* storage unavailable: the next launch simply starts at hero */
+  }
+}
+
 /** True when the previous process was relaunched from the setup scene; the marker is consumed either way. */
 export function takeOnboardingResumeSetup(storage: Pick<Storage, 'getItem' | 'removeItem'>): boolean {
   try {
@@ -41,6 +50,11 @@ export function resumeSetupAtLoad(): boolean {
     }
   }
   return resumeSetupDecision
+}
+
+/** Test-only: the load decision is cached for the page, so a later case can read storage again. */
+export function resetOnboardingResumeSetupForTests(): void {
+  resumeSetupDecision = null
 }
 
 /** Marks (or clears) the resume point while the setup scene is showing. */

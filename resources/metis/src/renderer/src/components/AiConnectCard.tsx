@@ -5,13 +5,15 @@
  * listed only) unless the organisation's allowlist says otherwise. Each tool found is one line: name, status, one
  * action. Nothing is ever installed from here: a missing tool only offers "How to install".
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { aiCliStatusText, isUsableAiCli, type AiCliFound } from '@shared/ai-clis'
 import type { CliProviderId } from '@shared/ask-routing'
 import type { PublicSettings } from '@shared/ipc'
 import { limitRowFor, ProviderLimitLine } from '../features/settings/ProviderLimitLine'
 
 type Variant = 'settings' | 'onboarding'
+const AI_DETECT_TIMEOUT_MS = 8_000
+const AI_DETECT_UNAVAILABLE = 'Could not check local AI tools. Press Connect your AI to try again.'
 const STYLE: Record<
   Variant,
   { primary: string; soft: string; muted: string; text: string; selected: string; row: string }
@@ -61,27 +63,56 @@ export function AiConnectCard({
 }): JSX.Element {
   const st = STYLE[variant]
   const [found, setFound] = useState<AiCliFound[] | null>(initialFound ?? null)
+  const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const detectSettled = useRef(initialFound != null)
+  const detectTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const [picked, setPicked] = useState<string | null>(null)
   const [howOpen, setHowOpen] = useState<string | null>(null)
   const locked = settings.managedKeys.includes('provider')
   const allowed = settings.allowedProviders ?? null
+  // initialFound is a seed. A parent that passes a new array each render must not restart the sweep.
+  const foundSeed = initialFound ? `1:${initialFound.map((item) => item.key).join('\0')}` : '0'
 
   useEffect(() => {
     let live = true
+    detectSettled.current = initialFound != null
+    if (detectTimer.current !== undefined) clearTimeout(detectTimer.current)
+    detectTimer.current = detectSettled.current
+      ? undefined
+      : setTimeout(() => {
+          if (!live || detectSettled.current) return
+          setNotice(AI_DETECT_UNAVAILABLE)
+        }, AI_DETECT_TIMEOUT_MS)
     void window.toto.aiClisDetect().then(
-      (f) => live && setFound(f),
-      () => live && setFound([])
+      (f) => {
+        if (!live) return
+        detectSettled.current = true
+        if (detectTimer.current !== undefined) clearTimeout(detectTimer.current)
+        setNotice(null)
+        setFound(f)
+      },
+      () => {
+        if (!live) return
+        detectSettled.current = true
+        if (detectTimer.current !== undefined) clearTimeout(detectTimer.current)
+        setNotice(null)
+        setFound([])
+      }
     )
     return () => {
       live = false
+      if (detectTimer.current !== undefined) clearTimeout(detectTimer.current)
     }
-  }, [])
+  }, [foundSeed])
 
   const connect = useCallback(async () => {
     setBusy(true)
     try {
       const r = await window.toto.aiClisConnect()
+      detectSettled.current = true
+      if (detectTimer.current !== undefined) clearTimeout(detectTimer.current)
+      setNotice(null)
       setFound(r.found)
       setPicked(r.selected)
     } catch {
@@ -114,9 +145,11 @@ export function AiConnectCard({
         <span className={`text-[11px] ${st.muted}`} role="status">
           {locked
             ? 'Managed by your organization.'
-            : found && !anyUsable
-              ? 'No signed-in AI tool found. Sign in to one, then press again.'
-              : null}
+            : notice
+              ? notice
+              : found && !anyUsable
+                ? 'No signed-in AI tool found. Sign in to one, then press again.'
+                : null}
         </span>
       </div>
       {found && (
