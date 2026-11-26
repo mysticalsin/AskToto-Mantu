@@ -7,7 +7,12 @@ export const CUE_TYPES = [
   'next',
   'reference',
   'context',
-  'action'
+  'action',
+  'objection',
+  'answer',
+  'risk',
+  'next-move',
+  'recap'
 ] as const
 export type CueType = (typeof CUE_TYPES)[number]
 
@@ -29,6 +34,8 @@ export interface IntensityConfig {
   shareMax: number
   /** Fraction of the planned meeting time after which an open checklist item may be cued. */
   discoveryAt: number
+  /** Lowest model confidence that may become a grounded insight at this level. */
+  minInsightConfidence: number
   shownTypes: readonly CueType[]
 }
 
@@ -40,7 +47,8 @@ export const INTENSITY: Record<CoachIntensity, IntensityConfig> = {
     monologueMs: 120_000,
     shareMax: 0.7,
     discoveryAt: 0.5,
-    shownTypes: ['pace', 'clarity', 'close', 'next', 'reference', 'action']
+    minInsightConfidence: 0.85,
+    shownTypes: ['pace', 'clarity', 'close', 'next', 'reference', 'action', 'answer', 'objection', 'recap']
   },
   standard: {
     minGapMs: 10_000,
@@ -49,6 +57,7 @@ export const INTENSITY: Record<CoachIntensity, IntensityConfig> = {
     monologueMs: 90_000,
     shareMax: 0.6,
     discoveryAt: 0.5,
+    minInsightConfidence: 0.75,
     shownTypes: CUE_TYPES
   },
   hard: {
@@ -58,6 +67,7 @@ export const INTENSITY: Record<CoachIntensity, IntensityConfig> = {
     monologueMs: 60_000,
     shareMax: 0.55,
     discoveryAt: 0.4,
+    minInsightConfidence: 0.65,
     shownTypes: CUE_TYPES
   }
 }
@@ -94,6 +104,8 @@ export interface CoachCue extends CueLine {
   item?: ChecklistItem
   /** Set only on an `action` cue. */
   action?: CoachActionProposal
+  /** Code-stamped source, never written by the model. At most 56 characters. */
+  citation?: string
   createdAtMs: number
   evidenceT: number | null
   priority: number

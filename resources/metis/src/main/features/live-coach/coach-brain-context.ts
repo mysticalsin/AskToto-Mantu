@@ -1,0 +1,138 @@
+import { shortDate } from '@shared/live-coach/company-intel'
+
+export const BRAIN_BUDGET_MS = 150
+const CAP = { brain: 4, brainChars: 800, intel: 4, intelChars: 600, query: 240, source: 80, date: 40 }
+const VERIFIED = new Set(['ok', 'partition-empty'])
+export type BrainSearchHit = { text: string; source: string; date: string | null }
+export type BrainLookup =
+  | { ok: true; hits: BrainSearchHit[] }
+  | { ok: false; reason: 'unverified' | 'failed' | 'empty' }
+export interface GroundedFact extends BrainSearchHit {
+  ref: 'B1' | 'B2' | 'B3' | 'B4' | 'I1' | 'I2' | 'I3' | 'I4'
+  kind: 'brain' | 'intel'
+}
+export interface GroundingDeps {
+  brainSearch: (query: string) => Promise<BrainLookup>
+  intelHeld: () => { company: string; bullets: readonly { text: string; sourceName: string; date: string }[] } | null
+  now: () => number
+  redact: (text: string) => string
+}
+
+export function coachGroundingQuery(
+  lines: readonly { speaker: string; text: string }[],
+  company: string | null
+): string {
+  const last = lines.slice(-4)
+  const them = last.filter((line) => line.speaker === 'them')
+  const picked = them.length > 0 ? them : last
+  return [company ?? '', ...picked.map((line) => line.text)].join(' ').replace(/\s+/g, ' ').trim().slice(0, CAP.query)
+}
+
+function clip(value: string, max: number): string {
+  const text = value.replace(/\s+/g, ' ').trim()
+  return text.length <= max ? text : text.slice(0, max).trimEnd()
+}
+function displaySource(source: string): string {
+  const file = source.split(/[/\\]/).pop() ?? source
+  const bare = file.replace(/\.[a-z0-9]{1,8}$/i, '')
+  return bare.replace(/[-_]+/g, ' ').trim() || 'Notes'
+}
+/** Last inline cite on one sentence. Nothing else is allowed to name the meeting. */
+function inlineCite(text: string): { source: string; date: string | null } | null {
+  const found: { at: number; source: string; date: string | null }[] = []
+  const re = /\[([^[\]]{1,120})\]|"([^"]{1,48})"\s*\(([^)]{1,24})\)/g
+  for (const match of text.matchAll(re)) {
+    const at = match.index ?? 0
+    if (match[2]) found.push({ at, source: match[2].trim(), date: (match[3] ?? '').trim() })
+    else {
+      const inner = (match[1] ?? '').trim()
+      const dated = /^([^,]+),\s*([^,]+)$/.exec(inner)
+      if (dated) found.push({ at, source: displaySource(dated[1]), date: dated[2].trim() })
+      else if (inner && !inner.includes(',')) {
+        found.push({ at, source: displaySource(inner), date: null })
+      }
+    }
+  }
+  const last = found.sort((a, b) => a.at - b.at)[found.length - 1]
+  return last ? { source: last.source, date: last.date } : null
+}
+export function brainLookupFrom(result: {
+  block: string
+  matched: boolean
+  recallStatus?: string
+  sourceReferences: readonly { source: string; date?: string }[]
+}): BrainLookup {
+  // sourceReferences lists many records per entity. It is not a cite for line i.
+  if (!result.recallStatus || !VERIFIED.has(result.recallStatus)) return { ok: false, reason: 'unverified' }
+  const parts = result.block.split('"""')
+  const body = (parts.length >= 2 ? parts[1] : '').trim()
+  if (!body) return { ok: true, hits: [] }
+  const hits: BrainSearchHit[] = []
+  for (const raw of body.split('\n')) {
+    const line = raw.trim()
+    if (!line || line.startsWith('(')) continue
+    for (const piece of line.split(/(?<=[.!?])\s+/)) {
+      const text = piece.trim()
+      const cite = inlineCite(text)
+      if (cite) hits.push({ text, source: cite.source, date: cite.date })
+    }
+  }
+  return { ok: true, hits }
+}
+function asFacts(items: BrainSearchHit[], kind: 'brain' | 'intel', maxN: number, maxChars: number): GroundedFact[] {
+  const out: GroundedFact[] = []
+  let used = 0
+  const letter = kind === 'brain' ? 'B' : 'I'
+  for (const item of items) {
+    if (out.length >= maxN || used >= maxChars) break
+    const flat = item.text.replace(/\s+/g, ' ').trim()
+    const text = flat.slice(0, maxChars - used)
+    if (!text) continue
+    used += text.length
+    out.push({ ...item, text, ref: `${letter}${out.length + 1}` as GroundedFact['ref'], kind })
+  }
+  return out
+}
+async function lookupBrain(query: string, deps: GroundingDeps): Promise<BrainSearchHit[]> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const fail = (): BrainLookup => ({ ok: false, reason: 'failed' })
+  try {
+    const pending = Promise.resolve().then(() => deps.brainSearch(query))
+    const settled = pending.then((value) => value, fail)
+    const timeout = new Promise<BrainLookup>((resolve) => {
+      timer = setTimeout(() => resolve({ ok: false, reason: 'failed' }), BRAIN_BUDGET_MS)
+    })
+    const raced = await Promise.race([settled, timeout])
+    return raced.ok && Array.isArray(raced.hits) ? raced.hits : []
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
+/** On-device Brain plus cached company intel. Brain past 150ms, or an unverified owner, contributes nothing. */
+export async function gatherCoachGrounding(
+  input: { lines: readonly { speaker: string; text: string }[]; redactSensitive: boolean },
+  deps: GroundingDeps
+): Promise<GroundedFact[]> {
+  const held = deps.intelHeld()
+  const hits = await lookupBrain(coachGroundingQuery(input.lines, held?.company ?? null), deps)
+  const stamp = (text: string, source: string, date: string | null): BrainSearchHit => ({
+    text,
+    source: clip(source, CAP.source) || 'Notes',
+    date: date?.trim() ? clip(shortDate(date.trim()), CAP.date) || null : null
+  })
+  return [
+    ...asFacts(
+      hits.map((hit) => stamp(input.redactSensitive ? deps.redact(hit.text) : hit.text, hit.source, hit.date)),
+      'brain',
+      CAP.brain,
+      CAP.brainChars
+    ),
+    ...asFacts(
+      (held?.bullets ?? []).map((bullet) => stamp(bullet.text, bullet.sourceName, bullet.date)),
+      'intel',
+      CAP.intel,
+      CAP.intelChars
+    )
+  ]
+}

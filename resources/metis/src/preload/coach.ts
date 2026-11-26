@@ -16,9 +16,11 @@ const call = (op: string, payload?: unknown): Promise<void> => ipcRenderer.invok
 
 const api = {
   coachEdge: {
-    open: (): Promise<void> => call('open'),
+    open: (heightPx?: number): Promise<void> => call('open', heightPx),
     shut: (): Promise<void> => call('shut'),
     act: (action: unknown): Promise<void> => call('act', action),
+    /** True while the pointer is inside the coach chrome. Main ignores clicks until then. */
+    hit: (inside: boolean): Promise<void> => call('hit', inside),
     /** The published view. Returns the unsubscribe. */
     onView(listener: (view: unknown) => void): () => void {
       const handler = (_event: unknown, payload: unknown): void => listener(payload)

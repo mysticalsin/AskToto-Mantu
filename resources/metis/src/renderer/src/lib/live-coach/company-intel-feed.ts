@@ -6,6 +6,8 @@ import type { TranscriptLine } from '@shared/transcript-line'
 export const INTEL_POLL_MS = 20_000
 /** A cue the arbiter has not shown within this is stale, and let go. */
 const CUE_HOLD_MS = 60_000
+/** While the model is on, one context line after this much silence, then no more timed dumps. */
+const WARM_SILENCE_MS = 90_000
 const LINES_READ = 40
 
 export interface IntelFeedApi {
@@ -31,6 +33,7 @@ export function createCompanyIntelFeed(api: IntelFeedApi) {
   let lastMadeAt = Number.NEGATIVE_INFINITY
   let held: CoachCue | null = null
   let bullets: IntelBrief['bullets'] = []
+  let warmUsed = false
   const offered = new Set<string>()
 
   return {
@@ -51,17 +54,26 @@ export function createCompanyIntelFeed(api: IntelFeedApi) {
         }
       )
     },
-    /** At most one cue: the one held, or the next bullet when the gap since the last one has passed. */
-    cues(now: number): CoachCue[] {
+    /**
+     * At most one cue. With the model on, skip the two-minute dump: at most one warm line after a long silence.
+     * With the model off, keep the cited fallback, one bullet each two minutes.
+     */
+    cues(now: number, gate?: { modelAvailable?: boolean; silentForMs?: number }): CoachCue[] {
       if (held && now - held.createdAtMs > CUE_HOLD_MS) held = null
       if (held) return [held]
-      if (now - lastMadeAt < INTEL_CUE_GAP_MS) return []
+      const modelOn = gate?.modelAvailable === true
+      if (modelOn) {
+        if (warmUsed || (gate?.silentForMs ?? 0) < WARM_SILENCE_MS) return []
+      } else if (now - lastMadeAt < INTEL_CUE_GAP_MS) {
+        return []
+      }
       for (const b of bullets) {
         const cue = intelCue(b, now)
         if (offered.has(cue.key)) continue
         offered.add(cue.key)
         lastMadeAt = now
         held = cue
+        if (modelOn) warmUsed = true
         return [cue]
       }
       return []
@@ -74,6 +86,7 @@ export function createCompanyIntelFeed(api: IntelFeedApi) {
       lastMadeAt = Number.NEGATIVE_INFINITY
       held = null
       bullets = []
+      warmUsed = false
       offered.clear()
     }
   }

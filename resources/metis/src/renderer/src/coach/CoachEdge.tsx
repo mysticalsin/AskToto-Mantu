@@ -1,16 +1,25 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type Ref } from 'react'
 import {
   COACH_FIRST_OPEN_MS,
   COACH_HOVER_GRACE_MS,
-  coachRevealTrigger,
   coachActionNotice,
-  coachEdgeWantsOpen,
-  initialCoachHover,
+  coachEdgeContentHeight,
   isCoachEdgeLive,
-  reduceCoachHover,
   type CoachEdgeAction,
   type CoachEdgeView
 } from '@shared/coach-edge'
+import {
+  COACH_EDGE_CLOSE_FALLBACK_MS,
+  COACH_EDGE_ENTER_FALLBACK_MS,
+  COACH_EDGE_REDUCED_CLOSE_FALLBACK_MS,
+  COACH_EDGE_REDUCED_ENTER_FALLBACK_MS,
+  coachEdgeMachineStep,
+  initialCoachEdgeMachine,
+  type CoachEdgeEffect,
+  type CoachEdgeMachineEvent,
+  type CoachEdgeMachineState,
+  type CoachEdgePhase
+} from '@shared/coach-edge-machine'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import { LiveCoachMount } from '../components/live-coach/LiveCoachMount'
 import type { CoachBriefApi } from '../lib/live-coach/use-coach-brief'
@@ -18,39 +27,183 @@ import type { LiveCoachApi } from '../lib/live-coach/use-live-coach'
 
 const act = (action: CoachEdgeAction): void => void window.toto.coachEdge.act(action)
 
+type TimerKey = 'grace' | 'first' | 'enter' | 'close'
+
+const prefersReduced = (): boolean =>
+  typeof window !== 'undefined' &&
+  typeof window.matchMedia === 'function' &&
+  window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
 /** The overlay owns the engine; this window only draws what it published and sends taps back. */
 export function CoachEdge(): JSX.Element | null {
-  const [view, setView] = useState<CoachEdgeView | null>(null)
-  const [hover, dispatch] = useReducer(reduceCoachHover, initialCoachHover())
+  const [machine, setMachine] = useState<CoachEdgeMachineState>(() => ({
+    ...initialCoachEdgeMachine(),
+    reducedMotion: prefersReduced()
+  }))
+  const machineRef = useRef(machine)
+  machineRef.current = machine
+  const dispatchRef = useRef<(event: CoachEdgeMachineEvent) => void>(() => {})
+  const timers = useRef<Partial<Record<TimerKey, number>>>({})
+  const surfaceRef = useRef<HTMLDivElement | null>(null)
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  const lastRaw = useRef<number | null>(null)
+  const lastSent = useRef<number | null>(null)
+  const frame = useRef(0)
 
-  const [reveal, setReveal] = useState(false)
-  const lastView = useRef<CoachEdgeView | null>(null)
+  const clearTimer = (key: TimerKey): void => {
+    const id = timers.current[key]
+    if (id !== undefined) window.clearTimeout(id)
+    timers.current[key] = undefined
+  }
+
+  const arm = (key: TimerKey, ms: number, event: CoachEdgeMachineEvent): void => {
+    clearTimer(key)
+    timers.current[key] = window.setTimeout(() => dispatchRef.current(event), ms)
+  }
+
+  const runEffect = (effect: CoachEdgeEffect): void => {
+    const reduced = machineRef.current.reducedMotion
+    switch (effect.type) {
+      case 'open-window':
+        void window.toto.coachEdge.open(lastSent.current ?? undefined)
+        return
+      case 'shut-window':
+        lastSent.current = null
+        lastRaw.current = null
+        void window.toto.coachEdge.shut()
+        return
+      case 'hold-on':
+        act('hover-pause')
+        return
+      case 'hold-off':
+        act('hover-resume')
+        return
+      case 'start-grace':
+        arm('grace', COACH_HOVER_GRACE_MS, { type: 'grace-elapsed' })
+        return
+      case 'cancel-grace':
+        clearTimer('grace')
+        return
+      case 'start-first-open':
+        arm('first', COACH_FIRST_OPEN_MS, { type: 'first-open-elapsed' })
+        return
+      case 'cancel-first-open':
+        clearTimer('first')
+        return
+      case 'start-enter-fallback':
+        arm('enter', reduced ? COACH_EDGE_REDUCED_ENTER_FALLBACK_MS : COACH_EDGE_ENTER_FALLBACK_MS, {
+          type: 'enter-done'
+        })
+        return
+      case 'cancel-enter-fallback':
+        clearTimer('enter')
+        return
+      case 'start-close-fallback':
+        arm('close', reduced ? COACH_EDGE_REDUCED_CLOSE_FALLBACK_MS : COACH_EDGE_CLOSE_FALLBACK_MS, {
+          type: 'exit-done'
+        })
+        return
+      case 'cancel-close-fallback':
+        clearTimer('close')
+        return
+    }
+  }
+
+  const commit = (event: CoachEdgeMachineEvent): void => {
+    const next = coachEdgeMachineStep(machineRef.current, event)
+    if (next.state === machineRef.current && next.effects.length === 0) return
+    machineRef.current = next.state
+    setMachine(next.state)
+    for (const effect of next.effects) runEffect(effect)
+  }
+
+  const dispatch = (event: CoachEdgeMachineEvent): void => {
+    // The window can grow under a still pointer, which never fires mouseenter.
+    const mayClose = event.type === 'view' || event.type === 'first-open-elapsed' || event.type === 'grace-elapsed'
+    const root = rootRef.current
+    const inside =
+      mayClose &&
+      !machineRef.current.hovered &&
+      root !== null &&
+      typeof root.matches === 'function' &&
+      root.matches(':hover')
+    if (inside) commit({ type: 'pointer-enter' })
+    commit(event)
+  }
+  dispatchRef.current = dispatch
+
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const apply = (): void => dispatchRef.current({ type: 'reduced-motion', value: mq.matches })
+    apply()
+    mq.addEventListener('change', apply)
+    return () => mq.removeEventListener('change', apply)
+  }, [])
+
+  useEffect(() => {
+    let live = true
+    const stop = window.toto.coachEdge.onView((payload) => {
+      if (!live) return
+      dispatchRef.current({ type: 'view', view: isCoachEdgeLive(payload) ? payload : null })
+    })
+    return () => {
+      live = false
+      stop()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (machine.phase === 'shut') {
+      lastRaw.current = null
+      lastSent.current = null
+    }
+    const el = surfaceRef.current
+    const measuring = machine.phase === 'opening' || machine.phase === 'open'
+    if (!el || !measuring || typeof ResizeObserver === 'undefined') return
+    let live = true
+    const measure = (entry?: ResizeObserverEntry): void => {
+      if (!live) return
+      const box = entry?.borderBoxSize
+      const block = Array.isArray(box) ? box[0]?.blockSize : undefined
+      const raw = el.scrollHeight > 0 ? el.scrollHeight : typeof block === 'number' ? block : 0
+      const height = coachEdgeContentHeight(raw, lastRaw.current)
+      if (height === null) return
+      lastRaw.current = raw
+      if (height === lastSent.current) return
+      lastSent.current = height
+      void window.toto.coachEdge.open(height)
+    }
+    const schedule = (entry?: ResizeObserverEntry): void => {
+      if (typeof requestAnimationFrame !== 'function') {
+        measure(entry)
+        return
+      }
+      if (frame.current) cancelAnimationFrame(frame.current)
+      frame.current = requestAnimationFrame(() => {
+        frame.current = 0
+        measure(entry)
+      })
+    }
+    const observer = new ResizeObserver((entries) => schedule(entries[entries.length - 1]))
+    observer.observe(el)
+    measure()
+    return () => {
+      live = false
+      observer.disconnect()
+      if (frame.current) cancelAnimationFrame(frame.current)
+      frame.current = 0
+    }
+  }, [machine.phase])
 
   useEffect(
-    () =>
-      window.toto.coachEdge.onView((payload) => {
-        const next = isCoachEdgeLive(payload) ? payload : null
-        if (coachRevealTrigger(lastView.current, next)) setReveal(true)
-        lastView.current = next
-        setView(next)
-      }),
+    () => () => {
+      for (const key of ['grace', 'first', 'enter', 'close'] as const) clearTimer(key)
+    },
     []
   )
-  // First open after Accept shows the waiting line for a few seconds, then collapses to the tab.
-  useEffect(() => {
-    if (!reveal) return
-    const timer = window.setTimeout(() => setReveal(false), COACH_FIRST_OPEN_MS)
-    return () => window.clearTimeout(timer)
-  }, [reveal])
 
-  const open = coachEdgeWantsOpen(view, hover.open, reveal)
-  useEffect(() => void (open ? window.toto.coachEdge.open() : window.toto.coachEdge.shut()), [open])
-  useEffect(() => {
-    if (!hover.grace) return
-    const timer = window.setTimeout(() => dispatch({ type: 'grace-elapsed' }), COACH_HOVER_GRACE_MS)
-    return () => window.clearTimeout(timer)
-  }, [hover.grace, hover.hovering])
-
+  const view = machine.view
   const coach = useMemo<LiveCoachApi | null>(
     () =>
       view && {
@@ -85,54 +238,98 @@ export function CoachEdge(): JSX.Element | null {
       view={view}
       coach={coach}
       brief={brief}
-      open={open}
-      onEnter={() => dispatch({ type: 'enter' })}
-      onLeave={() => dispatch({ type: 'leave' })}
+      phase={machine.phase}
+      hasUnreadCue={machine.hasUnreadCue}
+      rootRef={rootRef}
+      surfaceRef={surfaceRef}
+      onEnter={() => {
+        void window.toto.coachEdge.hit(true)
+        dispatch({ type: 'pointer-enter' })
+      }}
+      onLeave={() => {
+        void window.toto.coachEdge.hit(false)
+        dispatch({ type: 'pointer-leave' })
+      }}
+      onFocus={() => dispatch({ type: 'focus-in' })}
+      onBlur={() => dispatch({ type: 'focus-out' })}
+      onAnimationEnd={(name) => {
+        if (name.includes('coach-edge-in')) dispatch({ type: 'enter-done' })
+        else if (name.includes('coach-edge-out')) dispatch({ type: 'exit-done' })
+      }}
     />
   )
 }
 
-/** What the edge window draws: the handle while shut, the coach panel (consent gate first) while open. */
+/** What the edge window draws: the resting pill while shut, the coach panel while it opens, shows, or closes. */
 export function CoachEdgeSurface({
   view,
   coach,
   brief,
-  open,
+  phase,
+  hasUnreadCue = false,
+  rootRef,
+  surfaceRef,
   onEnter,
-  onLeave
+  onLeave,
+  onFocus,
+  onBlur,
+  onAnimationEnd
 }: {
   view: CoachEdgeView
   coach: LiveCoachApi
   brief: CoachBriefApi
-  open: boolean
+  phase: CoachEdgePhase
+  hasUnreadCue?: boolean
+  rootRef?: Ref<HTMLDivElement>
+  surfaceRef?: Ref<HTMLDivElement>
   onEnter(): void
   onLeave(): void
+  onFocus?(): void
+  onBlur?(): void
+  onAnimationEnd?(name: string): void
 }): JSX.Element {
+  const open = phase !== 'shut'
+  const waiting = !view.consentNeeded && !view.brief.shown && (!view.listening || view.state.status === 'off')
   return (
     <div
+      ref={rootRef}
       className="coach-edge"
       data-coach-edge="right"
+      data-coach-phase={phase}
       data-coach-open={open ? 'true' : 'false'}
       onMouseEnter={onEnter}
       onMouseLeave={onLeave}
+      onFocus={onFocus}
+      onBlur={(event) => {
+        const next = event.relatedTarget
+        if (next instanceof Node && event.currentTarget.contains(next)) return
+        onBlur?.()
+      }}
     >
       {open ? (
-        <div className="coach-edge__panel">
-          {/* The panel is never blank: while no call is live, or the coach has nothing to show, it says it is waiting. */}
-          {!view.consentNeeded && (!view.listening || view.state.status === 'off') && (
-            <p data-coach-waiting className="coach-edge__waiting">
-              {LIVE_COACH_COPY.edgeWaiting}
-            </p>
-          )}
-          <LiveCoachMount
-            coach={coach}
-            brief={brief}
-            listening={view.listening}
-            stopping={view.stopping}
-            minimized={false}
-            contentProtection={view.contentProtection}
-            onOpenPrivacySettings={() => act('hide-it')}
-          />
+        <div
+          className={`coach-edge__panel coach-edge__panel--${phase}`}
+          onAnimationEnd={(event) => {
+            if (event.target !== event.currentTarget) return
+            onAnimationEnd?.(event.animationName)
+          }}
+        >
+          <div className="coach-edge__surface live-coach-surface" ref={surfaceRef}>
+            {waiting && (
+              <p data-coach-waiting className="coach-edge__waiting">
+                {LIVE_COACH_COPY.edgeWaiting}
+              </p>
+            )}
+            <LiveCoachMount
+              coach={coach}
+              brief={brief}
+              listening={view.listening}
+              stopping={view.stopping}
+              minimized={false}
+              contentProtection={view.contentProtection}
+              onOpenPrivacySettings={() => act('hide-it')}
+            />
+          </div>
         </div>
       ) : (
         <button
@@ -141,9 +338,15 @@ export function CoachEdgeSurface({
           aria-label="Show the coach"
           data-coach-affordance="right"
           onClick={onEnter}
-        />
+        >
+          <span
+            className="coach-edge__pill"
+            aria-hidden="true"
+            data-listening={view.listening && !view.stopping ? 'true' : 'false'}
+            data-has-cue={hasUnreadCue ? 'true' : 'false'}
+          />
+        </button>
       )}
     </div>
   )
 }
-

@@ -14,7 +14,12 @@ export const LIVE_COACH_COPY = {
     close: 'Wrap up',
     reference: 'Reference',
     context: 'From your sources',
-    action: 'Suggested action'
+    action: 'Suggested action',
+    objection: 'Handle objection',
+    answer: 'From memory',
+    risk: 'Spot risk',
+    'next-move': 'Next move',
+    recap: 'Wrap up'
   } satisfies Record<CueType, string>,
   /** The question for each checklist item: the say line of a discovery cue and the standing "Then ask" line. */
   ask: {
@@ -49,7 +54,12 @@ export const LIVE_COACH_COPY = {
     closeUntimed: {
       say: 'Before we wrap up, who does what, and by when?',
       why: 'The call is wrapping up, no next step yet.'
-    }
+    },
+    objection: { say: 'What would need to be true for this to work?', why: 'They raised a concern worth answering.' },
+    answer: { say: 'Here is what we already have on that.', why: 'It is in your notes from an earlier meeting.' },
+    risk: { say: 'Let us name the risk before we move on.', why: 'Something just said can change the deal.' },
+    nextMove: { say: 'The next useful step is a dated owner.', why: 'The call needs one concrete move.' },
+    recap: { say: 'Let me recap the open promises and owners.', why: 'A short recap keeps the close honest.' }
   },
   /** The one line the pre-call brief may add during a call, from your own notes. Fixed wording, never model-written. */
   context: {
@@ -297,6 +307,16 @@ export function cueLine(type: CueType, detail: CueDetail = {}): CueLine {
     }
     case 'close':
       return { chip, ...(detail.timed ? c.closeTimed : c.closeUntimed) }
+    case 'objection':
+      return { chip, ...c.objection }
+    case 'answer':
+      return { chip, ...c.answer }
+    case 'risk':
+      return { chip, ...c.risk }
+    case 'next-move':
+      return { chip, ...c.nextMove }
+    case 'recap':
+      return { chip, ...c.recap }
     case 'reference':
     case 'context':
     case 'action':
