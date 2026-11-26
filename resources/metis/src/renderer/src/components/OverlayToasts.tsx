@@ -69,16 +69,35 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
   const [quietPolicy, setQuietPolicy] = useState<QuietPolicy | null>(null)
   const [deferredBatch, setDeferredBatch] = useState<QuietDeferredBatch | null>(null)
   const offeredWhileQuiet = useRef(false)
-  // Restart on the update toast: a relaunch that does not begin says why, in one sentence, instead of doing nothing.
+  // Restart says why a relaunch did not begin. A second click waits for that call.
+  // A result that arrives after this toast has closed is dropped.
+  const alive = useRef(true)
+  const installing = useRef(false)
   const [restartNotice, setRestartNotice] = useState<string | null>(null)
   const restartForUpdate = (): void => {
+    if (installing.current) return
+    installing.current = true
     setRestartNotice(null)
-    void window.toto
-      .installUpdate()
-      .then((result) => setRestartNotice(updateInstallOutcomeMessage(result)))
-      .catch(() => setRestartNotice(updateInstallOutcomeMessage(null)))
+    const show = (result: Parameters<typeof updateInstallOutcomeMessage>[0]): void => {
+      if (alive.current) setRestartNotice(updateInstallOutcomeMessage(result))
+    }
+    let pending: ReturnType<typeof window.toto.installUpdate>
+    try {
+      pending = window.toto.installUpdate()
+    } catch {
+      installing.current = false
+      show(null)
+      return
+    }
+    void Promise.resolve(pending)
+      .then((result) => show(result))
+      .catch(() => show(null))
+      .finally(() => {
+        installing.current = false
+      })
   }
   useEffect(() => {
+    alive.current = true
     let live = true
     const refresh = (): void => {
       void window.toto
@@ -98,6 +117,7 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
         setDeferredBatch(batch)
     })
     return () => {
+      alive.current = false
       live = false
       clearInterval(timer)
       offSettings()

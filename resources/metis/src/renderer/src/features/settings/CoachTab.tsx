@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { PublicSettings } from '@shared/ipc'
 import { useCoachSourcesList } from '../../lib/live-coach/use-coach-sources-list'
 import { useOrgCoachingOff } from '../../lib/live-coach/use-org-coaching'
@@ -19,6 +19,11 @@ export function CoachTab({
   const sources = useCoachSourcesList()
   const intelSources = useCompanyIntelSources()
   const [asking, setAsking] = useState(false)
+  // The question is only for an unlocked coach that is still off. Anything else drops it.
+  useEffect(() => {
+    const locked = orgCoachingOff || settings.liveCoach || settings.managedKeys.includes('liveCoach')
+    if (locked) setAsking(false)
+  }, [orgCoachingOff, settings.liveCoach, settings.managedKeys])
   // Turning the coach on asks first. Accept saves the switch on; Refuse drops it back to off and saves nothing.
   const answer = (accepted: boolean): void => {
     setAsking(false)
@@ -28,7 +33,10 @@ export function CoachTab({
     <>
       <LiveCoachSection
         settings={settings}
-        patch={(p) => void patch(p)}
+        patch={(p) => {
+          if (p.liveCoach === false) setAsking(false)
+          void patch(p)
+        }}
         orgCoachingOff={orgCoachingOff}
         asking={asking}
         onAsk={() => setAsking(true)}
