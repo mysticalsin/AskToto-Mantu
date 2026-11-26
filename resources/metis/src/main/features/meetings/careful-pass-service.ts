@@ -8,15 +8,26 @@ import type { MeetingAudioSpool } from './meeting-audio-spool'
 /**
  * Runs the careful pass for a saved meeting after Stop: background, one meeting at a time, interruptible, and polite
  * (it waits for a live meeting, for AC power or a cool machine, and for the speech model). The spooled audio is read
- * slab by slab, decoded with long windows, merged into the stored lines of its channel (`mergeCarefulWindows`) and
- * then deleted. It decides nothing about what the audio is: the spool owns that, this module only schedules and merges.
+ * slab by slab, decoded with long windows and merged into the stored lines of its channel (`mergeCarefulWindows`).
+ * The spool is deleted after a pass with no failed windows, or after repeated failed attempts. A partial pass keeps
+ * the audio and retries. The spool owns the audio; this module only schedules and merges.
  */
 
 /** Ten minutes of audio per slab bounds memory (about 38 MB of float samples) for a long meeting. */
 const SLAB_SAMPLES = 16_000 * 600
 const SAMPLE_RATE = 16_000
-/** Failed attempts (decode errors, an unreadable meeting) before the audio is deleted without improving anything. */
+/** Failed or partial attempts before the spool is deleted. A partial pass keeps the audio and retries. */
 const MAX_FAILED_ATTEMPTS = 3
+
+/** Counts and enums only. Never transcript text or window contents. */
+export interface CarefulPassEvent {
+  phase: 'completed' | 'gave-up'
+  windows?: number
+  replaced?: number
+  inserted?: number
+  /** Windows whose decode threw. Set on every completed pass, and on gave-up after a partial pass. */
+  failedWindows?: number
+}
 
 export interface CarefulPassServiceDeps {
   spool: Pick<MeetingAudioSpool, 'finish' | 'info' | 'read' | 'purge' | 'activeMeetings' | 'enabled'>
@@ -32,7 +43,7 @@ export interface CarefulPassServiceDeps {
   sleep?(ms: number): Promise<void>
   yieldToUi?(): Promise<void>
   /** Counts and enums only. */
-  onEvent?(event: { phase: 'completed' | 'gave-up'; windows?: number; replaced?: number; inserted?: number }): void
+  onEvent?(event: CarefulPassEvent): void
 }
 
 export interface CarefulPassService {
@@ -57,6 +68,8 @@ interface Job {
   limited: boolean
   revision: number
   failures: number
+  /** Decode throws on the latest partial attempt. */
+  failedWindows: number
   controller: AbortController
   cancelled: boolean
 }
@@ -83,7 +96,7 @@ export function createCarefulPassService(deps: CarefulPassServiceDeps): CarefulP
     return true
   }
 
-  async function attempt(job: Job): Promise<'done' | 'paused' | 'failed' | 'gone'> {
+  async function attempt(job: Job): Promise<'done' | 'paused' | 'failed' | 'gone' | 'partial'> {
     const info = await deps.spool.info(job.startedAt)
     if (!info) return 'gone'
     job.limited = info.limited
@@ -146,8 +159,9 @@ export function createCarefulPassService(deps: CarefulPassServiceDeps): CarefulP
     }
     if (await revoked(job)) return 'gone' // switched off while the meeting file was read: nothing is merged
     if (replaced + inserted > 0 && !(await deps.writeLines(job.file, lines))) return 'failed'
-    deps.onEvent?.({ phase: 'completed', windows: decoded, replaced, inserted })
-    return 'done'
+    if (failedWindows > 0) job.failedWindows = failedWindows
+    deps.onEvent?.({ phase: 'completed', windows: decoded, replaced, inserted, failedWindows })
+    return failedWindows > 0 ? 'partial' : 'done'
   }
 
   async function run(job: Job): Promise<void> {
@@ -178,8 +192,10 @@ export function createCarefulPassService(deps: CarefulPassServiceDeps): CarefulP
         return
       }
       if (outcome === 'gone') break
-      if (outcome === 'failed' && ++job.failures >= MAX_FAILED_ATTEMPTS) {
-        deps.onEvent?.({ phase: 'gave-up' })
+      if ((outcome === 'failed' || outcome === 'partial') && ++job.failures >= MAX_FAILED_ATTEMPTS) {
+        const gaveUp: CarefulPassEvent =
+          outcome === 'partial' ? { phase: 'gave-up', failedWindows: job.failedWindows } : { phase: 'gave-up' }
+        deps.onEvent?.(gaveUp)
         await deps.spool.purge(job.startedAt, 'pass-complete')
         break
       }
@@ -202,6 +218,7 @@ export function createCarefulPassService(deps: CarefulPassServiceDeps): CarefulP
           limited: info.limited,
           revision: 0,
           failures: 0,
+          failedWindows: 0,
           controller: new AbortController(),
           cancelled: false
         }
