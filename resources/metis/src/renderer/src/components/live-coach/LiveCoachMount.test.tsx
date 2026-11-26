@@ -44,7 +44,6 @@ function propsOf(over: Partial<LiveCoachMountProps> = {}): LiveCoachMountProps {
     coach: coachOf(),
     listening: true,
     stopping: false,
-    placement: 'right',
     minimized: false,
     contentProtection: true,
     onOpenPrivacySettings: vi.fn(),
@@ -121,7 +120,6 @@ describe('LiveCoachMount visibility', () => {
 
   it('renders nothing as soon as stop starts, even while listening is still true', () => {
     expect(html({ listening: true, stopping: true })).toBe('')
-    expect(html({ listening: true, stopping: true, placement: 'top' })).toBe('')
   })
 
   it('renders nothing when the coach is off', () => {
@@ -152,10 +150,10 @@ describe('LiveCoachMount cue and states', () => {
     expect(coach.notUseful).toHaveBeenCalledTimes(1)
   })
 
-  it('top: with a cue the card is not shown, and the say line is on the strip once', () => {
-    const out = html({ coach: coachOf(withCue()), placement: 'top' })
-    expect(out).not.toContain('data-cue-card')
-    expect(count(out, cue.say)).toBe(1)
+  it('passes an action notice through to the panel', () => {
+    const coach = { ...coachOf(withCue()), actionNotice: 'failed' as const }
+    const panel = elementsOf(LiveCoachMount(propsOf({ coach }))).find((e) => e.type === LiveCoachPanel)
+    expect(panel?.props.actionNotice).toBe('failed')
   })
 
   it('says the transcript is unavailable and shows no cue card even when a cue is set', () => {
@@ -166,20 +164,14 @@ describe('LiveCoachMount cue and states', () => {
   })
 
   it('says the transcript is unavailable once and does not claim to be listening', () => {
-    for (const placement of ['right', 'top'] as const) {
-      const out = html({ coach: coachOf({ status: 'paused-transcript' }), placement })
-      expect(count(out, 'Coach paused: transcript unavailable.'), placement).toBe(1)
-      expect(out, placement).not.toContain('I will speak up')
-    }
+    const out = html({ coach: coachOf({ status: 'paused-transcript' }) })
+    expect(count(out, 'Coach paused: transcript unavailable.')).toBe(1)
+    expect(out).not.toContain('I will speak up')
   })
 
   it('does not claim to be listening while paused by the user or by quiet mode', () => {
     for (const status of ['paused-user', 'paused-quiet'] as const) {
-      for (const placement of ['right', 'top'] as const) {
-        expect(html({ coach: coachOf({ status }), placement }), `${status} ${placement}`).not.toContain(
-          'I will speak up'
-        )
-      }
+      expect(html({ coach: coachOf({ status }) }), status).not.toContain('I will speak up')
     }
   })
 
@@ -210,19 +202,10 @@ describe('LiveCoachMount cue and states', () => {
 
   it('shows the idle line when on with no cue', () => {
     expect(html()).toContain('Listening. I will speak up only when it helps.')
-    expect(html({ placement: 'top' })).toContain('Listening. I will speak up only when it helps.')
   })
 })
 
 describe('LiveCoachMount placement', () => {
-  it('top: one strip, no panel, collapsed', () => {
-    const out = html({ placement: 'top' })
-    expect(count(out, 'data-live-coach-strip')).toBe(1)
-    expect(out).not.toContain('data-live-coach-panel')
-    expect(out).toContain('aria-expanded="false"')
-    expect(out).not.toContain('data-checklist-row')
-  })
-
   it('right: one panel, no strip, and none of the instruments', () => {
     const captures: CaptureItem[] = [{ kind: 'commitment', text: 'send the deck', t: 1, by: 'you', source: 'local' }]
     const out = html({ coach: coachOf({ youShare: 0.4, captures }) })
@@ -269,16 +252,14 @@ describe('LiveCoachMount privacy and access rules', () => {
     'paused-user': 'Paused'
   }
 
-  it('renders the privacy row whenever the coach section renders, in every state and placement', () => {
+  it('renders the privacy row whenever the coach section renders, in every state', () => {
     for (const status of STATUSES) {
-      for (const placement of ['right', 'top'] as const) {
-        for (const withCard of [false, true]) {
-          const coach = coachOf({ status, ...(withCard ? withCue() : {}) })
-          expect(html({ coach, placement }), `${status} ${placement}`).toContain(LIVE_COACH_COPY.lock)
-          const open = html({ coach, placement, contentProtection: false })
-          expect(open, `${status} ${placement} open`).toContain(LIVE_COACH_COPY.unprotected.text)
-          expect(open).toContain(LIVE_COACH_COPY.unprotected.button)
-        }
+      for (const withCard of [false, true]) {
+        const coach = coachOf({ status, ...(withCard ? withCue() : {}) })
+        expect(html({ coach }), status).toContain(LIVE_COACH_COPY.lock)
+        const open = html({ coach, contentProtection: false })
+        expect(open, `${status} open`).toContain(LIVE_COACH_COPY.unprotected.text)
+        expect(open).toContain(LIVE_COACH_COPY.unprotected.button)
       }
     }
   })
@@ -290,17 +271,12 @@ describe('LiveCoachMount privacy and access rules', () => {
     expect(overlay?.appearsInCaptureWhenProtected).toBe(false)
   })
 
-  it('actually draws the coach panel and strip, in the surfaces the overlay window hosts', () => {
-    const panel = html({ coach: coachOf(), placement: 'right' })
+  it('draws the coach panel on the overlay surfaces that follow content protection', () => {
+    const panel = html({ coach: coachOf() })
     expect(count(panel, 'data-live-coach-panel')).toBe(1)
-    const strip = html({ coach: coachOf(), placement: 'top' })
-    expect(count(strip, 'data-live-coach-strip')).toBe(1)
-    // The panel lives in the right-edge column and the strip on the bar: both are the overlay window's own.
-    for (const [surface, drawn] of [
-      ['right-edge-sidecar', panel],
-      ['overlay-bar', strip]
-    ] as const) {
-      expect(drawn, surface).toContain(LIVE_COACH_COPY.lock)
+    expect(panel).not.toContain('data-live-coach-strip')
+    for (const surface of ['right-edge-sidecar', 'overlay-bar'] as const) {
+      expect(panel, surface).toContain(LIVE_COACH_COPY.lock)
       expect(UI_SURFACE_HOST[surface], surface).toBe('overlay')
       expect(surfacePolicy(surface), surface).toMatchObject({
         id: 'overlay',
@@ -321,10 +297,8 @@ describe('LiveCoachMount privacy and access rules', () => {
   })
 
   it('shows the listening indicator whenever the coach is on and capture runs', () => {
-    for (const placement of ['right', 'top'] as const) {
-      const out = html({ coach: coachOf({ status: 'on' }), placement, listening: true })
-      expect(out, placement).toMatch(/<svg[^>]*aria-label="Listening"/)
-    }
+    const out = html({ coach: coachOf({ status: 'on' }), listening: true })
+    expect(out).toMatch(/<svg[^>]*aria-label="Listening"/)
   })
 })
 
@@ -408,11 +382,10 @@ describe('LiveCoachMount pre-call brief', () => {
     expect(hasBrief(idle({ listening: false, stopping: true }))).toBe(false)
   })
 
-  it('stays away when the coach is off, minimized, or docked at the top', () => {
+  it('stays away when the coach is off or minimized', () => {
     expect(hasBrief(idle({}, false))).toBe(false)
     expect(hasBrief(propsOf({ coach: coachOf(), listening: false }))).toBe(false)
     expect(hasBrief(idle({ minimized: true }))).toBe(false)
-    expect(hasBrief(idle({ placement: 'top' }))).toBe(false)
   })
 
   it('does not change what a live call shows', () => {
@@ -423,11 +396,10 @@ describe('LiveCoachMount pre-call brief', () => {
 })
 
 describe('LiveCoachMount paint', () => {
-  it('puts the opaque coach surface on the section in both placements', () => {
-    for (const placement of ['right', 'top'] as const) {
-      const out = html({ placement, coach: coachOf(withCue()) })
-      expect(out, placement).toMatch(/<section[^>]*class="[^"]*live-coach-surface/)
-    }
+  it('puts the opaque coach surface on the section', () => {
+    const out = html({ coach: coachOf(withCue()) })
+    expect(out).toMatch(/<section[^>]*class="[^"]*live-coach-surface/)
+    expect(out).toContain('data-placement="right"')
   })
 
   it('puts the consent gate on the same opaque surface', () => {
@@ -452,10 +424,8 @@ describe('LiveCoachMount paint', () => {
     expect(textContrast([255, 255, 255, 1], [], stops[0])).toBeGreaterThanOrEqual(7)
   })
 
-  it('has no translucent white fill on the panel or the strip', () => {
-    for (const placement of ['right', 'top'] as const) {
-      expect(html({ placement, coach: coachOf(withCue()) }), placement).not.toContain('bg-white/[0.04]')
-    }
+  it('has no translucent white fill on the panel', () => {
+    expect(html({ coach: coachOf(withCue()) })).not.toContain('bg-white/[0.04]')
   })
 })
 
@@ -477,17 +447,13 @@ describe('LiveCoachMount talk share', () => {
     expect(html({ coach: coachOf({ farSideHeard: true }) })).not.toContain('Only your microphone is heard.')
   })
 
-  it('shows the same single line in the top strip as in the right-edge panel', () => {
-    for (const placement of ['right', 'top'] as const) {
-      const mic = html({ placement, coach: coachOf({ farSideHeard: false }) })
-      expect(count(mic, 'Only your microphone is heard.'), placement).toBe(1)
-      expect(html({ placement, coach: coachOf({ farSideHeard: true }) }), placement).not.toContain(
-        'Only your microphone is heard.'
-      )
-      const none = html({ placement, coach: { ...coachOf(), aiReady: false } })
-      expect(count(none, 'No AI connected yet. Pace tips only.'), placement).toBe(1)
-      expect(html({ placement, coach: { ...coachOf(), aiReady: true } }), placement).not.toContain('No AI connected')
-    }
+  it('shows the microphone and no-AI lines once', () => {
+    const mic = html({ coach: coachOf({ farSideHeard: false }) })
+    expect(count(mic, 'Only your microphone is heard.')).toBe(1)
+    expect(html({ coach: coachOf({ farSideHeard: true }) })).not.toContain('Only your microphone is heard.')
+    const none = html({ coach: { ...coachOf(), aiReady: false } })
+    expect(count(none, 'No AI connected yet. Pace tips only.')).toBe(1)
+    expect(html({ coach: { ...coachOf(), aiReady: true } })).not.toContain('No AI connected')
   })
 
   it('says no AI is connected in one short line', () => {

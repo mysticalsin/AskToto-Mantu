@@ -208,3 +208,75 @@ describe('company intel service', () => {
   })
 })
 
+describe('company intel binds a live recording to the calendar window', () => {
+  const END = START + 30 * 60_000
+  const JOIN = START + 7_000
+  const EARLY = START - 90_000
+  const EARLY_EDGE = START - 2 * 60_000
+  const TOO_EARLY = START - 2 * 60_000 - 1
+  const LATER = START + 5 * 60_000
+  const AT_END = END
+  const booked = { ...meeting, endMs: END }
+
+  it('answers from the prefetch when Listen starts during the meeting, including a slightly early join', async () => {
+    const live = setup()
+    await live.intel.prefetch(booked)
+    expect(live.intel.cues({ meetingStartedAt: JOIN, mentions: [] })?.company).toBe('Acme')
+    const early = setup()
+    await early.intel.prefetch(booked)
+    expect(early.intel.cues({ meetingStartedAt: EARLY, mentions: [] })?.company).toBe('Acme')
+    const edge = setup()
+    await edge.intel.prefetch(booked)
+    expect(edge.intel.cues({ meetingStartedAt: EARLY_EDGE, mentions: [] })?.company).toBe('Acme')
+  })
+
+  it('keeps a second recording from the brief once one recording is bound', async () => {
+    const t = setup()
+    await t.intel.prefetch(booked)
+    expect(t.intel.cues({ meetingStartedAt: JOIN, mentions: [] })?.company).toBe('Acme')
+    expect(t.intel.cues({ meetingStartedAt: LATER, mentions: [] })).toBeNull()
+    expect(t.intel.cues({ meetingStartedAt: JOIN, mentions: [] })?.company).toBe('Acme')
+  })
+
+  it('does not bind a recording outside the window, so a later in-window Listen still can', async () => {
+    const t = setup()
+    await t.intel.prefetch(booked)
+    expect(t.intel.cues({ meetingStartedAt: TOO_EARLY, mentions: [] })).toBeNull()
+    expect(t.intel.cues({ meetingStartedAt: AT_END, mentions: [] })).toBeNull()
+    expect(t.intel.cues({ meetingStartedAt: JOIN, mentions: [] })?.company).toBe('Acme')
+  })
+
+  it('clears the prefetch when the bound recording ends, and leaves it when another recording ends', async () => {
+    const t = setup()
+    await t.intel.prefetch(booked)
+    expect(t.intel.cues({ meetingStartedAt: JOIN, mentions: [] })?.company).toBe('Acme')
+    t.intel.end(LATER)
+    t.intel.end(null)
+    expect(t.intel.cues({ meetingStartedAt: JOIN, mentions: [] })?.company).toBe('Acme')
+    t.intel.end(JOIN)
+    expect(t.intel.cues({ meetingStartedAt: JOIN, mentions: [] })).toBeNull()
+    expect(t.intel.held()).toBeNull()
+  })
+
+  it('a new prefetch drops the previous recording bind', async () => {
+    const t = setup()
+    await t.intel.prefetch(booked)
+    t.intel.cues({ meetingStartedAt: JOIN, mentions: [] })
+    const nextStart = END + 60_000
+    await t.intel.prefetch({ ...meeting, startMs: nextStart, endMs: nextStart + 30 * 60_000 })
+    expect(t.intel.cues({ meetingStartedAt: JOIN, mentions: [] })).toBeNull()
+    expect(t.intel.cues({ meetingStartedAt: nextStart + 5_000, mentions: [] })?.company).toBe('Acme')
+  })
+
+  it('refuses the calendar start once another recording is bound, and that start still ends the meeting', async () => {
+    const t = setup()
+    await t.intel.prefetch(booked)
+    expect(t.intel.cues({ meetingStartedAt: JOIN + 0.9, mentions: [] })?.company).toBe('Acme')
+    expect(t.intel.cues({ meetingStartedAt: START, mentions: [] })).toBeNull()
+    expect(t.intel.cues({ meetingStartedAt: LATER, mentions: [] })).toBeNull()
+    t.intel.end(START)
+    expect(t.intel.cues({ meetingStartedAt: START, mentions: [] })).toBeNull()
+    expect(t.intel.held()).toBeNull()
+  })
+})
+

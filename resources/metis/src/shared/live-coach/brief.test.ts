@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { BRIEF_MAX_QUESTIONS, BriefResultSchema, composeBrief, type BriefFact, type BriefInput } from './brief'
+import {
+  BRIEF_MAX_QUESTIONS,
+  BriefInProgressReplySchema,
+  BriefResultSchema,
+  composeBrief,
+  type BriefFact,
+  type BriefInput
+} from './brief'
 
 const NOW = 1_700_000_000_000
 const fact = (text: string, source = 'Acme kickoff', date: string | null = '2026-11-10'): BriefFact => ({
@@ -110,5 +117,16 @@ describe('BriefResultSchema', () => {
     expect(BriefResultSchema.safeParse({ kind: 'empty' }).success).toBe(true)
     expect(BriefResultSchema.safeParse({ kind: 'unavailable' }).success).toBe(true)
     expect(BriefResultSchema.safeParse({ kind: 'maybe' }).success).toBe(false)
+  })
+})
+
+describe('BriefInProgressReplySchema', () => {
+  it('accepts a yes or no with an optional calendar end, and rejects a bad end', () => {
+    const endMs = 1_700_000_600_000
+    expect(BriefInProgressReplySchema.safeParse({ inProgress: true, plannedEndMs: endMs }).success).toBe(true)
+    expect(BriefInProgressReplySchema.safeParse({ inProgress: false, plannedEndMs: null }).success).toBe(true)
+    expect(BriefInProgressReplySchema.safeParse({ inProgress: true }).success).toBe(true)
+    expect(BriefInProgressReplySchema.safeParse({ inProgress: true, plannedEndMs: 'soon' }).success).toBe(false)
+    expect(BriefInProgressReplySchema.safeParse({ inProgress: true, extra: 1 }).success).toBe(false)
   })
 })

@@ -351,4 +351,50 @@ describe('model results', () => {
     expect(s.modelAttempted).toBe(true)
     expect(s.checklist.pain).toBe('done')
   })
+
+  it('offers a model commitment once, and holds it for quiet or a level that does not show it', () => {
+    const commit = {
+      kind: 'commitment' as const,
+      text: 'Send the pricing note',
+      t: T0 + 2_000,
+      by: 'you' as const,
+      source: 'model' as const
+    }
+    const offer = { intensity: 'standard' as const, quiet: false }
+    const shown = applyAnalysis(initialCoachState(), analysis({ captures: [commit] }), T0, offer)
+    expect(shown.captures).toEqual([commit])
+    expect(shown.arbiter.visible?.type).toBe('commitment')
+    expect(shown.arbiter.visible?.key).toBe(`commit:${commit.t}`)
+    const again = applyAnalysis(shown, analysis({ captures: [commit] }), T0 + 1_000, offer)
+    expect(again.captures).toHaveLength(1)
+    expect(again.arbiter.queue.filter((c) => c.type === 'commitment')).toEqual([])
+    const held = applyAnalysis(initialCoachState(), analysis({ captures: [commit] }), T0, { ...offer, quiet: true })
+    expect(held.arbiter.visible).toBeNull()
+    expect(held.arbiter.queue.some((c) => c.key === `commit:${commit.t}`)).toBe(true)
+    const calm = applyAnalysis(initialCoachState(), analysis({ captures: [commit] }), T0, {
+      intensity: 'calm',
+      quiet: false
+    })
+    expect(calm.arbiter.visible?.type).not.toBe('commitment')
+    expect(calm.arbiter.queue.some((c) => c.type === 'commitment')).toBe(false)
+    const local = { ...commit, text: 'I will send it', source: 'local' as const }
+    const dup = applyAnalysis(
+      { ...initialCoachState(), captures: [local] },
+      analysis({ captures: [{ ...commit, text: 'Send the file' }] }),
+      T0,
+      offer
+    )
+    expect(dup.captures).toEqual([local])
+    expect(dup.arbiter.visible?.type).not.toBe('commitment')
+    const unnamed = applyAnalysis(
+      initialCoachState(),
+      analysis({ captures: [{ ...commit, by: null }] }),
+      T0,
+      offer
+    )
+    const theirs = { ...commit, by: 'them' as const, t: T0 + 3_000 }
+    const fromThem = applyAnalysis(initialCoachState(), analysis({ captures: [theirs] }), T0, offer)
+    expect(fromThem.arbiter.visible?.key).toBe(`commit:${theirs.t}`)
+    expect(fromThem.arbiter.visible?.say).toBe('When could you get that to me?')
+  })
 })

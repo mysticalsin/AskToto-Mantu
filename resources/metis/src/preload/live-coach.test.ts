@@ -259,6 +259,39 @@ describe('live coach preload bridge', () => {
       await expect(failing.liveCoach.briefInProgress('1700000600000')).resolves.toBe(false)
     })
 
+    it('reads plannedEndMs on the same channel, and a yes stays a yes when the end is present', async () => {
+      const endMs = 1_700_000_600_000
+      const invoke = vi.fn(async () => ({ inProgress: true, plannedEndMs: endMs }))
+      const { liveCoach } = createLiveCoachPreloadApi({ invoke })
+      await expect(liveCoach.briefInProgress('1700000600000')).resolves.toBe(true)
+      await expect(liveCoach.briefInProgressDetail('1700000600000')).resolves.toEqual({
+        inProgress: true,
+        plannedEndMs: endMs
+      })
+      expect(invoke).toHaveBeenLastCalledWith(LIVE_COACH_IPC.briefInProgress, { meetingKey: '1700000600000' })
+      const none = createLiveCoachPreloadApi({ invoke: vi.fn(async () => ({ inProgress: false, plannedEndMs: null })) })
+      await expect(none.liveCoach.briefInProgressDetail('1700000600000')).resolves.toEqual({
+        inProgress: false,
+        plannedEndMs: null
+      })
+      for (const reply of [{ inProgress: 'yes', plannedEndMs: endMs }, { plannedEndMs: endMs }, null]) {
+        const api = createLiveCoachPreloadApi({ invoke: vi.fn(async () => reply) })
+        await expect(api.liveCoach.briefInProgressDetail('1700000600000')).resolves.toEqual({
+          inProgress: false,
+          plannedEndMs: null
+        })
+      }
+      const failing = createLiveCoachPreloadApi({
+        invoke: vi.fn(async () => {
+          throw new Error('boom')
+        })
+      })
+      await expect(failing.liveCoach.briefInProgressDetail('1700000600000')).resolves.toEqual({
+        inProgress: false,
+        plannedEndMs: null
+      })
+    })
+
     it('tells the page when main says a brief is ready, with the key only, and can stop listening', () => {
       const listeners: Array<(event: unknown, payload: unknown) => void> = []
       const on = vi.fn((_channel: string, fn: (event: unknown, payload: unknown) => void) => void listeners.push(fn))
