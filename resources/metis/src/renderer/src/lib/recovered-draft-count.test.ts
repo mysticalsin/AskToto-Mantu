@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { RecoveredDraftCountGate, recoveredDraftOwnerKey } from './recovered-draft-count'
+import { RecoveredDraftCountGate, recoveredDraftOwnerKey, rendererOwnerKey } from './recovered-draft-count'
 
 describe('renderer recovered draft count gate', () => {
+  it('the renderer owner is unknown until both auth status and settings have loaded', () => {
+    expect(rendererOwnerKey(null, { profile: { name: 'Work' } })).toBeNull()
+    expect(rendererOwnerKey({ signedIn: true, email: 'a@x.com' }, null)).toBeNull()
+    expect(rendererOwnerKey({ signedIn: true, email: 'a@x.com' }, { profile: { name: 'Work' } })).toBe(
+      recoveredDraftOwnerKey(true, 'Work', 'a@x.com')
+    )
+    expect(rendererOwnerKey({ signedIn: false }, { profile: { name: 'Work' } })).toBe(
+      recoveredDraftOwnerKey(false, 'Work')
+    )
+  })
+
   it('derives a distinct owner for each sign-in state and profile', () => {
     const keys = new Set([
       recoveredDraftOwnerKey(true, 'Work'),
@@ -11,6 +22,12 @@ describe('renderer recovered draft count gate', () => {
     ])
     expect(keys.size).toBe(4)
     expect(recoveredDraftOwnerKey(undefined, 'Work')).toBe(recoveredDraftOwnerKey(false, 'Work'))
+  })
+
+  it('the account is part of the owner', () => {
+    expect(recoveredDraftOwnerKey(true, 'Work', 'a@x.com')).not.toBe(recoveredDraftOwnerKey(true, 'Work', 'b@x.com'))
+    expect(recoveredDraftOwnerKey(true, 'Work', 'a@x.com')).toBe(recoveredDraftOwnerKey(true, 'Work', 'a@x.com'))
+    expect(recoveredDraftOwnerKey(true, 'Work')).toBe(recoveredDraftOwnerKey(true, 'Work', undefined))
   })
 
   it('applies snapshots in revision order and ignores older ones', () => {

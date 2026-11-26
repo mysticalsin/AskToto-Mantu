@@ -31,11 +31,18 @@ export interface ConversationPersistenceDeps {
 }
 
 export interface ConversationPersistence {
-  /** Opens the thread for an assistant, restores the follow-up memory and the composer draft. */
-  start(assistantId: string): Promise<void>
+  /**
+   * Opens the thread for an assistant, restores the follow-up memory and the composer draft. A different owner
+   * (sign-out, another account, another profile) drops everything of the previous one first, as a signed-out reply
+   * does, and clears the composer; a mode change only switches thread.
+   */
+  start(assistantId: string, owner: string): Promise<void>
   /** The composer text changed: saves the draft in main after a short pause. */
   inputChanged(text: string): void
-  /** A completed Ask turn: records it, and follows the link when main started a successor thread. */
+  /**
+   * A completed Ask turn: records it, and follows the link when main started a successor thread; a reply landing
+   * under another owner is forgotten.
+   */
   record(assistantId: string, runId: string, question: string, answer: string): Promise<void>
   /** "New chat": a fresh empty thread (the old one stays readable in main). */
   newThread(assistantId: string): Promise<void>
@@ -60,6 +67,8 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
   let timer: ReturnType<typeof setTimeout> | null = null
   /** The draft text main holds (restored or saved): what is cleared from the screen if the person is signed out. */
   let remembered = ''
+  /** The owner whose thread, memory and draft this controller holds; null before the first start. */
+  let boundOwner: string | null = null
 
   const setActive = (id: string | null): void => {
     activeId = id
@@ -110,7 +119,15 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
   }
 
   return {
-    async start(assistantId) {
+    async start(assistantId, owner) {
+      // Before `remembered` is reset below: the drop clears the composer only while it still holds the restored draft.
+      if (boundOwner !== null && boundOwner !== owner) {
+        dropVisible()
+        // The previous owner's composer never carries over, text typed inside the save debounce included: `dropVisible`
+        // clears only what main holds, which is right for a signed-out reply racing a person mid-typing, not here.
+        deps.setInput('')
+      }
+      boundOwner = owner
       cancelSave()
       epoch += 1
       remembered = ''
@@ -146,6 +163,7 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
       const id = assistantId === activeAssistant ? activeId : (threads.get(assistantId) ?? null)
       if (id === null || !deps.memoryEnabled() || question === '' || answer === '') return
       const mine = epoch
+      const owner = boundOwner
       const result = await bridge.append({
         conversationId: id,
         assistantId,
@@ -155,11 +173,17 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
           { role: 'assistant', text: answer }
         ]
       })
+      // The owner changed while the request was out: the reply is the previous owner's, whatever it says. A refusal
+      // must not drop what the next owner already holds, and an ok reply has nothing left to file.
+      if (boundOwner !== owner) return
       if (refused(result) || !result.ok) return
-      // Main may have continued the conversation in a linked successor thread: follow it.
+      // Main may have continued the conversation in a linked successor thread: follow it, but only while the thread the
+      // request was sent under is still on file (New chat replaced it otherwise).
       if (assistantId === activeAssistant && mine === epoch) {
         if (result.conversationId !== activeId) setActive(result.conversationId)
-      } else if (result.conversationId !== id) threads.set(assistantId, result.conversationId)
+      } else if (threads.get(assistantId) === id && result.conversationId !== id) {
+        threads.set(assistantId, result.conversationId)
+      }
     },
 
     async newThread(assistantId) {
@@ -199,8 +223,10 @@ export function useConversationPersistence(options: {
   history: MutableRefObject<ChatTurn[]>
   lastTurnAt: MutableRefObject<number>
   memoryEnabled: boolean
+  /** The owner key (`recoveredDraftOwnerKey`) the thread belongs to; null while the owner is still unknown at boot. */
+  owner: string | null
 }): ConversationPersistenceHook {
-  const { assistantId, input, memoryEnabled } = options
+  const { assistantId, input, memoryEnabled, owner } = options
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null)
   const latest = useRef(options)
   latest.current = options
@@ -235,9 +261,10 @@ export function useConversationPersistence(options: {
   const persistence = controller.current
 
   useEffect(() => {
-    void persistence.start(assistantId)
+    if (owner === null) return
+    void persistence.start(assistantId, owner)
     return () => persistence.dispose()
-  }, [assistantId, memoryEnabled, persistence])
+  }, [assistantId, memoryEnabled, owner, persistence])
   useEffect(() => persistence.inputChanged(input), [input, persistence])
 
   return {

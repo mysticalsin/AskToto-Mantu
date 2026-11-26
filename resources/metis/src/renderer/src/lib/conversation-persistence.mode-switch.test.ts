@@ -8,6 +8,8 @@ const SALES = 'sys-sales'
 const INTERVIEW = 'sys-interview'
 const CID_SALES = `c_${'a'.repeat(32)}`
 const CID_INTERVIEW = `c_${'b'.repeat(32)}`
+const CID_SALES_NEXT = `c_${'c'.repeat(32)}`
+const OWNER = 'signed-in:Work:a@x'
 const view = (id: string, assistantId: string) => ({
   id,
   assistantId,
@@ -77,22 +79,22 @@ afterEach(() => vi.useRealTimers())
 describe('a mode change switches the conversation context to that mode own thread', () => {
   it('never carries the previous mode follow-up turns into the new mode (memory on, new thread empty)', async () => {
     const r = rig()
-    await r.controller.start(SALES)
+    await r.controller.start(SALES, OWNER)
     r.state.history.current = [
       { role: 'user', content: 'what is our discount floor?' },
       { role: 'assistant', content: 'SALES-ONLY answer: 15 percent' }
     ]
     r.state.lastTurnAt.current = 5000
-    await r.controller.start(INTERVIEW)
+    await r.controller.start(INTERVIEW, OWNER)
     expect(r.state.history.current).toEqual([])
     expect(r.state.lastTurnAt.current).toBe(0)
   })
 
   it('seeds only the new mode own stored turns', async () => {
     const r = rig({ interviewTurns: [turn(1, 'user', 'interview q'), turn(2, 'assistant', 'interview a')] })
-    await r.controller.start(SALES)
+    await r.controller.start(SALES, OWNER)
     r.state.history.current = [{ role: 'user', content: 'sales q' }]
-    await r.controller.start(INTERVIEW)
+    await r.controller.start(INTERVIEW, OWNER)
     expect(r.state.history.current).toEqual([
       { role: 'user', content: 'interview q' },
       { role: 'assistant', content: 'interview a' }
@@ -101,18 +103,18 @@ describe('a mode change switches the conversation context to that mode own threa
 
   it('clears the old turns even when follow-up memory is off, and does not read stored turns', async () => {
     const r = rig({ memory: false })
-    await r.controller.start(SALES)
+    await r.controller.start(SALES, OWNER)
     r.state.history.current = [{ role: 'user', content: 'sales q' }]
-    await r.controller.start(INTERVIEW)
+    await r.controller.start(INTERVIEW, OWNER)
     expect(r.state.history.current).toEqual([])
     expect(r.bridge.history).not.toHaveBeenCalled()
   })
 
   it('keeps a memory the session already has when the same assistant restarts', async () => {
     const r = rig()
-    await r.controller.start(SALES)
+    await r.controller.start(SALES, OWNER)
     r.state.history.current = [{ role: 'user', content: 'still mine' }]
-    await r.controller.start(SALES)
+    await r.controller.start(SALES, OWNER)
     expect(r.state.history.current).toEqual([{ role: 'user', content: 'still mine' }])
   })
 })
@@ -120,8 +122,8 @@ describe('a mode change switches the conversation context to that mode own threa
 describe('a request is filed in the thread of the mode it was sent in', () => {
   it('records a sales answer that completes after the switch into the sales thread, not the interview one', async () => {
     const r = rig()
-    await r.controller.start(SALES)
-    await r.controller.start(INTERVIEW)
+    await r.controller.start(SALES, OWNER)
+    await r.controller.start(INTERVIEW, OWNER)
     expect(r.state.ids.at(-1)).toBe(CID_INTERVIEW)
     await r.controller.record(SALES, 'run-sales', 'sales question', 'sales answer')
     expect(r.bridge.append).toHaveBeenCalledTimes(1)
@@ -136,8 +138,8 @@ describe('a request is filed in the thread of the mode it was sent in', () => {
 
   it('files it correctly even while the new mode thread is still loading', async () => {
     const r = rig()
-    await r.controller.start(SALES)
-    const loading = r.controller.start(INTERVIEW)
+    await r.controller.start(SALES, OWNER)
+    const loading = r.controller.start(INTERVIEW, OWNER)
     await r.controller.record(SALES, 'run-sales', 'q', 'a')
     await loading
     expect(vi.mocked(r.bridge.append).mock.calls[0]![0].conversationId).toBe(CID_SALES)
@@ -145,10 +147,27 @@ describe('a request is filed in the thread of the mode it was sent in', () => {
 
   it('records an answer for the current mode into the current thread', async () => {
     const r = rig()
-    await r.controller.start(SALES)
-    await r.controller.start(INTERVIEW)
+    await r.controller.start(SALES, OWNER)
+    await r.controller.start(INTERVIEW, OWNER)
     await r.controller.record(INTERVIEW, 'run-iv', 'q', 'a')
     expect(vi.mocked(r.bridge.append).mock.calls[0]![0].conversationId).toBe(CID_INTERVIEW)
+  })
+
+  it("a linked successor answered for the previous owner's thread after the owner changed is forgotten, not followed", async () => {
+    let release: (v: Awaited<ReturnType<ConversationBridge['append']>>) => void = () => undefined
+    const slow = new Promise<Awaited<ReturnType<ConversationBridge['append']>>>((resolve) => (release = resolve))
+    const r = rig()
+    vi.mocked(r.bridge.append).mockReturnValueOnce(slow)
+    await r.controller.start(SALES, OWNER)
+    await r.controller.start(INTERVIEW, OWNER)
+    const pending = r.controller.record(SALES, 'run-sales', 'q', 'a')
+    ;(r.bridge.open as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ok: false, reason: 'unavailable' })
+    await r.controller.start(INTERVIEW, 'signed-out:Work:')
+    release({ ok: true, conversationId: CID_SALES_NEXT, linkedFrom: CID_SALES, deadReason: 'remote-lost', lastSeq: 2 })
+    await pending
+    await r.controller.record(SALES, 'run-sales-2', 'q2', 'a2')
+    expect(r.bridge.append).toHaveBeenCalledTimes(1)
+    expect(r.state.ids.at(-1)).toBeNull()
   })
 })
 

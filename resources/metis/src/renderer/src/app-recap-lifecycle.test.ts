@@ -2056,6 +2056,7 @@ function stopHost(settings: Record<string, unknown> = { providerReady: true, onb
     ask: { answer: null, cancel: vi.fn(() => null), clear: vi.fn(), run: askRun, fail: vi.fn() },
     suggest: { answer: null, cancel: vi.fn(), clear: vi.fn(), run: suggestRun },
     followup: { clear: vi.fn() },
+    ownerKey: 'owner-a',
     settings,
     view: 'review',
     collapsed: false,
