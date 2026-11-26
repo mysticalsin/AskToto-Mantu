@@ -99,6 +99,16 @@ const options = () => ({
   sendProgress: vi.fn()
 })
 
+function refusedAsrFetch(refusal: string): { ok: false; error: string } {
+  if (refusal === 'authentication') {
+    return { ok: false, error: 'Sign in to Métis before downloading this model.' }
+  }
+  if (refusal === 'invalid runtime' || refusal === 'lean runtime') {
+    return { ok: false, error: 'This install cannot download the transcription model.' }
+  }
+  return { ok: false, error: 'This download is not available for this account.' }
+}
+
 describe('speech-pack desktop lifecycle', () => {
   it.each([
     'sender',
@@ -164,7 +174,7 @@ describe('speech-pack desktop lifecycle', () => {
     if (!handler) throw new Error('Actual composed ASR fetch handler was not registered')
     const event = {} as Electron.IpcMainInvokeEvent
     if (refusal === 'sender') await expect(handler(event)).rejects.toThrow('Rejected ASR sender')
-    else await expect(handler(event)).resolves.toEqual({ ok: false })
+    else await expect(handler(event)).resolves.toEqual(refusedAsrFetch(refusal))
     expect(assertMainWindow).toHaveBeenCalledExactlyOnceWith(event)
     expect(requireAuth).toHaveBeenCalledTimes(refusal === 'sender' ? 0 : 1)
     expect(mocks.getPackageRuntimeContract).toHaveBeenCalledTimes(
