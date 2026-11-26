@@ -103,6 +103,7 @@ import { listenOperatorGateNotice, resolveListenEngine } from './lib/listen-star
 import { runListenToggle, useStartWatchdog } from './lib/listen-toggle'
 import { captureGate, listenGate, noticeIfBlocked } from './lib/action-outcome'
 import { transcriptToText, recapPersistAction, type RecapPersistTarget } from './lib/transcript'
+import { SAVE_RETRY_MAX_DELAY_MS, retrySave, useMeetingSaveRetry } from './features/review/useMeetingPersistence'
 import { WriteupSpans } from './lib/writeup-spans'
 import {
   OwnedOperationGate,
@@ -592,27 +593,16 @@ export function App(): JSX.Element {
   const meetingSaveGateRef = useRef(new OwnedOperationGate())
   const savingPromiseRef = useRef<Promise<string | null> | null>(null)
   const saveRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  // Meeting start ids that saveMeetingNow has already claimed. savedRef is pinned only AFTER a save's IPC
-  // round trip resolves (and never at all by the leave-path saver, which must not touch live-session
-  // state), so two rescues firing inside that window — Stop → Escape out of Review → start the next
-  // session — both read savedRef as empty and each write the same transcript again: a duplicate .md, a
-  // duplicate index row and a duplicate brain ingest / wiki card. This claim is taken synchronously,
-  // before the first await, and released only when a save definitively gives up so a retry stays possible.
+  const meetingSaveRetry = useMeetingSaveRetry()
   const claimedSavesRef = useRef<Set<string>>(new Set())
   const [savedPath, setSavedPath] = useState<string | null>(null)
   // M2-0430: content-free Stop -> transcript saved / first recap token / recap done spans, audited by main.
   const writeupSpansRef = useRef(new WriteupSpans((report) => void window.toto.reportWriteupSpan(report)))
   const recapBaselineRef = useRef<{ runId: string; text: string } | null>(null)
-  // Refresh the entity-casing name list once on mount, and again whenever a meeting finishes saving —
-  // the best available "the brain might have new names" signal (extraction itself runs async in main
-  // after the save, so this is a best-effort refresh, not a guarantee the very latest meeting is in it).
   useEffect(() => refreshEntityNames(), [savedPath, refreshEntityNames])
   const [saveError, setSaveError] = useState<string | null>(null)
   const [saveAttempts, setSaveAttempts] = useState(0)
-  // The auto-save ladder is spent — no further attempt is scheduled. saveAttempts alone can't say this:
-  // it reaches MAX_SAVE_RETRIES a full backoff step BEFORE the last attempt runs, so reading the counter
-  // as "gave up" would announce a dead end while a retry was still pending. Set only where the retry loop
-  // actually stops, so the status line under the banner is true in both directions.
+  // Set only when the auto-save ladder stops, so the banner does not say Retrying after the last attempt.
   const [saveGaveUp, setSaveGaveUp] = useState(false)
   const MAX_SAVE_RETRIES = 5
   const [updateReady, setUpdateReady] = useState<UpdateReadyState>({ open: false })
@@ -1145,12 +1135,7 @@ export function App(): JSX.Element {
   const answerError = ask.answer?.error ?? null
   const answerId = ask.answer?.id ?? ''
   const answerCompletion = ask.answer?.completion
-  // The most recent doSave() call below, so discardMeeting can AWAIT an in-flight autosave before deciding
-  // whether there's a file to delete. Without this, "Disregard" clicked while doSave is still mid IPC round
-  // trip reads savedPath as still-null, skips the delete, and the save that lands moments later persists a
-  // meeting the user explicitly asked NOT to keep, with no further indication it happened. Reset to null in
-  // startListen() for every new meeting, so a stale prior meeting's already-settled promise can never be
-  // read as if it belonged to the current one.
+  // savingPromiseRef lets discardMeeting await the in-flight autosave; startListen clears it per meeting.
   useEffect(() => {
     if (view !== 'review') return
     if (!listen.lines.length) return
@@ -1265,15 +1250,19 @@ export function App(): JSX.Element {
       savingPromiseRef.current = doSave()
     } else {
       const delay = Math.min(1000 * 2 ** (saveAttempts - 1), 30000)
+      let detach: (() => void) | undefined
       const t = setTimeout(() => {
-        if (saveRetryTimerRef.current === t) saveRetryTimerRef.current = null
+        detach?.()
         savingPromiseRef.current = doSave()
       }, delay)
       saveRetryTimerRef.current = t
-      return () => {
+      const release = (): void => {
+        if (saveRetryTimerRef.current !== t) return
+        saveRetryTimerRef.current = null
         clearTimeout(t)
-        if (saveRetryTimerRef.current === t) saveRetryTimerRef.current = null
       }
+      detach = typeof meetingSaveRetry !== 'undefined' ? meetingSaveRetry?.armTimer(t, release) ?? release : release
+      return () => detach?.()
     }
   }, [
     view,
@@ -2177,6 +2166,7 @@ export function App(): JSX.Element {
       advanceMeetingSession(meetingSessionRef, 'start')
       writeupSpansRef.current.reset() // spans belong to the Stop of the session being left, never the next one
       setRecapSkipped(false)
+      if (typeof meetingSaveRetry !== 'undefined') meetingSaveRetry?.leaveMeeting()
       // Rescue a previous session's unsaved transcript before listen.clear() wipes it (idempotent via savedRef).
       if (rescueExisting && !listen.listening && listen.lines.length) {
         beginOwnedMeetingExit(ask.cancel, (snapshot) => {
@@ -2253,7 +2243,7 @@ export function App(): JSX.Element {
       settings?.playListenChime,
       settings?.showLiveTranscript,
       settings?.operatorUrl,
-      auth.status, settings?.operatorConfigured,
+      auth.status, settings?.operatorConfigured, meetingSaveRetry,
       settings?.operatorTier,
       settings?.operatorEntitlements,
       settings?.operatorEntitlementsAt
@@ -2422,14 +2412,10 @@ export function App(): JSX.Element {
       maxAttempts = MAX_SAVE_RETRIES,
       recapStatus?: RecapStatus
     ): Promise<string | null> => {
-      // Persist a meeting being left. Retries until it lands, and does not write the live session's
-      // savedRef or savedPath, so a late write cannot pollute the next session. Idempotent against the
-      // recap auto-save and claimedSavesRef. maxAttempts=0 is one try so quitting is not blocked.
-      // Resolves to the path written, or null when skipped or given up, so a live caller can pin it.
       const id = String(started)
       if (discardPendingOwnerRef.current === id || discardedMeetingRef.current === id) return null
       if (meetingSaveIsRedundant(lines.length, id, savedRef.current, claimedSavesRef.current)) return null
-      claimedSavesRef.current.add(id) // synchronous — see claimedSavesRef's declaration
+      claimedSavesRef.current.add(id) // before the first await; kept if it lands, released if it does not
       const title = defaultMeetingTitle(lines, mode)
       const payload = {
         title,
@@ -2441,25 +2427,37 @@ export function App(): JSX.Element {
         recap: recapText,
         ...(recapStatus ? { recapStatus } : {})
       }
-      for (let attempt = 0; ; attempt++) {
-        try {
-          const r = await window.toto.saveTranscript(payload)
-          return r.path
-        } catch (e) {
-          if (attempt >= maxAttempts) {
-            // Released only on a definitive give-up, mirroring the auto-save effect's "pin only on
-            // success → failure can retry" rule: a later rescue must still get a chance to persist this.
-            claimedSavesRef.current.delete(id)
-            if (meetingStartRef.current === started) {
-              setSaveError(saveFailureReason(e)) // same banner as the auto-save ladder — same plain words
-            }
-            return null
+      const retrySignal = typeof meetingSaveRetry === 'undefined' ? null : meetingSaveRetry.signal()
+      const attempt = 0
+      try {
+        const r = await window.toto.saveTranscript(payload)
+        return r.path
+      } catch (e) {
+        if (attempt >= maxAttempts) {
+          claimedSavesRef.current.delete(id)
+          if (meetingStartRef.current === started) {
+            setSaveError(saveFailureReason(e)) // same banner as the auto-save ladder — same plain words
           }
-          await new Promise((r) => setTimeout(r, Math.min(1000 * 2 ** attempt, 8000)))
+          return null
         }
+        const outcome = await retrySave(payload, {
+          signal: retrySignal ?? new AbortController().signal,
+          maxDelayMs: SAVE_RETRY_MAX_DELAY_MS,
+          maxAttempts,
+          attempt,
+          resume: true,
+          onAbortSync: () => claimedSavesRef.current.delete(id),
+          save: async () => ({ path: (await window.toto.saveTranscript(payload)).path })
+        })
+        if (outcome.status === 'saved') return outcome.path
+        if (outcome.status === 'failed') {
+          claimedSavesRef.current.delete(id)
+          if (meetingStartRef.current === started) setSaveError(saveFailureReason(outcome.error))
+        }
+        return null
       }
     },
-    [mode, modesUsedFor]
+    [mode, modesUsedFor, meetingSaveRetry]
   )
 
   // Same durable save, but for a meeting that is still ON SCREEN in Review rather than being left behind,
@@ -2656,6 +2654,7 @@ export function App(): JSX.Element {
   }, [ask.answer, ask.deeper])
 
   const reset = useCallback(() => {
+    if (typeof meetingSaveRetry !== 'undefined') meetingSaveRetry?.leaveMeeting()
     const wasListening = listen.listening
     const recapSnapshot = ask.cancel()
     suggest.cancel()
@@ -2710,7 +2709,7 @@ export function App(): JSX.Element {
     listen.stop,
     listen.clear,
     view,
-    persistAndRetireLiveMeeting
+    persistAndRetireLiveMeeting, meetingSaveRetry
   ])
 
   // Summary "Disregard": throw this meeting away instead of keeping it. By the time the post-meeting
@@ -2725,6 +2724,7 @@ export function App(): JSX.Element {
     // callbacks that have already entered the event queue while the state update cleans up the effect.
     discardPendingOwnerRef.current = ownerId
     setDiscardPendingOwner(ownerId)
+    if (typeof meetingSaveRetry !== 'undefined') meetingSaveRetry?.leaveMeeting()
     if (saveRetryTimerRef.current) {
       clearTimeout(saveRetryTimerRef.current)
       saveRetryTimerRef.current = null
@@ -2781,7 +2781,7 @@ export function App(): JSX.Element {
       setDiscardError('Could not remove the autosaved draft. Try Disregard again.')
       clearDiscardIntent()
     }
-  }, [savedPath, listen.lines, mode, reset])
+  }, [savedPath, listen.lines, mode, reset, meetingSaveRetry])
 
   // Cluely "← back": dismiss the open answer/suggestion without tearing down a live session.
   const clearAnswer = useCallback(() => {
