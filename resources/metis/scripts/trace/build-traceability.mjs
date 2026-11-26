@@ -99,8 +99,6 @@ const reviewedScopes = [
   { path: 'src/shared/metis-wake.ts', axis: 'command-wake' },
   { path: 'src/shared/desktop-actions.ts', axis: 'command-wake' },
   { path: 'src/main/metis-command-register.ts', axis: 'command-wake' },
-  { path: 'src/main/application-command-session.ts', axis: 'command-wake' },
-  { path: 'src/renderer/src/components/CommandListeningPill.tsx', axis: 'command-wake' },
   { path: 'src/renderer/src/components/CommandProposalCard.tsx', axis: 'command-wake' },
   { path: 'src/renderer/src/lib/use-command-mic.ts', axis: 'command-wake' }
 ]
@@ -382,7 +380,7 @@ const ticketActions = [
       ]
     },
     evidence: [
-      'src/renderer/src/components/CommandListeningPill.tsx exists as the listening indicator.',
+      'src/renderer/src/lib/use-command-mic.ts owns renderer command capture.',
       'src/renderer/src/components/CommandProposalCard.tsx exists as the proposal surface.',
       'src/shared/ipc.ts:1872 exposes opaque command state to the renderer.'
     ]
@@ -402,7 +400,7 @@ const ticketActions = [
     },
     evidence: [
       'src/shared/metis-command-parse.ts defines legacy desktop-action parsing.',
-      'src/main/application-command-session.ts owns application command sessions.',
+      'src/shared/metis-command-session.ts owns the command session the app ships.',
       'src/shared/desktop-actions.ts marks desktop.photo_booth_capture as unable to reach decide.'
     ]
   },
@@ -420,7 +418,7 @@ const ticketActions = [
       ]
     },
     evidence: [
-      'src/renderer/src/components/CommandListeningPill.contract.test.ts exists for the indicator contract.',
+      'src/main/metis-command-boundary.contract.test.ts keeps the unused pill out of the app shell.',
       'src/renderer/src/lib/use-command-mic.test.ts exists for hook behavior.',
       'src/renderer/src/components/RightEdgeSidecar.command-mic-guard.test.tsx exists for right-edge guard behavior.'
     ]

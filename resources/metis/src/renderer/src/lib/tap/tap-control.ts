@@ -9,7 +9,6 @@
  * treats a tap as noise and eats it). This stream asks for all processing OFF. macOS surfaces one
  * mic-in-use indicator either way; Settings copy owns the "mic stays on while armed" disclosure.
  */
-import { useEffect, useRef } from 'react'
 import { extractFeatures } from './features'
 import { makeTrainGate, runGates, type RejectReason } from './gates'
 import { classify, type TapProfile } from './classify'
@@ -212,8 +211,8 @@ export async function startTapControl(opts: {
     }
   } catch (e) {
     // stop() below is the listener's ONLY other release path, and a rejected capture never hands the
-    // caller a session to call it on — without this, every failed arm (mic denied, device busy) orphans
-    // one more capturing keydown listener on window, and the hook re-arms whenever settings change.
+    // caller a session to call it on. Without this, every failed arm (mic denied, device busy) orphans
+    // one more capturing keydown listener on window.
     window.removeEventListener('keydown', onKey, true)
     throw e
   }
@@ -230,99 +229,4 @@ export async function startTapControl(opts: {
     setSensitivity: cap.setSensitivity,
     stop
   }
-}
-
-export interface UseTapControlArgs {
-  /** The whole feature switch: settings.tapControl.enabled AND (armed per armOnlyWhileListening). */
-  active: boolean
-  profile: TapProfile | null
-  micDeviceId?: string
-  sensitivity: number
-  /** Fired with the recognized zone index — caller maps it to a HotkeyAction and dispatches. */
-  onZone: (zone: number) => void
-}
-
-/**
- * Lifecycle hook: arms/disarms the pipeline as `active`/profile/mic change (sensitivity is pushed into
- * the open session instead). Stale-close safe — a torn-down session's late events are dropped via the
- * generation counter.
- */
-export function useTapControl(args: UseTapControlArgs): void {
-  const gen = useRef(0)
-  const zoneRef = useRef(args.onZone)
-  zoneRef.current = args.onZone
-  const sessionRef = useRef<TapControlSession | null>(null)
-  const acquisitionAbortRef = useRef<AbortController | null>(null)
-
-  const { active, profile, micDeviceId, sensitivity } = args
-  const sensitivityRef = useRef(sensitivity)
-  sensitivityRef.current = sensitivity
-
-  // `profile` is a nested object that arrives fresh over IPC on EVERY settings read — window focus and
-  // every patch (including the unattended fallback patches a live meeting writes). Keying the effect on
-  // its object identity re-acquired the mic several times a meeting: taps in each ~100-400 ms
-  // re-acquisition window are lost and makeTrainGate's typing history restarts, so a keystroke-adjacent
-  // false positive can slip through right after a focus. A saved profile is fully identified by these
-  // four fields (createdAt is stamped once, at calibration), so re-arm only on a real recalibration.
-  const profileKey = profile
-    ? `${profile.version}|${profile.sampleRate}|${profile.micDeviceId}|${profile.createdAt}`
-    : ''
-  const profileRef = useRef(profile)
-  profileRef.current = profile
-
-  useEffect(() => {
-    const p = profileRef.current
-    if (!active || !p) return
-    // Mic identity is part of the acoustic model — a different mic has a different transfer function.
-    // Not reported from here: App derives the standing "paused — recalibrate" banner from the same
-    // settings snapshot (tapProfileMismatch), so the two can never disagree about whether it is armed.
-    if (p.micDeviceId !== (micDeviceId ?? p.micDeviceId)) return
-    const my = ++gen.current
-    const acquisitionAbort = new AbortController()
-    acquisitionAbortRef.current?.abort()
-    acquisitionAbortRef.current = acquisitionAbort
-    const armed = sensitivityRef.current
-    void startTapControl({
-      profile: p,
-      micDeviceId,
-      sensitivity: armed,
-      signal: acquisitionAbort.signal,
-      onEvent(e) {
-        if (gen.current !== my) return
-        if (e.kind === 'tap') zoneRef.current(e.zone)
-      }
-    })
-      .then((s) => {
-        if (acquisitionAbortRef.current === acquisitionAbort) acquisitionAbortRef.current = null
-        if (gen.current !== my) {
-          s.stop()
-          return
-        }
-        sessionRef.current = s
-        // The slider can move while getUserMedia is still resolving — the effect below found no session
-        // to push that change into, so apply it here or the session runs on a stale threshold.
-        if (sensitivityRef.current !== armed) s.setSensitivity(sensitivityRef.current)
-      })
-      .catch(() => {
-        if (acquisitionAbortRef.current === acquisitionAbort) acquisitionAbortRef.current = null
-        /* mic denied or worklet failed — feature silently unavailable this session */
-      })
-    return () => {
-      gen.current++
-      acquisitionAbortRef.current?.abort()
-      acquisitionAbortRef.current = null
-      sessionRef.current?.stop()
-      sessionRef.current = null
-    }
-  }, [active, profileKey, micDeviceId])
-
-  // Sensitivity is a live worklet threshold, not part of the acoustic model: push it through the open
-  // session instead of re-arming, or a slider drag cycles the mic once per step.
-  useEffect(() => {
-    sessionRef.current?.setSensitivity(sensitivity)
-  }, [sensitivity])
-
-  // Sample-rate drift (same mic, OS changed the device rate) is checked inside the session via the
-  // capture's real rate — a profile calibrated at another rate classifies worse; the calibration UI
-  // surfaces this as a "recalibrate" hint rather than hard-disabling the feature.
 }
