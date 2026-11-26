@@ -1,0 +1,117 @@
+/**
+ * Inlined AudioWorklet processor source for live transcription, loaded at runtime via a Blob URL.
+ *
+ * Why a string + Blob instead of a separate worklet module loaded with `new URL(...)`: that pattern is
+ * transpiled by the Vite dev server but is NOT emitted as a fetchable asset in the packaged Electron
+ * build, so `audioWorklet.addModule()` failed in production with "The user aborted a request." and the
+ * microphone never captured. A Blob URL works identically in dev and prod, and `blob:` is allowed by the
+ * renderer CSP (`script-src`/`worker-src`).
+ *
+ * This is plain JS run on the audio rendering thread (no main-thread jank of the deprecated
+ * ScriptProcessorNode). It buffers PCM and emits a window at END-OF-TURN (a short trailing silence after
+ * speech) rather than on a fixed clock, so a spoken question reaches the model ~1s after the speaker stops
+ * instead of whenever a 6s boundary happens to land — much lower turn-detection latency. A 6s hard cap
+ * still force-emits during long monologues, and near-silent windows are dropped (ASR hallucinates on them),
+ * as are steady non-speech windows — boosted loopback background (hold music, fans) that rides above the
+ * VAD floor but has none of speech's syllabic envelope modulation (see isSpeechLikeWindow in ./vad).
+ *
+ * The endpoint decision (speech-onset hysteresis + transient rejection) is the `makeVad` factory from
+ * ./vad — embedded here via `.toString()` so the unit-tested logic and the realtime logic are ONE source.
+ */
+import { makeVad, isSpeechLikeWindow } from './vad'
+import { FIRST_PARTIAL_SAMPLES } from '@shared/asr-latency'
+import { PCM_16K_RESAMPLER_SRC } from './pcm-format'
+
+export const WHISPER_WORKLET_SRC = `
+const SAMPLE_RATE = 16000
+const MAX_SAMPLES = SAMPLE_RATE * 6   // hard cap per window (long monologue → forced cut)
+const PARTIAL_SAMPLES = ${FIRST_PARTIAL_SAMPLES} // first caption before the 6s cap (docs/asr/QUALITY.md)
+const EMIT_RMS = 0.005                // whole-window energy below this → drop (silence; ASR hallucinates on it)
+const makeVad = ${makeVad.toString()}
+const isSpeechLikeWindow = ${isSpeechLikeWindow.toString()}
+const Pcm16kResampler = ${PCM_16K_RESAMPLER_SRC}
+class WhisperWorklet extends AudioWorkletProcessor {
+  constructor(options) {
+    super()
+    // Pre-allocated window; each ~128-sample quantum copies in at \`fill\`. A per-instance VAD decides when
+    // the turn has ended; we then emit one transferable copy — O(1) per quantum, zero steady-state alloc.
+    this.buf = new Float32Array(MAX_SAMPLES)
+    this.fill = 0
+    this.partialSent = false
+    this.sealed = false
+    this.vad = makeVad()
+    // The requested AudioContext rate is not guaranteed. Use the context's actual worklet rate and
+    // reject a mismatched option rather than passing malformed PCM into the fixed 16 kHz pipeline.
+    const requestedRate = options?.processorOptions?.sourceSampleRate
+    this.sourceSampleRate = requestedRate === sampleRate ? requestedRate : sampleRate
+    this.resampler = new Pcm16kResampler(this.sourceSampleRate, SAMPLE_RATE)
+    // Normally one 128-sample Web Audio quantum, with a bounded maximum window buffer so supported
+    // nonstandard offline/test blocks still convert without allocating on process().
+    this.resampled = new Float32Array(MAX_SAMPLES)
+    this.port.onmessage = (e) => {
+      if (e.data === 'flush') {
+        this.emit() // pause(): reset the partial buffer without ending the channel
+        return
+      }
+      if (e.data?.type === 'seal-and-flush' && typeof e.data.requestId === 'string') {
+        // Seal first so process() can never append audio after this exact stop boundary. MessagePort
+        // preserves sender order: any final audio emit is observed before its matching acknowledgement.
+        this.sealed = true
+        this.emit()
+        this.port.postMessage({ type: 'flush-ack', requestId: e.data.requestId })
+      }
+    }
+  }
+  keepable(n) {
+    if (n === 0) return false
+    let s = 0
+    for (let i = 0; i < n; i++) { const v = this.buf[i]; s += v * v }
+    if (Math.sqrt(s / n) < EMIT_RMS) return false
+    return isSpeechLikeWindow(this.buf, n)
+  }
+  emitPartial() {
+    if (this.partialSent || this.fill < PARTIAL_SAMPLES) return
+    if (!this.keepable(this.fill)) return
+    this.partialSent = true
+    const chunk = this.buf.slice(0, this.fill)
+    this.port.postMessage({ audio: chunk, sampleRate: SAMPLE_RATE, partial: true }, [chunk.buffer])
+  }
+  emit() {
+    const n = this.fill
+    this.fill = 0
+    this.partialSent = false
+    this.vad.reset()
+    if (!this.keepable(n)) return
+    const chunk = this.buf.slice(0, n)
+    this.port.postMessage({ audio: chunk, sampleRate: SAMPLE_RATE, partial: false }, [chunk.buffer])
+  }
+  process(inputs) {
+    if (this.sealed) return true
+    const input = inputs[0]
+    if (!input || input.length !== 1 || !input[0] || input[0].length === 0 || !this.resampler.valid) return true
+    const data = input[0]
+    const n = this.resampler.write(data, this.resampled)
+    if (n === 0) return true
+    // Energy of this quantum (~128 samples ≈ 8ms) → drives the VAD's speech/silence endpointing.
+    let fs = 0
+    for (let i = 0; i < n; i++) { const v = this.resampled[i]; fs += v * v }
+    const rms = Math.sqrt(fs / n)
+
+    let offset = 0
+    while (offset < n) {
+      const take = Math.min(MAX_SAMPLES - this.fill, n - offset)
+      // Do not create a subarray view per render quantum: copy the bounded range into the preallocated
+      // turn buffer directly so the realtime path remains allocation-free until an emitted window.
+      for (let i = 0; i < take; i++) this.buf[this.fill + i] = this.resampled[offset + i]
+      this.fill += take
+      offset += take
+      if (this.fill >= MAX_SAMPLES) this.emit() // hard cap → force-cut a long monologue
+    }
+
+    if (!this.partialSent && this.fill >= PARTIAL_SAMPLES) this.emitPartial()
+    if (this.vad.step(rms, n)) this.emit() // end of turn
+    return true
+  }
+}
+registerProcessor('whisper-worklet', WhisperWorklet)
+`
