@@ -1,9 +1,15 @@
+import { createHash } from 'node:crypto'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('./auth', () => ({ getGraphToken: vi.fn(async () => null) }))
 vi.mock('./logger', () => ({ auditLog: vi.fn(), mainLog: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() } }))
 
+import { DATA_DISCLOSURES } from '@shared/data-disclosure'
 import { TEAMS_NOTICE_LINES } from '@shared/teams-chat-notice'
+import { readModuleSource } from '../test-helpers/module-source'
 import { auditLog } from './logger'
 import {
   TEAMS_NOTICE_SCOPES,
@@ -16,7 +22,17 @@ import {
 } from './teams-meeting-notice'
 
 const NOW = Date.parse('2026-11-24T10:05:00Z')
+const DAY_MS = 24 * 60 * 60 * 1000
+const TOLD_TTL_MS = 7 * DAY_MS
+const TOLD_FILE = 'teams-notice-told.json'
 const THREAD = '19:meeting_abc123@thread.v2'
+const threadHash = (id: string): string => createHash('sha256').update(id).digest('hex')
+const temps: string[] = []
+const tempToldDir = (): string => {
+  const dir = mkdtempSync(join(tmpdir(), 'teams-notice-'))
+  temps.push(dir)
+  return dir
+}
 const CLASSIC_JOIN = `https://teams.microsoft.com/l/meetup-join/${encodeURIComponent(THREAD)}/0?context=%7b%7d`
 const SHORT_JOIN = 'https://teams.microsoft.com/meet/123456789?p=abc'
 
@@ -27,14 +43,29 @@ const event = (start: string, end: string, joinUrl?: string, extra: Record<strin
   onlineMeeting: joinUrl ? { joinUrl } : null,
   ...extra
 })
+// The notice only posts for a meeting that is happening at `now`. A TTL check that moves the clock
+// must bring a meeting with it, or the outcome is no-teams-meeting before the told store is read.
+const meetingCovering = (at: number) =>
+  event(new Date(at - 5 * 60_000).toISOString(), new Date(at + 25 * 60_000).toISOString(), CLASSIC_JOIN)
 
 const ok = (value: unknown) => ({ ok: true, status: 200, json: async () => value }) as unknown as Response
 const fail = () => ({ ok: false, status: 403, json: async () => ({}) }) as unknown as Response
 
-function deps(events: unknown[], opts: { token?: string | null; meeting?: unknown; post?: Response } = {}) {
+function deps(
+  events: unknown[],
+  opts: {
+    token?: string | null
+    meeting?: unknown
+    post?: Response
+    now?: () => number
+    toldDir?: string
+  } = {}
+) {
   const calls: Array<{ url: string; init?: RequestInit }> = []
-  const d: TeamsNoticeDeps = {
-    now: () => NOW,
+  const toldDir = opts.toldDir ?? tempToldDir()
+  const d = {
+    now: opts.now ?? (() => NOW),
+    toldDir,
     getToken: vi.fn(async () => (opts.token === undefined ? 'tok' : opts.token)),
     fetch: vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input)
@@ -45,13 +76,15 @@ function deps(events: unknown[], opts: { token?: string | null; meeting?: unknow
       return fail()
     }) as unknown as typeof fetch,
     log: vi.fn()
-  }
-  return { d, calls }
+  } as TeamsNoticeDeps
+  return { d, calls, toldDir }
 }
 
 afterEach(() => {
   resetTeamsNoticeMemory()
   vi.mocked(auditLog).mockClear()
+  for (const dir of temps) rmSync(dir, { recursive: true, force: true })
+  temps.length = 0
 })
 
 describe('Teams chat notice', () => {
@@ -233,5 +266,285 @@ describe('Teams notice audit, overlap and failure lines [SEC-05]', () => {
     d.notify = (line) => lines.push(line)
     expect(await tellTeamsMeetingChat(true, d)).toBe('failed')
     expect(lines).toEqual([TEAMS_NOTICE_LINES.failed])
+  })
+})
+
+describe('told chats survive a restart for 7 days [MF-42]', () => {
+  const NOW_EVENT = event('2026-11-24T10:00:00Z', '2026-11-24T10:30:00Z', CLASSIC_JOIN)
+  const posts = (calls: Array<{ url: string }>): number => calls.filter((c) => c.url.includes('/messages')).length
+  const toldText = (dir: string): string => readFileSync(join(dir, TOLD_FILE), 'utf8')
+
+  async function freshModule(): Promise<typeof import('./teams-meeting-notice')> {
+    vi.resetModules()
+    const next = await import('./teams-meeting-notice')
+    expect(next.resetTeamsNoticeMemory).not.toBe(resetTeamsNoticeMemory)
+    return next
+  }
+
+  it('does not post again after a restart while the same chat is inside the 7-day window', async () => {
+    const first = deps([NOW_EVENT])
+    expect(await tellTeamsMeetingChat(true, first.d)).toBe('posted')
+    expect(posts(first.calls)).toBe(1)
+    const next = await freshModule()
+    const later = NOW + 6 * DAY_MS
+    const second = deps([meetingCovering(later)], { toldDir: first.toldDir, now: () => later })
+    expect(await next.tellTeamsMeetingChat(true, second.d)).toBe('already-told')
+    expect(posts(second.calls)).toBe(0)
+  })
+
+  it('still counts the chat as told at exactly 7 days, including after a restart', async () => {
+    const first = deps([NOW_EVENT])
+    expect(await tellTeamsMeetingChat(true, first.d)).toBe('posted')
+    const later = NOW + TOLD_TTL_MS
+    const same = deps([meetingCovering(later)], { toldDir: first.toldDir, now: () => later })
+    expect(await tellTeamsMeetingChat(true, same.d)).toBe('already-told')
+    const next = await freshModule()
+    const second = deps([meetingCovering(later)], { toldDir: first.toldDir, now: () => later })
+    expect(await next.tellTeamsMeetingChat(true, second.d)).toBe('already-told')
+    expect(posts(second.calls)).toBe(0)
+  })
+
+  it('posts once more in this process after the 7-day window', async () => {
+    let now = NOW
+    const later = NOW + TOLD_TTL_MS + 1
+    const { d, calls } = deps([NOW_EVENT, meetingCovering(later)], { now: () => now })
+    expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
+    now = later
+    expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
+    expect(posts(calls)).toBe(2)
+  })
+
+  it('posts once after a restart once the 7-day window has passed', async () => {
+    const first = deps([NOW_EVENT])
+    expect(await tellTeamsMeetingChat(true, first.d)).toBe('posted')
+    const next = await freshModule()
+    const later = NOW + TOLD_TTL_MS + 1
+    const second = deps([meetingCovering(later)], { toldDir: first.toldDir, now: () => later })
+    expect(await next.tellTeamsMeetingChat(true, second.d)).toBe('posted')
+    expect(posts(second.calls)).toBe(1)
+    expect(JSON.parse(toldText(first.toldDir))).toEqual([{ id: threadHash(THREAD), at: later }])
+  })
+
+  it('writes only the sha256 of the thread id and the time, mode 0600', async () => {
+    const { d, toldDir } = deps([NOW_EVENT])
+    expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
+    const text = toldText(toldDir)
+    expect(text).not.toContain(THREAD)
+    expect(text).not.toContain('meeting_abc123')
+    expect(JSON.parse(text)).toEqual([{ id: threadHash(THREAD), at: NOW }])
+    if (process.platform !== 'win32') expect(statSync(join(toldDir, TOLD_FILE)).mode & 0o777).toBe(0o600)
+  })
+
+  it('remembers a cleared in-memory set from the file', async () => {
+    const { d, calls } = deps([NOW_EVENT])
+    expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
+    resetTeamsNoticeMemory()
+    expect(await tellTeamsMeetingChat(true, d)).toBe('already-told')
+    expect(posts(calls)).toBe(1)
+  })
+
+  it('a huge told file is ignored and replaced with the new hash', async () => {
+    const { d, toldDir } = deps([NOW_EVENT])
+    writeFileSync(join(toldDir, TOLD_FILE), 'x'.repeat(70_000))
+    expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
+    const text = toldText(toldDir)
+    expect(text.length).toBeLessThan(200)
+    expect(text).not.toContain(THREAD)
+    expect(JSON.parse(text)).toEqual([{ id: threadHash(THREAD), at: NOW }])
+  })
+
+  it('a corrupt file posts once and is rewritten without the raw thread id', async () => {
+    const { d, toldDir } = deps([NOW_EVENT])
+    writeFileSync(join(toldDir, TOLD_FILE), '{not json')
+    expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
+    const text = toldText(toldDir)
+    expect(text).not.toContain(THREAD)
+    expect(JSON.parse(text)).toEqual([{ id: threadHash(THREAD), at: NOW }])
+  })
+
+  it('drops a raw thread id stored beside a valid hash and does not post', async () => {
+    const { d, calls, toldDir } = deps([NOW_EVENT])
+    const id = threadHash(THREAD)
+    writeFileSync(join(toldDir, TOLD_FILE), JSON.stringify([{ id, at: NOW, thread: THREAD }]))
+    expect(await tellTeamsMeetingChat(true, d)).toBe('already-told')
+    expect(posts(calls)).toBe(0)
+    const text = toldText(toldDir)
+    expect(text).not.toContain(THREAD)
+    expect(JSON.parse(text)).toEqual([{ id, at: NOW }])
+  })
+
+  it('a raw thread id left in the file does not count as already told', async () => {
+    const { d, toldDir } = deps([NOW_EVENT])
+    writeFileSync(join(toldDir, TOLD_FILE), JSON.stringify([{ id: THREAD, at: NOW }, { nope: true }]))
+    expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
+    const text = toldText(toldDir)
+    expect(text).not.toContain(THREAD)
+    expect(JSON.parse(text)).toEqual([{ id: threadHash(THREAD), at: NOW }])
+  })
+
+  it('keeps at most 500 hashes and drops the oldest', async () => {
+    const { d, toldDir } = deps([NOW_EVENT])
+    const rows = Array.from({ length: 500 }, (_, i) => ({
+      id: threadHash(`seed-${i}`),
+      at: NOW - 500 + i
+    }))
+    writeFileSync(join(toldDir, TOLD_FILE), JSON.stringify(rows))
+    expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
+    const text = toldText(toldDir)
+    const parsed = JSON.parse(text) as Array<{ id: string; at: number }>
+    expect(parsed).toHaveLength(500)
+    expect(parsed.some((row) => row.id === threadHash(THREAD))).toBe(true)
+    expect(parsed.some((row) => row.id === threadHash('seed-0'))).toBe(false)
+    expect(text).not.toContain(THREAD)
+  })
+
+  it('a refused post records nothing, so the next Listen can post', async () => {
+    const first = deps([NOW_EVENT], { post: fail() })
+    expect(await tellTeamsMeetingChat(true, first.d)).toBe('failed')
+    expect(() => toldText(first.toldDir)).toThrow()
+    const again = deps([NOW_EVENT], { toldDir: first.toldDir })
+    expect(await tellTeamsMeetingChat(true, again.d)).toBe('posted')
+    expect(JSON.parse(toldText(first.toldDir))).toEqual([{ id: threadHash(THREAD), at: NOW }])
+  })
+
+  it('does nothing and writes nothing while the setting is off', async () => {
+    const { d, calls, toldDir } = deps([NOW_EVENT])
+    expect(await tellTeamsMeetingChat(false, d)).toBe('off')
+    expect(d.getToken).not.toHaveBeenCalled()
+    expect(calls).toEqual([])
+    expect(() => toldText(toldDir)).toThrow()
+  })
+
+  it('a disk write failure after a successful post still returns posted and does not post twice', async () => {
+    const { d, calls, toldDir } = deps([NOW_EVENT])
+    // Windows cannot revoke a directory write bit. Where it can, refuse the real write; elsewhere reject the writer.
+    const store = await import('./features/connectors/account-store')
+    const spy =
+      process.platform === 'win32'
+        ? vi.spyOn(store, 'writeJsonAtomic').mockRejectedValue(new Error('disk'))
+        : undefined
+    if (spy === undefined) chmodSync(toldDir, 0o555)
+    try {
+      expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
+      expect(d.log).toHaveBeenCalledWith('[teams-notice] told-store-write-failed')
+      expect(posts(calls)).toBe(1)
+      expect(() => toldText(toldDir)).toThrow()
+      expect(await tellTeamsMeetingChat(true, d)).toBe('already-told')
+      expect(posts(calls)).toBe(1)
+    } finally {
+      spy?.mockRestore()
+      if (spy === undefined) chmodSync(toldDir, 0o700)
+    }
+  })
+
+  it('drops expired hashes, ignores a future time, and still honours a live one', async () => {
+    const { d, calls, toldDir } = deps([NOW_EVENT])
+    const id = threadHash(THREAD)
+    writeFileSync(
+      join(toldDir, TOLD_FILE),
+      JSON.stringify([
+        { id: threadHash('old-chat'), at: NOW - TOLD_TTL_MS - 1 },
+        { id, at: NOW + DAY_MS },
+        { id, at: NOW - DAY_MS }
+      ])
+    )
+    expect(await tellTeamsMeetingChat(true, d)).toBe('already-told')
+    expect(posts(calls)).toBe(0)
+    expect(JSON.parse(toldText(toldDir))).toEqual([{ id, at: NOW - DAY_MS }])
+    expect(toldText(toldDir)).not.toContain(THREAD)
+  })
+
+  it('a file of future-dated hashes cannot crowd out the chat just told', async () => {
+    const { d, toldDir } = deps([NOW_EVENT])
+    const future = Array.from({ length: 500 }, (_, i) => ({
+      id: threadHash(`future-${i}`),
+      at: NOW + DAY_MS + i
+    }))
+    writeFileSync(join(toldDir, TOLD_FILE), JSON.stringify(future))
+    expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
+    expect(JSON.parse(toldText(toldDir))).toEqual([{ id: threadHash(THREAD), at: NOW }])
+    expect(toldText(toldDir)).not.toContain(THREAD)
+  })
+
+  it('a hash stored with a non-numeric time does not count as already told', async () => {
+    const { d, toldDir } = deps([NOW_EVENT])
+    writeFileSync(join(toldDir, TOLD_FILE), JSON.stringify([{ id: threadHash(THREAD), at: '2026-11-24' }]))
+    expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
+    expect(JSON.parse(toldText(toldDir))).toEqual([{ id: threadHash(THREAD), at: NOW }])
+    expect(toldText(toldDir)).not.toContain(THREAD)
+  })
+
+  it('an empty file posts once and is rewritten without the raw thread id', async () => {
+    const { d, toldDir } = deps([NOW_EVENT])
+    writeFileSync(join(toldDir, TOLD_FILE), '')
+    expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
+    expect(JSON.parse(toldText(toldDir))).toEqual([{ id: threadHash(THREAD), at: NOW }])
+    expect(toldText(toldDir)).not.toContain(THREAD)
+  })
+
+  it('a directory where the told file should be is left in place and does not post', async () => {
+    const { d, calls, toldDir } = deps([NOW_EVENT])
+    const path = join(toldDir, TOLD_FILE)
+    mkdirSync(path)
+    writeFileSync(join(path, 'keep'), 'stay')
+    expect(await tellTeamsMeetingChat(true, d)).toBe('failed')
+    expect(posts(calls)).toBe(0)
+    expect(readFileSync(join(path, 'keep'), 'utf8')).toBe('stay')
+    expect(vi.mocked(auditLog)).not.toHaveBeenCalled()
+  })
+
+  it('two Listens at once post once', async () => {
+    let release: (value: Response) => void = () => undefined
+    const pending = new Promise<Response>((resolve) => {
+      release = resolve
+    })
+    const { d, calls } = deps([NOW_EVENT])
+    d.fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input)
+      calls.push({ url, init })
+      if (url.includes('/calendarView')) return ok({ value: [NOW_EVENT] })
+      if (url.includes('/messages')) return pending
+      return fail()
+    }) as unknown as typeof fetch
+    const first = tellTeamsMeetingChat(true, d)
+    await vi.waitFor(() => expect(posts(calls)).toBe(1))
+    const second = tellTeamsMeetingChat(true, d)
+    expect(await second).toBe('already-told')
+    release(ok({ id: 'm1' }))
+    expect(await first).toBe('posted')
+    expect(posts(calls)).toBe(1)
+  })
+
+  it('two Listens that start together still post once', async () => {
+    let releaseCalendar: (value: Response) => void = () => undefined
+    const calendar = new Promise<Response>((resolve) => {
+      releaseCalendar = resolve
+    })
+    const { d, calls, toldDir } = deps([NOW_EVENT])
+    d.fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input)
+      calls.push({ url, init })
+      if (url.includes('/calendarView')) return calendar
+      if (url.includes('/messages')) return ok({ id: 'm1' })
+      return fail()
+    }) as unknown as typeof fetch
+    const first = tellTeamsMeetingChat(true, d)
+    const second = tellTeamsMeetingChat(true, d)
+    await vi.waitFor(() => expect(calls.filter((c) => c.url.includes('/calendarView'))).toHaveLength(2))
+    releaseCalendar(ok({ value: [NOW_EVENT] }))
+    expect((await Promise.all([first, second])).sort()).toEqual(['already-told', 'posted'])
+    expect(posts(calls)).toBe(1)
+    expect(JSON.parse(toldText(toldDir))).toEqual([{ id: threadHash(THREAD), at: NOW }])
+  })
+
+  it('names the store in the disclosure with a 7-day retention and the erase route', () => {
+    const row = DATA_DISCLOSURES.find((item) => item.userDataEntries.includes(TOLD_FILE))
+    expect(row?.retention).toMatch(/7 days/)
+    expect(row?.howToDelete).toContain('Erase in Settings › Meetings › Your data')
+    const { text } = readModuleSource(__dirname, './teams-meeting-notice')
+    expect(text).toContain(TOLD_FILE)
+    expect(text).toContain("getPath('userData')")
+    expect(text).toContain("createHash('sha256')")
+    expect(text).toContain('7 * 24 * 60 * 60 * 1000')
   })
 })
