@@ -1,3 +1,4 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Check, Plus, X } from 'lucide-react'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import { CUE_TTL_MS, type CoachCue } from '@shared/live-coach/types'
@@ -5,30 +6,80 @@ import { CUE_TTL_MS, type CoachCue } from '@shared/live-coach/types'
 const BUTTON =
   'no-drag cl-focus inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[13px] font-medium'
 
-/** The 20 s hairline runs down once per card. Static (full) under reduced motion or without the Web Animations API. */
-function runHairline(el: HTMLDivElement | null): void {
-  if (!el || typeof el.animate !== 'function') return
-  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
-  el.animate([{ transform: 'scaleX(1)' }, { transform: 'scaleX(0)' }], {
-    duration: CUE_TTL_MS,
-    easing: 'linear',
-    fill: 'forwards'
-  })
+interface HairlineAnimation {
+  pause(): void
+  play(): void
+  cancel(): void
 }
 
-/** A chip, the line to say in quotes, a short why and two obvious buttons. Enter on the card is Used it, Escape is Skip. */
-export function CueCard({
-  cue,
-  onDone,
-  onNotUseful,
-  onAction
-}: {
+interface CueCardProps {
   cue: CoachCue
+  /** While true the 20 s hairline holds, and resumes from the same point. */
+  paused?: boolean
   onDone(): void
   onNotUseful(): void
-  /** A suggested action's confirm button. Only a click sends it; Enter never does. Without it the cue has no button for it. */
+  /** Confirm for a suggested action. Only a click sends it. Enter never does. Absent means no button. */
   onAction?(): void
-}): JSX.Element {
+}
+
+const reducedMotion = (): boolean =>
+  typeof window !== 'undefined' &&
+  typeof window.matchMedia === 'function' &&
+  window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+/** A direct call, with no renderer, has no dispatcher. That path returns the static card. */
+const missingDispatcher = (err: unknown): boolean =>
+  err instanceof TypeError && /use(Ref|State|Effect|Callback)|dispatcher/i.test(err.message)
+
+function liveCueCard({ cue, paused = false, onDone, onNotUseful, onAction }: CueCardProps): JSX.Element {
+  const hairRef = useRef<HTMLDivElement | null>(null)
+  const animRef = useRef<HairlineAnimation | null>(null)
+  const [epoch, setEpoch] = useState(0)
+  const bindHairline = useCallback((node: HTMLDivElement | null) => {
+    if (node === hairRef.current) return
+    hairRef.current = node
+    setEpoch((n) => n + 1)
+  }, [])
+
+  useEffect(() => {
+    const el = hairRef.current
+    if (!el || typeof el.animate !== 'function' || reducedMotion()) return
+    const anim = el.animate([{ transform: 'scaleX(1)' }, { transform: 'scaleX(0)' }], {
+      duration: CUE_TTL_MS,
+      easing: 'linear',
+      fill: 'forwards'
+    })
+    animRef.current = anim
+    return () => {
+      anim.cancel()
+      if (animRef.current === anim) animRef.current = null
+    }
+  }, [cue.id, epoch])
+
+  useEffect(() => {
+    const anim = animRef.current
+    if (!anim) return
+    if (paused) anim.pause()
+    else anim.play()
+  }, [paused, cue.id, epoch])
+
+  return card({ cue, onDone, onNotUseful, onAction }, bindHairline)
+}
+
+/** A chip, the line to say, a short why, and two buttons. Enter on the card is Used it. Escape is Skip. */
+export function CueCard(props: CueCardProps): JSX.Element {
+  try {
+    return liveCueCard(props)
+  } catch (err) {
+    if (!missingDispatcher(err)) throw err
+    return card(props, null)
+  }
+}
+
+function card(
+  { cue, onDone, onNotUseful, onAction }: CueCardProps,
+  hairline: ((node: HTMLDivElement | null) => void) | null
+): JSX.Element {
   const action = cue.action
   return (
     <div
@@ -48,9 +99,21 @@ export function CueCard({
       }}
       className="no-drag cl-focus fade-up glass-strong relative flex flex-col gap-3 overflow-hidden rounded-[14px] px-4 py-3.5"
     >
-      <span className="w-fit rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-medium tracking-wide text-[color:var(--color-ink-2)]">
-        {cue.chip}
-      </span>
+      <div className="flex min-w-0 items-center gap-2">
+        <span
+          className={
+            'w-fit shrink-0 rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-medium ' +
+            'tracking-wide text-[color:var(--color-ink-2)]'
+          }
+        >
+          {cue.chip}
+        </span>
+        {cue.citation ? (
+          <span data-cue-citation className="max-w-[180px] truncate text-[11px] text-[color:var(--color-ink-2)]">
+            {cue.citation}
+          </span>
+        ) : null}
+      </div>
       <p className="font-serif text-[16px] italic leading-snug text-[color:var(--color-ink)]">{`“${cue.say}”`}</p>
       <p className="text-[12px] leading-snug text-[color:var(--color-ink-2)]">{cue.why}</p>
       {action && (
@@ -92,7 +155,7 @@ export function CueCard({
         </button>
       </div>
       <div
-        ref={runHairline}
+        ref={hairline ?? undefined}
         aria-hidden="true"
         className="absolute inset-x-0 bottom-0 h-[2px] origin-left bg-[var(--cl-primary)]"
       />

@@ -36,7 +36,7 @@ export function coachEdgeView(input: {
 export const coachEdgeOff = (): typeof COACH_EDGE_OFF => COACH_EDGE_OFF
 
 export interface CoachEdgeHandlers {
-  coach: Pick<LiveCoachApi, 'done' | 'notUseful' | 'togglePause' | 'answerConsent' | 'confirmAction'>
+  coach: Pick<LiveCoachApi, 'done' | 'notUseful' | 'togglePause' | 'answerConsent' | 'confirmAction' | 'setHold'>
   brief: Pick<CoachBriefApi, 'open' | 'close' | 'refresh'>
   hideIt(): void
 }
@@ -55,7 +55,9 @@ export function applyCoachEdgeAction(action: unknown, h: CoachEdgeHandlers): voi
     'brief-refresh': () => h.brief.refresh(),
     // The person's click on a suggested action. The push it starts asks again in main before anything is written.
     'cue-action': () => h.coach.confirmAction?.(),
-    'hide-it': () => h.hideIt()
+    'hide-it': () => h.hideIt(),
+    'hover-pause': () => h.coach.setHold?.(true),
+    'hover-resume': () => h.coach.setHold?.(false)
   }
   run[action]()
 }

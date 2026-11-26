@@ -37,7 +37,25 @@ export function LiveCoachPanel({
   const copy = LIVE_COACH_COPY
   return (
     <div data-live-coach-panel className="no-drag flex flex-col gap-3 rounded-[14px] px-4 py-3.5">
-      {cue && <CueCard key={cue.id} cue={cue} onDone={onDone} onNotUseful={onNotUseful} {...(onAction ? { onAction } : {})} />}
+      {cue && (
+        <div className="flex items-start gap-2">
+          <div className="min-w-0 flex-1">
+            <CueCard
+              key={cue.id}
+              cue={cue}
+              paused={state.arbiter.pausedAtMs != null}
+              onDone={onDone}
+              onNotUseful={onNotUseful}
+              {...(onAction ? { onAction } : {})}
+            />
+          </div>
+          {state.arbiter.queue.length > 0 && (
+            <span data-coach-queue-count className="shrink-0 text-[11px] font-medium text-[color:var(--color-ink-2)]">
+              +{state.arbiter.queue.length}
+            </span>
+          )}
+        </div>
+      )}
       {listening && <p className="text-[12px] text-[color:var(--color-ink-2)]">{copy.idle}</p>}
       {!cue && !question && followUps === 0 && !listening && (
         <p className="text-[12px] text-[color:var(--color-ink-2)]">{copy.waiting}</p>

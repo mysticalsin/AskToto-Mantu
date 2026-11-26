@@ -3,8 +3,10 @@ import type { BriefService } from '../features/live-coach/brief-service'
 import { createCoachSources } from '../features/live-coach/coach-sources'
 import type { CustomMcpService } from '../features/custom-mcp/custom-mcp-service'
 import type { CustomMcpRegistry } from '../features/custom-mcp/registry'
+import { buildBrainContextWithSources } from '../brain/context'
+import { brainLookupFrom, gatherCoachGrounding } from '../features/live-coach/coach-brain-context'
 import { coachModelReady, createCoachAnalyzeFn, type CoachCallDeps } from '../features/live-coach/coach-call'
-import { registerCoachEdgeIpc } from '../ipc/coach-edge-ipc'
+import { registerCoachEdgeIpc, revokeCoachSurface } from '../ipc/coach-edge-ipc'
 import { displayTarget } from '../display-target-runtime'
 import { createCoachConsent, type CoachConsent } from '../features/live-coach/consent-store'
 import type { QaHarness } from '../features/live-coach/qa-harness'
@@ -23,7 +25,7 @@ import { adminIntelContact } from '../features/company-intel/contact'
 import { createCompanyIntel, type CompanyIntel } from '../features/company-intel/service'
 import { adminManagedContent } from '../store'
 import { createIntelSummarise } from '../features/company-intel/summarise'
-import { authStatus } from '../auth'
+import { authSessionGeneration, authStatus } from '../auth'
 import type { AuthorizeSender } from '../ipc/sender-auth'
 import { decryptSecret, encryptSecret } from '../secrets'
 import type { OwnerSessionAuthority } from './owner-session-authority'
@@ -98,7 +100,10 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
     })
   // What was fetched for a meeting does not outlive it: the owner signing out or changing, or that call ending.
   host.ownerSession.onRevoked?.((_ref, reason) => {
-    if (reason === 'sign-out' || reason === 'auth-changed') intel.reset()
+    if (reason === 'sign-out' || reason === 'auth-changed') {
+      intel.reset()
+      revokeCoachSurface()
+    }
   })
   onRecordingEnded((meeting) => intel.end(meeting))
   // The production brief is built once; its timer then runs until the app quits.
@@ -132,7 +137,31 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
     ipcMain,
     authorizeSender,
     requireAuth,
-    analyze: (request, signal) => createCoachAnalyzeFn(deps.providerDeps())(request, signal),
+    analyze: (request, signal) => {
+      const callDeps = deps.providerDeps()
+      return createCoachAnalyzeFn(callDeps, {
+        gather: (input) =>
+          gatherCoachGrounding(input, {
+            now: () => Date.now(),
+            redact: (text) => callDeps.redactSecrets(text),
+            intelHeld: () => {
+              const held = intel.held()
+              if (!held) return null
+              return {
+                company: held.company,
+                bullets: held.bullets.map((b) => ({ text: b.text, sourceName: b.sourceName, date: b.date }))
+              }
+            },
+            brainSearch: async (query) => {
+              try {
+                return brainLookupFrom(await buildBrainContextWithSources(callDeps.getSettings(), query))
+              } catch {
+                return { ok: false, reason: 'failed' }
+              }
+            }
+          })
+      })(request, signal)
+    },
     modelReady: () => coachModelReady(deps.providerDeps()),
     coachingAllowed: deps.coachingAllowed,
     coachingOff: deps.coachingOff,
@@ -159,7 +188,12 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
   })
   registerCompanyIntelIpc({ ipcMain, authorizeSender, requireAuth, coachingAllowed: deps.coachingAllowed, consent, intel })
   // The right-edge coach window: it exists only while the coach is switched on, and is fed by the overlay.
-  registerCoachEdgeIpc({ ipcMain, authorizeSender, display: displayTarget })
+  registerCoachEdgeIpc({
+    ipcMain,
+    authorizeSender,
+    display: displayTarget,
+    sessionGeneration: authSessionGeneration
+  })
   // The timer has to run before anyone asks, so the production brief is built now.
   if (!deps.brief) {
     try {

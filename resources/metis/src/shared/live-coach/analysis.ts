@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { TranscriptLine } from '../transcript-line'
 import { speechLines } from './pace'
-import { CHECKLIST_ITEMS, type CaptureItem, MIN_GAP_FLOOR_MS } from './types'
+import { CHECKLIST_ITEMS, COACH_INTENSITIES, type CaptureItem, MIN_GAP_FLOOR_MS } from './types'
 
 export const LIVE_COACH_IPC = {
   analyze: 'live-coach:analyze',
@@ -40,11 +40,31 @@ export const CoachAnalyzeRequestSchema = z
     lines: z.array(SentLineSchema).max(COACH_WINDOW_MAX_LINES),
     open: z.array(ItemSchema).max(CHECKLIST_ITEMS.length),
     /** The pre-call notes as plain lines. Main treats them as quoted data, never as instructions. */
-    brief: z.string().max(COACH_DIGEST_MAX_CHARS).optional()
+    brief: z.string().max(COACH_DIGEST_MAX_CHARS).optional(),
+    /** How picky the local insight check is. Omitted means standard. */
+    intensity: z.enum(COACH_INTENSITIES).optional()
   })
   .strict()
 export type CoachAnalyzeRequest = z.infer<typeof CoachAnalyzeRequestSchema>
 export type CoachSentLine = z.infer<typeof SentLineSchema>
+
+const InsightSchema = z.object({
+  kind: z.enum(['objection', 'answer', 'risk', 'next-move', 'recap']),
+  say: z.string().max(120),
+  why: z.string().max(120),
+  evidenceQuote: z.string().max(240),
+  sourceRef: z.string().regex(/^[BI][1-4]$/).optional(),
+  confidence: z.number().min(0).max(1)
+})
+
+const SourceFactSchema = z
+  .object({
+    ref: z.string().regex(/^[BI][1-4]$/),
+    source: z.string().max(80),
+    date: z.string().max(40).nullable(),
+    text: z.string().max(800)
+  })
+  .strict()
 
 export const CoachModelOutputSchema = z.object({
   checklist: z.array(z.object({ item: ItemSchema, quote: z.string().max(240) })).max(CHECKLIST_ITEMS.length),
@@ -57,14 +77,22 @@ export const CoachModelOutputSchema = z.object({
         by: SideSchema.nullable().default(null)
       })
     )
-    .max(8)
+    .max(8),
+  insights: z.array(InsightSchema).max(2).optional()
 })
 export type CoachModelOutput = z.infer<typeof CoachModelOutputSchema>
 
-export type CoachAnalyzeResult = { kind: 'ok'; output: CoachModelOutput } | { kind: 'unavailable' } | { kind: 'failed' }
+export type CoachAnalyzeResult =
+  | { kind: 'ok'; output: CoachModelOutput; sources?: z.infer<typeof SourceFactSchema>[] }
+  | { kind: 'unavailable' }
+  | { kind: 'failed' }
 
 export const CoachAnalyzeResultSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('ok'), output: CoachModelOutputSchema }),
+  z.object({
+    kind: z.literal('ok'),
+    output: CoachModelOutputSchema,
+    sources: z.array(SourceFactSchema).max(8).optional()
+  }),
   z.object({ kind: z.literal('unavailable') }),
   z.object({ kind: z.literal('failed') })
 ])
