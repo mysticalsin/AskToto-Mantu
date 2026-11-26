@@ -48,6 +48,12 @@ import {
   type RevealReason
 } from './lifecycle/reveal'
 import { captureActiveForDownloads as captureActiveForDownloadsState, captureActiveForWindowRestart as captureActiveForWindowRestartState } from './lifecycle/window-restart'
+import {
+  acceptLiveSpeakerTransition as acceptMeetingPhaseTransition,
+  bindMeetingPhaseRuntime,
+  type MeetingPhaseTransitionDeps
+} from './lifecycle/meeting-phase-wiring'
+import { registerMeetingPhaseIpc } from './ipc/meeting-phase-ipc'
 import { InputSessionLifecycleController } from './lifecycle/input-session-lifecycle-controller'
 import { loadDotEnv } from './dotenv'
 import { operatorVisionModel } from '@shared/operator-vision'
@@ -326,16 +332,7 @@ type ImportSpeakerOwner = {
 }
 
 const LIVE_SPEAKER_RECEIPT_TTL_MS = 30 * 60_000
-let activeLiveSpeakerStartedAt: number | null = null
-let legacyListeningActive = false
 let speechPackCaptureRevision = 0
-function setLegacyListeningActive(on: boolean): void {
-  if (legacyListeningActive === on) return
-  legacyListeningActive = on
-  speechPackCaptureRevision += 1
-  speechPackDesktop?.refresh()
-  rebuildTrayMenu()
-}
 let liveSpeakerStartedAtHighWater = 0
 const liveSpeakerReceipts = new Map<number, LiveSpeakerReceipt>()
 const importSpeakerOwners = new Map<string, ImportSpeakerOwner>()
@@ -404,77 +401,50 @@ function recordLiveSpeakerSave(startedAt: number, file: string): boolean {
   return true
 }
 
-/** Synchronous meeting identity plus separate main-owned meeting microphone admission. */
+function admitLiveSpeakerSession(startedAt: number): void {
+  if (!speakerIdProcessingEnabled()) return
+  const key = `live:${startedAt}`
+  try {
+    if (getSpeakerId().createSession(key)) liveSpeakerReceipts.set(startedAt, { key })
+  } catch (error) {
+    warnSpeakerFailure('live session admission failed', error)
+  }
+}
+
+function meetingPhaseTransitionDeps(): MeetingPhaseTransitionDeps {
+  return {
+    isClosing: () => inputSessionAuthority.isClosing,
+    powerHooksReady: () => inputPowerLifecycleHooksReady,
+    hasMeetingReservation: () => inputSessionAuthority.hasMeetingReservation,
+    meetingStartedAt: () => inputSessionAuthority.meetingStartedAt,
+    reserveMeeting: (startedAt) => inputSessionAuthority.reserveMeeting(startedAt),
+    releaseMeeting: (startedAt, options) => inputSessionAuthority.releaseMeeting(startedAt, options),
+    hardStopMeetingCapture: (reason) => hardStopMeetingCapture(reason),
+    bumpContextRevision: () => { inputSessionContextRevision += 1 },
+    setCaptureOwnerWebContentsId: (id) => { meetingCaptureOwnerWebContentsId = id },
+    currentWebContentsId: () => win?.webContents.id ?? null,
+    revokeMeetingStartGrants: () => meetingStartActivationAuthority.revokeAll(),
+    revokeMeetingMicGrants: (startedAt, reason) => revokeMeetingMicCaptureGrants(startedAt, reason),
+    closeLiveSpeakerReceipt,
+    cleanupExpiredLiveSpeakerReceipts,
+    admitLiveSpeaker: admitLiveSpeakerSession,
+    highWater: () => liveSpeakerStartedAtHighWater,
+    setHighWater: (startedAt) => { liveSpeakerStartedAtHighWater = startedAt }
+  }
+}
+
+/** Synchronous meeting identity. Release is confirmed before grants are revoked (A2-5). */
 function acceptLiveSpeakerTransition(
   change: ListeningStatePayload,
   authorizeStart: () => boolean = () => true
 ): boolean {
-  cleanupExpiredLiveSpeakerReceipts()
-  // Quit has closed admission to new capture sessions, but an exact current meeting may still stop/flush.
-  if (change.on && (inputSessionAuthority.isClosing || !inputPowerLifecycleHooksReady)) return false
-  const startedAt = change.startedAt
-
-  if (startedAt === undefined) {
-    if (activeLiveSpeakerStartedAt !== null) return false
-    if (change.on === legacyListeningActive) return false
-    if (change.on) {
-      if (!authorizeStart()) return false
-      if (inputSessionAuthority.hasMeetingReservation) hardStopMeetingCapture('owner-replaced')
-      if (!inputSessionAuthority.reserveMeeting(null)) return false
-      inputSessionContextRevision += 1
-      meetingCaptureOwnerWebContentsId = win?.webContents.id ?? null
-    } else {
-      meetingStartActivationAuthority.revokeAll()
-      revokeMeetingMicCaptureGrants(null, 'user-stop')
-      if (!inputSessionAuthority.releaseMeeting(null)) return false
-      inputSessionContextRevision += 1
-      meetingCaptureOwnerWebContentsId = null
-    }
-    setLegacyListeningActive(change.on)
-    return true
-  }
-
-  if (change.on) {
-    if (startedAt <= liveSpeakerStartedAtHighWater) return false
-    if (!authorizeStart()) return false
-    if (inputSessionAuthority.hasMeetingReservation) hardStopMeetingCapture('owner-replaced')
-    if (!inputSessionAuthority.reserveMeeting(startedAt)) return false
-    inputSessionContextRevision += 1
-    meetingCaptureOwnerWebContentsId = win?.webContents.id ?? null
-    const previous = activeLiveSpeakerStartedAt
-    if (previous !== null) closeLiveSpeakerReceipt(previous)
-    activeLiveSpeakerStartedAt = startedAt
-    setLegacyListeningActive(false)
-    liveSpeakerStartedAtHighWater = startedAt
-
-    if (!speakerIdProcessingEnabled()) return true
-    const key = `live:${startedAt}`
-    try {
-      if (getSpeakerId().createSession(key)) liveSpeakerReceipts.set(startedAt, { key })
-    } catch (error) {
-      warnSpeakerFailure('live session admission failed', error)
-    }
-    return true
-  }
-
-  if (activeLiveSpeakerStartedAt !== startedAt) return false
-  meetingStartActivationAuthority.revokeAll()
-  // Capture and close the prior exact owner synchronously before clearing authority. The async native
-  // release that follows in listening-state-ipc therefore cannot resolve against a replacement.
-  revokeMeetingMicCaptureGrants(startedAt, 'user-stop')
-  closeLiveSpeakerReceipt(startedAt)
-  if (!inputSessionAuthority.releaseMeeting(startedAt)) return false
-  inputSessionContextRevision += 1
-  activeLiveSpeakerStartedAt = null
-  meetingCaptureOwnerWebContentsId = null
-  setLegacyListeningActive(false)
-  return true
+  return acceptMeetingPhaseTransition(meetingPhaseTransitionDeps(), change, authorizeStart)
 }
 
 /** Validate and capture the exact currently-admitted live key before a feed handler's first ASR await. */
 function captureLiveSpeakerKey(rawStartedAt: unknown): string | null {
   const parsed = LiveMeetingStartedAtSchema.safeParse(rawStartedAt)
-  if (!parsed.success || activeLiveSpeakerStartedAt !== parsed.data) return null
+  if (!parsed.success || inputSessionAuthority.meetingStartedAt !== parsed.data) return null
   const receipt = liveSpeakerReceipts.get(parsed.data)
   if (!receipt || !speakerIdProcessingEnabled()) return null
   return receipt.key
@@ -482,10 +452,8 @@ function captureLiveSpeakerKey(rawStartedAt: unknown): string | null {
 
 /** Crash cleanup is discard-only: never snapshot, flush operator audio, or create an enrollment token. */
 function discardActiveLiveSpeakerSession(): void {
-  const startedAt = activeLiveSpeakerStartedAt
-  activeLiveSpeakerStartedAt = null
-  inputSessionAuthority.releaseMeeting(startedAt)
-  setLegacyListeningActive(false)
+  const startedAt = inputSessionAuthority.meetingStartedAt
+  inputSessionAuthority.releaseMeeting(startedAt, { hardStop: true, reason: 'owner-replaced' })
   if (startedAt === null) return
   const receipt = liveSpeakerReceipts.get(startedAt)
   if (!receipt) return
@@ -811,7 +779,7 @@ import {
   peekParakeetHostFault,
   killParakeetHostForQuit
 } from './parakeet'
-import { createListeningStateHandler, noteListening } from './listening-state-ipc'
+import { noteListening } from './listening-state-ipc'
 import { appleSpeechLocale, appleSpeechTranscribe, sweepAppleSpeechTemp } from './apple-speech'
 import {
   startCloudSttLive,
@@ -1176,7 +1144,6 @@ function privateViewOn(): boolean {
 
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
-let audioArmed = false // loopback capture only granted during an explicit user-initiated Listen
 let audioSelfTest = false // the arm is a setup self-test (a tone, nothing recorded), not a meeting
 const speechCaptureGrants = new SpeechCaptureGrantRegistry()
 let speechNavigationEpoch = 1
@@ -1277,48 +1244,45 @@ function invalidateCloudSttOwner(owner?: CloudSttWindowOwner<BrowserWindow, Elec
   setCloudSttIpcOwner(null)
   void stopCloudSttLive()
 }
-// Fresh-question boundary state (written by IPC.listeningState / IPC.askResetContext / IPC.askStart, all
-// registered below). Module-level rather than closed over the IPC registration so the render-process-gone
-// recovery can re-sync it: main can never observe the listeningState(false) a dead renderer owed it, and a
-// stuck `listeningActive` disables the boundary for the rest of the app session (MQA-038).
-let listeningActive = false
 let speechPackDesktop: ReturnType<typeof startSpeechPackDesktopFromMain> | null = null
 let speechDesktop: ReturnType<typeof startSpeechDesktopBootstrap> | null = null
 
+function isMeetingListening(): boolean {
+  return inputSessionAuthority.hasMeetingReservation
+}
+
 function setListeningActive(on: boolean): void {
-  if (on && win && !win.isDestroyed() && activeLiveSpeakerStartedAt !== null) {
-    const prior = speechCaptureGrants.getAcceptedListenContext()
-    if (
-      prior &&
-      (prior.webContents !== win.webContents ||
-        prior.frame !== win.webContents.mainFrame ||
-        prior.navigationEpoch !== speechNavigationEpoch ||
-        prior.listenStartedAt !== activeLiveSpeakerStartedAt)
-    )
-      speechDesktop?.runtime.invalidateCurrent()
-    speechCaptureGrants.reconcileListenContext({
-      webContents: win.webContents,
-      frame: win.webContents.mainFrame,
-      navigationEpoch: speechNavigationEpoch,
-      listenStartedAt: activeLiveSpeakerStartedAt
-    })
-  } else if (!on) {
-    const context = speechCaptureGrants.getAcceptedListenContext()
-    if (context) speechCaptureGrants.normalStop(context)
-    speechDesktop?.runtime.closeInput()
-  }
+  const listeningActive = isMeetingListening()
   if (listeningActive === on) return
-  listeningActive = noteListening(on)
   if (!on) screenObservation.revoke('session-ended') // a stopped session cannot publish a late screen answer
   speechPackCaptureRevision += 1
   speechPackDesktop?.refresh()
   rebuildTrayMenu()
 }
 
+function bindMeetingPhaseSideEffects(): void {
+  bindMeetingPhaseRuntime({
+    grants: speechCaptureGrants,
+    markCapturing: (startedAt) => inputSessionAuthority.markMeetingCapturing(startedAt),
+    bindObserver: (observer) => inputSessionAuthority.bindMeetingPhaseObserver(observer),
+    getWindow: () => win,
+    getSpeechDesktop: () => speechDesktop,
+    navigationEpoch: () => speechNavigationEpoch,
+    noteRecordingOff: () => noteListening(false),
+    revokeScreen: () => screenObservation.revoke('session-ended'),
+    bumpSpeechPack: () => { speechPackCaptureRevision += 1 },
+    refreshSpeechPack: () => speechPackDesktop?.refresh(),
+    setTrayRecording,
+    setRecordingPowerSaveBlock,
+    rebuildTrayMenu,
+    phaseChannel: IPC.meetingPhaseChanged
+  })
+}
+
 function setAudioArmed(on: boolean): void {
+  const audioArmed = speechCaptureGrants.isArmed()
   speechCaptureGrants.setArmed(on)
   if (audioArmed === on) return
-  audioArmed = on
   // A setup self-test is not a meeting: it must not pause a download or change the capture identity.
   if (!audioSelfTest) { speechPackCaptureRevision += 1; speechPackDesktop?.refresh() }
   rebuildTrayMenu()
@@ -1330,13 +1294,17 @@ function presenterState(): PresenterState {
   return { kind: 'REVEALED' }
 }
 const captureActiveForDownloads = (): boolean => // real capture pauses optional downloads; a setup self-test does not
-  captureActiveForDownloadsState({ listeningActive, audioArmed, audioSelfTest, legacyListeningActive, cloudSttActive: cloudSttIpcOwner !== null })
+  captureActiveForDownloadsState({
+    meetingPhase: inputSessionAuthority.meetingPhase,
+    loopbackArmed: speechCaptureGrants.isArmed(),
+    audioSelfTest,
+    cloudSttActive: cloudSttIpcOwner !== null
+  })
 
 function captureActiveForWindowRestart(): boolean {
   return captureActiveForWindowRestartState({
-    listeningActive,
-    audioArmed,
-    legacyListeningActive,
+    meetingPhase: inputSessionAuthority.meetingPhase,
+    loopbackArmed: speechCaptureGrants.isArmed(),
     cloudSttActive: cloudSttIpcOwner !== null
   })
 }
@@ -1501,7 +1469,7 @@ commandSpeechCapture = new CommandSpeechCapture({
 })
 const spokenRepliesWiring = createSpokenRepliesWiring({
   getSettings,
-  meetingLive: () => inputSessionAuthority.hasMeetingReservation || listeningActive,
+  meetingLive: () => isMeetingListening(),
   window: () => win,
   onReplyLifecycle: conversation.onReplyLifecycle
 })
@@ -1514,7 +1482,7 @@ conversation.init({
   qaIdentity: QA_IDENTITY_BUILD,
   requireAuth,
   isClosing: () => inputSessionAuthority.isClosing,
-  meetingReserved: () => inputSessionAuthority.hasMeetingReservation || listeningActive,
+  meetingReserved: () => isMeetingListening(),
   onboardingActive: onboardingExclusiveLive,
   window: () => win,
   availability: commandMicAvailability,
@@ -1534,7 +1502,7 @@ voiceActions = createVoiceActionsRuntime({
   onboardingActive: onboardingExclusiveLive,
   availability: commandMicAvailability,
   parakeet: { refreshPresence, ensure: ensureParakeetModel, release: parakeetRelease },
-  speechBusy: () => listeningActive || importJobs?.hasMemoryHeavyWork() === true,
+  speechBusy: () => isMeetingListening() || importJobs?.hasMemoryHeavyWork() === true,
   revealOwner: createOwnerReveal({ ensureWindow, reveal }),
   turns: createMainVoiceTurns({
     commandControl,
@@ -1580,14 +1548,8 @@ const inputSessionLifecycleController = new InputSessionLifecycleController({
   setMeetingCaptureOwnerWebContentsId: (id) => {
     meetingCaptureOwnerWebContentsId = id
   },
-  getActiveLiveSpeakerStartedAt: () => activeLiveSpeakerStartedAt,
-  setActiveLiveSpeakerStartedAt: (startedAt) => {
-    activeLiveSpeakerStartedAt = startedAt
-  },
   discardActiveLiveSpeakerSession,
   closeLiveSpeakerReceipt,
-  setLegacyListeningActive,
-  setListeningActive,
   setTrayRecording,
   setRecordingPowerSaveBlock,
   parakeetRelease,
@@ -1948,6 +1910,7 @@ async function startImportDecoder(job: ImportJob): Promise<void> {
       await closeImportDecoder(decoderJobId)
     }
   }
+  const listeningActive = isMeetingListening()
   if (listeningActive) throw new Error('Another audio decoder is already active.')
   if (decoderWin && !decoderWin.isDestroyed()) throw new Error('Another audio decoder is already active.')
 
@@ -2307,7 +2270,7 @@ function initializeImportJobs(): void {
       // A live meeting may share the Parakeet helper after the import queue empties. Do not tear it
       // down out from under that owner; if listening begins during release, the generation gate makes
       // the first live request wait for the exact old child exit before starting a replacement.
-      if (!listeningActive) {
+      if (!isMeetingListening()) {
         void parakeetRelease().catch((e) => mainLog.error('[parakeet] import-idle release failed:', e))
         void releaseSpeakerEmbedding('import').catch((e) =>
           mainLog.error('[speaker-embedding] import-idle release failed:', e)
@@ -3038,6 +3001,8 @@ function armCompletedOnboardingExitFallback(overlay: BrowserWindow): void {
   const timer = setTimeout(() => {
     if (completedOnboardingExitFallback !== fallback) return
     completedOnboardingExitFallback = null
+    const listeningActive = isMeetingListening()
+    const audioArmed = speechCaptureGrants.isArmed()
     if (
       !shouldRecoverCompletedOnboardingExit({
         sameOverlay: win === overlay,
@@ -3378,10 +3343,7 @@ function createWindow(targetDisplay?: Electron.Display): void {
     // A dead/reloading renderer cannot receive final STT messages or issue Stop. Force-close the live
     // socket before reload so provider callbacks cannot bleed into the new renderer session.
     invalidateCloudSttOwner(selfOwner)
-    // MQA-038: recovery reloads the SAME window, so createWindow()'s crash guard never runs and renderer-OWNED module
-    // state survives. The remounted renderer never sends the listeningState(false) it owed us, so `listeningActive`
-    // stays true (suspending the fresh-question boundary: later asks keep the dead meeting's Dust conversation) and
-    // the tray dot and power-save block stay on "meeting in progress". Reset the whole set here, as at meeting start.
+    // MQA-038: the reloaded window never sends listeningState(false). Reset Dust, the tray, and power save here.
     resetDustConversation()
     discardActiveLiveSpeakerSession()
     setListeningActive(false)
@@ -4469,6 +4431,7 @@ function showForExclusiveOnboarding(w: BrowserWindow): void {
 function sendHotkey(action: HotkeyAction): void {
   const w = ensureWindow()
   if (!w) return
+  const listeningActive = isMeetingListening()
   if (action === 'settings') applySettingsSurface()
   if (action === 'settings') {
     if (!w.isVisible()) w.showInactive()
@@ -4489,7 +4452,7 @@ function sendHotkey(action: HotkeyAction): void {
       if (timeout) clearTimeout(timeout)
       w.removeListener('show', routeAfterShow)
       w.removeListener('restore', routeAfterShow)
-      if (listeningActive) return
+      if (isMeetingListening()) return
       const frame = currentMainActivationFrame()
       if (!frame || !meetingStartActivationAuthority.mint(frame, MEETING_START_ACTION)) return
       w.webContents.send(IPC.hotkey, action)
@@ -5342,6 +5305,7 @@ function startMeetingNotifier(): void {
 /** Builds the tray context menu template, reading shortcuts fresh from settings each call so the
  *  accelerator labels never go stale — see rebuildTrayMenu(). */
 function buildTrayMenu(): Menu {
+  const listeningActive = isMeetingListening()
   const user = getSettings().shortcuts ?? {}
   const label = (base: string, action: HotkeyAction): string => {
     const k = formatTrayAccelerator(resolveShortcut(action, user), process.platform)
@@ -5609,13 +5573,14 @@ let ipcRegistered = false
 function registerIpc(): void {
   if (ipcRegistered) return
   ipcRegistered = true
+  bindMeetingPhaseSideEffects()
   const owners = createOwnerSessionWiring({
     ipcMain,
     assertMainWindow,
     currentInputSessionContext,
     privateView: privateViewOn,
     translationProviderDeps: transcriptProviderDeps,
-    listening: () => listeningActive
+    listening: () => isMeetingListening()
   })
   contextGrants = composeContextGrants({
     ipcMain,
@@ -5624,13 +5589,13 @@ function registerIpc(): void {
     screenObservation,
     readText: screenOcr.read,
     foreground: () => screenPreprocess.foreground(),
-    sessionId: () => String(activeLiveSpeakerStartedAt ?? 'idle')
+    sessionId: () => String(inputSessionAuthority.meetingStartedAt ?? 'idle')
   })
   speechDesktop = startSpeechDesktopBootstrap({
     ipcMain,
     assertMainWindow,
     readListenContext: () => speechCaptureGrants.getAcceptedListenContext(),
-    isListening: () => listeningActive,
+    isListening: () => isMeetingListening(),
     grants: speechCaptureGrants,
     platform: process.platform,
     enabled: () => true,
@@ -7584,6 +7549,7 @@ function registerIpc(): void {
       // Fresh-question boundary (see the state block above): a plain interactive ask outside a live meeting
       // starts clean unless the user opted into follow-up memory (expires after ASK_MEMORY_IDLE_MS idle).
       // Pinned/cascaded requests and mid-meeting asks keep their continuity; other modes carried no chat history.
+      const listeningActive = isMeetingListening()
       if (
         (req.mode === 'answer' || req.mode === 'vision') &&
         !req.agentOverride &&
@@ -8964,44 +8930,41 @@ function registerIpc(): void {
     isMainWindowVisible: () => !!win && !win.isDestroyed() && win.isVisible(),
     activationFrameFromEvent,
     activation: meetingStartActivationAuthority,
-    capture: meetingMicCaptureAuthority
+    capture: meetingMicCaptureAuthority,
+    onCapturing: (startedAt) => {
+      inputSessionAuthority.markMeetingCapturing(startedAt)
+    }
   })
-  ipcMain.handle(
-    IPC.listeningState,
-    createListeningStateHandler({
-      assertMainWindow,
-      requireAuth,
-      acceptTransition: acceptLiveSpeakerTransition,
-      consumeMeetingStartActivation: (event) => {
-        const frame = activationFrameFromEvent(event)
-        return !!frame && meetingStartActivationAuthority.consume(frame, MEETING_START_ACTION)
-      },
-      setListeningActive,
-      setTrayRecording,
-      setRecordingPowerSaveBlock,
-      releaseParakeet: parakeetRelease,
-      releaseSpeakerEmbedding: () => releaseSpeakerEmbedding('live'),
-      onMeetingStart: () => {
-        if (speakerIdProcessingEnabled()) {
-          speakerIdInstance?.resetSession()
-        }
-        // A new meeting is the one clean boundary for Dust conversation continuity (see resetDustConversation).
-        resetDustConversation()
-        // Pre-create the new meeting's conversation in the background so the FIRST quick action / ask of the
-        // meeting skips the createConversation round trip. Keyed to the base agent (attempt()'s speed pin).
-        const s = getSettings()
-        void tellTeamsMeetingChat(s.teamsChatNotice) // Opt-in, default off: posts as the user only when the setting is on.
-        const dustKey = getApiKey('dust')
-        const baseAgent = (s.providerModels['dust'] || '').trim()
-        if (dustKey && s.dustWorkspaceId && baseAgent) {
-          void prewarmDustConversation(
-            { apiKey: dustKey, workspaceId: s.dustWorkspaceId, baseURL: s.dustBaseUrl },
-            baseAgent
-          )
-        }
+  registerMeetingPhaseIpc({
+    ipcMain,
+    assertMainWindow,
+    requireAuth,
+    authority: inputSessionAuthority,
+    acceptTransition: acceptLiveSpeakerTransition,
+    consumeMeetingStartActivation: (event) => {
+      const frame = activationFrameFromEvent(event)
+      return !!frame && meetingStartActivationAuthority.consume(frame, MEETING_START_ACTION)
+    },
+    setListeningActive,
+    setTrayRecording,
+    setRecordingPowerSaveBlock,
+    releaseParakeet: parakeetRelease,
+    releaseSpeakerEmbedding: () => releaseSpeakerEmbedding('live'),
+    onMeetingStart: () => {
+      if (speakerIdProcessingEnabled()) speakerIdInstance?.resetSession()
+      resetDustConversation()
+      const s = getSettings()
+      void tellTeamsMeetingChat(s.teamsChatNotice)
+      const dustKey = getApiKey('dust')
+      const baseAgent = (s.providerModels['dust'] || '').trim()
+      if (dustKey && s.dustWorkspaceId && baseAgent) {
+        void prewarmDustConversation(
+          { apiKey: dustKey, workspaceId: s.dustWorkspaceId, baseURL: s.dustBaseUrl },
+          baseAgent
+        )
       }
-    })
-  )
+    }
+  })
 
   // --- Window management ---
   ipcMain.handle(IPC.windowResize, (e, payload: { height: number; width?: number }) => {
@@ -9486,7 +9449,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         registerListenDisplayMedia({
           session: session.defaultSession,
           getWindow: () => win,
-          isAudioArmed: () => audioArmed,
+          isAudioArmed: () => speechCaptureGrants.isArmed(),
           acquireScreenSource: screenPerm.acquireListenScreenSource,
           denyDisplayMedia: screenPerm.DENY_DISPLAY_MEDIA,
           warn: (message) => mainLog.warn(message),

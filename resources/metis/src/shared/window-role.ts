@@ -30,10 +30,20 @@ function refusedConversations<T extends object>(bridge: T): T {
   return refused as unknown as T
 }
 
+const IDLE_MEETING_PHASE = { phase: 'idle' as const, startedAt: null, generation: 0, endedBy: null }
+
 /** Replaces the main-only bridges on a page that is not the main window; the main role gets the api untouched. */
 export function gateMainOnlyApis<T extends { conversations: object }>(role: WindowRole, api: T): T {
   if (role === 'main') return api
-  return { ...api, conversations: refusedConversations(api.conversations) }
+  const gated = { ...api, conversations: refusedConversations(api.conversations) } as T & {
+    getMeetingPhase?: () => Promise<typeof IDLE_MEETING_PHASE>
+    transitionMeetingPhase?: (...args: unknown[]) => Promise<boolean>
+    onMeetingPhaseChanged?: (...args: unknown[]) => () => void
+  }
+  if ('getMeetingPhase' in api) gated.getMeetingPhase = async () => IDLE_MEETING_PHASE
+  if ('transitionMeetingPhase' in api) gated.transitionMeetingPhase = async () => false
+  if ('onMeetingPhaseChanged' in api) gated.onMeetingPhaseChanged = () => () => undefined
+  return gated
 }
 
 const CANCEL_CHANNEL = {
