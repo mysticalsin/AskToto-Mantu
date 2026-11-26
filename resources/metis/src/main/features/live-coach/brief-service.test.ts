@@ -395,6 +395,45 @@ describe('brief service', () => {
       })
       await expect(svc.inProgress(RUNNING.meetingKey)).resolves.toBe(false)
     })
+
+    it('returns the active meeting end, and null when the meeting is restricted or missing', async () => {
+      const endMs = NOW + 20 * 60_000
+      const running = { ...RUNNING, endMs }
+      const { svc } = service({ underWay: [running] })
+      const info = svc.inProgressInfo
+      if (!info) throw new Error('inProgressInfo missing')
+      await expect(info(running.meetingKey)).resolves.toEqual({ inProgress: true, plannedEndMs: endMs })
+      await expect(info()).resolves.toEqual({ inProgress: true, plannedEndMs: endMs })
+      await expect(info('1699999999000')).resolves.toEqual({ inProgress: false, plannedEndMs: endMs })
+      const restricted = service({ underWay: [{ ...running, restricted: true }] })
+      const restrictedInfo = restricted.svc.inProgressInfo
+      if (!restrictedInfo) throw new Error('inProgressInfo missing')
+      await expect(restrictedInfo()).resolves.toEqual({ inProgress: false, plannedEndMs: null })
+      const none = service({ underWay: [] }).svc.inProgressInfo
+      if (!none) throw new Error('inProgressInfo missing')
+      await expect(none()).resolves.toEqual({
+        inProgress: false,
+        plannedEndMs: null
+      })
+      await expect(svc.inProgress(running.meetingKey)).resolves.toBe(true)
+    })
+
+    it('is a no with a null end when the calendar throws', async () => {
+      const svc = createBriefService({
+        brain: { read: vi.fn(), guard: vi.fn() } as never,
+        counterpart: {
+          next: async () => RUNNING,
+          underWay: async () => {
+            throw new Error('boom')
+          }
+        },
+        coachingAllowed: () => true,
+        callLive: () => false,
+        store: { get: vi.fn(), put: vi.fn() } as never,
+        now: () => NOW
+      })
+      await expect(svc.inProgressInfo?.()).resolves.toEqual({ inProgress: false, plannedEndMs: null })
+    })
   })
   it('a slow brain read is cut off at the limit: the saved brief answers, whatever its age, and the build finishes behind it', async () => {
     const saved: CoachBrief = { ...(await service().svc.get().then((r) => (r.kind === 'ready' ? r.brief : (undefined as never)))), refreshedAtMs: NOW - 3_600_000 }

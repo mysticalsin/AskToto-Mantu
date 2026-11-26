@@ -26,6 +26,7 @@ describe('counterpart source', () => {
       meetingKey: String(NOW + 8 * 60_000),
       title: 'Acme weekly sync',
       startMs: NOW + 8 * 60_000,
+      endMs: NOW + 38 * 60_000,
       orgs: ['acme'],
       restricted: false
     })
@@ -118,6 +119,14 @@ describe('counterpart source', () => {
     it('an unreadable calendar is no meeting', async () => {
       expect(await createCounterpartSource({ events: async () => null }).underWay(NOW)).toEqual([])
     })
+  })
+
+  it('carries the calendar end so a live call can time its wrap-up', async () => {
+    const source = createCounterpartSource({ events: async () => [event()] })
+    expect((await source.next(NOW))?.endMs).toBe(NOW + 38 * 60_000)
+    const running = event({ subject: 'Running', startMs: NOW - 20 * 60_000, endMs: NOW + 10 * 60_000 })
+    const under = await createCounterpartSource({ events: async () => [running] }).underWay(NOW)
+    expect(under[0]?.endMs).toBe(NOW + 10 * 60_000)
   })
 
   it('carries the attendee domains when the calendar has them, and nothing otherwise', async () => {

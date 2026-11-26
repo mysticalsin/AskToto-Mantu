@@ -22,13 +22,24 @@ describe('the overlay side of the edge coach', () => {
       done() {},
       notUseful() {},
       togglePause() {},
-      answerConsent() {}
+      answerConsent() {},
+      actionNotice: 'failed'
     } as unknown as LiveCoachApi
     const brief = { shown: true, loading: false, result: { kind: 'empty' } } as unknown as CoachBriefApi
     const v = coachEdgeView({ coach, brief, listening: true, stopping: false, contentProtection: true })
     expect(isCoachEdgeLive(v)).toBe(true)
-    expect(v).toMatchObject({ consentNeeded: true, aiReady: null, harness: false, brief: { shown: true } })
+    expect(v).toMatchObject({
+      consentNeeded: true,
+      aiReady: null,
+      harness: false,
+      actionNotice: 'failed',
+      brief: { shown: true }
+    })
     expect(structuredClone(v)).toEqual(v)
+    const again = { coach, brief, listening: true, stopping: false, contentProtection: true }
+    expect(coachEdgeView({ ...again, coach: { ...coach, actionNotice: 'asking' } }).actionNotice).toBe('asking')
+    expect(coachEdgeView({ ...again, coach: { ...coach, actionNotice: null } }).actionNotice).toBeNull()
+    expect(coachEdgeView({ ...again, coach: { ...coach, actionNotice: 'nope' as 'failed' } }).actionNotice).toBeNull()
     expect(coachEdgeOff()).toBe(COACH_EDGE_OFF)
     expect(isCoachEdgeLive(coachEdgeOff())).toBe(false)
   })

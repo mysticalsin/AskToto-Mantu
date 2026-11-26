@@ -6,6 +6,7 @@ import {
   type CoachAnalyzeResult
 } from '@shared/live-coach/analysis'
 import type { BriefResult } from '@shared/live-coach/brief'
+import type { BriefService } from '../features/live-coach/brief-service'
 import { meetingKeyOf, type ConsentState } from '@shared/live-coach/consent'
 import { registerLiveCoachIpc } from './live-coach-ipc'
 import { SenderRefusal, type AuthorizeSender } from './sender-auth'
@@ -388,29 +389,51 @@ describe('live coach IPC brief in progress', () => {
 
   it('answers no while signed out, without asking the service', async () => {
     const h = harness({ signedIn: false, inProgress: true })
-    await expect(h.briefInProgress({ meetingKey: KEY })).resolves.toEqual({ inProgress: false })
+    await expect(h.briefInProgress({ meetingKey: KEY })).resolves.toEqual({ inProgress: false, plannedEndMs: null })
     expect(h.brief.inProgress).not.toHaveBeenCalled()
   })
 
   it('answers no for a malformed payload', async () => {
     const h = harness({ inProgress: true })
     for (const raw of [undefined, {}, { meetingKey: 'x' }, { meetingKey: KEY, extra: 1 }, 'nope'])
-      await expect(h.briefInProgress(raw)).resolves.toEqual({ inProgress: false })
+      await expect(h.briefInProgress(raw)).resolves.toEqual({ inProgress: false, plannedEndMs: null })
     expect(h.brief.inProgress).not.toHaveBeenCalled()
   })
 
   it('passes the key on and answers what the service says', async () => {
     const yes = harness({ inProgress: true })
-    await expect(yes.briefInProgress({ meetingKey: KEY })).resolves.toEqual({ inProgress: true })
+    await expect(yes.briefInProgress({ meetingKey: KEY })).resolves.toEqual({ inProgress: true, plannedEndMs: null })
     expect(yes.brief.inProgress).toHaveBeenCalledWith(KEY)
     await expect(harness({ inProgress: false }).briefInProgress({ meetingKey: KEY })).resolves.toEqual({
-      inProgress: false
+      inProgress: false,
+      plannedEndMs: null
     })
   })
 
   it('answers no when the service throws', async () => {
     const h = harness()
     h.brief.inProgress.mockRejectedValueOnce(new Error('boom'))
-    await expect(h.briefInProgress({ meetingKey: KEY })).resolves.toEqual({ inProgress: false })
+    await expect(h.briefInProgress({ meetingKey: KEY })).resolves.toEqual({ inProgress: false, plannedEndMs: null })
+  })
+
+  it('returns the calendar end from inProgressInfo, and null when that says there is none', async () => {
+    const endMs = 1_700_000_600_000
+    const yes = harness({ inProgress: true })
+    const yesInfo = vi.fn(async () => ({ inProgress: true, plannedEndMs: endMs }))
+    ;(yes.brief as BriefService).inProgressInfo = yesInfo
+    await expect(yes.briefInProgress({ meetingKey: KEY })).resolves.toEqual({ inProgress: true, plannedEndMs: endMs })
+    expect(yesInfo).toHaveBeenCalledWith(KEY)
+    const none = harness()
+    const noneInfo = vi.fn(async () => ({ inProgress: false, plannedEndMs: null }))
+    ;(none.brief as BriefService).inProgressInfo = noneInfo
+    await expect(none.briefInProgress({ meetingKey: KEY })).resolves.toEqual({ inProgress: false, plannedEndMs: null })
+    const thrown = harness({ inProgress: true })
+    ;(thrown.brief as BriefService).inProgressInfo = vi.fn(async () => {
+      throw new Error('boom')
+    })
+    await expect(thrown.briefInProgress({ meetingKey: KEY })).resolves.toEqual({
+      inProgress: false,
+      plannedEndMs: null
+    })
   })
 })

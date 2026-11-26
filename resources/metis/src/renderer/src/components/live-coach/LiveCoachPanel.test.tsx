@@ -33,9 +33,20 @@ function stateOf(over: Partial<CoachState> = {}, visible: CoachCue | null = null
   return { ...base, arbiter: { ...base.arbiter, visible }, ...over }
 }
 
-const html = (state: CoachState, aiReady?: boolean | null): string =>
+const html = (
+  state: CoachState,
+  aiReady?: boolean | null,
+  actionNotice?: 'asking' | 'failed' | null
+): string =>
   renderToStaticMarkup(
-    createElement(LiveCoachPanel, { variant: 'dock', state, aiReady, onDone: vi.fn(), onNotUseful: vi.fn() })
+    createElement(LiveCoachPanel, {
+      variant: 'dock',
+      state,
+      aiReady,
+      onDone: vi.fn(),
+      onNotUseful: vi.fn(),
+      ...(actionNotice ? { actionNotice } : {})
+    })
   )
 const count = (haystack: string, needle: string): number => haystack.split(needle).length - 1
 
@@ -137,5 +148,15 @@ describe('LiveCoachPanel', () => {
     const out = html(stateOf({ farSideHeard: false }))
     expect(out).toContain('Only your microphone is heard.')
     expect(html(stateOf({ farSideHeard: true }))).not.toContain('Only your microphone is heard.')
+  })
+
+  it('shows the action notice, and nothing when there is none', () => {
+    const asking = html(stateOf(), null, 'asking')
+    expect(asking).toContain(LIVE_COACH_COPY.sources.actionAsked)
+    expect(asking).toContain('role="status"')
+    expect(asking).toContain('data-live-coach-action-notice')
+    expect(html(stateOf(), null, 'failed')).toContain(LIVE_COACH_COPY.sources.actionFailed)
+    expect(html(stateOf())).not.toContain(LIVE_COACH_COPY.sources.actionAsked)
+    expect(html(stateOf())).not.toContain('data-live-coach-action-notice')
   })
 })
