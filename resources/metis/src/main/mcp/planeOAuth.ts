@@ -1,9 +1,9 @@
 /**
  * planeOAuth.ts — OAuth 2.1 + PKCE connect flow for Plane's hosted MCP server.
  *
- * Mirrors clickupOAuth.ts (PKCE, CSRF state, loopback 127.0.0.1, 300s timeout, single-flight) — INCLUDING
- * its DCR posture: bind the loopback server first, then register a FRESH confidential client scoped to
- * THIS run's exact `http://127.0.0.1:<port>/callback`, every Connect.
+ * Mirrors clickupOAuth.ts (PKCE, CSRF state, the shared query loopback on 127.0.0.1, 300s timeout,
+ * single-flight) — INCLUDING its DCR posture: bind the loopback first, then register a FRESH confidential
+ * client scoped to THIS run's exact `http://127.0.0.1:<port>/callback`, every Connect.
  *
  * runPlaneOAuth() itself never persists anything (settings.planeClientId, mcpSecrets, or the tokens):
  * it only proves the user granted access and hands the freshly-registered client back to the caller
@@ -41,10 +41,10 @@
  */
 
 import { shell } from 'electron'
-import { createServer } from 'node:http'
 import { randomBytes, createHash } from 'node:crypto'
 import { getSettings, setSettings } from '../store'
 import { auditLog, mainLog } from '../logger'
+import { listenLoopbackQuery, type QueryLoopbackAnswer, type QueryLoopbackListener } from '../loopback-form-post'
 import { getMcpClientSecret, setMcpClientSecret, setMcpApiKey, setMcpRefreshToken } from './mcpSecrets'
 
 const ISSUER = 'https://mcp.plane.so'
@@ -221,6 +221,8 @@ async function registerPlaneClient(redirectUri: string): Promise<{ clientId: str
   }
 }
 
+// Query only. Plane's metadata does not advertise response_mode=form_post.
+// https://mcp.plane.so/.well-known/oauth-authorization-server
 function buildAuthorizeUrl(clientId: string, redirectUri: string, challenge: string, state: string): string {
   const u = new URL(AUTHORIZE_URL)
   u.searchParams.set('response_type', 'code')
@@ -254,76 +256,54 @@ export function releasePlaneTokenLock(): void {
   oauthInFlight = false
 }
 
+/** Static callback page. It never includes the code, the state, or the provider error text. */
+function planeCallbackPage(ok: boolean): string {
+  const detail = ok ? 'Plane connected — you can close this window.' : 'Plane sign-in failed.'
+  return (
+    '<html><body style="font-family:system-ui;background:#1a0033;color:#fff;display:grid;' +
+    'place-items:center;height:100vh;margin:0"><div style="text-align:center"><h2>Métis</h2><p>' +
+    `${detail}</p></div></body></html>`
+  )
+}
+
+function providerError(answer: Extract<QueryLoopbackAnswer, { kind: 'error' }>): Error {
+  const description = answer.description || 'No authorization code returned.'
+  return new Error(humanizePlaneOAuthError(answer.error, description))
+}
+
 export async function runPlaneOAuth(): Promise<TokenResult> {
   if (!tryAcquirePlaneTokenLock()) return { ok: false, error: 'A Plane sign-in is already in progress.' }
+  let listener: QueryLoopbackListener | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
   try {
     const { verifier, challenge } = generatePkce()
     const state = randomBytes(16).toString('hex')
-    // Set inside server.listen()'s callback once registerPlaneClient() succeeds — mirrors
-    // clickupOAuth.ts's `let clientId = ''`. The promise below only resolves after that assignment (any
-    // earlier failure rejects instead), so both are non-empty by the time they're read after the await.
-    let clientId = ''
-    let clientSecret = ''
-
-    const captured = await new Promise<{ code: string; redirectUri: string }>((resolve, reject) => {
-      let redirectUri = ''
-      const server = createServer((req, res) => {
-        const url = new URL(req.url || '/', 'http://localhost')
-        const c = url.searchParams.get('code')
-        const errCode = url.searchParams.get('error') || ''
-        const errDesc = url.searchParams.get('error_description') || ''
-        if (!c && !errCode && !errDesc) {
-          res.writeHead(204)
-          res.end()
-          return
-        }
-        if (url.searchParams.get('state') !== state) {
-          auditLog('plane.oauth.state_mismatch', {})
-          res.writeHead(400, { 'Content-Type': 'text/plain' })
-          res.end('Invalid state.')
-          return
-        }
-        res.writeHead(200, { 'Content-Type': 'text/html' })
-        res.end(
-          `<html><body style="font-family:system-ui;background:#1a0033;color:#fff;display:grid;place-items:center;height:100vh;margin:0"><div style="text-align:center"><h2>Métis</h2><p>${c ? 'Plane connected — you can close this window.' : 'Plane sign-in failed.'}</p></div></body></html>`
-        )
-        clearTimeout(timer)
-        server.close()
-        if (c) resolve({ code: c, redirectUri })
-        else reject(new Error(humanizePlaneOAuthError(errCode, errDesc || 'No authorization code returned.')))
-      })
-      server.on('error', reject)
-      const timer = setTimeout(() => {
-        server.close()
-        reject(new Error('Plane sign-in timed out.'))
-      }, OAUTH_TIMEOUT_MS)
-      server.listen(0, '127.0.0.1', async () => {
-        const addr = server.address()
-        const port = typeof addr === 'object' && addr ? addr.port : 0
-        // Literal 127.0.0.1, not 'localhost' — see clickupOAuth.ts's identical comment (Windows can
-        // resolve 'localhost' to ::1 first, stalling or dropping the browser's callback).
-        redirectUri = `http://127.0.0.1:${port}/callback`
-        try {
-          const registered = await registerPlaneClient(redirectUri)
-          if (!registered) {
-            clearTimeout(timer)
-            server.close()
-            reject(new Error('Plane did not accept the automatic sign-in registration request. Try again later.'))
-            return
-          }
-          clientId = registered.clientId
-          clientSecret = registered.clientSecret
-          const authUrl = buildAuthorizeUrl(clientId, redirectUri, challenge, state)
-          await shell.openExternal(authUrl)
-        } catch (e) {
-          clearTimeout(timer)
-          server.close()
-          reject(e instanceof Error ? e : new Error(String(e)))
-        }
-      })
+    const bound = await listenLoopbackQuery({
+      state,
+      callbackPath: '/callback',
+      page: planeCallbackPage,
+      onStateMismatch() {
+        auditLog('plane.oauth.state_mismatch', {})
+      }
     })
-
-    const result = await exchangeCodeForTokens(clientId, clientSecret, captured.code, captured.redirectUri, verifier)
+    listener = bound
+    const redirectUri = bound.redirectUri
+    const capturedPromise = new Promise<QueryLoopbackAnswer>((resolve, reject) => {
+      timer = setTimeout(() => reject(new Error('Plane sign-in timed out.')), OAUTH_TIMEOUT_MS)
+      bound.answer.then(resolve, reject)
+    })
+    // A timeout while registration or the browser is still in progress rejects before the await.
+    // The catch marks that rejection handled; the await below still receives it.
+    void capturedPromise.catch(() => undefined)
+    const registered = await registerPlaneClient(redirectUri)
+    if (!registered) {
+      throw new Error('Plane did not accept the automatic sign-in registration request. Try again later.')
+    }
+    const { clientId, clientSecret } = registered
+    await shell.openExternal(buildAuthorizeUrl(clientId, redirectUri, challenge, state))
+    const captured = await capturedPromise
+    if (captured.kind === 'error') throw providerError(captured)
+    const result = await exchangeCodeForTokens(clientId, clientSecret, captured.code, redirectUri, verifier)
     if (!result.ok) {
       auditLog('plane.oauth.denied', {})
       return result
@@ -334,6 +314,8 @@ export async function runPlaneOAuth(): Promise<TokenResult> {
     auditLog('plane.oauth.failed', { reason: coarseOAuthFailure(e) })
     return { ok: false, error: humanizePlaneOAuthError('', e instanceof Error ? e.message : String(e)) }
   } finally {
+    if (timer) clearTimeout(timer)
+    listener?.close()
     releasePlaneTokenLock()
   }
 }
