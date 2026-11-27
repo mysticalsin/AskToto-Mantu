@@ -227,7 +227,9 @@ export function CalendarTab({
         <ToggleRow
           label="Tell the Teams meeting chat"
           desc={
-            `On by default. Posts this once, as you, when Listen starts in a Teams meeting: "${TEAMS_NOTICE_TEXT}"`
+            authStatus !== null && authStatus.signedIn !== true
+              ? `On by default. Posts this once, as you, when Listen starts in a Teams meeting, after Microsoft sign-in: "${TEAMS_NOTICE_TEXT}"`
+              : `On by default. Posts this once, as you, when Listen starts in a Teams meeting: "${TEAMS_NOTICE_TEXT}"`
           }
           on={settings.teamsChatNotice === true}
           onChange={(v) => void patch({ teamsChatNotice: v })}
