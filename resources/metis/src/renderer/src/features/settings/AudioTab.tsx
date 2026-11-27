@@ -654,7 +654,7 @@ export function AudioTab({
                   // window-switch signal or a missing helper; the renderer can't tell which, so it names neither.
                   "Not running on this machine right now: Métis can't tell when you switch windows. Screen asks capture live instead."
                 : host === 'linux'
-                  ? 'Not running on this machine right now. Screen questions capture live instead.'
+                  ? 'The screen reader is not on this computer.'
                   : // On macOS there is a second way to be off: the reader is gated on Screen
                     // Recording already being granted, because its own capture would otherwise be
                     // what raises the system prompt (MQA-209). The renderer can't tell the two

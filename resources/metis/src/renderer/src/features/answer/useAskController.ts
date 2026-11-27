@@ -219,6 +219,11 @@ export function useAskController(deps: AskControllerDeps) {
         setCaptureError(SCREEN_READER_ABSENT)
         return null
       }
+      // Seeing the screen is OCR. A missing Dust sign-in must not block the read. A typed ask still
+      // uses requireProvider, so an answer that needs Dust still asks for that sign-in.
+      const screenAnswerReady =
+        !!settings?.providerReady || !!settings?.localVisionReady || !!settings?.localFallbackReady
+      if (!screenAnswerReady && settings?.provider !== 'dust' && !requireProvider('vision')) return null
       if (capturingRef.current) return null
       const epoch = meetingSessionRef.current.epoch // before setView: a boundary during the capture drops it
       const stale = (): boolean => meetingSessionRef.current.epoch !== epoch
