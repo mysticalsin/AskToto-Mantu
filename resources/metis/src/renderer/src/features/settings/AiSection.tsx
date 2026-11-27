@@ -1034,22 +1034,31 @@ function ResilienceSection({
 
         <FallbackOrderEditor settings={settings} patch={patch} />
 
+        {!anyConnected ? (
+          <p className="m-0 text-[12px] text-[color:var(--cl-muted-foreground)]">
+            These apply once an AI is connected.
+          </p>
+        ) : null}
+
         <ToggleRow
-          disabled={settings.managedKeys.includes('resilience')}
+          disabled={settings.managedKeys.includes('resilience') || !anyConnected}
+          managedChip={settings.managedKeys.includes('resilience')}
           label="Prefer a free backup when a paid provider runs out"
           on={settings.resilience.preferFreeOnExhaustion}
           onChange={(v) => patch({ resilience: { ...settings.resilience, preferFreeOnExhaustion: v } })}
         />
 
         <ToggleRow
-          disabled={settings.managedKeys.includes('resilience')}
+          disabled={settings.managedKeys.includes('resilience') || !anyConnected}
+          managedChip={settings.managedKeys.includes('resilience')}
           label="Switch before hitting a limit"
           on={settings.resilience.budgetPreempt}
           onChange={(v) => patch({ resilience: { ...settings.resilience, budgetPreempt: v } })}
         />
 
         <ToggleRow
-          disabled={settings.managedKeys.includes('resilience')}
+          disabled={settings.managedKeys.includes('resilience') || !anyConnected}
+          managedChip={settings.managedKeys.includes('resilience')}
           label="Race a backup provider on a slow answer"
           desc="Starts a second provider after 3 seconds. May occasionally use both."
           on={settings.resilience.hedge}
