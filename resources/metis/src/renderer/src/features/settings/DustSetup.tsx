@@ -722,8 +722,8 @@ export function DustSetup({
                 </div>
               )}
               <span className="pl-7 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                Get one at dust.tt → Settings → API Keys (admin). Or use “Set up Dust automatically” above, no key
-                needed.
+                Get one from API Keys on dust.tt. An admin creates it. Or use Set up Dust automatically above. No
+                key is needed for that.
               </span>
             </div>
           </div>
