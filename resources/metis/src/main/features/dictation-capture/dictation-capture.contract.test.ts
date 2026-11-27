@@ -5,7 +5,16 @@ import { readModuleSource } from '../../../test-helpers/module-source'
 const strip = (text: string): string => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
 const code = (spec: string): string => strip(readModuleSource(__dirname, spec).text)
 
-const CAPTURE_MODULES = ['./capture-host', './pcm-turn', './refine', './hud-geometry', './standalone-wiring', '../../windows/dictation-hud-window', '../../ipc/dictation-hud-ipc']
+const CAPTURE_MODULES = [
+  './capture-host',
+  './pcm-turn',
+  './refine',
+  './term-source',
+  './hud-geometry',
+  './standalone-wiring',
+  '../../windows/dictation-hud-window',
+  '../../ipc/dictation-hud-ipc'
+]
 
 describe('standalone dictation capture is independent of meetings, Listen, the coach and the brain', () => {
   it('no module of it imports or names a meeting, transcript, brain, coach, speaker or live-session module', () => {
@@ -25,7 +34,7 @@ describe('standalone dictation capture is independent of meetings, Listen, the c
   })
 
   it('the host never imports Electron: everything it touches is injected', () => {
-    for (const spec of ['./capture-host', './pcm-turn', './refine', './hud-geometry']) {
+    for (const spec of ['./capture-host', './pcm-turn', './refine', './term-source', './hud-geometry']) {
       expect(code(spec), spec).not.toMatch(/from 'electron'/)
     }
   })

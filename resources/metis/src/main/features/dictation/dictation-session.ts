@@ -41,6 +41,7 @@ import {
   type PriorDraft
 } from '../desktop-contract'
 import { DICTATION_ACTOR, DictationSessionContext } from './dictation-context'
+import { stripRecognizerMarkers } from './dictation-gate'
 import type { DictationMemorySink } from './dictation-memory'
 import { runDictationPipeline, type DictationRevisions } from './dictation-pipeline'
 import type { DictationHostPorts, DictationInsertionResult, DictationTargetObservation } from './dictation-ports'
@@ -76,8 +77,8 @@ export interface DictationSessionDeps {
    * `language` is `auto` (or absent) or a language tag; a tag wins over detection (G25).
    */
   settings(): { enabled: boolean; language?: string }
-  /** The wording-preserving repair run on recognized text before cleanup (vocabulary, spoken numbers). Optional. */
-  refine?(text: string): string
+  /** The wording-preserving repair run on recognized text before cleanup (vocabulary). Optional. May be async. */
+  refine?(text: string): string | Promise<string>
   /** The key watcher's state as the person needs it. Absent (a test), the key counts as running when enabled. */
   shortcut?(): DictationShortcut
   gate: {
@@ -133,6 +134,8 @@ type Phase = 'starting' | 'listening' | 'thinking' | 'inserting'
 interface Turn {
   readonly id: string
   readonly mode: DictationMode
+  /** The language setting when the key went down. A change while the turn is open does not retarget it. */
+  readonly language: string | undefined
   phase: Phase
   capturing: boolean
   /** The recognized text of this turn was taken once. A second delivery is dropped. */
@@ -371,10 +374,44 @@ export class DictationSession {
     const turn = this.#turn
     if (this.#disposed || !this.#enabled || !turn || turn.phase !== 'thinking' || turn.claimed || !turn.lease) return
     turn.claimed = true
+    const refine = this.deps.refine
+    if (!refine) {
+      this.#commit(turn, text)
+      return
+    }
+    let pending: string | Promise<string>
+    try {
+      pending = refine(stripRecognizerMarkers(text))
+    } catch {
+      this.#commit(turn, text)
+      return
+    }
+    if (typeof pending === 'string') {
+      this.#commit(turn, text, pending)
+      return
+    }
+    // Stay in `thinking` until the dictionary answers, so Escape during the read inserts nothing.
+    void pending.then(
+      (refined) => this.#commitIfWaiting(turn, text, refined),
+      () => this.#commitIfWaiting(turn, text)
+    )
+  }
+
+  #commitIfWaiting(turn: Turn, text: string, refined?: string): void {
+    if (this.#disposed || this.#turn !== turn || turn.phase !== 'thinking') return
+    this.#commit(turn, text, typeof refined === 'string' ? refined : undefined)
+  }
+
+  /** G25: silence and wrappers are dropped. Raw (revision 1) and corrected (revision 2) stay side by side. */
+  #commit(turn: Turn, text: string, refined?: string): void {
+    const lease = turn.lease
+    if (!lease) return
     turn.phase = 'inserting'
     this.#set('inserting', null)
-    // G25: silence and wrappers are dropped; the rest is cleaned. Raw (revision 1) and corrected (revision 2) stay side by side.
-    const piped = runDictationPipeline(text, { language: this.deps.settings().language, refine: this.deps.refine })
+    const piped = runDictationPipeline(text, {
+      language: turn.language,
+      refine: refined === undefined ? undefined : () => refined
+    })
     if (piped.kind === 'text') {
       this.#revisions.set(turn.id, piped.revisions)
       if (this.#revisions.size > OPERATION_MEMORY) this.#revisions.delete(this.#revisions.keys().next().value as string)
@@ -385,7 +422,7 @@ export class DictationSession {
     this.#journal((sink) =>
       piped.kind === 'text' ? sink.segmentRecognized(turn.id, piped.text, text) : sink.segmentRecognized(turn.id, text)
     )
-    void this.#deliver(turn, turn.lease, text, piped)
+    void this.#deliver(turn, lease, text, piped)
   }
 
   #refusal(): DictationReason | null {
@@ -423,6 +460,7 @@ export class DictationSession {
     const turn: Turn = {
       id: this.deps.newTurnId(),
       mode,
+      language: this.deps.settings().language,
       phase: 'starting',
       capturing: false,
       claimed: false,

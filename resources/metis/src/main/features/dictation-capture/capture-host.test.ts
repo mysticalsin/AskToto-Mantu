@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DictationStatus } from '@shared/dictation-status'
 import type { DictationHudCommand, DictationHudEvent } from '@shared/dictation-hud'
 import type { DictationCaptureSink } from '../dictation'
-import { createDictationCaptureHost, type HudPort } from './capture-host'
+import { RECOGNIZE_TIMEOUT_MS, createDictationCaptureHost, type HudPort } from './capture-host'
 
 const status = (state: DictationStatus['state'], message: string | null = null): DictationStatus => ({
   revision: 1,
@@ -17,7 +17,15 @@ const flush = async (): Promise<void> => {
   for (let i = 0; i < 20; i++) await Promise.resolve()
 }
 
-function setup(over: { mic?: 'granted' | 'denied'; ready?: boolean; text?: string | Error; escapeOk?: boolean } = {}) {
+function setup(
+  over: {
+    mic?: 'granted' | 'denied'
+    ready?: boolean
+    text?: string | Error
+    escapeOk?: boolean
+    transcribe?: (pcm: Float32Array) => Promise<string>
+  } = {}
+) {
   const sent: DictationHudCommand[] = []
   const calls: string[] = []
   let listener: ((event: DictationHudEvent) => void) | null = null
@@ -62,11 +70,14 @@ function setup(over: { mic?: 'granted' | 'denied'; ready?: boolean; text?: strin
       }
     }
   }
-  const transcribe = vi.fn(async (pcm: Float32Array): Promise<string> => {
-    void pcm
-    if (over.text instanceof Error) throw over.text
-    return over.text ?? 'hello world'
-  })
+  const transcribe = vi.fn(
+    over.transcribe ??
+      (async (pcm: Float32Array): Promise<string> => {
+        void pcm
+        if (over.text instanceof Error) throw over.text
+        return over.text ?? 'hello world'
+      })
+  )
   const host = createDictationCaptureHost({
     hud,
     transcribe,
@@ -114,6 +125,61 @@ describe('standalone capture host', () => {
     expect(t.sink.capturing).not.toHaveBeenCalled()
     t.emit({ type: 'opened', turnId: 'turn-1', warm: false })
     expect(t.sink.capturing).toHaveBeenCalledWith('turn-1')
+  })
+
+  it('a seal that counts a frame which never arrived still recognizes the audio that did', async () => {
+    const t = setup({ text: 'kept the words' })
+    await openTurn(t)
+    t.emit({ type: 'frame', turnId: 'turn-1', sequence: 0, samples: frame() })
+    t.emit({ type: 'frame', turnId: 'turn-1', sequence: 1, samples: frame() })
+    t.host.end({ turnId: 'turn-1', cancelled: false })
+    t.emit({ type: 'sealed', turnId: 'turn-1', frameCount: 4 })
+    await flush()
+    expect(t.transcribe).toHaveBeenCalledTimes(1)
+    expect((t.transcribe.mock.calls[0] as [Float32Array])[0].length).toBe(8192)
+    expect(t.sink.transcript).toHaveBeenCalledWith('turn-1', 'kept the words')
+    expect(t.sink.nothing).not.toHaveBeenCalled()
+  })
+
+  it('audio that arrived before the turn cap elapsed is not cut down to the cap', async () => {
+    const t = setup({ text: 'kept' })
+    t.host.begin({ turnId: 'turn-1', maxMs: 1_000 })
+    await flush()
+    t.emit({ type: 'opened', turnId: 'turn-1', warm: true })
+    const count = 65
+    for (let i = 0; i < count; i++) {
+      t.emit({ type: 'frame', turnId: 'turn-1', sequence: i, samples: frame(1024) })
+    }
+    t.host.end({ turnId: 'turn-1', cancelled: false })
+    t.emit({ type: 'sealed', turnId: 'turn-1', frameCount: count })
+    await flush()
+    expect((t.transcribe.mock.calls[0] as [Float32Array])[0].length).toBe(count * 1024)
+  })
+
+  it('a recognizer that never answers releases the turn, and a late answer is not typed', async () => {
+    let late: (text: string) => void = () => undefined
+    const t = setup({
+      transcribe: () =>
+        new Promise<string>((resolve) => {
+          late = resolve
+        })
+    })
+    await openTurn(t)
+    t.emit({ type: 'frame', turnId: 'turn-1', sequence: 0, samples: frame() })
+    t.host.end({ turnId: 'turn-1', cancelled: false })
+    t.emit({ type: 'sealed', turnId: 'turn-1', frameCount: 1 })
+    await flush()
+    expect(t.host.busy()).toBe(true)
+    await vi.advanceTimersByTimeAsync(RECOGNIZE_TIMEOUT_MS - 1)
+    expect(t.host.busy()).toBe(true)
+    expect(t.sink.nothing).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(t.host.busy()).toBe(false)
+    expect(t.sink.nothing).toHaveBeenCalledWith('turn-1', 'recognition_unavailable')
+    expect(t.sink.transcript).not.toHaveBeenCalled()
+    late('too late')
+    await flush()
+    expect(t.sink.transcript).not.toHaveBeenCalled()
   })
 
   it('seals on release, recognizes the audio once and hands the text to the session', async () => {
