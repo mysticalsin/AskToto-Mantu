@@ -221,6 +221,8 @@ export type AuditEvent =
   | 'auth.signout'
   | 'auth.expired'
   | 'teams.notice.posted'
+  // Teams call roster handed to the desktop: a count only, never a display name.
+  | 'teams.presence.roster'
   | 'auth.refresh_failed'
   | 'auth.session_unreadable'
   | 'auth.denied'
@@ -605,6 +607,12 @@ export function auditLog<E extends AuditEvent>(event: E, detail?: AuditDetail<E>
   } catch {
     /* never let auditing break the app */
   }
+}
+
+/** How many roster names were handed to one desktop. The count is the only field. */
+export function auditTeamsRoster(count: number): void {
+  if (!Number.isSafeInteger(count) || count < 0) return
+  auditLog('teams.presence.roster', { count })
 }
 
 /** Test seam: the current chain tip, so a behavioral test can prove continuity without parsing files. */
