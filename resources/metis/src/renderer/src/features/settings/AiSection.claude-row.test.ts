@@ -25,6 +25,8 @@ describe('Claude provider row', () => {
     const source = readFileSync(join(__dirname, 'AiSection.tsx'), 'utf8')
     const row = source.slice(source.indexOf('{PROVIDERS.anthropic.label}'), source.indexOf('{provider === \'anthropic\' && keyEntrySection}'))
     expect(row).toContain('Add a key')
+    expect(row).toContain('focusApiKey')
+    expect(row).not.toContain("patch({ provider: 'anthropic' })")
     expect(row).not.toContain('Use this')
   })
 })

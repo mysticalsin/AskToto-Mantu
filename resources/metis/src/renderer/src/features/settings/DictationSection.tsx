@@ -218,11 +218,7 @@ export function DictationSection({
         />
         <ToggleRow
           label={DICTATION_COPY.keepWarmLabel}
-          desc={
-            noMic
-              ? 'No microphone was found, so this cannot keep one ready.'
-              : DICTATION_COPY.keepWarmDesc
-          }
+          desc={noMic ? undefined : DICTATION_COPY.keepWarmDesc}
           on={noMic ? false : dictation.keepMicWarm === true}
           onChange={(v) => void patch({ voiceActions: { ...voice, dictation: { ...dictation, keepMicWarm: v } } })}
           disabled={settings.managedKeys.includes('voiceActions') || !on || noMic}

@@ -56,6 +56,7 @@ describe('Dictation hears only through a real microphone and the broker', () => 
     expect(html).not.toContain(BROKER)
     expect(html).not.toContain('data-dictation-broker="missing"')
     expect(html).not.toContain('so these stay off')
+    expect(html).not.toContain('cannot keep one ready')
     expect(html).not.toContain('>No microphone was found.<')
     expect(html).not.toContain('Your words appear')
   })

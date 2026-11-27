@@ -178,6 +178,11 @@ export function AiSection({
   const [key, setKey] = useState('')
   const [detectedKey, setDetectedKey] = useState('')
   const [detectNote, setDetectNote] = useState<string | null>(null)
+  const focusApiKey = (): void => {
+    const field = document.getElementById('settings-api-key')
+    field?.scrollIntoView({ block: 'nearest' })
+    if (field instanceof HTMLInputElement) field.focus()
+  }
   const [saved, setSaved] = useState(false)
   const [recoveryBusy, setRecoveryBusy] = useState(false)
   const [recoveryAvailable, setRecoveryAvailable] = useState(false)
@@ -784,7 +789,7 @@ export function AiSection({
         ) : (
           <button
             type="button"
-            onClick={() => patch({ provider: 'anthropic' })}
+            onClick={focusApiKey}
             disabled={providerLocked}
             className="no-drag cl-focus flex shrink-0 items-center gap-1.5 rounded-[8px] border border-[var(--cl-input)] bg-white/[0.04] px-3 py-1.5 text-[12px] text-[color:var(--cl-foreground)] hover:bg-white/[0.08]"
           >
@@ -816,6 +821,7 @@ export function AiSection({
             spellCheck={false}
             autoComplete="off"
             placeholder="Paste an API key"
+            id="settings-api-key"
             aria-label="API key"
             className={`${ctl} w-full`}
           />
