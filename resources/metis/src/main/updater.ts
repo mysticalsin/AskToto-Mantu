@@ -121,6 +121,17 @@ const BLOCKED_MESSAGE: Record<BlockedUpdateChannel, string> = {
 }
 
 const ORG_FEED_MESSAGE = "Updates come from your organisation's update server."
+const NO_FEED_MESSAGE = 'No update feed is configured for this build.'
+
+/** The build's own update feed (app-update.yml beside the app): false when it is missing or still the shipped
+ *  `REPLACE-WITH` placeholder (feature 002: Métis ships no feed of its own). Both update entry points honour it. */
+function builtInFeedConfigured(): boolean {
+  try {
+    return !readFileSync(join(process.resourcesPath ?? '', 'app-update.yml'), 'utf8').includes('REPLACE-WITH')
+  } catch {
+    return false
+  }
+}
 
 // ── Manual "Check for updates" (Settings → About) ────────────────────────────────────────────────
 // electron-updater's silent flow above covers signed builds; this explicit check exists so EVERY build
@@ -225,6 +236,8 @@ export async function checkForUpdateNow(): Promise<UpdateCheckResult> {
   // A device with an org feed installs from THAT feed, so the public GitHub version and release link would
   // be wrong on both counts. Say where updates come from instead of showing a version it never installs.
   if (adminUpdateFeedUrl()) return { ok: false, current, error: ORG_FEED_MESSAGE }
+  // No feed of its own: the public release check below would query a host this build was never published to.
+  if (!builtInFeedConfigured()) return { ok: false, current, error: NO_FEED_MESSAGE }
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), CHECK_TIMEOUT_MS)
   try {
@@ -465,7 +478,7 @@ export interface UpdateDownloadStart {
 
 /**
  * Trigger the in-app download+install (Settings "Update now" button). electron-updater's autoDownload is
- * on and initAutoUpdate (same guards, on boot) already registered the download-progress / update-downloaded
+ * off (the update downloads on idle or on this request) and initAutoUpdate (same guards, on boot) already registered the download-progress / update-downloaded
  * listeners that stream to the renderer — this just kicks a fresh find-and-download, so the Settings row can
  * show "Downloading… X%" and then "Restart & install" (quitAndInstall via IPC.updateInstall). Only the
  * installed, non-blocked build can self-install; every other case returns a reason so the UI shows the
@@ -638,15 +651,10 @@ export function initAutoUpdate(getWin: () => BrowserWindow | null, deps?: Partia
   }
   if (!app.isPackaged) return
   if ((process as NodeJS.Process & { mas?: boolean }).mas) return
-  // Skip if no real update host is configured (placeholder) — avoids failing checks every launch.
-  try {
-    const yml = readFileSync(join(process.resourcesPath, 'app-update.yml'), 'utf8')
-    if (yml.includes('REPLACE-WITH')) {
-      log.info('[updater] no update host configured — skipping auto-update')
-      return
-    }
-  } catch {
-    return // no app-update.yml → updates not set up
+  // Skip if no real update host is configured (missing or placeholder) — avoids failing checks every launch.
+  if (!builtInFeedConfigured()) {
+    log.info('[updater] no update host configured — skipping auto-update')
+    return
   }
   try {
     // Lazy-required: electron-updater's require tree costs real time at every process boot even though

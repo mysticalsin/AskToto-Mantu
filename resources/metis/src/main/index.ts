@@ -586,6 +586,7 @@ import {
 } from './lifecycle/cloud-stt-window-owner'
 import { installAppQuitLifecycle } from './lifecycle/app-quit-lifecycle'
 import { registerQuitIpc } from './ipc/quit-ipc'
+import { registerWindowControlsIpc } from './ipc/window-controls-ipc'
 import { QA_IDENTITY_BUILD, installQaFaultHook } from './qa-hooks'
 import { createCommandMicAvailability, createVoiceActionsRuntime } from './voice/voice-actions-wiring'
 import { createMainVoiceTurns, createOwnerReveal } from './voice/voice-turns-main'
@@ -768,6 +769,7 @@ import {
 import { handoffAfterSignIn } from './auth-sign-in-handoff'
 import { calendarToday } from './calendar'
 import { createMeetingAlert } from './calendar/meeting-alert'
+import { createMeetingAutoStartHost } from './calendar/meeting-autostart-host'
 import { createRendererCrashThrottle, pruneCrashLogs } from './crash-log-prune'
 import * as importJobsSnapshotIpc from './import-jobs-snapshot-ipc'
 import { fetchTeamsTranscriptForMeeting } from './graph-transcript'
@@ -855,6 +857,7 @@ import { overlayAppWindow } from './windows/overlay-app-window'
 import { createMoveSizeLatch, overlayMouseIgnore, resetOverlayAir } from './windows/overlay-pointer'
 import { allowsSpeculativeLocalWork } from './import-memory-pressure'
 import { bundledFfmpegPath, startFfmpegDecode, type FfmpegDecoder } from './ffmpeg-decoder'
+import { sameFileDocument } from './file-url'
 import {
   saveMeeting,
   meetingDurationMin,
@@ -1252,6 +1255,12 @@ function invalidateCloudSttOwner(owner?: CloudSttWindowOwner<BrowserWindow, Elec
   setCloudSttIpcOwner(null)
   void stopCloudSttLive()
 }
+const meetingAutoStart = createMeetingAutoStartHost({
+  isRecording: () => isMeetingListening(),
+  isSpeechLeaseActive: () => inputSessionAuthority.activeLease !== null,
+  toggleListen: () => sendHotkey('toggle-listen'),
+  reveal: () => reveal('notification-click', { focus: false })
+})
 let speechPackDesktop: ReturnType<typeof startSpeechPackDesktopFromMain> | null = null
 let speechDesktop: ReturnType<typeof startSpeechDesktopBootstrap> | null = null
 
@@ -1260,6 +1269,7 @@ function isMeetingListening(): boolean {
 }
 
 function setListeningActive(on: boolean): void {
+  meetingAutoStart.noteListening(on)
   const listeningActive = isMeetingListening()
   if (listeningActive === on) return
   if (!on) screenObservation.revoke('session-ended') // a stopped session cannot publish a late screen answer
@@ -1749,7 +1759,8 @@ function assertDecoderSender(event: Electron.IpcMainInvokeEvent | Electron.IpcMa
 function isDecoderSender(event: Electron.IpcMainEvent): boolean {
   if (!decoderWin || decoderWin.isDestroyed() || event.sender !== decoderWin.webContents) return false
   const frame = event.senderFrame
-  if (!frame || frame.parent !== null || !decoderExpectedUrl || frame.url !== decoderExpectedUrl) return false
+  if (!frame || frame.parent !== null || !decoderExpectedUrl) return false
+  if (!sameFileDocument(frame.url, decoderExpectedUrl)) return false
   return true
 }
 
@@ -2808,7 +2819,7 @@ function ensureExclusiveBoundsEventGuard(w: BrowserWindow, displayId: number): v
     expected: () => {
       const display =
         screen.getAllDisplays().find((candidate) => candidate.id === displayId) ?? screen.getPrimaryDisplay()
-      return exclusiveOnboardingBounds(display.bounds, display.workArea)
+      return exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
     },
     ownsDisplay: () => onboardingExclusiveLive() && !overlayWindowTransparent && win === w && !w.isMinimized()
   })
@@ -2821,7 +2832,7 @@ function coversExclusiveOnboardingDisplay(w: BrowserWindow, expectedDisplay?: El
     if (w.isDestroyed() || !w.isVisible()) return false
     const bounds = w.getBounds()
     const display = expectedDisplay ?? screen.getDisplayMatching(bounds)
-    return sameRect(bounds, exclusiveOnboardingBounds(display.bounds, display.workArea))
+    return sameRect(bounds, exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform))
   } catch {
     return false
   }
@@ -2829,7 +2840,7 @@ function coversExclusiveOnboardingDisplay(w: BrowserWindow, expectedDisplay?: El
 
 /** Reapply the exact display rect when Electron/macOS has clamped the first onboarding setBounds. */
 function reconcileExclusiveOnboardingBounds(w: BrowserWindow, display: Electron.Display): void {
-  const stage = exclusiveOnboardingBounds(display.bounds, display.workArea)
+  const stage = exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
   try {
     w.setBounds(stage, false)
     if (!sameRect(w.getBounds(), stage)) {
@@ -2854,7 +2865,7 @@ function armExclusiveBoundsWatch(w: BrowserWindow, displayId: number): void {
     if (w.isMinimized()) return // a minimized tour is the person's choice, not a clamp to repair
     const display =
       screen.getAllDisplays().find((candidate) => candidate.id === displayId) ?? screen.getPrimaryDisplay()
-    const stage = exclusiveOnboardingBounds(display.bounds, display.workArea)
+    const stage = exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
     try {
       if (sameRect(w.getBounds(), stage)) {
         if (Date.now() >= expiresAt) stopExclusiveBoundsWatch()
@@ -2884,7 +2895,7 @@ function applyExclusiveOnboardingStage(w: BrowserWindow, display = screen.getDis
     return false
   }
   stopOverlayCursorWatch()
-  const stage = exclusiveOnboardingBounds(display.bounds, display.workArea)
+  const stage = exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
   currentWidth = stage.width
   lastBarHeight = stage.height
   applyOverlayChrome({ type: 'exclusive-onboarding' })
@@ -3080,7 +3091,8 @@ function createWindow(targetDisplay?: Electron.Display): void {
     metrics: placementMetrics,
     topMargin: ISLAND_TOP_MARGIN,
     placement,
-    anchor: placement === 'right-edge' ? rightEdgeAnchors.fraction(placementDisplay) : undefined
+    anchor: placement === 'right-edge' ? rightEdgeAnchors.fraction(placementDisplay) : undefined,
+    platform: process.platform // Windows first run: a centred window that leaves the taskbar visible
   }), placementDisplay)
   if (onboardingLive) {
     currentWidth = firstPaint.width
@@ -3181,9 +3193,7 @@ function createWindow(targetDisplay?: Electron.Display): void {
     win.setContentProtection(contentProtectionOn())
     // Island/bar overlay stays out of Mission Control; exclusive Act 1 must remain findable.
     win.setHiddenInMissionControl?.(!onboardingLive)
-    // Windows: skipTaskbar is not durable (Electron/Windows re-evaluate it on show/restore/focus), so re-assert
-    // the policy on every such transition. Since 2026-11-18 the policy keeps a taskbar button (an ordinary app the
-    // owner can minimize and find); restoring a parked overlay from the taskbar reveals the bar.
+    // Windows re-evaluates skipTaskbar on show. Keep the taskbar button; restoring a parked overlay reveals the bar.
     if (process.platform === 'win32') {
       const overlay = win // capture THIS instance — the module-level `win` binding is reassignable
       const reassertSkipTaskbar = (): void => overlay.setSkipTaskbar(currentOverlayAppWindow().skipTaskbar)
@@ -4412,6 +4422,7 @@ function sendHotkey(action: HotkeyAction): void {
   const w = ensureWindow()
   if (!w) return
   const listeningActive = isMeetingListening()
+  if (action === 'toggle-listen' && !listeningActive && !meetingAutoStart.acceptToggle()) return
   if (action === 'settings') applySettingsSurface()
   if (action === 'settings') {
     if (!w.isVisible()) w.showInactive()
@@ -4420,9 +4431,7 @@ function sendHotkey(action: HotkeyAction): void {
     return
   }
   if (action === 'toggle-listen' && !listeningActive && !w.isVisible()) {
-    // Showing/restoring synchronously advances the input context and revokes unused grants. Mint only
-    // after that lifecycle callback has run; otherwise a hidden-window shortcut could invalidate its
-    // own start grant before the renderer consumes it.
+    // Showing/restoring revokes unused grants synchronously: mint only after that, or the start grant is lost.
     let routed = false
     let timeout: ReturnType<typeof setTimeout> | null = null
     const routeAfterShow = (): void => {
@@ -4436,6 +4445,7 @@ function sendHotkey(action: HotkeyAction): void {
       const frame = currentMainActivationFrame()
       if (!frame || !meetingStartActivationAuthority.mint(frame, MEETING_START_ACTION)) return
       w.webContents.send(IPC.hotkey, action)
+      meetingAutoStart.noteDelivered()
     }
     w.once('show', routeAfterShow)
     w.once('restore', routeAfterShow)
@@ -4459,6 +4469,7 @@ function sendHotkey(action: HotkeyAction): void {
     const frame = currentMainActivationFrame()
     if (frame) meetingStartActivationAuthority.mint(frame, MEETING_START_ACTION)
   }
+  if (action === 'toggle-listen') meetingAutoStart.noteDelivered()
   w.webContents.send(IPC.hotkey, action)
 }
 
@@ -5241,21 +5252,15 @@ function registerShortcuts(): void {
 
 let notifTimer: ReturnType<typeof setInterval> | null = null
 
-// Long-lived background intervals (Dust token refresh, license heartbeat, brain reconcile, retention
-// sweep) each do network/DNS or disk work on a timer. If one fires exactly as the process is torn down
-// — an OS quit, or an abrupt kill of a dev/driven instance — a resolve-in-flight can trip a SIGTRAP on
-// a blocking-pool thread (the shutdown-race crash class). Tracked here so will-quit cancels them ALL
-// before the rest of teardown, closing that race for good.
+// Long-lived background intervals (Dust token refresh, license heartbeat, brain reconcile, retention sweep) do
+// network/DNS or disk work; one firing during teardown can SIGTRAP, so will-quit cancels them ALL from here.
 const backgroundTimers: Array<ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>> = []
 const trackTimer = <T extends ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>>(t: T): T => {
   backgroundTimers.push(t)
   return t
 }
 
-/**
- * Native notification scheduler: a system notification ~1 minute before each calendar event. Polls every 30 s;
- * calendar/meeting-alert.ts owns the cache, edge trigger, dedupe and back-off, all bound to the auth generation.
- */
+/** Meeting notifier: a 30 s poll (calendar/meeting-alert.ts) for the 60 s alert and the auto record start. */
 function startMeetingNotifier(): void {
   if (notifTimer) return
   const tick = createMeetingAlert({
@@ -5273,6 +5278,8 @@ function startMeetingNotifier(): void {
         /* notifications may be blocked by the OS */
       }
     },
+    autoStartEnabled: meetingAutoStart.enabled,
+    onEventStart: meetingAutoStart.onEventStart,
     warn: (message, error) => mainLog.warn(message, error)
   })
   notifTimer = setInterval(() => {
@@ -5434,15 +5441,8 @@ function setTrayRecording(on: boolean): void {
 }
 
 /**
- * Speaker Intelligence (Phases A/B): best-effort backfill of human names onto a saved meeting's transcript lines,
- * from the Teams transcript of the SAME online meeting (tenant prerequisites: graph-transcript.ts). Runs
- * fire-and-forget right after a live meeting's normal save (IPC.saveTranscript below). Teams finishes the transcript
- * minutes after the meeting, so a first attempt that finds none reports `pending` and the save paths try again later
- * (infra/scheduler/teams-transcript-retry.ts); retries carry no enrollment snapshot.
- *
- * Every failure path degrades to a quiet, non-throwing result: a missing Graph permission, a meeting with
- * no Teams transcript, no text/time overlap, or being signed out must never surface as an error to the
- * user or touch the saved file. `named: 0` is a normal outcome, not a failure.
+ * Speaker Intelligence: best-effort names from the same meeting's Teams transcript. A miss reports
+ * `pending` and retries later. A failure, including `named: 0`, never touches the saved file.
  */
 async function backfillSpeakerNames(
   file: string,
@@ -8912,7 +8912,8 @@ function registerIpc(): void {
     capture: meetingMicCaptureAuthority,
     onCapturing: (startedAt) => {
       inputSessionAuthority.markMeetingCapturing(startedAt)
-    }
+    },
+    onStartRequested: () => meetingAutoStart.noteStartRequested()
   })
   registerMeetingPhaseIpc({
     ipcMain,
@@ -8964,9 +8965,6 @@ function registerIpc(): void {
     // ceiling is BAR_WIDTH itself since nothing legitimately needs to be wider than the full bar (a lower
     // ceiling here once clipped a wider toast's own content that had genuinely asked for more room).
     if (typeof payload?.width === 'number' && Number.isFinite(payload.width) && !onboardingExclusiveLive()) {
-      // +10 (not the height report's +2) gives the pill's own box-shadow/glow room to render without
-      // being hard-clipped at the window edge — see the .aw-pill / .aw-mark-glow comments in styles.css.
-      // Circle/Jarvis rest reports ~41; the old Math.max(120, …) floor left a 120 slab, never 41.
       const layout = liveOverlayLayout()
       const nextWidth = overlayHugNextWidth({
         reportedWidth: payload.width,
@@ -9060,6 +9058,7 @@ function registerIpc(): void {
     win?.hide()
     noteOverlay('renderer')
   })
+  registerWindowControlsIpc({ ipcMain, assertMainWindow, getWindow: () => win })
   ipcMain.handle(IPC.windowToggle, (e) => {
     assertMainWindow(e)
     toggleVisible()
@@ -9475,20 +9474,9 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         )
       })
 
-      // runStep is defined above (ahead of the display-media/permission/asr-model registrations so they can
-      // use it too). From here: stand up the tray + global shortcuts BEFORE the window. If createWindow() ever
-      // throws (transparent / always-on-top windows can fail on some GPU/compositor configs), the user still
-      // keeps a Show/Quit path instead of a hidden, unkillable process — the dock is already hidden and the
-      // taskbar is skipped.
-      // Eagerly refresh the Dust CLI session at launch (Tony: "always stay connected") rather than waiting for a
-      // request to 401 first. Only if Dust was connected before; best-effort and silent on failure (the lazy on-401
-      // refresh, refreshDustAuth above, still covers it). Reading the CLI's keychain item can cost a one-time macOS
-      // "allow access" prompt (remembered as "Always Allow" on a stable install) and a password prompt on builds whose
-      // code identity churns, so it is skipped while the imported token is fresh (<45 min of its ~1h life).
-      // MQA-051/MQA-054: that freshness window is the ONLY gate. The keep-warm was once darwin-only, but the prompt
-      // cost does not exist off macOS (dust-secret-store.ts: the current user's own credential never prompts) and
-      // dustcli.ts routes the Windows `dust.cmd` shim; darwin-only left Windows with no proactive re-mint, so the ~1h
-      // token lapsed and hookless background paths (brain ingest) dead-ended on a 401.
+      // Tray and shortcuts come before the window so a failed createWindow still leaves Show/Quit.
+      // Refresh a connected Dust CLI at launch, except while its token is still fresh. Not macOS-only:
+      // Windows must re-mint too, or the hour-long token lapses and background paths die on 401.
       const DUST_TOKEN_FRESH_MS = 45 * 60 * 1000
       const refreshAndPersistDust = (at: string): void => {
         if (!hasApiKey('dust')) return
@@ -9672,7 +9660,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
                 void reconcileMeetingsInBackground().catch((e) => mainLog.warn('[brain] reconcile tick failed:', e))
               }, BRAIN_RECONCILE_MS)
             )
-            // Product cadence is three named slots (06:00, 12:00, 18:00 America/Toronto), not an hourly
+            // Product cadence is three named slots (06:00, 12:00, 18:00 in the user's local time), not an hourly
             // consolidation poll. Catch up if Métis was closed across a slot; then arm the next timeout.
             try {
               wireIntelligenceIndexWork()

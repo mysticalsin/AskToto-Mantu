@@ -29,8 +29,9 @@ import { fetchHistory, type HistoryItem } from './history/list-fetch'
 import { tabStopFile } from './history/list-keyboard'
 import { useRelistOnFocus } from './history/relist'
 import { useRowKeyboard } from './history/use-row-keyboard'
-import { armSlowNotice, degradedBanner, listBody, nextListPhase, type ListPhase } from './history/list-status'
-import { emptyHistoryCopy } from './history/list-status'
+import {
+  armSlowNotice, degradedBanner, emptyHistoryCopy, listBody, nextListPhase, type ListPhase
+} from './history/list-status'
 import { RECALL_SEARCH_MAX_CHARS, searchCapNotice } from '@shared/recall-search'
 import type { MeetingSummary, RecallHit } from '@shared/ipc'
 import { useExportNotice } from '../features/export/ExportReceiptNotice'
@@ -51,7 +52,6 @@ export {
   type MeetingIndexStatus
 } from './history/recall-view-helpers'
 
-// Cap the first paint to the most recent N: rendering hundreds of rows on every keystroke stutters. "Show all" opts in.
 const INITIAL_RENDER_CAP = 100
 
 // ---------------------------------------------------------------------------

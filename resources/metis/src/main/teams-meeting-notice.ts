@@ -16,9 +16,9 @@ import { auditLog, mainLog } from './logger'
 export { TEAMS_NOTICE_TEXT }
 
 /**
- * Teams chat notice. OFF unless the user turns it on in Settings > Calendar (a message posted as the user is
- * never sent without that opt-in). When it is on and Listen starts during a Teams meeting on the signed-in user's
- * calendar, Métis posts the Métis logo and TEAMS_NOTICE_TEXT (shown in full next to the setting) in that
+ * Teams chat notice. On when the saved key is absent (owner 2026-11-26). An explicit false stays off, and this
+ * function posts only for a strict true. When it is on and Listen starts during a Teams meeting on the signed-in
+ * user's calendar, Métis posts the Métis logo and TEAMS_NOTICE_TEXT (shown in full next to the setting) in that
  * meeting's chat, as the user. If the chat rejects the logo message for a reason other than missing permission,
  * the same sentence is posted once as plain text. Once per meeting chat for 7 days; a restart inside that window
  * posts nothing. The record is a hash of the chat id and the time.
@@ -138,6 +138,19 @@ export function threadIdFromJoinUrl(joinUrl: string): string | null {
   return /^19:[^/\s]+@thread\.(?:v2|tacv2|skype)$/.test(id) ? id : null
 }
 
+/** Sends the one-line outcome to every live window. require('electron'): the bytecode build has no import(). */
+export function broadcastTeamsNotice(line: string): void {
+  try {
+    const { BrowserWindow } = require('electron') as typeof import('electron')
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (win.isDestroyed()) continue
+      win.webContents.send(COMMAND_CONFIRM_IPC.notice, { code: 'teams_notice', copy: line })
+    }
+  } catch {
+    // A display failure never changes the outcome.
+  }
+}
+
 const defaultDeps: TeamsNoticeDeps = {
   now: () => Date.now(),
   getToken: async (scopes) => {
@@ -149,18 +162,7 @@ const defaultDeps: TeamsNoticeDeps = {
   },
   fetch: (input, init) => fetch(input, init),
   log: (message) => mainLog.info(message),
-  notify: (line) => {
-    // require, not import(): the bytecode build has no dynamic-import callback.
-    try {
-      const { BrowserWindow } = require('electron') as typeof import('electron')
-      for (const win of BrowserWindow.getAllWindows()) {
-        if (win.isDestroyed()) continue
-        win.webContents.send(COMMAND_CONFIRM_IPC.notice, { code: 'teams_notice', copy: line })
-      }
-    } catch {
-      // A display failure never changes the outcome.
-    }
-  }
+  notify: (line) => broadcastTeamsNotice(line)
 }
 
 const TOLD_FILE = 'teams-notice-told.json'
@@ -379,7 +381,7 @@ export async function tellTeamsMeetingChat(
 }
 
 async function tell(enabled: boolean, deps: TeamsNoticeDeps): Promise<TeamsNoticeOutcome> {
-  if (enabled !== true) return 'off' // strictly opt-in: anything but an explicit true posts nothing
+  if (enabled !== true) return 'off' // anything but an explicit true posts nothing
   const token = await deps.getToken(TEAMS_NOTICE_SCOPES)
   if (!token) return 'no-token'
   const signal = AbortSignal.timeout(CHAIN_TIMEOUT_MS)

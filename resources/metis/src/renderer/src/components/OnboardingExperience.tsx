@@ -1,8 +1,4 @@
-/**
- * Métis onboarding as an EXPERIENCE: the exclusive narrative tour from hero to Ready. Its deliberate
- * constraints (real checks, the guarded Act 2 demo, Ready as the only finish, the skip control after the
- * permissions step) are recorded in docs/design/ONBOARDING-FLOW.md ("Component notes").
- */
+/** Exclusive onboarding tour. Ready is the only finish. Sign-in has no Skip. */
 import { useCallback, useEffect, useRef, useState, Suspense, useLayoutEffect } from 'react'
 import {
   Check,
@@ -45,6 +41,7 @@ import { prefetchOnboardingDemoChunks } from '../lib/onboarding-demo-prefetch'
 import { OnboardingDemoScene } from './OnboardingDemoScene'
 import { OnboardingAppearance } from './OnboardingAppearance'
 import { OnboardingPersonaCard } from './OnboardingPersonaCard'
+import { OnboardingWindowControls } from './OnboardingWindowControls'
 import { KineticGrid } from './onboarding/KineticGrid'
 import { shouldMountKineticGrid } from '../lib/onboarding-kinetic-grid'
 import { isWindows } from '../lib/keys'
@@ -1022,8 +1019,7 @@ export function OnboardingExperience({
   const asrBlocksContinue = setupAsrBlocksContinue(rows, asrStatus, setupAccessFailOpen)
   const speechNote = setupSpeechNote(productPackageMode, onDeviceBackup, asrBlocksContinue && scanDone)
 
-  // Lady stays first. Next still records the problem scene; while sign-in is required that
-  // click shows Sign-to-Metis instead, with no Skip and no way through without Microsoft.
+  // Sign-in after the lady has no Skip. Minimize and Quit stay on this step.
   if (
     screenAfterLadyNext(signInRequired) === 'sign-in' &&
     scene !== 'hero' &&
@@ -1032,6 +1028,7 @@ export function OnboardingExperience({
   ) {
     return (
       <div className="onboard-root relative z-10 flex h-full w-full items-center justify-center px-6">
+        <OnboardingWindowControls />
         <OnboardingSignInScene authStatus={authStatus} onSignIn={onSignIn} onOpenSettings={onOpenSettings} />
       </div>
     )
@@ -1045,6 +1042,7 @@ export function OnboardingExperience({
         onPointerDown={music.start}
       >
         {shouldMountKineticGrid(scene) && <KineticGrid />}
+        <OnboardingWindowControls />
         <button
           type="button"
           className="onboard-mute no-drag focus-ring"

@@ -54,16 +54,15 @@ function parseVerdict(text: string): { key: string; rest: string } | null {
 }
 
 /** What fixes an error: a visit to Settings, or simply trying again. */
-type ErrorFix = 'settings' | 'retry'
+type ErrorFix = 'settings' | 'retry' | 'dust'
 
 /** Turn a raw provider error into one plain sentence and the one thing that fixes it (section B failure
  *  states). The raw message is kept so it can sit behind a Details disclosure. */
 function errorHint(error: string): { sentence: string; fix: ErrorFix } | null {
   const e = error.toLowerCase()
-  // No hint for main's Dust reconnect message (index.ts: "Open Settings and reconnect Dust once"): the
-  // remedy is already complete, and the key hint below would send the user to re-enter an OAuth token the
-  // Dust CLI minted, one they never typed and cannot re-paste.
-  if (/dust session expired/.test(e)) return null
+  // Dust session expiry signs in again. It is not an API key the person can re-paste.
+  if (/dust session expired/.test(e))
+    return { sentence: 'Your Dust sign-in expired. Sign in again to continue.', fix: 'dust' }
   if (/rate.?limit|\b429\b|too many request/.test(e))
     return { sentence: 'The provider is rate-limiting requests. Wait a moment, then retry.', fix: 'retry' }
   // `expired` must carry key/api/token context: on its own it also matches a session/OAuth expiry, whose
@@ -263,13 +262,14 @@ export const Answer = memo(function Answer({
   provider,
   instant,
   awaitingFirst,
+  completion,
   onRetry,
   onOpenSettings,
+  onSignInDust,
   onGoDeeper,
   captureAccel,
   askId,
-  variant = 'default',
-  completion
+  variant = 'default'
 }: {
   text: string
   streaming: boolean
@@ -295,9 +295,12 @@ export const Answer = memo(function Answer({
   instant?: boolean
   /** First output of this ask not in yet: show Thinking, never the previous answer's text. */
   awaitingFirst?: boolean
+  /** How the run ended. A stopped or incomplete run is never credited as a finished answer. */
+  completion?: 'pending' | 'complete' | 'incomplete' | 'stopped'
   onRetry?: () => void
   /** Opens Settings where an error or setup prompt can be fixed. The card shows its action only when given. */
   onOpenSettings?: () => void
+  onSignInDust?: () => void
   onGoDeeper?: () => void
   /** The LIVE, resolved screen-capture accelerator (settings.shortcuts.capture, or the shipped default),
    *  passed down from App so this empty-state hint never shows a stale/hardcoded binding once the user
@@ -309,8 +312,6 @@ export const Answer = memo(function Answer({
   askId?: string
   /** The right-edge dock has a fixed narrow reading surface; its footer must wrap inside that surface. */
   variant?: 'default' | 'sidecar'
-  /** How the run ended (answerEnding): 'stopped' is a stop the person asked for; 'incomplete' without an error is a cancel the app made. */
-  completion?: 'pending' | 'complete' | 'incomplete' | 'stopped'
 }): JSX.Element {
   const [copied, flashCopied] = useFlash(1500)
   const [copyError, setCopyError] = useState<string | null>(null)
@@ -574,8 +575,9 @@ export const Answer = memo(function Answer({
 
   if (error) {
     const { sentence, detail, fix, setup } = describeError(error)
-    const run = fix === 'settings' ? onOpenSettings : onRetry
-    const actionLabel = fix === 'settings' ? 'Open Settings' : 'Retry'
+    const run = fix === 'dust' ? (onSignInDust ?? onOpenSettings) : fix === 'settings' ? onOpenSettings : onRetry
+    const actionLabel = fix === 'dust' ? (onSignInDust ? 'Sign in to Dust' : 'Open Settings')
+      : fix === 'settings' ? 'Open Settings' : 'Retry'
     return (
       <div className={containerClass}>
         {header}
@@ -646,11 +648,9 @@ export const Answer = memo(function Answer({
           {/* Capture can be UNBOUND ('' is the unbind sentinel — see the shortcuts schema in shared/ipc.ts),
               so never print a key hint with an empty key in it. Point at the bar's camera button instead,
               which is always there. Same truthfulness rule Bar.tsx:555 already applies to its tooltip. */}
-          {stopped
-            ? 'Stopped before an answer.'
-            : captureAccel
-              ? `Ask a question or press ${accelLabel(captureAccel)} to capture your screen.`
-              : 'Ask a question, or use the camera button in the bar to capture your screen.'}
+          {stopped ? 'Stopped before an answer.' : captureAccel
+            ? `Ask a question or press ${accelLabel(captureAccel)} to capture your screen.`
+            : 'Ask a question, or use the camera button in the bar to capture your screen.'}
         </div>
       </div>
     )

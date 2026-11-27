@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Bell, Calendar, CircleCheck, ExternalLink, ShieldCheck } from 'lucide-react'
+import { Bell, Calendar, CircleCheck, ExternalLink, MessagesSquare, ShieldCheck, Video } from 'lucide-react'
 import type { AuthStatus, PublicSettings } from '@shared/ipc'
 import { AgendaView } from '../../components/AgendaView'
 import { InlineOrb } from '../../components/AgentStatus'
@@ -207,8 +207,20 @@ export function CalendarTab({
         />
         {alerts.hint && <OsSettingsHint id={alertsHintId} text={alerts.hint} pane="notifications" />}
         <ToggleRow
+          label="Auto record meetings"
+          desc="Start recording when a calendar meeting begins. Needs Microsoft sign-in."
+          on={settings.meetingAutoRecord ?? false}
+          onChange={(v) => void patch({ meetingAutoRecord: v })}
+          disabled={settings.managedKeys.includes('meetingAutoRecord')}
+          icon={Video}
+        />
+        <ToggleRow
           label="Tell the Teams meeting chat"
-          desc={`Off by default. When on, and you start Listen in a Teams meeting from your calendar, Métis posts this one line in that meeting's chat, as you: "${TEAMS_NOTICE_TEXT}" Once per meeting. Needs the ChatMessage.Send permission for the Métis app.`}
+          desc={
+            'On by default. When you start Listen in a Teams meeting from your calendar, Métis posts ' +
+            `this one line in that meeting's chat, as you: "${TEAMS_NOTICE_TEXT}" Once per meeting. ` +
+            'Needs the ChatMessage.Send permission for the Métis app.'
+          }
           on={settings.teamsChatNotice === true}
           onChange={(v) => void patch({ teamsChatNotice: v })}
           disabled={settings.managedKeys.includes('teamsChatNotice')}
