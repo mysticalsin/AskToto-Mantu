@@ -46,6 +46,7 @@ export function OverlayOrbPicker({
             type="button"
             role="radio"
             aria-checked={on}
+            aria-label={`${OVERLAY_ORB_COPY[id].title}. ${OVERLAY_ORB_COPY[id].desc}`}
             disabled={locked}
             onClick={() => onChange(id)}
             className={
@@ -57,7 +58,11 @@ export function OverlayOrbPicker({
             <OrbDiagram id={id} animate={on} />
             <span className="overlay-chrome-card__title">
               {OVERLAY_ORB_COPY[id].title}
-              {id === 'jakub' ? <span className="overlay-chrome-card__default">Default</span> : null}
+              {id === 'jakub' ? (
+                <span className="overlay-chrome-card__default" aria-hidden="true">
+                  Default
+                </span>
+              ) : null}
             </span>
             <span className="overlay-chrome-card__desc">{OVERLAY_ORB_COPY[id].desc}</span>
           </button>
