@@ -42,8 +42,14 @@ describe('MQA-286 — Settings open path sets min bounds', () => {
       index.indexOf('function applySettingsSurface(): void'),
       index.indexOf('function leaveSettingsSurface')
     )
-    expect(settings).toMatch(/openOverlaySettingsSurface\(win, rect, applyOverlaySurfaceChrome\)/)
+    expect(settings).toMatch(/openOverlaySettingsSurface\(win, rect, applyOverlaySurfaceChrome/)
     expect(settings).not.toMatch(/applyOverlaySurfaceChrome\(\)/)
+    const fitAt = settings.indexOf('fitSettingsSurface(')
+    const minAt = settings.indexOf('setMinimumSize(')
+    expect(fitAt).toBeGreaterThan(-1)
+    expect(minAt).toBeGreaterThan(fitAt)
+    expect(settings).toMatch(/setMinimumSize\(rect\.width, rect\.height\)/)
+    expect(settings).not.toMatch(/setMinimumSize\(SETTINGS_WINDOW_MIN\.width, SETTINGS_WINDOW_MIN\.height\)/)
     const restore = index.slice(
       index.indexOf('function restoreBarWidth(): void'),
       index.indexOf('function repairOverlayBoundsForReveal')
@@ -64,7 +70,7 @@ describe('MQA-286 — Settings open path sets min bounds', () => {
     expect(index).toMatch(/if \(action === 'settings'\) applySettingsSurface\(\)/)
     expect(index).toMatch(/tray\.on\('click', \(\) => sendHotkey\('settings'\)\)/)
     expect(index).toMatch(/if \(mode === 'settings'\) applySettingsSurface\(\)/)
-    expect(index).toMatch(/win\.setMinimumSize\(SETTINGS_WINDOW_MIN\.width, SETTINGS_WINDOW_MIN\.height\)/)
+    expect(index).toMatch(/win\.setMinimumSize\(rect\.width, rect\.height\)/)
     expect(index).toMatch(/settingsOpenRect/)
     expect(index).toMatch(/if \(settingsSurfaceOpen\(\)/)
     expect(index).toMatch(/settingsContentHeight/)
