@@ -184,7 +184,7 @@
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 12px;
-  background: #2a1840;
+  background: rgba(255, 255, 255, 0.06);
   padding: 10px 12px 11px;
   text-align: left;
   color: #f4f4f5;
@@ -194,12 +194,12 @@
     background 160ms ease;
 }
 .onboard-persona:hover {
-  background: #342050;
+  background: rgba(255, 255, 255, 0.1);
   transform: scale(1.02);
 }
 .onboard-persona.is-selected {
   border-color: rgba(244, 244, 245, 0.55);
-  background: #3d2468;
+  background: rgba(255, 255, 255, 0.14);
 }
 .onboard-persona-label {
   margin: 0;
@@ -526,7 +526,7 @@ button.onboard-cta {
   padding: 0 18px;
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 999px;
-  background: #2a1840;
+  background: rgba(255, 255, 255, 0.06);
   color: var(--color-ink);
   font-size: 14px;
   font-weight: 500;
@@ -539,7 +539,7 @@ button.onboard-cta {
 }
 .onboard-interview-chip.is-selected {
   border-color: rgba(244, 244, 245, 0.55);
-  background: #3d2468;
+  background: rgba(255, 255, 255, 0.14);
 }
 .onboard-interview-input,
 .onboard-interview-name {
@@ -567,7 +567,7 @@ button.onboard-cta {
   gap: 2px;
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 12px;
-  background: #2a1840;
+  background: rgba(255, 255, 255, 0.06);
   padding: 10px 12px 11px;
   text-align: left;
   color: var(--color-ink);
@@ -637,10 +637,7 @@ button.onboard-cta {
   }
 }
 
-/* Scene cards sit on an opaque fill so the kinetic bed cannot paint through them. */
-.onboard-root .onboard-tell-card {
-  background-color: #2a1840;
-}
+/* Tell-the-room keeps the shared glass from .onboard-tell-card. No second purple plate. */
 .onboard-tell-stack {
   display: flex;
   width: min(100%, 560px);
@@ -664,31 +661,30 @@ button.onboard-cta {
   text-align: center;
   line-height: 1.35;
 }
-/* Scene content sits on one opaque plate so the kinetic bed cannot show through a title,
-   a card or a privacy line. Setup cards do not blur that bed. */
+/* Sections sit on the kinetic bed. Cards and fields use the overlay glass, not a darker purple plate. */
 .onboard-root:has(.onboard-kinetic-grid) .onboard-tour-slot > *,
 [data-setup-scene] {
   isolation: isolate;
-  background-color: #1a1028;
+  background-color: transparent;
 }
 [data-setup-scene] .glass-strong {
   background-image: none;
-  background-color: rgb(36 22 47);
+  background-color: rgba(255, 255, 255, 0.06);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
 .onboard-tour-slot input:not([type='checkbox']) {
-  background-color: #24162f;
+  background-color: rgba(255, 255, 255, 0.06);
 }
 .onboard-coach [data-testid='coach-edge-preview'] {
   position: relative;
   z-index: 1;
   height: 96px;
   overflow: hidden;
-  background-color: #24162f;
+  background-color: rgba(255, 255, 255, 0.06);
 }
 .onboard-coach-choice {
   position: relative;
   z-index: 3;
-  background-color: #24162f;
+  background-color: rgba(255, 255, 255, 0.06);
 }

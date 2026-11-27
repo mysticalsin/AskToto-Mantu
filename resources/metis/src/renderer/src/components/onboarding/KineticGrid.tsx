@@ -92,11 +92,6 @@ export function KineticGrid(): JSX.Element {
         if (!moving) mouse = { ...pointer }
         ctx.fillStyle = KINETIC_COLORS.bg
         ctx.fillRect(0, 0, cssW, cssH)
-        const wash = ctx.createRadialGradient(cssW * 0.5, cssH * 0.35, 40, cssW * 0.5, cssH * 0.4, Math.max(cssW, cssH) * 0.7)
-        wash.addColorStop(0, KINETIC_COLORS.bgDeep)
-        wash.addColorStop(1, KINETIC_COLORS.bg)
-        ctx.fillStyle = wash
-        ctx.fillRect(0, 0, cssW, cssH)
 
         const step = KINETIC_CELL
         const cols = Math.ceil(cssW / step) + 1
