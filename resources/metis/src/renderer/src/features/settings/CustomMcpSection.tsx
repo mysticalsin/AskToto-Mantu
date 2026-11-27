@@ -192,9 +192,10 @@ export function CustomMcpSection(): JSX.Element {
         })}
 
         <div className="flex flex-col gap-2 rounded-[10px] border border-dashed border-[var(--cl-border)] p-3">
-          <span className="text-[12px] font-medium text-[color:var(--cl-foreground)]">Add an https server</span>
+          <span className="text-[12px] font-medium text-[color:var(--cl-foreground)]">Add a server address</span>
           <input
             className={ctl}
+            aria-label="Server name"
             placeholder="Name"
             maxLength={60}
             value={label}
@@ -202,6 +203,7 @@ export function CustomMcpSection(): JSX.Element {
           />
           <input
             className={ctl}
+            aria-label="Server address"
             placeholder="https://example.com/mcp"
             value={url}
             onChange={(e) => setUrl(e.target.value)}
