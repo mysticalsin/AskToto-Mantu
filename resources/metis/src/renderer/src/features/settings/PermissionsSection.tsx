@@ -151,10 +151,19 @@ export function PermissionsSection(): JSX.Element {
   const [lastCheckPass, setLastCheckPass] = useState<ScreenCaptureCheckResult['pass'] | null>(null)
   const [checkBusy, setCheckBusy] = useState(false)
   const [checkResult, setCheckResult] = useState<ScreenCaptureCheckResult | null>(null)
+  const [canReadFrame, setCanReadFrame] = useState<boolean | null>(null)
   const alive = useRef(true)
   const checkLock = useRef(false)
   useEffect(() => {
     alive.current = true
+    void window.toto
+      .getSettings()
+      .then((settings) => {
+        if (alive.current) setCanReadFrame(settings.visionReady === true)
+      })
+      .catch(() => {
+        if (alive.current) setCanReadFrame(false)
+      })
     return () => {
       alive.current = false
     }
@@ -204,7 +213,12 @@ export function PermissionsSection(): JSX.Element {
           <button
             type="button"
             onClick={runScreenCheck}
-            disabled={checkBusy}
+            disabled={checkBusy || (lastCheckPass != null && canReadFrame === false)}
+            title={
+              lastCheckPass != null && canReadFrame === false
+                ? 'Connect an AI that can read images in Settings → AI first.'
+                : undefined
+            }
             className="no-drag cl-focus rounded-full bg-[var(--cl-primary)]/15 px-2.5 py-1 text-[11px] font-semibold text-[color:var(--cl-primary)] hover:bg-[var(--cl-primary)]/25 disabled:opacity-60"
           >
             {checkBusy
@@ -217,8 +231,9 @@ export function PermissionsSection(): JSX.Element {
           </button>
         </div>
         <div className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-          The first check only looks at permission. Check again to ask your AI to read one frame. That frame goes
-          to the AI you connected. The written result stays on this computer.
+          {canReadFrame
+            ? 'The first check only looks at permission. Check again to ask your AI to read one frame. That frame goes to the AI you connected. The written result stays on this computer.'
+            : 'The first check only looks at permission. A second check can ask an AI to read one frame once one that can read images is connected in Settings → AI. The written result stays on this computer.'}
         </div>
         <div role="status" data-check-state={checkState}>
           {checkBusy ? (
