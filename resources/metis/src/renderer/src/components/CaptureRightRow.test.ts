@@ -205,6 +205,12 @@ describe('R6: a granted Microphone or Accessibility row in Settings still has an
     const html = renderToStaticMarkup(createElement(CaptureRightRowView, { row: ready('microphone'), busy: false, onFix: noop, granted }))
     expect(buttons(html)).toEqual(['Test', 'Open settings'])
   })
+  it('hides Open settings when this computer has no pane', () => {
+    const html = renderToStaticMarkup(
+      createElement(CaptureRightRowView, { row: ready('microphone'), busy: false, onFix: noop, granted, openSettings: false })
+    )
+    expect(buttons(html)).toEqual(['Test'])
+  })
   it('accessibility gets only Open settings', () => {
     const html = renderToStaticMarkup(createElement(CaptureRightRowView, { row: ready('accessibility'), busy: false, onFix: noop, granted }))
     expect(buttons(html)).toEqual(['Open settings'])

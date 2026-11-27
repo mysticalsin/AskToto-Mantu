@@ -123,7 +123,8 @@ export function CaptureRightRowView({
   help,
   hideLabel = false,
   meetingLive,
-  stacked = false
+  stacked = false,
+  openSettings = true
 }: {
   row: CaptureRightRow
   busy: boolean
@@ -136,6 +137,8 @@ export function CaptureRightRowView({
   hideLabel?: boolean
   /** Settings is open during a live meeting: meeting-audio tests must not arm or play a tone. */
   meetingLive?: boolean
+  /** False when this computer has no settings pane for the right. */
+  openSettings?: boolean
   /** Onboarding setup: dot and status on one line, then the hint, then the button. */
   stacked?: boolean
 }): JSX.Element {
@@ -194,9 +197,11 @@ export function CaptureRightRowView({
               {granted.micTest === 'running' ? 'Testing…' : 'Test'}
             </button>
           )}
-          <button type="button" onClick={() => granted.onOpenSettings(row)} className={LINK}>
-            Open settings
-          </button>
+          {openSettings && (
+            <button type="button" onClick={() => granted.onOpenSettings(row)} className={LINK}>
+              Open settings
+            </button>
+          )}
           {row.kind === 'microphone' && granted.micTest && (
             <span role="status" className="text-[11px] leading-snug opacity-70">
               {MIC_TEST_TEXT[granted.micTest]}
@@ -265,7 +270,8 @@ export function CaptureRightsList({
   variant,
   granted,
   helpFor,
-  meetingLive
+  meetingLive,
+  openSettings
 }: {
   rows: CaptureRightRow[]
   busyKind: CaptureRightKind | null
@@ -274,6 +280,7 @@ export function CaptureRightsList({
   granted?: GrantedRowActions
   helpFor?: (row: CaptureRightRow) => CaptureRightHelp | null
   meetingLive?: boolean
+  openSettings?: boolean
 }): JSX.Element {
   return (
     <div className="flex flex-col">
@@ -287,6 +294,7 @@ export function CaptureRightsList({
           granted={granted}
           help={helpFor?.(row) ?? null}
           meetingLive={meetingLive}
+          openSettings={openSettings}
         />
       ))}
     </div>
@@ -474,7 +482,7 @@ export function useCaptureRights(opts: { resumeOnboarding?: boolean; autoTest?: 
     },
     [perms?.appBundlePath, tries]
   )
-  return { rows, busyKind, fix, refresh, helpFor, meetingLive }
+  return { rows, busyKind, fix, refresh, helpFor, meetingLive, platform }
 }
 
 /** The full panel: every right, each with its one button. */
@@ -485,7 +493,7 @@ export function CaptureRightsPanel({
   variant?: Variant
   resumeOnboarding?: boolean
 }): JSX.Element {
-  const { rows, busyKind, fix, helpFor, meetingLive } = useCaptureRights({ resumeOnboarding })
+  const { rows, busyKind, fix, helpFor, meetingLive, platform } = useCaptureRights({ resumeOnboarding })
   const [micTest, setMicTest] = useState<GrantedRowActions['micTest']>(null)
   const alive = useRef(true)
   const micInflight = useRef(false)
@@ -524,6 +532,7 @@ export function CaptureRightsPanel({
       granted={granted}
       helpFor={helpFor}
       meetingLive={meetingLive}
+      openSettings={platform !== 'linux'}
     />
   )
 }
