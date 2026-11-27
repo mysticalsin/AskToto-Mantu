@@ -147,7 +147,9 @@ export function OptionalComponentsView(props: OptionalComponentsViewProps): JSX.
                 <dd className="m-0">{item.sourceHost}</dd>
                 <dt>Size</dt>
                 <dd className="m-0">
-                  {formatBytes(item.downloadBytes)} download · {formatBytes(item.installedBytes)} on disk
+                  {item.presence === 'absent'
+                    ? `${formatBytes(item.downloadBytes)} download`
+                    : `${formatBytes(item.downloadBytes)} download · ${formatBytes(item.installedBytes)} on disk`}
                 </dd>
                 <dt>Privacy</dt>
                 <dd className="m-0">{item.privacyNote}</dd>

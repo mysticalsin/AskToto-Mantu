@@ -125,9 +125,10 @@ export function SpeechPackSection({
     row?.state !== 'not-configured'
   const displayedState = displayedPackState(state, selectedReadiness?.state)
   const diskLine = row ? packDiskLine(row) : null
-  const downloadsOff = currentSnapshot
-    ? downloadsTurnedOffNote(currentSnapshot.featureEnabled, canReviewPlan, active)
-    : null
+  const downloadsOff =
+    currentSnapshot && selectedReadiness?.state !== 'ready'
+      ? downloadsTurnedOffNote(currentSnapshot.featureEnabled, canReviewPlan, active)
+      : null
   const run = async (action: Extract<Action, 'pause' | 'cancel'>): Promise<void> => {
     if (!row) return
     const epoch = selectionEpoch.current
@@ -275,7 +276,7 @@ export function SpeechPackSection({
           ) : null}
           {downloadsOff ? (
             <p role="status" className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-              {downloadsOff} If the transcription files above say ready, you can ignore this row.
+              {downloadsOff}
             </p>
           ) : null}
           {selectedReadiness?.state === 'runtime-needed' && (
@@ -320,7 +321,7 @@ export function SpeechPackSection({
             <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">Files and model test passed.</p>
           )}
           <div className="flex flex-wrap gap-2">
-            {!active && state !== 'ready' && canReviewPlan && (
+            {!active && state !== 'ready' && selectedReadiness?.state !== 'ready' && canReviewPlan && (
               <button
                 type="button"
                 disabled={busy || !currentSnapshot.featureEnabled}

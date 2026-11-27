@@ -63,12 +63,12 @@ export function readinessLabel(state: Readiness): string {
   }
 }
 
-/** A paused or failed transfer is the status. Readiness explains a model that is sitting idle. */
+/** A transfer in progress is the status. Once the engine can run, the row says Ready. */
 export function displayedPackState(componentState: PackState, readiness: Readiness | undefined): string {
   if (!readiness) return 'Engine status unavailable'
   if (TRANSFER.has(componentState)) return packStateLabel(componentState)
-  if (readiness !== 'ready') return readinessLabel(readiness)
-  return packStateLabel(componentState)
+  if (readiness === 'ready') return 'Ready'
+  return readinessLabel(readiness)
 }
 
 function gib(bytes: number): string {
