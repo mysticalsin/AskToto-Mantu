@@ -169,17 +169,17 @@ export function VoiceActionsSection({
   const audioDevices = useAudioDeviceCounts()
   const noMic = audioDevices != null && audioDevices.input === 0
   const canStartConversation = on && conversationEnabled && !managed && !cloudOnly && !noMic
+  const shortcutUnavailable = on && snapshot?.shortcut === 'unavailable'
+  const subDisabled = managed || !on || shortcutUnavailable
   let conversationReason: string | null = null
-  if (noMic && on && !managed && !cloudOnly) {
+  if (noMic && shortcutUnavailable && !managed && !cloudOnly) {
     conversationReason = 'No microphone was found, so a spoken conversation cannot start.'
-  } else if (!on && !managed && !cloudOnly) conversationReason = VOICE_ACTIONS_COPY.conversationNeedsVoice
-  else if (on && !conversationEnabled && !managed && !cloudOnly) {
+  } else if (!noMic && !on && !managed && !cloudOnly) conversationReason = VOICE_ACTIONS_COPY.conversationNeedsVoice
+  else if (!noMic && on && !conversationEnabled && !managed && !cloudOnly) {
     conversationReason = VOICE_ACTIONS_COPY.conversationNeedsToggle
   }
   const conversationReasonId = conversationReason ? 'voice-actions-conversation-reason' : undefined
   const preview = !chosen && snapshot !== null && !snapshot.enabled && !cloudOnly
-  const shortcutUnavailable = on && snapshot?.shortcut === 'unavailable'
-  const subDisabled = managed || !on || shortcutUnavailable
 
   const notifyRecorder = (active: boolean): void => {
     try {
@@ -195,8 +195,14 @@ export function VoiceActionsSection({
   return (
     <Section
       title={VOICE_ACTIONS_COPY.title}
-      desc={shortcutUnavailable ? VOICE_ACTIONS_COPY.unavailable : VOICE_ACTIONS_COPY.desc}
-      notice="consent"
+      desc={
+        shortcutUnavailable
+          ? VOICE_ACTIONS_COPY.unavailable
+          : noMic
+            ? 'No microphone was found, so voice actions cannot hear you.'
+            : VOICE_ACTIONS_COPY.desc
+      }
+      notice={noMic && !shortcutUnavailable ? 'error' : 'consent'}
       icon={AudioLines}
     >
       <ToggleRow
@@ -246,11 +252,7 @@ export function VoiceActionsSection({
         ) : null}
         <ToggleRow
           label={VOICE_ACTIONS_COPY.conversationLabel}
-          desc={
-            noMic
-              ? 'No microphone was found, so this cannot listen.'
-              : VOICE_ACTIONS_COPY.conversationDesc
-          }
+          desc={noMic ? undefined : VOICE_ACTIONS_COPY.conversationDesc}
           on={noMic ? false : conversationEnabled}
           onChange={(enabled) =>
             void patch({ voiceActions: { ...voice, conversation: { ...voice.conversation, enabled } } })
@@ -305,13 +307,7 @@ export function VoiceActionsSection({
           defaultTokens={DEFAULT_VOICE_ACTIONS_SETTINGS.holdChord[chordKey]}
           platform={platform}
           disabled={subDisabled}
-          idleHint={
-            noMic
-              ? 'No microphone was found.'
-              : shortcutUnavailable
-                ? VOICE_ACTIONS_COPY.unavailable
-                : undefined
-          }
+          idleHint={noMic || shortcutUnavailable ? '' : undefined}
           onCommit={(tokens) =>
             void patch({ voiceActions: { ...voice, holdChord: { ...voice.holdChord, [chordKey]: tokens } } })
           }
