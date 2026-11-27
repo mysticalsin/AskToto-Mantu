@@ -2,6 +2,8 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { clearOnboardingResumeSetup } from '../../components/OnboardingScreenSetup'
 import { confirmAction, type NavigationGuardService } from '../../lib/navigation-guard'
 import { isWindows } from '../../lib/keys'
+import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
+import { hideFromCaptureHint, screenReaderFromAvailability } from '../../lib/ask-placeholder'
 import { PersonalizeModes } from './PersonalizeModes'
 import { ShowOnDisplay } from './ShowOnDisplay'
 import { IntelligenceTab } from './IntelligenceTab'
@@ -533,7 +535,7 @@ export function Settings({
                 <Section title="Screen capture" icon={Camera}>
                   <ToggleRow
                     label="Hide from screen capture"
-                    desc="Hides the Métis window from screen capture and sharing so people you share with never see it. Screen questions still work."
+                    desc={hideFromCaptureHint(screenReaderFromAvailability(settings.ocrAvailable, settingsCopyPlatform()))}
                     on={settings.contentProtection}
                     onChange={(v) => reportedPatch({ contentProtection: v })}
                     disabled={settings.managedKeys.includes('contentProtection')}

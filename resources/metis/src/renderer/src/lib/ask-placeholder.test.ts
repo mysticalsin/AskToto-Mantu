@@ -4,6 +4,7 @@ import {
   askPlaceholder,
   askReadinessFromSettings,
   captureControlHint,
+  hideFromCaptureHint,
   captureWaitingStatus,
   screenReaderFromAvailability,
   thinkingControlHint
@@ -55,6 +56,14 @@ describe('ask placeholder', () => {
     expect(captureWaitingStatus('connect')).toBeUndefined()
     expect(captureWaitingStatus('ready')).toBeUndefined()
     expect(captureWaitingStatus('ready', true)).toBe('Private View is on')
+  })
+
+  it('does not promise that screen questions work when this computer has no reader', () => {
+    expect(hideFromCaptureHint('off')).toBe(
+      'Hides the Métis window from screen capture and sharing so people you share with never see it. The screen reader is not on this computer.'
+    )
+    expect(hideFromCaptureHint('on')).toContain('Screen questions still work.')
+    expect(hideFromCaptureHint('unknown')).toContain('Screen questions still work.')
   })
 
   it('says the screen reader is not on this computer when OCR is unavailable, and does not offer Dust instead', () => {
