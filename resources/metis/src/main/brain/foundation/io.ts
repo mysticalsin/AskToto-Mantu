@@ -7,10 +7,31 @@ const held = new AsyncLocalStorage<Set<string>>()
 const tails = new Map<string, Promise<void>>()
 const lockDepth = new Map<string, number>()
 let replaceStageHook: (() => void) | null = null
+let lockReclaimHook: (() => void | Promise<void>) | null = null
+let lockReclaimGapHook: (() => void | Promise<void>) | null = null
+let lockStampHook: (() => void | Promise<void>) | null = null
 
 /** Test seam: runs after a rewrite is synced and before it replaces the page. */
 export function setReplaceStageHook(hook: (() => void) | null): void {
   replaceStageHook = hook
+}
+
+/**
+ * Test seam. No-op in production. Runs after this caller has decided the lock
+ * is reclaimable and before that directory is moved aside.
+ */
+export function setLockReclaimHook(hook: (() => void | Promise<void>) | null): void {
+  lockReclaimHook = hook
+}
+
+/** Test seam. No-op in production. Runs after a dead lock is set aside and before the new one is published. */
+export function setLockReclaimGapHook(hook: (() => void | Promise<void>) | null): void {
+  lockReclaimGapHook = hook
+}
+
+/** Test seam. No-op in production. Runs after a new lock directory exists and before its pid is written. */
+export function setLockStampHook(hook: (() => void | Promise<void>) | null): void {
+  lockStampHook = hook
 }
 
 /** Serializes writers for one brain. Re-enters when a write calls health on the same root. */
@@ -283,6 +304,85 @@ export async function claimRootLock(root: string): Promise<boolean> {
   return true
 }
 
+function discardTree(path: string): Promise<void> {
+  return rm(path, { recursive: true, force: true }).catch(() => undefined)
+}
+
+function sameLockClaim(observed: number | null, moved: number): boolean {
+  if (observed === null) return !Number.isInteger(moved) || moved <= 0
+  return moved === observed
+}
+
+/** True when dir is still the lock we decided to reclaim. A newer live pid is not ours to take. */
+async function reclaimableLock(dir: string, observed: number | null): Promise<boolean> {
+  if (!(await exists(dir))) return false
+  const current = await lockPid(dir)
+  if (observed === null) return !Number.isInteger(current) || current <= 0
+  if (current !== observed) return false
+  return current === process.pid || !pidAlive(current)
+}
+
+/**
+ * Publishes a private lock directory by rename on the same volume.
+ * The caller that fails to move the old directory aside does not delete whatever is there now.
+ */
+async function replaceLockDir(dir: string, observed: number | null): Promise<boolean> {
+  const parent = dirname(dir)
+  const token = randomUUID()
+  const staged = join(parent, `.root-lock-next-${token}`)
+  const aside = join(parent, `.root-lock-prev-${token}`)
+  let published = false
+  let asideIsDead = false
+  try {
+    await mkdir(staged)
+    await writeFile(join(staged, 'pid'), `${process.pid}\n`, { flag: 'wx' })
+    if (!(await reclaimableLock(dir, observed))) return false
+    if (lockReclaimHook) await lockReclaimHook()
+    try {
+      await rename(dir, aside)
+    } catch {
+      return false
+    }
+    const moved = await lockPid(aside)
+    const liveOther = moved !== process.pid && pidAlive(moved)
+    if (liveOther || !sameLockClaim(observed, moved)) {
+      try {
+        await rename(aside, dir)
+      } catch {
+        // A failed put-back leaves that directory where it is, including when its pid is alive.
+      }
+      return false
+    }
+    asideIsDead = true
+    if (lockReclaimGapHook) await lockReclaimGapHook()
+    try {
+      await rename(staged, dir)
+    } catch {
+      return false
+    }
+    published = true
+    return true
+  } finally {
+    if (!published) await discardTree(staged)
+    if (asideIsDead) await discardTree(aside)
+  }
+}
+
+async function stampLockPid(dir: string): Promise<boolean> {
+  try {
+    await writeFile(join(dir, 'pid'), `${process.pid}\n`, { flag: 'wx' })
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    // The directory we just created is already gone, or it now holds another pid.
+    // Deleting it here can remove a lock this caller does not own.
+    if (code === 'EEXIST' || code === 'ENOENT') return false
+    const recorded = await lockPid(dir)
+    if (!Number.isInteger(recorded) || recorded <= 0) await discardTree(dir)
+    throw err
+  }
+  return true
+}
+
 async function takeLockDir(dir: string): Promise<boolean> {
   try {
     await mkdir(dir)
@@ -290,24 +390,15 @@ async function takeLockDir(dir: string): Promise<boolean> {
     if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
     const pid = await lockPid(dir)
     if (pid !== process.pid && pidAlive(pid)) return false
-    if (!Number.isInteger(pid) || pid <= 0) {
+    const stale = !Number.isInteger(pid) || pid <= 0
+    if (stale) {
       const info = await stat(dir).catch(() => null)
       if (info && Date.now() - info.mtimeMs < 2000) return false
     }
-    await rm(dir, { recursive: true, force: true })
-    try {
-      await mkdir(dir)
-    } catch {
-      return false
-    }
+    return replaceLockDir(dir, stale ? null : pid)
   }
-  try {
-    await writeFile(join(dir, 'pid'), `${process.pid}\n`, { flag: 'wx' })
-  } catch (err) {
-    await rm(dir, { recursive: true, force: true }).catch(() => undefined)
-    throw err
-  }
-  return true
+  if (lockStampHook) await lockStampHook()
+  return stampLockPid(dir)
 }
 
 export async function releaseRootLock(root: string): Promise<void> {
