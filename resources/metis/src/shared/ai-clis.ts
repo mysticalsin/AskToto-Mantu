@@ -91,10 +91,14 @@ export function pickBestAiCli(
 /** Approved wording for a tool that is installed but cannot answer (D-REPAIR-05). */
 export const AI_CLI_DETECT_ONLY_STATUS = 'Found. Not used for answers yet.'
 
-/** The short status for a found tool. Detect-only tools use the approved sentence. */
+/** The short status for a found tool. Cursor and Dust show sign-in. Grok stays detect-only. */
 export function aiCliStatusText(f: AiCliFound, selected: boolean): string {
   if (!f.installed) return 'Not installed'
-  if (!f.askProvider) return AI_CLI_DETECT_ONLY_STATUS
+  if (!f.askProvider) {
+    if ((f.key === 'cursor-cli' || f.key === 'dust-cli') && f.signedIn === true) return 'Connected'
+    if ((f.key === 'cursor-cli' || f.key === 'dust-cli') && f.signedIn === false) return 'Not signed in'
+    return AI_CLI_DETECT_ONLY_STATUS
+  }
   if (selected) return 'Ready'
   if (f.signedIn === false) return 'Not signed in'
   if (f.signedIn === null) return 'Sign-in not confirmed'
