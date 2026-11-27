@@ -9,7 +9,14 @@ import { TextButton } from '../../components/ui'
 import { Section } from '../../ui/Section'
 import { AgentStatus } from '../../components/AgentStatus'
 
-/** Settings → About → Diagnostics. Nothing in this app uploads anywhere (zero telemetry, crash upload
+function readableBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} bytes`
+  const kb = bytes / 1024
+  if (kb < 1024) return `${Math.round(kb)} KB`
+  return `${(kb / 1024).toFixed(1)} MB`
+}
+
+/** Settings → Privacy → Diagnostics. Nothing in this app uploads anywhere (zero telemetry, crash upload
  *  off), so when support needs the log trail the user exports it themselves: main + audit logs, crash
  *  dumps and the boot sentinel into a folder they choose — never meetings, the brain, or settings. */
 export function SupportBundleSection(): JSX.Element {
@@ -46,13 +53,17 @@ export function SupportBundleSection(): JSX.Element {
         {preview?.ok && (
           <div className="flex w-full flex-col gap-1.5 text-[12px] text-[color:var(--cl-muted-foreground)]">
             <span>
-              {preview.files.length} files, {preview.totalBytes.toLocaleString()} bytes, {preview.totalRedactions}{' '}
-              values redacted. Nothing is uploaded; you choose where the folder is saved.
+              {preview.files.length} files, {readableBytes(preview.totalBytes)}.
+              {preview.totalRedactions === 0
+                ? ' Nothing was redacted.'
+                : ` ${preview.totalRedactions} values redacted.`}{' '}
+              Nothing is uploaded; you choose where the folder is saved.
             </span>
             {preview.files.map((file) => (
               <details key={file.name}>
                 <summary>
-                  {file.name} · {file.bytes.toLocaleString()} bytes · {file.redactions.total} redacted
+                  {file.name} · {readableBytes(file.bytes)}
+                  {file.redactions.total === 0 ? '' : ` · ${file.redactions.total} redacted`}
                 </summary>
                 <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all text-[11px]">
                   {file.text}
