@@ -380,7 +380,7 @@ The recommendation is 15 px in the primary ink, one short sentence, not a quoted
 
 Métis voice. Do not clone Vibe Island strings.
 
-The ask box sees the screen with on-device OCR. It does not say a Dust sign-in is what sees or captures the screen. When Dust is the provider and it is not ready, a question that needs an answer says "Sign in to Dust to ask". When this computer has no screen reader, the box and the capture hint say "The screen reader is not on this computer." Private View, or no screen access, means the screen is not read.
+The visible bar says "Ask me anything!" while nothing is being heard and no answer is open. A missing screen reader is said on Capture and in Privacy, not in that field. Dust sign-in is for an answer during a meeting or a follow-up, not for seeing the screen. Private View, or no screen access, means the screen is not read.
 
 ## Operator
 

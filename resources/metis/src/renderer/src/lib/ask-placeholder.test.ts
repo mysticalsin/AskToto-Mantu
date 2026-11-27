@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { SCREEN_READER_ABSENT } from '@shared/ocr-availability'
 import {
+  ASK_BAR_INVITATION,
   askPlaceholder,
   askReadinessFromSettings,
   captureControlHint,
@@ -13,18 +14,16 @@ import {
 
 describe('ask placeholder', () => {
   it('keeps the screen invitation when an AI can answer', () => {
-    expect(askPlaceholder({ listening: false, hasAnswer: false, readiness: 'ready' })).toBe(
-      'Ask anything about your screen'
-    )
+    expect(askPlaceholder({ listening: false, hasAnswer: false, readiness: 'ready' })).toBe(ASK_BAR_INVITATION)
     expect(askPlaceholder({ listening: true, hasAnswer: false })).toBe('Ask anything about the meeting')
     expect(askPlaceholder({ listening: false, hasAnswer: true })).toBe('Ask a follow-up…')
   })
 
   it('asks for Dust when that is the provider and it is not signed in, without saying Dust sees the screen', () => {
     expect(askReadinessFromSettings({ provider: 'dust', providerReady: false })).toBe('dust')
-    expect(askPlaceholder({ listening: false, hasAnswer: false, readiness: 'dust' })).toBe('Sign in to Dust to ask')
+    expect(askPlaceholder({ listening: false, hasAnswer: false, readiness: 'dust' })).toBe(ASK_BAR_INVITATION)
     expect(askPlaceholder({ listening: false, hasAnswer: false, readiness: 'dust', screenReader: 'on' })).toBe(
-      'Sign in to Dust to ask'
+      ASK_BAR_INVITATION
     )
     expect(askPlaceholder({ listening: true, hasAnswer: false, readiness: 'dust' })).toBe(
       'Sign in to Dust to ask about this meeting'
@@ -37,11 +36,9 @@ describe('ask placeholder', () => {
     )
   })
 
-  it('points at Settings when another AI is not connected', () => {
+  it('invites a question on the visible bar when another AI is not connected', () => {
     expect(askReadinessFromSettings({ provider: 'anthropic', providerReady: false })).toBe('connect')
-    expect(askPlaceholder({ listening: false, hasAnswer: false, readiness: 'connect' })).toBe(
-      'Connect your AI in Settings to ask'
-    )
+    expect(askPlaceholder({ listening: false, hasAnswer: false, readiness: 'connect' })).toBe(ASK_BAR_INVITATION)
   })
 
   it('keeps the capture shortcut and does not wait on an AI to see the screen', () => {
@@ -72,13 +69,13 @@ describe('ask placeholder', () => {
   it('says the screen reader is not on this computer when OCR is unavailable, and does not offer Dust instead', () => {
     expect(SCREEN_READER_ABSENT).toBe('The screen reader is not on this computer.')
     expect(askPlaceholder({ listening: false, hasAnswer: false, readiness: 'dust', screenReader: 'off' })).toBe(
-      SCREEN_READER_ABSENT
+      ASK_BAR_INVITATION
     )
     expect(askPlaceholder({ listening: false, hasAnswer: false, readiness: 'ready', screenReader: 'off' })).toBe(
-      SCREEN_READER_ABSENT
+      ASK_BAR_INVITATION
     )
     expect(askPlaceholder({ listening: false, hasAnswer: false, readiness: 'dust', screenReader: 'off' })).not.toMatch(
-      /Dust/
+      /Dust|screen reader/i
     )
     expect(captureControlHint({ accelLabel: 'Ctrl+Shift+S', readiness: 'dust', screenReader: 'off' })).toBe(
       SCREEN_READER_ABSENT
@@ -100,8 +97,6 @@ describe('ask placeholder', () => {
   it('treats a local fallback as ready and a missing settings object as unknown', () => {
     expect(askReadinessFromSettings({ provider: 'dust', providerReady: false, localFallbackReady: true })).toBe('ready')
     expect(askReadinessFromSettings(null)).toBe('unknown')
-    expect(askPlaceholder({ listening: false, hasAnswer: false, readiness: 'unknown' })).toBe(
-      'Ask anything about your screen'
-    )
+    expect(askPlaceholder({ listening: false, hasAnswer: false, readiness: 'unknown' })).toBe(ASK_BAR_INVITATION)
   })
 })

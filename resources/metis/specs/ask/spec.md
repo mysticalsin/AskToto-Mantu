@@ -29,7 +29,7 @@ grounded markdown answer from the provider they chose, with honest failover when
   Retry and a rating on a finished answer, and name the answering provider only once the answer is finished.
 - **ASK-FR-2**: A screen question MUST be read on this device by the on-device OCR engine. The question is answered
   from that text. The frame MUST NOT be sent to Dust, a cloud vision model, or an LLM to be read. When this computer
-  has no OCR engine, the ask box and the capture hint MUST say "The screen reader is not on this computer." and the
+  has no OCR engine, the idle ask box MUST say "Ask me anything!" and the capture hint MUST say "The screen reader is not on this computer." The
   frame MUST NOT be sent. Private View, or no screen access, means the screen is not read. Signing in to Dust is
   required only to ask the AI, not to see or capture the screen.
 - **ASK-FR-3**: While Private View is on, or after screen access was withdrawn, the system MUST refuse any ask carrying
@@ -112,8 +112,8 @@ grounded markdown answer from the provider they chose, with honest failover when
 | ASK-AC-11 | Paid primary ran out of credit, `preferFreeOnExhaustion` on | failover is picked | a free-tier provider is preferred | test `resources/metis/src/main/exhaustion-routing.contract.test.ts` |
 | ASK-AC-12 | Hedge on, primary silent past the delay | the backup answers first | the backup wins and the primary is aborted | test `resources/metis/src/main/llm/hedge.test.ts` |
 | ASK-AC-13 | Private View on | an ask carrying a screenshot arrives | it is refused, audited, and the user told why | test `resources/metis/src/main/screen-ask-replay.contract.test.ts` |
-| ASK-AC-21 | Dust is the provider and it is not ready | the ask box is idle | it says "Sign in to Dust to ask", not that Dust sees the screen | test `resources/metis/src/renderer/src/lib/ask-placeholder.test.ts` |
-| ASK-AC-22 | This computer has no OCR engine | the ask box or capture hint is shown | it says the screen reader is not on this computer, and a screen ask does not send the frame | test `resources/metis/src/renderer/src/lib/ask-placeholder.test.ts`, `resources/metis/src/main/features/screen-ocr/vision-fallback.test.ts` |
+| ASK-AC-21 | Dust is the provider and it is not ready | the ask box is idle | it says "Ask me anything!", not that Dust sees the screen | test `resources/metis/src/renderer/src/lib/ask-placeholder.test.ts` |
+| ASK-AC-22 | This computer has no OCR engine | the ask box is idle | it says "Ask me anything!". The capture hint names the missing reader, and a screen ask does not send the frame | test `resources/metis/src/renderer/src/lib/ask-placeholder.test.ts`, `resources/metis/src/main/features/screen-ocr/vision-fallback.test.ts` |
 | ASK-AC-14 | Default settings | a typed question is asked | the locked caveman block at `full` is in the prompt; after "stop caveman" it is not | test `resources/metis/src/main/caveman-ask.contract.test.ts` |
 | ASK-AC-15 | Any setting | a fact-check is composed | no caveman or live-playbook skill is included | test `resources/metis/src/main/caveman-ask.contract.test.ts` |
 | ASK-AC-16 | A mode skill file altered on disk | the mode is loaded | load fails on hash mismatch and no body is returned | test `resources/metis/src/main/mode-skills.test.ts` |

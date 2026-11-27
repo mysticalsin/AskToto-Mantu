@@ -72,6 +72,9 @@ export function thinkingControlHint(on: boolean, readiness: AskReadiness = 'read
   return on ? 'Deep thinking on: slower, more careful answers' : 'Deep thinking off: quicker answers'
 }
 
+/** The invitation in the visible bar when nothing is being heard and no answer is open. */
+export const ASK_BAR_INVITATION = 'Ask me anything!'
+
 export function askPlaceholder(input: {
   listening: boolean
   hasAnswer: boolean
@@ -79,16 +82,16 @@ export function askPlaceholder(input: {
   screenReader?: ScreenReader
 }): string {
   const readiness = input.readiness ?? 'ready'
-  // The idle box is about the screen. A missing reader is said here, and Dust is not offered as a substitute.
-  if (!input.listening && !input.hasAnswer && input.screenReader === 'off') return SCREEN_READER_ABSENT
+  // The visible bar invites a question. A missing reader is said on Capture and in Privacy, not in this field.
+  if (!input.listening && !input.hasAnswer) return ASK_BAR_INVITATION
   if (readiness === 'dust') {
     if (input.hasAnswer) return 'Sign in to Dust to ask a follow-up'
     if (input.listening) return 'Sign in to Dust to ask about this meeting'
-    return 'Sign in to Dust to ask'
+    return ASK_BAR_INVITATION
   }
   if (readiness === 'connect') return 'Connect your AI in Settings to ask'
   if (input.listening) {
     return input.hasAnswer ? 'Ask a follow-up about the meeting…' : 'Ask anything about the meeting'
   }
-  return input.hasAnswer ? 'Ask a follow-up…' : 'Ask anything about your screen'
+  return input.hasAnswer ? 'Ask a follow-up…' : ASK_BAR_INVITATION
 }
