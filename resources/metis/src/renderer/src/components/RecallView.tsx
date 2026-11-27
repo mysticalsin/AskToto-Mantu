@@ -14,6 +14,7 @@ import {
 import { TextButton } from './ui'
 import { AgentStatus } from './AgentStatus'
 import { beginHistoryRequest, type HistoryRequest } from '../lib/history-trace'
+import { DEFAULT_SHORTCUTS } from '@shared/ipc'
 import { accelLabel } from '../lib/keys'
 import { ImportQueueSection } from './ImportQueueSection'
 import { UpcomingSection } from './UpcomingSection'
@@ -341,6 +342,7 @@ export function RecallView({
   onConnectCalendar,
   activeFile,
   onNewChat,
+  newChatAccel,
   onOpenMeeting,
   onIntelligence
 }: {
@@ -351,8 +353,10 @@ export function RecallView({
   onConnectCalendar?: () => void
   /** Optional: any row whose file === activeFile shows a purple "Just saved" badge. */
   activeFile?: string
-  /** Optional: called by the "New chat ⌘R" footer button. */
+  /** Optional: called by the New chat footer button. */
   onNewChat?: () => void
+  /** The live New chat shortcut. Empty means the person cleared it, so no keys are shown. */
+  newChatAccel?: string
   /** Optional: open a meeting's recap in-app (Cluely recap detail). Falls back to OS-open when absent.
    *  `reportError`, when given, receives the failure instead of the app's window-wide notice. */
   onOpenMeeting?: (file: string, reportError?: (message: string) => void) => void
@@ -908,9 +912,11 @@ export function RecallView({
         {onNewChat && (
           <TextButton onClick={onNewChat}>
             New chat
-            <kbd className="rounded bg-white/[0.06] px-1 py-0.5 text-[11px] text-[color:var(--color-ink-3)]">
-              {accelLabel('CommandOrControl+R')}
-            </kbd>
+            {(newChatAccel ?? DEFAULT_SHORTCUTS.reset).trim() ? (
+              <kbd className="rounded bg-white/[0.06] px-1 py-0.5 text-[11px] text-[color:var(--color-ink-3)]">
+                {accelLabel(newChatAccel ?? DEFAULT_SHORTCUTS.reset)}
+              </kbd>
+            ) : null}
           </TextButton>
         )}
       </div>

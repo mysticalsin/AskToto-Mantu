@@ -2609,6 +2609,7 @@ export function App(): JSX.Element {
           setCollapsed(false)
         }}
         onNewChat={reset}
+        newChatAccel={settings?.shortcuts.reset}
         // savedPath is the FULL path returned by the save IPC; RecallView's rows compare against the bare
         // basename (m.file), so passing the full path here never matched and the "Just saved" badge never
         // showed. Derive the basename (handling both '/' and Windows '\\' separators) before passing it.
@@ -2625,7 +2626,7 @@ export function App(): JSX.Element {
         onDashboardOpen={minimizeForIntelligence}
       />
     ),
-    [reset, savedPath, openPastMeeting, openSettings, minimizeForIntelligence]
+    [reset, savedPath, openPastMeeting, openSettings, minimizeForIntelligence, settings?.shortcuts.reset]
   )
   const brainBody = useMemo(
     () => (
