@@ -151,10 +151,10 @@ export const LIVE_COACH_COPY = {
   settings: {
     title: 'Live coach',
     description:
-      'Off until you turn it on, every call still asks first, short parts of the transcript go to your ' +
+      'Off until you turn it on: every call still asks first, short parts of the transcript go to your ' +
       'company AI to check things off, and nothing is shown to other people on the call.',
     descriptionOn:
-      'On, every call still asks first, short parts of the transcript go to your company AI to check ' +
+      'On: every call still asks first, short parts of the transcript go to your company AI to check ' +
       'things off, and nothing is shown to other people on the call.',
     toggle: 'Live coach',
     intensityLabel: 'How often',
