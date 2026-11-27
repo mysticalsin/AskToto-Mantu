@@ -43,12 +43,23 @@ export function UpcomingSection({
 }): JSX.Element {
   const [res, setRes] = useState<CalendarTodayResult | null>(null)
   const [loading, setLoading] = useState(true)
+  const [needsIds, setNeedsIds] = useState(false)
 
   const load = useCallback(async (): Promise<void> => {
     setLoading(true)
     const settings = await window.toto.getSettings().catch(() => null)
     if (settings?.microsoftAuth === 'skipped') {
+      setNeedsIds(false)
       setRes({ ok: false, error: SIGN_IN_TO_ENABLE })
+      setLoading(false)
+      return
+    }
+    const auth =
+      typeof window.toto.authStatus === 'function' ? await window.toto.authStatus().catch(() => null) : null
+    const idsFirst = !!auth && auth.configured === false && auth.signedIn !== true
+    setNeedsIds(idsFirst)
+    if (idsFirst) {
+      setRes({ ok: false })
       setLoading(false)
       return
     }
@@ -100,7 +111,9 @@ export function UpcomingSection({
         >
           <Calendar size={13} className="shrink-0 text-[color:var(--color-ink-3)]" />
           <span className="text-[12px] text-[color:var(--color-ink-2)]">
-            Connect your calendar in Settings → Meetings
+            {needsIds
+              ? 'Add your organization’s IDs in Settings → Meetings first.'
+              : 'Connect your calendar in Settings → Meetings'}
           </span>
         </button>
       ) : events.length === 0 && !loading ? (
