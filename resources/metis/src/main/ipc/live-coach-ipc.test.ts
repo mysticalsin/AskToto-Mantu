@@ -8,6 +8,7 @@ import {
 import type { BriefResult } from '@shared/live-coach/brief'
 import type { BriefService } from '../features/live-coach/brief-service'
 import { meetingKeyOf, type ConsentState } from '@shared/live-coach/consent'
+import { COACH_SOURCES_IPC } from '@shared/live-coach/sources'
 import { registerLiveCoachIpc } from './live-coach-ipc'
 import { SenderRefusal, type AuthorizeSender } from './sender-auth'
 
@@ -435,5 +436,36 @@ describe('live coach IPC brief in progress', () => {
       inProgress: false,
       plannedEndMs: null
     })
+  })
+})
+
+describe('live coach sources query', () => {
+  it('a legacy free-string payload returns no tips and never reaches sources.query', async () => {
+    const handlers = new Map<string, (event: unknown, raw?: unknown) => Promise<unknown>>()
+    const sourcesQuery = vi.fn(async () => [
+      { kind: 'reference' as const, sourceId: 'spotlight-ref', title: 'Acme', why: 'x' }
+    ])
+    registerLiveCoachIpc({
+      ipcMain: { handle: (channel: string, fn: never) => void handlers.set(channel, fn) },
+      authorizeSender: (() => null) as unknown as AuthorizeSender,
+      requireAuth: () => true,
+      analyze: (async () => ({ kind: 'unavailable' })) as never,
+      coachingAllowed: () => true,
+      coachingOff: () => false,
+      modelReady: () => false,
+      consent: { get: async () => 'accepted' as const, set: async () => true },
+      brief: {
+        get: async () => ({ kind: 'empty' }),
+        refresh: async () => ({ kind: 'empty' }),
+        inProgress: async () => false
+      } as never,
+      sources: { list: async () => [], query: sourcesQuery }
+    })
+    const result = await handlers.get(COACH_SOURCES_IPC.query)!({ sender: { id: 1 } }, {
+      meetingStartedAt: REQUEST.meetingStartedAt,
+      query: 'the zebra quartet ships on the ninth of fog'
+    })
+    expect(result).toEqual({ tips: [] })
+    expect(sourcesQuery).not.toHaveBeenCalled()
   })
 })

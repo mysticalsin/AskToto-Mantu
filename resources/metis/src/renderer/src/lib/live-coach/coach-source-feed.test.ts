@@ -39,9 +39,16 @@ const promise = (over: Partial<CaptureItem> = {}): CaptureItem => ({
 
 function setup(list: CoachSourceStatus[], tips: CoachSourceTip[] = [tip]) {
   const sourcesList = vi.fn(async () => list)
-  const sourcesQuery = vi.fn(async (_r: { meetingStartedAt: number; query: string }) => tips)
+  const sourcesQuery = vi.fn(
+    async (_r: { meetingStartedAt: number; company: string | null; topics: string[] }) => tips
+  )
   const feed = createCoachSourceFeed({ sourcesList, sourcesQuery })
-  const base = { meetingStartedAt: 1000, company: 'Globex', captures: [] as CaptureItem[], lines: [them('we are a retail bank')] }
+  const base = {
+    meetingStartedAt: 1000,
+    company: 'Globex',
+    captures: [] as CaptureItem[],
+    lines: [them('we are a retail bank')]
+  }
   const flush = async (): Promise<void> => {
     await Promise.resolve()
     await Promise.resolve()
@@ -69,7 +76,7 @@ describe('coach source feed: off by default', () => {
   })
   it('works with no bridge at all', () => {
     const feed = createCoachSourceFeed({})
-    expect(() => feed.tick({ meetingStartedAt: 1, company: null, captures: [], lines: [], now: 0 })).not.toThrow()
+    expect(() => feed.tick({ meetingStartedAt: 1, company: null, captures: [], now: 0 })).not.toThrow()
     expect(feed.cues(0)).toEqual([])
   })
 })
@@ -85,8 +92,8 @@ describe('coach source feed: reading', () => {
     expect(cue.type).toBe('reference')
     expect(cue.say).toBe('Relevant reference: Acme rollout')
     expect(sourcesQuery).toHaveBeenCalledTimes(1)
-    expect(sourcesQuery.mock.calls[0][0]).toMatchObject({ meetingStartedAt: 1000 })
-    expect(sourcesQuery.mock.calls[0][0].query).toContain('Globex')
+    expect(sourcesQuery.mock.calls[0][0]).toEqual({ meetingStartedAt: 1000, company: 'Globex', topics: [] })
+    expect(JSON.stringify(sourcesQuery.mock.calls)).not.toContain('retail bank')
     feed.tick({ ...base, now: SOURCE_QUERY_GAP_MS + 10 })
     await flush()
     expect(sourcesQuery).toHaveBeenCalledTimes(1)
@@ -98,13 +105,17 @@ describe('coach source feed: reading', () => {
     await flush()
     feed.tick({ ...base, now: 1 })
     await flush()
-    const moved = { ...base, lines: [them('we also run SAP')] }
+    const moved = {
+      ...base,
+      captures: [{ kind: 'tool' as const, text: 'SAP', t: 2, by: 'them' as const, source: 'model' as const }]
+    }
     feed.tick({ ...moved, now: 2 })
     await flush()
     expect(sourcesQuery).toHaveBeenCalledTimes(1)
     feed.tick({ ...moved, now: SOURCE_QUERY_GAP_MS + 5 })
     await flush()
     expect(sourcesQuery).toHaveBeenCalledTimes(2)
+    expect(sourcesQuery.mock.calls[1][0]).toMatchObject({ company: 'Globex', topics: ['sap'] })
   })
   it('drops an answer that arrives after the meeting was reset', async () => {
     const { feed, base, flush } = setup([row()])
