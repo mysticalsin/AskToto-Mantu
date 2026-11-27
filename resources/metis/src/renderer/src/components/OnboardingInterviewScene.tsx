@@ -46,7 +46,7 @@ function questionsAnswered(draft: InterviewAnswers): boolean {
   )
 }
 
-/** All four answers on one screen. Continue builds the team; nothing is asked again. */
+/** All four answers on one screen. Continue records them and leaves the scene. */
 function QuestionStep({
   state,
   onAnswer
