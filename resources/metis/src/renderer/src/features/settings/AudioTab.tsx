@@ -615,7 +615,13 @@ export function AudioTab({
         <div className="flex flex-col gap-1.5 px-1 py-1">
           <label className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
             Spoken language
-            <FieldHint text="The language meetings usually start in. Auto follows the conversation. Parakeet detects the language itself. A change applies immediately, including during a meeting.">
+            <FieldHint
+              text={
+                settings.asrEngine === 'parakeet'
+                  ? 'Parakeet detects the language itself. Choose a language it does not cover, such as Japanese, and that meeting uses Whisper.'
+                  : 'The language meetings usually start in. Auto follows the conversation. A change applies immediately, including during a meeting.'
+              }
+            >
               <Info
                 size={12}
                 className="shrink-0 text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]"
