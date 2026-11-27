@@ -41,6 +41,8 @@ export interface OverlayLive {
   parked: boolean
   contentProtection: boolean
   clickThrough: boolean
+  /** With clickThrough, forward moves while the window ignores the mouse (Windows air). */
+  clickThroughForward?: boolean
   /** Exclusive onboarding owns the display and its own bounds guard. */
   exclusive: boolean
   /** The app owns the bounds (parked Hide/Island rest, right-edge sidecar). */
@@ -56,7 +58,7 @@ export interface OverlayWindowPort {
   isAlwaysOnTop(): boolean
   showInactive(): void
   setContentProtection(on: boolean): void
-  setIgnoreMouseEvents(on: boolean): void
+  setIgnoreMouseEvents(on: boolean, options?: { forward?: boolean }): void
   on(event: string, listener: () => void): unknown
   removeListener(event: string, listener: () => void): unknown
 }
@@ -130,6 +132,7 @@ export function createOverlayReconciler<D extends DisplayInfo>(ports: OverlayRec
       alwaysOnTop: true,
       contentProtection: live.contentProtection,
       clickThrough: live.clickThrough,
+      clickThroughForward: live.clickThroughForward === true,
       layout: live.layout,
       parked: live.parked
     }
@@ -174,8 +177,10 @@ export function createOverlayReconciler<D extends DisplayInfo>(ports: OverlayRec
         applied.contentProtection = action.on
         return
       case 'clickThrough':
-        win.setIgnoreMouseEvents(action.on)
+        win.setIgnoreMouseEvents(action.on, action.forward ? { forward: true } : undefined)
         applied.clickThrough = action.on
+        if (action.forward) applied.clickThroughForward = true
+        else delete applied.clickThroughForward
         return
     }
   }

@@ -250,8 +250,8 @@ export const IPC = {
   windowResize: 'window:resize',
   windowMode: 'window:mode',
   windowMoveBy: 'window:moveBy',
-  windowHide: 'window:hide',
-  windowToggle: 'window:toggle',
+  windowAirClickThrough: 'window:airClickThrough',
+  windowHide: 'window:hide', windowToggle: 'window:toggle',
   windowQuit: 'window:quit',
   windowRelaunch: 'window:relaunch',
   // Renderer -> main (one way): the live meeting is flushed, so a pending quit may proceed (Q02).
