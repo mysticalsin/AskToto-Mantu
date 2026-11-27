@@ -43,6 +43,6 @@ const WHERE: Record<OsSettingsTarget, { mac: string; windows: string }> = {
 export function osSettingsWhere(target: OsSettingsTarget, windows?: boolean): string {
   const host = windows === undefined ? settingsCopyPlatform() : windows ? 'windows' : 'mac'
   if (host === 'windows') return WHERE[target].windows
-  if (host === 'linux') return 'Turn on Métis in your system settings.'
+  if (host === 'linux') return 'There is no settings page for this on this computer.'
   return WHERE[target].mac
 }
