@@ -203,7 +203,7 @@ export function SpokenRepliesSection({
           disabled={settings.managedKeys.includes('spokenReplies') || managed}
           managedChip={managed}
         >
-          {!shownOn && !managed && (
+          {!shownOn && !managed && !unavailable && (
             <div className={`mt-1 flex flex-wrap items-center gap-2 ${HINT}`}>
               <span className={managedChipCls}>Preview</span>
               <span>{SPOKEN_REPLIES_COPY.preview}</span>
