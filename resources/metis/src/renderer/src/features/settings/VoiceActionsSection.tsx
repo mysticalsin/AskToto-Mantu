@@ -11,7 +11,7 @@ import { ConversationReasonSchema, conversationReasonCopy } from '@shared/conver
 import { latchDictationNote } from '@shared/voice/chord-recorder'
 import type { VoiceStateSnapshot } from '@shared/voice/voice-turn'
 import { usePermissions } from '../../state'
-import { isWindows } from '../../lib/keys'
+import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
 import { Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
 import { managedChipCls } from '../../ui/ManagedChip'
@@ -95,7 +95,7 @@ function Notice({ icon, children }: { icon: ReactNode; children: ReactNode }): J
 export function VoiceActionsSection({
   settings,
   patch,
-  windows = isWindows
+  windows
 }: {
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => Promise<unknown> | void
@@ -110,8 +110,10 @@ export function VoiceActionsSection({
   const mountedRef = useRef(true)
   const writeGen = useRef(0)
   const startBusy = useRef(false)
-  const platform = windows ? 'win32' : 'darwin'
-  const chordKey = windows ? 'win' : 'mac'
+  // An explicit windows flag is for tests. The live app omits it and follows this computer.
+  const host = windows === undefined ? settingsCopyPlatform() : windows ? 'windows' : 'mac'
+  const platform = host === 'mac' ? 'darwin' : 'win32'
+  const chordKey = host === 'mac' ? 'mac' : 'win'
   const chord = voice.holdChord[chordKey]
   const cloudOnly = isCloudOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive))
   const managed = settings.managedKeys?.includes('voiceActions') === true
