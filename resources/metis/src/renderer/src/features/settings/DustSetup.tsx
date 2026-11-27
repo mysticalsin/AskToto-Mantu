@@ -534,7 +534,7 @@ export function DustSetup({
                 type="button"
                 onClick={() => void startDustOAuth()}
                 disabled={oauth.phase === 'starting' || cli.busy || locked}
-                className="no-drag cl-focus flex w-full items-center justify-center gap-2 rounded-[10px] bg-[var(--cl-primary)] px-4 py-3 text-[14px] font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                className="no-drag cl-focus flex w-full items-center justify-center gap-2 rounded-[10px] bg-[var(--cl-primary)] px-4 py-3 text-[15px] font-semibold text-white hover:opacity-90 disabled:opacity-50"
               >
                 {oauth.phase === 'starting' ? <InlineOrb kind="connecting" /> : <Wand2 size={16} />}
                 {oauth.phase === 'starting' ? 'Installing Dust CLI…' : 'Set up Dust automatically'}

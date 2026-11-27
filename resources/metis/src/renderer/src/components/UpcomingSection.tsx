@@ -24,7 +24,7 @@ function CompactEventRow({ ev }: { ev: CalendarEvent }): JSX.Element {
           {ev.subject}
         </div>
         {ev.location && (
-          <div className="truncate text-[10px] text-[color:var(--color-ink-3)]">
+          <div className="truncate text-[11px] text-[color:var(--color-ink-3)]">
             {ev.location}
           </div>
         )}

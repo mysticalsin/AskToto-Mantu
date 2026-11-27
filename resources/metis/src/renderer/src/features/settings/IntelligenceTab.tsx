@@ -141,7 +141,7 @@ export function TimeSavedSettings({
                 onChange={(v) => setAssumption({ capMin: v })}
               />
             </div>
-            <div className="mt-2 text-[10.5px] text-[color:var(--cl-muted-foreground)]">
+            <div className="mt-2 text-[11px] text-[color:var(--cl-muted-foreground)]">
               Currently crediting ~{saved.perMeetingAvgMin} min of write-up avoided per meeting. This is an estimate,
               not a measured figure.{locked ? ' Managed by your organization.' : ''}
             </div>
@@ -338,7 +338,7 @@ export function IntelligenceTab({
                 {/* Locked: a real encrypted meeting that couldn't be decrypted on this device — surface it
                     here too (matches RecallView's row) so the click isn't a silent dead end with no cue. */}
                 {m.locked && (
-                  <span className="shrink-0 rounded-full bg-white/[0.06] px-2 py-0.5 text-[10px] text-[color:var(--cl-muted-foreground)]">
+                  <span className="shrink-0 rounded-full bg-white/[0.06] px-2 py-0.5 text-[11px] text-[color:var(--cl-muted-foreground)]">
                     Locked
                   </span>
                 )}

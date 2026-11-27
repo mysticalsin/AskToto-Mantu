@@ -1707,7 +1707,7 @@ export const Review = memo(function Review({
           <div className="scroll-thin flex max-h-[220px] flex-col gap-0.5 overflow-y-auto rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] p-1.5">
             {groupByDate(recentMeetings).map(([date, items]) => (
               <div key={date}>
-                <div className="px-2 pb-0.5 pt-1 text-[10px] font-semibold uppercase tracking-wider text-[color:var(--color-ink-3)]">
+                <div className="px-2 pb-0.5 pt-1 text-[11px] font-semibold uppercase tracking-wider text-[color:var(--color-ink-3)]">
                   {friendlyDate(date)}
                 </div>
                 {items.map((item) => (
@@ -1727,7 +1727,7 @@ export const Review = memo(function Review({
                     <span className="shrink-0 text-[11px] text-[color:var(--color-ink-3)]">
                       {meetingTime(item.date)}
                     </span>
-                    <span className="shrink-0 rounded-full bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-[color:var(--color-ink-3)]">
+                    <span className="shrink-0 rounded-full bg-white/[0.06] px-1.5 py-0.5 text-[11px] text-[color:var(--color-ink-3)]">
                       {meetingLengthLabel(item)}
                     </span>
                   </button>

@@ -312,12 +312,12 @@ export function SpeechPackSection({
             />
           )}
           {row.integrity === 'prior-activation-and-size-checked' && state === 'ready' && (
-            <p className="text-[10px] text-[color:var(--cl-muted-foreground)]">
+            <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">
               Previously verified files are present. Full verification runs before use after a repair.
             </p>
           )}
           {row.integrity === 'freshly-hash-verified-and-self-tested' && state === 'ready' && (
-            <p className="text-[10px] text-[color:var(--cl-muted-foreground)]">Files and model test passed.</p>
+            <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">Files and model test passed.</p>
           )}
           <div className="flex flex-wrap gap-2">
             {!active && state !== 'ready' && canReviewPlan && (

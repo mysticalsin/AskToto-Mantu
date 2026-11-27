@@ -127,7 +127,7 @@ function Block({ code, lang }: { code: string; lang: string }): JSX.Element {
   return (
     <div className="group relative my-2 overflow-hidden rounded-xl border border-[var(--color-hair-soft)]">
       <div className="flex items-center justify-between border-b border-[var(--color-hair-soft)] bg-white/[0.05] px-3 py-1.5">
-        <span className="min-w-0 truncate font-ui text-[10px] uppercase tracking-wide text-[color:var(--color-ink-2)]">
+        <span className="min-w-0 truncate font-ui text-[11px] uppercase tracking-wide text-[color:var(--color-ink-2)]">
           {lang}
         </span>
         <button
@@ -158,11 +158,11 @@ function Block({ code, lang }: { code: string; lang: string }): JSX.Element {
       {html ? (
         <div
           ref={ref}
-          className={`sd-shiki max-h-[min(46vh,420px)] overflow-auto p-3 text-[12.5px] leading-relaxed [&_pre]:!bg-transparent ${wrap ? '[&_pre]:whitespace-pre-wrap [&_pre]:break-words' : ''}`}
+          className={`sd-shiki max-h-[min(46vh,420px)] overflow-auto p-3 text-[13px] leading-relaxed [&_pre]:!bg-transparent ${wrap ? '[&_pre]:whitespace-pre-wrap [&_pre]:break-words' : ''}`}
           dangerouslySetInnerHTML={{ __html: html }}
         />
       ) : (
-        <pre className={`max-h-[min(46vh,420px)] overflow-auto p-3 text-[12.5px] leading-relaxed text-[color:var(--color-ink)] ${wrap ? 'whitespace-pre-wrap break-words' : ''}`}>
+        <pre className={`max-h-[min(46vh,420px)] overflow-auto p-3 text-[13px] leading-relaxed text-[color:var(--color-ink)] ${wrap ? 'whitespace-pre-wrap break-words' : ''}`}>
           <code>{code}</code>
         </pre>
       )}

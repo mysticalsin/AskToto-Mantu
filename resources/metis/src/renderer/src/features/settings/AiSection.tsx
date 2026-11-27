@@ -97,7 +97,7 @@ function ProviderTile({
         </span>
         <span className="flex shrink-0 items-center gap-1">
           {recommended && (
-            <span className="rounded-full bg-[var(--cl-primary-soft)] px-1.5 py-0 text-[10px] font-medium text-[color:var(--cl-primary)]">
+            <span className="rounded-full bg-[var(--cl-primary-soft)] px-1.5 py-0 text-[11px] font-medium text-[color:var(--cl-primary)]">
               Best pick
             </span>
           )}
@@ -1095,8 +1095,8 @@ function FallbackOrderEditor({
 
   return (
     <div className="rounded-[10px] border border-[var(--cl-border)] bg-white/[0.02] p-3">
-      <div className="mb-1 text-[12.5px] font-medium text-[color:var(--cl-foreground)]">Failover order</div>
-      <div className="mb-2 text-[11.5px] text-[color:var(--cl-muted-foreground)]">
+      <div className="mb-1 text-[13px] font-medium text-[color:var(--cl-foreground)]">Failover order</div>
+      <div className="mb-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
         {chain.length
           ? 'Providers are tried top to bottom when one fails. Anything not listed stays available after the chain.'
           : 'Automatic. Métis picks the next provider itself. Set an order to decide it yourself.'}
@@ -1147,7 +1147,7 @@ function FallbackOrderEditor({
               key={p}
               type="button"
               onClick={() => commit([...chain, p])}
-              className="no-drag cl-focus rounded-[8px] border border-[var(--cl-border)] px-2.5 py-1 text-[11.5px] text-[color:var(--cl-muted-foreground)] hover:border-[var(--cl-primary)] hover:text-[color:var(--cl-foreground)]"
+              className="no-drag cl-focus rounded-[8px] border border-[var(--cl-border)] px-2.5 py-1 text-[12px] text-[color:var(--cl-muted-foreground)] hover:border-[var(--cl-primary)] hover:text-[color:var(--cl-foreground)]"
             >
               + {PROVIDERS[p].label}
             </button>

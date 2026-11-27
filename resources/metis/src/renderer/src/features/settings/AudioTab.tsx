@@ -209,7 +209,7 @@ function AudioChoices({
             />
             <span className="text-[13px] font-medium text-[color:var(--cl-foreground)]">{c.label}</span>
             <span className="min-w-0 break-words text-[11px] text-[color:var(--cl-muted-foreground)]">{c.desc}</span>
-            <span className="min-w-0 break-words text-[10px] text-[color:var(--cl-muted-foreground)]">{c.perm}</span>
+            <span className="min-w-0 break-words text-[11px] text-[color:var(--cl-muted-foreground)]">{c.perm}</span>
           </button>
         )
       })}

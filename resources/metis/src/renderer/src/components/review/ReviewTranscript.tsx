@@ -129,10 +129,10 @@ export function TranscriptDisclosure({
               <Fragment key={i}>
                 {divider?.index === i ? <SpeechRouteDivider at={divider.at} /> : null}
                 <div data-t={l.t} className="flex gap-2 text-[13px] leading-snug">
-                  <span className="shrink-0 font-mono text-[10px] text-[color:var(--color-ink-3)]">{clock(l.t)}</span>
+                  <span className="shrink-0 font-mono text-[11px] text-[color:var(--color-ink-3)]">{clock(l.t)}</span>
                   <span
                     className={
-                      'shrink-0 text-[10px] font-semibold uppercase ' +
+                      'shrink-0 text-[11px] font-semibold uppercase ' +
                       (l.speaker === 'them' ? 'text-[color:var(--color-ink-2)]' : 'text-[color:var(--color-ink-3)]')
                     }
                   >
@@ -140,7 +140,10 @@ export function TranscriptDisclosure({
                     {speakerConfirmationBadge(l) ? (
                       <span
                         data-speaker-badge="confirmed"
-                        className="ml-1 rounded-full px-1.5 py-px text-[9px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]"
+                        className={
+                          'ml-1 rounded-full px-1.5 py-px text-[11px] font-semibold uppercase ' +
+                          'tracking-wide text-[color:var(--color-ink-3)]'
+                        }
                         style={{ border: '1px solid var(--color-hair-soft)' }}
                       >
                         Confirmed

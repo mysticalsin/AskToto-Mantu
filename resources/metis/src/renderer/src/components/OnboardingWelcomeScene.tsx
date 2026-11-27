@@ -121,7 +121,7 @@ export function HeroWelcome({ onBegin }: { onBegin: () => void }): JSX.Element {
               <span aria-hidden="true">{WORDMARK}</span>
             </h1>
             <p
-              className="hero-tagline fade-up m-0 text-[14px] text-[color:var(--color-ink-2)]"
+              className="hero-tagline fade-up m-0 text-[15px] text-[color:var(--color-ink-2)]"
               style={{ animationDelay: '400ms', animationFillMode: 'both' }}
             >
               Your on-device meeting copilot.
@@ -132,7 +132,7 @@ export function HeroWelcome({ onBegin }: { onBegin: () => void }): JSX.Element {
           Next
         </button>
         <p
-          className="hero-byline onboard-glass onboard-glass-chip fade-up m-0 text-[10px] tracking-wide"
+          className="hero-byline onboard-glass onboard-glass-chip fade-up m-0 text-[11px] tracking-wide"
           style={{ animationDelay: '1300ms', animationFillMode: 'backwards' }}
         >
           Mantu ·{' '}
