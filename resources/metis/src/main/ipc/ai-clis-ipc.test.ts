@@ -8,8 +8,10 @@ const h = vi.hoisted(() => ({
 }))
 vi.mock('electron', () => ({ ipcMain: { handle: (c: string, fn: (e: unknown) => unknown) => h.handlers.set(c, fn) } }))
 vi.mock('../auth', () => ({ requireAuth: () => h.authed }))
-vi.mock('../cli', () => ({ checkCliSession: vi.fn(), resolveBin: vi.fn() }))
+vi.mock('../cli', () => ({ checkCliSession: vi.fn(), resolveBin: vi.fn(), resolveSpawnTarget: vi.fn() }))
 vi.mock('../ai-cli-detect', () => ({ detectAiClis: h.detect, connectAiClis: h.connect }))
+vi.mock('../dustcli', () => ({ importDustCliSession: vi.fn(async () => ({ ok: false })) }))
+vi.mock('../secrets', () => ({ localKeystoreExplicitlyForced: () => false }))
 vi.mock('../store', () => ({ getAllowedProviders: () => null, getSettings: () => ({}), setSettings: vi.fn() }))
 
 import { registerAiClisIpc } from './ai-clis-ipc'

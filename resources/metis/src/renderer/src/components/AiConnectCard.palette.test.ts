@@ -84,20 +84,27 @@ describe('Connect your AI palette and detect-only rows', () => {
     }
   })
 
-  it('says the approved sentence on detect-only rows and offers them no Use', () => {
+  it('shows Cursor and Dust sign-in and offers them no Use', () => {
     for (const variant of ['settings', 'onboarding'] as const) {
       const html = connectHtml(SIX, {}, variant)
-      for (const key of ['cursor-cli', 'grok-cli', 'dust-cli'] as const) {
+      for (const key of ['cursor-cli', 'dust-cli'] as const) {
         const row = cliRow(html, key)
-        expect(row, `${variant} ${key}`).toContain(DETECT_ONLY)
+        expect(row, `${variant} ${key}`).toContain('Connected')
+        expect(row, `${variant} ${key}`).not.toContain(DETECT_ONLY)
         expect(row, `${variant} ${key}`).not.toMatch(/>\s*Use\s*</)
         expect(row, `${variant} ${key}`).not.toContain('Signed in, not used for answers')
       }
-      for (const key of ['claude-cli', 'codex-cli'] as const) {
-        const row = cliRow(html, key)
-        expect(row, `${variant} ${key}`).toMatch(/>\s*Use\s*</)
-        expect(row, `${variant} ${key}`).not.toContain(DETECT_ONLY)
-      }
+      const grok = cliRow(html, 'grok-cli')
+      expect(grok, variant).toContain(DETECT_ONLY)
+      expect(grok, variant).not.toMatch(/>\s*Use\s*</)
+      const claude = cliRow(html, 'claude-cli')
+      expect(claude, variant).toContain('Connected')
+      expect(claude, variant).not.toMatch(/>\s*Use\s*</)
+      expect(claude, variant).not.toContain(DETECT_ONLY)
+      const codex = cliRow(html, 'codex-cli')
+      expect(codex, variant).toMatch(/>\s*Use\s*</)
+      expect(codex, variant).toContain('aria-label="Use Codex as the default"')
+      expect(codex, variant).not.toContain(DETECT_ONLY)
       const gemini = cliRow(html, 'gemini-cli')
       expect(gemini, variant).toContain('Not available yet')
       expect(gemini, variant).not.toContain(DETECT_ONLY)
@@ -108,7 +115,7 @@ describe('Connect your AI palette and detect-only rows', () => {
   it('keeps the ready dot on the selected answering tool, and restricted rows readable', () => {
     const ready = connectHtml(SIX, { lastClickedCli: 'claude-cli', cliConnected: { 'claude-cli': true } })
     const claude = cliRow(ready, 'claude-cli')
-    expect(claude).toContain('Ready')
+    expect(claude).toContain('Connected')
     expect(claude).toContain('data-ready="true"')
     expect(claude).toContain('aria-hidden="true"')
     expect(claude).toContain('var(--color-cli-claude)')
@@ -129,22 +136,38 @@ describe('Connect your AI palette and detect-only rows', () => {
     const managed = connectHtml(SIX, { managedKeys: ['provider'] })
     expect(managed).toContain('Managed by your organization.')
     const dust = cliRow(managed, 'dust-cli')
-    expect(dust).toContain(DETECT_ONLY)
+    expect(dust).toContain('Connected')
+    expect(dust).not.toContain(DETECT_ONLY)
     expect(dust).toContain('var(--color-cli-dust)')
     expect(dust).toContain('var(--cl-muted-foreground)')
     expect(dust).not.toMatch(/>\s*Use\s*</)
   })
 
-  it('a signed-out or unconfirmed detect-only row still says it is not used for answers', () => {
-    for (const signedIn of [false, null] as const) {
-      const html = connectHtml([f('cursor-cli', { signedIn })])
-      const row = cliRow(html, 'cursor-cli')
-      expect(row, String(signedIn)).toContain(DETECT_ONLY)
-      expect(row, String(signedIn)).not.toContain('Not signed in')
-      expect(row, String(signedIn)).not.toContain('Sign-in not confirmed')
-      expect(row, String(signedIn)).not.toMatch(/>\s*Use\s*</)
-      expect(row, String(signedIn)).not.toMatch(/>Found<\/span>/)
-    }
+  it('a signed-out Cursor says Not signed in, and an unconfirmed one stays unused for answers', () => {
+    const signedOut = cliRow(connectHtml([f('cursor-cli', { signedIn: false })]), 'cursor-cli')
+    expect(signedOut).toContain('Not signed in')
+    expect(signedOut).not.toContain(DETECT_ONLY)
+    expect(signedOut).not.toMatch(/>\s*Use\s*</)
+
+    const unknown = cliRow(connectHtml([f('cursor-cli', { signedIn: null })]), 'cursor-cli')
+    expect(unknown).toContain(DETECT_ONLY)
+    expect(unknown).not.toContain('Not signed in')
+    expect(unknown).not.toContain('Sign-in not confirmed')
+    expect(unknown).not.toMatch(/>\s*Use\s*</)
+    expect(unknown).not.toMatch(/>Found<\/span>/)
+  })
+
+  it('renders Cursor Connected and Dust Not signed in, with no Use button', () => {
+    const html = connectHtml([f('cursor-cli', { signedIn: true }), f('dust-cli', { signedIn: false })])
+    const cursor = cliRow(html, 'cursor-cli')
+    const dust = cliRow(html, 'dust-cli')
+    expect(cursor).toContain('Connected')
+    expect(cursor).not.toContain('Found. Not used for answers yet.')
+    expect(cursor).not.toMatch(/>\s*Use\s*</)
+    expect(dust).toContain('Not signed in')
+    expect(dust).not.toContain('Found. Not used for answers yet.')
+    expect(dust).not.toMatch(/>\s*Use\s*</)
+    expect(html).not.toContain('No signed-in AI tool found')
   })
 
   it('keeps sign-in copy on tools that can answer', () => {
@@ -184,9 +207,10 @@ describe('Connect your AI palette and detect-only rows', () => {
 
     const missing = connectHtml([f('gemini-cli', { installed: false, signedIn: false })], {}, 'onboarding')
     const row = cliRow(missing, 'gemini-cli')
-    expect(row).toContain('Not available yet')
+    expect(row).toContain('Not installed')
+    expect(row).not.toContain('Not available yet')
     expect(row).not.toContain('How to install')
-    expect(row).not.toContain('Not installed')
+    expect(row).not.toMatch(/>\s*Use\s*</)
     expect(row).toContain('var(--color-cli-gemini)')
   })
 
@@ -197,7 +221,8 @@ describe('Connect your AI palette and detect-only rows', () => {
     expect(claude).not.toMatch(/>\s*Use\s*</)
     expect(claude).toContain('var(--color-cli-claude)')
     const dust = cliRow(html, 'dust-cli')
-    expect(dust).toContain(DETECT_ONLY)
+    expect(dust).toContain('Connected')
+    expect(dust).not.toContain(DETECT_ONLY)
     expect(dust).not.toContain('Restricted by your organization')
     expect(dust).not.toMatch(/>\s*Use\s*</)
   })

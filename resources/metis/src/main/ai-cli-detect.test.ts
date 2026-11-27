@@ -99,6 +99,76 @@ describe('connectAiClis', () => {
     expect(write).not.toHaveBeenCalled()
   })
 
+  it('does not select Gemini from a login file while the adapter lockdown is off', async () => {
+    const found = await detectAiClis({
+      resolveBin: async (bin) => (bin === 'gemini' ? '/opt/homebrew/bin/gemini' : null),
+      probe: async () => 'unknown',
+      loginFile: async (path) => path.includes('oauth_creds.json'),
+      dustSignedIn: async () => false
+    })
+    const write = vi.fn()
+    const result = await connectAiClis({
+      detect: async () => found,
+      read: () => ({ cliConnected: {}, lastClickedCli: null, provider: 'cloudflare' }),
+      write,
+      allowed: () => null
+    })
+    expect(result.selected).not.toBe('gemini-cli')
+    expect(found.find((row) => row.key === 'gemini-cli')).toMatchObject({ installed: true })
+    expect(found.find((row) => row.key === 'gemini-cli')?.signedIn).not.toBe(true)
+    expect(write).not.toHaveBeenCalled()
+    const payload = JSON.stringify(write.mock.calls)
+    expect(payload).not.toContain('gemini-cli')
+  })
+
+  it('a live Gemini probe with a login file still does not write the answer provider', async () => {
+    const found = await detectAiClis({
+      resolveBin: async (bin) => (bin === 'gemini' ? '/opt/homebrew/bin/gemini' : null),
+      probe: async (id) => (id === 'gemini-cli' ? 'live' : 'missing'),
+      loginFile: async (path) => path.includes('oauth_creds.json'),
+      dustSignedIn: async () => false
+    })
+    const write = vi.fn()
+    const result = await connectAiClis({
+      detect: async () => found,
+      read: () => ({ cliConnected: {}, lastClickedCli: null, provider: 'cloudflare' }),
+      write,
+      allowed: () => null
+    })
+    expect(result.selected).not.toBe('gemini-cli')
+    expect(found.find((row) => row.key === 'gemini-cli')?.signedIn).not.toBe(true)
+    expect(write).not.toHaveBeenCalled()
+  })
+
+  it('connects Claude Code and does not write Gemini from the same login file', async () => {
+    const found = await detectAiClis({
+      resolveBin: async (bin) => (bin === 'gemini' || bin === 'claude' ? `/opt/homebrew/bin/${bin}` : null),
+      probe: async (id) => (id === 'claude-cli' ? 'live' : 'unknown'),
+      loginFile: async (path) => path.includes('oauth_creds.json'),
+      dustSignedIn: async () => false
+    })
+    const write = vi.fn()
+    const result = await connectAiClis({
+      detect: async () => found,
+      read: () => ({ cliConnected: {}, lastClickedCli: null, provider: 'cloudflare' }),
+      write,
+      allowed: () => null
+    })
+    expect(result.selected).toBe('claude-cli')
+    expect(found.find((row) => row.key === 'gemini-cli')).toMatchObject({ installed: true, signedIn: null })
+    expect(write).toHaveBeenCalledTimes(1)
+    const patch = write.mock.calls[0][0] as {
+      cliConnected: Record<string, boolean>
+      lastClickedCli: string
+      provider: string
+    }
+    expect(patch.provider).toBe('claude-cli')
+    expect(patch.lastClickedCli).toBe('claude-cli')
+    expect(patch.cliConnected['claude-cli']).toBe(true)
+    expect(Object.keys(patch.cliConnected)).toEqual(['claude-cli'])
+    expect(JSON.stringify(patch)).not.toContain('gemini-cli')
+  })
+
   it('writes only connection choices, never a key, token, or credential field', async () => {
     const allowed = ['cliConnected', 'lastClickedCli', 'provider']
     const secretState = {
