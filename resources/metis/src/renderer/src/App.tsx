@@ -74,6 +74,7 @@ import {
 } from './state'
 import { useLimitRecheckOnFocus } from './lib/limit-recheck'
 import { VoiceActionsLayer } from './components/voice/VoiceActionsLayer'
+import { useAirClickThrough } from './lib/air-click-through'
 import { useWindowDrag } from './lib/window-drag'
 import { noteCrashContext } from './lib/crash-context'
 import { useTransitionView } from './lib/history-transition'
@@ -265,14 +266,13 @@ export function saveFailureReason(err: unknown): string {
 export function App(): JSX.Element {
   const autoResizeRoot = useAutoResize() // callback ref — tracks the live root across view switches
   const rootElementRef = useRef<HTMLElement | null>(null)
-  const setRoot = useCallback(
-    (el: HTMLElement | null) => {
-      rootElementRef.current = el
-      autoResizeRoot(el)
-    },
-    [autoResizeRoot]
-  )
+  const setRoot = useCallback((el: HTMLElement | null) => {
+    rootElementRef.current = el
+    autoResizeRoot(el)
+  },
+  [autoResizeRoot])
 
+  useAirClickThrough(rootElementRef)
   // Single window-drag instance for post-onboarding surfaces (loading strip, sign-in, bar/panel).
   // Exclusive onboarding must NOT spread this — click-hold cannot drag the stage off-screen.
   // noTouch keeps a Windows touchscreen scroll a scroll. The minimized ControlPill keeps its own
