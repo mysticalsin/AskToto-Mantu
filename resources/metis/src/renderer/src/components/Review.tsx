@@ -67,6 +67,7 @@ import { ReviewCoachMount, type ReviewCoachInput } from './review/ReviewCoachMou
 import { ReviewDebrief } from './review/ReviewDebrief'
 import { useClickupPush } from './review/useClickupPush'
 import { useConfirm } from '../ui/confirm-context'
+import { modeBlockSelected } from '../lib/mode-summary-gate'
 export {
   crmPushDone,
   crmPushKey,
@@ -225,8 +226,7 @@ export const Review = memo(function Review({
   recapUnavailable?: { message: string; onOpenSettings?: () => void }
   /** Live stop is still draining the last ASR windows: show "Finishing transcript…", not "writing notes". */
   finishingTranscript?: boolean
-  /** Cold Calling Mode only (live session, see App.tsx maybeFireRecap): end-of-call coaching, fired with the
-   *  recap, plus the manual "Book meetings" action drafted from it. Session-only: a reopened cold call has none. */
+  /** Cold-call coaching when this meeting ran in cold-call mode. Session-only: a reopened meeting has none. */
   coldCall?: {
     coaching: AnswerState | null
     onRetryCoaching?: () => void | Promise<unknown>
@@ -320,7 +320,7 @@ export const Review = memo(function Review({
   const hasSummary = recapText.trim().length > 0
   const noSpeech = !emptyMeeting.canGenerate(lines)
   const coldCallShowsEmpty =
-    !!coldCall &&
+    modeBlockSelected(mode, 'cold-call') && !!coldCall &&
     noSpeech &&
     !coldCall.coaching?.text?.trim() &&
     !coldCall.coaching?.error &&
@@ -1229,7 +1229,7 @@ export const Review = memo(function Review({
         onOpenTranscript={() => setTranscriptOpen(true)}
       />
 
-      {coldCall && !editingRecap && (
+      {modeBlockSelected(mode, 'cold-call') && coldCall && !editingRecap && (
         <section aria-live="polite">
           <div className="mb-1.5 flex items-center justify-between">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
