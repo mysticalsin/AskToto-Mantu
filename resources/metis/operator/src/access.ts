@@ -184,13 +184,30 @@ function base64ToBytes(b64: string): Uint8Array {
   return out
 }
 
+const SESSION_SECRET_UNSET_NOTICE = 'session secret not set'
+
+/** Trimmed `OPERATOR_SESSION_SECRET`, or undefined when the binding is missing or blank. */
+function explicitSessionSecret(env: { OPERATOR_SESSION_SECRET?: string }): string | undefined {
+  const explicit = env.OPERATOR_SESSION_SECRET?.trim()
+  return explicit || undefined
+}
+
+/**
+ * `/health` copy when no session secret is set. Undefined when one is set, so an operator that
+ * already sets it keeps the same health body. The phrase is fixed and never a secret value.
+ * Signing is unchanged: a missing secret still derives from the prompt key.
+ */
+export function sessionSecretUnsetNotice(env: { OPERATOR_SESSION_SECRET?: string }): string | undefined {
+  return explicitSessionSecret(env) ? undefined : SESSION_SECRET_UNSET_NOTICE
+}
+
 /**
  * Derive the session-signing secret from `OPERATOR_PROMPT_KEY` via HKDF-SHA256 so the session cookie
  * never shares key material with prompt encryption, even though both start from the same bound secret.
- * `OPERATOR_SESSION_SECRET`, when an operator sets one, always wins.
+ * `OPERATOR_SESSION_SECRET`, when an operator sets one, always wins. A missing secret does not refuse.
  */
 export async function deriveSessionSecret(env: AdminEnv): Promise<string | undefined> {
-  const explicit = env.OPERATOR_SESSION_SECRET?.trim()
+  const explicit = explicitSessionSecret(env)
   if (explicit) return explicit
   const raw = env.OPERATOR_PROMPT_KEY?.trim()
   if (!raw) return undefined
