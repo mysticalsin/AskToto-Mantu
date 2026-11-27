@@ -645,11 +645,11 @@ const api = {
   localAppleEngineStatus: (): Promise<AppleEngineStatus> => ipcRenderer.invoke(IPC.localAppleEngineStatus),
   // Content-free post-meeting latency span (M2-0430): a span name and a millisecond count, nothing else.
   reportWriteupSpan: (report: WriteupSpanPayload): Promise<void> => ipcRenderer.invoke(IPC.writeupSpan, report),
-
   resize: (height: number, width?: number): Promise<void> => ipcRenderer.invoke(IPC.windowResize, { height, width }),
   windowMode: (mode: 'bar' | 'settings' | 'surface'): Promise<void> => ipcRenderer.invoke(IPC.windowMode, mode),
   setOverlayPinned: (on: boolean): Promise<void> => ipcRenderer.invoke(IPC.overlayPin, on === true),
   windowMoveBy: (dx: number, dy: number, end?: boolean) => ipcRenderer.invoke(IPC.windowMoveBy, { dx, dy, end }),
+  setOverlayAirClickThrough: (air: boolean) => ipcRenderer.invoke(IPC.windowAirClickThrough, air === true),
   minimize: (narrow: boolean): Promise<void> => ipcRenderer.invoke(IPC.windowMinimize, narrow),
   // Auto-hide: pin the overlay to the top-center of its current display (grows downward from the top
   // edge). Fire-and-forget; never shows/focuses the window, so the foreground app keeps focus.

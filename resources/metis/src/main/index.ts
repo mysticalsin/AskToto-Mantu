@@ -852,6 +852,7 @@ import { saveNoteWithEffects } from './note-save'
 import { EncryptedImportJobStore } from './import-job-store'
 import { createImportMeetingWriteAdapters } from './import-meeting-write-adapters'
 import { overlayAppWindow } from './windows/overlay-app-window'
+import { createMoveSizeLatch, overlayMouseIgnore, resetOverlayAir } from './windows/overlay-pointer'
 import { allowsSpeculativeLocalWork } from './import-memory-pressure'
 import { bundledFfmpegPath, startFfmpegDecode, type FfmpegDecoder } from './ffmpeg-decoder'
 import {
@@ -888,6 +889,7 @@ import {
 } from './recall'
 import * as updater from './updater'
 import { registerUpdateIpc } from './ipc/update-ipc'
+import { registerOverlayAirIpc } from './ipc/overlay-air-ipc'
 import { createReconcileDeps, createUpdaterDeps } from './update/update-composition'
 import { runSelfTest, redirectSelfTestUserData } from './selftest'
 import { devEnv, devToolsEnabled } from './dev-env'
@@ -3270,6 +3272,8 @@ function createWindow(targetDisplay?: Electron.Display): void {
   installLinkPolicy(win.webContents)
   win.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
     if (win === self && isMainFrame && !isInPlace) hardStopInputSession('owner-replaced')
+    if (win === self && isMainFrame && !isInPlace)
+      resetOverlayAir(() => (overlayPointerOverAir = false), applyHideClickThrough)
   })
   bindRendererResets(win.webContents, meetingMicCaptureAuthority)
   voiceActions?.bindWebContents(win.webContents)
@@ -3345,6 +3349,7 @@ function createWindow(targetDisplay?: Electron.Display): void {
     // two lines createWindow's crash guard uses, for the reload path that never reaches it.
     applyOverlayChrome({ type: 'renderer-gone' })
     currentWidth = BAR_WIDTH
+    try { resetOverlayAir(() => (overlayPointerOverAir = false), applyHideClickThrough) } catch { /* still reload */ }
     if (onboardingExclusiveLive() && !self.isDestroyed()) {
       const retainedOwnership = applyExclusiveOnboardingStage(self)
       // A transparent renderer can crash after Settings durably re-arms onboarding but before its
@@ -3358,8 +3363,6 @@ function createWindow(targetDisplay?: Electron.Display): void {
           /* headless */
         }
       }
-    } else {
-      currentWidth = BAR_WIDTH
     }
     if (win !== self || self.isDestroyed()) return
     // M2-0037 (B3-RC2): consumed only once we know this crash will actually be handled — computing it
@@ -4061,23 +4064,19 @@ function parkOverlayAfterHideSpring(force = false): boolean {
 function applyHideClickThrough(): void {
   if (!win || win.isDestroyed()) return
   try {
-    win.setIgnoreMouseEvents(overlayClickThrough())
-  } catch {
-    /* headless */
-  }
+    const pointer = overlayPointerNow()
+    win.setIgnoreMouseEvents(pointer.ignore, pointer.forward ? { forward: true } : undefined)
+  } catch { /* headless */ }
 }
-
-function overlayClickThrough(): boolean {
-  return (
-    !!win &&
-    !settingsSurfaceOpen() &&
-    islandResting() &&
-    parkLayoutForDisplay(liveOverlayLayout(), screen.getDisplayMatching(win.getBounds())) === 'hide' &&
-    !isMinimized() &&
-    !onboardingExclusiveLive()
-  )
+const overlayClickThrough = (): boolean => overlayPointerNow().ignore
+const overlayClickThroughForward = (): boolean => overlayPointerNow().forward
+function overlayPointerNow(): ReturnType<typeof overlayMouseIgnore> {
+  const live = win && !win.isDestroyed() ? win : null
+  const hide = !!live && !settingsSurfaceOpen() && islandResting() && !isMinimized() && !onboardingExclusiveLive() &&
+    parkLayoutForDisplay(liveOverlayLayout(), screen.getDisplayMatching(live.getBounds())) === 'hide'
+  return overlayMouseIgnore({ platform: process.platform, hideClickThrough: hide,
+    pointerOverAir: overlayPointerOverAir, onboardingLive: onboardingExclusiveLive() })
 }
-
 /**
  * Re-park after a layout switch. It is not an explicit Hide, so it never carries an earlier Hide's park
  * latch: a pointer that reaches the new park's reveal band before any watch tick sampled it away reveals.
@@ -4564,11 +4563,7 @@ const revealController = createRevealController({
   },
   repairOffscreenBounds: repairOverlayBoundsForReveal,
   disableClickThrough: () => {
-    try {
-      win?.setIgnoreMouseEvents(false)
-    } catch {
-      /* headless */
-    }
+    try { overlayPointerOverAir = false; win?.setIgnoreMouseEvents(false) } catch { /* headless */ }
   }
 })
 
@@ -4910,6 +4905,8 @@ setSessionClearedHandler(commandControl.wrapLifecycleListener('auth_session_clea
 
 // How much of the window must stay visibly reachable on some display while it's being dragged — enough
 // to grab it back, not the whole thing. Below this it's treated as flung off-screen and pulled back in.
+let overlayPointerOverAir = false
+const moveSizeLatch = createMoveSizeLatch()
 const DRAG_VISIBLE_MARGIN = 40
 
 /** Ceiling a window height to a display's work area, keeping the 48px reserve. Lives here rather than
@@ -4961,7 +4958,7 @@ function moveBy(dx: number, dy: number): void {
   // toggleVisible so scroll/move hotkeys recover instead of staying permanently dead for the process life.
   const w = ensureWindow()
   if (!w) return
-  const b = w.getBounds()
+  const b = moveSizeLatch.hold(w.getBounds())
   // Right edge is a vertical-only sidecar. Keeping ownership on its current display avoids a
   // misleading cross-display drag while preserving a stable per-display anchor A, which every rect follows.
   const display = screen.getDisplayMatching(b)
@@ -5030,6 +5027,7 @@ const overlayReconciler = createOverlayReconciler({
     parked: islandResting(),
     contentProtection: contentProtectionOn(),
     clickThrough: overlayClickThrough(),
+    clickThroughForward: overlayClickThroughForward(),
     exclusive: onboardingExclusiveLive(),
     delegateBounds:
       !win ||
@@ -8948,8 +8946,11 @@ function registerIpc(): void {
   })
 
   // --- Window management ---
+  registerOverlayAirIpc({ ipcMain, assertMainWindow,
+    setPointerOverAir: (air) => ((overlayPointerOverAir = air), applyHideClickThrough()) })
   ipcMain.handle(IPC.windowResize, (e, payload: { height: number; width?: number }) => {
     assertMainWindow(e)
+    moveSizeLatch.release()
     const display = win ? screen.getDisplayMatching(win.getBounds()) : null
     if (display && resolvedOverlayPlacementForDisplay(display) === 'right-edge') return
     // Hide rest stays the 1–8px hairline. The 120px hug floor and BAR_MIN_HEIGHT (44) must not
@@ -9050,8 +9051,7 @@ function registerIpc(): void {
     if (onboardingExclusiveLive()) return
     const { dx, dy, end } = (d ?? {}) as { dx?: number; dy?: number; end?: boolean }
     if (typeof dx === 'number' && typeof dy === 'number' && Number.isFinite(dx) && Number.isFinite(dy)) {
-      if (end === true) orbDrag.end()
-      else moveBy(dx, dy)
+      if (end === true) { orbDrag.end(); moveSizeLatch.release() } else moveBy(dx, dy)
     }
   })
   ipcMain.handle(IPC.windowHide, (e) => {
