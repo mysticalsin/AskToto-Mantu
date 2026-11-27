@@ -652,8 +652,18 @@ button.onboard-cta {
   text-align: center;
   line-height: 1.35;
 }
+/* Scene content sits on one opaque plate so the kinetic bed cannot show through a title,
+   a card or a privacy line. Setup cards do not blur that bed. */
+.onboard-root:has(.onboard-kinetic-grid) .onboard-tour-slot > *,
 [data-setup-scene] {
+  isolation: isolate;
   background-color: #1a1028;
+}
+[data-setup-scene] .glass-strong {
+  background-image: none;
+  background-color: rgb(36 22 47);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 .onboard-tour-slot input:not([type='checkbox']) {
   background-color: #24162f;
