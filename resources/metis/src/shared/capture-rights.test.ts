@@ -359,4 +359,14 @@ describe('F9: app path helpers and pane fallbacks', () => {
     expect(linux.some((row) => row.kind === 'accessibility')).toBe(false)
     expect(linux.some((row) => row.buttonLabel === 'Open System Settings')).toBe(false)
   })
+
+  it('does not call a microphone Ready when this computer never asks for permission', () => {
+    const linux = deriveCaptureRights({
+      platform: 'linux',
+      perms: { microphone: 'not-required', screenRecording: 'not-required' },
+      tests: {}
+    })
+    expect(by(linux, 'microphone').statusText).toBe('No permission needed')
+    expect(by(linux, 'microphone').statusText).not.toBe('Ready')
+  })
 })

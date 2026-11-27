@@ -157,7 +157,11 @@ function row(
 type Perm = RightsInput['perms']
 
 function microphoneRow(perms: Perm, windows: boolean): CaptureRightRow {
-  if (perms.microphone === 'granted' || perms.microphone === 'not-required') return row('microphone', 'ready', 'none', windows)
+  // No OS prompt is not the same as a microphone that works. "Ready" is reserved for a grant.
+  if (perms.microphone === 'not-required') {
+    return { ...row('microphone', 'ready', 'none', windows), statusText: 'No permission needed' }
+  }
+  if (perms.microphone === 'granted') return row('microphone', 'ready', 'none', windows)
   if (perms.microphoneRestricted) return row('microphone', 'blocked', 'none', windows, 'Managed by your organisation.')
   if (perms.microphone === 'denied') return row('microphone', 'needs-ok', 'open-settings', windows, TURN_ON)
   return row('microphone', 'needs-ok', 'ask', windows, 'Lets Métis hear your side of the call.')
