@@ -20,7 +20,11 @@ export function SensitiveDataSection({
   return (
     <Section
       title="Sensitive data"
-      desc="Keep secrets out of what's sent to AI providers."
+      desc={
+        anyConnected
+          ? "Keep secrets out of what's sent to AI providers."
+          : 'Nothing is sent until an AI is connected.'
+      }
       notice="privacy"
       icon={Lock}
     >
