@@ -46,7 +46,8 @@ export function LazyTextarea({
   disabled,
   id,
   rows,
-  spellCheck
+  spellCheck,
+  'aria-label': ariaLabel
 }: {
   value: string
   onCommit: (v: string) => void
@@ -56,6 +57,7 @@ export function LazyTextarea({
   id?: string
   rows?: number
   spellCheck?: boolean
+  'aria-label'?: string
 }): JSX.Element {
   const { local, onChange, onBlur } = useLazyText(value, onCommit)
   return (
@@ -64,6 +66,7 @@ export function LazyTextarea({
       value={local}
       disabled={disabled}
       placeholder={placeholder}
+      aria-label={ariaLabel}
       onChange={(e) => onChange(e.target.value)}
       onBlur={onBlur}
       className={className}

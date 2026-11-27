@@ -72,7 +72,7 @@ function ModePromptEditor({
         onCommit={(v) => patch({ modePrompts: { ...settings.modePrompts, [mode]: v } })}
         className={[
           ctl,
-          'min-h-[280px] w-full flex-1 resize-y overflow-y-auto rounded-2xl border-[var(--cl-border)] bg-white/[0.03] px-4 py-3 text-[13px] leading-relaxed [field-sizing:content]',
+          'min-h-[140px] max-h-[220px] w-full resize-y overflow-y-auto rounded-2xl border-[var(--cl-border)] bg-white/[0.03] px-4 py-3 text-[13px] leading-relaxed',
           locked ? 'opacity-60' : ''
         ].join(' ')}
       />
