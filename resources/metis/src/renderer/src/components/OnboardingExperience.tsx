@@ -1235,17 +1235,17 @@ export function OnboardingExperience({
                     )}
                     {r.state === 'action' && (
                       <span className="mt-0.5 shrink-0 text-[11px] font-medium text-[color:var(--color-ink-2)]">
-                        needed
+                        Needs setup
                       </span>
                     )}
                     {r.state === 'blocked' && (
                       <span className="mt-0.5 shrink-0 text-[11px] font-medium text-[color:var(--color-ink-2)]">
-                        blocked
+                        Blocked
                       </span>
                     )}
                     {r.state === 'restart' && (
                       <span className="mt-0.5 shrink-0 text-[11px] font-medium text-[color:var(--color-accent-2)]">
-                        restart
+                        Restart Métis
                       </span>
                     )}
                   </div>
