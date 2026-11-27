@@ -90,8 +90,24 @@ class WhisperWorklet extends AudioWorkletProcessor {
     if (n === 0) return false
     let s = 0
     for (let i = 0; i < n; i++) { const v = this.buf[i]; s += v * v }
-    if (Math.sqrt(s / n) < EMIT_RMS) return false
-    return isSpeechLikeWindow(this.buf, n)
+    const rms = Math.sqrt(s / n)
+    if (rms < EMIT_RMS) return false
+    if (!isSpeechLikeWindow(this.buf, n)) return false
+    // A 0.2 s noise burst clears the held-run gate. Crossings are counted only above twice the window
+    // RMS: a tone's peaks stay same-sign, noise flips. A steady tone never reaches that level.
+    let loud = 0
+    let cross = 0
+    let prev = 0
+    const loudAt = rms * 2
+    for (let i = 0; i < n; i++) {
+      const v = this.buf[i]
+      if ((v < 0 ? -v : v) < loudAt) { prev = v; continue }
+      if ((v >= 0 && prev < 0) || (v < 0 && prev >= 0)) cross++
+      loud++
+      prev = v
+    }
+    if (loud >= 800 && cross > loud * 0.25) return false
+    return true
   }
   emitPartial() {
     if (this.partialSent || this.fill < PARTIAL_SAMPLES) return

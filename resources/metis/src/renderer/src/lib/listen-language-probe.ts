@@ -19,6 +19,42 @@ export const PROBE_MIN_WORDS = 8 // a near-empty window ("Hello") can only misle
 export const PROBE_MIN_WORDS_AGGRESSIVE = 5
 export const PROBE_EVERY = 2 // once pinned, re-probe often enough to catch a mid-meeting / mid-sentence switch
 export const SWITCH_AFTER = 2 // consecutive confirming re-probes required before actually re-pinning
+/** A later tentative probe replaces the sticky guess only when it leads by at least this much on a 0–1 score. */
+export const TENTATIVE_CONFIDENCE_MARGIN = 0.25
+
+/**
+ * Score for one probe reading. A strong monoglot window outruns a plain one by more than the replace
+ * margin; a mixed window stays below both, and two equal readings do not move the sticky guess.
+ */
+export function confidenceForLanguageProbe(probe: { strong: boolean; mixed: boolean }): number {
+  if (probe.mixed) return 0.4
+  if (probe.strong) return 0.9
+  return 0.55
+}
+
+/** True when `next` disagrees with the sticky tentative guess and is clearly more confident. */
+export function shouldReplaceTentativeLanguage(
+  current: { language: string; confidence: number },
+  next: { language: string; confidence: number }
+): boolean {
+  if (next.language === current.language) return false
+  if (!Number.isFinite(next.confidence) || !Number.isFinite(current.confidence)) return false
+  return next.confidence >= current.confidence + TENTATIVE_CONFIDENCE_MARGIN
+}
+
+/** One confident probe unblocks the held window. A later message can replace it when its score clears the margin. */
+export function tentativeLanguageMessage(
+  language: string,
+  probe: { strong: boolean; mixed: boolean }
+): { type: 'pinLanguage'; language: string; tentative: true; confidence: number } {
+  return {
+    type: 'pinLanguage',
+    language,
+    tentative: true,
+    confidence: confidenceForLanguageProbe(probe)
+  }
+}
+
 export type SwitchRun = { lang: string; count: number; stray?: number; strayLang?: string }
 export const MAX_STRAY_PROBES = 1 // misread detections a confirming run survives before it restarts
 

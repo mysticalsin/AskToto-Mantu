@@ -126,6 +126,39 @@ class ErrorOnTerminateWs extends MockWs {
   }
 }
 
+/** The Soniox start frame is a JSON string. Refusing that send must fail the session immediately. */
+class RejectConfigWs extends MockWs {
+  send(data: unknown): void {
+    if (typeof data === 'string' && data.includes('"api_key"')) throw new Error('synthetic config refusal')
+    super.send(data)
+  }
+}
+
+/** Opens in a microtask, then pushes PCM after the open listeners return. Config must already be first. */
+class PushAfterOpenWs extends MockWs {
+  static instances: PushAfterOpenWs[] = []
+  static session: CloudSttLiveSession | null = null
+
+  constructor(url: string, opts?: unknown) {
+    super(url, opts)
+    PushAfterOpenWs.instances.push(this)
+  }
+
+  static reset(): void {
+    PushAfterOpenWs.instances = []
+    PushAfterOpenWs.session = null
+  }
+
+  emit(event: string | symbol, ...args: unknown[]): boolean {
+    const result = super.emit(event, ...args)
+    if (event === 'open' && this === PushAfterOpenWs.instances[0] && PushAfterOpenWs.session) {
+      PushAfterOpenWs.session.pushFloat32('you', new Float32Array([0.5]))
+      PushAfterOpenWs.session.pushFloat32('them', new Float32Array([0.75]))
+    }
+    return result
+  }
+}
+
 describe('CloudSttLiveSession', () => {
   it.each([
     { provider: 'cloudflare-nova3' as const, failedChannel: 'you' as const },
@@ -371,6 +404,196 @@ describe('CloudSttLiveSession', () => {
 
         session.pushFloat32('them', new Float32Array([0.1]))
         expect(reopened.sent.filter(Buffer.isBuffer)).toHaveLength(1)
+        session.close()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('replays audio that arrived while a track was reconnecting, capped at the newest 2s', async () => {
+      vi.useFakeTimers()
+      try {
+        TrackingMockWs.reset()
+        const session = new CloudSttLiveSession(novaOpts(TrackingMockWs), { onFinal: () => {}, onError: () => {} })
+        await expect(session.start()).resolves.toEqual({ ok: true })
+        const them = TrackingMockWs.instances[1]
+        them.close()
+        const oldest = new Float32Array(16_000).fill(0.2)
+        const middle = new Float32Array(16_000).fill(0.4)
+        const newest = new Float32Array(16_000).fill(0.6)
+        session.pushFloat32('them', oldest)
+        session.pushFloat32('them', middle)
+        session.pushFloat32('them', newest)
+        await vi.advanceTimersByTimeAsync(1_000)
+        const reopened = TrackingMockWs.instances[2]
+        const pcm = reopened.sent.filter((chunk): chunk is Buffer => Buffer.isBuffer(chunk))
+        const bytes = pcm.reduce((sum, chunk) => sum + chunk.length, 0)
+        expect(bytes).toBe(16_000 * 2 * 2)
+        expect(pcm[0]?.readInt16LE(0)).toBe(Math.round(0.4 * 0x7fff))
+        session.close()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('keeps the tail of an older chunk so the replay is the newest 2s, not the newest whole chunks', async () => {
+      vi.useFakeTimers()
+      try {
+        TrackingMockWs.reset()
+        const session = new CloudSttLiveSession(novaOpts(TrackingMockWs), { onFinal: () => {}, onError: () => {} })
+        await expect(session.start()).resolves.toEqual({ ok: true })
+        const [you, them] = TrackingMockWs.instances
+        them.close()
+        const older = new Float32Array(24_000).fill(0.2)
+        session.pushFloat32('them', older)
+        older.fill(0.9)
+        session.pushFloat32('you', new Float32Array([0.3]))
+        session.pushFloat32('them', new Float32Array(16_000).fill(0.8))
+        await vi.advanceTimersByTimeAsync(1_000)
+        const reopened = TrackingMockWs.instances[2]
+        const pcm = reopened.sent.filter((chunk): chunk is Buffer => Buffer.isBuffer(chunk))
+        const bytes = pcm.reduce((sum, chunk) => sum + chunk.length, 0)
+        expect(bytes).toBe(16_000 * 2 * 2)
+        expect(pcm[0]?.readInt16LE(0)).toBe(Math.round(0.2 * 0x7fff))
+        expect(you.sent.filter(Buffer.isBuffer)).toHaveLength(1)
+        expect(you.sent.filter(Buffer.isBuffer)[0]?.readInt16LE(0)).toBe(Math.round(0.3 * 0x7fff))
+        session.close()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('replays the chunk a dead socket refused once that track reconnects', async () => {
+      vi.useFakeTimers()
+      try {
+        TrackingMockWs.reset()
+        const session = new CloudSttLiveSession(novaOpts(TrackingMockWs), { onFinal: () => {}, onError: () => {} })
+        await expect(session.start()).resolves.toEqual({ ok: true })
+        const them = TrackingMockWs.instances[1]
+        const refused = new Float32Array(8_000).fill(0.25)
+        const originalSend = them.send.bind(them)
+        them.send = (data: unknown): void => {
+          if (Buffer.isBuffer(data)) throw new Error('synthetic-dead-socket')
+          originalSend(data)
+        }
+        session.pushFloat32('them', refused)
+        refused.fill(0)
+        them.send = originalSend
+        them.close()
+        await vi.advanceTimersByTimeAsync(1_000)
+        const reopened = TrackingMockWs.instances[2]
+        const pcm = reopened.sent.filter((chunk): chunk is Buffer => Buffer.isBuffer(chunk))
+        const bytes = pcm.reduce((sum, chunk) => sum + chunk.length, 0)
+        expect(bytes).toBe(8_000 * 2)
+        expect(pcm[0]?.readInt16LE(0)).toBe(Math.round(0.25 * 0x7fff))
+        session.close()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('sends each side held audio on stop, before the end frame, without mixing the sides', async () => {
+      vi.useFakeTimers()
+      try {
+        TrackingMockWs.reset()
+        const session = new CloudSttLiveSession(novaOpts(TrackingMockWs), { onFinal: () => {}, onError: () => {} })
+        await expect(session.start()).resolves.toEqual({ ok: true })
+        const [you, them] = TrackingMockWs.instances
+        const tracks = (session as unknown as { tracks: Map<string, { open: boolean }> }).tracks
+        tracks.get('you')!.open = false
+        tracks.get('them')!.open = false
+        const youPcm = new Float32Array([0.5])
+        const themPcm = new Float32Array([0.25])
+        session.pushFloat32('you', youPcm)
+        session.pushFloat32('them', themPcm)
+        youPcm.fill(0)
+        themPcm.fill(0)
+        const stopping = session.closeGracefully(1_000)
+        const youAudio = you.sent.filter((chunk): chunk is Buffer => Buffer.isBuffer(chunk))
+        const themAudio = them.sent.filter((chunk): chunk is Buffer => Buffer.isBuffer(chunk))
+        expect(youAudio).toHaveLength(1)
+        expect(themAudio).toHaveLength(1)
+        expect(youAudio[0]?.readInt16LE(0)).toBe(Math.round(0.5 * 0x7fff))
+        expect(themAudio[0]?.readInt16LE(0)).toBe(Math.round(0.25 * 0x7fff))
+        expect(you.sent.findIndex((chunk) => Buffer.isBuffer(chunk))).toBeLessThan(
+          you.sent.indexOf(JSON.stringify({ type: 'CloseStream' }))
+        )
+        expect(them.sent.findIndex((chunk) => Buffer.isBuffer(chunk))).toBeLessThan(
+          them.sent.indexOf(JSON.stringify({ type: 'CloseStream' }))
+        )
+        you.emit('message', Buffer.from(JSON.stringify({ type: 'Metadata' })))
+        them.emit('message', Buffer.from(JSON.stringify({ type: 'Metadata' })))
+        you.close()
+        them.close()
+        await expect(stopping).resolves.toEqual({ timedOut: false })
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('keeps a newer chunk behind audio the socket has not accepted yet', async () => {
+      vi.useFakeTimers()
+      try {
+        TrackingMockWs.reset()
+        const session = new CloudSttLiveSession(novaOpts(TrackingMockWs), { onFinal: () => {}, onError: () => {} })
+        await expect(session.start()).resolves.toEqual({ ok: true })
+        const them = TrackingMockWs.instances[1]
+        const track = (session as unknown as { tracks: Map<string, { open: boolean }> }).tracks.get('them')!
+        track.open = false
+        session.pushFloat32('them', new Float32Array([0.25]))
+        track.open = true
+        const original = them.send.bind(them)
+        let pcmSends = 0
+        them.send = (data: unknown): void => {
+          if (Buffer.isBuffer(data) && pcmSends++ === 0) throw new Error('synthetic-once')
+          original(data)
+        }
+        session.pushFloat32('them', new Float32Array([0.5]))
+        expect(them.sent.filter((chunk) => Buffer.isBuffer(chunk))).toHaveLength(0)
+        them.send = original
+        const stopping = session.closeGracefully(1_000)
+        const pcm = them.sent.filter((chunk): chunk is Buffer => Buffer.isBuffer(chunk))
+        expect(pcm).toHaveLength(1)
+        expect(pcm[0]?.readInt16LE(0)).toBe(Math.round(0.25 * 0x7fff))
+        expect(pcm[0]?.readInt16LE(2)).toBe(Math.round(0.5 * 0x7fff))
+        expect(TrackingMockWs.instances).toHaveLength(2)
+        them.emit('message', Buffer.from(JSON.stringify({ type: 'Metadata' })))
+        TrackingMockWs.instances[0].emit('message', Buffer.from(JSON.stringify({ type: 'Metadata' })))
+        them.close()
+        TrackingMockWs.instances[0].close()
+        await expect(stopping).resolves.toEqual({ timedOut: false })
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('keeps a rejected chunk ahead of audio pushed from the send-error callback', async () => {
+      vi.useFakeTimers()
+      try {
+        TrackingMockWs.reset()
+        let session!: CloudSttLiveSession
+        session = new CloudSttLiveSession(novaOpts(TrackingMockWs), {
+          onFinal: () => {},
+          onError: () => {
+            session.pushFloat32('them', new Float32Array([0.5]))
+          }
+        })
+        await expect(session.start()).resolves.toEqual({ ok: true })
+        const them = TrackingMockWs.instances[1]
+        const original = them.send.bind(them)
+        them.send = (data: unknown): void => {
+          if (Buffer.isBuffer(data)) throw new Error('synthetic-dead-socket')
+          original(data)
+        }
+        session.pushFloat32('them', new Float32Array([0.25]))
+        them.send = original
+        them.close()
+        await vi.advanceTimersByTimeAsync(1_000)
+        const reopened = TrackingMockWs.instances[2]
+        const pcm = reopened.sent.filter((chunk): chunk is Buffer => Buffer.isBuffer(chunk))
+        expect(pcm).toHaveLength(1)
+        expect(pcm[0]?.readInt16LE(0)).toBe(Math.round(0.25 * 0x7fff))
+        expect(pcm[0]?.readInt16LE(2)).toBe(Math.round(0.5 * 0x7fff))
         session.close()
       } finally {
         vi.useRealTimers()
@@ -1073,6 +1296,88 @@ describe('CloudSttLiveSession', () => {
     tracks.get('you')!.ws.close()
     tracks.get('them')!.ws.close()
     await expect(stopping).resolves.toEqual({ timedOut: true })
+  })
+
+  it('sends the Soniox config frame before held PCM and PCM pushed as the socket opens', async () => {
+    PushAfterOpenWs.reset()
+    const session = new CloudSttLiveSession(
+      {
+        provider: 'soniox',
+        sonioxApiKey: 'test-key',
+        WebSocketImpl: PushAfterOpenWs as unknown as typeof WebSocket
+      },
+      { onFinal: () => {} }
+    )
+    PushAfterOpenWs.session = session
+    const pending = session.start()
+    session.pushFloat32('you', new Float32Array([0.25]))
+    session.pushFloat32('them', new Float32Array([-0.25]))
+    await expect(pending).resolves.toEqual({ ok: true })
+
+    const you = PushAfterOpenWs.instances[0]!
+    const them = PushAfterOpenWs.instances[1]!
+    const pcmSamples = (ws: PushAfterOpenWs): number[] => {
+      const out: number[] = []
+      for (const item of ws.sent.slice(1)) {
+        expect(Buffer.isBuffer(item)).toBe(true)
+        const buf = item as Buffer
+        for (let i = 0; i < buf.length; i += 2) out.push(buf.readInt16LE(i))
+      }
+      return out
+    }
+    expect(typeof you.sent[0]).toBe('string')
+    expect(typeof them.sent[0]).toBe('string')
+    expect(JSON.parse(you.sent[0] as string)).toMatchObject({
+      api_key: 'test-key',
+      audio_format: 'pcm_s16le',
+      sample_rate: 16000,
+      num_channels: 1,
+      enable_speaker_diarization: false
+    })
+    expect(JSON.parse(them.sent[0] as string)).toMatchObject({
+      api_key: 'test-key',
+      enable_speaker_diarization: true
+    })
+    expect(pcmSamples(you)).toEqual([Math.round(0.25 * 0x7fff), Math.round(0.5 * 0x7fff)])
+    expect(pcmSamples(them)).toEqual([Math.round(-0.25 * 0x8000), Math.round(0.75 * 0x7fff)])
+    PushAfterOpenWs.reset()
+    session.close()
+  })
+
+  it('builds the Soniox config from the language in effect when the socket opens', async () => {
+    const session = new CloudSttLiveSession(
+      {
+        provider: 'soniox',
+        asrLanguage: 'auto',
+        sonioxApiKey: 'test-key',
+        WebSocketImpl: MockWs as unknown as typeof WebSocket
+      },
+      { onFinal: () => {} }
+    )
+    const pending = session.start()
+    session.updateLanguage('French', null)
+    await expect(pending).resolves.toEqual({ ok: true })
+    const tracks = (session as unknown as { tracks: Map<string, { ws: MockWs }> }).tracks
+    for (const channel of ['you', 'them'] as const) {
+      const config = JSON.parse(tracks.get(channel)!.ws.sent[0] as string) as { language_hints: string[] }
+      expect(config.language_hints).toEqual(['fr'])
+    }
+    session.close()
+  })
+
+  it('fails the Soniox session immediately when the config frame cannot be sent', async () => {
+    const session = new CloudSttLiveSession(
+      {
+        provider: 'soniox',
+        sonioxApiKey: 'test-key',
+        WebSocketImpl: RejectConfigWs as unknown as typeof WebSocket
+      },
+      { onFinal: () => {} }
+    )
+    const started = Date.now()
+    const result = await session.start()
+    expect(Date.now() - started).toBeLessThan(1_000)
+    expect(result).toEqual({ ok: false, error: 'synthetic config refusal', code: 'CONNECT' })
   })
 })
 

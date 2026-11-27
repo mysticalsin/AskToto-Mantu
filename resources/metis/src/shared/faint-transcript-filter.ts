@@ -56,6 +56,23 @@ const STOCK_PREFIXES = [
   'subtitulos realizados por'
 ]
 
+/** True when stock phrases tile the whole line ("Thank you. Thanks for watching."). */
+function coveredByStockPhrases(tokens: string[]): boolean {
+  const n = tokens.length
+  if (n === 0) return false
+  const reach: boolean[] = [true]
+  for (let start = 0; start < n; start++) {
+    if (!reach[start]) continue
+    let phrase = ''
+    const last = Math.min(n, start + 8)
+    for (let end = start; end < last; end++) {
+      phrase = phrase.length === 0 ? tokens[end]! : `${phrase} ${tokens[end]}`
+      if (STOCK_PHRASES.has(phrase)) reach[end + 1] = true
+    }
+  }
+  return reach[n] === true
+}
+
 function words(text: string): string[] {
   return text
     .normalize('NFD')
@@ -71,7 +88,7 @@ export function isFaintAudioHallucination(text: string, audioRms: number, vocabu
   const tokens = words(text)
   if (tokens.length === 0) return false
   const joined = tokens.join(' ')
-  if (STOCK_PHRASES.has(joined)) return true
+  if (coveredByStockPhrases(tokens)) return true
   if (STOCK_PREFIXES.some((prefix) => joined.startsWith(prefix))) return true
   if (tokens.length < 2 || vocabulary.length === 0) return false
   const vocab = new Set(vocabulary.flatMap(words))
