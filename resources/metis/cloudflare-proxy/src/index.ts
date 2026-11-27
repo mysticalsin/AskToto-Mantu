@@ -358,6 +358,8 @@ function isConfigured(env: Env): boolean {
 export const PROXY_RL_WINDOW_MS = 60_000
 export const PROXY_RL_AUTH_MAX = 60
 export const PROXY_RL_UNAUTH_MAX = 30
+/** In-isolate ceiling. Past this, expired buckets are dropped, then the oldest insertions. */
+export const PROXY_RL_MEMORY_CAP = 10_000
 /** Default fleet-wide per-minute ceiling for the shared embedded key: a spend bound, set high so normal fleet use (~50 req/s) never trips it; a leaked key can still exhaust it (outage), so tune METIS_PROXY_FLEET_MAX to real traffic. */
 export const PROXY_RL_FLEET_MAX = 3000
 
@@ -384,6 +386,16 @@ export function setProxyRateLimitCache(cache: ProxyRateCache | null): void {
 /** Test seam. Production never calls this. */
 export function resetProxyRateLimits(): void {
   rateBuckets.clear()
+}
+
+/** Test seam. Production never calls this. */
+export function proxyRateLimitBucketCount(): number {
+  return rateBuckets.size
+}
+
+/** Test seam. Production never calls this; live requests enter consumeRateBucket directly. */
+export function consumeProxyRateBucketForTests(id: string, max: number, now = Date.now()): Promise<boolean> {
+  return consumeRateBucket(id, max, now)
 }
 
 const RL_CACHE_ORIGIN = 'https://metis-proxy-rl.internal'
@@ -427,6 +439,21 @@ async function writeCachedBucket(cache: ProxyRateCache, id: string, bucket: Rate
   }
 }
 
+/** Remember this bucket. Over the cap, drop elapsed windows, then the oldest insertions. */
+function rememberRateBucket(id: string, bucket: RateBucket, now: number): void {
+  rateBuckets.set(id, bucket)
+  if (rateBuckets.size <= PROXY_RL_MEMORY_CAP) return
+  for (const [key, stored] of rateBuckets) {
+    if (now - stored.start >= PROXY_RL_WINDOW_MS) rateBuckets.delete(key)
+  }
+  // Map keeps insertion order. A repeat set does not move its key, so the oldest caller goes first.
+  while (rateBuckets.size > PROXY_RL_MEMORY_CAP) {
+    const oldest = rateBuckets.keys().next().value
+    if (oldest === undefined) break
+    rateBuckets.delete(oldest)
+  }
+}
+
 async function consumeRateBucket(id: string, max: number, now = Date.now()): Promise<boolean> {
   const cache = resolveRateCache()
   const cached = cache ? await readCachedBucket(cache, id, now) : null
@@ -439,21 +466,16 @@ async function consumeRateBucket(id: string, max: number, now = Date.now()): Pro
 
   if (!existing) {
     const next = { start: now, count: 1 }
-    rateBuckets.set(id, next)
-    if (rateBuckets.size > 10_000) {
-      for (const [key, bucket] of rateBuckets) {
-        if (now - bucket.start >= PROXY_RL_WINDOW_MS) rateBuckets.delete(key)
-      }
-    }
+    rememberRateBucket(id, next, now)
     if (cache) await writeCachedBucket(cache, id, next)
     return true
   }
   if (existing.count >= max) {
-    rateBuckets.set(id, existing)
+    rememberRateBucket(id, existing, now)
     return false
   }
   const next = { start: existing.start, count: existing.count + 1 }
-  rateBuckets.set(id, next)
+  rememberRateBucket(id, next, now)
   if (cache) await writeCachedBucket(cache, id, next)
   return true
 }
