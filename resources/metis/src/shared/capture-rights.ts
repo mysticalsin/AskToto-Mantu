@@ -276,16 +276,19 @@ export function deriveCaptureRights(input: RightsInput): CaptureRightRow[] {
       : row('accessibility', 'needs-ok', 'open-settings', false, TURN_ON)
   )
   if (input.platform !== 'linux') return rows
-  return rows.map((item) =>
-    item.buttonLabel === 'Open System Settings'
-      ? {
-          ...item,
-          fix: 'none',
-          buttonLabel: null,
-          hint: 'There is no settings page for this on this computer.'
-        }
-      : item
-  )
+  // Accessibility is a macOS permission. Linux has no pane for it, so the row is not shown.
+  return rows
+    .filter((item) => item.kind !== 'accessibility')
+    .map((item) =>
+      item.buttonLabel === 'Open System Settings'
+        ? {
+            ...item,
+            fix: 'none',
+            buttonLabel: null,
+            hint: 'There is no settings page for this on this computer.'
+          }
+        : item
+    )
 }
 
 /**
