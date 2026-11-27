@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { TranscriptLine } from '@shared/transcript-line'
-import { withoutProvisionalCaptions, withoutSettledDraft } from './listen-captions'
+import { withoutProvisionalCaptions, withoutSettledDraft, withoutUnstablePartialTail } from './listen-captions'
 
 const line = (
   speaker: TranscriptLine['speaker'],
@@ -13,6 +13,20 @@ const line = (
   text,
   t,
   ...(provisional ? { provisional } : {})
+})
+
+describe('withoutUnstablePartialTail', () => {
+  it('shows the first preview whole', () => {
+    expect(withoutUnstablePartialTail('Ask not', false)).toBe('Ask not')
+  })
+
+  it('holds back the newest word once a draft is already showing', () => {
+    expect(withoutUnstablePartialTail('Ask not what your customers', true)).toBe('Ask not what your')
+  })
+
+  it('keeps a one-word follow-up', () => {
+    expect(withoutUnstablePartialTail('Yes', true)).toBe('Yes')
+  })
 })
 
 describe('withoutSettledDraft', () => {

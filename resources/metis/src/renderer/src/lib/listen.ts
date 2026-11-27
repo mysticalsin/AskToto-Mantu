@@ -23,7 +23,7 @@ import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
 import { isWindows } from './keys'
 import { compileEntityCasingCandidates, applyEntityCasingCompiled } from './entity-casing'
 import { transcriptToText } from './transcript'
-import { withoutProvisionalCaptions, withoutSettledDraft } from './listen-captions'
+import { withoutProvisionalCaptions, withoutSettledDraft, withoutUnstablePartialTail } from './listen-captions'
 import { evictOldest } from './bounded-map'
 import { journalCommittedLine, labelCommittedLine, retractCommittedLine } from './meeting-journal-seam'
 import { shouldUseBundledAsr } from './asr-offline'
@@ -618,6 +618,13 @@ export function useListen(
         corrected = applyTermCorrector(termCorrectorRef.current, corrected) // near-miss names, after user corrections
         // Entity-casing bias runs AFTER corrections so an explicit user correction always wins.
         if (entityCasingRef.current.length) corrected = applyEntityCasingCompiled(entityCasingRef.current, corrected)
+        if (provisional) {
+          const side = speaker || 'you'
+          const hadDraft = linesRef.current.some(
+            (line) => line.provisional && line.speaker === side && line.text !== '…' && line.text.trim() !== ''
+          )
+          corrected = withoutUnstablePartialTail(corrected, hadDraft)
+        }
       }
       // During a cloud provider's bounded graceful close, main may still deliver the protocol's final
       // transcript. Accept only that explicitly marked tail window; all other stopped-session results stay
