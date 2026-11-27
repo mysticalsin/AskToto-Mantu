@@ -546,8 +546,7 @@ export function AudioTab({
                 {cloudProvider === 'cloudflare-nova3' && (
                   <div className="mt-1 flex flex-col gap-2 rounded-[10px] border border-[var(--cl-input)] bg-white/[0.02] p-2.5">
                     <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                      Nova needs a Cloudflare account token (Settings → AI / Keys), plus account id or an account-scoped
-                      base URL. Gateway id is optional (blank uses default).
+                      Nova uses the Cloudflare token from Settings → AI. Add the account id below. Gateway id is optional.
                       {settings.hasKeys?.cloudflare
                         ? ' Cloudflare token is seated.'
                         : ' Cloudflare token is not seated yet.'}

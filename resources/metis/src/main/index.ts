@@ -7955,7 +7955,7 @@ function registerIpc(): void {
                           ? NO_SCREEN_TEXT_MESSAGE
                           : `${def.label} can't read screenshots. ${visionSwitchAdvice(provider)}`
                         : provider === 'dust' && !s.dustWorkspaceId
-                          ? 'Add your Dust workspace ID in Settings → AI → Dust setup.'
+                          ? 'Add your Dust workspace ID in Settings → AI, under Dust CLI.'
                           : ''
         // A provider known to be capped (usage limit or credit, reset on record) is never asked again until the reset.
         const ineligible = (provider !== 'local' && cappedNotice(provider, def.label)) || ineligibleBase

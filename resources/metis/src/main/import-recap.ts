@@ -351,7 +351,7 @@ export async function runImportedRecap(
         prefix === IMPORT_RECAP_SYSTEM_PREFIX ? IMPORT_RECAP_CACHE_KEY : `${IMPORT_RECAP_CACHE_KEY}:${job.mode}`,
       validateLocal: (text, completion) =>
         localImportRecapProblem(text, completion, prefix, transcript)
-          ? 'Local AI did not produce a complete, structured recap. Retry the summary or explicitly choose a different AI provider in Settings → AI. This local request was not sent to the cloud.'
+          ? 'The summary was incomplete. Retry it, or choose a different provider in Settings → AI. This request was not sent to the cloud.'
           : null
     },
     deps
