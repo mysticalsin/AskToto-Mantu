@@ -1,6 +1,6 @@
 import type { PublicSettings } from '@shared/ipc'
+import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
 import { Info } from 'lucide-react'
-import { isWindows } from '../../lib/keys'
 import { FieldHint } from '../../components/ui'
 import { ManagedChip } from '../../ui/ManagedChip'
 import { ctl } from '../../ui/ctl'
@@ -27,6 +27,7 @@ export function OnDeviceSpeechSettings({
   bundled: boolean
 }): JSX.Element {
   const speech = useSpeechBackup(bridge)
+  const apple = appleSpeechOption(settingsCopyPlatform())
   return (
     <>
       <ActiveSpeechEngine engine={settings.asrEngine} />
@@ -64,8 +65,8 @@ export function OnDeviceSpeechSettings({
         >
           <option value="parakeet">{parakeetOptionLabel(speech.lean === true, speech.backup)}</option>
           <option value="whisper">Whisper · multilingual</option>
-          <option value="apple" disabled={appleSpeechOption(isWindows).disabled}>
-            {appleSpeechOption(isWindows).label}
+          <option value="apple" disabled={apple.disabled}>
+            {apple.label}
           </option>
         </select>
       </div>

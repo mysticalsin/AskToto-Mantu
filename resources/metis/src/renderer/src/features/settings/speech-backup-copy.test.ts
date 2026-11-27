@@ -144,12 +144,14 @@ describe('engine selector label', () => {
 
 describe('appleSpeechOption', () => {
   it('is selectable on a Mac', () => {
-    expect(appleSpeechOption(false)).toEqual({ label: 'Apple Speech · on-device', disabled: false })
+    expect(appleSpeechOption('mac')).toEqual({ label: 'Apple Speech · on-device', disabled: false })
   })
 
-  it('is disabled on Windows and says why in one short sentence', () => {
-    const option = appleSpeechOption(true)
-    expect(option.disabled).toBe(true)
-    expect(option.label).toBe('Apple Speech · only on a Mac')
+  it('is disabled on Windows and Linux and says why in one short sentence', () => {
+    for (const platform of ['windows', 'linux'] as const) {
+      const option = appleSpeechOption(platform)
+      expect(option.disabled).toBe(true)
+      expect(option.label).toBe('Apple Speech · only on a Mac')
+    }
   })
 })

@@ -82,11 +82,11 @@ export function parakeetOptionLabel(lean: boolean, backup: SpeechBackupSnapshot 
     : 'Parakeet · European languages'
 }
 
-/** The engine selector's Apple Speech entry: the macOS recognizer exists only on a Mac, so Windows cannot pick it. */
-export function appleSpeechOption(windows: boolean): { label: string; disabled: boolean } {
-  return windows
-    ? { label: 'Apple Speech · only on a Mac', disabled: true }
-    : { label: 'Apple Speech · on-device', disabled: false }
+/** The engine selector's Apple Speech entry: the macOS recognizer exists only on a Mac. */
+export function appleSpeechOption(platform: 'mac' | 'windows' | 'linux'): { label: string; disabled: boolean } {
+  return platform === 'mac'
+    ? { label: 'Apple Speech · on-device', disabled: false }
+    : { label: 'Apple Speech · only on a Mac', disabled: true }
 }
 
 export async function runBackupControl(
