@@ -76,10 +76,7 @@ describe('chat overlay, Coaching, and the post-sign-in kinetic bed', () => {
     expect(dock).toContain('data-coach-dock="right"')
     expect(dock).toContain('<WalkthroughCoachHost />')
     expect(sidecar).not.toContain('<WalkthroughCoachHost />')
-    const boot = app.indexOf('if (onboardingBoot && DEMO == null)')
-    const dockAt = app.indexOf('<WalkthroughCoachDock')
-    expect(boot).toBeGreaterThan(-1)
-    expect(dockAt).toBeGreaterThan(boot)
+    expect(app).not.toContain('<WalkthroughCoachDock')
   })
 
   it('mounts KineticGrid after the lady beat and keeps the hero video on hero only', () => {

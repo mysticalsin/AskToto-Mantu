@@ -8457,6 +8457,7 @@ function registerIpc(): void {
       // (never a preempted-primary substitution) and to requests that could actually fail over at all
       // (a pinned Dust-agent ask has nothing valid to race against).
       const hedgeEligible =
+        false &&
         s.resilience.hedge &&
         !skipDeadPrimary &&
         // MQA-147: never race a LOCAL primary. The hedge leg is a fresh dispatch, not a failover out of the

@@ -4,7 +4,7 @@ import { z } from 'zod'
 // 'clickup' is a first-class connection: OAuth 2.1 + PKCE (clickupOAuth.ts, PR 73 loopback DCR) and
 // post-meeting create-task (docs/design/CLICKUP-PUSH.md). The access token is a bearer key on
 // mcpClient.ts like any other connection.
-export const McpConnectionKindSchema = z.enum(['bidstack', 'clickup', 'plane'])
+export const McpConnectionKindSchema = z.enum(['bidstack', 'clickup', 'plane', 'odoo'])
 export type McpConnectionKind = z.infer<typeof McpConnectionKindSchema>
 
 export const McpConnectionSchema = z.object({

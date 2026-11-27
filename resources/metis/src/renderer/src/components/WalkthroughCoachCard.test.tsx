@@ -48,7 +48,6 @@ describe('WalkthroughCoachHost mounting (G45)', () => {
     expect(sidecar).not.toContain('<WalkthroughCoachHost />')
     expect(dock.indexOf('<WalkthroughCoachHost />')).toBeGreaterThan(0)
     expect(dock).toContain('data-coach-dock="right"')
-    const boot = app.indexOf('if (onboardingBoot && DEMO == null)')
-    expect(app.indexOf('<WalkthroughCoachDock')).toBeGreaterThan(boot)
+    expect(app).not.toContain('<WalkthroughCoachDock')
   })
 })

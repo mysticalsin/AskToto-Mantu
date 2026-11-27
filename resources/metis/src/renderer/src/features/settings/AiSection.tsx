@@ -8,6 +8,7 @@ import {
   CircleCheck,
   Cpu,
   ExternalLink,
+  Key,
   Link2,
   Lightbulb,
   Lock,
@@ -50,6 +51,23 @@ import { AskSourceNote } from './AskSourceNote'
 // Providers excluded from generic provider tiles because they have dedicated setup cards.
 // The retired on-device provider is also excluded wherever `selectable`/`keyEntrySection` is computed.
 const CLI_PROVIDERS = new Set<ProviderId>(['dust', 'claude-cli', 'codex-cli'])
+/** These nine are not a menu. A pasted key selects one of them. */
+const AUTO_DETECTED_PROVIDERS = new Set<ProviderId>([
+  'nvidia',
+  'deepseek',
+  'qwen',
+  'minimax',
+  'kimi',
+  'openrouter',
+  'groq',
+  'mistral',
+  'grok'
+])
+
+/** API tiles without a stored key still need one. Cloudflare signs in through the browser instead. */
+export function providerTileNeedsKey(id: ProviderId, hasKey: boolean): boolean {
+  return !hasKey && id !== 'cloudflare'
+}
 
 /** Drives the small "Best pick" badge on a provider tile. */
 function recommendedProvider(settings: PublicSettings): ProviderId {
@@ -103,6 +121,9 @@ function ProviderTile({
             </span>
           )}
           {hasKey && <Check size={14} className="shrink-0 text-[color:var(--cl-success)]" />}
+          {providerTileNeedsKey(id, hasKey) && (
+            <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">Needs a key</span>
+          )}
         </span>
       </span>
       <span className="w-full min-w-0 break-words text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
@@ -156,6 +177,8 @@ export function AiSection({
   const provider = settings.provider
   const def = PROVIDERS[provider]
   const [key, setKey] = useState('')
+  const [detectedKey, setDetectedKey] = useState('')
+  const [detectNote, setDetectNote] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
   const [recoveryBusy, setRecoveryBusy] = useState(false)
   const [recoveryAvailable, setRecoveryAvailable] = useState(false)
@@ -207,6 +230,26 @@ export function AiSection({
   const askChatPolicy = settings.modelPolicyCapabilities.askChat
   const modelPolicyLocked = !!askChatPolicy
   const providerLocked = locked || modelPolicyLocked
+  const saveDetectedKey = async (): Promise<void> => {
+    const trimmed = detectedKey.trim()
+    const id = detectProvider(trimmed)
+    if (!id || !AUTO_DETECTED_PROVIDERS.has(id)) {
+      setDetectNote(
+        id
+          ? `${PROVIDERS[id].label} has its own setup above.`
+          : 'This key shape is shared by several providers, so it was not saved.'
+      )
+      return
+    }
+    if (orgAllowed && !orgAllowed.includes(id)) {
+      setDetectNote('Your organization does not allow that provider.')
+      return
+    }
+    await saveKey(id, trimmed)
+    patch({ provider: id })
+    setDetectedKey('')
+    setDetectNote(`${PROVIDERS[id].label} is selected.`)
+  }
 
   useEffect(() => {
     if (skipClearRef.current) {
@@ -375,9 +418,14 @@ export function AiSection({
       PROVIDERS[id].kind !== 'local' &&
       (!orgAllowed || orgAllowed.includes(id))
   )
-  const featured = selectable.filter((id) => PROVIDERS[id].tier === 'featured')
+  const featured = selectable.filter(
+    (id) => PROVIDERS[id].tier === 'featured' && !AUTO_DETECTED_PROVIDERS.has(id)
+  )
   const shown = selectable.filter(
-    (id) => PROVIDERS[id].tier === 'more' && (!q || PROVIDERS[id].label.toLowerCase().includes(q))
+    (id) =>
+      PROVIDERS[id].tier === 'more' &&
+      !AUTO_DETECTED_PROVIDERS.has(id) &&
+      (!q || PROVIDERS[id].label.toLowerCase().includes(q))
   )
   // The always-visible Anthropic quick-select card below isn't covered by the `shown` filter above (it's
   // excluded from the grid on purpose) — gate it here too so an org allowlist that omits 'anthropic' can't
@@ -773,8 +821,41 @@ export function AiSection({
       {/* Backups & limits — what happens when a provider runs out of tokens/credit (the resilience layer). */}
       <ResilienceSection settings={settings} patch={patch} />
 
-      {/* Featured API providers — same prominence as the CLI cards above, so picking GPT/Grok/Kimi/
-          Gemini doesn't require digging into a collapsed section. */}
+      <Section title="API key" icon={Key}>
+        <p className="m-0 text-[12px] leading-snug text-[color:var(--cl-muted-foreground)]">
+          Paste a key. Métis detects the provider. You do not pick from a list.
+        </p>
+        <div className="mt-2 flex gap-2">
+          <input
+            type="password"
+            value={detectedKey}
+            onChange={(e) => {
+              setDetectedKey(e.target.value)
+              setDetectNote(null)
+            }}
+            spellCheck={false}
+            autoComplete="off"
+            placeholder="Paste an API key"
+            aria-label="API key"
+            className={`${ctl} w-full`}
+          />
+          <button
+            type="button"
+            disabled={!detectedKey.trim() || providerLocked}
+            onClick={() => void saveDetectedKey()}
+            className="no-drag cl-focus shrink-0 rounded-[8px] bg-[var(--cl-primary)] px-3 py-1.5 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-50"
+          >
+            Save
+          </button>
+        </div>
+        {detectNote ? (
+          <p role="status" className="mt-1 text-[11px] text-[color:var(--cl-muted-foreground)]">
+            {detectNote}
+          </p>
+        ) : null}
+      </Section>
+
+      {/* Featured API providers that are not detected from a pasted key. */}
       <Section title="Other providers" icon={Network}>
         <div className="grid min-w-0 grid-cols-2 gap-2">
           {featured.map((id) => (
@@ -1056,14 +1137,6 @@ function ResilienceSection({
           onChange={(v) => patch({ resilience: { ...settings.resilience, budgetPreempt: v } })}
         />
 
-        <ToggleRow
-          disabled={settings.managedKeys.includes('resilience') || !anyConnected}
-          managedChip={settings.managedKeys.includes('resilience')}
-          label="Race a backup provider on a slow answer"
-          desc="Starts a second provider after 3 seconds. May occasionally use both."
-          on={anyConnected ? settings.resilience.hedge : false}
-          onChange={(v) => patch({ resilience: { ...settings.resilience, hedge: v } })}
-        />
       </div>
     </Section>
   )

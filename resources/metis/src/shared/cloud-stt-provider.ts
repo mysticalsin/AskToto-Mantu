@@ -5,9 +5,8 @@
  * profile, an unset/unconfigured value resolves to Cloudflare Nova-3 so Speech
  * settings never imply local-first transcription for that profile.
  *
- * Soniox remains selectable for approved benchmark / procurement use. Live
- * WebSocket transport stays in the main cloud-stt adapter; this module is the
- * shared id + defaulting contract only.
+ * A stored Soniox choice resolves to Cloudflare Nova-3. Live WebSocket transport
+ * stays in the main cloud-stt adapter; this module is the shared id contract.
  */
 import { isCloudOnlyProfile, type EnterpriseLiveProfile, resolveEnterpriseLiveProfile } from './enterprise-live-profile'
 import type { ModelPolicyDocument } from './model-policy'
@@ -20,7 +19,7 @@ export type CloudSttProviderId = (typeof CLOUD_STT_PROVIDERS)[number]
 export const DEFAULT_CLOUD_ONLY_STT_PROVIDER: Exclude<CloudSttProviderId, 'unconfigured'> = 'cloudflare-nova3'
 
 export function resolveCloudSttProvider(raw: unknown): CloudSttProviderId {
-  if (raw === 'cloudflare-nova3' || raw === 'soniox') return raw
+  if (raw === 'cloudflare-nova3' || raw === 'soniox') return 'cloudflare-nova3'
   return 'unconfigured'
 }
 
@@ -50,6 +49,7 @@ export function effectiveCloudSttProvider(
  * starts, never against a live one.
  */
 export function enforceSttPolicy(policy: ModelPolicyDocument | null, provider: CloudSttProviderId): CloudSttProviderId {
+  if (provider === 'soniox') provider = 'cloudflare-nova3'
   if (!policy || provider === 'unconfigured') return provider
   const entry = policy.capabilities.stt
   if (entry.provider === provider || entry.fallbacks.some((f) => f.provider === provider)) return provider

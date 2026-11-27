@@ -27,7 +27,6 @@ import { ctl } from '../../ui/ctl'
 import { activePillStyle, ClickupCard, McpConnectionCard, PlaneCard } from './ProductConnections'
 import { AutomationSections } from './AutomationSections'
 import { CustomMcpSection } from './CustomMcpSection'
-import { M365ConnectSection } from './M365ConnectSection'
 import { OpenClaudeFolderButton } from './OpenClaudeFolderButton'
 import { DustConnectionRow } from './connections/DustConnectionRow'
 
@@ -478,10 +477,23 @@ export function IntelligenceTab({
           <div data-connection-row="clickup">
             <ClickupCard settings={settings} patch={patch} />
           </div>
+          <div data-connection-row="odoo" className="flex items-start gap-2.5">
+            <Link2 size={16} className="mt-3 shrink-0 text-[color:var(--cl-primary)]" aria-hidden />
+            <div className="min-w-0 flex-1">
+              <McpConnectionCard
+                settings={settings}
+                patch={patch}
+                kind="odoo"
+                defaultLabel="Odoo"
+                title="Odoo"
+                desc="Sends through your Odoo MCP server. Nothing sends itself."
+                endpointPlaceholder="https://your-company.example.com/mcp"
+                apiKeyHint="API key from Odoo. The server address is the MCP endpoint your company gave you."
+              />
+            </div>
+          </div>
         </div>
       </Section>
-
-      <M365ConnectSection />
 
       <CustomMcpSection />
 

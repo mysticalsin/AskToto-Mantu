@@ -4,7 +4,6 @@ import type { PublicSettings } from '@shared/ipc'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import {
   DEFAULT_VOICE_ACTIONS_SETTINGS,
-  VOICE_WAKE_WORD_GATE_PASSED,
   type VoiceActionsSettings
 } from '@shared/voice-actions-settings'
 import { ConversationReasonSchema, conversationReasonCopy } from '@shared/conversation/conversation-session'
@@ -181,7 +180,6 @@ export function VoiceActionsSection({
   const preview = !chosen && snapshot !== null && !snapshot.enabled && !cloudOnly
   const shortcutUnavailable = on && snapshot?.shortcut === 'unavailable'
   const subDisabled = managed || !on || shortcutUnavailable
-  const wakeOpen = VOICE_WAKE_WORD_GATE_PASSED
 
   const notifyRecorder = (active: boolean): void => {
     try {
@@ -329,17 +327,6 @@ export function VoiceActionsSection({
         >
           {latchNote && <div className={`mt-0.5 ${HINT}`}>{latchNote}</div>}
         </ToggleRow>
-        {/* An unbuilt feature is not listed: the row appears only once its accuracy and battery gate has passed. */}
-        {wakeOpen && (
-          <ToggleRow
-            label={VOICE_ACTIONS_COPY.wakeLabel}
-            desc={host === 'mac' ? VOICE_ACTIONS_COPY.wakeDescMac : VOICE_ACTIONS_COPY.wakeDescWin}
-            on={voice.wakeWord}
-            onChange={(v) => void patch({ voiceActions: { ...voice, wakeWord: v } })}
-            disabled={settings.managedKeys.includes('voiceActions') || !on || shortcutUnavailable}
-            managedChip={false}
-          />
-        )}
       </div>
 
       {needsMic && permissions && (

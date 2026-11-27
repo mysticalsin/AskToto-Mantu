@@ -24,7 +24,6 @@ import { VoiceActionsSection } from './VoiceActionsSection'
 import { DictationSection } from './DictationSection'
 import { LiveTranslationRow } from './LiveTranslationRow'
 import { VocabCorrectionsTextarea, VocabSuggestions } from './AudioVocab'
-import { SpokenRepliesSection } from './SpokenRepliesSection'
 import { ProactiveControlsSection } from './ProactiveControlsSection'
 import { parseAsrCorrections, sameAsrCorrections, serializeAsrCorrections } from '../../lib/asr-corrections'
 import { acquireInteractiveMic } from '../../lib/input-mic-admission'
@@ -35,106 +34,6 @@ export { LazyTextarea } from '../../ui/LazyText'
 // Local extension until PublicSettings exposes the WebGPU-to-WASM ASR downgrade marker.
 type SettingsWithAsrWebgpuFallback = PublicSettings & { asrWebgpuFallbackAt?: number | null }
 type AsrCorrection = PublicSettings['asrCorrections'][number]
-
-function SonioxKeySeat({
-  hasKey,
-  envLocked,
-  onSaved
-}: {
-  hasKey: boolean
-  envLocked: boolean
-  onSaved: () => void
-}): JSX.Element {
-  const [key, setKey] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [msg, setMsg] = useState<string | null>(null)
-  const save = async (): Promise<void> => {
-    const trimmed = key.trim()
-    if (!trimmed) {
-      setMsg('Paste a Soniox API key first.')
-      return
-    }
-    setBusy(true)
-    setMsg(null)
-    try {
-      const res = await window.toto.cloudSttSetSonioxKey(trimmed)
-      if (res?.hasKeys?.soniox === true) {
-        setKey('')
-        setMsg('Soniox key saved on this device.')
-        onSaved()
-      } else {
-        setMsg('Could not save Soniox key. Sign in first and try again.')
-      }
-    } catch (e) {
-      setMsg(e instanceof Error ? e.message : 'Could not save Soniox key.')
-    } finally {
-      setBusy(false)
-    }
-  }
-  const clear = async (): Promise<void> => {
-    setBusy(true)
-    setMsg(null)
-    try {
-      const res = await window.toto.cloudSttClearSonioxKey()
-      if (res?.hasKeys?.soniox === false) {
-        setMsg('Soniox key removed.')
-        onSaved()
-      } else {
-        setMsg('Could not remove Soniox key. Sign in first and try again.')
-      }
-    } catch (e) {
-      setMsg(e instanceof Error ? e.message : 'Could not remove Soniox key.')
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <div className="mt-1 flex flex-col gap-2 rounded-[10px] border border-[var(--cl-input)] bg-white/[0.02] p-2.5">
-      <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-        Soniox is used only when selected here and a key is saved. Nova stays the default transcript source.
-        {envLocked
-          ? ' A key set outside Métis is in use.'
-          : hasKey
-            ? ' A Soniox key is saved.'
-            : ' No Soniox key is saved yet.'}
-      </p>
-      <input
-        type="password"
-        value={key}
-        disabled={envLocked || busy}
-        onChange={(e) => setKey(e.target.value)}
-        placeholder={hasKey && !envLocked ? '•••••• saved (paste to replace)' : 'Soniox API key'}
-        aria-label="Soniox API key"
-        className={'w-full ' + ctl}
-      />
-      <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          disabled={envLocked || busy}
-          onClick={() => void save()}
-          className="no-drag cl-focus rounded-[8px] bg-[var(--cl-primary)] px-3 py-1.5 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-50"
-        >
-          Save Soniox key
-        </button>
-        {hasKey && !envLocked && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void clear()}
-            className="no-drag cl-focus rounded-[8px] border border-[var(--cl-input)] px-3 py-1.5 text-[12px] text-[color:var(--cl-foreground)] hover:bg-white/[0.06] disabled:opacity-50"
-          >
-            Remove
-          </button>
-        )}
-      </div>
-      {msg ? (
-        <p role="status" aria-live="polite" className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-          {msg}
-        </p>
-      ) : null}
-    </div>
-  )
-}
 
 function getAudioChoices(): {
   id: PublicSettings['audioSource']
@@ -445,7 +344,6 @@ export function AudioTab({
       )}
       <VoiceActionsSection settings={settings} patch={patch} />
       <DictationSection settings={settings} patch={patch} />
-      <SpokenRepliesSection settings={settings} patch={patch} />
       <ProactiveControlsSection settings={settings} patch={patch} />
       <Section title="Listen to" desc="Whose audio Métis transcribes during a meeting." notice="privacy" icon={Mic}>
         <div className="mb-2">
@@ -557,7 +455,7 @@ export function AudioTab({
               <div className="flex flex-col gap-1.5 px-1 py-1">
                 <label className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
                   Transcript source
-                  <FieldHint text="This organization profile sends meeting audio to approved cloud speech recognition. Cloudflare Nova-3 is the default. Soniox is available when your organization has approved it. On-device Whisper, Parakeet, and Apple Speech stay off for this profile, including when cloud speech fails.">
+                  <FieldHint text="This organization profile sends meeting audio to Cloudflare Nova-3. On-device Whisper, Parakeet, and Apple Speech stay off for this profile, including when cloud speech fails.">
                     <Info
                       size={12}
                       className="shrink-0 text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]"
@@ -566,14 +464,13 @@ export function AudioTab({
                   <ManagedChip keys={settings.managedKeys} k="cloudSttProvider" />
                 </label>
                 <select
-                  value={cloudProvider}
+                  value={cloudProvider === 'soniox' ? 'cloudflare-nova3' : cloudProvider}
                   onChange={(e) => patch({ cloudSttProvider: e.target.value as CloudSttProviderId })}
                   disabled={settings.managedKeys.includes('cloudSttProvider')}
                   aria-label="Transcript source"
                   className={'w-full ' + ctl}
                 >
                   <option value="cloudflare-nova3">Cloudflare Nova-3 · cloud speech</option>
-                  <option value="soniox">Soniox · cloud speech (when approved)</option>
                 </select>
                 <p className="pl-0.5 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
                   Live captions use cloud speech. Audio capture stays on this device; transcripts are transient.
@@ -610,13 +507,6 @@ export function AudioTab({
                       />
                     </label>
                   </div>
-                )}
-                {cloudProvider === 'soniox' && (
-                  <SonioxKeySeat
-                    hasKey={!!settings.hasKeys?.soniox}
-                    envLocked={settings.envKeys.includes('soniox')}
-                    onSaved={() => void refreshSettings()}
-                  />
                 )}
               </div>
             )

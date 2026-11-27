@@ -90,6 +90,6 @@ describe('spoken replies boundary (G27)', () => {
   })
 
   it('the Settings section mounts in the speech tab', () => {
-    expect(read('../../../renderer/src/features/settings/AudioTab')).toContain('<SpokenRepliesSection')
+    expect(read('../../../renderer/src/features/settings/AudioTab')).not.toContain('<SpokenRepliesSection')
   })
 })
