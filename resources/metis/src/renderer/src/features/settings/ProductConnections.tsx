@@ -294,7 +294,7 @@ export const activePillStyle =
 /**
  * Product-connect card (ClickUp, Plane) — docs/design/BRAIN-CONNECTORS.md.
  * Default: official logo, name, one line, Connect. No URL / key / slug / Test / Save.
- * Advanced (closed on every mount): paste a key. Main pins the MCP URL.
+ * Paste a key (closed on every mount). Main pins the MCP URL.
  * Connect / Test / Save / Disconnect fire only from an explicit click — never a useEffect.
  */
 function ProductConnectCard({
@@ -533,7 +533,7 @@ function ProductConnectCard({
           className="no-drag cl-focus flex items-center gap-1 text-[11px] text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]"
         >
           <ChevronDown size={12} className={advanced ? 'rotate-180' : ''} />
-          Advanced
+          Paste a key
         </button>
         {advanced ? (
           <div className="mt-2 flex flex-col gap-2">
