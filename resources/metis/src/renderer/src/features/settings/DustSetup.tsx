@@ -837,7 +837,7 @@ export function DustSetup({
           <div className="mt-1 flex flex-col gap-1">
             <span className="flex items-center gap-1.5 text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
               Past deals agent · finds similar past deals for this meeting
-              <span className={managedChipCls}>Managed by your organization</span>
+              {agentsLocked ? <span className={managedChipCls}>Managed by your organization</span> : null}
             </span>
             {spotlightAgentMissing && (
               <div className="flex items-start gap-1.5 rounded-[8px] border border-[var(--cl-destructive)]/30 bg-[var(--cl-destructive)]/10 px-2.5 py-1.5 text-[11px] leading-snug text-[color:var(--cl-destructive)]">
@@ -847,7 +847,7 @@ export function DustSetup({
             )}
             <div className={'w-full opacity-60 ' + ctl}>
               {spotlightAgent
-                ? dustAgentLabel(agents, spotlightAgent, 'Set by your organization')
+                ? dustAgentLabel(agents, spotlightAgent, agentsLocked ? 'Set by your organization' : 'Built in')
                 : 'Not configured yet'}
             </div>
           </div>
