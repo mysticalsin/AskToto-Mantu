@@ -16,6 +16,10 @@
  *  - On-device only: the describe talks to the local llama-server sidecar; it never calls a cloud provider.
  *  - Screen-hash dedupe: every refresh tick hashes the frame. An unchanged screen re-uses the
  *    description and does not run OCR or a vision read. A hold, never longer than 30s, keeps that text fresh.
+ *  - On-device OCR watch: when a reader exists, the tick is OCR_WATCH_INTERVAL_MS and goes through
+ *    features/screen-ocr/ocr-watch.ts (the same getScreenshot capture). Private View and the screen gate
+ *    skip the look. An unchanged frame is not read. A failed read yields nothing and does not throw.
+ *    The frame and the text stay on device; nothing here calls a cloud vision model.
  *  - Throttled + single-flight: at most one describe at a time, no more often than MIN_DESCRIBE_INTERVAL_MS.
  *  - Failure backoff (M2-0429): a capture that keeps failing is retried 6 s → 10 min apart and stops after 5
  *    permission failures, with one screen.preprocess.suspended audit per streak (capture-backoff.ts).
@@ -39,6 +43,7 @@ import type { ForegroundInfo, ForegroundWatcher } from './foreground-watcher'
 import { marketedRamGB, staticScreenHoldMs } from '../shared/device-budget'
 import { createCaptureBackoff, isPermissionTypeCaptureFailure } from './capture-backoff'
 import type { NormalizedBox } from './features/screen-ocr/picture-regions'
+import { createOcrWatch, OCR_WATCH_INTERVAL_MS } from './features/screen-ocr/ocr-watch'
 import { formatScreenText, type ScreenPicture, type ScreenReading } from './features/screen-ocr/screen-layout'
 
 export interface ScreenShot {
@@ -239,6 +244,24 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
   // before the grant exists raises the system dialog with nothing on screen that asked for it. No dep
   // (Windows/linux) = no such gate to satisfy; the user-facing prompt belongs to onboarding.
   const captureAllowed = (): boolean => !deps.screenCaptureGranted || deps.screenCaptureGranted()
+
+  const ocrWatch = createOcrWatch({
+    capture: () => deps.getScreenshot('bg-screen'),
+    read: async (frame) => {
+      if (deps.readScreen) {
+        const reading = await deps.readScreen(frame)
+        if (!reading) return null
+        const pictures = await captionPictures(frame.image, reading.pictures)
+        if (deps.privateViewOn()) return null
+        return formatScreenText(reading.text, pictures)
+      }
+      if (deps.extractScreenText) return deps.extractScreenText(frame.ocrImage ?? frame.image)
+      return null
+    },
+    privateViewOn: () => deps.privateViewOn(),
+    screenAllowed: () => captureAllowed(),
+    hasReader: () => ocrAvailable()
+  })
 
   const eligible = (): boolean =>
     deps.authorized() &&
@@ -466,11 +489,105 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
     }
   }
 
+  async function watchTick(forWindowId: string): Promise<'unchanged' | 'updated' | undefined> {
+    if (describing) return
+    if (!eligible()) {
+      cache = null
+      ocrWatch.forget()
+      return
+    }
+    if (deps.runtime.activeStreams() > 0) return
+    if (!captureBackoff.canAttempt(now())) return
+    if (deps.privateViewOn()) {
+      cache = null
+      ocrWatch.forget()
+      return
+    }
+    describing = true
+    try {
+      const outcome = await ocrWatch.sample()
+      if (outcome.kind === 'blocked' || outcome.kind === 'idle') {
+        if (outcome.kind === 'blocked') {
+          cache = null
+          ocrWatch.forget()
+        }
+        return
+      }
+      if (outcome.kind === 'unread') {
+        if (/private view/i.test(outcome.message)) {
+          cache = null
+          ocrWatch.forget()
+          return
+        }
+        const error = new Error(outcome.message)
+        error.name = outcome.name
+        noteCaptureFailure(error)
+        return
+      }
+      captureBackoff.recordSuccess()
+      const generation = outcome.frame.observation?.generation ?? deps.observationGeneration?.()
+      const revoked = (): boolean => {
+        if (generation === undefined || deps.observationGeneration === undefined) return false
+        if (deps.observationGeneration() === generation) return false
+        deps.audit?.('capture.dropped', { reason: 'stale_generation', phase: 'bg-screen', stage: 'ocr-watch' })
+        return true
+      }
+      if (revoked() || deps.privateViewOn()) {
+        cache = null
+        ocrWatch.forget()
+        return
+      }
+      if (outcome.frame.displayMismatch) {
+        if (outcome.kind === 'fresh') ocrWatch.remember(outcome.key)
+        return
+      }
+      if (outcome.kind === 'unchanged') {
+        if (
+          cache &&
+          cache.windowId === forWindowId &&
+          cache.dispId === outcome.frame.dispId &&
+          cache.screenHash === outcome.digest &&
+          cache.generation === generation
+        ) {
+          cache = { ...cache, capturedAt: now() }
+          return 'unchanged'
+        }
+        return
+      }
+      if (activeWindowId() !== forWindowId) return
+      ocrWatch.remember(outcome.key)
+      const text = outcome.text ?? ''
+      if (outcome.failed || !text) {
+        cache = null
+        if (outcome.failed || !deps.localReady() || deps.allowSpeculativeLocalWork?.() === false) return
+        describing = false
+        return await describeForWindow(forWindowId)
+      }
+      cache = {
+        description: text,
+        capturedAt: now(),
+        windowId: forWindowId,
+        dispId: outcome.frame.dispId ?? deps.currentDisplayId(),
+        screenHash: outcome.digest,
+        generation
+      }
+      deps.audit?.('screen.preprocess.describe', { chars: text.length, mode: 'ocr' })
+      return 'updated'
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      log('warn', `[screen-preprocess] ocr watch failed: ${message}`)
+      return
+    } finally {
+      describing = false
+    }
+  }
+
   function handleWindowChange(info: ForegroundInfo): void {
     currentWindowId = info.windowId
     unchangedPasses = 0
     holdUntil = 0
     cache = null // the cached description belonged to the window we just left
+    ocrWatch.forget()
     if (debounceTimer) clearTimeout(debounceTimer)
     debounceTimer = setTimeout(() => {
       debounceTimer = null
@@ -491,7 +608,8 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
     const wid = activeWindowId()
     if (wid === null) return // no window observed yet — a description keyed to nothing is unusable
     // The hold does not skip this tick. The hash is the cheap check; a full read runs only when it changes.
-    const pass = await describeForWindow(wid)
+    // On-device OCR uses the short watch; a machine with no reader keeps the slower describe tick.
+    const pass = ocrAvailable() ? await watchTick(wid) : await describeForWindow(wid)
     if (pass === 'unchanged') {
       unchangedPasses += 1
       holdUntil = now() + staticScreenHoldMs(unchangedPasses, ramClass())
@@ -514,7 +632,10 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       log('warn', '[screen-preprocess] no foreground-window signal — background screen context stays off')
       return
     }
-    refreshTimer = setInterval(onRefreshTick, REFRESH_INTERVAL_MS)
+    refreshTimer = setInterval(
+      onRefreshTick,
+      ocrAvailable() ? OCR_WATCH_INTERVAL_MS : REFRESH_INTERVAL_MS
+    )
     log('info', '[screen-preprocess] started (on-device background screen context)')
   }
 
@@ -534,6 +655,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
     }
     currentWindowId = null
     cache = null
+    ocrWatch.forget()
     unchangedPasses = 0
     holdUntil = 0
   }
@@ -563,6 +685,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       // dropping the cache) makes the switch take effect immediately for every current and future caller.
       if (deps.privateViewOn()) {
         cache = null
+        ocrWatch.forget()
         return null
       }
       const c = cache
@@ -571,6 +694,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       // come back when the cause (Private View, a lock) is lifted.
       if (deps.observationGeneration && c.generation !== deps.observationGeneration()) {
         cache = null
+        ocrWatch.forget()
         return null
       }
       const heldFresh = holdUntil > 0 && now() < holdUntil + CONTEXT_TTL_MS
