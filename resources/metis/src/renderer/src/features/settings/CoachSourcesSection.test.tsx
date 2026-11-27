@@ -109,7 +109,7 @@ describe('Coach tab connections', () => {
     expect(setup([clickup]).text).toContain(copy.actionOnly)
   })
   it('says that nothing is written without a confirm', () => {
-    expect(String(setup([deals()]).tree.props.desc)).toContain('Nothing is written or sent without your confirm')
+    expect(String(setup([deals()]).tree.props.desc)).toContain('Nothing is written or sent until you confirm')
   })
   it('shows a loading line, then an empty line', () => {
     expect(setup(null).text).toContain(copy.loading)

@@ -81,11 +81,11 @@ export const LIVE_COACH_COPY = {
     actionSay: 'Add this to {label}?',
     actionWhy: 'You promised it on this call. Nothing is added until you confirm.',
     actionButton: 'Add to {label}',
-    actionAsked: 'Waiting for your confirm.',
+    actionAsked: 'Waiting for you to confirm.',
     actionFailed: 'That did not go through. Nothing was added.',
     settingsTitle: 'Connections',
     settingsHelp:
-      'Let the coach read from a connection and suggest what to do next. Everything is off until you switch it on. Nothing is written or sent without your confirm.',
+      'Let the coach read from a connection and suggest what to do next. Everything is off until you switch it on. Nothing is written or sent until you confirm.',
     switchLabel: 'Let the coach use this',
     notConnected: 'Not connected yet',
     noReadTool: 'Connected, but it has no read-only search the coach can use',

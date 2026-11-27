@@ -35,7 +35,7 @@ export function withSpotlightSlot(sources: readonly CoachSourceStatus[] | null):
 
 /**
  * Settings, Coach: which connections the coach may use. Every switch starts off. The coach reads from a connection you
- * switch on and suggests what to do; anything that would write goes through your confirm first. The Spotlight Ref slot
+ * switch on and suggests what to do; anything that would write waits until you confirm. The Spotlight Ref slot
  * is always listed, and says "Not connected yet" until a connection by that name is set up.
  */
 export function CoachSourcesSection({
