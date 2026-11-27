@@ -8,14 +8,12 @@ import {
 } from '@shared/onboarding-interview'
 import {
   INITIAL_INTERVIEW_STATE,
-  includedCount,
   interviewReducer,
   saveRequestOf,
   type InterviewUiState
 } from '../lib/onboarding-interview'
 
 const SAVE_DEBOUNCE_MS = 300
-export const INTERVIEW_CREATE_ERROR = 'Métis couldn’t create these. Try again.'
 
 /**
  * Whether the role interview can run: main answers `ok` only when signed in with a memory partition open. The
@@ -120,10 +118,9 @@ function QuestionStep({
 }
 
 /**
- * The role interview (G56): the four answers on one screen, then a short team list. Assistants are created
- * only through the G48 propose, exact preview, confirm path. Every transition is saved
- * (debounced, flushed on unmount) so a quit resumes at the same question. A completed interview shows its
- * assistants instead of the questions, so Replay never creates them again.
+ * The role interview (G56): the four answers on one screen, then the next tour scene.
+ * The team list is not part of onboarding. A completed interview still shows the assistants
+ * it already created, so Replay does not create them again.
  */
 export function OnboardingInterviewScene({
   initial,
@@ -135,8 +132,6 @@ export function OnboardingInterviewScene({
   const [state, dispatch] = useReducer(interviewReducer, INITIAL_INTERVIEW_STATE, (s) =>
     interviewReducer(s, { type: 'restore', view: initial })
   )
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   const [names, setNames] = useState<string[]>([])
   const pendingRef = useRef<{ timer: ReturnType<typeof setTimeout>; flush: () => void } | null>(null)
   const firstRef = useRef(true)
@@ -187,31 +182,12 @@ export function OnboardingInterviewScene({
     }
   }, [state.status, state.createdIds])
 
-  const create = async (): Promise<void> => {
-    if (busy) return
-    setBusy(true)
-    setError(null)
-    try {
-      const api = window.toto.onboardingInterview
-      // A proposal lives ten minutes in main and is gone after a restart: re-propose once on those refusals.
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        const proposed = await api.propose(state.drafts)
-        if (!proposed.ok) break
-        const confirmed = await api.confirm(proposed.proposalId, proposed.previewHash)
-        if (confirmed.ok) {
-          dispatch({ type: 'confirmed', createdIds: confirmed.view.createdIds })
-          onContinue(confirmed.view.createdIds.length)
-          return
-        }
-        if (confirmed.reason !== 'unknown-proposal' && confirmed.reason !== 'expired') break
-      }
-      setError(INTERVIEW_CREATE_ERROR)
-    } catch {
-      setError(INTERVIEW_CREATE_ERROR)
-    } finally {
-      setBusy(false)
-    }
-  }
+  const leftTeam = useRef(false)
+  useEffect(() => {
+    if (leftTeam.current || state.status !== 'in-progress' || state.step < INTERVIEW_PROPOSAL_STEP) return
+    leftTeam.current = true
+    onContinue(0)
+  }, [onContinue, state.status, state.step])
 
   if (state.status === 'complete') {
     return (
@@ -240,72 +216,16 @@ export function OnboardingInterviewScene({
   if (state.step < INTERVIEW_PROPOSAL_STEP) {
     return (
       <div className="onboard-interview flex flex-col items-center">
-        <QuestionStep state={state} onAnswer={(patch) => dispatch({ type: 'finish-questions', patch })} />
+        <QuestionStep
+          state={state}
+          onAnswer={(patch) => {
+            dispatch({ type: 'record', patch })
+            onContinue(0)
+          }}
+        />
       </div>
     )
   }
 
-  const count = includedCount(state)
-  return (
-    <div key="interview-team" className="scene-enter onboard-interview flex flex-col items-center gap-4">
-      <h2 className="onboard-act4-title m-0">Your team</h2>
-      <ul className="onboard-team-list">
-        {state.drafts.map((draft, index) => (
-          <li key={index}>
-            <input
-              type="checkbox"
-              checked={draft.include}
-              aria-label={`Include ${draft.name || `assistant ${index + 1}`}`}
-              onChange={(e) => dispatch({ type: 'edit', index, patch: { include: e.target.checked } })}
-            />
-            <input
-              type="text"
-              aria-label={`Assistant ${index + 1} name`}
-              value={draft.name}
-              maxLength={60}
-              onChange={(e) => dispatch({ type: 'edit', index, patch: { name: e.target.value } })}
-              className="onboard-interview-name no-drag focus-ring min-w-0 flex-1"
-            />
-          </li>
-        ))}
-      </ul>
-      {error && (
-        <p role="alert" className="onboard-interview-error">
-          {error}
-        </p>
-      )}
-      <div className="flex items-center gap-4">
-        <button
-          type="button"
-          onClick={() => dispatch({ type: 'back' })}
-          className="onboard-interview-text no-drag focus-ring"
-        >
-          Back
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            // Saved directly: the scene unmounts in the same render, before the debounced save could run.
-            if (pendingRef.current) clearTimeout(pendingRef.current.timer)
-            pendingRef.current = null
-            const declined = interviewReducer(state, { type: 'decline' })
-            void window.toto.onboardingInterview?.save(saveRequestOf(declined)).catch(() => undefined)
-            dispatch({ type: 'decline' })
-            onContinue(0)
-          }}
-          className="onboard-interview-text no-drag focus-ring"
-        >
-          Not now
-        </button>
-        <button
-          type="button"
-          disabled={count === 0 || busy || state.drafts.some((d) => d.include && d.name.trim() === '')}
-          onClick={() => void create()}
-          className={'onboard-cta no-drag focus-ring' + (count === 0 || busy ? ' onboard-cta--muted' : '')}
-        >
-          {busy ? 'Creating…' : 'Create'}
-        </button>
-      </div>
-    </div>
-  )
+  return <div className="onboard-interview" />
 }

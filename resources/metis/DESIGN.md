@@ -239,9 +239,8 @@ User-facing onboarding copy never uses an em dash (U+2014). Use a comma, period,
 - Why: Saying it out loud is how we stay transparent and aligned with GDPR.
 - Checkbox: I'll tell everyone on the call before I record.
 
-Ready is the only finish of the tour. Role interview (G56): the four answers on one screen, then a short list of
-names. A check includes a name. There is no second name field and no "Include" label. Assistants are created only
-through the G48 confirm path; every step is saved so a quit resumes at the same question. Setup work goes to the setup meter bucket, never a usage meter, and
+Ready is the only finish of the tour. Role interview (G56): the four answers on one screen, then the next scene.
+There is no Your team slide. A quit resumes at the same question. Setup work goes to the setup meter bucket, never a usage meter, and
 Ready says so. Motion is the existing `.scene-enter` plus a 180 ms sheet fade and 6 px rise, transform and opacity
 only, off under reduced motion. Incomplete ASR is Retry, not a dead screen.
 

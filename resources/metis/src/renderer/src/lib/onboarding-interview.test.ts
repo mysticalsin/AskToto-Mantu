@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { draftsFromAnswers } from '@shared/onboarding-interview'
 import {
@@ -10,6 +12,14 @@ import {
 
 const run = (events: Parameters<typeof interviewReducer>[1][], from: InterviewUiState = INITIAL_INTERVIEW_STATE) =>
   events.reduce(interviewReducer, from)
+
+describe('onboarding interview scene', () => {
+  it('does not show the Your team slide', () => {
+    const scene = readFileSync(join(__dirname, '../components/OnboardingInterviewScene.tsx'), 'utf8')
+    expect(scene).not.toContain('Your team')
+    expect(scene).toContain("type: 'record'")
+  })
+})
 
 describe('onboarding interview reducer (G56, R005)', () => {
   it('restore resumes at the saved step with the saved answers', () => {
@@ -40,6 +50,15 @@ describe('onboarding interview reducer (G56, R005)', () => {
     const back = run([{ type: 'back' }], s)
     expect(back.step).toBe(0)
     expect(back.answers).toEqual({ role: 'consulting', meetings: ['client'], outcome: 'actions', tone: 'brief' })
+  })
+
+  it('recording answers does not open the team step', () => {
+    const s = run([
+      { type: 'record', patch: { role: 'sales', meetings: ['client'], outcome: 'actions', tone: 'brief' } }
+    ])
+    expect(s.step).toBe(0)
+    expect(s.drafts).toHaveLength(0)
+    expect(s.answers.role).toBe('sales')
   })
 
   it('finish-questions skips the wizard and builds the team', () => {

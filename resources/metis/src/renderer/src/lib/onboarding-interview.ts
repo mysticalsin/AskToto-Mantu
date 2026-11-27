@@ -31,6 +31,7 @@ export const INITIAL_INTERVIEW_STATE: InterviewUiState = {
 export type InterviewEvent =
   | { type: 'restore'; view: InterviewView }
   | { type: 'answer'; patch: InterviewAnswers }
+  | { type: 'record'; patch: InterviewAnswers }
   | { type: 'finish-questions'; patch: InterviewAnswers }
   | { type: 'back' }
   | { type: 'edit'; index: number; patch: Partial<Pick<InterviewDraft, 'name' | 'include'>> }
@@ -51,6 +52,8 @@ export function interviewReducer(state: InterviewUiState, event: InterviewEvent)
       const drafts = step === INTERVIEW_PROPOSAL_STEP ? draftsFromAnswers(answers) : state.drafts
       return { ...state, status: 'in-progress', answers, step, drafts }
     }
+    case 'record':
+      return { ...state, status: 'in-progress', answers: { ...state.answers, ...event.patch } }
     case 'finish-questions': {
       const answers = { ...state.answers, ...event.patch }
       return {
