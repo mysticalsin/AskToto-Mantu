@@ -46,6 +46,8 @@ export interface OverlayDesired {
   alwaysOnTop: boolean
   contentProtection: boolean
   clickThrough: boolean
+  /** When ignoring, also forward mouse moves (Windows air). Absent means do not forward. */
+  clickThroughForward?: boolean
   layout: OverlayLayout
   parked: boolean
 }
@@ -61,6 +63,8 @@ export interface OverlayObserved {
 export interface OverlayApplied {
   contentProtection: boolean | null
   clickThrough: boolean | null
+  /** Present only when the last applied click-through forwarded moves. */
+  clickThroughForward?: boolean
 }
 
 export type OverlayAction =
@@ -69,7 +73,7 @@ export type OverlayAction =
   | { kind: 'show' }
   | { kind: 'alwaysOnTop' }
   | { kind: 'contentProtection'; on: boolean }
-  | { kind: 'clickThrough'; on: boolean }
+  | { kind: 'clickThrough'; on: boolean; forward?: boolean }
 
 const sameRect = (a: Rect, b: Rect): boolean =>
   a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
@@ -187,8 +191,14 @@ export function planOverlayPass<D extends DisplayInfo>(input: OverlayPlanInput<D
   if (input.reassert || applied.contentProtection !== desired.contentProtection) {
     actions.push({ kind: 'contentProtection', on: desired.contentProtection })
   }
-  if (input.reassert || applied.clickThrough !== desired.clickThrough) {
-    actions.push({ kind: 'clickThrough', on: desired.clickThrough })
+  const wantForward = desired.clickThrough === true && desired.clickThroughForward === true
+  const hadForward = applied.clickThroughForward === true
+  if (input.reassert || applied.clickThrough !== desired.clickThrough || hadForward !== wantForward) {
+    actions.push(
+      wantForward
+        ? { kind: 'clickThrough', on: desired.clickThrough, forward: true }
+        : { kind: 'clickThrough', on: desired.clickThrough }
+    )
   }
   return actions
 }

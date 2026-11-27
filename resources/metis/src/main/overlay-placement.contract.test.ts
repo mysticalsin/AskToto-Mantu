@@ -132,9 +132,9 @@ describe('MQA-196 — a renderer crash restores the overlay geometry, not just t
       // after the WebContents is gone (MQA-340).
       'const selfWebContents = self.webContents',
       'const selfOwner = { window: self, webContents: selfWebContents, webContentsId: selfWebContents.id }',
-      'const orbDrag = { end: () => {} }',
-      'const onboardingExclusiveLive = () => false',
-      'const overlayRendererUrl = () => "file:///fixture/renderer/index.html"',
+      'const orbDrag = { end: () => {} }; const applyHideClickThrough = () => {}',
+      'const onboardingExclusiveLive = () => false; const resetOverlayAir = (clear, apply) => { clear(); apply() }',
+      'const overlayRendererUrl = () => "file:///fixture/renderer/index.html"; let overlayPointerOverAir = true',
       ''
     ].join('\n')
     const driver = [
@@ -262,8 +262,8 @@ describe('MQA-197 — the overlay height is re-clamped whenever it changes displ
       'const win = { getBounds: () => ({ ...current }), setBounds: (b) => { current = { ...current, ...b } }, isDestroyed: () => false, isVisible: () => true, isAlwaysOnTop: () => true, showInactive: () => {}, setContentProtection: () => {}, setIgnoreMouseEvents: () => {}, on: () => {}, removeListener: () => {} }',
       'const powerMonitor = { on: () => {}, removeListener: () => {} }',
       'const mainLog = { warn: () => {} }',
-      'const contentProtectionOn = () => true',
-      'const overlayClickThrough = () => false',
+      'const contentProtectionOn = () => true; const moveSizeLatch = { hold: (b) => b, release: () => {} }',
+      'const overlayClickThrough = () => false; const overlayClickThroughForward = () => false',
       'const applyOverlayAlwaysOnTop = () => {}',
       'const overlayPositionForDisplay = () => ({ x: 0, y: 0 })',
       'const applyExclusiveOnboardingStage = () => {}',
@@ -608,8 +608,8 @@ describe('M2-0202 RE-G10 — right-edge window bounds have one writer', () => {
       displayTarget: { pinned: () => null, onChange: () => {} },
       followDisplayTarget: (w: { getBounds(): EdgeRect }) => stubs.screen.getDisplayMatching(w.getBounds()),
       powerMonitor: { on: () => {}, removeListener: () => {} },
-      contentProtectionOn: () => true,
-      overlayClickThrough: () => false,
+      contentProtectionOn: () => true, moveSizeLatch: { hold: (b: EdgeRect) => b, release: () => {} },
+      overlayClickThrough: () => false, overlayClickThroughForward: () => false,
       applyOverlayAlwaysOnTop: () => {},
       applyExclusiveOnboardingStage: () => {},
       liveOverlayPlacement: () => 'right-edge',
