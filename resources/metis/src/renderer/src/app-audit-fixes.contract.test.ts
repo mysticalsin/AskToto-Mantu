@@ -14,16 +14,23 @@
  *
  * Anchors are function names and branch conditions, never line numbers, so unrelated reordering is safe.
  */
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { describe, it, expect } from 'vitest'
 import { sourceIndexOf, sourceSnippet } from '../../../scripts/lib/source-layout'
+import { readModuleSource } from '../../test-helpers/module-source'
 import { meetingSaveIsRedundant } from './App'
 import { tapProfileMismatch } from './lib/tap/tap-profile'
 
 // Normalize CRLF → LF: this is a Windows checkout, so any anchor whose newline sits mid-string would
-// never match against \r\n.
-const source = readFileSync(join(__dirname, 'App.tsx'), 'utf8').replace(/\r\n/g, '\n')
+// never match against \r\n. Ask and quick-action slices moved out of App; the same anchors are read
+// from the modules that now own them.
+const source = [
+  readModuleSource(__dirname, './App').text,
+  readModuleSource(__dirname, './features/answer/useAskController').text,
+  readModuleSource(__dirname, './features/answer/useQuickActions').text,
+  readModuleSource(__dirname, './features/answer/AnswerContainer').text
+]
+  .join('\n')
+  .replace(/\r\n/g, '\n')
 
 /** Source slice from `start` up to (excluding) the next `end`. Throws loudly if either anchor moved. */
 function blockBetween(start: string, end: string): string {

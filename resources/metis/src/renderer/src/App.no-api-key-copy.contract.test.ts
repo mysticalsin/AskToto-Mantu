@@ -1,8 +1,10 @@
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { readModuleSource } from '../../test-helpers/module-source'
 
-const app = readFileSync(join(__dirname, 'App.tsx'), 'utf8')
+const app =
+  readModuleSource(__dirname, './App').text +
+  '\n' +
+  readModuleSource(__dirname, './features/answer/useAskController').text
 const NOTICE = 'Sign in to use your company AI, or connect your AI CLI in Settings.'
 
 /**

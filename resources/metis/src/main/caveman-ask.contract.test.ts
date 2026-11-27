@@ -8,6 +8,7 @@ import {
   lockedModeSkillIdIn
 } from '@shared/mode-skills'
 import { AUTO_CLARITY_DIRECTIVE, DEFAULT_ASK_CAVEMAN, applyCaveman } from '@shared/caveman-ask'
+import { readModuleSource } from '../test-helpers/module-source'
 import { userText } from './llm/shared'
 import { buildSystem } from './personas'
 import { loadVerifiedSkill } from './mode-skills'
@@ -18,7 +19,7 @@ const req = (mode: AskStart['mode'], prompt = 'Why React re-render?'): AskStart 
   ({ id: 'x', mode, prompt, history: [] }) as AskStart
 
 const indexSrc = readFileSync(join(__dirname, 'index.ts'), 'utf8')
-const appSrc = readFileSync(join(__dirname, '../renderer/src/App.tsx'), 'utf8')
+const askSrc = readModuleSource(join(__dirname, '../renderer/src'), './features/answer/useAskController').text
 
 describe('Ask caveman — Métis header + lock path', () => {
   it('uses Métis YAML (id / version / locked), not Claude name/description frontmatter', () => {
@@ -118,8 +119,8 @@ describe('Ask caveman — command strip + persist (existing Ask/session store)',
   })
 
   it('typed Ask submit strips the command from the user-visible question', () => {
-    expect(appSrc).toMatch(/applyCaveman\(typed, settings\?\.askCaveman/)
-    expect(appSrc).toMatch(/patch\(\{ askCaveman: caveman\.next \}\)/)
-    expect(appSrc).toMatch(/const q = caveman\.visiblePrompt/)
+    expect(askSrc).toMatch(/applyCaveman\(typed, settings\?\.askCaveman/)
+    expect(askSrc).toMatch(/patch\(\{ askCaveman: caveman\.next \}\)/)
+    expect(askSrc).toMatch(/const q = caveman\.visiblePrompt/)
   })
 })

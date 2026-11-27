@@ -53,9 +53,9 @@ describe('a spoken question reaching the renderer', () => {
   })
 
   it('App subscribes to the bridge and routes through the intake, never to a settings write', () => {
-    const app = readModuleSource(__dirname, '../App').text
-    expect(app).toContain('useVoiceAsk({')
-    expect(app).toContain('voiceAskBlocked(')
+    const ask = readModuleSource(__dirname, '../features/answer/useAskController').text
+    expect(ask).toContain('useVoiceAsk({')
+    expect(ask).toContain('voiceAskBlocked(')
     const hook = readModuleSource(__dirname, './use-conversation-bridge').text
     expect(hook).toMatch(/bridge\.onAsk\(/)
     expect(hook).toContain('intakeVoiceAsk(seen, message')

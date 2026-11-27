@@ -76,7 +76,7 @@ describe("MQA-030 — a keyless profile's auto-saved transcript is reachable by 
   })
 
   it('discardMeeting confirms deletion of the exact saved file before retiring its draft', () => {
-    const discardBlock = blockBetween('const discardMeeting = useCallback(', 'const clearAnswer = useCallback(')
+    const discardBlock = blockBetween('const discardMeeting = useCallback(', 'const toggleTranscript = useCallback(')
     expect(discardBlock).toMatch(/savingPromiseRef\.current \? await savingPromiseRef\.current : null/)
     expect(discardBlock).toMatch(/const path = inFlightPath \?\? savedPath/)
     expect(discardBlock).toMatch(

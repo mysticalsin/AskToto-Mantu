@@ -54,6 +54,7 @@ describe('App wiring', () => {
     expect(APP).toMatch(/if \(noticeIfBlocked\(listenGate\(auth\.status\), setOperatorGateNotice\)\) return\s*\n\s*const refusal = listenOperatorGateNotice\(/)
   })
   it('answers a Capture click that needs sign-in instead of doing nothing', () => {
-    expect(APP).toMatch(/if \(noticeIfBlocked\(captureGate\(auth\.status\), setOperatorGateNotice\)\) return/)
+    const ask = readModuleSource(__dirname, '../features/answer/useAskController').text.replace(/\r\n/g, '\n')
+    expect(ask).toMatch(/if \(noticeIfBlocked\(captureGate\(auth\.status\), setOperatorGateNotice\)\) return/)
   })
 })
