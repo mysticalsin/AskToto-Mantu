@@ -645,8 +645,7 @@ export function AiSection({
             </div>
             {provider === 'anthropic' && (
               <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                Locked: base always answers as Haiku, thinking as Sonnet, a cost guardrail. Hard questions use Sonnet
-                too, never a larger model.
+                Claude uses Haiku for everyday answers and Sonnet for harder ones. These stay fixed.
               </p>
             )}
             <datalist id={`m-${provider}`}>
