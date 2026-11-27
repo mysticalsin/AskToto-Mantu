@@ -10,6 +10,7 @@ import {
   deriveCaptureRights,
   MICROPHONE_MISSING_HINT,
   withMicrophoneDevices,
+  withSpeakerDevices,
   type CaptureRightKind,
   type CaptureRightRow,
   type CaptureTestBlock,
@@ -323,9 +324,9 @@ export function toVerdict(result: { state: string; reason?: string }): TestVerdi
 /** A try is a click that leaves the right off: opening the pane, a test, a repair (a raised prompt is not one). */
 const COUNTS_AS_TRY = new Set(['open-settings', 'test', 'repair'])
 
-/** How many microphones this computer lists. Null until the list is read, so an unknown list is not called missing. */
-function useMicrophoneDeviceCount(): number | null {
-  const [count, setCount] = useState<number | null>(null)
+/** How many microphones and speakers this computer lists. Null until the list is read. */
+function useAudioDeviceCounts(): { input: number; output: number } | null {
+  const [counts, setCounts] = useState<{ input: number; output: number } | null>(null)
   useEffect(() => {
     const devices = navigator.mediaDevices
     if (!devices?.enumerateDevices) return
@@ -334,10 +335,14 @@ function useMicrophoneDeviceCount(): number | null {
       void devices
         .enumerateDevices()
         .then((list) => {
-          if (alive) setCount(list.filter((device) => device.kind === 'audioinput').length)
+          if (!alive) return
+          setCounts({
+            input: list.filter((device) => device.kind === 'audioinput').length,
+            output: list.filter((device) => device.kind === 'audiooutput').length
+          })
         })
         .catch(() => {
-          if (alive) setCount(null)
+          if (alive) setCounts(null)
         })
     }
     read()
@@ -347,7 +352,7 @@ function useMicrophoneDeviceCount(): number | null {
       devices.removeEventListener('devicechange', read)
     }
   }, [])
-  return count
+  return counts
 }
 
 /** Live rights: reads permissions, runs the two self-tests, re-checks on focus and while a pane is open. */
@@ -490,13 +495,15 @@ export function useCaptureRights(opts: { resumeOnboarding?: boolean; autoTest?: 
     [opts.resumeOnboarding, refresh, runTest]
   )
 
-  const microphoneDevices = useMicrophoneDeviceCount()
+  const audioDevices = useAudioDeviceCounts()
   const rows = useMemo(
     () =>
       perms
-        ? derive(perms, tests, blocked, waiting).map((row) => withMicrophoneDevices(row, microphoneDevices))
+        ? derive(perms, tests, blocked, waiting).map((row) =>
+            withSpeakerDevices(withMicrophoneDevices(row, audioDevices?.input ?? null), audioDevices?.output ?? null)
+          )
         : [],
-    [perms, tests, blocked, waiting, derive, microphoneDevices]
+    [perms, tests, blocked, waiting, derive, audioDevices]
   )
 
   // Onboarding: once the OS says yes, the 3 s self-tests run by themselves, one after the other.

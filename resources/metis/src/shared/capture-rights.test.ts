@@ -9,6 +9,7 @@ import {
   deriveCaptureRights,
   macAtLeast,
   withMicrophoneDevices,
+  withSpeakerDevices,
   type CaptureRightRow,
   type RightsInput
 } from './capture-rights'
@@ -377,6 +378,13 @@ describe('F9: app path helpers and pane fallbacks', () => {
     )
     expect(withMicrophoneDevices(by(linux, 'microphone'), null).hint).toBeNull()
     expect(withMicrophoneDevices(by(linux, 'microphone'), 1).hint).toBeNull()
+    const audio = by(linux, 'meetingAudio')
+    expect(withSpeakerDevices(audio, 0)).toMatchObject({
+      statusText: 'No speaker',
+      hint: 'This computer has no speaker output, so meeting audio cannot be tested.',
+      buttonLabel: null
+    })
+    expect(withSpeakerDevices(audio, null)).toEqual(audio)
   })
 
   it('an unrun capture test says it has not been tested', () => {

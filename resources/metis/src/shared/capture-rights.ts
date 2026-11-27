@@ -75,11 +75,19 @@ const LABEL: Record<CaptureRightKind, string> = {
 const TURN_ON = 'Turn on Métis, then come back.'
 /** Shown under the permission line when this computer has no microphone plugged in. */
 export const MICROPHONE_MISSING_HINT = 'No microphone was found. Connect one and try again.'
+/** Shown when this computer has no speaker, so the meeting-audio self-test cannot run. */
+export const SPEAKER_MISSING_HINT = 'This computer has no speaker output, so meeting audio cannot be tested.'
 
 /** Keep the permission line, and say when there is no microphone to use. A null count means the list is still unknown. */
 export function withMicrophoneDevices(row: CaptureRightRow, deviceCount: number | null): CaptureRightRow {
   if (row.kind !== 'microphone' || deviceCount !== 0 || row.hint) return row
   return { ...row, hint: MICROPHONE_MISSING_HINT }
+}
+
+/** A meeting-audio row cannot be tested when this computer lists no speakers. A null count is still unknown. */
+export function withSpeakerDevices(row: CaptureRightRow, deviceCount: number | null): CaptureRightRow {
+  if (row.kind !== 'meetingAudio' || deviceCount !== 0) return row
+  return { ...row, statusText: 'No speaker', hint: SPEAKER_MISSING_HINT, fix: 'none', buttonLabel: null }
 }
 const WAITING_TEXT = 'Waiting for you in System Settings'
 const WAITING_HINT = 'Switch on Métis in the list. This page updates by itself.'
