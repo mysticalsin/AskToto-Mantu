@@ -13,7 +13,8 @@ mac-show: Totos-Mac 11:52–11:53pm ET
 
 Do not merge. Do not pack. Version stays 1.8.3. READY TO MERGE stays no.
 
-Keep: KineticGrid after the lady beat. Skip setup only after the permissions step, with consent (D-27). No starfield. Opaque exclusive `#05010A` hero hold (never `#3A0B6B` first paint). Hide 8×2 leftover out.
+Keep: KineticGrid after the lady beat. There is No Skip. No starfield. Opaque exclusive `#05010A` hero hold
+(never `#3A0B6B` first paint). Hide 8×2 leftover out.
 
 ## 1. Your setup loading orb (HARD)
 
@@ -67,7 +68,9 @@ Reveal Continue uses `sceneAfterReveal()`, not a hardcoded `setScene('setup')`.
 
 Appearance copy stays `ONBOARDING_APPEARANCE_HEADING` ("How should Métis look?"). There is no where-to-sit choice; Métis always sits at the top, then Hidden, Pill, or Bar. Overlay leftover (Hide 8×2) unchanged.
 
-G56 adds the role interview after personalize when signed in: `sceneAfterPersonalize(license, interviewAvailable)` lands on `interview`, and `sceneAfterInterview(license)` lands on `license` or `ready`. `GUIDED_SCENES` gains `interview`. Skip setup is offered on `personalize`, `interview` and `license` only, with consent (`canSkipOnboarding`).
+G56 adds the role interview after personalize when signed in: `sceneAfterPersonalize(license, interviewAvailable)`
+lands on `interview`, and `sceneAfterInterview(license)` lands on `license` or `ready`. `GUIDED_SCENES` gains
+`interview`. There is No Skip.
 
 ## Component notes (moved from `OnboardingExperience.tsx`, G56)
 
