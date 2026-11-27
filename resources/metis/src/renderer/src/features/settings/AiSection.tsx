@@ -1198,17 +1198,18 @@ function SpeakerIdSection({
       <div className="flex flex-col gap-3">
         <div className="flex flex-col gap-0.5">
           <ToggleRow
-            disabled={settings.managedKeys.includes('speakerId')}
+            disabled={settings.managedKeys.includes('speakerId') || noMic}
+            managedChip={settings.managedKeys.includes('speakerId')}
             label="Speaker identification (beta)"
             desc={
               noMic
                 ? 'No microphone was found, so speakers cannot be labeled. Voice data never leaves this device.'
                 : "Label who's speaking in meetings using on-device voice recognition. Voice data never leaves this device."
             }
-            on={settings.speakerId.enabled}
+            on={noMic ? false : settings.speakerId.enabled}
             onChange={(v) => patch({ speakerId: { ...settings.speakerId, enabled: v } })}
           />
-          {settings.speakerId.enabled && (
+          {settings.speakerId.enabled && !noMic && (
             <ToggleRow
               disabled={settings.managedKeys.includes('speakerId')}
               label="Save voiceprints"
