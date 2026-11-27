@@ -59,7 +59,7 @@ describe('parakeet head-trim recovery', () => {
     // Empty for the plain decode and the padded retry, then speech once 0.2 s is trimmed.
     const h = host({ [window - at(0.2) + TAIL]: 'wildlife particularly on savannah' })
     const result = await run(h, speech(3))
-    expect(h.lengths).toEqual([window + TAIL, window + at(0.6), window - at(0.1) + TAIL, window - at(0.2) + TAIL])
+    expect(h.lengths).toEqual([window, window + at(0.6), window - at(0.1) + TAIL, window - at(0.2) + TAIL])
     expect(result).toEqual({ type: 'result', id: 'a', text: 'wildlife particularly on savannah' })
   })
 
@@ -79,7 +79,7 @@ describe('parakeet head-trim recovery', () => {
     await run(faint, speech(3, 0.004))
     expect(faint.lengths).toHaveLength(1)
 
-    const fine = host({ [3 * SR + TAIL]: 'already fine' })
+    const fine = host({ [3 * SR]: 'already fine' })
     await run(fine, speech(3))
     expect(fine.lengths).toHaveLength(1)
   })

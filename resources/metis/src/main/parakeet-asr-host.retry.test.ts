@@ -56,7 +56,7 @@ describe('parakeet empty-decode retry', () => {
     const { port, decodedLengths } = host(['', 'hello there'])
     port.emit('message', { data: { type: 'transcribe', id: 'a', files, pcm: speech(2) } })
     await waitForCount(port, 1)
-    expect(decodedLengths).toEqual([32_000 + 8_000, 32_000 + 9_600])
+    expect(decodedLengths).toEqual([32_000, 32_000 + 9_600])
     expect(port.sent[0]).toEqual({ type: 'result', id: 'a', text: 'hello there' })
   })
 
@@ -70,7 +70,7 @@ describe('parakeet empty-decode retry', () => {
     await waitForCount(port, 1)
     const lead = Math.round(16_000 * 0.08)
     const kept = pcm.length - (quiet.length - lead)
-    expect(decodedLengths).toEqual([kept + Math.round(16_000 * 0.5)])
+    expect(decodedLengths).toEqual([kept])
     expect(port.sent[0]).toEqual({ type: 'result', id: 'lead', text: 'heard' })
   })
 
@@ -104,7 +104,7 @@ describe('parakeet empty-decode retry', () => {
 })
 
 describe('parakeet trailing context pad', () => {
-  it('appends 0.5 s of trailing silence to every window and never pads the head', async () => {
+  it('decodes the window itself and does not pad the head or the tail', async () => {
     const seen: Float32Array[] = []
     const port = new FakePort()
     class Recognizer {
@@ -127,10 +127,9 @@ describe('parakeet trailing context pad', () => {
     port.emit('message', { data: { type: 'transcribe', id: 'a', files, pcm: speech(2) } })
     await waitForCount(port, 1)
     expect(seen).toHaveLength(1)
-    expect(seen[0]).toHaveLength(32_000 + 8_000)
-    expect(seen[0][0]).toBeCloseTo(0.2, 5) // first sample is still speech: no head padding
-    expect(seen[0][32_000 - 1]).toBeCloseTo(0.2, 5)
-    expect(seen[0].subarray(32_000).every((v) => v === 0)).toBe(true)
+    expect(seen[0]).toHaveLength(32_000)
+    expect(seen[0][0]).toBeCloseTo(0.2, 5)
+    expect(seen[0][31_999]).toBeCloseTo(0.2, 5)
   })
 })
 

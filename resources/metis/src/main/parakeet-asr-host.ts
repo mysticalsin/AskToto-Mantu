@@ -19,7 +19,7 @@ const AUDIBLE_RMS = 0.005
 /** Shorter chunks are not retried: too little audio for padding to change the outcome. */
 const RETRY_MIN_SAMPLES = SAMPLE_RATE * 0.3
 const RETRY_PAD_SAMPLES = Math.round(SAMPLE_RATE * 0.6)
-/** Silence appended to every window so the last word has trailing context. Head padding measured worse. */
+/** Silence used only when a finished decode comes back empty. A pad on every window changed Spanish words. */
 const TAIL_PAD_SAMPLES = Math.round(SAMPLE_RATE * 0.5)
 /**
  * Some windows that start mid-word decode to nothing even with padding (about 4% of live windows on read speech),
@@ -222,9 +222,7 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
         text = await decode(samples)
       } else {
         const body = dropLeadingQuiet(samples)
-        const withTail = new Float32Array(body.length + TAIL_PAD_SAMPLES)
-        withTail.set(body)
-        text = await decode(withTail)
+        text = await decode(body)
         if (text === '' && level >= AUDIBLE_RMS && body.length >= RETRY_MIN_SAMPLES) {
           // Audible but empty: the decoder can lose the last word at a hard edge. One padded retry, never a loop.
           const padded = new Float32Array(body.length + RETRY_PAD_SAMPLES)
