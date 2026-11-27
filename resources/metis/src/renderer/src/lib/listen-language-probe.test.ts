@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { advanceLanguageProbe, shouldProbeLanguageWindow, type SwitchRun } from './listen-language-probe'
+import {
+  advanceLanguageProbe,
+  confidenceForLanguageProbe,
+  shouldProbeLanguageWindow,
+  shouldReplaceTentativeLanguage,
+  tentativeLanguageMessage,
+  TENTATIVE_CONFIDENCE_MARGIN,
+  type SwitchRun
+} from './listen-language-probe'
 
 describe('advanceLanguageProbe — a misread language does not reset a confirming run', () => {
   it('keeps the confirming run when one stray detection interrupts it (first pin)', () => {
@@ -41,6 +49,49 @@ describe('advanceLanguageProbe — a misread language does not reset a confirmin
       expect(next.shouldPin).toBe(false)
       run = next.switchRun
     }
+  })
+})
+
+describe('tentative language confidence — a clearly stronger probe can replace a wrong first guess', () => {
+  it('maps a plain probe below a strong one by more than the replace margin', () => {
+    const plain = confidenceForLanguageProbe({ strong: false, mixed: false })
+    const strong = confidenceForLanguageProbe({ strong: true, mixed: false })
+    const mixed = confidenceForLanguageProbe({ strong: false, mixed: true })
+    expect(strong - plain).toBeGreaterThanOrEqual(TENTATIVE_CONFIDENCE_MARGIN)
+    expect(plain - mixed).toBeGreaterThan(0)
+    expect(strong - plain).toBeLessThan(TENTATIVE_CONFIDENCE_MARGIN * 2)
+  })
+
+  it('keeps a stable guess and replaces one that loses by the margin', () => {
+    const current = { language: 'Portuguese', confidence: 0.55 }
+    expect(shouldReplaceTentativeLanguage(current, { language: 'Portuguese', confidence: 0.9 })).toBe(false)
+    expect(shouldReplaceTentativeLanguage(current, { language: 'Galician', confidence: 0.55 })).toBe(false)
+    expect(
+      shouldReplaceTentativeLanguage(current, {
+        language: 'Galician',
+        confidence: current.confidence + TENTATIVE_CONFIDENCE_MARGIN - 0.01
+      })
+    ).toBe(false)
+    expect(
+      shouldReplaceTentativeLanguage(current, {
+        language: 'French',
+        confidence: current.confidence + TENTATIVE_CONFIDENCE_MARGIN
+      })
+    ).toBe(true)
+    expect(shouldReplaceTentativeLanguage(current, { language: 'French', confidence: Number.NaN })).toBe(false)
+  })
+
+  it('puts that score on the tentative pin so a stable guess stays and a clearly stronger one replaces it', () => {
+    const plain = tentativeLanguageMessage('Portuguese', { strong: false, mixed: false })
+    const same = tentativeLanguageMessage('Portuguese', { strong: true, mixed: false })
+    const tied = tentativeLanguageMessage('Galician', { strong: false, mixed: false })
+    const stronger = tentativeLanguageMessage('French', { strong: true, mixed: false })
+    expect(plain).toEqual({ type: 'pinLanguage', language: 'Portuguese', tentative: true, confidence: 0.55 })
+    expect(shouldReplaceTentativeLanguage(plain, same)).toBe(false)
+    expect(shouldReplaceTentativeLanguage(plain, tied)).toBe(false)
+    expect(shouldReplaceTentativeLanguage(plain, stronger)).toBe(true)
+    const alsoStrong = tentativeLanguageMessage('Spanish', { strong: true, mixed: false })
+    expect(shouldReplaceTentativeLanguage(stronger, alsoStrong)).toBe(false)
   })
 })
 

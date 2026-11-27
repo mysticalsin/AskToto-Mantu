@@ -8,6 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BUNDLE_REPAIR } from '@shared/bundle-response'
 import { CaptureSchema, type Track } from '@shared/contracts/speech'
+import { detectLanguages } from '@shared/lang-id'
 import {
   CLOUD_SPEECH_FULL_FRAME_BYTES,
   CLOUD_SPEECH_CAPTURE_CEILING_MAX_SAMPLES,
@@ -29,6 +30,7 @@ import {
   cloudTrackReconnectingMessage,
   revokedCaptureMessage
 } from './listen-notes'
+import { confidenceForLanguageProbe } from './listen-language-probe'
 import { onDeviceStartAcknowledgement } from './listen-on-device-switch'
 import { liveSpeechRoute } from './speech-route-live'
 import { speechRouteAfterSwitch } from '@shared/speech-route'
@@ -1694,8 +1696,9 @@ describe('live audio transport identity', () => {
   })
 
   it('Whisper in auto mode asks its worker to hold the opening window, and a confident probe sends a tentative pin', async () => {
+    const probeText = 'a gente vai ver isso com você, não é, para o contrato agora'
     vi.mocked(window.toto.parakeetFeed).mockResolvedValue({
-      text: 'a gente vai ver isso com você, não é, para o contrato agora',
+      text: probeText,
       name: undefined
     })
     const api = render('whisper')
@@ -1711,7 +1714,12 @@ describe('live audio transport identity', () => {
     )
     const audioPost = worker.postMessage.mock.calls.find(([m]) => (m as { type?: string }).type === 'audio')
     expect((audioPost?.[0] as { holdForPin: number }).holdForPin).toBeGreaterThan(0)
-    expect(worker.postMessage).toHaveBeenCalledWith({ type: 'pinLanguage', language: 'Portuguese', tentative: true })
+    expect(worker.postMessage).toHaveBeenCalledWith({
+      type: 'pinLanguage',
+      language: 'Portuguese',
+      tentative: true,
+      confidence: confidenceForLanguageProbe(detectLanguages(probeText))
+    })
   })
 
   it('an explicit language never holds a window', async () => {
