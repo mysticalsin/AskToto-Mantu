@@ -289,6 +289,8 @@ export interface RightEdgeDockActions {
   onTranscript?: () => void
   transcriptShown?: boolean
   capturing?: boolean
+  /** Short reason a screen shot cannot be used yet. The Capture control stays. */
+  captureWaiting?: string
   onCapture?: () => void
   /** Opens the existing standalone Intelligence dashboard and reports an honest failure to the dock. */
   onOpenIntelligence?: () => Promise<{ ok: boolean; error?: string }>
@@ -333,6 +335,7 @@ export function RightEdgeSidecar({
   onTranscript,
   transcriptShown = false,
   capturing = false,
+  captureWaiting,
   onCapture,
   onOpenIntelligence,
   onSpotlightRef,
@@ -548,7 +551,7 @@ export function RightEdgeSidecar({
                       className="right-edge-sidecar__suggestion no-drag focus-ring"
                       onClick={onCapture}
                     >
-                      Capture my screen
+                      {captureWaiting ? `Screen capture waits: ${captureWaiting}` : 'Capture my screen'}
                     </button>
                   ) : null}
                 </div>
@@ -561,7 +564,7 @@ export function RightEdgeSidecar({
               {onCapture ? (
                 <DockAction
                   label="Capture screen"
-                  status={capturing ? 'Capturing' : undefined}
+                  status={capturing ? 'Capturing' : captureWaiting}
                   onClick={onCapture}
                   disabled={capturing}
                   active={capturing}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { askPlaceholder, askReadinessFromSettings, thinkingControlHint } from './ask-placeholder'
+import { askPlaceholder, askReadinessFromSettings, captureControlHint, captureWaitingStatus, thinkingControlHint } from './ask-placeholder'
 
 describe('ask placeholder', () => {
   it('keeps the screen invitation when an AI can answer', () => {
@@ -25,6 +25,21 @@ describe('ask placeholder', () => {
     expect(askPlaceholder({ listening: false, hasAnswer: false, readiness: 'connect' })).toBe(
       'Connect your AI in Settings to ask'
     )
+  })
+
+  it('keeps the capture shortcut and says when a shot cannot be used yet', () => {
+    expect(captureControlHint({ accelLabel: 'Ctrl+Shift+S' })).toBe('Capture screen (Ctrl+Shift+S)')
+    expect(captureControlHint({ accelLabel: 'Ctrl+Shift+S', readiness: 'dust' })).toBe(
+      'Sign in to Dust before capturing the screen (Ctrl+Shift+S)'
+    )
+    expect(captureControlHint({ accelLabel: '', readiness: 'connect' })).toBe(
+      'Connect an AI in Settings before capturing the screen'
+    )
+    expect(captureControlHint({ accelLabel: 'Ctrl+Shift+S', privateView: true, readiness: 'dust' })).toBe(
+      'Private View is on, so the screen stays hidden (Ctrl+Shift+S)'
+    )
+    expect(captureWaitingStatus('dust')).toBe('Sign in to Dust first')
+    expect(captureWaitingStatus('ready')).toBeUndefined()
   })
 
   it('says deep thinking waits when no AI can answer yet', () => {

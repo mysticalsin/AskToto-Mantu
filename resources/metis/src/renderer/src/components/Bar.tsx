@@ -26,7 +26,7 @@ import { accelLabel } from '../lib/keys'
 import type { CaptureDegraded, CaptureHealth, RecognizerStatus } from '../lib/listen'
 import { CaptureRightFix, useAudioDeviceCounts } from './CaptureRightRow'
 import { listenToolVisibleHint, START_LISTENING_LABEL } from '../lib/listen-tool-hint'
-import { askPlaceholder, thinkingControlHint, type AskReadiness } from '../lib/ask-placeholder'
+import { askPlaceholder, captureControlHint, thinkingControlHint, type AskReadiness } from '../lib/ask-placeholder'
 import { END_MEETING_LABEL } from '@shared/meeting-labels'
 import { ObsidianOrb } from './ObsidianOrb'
 import { JarvisOrbButton } from './JarvisOrbButton'
@@ -217,8 +217,10 @@ export interface BarProps {
   spotlightReady?: boolean
   /** The Ask box invitation. App supplies it so a missing AI says so before the person types. */
   askPlaceholder?: string
-  /** Whether an answer can be sent. Deep thinking says it is waiting when one cannot. */
+  /** Whether an answer can be sent. Deep thinking and capture say they are waiting when one cannot. */
   askReadiness?: AskReadiness
+  /** True when Private View is hiding the screen from Métis. */
+  privateView?: boolean
 }
 
 /** A centered toolbar icon: muted by default, accent-2 when active, danger when flagged.
@@ -641,7 +643,11 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
               right reserved slots at production overlay width. Tools flex in leftover space. */}
         <div className="aw-toolbar__tools" data-bar-tools>
           <IconTool
-            title={props.captureAccel ? `Capture screen (${accelLabel(props.captureAccel)})` : 'Capture screen'}
+            title={captureControlHint({
+              accelLabel: props.captureAccel ? accelLabel(props.captureAccel) : '',
+              readiness: props.askReadiness ?? 'ready',
+              privateView: props.privateView
+            })}
             onClick={props.onCapture}
             onMouseEnter={() => {
               if (props.canPrewarm) void window.toto.prewarmCapture()
@@ -853,13 +859,14 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
       props.onCapture,
       props.capturing,
       props.captureAccel,
+      props.askReadiness,
+      props.privateView,
       props.spotlightReady,
       props.onSpotlightRef,
       props.mode,
       props.customModes,
       modeOpen,
       props.thinkingOn,
-      props.askReadiness,
       props.onToggleThinking,
       props.stealth,
       props.onToggleStealth,

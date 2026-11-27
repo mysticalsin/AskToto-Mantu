@@ -1,5 +1,5 @@
 import { defaultListenPreflight, isListenRightsNotice } from './lib/listen-preflight'
-import { askPlaceholder, askReadinessFromSettings } from './lib/ask-placeholder'
+import { askPlaceholder, askReadinessFromSettings, captureWaitingStatus } from './lib/ask-placeholder'
 import { useRightsStart } from './lib/use-rights-start'
 import {
   useCallback,
@@ -3049,11 +3049,13 @@ export function App(): JSX.Element {
   // notices beside its rail: those normal-flow siblings are what leaked a clipped “Mic silent” message
   // across the user's desktop. The dock receives its live notice through its own bounded, scrollable body.
   const showWideMeetingChrome = showListeningChrome && !rightEdgeDockVisible
+  const askReadiness = askReadinessFromSettings(settings)
   const askBoxPlaceholder = askPlaceholder({
     listening: showListeningChrome,
     hasAnswer,
-    readiness: askReadinessFromSettings(settings)
+    readiness: askReadiness
   })
+  const captureWaiting = captureWaitingStatus(askReadiness, settings?.privateView === true)
   // The Reader's approval and error Details, and its header status (the attention tone while an action waits).
   const readerDetailErrors = rightEdgeDetailErrors(ask.answer?.error, captureError, liveError, openMeetingError)
   const readerTone = rightEdgeReaderTone({
@@ -3245,6 +3247,7 @@ export function App(): JSX.Element {
                 onTranscript={toggleTranscript}
                 transcriptShown={view === 'copilot' && !collapsed && transcriptShown}
                 capturing={capturing}
+                captureWaiting={captureWaiting}
                 onCapture={capture}
                 onOpenIntelligence={openIntelligenceDashboard}
                 onSpotlightRef={spotlightRef}
@@ -3286,7 +3289,8 @@ export function App(): JSX.Element {
                 customModes={settings?.customModes}
                 canPrewarm={!!settings?.visionAvailable && (settings?.screenAsk ?? true)}
                 thinkingOn={settings?.thinkingMode === 'always'}
-                askReadiness={askReadinessFromSettings(settings)}
+                askReadiness={askReadiness}
+                privateView={settings?.privateView === true}
                 onToggleThinking={onToggleThinking}
                 onSpotlightRef={spotlightRef}
                 spotlightReady={isSpotlightRefReady(

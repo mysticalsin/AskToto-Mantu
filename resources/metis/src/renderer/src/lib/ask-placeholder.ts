@@ -10,6 +10,27 @@ export function askReadinessFromSettings(
   return 'connect'
 }
 
+/** The capture control. The shortcut stays. The words say when a shot cannot be used yet. */
+export function captureControlHint(input: {
+  accelLabel: string
+  readiness?: AskReadiness
+  privateView?: boolean
+}): string {
+  const keys = input.accelLabel ? ` (${input.accelLabel})` : ''
+  if (input.privateView) return `Private View is on, so the screen stays hidden${keys}`
+  if (input.readiness === 'dust') return `Sign in to Dust before capturing the screen${keys}`
+  if (input.readiness === 'connect') return `Connect an AI in Settings before capturing the screen${keys}`
+  return input.accelLabel ? `Capture screen (${input.accelLabel})` : 'Capture screen'
+}
+
+/** A short dock status for the same cases. Absent when capture can run. */
+export function captureWaitingStatus(readiness: AskReadiness = 'ready', privateView = false): string | undefined {
+  if (privateView) return 'Private View is on'
+  if (readiness === 'dust') return 'Sign in to Dust first'
+  if (readiness === 'connect') return 'Connect an AI first'
+  return undefined
+}
+
 /** The deep-thinking control. The preference can still be set; the words say when it cannot change an answer yet. */
 export function thinkingControlHint(on: boolean, readiness: AskReadiness = 'ready'): string {
   if (readiness === 'dust') return 'Deep thinking waits until you sign in to Dust'
