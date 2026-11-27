@@ -251,7 +251,11 @@ export function AiConnectCard({
                   />
                 )}
                 {howOpen === f.key && (
-                  <span className={`select-text break-all text-[11px] ${st.muted}`}>{f.installHow}</span>
+                  <span className={`select-text break-all text-[11px] ${st.muted}`}>
+                    {f.installHow.startsWith('npm ') || f.installHow.startsWith('curl ')
+                      ? `In a terminal, run ${f.installHow}`
+                      : f.installHow}
+                  </span>
                 )}
               </li>
             )
