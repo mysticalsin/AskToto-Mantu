@@ -81,6 +81,54 @@ describe('fetchDustProjects', () => {
     expect(r.error).toMatch(/401/)
   })
 
+  it('does not keep an echoed token in a spaces error or a thrown failure', async () => {
+    const key = 'dust-live-token-0123456789abcdef'
+    const denied = await fetchDustProjects({
+      apiKey: key,
+      workspaceId: 'ws_1',
+      fetchImpl: async () => ({
+        ok: false,
+        status: 401,
+        json: async () => ({}),
+        text: async () => `denied for ${key}`
+      })
+    })
+    expect(denied.ok).toBe(false)
+    if (denied.ok) return
+    expect(denied.error).toMatch(/401/)
+    expect(denied.error).not.toContain(key)
+
+    const thrown = await fetchDustProjects({
+      apiKey: key,
+      workspaceId: 'ws_1',
+      fetchImpl: async () => {
+        throw new Error(`network ${key}`)
+      }
+    })
+    expect(thrown.ok).toBe(false)
+    if (thrown.ok) return
+    expect(thrown.error).not.toContain(key)
+  })
+
+  it('scrubs a token that starts inside the truncated spaces error', async () => {
+    const key = 'dust-live-token-0123456789abcdef'
+    const r = await fetchDustProjects({
+      apiKey: key,
+      workspaceId: 'ws_1',
+      fetchImpl: async () => ({
+        ok: false,
+        status: 401,
+        json: async () => ({}),
+        text: async () => `${'x'.repeat(170)}${key}`
+      })
+    })
+    expect(r.ok).toBe(false)
+    if (r.ok) return
+    expect(r.error).toMatch(/401/)
+    expect(r.error).not.toContain('dust-live')
+    expect(r.error).not.toContain(key)
+  })
+
   it("fetches every space's data sources concurrently, not one at a time (P4-F6)", async () => {
     const callOrder: string[] = []
     let resolveA: (() => void) | undefined
