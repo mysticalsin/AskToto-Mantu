@@ -185,13 +185,30 @@ function stopMediaStream(stream: MediaStream): void {
   }
 }
 
+/** How long one epoch may wait on getDisplayMedia before recovery is allowed to try again. */
+export const LOOPBACK_ACQUIRE_TIMEOUT_MS = 15_000
+
 /** The one way a loopback stream is acquired. Windows tries audio-only first so no genuine screen
  *  source is grabbed (and no OS/EDR screen-recording indicator fires) for what the user intended as
  *  system audio. A resolved audio-only stream with no live audio track is not success: its tracks
  *  are stopped and the 1fps video-bound request runs once. A throw from the audio-only request takes
  *  that same video path, and a second miss does not ask for the screen again. macOS must bind to a
- *  1fps ScreenCaptureKit video stream or the audio never starts. */
-export async function acquireLoopback(): Promise<MediaStream> {
+ *  1fps ScreenCaptureKit video stream or the audio never starts.
+ *  One acquire is in flight per listen epoch. A second caller joins that grant instead of starting
+ *  another getDisplayMedia, which would cancel the first session. A call with no epoch stays on its
+ *  own request so a self-test cannot take or stop the meeting stream. A grant that never settles is
+ *  abandoned after LOOPBACK_ACQUIRE_TIMEOUT_MS so device-change recovery cannot wait for the rest
+ *  of the meeting. The stream returned to Listen is not stopped; only an abandoned late stream is. */
+type LoopbackFlight = { promise: Promise<MediaStream>; callers: number; pending: boolean }
+
+const loopbackFlights = new Map<number, LoopbackFlight>()
+const loopbackCallers = new WeakMap<Promise<MediaStream>, number>()
+
+function loopbackStreamUsable(stream: MediaStream | null): boolean {
+  return stream !== null && stream.getAudioTracks().some((track) => track.readyState !== 'ended')
+}
+
+async function requestLoopbackStream(): Promise<MediaStream> {
   let sys: MediaStream
   if (!isWindows) {
     sys = await loopbackRequest(true)
@@ -212,6 +229,59 @@ export async function acquireLoopback(): Promise<MediaStream> {
   return sys
 }
 
+function abandonLoopbackStream(stream: MediaStream): void {
+  try {
+    stopMediaStream(stream)
+  } catch {
+    /* callers already moved on; a late stream must not surface */
+  }
+}
+
+/** Return the flight promise itself so recovery can see how many callers joined it. */
+export function acquireLoopback(epoch?: number): Promise<MediaStream> {
+  if (epoch === undefined) return requestLoopbackStream()
+  const existing = loopbackFlights.get(epoch)
+  if (existing?.pending) {
+    existing.callers += 1
+    return existing.promise
+  }
+  let release!: (stream: MediaStream) => void
+  let fail!: (error: unknown) => void
+  const promise = new Promise<MediaStream>((resolve, reject) => {
+    release = resolve
+    fail = reject
+  })
+  const flight: LoopbackFlight = { promise, callers: 1, pending: true }
+  let settled = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const finish = (settle: () => void): void => {
+    if (settled) return
+    settled = true
+    if (timer) clearTimeout(timer)
+    loopbackCallers.set(promise, flight.callers)
+    flight.pending = false
+    if (loopbackFlights.get(epoch) === flight) loopbackFlights.delete(epoch)
+    settle()
+  }
+  timer = setTimeout(() => {
+    finish(() => fail(new Error('system audio capture timed out')))
+  }, LOOPBACK_ACQUIRE_TIMEOUT_MS)
+  loopbackFlights.set(epoch, flight)
+  void requestLoopbackStream().then(
+    (stream) => {
+      if (settled) {
+        abandonLoopbackStream(stream)
+        return
+      }
+      finish(() => release(stream))
+    },
+    (error: unknown) => {
+      if (!settled) finish(() => fail(error))
+    }
+  )
+  return promise
+}
+
 export interface ListenAudioRecoveryHost {
   currentEpoch(): number
   admissionOpen(epoch: number): boolean
@@ -227,7 +297,7 @@ export interface ListenAudioRecoveryHost {
   meetingStartedAt(): number | undefined
   acquireMic(deviceId: string, meetingStartedAt: number, signal?: AbortSignal): Promise<ListenMicCapture>
   captureSignal?(): AbortSignal | undefined
-  acquireLoopback(): Promise<MediaStream>
+  acquireLoopback(epoch?: number): Promise<MediaStream>
   armAudio(armed: boolean): Promise<boolean>
   openChannel(speaker: ListenSpeaker, stream: MediaStream, epoch: number, mic?: ListenMicCapture): Promise<boolean>
   hasChannel(speaker: ListenSpeaker): boolean
@@ -361,14 +431,29 @@ export function createListenAudioRecovery(host: () => ListenAudioRecoveryHost): 
     if (!admitted() || systemRecovering || host().hasChannel('them')) return
     systemRecovering = true
     try {
+      const inFlight = loopbackFlights.get(epoch)
+      if (inFlight?.pending) {
+        const first = await inFlight.promise.then(
+          (stream) => stream,
+          () => null
+        )
+        if (!admitted() || host().hasChannel('them')) return
+        // The owner of this grant opens a live stream. Another getDisplayMedia would cancel it.
+        if (loopbackStreamUsable(first)) return
+      }
       await host().armAudio(true)
-      let stream: MediaStream
+      let acquired: Promise<MediaStream> | null = null
+      let stream: MediaStream | null = null
       try {
         if (!admitted()) return
-        stream = await host().acquireLoopback()
+        acquired = host().acquireLoopback(epoch)
+        stream = await acquired
       } finally {
         await host().armAudio(false)
       }
+      if (!acquired || !stream) return
+      // A joined caller owns this stream. Do not open or stop it here.
+      if ((loopbackCallers.get(acquired) ?? 0) > 1) return
       const liveAudio = stream.getAudioTracks().filter((track) => track.readyState !== 'ended')
       if (!admitted() || !liveAudio.length) {
         host().stopStream(stream)
