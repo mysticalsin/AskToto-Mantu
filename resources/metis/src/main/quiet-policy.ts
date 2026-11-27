@@ -48,6 +48,17 @@ export function quietCardSignals(input: QuietPolicyInput): { quiet: boolean; scr
   }
 }
 
+/** Always, a share the OS reports as live, or text Focus. A call or an unreadable share does not qualify. */
+function reportedQuietHold(input: QuietPolicyInput): boolean {
+  const shareReported = input.screenShare.available && input.screenShare.state !== 'not-sharing'
+  return input.quietMode === 'always' || shareReported || input.focus.text === 'active'
+}
+
+/** Meeting reminders and import notices. Same hold as a coach cue. */
+export function timeCriticalNoticeAction(input: QuietPolicyInput): QuietAction {
+  return reportedQuietHold(input) ? 'defer' : 'allow'
+}
+
 /** Pure policy: direct owner requests bypass this result at the output gate. */
 export function evaluateQuietPolicy(input: QuietPolicyInput): QuietPolicy {
   // ASSUMED: an unavailable OS Focus reader cannot be used as a quiet signal; only a readable active state suppresses.
@@ -57,8 +68,8 @@ export function evaluateQuietPolicy(input: QuietPolicyInput): QuietPolicy {
   // Coach cues exist for calls, so a call alone never holds them: only Always, a share the OS reports as live, or
   // text Focus does. Unlike the other cards, an unreadable share signal does not hold them: the coach window is
   // excluded from capture while Hide is on, and a coach that is held on every machine without the signal is no coach.
-  const shareReported = input.screenShare.available && input.screenShare.state !== 'not-sharing'
-  const coachCue: QuietAction = input.quietMode === 'always' || shareReported || quietText ? 'defer' : 'allow'
+  // Meeting reminders and import notices use this same hold (timeCriticalNoticeAction).
+  const coachCue: QuietAction = reportedQuietHold(input) ? 'defer' : 'allow'
   if (input.quietMode === 'always' || (input.quietMode === 'calls-and-screen-sharing' && callOrShare)) {
     return { ...ALL_QUIET, coachCue }
   }

@@ -13,6 +13,7 @@ import {
   quietCardSignals,
   readOsFocusSignal,
   readScreenShareSignal,
+  timeCriticalNoticeAction,
   type QuietPolicyInput
 } from './quiet-policy'
 import type {
@@ -37,6 +38,73 @@ let quietInputReader: (() => QuietPolicyInput) | null = null
 let quietOutputGate: ReturnType<typeof createQuietOutputGate> | null = null
 let stopMonitor: (() => void) | null = null
 let stopSessionEnd: (() => void) | null = null
+
+interface HeldNotice {
+  title: string
+  body: string
+  onClick?: () => void
+  /** Failed show() attempts. A second failure drops the notice so the quiet monitor cannot spin. */
+  attempts?: number
+}
+
+const HELD_RELEASE_ATTEMPTS = 2
+
+/** Reminders and import notices deferred for a real share, Always, or text Focus. Not the toast channel. */
+let heldNotices: HeldNotice[] = []
+
+function presentQuietNotice(notice: HeldNotice): void {
+  const notification = new Notification({ title: notice.title, body: notice.body })
+  if (notice.onClick) notification.on('click', notice.onClick)
+  notification.show()
+}
+
+function rememberHeld(notice: HeldNotice, attempts: number): void {
+  if (attempts >= HELD_RELEASE_ATTEMPTS) return
+  heldNotices.push({
+    title: notice.title,
+    body: notice.body,
+    ...(attempts > 0 ? { attempts } : {}),
+    ...(notice.onClick ? { onClick: notice.onClick } : {})
+  })
+}
+
+function flushHeldNotices(input: QuietPolicyInput): void {
+  if (timeCriticalNoticeAction(input) === 'defer' || heldNotices.length === 0) return
+  if (!Notification.isSupported()) return
+  const batch = heldNotices
+  heldNotices = []
+  for (const notice of batch) {
+    try {
+      presentQuietNotice(notice)
+    } catch {
+      rememberHeld(notice, (notice.attempts ?? 0) + 1)
+    }
+  }
+}
+
+function isTimeCriticalNotice(options: { ownerNotice?: boolean; onClick?: () => void }): boolean {
+  if (options.ownerNotice === true) return true
+  if (options.ownerNotice === false) return false
+  return typeof options.onClick === 'function'
+}
+
+function offerTimeCriticalNotice(options: HeldNotice): QuietAction {
+  const input = currentQuietInput()
+  if (quietOutputGate) quietOutputGate.refresh(input)
+  else flushHeldNotices(input)
+  if (timeCriticalNoticeAction(input) !== 'defer') {
+    if (!Notification.isSupported()) return 'drop'
+    try {
+      presentQuietNotice(options)
+    } catch (error) {
+      rememberHeld(options, 1)
+      throw error
+    }
+    return 'allow'
+  }
+  rememberHeld(options, 0)
+  return 'defer'
+}
 
 function currentQuietInput(): QuietPolicyInput {
   return (
@@ -92,19 +160,31 @@ export function quietActionForAsk(channel: QuietOutputChannel): QuietAction {
 }
 
 export function configureQuietOutput(deps: QuietOutputDependencies): void {
+  // Production configures once, before any notice. A later configure starts clear.
+  heldNotices = []
   quietInputReader = () => ({
     quietMode: deps.getQuietMode?.() ?? 'calls-and-screen-sharing',
     inCall: deps.isInCall?.() ?? false,
     screenShare: deps.readScreenShare?.() ?? readScreenShareSignal(),
     focus: deps.readFocus?.() ?? readOsFocusSignal()
   })
-  quietOutputGate = createQuietOutputGate({
+  const gate = createQuietOutputGate({
     now: deps.now ?? Date.now,
     onReleased: (batch) => {
       noteQuietSignals(quietCardSignals(currentQuietInput()))
       deps.onQuietReleased?.(batch)
     }
   })
+  quietOutputGate = {
+    offer(channel, input, directRequest, deliver) {
+      flushHeldNotices(input)
+      return gate.offer(channel, input, directRequest, deliver)
+    },
+    refresh(input) {
+      flushHeldNotices(input)
+      gate.refresh(input)
+    }
+  }
   stopMonitor?.()
   stopMonitor = null
   stopSessionEnd?.()
@@ -119,8 +199,10 @@ export function configureQuietOutput(deps: QuietOutputDependencies): void {
 }
 
 /**
- * The one place a native notification is created. Unsolicited ones go through the quiet output gate; a
+ * The one place a native notification is created. Unsolicited ambient toasts go through the quiet output gate; a
  * `directRequest` (the owner just asked for it, for example connecting an account) is never suppressed.
+ * Meeting reminders reach this with a click target and no new flag. That click, or `ownerNotice`, uses the coach
+ * hold and keeps the title, body and click so a real deferral can be shown once on release.
  */
 export function showQuietNotification(options: {
   title: string
@@ -128,19 +210,22 @@ export function showQuietNotification(options: {
   directRequest?: boolean
   /** Updater and other system notices are never held by quiet mode. */
   systemNotice?: boolean
+  /** Import completion sets this. A click target selects the same rule when the flag is omitted. */
+  ownerNotice?: boolean
   onClick?: () => void
 }): QuietAction {
-  if (!Notification.isSupported()) return 'drop'
-  const deliver = (): void => {
-    const notification = new Notification({ title: options.title, body: options.body })
-    if (options.onClick) notification.on('click', options.onClick)
-    notification.show()
-  }
   if (options.systemNotice === true) {
-    deliver()
+    if (!Notification.isSupported()) return 'drop'
+    presentQuietNotice(options)
     return 'allow'
   }
-  return submitQuietOutput('toast', options.directRequest === true, deliver)
+  if (options.directRequest === true) {
+    if (!Notification.isSupported()) return 'drop'
+    return submitQuietOutput('toast', true, () => presentQuietNotice(options))
+  }
+  if (isTimeCriticalNotice(options)) return offerTimeCriticalNotice(options)
+  if (!Notification.isSupported()) return 'drop'
+  return submitQuietOutput('toast', false, () => presentQuietNotice(options))
 }
 
 /** The completion notice for a finished audio import. */
@@ -148,5 +233,5 @@ export function notifyImportComplete(job: { title: string; recapError?: string }
   const body = job.recapError
     ? `${job.title} transcript is ready. Summary needs a retry.`
     : `${job.title} transcript and summary are ready.`
-  return showQuietNotification({ title: 'Import complete', body, onClick })
+  return showQuietNotification({ title: 'Import complete', body, onClick, ownerNotice: true })
 }
