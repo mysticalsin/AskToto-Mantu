@@ -19,6 +19,29 @@ describe('PreRollRing', () => {
     ring.push(frame(1), 1000)
     expect(ring.drain(1000 + 5_000)).toEqual([])
   })
+
+  it('keeps speech from the key-down until the turn opens, and still drops audio from long before the key', () => {
+    const ring = new PreRollRing(450)
+    ring.push(frame(99), 0)
+    ring.arm(2_000)
+    for (let i = 0; i < 30; i++) ring.push(frame(i), 2_000 + i * 64)
+    const drained = ring.drain(2_000 + 29 * 64)
+    expect(drained[0]?.[0]).toBe(0)
+    expect(drained.at(-1)?.[0]).toBe(29)
+    expect(drained.some((samples) => samples[0] === 99)).toBe(false)
+  })
+
+  it('forgets armed audio older than the arm window', () => {
+    const ring = new PreRollRing(450)
+    ring.arm(0)
+    const count = 80
+    for (let i = 0; i < count; i++) ring.push(frame(i), i * 64)
+    const now = (count - 1) * 64
+    const drained = ring.drain(now)
+    expect(drained.at(-1)?.[0]).toBe(count - 1)
+    expect(drained[0]?.[0]).toBeGreaterThan(0)
+    expect(now - (drained[0]?.[0] as number) * 64).toBeLessThanOrEqual(3_000 + 64)
+  })
 })
 
 describe('meterBars', () => {

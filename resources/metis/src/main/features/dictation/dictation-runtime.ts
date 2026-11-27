@@ -83,10 +83,10 @@ export interface DictationRuntimeDeps {
    */
   capture?: DictationCaptureHost
   /**
-   * A conservative wording repair run on recognized text before cleanup (vocabulary near misses, spoken numbers).
-   * The raw recognizer text is always kept beside the repaired one.
+   * A conservative wording repair run on recognized text before cleanup (vocabulary). Spoken numbers are written
+   * afterwards, once the turn's language is known. The raw recognizer text stays beside the repaired one.
    */
-  refine?(text: string): string
+  refine?(text: string): string | Promise<string>
   /**
    * Where words go that could not be typed (see DictationSessionDeps.rescue). The person's insert choice decides whether
    * it is used at all: `type` promises the system's shared copy buffer is never touched.
@@ -152,6 +152,46 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
     }
   }
   const capture = deps.capture ?? null
+  // The HUD drops a key-down arm after two seconds. Renew it while the hold is still becoming a turn (the focused
+  // field can take longer than that to bind), and stop the moment the turn opens or the hold is refused.
+  const KEEP_ARM_MS = 1_000
+  const KEEP_ARM_MAX = 3
+  const STARTING_ARM_MAX = 15
+  let dictationArmed = false
+  /** True once this key-down became a turn, so a later idle (cancel) is not the idle from before the hold. */
+  let holdEngaged = false
+  let keepAlive: ReturnType<typeof setTimeout>[] = []
+  const stopKeepAlive = (): void => {
+    for (const timer of keepAlive) clearTimeout(timer)
+    keepAlive = []
+  }
+  const releaseArm = (): void => {
+    stopKeepAlive()
+    holdEngaged = false
+    if (!dictationArmed) return
+    dictationArmed = false
+    capture?.disarm?.()
+  }
+  const armForKeyDown = (): void => {
+    if (!capture) return
+    capture.arm?.()
+    dictationArmed = true
+    holdEngaged = false
+    stopKeepAlive()
+    // One wait per second, decided when it fires. Idle gives up sooner than a turn that is still starting.
+    const tick = (step: number): void => {
+      const state = session.snapshot().state
+      const holding = state === 'starting' || state === 'listening'
+      if (step > (holding ? STARTING_ARM_MAX : KEEP_ARM_MAX)) {
+        releaseArm()
+        return
+      }
+      capture.keepArm?.()
+    }
+    for (let step = 1; step <= STARTING_ARM_MAX + 1; step++) {
+      keepAlive.push(setTimeout(() => tick(step), KEEP_ARM_MS * step))
+    }
+  }
   const windowVisible = (): boolean => {
     const win = deps.window()
     return Boolean(win && !win.isDestroyed() && win.isVisible())
@@ -182,7 +222,7 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
       // disarms it (and the host lets go by itself if nothing follows).
       onPending: (phase) => {
         if (!capture) return
-        if (phase === 'cancel') capture.disarm?.()
+        if (phase === 'cancel') releaseArm()
         else if (
           effectiveEnabled() &&
           !session.active() &&
@@ -190,7 +230,7 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
           !deps.voiceTurnBusy() &&
           deps.authority.activeLease === null
         ) {
-          capture.arm?.()
+          armForKeyDown()
         }
       },
       onStatus: () => session.onShortcutChange(),
@@ -258,6 +298,12 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
     memory: memorySink,
     rescue: deps.rescue ? { copy: (text) => resolveDictationAllowPaste(dictation()) && deps.rescue?.copy(text) === true } : undefined,
     onSnapshot: (snapshot) => {
+      // A refusal or a cancel takes the key-down arm back. Starting and listening still need it. Idle before the
+      // hold engages is the key-down itself, so that idle must not close the microphone.
+      if (snapshot.state === 'starting' || snapshot.state === 'listening') holdEngaged = true
+      const keyDownIdle = snapshot.state === 'idle' && !holdEngaged
+      const keepArm = snapshot.state === 'starting' || snapshot.state === 'listening' || keyDownIdle
+      if (dictationArmed && !keepArm) releaseArm()
       const status = toDictationStatus(snapshot)
       send(DICTATION_STATUS_IPC.state, status)
       capture?.show(status)
@@ -267,6 +313,8 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
     },
     push: {
       begin: (payload) => {
+        dictationArmed = false
+        stopKeepAlive()
         deps.onBegin?.()
         if (capture) capture.begin({ turnId: payload.turnId, maxMs: payload.maxMs })
         else send(VOICE_ACTIONS_IPC.begin, payload)
@@ -346,6 +394,7 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
     snapshot: () => session.snapshot(),
     status: () => toDictationStatus(session.snapshot()),
     dispose() {
+      releaseArm()
       chord.stop()
       session.dispose()
       capture?.dispose()

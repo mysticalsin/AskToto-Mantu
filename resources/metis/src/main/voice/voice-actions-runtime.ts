@@ -100,8 +100,8 @@ export interface VoiceActionsRuntimeDeps {
     chord?: VoiceChordWiring
     /** Standalone capture: a dictation listens in a window of its own and needs no visible Métis window. */
     capture?: DictationCaptureHost
-    /** Conservative wording repair for recognized dictation (vocabulary, spoken numbers). */
-    refine?(text: string): string
+    /** Conservative wording repair for recognized dictation (vocabulary). May wait for the dictionary read. */
+    refine?(text: string): string | Promise<string>
     /** Where dictated words go when they cannot be typed (the person's copy buffer). */
     rescue?: { copy(text: string): boolean }
   }

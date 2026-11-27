@@ -16,6 +16,7 @@
  */
 import type { DictationStatus } from '@shared/dictation-status'
 import {
+  HUD_ARM_AUDIO_MS,
   HUD_ARM_MS,
   HUD_FRAME_MAX_SAMPLES,
   HUD_MAX_TURN_MS,
@@ -97,9 +98,15 @@ interface Turn {
   openSent: boolean
   /** The key came up before the permission answer: seal as soon as the microphone has been asked to open. */
   sealRequested: boolean
+  /** Stops the permission-wait arm renewal. Called before any cancel, so a late tick cannot reopen the microphone. */
+  stopArmRenew: (() => void) | null
 }
 
 const SEAL_TIMEOUT_MS = 1_500
+/** A recognizer that never answers must not leave the HUD on "Writing it down". */
+export const RECOGNIZE_TIMEOUT_MS = 60_000
+/** While permission is still being checked, renew the HUD arm before its own two-second timer closes the microphone. */
+const ARM_RENEW_MS = 1_000
 
 const FAILURES: Readonly<Record<HudFailureReason, DictationCaptureFailure>> = {
   denied: 'microphone_denied',
@@ -147,6 +154,8 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
   /** Free everything the turn owns. The caller decides what the HUD is told. */
   const finish = (t: Turn): void => {
     if (turn !== t) return
+    t.stopArmRenew?.()
+    t.stopArmRenew = null
     clearTimers(t)
     t.stopFocus?.()
     t.stopFocus = null
@@ -154,9 +163,14 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
     turn = null
   }
 
+  /** An arm that is still only a key-down (no `open` yet). `cancel` does not close that microphone; `disarm` does. */
+  const earlyArm = (t: Turn): boolean => !t.openSent && t.stopArmRenew !== null
+
   const fail = (t: Turn, reason: DictationCaptureFailure): void => {
     if (turn !== t) return
+    const disarm = earlyArm(t)
     finish(t)
+    if (disarm) deps.hud.send({ type: 'disarm' })
     deps.hud.send({ type: 'cancel', turnId: t.id })
     sink?.failed(t.id, reason)
   }
@@ -172,10 +186,18 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
     }
     t.phase = 'recognizing'
     let text: string | null = null
+    let timer: ReturnType<typeof setTimeout> | undefined
     try {
-      text = await deps.transcribe(sealed.pcm)
+      text = await Promise.race([
+        deps.transcribe(sealed.pcm),
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => resolve(null), RECOGNIZE_TIMEOUT_MS)
+        })
+      ])
     } catch {
       text = null
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
     }
     // Cancelled, replaced or disposed while the recognizer worked: the late answer is dropped.
     if (turn !== t) return
@@ -209,7 +231,8 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
         return
       case 'sealed':
         if (t.phase !== 'sealing') return
-        t.frames = Math.max(t.frames, event.frameCount)
+        // Recognize the frames that arrived. Using the HUD's count here used to fail the seal as incomplete, and
+        // drop the whole utterance, when one counted frame never showed up.
         void recognize(t)
         return
       case 'failed':
@@ -263,23 +286,44 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
 
     begin({ turnId, maxMs, warm }) {
       if (disposed || turn) return
-      // The turn's own `open` takes the early arm over: nothing is left to disarm.
-      dropArm()
+      // The turn's own `open` takes the early arm over. If one was running, keep telling the HUD until `open`.
+      const renewArm = dropArm()
       warmRecognizer()
       const cap = Math.min(HUD_MAX_TURN_MS, Math.max(1, Math.floor(maxMs)))
       const t: Turn = {
         id: turnId,
         phase: 'opening',
-        buffer: new PcmTurnBuffer((cap / 1000) * HUD_SAMPLE_RATE),
+        buffer: new PcmTurnBuffer(((cap + HUD_ARM_AUDIO_MS) / 1000) * HUD_SAMPLE_RATE + HUD_FRAME_MAX_SAMPLES),
         baselineFocus: deps.focus.current(),
         openTimer: null,
         sealTimer: null,
         stopFocus: null,
         frames: 0,
         openSent: false,
-        sealRequested: false
+        sealRequested: false,
+        stopArmRenew: null
       }
       turn = t
+      if (renewArm) {
+        const refresh = (): void => {
+          if (turn !== t || t.openSent) {
+            t.stopArmRenew?.()
+            t.stopArmRenew = null
+            return
+          }
+          deps.hud.send({ type: 'arm' })
+        }
+        // The HUD's own arm expires two seconds after the last message. Refresh now, or that expiry can close
+        // the microphone in the same moment this turn takes the arm over. Later refreshes are single waits, so
+        // the open deadline is covered and a finished turn can drop the ones that have not fired.
+        refresh()
+        const timers: ReturnType<typeof setTimeout>[] = []
+        const steps = Math.max(0, Math.ceil(openDeadlineMs / ARM_RENEW_MS) - 1)
+        for (let step = 1; step <= steps; step++) timers.push(setTimeout(refresh, ARM_RENEW_MS * step))
+        t.stopArmRenew = () => {
+          for (const timer of timers) clearTimeout(timer)
+        }
+      }
       t.stopFocus = deps.focus.onChange(() => {
         if (turn !== t) return
         const now = deps.focus.current()
@@ -295,13 +339,16 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
         }
         if (turn !== t) return
         if (access === 'denied') {
-          // Nothing was opened, so the HUD has nothing to cancel.
+          // Nothing was opened. A key-down arm is still holding the microphone: tell the HUD to let it go.
           finish(t)
+          if (renewArm) deps.hud.send({ type: 'disarm' })
           sink?.failed(turnId, 'microphone_denied')
           return
         }
-        deps.hud.send({ type: 'open', turnId, maxMs: cap, warmMs: warm === false ? 0 : warmMs })
         t.openSent = true
+        t.stopArmRenew?.()
+        t.stopArmRenew = null
+        deps.hud.send({ type: 'open', turnId, maxMs: cap, warmMs: warm === false ? 0 : warmMs })
         if (t.sealRequested) deps.hud.send({ type: 'seal', turnId })
       })()
     },
@@ -310,7 +357,9 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
       const t = turn
       if (!t || t.id !== turnId) return
       if (cancelled) {
+        const disarm = earlyArm(t)
         finish(t)
+        if (disarm) deps.hud.send({ type: 'disarm' })
         deps.hud.send({ type: 'cancel', turnId })
         return
       }

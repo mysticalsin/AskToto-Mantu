@@ -10,28 +10,22 @@ import {
   createStandaloneDictationCapture,
   shareCaptureHost
 } from '../features/dictation-capture'
-import { createVoiceActionsRuntime as createRuntime, type VoiceActionsRuntime, type VoiceActionsRuntimeDeps } from './voice-actions-runtime'
+import { createFreshTermSource, type DictationVocabularyEntry } from '../features/dictation-capture/term-source'
+import {
+  createVoiceActionsRuntime as createRuntime,
+  type VoiceActionsRuntime,
+  type VoiceActionsRuntimeDeps
+} from './voice-actions-runtime'
 
 export { createCommandMicAvailability } from './voice-actions-runtime'
 
-const TERM_REFRESH_MS = 30_000
-
-/** The person's preferred spellings from the dictation dictionary, read in the background at most twice a minute. */
-function createDictionaryTerms(now: () => number = Date.now): () => readonly string[] {
-  let terms: string[] = []
-  let readAt = Number.NEGATIVE_INFINITY
-  return () => {
-    if (now() - readAt >= TERM_REFRESH_MS) {
-      readAt = now()
-      void currentDictationMemory()
-        ?.dictionaryList()
-        .then((list) => {
-          terms = list.status === 'ok' ? list.entries.map((entry) => entry.preferred) : []
-        })
-        .catch(() => undefined)
-    }
-    return terms
-  }
+/** The dictionary as it is now: heard form and preferred spelling. Empty when there is no memory or the read fails. */
+function loadDictionary(): Promise<readonly DictationVocabularyEntry[]> {
+  const memory = currentDictationMemory()
+  if (!memory) return Promise.resolve([])
+  return memory.dictionaryList().then((list) =>
+    list.status === 'ok' ? list.entries.map((entry) => ({ heard: entry.heard, preferred: entry.preferred })) : []
+  )
 }
 
 export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceActionsRuntime {
@@ -47,7 +41,7 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
     dictation: {
       ...deps.dictation,
       capture,
-      refine: deps.dictation?.refine ?? createDictationRefiner(createDictionaryTerms()),
+      refine: deps.dictation?.refine ?? createDictationRefiner(createFreshTermSource(loadDictionary)),
       rescue: deps.dictation?.rescue ?? createDictationRescue()
     }
   })

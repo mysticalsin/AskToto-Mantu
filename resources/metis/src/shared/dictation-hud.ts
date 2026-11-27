@@ -28,6 +28,12 @@ export const HUD_FRAME_MAX_SAMPLES = 4_096
  * after its quarter second threshold, so this covers speech that started while the keys were still going down.
  */
 export const HUD_PRE_ROLL_MS = 450
+/**
+ * Speech kept from the key going down until the turn opens, when binding the field takes longer than the warm
+ * pre-roll. The turn buffer and the HUD frame cap grow by the same amount, so the end of the turn is not cut to
+ * make room for the beginning.
+ */
+export const HUD_ARM_AUDIO_MS = 3_000
 /** A warm microphone is released after this long without a dictation (only when the person opted in). */
 export const HUD_WARM_MS = 8_000
 /**
@@ -36,7 +42,7 @@ export const HUD_WARM_MS = 8_000
  * microphone then closes by itself. Both main and the HUD enforce it.
  */
 export const HUD_ARM_MS = 2_000
-/** A dictation never captures more than this (matches the voice turn cap). */
+/** How long a turn may listen after the microphone is open. The arm window sits on top of this. */
 export const HUD_MAX_TURN_MS = 15_000
 /** The HUD's own deadline for the microphone to open, after which main fails the turn. */
 export const HUD_OPEN_DEADLINE_MS = 5_000

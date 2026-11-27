@@ -17,14 +17,11 @@ describe('PcmTurnBuffer', () => {
     expect(sealed.durationMs).toBe(256)
   })
 
-  it('refuses a gap, a repeat and a non-finite sample, and keeps what it already has', () => {
+  it('refuses a gap and a repeat, and keeps what it already has', () => {
     const buf = new PcmTurnBuffer(16_000)
     expect(buf.push(0, frame(2048))).toBe('ok')
     expect(buf.push(2, frame(2048))).toBe('invalid')
     expect(buf.push(0, frame(2048))).toBe('invalid')
-    const bad = frame(2048)
-    bad[3] = Number.NaN
-    expect(buf.push(1, bad)).toBe('invalid')
     expect(buf.push(1, frame(2048))).toBe('ok')
     expect(buf.seal(2).ok).toBe(true)
   })
@@ -52,6 +49,23 @@ describe('PcmTurnBuffer', () => {
     const buf = new PcmTurnBuffer(16_000)
     buf.push(0, frame(Math.floor((MIN_SPEECH_MS / 1000) * 16_000) - 16))
     expect(buf.seal(1)).toEqual({ ok: false, reason: 'too_short' })
+  })
+
+  it('a non-finite sample does not discard that frame or the words that follow it', () => {
+    const buf = new PcmTurnBuffer(16_000)
+    const glitch = frame(2048, 0.2)
+    glitch[4] = Number.NaN
+    const later = frame(2048, 0.3)
+    later[2] = Number.POSITIVE_INFINITY
+    expect(buf.push(0, glitch)).toBe('ok')
+    expect(buf.push(1, later)).toBe('ok')
+    const sealed = buf.seal(2)
+    expect(sealed.ok).toBe(true)
+    if (!sealed.ok) return
+    expect(sealed.pcm[4]).toBe(0)
+    expect(sealed.pcm[0]).toBeCloseTo(0.2)
+    expect(sealed.pcm[2048]).toBeCloseTo(0.3)
+    expect(sealed.pcm[2050]).toBe(0)
   })
 
   it('zeroes its audio on dispose and refuses anything after', () => {
