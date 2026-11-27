@@ -324,7 +324,7 @@ export async function runImportedRecap(
   if (!candidates.length) {
     if (importRecapRequiresLocal(settings)) {
       throw new Error(
-        'Local-only summaries are enabled, but Métis Local is not ready. Open Settings → AI → Local AI. Nothing was sent to the cloud.'
+        'Local-only summaries are enabled, but no summary provider is ready. Open Settings → AI. Nothing was sent to the cloud.'
       )
     }
     return undefined

@@ -7933,7 +7933,7 @@ function registerIpc(): void {
               localAnswerFloorEligibleFor(req, s, allowed)
               ? ''
               : localVisionRequired
-                ? 'Métis Local could not process this screenshot on this device. Nothing was sent to a cloud provider. Open Settings → AI → Local AI to see whether the on-device model is ready.'
+                ? 'Métis could not process this screenshot on this device. Nothing was sent to a cloud provider. Open Settings → AI and connect a provider that can read images.'
                 : 'Métis Local handles live suggestions, summaries and screenshots — this request type uses your cloud provider.'
             : def.kind === 'cli' && !s.cliConnected[provider]
               ? `${def.label} is not connected. Open Settings → AI to set it up.`
