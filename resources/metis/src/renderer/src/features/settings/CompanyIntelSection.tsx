@@ -154,6 +154,11 @@ export function CompanyIntelSection({
             </span>
           </span>
           <p className="px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{s.blurb}</p>
+          {s.slot ? (
+            <p className="px-1 text-[11px] text-[color:var(--cl-muted-foreground)]">
+              This cannot be switched on here.
+            </p>
+          ) : null}
           <ToggleRow
             label={copy.switchLabel}
             ariaLabel={`${s.label}: ${copy.switchLabel}`}
