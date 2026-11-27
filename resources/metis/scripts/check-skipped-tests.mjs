@@ -182,6 +182,25 @@ const REASONS = [
   {
     match: 'main/qa-voice-hooks.test.ts',
     why: 'V08 QA chord source on a real named pipe (mkfifo): Windows has no POSIX FIFOs, so the three real-FIFO cases (open/close/kill, symlink-out-of-profile and regular-file refusals) run on macOS and Linux only. The FIFO path decision, the desktop sink and the QA-identity gating run on every platform.'
+  },
+  {
+    match: 'asr-fixture-wer.contract.test.ts',
+    why:
+      'Live Parakeet word error rate. Off unless ASKTOTO_ASR_EVAL=1 and a model directory with the four ' +
+      'model files is present (ASKTOTO_ASR_MODEL_DIR or METIS_PERF_MODEL_DIR). CI has no model. A long ' +
+      'hypothesis still has to match the clip text. The stub-recognizer cases in the same file always run.'
+  },
+  {
+    match: 'voice-latency.perf.test.ts',
+    why:
+      'Hold-to-talk latency on the real recognizer. Off unless METIS_PERF_MODEL_DIR and METIS_PERF_WAV are ' +
+      'set. It measures timing and does not run in ordinary CI.'
+  },
+  {
+    match: 'release-latency.perf.test.ts',
+    why:
+      'Dictation release latency on the real recognizer. Off unless METIS_PERF_MODEL_DIR and METIS_PERF_WAV ' +
+      'are set. It measures timing and does not run in ordinary CI.'
   }
 ]
 
@@ -202,7 +221,8 @@ const hostedCi = process.env.CI === 'true' && process.env.GITHUB_ACTIONS === 'tr
 // darwin and linux.
 // The Windows screen OCR helper added two win32-only powershell.exe script cases (win-ocr.script.test.ts): +2 on
 // darwin and linux.
-const BASELINE = { win32: 51, darwin: hostedCi ? 51 : 26, linux: hostedCi ? 47 : 50 }
+// G2 adds one opt-in live Parakeet case (asr-fixture-wer.contract.test.ts): +1 on every platform.
+const BASELINE = { win32: 52, darwin: hostedCi ? 52 : 27, linux: hostedCi ? 48 : 51 }
 // windows/baseline.contract.test.ts skips its four pwsh-driven cases only off hosted CI on a host with no
 // `pwsh`; on hosted CI they must run, so the allowance never applies there.
 const PWSH_BASELINE_SKIPS = 4
