@@ -344,7 +344,7 @@ export function OnboardingDemoScene({
   return (
     <div key="reveal" className="flex min-h-0 w-full flex-1 flex-col items-center gap-4">
       <div className="scene-enter flex min-h-0 w-full flex-1 flex-col items-center gap-4 overflow-y-auto py-2">
-        <h2 className="m-0 text-[24px] font-semibold text-[color:var(--color-ink)]">Here’s what that looks like.</h2>
+        <h2 className="m-0 text-[18px] font-semibold text-[color:var(--color-ink)]">Here’s what that looks like.</h2>
         <p className="m-0 text-[13px] text-[color:var(--color-ink-2)]">
           {hasNext
             ? 'This clip plays on its own. Next starts the next one.'

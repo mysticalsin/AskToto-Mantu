@@ -86,9 +86,9 @@ export function UsageMetricsView({ metrics: m }: { metrics: EvalMetrics }): JSX.
   const n = (v: number): string => (v >= 1000 ? `${(v / 1000).toFixed(1)}k` : String(v))
   const card = (label: string, value: string, sub?: string): JSX.Element => (
     <div key={label} className="flex flex-col gap-0.5 rounded-[10px] bg-[var(--cl-card)] px-3 py-2">
-      <span className="text-[10px] uppercase tracking-wide text-[color:var(--cl-muted-foreground)]">{label}</span>
-      <span className="text-[16px] font-semibold tabular-nums text-[color:var(--cl-foreground)]">{value}</span>
-      {sub && <span className="text-[10px] text-[color:var(--cl-muted-foreground)]">{sub}</span>}
+      <span className="text-[11px] uppercase tracking-wide text-[color:var(--cl-muted-foreground)]">{label}</span>
+      <span className="text-[15px] font-semibold tabular-nums text-[color:var(--cl-foreground)]">{value}</span>
+      {sub && <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">{sub}</span>}
     </div>
   )
   const byProviderEntries = Object.entries(m.byProvider).filter(([, v]) => v > 0)
@@ -134,10 +134,10 @@ export function UsageMetricsView({ metrics: m }: { metrics: EvalMetrics }): JSX.
                 key={provider}
                 className="flex flex-col gap-0.5 rounded-[10px] bg-[var(--cl-card)] px-3 py-2 min-w-[80px]"
               >
-                <span className="text-[10px] uppercase tracking-wide text-[color:var(--cl-muted-foreground)]">
+                <span className="text-[11px] uppercase tracking-wide text-[color:var(--cl-muted-foreground)]">
                   {provider}
                 </span>
-                <span className="text-[16px] font-semibold tabular-nums text-[color:var(--cl-foreground)]">
+                <span className="text-[15px] font-semibold tabular-nums text-[color:var(--cl-foreground)]">
                   {count}
                 </span>
               </div>

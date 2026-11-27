@@ -36,7 +36,7 @@ export function ScreenRepairButton(): JSX.Element {
         e.stopPropagation()
         void askToConfirm(SCREEN_REPAIR_CONFIRMATION).then((go) => (go ? runScreenRepair() : undefined))
       }}
-      className="no-drag focus-ring ml-1 rounded-full bg-white/10 px-1.5 text-[10px] font-semibold hover:bg-white/20"
+      className="no-drag focus-ring ml-1 rounded-full bg-white/10 px-1.5 text-[11px] font-semibold hover:bg-white/20"
     >
       Repair
     </button>

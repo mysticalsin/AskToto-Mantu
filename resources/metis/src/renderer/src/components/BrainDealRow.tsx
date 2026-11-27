@@ -42,7 +42,7 @@ function Chip({
   return (
     <span
       title={title}
-      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/[0.05] px-2 py-0.5 text-[10px] font-semibold"
+      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/[0.05] px-2 py-0.5 text-[11px] font-semibold"
       style={{ color }}
     >
       <Icon size={11} strokeWidth={2.2} />
@@ -130,7 +130,7 @@ export function DealRow({
               type="button"
               ref={reopenRef}
               onClick={() => onSetOutcome(deal, 'open')}
-              className="no-drag focus-ring shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold text-[color:var(--color-ink-3)] hover:bg-white/10 hover:text-[color:var(--color-ink)]"
+              className="no-drag focus-ring shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-semibold text-[color:var(--color-ink-3)] hover:bg-white/10 hover:text-[color:var(--color-ink)]"
             >
               Reopen
             </button>
@@ -148,14 +148,14 @@ export function DealRow({
               <button
                 type="button"
                 onClick={() => onSetOutcome(deal, 'won')}
-                className="no-drag focus-ring rounded-full px-1.5 py-0.5 text-[10px] font-semibold text-[color:var(--color-ink-3)] hover:bg-white/10 hover:text-[var(--color-success)]"
+                className="no-drag focus-ring rounded-full px-1.5 py-0.5 text-[11px] font-semibold text-[color:var(--color-ink-3)] hover:bg-white/10 hover:text-[var(--color-success)]"
               >
                 Won
               </button>
               <button
                 type="button"
                 onClick={() => onSetOutcome(deal, 'lost')}
-                className="no-drag focus-ring rounded-full px-1.5 py-0.5 text-[10px] font-semibold text-[color:var(--color-ink-3)] hover:bg-white/10 hover:text-[var(--color-danger)]"
+                className="no-drag focus-ring rounded-full px-1.5 py-0.5 text-[11px] font-semibold text-[color:var(--color-ink-3)] hover:bg-white/10 hover:text-[var(--color-danger)]"
               >
                 Lost
               </button>

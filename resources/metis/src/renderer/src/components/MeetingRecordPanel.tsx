@@ -209,7 +209,7 @@ export function MeetingRecordList({
                         </span>
                       ) : null}
                       {item.source === 'user' ? (
-                        <span className="ml-1 text-[10px] text-[color:var(--color-ink-3)]">edited</span>
+                        <span className="ml-1 text-[11px] text-[color:var(--color-ink-3)]">edited</span>
                       ) : null}
                       <div className="mt-0.5 flex items-center gap-2 text-[11px] text-[color:var(--color-ink-3)]">
                         {item.citation ? (

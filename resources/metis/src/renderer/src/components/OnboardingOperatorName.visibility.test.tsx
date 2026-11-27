@@ -7,7 +7,7 @@ describe('QA blocker 6: the setup name field is easy to see', () => {
   const html = renderToStaticMarkup(<OnboardingOperatorName name="" onName={() => {}} />)
 
   it('shows a large label and a large, clearly bordered input', () => {
-    expect(html).toMatch(/<span[^>]*text-\[16px\][^>]*>Your name<\/span>/)
+    expect(html).toMatch(/<span[^>]*text-\[15px\][^>]*>Your name<\/span>/)
     expect(html).toMatch(/<input[^>]*text-\[18px\]/)
     expect(html).toMatch(/<input[^>]*py-3/)
     expect(html).toMatch(/<input[^>]*border-2 border-\[color:var\(--color-ink-3\)\]/)

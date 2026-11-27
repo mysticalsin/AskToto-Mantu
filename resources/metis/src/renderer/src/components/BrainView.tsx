@@ -103,10 +103,10 @@ function TimeSavedCard({
     <div className="rounded-xl border border-[var(--color-hair-soft)] bg-gradient-to-b from-white/[0.04] to-white/[0.01] px-3.5 py-3">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wide text-[color:var(--color-ink-3)]">
+          <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-[color:var(--color-ink-3)]">
             <Timer size={12} /> Time saved with Métis
           </div>
-          <div className="mt-1 font-ui text-[26px] font-semibold leading-none tracking-tight text-[color:var(--color-ink)]">
+          <div className="mt-1 font-ui text-[18px] font-semibold leading-none tracking-tight text-[color:var(--color-ink)]">
             ≈ {formatSavedTime(saved.savedMinutes)}
           </div>
           <div className="mt-2 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-[color:var(--color-ink-2)]">
@@ -117,13 +117,13 @@ function TimeSavedCard({
         </div>
       </div>
       <div className="mt-2 flex items-center justify-between gap-2 border-t border-[var(--color-hair-soft)] pt-2">
-        <span className="text-[10.5px] text-[color:var(--color-ink-3)]">
+        <span className="text-[11px] text-[color:var(--color-ink-3)]">
           Estimate: ~{saved.perMeetingAvgMin} min of write-up avoided per meeting.
         </span>
         <button
           type="button"
           onClick={onAdjust}
-          className="focus-ring shrink-0 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium text-[color:var(--color-ink-3)] transition-colors hover:text-[color:var(--color-ink)]"
+          className="focus-ring shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[color:var(--color-ink-3)] transition-colors hover:text-[color:var(--color-ink)]"
         >
           Adjust estimate <ChevronRight size={11} className="ml-0.5 inline align-middle" />
         </button>
@@ -135,10 +135,10 @@ function TimeSavedCard({
 function StatTile({ value, label }: { value: number | string; label: string }): JSX.Element {
   return (
     <div className="flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] px-2 py-2.5">
-      <div className="font-ui text-[20px] font-semibold leading-none tracking-tight text-[color:var(--color-ink)]">
+      <div className="font-ui text-[18px] font-semibold leading-none tracking-tight text-[color:var(--color-ink)]">
         {value}
       </div>
-      <div className="text-[10px] font-medium uppercase tracking-wide text-[color:var(--color-ink-3)]">{label}</div>
+      <div className="text-[11px] font-medium uppercase tracking-wide text-[color:var(--color-ink-3)]">{label}</div>
     </div>
   )
 }
@@ -745,7 +745,7 @@ export function BrainView({
                 <AlertTriangle size={11} /> Attention
               </span>
               {attention.length > 0 && (
-                <span className="rounded-full bg-white/[0.08] px-1.5 py-px text-[10px] font-semibold text-[color:var(--color-ink-2)]">
+                <span className="rounded-full bg-white/[0.08] px-1.5 py-px text-[11px] font-semibold text-[color:var(--color-ink-2)]">
                   {attention.length}
                 </span>
               )}
@@ -826,7 +826,7 @@ export function BrainView({
                       title={c.quote || undefined}
                     >
                       <span
-                        className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                        className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold"
                         style={{
                           color: yours ? 'var(--color-accent-2)' : MIXED_COLOR,
                           background: 'var(--color-chip-wash)'
@@ -837,7 +837,7 @@ export function BrainView({
                       <span className="min-w-0 flex-1 truncate text-[color:var(--color-ink-2)]">{c.text}</span>
                       {c.due_hint && (
                         <span
-                          className="max-w-[110px] shrink-0 truncate text-[10px] italic text-[color:var(--color-ink-3)]"
+                          className="max-w-[110px] shrink-0 truncate text-[11px] italic text-[color:var(--color-ink-3)]"
                           title={c.due_hint}
                         >
                           “{c.due_hint}”
@@ -845,7 +845,7 @@ export function BrainView({
                       )}
                       {days !== null && (
                         <span
-                          className="shrink-0 text-[10px] font-semibold"
+                          className="shrink-0 text-[11px] font-semibold"
                           style={{ color: days >= 7 ? 'var(--color-danger)' : 'var(--color-ink-3)' }}
                         >
                           {days === 0 ? 'today' : `${days}d`}
@@ -854,7 +854,7 @@ export function BrainView({
                       {/* Deal name today, the speaker's own name for a deal-less commitment — same slot,
                           same subdued styling, so the source reads without shouting either way. */}
                       <span
-                        className="min-w-0 max-w-[90px] shrink truncate text-[10px] text-[color:var(--color-ink-3)]"
+                        className="min-w-0 max-w-[90px] shrink truncate text-[11px] text-[color:var(--color-ink-3)]"
                         title={dealName ?? c.person}
                       >
                         {dealName ?? c.person}
@@ -909,7 +909,7 @@ export function BrainView({
                       .catch((e) => setError(`Copy failed: ${e instanceof Error ? e.message : String(e)}`))
                   }}
                   title="Copy the full Mars draft as markdown"
-                  className="no-drag focus-ring flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[10px] font-semibold text-[color:var(--color-ink-3)] hover:text-[color:var(--color-ink)]"
+                  className="no-drag focus-ring flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[11px] font-semibold text-[color:var(--color-ink-3)] hover:text-[color:var(--color-ink)]"
                 >
                   {marsCopied ? (
                     <Check size={11} className="text-[var(--color-success)]" />
@@ -935,7 +935,7 @@ export function BrainView({
                         <span className="text-[15px] font-semibold text-[color:var(--color-ink)]">{n}</span>
                         {d !== 0 && (
                           <span
-                            className="text-[9px] font-semibold"
+                            className="text-[11px] font-semibold"
                             title={`${prev} last week`}
                             style={{
                               // Direction color follows MEANING: more losses is bad, more of the rest is good.
@@ -946,7 +946,7 @@ export function BrainView({
                           </span>
                         )}
                       </div>
-                      <div className="text-[9px] uppercase tracking-wide text-[color:var(--color-ink-3)]">{label}</div>
+                      <div className="text-[11px] uppercase tracking-wide text-[color:var(--color-ink-3)]">{label}</div>
                     </div>
                   )
                 })}
@@ -954,7 +954,7 @@ export function BrainView({
               <div className="flex flex-col gap-1">
                 {mars.meetings.slice(0, 6).map((m) => (
                   <div key={m.date + m.title} className="flex items-center gap-2 text-[12px]">
-                    <span className="shrink-0 text-[10px] tabular-nums text-[color:var(--color-ink-3)]">
+                    <span className="shrink-0 text-[11px] tabular-nums text-[color:var(--color-ink-3)]">
                       {m.date.slice(5)}
                     </span>
                     <span className="min-w-0 flex-1 truncate text-[color:var(--color-ink-2)]">
@@ -963,23 +963,23 @@ export function BrainView({
                     </span>
                     {m.firstContact && (
                       <span
-                        className="shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-semibold"
+                        className="shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-semibold"
                         style={{ color: 'var(--color-accent-2)', background: 'var(--color-chip-wash)' }}
                       >
                         First contact
                       </span>
                     )}
-                    {m.band && <span className="shrink-0 text-[10px] text-[color:var(--color-ink-3)]">{m.band}</span>}
+                    {m.band && <span className="shrink-0 text-[11px] text-[color:var(--color-ink-3)]">{m.band}</span>}
                   </div>
                 ))}
                 {mars.meetings.length > 6 && (
-                  <div className="text-[10px] text-[color:var(--color-ink-3)]">
+                  <div className="text-[11px] text-[color:var(--color-ink-3)]">
                     +{mars.meetings.length - 6} more in the copied draft
                   </div>
                 )}
               </div>
               {(mars.openFollowups.length > 0 || mars.atRisk.length > 0) && (
-                <div className="mt-1.5 flex flex-wrap gap-1 text-[10px] text-[color:var(--color-ink-3)]">
+                <div className="mt-1.5 flex flex-wrap gap-1 text-[11px] text-[color:var(--color-ink-3)]">
                   {mars.openFollowups.length > 0 && (
                     <span className="rounded px-1.5 py-0.5" style={{ background: 'var(--color-chip-wash-quiet)' }}>
                       {mars.openFollowups.length} open follow-up{mars.openFollowups.length === 1 ? '' : 's'}
@@ -995,7 +995,7 @@ export function BrainView({
                   )}
                 </div>
               )}
-              <div className="mt-1.5 text-[10px] text-[color:var(--color-ink-3)]">
+              <div className="mt-1.5 text-[11px] text-[color:var(--color-ink-3)]">
                 Facts from recorded meetings. The Mars bucket (prospection / cold call / QM) is yours to confirm.
               </div>
             </div>
@@ -1013,23 +1013,23 @@ export function BrainView({
                   <div key={s.account} className="text-[12px]">
                     <div className="flex items-center gap-2">
                       <span className="min-w-0 truncate font-semibold text-[color:var(--color-ink)]">{s.account}</span>
-                      <span className="shrink-0 text-[10px] text-[color:var(--color-ink-3)]">{s.sector}</span>
+                      <span className="shrink-0 text-[11px] text-[color:var(--color-ink-3)]">{s.sector}</span>
                       <span className="flex-1" />
                       {s.cooling && (
-                        <span className="shrink-0 text-[10px] font-semibold" style={{ color: MIXED_COLOR }}>
+                        <span className="shrink-0 text-[11px] font-semibold" style={{ color: MIXED_COLOR }}>
                           cooling
                         </span>
                       )}
                       {s.wentDark ? (
                         <span
-                          className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                          className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold"
                           style={{ color: 'var(--color-danger)', background: 'var(--color-chip-wash)' }}
                         >
                           Silent {s.daysQuiet}d
                         </span>
                       ) : (
                         <span
-                          className="shrink-0 text-[10px] font-semibold"
+                          className="shrink-0 text-[11px] font-semibold"
                           style={{ color: s.daysQuiet >= 30 ? 'var(--color-danger)' : 'var(--color-ink-3)' }}
                         >
                           {s.daysQuiet}d quiet
@@ -1037,7 +1037,7 @@ export function BrainView({
                       )}
                     </div>
                     {(s.droppedTopics.length > 0 || s.vanishedPeople.length > 0) && (
-                      <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] text-[color:var(--color-ink-3)]">
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[11px] text-[color:var(--color-ink-3)]">
                         {s.droppedTopics.slice(0, 4).map((t) => (
                           <span
                             key={t.topic}
@@ -1117,7 +1117,7 @@ export function BrainView({
                       if (kept + broken === 0) return null
                       return (
                         <span
-                          className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                          className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold"
                           title={`${kept} kept, ${broken} broken (settled promises only)`}
                           style={{
                             color: broken > kept ? 'var(--color-danger)' : 'var(--color-success)',
@@ -1128,7 +1128,7 @@ export function BrainView({
                         </span>
                       )
                     })()}
-                    <span className="shrink-0 rounded-full bg-white/[0.05] px-2 py-0.5 text-[10px] font-semibold text-[color:var(--color-ink-3)]">
+                    <span className="shrink-0 rounded-full bg-white/[0.05] px-2 py-0.5 text-[11px] font-semibold text-[color:var(--color-ink-3)]">
                       {p.meetings.length}×
                     </span>
                   </div>

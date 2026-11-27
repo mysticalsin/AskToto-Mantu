@@ -148,7 +148,7 @@ export function OptionalComponentsView(props: OptionalComponentsViewProps): JSX.
                 </div>
               )}
               {item.presence === 'bundled' && (
-                <p className="mt-1.5 text-[10px] text-[color:var(--cl-muted-foreground)]">
+                <p className="mt-1.5 text-[11px] text-[color:var(--cl-muted-foreground)]">
                   This ships inside the app and cannot be removed here.
                 </p>
               )}

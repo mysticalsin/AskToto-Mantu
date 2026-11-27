@@ -66,7 +66,7 @@ export function LiveCoachPanel({
           <span className="text-[11px] font-medium tracking-wide text-[color:var(--color-ink-2)]">
             {cue ? copy.thenAsk : copy.nextLabel}
           </span>
-          <p className="text-[14px] leading-snug text-[color:var(--color-ink)]">{question}</p>
+          <p className="text-[15px] leading-snug text-[color:var(--color-ink)]">{question}</p>
         </div>
       )}
       {followUps > 0 && (

@@ -50,7 +50,7 @@ export function ModeRecapView({
 
   return (
     <div className="mode-recap flex w-full flex-col gap-2.5 text-left" data-mode={mode}>
-      <div className="text-[10px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
+      <div className="text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
         {title ?? `${label} summary`}
       </div>
       {ordered.map((s) =>

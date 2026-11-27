@@ -144,7 +144,7 @@ export function MicrosoftAccountSection({
     return (
       <Section title="Account" icon={User}>
         <div className="flex flex-col items-start gap-2">
-          <p role="status" className="text-[12.5px] text-[color:var(--cl-foreground)]">
+          <p role="status" className="text-[13px] text-[color:var(--cl-foreground)]">
             {label}
           </p>
           {attempt.error ? (

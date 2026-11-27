@@ -340,7 +340,7 @@ export function Shortcuts({
         if (actions.length === 0) return null
         return (
           <div key={group} className="flex flex-col gap-1">
-            <div className="cl-eyebrow mb-1 px-1 text-[10px] font-semibold uppercase tracking-wider text-[color:var(--cl-muted-foreground)]">
+            <div className="cl-eyebrow mb-1 px-1 text-[11px] font-semibold uppercase tracking-wider text-[color:var(--cl-muted-foreground)]">
               {group}
             </div>
             {actions.map((action) => {
@@ -393,7 +393,7 @@ export function Shortcuts({
         )
       })}
       <div className="flex flex-col gap-1" data-voice-shortcut-row>
-        <div className="cl-eyebrow mb-1 px-1 text-[10px] font-semibold uppercase tracking-wider text-[color:var(--cl-muted-foreground)]">
+        <div className="cl-eyebrow mb-1 px-1 text-[11px] font-semibold uppercase tracking-wider text-[color:var(--cl-muted-foreground)]">
           Hold
         </div>
         <div className="flex items-center justify-between gap-3 px-1 py-1.5 text-[13px]">

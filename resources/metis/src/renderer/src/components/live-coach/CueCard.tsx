@@ -114,7 +114,7 @@ function card(
           </span>
         ) : null}
       </div>
-      <p className="font-serif text-[16px] italic leading-snug text-[color:var(--color-ink)]">{`“${cue.say}”`}</p>
+      <p className="font-serif text-[15px] italic leading-snug text-[color:var(--color-ink)]">{`“${cue.say}”`}</p>
       <p className="text-[12px] leading-snug text-[color:var(--color-ink-2)]">{cue.why}</p>
       {action && (
         <p className="text-[13px] leading-snug text-[color:var(--color-ink)]" data-cue-action-preview>

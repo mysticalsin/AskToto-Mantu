@@ -50,7 +50,7 @@ export function Section({
           <div className="flex items-center gap-2 text-[13px] font-semibold leading-snug text-[color:var(--cl-foreground)]">
             <span>{title}</span>
             {chip && (
-              <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[10px] font-medium text-[color:var(--cl-muted-foreground)]">
+              <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
                 {chip}
               </span>
             )}
