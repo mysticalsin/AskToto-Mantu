@@ -5,6 +5,8 @@ const CACHE_TTL_MS = 30_000
 const NEGATIVE_TTL_MS = 5 * 60_000
 const WINDOW_MS = 60_000
 const TOO_LATE_MS = -30_000
+// A landing past the 30 s grace still reminds until this far past the start, matching the early window.
+const LATE_JOIN_MS = 60_000
 const NOW_MS = 5_000
 
 /** The notification body from the real time left (D2-9, D9-5): never a fixed "1 minute". */
@@ -28,13 +30,38 @@ export interface MeetingAlertDeps {
   warn: (message: string, error?: unknown) => void
 }
 
+function remindLateJoin(
+  events: CalendarEvent[],
+  flightStart: number,
+  landed: number,
+  notifiedKeys: BoundedSet<string>,
+  notify: MeetingAlertDeps['notify']
+): void {
+  if (!Number.isFinite(flightStart) || !Number.isFinite(landed) || landed <= flightStart) return
+  for (const ev of events) {
+    if (!ev.start) continue
+    const startMs = Date.parse(ev.start)
+    if (!Number.isFinite(startMs)) continue
+    const lateBy = landed - startMs
+    const pastGrace = -TOO_LATE_MS
+    if (lateBy <= pastGrace || lateBy > LATE_JOIN_MS) continue
+    // Landing is already past the grace, so this only keeps a fetch that started before the grace closed.
+    if (flightStart >= startMs + pastGrace) continue
+    const key = `${ev.subject}@${ev.start}`
+    if (notifiedKeys.has(key)) continue
+    notifiedKeys.add(key)
+    notify('Meeting starting soon', meetingAlertBody(ev.subject, startMs - landed))
+  }
+}
+
 /**
  * One tick of the meeting notifier, run on main's 30 s interval (the timer stays in index.ts). Owns the
  * agenda cache, the previous-poll edge trigger and the dedupe set, all bound to the auth generation. A consent
  * failure, an error or a thrown fetch is remembered for five minutes, so an unavailable calendar is not
  * re-requested every tick (D9-6). A same-owner tick that starts during the fetch returns without a second
  * request. Its poll time is applied only if that owner still holds the result, and the poll clock only
- * moves forward.
+ * moves forward. A fetch that was already in flight across the alert window still shows one late-join
+ * reminder when it lands more than 30 s after the start, and not after 60 s.
  */
 export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> {
   let cache: { events: CalendarEvent[]; ts: number } | null = null
@@ -96,10 +123,11 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
   }
 
   function announce(events: CalendarEvent[], now: number, prev: number): void {
+    if (!Number.isFinite(now)) return
     for (const ev of events) {
       if (!ev.start) continue
       const startMs = Date.parse(ev.start)
-      if (Number.isNaN(startMs)) continue
+      if (!Number.isFinite(startMs)) continue
       // Edge trigger: fire on the first poll where the 60 s mark has been crossed, whatever the poll jitter.
       const msUntil = startMs - now
       if (msUntil < TOO_LATE_MS || msUntil > WINDOW_MS) continue
@@ -133,12 +161,14 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
       const events = await todaysEvents(now, gen)
       const sameOwner = (): boolean => activeFlight === flight && deps.authGeneration() === gen
       if (!sameOwner()) return
+      const landed = deps.now()
       const times = [now, ...takeQueued(flight)]
+      if (Number.isFinite(landed) && !times.includes(landed)) times.push(landed)
       times.sort((a, b) => a - b)
       const seen = new Set<number>()
       let prev = prevAtStart
       for (const pollNow of times) {
-        if (seen.has(pollNow)) continue
+        if (!Number.isFinite(pollNow) || seen.has(pollNow)) continue
         seen.add(pollNow)
         if (!sameOwner()) return
         const edgePrev = prev
@@ -147,6 +177,8 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
         announce(events, pollNow, edgePrev)
         if (!sameOwner()) return
       }
+      if (!sameOwner()) return
+      remindLateJoin(events, now, landed, notifiedKeys, deps.notify)
     } finally {
       if (activeFlight === flight) {
         activeFlight = 0

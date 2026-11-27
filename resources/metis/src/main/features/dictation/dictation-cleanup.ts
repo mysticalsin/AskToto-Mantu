@@ -60,6 +60,8 @@ function removeFillers(text: string): string {
 const FRENCH_MARK = /(?<=\p{L})(?=[;:!?])/gu
 const PROTECTED_SPANS: readonly RegExp[] = [
   /[a-z][a-z0-9+.-]*:\/\/[^\s]+/giu,
+  // A host:port with no scheme. The colon sits after a letter, so French spacing would open it.
+  /\blocalhost:\d{1,5}\b|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z0-9-]{2,}:\d{1,5}\b/giu,
   /mailto:[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.[\p{L}]{2,}/giu,
   /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.[\p{L}]{2,}/giu,
   /\d{1,2}(?:\s?h\s?:?\s*|\s*:\s*)\d{2}/giu,
