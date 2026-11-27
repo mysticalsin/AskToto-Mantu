@@ -6,8 +6,16 @@ const flush = async (): Promise<void> => {
   for (let i = 0; i < 20; i++) await Promise.resolve()
 }
 
-function setup(over: { granted?: boolean; ready?: boolean } = {}) {
+function setup(
+  over: {
+    granted?: boolean
+    ready?: boolean
+    mic?: 'granted' | 'denied'
+    micAccess?: () => Promise<'granted' | 'denied'>
+  } = {}
+) {
   const warm = vi.fn()
+  const failed = vi.fn()
   const sent: DictationHudCommand[] = []
   const hud: HudPort = {
     ready: () => over.ready ?? true,
@@ -20,15 +28,15 @@ function setup(over: { granted?: boolean; ready?: boolean } = {}) {
   const host = createDictationCaptureHost({
     hud,
     transcribe: async () => 'hello',
-    micAccess: async () => 'granted',
+    micAccess: over.micAccess ?? (async () => over.mic ?? 'granted'),
     micGranted: over.granted === false ? () => false : () => true,
     escape: { register: () => true, unregister: () => undefined },
     focus: { current: () => 'app', onChange: () => () => undefined },
     now: () => Date.now(),
     warm
   })
-  host.attach({ capturing: vi.fn(), failed: vi.fn(), transcript: vi.fn(), nothing: vi.fn(), abandon: vi.fn() })
-  return { host, sent, warm }
+  host.attach({ capturing: vi.fn(), failed, transcript: vi.fn(), nothing: vi.fn(), abandon: vi.fn() })
+  return { host, sent, warm, sink: { failed } }
 }
 
 describe('early arm of the capture host', () => {
@@ -81,15 +89,63 @@ describe('early arm of the capture host', () => {
     expect(t.sent).toEqual([])
   })
 
+  it('renews the HUD arm while permission is still being checked, so the microphone is not closed first', async () => {
+    let grant: (value: 'granted' | 'denied') => void = () => undefined
+    const t = setup({
+      micAccess: () =>
+        new Promise((resolve) => {
+          grant = resolve
+        })
+    })
+    t.host.arm?.()
+    t.host.begin({ turnId: 'turn-1', maxMs: 15_000 })
+    await flush()
+    await vi.advanceTimersByTimeAsync(1_500)
+    expect(t.sent.filter((command) => command.type === 'arm').length).toBeGreaterThan(1)
+    expect(t.sent.some((command) => command.type === 'disarm')).toBe(false)
+    grant('granted')
+    await flush()
+    expect(t.sent.some((command) => command.type === 'open')).toBe(true)
+    expect(t.sent.some((command) => command.type === 'disarm')).toBe(false)
+    const arms = t.sent.filter((command) => command.type === 'arm').length
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(t.sent.filter((command) => command.type === 'arm').length).toBe(arms)
+  })
+
+  it('a denied permission after the key-down arm tells the HUD to close the microphone', async () => {
+    const t = setup({ mic: 'denied' })
+    t.host.arm?.()
+    t.host.begin({ turnId: 'turn-1', maxMs: 15_000 })
+    await flush()
+    expect(t.sent).toContainEqual({ type: 'disarm' })
+    expect(t.sink.failed).toHaveBeenCalledWith('turn-1', 'microphone_denied')
+  })
+
   it('a turn that begins takes the arm over: its open is the next command and a later disarm is silent', async () => {
     const t = setup()
     t.host.arm?.()
     t.host.begin({ turnId: 'turn-1', maxMs: 15_000 })
     await flush()
-    expect(t.sent).toEqual([{ type: 'arm' }, { type: 'open', turnId: 'turn-1', maxMs: 15_000, warmMs: 0 }])
+    expect(t.sent).toEqual([
+      { type: 'arm' },
+      { type: 'arm' },
+      { type: 'open', turnId: 'turn-1', maxMs: 15_000, warmMs: 0 }
+    ])
     expect(t.host.armed?.()).toBe(false)
     t.host.disarm?.()
-    expect(t.sent).toHaveLength(2)
+    expect(t.sent).toHaveLength(3)
+  })
+
+  it('refreshes the HUD the moment a turn takes over an arm that is about to expire', () => {
+    const t = setup({ micAccess: () => new Promise(() => undefined) })
+    t.host.arm?.()
+    vi.advanceTimersByTime(1_900)
+    t.host.begin({ turnId: 'turn-1', maxMs: 15_000 })
+    expect(t.sent.filter((command) => command.type === 'arm')).toHaveLength(2)
+    expect(t.sent.some((command) => command.type === 'disarm')).toBe(false)
+    const arms = t.sent.filter((command) => command.type === 'arm').length
+    vi.advanceTimersByTime(100)
+    expect(t.sent.filter((command) => command.type === 'arm').length).toBe(arms)
   })
 
   it('a refused dictation start cannot leave the microphone open: the arm expires on its own', () => {
