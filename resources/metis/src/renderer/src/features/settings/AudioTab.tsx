@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { AlertCircle, Headphones, Info, MessageSquare, MessageSquareQuote, Mic, Volume2 } from 'lucide-react'
 import type { PublicSettings } from '@shared/ipc'
 import { LANGUAGE_OPTIONS } from '@shared/lang-id'
+import { spokenLanguageChoices } from '@shared/parakeet-languages'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { effectiveCloudSttProvider, type CloudSttProviderId } from '@shared/cloud-stt-provider'
 import { MODEL_POLICY_CAPABILITY_LABELS } from '@shared/model-policy'
@@ -647,7 +648,7 @@ export function AudioTab({
             className={'w-full ' + ctl}
           >
             <option value="auto">Auto · detect per phrase</option>
-            {LANGUAGE_OPTIONS.map((l) => (
+            {spokenLanguageChoices(settings.asrEngine, settings.asrLanguage, LANGUAGE_OPTIONS).map((l) => (
               <option key={l} value={l}>
                 {l}
               </option>

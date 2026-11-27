@@ -21,6 +21,15 @@ export function parakeetCoversLanguage(language: string): boolean {
  * Live engine for a session: Parakeet stays Parakeet unless the user pinned a language it does not cover.
  * A deliberate Whisper, Apple or cloud choice is never overridden.
  */
+/**
+ * Languages to offer in Settings. Parakeet already detects the languages it covers, so those names
+ * are hidden unless one is the saved choice. The saved choice stays so the menu still shows it.
+ */
+export function spokenLanguageChoices(engine: string, current: string, languages: readonly string[]): string[] {
+  if (engine !== 'parakeet') return [...languages]
+  return languages.filter((name) => name === current || !parakeetCoversLanguage(name))
+}
+
 export function liveEngineForLanguage<E extends string>(engine: E, language: string): E | 'whisper' {
   return engine === 'parakeet' && !parakeetCoversLanguage(language) ? 'whisper' : engine
 }

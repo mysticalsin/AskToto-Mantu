@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { liveEngineForLanguage, PARAKEET_LANGUAGES, parakeetCoversLanguage } from './parakeet-languages'
+import {
+  liveEngineForLanguage,
+  PARAKEET_LANGUAGES,
+  parakeetCoversLanguage,
+  spokenLanguageChoices
+} from './parakeet-languages'
 
 describe('Parakeet language coverage', () => {
   it('lists its 25 European languages', () => {
@@ -17,6 +22,19 @@ describe('Parakeet language coverage', () => {
 
   it.each(['Japanese', 'Chinese', 'Arabic', 'Hindi', 'Korean', 'Catalan', 'Galician'])('does not cover %s', (l) => {
     expect(parakeetCoversLanguage(l)).toBe(false)
+  })
+})
+
+describe('spokenLanguageChoices', () => {
+  const names = ['English', 'French', 'Japanese', 'Arabic']
+
+  it('hides languages Parakeet already detects, and keeps a saved one', () => {
+    expect(spokenLanguageChoices('parakeet', 'auto', names)).toEqual(['Japanese', 'Arabic'])
+    expect(spokenLanguageChoices('parakeet', 'English', names)).toEqual(['English', 'Japanese', 'Arabic'])
+  })
+
+  it('keeps the full list for Whisper', () => {
+    expect(spokenLanguageChoices('whisper', 'auto', names)).toEqual(names)
   })
 })
 
