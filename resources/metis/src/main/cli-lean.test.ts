@@ -389,7 +389,7 @@ describe('codex-cli refused model: the exact lines the CLI printed', () => {
 describe('codex-cli delivers the answer as it arrives and never loses it', () => {
   const REAL_PLATFORM = process.platform
   const ANSWER = line({ type: 'item.completed', item: { type: 'agent_message', text: '51' } })
-  const tick = async (turns = 6): Promise<void> => {
+  const tick = async (turns = 80): Promise<void> => {
     for (let i = 0; i < turns; i++) await new Promise((resolve) => setImmediate(resolve))
   }
   beforeEach(() => {

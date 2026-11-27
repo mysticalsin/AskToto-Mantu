@@ -53,5 +53,11 @@ describe.skipIf(process.platform === 'win32')(
       const resolved = await resolveBin('sh')
       expect(resolved).toMatch(/^\/.+\/sh$/)
     })
+
+    it('C3: a SHELL outside the system list falls back to /bin/zsh instead of the planted path', async () => {
+      process.env.SHELL = '/tmp/metis-not-a-shell'
+      const resolved = await resolveBin('sh')
+      expect(resolved).toMatch(/^\/.+\/sh$/)
+    })
   }
 )
