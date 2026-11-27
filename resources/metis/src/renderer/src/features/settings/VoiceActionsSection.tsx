@@ -10,6 +10,7 @@ import {
 import { ConversationReasonSchema, conversationReasonCopy } from '@shared/conversation/conversation-session'
 import { latchDictationNote } from '@shared/voice/chord-recorder'
 import type { VoiceStateSnapshot } from '@shared/voice/voice-turn'
+import { useAudioDeviceCounts } from '../../components/CaptureRightRow'
 import { usePermissions } from '../../state'
 import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
 import { Section } from '../../ui/Section'
@@ -152,9 +153,13 @@ export function VoiceActionsSection({
       }
     })()
   }
-  const canStartConversation = on && conversationEnabled && !managed && !cloudOnly
+  const audioDevices = useAudioDeviceCounts()
+  const noMic = audioDevices != null && audioDevices.input === 0
+  const canStartConversation = on && conversationEnabled && !managed && !cloudOnly && !noMic
   let conversationReason: string | null = null
-  if (!on && !managed && !cloudOnly) conversationReason = VOICE_ACTIONS_COPY.conversationNeedsVoice
+  if (noMic && on && !managed && !cloudOnly) {
+    conversationReason = 'No microphone was found, so a spoken conversation cannot start.'
+  } else if (!on && !managed && !cloudOnly) conversationReason = VOICE_ACTIONS_COPY.conversationNeedsVoice
   else if (on && !conversationEnabled && !managed && !cloudOnly) {
     conversationReason = VOICE_ACTIONS_COPY.conversationNeedsToggle
   }
@@ -229,12 +234,16 @@ export function VoiceActionsSection({
         ) : null}
         <ToggleRow
           label={VOICE_ACTIONS_COPY.conversationLabel}
-          desc={VOICE_ACTIONS_COPY.conversationDesc}
-          on={conversationEnabled}
+          desc={
+            noMic
+              ? 'No microphone was found, so this cannot listen.'
+              : VOICE_ACTIONS_COPY.conversationDesc
+          }
+          on={noMic ? false : conversationEnabled}
           onChange={(enabled) =>
             void patch({ voiceActions: { ...voice, conversation: { ...voice.conversation, enabled } } })
           }
-          disabled={!on || settings.managedKeys.includes('voiceActions') || cloudOnly}
+          disabled={!on || settings.managedKeys.includes('voiceActions') || cloudOnly || noMic}
           describedBy={!on && !managed && !cloudOnly ? conversationReasonId : undefined}
           managedChip={managed}
         />
