@@ -103,8 +103,8 @@ export function TimeSavedSettings({
     <Section title="Time saved" icon={Timer}>
       <TimeSavedView meetingWriteupMinutes={saved.savedMinutes} meetingCount={saved.meetings} />
       <div className="cl-card px-3.5 py-3">
-        <div className="mb-2 text-[11px] font-medium uppercase tracking-wide text-[color:var(--cl-muted-foreground)]">
-          Meeting-note assumption
+        <div className="mb-2 text-[12px] font-medium text-[color:var(--cl-foreground)]">
+          Write-up estimate
         </div>
         {saved.meetings === 0 ? (
           <div className="text-[12px] text-[color:var(--cl-muted-foreground)]">
