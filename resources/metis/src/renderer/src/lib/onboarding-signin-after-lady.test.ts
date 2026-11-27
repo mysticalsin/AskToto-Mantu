@@ -5,6 +5,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { readModuleSource } from '../../../test-helpers/module-source'
 
 const renderer = join(__dirname, '..')
 const src = (rel: string): string => readFileSync(join(renderer, rel), 'utf8')
@@ -27,10 +28,12 @@ describe('order stays lady, Next, then Sign-to-Metis', () => {
     )
     expect(gate).toMatch(/screenAfterLadyNext\(signInRequired\) === 'sign-in'/)
     expect(gate).toMatch(/scene !== 'hero'/)
-    expect(gate).toMatch(/<SignInWall/)
+    expect(gate).toMatch(/<OnboardingSignInScene/)
     expect(gate).not.toMatch(/onSkip/)
     expect(gate).not.toMatch(/Skip for now/)
+    expect(gate).not.toMatch(/Set up later/)
     expect(gate).not.toMatch(/<OnboardingSkip/)
+    expect(readModuleSource(__dirname, '../components/OnboardingSignInScene').text).toContain('<SignInWall')
   })
 })
 
