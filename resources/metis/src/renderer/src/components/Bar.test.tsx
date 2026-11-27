@@ -86,6 +86,17 @@ describe('Bar minimize-to-circle is layout-gated', () => {
     expect(listen).toContain('data-bar-listen-timer')
     expect(listen).not.toContain('New meeting')
     expect(listen).not.toMatch(/data-bar-mark[\s\S]{0,500}rounded-\[10px\]/)
+    // The bookmark used to reuse data-bar-mark, so this window matched its rounded rect and a hover
+    // preloaded Settings. One mark: the locked M. The moment control has its own hook.
+    expect(listen.match(/data-bar-mark/g)).toHaveLength(1)
+    expect(listen).toContain('data-bar-moment')
+    for (const html of [idle, listen]) {
+      const mark = html.match(/<button\b[^>]*aria-label="Settings"[^>]*>[\s\S]*?<\/button>/)
+      expect(mark?.[0]).toContain('aw-bar-mark')
+      expect(mark?.[0]).toContain('rounded-full')
+      expect(mark?.[0]).not.toContain('rounded-[10px]')
+      expect(mark?.[0]).not.toContain('w-[100px]')
+    }
   })
 })
 
