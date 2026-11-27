@@ -56,7 +56,9 @@ that coaches the owner through a task in another app.
 - **ONBOARDING-FR-13**: Provider setup MUST be optional: the Métis AI row reports real provider readiness, and Ready
   offers an optional link to Settings → AI. No API key step blocks the tour.
 - **ONBOARDING-FR-14**: Personalize MUST let the user pick a mode and MUST require the "Tell the room" consent
-  checkbox ("I'll tell everyone on the call before I record.") before continuing.
+  checkbox ("I'll tell everyone on the call before I record.") before continuing. The page offers General, Meeting,
+  Sales, and Interview. A saved mode outside that set stays visible. The other built-in modes stay in Settings.
+  Name, the choices, Tell the room, and Continue fit a 1280×720 window without scrolling.
 - **ONBOARDING-FR-15**: The role interview MUST save every step, so a quit resumes at the same question with the
   same answers, and its answers MUST be stored sealed.
 - **ONBOARDING-FR-16**: Only Ready's Get started (with consent) MUST mark onboarding done; it MUST save
@@ -82,6 +84,7 @@ that coaches the owner through a task in another app.
 |---|---|---|---|---|
 | ONBOARDING-AC-1 | Demo scene | User presses Continue | Appearance shows, then setup, then personalize | test `resources/metis/src/renderer/src/lib/onboarding-flow.test.ts` |
 | ONBOARDING-AC-2 | Personalize, signed in | User continues | Role interview shows; signed out goes to license or Ready | test `resources/metis/src/renderer/src/lib/onboarding-flow.test.ts` |
+| ONBOARDING-AC-20 | Personalize at 1280×720 | The page opens | General, Meeting, Sales, and Interview are the choices; Continue is on screen and the tour does not scroll | test `resources/metis/src/renderer/src/components/OnboardingExperience.scene-fit.browser.test.ts` |
 | ONBOARDING-AC-3 | Fresh install | Appearance step opens | Hidden is selected; a saved Island or Bar stays selected | test `resources/metis/src/renderer/src/lib/onboarding-appearance.test.ts` |
 | ONBOARDING-AC-4 | Appearance step | User picks Bar | `overlayLayout: bar` and `autoHideOverlay: false` are saved at once; finish never rewrites them | test `resources/metis/src/renderer/src/lib/onboarding-appearance.test.ts` |
 | ONBOARDING-AC-5 | Setup, nothing asked yet | Rows show | No OS prompt; each permission row has one Continue and no Allow | test `resources/metis/src/renderer/src/components/OnboardingPermissionRows.browser.test.ts` |

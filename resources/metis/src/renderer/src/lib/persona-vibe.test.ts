@@ -1,11 +1,23 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_MODE_PROMPTS } from '@shared/prompts'
 import { CONVERSATION_MODES } from '@shared/ipc'
-import { ONBOARDING_PERSONAS, personaVibe } from './persona-vibe'
+import { ONBOARDING_MODE_CHOICES, ONBOARDING_PERSONAS, onboardingModeChoices, personaVibe } from './persona-vibe'
 
 describe('persona-vibe', () => {
   it('offers every built-in mode, so each role has a summary to demo', () => {
     expect(ONBOARDING_PERSONAS.map((p) => p.id).sort()).toEqual([...CONVERSATION_MODES].sort())
+  })
+
+  it('the first-run page offers four modes; a saved mode outside that set stays visible', () => {
+    expect(onboardingModeChoices('general').map((p) => p.id)).toEqual([...ONBOARDING_MODE_CHOICES])
+    expect(onboardingModeChoices('support').map((p) => p.id)).toEqual([
+      'general',
+      'meeting',
+      'sales',
+      'interview',
+      'support'
+    ])
+    expect(onboardingModeChoices('not-a-mode').map((p) => p.id)).toEqual([...ONBOARDING_MODE_CHOICES])
   })
 
   it('every persona resolves to a real, non-empty label/vibe/changes line', () => {

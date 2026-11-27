@@ -193,7 +193,6 @@ export function OnboardingAppearance({
           {error}
         </p>
       ) : null}
-      {error ? <p role="alert" className="m-0 text-center text-[11px] text-[#ffb4b4]">{error}</p> : null}
       {onContinue ? (
         <button type="button" onClick={onContinue} disabled={saving} className="onboard-cta no-drag focus-ring disabled:opacity-60">
           {saving ? 'Saving…' : 'Continue'}

@@ -71,6 +71,19 @@ export const ONBOARDING_PERSONAS: readonly PersonaVibe[] = [
   }
 ] as const
 
+/** First-run picks on "How should Métis show up?". The other built-ins stay in Settings. */
+export const ONBOARDING_MODE_CHOICES = ['general', 'meeting', 'sales', 'interview'] as const
+
+/**
+ * The four first-run modes, in catalog order. A saved mode outside that set is included
+ * so Replay still shows the choice that is already on.
+ */
+export function onboardingModeChoices(current?: string | null): readonly PersonaVibe[] {
+  const shown = new Set<string>(ONBOARDING_MODE_CHOICES)
+  if (current) shown.add(current)
+  return ONBOARDING_PERSONAS.filter((persona) => shown.has(persona.id))
+}
+
 export function personaVibe(id: OnboardingPersonaId): PersonaVibe {
   return ONBOARDING_PERSONAS.find((p) => p.id === id) ?? ONBOARDING_PERSONAS[0]
 }

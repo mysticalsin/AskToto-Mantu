@@ -46,7 +46,7 @@ import { KineticGrid } from './onboarding/KineticGrid'
 import { shouldMountKineticGrid } from '../lib/onboarding-kinetic-grid'
 import { isWindows } from '../lib/keys'
 import { onAppActive } from '../lib/permission-ask'
-import { ONBOARDING_PERSONAS, type OnboardingPersonaId } from '../lib/persona-vibe'
+import { ONBOARDING_PERSONAS, onboardingModeChoices, type OnboardingPersonaId } from '../lib/persona-vibe'
 import {
   canContinueFromPersonalize, canMarkOnboardingDone,
   operatorNameIsTyped,
@@ -1287,9 +1287,14 @@ export function OnboardingExperience({
                 </p>
               </div>
               <div className="onboard-persona-row">
-                {/* Act 4 persona cards: see ONBOARDING-FLOW.md "Component notes". */}
-                {ONBOARDING_PERSONAS.map((p) => (
-                  <OnboardingPersonaCard key={p.id} persona={p} selected={mode === p.id} onPick={() => pickMode(p.id)} />
+                {onboardingModeChoices(mode).map((p) => (
+                  <OnboardingPersonaCard
+                    key={p.id}
+                    persona={p}
+                    selected={mode === p.id}
+                    choice
+                    onPick={() => pickMode(p.id)}
+                  />
                 ))}
               </div>
               <div className="onboard-tell-stack flex flex-col items-center gap-4">
