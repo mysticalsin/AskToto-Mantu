@@ -160,7 +160,8 @@ export function VoiceActionsSection({
   }
   const conversationReasonId = conversationReason ? 'voice-actions-conversation-reason' : undefined
   const preview = !chosen && snapshot !== null && !snapshot.enabled && !cloudOnly
-  const subDisabled = managed || !on
+  const shortcutUnavailable = on && snapshot?.shortcut === 'unavailable'
+  const subDisabled = managed || !on || shortcutUnavailable
   const wakeOpen = VOICE_WAKE_WORD_GATE_PASSED
 
   const notifyRecorder = (active: boolean): void => {
@@ -292,7 +293,7 @@ export function VoiceActionsSection({
           desc={VOICE_ACTIONS_COPY.latchDesc}
           on={voice.doublePressLatch}
           onChange={(v) => void patch({ voiceActions: { ...voice, doublePressLatch: v } })}
-          disabled={settings.managedKeys.includes('voiceActions') || !on}
+          disabled={settings.managedKeys.includes('voiceActions') || !on || shortcutUnavailable}
           managedChip={false}
         >
           {latchNote && <div className={`mt-0.5 ${HINT}`}>{latchNote}</div>}
@@ -304,7 +305,7 @@ export function VoiceActionsSection({
             desc={host === 'mac' ? VOICE_ACTIONS_COPY.wakeDescMac : VOICE_ACTIONS_COPY.wakeDescWin}
             on={voice.wakeWord}
             onChange={(v) => void patch({ voiceActions: { ...voice, wakeWord: v } })}
-            disabled={settings.managedKeys.includes('voiceActions') || !on}
+            disabled={settings.managedKeys.includes('voiceActions') || !on || shortcutUnavailable}
             managedChip={false}
           />
         )}
