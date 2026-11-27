@@ -8,6 +8,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   appBundleName,
   deriveCaptureRights,
+  MICROPHONE_MISSING_HINT,
+  withMicrophoneDevices,
   type CaptureRightKind,
   type CaptureRightRow,
   type CaptureTestBlock,
@@ -39,6 +41,11 @@ const STATUS_COLOR: Record<CaptureRightRow['status'], string> = {
   ready: 'bg-[var(--cl-success)]',
   'needs-ok': 'bg-white/30',
   blocked: 'bg-[var(--cl-destructive)]'
+}
+
+function statusDot(row: CaptureRightRow): string {
+  if (row.hint === MICROPHONE_MISSING_HINT) return STATUS_COLOR['needs-ok']
+  return STATUS_COLOR[row.status]
 }
 
 /** What a granted Microphone or Accessibility row still offers in Settings: a small Test (microphone only) and a link to the OS pane. */
@@ -220,7 +227,7 @@ export function CaptureRightRowView({
         data-test-state={phase}
         data-capture-layout="stack"
       >
-        <span className={`h-2 w-2 rounded-full ${STATUS_COLOR[row.status]}`} aria-hidden="true" />
+        <span className={`h-2 w-2 rounded-full ${statusDot(row)}`} aria-hidden="true" />
         <span className="text-[11px] leading-snug opacity-70">{row.statusText}</span>
         {hintText ? (
           <p data-capture-hint="" className="col-start-2 m-0 text-[11px] leading-snug opacity-70">
@@ -245,7 +252,7 @@ export function CaptureRightRowView({
       data-status={row.status}
       data-test-state={phase}
     >
-      <span className={`mt-1.5 inline-block h-2 w-2 rounded-full ${STATUS_COLOR[row.status]}`} aria-hidden="true" />
+      <span className={`mt-1.5 inline-block h-2 w-2 rounded-full ${statusDot(row)}`} aria-hidden="true" />
       <div className="flex-1">
         <div className="flex items-center justify-between gap-2">
           {hideLabel ? <span /> : <span className="text-[13px] font-medium">{row.label}</span>}
@@ -313,6 +320,33 @@ export function toVerdict(result: { state: string; reason?: string }): TestVerdi
 
 /** A try is a click that leaves the right off: opening the pane, a test, a repair (a raised prompt is not one). */
 const COUNTS_AS_TRY = new Set(['open-settings', 'test', 'repair'])
+
+/** How many microphones this computer lists. Null until the list is read, so an unknown list is not called missing. */
+function useMicrophoneDeviceCount(): number | null {
+  const [count, setCount] = useState<number | null>(null)
+  useEffect(() => {
+    const devices = navigator.mediaDevices
+    if (!devices?.enumerateDevices) return
+    let alive = true
+    const read = (): void => {
+      void devices
+        .enumerateDevices()
+        .then((list) => {
+          if (alive) setCount(list.filter((device) => device.kind === 'audioinput').length)
+        })
+        .catch(() => {
+          if (alive) setCount(null)
+        })
+    }
+    read()
+    devices.addEventListener('devicechange', read)
+    return () => {
+      alive = false
+      devices.removeEventListener('devicechange', read)
+    }
+  }, [])
+  return count
+}
 
 /** Live rights: reads permissions, runs the two self-tests, re-checks on focus and while a pane is open. */
 export function useCaptureRights(opts: { resumeOnboarding?: boolean; autoTest?: boolean } = {}) {
@@ -454,9 +488,13 @@ export function useCaptureRights(opts: { resumeOnboarding?: boolean; autoTest?: 
     [opts.resumeOnboarding, refresh, runTest]
   )
 
+  const microphoneDevices = useMicrophoneDeviceCount()
   const rows = useMemo(
-    () => (perms ? derive(perms, tests, blocked, waiting) : []),
-    [perms, tests, blocked, waiting, derive]
+    () =>
+      perms
+        ? derive(perms, tests, blocked, waiting).map((row) => withMicrophoneDevices(row, microphoneDevices))
+        : [],
+    [perms, tests, blocked, waiting, derive, microphoneDevices]
   )
 
   // Onboarding: once the OS says yes, the 3 s self-tests run by themselves, one after the other.

@@ -73,6 +73,14 @@ const LABEL: Record<CaptureRightKind, string> = {
   accessibility: 'Accessibility'
 }
 const TURN_ON = 'Turn on Métis, then come back.'
+/** Shown under the permission line when this computer has no microphone plugged in. */
+export const MICROPHONE_MISSING_HINT = 'No microphone was found. Connect one and try again.'
+
+/** Keep the permission line, and say when there is no microphone to use. A null count means the list is still unknown. */
+export function withMicrophoneDevices(row: CaptureRightRow, deviceCount: number | null): CaptureRightRow {
+  if (row.kind !== 'microphone' || deviceCount !== 0 || row.hint) return row
+  return { ...row, hint: MICROPHONE_MISSING_HINT }
+}
 const WAITING_TEXT = 'Waiting for you in System Settings'
 const WAITING_HINT = 'Switch on Métis in the list. This page updates by itself.'
 const REOPEN_HINT = 'Métis needs to reopen to finish.'
