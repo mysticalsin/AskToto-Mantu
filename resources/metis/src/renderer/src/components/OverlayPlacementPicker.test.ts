@@ -24,16 +24,15 @@ describe('overlay physical placement controls', () => {
     expect(resolveOverlayPresentation({ placement: 'right-edge', layout: 'bar' }).layout).toBe('island')
   })
 
-  it('makes the choice available from Settings and keeps it out of guided onboarding', () => {
-    expect(settings).toMatch(/<OverlayPlacementPicker/)
-    expect(settings).toMatch(/onChange=\{saveOverlayPlacement\}/)
-    expect(settings).toMatch(/persistOverlayPlacement\(id, settings\.overlayLayout, patch\)/)
-    expect(settings).toMatch(/Métis couldn't save this position\. Try again\./)
-    expect(settings).toMatch(/locked=\{settings\.managedKeys\.includes\('overlayPlacement'\) \|\| overlayPlacementSave\.busy\}/)
+  it('freezes chat placement at top-center and does not render the position picker', () => {
+    expect(CHAT_OVERLAY_PLACEMENTS).toEqual(['top-center'])
+    expect(settings).toMatch(/CHAT_PLACEMENT/)
+    expect(settings).not.toMatch(/<OverlayPlacementPicker/)
+    expect(settings).not.toMatch(/persistOverlayPlacement/)
     expect(onboarding).not.toMatch(/<OverlayPlacementPicker/)
     expect(onboarding).not.toMatch(/Where should Métis sit\?/)
+    expect(experience).not.toMatch(/<OverlayPlacementPicker/)
     expect(experience).not.toMatch(/seedOnboardingPlacement/)
-    expect(experience).not.toMatch(/resolveOverlayPresentation\(\{ layout: appearance, placement: id \}\)/)
     expect(experience).not.toMatch(/persistOverlayPlacement\(id, appearance, patch\)/)
     expect(experience).toMatch(/overlayPlacement: 'top-center'/)
   })

@@ -37,10 +37,6 @@ import {
   userDataSpeechPackRoot
 } from './asr-lean-pack'
 
-// The Windows archive extractor is no longer used by the pinned per-file download; it stays reachable for a future
-// archive-pinned Parakeet mirror (see PARAKEET_ARCHIVE_PIN) until the owner decides to delete it.
-export { extractParakeetArchiveWindows } from './parakeet-extract'
-
 export {
   ASR_SPEECH_PACK_MISSING,
   ASR_SPEECH_PROFILE_INVALID,
