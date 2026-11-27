@@ -406,6 +406,8 @@ export function AudioTab({
   const audioDevices = useAudioDeviceCounts()
   const noSpeaker = audioDevices != null && audioDevices.output === 0
   const speakerNote = 'This computer has no speaker output, so this cannot play.'
+  const canDraft = settings.providerReady || settings.localSuggestReady || settings.localFallbackReady
+  const canPrepare = settings.providerReady || settings.localSuggestReady
   useEffect(() => {
     void window.toto
       .asrBundled()
@@ -497,10 +499,15 @@ export function AudioTab({
         <LiveTranslationRow settings={settings} patch={patch} />
         <ToggleRow
           label="Auto-answer"
-          desc="Draft a reply the moment they ask a question."
-          on={settings.autoSuggest}
+          desc={
+            canDraft
+              ? 'Draft a reply the moment they ask a question.'
+              : 'No AI is connected, so this cannot draft a reply.'
+          }
+          on={canDraft ? settings.autoSuggest : false}
           onChange={(v) => patch({ autoSuggest: v })}
-          disabled={settings.managedKeys.includes('autoSuggest')}
+          disabled={settings.managedKeys.includes('autoSuggest') || !canDraft}
+          managedChip={settings.managedKeys.includes('autoSuggest')}
           icon={MessageSquare}
         />
         <label className="flex items-center justify-between gap-3 px-1 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
@@ -729,15 +736,22 @@ export function AudioTab({
         />
         <ToggleRow
           label="Instant suggestions"
-          desc="Pre-generate 'What to say next' while a meeting is live so it appears instantly. Uses more credits during meetings."
-          on={settings.instantSuggestions}
+          desc={
+            canPrepare
+              ? "Pre-generate 'What to say next' while a meeting is live so it appears instantly. Uses more credits during meetings."
+              : 'No AI is connected, so this cannot prepare a reply.'
+          }
+          on={canPrepare ? settings.instantSuggestions : false}
           onChange={(v) => patch({ instantSuggestions: v })}
-          disabled={settings.managedKeys.includes('instantSuggestions')}
+          disabled={settings.managedKeys.includes('instantSuggestions') || !canPrepare}
+          managedChip={settings.managedKeys.includes('instantSuggestions')}
         />
         <ToggleRow
           label="Preload screen context (on-device)"
           desc={
-            settings.backgroundScreenReady || !settings.backgroundScreenContext
+            !settings.backgroundScreenContext
+              ? "This stays off until you turn it on. It then reads the screen on this device when you switch windows, so a screen question can answer without a new capture. Nothing extra is sent, and Private View turns it off."
+              : settings.backgroundScreenReady
               ? // Deliberately does not name the local model as the reader: on macOS the
                 // reader can be the Vision OCR helper, with no model involved at all.
                 "When you switch windows, Métis quietly reads your screen on this device so 'What's on my screen' answers instantly. Stays on your device, nothing extra is sent to the cloud, and Private View turns it off."
