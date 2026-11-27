@@ -9,6 +9,7 @@ import {
   accessMisconfigured,
   accessTeamDomain,
   deriveSessionSecret,
+  sessionSecretUnsetNotice,
   isAdminApiPath,
   isConsolePath,
   redirectToAccess,
@@ -325,8 +326,7 @@ async function routeRequest(request: Request, env: Env, ctx: AccessCtx, opts: Ha
       store ? lastIngestAt(store).catch(() => null) : null,
       store ? lastCronAt(store).catch(() => null) : null
     ])
-    // Ready only when there is a store behind the Worker and, if D1 is bound, it answers and matches the
-    // migration head; anything else is degraded, never live.
+    // Ready only when a store exists and bound D1 matches the migration head; otherwise degraded, never live.
     const ready = store !== null && (!env.DB || (d1 === 'ok' && schema === 'ok'))
     return json(
       {
@@ -336,10 +336,10 @@ async function routeRequest(request: Request, env: Env, ctx: AccessCtx, opts: Ha
         version: env.OPERATOR_VERSION?.trim() || 'dev',
         builtAt: env.OPERATOR_BUILT_AT?.trim() || null,
         env: env.OPERATOR_ENV?.trim() || 'production',
-        d1,
-        schema,
+        d1, schema,
         lastIngestAt: lastIngest,
-        lastCronAt: lastCron
+        lastCronAt: lastCron,
+        sessionSecretNotice: sessionSecretUnsetNotice(env)
       },
       ready ? 200 : 503
     )
