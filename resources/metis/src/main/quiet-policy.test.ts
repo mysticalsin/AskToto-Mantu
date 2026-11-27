@@ -16,6 +16,15 @@ const input = (overrides: Partial<QuietPolicyInput> = {}): QuietPolicyInput => (
   ...overrides
 })
 
+async function loadTimeCriticalNoticeAction(): Promise<(sample: QuietPolicyInput) => 'allow' | 'defer' | 'drop'> {
+  const policy = (await import('./quiet-policy')) as {
+    timeCriticalNoticeAction?: (sample: QuietPolicyInput) => 'allow' | 'defer' | 'drop'
+  }
+  const decide = policy.timeCriticalNoticeAction
+  if (!decide) throw new Error('timeCriticalNoticeAction is not exported')
+  return decide
+}
+
 describe('G68 quiet output policy', () => {
   it('allows every channel when quiet mode and readable Focus are inactive', () => {
     expect(evaluateQuietPolicy(input({ screenShare: { available: true, state: 'not-sharing' } }))).toEqual({
@@ -72,6 +81,49 @@ describe('G68 quiet output policy', () => {
     expect(evaluateQuietPolicy(input({ screenShare: { available: true, state: 'unknown' } })).toast).toBe('defer')
     expect(evaluateQuietPolicy(input({ screenShare: { available: true, state: 'not-sharing' } })).toast).toBe('allow')
     expect(evaluateQuietPolicy(input({ screenShare: { available: false, state: 'not-sharing' } })).toast).toBe('allow')
+  })
+
+  it('lets a time-critical notice through an unreadable share and holds it like a coach cue', async () => {
+    const decide = await loadTimeCriticalNoticeAction()
+    const clear = { available: true, state: 'not-sharing' } as const
+    expect(decide(input())).toBe('allow')
+    expect(decide(input({ inCall: true }))).toBe('allow')
+    expect(decide(input({ screenShare: { available: false, state: 'sharing' } }))).toBe('allow')
+    expect(decide(input({ screenShare: { available: true, state: 'sharing' } }))).toBe('defer')
+    expect(decide(input({ screenShare: { available: true, state: 'unknown' } }))).toBe('defer')
+    expect(decide(input({ quietMode: 'always', screenShare: clear }))).toBe('defer')
+    expect(decide(input({ quietMode: 'off', screenShare: clear }))).toBe('allow')
+    expect(decide(input({ quietMode: 'off', screenShare: { available: true, state: 'sharing' } }))).toBe('defer')
+    expect(decide(input({ screenShare: clear, focus: { voice: 'unknown', text: 'active' } }))).toBe('defer')
+    expect(decide(input({ screenShare: clear, focus: { voice: 'active', text: 'inactive' } }))).toBe('allow')
+    expect(evaluateQuietPolicy(input()).toast).toBe('defer')
+    expect(evaluateQuietPolicy(input({ screenShare: { available: true, state: 'unknown' } })).toast).toBe('defer')
+  })
+
+  it('holds a time-critical notice on exactly the same signals as a coach cue', async () => {
+    const decide = await loadTimeCriticalNoticeAction()
+    const shares = [
+      { available: false, state: 'unknown' },
+      { available: false, state: 'sharing' },
+      { available: false, state: 'not-sharing' },
+      { available: true, state: 'unknown' },
+      { available: true, state: 'sharing' },
+      { available: true, state: 'not-sharing' }
+    ] as const
+    const modes = ['off', 'calls-and-screen-sharing', 'always'] as const
+    const signals = ['active', 'inactive', 'unknown'] as const
+    for (const quietMode of modes) {
+      for (const inCall of [false, true]) {
+        for (const screenShare of shares) {
+          for (const text of signals) {
+            for (const voice of signals) {
+              const sample = input({ quietMode, inCall, screenShare: { ...screenShare }, focus: { voice, text } })
+              expect(decide(sample)).toBe(evaluateQuietPolicy(sample).coachCue)
+            }
+          }
+        }
+      }
+    }
   })
 
   it('uses separate text and voice Focus signals', () => {
