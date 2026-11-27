@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { PROACTIVE_CONTROLS_COPY } from './ProactiveControlsSection'
+import { PROACTIVE_CONTROLS_COPY, automaticCardsNote } from './ProactiveControlsSection'
 
 describe('When Métis speaks up copy', () => {
   it('has no section description', () => {
@@ -26,5 +26,18 @@ describe('When Métis speaks up copy', () => {
     expect(sectionLevel).not.toContain(PROACTIVE_CONTROLS_COPY.modes.manual.desc)
     expect(sectionLevel).not.toContain(PROACTIVE_CONTROLS_COPY.modes.questions.desc)
     expect(sectionLevel).not.toMatch(/6 per 10 minutes/)
+  })
+
+  it('does not promise automatic cards when nobody can be heard or no AI can answer', () => {
+    expect(automaticCardsNote({ mode: 'questions', noMic: true, canAnswer: false })).toBe(
+      'No microphone was found, so a question in the room cannot start a card.'
+    )
+    expect(automaticCardsNote({ mode: 'questions', noMic: false, canAnswer: false })).toBe(
+      'No AI is connected, so automatic cards stay off.'
+    )
+    expect(automaticCardsNote({ mode: 'questions', noMic: false, canAnswer: true })).toMatch(/6 per 10 minutes/)
+    expect(automaticCardsNote({ mode: 'manual', noMic: true, canAnswer: false })).toBe(
+      PROACTIVE_CONTROLS_COPY.modes.manual.desc
+    )
   })
 })

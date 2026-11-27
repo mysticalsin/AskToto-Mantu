@@ -1,6 +1,7 @@
 import { MessageSquareQuote } from 'lucide-react'
 import type { PublicSettings } from '@shared/ipc'
 import { INTERRUPTION_MODES, type InterruptionMode } from '@shared/proactive-settings'
+import { useAudioDeviceCounts } from '../../components/CaptureRightRow'
 import { Section } from '../../ui/Section'
 import { ManagedChip } from '../../ui/ManagedChip'
 import { ctl } from '../../ui/ctl'
@@ -21,6 +22,21 @@ export const PROACTIVE_CONTROLS_COPY = {
   } satisfies Record<InterruptionMode, { label: string; desc: string }>
 } as const
 
+/** The line under Automatic cards. A mode that cannot run says why, instead of promising cards. */
+export function automaticCardsNote(input: {
+  mode: InterruptionMode
+  noMic: boolean
+  canAnswer: boolean
+}): string {
+  if (input.mode === 'questions' && input.noMic) {
+    return 'No microphone was found, so a question in the room cannot start a card.'
+  }
+  if (input.mode === 'questions' && !input.canAnswer) {
+    return 'No AI is connected, so automatic cards stay off.'
+  }
+  return PROACTIVE_CONTROLS_COPY.modes[input.mode].desc
+}
+
 export function ProactiveControlsSection({
   settings,
   patch
@@ -29,13 +45,17 @@ export function ProactiveControlsSection({
   patch: (p: Partial<PublicSettings>) => void
 }) {
   const locked = settings.managedKeys.includes('interruptionMode')
+  const audioDevices = useAudioDeviceCounts()
+  const noMic = audioDevices != null && audioDevices.input === 0
+  const canAnswer = !!(settings.providerReady || settings.localFallbackReady || settings.localSuggestReady)
+  const note = automaticCardsNote({ mode: settings.interruptionMode, noMic, canAnswer })
   return (
     <Section title={PROACTIVE_CONTROLS_COPY.title} icon={MessageSquareQuote}>
       <label className="flex flex-col gap-1 px-1 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
         <span className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
           {PROACTIVE_CONTROLS_COPY.label} <ManagedChip keys={settings.managedKeys} k="interruptionMode" />
         </span>
-        <span>{PROACTIVE_CONTROLS_COPY.modes[settings.interruptionMode].desc}</span>
+        <span>{note}</span>
         <select
           value={settings.interruptionMode}
           onChange={(e) => patch({ interruptionMode: e.target.value as InterruptionMode })}
