@@ -23,7 +23,7 @@ export function encryptionAtRestCopy(platform: CopyPlatform, keyInKeychain = fal
     return "Encrypts your saved transcripts and notes with the Windows credential store, so copies of your files can't be read."
   }
   if (platform === 'linux') {
-    return 'Encrypts your saved transcripts and notes. The key is stored next to them on this computer, and any app running as you can read it, so this protects against copies of your meeting files, not against other software on this computer.'
+    return "Encrypts your saved transcripts and notes. The key stays in Métis's data on this computer, not in the meetings folder, and any app running as you can read it, so this protects against copies of your meeting files, not against other software on this computer."
   }
   if (keyInKeychain) {
     return "Encrypts your saved transcripts and notes. The key is in your login Keychain, so copies of the Métis folder (backups, sync) can't be decrypted. Other apps running as you could still ask the Keychain for it."

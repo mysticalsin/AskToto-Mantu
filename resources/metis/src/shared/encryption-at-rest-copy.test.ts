@@ -40,6 +40,8 @@ describe('encryption at rest copy', () => {
     expect(linux).toMatch(/this computer/)
     expect(linux).not.toMatch(/Mac|Keychain/i)
     expect(linux).toMatch(/any app running as you can read it/)
+    expect(linux).toMatch(/not in the meetings folder/)
+    expect(linux).not.toMatch(/next to them/)
     expect(dustCredentialStoreName('linux')).toBe('the system keyring')
     expect(profileCredentialStoreName('linux')).toBe('the system keyring')
     expect(dustCredentialStoreName('mac')).toBe('Keychain')
