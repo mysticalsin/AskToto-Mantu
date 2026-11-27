@@ -112,10 +112,13 @@ export function interpretVisionReply(text: string): VisionReplyVerdict {
   return { sawShot: false, preview }
 }
 
-export function formatProbeMessage(ok: boolean): string {
-  return ok
-    ? 'Screen capture works (OS probe). Check again so a model can see a real shot.'
-    : 'Screen capture probe failed. Enable Screen Recording in System Settings → Privacy & Security, then restart Métis if you just granted it.'
+export function formatProbeMessage(ok: boolean, platform: 'mac' | 'windows' | 'linux' = 'mac'): string {
+  if (ok) return 'Screen capture works. Check again so a model can read one frame.'
+  if (platform === 'windows') {
+    return 'Screen capture failed. Turn on screen capture for desktop apps in Settings, then try again.'
+  }
+  if (platform === 'linux') return 'Screen capture failed. Try again.'
+  return 'Screen capture failed. Turn on Screen Recording in System Settings → Privacy & Security, then restart Métis if you just granted it.'
 }
 
 export function formatVisionMessage(input: {

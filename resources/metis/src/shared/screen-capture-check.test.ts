@@ -143,9 +143,10 @@ describe('interpretVisionReply — fail loud if the model cannot see the shot', 
 
 describe('format messages name the backend on success and stay loud on fail', () => {
   it('probe success tells the user to check again with a model', () => {
-    expect(formatProbeMessage(true)).toMatch(/OS probe/i)
     expect(formatProbeMessage(true)).toMatch(/Check again/i)
-    expect(formatProbeMessage(false)).toMatch(/failed/i)
+    expect(formatProbeMessage(true)).not.toMatch(/OS probe/i)
+    expect(formatProbeMessage(false)).toMatch(/Screen Recording/)
+    expect(formatProbeMessage(false, 'linux')).not.toMatch(/Screen Recording|System Settings/)
   })
 
   it('vision success names which backend answered', () => {
