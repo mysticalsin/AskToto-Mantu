@@ -9,7 +9,7 @@ import type { DictationTarget } from '../desktop-contract'
 import { createDictationRuntime, type DictationRuntimeDeps } from './dictation-runtime'
 import type { DictationCaptureHost, DictationCaptureSink } from './dictation-capture-port'
 import type { DictationInsertRequest } from '../desktop-contract'
-import type { DictationHostPorts } from './dictation-ports'
+import type { DictationHostPorts, DictationTargetObservation } from './dictation-ports'
 
 vi.mock('../../logger', () => ({ auditLog: vi.fn() }))
 // The helper gateway is replaced: no test here ever spawns the real metis-mac-helper.
@@ -90,6 +90,7 @@ interface FakeCapture extends DictationCaptureHost {
   state: { busy: boolean; canShow: boolean }
   arms: number
   disarms: number
+  keeps: number
 }
 
 function fakeCapture(): FakeCapture {
@@ -103,11 +104,15 @@ function fakeCapture(): FakeCapture {
     state,
     arms: 0,
     disarms: 0,
+    keeps: 0,
     arm() {
       cap.arms += 1
     },
     disarm() {
       cap.disarms += 1
+    },
+    keepArm() {
+      cap.keeps += 1
     },
     attach(sink: DictationCaptureSink) {
       cap.sink = sink
@@ -524,6 +529,57 @@ describe('standalone dictation: hold and toggle', () => {
 describe('standalone dictation: early arm of the microphone on key-down', () => {
   const pending = (h: ReturnType<typeof setupStandalone>, phase: 'start' | 'cancel'): void =>
     wiringCalls[0]?.onPending?.(phase)
+
+  it('renews the key-down arm while the target is still being bound, then stops once the turn opens', async () => {
+    const h = setupStandalone()
+    let resolveTarget: (value: { kind: 'target'; target: DictationTarget }) => void = () => undefined
+    h.ports.target.captureTarget = vi.fn(
+      () =>
+        new Promise<DictationTargetObservation>((resolve) => {
+          resolveTarget = resolve
+        })
+    )
+    h.runtime.start()
+    pending(h, 'start')
+    h.fire(armed)
+    await flush()
+    expect(h.runtime.snapshot().state).toBe('starting')
+    await vi.advanceTimersByTimeAsync(1_500)
+    expect(h.capture.keeps).toBeGreaterThan(0)
+    expect(h.capture.disarms).toBe(0)
+    expect(h.capture.begins).toEqual([])
+    resolveTarget({ kind: 'target', target: target() })
+    await flush()
+    expect(h.capture.begins).toEqual([{ turnId: 'turn-a', maxMs: 15_000 }])
+    const keeps = h.capture.keeps
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(h.capture.keeps).toBe(keeps)
+    expect(h.capture.disarms).toBe(0)
+  })
+
+  it('a cancel while the target is still being bound closes the key-down microphone', async () => {
+    const h = setupStandalone()
+    let resolveTarget: (value: { kind: 'unavailable'; reason: 'unsupported' }) => void = () => undefined
+    h.ports.target.captureTarget = vi.fn(
+      () =>
+        new Promise<DictationTargetObservation>((resolve) => {
+          resolveTarget = resolve
+        })
+    )
+    h.runtime.start()
+    pending(h, 'start')
+    h.fire(armed)
+    await flush()
+    expect(h.runtime.snapshot().state).toBe('starting')
+    h.capture.sink.abandon('escape')
+    expect(h.capture.disarms).toBe(1)
+    const keeps = h.capture.keeps
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(h.capture.keeps).toBe(keeps)
+    resolveTarget({ kind: 'unavailable', reason: 'unsupported' })
+    await flush()
+    expect(h.capture.begins).toEqual([])
+  })
 
   it('a key-down that may become a hold arms the capture host, and a short press disarms it', () => {
     const h = setupStandalone()
