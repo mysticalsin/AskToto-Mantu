@@ -269,7 +269,7 @@ export function IdentityCard({
           flip()
         }}
       >
-        Turn over
+        {flipped ? 'Show the front' : 'Show the licence'}
       </button>
     </div>
   )
