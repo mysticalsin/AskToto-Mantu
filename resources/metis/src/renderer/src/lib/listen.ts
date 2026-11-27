@@ -23,6 +23,7 @@ import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
 import { isWindows } from './keys'
 import { compileEntityCasingCandidates, applyEntityCasingCompiled } from './entity-casing'
 import { transcriptToText } from './transcript'
+import { withoutProvisionalCaptions, withoutSettledDraft } from './listen-captions'
 import { evictOldest } from './bounded-map'
 import { journalCommittedLine, labelCommittedLine, retractCommittedLine } from './meeting-journal-seam'
 import { shouldUseBundledAsr } from './asr-offline'
@@ -553,6 +554,21 @@ export function useListen(
     linesRef.current = next
     setLines(next)
   }, [])
+  // A finished window that produced no line retires that speaker's draft. The draft is not saved, so
+  // leaving it on screen would show words the meeting record does not contain.
+  const retireUncommittedDraft = useCallback((speaker: Speaker, partial: boolean, committed: boolean): void => {
+    const next = withoutSettledDraft(linesRef.current, speaker, partial, committed)
+    if (next === linesRef.current) return
+    linesRef.current = next
+    setLines(next)
+  }, [])
+  const dropDraftsAtMeetingEnd = useCallback((): void => {
+    provisionalRef.current = null
+    const next = withoutProvisionalCaptions(linesRef.current)
+    if (next === linesRef.current) return
+    linesRef.current = next
+    setLines(next)
+  }, [])
   // Speaker Intelligence (1C.2) — attaches a name resolved AFTER the line committed to its line (by the `t`
   // commitLine returned), here and in main's ledger. Upgrades placeholders; never overwrites a confirmed name.
   const attachSpeakerName = useCallback((t: number, name: string): void => {
@@ -816,7 +832,12 @@ export function useListen(
           const speakerName = typeof res === 'string' ? undefined : res.name
           parakeetFailures.current = 0
           setState((s) => withParakeetStallNote(s, 0))
-          if (text !== '') commitLine(text, job.speaker, speakerName, !!job.partial)
+          if (text !== '') {
+            const committed = commitLine(text, job.speaker, speakerName, !!job.partial) !== null
+            retireUncommittedDraft(job.speaker, !!job.partial, committed)
+          } else {
+            retireUncommittedDraft(job.speaker, !!job.partial, false)
+          }
         })
         .finally(() => {
           if (sessionEpochRef.current !== jobEpoch) return // a replacement session owns busy/placeholder/queue
@@ -852,9 +873,11 @@ export function useListen(
                 fallBackToWhisper()
               }
             }
+            retireUncommittedDraft(job.speaker, !!job.partial, false)
           } else {
             parakeetEmptyRunRef.current = 0
-            commitLine(text, job.speaker, speakerName, !!job.partial)
+            const committed = commitLine(text, job.speaker, speakerName, !!job.partial) !== null
+            retireUncommittedDraft(job.speaker, !!job.partial, committed)
           }
         })
         .catch((err) => {
@@ -918,7 +941,7 @@ export function useListen(
     )
     // fallBackToWhisper (Apple path) and parakeetStalled are forward-declared below and omitted from deps:
     // pump → fallBackToWhisper → ensureWorker → pump is a cycle (TDZ at render). All are stable (created once).
-  }, [commitLine, probeLanguageWindow, beginProvisional, clearProvisional])
+  }, [commitLine, probeLanguageWindow, beginProvisional, clearProvisional, retireUncommittedDraft])
 
   const ensureWorker = useCallback((): Worker => {
     if (workerRef.current) return workerRef.current
@@ -989,7 +1012,9 @@ export function useListen(
         const speakerStartedAt = pendingWhisperStartedAtRef.current
         pendingWhisperEmbedRef.current = null
         pendingWhisperStartedAtRef.current = undefined
-        const committedAt = commitLine(m.text || '', (m.speaker as Speaker) || 'you', undefined, !!m.partial)
+        const whisperSpeaker = (m.speaker as Speaker) || 'you'
+        const committedAt = commitLine(m.text || '', whisperSpeaker, undefined, !!m.partial)
+        retireUncommittedDraft(whisperSpeaker, !!m.partial, committedAt !== null)
         // Speaker Intelligence (1C.2) — fire-and-forget AFTER the line already committed: never blocks
         // the live decode, and a slow/failed round trip just leaves the line unlabeled (the pre-P2
         // outcome). Only for 'them' windows that actually produced a line — nothing to attach a name to
@@ -1039,7 +1064,7 @@ export function useListen(
         stopDrainRef.current = null
       }
       queue.current = []
-      provisionalRef.current = null // no decode is ever coming back to replace it now
+      dropDraftsAtMeetingEnd() // no decode is ever coming back to replace a draft now
       pendingWhisperEmbedRef.current = null
       pendingWhisperStartedAtRef.current = undefined
       themRunRef.current = '' // crash wipes the in-progress 'them' question turn (parity with stop()/start())
@@ -1057,7 +1082,7 @@ export function useListen(
     }
     workerRef.current = w
     return w
-  }, [pump])
+  }, [pump, retireUncommittedDraft, dropDraftsAtMeetingEnd])
 
   // Repeated local-engine failures switch the rest of this session to Whisper.
   const fallBackToWhisper = useCallback((): void => {
@@ -2603,7 +2628,7 @@ export function useListen(
           clearNoSpeechWarning()
           disarmNetworkRetry()
           queue.current = [] // drop anything still undispatched once the bounded drain ends
-          clearProvisional()
+          dropDraftsAtMeetingEnd()
           pendingWhisperEmbedRef.current = null
           pendingWhisperStartedAtRef.current = undefined
           themRunRef.current = ''
@@ -2743,7 +2768,7 @@ export function useListen(
       }
       if (operation.pendingAcks.size === 0) beginDrain()
     },
-    [closeChannel, disarmNetworkRetry]
+    [closeChannel, disarmNetworkRetry, dropDraftsAtMeetingEnd]
   )
 
   useEffect(
