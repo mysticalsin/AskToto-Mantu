@@ -77,9 +77,18 @@ let nextRequest = 1
 let admittedPcmBytes = 0
 let admittedRequests = 0
 let operationRevision = 0
+let cachedModelDir: { revision: number; dir: string } | null = null
 
-function modelDir(): Promise<string> {
-  return resolveParakeetDir()
+/** The model directory for this helper generation. A ready directory is reused so a live window does not reopen the model files. */
+async function modelDir(revision: number): Promise<string> {
+  if (cachedModelDir?.revision === revision) return cachedModelDir.dir
+  const dir = await resolveParakeetDir()
+  assertCurrentOperation(revision)
+  if (await parakeetFilesReady(dir)) {
+    assertCurrentOperation(revision)
+    cachedModelDir = { revision, dir }
+  }
+  return dir
 }
 
 function modelFiles(dir: string): ModelFiles {
@@ -246,7 +255,7 @@ async function requestHost(
     request.type === 'probe'
       ? undefined
       : async (): Promise<void> => {
-          const dir = await modelDir()
+          const dir = await modelDir(revision)
           assertCurrentOperation(revision)
           requestForHost = { ...request, files: modelFiles(dir) }
         }
@@ -325,7 +334,7 @@ export async function ensureParakeetModel(onProgress?: (pct: number) => void): P
   return admitted(0, async (revision) => {
     await assertPackagedParakeetRuntime()
     assertCurrentOperation(revision)
-    const initialDir = await modelDir()
+    const initialDir = await modelDir(revision)
     assertCurrentOperation(revision)
     const initiallyReady = await parakeetFilesReady(initialDir)
     assertCurrentOperation(revision)
@@ -333,7 +342,7 @@ export async function ensureParakeetModel(onProgress?: (pct: number) => void): P
       await ensureParakeetAssets(onProgress)
       assertCurrentOperation(revision)
     }
-    const dir = await modelDir()
+    const dir = await modelDir(revision)
     assertCurrentOperation(revision)
     const ready = await parakeetFilesReady(dir)
     assertCurrentOperation(revision)
@@ -375,7 +384,7 @@ export async function parakeetTranscribe(
     const pcm = new Float32Array(samples).buffer
     await assertPackagedParakeetRuntime()
     assertCurrentOperation(revision)
-    const dir = await modelDir()
+    const dir = await modelDir(revision)
     assertCurrentOperation(revision)
     const files = modelFiles(dir)
     // A live caption must not wait on the brain-name scan. Import and probes still wait.
@@ -406,6 +415,7 @@ export function parakeetTranscribeDictation(samples: Float32Array): Promise<stri
 /** Kill the exact helper generation and resolve only after Electron reports its exit. */
 export async function parakeetRelease(): Promise<void> {
   operationRevision += 1
+  cachedModelDir = null
   if (blockedRelease) throw blockedRelease.error
   if (releaseGate) return releaseGate
   if (!current) return
@@ -417,6 +427,7 @@ export async function parakeetRelease(): Promise<void> {
  *  never waits; safe when idle. */
 export function killParakeetHostForQuit(): void {
   operationRevision += 1
+  cachedModelDir = null
   try {
     current?.child.kill()
   } catch (error) {
