@@ -73,6 +73,15 @@ export function AgendaView({ heading = true }: { heading?: boolean } = {}): JSX.
       setLoading(false)
       return
     }
+    const readAuth = window.toto.authStatus
+    if (typeof readAuth === 'function') {
+      const auth = await readAuth().catch(() => null)
+      if (auth && auth.configured === false && auth.signedIn !== true) {
+        setNotConfigured(true)
+        setLoading(false)
+        return
+      }
+    }
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
     try {
       setRes(await window.toto.calendarToday(tz))
