@@ -325,7 +325,7 @@ export function toVerdict(result: { state: string; reason?: string }): TestVerdi
 const COUNTS_AS_TRY = new Set(['open-settings', 'test', 'repair'])
 
 /** How many microphones and speakers this computer lists. Null until the list is read. */
-function useAudioDeviceCounts(): { input: number; output: number } | null {
+export function useAudioDeviceCounts(): { input: number; output: number } | null {
   const [counts, setCounts] = useState<{ input: number; output: number } | null>(null)
   useEffect(() => {
     const devices = navigator.mediaDevices

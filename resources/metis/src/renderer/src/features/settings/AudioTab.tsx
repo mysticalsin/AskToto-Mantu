@@ -6,6 +6,7 @@ import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterp
 import { effectiveCloudSttProvider, type CloudSttProviderId } from '@shared/cloud-stt-provider'
 import { MODEL_POLICY_CAPABILITY_LABELS } from '@shared/model-policy'
 import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
+import { useAudioDeviceCounts } from '../../components/CaptureRightRow'
 import { FieldHint, TextButton } from '../../components/ui'
 import { LazyInput } from '../../ui/LazyText'
 import { ctl } from '../../ui/ctl'
@@ -169,7 +170,7 @@ function getAudioChoices(): {
       perm: them,
       icon: Volume2
     },
-    { id: 'mic', label: 'You', desc: 'Your mic only', perm: 'Needs Mic', icon: Mic }
+    { id: 'mic', label: 'You', desc: 'Your mic only', perm: 'Needs a microphone', icon: Mic }
   ]
 }
 
@@ -184,6 +185,13 @@ function AudioChoices({
   patch: (p: Partial<PublicSettings>) => void
 }): JSX.Element {
   const locked = settings.managedKeys.includes('audioSource')
+  const devices = useAudioDeviceCounts()
+  const missing = (id: PublicSettings['audioSource']): boolean => {
+    if (!devices) return false
+    if (id === 'mic') return devices.input === 0
+    if (id === 'system') return devices.output === 0
+    return devices.input === 0 || devices.output === 0
+  }
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       {locked ? (
@@ -197,20 +205,22 @@ function AudioChoices({
       <div className="grid min-w-0 grid-cols-3 gap-2">
       {getAudioChoices().map((c) => {
         const active = c.id === settings.audioSource
+        const unavailable = missing(c.id)
         return (
           <button
             key={c.id}
             type="button"
             aria-pressed={active}
-            disabled={settings.managedKeys.includes('audioSource')}
+            disabled={locked || unavailable}
             aria-describedby={locked ? 'audio-source-lock-reason' : undefined}
+            title={unavailable ? c.perm : undefined}
             onClick={() => patch({ audioSource: c.id })}
             className={[
               'no-drag cl-focus flex min-w-0 w-full flex-col items-center gap-1 rounded-[var(--cl-radius)] border px-2 py-3 text-center transition-colors',
               active
                 ? 'border-[var(--cl-primary)] bg-[var(--cl-primary-soft)]'
                 : 'border-[var(--cl-border)] bg-white/[0.02] hover:bg-white/[0.05]',
-              locked ? 'opacity-60 cursor-not-allowed' : ''
+              locked || unavailable ? 'opacity-60 cursor-not-allowed' : ''
             ].join(' ')}
           >
             <c.icon
