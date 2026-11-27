@@ -353,7 +353,7 @@ describe('MQA-216 — a missing endpoint URL is never reported as an org policy 
       expect(body).toMatch(/requiresUserBaseUrl\(/)
       expect(body).toMatch(/providerBaseUrl\(/)
       expect(body).toMatch(/No endpoint URL set for/)
-      expect(body).toMatch(/Settings → Advanced/)
+      expect(body).toMatch(/Settings → AI/)
     })
   }
 })

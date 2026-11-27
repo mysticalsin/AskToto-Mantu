@@ -181,7 +181,7 @@ export function useAskController(deps: AskControllerDeps) {
         blockedByOrg
           ? 'Your organization restricts which providers you can use. Switch to an approved provider here.'
           : needsEndpoint
-            ? `No endpoint URL set for ${PROVIDERS[settings!.provider].label}. Open Settings → Advanced and add it.`
+            ? `No endpoint URL set for ${PROVIDERS[settings!.provider].label}. Open Settings → AI and add it.`
             : 'Sign in to use your company AI, or connect your AI CLI in Settings.'
       )
       return false

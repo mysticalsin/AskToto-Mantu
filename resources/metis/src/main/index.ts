@@ -7949,7 +7949,7 @@ function registerIpc(): void {
                       // reached without a URL. Say so HERE, where the message is actionable and the flow can
                       // still fail over, rather than letting streamOpenAI's own guard surface it mid-stream.
                       !viaOperator && def.kind !== 'cli' && requiresUserBaseUrl(provider) && !baseURL
-                      ? `No endpoint URL set for ${def.label}. Open Settings → Advanced and add it.`
+                      ? `No endpoint URL set for ${def.label}. Open Settings → AI and add it.`
                       : req.mode === 'vision' && !providerVisionOk(provider)
                         ? def.kind === 'cli' && screenTextEmpty
                           ? NO_SCREEN_TEXT_MESSAGE
