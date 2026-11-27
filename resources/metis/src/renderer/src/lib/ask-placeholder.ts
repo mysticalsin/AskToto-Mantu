@@ -18,7 +18,7 @@ export function captureControlHint(input: {
 }): string {
   const keys = input.accelLabel ? ` (${input.accelLabel})` : ''
   if (input.privateView) return `Private View is on, so the screen stays hidden${keys}`
-  if (input.readiness === 'dust') return `Sign in to Dust before capturing the screen${keys}`
+  // The screen is read on this computer. Dust is not required to see it.
   if (input.readiness === 'connect') return `Connect an AI in Settings before capturing the screen${keys}`
   return input.accelLabel ? `Capture screen (${input.accelLabel})` : 'Capture screen'
 }
@@ -26,7 +26,6 @@ export function captureControlHint(input: {
 /** A short dock status for the same cases. Absent when capture can run. */
 export function captureWaitingStatus(readiness: AskReadiness = 'ready', privateView = false): string | undefined {
   if (privateView) return 'Private View is on'
-  if (readiness === 'dust') return 'Sign in to Dust first'
   if (readiness === 'connect') return 'Connect an AI first'
   return undefined
 }
@@ -46,7 +45,9 @@ export function askPlaceholder(input: {
   const readiness = input.readiness ?? 'ready'
   if (readiness === 'dust') {
     if (input.hasAnswer) return 'Sign in to Dust to ask a follow-up'
-    return input.listening ? 'Sign in to Dust to ask about this meeting' : 'Sign in to Dust to ask about your screen'
+    if (input.listening) return 'Sign in to Dust to ask about this meeting'
+    // The screen itself is on-device OCR. Signing in is only for an answer, not for seeing the screen.
+    return 'Ask anything about your screen'
   }
   if (readiness === 'connect') return 'Connect your AI in Settings to ask'
   if (input.listening) {

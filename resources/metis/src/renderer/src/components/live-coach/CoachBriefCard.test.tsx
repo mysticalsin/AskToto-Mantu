@@ -179,10 +179,20 @@ describe('CoachBriefCard', () => {
     const empty = mountCard({ kind: 'empty' })
     await press(empty, 'Pre-call brief')
     expect(empty.text()).toContain('Nothing on file for this meeting yet.')
+    expect(empty.text()).not.toMatch(/Spotlight|headline|attendee/i)
     empty.unmount()
     const unavailable = mountCard({ kind: 'unavailable' })
     await press(unavailable, 'Pre-call brief')
     expect(unavailable.text()).toContain('The brief is not available right now.')
+  })
+
+  it('an empty brief says the meeting that is known and does not invent people or news', async () => {
+    const known = mountCard({ kind: 'empty', title: 'Acme weekly sync', startMs: REFRESHED, company: 'Acme Corp' })
+    await press(known, 'Pre-call brief')
+    expect(known.text()).toContain('Acme weekly sync')
+    expect(known.text()).toContain('Acme Corp')
+    expect(known.text()).toContain('Nothing else is on file.')
+    expect(known.text()).not.toMatch(/Dana|Spotlight|headline|attendee/i)
   })
 
   it('says it is unavailable when the page has no bridge', async () => {

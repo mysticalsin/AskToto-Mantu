@@ -206,7 +206,17 @@ export const LIVE_COACH_COPY = {
     undated: 'undated',
     companyIntel: 'Company intel',
     empty: 'Nothing on file for this meeting yet.',
+    emptyRest: 'Nothing else is on file.',
     unavailable: 'The brief is not available right now.'
+  },
+  /** Settings → Coach. External is on by default. Internal is off until the person turns it on. */
+  recapSettings: {
+    title: 'Before a meeting',
+    external: 'External meetings',
+    externalHint:
+      'On by default. Shows five minutes before a meeting with someone outside your company. Outside means an attendee domain is not the allowed email domain in Settings → Meetings. If that domain is empty, every meeting counts as external until you save one.',
+    internal: 'Internal meetings',
+    internalHint: 'Off until you turn it on. A meeting is internal when every attendee domain is that same domain.'
   },
   scorecard: {
     title: 'Call scorecard',

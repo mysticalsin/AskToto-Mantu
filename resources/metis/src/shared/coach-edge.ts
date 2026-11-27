@@ -81,6 +81,19 @@ export function isCoachEdgeQuiet(payload: unknown): payload is typeof COACH_EDGE
   return row.enabled === false && row.quiet === true
 }
 
+/** The pre-meeting recap. Not a live coach: the switch can stay off. The brief is the only content. */
+export interface CoachEdgeRecapPayload {
+  enabled: false
+  recap: true
+  brief: CoachEdgeView['brief']
+}
+
+export function isCoachEdgeRecap(payload: unknown): payload is CoachEdgeRecapPayload {
+  if (typeof payload !== 'object' || payload === null) return false
+  const row = payload as { enabled?: unknown; recap?: unknown; brief?: { shown?: unknown } }
+  return row.enabled === false && row.recap === true && typeof row.brief === 'object' && row.brief !== null
+}
+
 /** Open card width, the same 344 px card the right edge already uses. */
 export const COACH_OPEN_WIDTH = RIGHT_EDGE_CARD_WIDTH
 export const COACH_MIN_OPEN_HEIGHT = 136
@@ -106,16 +119,16 @@ export function coachRevealTrigger(prev: CoachEdgeView | null, next: CoachEdgeVi
 
 /**
  * What keeps the edge open for the scripted-meeting harness. A visible cue, a pre-call brief, or a live consent
- * question opens it. The first reveal opens only while that call is still live, so ending the meeting closes it.
- * Hover still holds it. The window itself animates through `coach-edge-machine`.
+ * question opens it. A first reveal with no cue does not open an empty column. Hover still holds it.
+ * The window itself animates through `coach-edge-machine`.
  */
-export function coachEdgeWantsOpen(view: CoachEdgeView | null, hoverOpen: boolean, reveal = false): boolean {
+export function coachEdgeWantsOpen(view: CoachEdgeView | null, hoverOpen: boolean, _reveal = false): boolean {
   if (hoverOpen) return true
   if (view?.enabled !== true) return false
   if (view.consentNeeded && view.listening && !view.stopping) return true
   if (view.brief.shown && !view.listening && !view.stopping) return true
   if (coachEdgeCueShown(view)) return true
-  return reveal && view.listening && !view.stopping
+  return false
 }
 
 /**

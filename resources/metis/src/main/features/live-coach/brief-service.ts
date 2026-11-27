@@ -1,4 +1,12 @@
-import { briefIsEmpty, composeBrief, type BriefFact, type BriefInput, type BriefResult, type CoachBrief } from '@shared/live-coach/brief'
+import {
+  briefIsEmpty,
+  composeBrief,
+  type BriefEmpty,
+  type BriefFact,
+  type BriefInput,
+  type BriefResult,
+  type CoachBrief
+} from '@shared/live-coach/brief'
 import type { SealedScope } from '../../infra/storage/sealed-scoped-store'
 import type { BrainBriefPort } from './brief-brain-port'
 import type { Counterpart, CounterpartSource } from './counterpart'
@@ -26,6 +34,11 @@ export interface BriefServiceDeps {
   counterpart: CounterpartSource
   /** The organisation's coaching switch. */
   coachingAllowed(): boolean
+  /**
+   * The five-minute recap, separate from the live coach switch. When this is true the brief can be built while the
+   * live coach stays off. Absent means only `coachingAllowed` opens the brief.
+   */
+  recapAllowed?(): boolean
   /** A call is being recorded: no brief is built or shown then. */
   callLive(): boolean
   store: BriefCachePort
@@ -72,6 +85,16 @@ const earliestStart = (meetings: readonly Counterpart[]): Counterpart | null =>
 const UNAVAILABLE: BriefResult = { kind: 'unavailable' }
 const EMPTY: BriefResult = { kind: 'empty' }
 
+/** What the calendar and the notes already say, and nothing invented. A private meeting stays a bare empty. */
+function knownEmpty(meeting: Counterpart, company: string | null): BriefEmpty {
+  const out: BriefEmpty = { kind: 'empty' }
+  const title = meeting.title.trim()
+  if (title) out.title = title
+  if (Number.isFinite(meeting.startMs)) out.startMs = meeting.startMs
+  if (company) out.company = company
+  return out
+}
+
 /**
  * The pre-call brief for the next meeting on the calendar, built from the brain with no model. Company headlines are
  * added only when company intel returns them. Nothing is read while coaching is off or a call is live. A restricted
@@ -85,7 +108,7 @@ export function createBriefService(deps: BriefServiceDeps): BriefService {
     cacheOnly = false,
     fallback: { read?: () => Promise<CoachBrief | null> } = {}
   ): Promise<BriefResult> {
-    if (!deps.coachingAllowed()) return UNAVAILABLE
+    if (!deps.coachingAllowed() && deps.recapAllowed?.() !== true) return UNAVAILABLE
     const live = deps.callLive()
     if (live && !cacheOnly) return UNAVAILABLE
     try {
@@ -122,7 +145,7 @@ export function createBriefService(deps: BriefServiceDeps): BriefService {
           ? read.input
           : { meetingKey: next.meetingKey, company: null, lastMeeting: null, commitments: [], people: [], objections: [] }
       const brief = composeBrief({ ...base, news }, nowMs)
-      if (briefIsEmpty(brief)) return EMPTY
+      if (briefIsEmpty(brief)) return knownEmpty(next, brief.company)
       await deps.store.put(brief, guard, ...via).catch(() => undefined)
       return live ? UNAVAILABLE : { kind: 'ready', brief }
     } catch {

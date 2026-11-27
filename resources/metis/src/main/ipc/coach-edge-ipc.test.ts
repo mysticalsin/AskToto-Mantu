@@ -106,25 +106,9 @@ describe('coach edge window in main', () => {
     )
   })
 
-  it('opens the quiet panel on the right without a live coach and without taking focus', () => {
+  it('does not open a panel while the coach has nothing to say', () => {
     handler(overlayEvent, 'state', COACH_EDGE_QUIET)
-    expect(created).toHaveLength(1)
-    const win = created[0]!
-    expect(win.protection).toBe(true)
-    expect(win.visible).toBe(false)
-    const area = BUILT_IN.workArea
-    expect(win.bounds).toEqual(coachEdgeRect(area, true))
-    expect(win.bounds.width).toBe(344)
-    expect(win.bounds.height).toBe(area.height)
-    expect(win.bounds.y).toBe(area.y)
-    expect(win.bounds.x + win.bounds.width).toBe(area.x + area.width)
-    win.readyToShow()
-    expect(win.visible).toBe(true)
-    expect(win.sent).toContainEqual([COACH_EDGE_STATE, COACH_EDGE_QUIET])
-    expect(win.show).not.toHaveBeenCalled()
-    expect(win.focus).not.toHaveBeenCalled()
-    handler(overlayEvent, 'state', COACH_EDGE_OFF)
-    expect(win.destroyed).toBe(true)
+    expect(created).toHaveLength(0)
   })
 
   it('creates the window only on a live view, with capture protection following the setting, and feeds it', () => {

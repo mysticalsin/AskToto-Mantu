@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { applyCoachEdgeAction, coachEdgeQuiet, coachEdgeView } from '../../lib/live-coach/coach-edge-bridge'
+import { applyCoachEdgeAction, coachEdgeQuiet, coachEdgeRecap, coachEdgeView } from '../../lib/live-coach/coach-edge-bridge'
 import { useCoachBrief } from '../../lib/live-coach/use-coach-brief'
 import type { LiveCoachApi } from '../../lib/live-coach/use-live-coach'
 
@@ -41,15 +41,42 @@ export function CoachEdgeLivePublisher({
 }
 
 /**
- * The overlay's side of the right-edge coach. While the switch is off it publishes the quiet panel once, which is
- * not a live view: the edge window draws the sentence and this overlay stays the top bar. Turning the switch on
- * publishes the live view through the same window.
+ * While the live coach is off, the five-minute recap can still open. It is not a live view.
+ * With no recap, the quiet payload keeps the window from becoming a live coach. It draws no card.
+ */
+function CoachEdgeRecapWatch(): null {
+  const brief = useCoachBrief()
+  const latest = useRef(brief)
+  latest.current = brief
+  useEffect(() => {
+    const api = window.toto?.coachEdge
+    if (!api) return
+    void api.publish(brief.shown ? coachEdgeRecap(brief) : coachEdgeQuiet())
+  }, [brief.shown, brief.loading, brief.result, brief.intel])
+  useEffect(() => {
+    if (!brief.shown) return
+    return window.toto?.coachEdge?.onAct((action) => {
+      const held = latest.current
+      applyCoachEdgeAction(action, {
+        coach: {
+          done() {},
+          notUseful() {},
+          togglePause() {},
+          answerConsent() {}
+        },
+        brief: held,
+        hideIt() {}
+      })
+    })
+  }, [brief.shown])
+  return null
+}
+
+/**
+ * The overlay's side of the right-edge coach. While the switch is off it does not publish a live view.
+ * Turning the switch on publishes the live view through the same window. The recap can show with the switch off.
  */
 export function CoachEdgePublisher(props: PublisherProps): JSX.Element | null {
   const on = props.coach.enabled === true
-  useEffect(() => {
-    if (on) return
-    void window.toto?.coachEdge?.publish(coachEdgeQuiet())
-  }, [on])
-  return on ? <CoachEdgeLivePublisher {...props} /> : null
+  return on ? <CoachEdgeLivePublisher {...props} /> : <CoachEdgeRecapWatch />
 }

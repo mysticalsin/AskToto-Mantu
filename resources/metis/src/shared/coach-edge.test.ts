@@ -124,7 +124,7 @@ describe('first open after Accept', () => {
     expect(coachRevealTrigger(live, live)).toBe(false)
     expect(coachRevealTrigger(view({ consentNeeded: true }), view())).toBe(true)
     expect(coachRevealTrigger(live, null)).toBe(false)
-    expect(coachEdgeWantsOpen(live, false, true)).toBe(true)
+    expect(coachEdgeWantsOpen(live, false, true)).toBe(false)
     expect(coachEdgeWantsOpen(live, false, false)).toBe(false)
 
     const state = initialCoachState()

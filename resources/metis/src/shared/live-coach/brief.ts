@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-/** Main tells the renderer that a brief is ready ten minutes before a meeting. The payload holds only the key. */
+/** Main tells the renderer that a brief is ready five minutes before a meeting. The payload holds only the key. */
 export const BRIEF_DUE_EVENT = 'live-coach:brief-due'
 
 export const BRIEF_MAX_QUESTIONS = 5
@@ -38,7 +38,14 @@ export interface CoachBrief {
   questions: string[]
 }
 
-export type BriefResult = { kind: 'ready'; brief: CoachBrief } | { kind: 'empty' } | { kind: 'unavailable' }
+/** An empty brief may name the meeting, its start, and a company the notes already had. It never adds people or news. */
+export type BriefEmpty = {
+  kind: 'empty'
+  title?: string
+  startMs?: number
+  company?: string
+}
+export type BriefResult = { kind: 'ready'; brief: CoachBrief } | BriefEmpty | { kind: 'unavailable' }
 
 /** What the brain gives the brief before the rules below are applied. Already limited to the owner and non-confidential. */
 export interface BriefInput {
@@ -85,7 +92,14 @@ export const CoachBriefSchema = z
 
 export const BriefResultSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('ready'), brief: CoachBriefSchema }).strict(),
-  z.object({ kind: z.literal('empty') }).strict(),
+  z
+    .object({
+      kind: z.literal('empty'),
+      title: z.string().max(200).optional(),
+      startMs: z.number().finite().optional(),
+      company: z.string().max(200).optional()
+    })
+    .strict(),
   z.object({ kind: z.literal('unavailable') }).strict()
 ])
 

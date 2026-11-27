@@ -511,12 +511,13 @@ export function App(): JSX.Element {
     installOnboardingAudioLockHooks()
     if (settings?.onboardingDone) lockOnboardingAudio()
   }, [settings?.onboardingDone])
-  // FITO-185-I: remove no-JS exclusive poster bed after onboarding finishes so it cannot show
-  // through the transparent overlay.
+  // Once the tour is done, the static Act 1 shell must not stay painted in the top bar.
   useEffect(() => {
-    if (!settings?.onboardingDone) return
+    if (isOnboardingBoot(settings)) return
+    document.documentElement.classList.remove('exclusive-onboarding-boot')
     document.getElementById('boot-bed')?.remove()
-  }, [settings?.onboardingDone])
+    document.getElementById('act1-boot-chrome')?.remove()
+  }, [settings])
   const nudgeExpired = useAddKeyNudgeExpired(settings?.onboardingDone, onboardingDoneAt, patch)
 
   const mode: ConversationMode = settings?.mode ?? 'general'

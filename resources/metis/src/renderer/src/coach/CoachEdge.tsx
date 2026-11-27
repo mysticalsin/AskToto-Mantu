@@ -6,7 +6,9 @@ import {
   coachEdgeContentHeight,
   isCoachEdgeLive,
   isCoachEdgeQuiet,
+  isCoachEdgeRecap,
   type CoachEdgeAction,
+  type CoachEdgeRecapPayload,
   type CoachEdgeView
 } from '@shared/coach-edge'
 import {
@@ -21,7 +23,8 @@ import {
   type CoachEdgeMachineState,
   type CoachEdgePhase
 } from '@shared/coach-edge-machine'
-import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
+import { visibleCue } from '@shared/live-coach/next-question'
+import { CoachBriefView } from '../components/live-coach/CoachBriefCard'
 import { LiveCoachMount } from '../components/live-coach/LiveCoachMount'
 import type { CoachBriefApi } from '../lib/live-coach/use-coach-brief'
 import type { LiveCoachApi } from '../lib/live-coach/use-live-coach'
@@ -50,8 +53,9 @@ export function CoachEdge(): JSX.Element | null {
   const lastRaw = useRef<number | null>(null)
   const lastSent = useRef<number | null>(null)
   const frame = useRef(0)
-  const quietRef = useRef(false)
+  const holdWindowRef = useRef(false)
   const [quiet, setQuiet] = useState(false)
+  const [recap, setRecap] = useState<CoachEdgeRecapPayload | null>(null)
 
   const clearTimer = (key: TimerKey): void => {
     const id = timers.current[key]
@@ -71,8 +75,8 @@ export function CoachEdge(): JSX.Element | null {
         void window.toto.coachEdge.open(lastSent.current ?? undefined)
         return
       case 'shut-window':
-        // The quiet sentence keeps this window on the right edge. A live close does not move it beside the bar.
-        if (quietRef.current) return
+        // A recap or a quiet payload keeps this window. A live close does not move it beside the bar.
+        if (holdWindowRef.current) return
         lastSent.current = null
         lastRaw.current = null
         void window.toto.coachEdge.shut()
@@ -150,16 +154,27 @@ export function CoachEdge(): JSX.Element | null {
     let live = true
     const stop = window.toto.coachEdge.onView((payload) => {
       if (!live) return
-      if (isCoachEdgeQuiet(payload)) {
-        quietRef.current = true
-        setQuiet(true)
+      if (isCoachEdgeRecap(payload)) {
+        holdWindowRef.current = true
+        setQuiet(false)
+        setRecap(payload)
         if (machineRef.current.view || machineRef.current.phase !== 'shut') {
           dispatchRef.current({ type: 'view', view: null })
         }
         return
       }
-      quietRef.current = false
+      if (isCoachEdgeQuiet(payload)) {
+        holdWindowRef.current = true
+        setQuiet(true)
+        setRecap(null)
+        if (machineRef.current.view || machineRef.current.phase !== 'shut') {
+          dispatchRef.current({ type: 'view', view: null })
+        }
+        return
+      }
+      holdWindowRef.current = false
       setQuiet(false)
+      setRecap(null)
       dispatchRef.current({ type: 'view', view: isCoachEdgeLive(payload) ? payload : null })
     })
     return () => {
@@ -247,7 +262,20 @@ export function CoachEdge(): JSX.Element | null {
       },
     [view]
   )
-  if (quiet) return <CoachEdgeQuiet />
+  if (recap) {
+    return (
+      <CoachRecapCard
+        payload={recap}
+        onEnter={() => {
+          void window.toto.coachEdge.hit(true)
+        }}
+        onLeave={() => {
+          void window.toto.coachEdge.hit(false)
+        }}
+      />
+    )
+  }
+  if (quiet) return null
   if (!view || !coach || !brief) return null
   return (
     <CoachEdgeSurface
@@ -276,20 +304,37 @@ export function CoachEdge(): JSX.Element | null {
   )
 }
 
-/** One sentence, in the tall right-edge panel. No buttons, so it cannot take the keyboard. */
-export function CoachEdgeQuiet(): JSX.Element {
+/** The switch is off and no recap is due. No card, so nothing sits beside the top bar. */
+export function CoachEdgeQuiet(): null {
+  return null
+}
+
+/** The pre-meeting recap, stuck to the top right. It does not take focus. */
+export function CoachRecapCard({
+  payload,
+  onEnter,
+  onLeave
+}: {
+  payload: CoachEdgeRecapPayload
+  onEnter(): void
+  onLeave(): void
+}): JSX.Element {
+  const brief: CoachBriefApi = {
+    ...payload.brief,
+    open: () => act('brief-open'),
+    close: () => act('brief-close'),
+    refresh: () => act('brief-refresh')
+  }
   return (
-    <div
-      className="coach-edge"
-      data-coach-edge="right"
-      data-coach-quiet="true"
-      data-coach-phase="opening"
-      data-coach-open="true"
-    >
-      <div className="coach-edge__panel coach-edge__panel--opening live-coach-surface">
-        <p data-coach-waiting className="coach-edge__waiting">
-          {LIVE_COACH_COPY.edgeWaiting}
-        </p>
+    <div className="coach-edge" data-coach-edge="right" data-coach-slot="recap" data-coach-open="true" data-coach-phase="opening">
+      <div
+        className="coach-edge__slot coach-edge__slot--top coach-edge__slot--opening"
+        onMouseEnter={onEnter}
+        onMouseLeave={onLeave}
+      >
+        <div className="live-coach-surface">
+          <CoachBriefView brief={brief} />
+        </div>
       </div>
     </div>
   )
@@ -324,7 +369,24 @@ export function CoachEdgeSurface({
   onAnimationEnd?(name: string): void
 }): JSX.Element {
   const open = phase !== 'shut'
-  const waiting = !view.consentNeeded && !view.brief.shown && (!view.listening || view.state.status === 'off')
+  const showRecap = open && !view.listening && !view.stopping
+  const showCoach = open && view.listening && !view.stopping && (view.consentNeeded || visibleCue(view.state) !== null)
+  const slot = (where: 'top' | 'lower', body: JSX.Element): JSX.Element => (
+    <div
+      className={`coach-edge__slot coach-edge__slot--${where} coach-edge__slot--${phase}`}
+      data-coach-slot={where === 'top' ? 'recap' : 'coach'}
+      onMouseEnter={onEnter}
+      onMouseLeave={onLeave}
+      onAnimationEnd={(event) => {
+        if (event.target !== event.currentTarget) return
+        onAnimationEnd?.(event.animationName)
+      }}
+    >
+      <div className="live-coach-surface" ref={surfaceRef}>
+        {body}
+      </div>
+    </div>
+  )
   return (
     <div
       ref={rootRef}
@@ -332,8 +394,6 @@ export function CoachEdgeSurface({
       data-coach-edge="right"
       data-coach-phase={phase}
       data-coach-open={open ? 'true' : 'false'}
-      onMouseEnter={onEnter}
-      onMouseLeave={onLeave}
       onFocus={onFocus}
       onBlur={(event) => {
         const next = event.relatedTarget
@@ -341,32 +401,33 @@ export function CoachEdgeSurface({
         onBlur?.()
       }}
     >
-      {open ? (
-        <div
-          className={`coach-edge__panel coach-edge__panel--${phase}`}
-          onAnimationEnd={(event) => {
-            if (event.target !== event.currentTarget) return
-            onAnimationEnd?.(event.animationName)
-          }}
-        >
-          <div className="coach-edge__surface live-coach-surface" ref={surfaceRef}>
-            {waiting && (
-              <p data-coach-waiting className="coach-edge__waiting">
-                {LIVE_COACH_COPY.edgeWaiting}
-              </p>
-            )}
-            <LiveCoachMount
-              coach={coach}
-              brief={brief}
-              listening={view.listening}
-              stopping={view.stopping}
-              minimized={false}
-              contentProtection={view.contentProtection}
-              onOpenPrivacySettings={() => act('hide-it')}
-            />
-          </div>
-        </div>
-      ) : (
+      {showRecap &&
+        slot(
+          'top',
+          <LiveCoachMount
+            coach={coach}
+            brief={brief}
+            listening={view.listening}
+            stopping={view.stopping}
+            minimized={false}
+            contentProtection={view.contentProtection}
+            onOpenPrivacySettings={() => act('hide-it')}
+          />
+        )}
+      {showCoach &&
+        slot(
+          'lower',
+          <LiveCoachMount
+            coach={coach}
+            brief={brief}
+            listening={view.listening}
+            stopping={view.stopping}
+            minimized={false}
+            contentProtection={view.contentProtection}
+            onOpenPrivacySettings={() => act('hide-it')}
+          />
+        )}
+      {!open && (
         <button
           type="button"
           className="coach-edge__tab"

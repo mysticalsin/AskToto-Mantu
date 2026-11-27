@@ -114,10 +114,19 @@ describe('brief service', () => {
     await expect(svc.get()).resolves.toEqual({ kind: 'unavailable' })
   })
 
-  it('is empty when the brain holds nothing for the meeting', async () => {
+  it('is empty when the brain holds nothing for the meeting, and says only the title, time and company', async () => {
     const empty: BriefInput = { ...INPUT, lastMeeting: null, commitments: [], people: [], objections: [] }
-    await expect(service({ read: { kind: 'ready', input: empty } }).svc.get()).resolves.toEqual({ kind: 'empty' })
-    await expect(service({ read: { kind: 'empty' } }).svc.get()).resolves.toEqual({ kind: 'empty' })
+    await expect(service({ read: { kind: 'ready', input: empty } }).svc.get()).resolves.toEqual({
+      kind: 'empty',
+      title: NEXT.title,
+      startMs: NEXT.startMs,
+      company: 'Acme Corp'
+    })
+    await expect(service({ read: { kind: 'empty' } }).svc.get()).resolves.toEqual({
+      kind: 'empty',
+      title: NEXT.title,
+      startMs: NEXT.startMs
+    })
   })
 
   it('adds cited headlines and leaves competitors and CRM empty', async () => {

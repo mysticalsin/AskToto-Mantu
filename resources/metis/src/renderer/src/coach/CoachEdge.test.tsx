@@ -47,13 +47,9 @@ const draw = (v: CoachEdgeView, open: boolean): string =>
   )
 
 describe('the right-edge coach window', () => {
-  it('draws one quiet sentence in the tall right-edge panel and does not take focus', () => {
+  it('draws no card while the switch is off, so nothing sits beside the top bar', () => {
     const html = renderToStaticMarkup(<CoachEdgeQuiet />)
-    expect(html).toContain('data-coach-edge="right"')
-    expect(html).toContain('data-coach-quiet="true"')
-    expect(html).toContain('coach-edge__panel--opening')
-    expect(html).toContain(LIVE_COACH_COPY.edgeWaiting)
-    expect(html).not.toMatch(/autoFocus|autofocus|<button/i)
+    expect(html).toBe('')
   })
 
   it('is a closed handle until the pointer arrives', () => {
@@ -64,20 +60,20 @@ describe('the right-edge coach window', () => {
     expect(html).not.toContain('data-live-coach-panel')
   })
 
-  it('says it is waiting when no call is live, so the open window is never blank', () => {
+  it('puts the pre-meeting recap in the top right card before a call', () => {
     const html = draw(view({ listening: false }), true)
-    expect(html).toContain('data-coach-waiting')
-    expect(html).toContain(LIVE_COACH_COPY.edgeWaiting)
+    expect(html).toContain('data-coach-slot="recap"')
+    expect(html).toContain('coach-edge__slot--top')
+    expect(html).not.toContain('data-coach-slot="coach"')
+    expect(html).not.toContain(LIVE_COACH_COPY.edgeWaiting)
   })
 
-  it('says it is waiting when the coach has nothing to show yet during a call', () => {
+  it('shows no coach card during a call until a cue or the consent question', () => {
     const off = { ...initialCoachState(), status: 'off' as const }
-    expect(draw(view({ listening: true, state: off }), true)).toContain(LIVE_COACH_COPY.edgeWaiting)
-  })
-
-  it('shows no waiting line over the consent gate or a live panel', () => {
-    expect(draw(view({ consentNeeded: true }), true)).not.toContain('data-coach-waiting')
-    expect(draw(view({ listening: true }), true)).not.toContain('data-coach-waiting')
+    expect(draw(view({ listening: true, state: off }), true)).not.toContain('data-coach-slot="coach"')
+    expect(draw(view({ listening: true }), true)).not.toContain(LIVE_COACH_COPY.edgeWaiting)
+    expect(draw(view({ consentNeeded: true }), true)).toContain('data-coach-slot="coach"')
+    expect(draw(view({ consentNeeded: true }), true)).toContain('coach-edge__slot--lower')
   })
 
   it('asks for consent first, with identical Accept and Refuse, and shows no cue or question before a yes', () => {
@@ -91,11 +87,30 @@ describe('the right-edge coach window', () => {
     expect(html).not.toContain('data-live-coach-panel')
   })
 
-  it('shows the panel inside the edge window once consent is recorded, and it is never blank', () => {
-    const html = draw(view(), true)
-    expect(html).toContain('data-coach-open="true"')
-    expect(html).toContain('data-live-coach-panel')
-    expect(html).toContain(LIVE_COACH_COPY.edgeWaiting)
+  it('shows the lower coach card only once a cue is visible', () => {
+    const state = initialCoachState()
+    const cued = {
+      ...state,
+      arbiter: {
+        ...state.arbiter,
+        visible: {
+          id: 'c1',
+          type: 'pace' as const,
+          key: 'c1',
+          chip: 'Hand over',
+          say: 'What does that look like on your side?',
+          why: 'You have talked for a while.',
+          createdAtMs: 1,
+          evidenceT: null,
+          priority: 40
+        }
+      }
+    }
+    const html = draw(view({ state: cued }), true)
+    expect(html).toContain('data-coach-slot="coach"')
+    expect(html).toContain('coach-edge__slot--lower')
+    expect(html).toContain('What does that look like on your side?')
+    expect(html).not.toContain(LIVE_COACH_COPY.edgeWaiting)
     expect(html).not.toContain(LIVE_COACH_COPY.idle)
   })
 
@@ -110,10 +125,10 @@ describe('the right-edge coach window', () => {
     expect(src).toContain('coachEdgeMachineStep')
     expect(src).toContain('isCoachEdgeQuiet')
     expect(src).toContain('CoachEdgeQuiet')
-    expect(src).toContain('quietRef')
+    expect(src).toContain('holdWindowRef')
     expect(src).not.toContain('CoachQuietSlide')
     expect(src).not.toContain('placement=')
-    expect(src.match(/onMouseEnter/g)).toHaveLength(1)
+    expect(src.match(/onMouseEnter/g)?.length).toBeGreaterThan(0)
     expect(src).not.toMatch(/transcript[^\n]{0,80}onMouseEnter/)
   })
 })
@@ -140,18 +155,16 @@ describe('coach edge choreography', () => {
       />
     )
 
-  it('wraps waiting, the pre-call brief and the live panel in one opaque surface', () => {
-    const waiting = markup(view({ listening: false }), 'open')
-    expect(waiting).toContain('coach-edge__surface')
-    expect(waiting).toContain('live-coach-surface')
-    expect(waiting).toContain('data-coach-waiting')
+  it('puts the recap at the top and a cue lower, not in one full-height column', () => {
     const brief = markup(view({ listening: false, brief: { shown: true, loading: false, result: null } }), 'open')
-    expect(brief).toContain('coach-edge__surface')
+    expect(brief).toContain('data-coach-slot="recap"')
+    expect(brief).toContain('coach-edge__slot--top')
+    expect(brief).toContain('live-coach-surface')
     expect(brief).not.toContain('data-coach-waiting')
     expect(brief).toContain(LIVE_COACH_COPY.brief.title)
-    const live = markup(view({ listening: true }), 'open')
-    expect(live).toContain('data-live-coach-panel')
-    expect(live).not.toContain('data-coach-waiting')
+    const idle = markup(view({ listening: true }), 'open')
+    expect(idle).not.toContain('data-coach-slot="coach"')
+    expect(idle).not.toContain('data-coach-waiting')
   })
 
   it('names the phase, rests as a textless pill, and never takes focus', () => {

@@ -1,0 +1,41 @@
+import { describe, expect, it, vi } from 'vitest'
+import type { PublicSettings } from '@shared/ipc'
+import { DEFAULT_SETTINGS } from '@shared/ipc'
+import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
+import { elementsOf, textOf, type El } from '../../test-helpers/hook-runtime'
+import { ToggleRow } from '../../ui/Toggle'
+import { PreMeetingRecapSection } from './PreMeetingRecapSection'
+
+function setup(over: Partial<PublicSettings> = {}) {
+  const patch = vi.fn()
+  const settings = {
+    ...DEFAULT_SETTINGS,
+    managedKeys: [],
+    ...over
+  } as PublicSettings
+  const tree = PreMeetingRecapSection({ settings, patch }) as unknown as El
+  const toggles = elementsOf(tree).filter((e) => e.type === ToggleRow)
+  return { patch, toggles, text: elementsOf(tree).map((e) => textOf(e)).join(' ') }
+}
+
+describe('PreMeetingRecapSection', () => {
+  it('MEETINGS-AC-21: external is on and internal is off, and the hint says an empty domain counts as external', () => {
+    const { toggles, text } = setup()
+    expect(toggles.map((t) => t.props.label)).toEqual(['External meetings', 'Internal meetings'])
+    expect(toggles[0]!.props.on).toBe(true)
+    expect(toggles[1]!.props.on).toBe(false)
+    expect(text).toContain(LIVE_COACH_COPY.recapSettings.externalHint)
+    expect(LIVE_COACH_COPY.recapSettings.externalHint).toMatch(/empty/i)
+    expect(LIVE_COACH_COPY.recapSettings.externalHint).toMatch(/Settings → Meetings/)
+    expect(text).not.toMatch(/tenant|client id|@/i)
+  })
+
+  it('writes only the switch that changed', () => {
+    const { toggles, patch } = setup()
+    toggles[0]!.props.onChange(false)
+    toggles[1]!.props.onChange(true)
+    expect(patch).toHaveBeenNthCalledWith(1, { preMeetingRecapExternal: false })
+    expect(patch).toHaveBeenNthCalledWith(2, { preMeetingRecapInternal: true })
+    expect(patch.mock.calls.some((c) => 'liveCoach' in (c[0] as object))).toBe(false)
+  })
+})

@@ -13,7 +13,7 @@ describe('ask placeholder', () => {
   it('asks for Dust when that is the provider and it is not signed in', () => {
     expect(askReadinessFromSettings({ provider: 'dust', providerReady: false })).toBe('dust')
     expect(askPlaceholder({ listening: false, hasAnswer: false, readiness: 'dust' })).toBe(
-      'Sign in to Dust to ask about your screen'
+      'Ask anything about your screen'
     )
     expect(askPlaceholder({ listening: true, hasAnswer: false, readiness: 'dust' })).toBe(
       'Sign in to Dust to ask about this meeting'
@@ -30,7 +30,7 @@ describe('ask placeholder', () => {
   it('keeps the capture shortcut and says when a shot cannot be used yet', () => {
     expect(captureControlHint({ accelLabel: 'Ctrl+Shift+S' })).toBe('Capture screen (Ctrl+Shift+S)')
     expect(captureControlHint({ accelLabel: 'Ctrl+Shift+S', readiness: 'dust' })).toBe(
-      'Sign in to Dust before capturing the screen (Ctrl+Shift+S)'
+      'Capture screen (Ctrl+Shift+S)'
     )
     expect(captureControlHint({ accelLabel: '', readiness: 'connect' })).toBe(
       'Connect an AI in Settings before capturing the screen'
@@ -38,7 +38,7 @@ describe('ask placeholder', () => {
     expect(captureControlHint({ accelLabel: 'Ctrl+Shift+S', privateView: true, readiness: 'dust' })).toBe(
       'Private View is on, so the screen stays hidden (Ctrl+Shift+S)'
     )
-    expect(captureWaitingStatus('dust')).toBe('Sign in to Dust first')
+    expect(captureWaitingStatus('dust')).toBeUndefined()
     expect(captureWaitingStatus('ready')).toBeUndefined()
   })
 

@@ -6,6 +6,7 @@ import { useCompanyIntelSources } from '../../lib/live-coach/use-company-intel-s
 import { CoachSourcesSection } from './CoachSourcesSection'
 import { CompanyIntelSection } from './CompanyIntelSection'
 import { LiveCoachSection } from './LiveCoachSection'
+import { PreMeetingRecapSection } from './PreMeetingRecapSection'
 
 /** Settings → Coach: every coach control in one place. The coach is off until the owner turns it on here. */
 export function CoachTab({
@@ -42,6 +43,7 @@ export function CoachTab({
         onAsk={() => setAsking(true)}
         onAnswer={answer}
       />
+      <PreMeetingRecapSection settings={settings} patch={(p) => void patch(p)} />
       {/* Every switch here starts off, and the coach reads from none of them until it is on too. */}
       <CoachSourcesSection sources={sources} settings={settings} patch={patch} />
       {/* Company intel: its own switch per source, every one off, and none read while the coach is off. */}

@@ -157,6 +157,8 @@ describe('BriefResultSchema', () => {
     expect(BriefResultSchema.safeParse({ kind: 'ready', brief: bad }).success).toBe(false)
     expect(BriefResultSchema.safeParse({ kind: 'ready', brief: { ...brief, extra: 1 } }).success).toBe(false)
     expect(BriefResultSchema.safeParse({ kind: 'empty' }).success).toBe(true)
+    expect(BriefResultSchema.safeParse({ kind: 'empty', title: 'Sync', startMs: 1, company: 'Acme' }).success).toBe(true)
+    expect(BriefResultSchema.safeParse({ kind: 'empty', attendees: ['a@b.example'] }).success).toBe(false)
     expect(BriefResultSchema.safeParse({ kind: 'unavailable' }).success).toBe(true)
     expect(BriefResultSchema.safeParse({ kind: 'maybe' }).success).toBe(false)
   })

@@ -4,6 +4,7 @@ import {
   coachActionNotice,
   isCoachEdgeAction,
   type CoachEdgeAction,
+  type CoachEdgeRecapPayload,
   type CoachEdgeView
 } from '@shared/coach-edge'
 import type { LiveCoachApi } from './use-live-coach'
@@ -38,6 +39,15 @@ export const coachEdgeOff = (): typeof COACH_EDGE_OFF => COACH_EDGE_OFF
 
 /** The right-edge sentence while the switch is off. Not a live view. */
 export const coachEdgeQuiet = (): typeof COACH_EDGE_QUIET => COACH_EDGE_QUIET
+
+/** The pre-meeting recap while the live coach stays off. Not a live view. */
+export function coachEdgeRecap(brief: CoachBriefApi): CoachEdgeRecapPayload {
+  return {
+    enabled: false,
+    recap: true,
+    brief: { shown: brief.shown, loading: brief.loading, result: brief.result, intel: brief.intel ?? null }
+  }
+}
 
 export interface CoachEdgeHandlers {
   coach: Pick<LiveCoachApi, 'done' | 'notUseful' | 'togglePause' | 'answerConsent' | 'confirmAction' | 'setHold'>

@@ -18,7 +18,11 @@ export const LIVE_COACH_FEATURE = defineSettingsFeature({
     // Extra https feeds of publishers the person trusts, read for headlines that name the company.
     companyIntelFeeds: z.array(z.string().url().max(300).startsWith('https://')).max(20).default([]),
     // A contact address the SEC asks of every automated reader. Set by the company; empty keeps the SEC source quiet.
-    companyIntelContact: z.string().max(120).default('')
+    companyIntelContact: z.string().max(120).default(''),
+    // Five minutes before a meeting. External is on until turned off. Internal is off until turned on.
+    // External means an attendee domain is not the allowed email domain in Settings → Meetings.
+    preMeetingRecapExternal: z.boolean().default(true),
+    preMeetingRecapInternal: z.boolean().default(false)
   }
 })
 
@@ -28,5 +32,7 @@ export const LIVE_COACH_SETTINGS_DEFAULTS = {
   liveCoachSources: {} as Record<string, boolean>,
   companyIntelSources: {} as Record<string, boolean>,
   companyIntelFeeds: [] as string[],
-  companyIntelContact: ''
+  companyIntelContact: '',
+  preMeetingRecapExternal: true,
+  preMeetingRecapInternal: false
 }

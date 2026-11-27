@@ -16,7 +16,8 @@ import {
   coachEdgeRect,
   isCoachEdgeAction,
   isCoachEdgeLive,
-  isCoachEdgeQuiet
+  isCoachEdgeQuiet,
+  isCoachEdgeRecap
 } from '@shared/coach-edge'
 import { devEnv } from '../dev-env'
 import { getSettings } from '../store'
@@ -166,11 +167,12 @@ export function registerCoachEdgeIpc(deps: {
         requireOwner: true,
         allowedFrames: 'main-window-top'
       })
-      // Quiet opens the panel. Live opens the coach. Anything else closes the window.
+      // Quiet closes the window. A recap or a live cue opens it. Anything else closes it.
       if (sessionBlocked()) return
       if (!getSettings().onboardingDone) return close()
-      // The quiet sentence uses this window. It is not a live coach, so it does not follow the live path below.
-      if (isCoachEdgeQuiet(payload)) {
+      // A quiet coach draws nothing. The window opens for a pre-meeting recap or a live cue.
+      if (isCoachEdgeQuiet(payload)) return close()
+      if (isCoachEdgeRecap(payload)) {
         clearQuietEcho()
         overlay = event.sender
         latest = payload
@@ -179,7 +181,8 @@ export function registerCoachEdgeIpc(deps: {
         win.setContentProtection(coachCpOn())
         place(true)
         const echo = (): void => {
-          if (coachWin !== win || win.isDestroyed() || !isCoachEdgeQuiet(latest)) return
+          if (coachWin !== win || win.isDestroyed()) return
+          if (!isCoachEdgeQuiet(latest) && !isCoachEdgeRecap(latest)) return
           if (!win.webContents.isLoading()) win.webContents.send(COACH_EDGE_STATE, latest)
         }
         echo()

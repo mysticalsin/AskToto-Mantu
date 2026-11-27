@@ -147,31 +147,51 @@ body,
   }
 }
 
+/* Two cards in the transparent right-edge window. The recap sits at the top. The coach sits lower.
+   Neither fills the column. Neither sits beside the top bar. */
+.coach-edge__slot {
+  position: absolute;
+  right: 0;
+  width: 100%;
+  height: auto;
+  max-height: 46%;
+  overflow: auto;
+  box-sizing: border-box;
+  pointer-events: auto;
+}
+.coach-edge__slot--top {
+  top: 12px;
+}
+.coach-edge__slot--lower {
+  bottom: 24px;
+}
+.coach-edge__slot .live-coach-surface {
+  width: 100%;
+  min-height: 0;
+  height: auto;
+  border-right: 0;
+  border-radius: 16px 0 0 16px;
+}
+.coach-edge__slot--opening {
+  animation: coach-edge-in 180ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+.coach-edge__slot--closing {
+  animation: coach-edge-out 140ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .coach-edge__pill {
     transition: none;
   }
-  .coach-edge__panel--opening {
+  .coach-edge__panel--opening,
+  .coach-edge__slot--opening {
     animation: coach-edge-in-reduced 120ms linear both;
   }
-  .coach-edge__panel--closing {
+  .coach-edge__panel--closing,
+  .coach-edge__slot--closing {
     animation: coach-edge-out-reduced 100ms linear both;
   }
   .coach-edge [data-cue-card] {
     animation: none;
   }
-}
-
-/* Quiet sentence fills the same full-height right-edge window. */
-.coach-edge[data-coach-quiet='true'] {
-  align-items: stretch;
-  background: transparent;
-}
-.coach-edge[data-coach-quiet='true'] .coach-edge__panel,
-.coach-edge[data-coach-quiet='true'] .coach-edge__panel.live-coach-surface {
-  width: 100%;
-  height: 100%;
-  min-height: 100%;
-  margin: 0;
-  justify-content: center;
 }
