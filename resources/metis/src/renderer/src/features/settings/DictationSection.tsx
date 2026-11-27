@@ -145,7 +145,7 @@ export function DictationSection({
       </ToggleRow>
       {managed && <Notice icon={<Lock size={12} aria-hidden />}>{DICTATION_COPY.managed}</Notice>}
       {cloudOnly && <Notice icon={<Info size={12} aria-hidden />}>{DICTATION_COPY.cloudOnly}</Notice>}
-      {!brokerReady && (
+      {!brokerReady && !noMic && (
         <div data-dictation-broker="missing">
           <Notice icon={<Info size={12} aria-hidden />}>{DICTATION_COPY.brokerMissing}</Notice>
         </div>
