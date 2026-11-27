@@ -18,7 +18,7 @@ export function withCatalogue(sources: readonly IntelSourceStatus[] | null): Int
 const INTEL_TEST_TIMEOUT_MS = 20_000
 
 /** "Test with a company": type a name, see the brief the coach would use. The name is all that is sent. */
-export function CompanyIntelTest(): JSX.Element {
+export function CompanyIntelTest({ blocked = false }: { blocked?: boolean } = {}): JSX.Element {
   const copy = LIVE_COACH_COPY.intel
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
@@ -42,7 +42,7 @@ export function CompanyIntelTest(): JSX.Element {
   }
   const run = (): void => {
     const company = name.trim()
-    if (!company || busy) return
+    if (blocked || !company || busy) return
     const mine = ++attempt.current
     let open = true
     const close = (): boolean => open && attempt.current === mine
@@ -86,7 +86,7 @@ export function CompanyIntelTest(): JSX.Element {
         <button
           type="button"
           onClick={run}
-          disabled={busy || name.trim().length < 2}
+          disabled={blocked || busy || name.trim().length < 2}
           className="no-drag cl-focus rounded-full border border-[color:var(--cl-border)] px-3 py-1 text-[13px] font-medium text-[color:var(--cl-foreground)] hover:bg-[color:var(--cl-muted)] disabled:opacity-50"
         >
           {copy.testButton}
@@ -102,7 +102,9 @@ export function CompanyIntelTest(): JSX.Element {
           {copy.testTimeout}
         </p>
       )}
-      {reply?.kind === 'off' && <p className="text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.testOff}</p>}
+      {(blocked || reply?.kind === 'off') && (
+        <p className="text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.testOff}</p>
+      )}
       {reply?.kind === 'unclear' && <p className="text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.testUnclear}</p>}
       {reply?.kind === 'empty' && (
         <p className="text-[12px] text-[color:var(--cl-muted-foreground)]">
@@ -169,7 +171,9 @@ export function CompanyIntelSection({
           />
         </div>
       ))}
-      <CompanyIntelTest />
+      <CompanyIntelTest
+        blocked={!settings.liveCoach || !withCatalogue(sources).some((s) => isOn(s.id) && !s.slot)}
+      />
     </Section>
   )
 }
