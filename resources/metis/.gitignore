@@ -152,6 +152,11 @@ native-app/**/*.xcodeproj/xcuserdata/
 # docs/operator/RUNBOOKS.md for the backup/restore procedure.
 operator/backups/
 
+# Spotlight Ref MCP build output and the admin-deployed data file.
+# The only tracked data is services/spotlight-ref-mcp/fixtures/.
+services/spotlight-ref-mcp/dist/
+services/spotlight-ref-mcp/data/
+
 # wrangler dev bundle/state scratch (operator/.wrangler/), never source.
 .wrangler/
 
