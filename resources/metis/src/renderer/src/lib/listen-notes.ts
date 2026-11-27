@@ -1,15 +1,20 @@
-import { isWindows } from './keys'
+import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
 
 // Exact text of the soft "not hearing the other side" note, shared by the watchdog (sets it) and the
 // first-'them'-emission handler (clears it) so loopback arriving AFTER the watchdog fired isn't left stuck.
 // The macOS copy covers both causes (a quiet far side or Screen Recording off) because the watchdog arms at
 // channel open and fires even when the permission is granted and nobody has spoken yet (D2-12).
-export function themSilentMessage(windows: boolean): string {
-  return windows
-    ? 'Not hearing the other side. Check the call volume and that the meeting is playing through your default output device.'
-    : "No audio from the other side yet. If they're speaking, check the call volume and that Screen Recording is on."
+export function themSilentMessage(windows: boolean | 'linux'): string {
+  if (windows === true) {
+    return 'Not hearing the other side. Check the call volume and that the meeting is playing through your default output device.'
+  }
+  if (windows === 'linux') {
+    return "No audio from the other side yet. If they're speaking, check the call volume and that the meeting is playing through this computer's speakers."
+  }
+  return "No audio from the other side yet. If they're speaking, check the call volume and that Screen Recording is on."
 }
-export const THEM_SILENT_MSG = themSilentMessage(isWindows)
+const silentHost = settingsCopyPlatform()
+export const THEM_SILENT_MSG = themSilentMessage(silentHost === 'windows' ? true : silentHost === 'linux' ? 'linux' : false)
 // Silent-capture-death recovery notes. A Bluetooth headset disconnect, default-device change, or
 // lid-close sleep kills a capture track with no error anywhere — the UI kept saying "Listening" while
 // a whole side of the meeting was silently lost. Matched by exact string (same contract as the notes above).
@@ -116,21 +121,31 @@ export type CaptureStartFailureInput = {
   micErrorName?: string | null
   sysPermDenied: boolean
   windows: boolean
+  /** When omitted, `windows` still means Windows and anything else means a Mac. */
+  platform?: 'mac' | 'windows' | 'linux'
 }
 
-function micFailureDetail(name: string | null | undefined, windows: boolean): string {
+function failureHost(input: Pick<CaptureStartFailureInput, 'windows' | 'platform'>): 'mac' | 'windows' | 'linux' {
+  return input.platform ?? (input.windows ? 'windows' : 'mac')
+}
+
+function micFailureDetail(name: string | null | undefined, host: 'mac' | 'windows' | 'linux'): string {
   if (name === 'NotReadableError' || name === 'AbortError')
     return "Couldn't start the microphone because another app is using it. Close that app or choose another microphone in Settings → Speech, then try again."
   if (name === 'NotFoundError' || name === 'OverconstrainedError')
     return 'No microphone was found. Connect one or choose another in Settings → Speech, then try again.'
-  return windows
-    ? 'Could not start the microphone. Check that Windows microphone access is allowed for Métis and that a mic is connected.'
-    : "Couldn't start the microphone. Check Microphone access in System Settings → Privacy & Security → Microphone."
+  if (host === 'windows')
+    return 'Could not start the microphone. Check that Windows microphone access is allowed for Métis and that a mic is connected.'
+  if (host === 'linux')
+    return "Couldn't start the microphone. Connect one, or choose another in Settings → Speech, then try again."
+  return "Couldn't start the microphone. Check Microphone access in System Settings → Privacy & Security → Microphone."
 }
 
-function systemFailureMessage(sysPermDenied: boolean, windows: boolean): string {
-  if (windows)
-    return 'Could not capture system audio. Make sure the meeting plays through your default output device and no other app has it exclusively, or switch Listen to your microphone in Settings, Audio tab.'
+function systemFailureMessage(sysPermDenied: boolean, host: 'mac' | 'windows' | 'linux'): string {
+  if (host === 'windows')
+    return 'Could not capture system audio. Make sure the meeting plays through your default output device and no other app has it exclusively, or switch Listen to your microphone in Settings → Speech.'
+  if (host === 'linux')
+    return "Couldn't capture system audio. Check that the meeting plays through this computer's speakers, or switch Listen to your microphone in Settings → Speech."
   return sysPermDenied
     ? 'System audio needs Screen Recording permission. Grant it in System Settings → Privacy & Security → Screen Recording, then restart Listen.'
     : "Couldn't capture system audio. Grant Screen Recording in System Settings, or switch Listen to your microphone in Settings → Speech."
@@ -138,10 +153,11 @@ function systemFailureMessage(sysPermDenied: boolean, windows: boolean): string 
 
 /** Banner for a start where nothing came up, classified by cause instead of always blaming permissions. */
 export function captureStartFailureMessage(input: CaptureStartFailureInput): string {
-  if (input.source === 'system') return systemFailureMessage(input.sysPermDenied, input.windows)
-  const mic = micFailureDetail(input.micErrorName, input.windows)
+  const host = failureHost(input)
+  if (input.source === 'system') return systemFailureMessage(input.sysPermDenied, host)
+  const mic = micFailureDetail(input.micErrorName, host)
   if (input.source === 'mic') return mic
-  const system = input.windows ? '' : input.sysPermDenied ? ' System audio also needs Screen Recording permission.' : ''
+  const system = host === 'mac' && input.sysPermDenied ? ' System audio also needs Screen Recording permission.' : ''
   return `Couldn't start the microphone or system audio. ${mic}${system}`
 }
 

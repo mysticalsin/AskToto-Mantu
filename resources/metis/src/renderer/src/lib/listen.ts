@@ -19,6 +19,7 @@ import {
 import { canUpgradeSpeakerLabel } from '@shared/speaker-names'
 import { WHISPER_WORKLET_SRC } from './whisper-worklet-src'
 import { CLOUD_CAPTURE_WORKLET_SRC } from './cloud-capture-worklet-src'
+import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
 import { isWindows } from './keys'
 import { compileEntityCasingCandidates, applyEntityCasingCompiled } from './entity-casing'
 import { transcriptToText } from './transcript'
@@ -1988,7 +1989,8 @@ export function useListen(
             source,
             micErrorName: micErrName,
             sysPermDenied: isSysPermDenied,
-            windows: isWindows
+            windows: isWindows,
+            platform: settingsCopyPlatform()
           })
           failAdmittedCapture(msg, {
             forceCloudStop: engineRef.current === 'cloud',

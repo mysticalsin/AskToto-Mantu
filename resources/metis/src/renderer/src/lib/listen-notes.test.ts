@@ -87,8 +87,11 @@ describe('Q03 captureStartFailureMessage (D2-8)', () => {
       /needs Screen Recording permission/
     )
     expect(captureStartFailureMessage({ source: 'system', sysPermDenied: false, windows: true })).toMatch(
-      /default output device/
+      /Settings → Speech/
     )
+    expect(
+      captureStartFailureMessage({ source: 'system', sysPermDenied: true, windows: false, platform: 'linux' })
+    ).not.toMatch(/Screen Recording/)
   })
 
   it('rewrites an admission denial in plain words', () => {
@@ -186,6 +189,8 @@ describe('Q03 fixed notes', () => {
       "No audio from the other side yet. If they're speaking, check the call volume and that Screen Recording is on."
     )
     expect(themSilentMessage(true)).toMatch(/default output device/)
+    expect(themSilentMessage('linux')).toMatch(/this computer's speakers/)
+    expect(themSilentMessage('linux')).not.toMatch(/Screen Recording/)
   })
 })
 
