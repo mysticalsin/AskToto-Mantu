@@ -9,6 +9,7 @@ import { ToggleRow } from '../../ui/Toggle'
 import { ctl } from '../../ui/ctl'
 import { patchSettingsChecked } from '../../lib/settings-patch-result'
 import { useConfirm } from '../../ui/confirm-context'
+import { autoRecordMeetingsDesc } from './auto-record-copy'
 import { notificationsView, useSettingsOsState } from './os-state'
 import { OsSettingsHint } from './OsSettingsHint'
 import { OUTLOOK_SIGN_OUT_CONFIRMATION } from './settings-confirmations'
@@ -210,11 +211,10 @@ export function CalendarTab({
         {alerts.hint && <OsSettingsHint id={alertsHintId} text={alerts.hint} pane="notifications" />}
         <ToggleRow
           label="Auto record meetings"
-          desc={
-            authStatus !== null && authStatus.signedIn !== true
-              ? 'Starts when a calendar meeting begins. Set up Microsoft sign-in below first.'
-              : 'Start recording when a calendar meeting begins. Needs Microsoft sign-in.'
-          }
+          desc={autoRecordMeetingsDesc({
+            signedIn: authStatus === null ? null : authStatus.signedIn === true,
+            savedOn: settings.meetingAutoRecord === true
+          })}
           on={settings.meetingAutoRecord ?? false}
           onChange={(v) => void patch({ meetingAutoRecord: v })}
           disabled={
