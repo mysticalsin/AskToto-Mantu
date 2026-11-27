@@ -208,7 +208,7 @@ function blockedRow(
       : reason === 'not-armed'
         ? 'Audio capture was not switched on, so nothing was tested. Stop Listening if it is running, then test again.'
         : reason === 'unavailable'
-          ? `Métis could not start capturing ${what}, so nothing was tested. Close apps that may be using it, then test again.`
+          ? `Métis could not start capturing ${what}, so nothing was tested. Try again.`
           : 'The test could not run. Try again.'
   return row(kind, 'needs-ok', 'test', windows, hint)
 }
