@@ -310,7 +310,8 @@ describe('Speech settings feedback for Soniox, microphones, and locked audio', (
   it('explains why Both, Them, and You are locked by the organization', () => {
     const { view } = mount({ managedKeys: ['audioSource'] })
     const { all, html } = view()
-    const both = labelled(all, 'BothYou + themNeeds Mic + Screen Recording')
+    const both = all.find((el) => el.type === 'button' && textOf(el).startsWith('BothYou + them'))
+    if (!both) throw new Error('no Both choice')
 
     const reason = all.find((el) => el.props.id === 'audio-source-lock-reason')
     expect(textOf(reason)).toBe(

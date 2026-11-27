@@ -6,7 +6,6 @@ import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterp
 import { effectiveCloudSttProvider, type CloudSttProviderId } from '@shared/cloud-stt-provider'
 import { MODEL_POLICY_CAPABILITY_LABELS } from '@shared/model-policy'
 import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
-import { isWindows } from '../../lib/keys'
 import { FieldHint, TextButton } from '../../components/ui'
 import { LazyInput } from '../../ui/LazyText'
 import { ctl } from '../../ui/ctl'
@@ -142,22 +141,32 @@ function getAudioChoices(): {
   perm: string
   icon: typeof Mic
 }[] {
-  const isWin = isWindows
+  const host = settingsCopyPlatform()
+  const them =
+    host === 'windows'
+      ? 'Captures your speaker output automatically (no prompt)'
+      : host === 'mac'
+        ? 'Needs Screen Recording'
+        : 'Uses this computer’s speaker output'
+  const both =
+    host === 'windows'
+      ? 'Needs Mic; captures your speaker output automatically (no prompt)'
+      : host === 'mac'
+        ? 'Needs Mic + Screen Recording'
+        : 'Needs a microphone and this computer’s speaker output'
   return [
     {
       id: 'both',
       label: 'Both',
       desc: 'You + them',
-      perm: isWin
-        ? 'Needs Mic; captures your speaker output automatically (no prompt)'
-        : 'Needs Mic + Screen Recording',
+      perm: both,
       icon: Headphones
     },
     {
       id: 'system',
       label: 'Them',
       desc: 'The other person',
-      perm: isWin ? 'Captures your speaker output automatically (no prompt)' : 'Needs Screen Recording',
+      perm: them,
       icon: Volume2
     },
     { id: 'mic', label: 'You', desc: 'Your mic only', perm: 'Needs Mic', icon: Mic }
@@ -707,15 +716,17 @@ export function AudioTab({
               ? // Deliberately does not name the local model as the reader: on macOS the
                 // reader can be the Vision OCR helper, with no model involved at all.
                 "When you switch windows, Métis quietly reads your screen on this device so 'What's on my screen' answers instantly. Stays on your device, nothing extra is sent to the cloud, and Private View turns it off."
-              : isWindows
+              : host === 'windows'
                 ? // Windows reads with its built-in OCR (no Screen Recording grant exists there), so the reason is the
                   // window-switch signal or a missing helper; the renderer can't tell which, so it names neither.
                   "Not running on this machine right now: Métis can't tell when you switch windows. Screen asks capture live instead."
-                : // On macOS there is a second way to be off: the reader is gated on Screen
-                  // Recording already being granted, because its own capture would otherwise be
-                  // what raises the system prompt (MQA-209). The renderer can't tell the two
-                  // apart, so name the actionable one first rather than guess wrong.
-                  'Not running on this machine. Check Screen Recording under Permissions below (a new grant needs a restart). Screen asks capture live instead.'
+                : host === 'linux'
+                  ? 'Not running on this machine right now. Screen questions capture live instead.'
+                  : // On macOS there is a second way to be off: the reader is gated on Screen
+                    // Recording already being granted, because its own capture would otherwise be
+                    // what raises the system prompt (MQA-209). The renderer can't tell the two
+                    // apart, so name the actionable one first rather than guess wrong.
+                    'Not running on this machine. Check Screen Recording under Permissions below (a new grant needs a restart). Screen asks capture live instead.'
           }
           on={settings.backgroundScreenContext}
           onChange={(v) => patch({ backgroundScreenContext: v })}
