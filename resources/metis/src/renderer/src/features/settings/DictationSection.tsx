@@ -7,7 +7,7 @@ import { DEFAULT_DICTATION_SETTINGS, DICTATION_LANGUAGE_AUTO, type DictationSett
 import { DEFAULT_VOICE_ACTIONS_SETTINGS, type VoiceActionsSettings } from '@shared/voice-actions-settings'
 import { chordChips } from '@shared/voice/chord-recorder'
 import { usePermissions } from '../../state'
-import { isWindows } from '../../lib/keys'
+import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
 import { pickBridge, totoMembers, useBridgeState, type StateBridge } from '../../components/voice/use-bridge-state'
 import { ctl } from '../../ui/ctl'
 import { managedChipCls } from '../../ui/ManagedChip'
@@ -47,7 +47,7 @@ function Notice({ icon, children }: { icon: ReactNode; children: ReactNode }): J
 export function DictationSection({
   settings,
   patch,
-  windows = isWindows
+  windows
 }: {
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => Promise<unknown> | void
@@ -55,8 +55,11 @@ export function DictationSection({
 }): JSX.Element {
   const voice: VoiceActionsSettings = settings.voiceActions ?? DEFAULT_VOICE_ACTIONS_SETTINGS
   const dictation: DictationSettings = voice.dictation ?? DEFAULT_DICTATION_SETTINGS
-  const platform = windows ? 'win32' : 'darwin'
-  const chordKey = windows ? 'win' : 'mac'
+  // An explicit windows flag is for tests. The live app omits it and follows this computer.
+  const host = windows === undefined ? settingsCopyPlatform() : windows ? 'windows' : 'mac'
+  const platform = host === 'mac' ? 'darwin' : 'win32'
+  const chordKey = host === 'mac' ? 'mac' : 'win'
+  const mac = host === 'mac'
   const chord = dictation.chord[chordKey]
   const holdChord = voice.holdChord[chordKey]
   const bridge = pickBridge<StateBridge<DictationStatus>>(totoMembers().dictationStatus)
@@ -218,7 +221,7 @@ export function DictationSection({
           disabled={false}
         />
 
-        {!windows && (
+        {mac && (
           <div className="flex flex-col gap-1.5 px-1 py-1">
             <label htmlFor="dictation-insert-mode" className="text-[13px] text-[color:var(--cl-foreground)]">
               {DICTATION_COPY.insertLabel}
@@ -242,7 +245,7 @@ export function DictationSection({
           </div>
         )}
 
-        {!windows && (
+        {mac && (
           <PasteInApps
             apps={dictation.pasteInApps ?? []}
             disabled={subDisabled}
@@ -289,7 +292,7 @@ export function DictationSection({
         </div>
       </div>
 
-      {on && !windows && (
+      {on && mac && (
         <div className="cl-card mt-2 flex items-start gap-2 px-2.5 py-2" data-dictation-accessibility>
           <div className="flex-1">
             <div className="text-[13px] font-medium text-[color:var(--cl-foreground)]">Accessibility</div>
@@ -312,7 +315,7 @@ export function DictationSection({
             kind="microphone"
             label="Microphone"
             status={permissions.microphone}
-            windows={windows}
+            windows={host === 'windows'}
             why={DICTATION_COPY.micWhy}
           />
         </div>

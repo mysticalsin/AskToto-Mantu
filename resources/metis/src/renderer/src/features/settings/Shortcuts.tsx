@@ -23,6 +23,7 @@ import {
 import type { HotkeyAction, PublicSettings, ShortcutFailure } from '@shared/ipc'
 import { DEFAULT_SHORTCUTS, HOTKEY_ACTIONS } from '@shared/ipc'
 import { DEFAULT_VOICE_ACTIONS_SETTINGS } from '@shared/voice-actions-settings'
+import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
 import { displayAccelerator, isWindows } from '../../lib/keys'
 import { SHORTCUT_LABELS } from '../../lib/shortcut-labels'
 import { ChordChips } from './HoldChordRecorder'
@@ -272,6 +273,10 @@ export function Shortcuts({
   patch: (p: Partial<PublicSettings>) => void
 }): JSX.Element {
   const user = settings.shortcuts ?? {}
+  const voiceHost = settingsCopyPlatform()
+  const voiceChord = (settings.voiceActions ?? DEFAULT_VOICE_ACTIONS_SETTINGS).holdChord[
+    voiceHost === 'mac' ? 'mac' : 'win'
+  ]
   // Bindings main could NOT register globally (another app or the OS already owns the combo — Electron
   // fails silently, so without this the row looks bound but the key does nothing). Keyed on
   // settings.shortcuts rather than a manual refetch-after-save: patch() only updates settings once the
@@ -310,7 +315,6 @@ export function Shortcuts({
   }
 
   const groups: ShortcutGroup[] = ['General', 'Window']
-  const voiceChord = (settings.voiceActions ?? DEFAULT_VOICE_ACTIONS_SETTINGS).holdChord[isWindows ? 'win' : 'mac']
 
   return (
     <div className="flex flex-col gap-4">
@@ -402,7 +406,7 @@ export function Shortcuts({
             Voice actions
           </span>
           <div className="flex flex-1 items-center gap-2">
-            <ChordChips tokens={voiceChord} platform={isWindows ? 'win32' : 'darwin'} />
+            <ChordChips tokens={voiceChord} platform={voiceHost === 'mac' ? 'darwin' : 'win32'} />
             <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">Change it in Settings › Speech.</span>
           </div>
         </div>
