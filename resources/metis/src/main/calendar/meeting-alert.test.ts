@@ -628,7 +628,7 @@ describe('meeting alert poll overlap (MF-23)', () => {
     expect(h.notify).toHaveBeenCalledWith('Meeting starting soon', 'Planning is starting now')
   })
 
-  it('does not notify one millisecond after the grace', async () => {
+  it('shows one late-join reminder when the fetch lands one millisecond after the 30 s grace', async () => {
     const h = harness()
     const start = h.at(100_000)
     const gate = pendingResult()
@@ -640,6 +640,10 @@ describe('meeting alert poll overlap (MF-23)', () => {
     expect(h.fetchToday).toHaveBeenCalledTimes(1)
     gate.finish({ ok: true, events: [event('Planning', start)] })
     await slow
-    expect(h.notify).not.toHaveBeenCalled()
+    expect(h.notify).toHaveBeenCalledTimes(1)
+    expect(h.notify).toHaveBeenCalledWith('Meeting starting soon', 'Planning is starting now')
+    h.advance(10_000)
+    await h.tick()
+    expect(h.notify).toHaveBeenCalledTimes(1)
   })
 })

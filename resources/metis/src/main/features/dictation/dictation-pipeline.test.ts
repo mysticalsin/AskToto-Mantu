@@ -104,6 +104,18 @@ describe('dictation cleanup (G25): no invention', () => {
       language: 'fr',
       raw: 'voir https://user:pass@example.com/a?b=1 et file:///tmp/note.txt',
       clean: 'Voir https://user:pass@example.com/a?b=1 et file:///tmp/note.txt'
+    },
+    {
+      name: 'french spacing skips a host and port with no scheme',
+      language: 'fr',
+      raw: 'ouvre example.com:8080/notes et localhost:3000 puis note: suite',
+      clean: 'Ouvre example.com:8080/notes et localhost:3000 puis note : suite'
+    },
+    {
+      name: 'french spacing skips an uppercase host and a one-digit port',
+      language: 'fr',
+      raw: 'voir Example.COM:443 et example.com:1',
+      clean: 'Voir Example.COM:443 et example.com:1'
     }
   ]
   it.each(FIXTURES)('$name', ({ raw, language, clean: expected }) => {
