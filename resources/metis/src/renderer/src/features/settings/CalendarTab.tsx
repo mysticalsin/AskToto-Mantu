@@ -283,16 +283,16 @@ export function CalendarTab({
               <div className="flex items-start gap-2">
                 <ShieldCheck size={14} className="mt-0.5 shrink-0 text-[color:var(--cl-primary)]" />
                 <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                  Paste the public IDs from your{' '}
+                  Paste the three public IDs from your organization’s{' '}
                   <a
                     href="https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade"
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-0.5 text-[color:var(--cl-primary)] underline underline-offset-2"
                   >
-                    Microsoft Entra <ExternalLink size={10} />
+                    Microsoft sign-in setup. <ExternalLink size={10} />
                   </a>{' '}
-                  app. No secret. Redirect:{' '}
+                  No secret is needed. The sign-in page must return to{' '}
                   <code className="rounded bg-white/[0.06] px-1">http://localhost</code>.
                 </p>
               </div>
