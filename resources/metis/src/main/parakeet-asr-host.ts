@@ -58,6 +58,8 @@ type HostRequest =
       vocabulary?: string[]
       /** A dictation or spoken command. It runs before queued meeting windows, never instead of the one already decoding. */
       lane?: 'dictation'
+      /** A caption preview. One decode, no padding and no retry. The finished window still gets both. */
+      preview?: boolean
     }
 
 export interface ParakeetHostPort {
@@ -192,22 +194,28 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
         return String(rec.getResult(stream)?.text ?? '').trim()
       }
       const level = rmsOf(samples)
-      const withTail = new Float32Array(samples.length + TAIL_PAD_SAMPLES)
-      withTail.set(samples)
-      let text = await decode(withTail)
-      if (text === '' && level >= AUDIBLE_RMS && samples.length >= RETRY_MIN_SAMPLES) {
-        // Audible but empty: the decoder can lose the last word at a hard edge. One padded retry, never a loop.
-        const padded = new Float32Array(samples.length + RETRY_PAD_SAMPLES)
-        padded.set(samples)
-        text = await decode(padded)
-      }
-      if (text === '' && level >= AUDIBLE_RMS && samples.length >= HEAD_TRIM_MIN_SAMPLES) {
-        for (const seconds of HEAD_TRIMS_SEC) {
-          const trimmed = samples.subarray(Math.round(SAMPLE_RATE * seconds))
-          const padded = new Float32Array(trimmed.length + TAIL_PAD_SAMPLES)
-          padded.set(trimmed)
+      const preview = (request as { preview?: unknown }).preview === true
+      let text: string
+      if (preview) {
+        text = await decode(samples)
+      } else {
+        const withTail = new Float32Array(samples.length + TAIL_PAD_SAMPLES)
+        withTail.set(samples)
+        text = await decode(withTail)
+        if (text === '' && level >= AUDIBLE_RMS && samples.length >= RETRY_MIN_SAMPLES) {
+          // Audible but empty: the decoder can lose the last word at a hard edge. One padded retry, never a loop.
+          const padded = new Float32Array(samples.length + RETRY_PAD_SAMPLES)
+          padded.set(samples)
           text = await decode(padded)
-          if (text !== '') break
+        }
+        if (text === '' && level >= AUDIBLE_RMS && samples.length >= HEAD_TRIM_MIN_SAMPLES) {
+          for (const seconds of HEAD_TRIMS_SEC) {
+            const trimmed = samples.subarray(Math.round(SAMPLE_RATE * seconds))
+            const padded = new Float32Array(trimmed.length + TAIL_PAD_SAMPLES)
+            padded.set(trimmed)
+            text = await decode(padded)
+            if (text !== '') break
+          }
         }
       }
       const rawVocab = (request as Partial<{ vocabulary?: unknown }>).vocabulary

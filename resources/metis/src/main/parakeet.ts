@@ -246,7 +246,14 @@ async function requestHost(
   request:
     | { type: 'probe' }
     | { type: 'warmup'; files: ModelFiles }
-    | { type: 'transcribe'; files: ModelFiles; pcm: ArrayBuffer; vocabulary?: string[]; lane?: 'dictation' },
+    | {
+        type: 'transcribe'
+        files: ModelFiles
+        pcm: ArrayBuffer
+        vocabulary?: string[]
+        lane?: 'dictation'
+        preview?: boolean
+      },
   revision = operationRevision
 ): Promise<HostResponse> {
   assertCurrentOperation(revision)
@@ -363,7 +370,7 @@ export async function ensureParakeetModel(onProgress?: (pct: number) => void): P
 /** Transcribe one mono 16kHz Float32 PCM window. Empty text means genuine silence. */
 export async function parakeetTranscribe(
   samples: Float32Array,
-  options?: { vocabulary?: readonly string[]; waitForVocabulary?: boolean; lane?: 'dictation' }
+  options?: { vocabulary?: readonly string[]; waitForVocabulary?: boolean; lane?: 'dictation'; preview?: boolean }
 ): Promise<string> {
   // Validation and bounded reservation precede authority so the caller cannot mutate an awaited view.
   // Malformed/busy inputs take precedence over a simultaneous runtime refusal; valid work still gates host use.
@@ -399,7 +406,8 @@ export async function parakeetTranscribe(
         files,
         pcm,
         ...(vocabulary.length > 0 ? { vocabulary } : {}),
-        ...(options?.lane === 'dictation' ? { lane: 'dictation' as const } : {})
+        ...(options?.lane === 'dictation' ? { lane: 'dictation' as const } : {}),
+        ...(options?.preview ? { preview: true as const } : {})
       },
       revision
     )

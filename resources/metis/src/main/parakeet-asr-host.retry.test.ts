@@ -60,6 +60,14 @@ describe('parakeet empty-decode retry', () => {
     expect(port.sent[0]).toEqual({ type: 'result', id: 'a', text: 'hello there' })
   })
 
+  it('decodes a live preview once, without padding or a retry', async () => {
+    const { port, decodedLengths } = host(['', 'should not run'])
+    port.emit('message', { data: { type: 'transcribe', id: 'p', files, pcm: speech(0.64), preview: true } })
+    await waitForCount(port, 1)
+    expect(decodedLengths).toEqual([Math.round(16_000 * 0.64)])
+    expect(port.sent[0]).toEqual({ type: 'result', id: 'p', text: '' })
+  })
+
   it('never loops: a second empty decode ends the attempt', async () => {
     const { port, decodedLengths } = host(['', '', 'never reached'])
     port.emit('message', { data: { type: 'transcribe', id: 'a', files, pcm: speech(2) } })

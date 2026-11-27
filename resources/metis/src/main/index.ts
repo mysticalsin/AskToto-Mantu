@@ -7159,7 +7159,7 @@ function registerIpc(): void {
     assertMainWindow(e)
     if (!requireAuth()) return ''
     if (!takeHotPath('asr-feed')) return ''
-    const p = payload as { samples?: unknown; speaker?: unknown; startedAt?: unknown }
+    const p = payload as { samples?: unknown; speaker?: unknown; startedAt?: unknown; preview?: unknown }
     if (!(p?.samples instanceof Float32Array)) return ''
     // Cap a single feed chunk generously above the renderer's real ~6s windows (WINDOW_SEC in listen.ts) at
     // 16kHz mono — every other renderer-supplied blob in this file is bounded the same way (debriefSave,
@@ -7167,11 +7167,15 @@ function registerIpc(): void {
     // synchronous decode of an arbitrarily large buffer and hang or OOM the whole app.
     if (p.samples.length > 16_000 * 30) return ''
     const speakerKey = captureLiveSpeakerKey(p.startedAt)
-    // Speaker labeling starts beside the decode. The caption still waits for the label so echo bleed
-    // can drop the line, but the wait is the slower of the two jobs, not the sum.
-    const transcript = parakeetTranscribe(p.samples, { waitForVocabulary: false })
-    const them = p.speaker === 'them' ? labelThemAudio(p.samples, speakerKey, 'live') : null
-    const operator = p.speaker === 'you' ? observeOperatorAudio(p.samples, speakerKey) : null
+    const preview = p.preview === true
+    // Speaker labeling starts beside a finished window. A preview skips it so the first caption is not
+    // held for a name. The finished window still waits for the label so echo bleed can drop the line.
+    const transcript = parakeetTranscribe(p.samples, {
+      waitForVocabulary: false,
+      ...(preview ? { preview: true } : {})
+    })
+    const them = !preview && p.speaker === 'them' ? labelThemAudio(p.samples, speakerKey, 'live') : null
+    const operator = !preview && p.speaker === 'you' ? observeOperatorAudio(p.samples, speakerKey) : null
     const text = await transcript
     if (them) {
       const label = await them

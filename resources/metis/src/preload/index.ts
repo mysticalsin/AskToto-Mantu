@@ -340,9 +340,15 @@ const api = {
   parakeetFeed: (
     samples: Float32Array,
     speaker: string,
-    startedAt?: number
+    startedAt?: number,
+    preview?: boolean
   ): Promise<string | { text: string; name?: string; echo?: boolean }> =>
-    ipcRenderer.invoke(IPC.parakeetFeed, { samples, speaker, startedAt }),
+    ipcRenderer.invoke(IPC.parakeetFeed, {
+      samples,
+      speaker,
+      startedAt,
+      ...(preview ? { preview: true } : {})
+    }),
   onParakeetProgress: (cb: (pct: number) => void): (() => void) => {
     const h = (_e: unknown, d: { pct: number }): void => cb(d.pct)
     ipcRenderer.on(IPC.parakeetProgress, h)

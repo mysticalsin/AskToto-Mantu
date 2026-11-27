@@ -794,7 +794,10 @@ export function useListen(
       // weaker Whisper path is never entered mid-session). An empty string is genuine silence (phantom-filtered
       // in commitLine), never a failure.
       void feedParakeetWindow(
-        () => window.toto.parakeetFeed(job.audio, job.speaker, job.startedAt),
+        () =>
+          job.partial
+            ? window.toto.parakeetFeed(job.audio, job.speaker, job.startedAt, true)
+            : window.toto.parakeetFeed(job.audio, job.speaker, job.startedAt),
         PARAKEET_FEED_TIMEOUT_MS
       )
         .then((out) => {
