@@ -74,6 +74,14 @@ describe('LiveCoachPanel', () => {
     expect(html(stateOf({}, cue))).not.toContain(idle)
   })
 
+  it('OVERLAY-AC-21: one cue says who it is for, and an idle panel does not invent that line', () => {
+    const withCue = html(stateOf({}, cue))
+    expect(withCue).toContain(cue.say)
+    expect(withCue).toContain(cue.why)
+    expect(withCue).toContain(LIVE_COACH_COPY.forYou)
+    expect(html(stateOf())).not.toContain(LIVE_COACH_COPY.forYou)
+  })
+
   it('says how many follow-ups were saved, in the singular for one', () => {
     const two = html(stateOf({ captures: [commitment(1, 'send the deck'), commitment(2, 'book a call')] }))
     expect(two).toContain('2 follow-ups saved for after the call')

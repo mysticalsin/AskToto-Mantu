@@ -134,8 +134,10 @@ export const LIVE_COACH_COPY = {
     accept: 'Accept',
     refuse: 'Refuse'
   },
-  /** The right-edge window while no call is live: never an empty panel. */
-  edgeWaiting: 'Waiting for a call. Cues appear here when you start listening.',
+  /** The right-edge card while no recommendation is live. Never an empty panel, never a made-up tip. */
+  edgeWaiting: 'The coach is quiet until a call gives it something worth saying.',
+  /** Beside one real tip: who the card is for. */
+  forYou: 'This is only for the person using Métis, never shown to the other people on the call.',
   /** The short name of each state's icon, for people who cannot see it. The words beside the icon say the rest. */
   statusIcon: {
     on: 'Listening',

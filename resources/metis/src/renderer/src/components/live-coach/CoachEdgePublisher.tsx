@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { applyCoachEdgeAction, coachEdgeOff, coachEdgeView } from '../../lib/live-coach/coach-edge-bridge'
 import { useCoachBrief } from '../../lib/live-coach/use-coach-brief'
 import type { LiveCoachApi } from '../../lib/live-coach/use-live-coach'
+import { CoachQuietSlide } from './CoachQuietSlide'
 
 interface PublisherProps {
   coach: LiveCoachApi
@@ -51,5 +52,6 @@ export function CoachEdgePublisher(props: PublisherProps): JSX.Element | null {
     if (!on && wasOn.current) void window.toto?.coachEdge?.publish(coachEdgeOff())
     wasOn.current = on
   }, [on])
-  return on ? <CoachEdgeLivePublisher {...props} /> : null
+  // Off: one quiet card in this window. Nothing is published, so the edge window stays shut.
+  return on ? <CoachEdgeLivePublisher {...props} /> : <CoachQuietSlide />
 }

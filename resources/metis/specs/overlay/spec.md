@@ -79,6 +79,9 @@ how it is moved, summoned by hotkey or tray, and kept out of screen captures, on
 - **OVERLAY-FR-23**: Home MUST be one ordinary (not always-on-top) window opened from the Home shortcut or the tray;
   every entry point opens or focuses the same window, it opens on the pointer's display and it does not open before
   onboarding is done.
+- **OVERLAY-FR-24**: Opening the right-edge dock MUST slide its drawer in from the right on transform only, from
+  `translate3d(18px, 0, 0)` to `translate3d(0, 0, 0)` over 320ms. Reduced motion MUST skip that transition. The dock
+  remains the Ask, Capture, and transcript panel.
 
 ## Acceptance criteria
 
@@ -104,6 +107,7 @@ how it is moved, summoned by hotkey or tray, and kept out of screen captures, on
 | OVERLAY-AC-18 | Top-center Hide or Island | User presses a move shortcut | The overlay does not move | by hand |
 | OVERLAY-AC-19 | Onboarding not done | Home shortcut is pressed | Home does not open | test `resources/metis/src/main/features/home/home-runtime.test.ts` |
 | OVERLAY-AC-20 | Linux | Default move shortcuts are read | They are Alt+Shift+Arrows, not Ctrl+Alt+Arrows | test `resources/metis/src/shared/ipc.test.ts` |
+| OVERLAY-AC-22 | Right-edge dock stylesheet | The open drawer rule is read | Transform moves from 18px right to 0 in 320ms; reduced motion skips it | test `resources/metis/src/renderer/src/components/RightEdgeSidecar.slide.test.ts` |
 
 ## Out of scope
 
@@ -122,3 +126,4 @@ how it is moved, summoned by hotkey or tray, and kept out of screen captures, on
 | 2026-11-12 | Docs aligned with code; resolved doc gaps removed from open questions | — |
 | 2026-11-12 | Decisions recorded; comment/doc gaps fixed | — |
 | 2026-11-27 | Linux move defaults avoid the reserved Ctrl+Alt+Arrow workspace chords (OVERLAY-AC-20) | — |
+| 2026-11-27 | Right-edge drawer slide restored (OVERLAY-FR-24, OVERLAY-AC-22) | — |

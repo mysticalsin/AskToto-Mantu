@@ -3,6 +3,7 @@ import { BaseSettingsSchema, DEFAULT_SETTINGS } from '@shared/ipc'
 import type { TranscriptLine } from '@shared/transcript-line'
 import { mountComponent, type Mounted } from '../../test-helpers/hook-runtime'
 import { CoachEdgePublisher } from '../../components/live-coach/CoachEdgePublisher'
+import { CoachQuietSlide } from '../../components/live-coach/CoachQuietSlide'
 import { coachEnabled, useLiveCoach, type LiveCoachApi, type LiveCoachInput } from './use-live-coach'
 import { useOrgCoachingOff } from './use-org-coaching'
 
@@ -136,6 +137,7 @@ describe('the coach is OFF by default', () => {
     expect(coachEdge.publish).not.toHaveBeenCalled()
     expect(coachEdge.onAct).not.toHaveBeenCalled()
     expect(api.briefGet).not.toHaveBeenCalled()
+    expect(m.byType(CoachQuietSlide)).toHaveLength(1)
   })
 
   it('turning it on still goes through the consent gate: the gate shows and no check runs until a yes', async () => {

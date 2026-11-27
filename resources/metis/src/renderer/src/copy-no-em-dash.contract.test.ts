@@ -51,6 +51,7 @@ const MODULES = [
   './components/live-coach/LiveCoachMount',
   './components/live-coach/CueCard',
   './components/live-coach/LiveCoachPanel',
+  './components/live-coach/CoachQuietSlide',
   './coach/CoachEdge',
   './components/live-coach/action-cards',
   './components/review/ReviewCoachSection',

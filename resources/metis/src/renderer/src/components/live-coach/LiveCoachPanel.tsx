@@ -56,6 +56,11 @@ export function LiveCoachPanel({
           )}
         </div>
       )}
+      {cue && (
+        <p data-coach-for-you className="text-[12px] leading-snug text-[color:var(--color-ink-2)]">
+          {copy.forYou}
+        </p>
+      )}
       {listening && <p className="text-[12px] text-[color:var(--color-ink-2)]">{copy.idle}</p>}
       {!cue && !question && followUps === 0 && !listening && (
         <p className="text-[12px] text-[color:var(--color-ink-2)]">{copy.waiting}</p>
