@@ -2,10 +2,14 @@ import { createHash } from 'node:crypto'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('./auth', () => ({ getGraphToken: vi.fn(async () => null) }))
-vi.mock('./logger', () => ({ auditLog: vi.fn(), mainLog: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() } }))
+vi.mock('./logger', () => ({
+  auditLog: vi.fn(),
+  mainLog: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() }
+}))
 
 import { DATA_DISCLOSURES } from '@shared/data-disclosure'
 import { TEAMS_NOTICE_LINES } from '@shared/teams-chat-notice'
@@ -26,6 +30,10 @@ const DAY_MS = 24 * 60 * 60 * 1000
 const TOLD_TTL_MS = 7 * DAY_MS
 const TOLD_FILE = 'teams-notice-told.json'
 const THREAD = '19:meeting_abc123@thread.v2'
+const NOTICE = 'Métis is recording this call.'
+const NOTICE_HTML =
+  '<img src="../hostedContents/1/$value" width="24" height="24" alt="Métis"> ' + NOTICE
+const LOGO = fileURLToPath(new URL('../../build/teams-notice-logo.png', import.meta.url))
 const threadHash = (id: string): string => createHash('sha256').update(id).digest('hex')
 const temps: string[] = []
 const tempToldDir = (): string => {
@@ -50,6 +58,25 @@ const meetingCovering = (at: number) =>
 
 const ok = (value: unknown) => ({ ok: true, status: 200, json: async () => value }) as unknown as Response
 const fail = () => ({ ok: false, status: 403, json: async () => ({}) }) as unknown as Response
+
+interface NoticeBody {
+  body: { contentType: string; content: string }
+  hostedContents?: Array<{
+    '@microsoft.graph.temporaryId': string
+    contentBytes: string
+    contentType: string
+  }>
+}
+
+function messageCalls(
+  calls: Array<{ url: string; init?: RequestInit }>
+): Array<{ url: string; init?: RequestInit }> {
+  return calls.filter((call) => call.url.includes('/messages'))
+}
+
+function bodyOf(call: { init?: RequestInit } | undefined): NoticeBody {
+  return JSON.parse(String(call?.init?.body)) as NoticeBody
+}
 
 function deps(
   events: unknown[],
@@ -91,12 +118,27 @@ describe('Teams chat notice', () => {
   it('posts the notice once in the chat of the Teams meeting happening now', async () => {
     const { d, calls } = deps([event('2026-11-24T10:00:00Z', '2026-11-24T10:30:00Z', CLASSIC_JOIN)])
     expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
+    expect(TEAMS_NOTICE_TEXT).toBe(NOTICE)
     expect(d.getToken).toHaveBeenCalledWith(TEAMS_NOTICE_SCOPES)
-    expect(vi.mocked(auditLog)).toHaveBeenCalledWith('teams.notice.posted', {})
+    expect(TEAMS_NOTICE_SCOPES).toEqual(['Calendars.Read', 'OnlineMeetings.Read', 'ChatMessage.Send'])
+    expect(vi.mocked(auditLog)).toHaveBeenCalledWith('teams.notice.posted', { variant: 'card' })
     const post = calls.find((c) => c.url.includes('/messages'))
     expect(post?.url).toBe(`https://graph.microsoft.com/v1.0/chats/${encodeURIComponent(THREAD)}/messages`)
     expect(post?.init?.method).toBe('POST')
-    expect(JSON.parse(String(post?.init?.body))).toEqual({ body: { contentType: 'text', content: TEAMS_NOTICE_TEXT } })
+    expect(post?.init?.headers).toMatchObject({ Authorization: 'Bearer tok', 'Content-Type': 'application/json' })
+    const card = bodyOf(post)
+    expect(card.body).toEqual({ contentType: 'html', content: NOTICE_HTML })
+    expect(Object.keys(card)).toEqual(['body', 'hostedContents'])
+    expect(card.hostedContents).toEqual([
+      {
+        '@microsoft.graph.temporaryId': '1',
+        contentBytes: readFileSync(LOGO).toString('base64'),
+        contentType: 'image/png'
+      }
+    ])
+    const png = Buffer.from(card.hostedContents?.[0].contentBytes ?? '', 'base64')
+    expect(png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a')
+    expect(card.hostedContents?.[0].contentBytes).not.toContain(THREAD)
     // A second Listen in the same meeting tells nobody again.
     expect(await tellTeamsMeetingChat(true, d)).toBe('already-told')
     expect(calls.filter((c) => c.url.includes('/messages'))).toHaveLength(1)
@@ -139,8 +181,11 @@ describe('Teams chat notice', () => {
   })
 
   it('a refused post is reported and can be tried again on the next Listen', async () => {
-    const { d } = deps([event('2026-11-24T10:00:00Z', '2026-11-24T10:30:00Z', CLASSIC_JOIN)], { post: fail() })
+    const { d, calls } = deps([event('2026-11-24T10:00:00Z', '2026-11-24T10:30:00Z', CLASSIC_JOIN)], { post: fail() })
     expect(await tellTeamsMeetingChat(true, d)).toBe('failed')
+    expect(messageCalls(calls)).toHaveLength(1)
+    expect(bodyOf(messageCalls(calls)[0]).body.contentType).toBe('html')
+    expect(vi.mocked(auditLog)).not.toHaveBeenCalled()
     const again = deps([event('2026-11-24T10:00:00Z', '2026-11-24T10:30:00Z', CLASSIC_JOIN)])
     expect(await tellTeamsMeetingChat(true, again.d)).toBe('posted')
   })
@@ -199,7 +244,7 @@ describe('the person is told what happened, in one line', () => {
 })
 
 describe('current Teams meeting selection', () => {
-  it('counts a Listen up to 10 minutes before the start, and refuses to guess between overlapping Teams meetings', () => {
+  it('counts a Listen up to 10 minutes before the start, and will not guess overlapping meetings', () => {
     const early = currentTeamsJoinUrl([event('2026-11-24T10:14:00Z', '2026-11-24T11:00:00Z', 'a')], NOW)
     expect(early).toBe('a')
     const tooEarly = currentTeamsJoinUrl([event('2026-11-24T10:16:00Z', '2026-11-24T11:00:00Z', 'a')], NOW)
@@ -232,11 +277,13 @@ describe('current Teams meeting selection', () => {
 describe('Teams notice audit, overlap and failure lines [SEC-05]', () => {
   const NOW_EVENT = event('2026-11-24T10:00:00Z', '2026-11-24T10:30:00Z', CLASSIC_JOIN)
 
-  it('audits teams.notice.posted exactly once per post, and not for a repeat, a refusal or an off setting', async () => {
+  it('audits teams.notice.posted once per post, and not for a repeat, a refusal or an off setting', async () => {
     const { d } = deps([NOW_EVENT])
     await tellTeamsMeetingChat(true, d)
     await tellTeamsMeetingChat(true, d) // already-told
-    expect(vi.mocked(auditLog).mock.calls.filter((c) => c[0] === 'teams.notice.posted')).toHaveLength(1)
+    expect(vi.mocked(auditLog).mock.calls.filter((c) => c[0] === 'teams.notice.posted')).toEqual([
+      ['teams.notice.posted', { variant: 'card' }]
+    ])
     resetTeamsNoticeMemory()
     vi.mocked(auditLog).mockClear()
     await tellTeamsMeetingChat(true, deps([NOW_EVENT], { post: fail() }).d)
