@@ -88,7 +88,8 @@ export function DictationSection({
   const preview = !chosen && status !== null && !status.enabled && !cloudOnly
   const subDisabled = managed || !on
   const dictationOff = !on && !managed && !cloudOnly
-  const dictationOffReasonId = dictationOff ? 'dictation-off-reason' : undefined
+  // A missing microphone is already the section error. The off-reason line is for a choice the person can make.
+  const dictationOffReasonId = dictationOff && !noMic ? 'dictation-off-reason' : undefined
   const clash = chordsClash(chord, holdChord)
   const testBlock: DictationTestBlock = noMic
     ? 'microphone'
@@ -164,9 +165,9 @@ export function DictationSection({
         data-dictation-sub-rows={subDisabled ? 'disabled' : 'enabled'}
         aria-describedby={dictationOffReasonId}
       >
-        {dictationOff ? (
+        {dictationOffReasonId ? (
           <p id="dictation-off-reason" className={HINT}>
-            {noMic ? 'No microphone was found, so these stay off.' : DICTATION_OFF_REASON}
+            {DICTATION_OFF_REASON}
           </p>
         ) : null}
         <HoldChordRecorder
@@ -175,7 +176,7 @@ export function DictationSection({
           platform={platform}
           disabled={subDisabled}
           label={DICTATION_COPY.chordLabel}
-          idleHint={noMic ? 'No microphone was found.' : DICTATION_COPY.chordHint}
+          idleHint={noMic ? '' : DICTATION_COPY.chordHint}
           onCommit={(tokens) => change({ chord: { ...dictation.chord, [chordKey]: tokens } })}
           onRecordingChange={notifyRecorder}
         />

@@ -202,9 +202,11 @@ export function HoldChordRecorder({
     <div className="flex min-w-0 flex-col gap-1" data-voice-chord-recorder={recording ? 'recording' : 'idle'}>
       <div className="min-w-0 px-1 pt-2">
         <div className="text-[13px] text-[color:var(--cl-foreground)]">{label}</div>
-        <div className="mt-0.5 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-          {recording ? 'Hold the keys you want, then let go.' : idleHint}
-        </div>
+        {(recording || idleHint) && (
+          <div className="mt-0.5 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+            {recording ? 'Hold the keys you want, then let go.' : idleHint}
+          </div>
+        )}
       </div>
       {recording ? (
         <div className="flex min-w-0 flex-col items-start gap-1 px-1">
