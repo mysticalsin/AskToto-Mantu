@@ -71,7 +71,7 @@ interface StatusCopy {
 const BASE: Record<M365StatusName, StatusCopy> = {
   not_configured: {
     title: 'Not set up',
-    body: 'Microsoft 365 is not configured for your organisation yet.',
+    body: 'Add your organisation’s IDs in Settings → Meetings. Nothing is connected until those are saved.',
     actions: []
   },
   not_connected: {
