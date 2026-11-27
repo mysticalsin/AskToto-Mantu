@@ -234,14 +234,25 @@
 .onboard-stage--portal-close {
   background: #05010a;
 }
-/* Every tour scene scrolls inside the stage on short or zoomed windows. Centred when it fits, top-aligned
-   (so the heading is never clipped) when it does not. Backgrounds stay fixed outside this slot. */
+/* The tour fits the window. No scrollbar on the slot or on a section inside it. */
 .onboard-tour-slot {
   justify-content: center;
   justify-content: safe center;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  overflow: hidden;
+  scrollbar-width: none;
+}
+.onboard-tour-slot .overflow-y-auto,
+.onboard-stage [data-setup-rows],
+.onboard-appearance-scroll {
+  overflow: hidden;
+  scrollbar-width: none;
+}
+.onboard-tour-slot::-webkit-scrollbar,
+.onboard-tour-slot .overflow-y-auto::-webkit-scrollbar,
+.onboard-stage [data-setup-rows]::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 /* Scene headings take focus programmatically on each step; they are not controls, so no ring. */
 .onboard-tour-slot [tabindex='-1']:focus {

@@ -169,9 +169,11 @@ function sceneProblems(scene: string): string[] {
       ].join(',')
     )
   ]
-  for (const label of ['Turn on later', 'Turn on now']) {
-    const choice = [...document.querySelectorAll('button')].find((el) => (el.textContent || '').trim() === label)
-    if (choice && alphaOf(choice) < 0.92) problems.push(`${scene}: ${label} alpha ${alphaOf(choice)}`)
+  if (scene === 'coach') {
+    for (const label of ['Turn on later', 'Turn on now']) {
+      const choice = [...document.querySelectorAll('button')].find((el) => (el.textContent || '').trim() === label)
+      if (!choice) problems.push(`${scene}: missing ${label}`)
+    }
   }
   for (const el of opaque) {
     const name = String(el.className)
@@ -183,7 +185,9 @@ function sceneProblems(scene: string): string[] {
     const frost =
       name.includes('onboard-persona--choice') ||
       name.includes('onboard-tell-card') ||
-      name.includes('overlay-chrome-card')
+      name.includes('overlay-chrome-card') ||
+      name.includes('onboard-coach-choice') ||
+      name.includes('onboard-interview-chip')
     if (!frost && alphaOf(el) < 0.92) problems.push(`${scene}: ${name} alpha ${alphaOf(el)}`)
   }
   if (scene === 'surfaces') {
@@ -197,10 +201,6 @@ function sceneProblems(scene: string): string[] {
       const rect = cont.getBoundingClientRect()
       if (rect.bottom > viewH + 1 || rect.top < -1) problems.push(`${scene}: Continue outside viewport`)
     }
-  }
-  const input = document.querySelector('input')
-  if (scene === 'surfaces' && input && alphaOf(input) < 0.92) {
-    problems.push(`${scene}: name input alpha ${alphaOf(input)}`)
   }
   const row = document.querySelector('.onboard-persona-row')
   const tell = document.querySelector('.onboard-tell-card')

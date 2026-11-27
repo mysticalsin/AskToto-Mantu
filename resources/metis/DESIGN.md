@@ -182,7 +182,7 @@ in, else license or Ready (never appearance). Interview → license or Ready. Li
 
 **Act 4 heading on KineticGrid.** Kicker "Last one" and title "How should Métis show up?" must read on `#05010a`: near-white, stronger weight. A soft local light sits behind the heading cluster only. Tell the room stays the bright spotlight (`rgba(255,255,255,0.22)`). No full-stage white wash.
 
-**How should Métis show up.** Four choices, one row, labels only: General, Meeting, Sales, Interview. A saved mode outside that set stays on the row. Recruiting, Negotiation, Presentation, Support, and Cold Calling stay in Settings. The name field, the four choices, Tell the room, and Continue fit a 1280×720 window. This step does not scroll.
+**How should Métis show up.** Four choices, one row, labels only: General, Meeting, Sales, Interview. A saved mode outside that set stays on the row. Recruiting, Negotiation, Presentation, Support, and Cold Calling stay in Settings. The name field, the four choices, Tell the room, and Continue fit a 1280×720 window. The tour does not scroll and does not show a scrollbar. Fields and choice buttons sit on the kinetic grid: no black fill.
 
 **Onboarding appearance (Tony ask).** Right after the demo (reveal), Métis always sits at the top. There is no "where should it sit" choice. The next screen asks only Hidden vs Pill vs Bar. Heading stays **How should Métis look?** (`ONBOARDING_APPEARANCE_HEADING`). Ready stays the terminal act.
 

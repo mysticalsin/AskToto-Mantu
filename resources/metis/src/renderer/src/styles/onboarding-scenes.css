@@ -552,7 +552,7 @@ button.onboard-cta {
   padding: 0 12px;
   border: 1px solid rgba(255, 255, 255, 0.2);
   border-radius: 10px;
-  background: rgba(0, 0, 0, 0.24);
+  background: transparent;
   color: var(--color-ink);
   font-size: 14px;
 }
@@ -679,7 +679,7 @@ button.onboard-cta {
   backdrop-filter: none;
 }
 .onboard-tour-slot input:not([type='checkbox']) {
-  background-color: rgb(5, 1, 10);
+  background-color: transparent;
 }
 .onboard-coach [data-testid='coach-edge-preview'] {
   position: relative;
@@ -691,5 +691,5 @@ button.onboard-cta {
 .onboard-coach-choice {
   position: relative;
   z-index: 3;
-  background-color: rgb(5, 1, 10);
+  background-color: transparent;
 }
