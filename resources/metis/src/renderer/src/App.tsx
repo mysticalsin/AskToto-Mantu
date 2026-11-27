@@ -4298,7 +4298,6 @@ export function App(): JSX.Element {
                 screenCapturedAt={ctxCapturedAt}
                 onTranscript={toggleTranscript}
                 transcriptShown={view === 'copilot' && !collapsed && transcriptShown}
-                onNewMeeting={newMeeting}
                 customModes={settings?.customModes}
                 canPrewarm={!!settings?.visionAvailable && (settings?.screenAsk ?? true)}
                 thinkingOn={settings?.thinkingMode === 'always'}

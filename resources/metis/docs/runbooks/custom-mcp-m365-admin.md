@@ -112,5 +112,4 @@ The policy rules above are covered by the policy tests; they are resolved here a
 
 ```bash verify-dry
 npx vitest run src/main/features/custom-mcp/policy.test.ts
-npx vitest run src/renderer/src/features/settings/DataDisclosureSection.test.ts
 ```
