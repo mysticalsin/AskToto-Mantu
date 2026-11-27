@@ -144,7 +144,7 @@ describe('parakeet thread count', () => {
     await waitForCount(h.port, 1)
     const cfg = h.config() as { modelConfig: { numThreads: number } }
     expect(cfg.modelConfig.numThreads).toBeGreaterThanOrEqual(1)
-    expect(cfg.modelConfig.numThreads).toBeLessThanOrEqual(4)
+    expect(cfg.modelConfig.numThreads).toBeLessThanOrEqual(2)
   })
 })
 

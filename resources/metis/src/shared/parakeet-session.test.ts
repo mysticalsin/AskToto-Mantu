@@ -17,6 +17,17 @@ describe('parakeetOfflineConfig', () => {
     expect(config.modelConfig.modelType).toBe('nemo_transducer')
     expect(config.modelConfig.provider).toBe('cpu')
     expect(config.modelConfig.numThreads).toBe(2)
+    expect(
+      parakeetOfflineConfig(
+        {
+          encoder: 'encoder.int8.onnx',
+          decoder: 'decoder.int8.onnx',
+          joiner: 'joiner.int8.onnx',
+          tokens: 'tokens.txt'
+        },
+        4
+      ).modelConfig.numThreads
+    ).toBe(2)
     expect(config.featConfig).toEqual({ sampleRate: 16_000, featureDim: 80 })
   })
 

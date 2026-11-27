@@ -12,6 +12,9 @@ export interface ParakeetModelFiles {
   tokens: string
 }
 
+/** Four threads changed words on the Spanish fixture. The session never asks for more than two. */
+const MAX_PARAKEET_THREADS = 2
+
 export function parakeetOfflineConfig(files: ParakeetModelFiles, numThreads: number): {
   featConfig: { sampleRate: number; featureDim: number }
   modelConfig: {
@@ -24,7 +27,9 @@ export function parakeetOfflineConfig(files: ParakeetModelFiles, numThreads: num
   }
   decodingMethod: 'greedy_search'
 } {
-  const threads = Number.isFinite(numThreads) ? Math.max(1, Math.floor(numThreads)) : 1
+  const threads = Number.isFinite(numThreads)
+    ? Math.min(MAX_PARAKEET_THREADS, Math.max(1, Math.floor(numThreads)))
+    : 1
   return {
     featConfig: { sampleRate: PARAKEET_SAMPLE_RATE, featureDim: 80 },
     modelConfig: {
