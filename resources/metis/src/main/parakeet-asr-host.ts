@@ -19,8 +19,6 @@ const AUDIBLE_RMS = 0.005
 /** Shorter chunks are not retried: too little audio for padding to change the outcome. */
 const RETRY_MIN_SAMPLES = SAMPLE_RATE * 0.3
 const RETRY_PAD_SAMPLES = Math.round(SAMPLE_RATE * 0.6)
-/** Silence used only when a finished decode comes back empty. A pad on every window changed Spanish words. */
-const TAIL_PAD_SAMPLES = Math.round(SAMPLE_RATE * 0.5)
 /**
  * Some windows that start mid-word decode to nothing even with padding (about 4% of live windows on read speech),
  * and removing the first 0.1 to 0.4 s brings the words back. Only a window this long that is audible and empty
@@ -226,10 +224,8 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
         }
         if (text === '' && level >= AUDIBLE_RMS && body.length >= HEAD_TRIM_MIN_SAMPLES) {
           for (const seconds of HEAD_TRIMS_SEC) {
-            const trimmed = body.subarray(Math.round(SAMPLE_RATE * seconds))
-            const padded = new Float32Array(trimmed.length + TAIL_PAD_SAMPLES)
-            padded.set(trimmed)
-            text = await decode(padded)
+            // Decode the trimmed audio itself. Added silence changed Spanish and German words.
+            text = await decode(body.subarray(Math.round(SAMPLE_RATE * seconds)))
             if (text !== '') break
           }
         }
