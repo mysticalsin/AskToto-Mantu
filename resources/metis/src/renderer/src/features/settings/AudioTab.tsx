@@ -486,7 +486,7 @@ export function AudioTab({
         />
         <label className="flex items-center justify-between gap-3 px-1 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
           <span className="flex items-center gap-2">
-            Auto-answer cooldown · {settings.suggestEverySec}s
+            Wait {settings.suggestEverySec} seconds between replies
             <ManagedChip keys={settings.managedKeys} k="suggestEverySec" />
           </span>
           <input
