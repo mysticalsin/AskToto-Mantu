@@ -17,6 +17,7 @@ import { adminManagedContent, managedPolicyAuthority } from '../../store'
 import { isPathAdminOnlyWritableAsync } from '../../win-security'
 import { auditSink } from './audit'
 import { createCustomMcpService, type CustomMcpSecrets, type CustomMcpWire } from './custom-mcp-service'
+import { catalogEntries, createCatalogDraft } from './catalog'
 import { m365Refusal, readCustomMcpPolicy, type CustomMcpPolicy } from './policy'
 import { createCustomMcpRegistry, createFileCustomMcpStore, type CustomMcpStore } from './registry'
 import { createResearchSource } from './research-source'
@@ -118,11 +119,18 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
   })
   // G64 asks the custom source how to classify a tool; unknown tools are irreversible writes.
   registerMcpEffectClassifier('custom', (input) => service.classify(input))
+  const draftFromCatalog = createCatalogDraft({
+    policy,
+    draft: (input) => service.draft(input),
+    registry,
+    hasSecret: (id) => secrets.has(id)
+  })
   registerCustomMcpIpc(deps.ipcMain, {
     assertMainWindow: deps.assertMainWindow,
     requireAuth: deps.requireAuth,
     service,
-    registry
+    registry,
+    catalog: { list: () => catalogEntries(policy()), draft: draftFromCatalog }
   })
   deps.ownerSession.onRevoked((ref, reason) => {
     if (reason !== 'sign-out' && reason !== 'auth-changed') return
