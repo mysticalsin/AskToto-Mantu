@@ -13,19 +13,20 @@ vi.mock('react-router-dom', () => ({
 
 type Row = MeetingFeedRow & { wordCount?: number; note?: string; hasTranscript?: boolean }
 
-const shell = (feed: Row[]): DashboardData =>
-  ({
-    meta: { is_placeholder: false, note: 'fixture', generated: '2026-01-01T00:00:00.000Z', n_deals: 0 },
-    deals: [],
-    coaching_insights: [],
-    account_graph: { nodes: [], edges: [] },
-    accounts: [],
-    people: [],
-    meetings_feed: feed,
-    warnings: [],
-    ingest_errors: [],
-    status: { meetings: feed.length, people: 0, accounts: 0, deals: 0, nodes: 0, edges: 0 }
-  }) as DashboardData
+const shell = (feed: Row[]): DashboardData => ({
+  meta: { is_placeholder: false, note: 'fixture', generated: '2026-01-01T00:00:00.000Z', n_deals: 0 },
+  deals: [],
+  coaching_insights: [],
+  account_graph: { nodes: [], edges: [] },
+  account_summaries: [],
+  sector_summaries: [],
+  accounts: [],
+  people: [],
+  meetings_feed: feed,
+  warnings: [],
+  ingest_errors: [],
+  status: { meetings: feed.length, people: 0, accounts: 0, deals: 0, nodes: 0, edges: 0 }
+})
 
 const row = (over: Partial<Row> = {}): Row => ({
   slug: 'empty-md',
