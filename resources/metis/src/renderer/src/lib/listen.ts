@@ -1959,7 +1959,7 @@ export function useListen(
               // openChannel() stores the full stream (video + audio); closeChannel() calls t.stop()
               // on every track when Listen ends, releasing the recording indicator cleanly then.
               // acquireLoopback never stops tracks, so this contract holds.
-              sys = await acquireLoopback()
+              sys = await acquireLoopback(myEpoch)
             } finally {
               await window.toto.armAudio(false)
             }

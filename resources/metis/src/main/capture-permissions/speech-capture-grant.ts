@@ -111,6 +111,9 @@ export class SpeechCaptureGrantRegistry {
 
   beginPendingGrant(context: SpeechCaptureContext): PendingSpeechCaptureGrant | null {
     if (!this.armed || !validContext(context) || !sameContext(this.acceptedContext, context)) return null
+    // A second request must not replace the token. The display-media handler records a deny
+    // against whatever token it was given, so handing it the live token would drop the grant.
+    if (this.pending) return null
     const token = Object.freeze({})
     this.pending = { token, context: copyContext(context) }
     return token
