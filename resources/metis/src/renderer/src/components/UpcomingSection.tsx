@@ -72,7 +72,10 @@ export function UpcomingSection({
   return (
     <div className="mb-1.5">
       <div className="mb-1 flex items-center justify-between px-1">
-        <div className="cl-eyebrow flex items-center gap-1.5 text-[color:var(--color-ink-3)]">
+        <div
+          className="cl-eyebrow flex items-center gap-1.5 text-[color:var(--color-ink-3)]"
+          style={{ textTransform: 'none', letterSpacing: '0' }}
+        >
           {loading ? <InlineOrb kind="searching" /> : <RefreshCw size={10} />}
           Upcoming
         </div>
@@ -96,7 +99,9 @@ export function UpcomingSection({
           className="no-drag focus-ring flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-white/[0.06]"
         >
           <Calendar size={13} className="shrink-0 text-[color:var(--color-ink-3)]" />
-          <span className="text-[12px] text-[color:var(--color-ink-2)]">Connect your calendar</span>
+          <span className="text-[12px] text-[color:var(--color-ink-2)]">
+            Connect your calendar in Settings → Meetings
+          </span>
         </button>
       ) : events.length === 0 && !loading ? (
         <div className="px-2 py-1 text-[12px] text-[color:var(--color-ink-3)]">
