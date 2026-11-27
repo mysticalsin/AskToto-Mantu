@@ -28,6 +28,13 @@ LEAD_ACTION: write private ADR-014 recording platform/region/managed Postgres/op
 Until the platform is approved, work proceeds against this profile. Nothing in
 it is deployed.
 
+## Spotlight Ref MCP
+
+`spotlight-ref-mcp/` is a read-only stdio server the coach can search for reference
+projects. The folder holds a fictitious fixture and a file adapter. The real data
+source is D-SPOT-01 (pending). Build, test, and the admin policy entry are in
+`spotlight-ref-mcp/README.md`.
+
 ## Use
 
 ```

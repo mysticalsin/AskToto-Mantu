@@ -38,6 +38,8 @@
     "//test:operator": "Same reason as test:proxy: operator/ is outside the root vitest include globs. Chained into npm test.",
     "test:operator": "vitest run --config operator/vitest.config.ts",
     "test:meeting-bot": "vitest run --config meeting-bot/vitest.config.ts",
+    "test:spotlight-ref": "vitest run --config services/spotlight-ref-mcp/vitest.config.ts",
+    "build:spotlight-ref": "node services/spotlight-ref-mcp/scripts/build.mjs",
     "build:operator-client": "node operator/scripts/build-client.mjs",
     "build:operator-world": "node operator/scripts/build-world.mjs",
     "migrate:operator": "node operator/scripts/migrate.mjs",
