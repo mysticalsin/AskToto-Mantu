@@ -97,15 +97,17 @@ describe('non-removable components follow the computer', () => {
 })
 
 describe('OptionalComponentsSection (G87)', () => {
-  it('does not say a missing download is already on disk', () => {
+  it('leaves out an extra copy that is not on this computer', () => {
     const { text } = render({ components: [status('parakeet', { presence: 'absent' })] })
-    expect(text).toContain('150 MB download')
-    expect(text).not.toContain('on disk')
+    expect(text).not.toContain('Parakeet (fast offline speech)')
+    expect(text).not.toContain('150 MB download')
+    expect(text).toContain('Also on this device')
   })
 
   it('shows size, provider, source host and privacy for each component', () => {
     const { text } = render()
-    for (const id of ['local-llm', 'whisper', 'parakeet']) {
+    expect(text).not.toContain('Provider of local-llm')
+    for (const id of ['whisper', 'parakeet']) {
       expect(text).toContain(`Provider of ${id}`)
       expect(text).toContain(`Privacy note of ${id}`)
     }

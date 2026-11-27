@@ -115,22 +115,35 @@ export function OptionalComponentsView(props: OptionalComponentsViewProps): JSX.
       lastPlanned.current = null
     }
   }, [plan])
+  const shown = components.filter(
+    (item) =>
+      item.presence !== 'absent' ||
+      item.failure != null ||
+      plan?.componentId === item.id ||
+      receipt?.componentId === item.id
+  )
   return (
     <section
       aria-label="Optional on-device components"
       className="rounded-xl border border-[var(--cl-border)] bg-white/[0.02] p-3"
     >
-      <h3 className="text-[13px] font-medium text-[color:var(--cl-foreground)]">Optional components</h3>
-      <p className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-        Extra downloads. Listen works without them. Removing one frees disk space and never touches your meetings or notes.
-      </p>
+      {shown.length > 0 && (
+        <>
+          <h3 className="text-[13px] font-medium text-[color:var(--cl-foreground)]">Optional components</h3>
+          <p className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+            Extra downloads. Listen works without them. Removing one frees disk space and never touches your meetings or
+            notes.
+          </p>
+        </>
+      )}
       {message && (
         <p role="alert" className="mt-2 text-[11px] text-amber-300">
           {message}
         </p>
       )}
+      {shown.length > 0 && (
       <ul className="mt-2 flex flex-col gap-2 p-0" style={{ listStyle: 'none' }}>
-        {components.map((item) => {
+        {shown.map((item) => {
           const failure = item.failure ? matrixRowFor(item.id, item.failure) : null
           const planned = plan?.componentId === item.id ? plan : null
           const rowReceipt = receipt?.componentId === item.id ? receipt : null
@@ -226,6 +239,7 @@ export function OptionalComponentsView(props: OptionalComponentsViewProps): JSX.
           )
         })}
       </ul>
+      )}
       <h4 className="mt-3 text-[12px] font-medium text-[color:var(--cl-foreground)]">Also on this device</h4>
       <ul className="mt-1 flex flex-col gap-1.5 p-0 text-[11px]" style={{ listStyle: 'none' }}>
         {fixedComponents().map((item) => (
