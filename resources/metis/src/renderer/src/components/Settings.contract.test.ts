@@ -114,20 +114,22 @@ describe('disconnectDust() clears dustTokenMintedAt (finding 4)', () => {
   })
 })
 
-describe('the Custom provider tile can actually be selected (finding 5)', () => {
-  const block = blockAfter('{shown.map((id) => (', '))}\n          </div>')
+describe('extra providers are one paste field (finding 5)', () => {
+  // The extra-model tile grid was removed. Those providers are the one API key field in AiSection.
+  const block = blockAfter('Paste a key. Métis detects the provider.', '{/* Featured API providers')
 
-  it(
-    "seeds a valid https:// customBaseUrl alongside provider:'custom' so SettingsSchema's refine " +
-      "(provider !== 'custom' || /^https:\\/\\//i.test(customBaseUrl)) does not revert the write",
-    () => {
-      expect(block).toMatch(/id === 'custom'/)
-      expect(block).toMatch(/customBaseUrl:\s*'https:\/\//)
-    }
-  )
+  it('detects the provider from one key field instead of a tile list', () => {
+    expect(block).toMatch(/You do not pick from a list/)
+    expect(block).toMatch(/aria-label="API key"/)
+    expect(block).toMatch(/placeholder="Paste an API key"/)
+    expect(block).toMatch(/void saveDetectedKey\(\)/)
+  })
 
-  it('does not touch customBaseUrl when one is already a valid https:// URL (no clobbering a real endpoint)', () => {
-    expect(block).toMatch(/!\/\^https:\\\/\\\/\/i\.test\(settings\.customBaseUrl\)/)
+  it('saveDetectedKey selects the detected provider from that field', () => {
+    const save = blockAfter('const saveDetectedKey = async', "setDetectedKey('')")
+    expect(save).toMatch(/detectProvider\(trimmed\)/)
+    expect(save).toMatch(/AUTO_DETECTED_PROVIDERS\.has\(id\)/)
+    expect(save).toMatch(/patch\(\{ provider: id \}\)/)
   })
 })
 
