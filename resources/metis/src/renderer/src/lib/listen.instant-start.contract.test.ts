@@ -66,7 +66,7 @@ describe('MQA-285 — admitted capture proceeds without waiting for ASR readines
 
   it('keeps pumping queued windows once ASR reports ready so the first second is not dropped', () => {
     expect(SRC).toMatch(/pump\(\) \/\/ drain windows captured while the model loaded/)
-    expect(startBody).toMatch(/if \(readyRef\.current\) pump\(\)/)
+    expect(startBody).toMatch(/if \(readyNow\(\)\) pump\(\)/)
   })
 })
 
