@@ -40,6 +40,11 @@ import { UNSUPPORTED_DICTATION_PORTS, type DictationHostPorts } from './dictatio
 import { DICTATION_STATUS_IPC, type DictationShortcut, type DictationStatus } from '@shared/dictation-status'
 import { toDictationStatus } from './dictation-status'
 import { DictationSession, type DictationAuditPhase, type DictationSnapshot } from './dictation-session'
+import {
+  DICTATION_MODEL_RELEASE_MS,
+  dictationReleaseDelayMs,
+  dictationReleaseRetryMs
+} from './dictation-model-release'
 
 interface WindowLike {
   isDestroyed(): boolean
@@ -62,7 +67,9 @@ export interface DictationRuntimeDeps {
   onboardingActive(): boolean
   /** The same availability the activation authority and IPC handlers use (engine-decoupled). */
   availability(): CommandMicAvailabilityResult
-  parakeet: { ensure(): Promise<void> }
+  parakeet: { ensure(): Promise<void>; release?: () => Promise<void> }
+  /** A meeting or an import still owns the recognizer. Absent means this runtime is the only owner. */
+  asrSharedBusy?: () => boolean
   /** The voice hold chord's mask: a dictation chord equal to it is switched off. */
   voiceChordMask(): number
   /** A voice turn is listening or being recognized. */
@@ -107,6 +114,8 @@ export interface DictationRuntimeDeps {
   now?(): number
   newTurnId?(): string
   audit?(phase: DictationAuditPhase, detail?: { reason?: string }): void
+  /** Loads the custom dictionary before a key goes down. Absent in tests. */
+  warmDictionary?(): void
 }
 
 export interface DictationRuntime {
@@ -237,6 +246,21 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
       audit: (event, data) => auditLog(event, { ...data, chord: 'dictation' })
     })
   const memory = deps.memory ?? currentDictationMemory
+  let warmed = false
+  let modelTicket = 0
+  let releaseTail: Promise<void> = Promise.resolve()
+  let releaseTimer: ReturnType<typeof setTimeout> | null = null
+  const clearModelRelease = (): void => {
+    if (!releaseTimer) return
+    clearTimeout(releaseTimer)
+    releaseTimer = null
+  }
+  const releaseInputs = (state: string) => ({
+    warmed,
+    meetingOrImportBusy: deps.asrSharedBusy?.() === true,
+    voiceBusy: deps.voiceTurnBusy(),
+    state
+  })
   const memorySink: DictationMemorySink = {
     segmentRecognized: (turnId, text, raw) => memory()?.sink.segmentRecognized(turnId, text, raw),
     draftPreserved: (turnId, draft) => memory()?.sink.draftPreserved(turnId, draft),
@@ -275,7 +299,18 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
     stopLease: (reason) => {
       if (!capture && isDictationLease(deps.authority.activeLease)) deps.authority.hardStop(reason)
     },
-    speech: { prewarm: () => deps.parakeet.ensure() },
+    speech: {
+      prewarm: () => {
+        warmed = true
+        modelTicket += 1
+        clearModelRelease()
+        const ticket = modelTicket
+        return releaseTail.then(() => {
+          if (ticket !== modelTicket || !warmed) return
+          return deps.parakeet.ensure()
+        })
+      }
+    },
     ports:
       deps.ports ??
       (platform === 'darwin'
@@ -310,6 +345,7 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
       // With a standalone indicator the failure is shown there. A notification stands in only when it cannot be.
       const shown = capture ? capture.canShow() : windowVisible()
       if (status.state === 'failed' && status.message !== null && !shown) deps.notify?.(status.message)
+      scheduleModelRelease(snapshot.state)
     },
     push: {
       begin: (payload) => {
@@ -328,6 +364,41 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
     now: deps.now ?? Date.now,
     audit: deps.audit ?? ((phase, detail) => auditLog('dictation.turn', { phase, ...detail }))
   })
+  async function unloadRecognizer(ticket: number): Promise<void> {
+    if (ticket !== modelTicket) return
+    if (dictationReleaseDelayMs(releaseInputs(session.snapshot().state)) === null) return
+    warmed = false
+    await deps.parakeet.release?.()
+  }
+  function onModelReleaseDue(): void {
+    releaseTimer = null
+    const inputs = releaseInputs(session.snapshot().state)
+    if (dictationReleaseRetryMs(inputs) !== null) {
+      armModelRelease()
+      return
+    }
+    if (dictationReleaseDelayMs(inputs) === null) return
+    const ticket = modelTicket
+    releaseTail = releaseTail
+      .catch(() => undefined)
+      .then(() => unloadRecognizer(ticket))
+      .catch(() => undefined)
+  }
+  function armModelRelease(): void {
+    if (releaseTimer) return
+    const timer = setTimeout(onModelReleaseDue, DICTATION_MODEL_RELEASE_MS)
+    releaseTimer = timer
+    timer.unref?.()
+  }
+  function scheduleModelRelease(state: string): void {
+    const inputs = releaseInputs(state)
+    if (dictationReleaseDelayMs(inputs) === null && dictationReleaseRetryMs(inputs) === null) {
+      clearModelRelease()
+    } else {
+      armModelRelease()
+    }
+    if (state === 'idle' || state === 'done' || state === 'failed' || state === 'off') deps.warmDictionary?.()
+  }
   const sink: DictationCaptureSink = {
     capturing: (turnId) => session.report({ turnId, phase: 'capturing' }),
     failed: (turnId, reason) => session.captureFailed(turnId, reason),
@@ -352,6 +423,7 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
       session.refresh()
       configureCapture()
       warmInsertHelper()
+      deps.warmDictionary?.()
     },
     refresh() {
       // The watcher reads the same effective setting, so refresh starts, re-aims or stops its helper.
@@ -359,6 +431,7 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
       chord.refresh()
       configureCapture()
       warmInsertHelper()
+      deps.warmDictionary?.()
     },
     onSignedIn: () => chord.onSignedIn(),
     onHardStop(reason) {
@@ -394,6 +467,9 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
     snapshot: () => session.snapshot(),
     status: () => toDictationStatus(session.snapshot()),
     dispose() {
+      modelTicket += 1
+      warmed = false
+      clearModelRelease()
       releaseArm()
       chord.stop()
       session.dispose()

@@ -104,6 +104,8 @@ export interface VoiceActionsRuntimeDeps {
     refine?(text: string): string | Promise<string>
     /** Where dictated words go when they cannot be typed (the person's copy buffer). */
     rescue?: { copy(text: string): boolean }
+    /** Loads the custom dictionary before a key goes down. */
+    warmDictionary?(): void
   }
   /**
    * Hold-to-talk through the standalone capture host (the same window dictation listens in). With it a voice turn
@@ -403,6 +405,7 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
     onboardingActive: deps.onboardingActive,
     availability: deps.availability,
     parakeet: deps.parakeet,
+    asrSharedBusy: () => deps.speechBusy() || deps.authority.hasMeetingReservation,
     voiceChordMask: () => voiceChordMask(resolveVoiceActionsChord(voice(), platform)),
     voiceTurnBusy: () => {
       const state = session.snapshot().state
@@ -414,6 +417,7 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
     capture: deps.dictation?.capture,
     refine: deps.dictation?.refine,
     rescue: deps.dictation?.rescue,
+    warmDictionary: deps.dictation?.warmDictionary,
     onBegin: () => quietReplies('voice-hold'),
     notify: notifyHidden,
     newTurnId: deps.newTurnId

@@ -55,15 +55,17 @@ function fakeBridges() {
   const voice = stateBridge(voiceSnap('confirming', 1))
   const offSettings = vi.fn()
   const offReleased = vi.fn()
+  const offMeeting = vi.fn()
   const quiet = {
     getQuietPolicy: vi.fn(async () => QUIET),
     onSettingsChanged: vi.fn(() => offSettings),
-    onQuietOutputReleased: vi.fn(() => offReleased)
+    onQuietOutputReleased: vi.fn(() => offReleased),
+    onMeetingPhaseChanged: vi.fn(() => offMeeting)
   }
   const calendarResult: CalendarTodayResult = { ok: true, events: [] }
   const calendarToday = vi.fn(async () => calendarResult)
   const bridges: PeekBridges = { dictation, voice, quiet, calendarToday }
-  return { bridges, dictation, voice, quiet, calendarToday, offSettings, offReleased }
+  return { bridges, dictation, voice, quiet, calendarToday, offSettings, offReleased, offMeeting }
 }
 
 async function flush(): Promise<void> {
@@ -162,7 +164,12 @@ describe('notch peek content (G52)', () => {
     const called = Object.entries(f.quiet)
       .filter(([, fn]) => (fn as ReturnType<typeof vi.fn>).mock.calls.length > 0)
       .map(([name]) => name)
-    expect(called.sort()).toEqual(['getQuietPolicy', 'onQuietOutputReleased', 'onSettingsChanged'])
+    expect(called.sort()).toEqual([
+      'getQuietPolicy',
+      'onMeetingPhaseChanged',
+      'onQuietOutputReleased',
+      'onSettingsChanged'
+    ])
     expect(f.calendarToday).toHaveBeenCalledTimes(2)
     const onReveal = vi.fn()
     const element = OverlayPeekBody({
@@ -213,6 +220,7 @@ describe('notch peek content (G52)', () => {
     expect(f.voice.listeners.size).toBe(0)
     expect(f.offSettings).toHaveBeenCalledTimes(1)
     expect(f.offReleased).toHaveBeenCalledTimes(1)
+    expect(f.offMeeting).toHaveBeenCalledTimes(1)
     const quietCalls = f.quiet.getQuietPolicy.mock.calls.length
     const calendarCalls = f.calendarToday.mock.calls.length
     vi.advanceTimersByTime(60 * 60_000)
