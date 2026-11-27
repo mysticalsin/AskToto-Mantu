@@ -35,7 +35,7 @@ import { OnboardingCoachScene } from './OnboardingCoachScene'
 import { OnboardingInterviewScene, useInterviewAvailability } from './OnboardingInterviewScene'
 export { licenseErrorMessage } from './OnboardingLicenseScene'
 import { HeroWelcome, OnboardingHeroVideo, prefersReducedMotion } from './OnboardingWelcomeScene'
-import { SignInWall } from './SignInWall'
+import { OnboardingSignInScene } from './OnboardingSignInScene'
 import { AiConnectCard } from './AiConnectCard'
 import { OperatorReportingCaption } from '../features/settings/OperatorReportingSection'
 import { SETUP_ROW_CLASS, SetupFooter, SetupFrame, SetupRows } from './OnboardingSetupFrame'
@@ -1032,7 +1032,7 @@ export function OnboardingExperience({
   ) {
     return (
       <div className="onboard-root relative z-10 flex h-full w-full items-center justify-center px-6">
-        <SignInWall status={authStatus} onSignIn={onSignIn} onOpenSettings={onOpenSettings} />
+        <OnboardingSignInScene authStatus={authStatus} onSignIn={onSignIn} onOpenSettings={onOpenSettings} />
       </div>
     )
   }

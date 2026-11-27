@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { ShieldCheck, AlertCircle, X } from 'lucide-react'
 import { AgentStatus, InlineOrb } from './AgentStatus'
 import type { AuthStatus, SignInResult } from '@shared/ipc'
+import { MICROSOFT_SIGN_IN_NOT_CONFIGURED, microsoftSignInErrorLine } from '../lib/microsoft-account'
 import { MantuLogo } from './MantuLogo'
 
 function MsLogo({ size = 16 }: { size?: number }): JSX.Element {
@@ -14,28 +15,6 @@ function MsLogo({ size = 16 }: { size?: number }): JSX.Element {
       <rect x={g + 2} y={g + 2} width={g} height={g} fill="#FFB900" />
     </svg>
   )
-}
-
-/**
- * Turn a raw Entra sign-in error into one friendly, actionable line. The raw strings come from
- * main/auth.ts signIn() (timeout, wrong-tenant, wrong-domain) and from MSAL / the loopback server
- * (cancelled, no code, network). Keep the already-specific org/domain messages verbatim.
- */
-function friendlyAuthError(raw: string, domain: string | undefined): string {
-  const e = raw.toLowerCase()
-  if (/outside your organization/.test(e)) {
-    const partOf = domain ? `@${domain}` : 'your organization'
-    const pick = domain ? `@${domain}` : 'organization'
-    return `That account isn't part of ${partOf}. Pick your ${pick} work account in the browser.`
-  }
-  if (/use your @/.test(e)) return raw // already names the exact domain to use
-  if (/timed out|timeout/.test(e)) return 'The sign-in window timed out or was closed. Click to try again.'
-  if (/no authorization code|cancel|denied|access_denied/.test(e))
-    return 'Sign-in was cancelled before it finished. Click to try again.'
-  if (/network|fetch failed|enotfound|econnrefused|getaddrinfo|offline|dns|socket|network_error/.test(e))
-    return 'Could not reach Microsoft. Check your connection and try again.'
-  if (/invalid state/.test(e)) return "Sign-in couldn't be verified for security. Try again."
-  return raw
 }
 
 /** Hard gate shown when Azure SSO is configured but the user is not signed in. Blocks all app use. */
@@ -80,7 +59,7 @@ export function SignInWall({
     if (id !== attempt.current) return
     setBusy(false)
     if (!r.ok) {
-      setErr(friendlyAuthError(r.error || 'Sign-in failed.', status.domain))
+      setErr(microsoftSignInErrorLine(r.error || 'Sign-in failed.', status.domain))
     } else if (r.configured === false) {
       // signIn() short-circuited: `ok:true` here means "nothing to do" (SSO isn't actually
       // configured), NOT "you're signed in" — this wall is only shown because sign-in is still
@@ -92,9 +71,7 @@ export function SignInWall({
       // fields actually live — there is no "Account" tab, so the old copy pointed at a screen that does
       // not exist, from behind a wall that made every Settings route unreachable anyway. The button
       // below is the route; main permits exactly those three fields to be written from this state.
-      setErr(
-        "Microsoft sign-in isn't set up on this device yet. Add your organization's IDs in Settings → Calendar, or contact your admin."
-      )
+      setErr(MICROSOFT_SIGN_IN_NOT_CONFIGURED)
       setShowSetup(true)
     }
   }
@@ -137,7 +114,7 @@ export function SignInWall({
       window.location.reload()
     } catch (e) {
       setResetPhase('idle')
-      setErr(friendlyAuthError(e instanceof Error ? e.message : 'Reset failed.', status.domain))
+      setErr(microsoftSignInErrorLine(e instanceof Error ? e.message : 'Reset failed.', status.domain))
     }
   }
   return (

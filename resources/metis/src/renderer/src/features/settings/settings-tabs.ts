@@ -214,6 +214,8 @@ export const TABS: SettingsTab[] = [
       'serial',
       'install date',
       'about you',
+      'account',
+      'microsoft account',
       'license',
       'keyboard shortcuts',
       'hotkeys',
