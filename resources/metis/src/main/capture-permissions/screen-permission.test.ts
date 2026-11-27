@@ -1,6 +1,84 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_PERMISSION_STATE, type PermissionState } from '@shared/screen-permission'
 import { createScreenPermission, type ScreenPermissionDeps } from './screen-permission'
+
+// A vi.fn() return value is observed with `.then`, which settles a rejection. openExternal has to be a
+// plain function so a refused pane open surfaces as an unhandledRejection when nothing catches it.
+const gate = vi.hoisted(() => ({
+  openCalls: [] as string[],
+  openExternal: (_url: string): Promise<void> => Promise.resolve(),
+  getSources: (): Promise<unknown[]> => Promise.resolve([])
+}))
+
+vi.mock('electron', () => ({
+  app: {
+    getVersion: () => '0.0.0-test',
+    getName: () => 'Metis',
+    getPath: (name: string) => `/tmp/asktoto-test/${name}`,
+    isPackaged: false,
+    on: () => undefined,
+    once: () => undefined,
+    isReady: () => true,
+    whenReady: () => Promise.resolve()
+  },
+  shell: { openExternal: (url: string) => gate.openExternal(url), openPath: async () => '' },
+  systemPreferences: {
+    getMediaAccessStatus: () => 'denied',
+    askForMediaAccess: async () => false
+  },
+  desktopCapturer: { getSources: () => gate.getSources() },
+  safeStorage: {
+    isEncryptionAvailable: () => false,
+    encryptString: (value: string) => Buffer.from(value),
+    decryptString: (buffer: Buffer) => buffer.toString()
+  }
+}))
+
+vi.mock('../store', () => ({
+  getSettings: () => ({
+    permissionState: {
+      screenAskedFor: null,
+      screenGrantedFor: null,
+      attestedOnAt: 0,
+      repairStartedAt: 1,
+      repairFailed: false
+    }
+  }),
+  setSettings: () => undefined
+}))
+
+vi.mock('../qa-hooks', () => ({ QA_IDENTITY_BUILD: false }))
+
+import { resumeScreenRepairOnBoot } from './screen-permission-runtime'
+
+const SCREEN_RECORDING_PANE = 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'
+
+async function rejectionReasons(run: () => void): Promise<unknown[]> {
+  const reasons: unknown[] = []
+  const onRejection = (reason: unknown): void => {
+    reasons.push(reason)
+  }
+  process.on('unhandledRejection', onRejection)
+  try {
+    run()
+    await new Promise((resolve) => setImmediate(resolve))
+    await new Promise((resolve) => setImmediate(resolve))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  } finally {
+    process.off('unhandledRejection', onRejection)
+  }
+  return reasons
+}
+
+function withPlatform(platform: NodeJS.Platform, run: () => void): void {
+  const previous = process.platform
+  Object.defineProperty(process, 'platform', { value: platform, configurable: true })
+  try {
+    run()
+  } finally {
+    Object.defineProperty(process, 'platform', { value: previous, configurable: true })
+  }
+}
 
 const CDHASH = 'a'.repeat(40)
 
@@ -121,5 +199,60 @@ describe('createScreenPermission', () => {
     h.sp.noteOutcome(true)
     expect(h.deps.loadIdentity).not.toHaveBeenCalled()
     expect(h.writes).toHaveLength(0)
+  })
+})
+
+describe('openScreenRecordingPane', () => {
+  beforeEach(() => {
+    gate.openCalls = []
+    gate.openExternal = (url: string) => {
+      gate.openCalls.push(url)
+      return Promise.resolve()
+    }
+    gate.getSources = () => Promise.resolve([])
+  })
+
+  it('a refused Screen Recording pane open does not become an unhandledRejection', async () => {
+    const failure = new Error('no handler')
+    gate.openExternal = (url: string) => {
+      gate.openCalls.push(url)
+      return Promise.reject(failure)
+    }
+    const reasons = await rejectionReasons(() => withPlatform('darwin', () => resumeScreenRepairOnBoot()))
+    expect(gate.openCalls).toEqual([SCREEN_RECORDING_PANE])
+    expect(reasons).toEqual([])
+  })
+
+  it('a refused pane open whose reason is not an Error does not become an unhandledRejection', async () => {
+    gate.openExternal = (url: string) => {
+      gate.openCalls.push(url)
+      return Promise.reject('refused')
+    }
+    const reasons = await rejectionReasons(() => withPlatform('darwin', () => resumeScreenRepairOnBoot()))
+    expect(gate.openCalls).toEqual([SCREEN_RECORDING_PANE])
+    expect(reasons).toEqual([])
+  })
+
+  it('a probe that rejects still opens the pane, and that refusal is not an unhandledRejection', async () => {
+    const failure = new Error('no handler')
+    gate.getSources = () => Promise.reject(new Error('sources unavailable'))
+    gate.openExternal = (url: string) => {
+      gate.openCalls.push(url)
+      return Promise.reject(failure)
+    }
+    const reasons = await rejectionReasons(() => withPlatform('darwin', () => resumeScreenRepairOnBoot()))
+    expect(gate.openCalls).toEqual([SCREEN_RECORDING_PANE])
+    expect(reasons).toEqual([])
+  })
+
+  it('a pane open that rejects on a later turn does not become an unhandledRejection', async () => {
+    const failure = new Error('no handler')
+    gate.openExternal = (url: string) => {
+      gate.openCalls.push(url)
+      return Promise.resolve().then(() => Promise.reject(failure))
+    }
+    const reasons = await rejectionReasons(() => withPlatform('darwin', () => resumeScreenRepairOnBoot()))
+    expect(gate.openCalls).toEqual([SCREEN_RECORDING_PANE])
+    expect(reasons).toEqual([])
   })
 })
