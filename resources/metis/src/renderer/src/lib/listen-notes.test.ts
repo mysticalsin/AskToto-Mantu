@@ -9,7 +9,9 @@ import { noteAfterCapture } from './listen-engine-fallback'
 import {
   ADMISSION_DENIED_MSG,
   CLOUD_LANGUAGE_NEXT_START_MSG,
+  DROPPED_MSG,
   LOADING_DROPPED_MSG,
+  transcriptionBehindNote,
   ON_DEVICE_FALLBACK_NOTE,
   MIC_RECOVERY_FAILED_MSG,
   missingSideCapture,
@@ -22,6 +24,14 @@ import {
   revokedCaptureMessage,
   themSilentMessage
 } from './listen-notes'
+
+describe('transcription behind', () => {
+  it('names Deepgram Nova-3 only when a broker can take the meeting', () => {
+    expect(transcriptionBehindNote(false)).toBe(DROPPED_MSG)
+    expect(transcriptionBehindNote(false)).not.toMatch(/Deepgram/)
+    expect(transcriptionBehindNote(true)).toContain('Deepgram Nova-3')
+  })
+})
 
 describe('Q03 revokedCaptureMessage (D2-6, D7-4, D7-13)', () => {
   it('names the event that ended the meeting, per platform', () => {

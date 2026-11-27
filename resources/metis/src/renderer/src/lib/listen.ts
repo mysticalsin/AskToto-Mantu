@@ -101,8 +101,8 @@ import {
 import {
   admissionDeniedMessage,
   CLOUD_LANGUAGE_NEXT_START_MSG,
-  DROPPED_MSG,
   LOADING_DROPPED_MSG,
+  transcriptionBehindNote,
   MIC_LOST_MSG,
   MIC_RECOVERY_FAILED_MSG,
   OFFLINE_MSG,
@@ -1195,7 +1195,9 @@ export function useListen(
           console.warn(`[listen] audio backpressure: dropped ${droppedFinals} window(s) (queue > ${MAX_QUEUE})`)
           // Surface it — a silent drop reads as "the transcript stopped" with no explanation. Never
           // clobber a more specific note already showing (offline, device-lost, them-silent).
-          const note = readyNow() ? DROPPED_MSG : LOADING_DROPPED_MSG
+          const broker = brokerSpeechRef.current
+          const brokerAvailable = !!broker && broker.transport === 'broker-v1' && broker.engine === 'deepgram-nova3'
+          const note = readyNow() ? transcriptionBehindNote(brokerAvailable) : LOADING_DROPPED_MSG
           setState((s) => (s.error == null ? { ...s, error: note } : s))
         }
       }

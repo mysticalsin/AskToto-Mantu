@@ -1,4 +1,5 @@
 import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
+import { verifyDeviceAsrFit } from '@shared/device-asr-fit'
 
 // Exact text of the soft "not hearing the other side" note, shared by the watchdog (sets it) and the
 // first-'them'-emission handler (clears it) so loopback arriving AFTER the watchdog fired isn't left stuck.
@@ -24,6 +25,20 @@ export const THEM_LOST_MSG =
 // Backpressure became user-visible truncation: transcription fell behind capture long enough that
 // audio windows were discarded. Exact-string contract like the other sticky notes.
 export const DROPPED_MSG = 'Transcription fell behind, so some audio was skipped. The transcript may have gaps.'
+
+/**
+ * The note after finished audio was skipped. Deepgram Nova-3 is named only when the fit check would
+ * offer it: the on-device engine is behind and a broker is available.
+ */
+export function transcriptionBehindNote(brokerAvailable: boolean): string {
+  const named = verifyDeviceAsrFit({
+    language: 'English',
+    probes: [{ engine: 'parakeet', audioSeconds: 6, elapsedMs: 12_000 }],
+    brokerAvailable
+  }).cloudAlternative
+  if (named !== 'deepgram-nova3') return DROPPED_MSG
+  return 'Transcription fell behind, so some audio was skipped. Deepgram Nova-3 is the cloud option for the next meeting.'
+}
 // Exact text of the "offline, waiting to reconnect" / "reconnected, restarting" notes, shared by
 // armNetworkRetry (sets them) and the worker's 'ready' handler (clears them once recovery succeeds) —
 // matched by exact string so other sticky notes (THEM_SILENT_MSG, the Parakeet-fallback footnote) are

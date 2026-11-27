@@ -481,7 +481,7 @@ describe('trimQueue — backpressure drop keeps the newest window per speaker (1
     expect(listenSrc).toMatch(/queue\.current = dropSupersededPartials\(queue\.current\)/)
     expect(listenSrc).toMatch(/queue\.current = trimQueue\(before, MAX_QUEUE\)/)
     // Q03/D2-7: while the model is still loading the note says so; once ready it is the original DROPPED_MSG.
-    expect(listenSrc).toMatch(/const note = readyNow\(\) \? DROPPED_MSG : LOADING_DROPPED_MSG/)
+    expect(listenSrc).toMatch(/const note = readyNow\(\) \? transcriptionBehindNote\(brokerAvailable\) : LOADING_DROPPED_MSG/)
     expect(listenSrc).toMatch(/setState\(\(s\) => \(s\.error == null \? \{ \.\.\.s, error: note \} : s\)\)/)
   })
 })
