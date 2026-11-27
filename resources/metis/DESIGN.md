@@ -356,9 +356,9 @@ Copy, English in this release:
 | Settings description, on | During a call you get a short private tip, only for you, never shown to the other people. Every call still asks first. Short parts of the transcript go to your company AI to check things off. |
 | Settings toggle | Live coach |
 | Settings intensity label | How often |
-| Gentle | Gentle: a tip every 15 to 60 seconds, and the tip stays private. |
-| Standard | Standard: a tip every 10 to 30 seconds, and the tip stays private. |
-| Strict | Strict: a tip every 5 to 10 seconds, and the tip stays private. |
+| Gentle | Gentle: a tip every 15 to 60 seconds. |
+| Standard | Standard: a tip every 10 to 30 seconds. |
+| Strict | Strict: a tip every 5 to 10 seconds. |
 | Brief | Before the call / Pre-call brief / Close brief / Refresh / Reading your notes. / Last refreshed {time} |
 | Brief sections | Last meeting / You promised / They promised / People / Concerns they raised / Questions to ask |
 | Brief empty | Nothing on file for this meeting yet. |

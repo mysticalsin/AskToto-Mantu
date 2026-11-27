@@ -182,9 +182,9 @@ export const LIVE_COACH_COPY = {
       'Every call still asks first. Short parts of the transcript go to your company AI to check things off.',
     toggle: 'Live coach',
     intensityLabel: 'How often',
-    calm: 'Gentle: a tip every 15 to 60 seconds, and the tip stays private.',
-    standard: 'Standard: a tip every 10 to 30 seconds, and the tip stays private.',
-    hard: 'Strict: a tip every 5 to 10 seconds, and the tip stays private.'
+    calm: 'Gentle: a tip every 15 to 60 seconds.',
+    standard: 'Standard: a tip every 10 to 30 seconds.',
+    hard: 'Strict: a tip every 5 to 10 seconds.'
   },
   /** The pre-call brief: what was said and promised last time, from your own meeting notes. */
   brief: {
