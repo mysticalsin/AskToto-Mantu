@@ -460,7 +460,10 @@ export function PersonalizeModes({
         {MODE_GROUPS.map((group, index) => (
           <div key={group.label} className={['flex flex-col gap-0.5', index > 0 ? 'mt-2' : ''].join(' ')}>
             {!(group.modes.length === 1 && BUILTIN_MODE_LABELS[group.modes[0]] === group.label) && (
-              <div className="cl-eyebrow mb-0.5 px-1 text-[11px] font-semibold uppercase tracking-wider text-[color:var(--cl-muted-foreground)]">
+              <div
+                className="cl-eyebrow mb-0.5 px-1 text-[11px] font-semibold text-[color:var(--cl-muted-foreground)]"
+                style={{ textTransform: 'none', letterSpacing: '0' }}
+              >
                 {group.label}
               </div>
             )}
@@ -471,7 +474,10 @@ export function PersonalizeModes({
         {/* Custom modes group */}
         {customModes.length > 0 && (
           <div className="mt-1 flex flex-col gap-0.5">
-            <div className="cl-eyebrow mb-0.5 px-1 text-[11px] font-semibold uppercase tracking-wider text-[color:var(--cl-muted-foreground)]">
+            <div
+              className="cl-eyebrow mb-0.5 px-1 text-[11px] font-semibold text-[color:var(--cl-muted-foreground)]"
+              style={{ textTransform: 'none', letterSpacing: '0' }}
+            >
               Custom
             </div>
             {customModes.map((c) => renderModeButton(c.id, c.label))}
