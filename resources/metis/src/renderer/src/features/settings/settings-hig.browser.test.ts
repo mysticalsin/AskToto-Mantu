@@ -364,17 +364,22 @@ describe('Settings HIG behaviour (C25)', () => {
       }
     })
     const toggle = page.getByRole('switch', { name: 'Launch at login' })
-    // The refusal is worded for the host OS (macOS login items, Windows startup apps).
+    // The refusal is worded for the host OS. Linux has no settings page to open.
     const refusal =
-      /macOS needs your approval before Métis can open at login\.|Windows has turned off Métis in your startup apps\./
+      /macOS needs your approval before Métis can open at login\.|Windows has turned off Métis in your startup apps\.|This computer needs approval before Métis can open at login\./
     await page.getByText(refusal).waitFor()
     expect(await toggle.getAttribute('aria-checked')).toBe('false')
     const hintId = await toggle.getAttribute('aria-describedby')
     expect(await page.locator(`[id="${hintId}"]`).textContent()).toMatch(refusal)
-    await page.getByRole('button', { name: /^Open (System )?Settings$/ }).click()
-    await expect
-      .poll(async () => (await inspect()).callArgs.find((c) => c.name === 'openSystemSettings')?.args)
-      .toEqual(['loginItems'])
+    const open = page.getByRole('button', { name: /^Open (System )?Settings$/ })
+    if ((await open.count()) > 0) {
+      await open.click()
+      await expect
+        .poll(async () => (await inspect()).callArgs.find((c) => c.name === 'openSystemSettings')?.args)
+        .toEqual(['loginItems'])
+    } else {
+      expect(await page.getByText('There is no settings page for this on this computer.').count()).toBe(1)
+    }
   })
 
   it('Meeting alerts reflect an OS that cannot show notifications', async () => {
@@ -391,7 +396,7 @@ describe('Settings HIG behaviour (C25)', () => {
   })
 
   it('Auto record meetings shows the saved choice and turning it off saves false', async () => {
-    await mount({ section: 'calendar', settings: { ...SETTINGS, meetingAutoRecord: true } })
+    await mount({ section: 'meetings', settings: { ...SETTINGS, meetingAutoRecord: true } })
     const toggle = page.getByRole('switch', { name: 'Auto record meetings' })
     expect(await toggle.count()).toBe(1)
     expect(await toggle.getAttribute('aria-checked')).toBe('true')
