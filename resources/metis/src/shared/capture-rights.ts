@@ -214,7 +214,7 @@ function blockedRow(
         : reason === 'unavailable'
           ? `Métis could not start capturing ${what}, so nothing was tested. Try again.`
           : 'The test could not run. Try again.'
-  return row(kind, 'needs-ok', 'test', windows, hint)
+  return { ...row(kind, 'needs-ok', 'test', windows, hint), statusText: 'Could not test' }
 }
 
 function publishedPhase(test: CaptureTestState | undefined): CaptureRowTestPhase {

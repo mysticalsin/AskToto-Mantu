@@ -193,7 +193,10 @@ describe('deriveCaptureRights on macOS', () => {
     expect(row('screen', 'permission')).toMatchObject({ fix: 'open-settings', buttonLabel: 'Open System Settings' })
     expect(row('meetingAudio', 'not-armed').hint).toContain('Stop Listening')
     expect(row('meetingAudio', 'not-armed')).toMatchObject({ fix: 'test' })
-    expect(row('screen', 'unavailable').hint).toContain('could not start capturing your screen')
+    expect(row('screen', 'unavailable')).toMatchObject({
+      statusText: 'Could not test',
+      hint: expect.stringContaining('could not start capturing your screen')
+    })
     const hints = new Set(
       (['permission', 'not-armed', 'unavailable'] as const).map((r) => row('meetingAudio', r).hint)
     )
