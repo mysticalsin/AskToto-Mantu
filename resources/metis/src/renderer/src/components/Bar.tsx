@@ -826,8 +826,12 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
           <button
             type="button"
             data-bar-chevron
-            title={!props.canTogglePanel ? 'Nothing to expand yet' : props.panelOpen ? 'Collapse' : 'Expand'}
-            aria-label={props.panelOpen ? 'Collapse' : 'Expand'}
+            title={
+              !props.canTogglePanel ? 'Nothing to expand yet' : props.panelOpen ? 'Collapse' : 'Expand'
+            }
+            aria-label={
+              !props.canTogglePanel ? 'Nothing to expand yet' : props.panelOpen ? 'Collapse' : 'Expand'
+            }
             aria-disabled={!props.canTogglePanel}
             disabled={!props.canTogglePanel}
             onClick={props.onTogglePanel}

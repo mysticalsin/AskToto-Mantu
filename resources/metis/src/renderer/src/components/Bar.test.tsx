@@ -38,6 +38,22 @@ function props(overrides: Partial<BarProps> = {}): BarProps {
   }
 }
 
+describe('Bar expand control names what it can do', () => {
+  it('says there is nothing to expand when the panel has no body', () => {
+    const html = renderToStaticMarkup(<Bar {...props()} />)
+    expect(html).toContain('aria-label="Nothing to expand yet"')
+    expect(html).toContain('title="Nothing to expand yet"')
+    expect(html).not.toContain('aria-label="Expand"')
+  })
+
+  it('says Expand only when there is a panel to open', () => {
+    const closed = renderToStaticMarkup(<Bar {...props({ canTogglePanel: true, panelOpen: false })} />)
+    const open = renderToStaticMarkup(<Bar {...props({ canTogglePanel: true, panelOpen: true })} />)
+    expect(closed).toContain('aria-label="Expand"')
+    expect(open).toContain('aria-label="Collapse"')
+  })
+})
+
 describe('Bar minimize-to-circle is layout-gated', () => {
   it('shows the minimize control on bar and hides it on hide/island', () => {
     const bar = renderToStaticMarkup(<Bar {...props({ canMinimize: overlayAllowsMinimize('bar') })} />)
