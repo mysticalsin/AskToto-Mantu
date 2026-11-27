@@ -5,6 +5,7 @@ import {
   askPlaceholder,
   askReadinessFromSettings,
   captureControlHint,
+  captureReaderHint,
   hideFromCaptureHint,
   screenAskHint,
   captureWaitingStatus,
@@ -78,8 +79,10 @@ describe('ask placeholder', () => {
       /Dust|screen reader/i
     )
     expect(captureControlHint({ accelLabel: 'Ctrl+Shift+S', readiness: 'dust', screenReader: 'off' })).toBe(
-      SCREEN_READER_ABSENT
+      'Capture screen (Ctrl+Shift+S)'
     )
+    expect(captureReaderHint('off')).toBe(SCREEN_READER_ABSENT)
+    expect(captureReaderHint('on')).toBeUndefined()
     expect(captureWaitingStatus('connect', false, 'off')).toBe(SCREEN_READER_ABSENT)
     expect(screenReaderFromAvailability(false, 'mac')).toBe('off')
     expect(screenReaderFromAvailability(undefined, 'linux')).toBe('off')

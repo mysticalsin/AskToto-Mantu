@@ -29,6 +29,7 @@ import { listenToolVisibleHint, START_LISTENING_LABEL } from '../lib/listen-tool
 import {
   askPlaceholder,
   captureControlHint,
+  captureReaderHint,
   thinkingControlHint,
   type AskReadiness,
   type ScreenReader
@@ -657,6 +658,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
               privateView: props.privateView,
               screenReader: props.screenReader
             })}
+            hint={captureReaderHint(props.screenReader)}
             onClick={props.onCapture}
             onMouseEnter={() => {
               if (props.canPrewarm) void window.toto.prewarmCapture()

@@ -41,7 +41,7 @@ export function screenAskHint(screenReader: ScreenReader = 'unknown'): string {
   return 'Capture and its shortcut can look at your screen. Typed questions never capture your screen.'
 }
 
-/** The capture control. Seeing the screen is on-device OCR. It does not wait on an AI sign-in. */
+/** The capture control keeps its name. A missing reader is the hover hint, not the button name. */
 export function captureControlHint(input: {
   accelLabel: string
   readiness?: AskReadiness
@@ -50,8 +50,12 @@ export function captureControlHint(input: {
 }): string {
   const keys = input.accelLabel ? ` (${input.accelLabel})` : ''
   if (input.privateView) return `Private View is on, so the screen stays hidden${keys}`
-  if (input.screenReader === 'off') return SCREEN_READER_ABSENT
   return input.accelLabel ? `Capture screen (${input.accelLabel})` : 'Capture screen'
+}
+
+/** Hover text when this computer cannot read the screen. Absent when capture can be named on its own. */
+export function captureReaderHint(screenReader: ScreenReader = 'unknown'): string | undefined {
+  return screenReader === 'off' ? SCREEN_READER_ABSENT : undefined
 }
 
 /** A short dock status for the same cases. Absent when capture can run. */
