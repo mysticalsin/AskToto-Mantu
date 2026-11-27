@@ -172,7 +172,8 @@ describe('Language and custom instructions', () => {
     const html = render('personalize')
     expect(html).toContain('Live answers')
     expect(html).toContain('Saved summary')
-    expect(html).toContain('Blank uses the defaults')
+    expect(html).toContain('Nothing extra is added')
+    expect(html).toContain('Clear the box to add nothing extra.')
   })
 })
 

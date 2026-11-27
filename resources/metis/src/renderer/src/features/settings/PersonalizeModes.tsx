@@ -63,9 +63,11 @@ function ModePromptEditor({
   }
   return (
     <div className="flex flex-col gap-1.5">
+      <p className="text-[12px] font-medium text-[color:var(--cl-foreground)]">Instructions for this mode</p>
       <LazyTextarea
         value={value}
         disabled={locked}
+        aria-label="Instructions for this mode"
         placeholder={isBuiltin ? 'Customize this mode’s system prompt…' : 'Write a system prompt for this mode…'}
         onCommit={(v) => patch({ modePrompts: { ...settings.modePrompts, [mode]: v } })}
         className={[

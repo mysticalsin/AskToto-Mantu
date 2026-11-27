@@ -497,9 +497,13 @@ export function Settings({
                     disabled={settings.managedKeys.includes('systemPrompt')}
                     rows={3}
                     spellCheck={false}
-                    placeholder="Blank uses the defaults"
+                    aria-label="Custom instructions"
+                    placeholder="Nothing extra is added"
                     className={'w-full resize-y ' + ctl}
                   />
+                  <p className="mt-1.5 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                    Added in front of every answer. Clear the box to add nothing extra.
+                  </p>
                 </Section>
                 {/* ProfileEditor moved to the Profile tab */}
               </div>
