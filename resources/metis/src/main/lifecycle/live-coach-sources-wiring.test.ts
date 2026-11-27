@@ -62,7 +62,8 @@ function boot(o: { sources?: Record<string, boolean>; withMcp?: boolean }) {
     callTool,
     handlers,
     list: () => handlers.get(COACH_SOURCES_IPC.list)!(ev),
-    query: () => handlers.get(COACH_SOURCES_IPC.query)!(ev, { meetingStartedAt: START, query: 'Globex invoices' })
+    query: () =>
+      handlers.get(COACH_SOURCES_IPC.query)!(ev, { meetingStartedAt: START, company: 'Globex', topics: ['invoices'] })
   }
 }
 

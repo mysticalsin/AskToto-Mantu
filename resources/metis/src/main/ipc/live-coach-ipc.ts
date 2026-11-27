@@ -24,7 +24,8 @@ import {
   COACH_SOURCES_IPC,
   CoachSourcesQueryRequestSchema,
   type CoachSourceStatus,
-  type CoachSourceTip
+  type CoachSourceTip,
+  type CoachSourcesQueryRequest
 } from '@shared/live-coach/sources'
 import type { createCoachAnalyzeFn } from '../features/live-coach/coach-call'
 import type { BriefService } from '../features/live-coach/brief-service'
@@ -54,7 +55,7 @@ export interface LiveCoachIpcDependencies {
    */
   sources?: {
     list(): Promise<CoachSourceStatus[]>
-    query(request: { meetingStartedAt: number; query: string }): Promise<CoachSourceTip[]>
+    query(request: CoachSourcesQueryRequest): Promise<CoachSourceTip[]>
   }
 }
 

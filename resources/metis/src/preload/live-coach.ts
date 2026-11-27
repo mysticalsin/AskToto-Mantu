@@ -19,6 +19,7 @@ import {
   COACH_SOURCES_IPC,
   CoachSourcesListReplySchema,
   CoachSourcesQueryReplySchema,
+  CoachSourcesQueryRequestSchema,
   type CoachSourceStatus,
   type CoachSourceTip
 } from '../shared/live-coach/sources'
@@ -132,7 +133,11 @@ export function createLiveCoachPreloadApi(
     /** The connections the person can switch on for the coach. An unreadable reply is an empty list. */
     sourcesList(): Promise<CoachSourceStatus[]>
     /** Tips from the allowed connections for this meeting. An unreadable reply is no tips. */
-    sourcesQuery(request: { meetingStartedAt: number; query: string }): Promise<CoachSourceTip[]>
+    sourcesQuery(request: {
+      meetingStartedAt: number
+      company: string | null
+      topics: string[]
+    }): Promise<CoachSourceTip[]>
     /** Company intel sources with their tier and switch. An unreadable reply is an empty list. */
     intelSources(): Promise<IntelSourceStatus[]>
     /** QA: the brief for a typed company name. The name is the only thing sent. */
@@ -224,8 +229,12 @@ export function createLiveCoachPreloadApi(
         }
       },
       async sourcesQuery(request) {
+        const checked = CoachSourcesQueryRequestSchema.safeParse(request)
+        if (!checked.success) return []
         try {
-          const parsed = CoachSourcesQueryReplySchema.safeParse(await ipc.invoke(COACH_SOURCES_IPC.query, request))
+          const parsed = CoachSourcesQueryReplySchema.safeParse(
+            await ipc.invoke(COACH_SOURCES_IPC.query, checked.data)
+          )
           return parsed.success ? parsed.data.tips : []
         } catch {
           return []
