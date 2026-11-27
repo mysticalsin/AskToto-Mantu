@@ -32,6 +32,8 @@ const POSIX_ALLOW = ['HOME', 'TMPDIR', 'LANG'] as const
 export const SHARED_CHILD_ENV_NAMES = [
   'PATH',
   'HOME',
+  'USER',
+  'LOGNAME',
   'USERPROFILE',
   'APPDATA',
   'LOCALAPPDATA',

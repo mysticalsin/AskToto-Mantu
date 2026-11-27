@@ -166,6 +166,27 @@ export function localKeystoreEnabled(): boolean {
   return true
 }
 
+let keystoreImpliedByUserData = false
+
+/**
+ * An isolated profile (`ASKTOTO_USERDATA`) uses the file keystore for Métis secrets. That implication
+ * is not an explicit Dust refusal: only a keystore that was already `1` before this call forces Dust off.
+ */
+export function noteUserDataLocalKeystore(): void {
+  if (!process.env.ASKTOTO_USERDATA) return
+  if (process.env.ASKTOTO_LOCAL_KEYSTORE == null) keystoreImpliedByUserData = true
+  process.env.ASKTOTO_LOCAL_KEYSTORE ??= '1'
+}
+
+/** True only when the file keystore was forced on purpose, not implied by an isolated profile path. */
+export function localKeystoreExplicitlyForced(): boolean {
+  return localKeystoreEnabled() && !keystoreImpliedByUserData
+}
+
+export function resetLocalKeystoreImplicationForTests(): void {
+  keystoreImpliedByUserData = false
+}
+
 export function useFileBackend(): boolean {
   // Checked before safeStorage. On macOS, isEncryptionAvailable() can itself touch the login Keychain.
   if (localKeystoreEnabled()) {

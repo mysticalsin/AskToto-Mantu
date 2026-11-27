@@ -3,7 +3,7 @@ import type { DustCliImport } from '@shared/ipc'
 import { killWindowsProcessTree, resolveBin, resolveSpawnTarget } from './cli'
 import { childEnv } from './child-env'
 import { DUST_KEYCHAIN_SERVICE, readDustSecret } from './dust-secret-store'
-import { localKeystoreEnabled } from './secrets'
+import { localKeystoreExplicitlyForced } from './secrets'
 
 /**
  * Read the local `@dust-tt/dust-cli` session so Métis can connect to Dust without the user copy-pasting a
@@ -151,7 +151,7 @@ function runDustStatus(target: ReturnType<typeof resolveSpawnTarget>): Promise<v
 }
 
 export async function refreshDustCliSession(): Promise<DustCliSession> {
-  if (localKeystoreEnabled()) {
+  if (localKeystoreExplicitlyForced()) {
     return { ok: false, error: 'Dust CLI is not used while the local keystore is on.' }
   }
   if (refreshInflight) return refreshInflight
