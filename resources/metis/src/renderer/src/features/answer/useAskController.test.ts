@@ -259,15 +259,26 @@ describe('askScreen', () => {
     expect(api.pendingUserRef.current).toEqual({ id: 'run-1', q: 'Look here' })
   })
 
-  it('returns null before any capture when the provider is not ready or a capture is already in flight', async () => {
-    const blocked = render({ settings: {} })
-    await expect(blocked.api.askScreen('Look')).resolves.toBeNull()
+  it('does not capture when this computer has no screen reader, and does not ask Dust to look', async () => {
+    const { api, ask, setCaptureError } = render({
+      settings: { providerReady: true, visionAvailable: true, screenAsk: true, ocrAvailable: false }
+    })
+    await expect(api.askScreen('Look')).resolves.toBeNull()
     expect(window.toto.capture).not.toHaveBeenCalled()
-    expect(blocked.setCapturing).not.toHaveBeenCalled()
+    expect(ask.run).not.toHaveBeenCalled()
+    expect(setCaptureError).toHaveBeenCalledWith('The screen reader is not on this computer.')
+  })
+
+  it('reads the screen without a signed-in AI, and still refuses a capture that is already in flight', async () => {
+    const onNeedDustSignIn = vi.fn()
+    const open = render({ settings: { provider: 'dust' }, onNeedDustSignIn })
+    await expect(open.api.askScreen('Look')).resolves.toBe('run-1')
+    expect(window.toto.capture).toHaveBeenCalledTimes(1)
+    expect(onNeedDustSignIn).not.toHaveBeenCalled()
     const busy = render()
     busy.capturingRef.current = true
     await expect(busy.api.askScreen('Look')).resolves.toBeNull()
-    expect(window.toto.capture).not.toHaveBeenCalled()
+    expect(window.toto.capture).toHaveBeenCalledTimes(1)
   })
 
   it('drops a capture that finishes after the meeting epoch changes', async () => {
@@ -404,7 +415,7 @@ describe('askScreen', () => {
     expect(ask.run).toHaveBeenCalledWith(expect.objectContaining({ mode: 'vision', image: '', prompt: 'First' }))
   })
 
-  it('keeps an in-flight capture when the provider becomes unready, and the next call bails', async () => {
+  it('keeps an in-flight capture when the next call has no screen reader', async () => {
     const first = render()
     let release: (shot: { image: string; capturedAt: number }) => void = () => undefined
     window.toto.capture = vi.fn(
@@ -414,7 +425,7 @@ describe('askScreen', () => {
         })
     )
     const pending = first.api.askScreen('Look')
-    const next = render({ settings: {} })
+    const next = render({ settings: { ocrAvailable: false } })
     await expect(next.api.askScreen('Again')).resolves.toBeNull()
     release({ image: 'img', capturedAt: 4 })
     await expect(pending).resolves.toBe('run-1')

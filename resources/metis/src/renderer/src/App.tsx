@@ -1,5 +1,11 @@
 import { defaultListenPreflight, isListenRightsNotice } from './lib/listen-preflight'
-import { askPlaceholder, askReadinessFromSettings, captureWaitingStatus } from './lib/ask-placeholder'
+import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
+import {
+  askPlaceholder,
+  askReadinessFromSettings,
+  captureWaitingStatus,
+  screenReaderFromAvailability
+} from './lib/ask-placeholder'
 import { useRightsStart } from './lib/use-rights-start'
 import {
   useCallback,
@@ -3050,12 +3056,14 @@ export function App(): JSX.Element {
   // across the user's desktop. The dock receives its live notice through its own bounded, scrollable body.
   const showWideMeetingChrome = showListeningChrome && !rightEdgeDockVisible
   const askReadiness = askReadinessFromSettings(settings)
+  const screenReader = screenReaderFromAvailability(settings?.ocrAvailable, settingsCopyPlatform())
   const askBoxPlaceholder = askPlaceholder({
     listening: showListeningChrome,
     hasAnswer,
-    readiness: askReadiness
+    readiness: askReadiness,
+    screenReader
   })
-  const captureWaiting = captureWaitingStatus(askReadiness, settings?.privateView === true)
+  const captureWaiting = captureWaitingStatus(askReadiness, settings?.privateView === true, screenReader)
   // The Reader's approval and error Details, and its header status (the attention tone while an action waits).
   const readerDetailErrors = rightEdgeDetailErrors(ask.answer?.error, captureError, liveError, openMeetingError)
   const readerTone = rightEdgeReaderTone({
@@ -3286,10 +3294,15 @@ export function App(): JSX.Element {
                 onTranscript={toggleTranscript}
                 transcriptShown={view === 'copilot' && !collapsed && transcriptShown}
                 customModes={settings?.customModes}
-                canPrewarm={!!settings?.visionAvailable && (settings?.screenAsk ?? true)}
+                canPrewarm={
+                  settings?.ocrAvailable === true &&
+                  settings?.privateView !== true &&
+                  (settings?.screenAsk ?? true)
+                }
                 thinkingOn={settings?.thinkingMode === 'always'}
                 askReadiness={askReadiness}
                 privateView={settings?.privateView === true}
+                screenReader={screenReader}
                 onToggleThinking={onToggleThinking}
                 onSpotlightRef={spotlightRef}
                 spotlightReady={isSpotlightRefReady(

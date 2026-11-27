@@ -1497,6 +1497,9 @@ export const PublicSettingsSchema = BaseSettingsSchema.extend({
    *  an on-device reader (local model OR macOS Vision OCR helper) and a live OS foreground-window signal.
    *  Pair it with `localReady` to tell "no on-device reader" from "no window signal". */
   backgroundScreenReady: z.boolean().default(false),
+  /** macOS Vision or Windows OCR is present. False on Linux and when the helper is missing. Absent on an
+   *  older snapshot: the ask box then uses the platform (Linux has no reader). */
+  ocrAvailable: z.boolean().optional(),
   /** Whether the llama-server sidecar is running RIGHT NOW, unlike `localReady` (eligibility to route there;
    *  it starts lazily and idle-stops after 15 min, see local-runtime.ts). Drives the Local AI status line only. */
   localRuntimeRunning: z.boolean().default(false),
@@ -1551,6 +1554,7 @@ export type SettingsPatch = Partial<
     | 'lastFailover'
     | 'localSpeechPack'
     | 'profileName'
+    | 'ocrAvailable'
   >
 >
 

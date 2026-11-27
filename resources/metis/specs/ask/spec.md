@@ -27,8 +27,11 @@ grounded markdown answer from the provider they chose, with honest failover when
 
 - **ASK-FR-1**: The system MUST stream the answer to a typed question into the answer card as markdown, with Copy,
   Retry and a rating on a finished answer, and name the answering provider only once the answer is finished.
-- **ASK-FR-2**: Capture MUST send a screenshot plus the question to a vision-capable route; when the chosen provider
-  cannot read images the error MUST name an allowed vision provider to switch to, or say the organisation allows none.
+- **ASK-FR-2**: A screen question MUST be read on this device by the on-device OCR engine. The question is answered
+  from that text. The frame MUST NOT be sent to Dust, a cloud vision model, or an LLM to be read. When this computer
+  has no OCR engine, the ask box and the capture hint MUST say "The screen reader is not on this computer." and the
+  frame MUST NOT be sent. Private View, or no screen access, means the screen is not read. Signing in to Dust is
+  required only to ask the AI, not to see or capture the screen.
 - **ASK-FR-3**: While Private View is on, or after screen access was withdrawn, the system MUST refuse any ask carrying
   a screenshot (including a Retry of an older one), audit the block, and tell the user why.
 - **ASK-FR-4**: Fact-check MUST return a verdict (`TRUE`, `FALSE`, `MISLEADING`, `UNVERIFIABLE`) shown as a chip above
@@ -109,6 +112,8 @@ grounded markdown answer from the provider they chose, with honest failover when
 | ASK-AC-11 | Paid primary ran out of credit, `preferFreeOnExhaustion` on | failover is picked | a free-tier provider is preferred | test `resources/metis/src/main/exhaustion-routing.contract.test.ts` |
 | ASK-AC-12 | Hedge on, primary silent past the delay | the backup answers first | the backup wins and the primary is aborted | test `resources/metis/src/main/llm/hedge.test.ts` |
 | ASK-AC-13 | Private View on | an ask carrying a screenshot arrives | it is refused, audited, and the user told why | test `resources/metis/src/main/screen-ask-replay.contract.test.ts` |
+| ASK-AC-21 | Dust is the provider and it is not ready | the ask box is idle | it says "Sign in to Dust to ask", not that Dust sees the screen | test `resources/metis/src/renderer/src/lib/ask-placeholder.test.ts` |
+| ASK-AC-22 | This computer has no OCR engine | the ask box or capture hint is shown | it says the screen reader is not on this computer, and a screen ask does not send the frame | test `resources/metis/src/renderer/src/lib/ask-placeholder.test.ts`, `resources/metis/src/main/features/screen-ocr/vision-fallback.test.ts` |
 | ASK-AC-14 | Default settings | a typed question is asked | the locked caveman block at `full` is in the prompt; after "stop caveman" it is not | test `resources/metis/src/main/caveman-ask.contract.test.ts` |
 | ASK-AC-15 | Any setting | a fact-check is composed | no caveman or live-playbook skill is included | test `resources/metis/src/main/caveman-ask.contract.test.ts` |
 | ASK-AC-16 | A mode skill file altered on disk | the mode is loaded | load fails on hash mismatch and no body is returned | test `resources/metis/src/main/mode-skills.test.ts` |
@@ -135,3 +140,4 @@ grounded markdown answer from the provider they chose, with honest failover when
 | 2026-11-12 | First version (baseline from code) | — |
 | 2026-11-12 | Docs aligned with code; resolved doc gaps removed from open questions | — |
 | 2026-11-12 | Decisions recorded; comment/doc gaps fixed | — |
+| 2026-11-27 | A screen question is on-device OCR text. Dust sign-in is for the answer, not for seeing the screen. No reader is said in the ask box. | — |

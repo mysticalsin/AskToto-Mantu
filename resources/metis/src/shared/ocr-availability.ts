@@ -20,6 +20,9 @@ export function resolveOcrAvailability(platform: NodeJS.Platform, helperPresent:
   return helperPresent ? { state: 'available', engine } : { state: 'unavailable', reason: 'helper-missing' }
 }
 
+/** What the ask box says when this computer has no on-device screen reader. */
+export const SCREEN_READER_ABSENT = 'The screen reader is not on this computer.'
+
 export function ocrUnavailableCopy(reason: OcrUnavailableReason): string {
   return reason === 'platform-unsupported'
     ? "On-device text reading (OCR) isn't available on this system."

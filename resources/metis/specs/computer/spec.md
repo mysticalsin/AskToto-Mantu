@@ -91,7 +91,9 @@ voice/typed commands, desktop tasks, a sandboxed task browser, routines, assista
   captures, and a frame from before that MUST NOT be sent.
 - **COMPUTER-FR-22**: Screen text recognition MUST stay on the on-device engine already selected for the platform: macOS
   Vision via the helper, Windows OCR via the bundled helper. No other platform has a reader. A missing reader is
-  "no OCR", never empty text, and never a cloud vision call.
+  "no OCR", never empty text, and never a cloud vision call. A screen question uses that text. The frame is not sent
+  to Dust, a cloud vision model, or an LLM to be read. When the reader is missing, the ask box says the screen reader
+  is not on this computer.
 - **COMPUTER-FR-24**: While the opted-in background reader is running and an on-device OCR engine is present, it MUST
   sample through the existing screen-observation capture (no second capture stack). An unchanged frame MUST NOT be read
   again. Private View, or the existing screen-permission gate when it is closed, MUST skip the sample. A failed capture
@@ -148,3 +150,4 @@ voice/typed commands, desktop tasks, a sandboxed task browser, routines, assista
 | 2026-11-12 | First version (baseline from code) | — |
 | 2026-11-12 | Decisions recorded; comment/doc gaps fixed | — |
 | 2026-11-27 | On-device OCR watch: 1s sample on the existing capture, skip unchanged frames, Private View and the screen gate still block it, failures yield nothing. No cloud vision reader. | — |
+| 2026-11-27 | A screen question is grounded in that OCR text. A missing reader is named in the ask box. The frame is not sent to a model to be read. | — |

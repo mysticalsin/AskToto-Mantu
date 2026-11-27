@@ -11,7 +11,9 @@ import {
   answerFromScreenText,
   createCaptureFollowUp,
   createOcrCopyMemory,
+  groundScreenshotAsk,
   type CaptureFollowUpRequest,
+  type ScreenGrounding,
   type VisionFallbackRequest
 } from './vision-fallback'
 
@@ -152,6 +154,17 @@ export const ocrCapture = {
    */
   textOnlyAsk: (req: VisionFallbackRequest, redact: boolean): Promise<boolean> =>
     answerFromScreenText(req, {
+      read: async (image) => readText(ocrCopies.take(image) ?? image),
+      redact,
+      log: (m) => mainLog.warn(m)
+    }),
+  /**
+   * Every screenshot ask: on-device OCR text becomes the screen context, and the frame is dropped.
+   * No reader, or a read that finds nothing, also drops the frame so it cannot be sent to a model.
+   */
+  groundAsk: (req: VisionFallbackRequest, redact: boolean): Promise<ScreenGrounding> =>
+    groundScreenshotAsk(req, {
+      hasReader: !!screenOcr.read,
       read: async (image) => readText(ocrCopies.take(image) ?? image),
       redact,
       log: (m) => mainLog.warn(m)

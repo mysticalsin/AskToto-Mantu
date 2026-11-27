@@ -13,9 +13,10 @@ describe('screen OCR wiring in index', () => {
     expect(index).not.toMatch(/process\.platform === 'darwin' \? extractScreenText/)
   })
 
-  it('answers a screenshot ask for a provider that cannot read images from the frame\'s on-device text', () => {
-    expect(index).toContain('!providerVisionOk(primary)')
-    expect(index).toContain('ocrCapture.textOnlyAsk(req, s.redactSensitive)')
+  it('grounds every screenshot ask in on-device OCR and does not hand the frame to a provider to read', () => {
+    expect(index).toContain('ocrCapture.groundAsk(req, s.redactSensitive)')
+    expect(index).toContain('SCREEN_READER_ABSENT')
+    expect(index).not.toContain('!providerVisionOk(primary)')
     expect(index).toContain('.then(ocrCapture.remember)')
   })
 

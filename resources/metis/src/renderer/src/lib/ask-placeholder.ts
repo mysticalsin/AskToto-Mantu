@@ -1,4 +1,22 @@
+import { SCREEN_READER_ABSENT } from '@shared/ocr-availability'
+
 export type AskReadiness = 'ready' | 'dust' | 'connect' | 'unknown'
+
+/** Whether this computer can read the screen on device. Unknown keeps the ordinary invitation. */
+export type ScreenReader = 'on' | 'off' | 'unknown'
+
+/**
+ * `ocrAvailable` from main wins. Before that snapshot arrives, Linux has no reader; macOS and Windows
+ * might, so they stay unknown rather than claiming the reader is missing.
+ */
+export function screenReaderFromAvailability(
+  ocrAvailable: boolean | null | undefined,
+  platform: 'mac' | 'windows' | 'linux'
+): ScreenReader {
+  if (ocrAvailable === true) return 'on'
+  if (ocrAvailable === false) return 'off'
+  return platform === 'linux' ? 'off' : 'unknown'
+}
 
 /** What the Ask box should say before an answer can be sent. Unknown keeps the ordinary invitation. */
 export function askReadinessFromSettings(
@@ -10,23 +28,27 @@ export function askReadinessFromSettings(
   return 'connect'
 }
 
-/** The capture control. The shortcut stays. The words say when a shot cannot be used yet. */
+/** The capture control. Seeing the screen is on-device OCR. It does not wait on an AI sign-in. */
 export function captureControlHint(input: {
   accelLabel: string
   readiness?: AskReadiness
   privateView?: boolean
+  screenReader?: ScreenReader
 }): string {
   const keys = input.accelLabel ? ` (${input.accelLabel})` : ''
   if (input.privateView) return `Private View is on, so the screen stays hidden${keys}`
-  // The screen is read on this computer. Dust is not required to see it.
-  if (input.readiness === 'connect') return `Connect an AI in Settings before capturing the screen${keys}`
+  if (input.screenReader === 'off') return SCREEN_READER_ABSENT
   return input.accelLabel ? `Capture screen (${input.accelLabel})` : 'Capture screen'
 }
 
 /** A short dock status for the same cases. Absent when capture can run. */
-export function captureWaitingStatus(readiness: AskReadiness = 'ready', privateView = false): string | undefined {
+export function captureWaitingStatus(
+  _readiness: AskReadiness = 'ready',
+  privateView = false,
+  screenReader: ScreenReader = 'unknown'
+): string | undefined {
   if (privateView) return 'Private View is on'
-  if (readiness === 'connect') return 'Connect an AI first'
+  if (screenReader === 'off') return SCREEN_READER_ABSENT
   return undefined
 }
 
@@ -41,13 +63,15 @@ export function askPlaceholder(input: {
   listening: boolean
   hasAnswer: boolean
   readiness?: AskReadiness
+  screenReader?: ScreenReader
 }): string {
   const readiness = input.readiness ?? 'ready'
+  // The idle box is about the screen. A missing reader is said here, and Dust is not offered as a substitute.
+  if (!input.listening && !input.hasAnswer && input.screenReader === 'off') return SCREEN_READER_ABSENT
   if (readiness === 'dust') {
     if (input.hasAnswer) return 'Sign in to Dust to ask a follow-up'
     if (input.listening) return 'Sign in to Dust to ask about this meeting'
-    // The screen itself is on-device OCR. Signing in is only for an answer, not for seeing the screen.
-    return 'Ask anything about your screen'
+    return 'Sign in to Dust to ask'
   }
   if (readiness === 'connect') return 'Connect your AI in Settings to ask'
   if (input.listening) {

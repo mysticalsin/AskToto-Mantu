@@ -256,8 +256,10 @@ describe('MQA-099 — the double-capture guard is armed, not just cleared', () =
     const body = code(block)
     const arm = body.indexOf('capturingRef.current = true')
     const firstAwait = body.indexOf('await ')
-    const providerGuard = body.indexOf("requireProvider('vision')")
-    expect(arm).toBeGreaterThan(providerGuard) // arming above a bare `return null` would latch it forever
+    const readerGuard = body.indexOf('settings?.ocrAvailable === false')
+    expect(readerGuard).toBeGreaterThanOrEqual(0)
+    expect(arm).toBeGreaterThan(readerGuard) // arming above a bare `return null` would latch it forever
+    expect(body).not.toContain("requireProvider('vision')")
     expect(firstAwait).toBeGreaterThan(arm)
   })
 
@@ -269,7 +271,7 @@ describe('MQA-099 — the double-capture guard is armed, not just cleared', () =
 
   it('drops `capturing` from the callback deps so the guard cannot go stale', () => {
     expect(source).toMatch(
-      sourceSnippet('[ask.run, requireProvider, settings?.backgroundScreenContext, settings?.providerReady, listen]')
+      sourceSnippet('[ask.run, settings?.backgroundScreenContext, settings?.ocrAvailable, settings?.providerReady, listen]')
     )
   })
 })

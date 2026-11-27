@@ -11,6 +11,7 @@ import type { RendererView } from '@shared/renderer-view'
 import type { OpenTab } from '../../lib/app-launch'
 import { applyCaveman, DEFAULT_ASK_CAVEMAN } from '@shared/caveman-ask'
 import { PROVIDERS, providerBaseUrl, requiresUserBaseUrl } from '@shared/providers'
+import { SCREEN_READER_ABSENT } from '@shared/ocr-availability'
 import { isScreenCapturePermissionError, withCaptureTimeout } from '@shared/screen-capture'
 import { detectNoDecisionEnding } from '@shared/wrapup'
 import { transcriptStateKey } from '@shared/hash'
@@ -213,7 +214,11 @@ export function useAskController(deps: AskControllerDeps) {
         routeOn?: string
       }
     ): Promise<string | null> => {
-      if (!requireProvider('vision')) return null
+      // No on-device reader: do not capture and do not hand the screen to Dust or another model.
+      if (settings?.ocrAvailable === false) {
+        setCaptureError(SCREEN_READER_ABSENT)
+        return null
+      }
       if (capturingRef.current) return null
       const epoch = meetingSessionRef.current.epoch // before setView: a boundary during the capture drops it
       const stale = (): boolean => meetingSessionRef.current.epoch !== epoch
@@ -297,7 +302,7 @@ export function useAskController(deps: AskControllerDeps) {
         setCapturing(false)
       }
     },
-    [ask.run, requireProvider, settings?.backgroundScreenContext, settings?.providerReady, listen]
+    [ask.run, settings?.backgroundScreenContext, settings?.ocrAvailable, settings?.providerReady, listen]
   )
 
   const assist = useCallback(async (): Promise<void> => {

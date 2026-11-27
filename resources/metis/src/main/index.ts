@@ -145,6 +145,7 @@ import {
 import { encryptionView, localKeystoreEnabled } from './secrets'
 import { createStream } from './llm'
 import { cappedNotice } from './llm/capped-notice'
+import { SCREEN_READER_ABSENT } from '@shared/ocr-availability'
 import { NO_SCREEN_TEXT_MESSAGE, visionSwitchAdvice as visionAdviceText } from './vision-advice'
 import { isProxyOperatorFault, isTransient, nextBackoff, stripProxyFaultMarker } from './llm/retry'
 import { classifyExhaustion, type ExhaustionSignal } from './llm/exhaustion'
@@ -2513,7 +2514,7 @@ function publicSettings(): PublicSettings {
     // ORs localVisionReady for the same local-only-setup reason as visionReady above.
     // Dust's vision capability depends on the selected agent's underlying model, not the static
     // PROVIDERS.dust.vision flag (same distinction askStart's providerVisionOk makes) — consult
-    // dustSelectedAgentVision for Dust so a vision-capable Dust agent isn't hidden behind a stale flag.
+    //     dustSelectedAgentVision for Dust so a vision-capable Dust agent isn't hidden behind a stale flag.
     visionAvailable:
       (Object.keys(PROVIDERS) as ProviderId[]).some(
         (p) =>
@@ -2541,6 +2542,7 @@ function publicSettings(): PublicSettings {
     // here: the old `s.backgroundScreenContext && localReady` copy missed the macOS OCR engine (Settings
     // said "not running" while it captured every 6s) and could not see a dead foreground watcher at all.
     backgroundScreenReady: screenPreprocess.canRun(),
+    ocrAvailable: screenOcr.availability().state === 'available',
     // Live sidecar process state (distinct from localReady's eligibility check) — drives the Local AI
     // card's status line only. localRuntimeState is the precise tri-state (stopped/starting/running/
     // unavailable) so the card can distinguish a normal idle stop from a session-long 'unavailable'
@@ -7637,7 +7639,40 @@ function registerIpc(): void {
         redact: s.redactSensitive,
         log: (message) => mainLog.warn(message)
       }) || (await ocrCapture.followUp(req, { redact: s.redactSensitive, blocked: privateViewOn() }))
-      let screenTextEmpty = false // the on-device text reader found nothing on a frame a text-only provider was handed
+      // A screenshot is read here, on device, before any provider is chosen. Private View and a withdrawn
+      // screen grant skip the read. No OCR engine drops the frame and says so; it is not handed to Dust.
+      if (req.mode === 'vision' && req.image) {
+        const frame = req.image
+        if (privateViewOn()) {
+          req.image = undefined
+          ocrCapture.forget()
+          auditLog('capture.blocked', { reason: 'private_view', at: 'ask-ocr' })
+          conversation.failAsk(req.id)
+          win?.webContents.send(IPC.streamError, { id: req.id, message: PRIVATE_VIEW_BLOCKED_MESSAGE })
+          return
+        }
+        const verdict = screenObservation.checkSend(frame)
+        if (!verdict.ok) {
+          req.image = undefined
+          ocrCapture.forget()
+          auditLog('capture.dropped', { reason: 'stale_generation', at: 'ask-ocr' })
+          conversation.failAsk(req.id)
+          win?.webContents.send(IPC.streamError, { id: req.id, message: verdict.message })
+          return
+        }
+        const grounded = await ocrCapture.groundAsk(req, s.redactSensitive)
+        if (grounded !== 'grounded') {
+          req.image = undefined
+          if (grounded === 'no-engine') ocrCapture.forget()
+          conversation.failAsk(req.id)
+          win?.webContents.send(IPC.streamError, {
+            id: req.id,
+            message: grounded === 'no-engine' ? SCREEN_READER_ABSENT : NO_SCREEN_TEXT_MESSAGE
+          })
+          return
+        }
+        screenGrounded = true
+      }
       // G46: explicit snapshot and granted documents join the prompt as data; the turn's manifest is recorded (no capture).
       const sent = req.image ? screenObservation.checkSend(req.image) : null
       const prepared = contextGrants?.runtime.prepareTurn(req, manifest.entries(), {
@@ -7959,9 +7994,7 @@ function registerIpc(): void {
                       !viaOperator && def.kind !== 'cli' && requiresUserBaseUrl(provider) && !baseURL
                       ? `No endpoint URL set for ${def.label}. Open Settings → AI and add it.`
                       : req.mode === 'vision' && !providerVisionOk(provider)
-                        ? def.kind === 'cli' && screenTextEmpty
-                          ? NO_SCREEN_TEXT_MESSAGE
-                          : `${def.label} can't read screenshots. ${visionSwitchAdvice(provider)}`
+                        ? `${def.label} can't read screenshots. ${visionSwitchAdvice(provider)}`
                         : provider === 'dust' && !s.dustWorkspaceId
                           ? 'Add your Dust workspace ID in Settings → AI, under Dust CLI.'
                           : ''
@@ -8445,9 +8478,6 @@ function registerIpc(): void {
       // on every ask (measured 6.5–9.3s wasted against a 15s live-suggest budget). It stays in `attempted` so
       // the walk never circles back to it. pickFailover returns null for a pinned Dust-agent request, so a
       // pinned ask is never silently substituted.
-      // A screenshot ask for a primary that cannot read images is answered from the frame's on-device text instead.
-      if (req.mode === 'vision' && primary !== 'local' && !providerVisionOk(primary))
-        screenTextEmpty = !(await ocrCapture.textOnlyAsk(req, s.redactSensitive).then((ok) => (screenGrounded ||= ok)))
       const primaryUnavailable = isCoolingDown(primary) || (s.resilience.budgetPreempt && isBudgetExhausted(primary))
       const skipDeadPrimary = primaryUnavailable ? pickFailover([primary]) : null
 

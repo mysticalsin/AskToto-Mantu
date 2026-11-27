@@ -18,9 +18,10 @@ describe('empty on-device screen text, CLI provider', () => {
     expect(NO_SCREEN_TEXT_MESSAGE).not.toMatch(/sign in|company AI|Settings/i)
   })
 
-  it('the provider-gap message for a CLI uses it once the text reader came back empty', () => {
-    expect(indexSrc).toMatch(/def\.kind === 'cli' && screenTextEmpty\s*\?\s*NO_SCREEN_TEXT_MESSAGE/)
-    expect(indexSrc).toMatch(/screenTextEmpty = !\(await ocrCapture\.textOnlyAsk/)
+  it('an empty on-device read stops the ask before a provider is asked to look, and a missing reader is named', () => {
+    expect(indexSrc).toContain('ocrCapture.groundAsk(req, s.redactSensitive)')
+    expect(indexSrc).toContain('grounded === \'no-engine\' ? SCREEN_READER_ABSENT : NO_SCREEN_TEXT_MESSAGE')
+    expect(indexSrc).not.toMatch(/!providerVisionOk\(primary\)/)
   })
 
   it('other providers keep the switch advice', () => {
