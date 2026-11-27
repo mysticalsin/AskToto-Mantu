@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import type { Settings } from '@shared/ipc'
 import type { RecallStatus } from '@shared/contracts/memory-partition'
 import { brainRecallStatus } from './recall-status'
+import { foundationAskLines } from './foundation/reader'
 import type {
   MeetingRef,
   PersonEntity,
@@ -557,16 +558,21 @@ export async function buildBrainContextWithSources(s: Settings, text: string): P
     }
   }
 
-  if (lines.length === 0)
-    return {
-      block: '',
-      matched: false,
-      sourceReferences: [],
-      sourceReferencesComplete,
-      recordFingerprints,
-      recordFingerprintsComplete,
-      recallStatus
+  if (lines.length === 0) {
+    const extra = await foundationAskLines(brainDir(s), text).catch(() => [] as string[])
+    if (extra.length === 0) {
+      return {
+        block: '',
+        matched: false,
+        sourceReferences: [],
+        sourceReferencesComplete,
+        recordFingerprints,
+        recordFingerprintsComplete,
+        recallStatus
+      }
     }
+    lines.push(...extra)
+  }
 
   let body = lines.join('\n')
   if (body.length > MAX_BLOCK_CHARS) body = body.slice(0, MAX_BLOCK_CHARS) + '\n(…more in the meeting brain)'

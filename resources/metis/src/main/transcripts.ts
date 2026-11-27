@@ -38,6 +38,7 @@ import { devEnv, isPackagedBuild } from './dev-env'
 import { safeMeetingBasename } from './meeting-path'
 import { refuseIfDemoTagged } from '@shared/demo-guard'
 import { meetingDurationMinutes } from '@shared/meeting-duration'
+import { runListenFoundationHook } from './brain/foundation/listen-hook'
 import { classifyAll, storageAt } from './infra/storage/meetings-storage'
 import { atomicSavedWrite } from './infra/storage/atomic-saved-write'
 import { withMeetingMutation } from './infra/storage/meeting-mutation-lane'
@@ -666,7 +667,6 @@ export function meetingDurationMin(m: { startedAt: number; durationMs?: number; 
 export async function saveMeeting(settings: Settings, m: SaveMeeting, beforeReplace?: () => void): Promise<string> {
   const { started, title, durMin, document } = await composeSavedMeeting(settings, m)
   const folder = ensureMeetingsFolder(settings)
-
   // Encrypted at rest → the filename must not leak the plaintext title either (see opaqueNamePart above).
   const namePart = settings.encryptTranscripts ? opaqueNamePart() : slug(title)
   let file = join(folder, `${stamp(started)}-${namePart}.md`)
@@ -674,7 +674,7 @@ export async function saveMeeting(settings: Settings, m: SaveMeeting, beforeRepl
     file = join(folder, `${stamp(started)}-${namePart}-${n}.md`)
   }
   await writeSaved(file, document, settings.encryptTranscripts, beforeReplace)
-
+  void runListenFoundationHook(settings, { title, startedAt: started, file })
   if (!settings.encryptTranscripts) {
     appendIndexRow(folder, indexDateString(started), title, m.mode, durMin, file.slice(folder.length + 1))
   }
