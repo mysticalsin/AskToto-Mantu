@@ -1,5 +1,6 @@
 import { Mic } from 'lucide-react'
 import type { PublicSettings } from '@shared/ipc'
+import { useAudioDeviceCounts } from '../../components/CaptureRightRow'
 import { Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
 
@@ -22,6 +23,8 @@ export function MeetingAudioSection({
   settings: PublicSettings
   patch(p: Partial<PublicSettings>): void
 }): JSX.Element {
+  const devices = useAudioDeviceCounts()
+  const noAudio = devices != null && devices.input === 0 && devices.output === 0
   return (
     <Section title={MEETING_AUDIO_COPY.title} desc={MEETING_AUDIO_COPY.desc} notice="privacy" icon={Mic}>
       <ToggleRow
@@ -30,7 +33,11 @@ export function MeetingAudioSection({
         onChange={(on) => patch({ keepMeetingAudioForCarefulPass: on })}
         disabled={settings.managedKeys.includes('keepMeetingAudioForCarefulPass')}
       >
-        <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">{MEETING_AUDIO_COPY.detail}</div>
+        <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+          {noAudio
+            ? 'No microphone or speaker was found, so no meeting audio can be kept.'
+            : MEETING_AUDIO_COPY.detail}
+        </div>
       </ToggleRow>
     </Section>
   )
