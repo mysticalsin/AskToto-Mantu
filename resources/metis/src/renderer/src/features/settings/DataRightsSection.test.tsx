@@ -67,7 +67,7 @@ describe('DataRightsSection export while signed out', () => {
     const mounted = pressExport()
     await mounted.settle()
     expect(asked).toEqual([])
-    expect(mounted.text()).toContain('Sign in first.')
+    expect(mounted.text()).toContain('Sign in with Microsoft in Settings → Meetings first.')
     expect(mounted.text()).not.toContain('Nothing was erased.')
     expect(toto.dataRights.confirm).not.toHaveBeenCalled()
   })

@@ -85,7 +85,7 @@ describe('data rights copy (G82)', () => {
     )
     expect(result).not.toContain('keeps, stayed')
     expect(result).not.toBe(sheet.message)
-    expect(refusalText('signed-out')).toBe('Sign in first.')
+    expect(refusalText('signed-out')).toBe('Sign in with Microsoft in Settings → Meetings first.')
     expect(refusalText('signed-out')).not.toContain('Nothing was erased')
     expect(sheet.message + result).not.toContain('\u2014')
     expect(sheet.message + result).not.toContain('\u2013')

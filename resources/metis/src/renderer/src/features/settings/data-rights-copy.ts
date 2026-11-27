@@ -101,7 +101,7 @@ export function refusalText(reason: string): string {
     case 'expired':
       return 'That took too long. Try again.'
     case 'signed-out':
-      return 'Sign in first.'
+      return 'Sign in with Microsoft in Settings → Meetings first.'
     default:
       return "Couldn't do that. Try again."
   }
