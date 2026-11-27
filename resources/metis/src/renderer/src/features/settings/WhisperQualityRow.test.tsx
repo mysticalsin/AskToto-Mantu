@@ -187,7 +187,9 @@ describe('Whisper model download and removal errors (BTN-04)', () => {
     await flush()
     const opened = view('parakeet')
 
+    expect(opened.html).toContain('The optional Whisper import model is 1.61 GB.')
     expect(opened.html).toContain('imports still use Parakeet')
+    expect(opened.html).not.toMatch(/GB download/i)
     expect(opened.html).not.toContain('Download 1.61 GB')
     expect(opened.all.some((el) => el.type === 'button' && /Download|Remove/.test(textOf(el)))).toBe(false)
   })

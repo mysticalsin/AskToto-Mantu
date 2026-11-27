@@ -53,8 +53,10 @@ export function asrImportModelDescription(state: AsrImportModelState, engine: Pu
   }
   const availability = state.ready
     ? `Whisper large-v3-turbo import model installed (${gb} GB).`
-    : `Optional Whisper large-v3-turbo import model: ${gb} GB download. ` +
-      'Whisper imports use the compact base model until it is available.'
+    : engine === 'parakeet'
+      ? `The optional Whisper import model is ${gb} GB.`
+      : `Optional Whisper large-v3-turbo import model: ${gb} GB download. ` +
+        'Whisper imports use the compact base model until it is available.'
   const selection =
     engine === 'parakeet'
       ? ' Parakeet is selected, so imports still use Parakeet. Select Whisper to use this model for imports.'
