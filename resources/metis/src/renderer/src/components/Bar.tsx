@@ -315,7 +315,7 @@ function IconTool({
     </div>
   )
 }
-
+const transcriptLabel = (shown?: boolean): string => (shown ? 'Hide the live transcript' : 'Show the live transcript')
 export const Bar = memo(function Bar(props: BarProps): JSX.Element {
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -775,7 +775,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
             <button
               type="button"
               data-bar-transcript
-              title={props.transcriptShown ? 'Hide the live transcript' : 'Show the live transcript'}
+              title={transcriptLabel(props.transcriptShown)} aria-label={transcriptLabel(props.transcriptShown)}
               onClick={props.onTranscript}
               className="aw-toolbar__transcript no-drag focus-ring flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-white/[0.05] px-2.5 py-1.5 text-[13px] font-semibold leading-none text-[color:var(--color-ink-2)] transition-colors duration-[var(--duration-hover)] hover:bg-white/[0.1] hover:text-[color:var(--color-ink)]"
             >
