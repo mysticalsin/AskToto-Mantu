@@ -26,6 +26,7 @@ import { accelLabel } from '../lib/keys'
 import type { CaptureDegraded, CaptureHealth, RecognizerStatus } from '../lib/listen'
 import { CaptureRightFix, useAudioDeviceCounts } from './CaptureRightRow'
 import { listenToolVisibleHint, START_LISTENING_LABEL } from '../lib/listen-tool-hint'
+import { askPlaceholder } from '../lib/ask-placeholder'
 import { END_MEETING_LABEL } from '@shared/meeting-labels'
 import { ObsidianOrb } from './ObsidianOrb'
 import { JarvisOrbButton } from './JarvisOrbButton'
@@ -214,6 +215,8 @@ export interface BarProps {
   /** True only when the Spotlight Ref Dust agent is configured. The control stays visible when false
    *  so the feature remains discoverable; its label and existing unavailable path explain setup. */
   spotlightReady?: boolean
+  /** The Ask box invitation. App supplies it so a missing AI says so before the person types. */
+  askPlaceholder?: string
 }
 
 /** A centered toolbar icon: muted by default, accent-2 when active, danger when flagged.
@@ -546,14 +549,8 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
             }
           }}
           placeholder={
-            // State-driven: a live meeting reframes it around the conversation; after an answer it invites a follow-up; idle it points at the screen.
-            props.listening
-              ? hasAnswer
-                ? 'Ask a follow-up about the meeting…'
-                : 'Ask anything about the meeting'
-              : hasAnswer
-                ? 'Ask a follow-up…'
-                : 'Ask anything about your screen'
+            props.askPlaceholder ??
+            askPlaceholder({ listening: props.listening, hasAnswer, readiness: 'ready' })
           }
           spellCheck={false}
           aria-label="Ask Métis anything"
@@ -609,6 +606,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
       props.onChange,
       props.canPrewarm,
       props.onSubmit,
+      props.askPlaceholder,
       props.busy,
       props.onToggleListen,
       props.onStop

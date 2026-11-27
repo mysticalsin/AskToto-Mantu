@@ -1,4 +1,5 @@
 import { defaultListenPreflight, isListenRightsNotice } from './lib/listen-preflight'
+import { askPlaceholder, askReadinessFromSettings } from './lib/ask-placeholder'
 import { useRightsStart } from './lib/use-rights-start'
 import {
   useCallback,
@@ -3048,6 +3049,11 @@ export function App(): JSX.Element {
   // notices beside its rail: those normal-flow siblings are what leaked a clipped “Mic silent” message
   // across the user's desktop. The dock receives its live notice through its own bounded, scrollable body.
   const showWideMeetingChrome = showListeningChrome && !rightEdgeDockVisible
+  const askBoxPlaceholder = askPlaceholder({
+    listening: showListeningChrome,
+    hasAnswer,
+    readiness: askReadinessFromSettings(settings)
+  })
   // The Reader's approval and error Details, and its header status (the attention tone while an action waits).
   const readerDetailErrors = rightEdgeDetailErrors(ask.answer?.error, captureError, liveError, openMeetingError)
   const readerTone = rightEdgeReaderTone({
@@ -3223,6 +3229,7 @@ export function App(): JSX.Element {
                 onChange={setInput}
                 onSubmit={submit}
                 onStop={onStop}
+                askPlaceholder={askBoxPlaceholder}
                 onComposerActivity={rightEdge.noteComposerActivity}
                 onComposingChange={rightEdge.setComposing}
                 busy={capturing || ask.answer?.streaming === true || suggest.answer?.streaming === true}
@@ -3255,6 +3262,7 @@ export function App(): JSX.Element {
                 onChange={setInput}
                 onSubmit={submit}
                 onStop={onStop}
+                askPlaceholder={askBoxPlaceholder}
                 busy={(ask.answer?.streaming || suggest.answer?.streaming) ?? false}
                 listening={showListeningChrome}
                 onToggleListen={toggleListen}

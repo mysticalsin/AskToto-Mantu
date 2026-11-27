@@ -43,6 +43,8 @@ export interface SidecarChatProps {
   onComposerActivity?: () => void
   /** An IME composition started or ended in the composer: the ime pin. */
   onComposingChange?: (composing: boolean) => void
+  /** Same invitation as the bar, including when an AI still needs sign-in. */
+  askPlaceholder?: string
 }
 
 /**
@@ -59,7 +61,8 @@ export function SidecarChat({
   stoppable = false,
   inputRef,
   onComposerActivity,
-  onComposingChange
+  onComposingChange,
+  askPlaceholder
 }: SidecarChatProps): JSX.Element {
   const available = typeof onChange === 'function' && typeof onSubmit === 'function'
   const submit = (): void => {
@@ -106,7 +109,7 @@ export function SidecarChat({
               submit()
             }
           }}
-          placeholder="Ask Métis anything"
+          placeholder={askPlaceholder ?? 'Ask Métis anything'}
           spellCheck={false}
           value={value}
         />
@@ -341,7 +344,8 @@ export function RightEdgeSidecar({
   detailsAvailable = false,
   readerStrings = RIGHT_EDGE_STRINGS.en,
   onComposerActivity,
-  onComposingChange
+  onComposingChange,
+  askPlaceholder
 }: {
   open: boolean
   onOpen: () => void
@@ -683,6 +687,7 @@ export function RightEdgeSidecar({
               inputRef={composerRef}
               onComposerActivity={onComposerActivity}
               onComposingChange={onComposingChange}
+              askPlaceholder={askPlaceholder}
             />
           </div>
         </div>
