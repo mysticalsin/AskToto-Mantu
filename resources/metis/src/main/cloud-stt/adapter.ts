@@ -243,6 +243,26 @@ export function buildSonioxStartConfig(opts: {
   }
 }
 
+/** Text frame Soniox requires on the socket before any PCM. The caller supplies the key; this does not log it. */
+export function sonioxStartMessage(
+  apiKey: string,
+  opts: {
+    asrLanguage?: string | null
+    pinnedLang?: string | null
+    enableSpeakerDiarization?: boolean
+  }
+): string {
+  const start = buildSonioxStartConfig(opts)
+  return JSON.stringify({
+    api_key: apiKey,
+    audio_format: 'pcm_s16le',
+    sample_rate: 16000,
+    num_channels: 1,
+    language_hints: start.language_hints,
+    enable_speaker_diarization: start.enable_speaker_diarization
+  })
+}
+
 /**
  * Minimal token normalizer — groups consecutive same-cluster finals.
  * Prefer provider-specific normalizers (Soniox / Nova-3) when the wire shape is known.

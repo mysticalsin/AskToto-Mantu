@@ -95,7 +95,8 @@ import {
   advanceLanguageProbe,
   probeMinWords,
   probeResultIsStale,
-  shouldProbeLanguageWindow
+  shouldProbeLanguageWindow,
+  tentativeLanguageMessage
 } from './listen-language-probe'
 import {
   admissionDeniedMessage,
@@ -689,8 +690,7 @@ export function useListen(
         const found = detectLanguages(text)
         const detected = found.primary
         if (!detected) return
-        // One confident reading is enough to unblock the held opening window; the confirmed pin below still decides the session.
-        if (!probePinnedRef.current) workerRef.current?.postMessage({ type: 'pinLanguage', language: detected, tentative: true })
+        if (!probePinnedRef.current) workerRef.current?.postMessage(tentativeLanguageMessage(detected, found))
         // Mid-sentence switch: if the window itself is mixed, prefer the language that is NOT the pin.
         const switchTo =
           found.mixed && pinnedLangRef.current

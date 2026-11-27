@@ -225,4 +225,36 @@ describe('live capture worklet pre-roll and post-cut continuity', () => {
       .some(([message]) => (message as { partial?: boolean }).partial === true)
     expect(partialDuringSecondTone).toBe(true)
   })
+
+  it('a 0.2 s noise burst does not produce a transcript window and a 0.2 s word is kept', () => {
+    const noise = instantiate()
+    const quiet = lcg(2, 0.002)
+    const burst = lcg(0.2, 0.2)
+    const tail = new Float32Array(Math.round(1.2 * SR))
+    const mixed = new Float32Array(quiet.length + burst.length + tail.length)
+    mixed.set(quiet, 0)
+    mixed.set(burst, quiet.length)
+    mixed.set(tail, quiet.length + burst.length)
+    feed(noise, mixed)
+    noise.port.onmessage?.({ data: 'flush' })
+    const noiseAudio = noise.port.postMessage.mock.calls.filter(
+      ([message]) => (message as { audio?: Float32Array }).audio
+    )
+    expect(noiseAudio).toHaveLength(0)
+
+    const word = instantiate()
+    feed(
+      word,
+      signal(3.4, [
+        [0, 2],
+        [2.2, 3.4]
+      ])
+    )
+    word.port.onmessage?.({ data: 'flush' })
+    const chunks = emitted(word)
+    expect(chunks.length).toBeGreaterThan(0)
+    let peak = 0
+    for (const chunk of chunks) for (const sample of chunk) peak = Math.max(peak, Math.abs(sample))
+    expect(peak).toBeGreaterThanOrEqual(0.1)
+  })
 })

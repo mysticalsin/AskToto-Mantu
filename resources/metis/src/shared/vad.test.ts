@@ -114,6 +114,84 @@ describe('makeVad — voice-activity endpointing', () => {
     expect(emits[0].sinceResetSec).toBeLessThanOrEqual(6.5)
   })
 
+  it('keeps a steady monologue in one turn until the real pause', () => {
+    // A constant level is what the live AGC produces on a long answer. The floor used to creep up to
+    // that level and endpoint the turn about 12s in, then stay there so the rest of the answer was deaf
+    // until a pause. One emit, and only after the real trailing silence.
+    const emits = run([
+      { rms: SPEECH, sec: 20 },
+      { rms: SILENCE, sec: 1 }
+    ])
+    expect(emits).toHaveLength(1)
+    expect(emits[0].sinceResetSec).toBeGreaterThanOrEqual(20 + 0.58)
+    expect(emits[0].sinceResetSec).toBeLessThanOrEqual(20 + 0.75)
+  })
+
+  it('endpoints when a loud bed returns in the moment the floor catches the voice', () => {
+    // A 0.2× park leaves the exit under the bed until the creep climbs back. An answer that stops in
+    // that moment never ends. This one stops there: the bed must close it once, ~0.6s later.
+    const BED = 0.04
+    const emits = run([
+      { rms: BED, sec: 2 },
+      { rms: 0.12, sec: 12 },
+      { rms: BED, sec: 2 }
+    ])
+    expect(emits).toHaveLength(1)
+    expect(emits[0].sinceResetSec).toBeGreaterThanOrEqual(14 + 0.58)
+    expect(emits[0].sinceResetSec).toBeLessThanOrEqual(14 + 0.75)
+  })
+
+  it('endpoints when a slightly quieter bed arrives in the moment the floor is parked', () => {
+    // The first park leaves the exit just under the voice. A bed only a little quieter then sits in the
+    // caught band, is parked again, and the turn never ends. It has to close once, ~0.6s after the drop.
+    const emits = run([
+      { rms: 0.02, sec: 1 },
+      { rms: 0.12, sec: 12.5 },
+      { rms: 0.08, sec: 2 }
+    ])
+    expect(emits).toHaveLength(1)
+    expect(emits[0].sinceResetSec).toBeGreaterThanOrEqual(13.5 + 0.58)
+    expect(emits[0].sinceResetSec).toBeLessThanOrEqual(13.5 + 0.9)
+  })
+
+  it('ignores a non-finite quantum instead of sticking the floor', () => {
+    const emits = run([
+      { rms: 0.08, sec: 1.2 },
+      { rms: Number.NaN, sec: 0.05 },
+      { rms: 0.08, sec: 0.4 },
+      { rms: 0.001, sec: 1 }
+    ])
+    expect(emits).toHaveLength(1)
+    expect(emits[0].sinceResetSec).toBeGreaterThanOrEqual(1.65 + 0.58)
+    expect(emits[0].sinceResetSec).toBeLessThanOrEqual(1.65 + 0.75)
+  })
+
+  it('keeps the turn across a deep dip after the floor has caught the voice', () => {
+    // Exiting on that dip used to leave the floor up at the voice, so the rest of the answer could not
+    // re-enter. One emit, and only after the real trailing silence.
+    const emits = run([
+      { rms: 0.12, sec: 12.5 },
+      { rms: 0.07, sec: 0.4 },
+      { rms: 0.12, sec: 1 },
+      { rms: 0.001, sec: 1 }
+    ])
+    expect(emits).toHaveLength(1)
+    expect(emits[0].sinceResetSec).toBeGreaterThanOrEqual(13.9 + 0.58)
+    expect(emits[0].sinceResetSec).toBeLessThanOrEqual(13.9 + 0.75)
+  })
+
+  it('endpoints a quiet answer when the bed returns before the floor climbs back', () => {
+    const BED = 0.009
+    const emits = run([
+      { rms: BED, sec: 2 },
+      { rms: 0.02, sec: 8 },
+      { rms: BED, sec: 2 }
+    ])
+    expect(emits).toHaveLength(1)
+    expect(emits[0].sinceResetSec).toBeGreaterThanOrEqual(10 + 0.58)
+    expect(emits[0].sinceResetSec).toBeLessThanOrEqual(10 + 0.75)
+  })
+
   it('leaves a quiet-room turn exactly where it was (the adaptive floor stays out of the way)', () => {
     // The mic channel never carries a bed above the absolute floor, so nothing about its endpointing may
     // move: same single emit, same ~0.6s trailing silence as before the floor existed.
@@ -194,6 +272,17 @@ describe('isSpeechLikeWindow — steady-background gate (them-channel boost fall
     expect(isSpeechLikeWindow(buf, buf.length)).toBe(true)
   })
 
+  it('keeps a 0.2s reply that cannot move the p90 of a bed-dominated window', () => {
+    // "Yes." is about 0.2s. In a window the bed already filled, that is under a tenth of the frames, so
+    // p90 stays on the bed. The held-run check has to see those 0.2s or the reply is dropped with the bed.
+    const buf = envelope([
+      { rms: 0.009, sec: 4 },
+      { rms: 0.08, sec: 0.2 },
+      { rms: 0.009, sec: 0.6 }
+    ])
+    expect(isSpeechLikeWindow(buf, buf.length)).toBe(true)
+  })
+
   it('keeps a short reply that fills under a tenth of a bed-dominated window (MQA-044)', () => {
     // A bed emits nothing on its own, so the window that finally closes around a brief remote reply opened
     // seconds earlier and is ~90% bed. The p90 frame then lands on the bed, the ratio reads ~1, and the
@@ -209,7 +298,7 @@ describe('isSpeechLikeWindow — steady-background gate (them-channel boost fall
   it('a lone transient over a bed is still not enough to pass (no run, no speech)', () => {
     const buf = envelope([
       { rms: 0.009, sec: 4 },
-      { rms: 0.08, sec: 0.1 }, // click/keystroke: 2 frames, under the 0.3s held-speech floor
+      { rms: 0.08, sec: 0.1 }, // click/keystroke: 2 frames, under the 0.2s held-speech floor
       { rms: 0.009, sec: 0.6 }
     ])
     expect(isSpeechLikeWindow(buf, buf.length)).toBe(false)
