@@ -267,7 +267,7 @@ describe('C26 — MicLevelMeter opens the microphone only at the moment of need'
   it('a test the person declines opens nothing and turns into the System Settings deep link', async () => {
     await mount('unknown', 'denied')
     await page.getByRole('button', { name: 'Test Microphone' }).click()
-    await page.getByRole('button', { name: 'Open System Settings' }).waitFor()
+    await page.getByRole('button', { name: /Open (System )?Settings/ }).waitFor()
     const s = await state()
     expect(s.requests).toEqual(['microphone'])
     expect(s.opens).toEqual([])
@@ -284,14 +284,14 @@ describe('C26 — MicLevelMeter opens the microphone only at the moment of need'
 
   it('denied: no open, no prompt, and the deep link opens the Microphone privacy pane', async () => {
     await mount('denied')
-    await page.getByRole('button', { name: 'Open System Settings' }).click()
+    await page.getByRole('button', { name: /Open (System )?Settings/ }).click()
     await page.waitForFunction(() => window.__micState.opened.length === 1)
     expect(await state()).toMatchObject({ opens: [], requests: [], opened: ['microphone'] })
   })
 
   it('a grant made in System Settings is picked up when Métis becomes active again', async () => {
     await mount('denied')
-    await page.getByRole('button', { name: 'Open System Settings' }).waitFor()
+    await page.getByRole('button', { name: /Open (System )?Settings/ }).waitFor()
     await page.evaluate(() => {
       window.__micState.microphone = 'granted'
       window.dispatchEvent(new Event('focus'))

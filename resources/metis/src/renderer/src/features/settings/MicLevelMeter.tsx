@@ -11,6 +11,7 @@ import {
   isTransientLeaseEnd,
   onInteractiveLeaseEnded
 } from '../../lib/input-mic-admission'
+import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
 import { isWindows } from '../../lib/keys'
 import { micMeterMode } from '../../lib/permission-ask'
 import { usePermissions } from '../../state'
@@ -246,7 +247,14 @@ export function MicLevelMeter({
   }
 
   if (mode === 'denied') {
-    const hint = `${isWindows ? 'Windows is blocking the microphone.' : "Microphone access is off for Métis, and macOS won't ask again."} ${osSettingsWhere('microphone')}`
+    const host = settingsCopyPlatform()
+    const hint = `${
+      host === 'windows'
+        ? 'Windows is blocking the microphone.'
+        : host === 'mac'
+          ? "Microphone access is off for Métis, and macOS won't ask again."
+          : 'Microphone access is off for Métis.'
+    } ${osSettingsWhere('microphone')}`
     return (
       <span className="flex shrink-0 items-center gap-1.5">
         <FieldHint text={hint}>

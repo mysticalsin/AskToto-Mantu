@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { commandResultCopy } from '@shared/command-copy'
 import type { MetisCommandNotice, MetisCommandPreview, MetisCommandState } from '@shared/metis-command-contract'
+import { openSettingsTitle } from '../lib/os-settings-copy'
 import { AccountChoiceHost } from './AccountChoiceHost'
 import { CommandProposalCard } from './CommandProposalCard'
 
@@ -88,7 +89,7 @@ export function CommandProposalHost({ state }: { state: MetisCommandState }): JS
                 className="no-drag focus-ring ml-2 underline"
                 onClick={() => void window.toto.openPermissionSettings(settingsKind)}
               >
-                Open System Settings
+                {openSettingsTitle()}
               </button>
             ) : null}
           </p>
