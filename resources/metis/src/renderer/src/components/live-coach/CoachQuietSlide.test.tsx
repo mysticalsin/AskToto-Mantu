@@ -3,27 +3,22 @@ import { resolve } from 'node:path'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
-import { CoachQuietSlide, coachQuietHasRoom } from './CoachQuietSlide'
+import { CoachQuietSlide } from './CoachQuietSlide'
 
 const here = __dirname
 const css = (name: string): string => readFileSync(resolve(here, `../../styles/${name}`), 'utf8')
 
-describe('OVERLAY-AC-21 quiet coach card', () => {
+describe('quiet coach panel on the right edge', () => {
   it('says the coach is quiet, stays on the right, and does not take focus', () => {
     const html = renderToStaticMarkup(<CoachQuietSlide />)
     expect(html).toContain('data-coach-edge="right"')
     expect(html).toContain('data-coach-quiet="true"')
+    expect(html).toContain('data-coach-open="true"')
     expect(html).toContain(LIVE_COACH_COPY.edgeWaiting)
     expect(LIVE_COACH_COPY.edgeWaiting).toBe(
       'The coach is quiet until a call gives it something worth saying.'
     )
     expect(html).not.toMatch(/autoFocus|autofocus|tabIndex|tabindex|<button/i)
-  })
-
-  it('hides on a short bar and shows when the overlay is tall enough', () => {
-    expect(coachQuietHasRoom(122)).toBe(false)
-    expect(coachQuietHasRoom(480)).toBe(true)
-    expect(coachQuietHasRoom(undefined)).toBe(true)
   })
 
   it('enters from the right on translate only, and fades under reduced motion', () => {

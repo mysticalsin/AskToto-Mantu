@@ -1,5 +1,6 @@
 import {
   COACH_EDGE_OFF,
+  COACH_EDGE_QUIET,
   coachActionNotice,
   isCoachEdgeAction,
   type CoachEdgeAction,
@@ -34,6 +35,9 @@ export function coachEdgeView(input: {
 
 /** What the view looks like when the coach is off. Published once, on the switch going off. */
 export const coachEdgeOff = (): typeof COACH_EDGE_OFF => COACH_EDGE_OFF
+
+/** The right-edge sentence while the switch is off. Not a live view. */
+export const coachEdgeQuiet = (): typeof COACH_EDGE_QUIET => COACH_EDGE_QUIET
 
 export interface CoachEdgeHandlers {
   coach: Pick<LiveCoachApi, 'done' | 'notUseful' | 'togglePause' | 'answerConsent' | 'confirmAction' | 'setHold'>

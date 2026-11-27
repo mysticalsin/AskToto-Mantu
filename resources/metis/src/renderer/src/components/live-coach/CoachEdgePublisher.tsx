@@ -1,8 +1,7 @@
 import { useEffect, useRef } from 'react'
-import { applyCoachEdgeAction, coachEdgeOff, coachEdgeView } from '../../lib/live-coach/coach-edge-bridge'
+import { applyCoachEdgeAction, coachEdgeQuiet, coachEdgeView } from '../../lib/live-coach/coach-edge-bridge'
 import { useCoachBrief } from '../../lib/live-coach/use-coach-brief'
 import type { LiveCoachApi } from '../../lib/live-coach/use-live-coach'
-import { CoachQuietSlide } from './CoachQuietSlide'
 
 interface PublisherProps {
   coach: LiveCoachApi
@@ -42,16 +41,15 @@ export function CoachEdgeLivePublisher({
 }
 
 /**
- * The overlay's side of the right-edge coach. It runs nothing and sends nothing while the coach is off: the one message
- * it ever sends then is the single "off" after the switch goes from on to off, which closes the edge window.
+ * The overlay's side of the right-edge coach. While the switch is off it publishes the quiet panel once, which is
+ * not a live view: the edge window draws the sentence and this overlay stays the top bar. Turning the switch on
+ * publishes the live view through the same window.
  */
 export function CoachEdgePublisher(props: PublisherProps): JSX.Element | null {
   const on = props.coach.enabled === true
-  const wasOn = useRef(false)
   useEffect(() => {
-    if (!on && wasOn.current) void window.toto?.coachEdge?.publish(coachEdgeOff())
-    wasOn.current = on
+    if (on) return
+    void window.toto?.coachEdge?.publish(coachEdgeQuiet())
   }, [on])
-  // Off: one quiet card in this window. Nothing is published, so the edge window stays shut.
-  return on ? <CoachEdgeLivePublisher {...props} /> : <CoachQuietSlide />
+  return on ? <CoachEdgeLivePublisher {...props} /> : null
 }

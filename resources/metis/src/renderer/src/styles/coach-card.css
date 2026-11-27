@@ -99,17 +99,21 @@
     transform: none;
   }
 }
-/* Quiet coach card on the overlay's right edge while the live switch is off. Translate only, no scale. */
+/* Quiet sentence at the top of the right-edge coach window, beside the top bar.
+   Translate only, no scale, no pointer, no focus. The rest of the window stays clear. */
 .coach-from-right {
   position: fixed;
+  top: 8px;
   right: 0;
-  bottom: 80px;
-  z-index: 40;
-  width: min(300px, 100%);
+  left: 0;
+  z-index: 1;
+  overflow: hidden;
   pointer-events: none;
+  background: transparent;
 }
 .coach-from-right__panel {
-  margin: 0 12px 0 0;
+  width: 100%;
+  margin: 0;
   animation: coach-from-right-in 180ms cubic-bezier(0.2, 0, 0, 1) both;
 }
 .coach-from-right__line {

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { COACH_EDGE_ACTIONS, COACH_EDGE_OFF, isCoachEdgeLive } from '@shared/coach-edge'
 import { initialCoachState } from '@shared/live-coach/engine'
-import { applyCoachEdgeAction, coachEdgeOff, coachEdgeView } from './coach-edge-bridge'
+import { applyCoachEdgeAction, coachEdgeOff, coachEdgeQuiet, coachEdgeView } from './coach-edge-bridge'
 import type { LiveCoachApi } from './use-live-coach'
 import type { CoachBriefApi } from './use-coach-brief'
 
@@ -42,6 +42,7 @@ describe('the overlay side of the edge coach', () => {
     expect(coachEdgeView({ ...again, coach: { ...coach, actionNotice: 'nope' as 'failed' } }).actionNotice).toBeNull()
     expect(coachEdgeOff()).toBe(COACH_EDGE_OFF)
     expect(isCoachEdgeLive(coachEdgeOff())).toBe(false)
+    expect(isCoachEdgeLive(coachEdgeQuiet())).toBe(false)
   })
 
   it('maps every tap from the edge window onto the coach and the brief', () => {

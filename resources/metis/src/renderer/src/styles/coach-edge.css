@@ -161,3 +161,21 @@ body,
     animation: none;
   }
 }
+
+/* Quiet sentence is a short card at the top of the right edge, beside the top bar. */
+.coach-edge[data-coach-quiet='true'] {
+  align-items: flex-start;
+  background: transparent;
+}
+.coach-edge[data-coach-quiet='true'] .coach-edge__panel {
+  height: auto;
+}
+.coach-edge[data-coach-quiet='true'] .coach-edge__panel.live-coach-surface {
+  min-height: 0;
+  height: auto;
+  margin-top: 8px;
+  justify-content: flex-start;
+}
+.coach-edge[data-coach-quiet='true'] .coach-edge__waiting {
+  margin: 0;
+}
