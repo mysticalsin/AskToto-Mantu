@@ -85,7 +85,8 @@ describe('Bar minimize-to-circle is layout-gated', () => {
     expect(listen).toContain('data-bar-mark')
     expect(listen).toContain('data-bar-listen-timer')
     expect(listen).not.toContain('New meeting')
-    expect(listen).not.toMatch(/data-bar-mark[\s\S]{0,500}rounded-\[10px\]/)
+    const mark = listen.slice(listen.indexOf('data-bar-mark'), listen.indexOf('</button>', listen.indexOf('data-bar-mark')))
+    expect(mark).not.toMatch(/rounded-\[10px\]/)
   })
 })
 
@@ -108,7 +109,7 @@ describe('Bar past deals control', () => {
   it('keeps past deals discoverable when Dust is not configured', () => {
     const html = renderToStaticMarkup(<Bar {...props({ spotlightReady: false })} />)
 
-    expect(html).toContain('aria-label="Find similar past deals · Connect Dust in Settings"')
+    expect(html).toContain('aria-label="Find similar past deals · Connect Dust in Settings → AI"')
   })
 
   it('uses the concise past deals label when Dust is ready', () => {

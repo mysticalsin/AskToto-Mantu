@@ -648,7 +648,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
           {/* Stays visible so users can find it before Dust is set up; the title names the setup needed. */}
           <IconTool
             title={
-              props.spotlightReady ? 'Find similar past deals' : 'Find similar past deals · Connect Dust in Settings'
+              props.spotlightReady ? 'Find similar past deals' : 'Find similar past deals · Connect Dust in Settings → AI'
             }
             onClick={() => props.onSpotlightRef?.()}
           >

@@ -568,7 +568,7 @@ export function RightEdgeSidecar({
               {onSpotlightRef ? (
                 <DockAction
                   label="Find similar past deals"
-                  status={spotlightReady ? undefined : 'Connect Dust'}
+                  status={spotlightReady ? undefined : 'Connect Dust in AI'}
                   onClick={onSpotlightRef}
                 >
                   <FileSearch size={17} strokeWidth={1.9} />
