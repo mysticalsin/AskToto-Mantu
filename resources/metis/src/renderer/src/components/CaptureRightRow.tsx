@@ -195,7 +195,7 @@ export function CaptureRightRowView({
         </button>
       ) : granted && showGranted ? (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          {row.kind === 'microphone' && (
+          {row.kind === 'microphone' && row.hint !== MICROPHONE_MISSING_HINT && (
             <button
               type="button"
               onClick={granted.onTestMic}
