@@ -15,13 +15,13 @@ describe('marketedRamGB', () => {
 })
 
 describe('listeningAsrThreads', () => {
-  it('keeps the core formula on a roomy machine and caps an 8 GB machine at 2', () => {
+  it('stops at 2 threads on every machine', () => {
     expect([1, 2, 3, 4, 6, 8, 16].map((cores) => listeningAsrThreads(cores, 32))).toEqual([
-      1, 1, 2, 3, 4, 4, 4
+      1, 1, 2, 2, 2, 2, 2
     ])
     expect(listeningAsrThreads(4, 8)).toBe(2)
     expect(listeningAsrThreads(8, 8)).toBe(2)
-    expect(listeningAsrThreads(4, 8.1)).toBe(3)
+    expect(listeningAsrThreads(4, 8.1)).toBe(2)
     expect(listeningAsrThreads(Number.NaN, 32)).toBe(1)
     expect(listeningAsrThreads(4, Number.NaN)).toBe(2)
     expect(listeningAsrThreads(-4, 32)).toBe(1)

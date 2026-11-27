@@ -15,13 +15,12 @@ export function asrThreadsForCpu(cpuCount: number): number {
 }
 
 /**
- * Listening ASR threads. An 8 GB machine (and any unreadable RAM figure) stays at 2 so the
- * rest of the process keeps a core. A roomier machine keeps the core formula.
+ * Listening ASR threads. Stop at 2.
+ * Four threads changed words on the Spanish fixture. Two threads kept that line, and a few
+ * seconds of audio still finished in under 300 ms. RAM does not raise this cap.
  */
-export function listeningAsrThreads(cpuCount: number, ramGB: number): number {
-  const byCpu = asrThreadsForCpu(cpuCount)
-  if (!(ramGB > 8)) return Math.min(byCpu, 2)
-  return byCpu
+export function listeningAsrThreads(cpuCount: number, _ramGB: number): number {
+  return Math.min(asrThreadsForCpu(cpuCount), 2)
 }
 
 /**
