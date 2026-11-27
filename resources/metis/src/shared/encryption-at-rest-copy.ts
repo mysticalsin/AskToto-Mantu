@@ -8,11 +8,22 @@
  *    one: readable by any process running as the user. It is then never described as Keychain- or OS-protected.
  * Windows wraps its key with DPAPI via safeStorage, so its wording stays as it was.
  */
-export type CopyPlatform = 'mac' | 'windows'
+export type CopyPlatform = 'mac' | 'windows' | 'linux'
+
+/** The OS this settings screen is running on. Anything that is not macOS or Windows is Linux. */
+export function settingsCopyPlatform(platform = typeof navigator === 'undefined' ? '' : navigator.platform): CopyPlatform {
+  const name = platform.toLowerCase()
+  if (name.includes('win')) return 'windows'
+  if (name.includes('mac')) return 'mac'
+  return 'linux'
+}
 
 export function encryptionAtRestCopy(platform: CopyPlatform, keyInKeychain = false): string {
   if (platform === 'windows') {
     return "Encrypts your saved transcripts and notes with the Windows credential store, so copies of your files can't be read."
+  }
+  if (platform === 'linux') {
+    return 'Encrypts your saved transcripts and notes. The key is stored next to them on this computer, and any app running as you can read it, so this protects against copies of your meeting files, not against other software on this computer.'
   }
   if (keyInKeychain) {
     return "Encrypts your saved transcripts and notes. The key is in your login Keychain, so copies of the Métis folder (backups, sync) can't be decrypted. Other apps running as you could still ask the Keychain for it."

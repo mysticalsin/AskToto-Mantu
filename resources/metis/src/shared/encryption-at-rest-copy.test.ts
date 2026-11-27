@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { apiKeyStorageCopy, encryptionAtRestCopy } from './encryption-at-rest-copy'
+import { apiKeyStorageCopy, encryptionAtRestCopy, settingsCopyPlatform } from './encryption-at-rest-copy'
 
 describe('encryption at rest copy', () => {
   it('macOS copy never claims Keychain or OS protection the local keystore does not give', () => {
@@ -22,10 +22,21 @@ describe('encryption at rest copy', () => {
     for (const copy of [
       encryptionAtRestCopy('mac'),
       encryptionAtRestCopy('mac', true),
-      encryptionAtRestCopy('windows')
+      encryptionAtRestCopy('windows'),
+      encryptionAtRestCopy('linux')
     ]) {
       expect(copy.split(/\s+/).length).toBeLessThan(50)
     }
+  })
+
+  it('Linux names this computer and does not claim a Mac or a Keychain', () => {
+    const linux = encryptionAtRestCopy('linux', true)
+    expect(linux).toMatch(/this computer/)
+    expect(linux).not.toMatch(/Mac|Keychain/i)
+    expect(linux).toMatch(/any app running as you can read it/)
+    expect(settingsCopyPlatform('Linux x86_64')).toBe('linux')
+    expect(settingsCopyPlatform('MacIntel')).toBe('mac')
+    expect(settingsCopyPlatform('Win32')).toBe('windows')
   })
 
   it('Windows copy stays accurate for its own keystore', () => {

@@ -1,9 +1,8 @@
 import { useId, useState } from 'react'
 import { AlertCircle, Check, CircleCheck, FolderCog, FolderOpen, X } from 'lucide-react'
 import type { MeetingsFolderPickResult, TeamFolderRefusal } from '@shared/contracts/settings-os-state'
-import { encryptionAtRestCopy } from '@shared/encryption-at-rest-copy'
+import { encryptionAtRestCopy, settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
 import type { PublicSettings } from '@shared/ipc'
-import { isWindows } from '../../lib/keys'
 import { unreportedPatch } from '../../lib/report-settings-patch'
 import { ManagedChip } from '../../ui/ManagedChip'
 import { Section } from '../../ui/Section'
@@ -237,7 +236,7 @@ export function MeetingsTab({
           )}
           <ToggleRow
             label="Encrypt transcripts at rest"
-            desc={encryptionAtRestCopy(isWindows ? 'windows' : 'mac', settings.masterKeyInKeychain)}
+            desc={encryptionAtRestCopy(settingsCopyPlatform(), settings.masterKeyInKeychain)}
             on={settings.encryptTranscripts}
             onChange={(v) => patch({ encryptTranscripts: v })}
             disabled={settings.managedKeys.includes('encryptTranscripts')}
