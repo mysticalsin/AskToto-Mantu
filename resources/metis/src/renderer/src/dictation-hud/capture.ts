@@ -312,10 +312,11 @@ export class HudCapture {
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: dictationMicTrackConstraints(captureUsesWindows())
     })
+    let context: AudioContext | null = null
     try {
       const track = stream.getAudioTracks()[0]
       if (!track) throw Object.assign(new Error('no audio track'), { name: 'NotFoundError' })
-      const context = new AudioContext()
+      context = new AudioContext()
       await context.resume()
       await context.audioWorklet.addModule(moduleUrl())
       const source = context.createMediaStreamSource(stream)
@@ -338,6 +339,12 @@ export class HudCapture {
       this.#watchDevices(graph)
       return graph
     } catch (error) {
+      // A context that never became a graph is invisible to #teardown, so close it here.
+      try {
+        void context?.close().catch(() => undefined)
+      } catch {
+        /* a synchronous close must not keep the microphone or hide the build error */
+      }
       for (const t of stream.getTracks()) t.stop()
       throw error
     }
