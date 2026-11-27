@@ -4,7 +4,7 @@
  * throttled: boot, onboarding and the Settings tab can all ask within seconds of each other.
  */
 import { app } from 'electron'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CLI_PROVIDER_IDS, isCliProviderId, type CliProviderId } from '@shared/ask-routing'
 import { checkCliSession } from './cli'
@@ -18,7 +18,7 @@ let checkedAt = 0
 export function fileOfferedStore(path: string): OfferedStore {
   const read = (): Set<CliProviderId> => {
     try {
-      const raw: unknown = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : []
+      const raw: unknown = JSON.parse(readFileSync(path, 'utf8'))
       return new Set(Array.isArray(raw) ? raw.filter((x): x is CliProviderId => isCliProviderId(String(x))) : [])
     } catch {
       return new Set()
@@ -26,7 +26,9 @@ export function fileOfferedStore(path: string): OfferedStore {
   }
   const save = (set: Set<CliProviderId>): void => {
     try {
-      writeFileSync(path, JSON.stringify(CLI_PROVIDER_IDS.filter((id) => set.has(id))))
+      const tmp = path + '.tmp'
+      writeFileSync(tmp, JSON.stringify(CLI_PROVIDER_IDS.filter((id) => set.has(id))))
+      renameSync(tmp, path)
     } catch {
       /* the offer is only a courtesy memory */
     }
