@@ -401,7 +401,10 @@ export function Shortcuts({
         )
       })}
       <div className="flex flex-col gap-1" data-voice-shortcut-row>
-        <div className="cl-eyebrow mb-1 px-1 text-[11px] font-semibold uppercase tracking-wider text-[color:var(--cl-muted-foreground)]">
+        <div
+          className="cl-eyebrow mb-1 px-1 text-[11px] font-semibold text-[color:var(--cl-muted-foreground)]"
+          style={{ textTransform: 'none', letterSpacing: '0' }}
+        >
           Hold
         </div>
         <div className="flex items-center justify-between gap-3 px-1 py-1.5 text-[13px]">
@@ -411,7 +414,7 @@ export function Shortcuts({
           </span>
           <div className="flex flex-1 items-center gap-2">
             <ChordChips tokens={voiceChord} platform={voiceHost === 'mac' ? 'darwin' : 'win32'} />
-            <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">Change it in Settings › Speech.</span>
+            <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">Change it in Settings → Speech.</span>
           </div>
         </div>
       </div>
