@@ -110,6 +110,8 @@ extraResources:
     to: managed-config.enterprise.example.json
   - from: build/icon.png
     to: icon.png
+  - from: build/teams-notice-logo.png
+    to: teams-notice-logo.png
   # Pre-sized tray images (tray.png 18 px, tray@2x.png 36 px) written by scripts/make-tray-icons.mjs in prebuild;
   # createTray loads them as-is so the main thread never resizes the full-size icon. Mac and Windows both ship them.
   - from: build/tray

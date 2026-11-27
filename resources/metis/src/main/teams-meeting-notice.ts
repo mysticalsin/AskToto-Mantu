@@ -1,8 +1,14 @@
 import { createHash } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { COMMAND_CONFIRM_IPC } from '@shared/metis-command-contract'
-import { TEAMS_NOTICE_LINES, TEAMS_NOTICE_TEXT } from '@shared/teams-chat-notice'
+import {
+  TEAMS_NOTICE_LINES,
+  TEAMS_NOTICE_TEXT,
+  teamsNoticeCardMessage,
+  teamsNoticeTextMessage
+} from '@shared/teams-chat-notice'
 import { getGraphToken } from './auth'
 import { writeJsonAtomic } from './features/connectors/account-store'
 import { auditLog, mainLog } from './logger'
@@ -12,9 +18,10 @@ export { TEAMS_NOTICE_TEXT }
 /**
  * Teams chat notice. OFF unless the user turns it on in Settings > Calendar (a message posted as the user is
  * never sent without that opt-in). When it is on and Listen starts during a Teams meeting on the signed-in user's
- * calendar, Métis posts one line (TEAMS_NOTICE_TEXT, shown in full next to the setting) in that meeting's chat, as
- * the user, so everyone in the call knows notes are being taken. Once per meeting chat for 7 days; a restart
- * inside that window posts nothing. The record is a hash of the chat id and the time.
+ * calendar, Métis posts the Métis logo and TEAMS_NOTICE_TEXT (shown in full next to the setting) in that
+ * meeting's chat, as the user. If the chat rejects the logo message for a reason other than missing permission,
+ * the same sentence is posted once as plain text. Once per meeting chat for 7 days; a restart inside that window
+ * posts nothing. The record is a hash of the chat id and the time.
  *
  * Tenant prerequisite: the Entra app registration needs the delegated Graph permission `ChatMessage.Send` (and
  * `OnlineMeetings.Read`, already there for the Teams transcript) with admin consent. Until then the silent token
@@ -24,6 +31,44 @@ export { TEAMS_NOTICE_TEXT }
 
 const GRAPH = 'https://graph.microsoft.com/v1.0'
 export const TEAMS_NOTICE_SCOPES = ['Calendars.Read', 'OnlineMeetings.Read', 'ChatMessage.Send']
+export const TEAMS_NOTICE_LOGO_FILE = 'teams-notice-logo.png'
+
+/** Packaged apps read the logo from resourcesPath; dev and tests read build/ beside the bundle. */
+export function teamsNoticeLogoPaths(resourcesPath: string | undefined, moduleDir: string): string[] {
+  const dev = join(moduleDir, '..', '..', 'build', TEAMS_NOTICE_LOGO_FILE)
+  if (!resourcesPath) return [dev]
+  return [join(resourcesPath, TEAMS_NOTICE_LOGO_FILE), dev]
+}
+
+function noticeModuleDir(): string {
+  if (typeof __dirname === 'string' && __dirname) return __dirname
+  return dirname(fileURLToPath(import.meta.url))
+}
+
+function isEnoent(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null || !('code' in error)) return false
+  return (error as { code?: unknown }).code === 'ENOENT'
+}
+
+async function readTeamsNoticeLogo(): Promise<Buffer> {
+  const fromHere = fileURLToPath(new URL(`../../build/${TEAMS_NOTICE_LOGO_FILE}`, import.meta.url))
+  const paths = [...teamsNoticeLogoPaths(process.resourcesPath, noticeModuleDir()), fromHere]
+  let missing: unknown
+  for (const path of paths) {
+    try {
+      return await readFile(path)
+    } catch (error) {
+      if (!isEnoent(error)) throw error
+      missing = error
+    }
+  }
+  throw missing instanceof Error ? missing : new Error('Teams notice logo is missing')
+}
+
+/** A 4xx other than 401/403 means the logo message was rejected; the plain sentence can still be posted. */
+function teamsNoticeTextFallback(status: number): boolean {
+  return status >= 400 && status < 500 && status !== 401 && status !== 403
+}
 // A Listen up to 10 minutes before the invite's start still belongs to that meeting.
 const EARLY_START_MS = 10 * 60_000
 // The house bound for one outbound Graph exchange (see graph-transcript.ts's CHAIN_TIMEOUT_MS).
@@ -47,6 +92,8 @@ export interface TeamsNoticeDeps {
   notify?: (line: string) => void
   /** Test seam: directory of the told-thread file. Production uses userData. */
   toldDir?: string
+  /** Logo bytes. Production leaves this unset and reads the packaged PNG. */
+  readLogo?: () => Promise<Buffer>
 }
 
 interface CalendarEventLite {
@@ -103,12 +150,16 @@ const defaultDeps: TeamsNoticeDeps = {
   fetch: (input, init) => fetch(input, init),
   log: (message) => mainLog.info(message),
   notify: (line) => {
-    // The page's notice line is the one the voice-action card already uses; any window showing it takes the line.
-    void import('electron').then(({ BrowserWindow }) => {
+    // require, not import(): the bytecode build has no dynamic-import callback.
+    try {
+      const { BrowserWindow } = require('electron') as typeof import('electron')
       for (const win of BrowserWindow.getAllWindows()) {
-        if (!win.isDestroyed()) win.webContents.send(COMMAND_CONFIRM_IPC.notice, { code: 'teams_notice', copy: line })
+        if (win.isDestroyed()) continue
+        win.webContents.send(COMMAND_CONFIRM_IPC.notice, { code: 'teams_notice', copy: line })
       }
-    }, () => undefined)
+    } catch {
+      // A display failure never changes the outcome.
+    }
   }
 }
 
@@ -277,6 +328,35 @@ async function findThreadId(
   return typeof threadId === 'string' && threadId ? { threadId } : 'no-chat'
 }
 
+async function postChatMessage(
+  deps: TeamsNoticeDeps,
+  token: string,
+  threadId: string,
+  signal: AbortSignal,
+  payload: unknown
+): Promise<Response> {
+  return deps.fetch(`${GRAPH}/chats/${encodeURIComponent(threadId)}/messages`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal
+  })
+}
+
+async function rememberPosted(
+  dir: string,
+  rows: readonly ToldRow[],
+  hash: string,
+  now: number,
+  log: (message: string) => void,
+  variant: 'card' | 'text'
+): Promise<'posted'> {
+  remember(hash, now)
+  await persistTold(dir, mergeTold(rows, hash, now), log)
+  auditLog('teams.notice.posted', { variant }) // fixed line only: no meeting, chat or user content
+  return 'posted'
+}
+
 /**
  * Posts the notice in the chat of the Teams meeting happening now, if the setting is on. Never throws; returns
  * what happened so the caller (and the log) can tell a quiet skip from a post.
@@ -323,17 +403,19 @@ async function tell(enabled: boolean, deps: TeamsNoticeDeps): Promise<TeamsNotic
     }
     owned = hash
     telling.add(hash)
-    const res = await deps.fetch(`${GRAPH}/chats/${encodeURIComponent(threadId)}/messages`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ body: { contentType: 'text', content: TEAMS_NOTICE_TEXT } }),
-      signal
-    })
-    if (!res.ok) return 'failed'
-    remember(hash, now)
-    await persistTold(dir, mergeTold(loaded.rows, hash, now), deps.log)
-    auditLog('teams.notice.posted', {}) // the fixed line only: no meeting, chat or user content
-    return 'posted'
+    const logo = await (deps.readLogo ? deps.readLogo() : readTeamsNoticeLogo())
+    const card = await postChatMessage(
+      deps,
+      token,
+      threadId,
+      signal,
+      teamsNoticeCardMessage(logo.toString('base64'))
+    )
+    if (card.ok) return rememberPosted(dir, loaded.rows, hash, now, deps.log, 'card')
+    if (!teamsNoticeTextFallback(card.status)) return 'failed'
+    const text = await postChatMessage(deps, token, threadId, signal, teamsNoticeTextMessage())
+    if (!text.ok) return 'failed'
+    return rememberPosted(dir, loaded.rows, hash, now, deps.log, 'text')
   } catch {
     return 'failed'
   } finally {
