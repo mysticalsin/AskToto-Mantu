@@ -42,7 +42,8 @@ function harness(o: { refuse?: boolean; signedIn?: boolean; allowed?: boolean; c
     surfaces,
     channels: () => [...handlers.keys()],
     list: () => handlers.get(COACH_SOURCES_IPC.list)!(ev),
-    query: (raw: unknown = { meetingStartedAt: START, query: 'Globex invoices' }) => handlers.get(COACH_SOURCES_IPC.query)!(ev, raw)
+    query: (raw: unknown = { meetingStartedAt: START, company: 'Globex', topics: ['invoices'] }) =>
+      handlers.get(COACH_SOURCES_IPC.query)!(ev, raw)
   }
 }
 
