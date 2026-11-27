@@ -1,0 +1,274 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { DictationHudCommand, DictationHudEvent, HudViewState } from '@shared/dictation-hud'
+import { METER_BARS } from './hud-model'
+
+/**
+ * The HUD page runs in the node test environment, which has no DOM. This stands in for the few document and audio
+ * calls main.ts makes at load, so a status change can be observed without a browser.
+ */
+class El {
+  readonly attrs = new Map<string, string>()
+  readonly children: El[] = []
+  parent: El | null = null
+  readonly dataset: Record<string, string> = {}
+  readonly style = { setProperty(): void {} }
+  textWrites = 0
+  #text = ''
+
+  constructor(readonly tag: string) {}
+
+  get className(): string {
+    return this.attrs.get('class') ?? ''
+  }
+
+  get textContent(): string {
+    return this.#text
+  }
+
+  set textContent(value: string) {
+    this.textWrites += 1
+    this.#text = String(value)
+  }
+
+  getAttribute(name: string): string | null {
+    return this.attrs.has(name) ? (this.attrs.get(name) ?? null) : null
+  }
+
+  querySelector(selector: string): El | null {
+    return this.querySelectorAll(selector)[0] ?? null
+  }
+
+  querySelectorAll(selector: string): El[] {
+    const found: El[] = []
+    const visit = (node: El): void => {
+      if (node.matches(selector)) found.push(node)
+      for (const child of node.children) visit(child)
+    }
+    for (const child of this.children) visit(child)
+    return found
+  }
+
+  matches(selector: string): boolean {
+    const classes = this.className.split(/\s+/).filter(Boolean)
+    if (selector === '.hud-bars') return classes.includes('hud-bars')
+    if (selector === '.hud-label') return classes.includes('hud-label')
+    if (selector === '.hud-bars i') {
+      return this.tag === 'i' && (this.parent?.className.split(/\s+/).includes('hud-bars') ?? false)
+    }
+    return false
+  }
+
+  set innerHTML(html: string) {
+    this.children.length = 0
+    const stack: El[] = [this]
+    for (const match of html.matchAll(/<(\/?)([a-zA-Z][\w-]*)\b([^>]*)>/g)) {
+      const closing = match[1] === '/'
+      const tag = match[2].toLowerCase()
+      const parent = stack[stack.length - 1]
+      if (!parent) break
+      if (closing) {
+        if (stack.length > 1 && parent.tag === tag) stack.pop()
+        continue
+      }
+      const el = new El(tag)
+      for (const attr of (match[3] ?? '').matchAll(/([^\s=]+)="([^"]*)"/g)) el.attrs.set(attr[1], attr[2])
+      el.parent = parent
+      parent.children.push(el)
+      stack.push(el)
+    }
+  }
+}
+
+let cueOscillators = 0
+
+class FakeCueContext {
+  state = 'running'
+  currentTime = 0
+  destination = {}
+  resume(): Promise<void> {
+    return Promise.resolve()
+  }
+  createOscillator(): {
+    type: string
+    frequency: { value: number }
+    connect: () => { connect: () => void }
+    start: () => void
+    stop: () => void
+  } {
+    cueOscillators += 1
+    return {
+      type: 'sine',
+      frequency: { value: 0 },
+      connect: () => ({ connect: () => undefined }),
+      start: () => undefined,
+      stop: () => undefined
+    }
+  }
+  createGain(): { gain: Record<string, () => void> } {
+    return {
+      gain: {
+        setValueAtTime() {},
+        linearRampToValueAtTime() {},
+        exponentialRampToValueAtTime() {}
+      }
+    }
+  }
+}
+
+interface Hud {
+  host: El
+  label: El
+  sent: DictationHudEvent[]
+  send(command: DictationHudCommand): void
+}
+
+async function boot(): Promise<Hud> {
+  vi.resetModules()
+  cueOscillators = 0
+  const host = new El('div')
+  const sent: DictationHudEvent[] = []
+  let listener: ((command: DictationHudCommand) => void) | null = null
+  vi.stubGlobal('window', {
+    metisDictationHud: {
+      onCommand(next: (command: DictationHudCommand) => void): () => void {
+        listener = next
+        return () => {
+          listener = null
+        }
+      },
+      send(event: DictationHudEvent): void {
+        sent.push(event)
+      }
+    }
+  })
+  vi.stubGlobal('document', {
+    getElementById(id: string): El | null {
+      return id === 'hud' ? host : null
+    }
+  })
+  vi.stubGlobal('AudioContext', FakeCueContext)
+  await import('./main')
+  const label = host.querySelector('.hud-label')
+  if (!label) throw new Error('hud label was not created')
+  return {
+    host,
+    label,
+    sent,
+    send(command) {
+      if (!listener) throw new Error('hud command listener missing')
+      listener(command)
+    }
+  }
+}
+
+const view = (state: HudViewState, message: string | null = null): DictationHudCommand => ({
+  type: 'view',
+  view: { state, message }
+})
+
+describe('dictation HUD status', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.resetModules()
+  })
+
+  it('the label is a polite status and the meter stays hidden from assistive tech', async () => {
+    const hud = await boot()
+    expect(hud.sent).toEqual([{ type: 'ready' }])
+    expect(hud.host.querySelectorAll('.hud-bars i')).toHaveLength(METER_BARS)
+    expect(hud.host.querySelector('.hud-bars')?.getAttribute('aria-hidden')).toBe('true')
+    expect(hud.label.getAttribute('role')).toBe('status')
+    expect(hud.label.getAttribute('aria-live')).toBe('polite')
+    expect(hud.label.getAttribute('aria-hidden')).toBeNull()
+    expect(hud.label.getAttribute('tabindex')).toBeNull()
+    expect(hud.host.getAttribute('tabindex')).toBeNull()
+    expect(hud.label.textContent).toBe('')
+    expect(hud.label.textWrites).toBe(0)
+  })
+
+  it('the same status twice writes the text once, and a new sentence writes again', async () => {
+    const hud = await boot()
+    const states: HudViewState[] = ['starting', 'listening', 'thinking', 'inserting', 'done', 'failed']
+    for (const state of states) hud.send(view(state))
+    expect(hud.label.textWrites).toBe(states.length)
+    expect(hud.label.textContent).toBe('Not typed')
+    hud.send(view('failed'))
+    expect(hud.label.textWrites).toBe(states.length)
+    expect(hud.label.textContent).toBe('Not typed')
+    hud.send(view('failed', 'The microphone is not available.'))
+    expect(hud.label.textContent).toBe('The microphone is not available.')
+    expect(hud.label.textWrites).toBe(states.length + 1)
+    hud.send(view('failed', 'The microphone is not available.'))
+    expect(hud.label.textWrites).toBe(states.length + 1)
+    hud.send(view('failed', ''))
+    expect(hud.label.textContent).toBe('Not typed')
+    expect(hud.label.textWrites).toBe(states.length + 2)
+    hud.send(view('listening'))
+    expect(hud.host.dataset.state).toBe('listening')
+    expect(hud.label.textContent).toBe('Listening')
+    expect(hud.label.textWrites).toBe(states.length + 3)
+  })
+
+  it('a repeated view still updates the visible state when the sentence did not change', async () => {
+    const hud = await boot()
+    hud.send(view('listening'))
+    hud.send(view('failed', 'Listening'))
+    expect(hud.host.dataset.state).toBe('failed')
+    expect(hud.label.textContent).toBe('Listening')
+    expect(hud.label.textWrites).toBe(1)
+  })
+
+  it('a cue toggle between two identical statuses does not announce the status again', async () => {
+    const hud = await boot()
+    hud.send(view('listening'))
+    hud.send({ type: 'cues', enabled: false })
+    hud.send(view('listening'))
+    expect(hud.label.textContent).toBe('Listening')
+    expect(hud.label.textWrites).toBe(1)
+    expect(hud.host.dataset.state).toBe('listening')
+  })
+
+  it('cues still sound on a real change and stay quiet when the same status is repeated', async () => {
+    const hud = await boot()
+    hud.send({ type: 'cues', enabled: true })
+    expect(cueOscillators).toBe(0)
+    hud.send(view('listening'))
+    expect(cueOscillators).toBe(2)
+    hud.send(view('listening'))
+    expect(cueOscillators).toBe(2)
+    hud.send(view('thinking'))
+    expect(cueOscillators).toBe(4)
+    hud.send(view('failed'))
+    expect(cueOscillators).toBe(6)
+    expect(hud.label.textContent).toBe('Not typed')
+  })
+
+  it('a failure sentence that repeats the visible words is written once', async () => {
+    const hud = await boot()
+    hud.send(view('failed'))
+    expect(hud.label.textContent).toBe('Not typed')
+    expect(hud.label.textWrites).toBe(1)
+    hud.send(view('failed', 'Not typed'))
+    expect(hud.host.dataset.state).toBe('failed')
+    expect(hud.label.textWrites).toBe(1)
+    hud.send(view('listening'))
+    hud.send(view('listening'))
+    expect(hud.label.textContent).toBe('Listening')
+    expect(hud.label.textWrites).toBe(2)
+    hud.send(view('done'))
+    expect(hud.label.textContent).toBe('Done')
+    expect(hud.label.textWrites).toBe(3)
+  })
+
+  it('an empty failure message uses the fixed sentence and a later one replaces it once', async () => {
+    const hud = await boot()
+    hud.send(view('failed', '   '))
+    expect(hud.label.textContent).toBe('   ')
+    expect(hud.label.textWrites).toBe(1)
+    hud.send(view('failed', '   '))
+    expect(hud.label.textWrites).toBe(1)
+    hud.send(view('failed', ''))
+    expect(hud.label.textContent).toBe('Not typed')
+    expect(hud.label.textWrites).toBe(2)
+  })
+})
