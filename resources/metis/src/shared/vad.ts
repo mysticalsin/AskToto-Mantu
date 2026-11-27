@@ -44,7 +44,7 @@ export function isSpeechLikeWindow(buf: Float32Array, n: number): boolean {
   const FRAME = 800 // 50ms @ 16kHz — syllable-scale envelope resolution
   const MIN_FRAMES = 8 // < 0.4s of audio → too little envelope to judge; fail open
   const SPREAD = 2.5 // p90/p10 frame-RMS ratio (~8 dB): speech exceeds it, a steady bed never does
-  const RUN_FRAMES = 6 // 0.3s held above the bed = real speech (the same floor makeVad endpoints on)
+  const RUN_FRAMES = 4 // 0.2s held above the bed. A short "yes" clears it; a 0.1s click does not.
   const m = Math.floor(n / FRAME)
   if (m < MIN_FRAMES) return true
   const rms: number[] = []
@@ -103,6 +103,13 @@ export function makeVad(): {
   // makes the exit mean "back down to the room", which is what the end of a turn physically is.
   const OFF_K = 1.4 // exit 1.4× above the floor — clear of a steady bed's own quantum-to-quantum ripple
   const ON_K = 2.0 // enter 6dB above it, so hysteresis survives at every floor level (ON_K > OFF_K)
+  // A steady voice lets the held creep catch the voice. The exit then sits on it and the turn ends
+  // about 12s in; the floor stays up and the rest is deaf until a pause. Park just under rms/ON_K
+  // while the level is still near the turn's peak. A real drop snaps the floor under that peak and
+  // holds it there, so a short dip can re-enter and a quieter bed cannot drag the floor back up.
+  const CAUGHT_K = OFF_K * 0.9
+  const PARK = 0.95 / ON_K
+  const PEAK_KEEP = 0.75
   // The floor must estimate the BED and never the voice. It tracks freely while the VAD is idle (down fast
   // so a bed that stops is forgotten within ~0.2s, up over ~0.8s so it settles between turns) but is held
   // to a ~10s creep while the speech state is set: otherwise a monologue drags the floor up to its own
@@ -122,10 +129,16 @@ export function makeVad(): {
   let quietRises = 0
   let quietRiseAge = 0
   let previousRms = 0
+  let peak = 0
+  let holdFloor = false
   return {
     // Feed one quantum (its RMS + sample count). Returns true when the window should be emitted now.
     step(rms, n) {
-      const rate = active ? (rms > floor ? UP_HELD : 0) : rms > floor ? UP_IDLE : DOWN_IDLE
+      // One corrupt quantum must not stick the floor at NaN; every later comparison would then fail.
+      if (!Number.isFinite(rms) || !Number.isFinite(n) || !(n > 0)) return false
+      const rising = rms > floor
+      const idleRate = rising ? (holdFloor ? 0 : UP_IDLE) : DOWN_IDLE
+      const rate = active ? (rising ? UP_HELD : 0) : idleRate
       floor += (rms - floor) * Math.min(1, (n / SR) * rate) // clamped: one long quantum must not overshoot
       // A genuine quiet microphone is identifiable only after it has supplied bounded, low-level room
       // tone. Until then retain the conservative ON floor so a cold-start click/noise burst cannot admit
@@ -147,9 +160,21 @@ export function makeVad(): {
       }
       const on = Math.max(quietCalibrated && quietRises >= QUIET_RISES ? QUIET_ON : ON, floor * ON_K)
       if (active) {
-        if (rms < off) active = false
+        if (rms > peak) peak = rms
+        if (rms < off) {
+          const stillVoice = rms >= ON && rms >= floor * CAUGHT_K && peak > 0 && rms >= peak * PEAK_KEEP
+          if (stillVoice) floor = Math.min(floor, rms * PARK)
+          else {
+            if (peak > 0) floor = Math.min(floor, peak * PARK)
+            active = false
+            holdFloor = true
+            peak = 0
+          }
+        }
       } else if (rms >= on) {
         active = true
+        peak = rms
+        holdFloor = false
       }
       if (active) {
         speech += n
@@ -177,6 +202,8 @@ export function makeVad(): {
       speech = 0
       quietRises = 0
       quietRiseAge = 0
+      peak = 0
+      holdFloor = false
     }
   }
 }

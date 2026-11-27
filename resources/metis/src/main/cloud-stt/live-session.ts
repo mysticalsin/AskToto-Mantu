@@ -11,9 +11,9 @@
 import WebSocket from 'ws'
 import {
   buildNova3GatewayWsUrl,
-  buildSonioxStartConfig,
   normalizeNova3ResultsMessage,
   normalizeSonioxMessage,
+  sonioxStartMessage,
   type CloudSttScope
 } from './adapter'
 import {
@@ -89,6 +89,8 @@ export type CloudSttLiveStopResult = { timedOut: boolean }
 const MAX_OUTBOUND_BUFFERED_PCM_BYTES = 1024 * 1024
 // Backoff before each reconnect attempt of a dropped track (Q03/D2-4): 1 s, 3 s, then 9 s.
 const TRACK_RECONNECT_DELAYS_MS: readonly number[] = [1_000, 3_000, 9_000]
+// PCM that arrives while a track socket is down. Newest 2s only: a long outage must not grow without bound.
+const RECONNECT_HOLD_SAMPLES = 16_000 * 2
 const OUTBOUND_QUEUE_OVERFLOW_ERROR =
   'Cloud STT transcription stopped because the network send queue exceeded its limit.'
 
@@ -133,6 +135,9 @@ export class CloudSttLiveSession {
     CloudSttLineSpeaker,
     { timer: ReturnType<typeof setTimeout>; resolve: (fired: boolean) => void }
   >()
+  /** Per-channel PCM copied while that track's socket was not OPEN. */
+  private heldPcm = new Map<CloudSttLineSpeaker, Float32Array[]>()
+  private heldSamples = new Map<CloudSttLineSpeaker, number>()
 
   constructor(opts: CloudSttLiveStartOpts, handlers: CloudSttLiveHandlers) {
     this.opts = opts
@@ -188,9 +193,73 @@ export class CloudSttLiveSession {
 
   pushFloat32(channel: CloudSttLineSpeaker, samples: Float32Array): void {
     if (this.closed || this.closing) return
+    if (!samples.length || samples.length > 16_000 * 30) return
+    const track = this.tracks.get(channel)
+    if (!track?.open || track.ws.readyState !== this.Ws.OPEN) {
+      if (track) this.holdWhileDown(channel, samples)
+      return
+    }
+    this.flushHeld(track)
+    if (this.closed || this.closing) return
+    if (this.heldPcm.has(channel)) {
+      this.holdWhileDown(channel, samples)
+      return
+    }
+    if (!this.writePcm(track, channel, samples) && !this.closed && !this.closing) {
+      this.holdWhileDown(channel, samples, true)
+    }
+  }
+
+  /** Copy `samples` (the caller may reuse the buffer) and keep only the newest 2s for this channel. */
+  private holdWhileDown(channel: CloudSttLineSpeaker, samples: Float32Array, front = false): void {
+    const chunks = this.heldPcm.get(channel) ?? []
+    const copy = new Float32Array(samples)
+    if (front) chunks.unshift(copy)
+    else chunks.push(copy)
+    let count = (this.heldSamples.get(channel) ?? 0) + samples.length
+    while (chunks.length > 1 && count - chunks[0]!.length >= RECONNECT_HOLD_SAMPLES) {
+      count -= chunks.shift()!.length
+    }
+    if (count > RECONNECT_HOLD_SAMPLES) {
+      const drop = count - RECONNECT_HOLD_SAMPLES
+      chunks[0] = chunks[0]!.slice(drop)
+      count = RECONNECT_HOLD_SAMPLES
+    }
+    this.heldPcm.set(channel, chunks)
+    this.heldSamples.set(channel, count)
+  }
+
+  private takeHeld(channel: CloudSttLineSpeaker): Float32Array | null {
+    const chunks = this.heldPcm.get(channel)
+    this.heldPcm.delete(channel)
+    this.heldSamples.delete(channel)
+    if (!chunks?.length) return null
+    if (chunks.length === 1) return chunks[0]!
+    const out = new Float32Array(chunks.reduce((total, chunk) => total + chunk.length, 0))
+    let at = 0
+    for (const chunk of chunks) {
+      out.set(chunk, at)
+      at += chunk.length
+    }
+    return out
+  }
+
+  private flushHeld(track: TrackSession): void {
+    const held = this.takeHeld(track.channel)
+    if (!held?.length) return
+    if (this.writePcm(track, track.channel, held)) return
+    if (!this.closed && !this.closing) this.holdWhileDown(track.channel, held, true)
+  }
+
+  /** Replay held PCM once the provider handshake for this track is done. */
+  private flushOpenTrack(channel: CloudSttLineSpeaker): void {
+    if (this.closed || this.closing) return
     const track = this.tracks.get(channel)
     if (!track?.open || track.ws.readyState !== this.Ws.OPEN) return
-    if (!samples.length || samples.length > 16_000 * 30) return
+    this.flushHeld(track)
+  }
+
+  private writePcm(track: TrackSession, channel: CloudSttLineSpeaker, samples: Float32Array): boolean {
     const bufferedAmount = track.ws.bufferedAmount
     const prospectivePcmBytes = samples.byteLength / 2
     if (
@@ -199,16 +268,23 @@ export class CloudSttLiveSession {
       bufferedAmount + prospectivePcmBytes > MAX_OUTBOUND_BUFFERED_PCM_BYTES
     ) {
       this.stopForOutboundQueueOverflow()
-      return
+      return false
     }
     const pcm = float32ToPcm16le(samples)
     try {
       track.ws.send(pcm)
       this.firstPartial.audioSent()
+      return true
     } catch {
-      if (this.closed || this.closing) return
+      if (this.closed || this.closing) return false
       this.reportTrackTransportFailure(track, `Cloud STT audio could not be sent (${channel}).`)
+      return false
     }
+  }
+
+  private clearHeld(): void {
+    this.heldPcm.clear()
+    this.heldSamples.clear()
   }
 
   close(): void {
@@ -216,6 +292,7 @@ export class CloudSttLiveSession {
     this.closed = true
     this.closing = false
     this.clearReconnectTimers()
+    this.clearHeld()
     this.clearGracefulCloseTimer()
     const tracks = [...this.tracks.values()]
     this.tracks.clear()
@@ -268,6 +345,14 @@ export class CloudSttLiveSession {
       Math.max(1, Math.min(timeoutMs, 15_000))
     )
 
+    for (const track of tracks) {
+      if (track.ws.readyState !== this.Ws.OPEN) continue
+      const waiting = this.heldSamples.get(track.channel) ?? 0
+      const buffered = track.ws.bufferedAmount
+      const room = MAX_OUTBOUND_BUFFERED_PCM_BYTES - waiting * 2
+      if (Number.isFinite(buffered) && buffered >= 0 && buffered <= room) this.flushHeld(track)
+    }
+    this.clearHeld()
     for (const track of tracks) {
       if (track.ws.readyState === this.Ws.OPEN) {
         try {
@@ -323,27 +408,20 @@ export class CloudSttLiveSession {
         headers: { 'cf-aig-authorization': `Bearer ${creds.token}` }
       })
       await this.attachWs(channel, ws, diarize, 'nova')
+      this.flushOpenTrack(channel)
       return
     }
 
     this.assertEgressAllowed(creds.wsUrl)
     const ws = new this.Ws(creds.wsUrl)
-    await this.attachWs(channel, ws, diarize, 'soniox')
-    const start = buildSonioxStartConfig({
-      asrLanguage: this.opts.asrLanguage,
-      pinnedLang: this.opts.pinnedLang,
-      enableSpeakerDiarization: diarize
+    await this.attachWs(channel, ws, diarize, 'soniox', () => {
+      ws.send(sonioxStartMessage(creds.apiKey, {
+        asrLanguage: this.opts.asrLanguage,
+        pinnedLang: this.opts.pinnedLang,
+        enableSpeakerDiarization: diarize
+      }))
     })
-    ws.send(
-      JSON.stringify({
-        api_key: creds.apiKey,
-        audio_format: 'pcm_s16le',
-        sample_rate: 16000,
-        num_channels: 1,
-        language_hints: start.language_hints,
-        enable_speaker_diarization: start.enable_speaker_diarization
-      })
-    )
+    this.flushOpenTrack(channel)
   }
 
   private assertEgressAllowed(url: string): void {
@@ -361,7 +439,8 @@ export class CloudSttLiveSession {
     channel: CloudSttLineSpeaker,
     ws: WebSocket,
     diarize: boolean,
-    kind: 'nova' | 'soniox'
+    kind: 'nova' | 'soniox',
+    beforeReady?: () => void
   ): Promise<void> {
     return new Promise((resolve, reject) => {
       const track: TrackSession = {
@@ -391,6 +470,13 @@ export class CloudSttLiveSession {
 
       ws.once('open', () => {
         opened = true
+        try { beforeReady?.() } catch (error) {
+          if (settled) return
+          settled = true
+          clearTimeout(timer)
+          reject(error instanceof Error ? error : new Error('Cloud STT start config failed'))
+          return
+        }
         track.open = true
         if (!settled) {
           settled = true
@@ -466,6 +552,8 @@ export class CloudSttLiveSession {
         if (error instanceof CloudSttEgressError) break
       }
     }
+    this.heldPcm.delete(channel)
+    this.heldSamples.delete(channel)
     this.handlers.onError?.(`Cloud STT could not reconnect (${channel}).`, { channel, recovering: false })
   }
 
@@ -577,6 +665,7 @@ export class CloudSttLiveSession {
     this.closed = true
     this.closing = false
     this.clearReconnectTimers()
+    this.clearHeld()
     this.clearGracefulCloseTimer()
     const tracks = [...this.tracks.values()]
     this.tracks.clear()
@@ -598,6 +687,7 @@ export class CloudSttLiveSession {
     this.closing = false
     this.outboundQueueOverflow = true
     this.clearReconnectTimers()
+    this.clearHeld()
     this.clearGracefulCloseTimer()
     const tracks = [...this.tracks.values()]
     this.tracks.clear()
