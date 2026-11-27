@@ -83,6 +83,11 @@
     -12px 12px 26px var(--color-re-shadow-28),
     0 0 0 1px var(--color-re-shadow-line),
     inset 0 1px 0 var(--color-hair-soft);
+  transform: translate3d(18px, 0, 0);
+}
+.right-edge-sidecar--open .right-edge-sidecar__drawer {
+  transform: translate3d(0, 0, 0);
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .right-edge-sidecar__drawer-scroll {
   height: 100%;
@@ -565,6 +570,7 @@
   animation: right-edge-sidecar-spin 900ms linear infinite;
 }
 @media (prefers-reduced-motion: reduce) {
+  .right-edge-sidecar__drawer,
   .right-edge-sidecar__rail,
   .right-edge-sidecar__chat,
   .right-edge-sidecar__chat-hint,
