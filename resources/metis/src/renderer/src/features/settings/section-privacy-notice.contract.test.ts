@@ -32,7 +32,6 @@ const SECTION_MODULES = [
   './SettingsRoot',
   './SpokenRepliesSection',
   './SupportBundleSection',
-  './TapControlCard',
   './VoiceActionsSection'
 ] as const
 
@@ -179,6 +178,7 @@ function classify(file: string, opening: string, fileText: string): Hit | null {
 
 describe('section privacy notices', () => {
   it('keeps retention, sharing, consent, recording, and data-loss section copy visible', () => {
+    expect(() => readModuleSource(__dirname, './TapControlCard')).toThrow(/did not resolve/)
     const hidden: Hit[] = []
     const shown: Hit[] = []
     for (const specifier of SECTION_MODULES) {

@@ -309,7 +309,7 @@ describe('Connect your AI: Settings hosts the one shared card', () => {
 // with its own download-page fallback ("Always reachable so the user is never stranded") hidden, because
 // that link renders only in phase 'blocked' or 'idle'.
 describe('MQA-164 — a failed update download leaves the Settings row with a way out', () => {
-  const block = (): string => blockAfter('function UpdatesSection(', '\n// FILE: features/settings/TapControlCard.tsx')
+  const block = (): string => blockAfter('function UpdatesSection(', '\n// FILE: features/settings/UserMemorySection.tsx')
 
   it('tells the user only tested releases are offered, without release-channel jargon (P4)', () => {
     expect(block()).toMatch(/Métis only offers tested releases/)
