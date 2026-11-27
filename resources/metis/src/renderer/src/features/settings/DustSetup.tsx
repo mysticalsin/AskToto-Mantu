@@ -884,7 +884,7 @@ export function DustSetup({
                     ? 'Checking Dust connection…'
                     : 'Not connected yet. Select Set up Dust automatically above.'}
           </span>
-          {storedAgentMissing ? null : active ? (
+          {storedAgentMissing ? null : active && connected ? (
             <span className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-primary)]">
               <CircleCheck size={12} /> Ready
             </span>
