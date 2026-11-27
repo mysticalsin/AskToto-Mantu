@@ -1,4 +1,5 @@
 import { contextBridge, type IpcRenderer } from 'electron'
+import { IPC } from '@shared/ipc'
 import { createAiClisPreloadApi } from './ai-clis'
 import { createCaptureRightsPreloadApi } from './capture-rights'
 import { createCloudSpeechPreloadApi } from './cloud-speech'
@@ -123,6 +124,7 @@ export function createFeaturePreloadApis(ipc: IpcRenderer) {
     ...createOverlayVisibilityPreloadApi(ipc),
     ...createSignInCancelPreloadApi(ipc),
     ...createCaptureRightsPreloadApi(ipc),
-    ...createAiClisPreloadApi(ipc)
+    ...createAiClisPreloadApi(ipc),
+    minimizeWindow: (): Promise<void> => ipc.invoke(IPC.windowMinimizeOs)
   }
 }

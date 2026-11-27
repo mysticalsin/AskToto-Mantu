@@ -17,6 +17,7 @@ function fixture(
     existingPermission?: boolean
     lifecycleReady?: boolean
     displayArmed?: boolean
+    displayCaptureArmed?: boolean
     allowAnyContents?: boolean
   } = {}
 ): {
@@ -26,6 +27,7 @@ function fixture(
   webContents: Electron.WebContents
   setVisible(value: boolean): void
   setAuthenticated(value: boolean): void
+  setDisplayCaptureArmed(value: boolean): void
   setUrl(value: string): void
   setFrame(value: { parent: Electron.WebFrameMain | null; url: string }): void
   setContext(value: { authSessionGeneration: number; contextRevision: number }): void
@@ -51,7 +53,7 @@ function fixture(
     isVisible: () => visible
   } as unknown as Electron.BrowserWindow
   let currentWindow: Electron.BrowserWindow | null = browserWindow
-  let displayArmed = options.displayArmed === true
+  let displayArmed = options.displayArmed === true || options.displayCaptureArmed === true
   const authority = new InputSessionAuthority({ token: () => 'a'.repeat(48) })
   let context = { authSessionGeneration: 4, contextRevision: 9 }
   const meetingGrantContext = { ...context }
@@ -138,6 +140,9 @@ function fixture(
     },
     setAuthenticated(value) {
       authenticated = value
+    },
+    setDisplayCaptureArmed(value) {
+      displayArmed = value
     },
     setUrl(value) {
       url = value

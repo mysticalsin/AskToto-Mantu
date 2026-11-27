@@ -37,8 +37,8 @@ import { rightEdgeStrings } from './lib/right-edge/strings'
 import { Panel } from './components/Panel'
 import { FailoverChip } from './components/FailoverChip'
 import { ApiKeyPrompt } from './components/ApiKeyPrompt'
-import { startDraftAutosave } from './lib/draft-autosave'
 import { storedMeetingDurationMs } from '@shared/meeting-length'
+import { startDraftAutosave } from './lib/draft-autosave'
 import { isOnboardingBoot, provisionalOnboardingSettings } from './lib/onboarding-boot'
 import { installOnboardingAudioLockHooks, lockOnboardingAudio } from './lib/onboarding-music'
 // Code-split views, their intent preloads and idle warm-ups: lib/lazy-views.ts. Every lazy surface loads
@@ -76,6 +76,7 @@ import { useLimitRecheckOnFocus } from './lib/limit-recheck'
 import { VoiceActionsLayer } from './components/voice/VoiceActionsLayer'
 import { useAirClickThrough } from './lib/air-click-through'
 import { useWindowDrag } from './lib/window-drag'
+import { DustAskPrompt } from './features/dust-signin/DustAskPrompt'
 import { noteCrashContext } from './lib/crash-context'
 import { useTransitionView } from './lib/history-transition'
 import { NavigationGuardService, askReviewGuard, type NavigationGuardRequest } from './lib/navigation-guard'
@@ -433,6 +434,7 @@ export function App(): JSX.Element {
   }, [listen.captureDegraded, patch])
 
   const [input, setInput] = useState('')
+  const [dustSignInOpen, setDustSignInOpen] = useState(false)
   // Every view except the idle bar is a lazy chunk. A view switch in a click handler renders on React 18's
   // synchronous lane: a cold chunk would suspend DURING sync input and throw #426 (error boundary, seen on first
   // "Start listening"). Fix: view switches are transitions, so the old view stays up until the chunk mounts.
@@ -1039,8 +1041,7 @@ export function App(): JSX.Element {
           title,
           mode,
           modesUsed: modesUsedFor(startedAt),
-          startedAt,
-          durationMs: storedMeetingDurationMs(startedAt, lines, Date.now()),
+          startedAt, durationMs: storedMeetingDurationMs(startedAt, lines, Date.now()),
           lines,
           recap: action?.text ?? '',
           ...(action ? { recapStatus: action.recapStatus } : {})
@@ -1161,8 +1162,7 @@ export function App(): JSX.Element {
             title,
             mode,
             modesUsed: modesUsedFor(startedAt),
-            startedAt,
-            durationMs: storedMeetingDurationMs(startedAt, lines, Date.now()),
+            startedAt, durationMs: storedMeetingDurationMs(startedAt, lines, Date.now()),
             lines,
             recap: action.text,
             recapStatus: action.recapStatus
@@ -1295,7 +1295,7 @@ export function App(): JSX.Element {
     ask, suggest, speculative, listen, settings, patch, auth, input, setInput, view, setView,
     setCollapsed, minimized, unminimize, mode, interventionGate, onQuestionRef, meetingStartRef,
     meetingSessionRef, coach, setCaptureError, setCapturing, capturingRef, setScreenCapturedAt,
-    setFocusSignal, openSettings, setOperatorGateNotice
+    setFocusSignal, openSettings, setOperatorGateNotice, onNeedDustSignIn: () => setDustSignInOpen(true)
   })
   const { factCheck, answerNow, whatNext, spotlightRef, onQuickAction } = useQuickActions({
     ask, suggest, listen, settings, input, setInput, setView, setCollapsed, setCaptureError,
@@ -1660,7 +1660,6 @@ export function App(): JSX.Element {
     [listen.listening, endReview, startListen, guardReviewNav, startWatchdog, settings?.audioSource]
   )
 
-  // Persist a meeting's transcript immediately when a session is abandoned without a recap.
   const saveMeetingNow = useCallback(
     async (
       lines: TranscriptLine[],
@@ -1678,8 +1677,7 @@ export function App(): JSX.Element {
         title,
         mode,
         modesUsed: modesUsedFor(started),
-        startedAt: started,
-        durationMs: storedMeetingDurationMs(started, lines, Date.now()),
+        startedAt: started, durationMs: storedMeetingDurationMs(started, lines, Date.now()),
         lines,
         recap: recapText,
         ...(recapStatus ? { recapStatus } : {})
@@ -2644,7 +2642,8 @@ export function App(): JSX.Element {
   const { copilotBody, answerBody, demoBody } = useAnswerContainer({
     listen, suggest, speculative, ask, showSpec, specWatermarkRef, meetingStartRef, mode, liveError,
     captureError, setCaptureError, autosaveWarn, transcriptShown, settings, endReview, capturing,
-    retryAnswer, goDeeper, captureAccel, rightEdgePresentation, openSettings
+    retryAnswer, goDeeper, captureAccel, rightEdgePresentation, openSettings,
+    onSignInDust: () => setDustSignInOpen(true)
   })
   const reviewBody = useMemo(() => {
     // Live summary is this meeting's recap run; History shows the saved past-meeting recap.
@@ -3287,6 +3286,7 @@ export function App(): JSX.Element {
                   null
                 )}
                 onHistory={onBarHistory}
+                onAgenda={() => handlersRef.current('agenda')}
                 onSettings={onBarSettings}
                 onMinimize={onBarMinimize}
                 canMinimize={canMinimize}
@@ -3442,20 +3442,18 @@ export function App(): JSX.Element {
                     </button>
                   )
                 })()}
-              {/* Wave 2 — one-shot failover chip (docs/PROVIDER-ROUTING-POLICY.md). Distinct from the standing
-                  dead-key banner above: this is an EVENT (primary hopped once), dismissible, and clears via
-                  dismissFailoverNotice so it never nags every poll. */}
-              {settings?.lastFailover &&
-                settings.lastFailover.at > failoverDismissedAt &&
-                view !== 'settings' &&
-                !showListeningChrome && (
+              {/* One-shot hop, cleared via dismissFailoverNotice so it does not nag every poll. */}
+              {settings?.lastFailover && settings.lastFailover.at > failoverDismissedAt &&
+                view !== 'settings' && !showListeningChrome && (
                   <FailoverChip hop={settings.lastFailover} onHide={setFailoverDismissedAt} refresh={refresh} />
                 )}
-              {/* Suppressed once the on-device safety net can answer: this CTA asks for an API key, and a user
-                  running Métis Local with no cloud provider does not need one — that install is finished, not
-                  half-configured. Telling them to "Add your Cloudflare API key" while the local model answers
-                  every question is the app contradicting itself. Same flag the requireProvider gate reads. */}
+              <DustAskPrompt
+                settings={settings} patch={patch} refresh={refresh} open={dustSignInOpen}
+                nudgeAllowed={!rightEdgeDockVisible && !nudgeExpired && view !== 'settings' && !showListeningChrome}
+                pendingQuestion={input} onAskAgain={submit} onClose={() => setDustSignInOpen(false)}
+              />
               {settings &&
+                settings.provider !== 'dust' &&
                 !rightEdgeDockVisible &&
                 !settings.providerReady &&
                 !settings.localFallbackReady &&

@@ -20,7 +20,7 @@ Built by **[Tony Walteur](https://www.linkedin.com/in/tonywalteur/)** · Mantu
 Métis is an **on-device AI meeting copilot**: a frameless, transparent, always-on-top glass overlay
 that floats over every app on macOS and Windows. Look and feel modeled on Cluely, rebuilt from scratch
 with Mantu branding and wired to 19 AI providers (Claude, GPT, Gemini, an on-device model, and more),
-including Dust as the primary "your own agents" brain.
+including Dust as the default for a new profile (a signed-in CLI stays first).
 
 Three core actions:
 - **Ask** — type a question, get a streamed answer (rich markdown, code, tables).
@@ -209,7 +209,8 @@ native-binary provisioning (sherpa-onnx, ffmpeg), and the roadmap: **[`docs/askt
   **Métis Local** (Qwen3.5 0.8B on this machine, no key and no cloud call),
   **Cloudflare** (one endpoint reaching Workers AI, OpenAI, Anthropic and Google, through a Worker your
   own team deploys so the account token never ships in the app — [`docs/CLOUDFLARE.md`](docs/CLOUDFLARE.md)),
-  and **Dust** (your own agents, the primary brain). Keys auto-detected from prefix; each stored encrypted.
+  and **Dust** (your own agents; used for asks pinned to it, such as recaps and Spotlight Ref, or when chosen as the
+  active provider; never as a general-chat failover). Keys auto-detected from prefix; each stored encrypted.
 - **Thinking mode.** `auto` routes simple questions to a fast model, heavier analytical questions to a
   mid-tier model, and coding/engineering/deep reasoning to the deepest model; the Bar toggle forces the
   deep tier. For Dust: a base agent + a thinking agent.
@@ -231,14 +232,19 @@ native-binary provisioning (sherpa-onnx, ffmpeg), and the roadmap: **[`docs/askt
 
 ## Hotkeys (global)
 
-| Shortcut | Action |
-|---|---|
-| `⌘\` | Show / hide the overlay |
-| `⌘⇧Return` | Ask (global) |
-| `⌘⇧S` | Capture screen, then ask |
-| `⌘⇧F` | Fact-check (input text, or the screen if empty) |
-| `⌘⇧L` | Toggle Listen |
-| `⌘⌥ + arrows` | Move the overlay |
+| macOS | Windows | Action |
+|---|---|---|
+| `⌘\` | `Ctrl+\` | Show / hide the overlay |
+| `⌘⇧Return` | `Ctrl+Shift+Enter` | Ask (global) |
+| `⌘⇧S` | `Ctrl+Shift+S` | Capture screen, then ask |
+| `⌘⇧F` | `Ctrl+Shift+F` | Fact-check (input text, or the screen if empty) |
+| `⌘⇧L` | `Ctrl+Shift+L` | Toggle Listen |
+| `⌘⇧M` | `Ctrl+Shift+M` | Métis command |
+| `⌘⇧R` | `Ctrl+Shift+R` | Reset |
+| `⌃⌘A` | `Alt+Shift+H` | Home |
+| `⌘⌥ + arrows` | `Alt+Shift + arrows` | Move the overlay (Windows avoids the Intel display-rotate keys) |
+
+Defaults from `DEFAULT_SHORTCUTS` in `src/shared/ipc.ts`; every one can be rebound in Settings.
 
 ## Security & privacy
 

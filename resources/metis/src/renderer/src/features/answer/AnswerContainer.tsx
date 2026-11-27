@@ -56,13 +56,15 @@ export interface AnswerContainerProps {
   captureAccel: string
   rightEdgePresentation: boolean
   openSettings: (tab?: OpenTab, notice?: string) => void
+  /** Answer error "Sign in to Dust". Absent callers keep the Settings action. */
+  onSignInDust?: () => void
 }
 
 export function useAnswerContainer(deps: AnswerContainerProps) {
   const {
     listen, suggest, speculative, ask, showSpec, specWatermarkRef, meetingStartRef, mode, liveError,
     captureError, setCaptureError, autosaveWarn, transcriptShown, settings, endReview, capturing,
-    retryAnswer, goDeeper, captureAccel, rightEdgePresentation, openSettings
+    retryAnswer, goDeeper, captureAccel, rightEdgePresentation, openSettings, onSignInDust
   } = deps
 
   const copilotBody = useMemo(
@@ -145,13 +147,16 @@ export function useAnswerContainer(deps: AnswerContainerProps) {
         // instead of looking clickable and silently doing nothing.
         onRetry={capturing || !ask.answer?.prompt ? undefined : retryAnswer}
         onOpenSettings={() => openSettings('ai')}
+        onSignInDust={onSignInDust}
         onGoDeeper={capturing ? undefined : goDeeper}
         captureAccel={captureAccel}
         askId={capturing ? undefined : ask.answer?.id}
         variant={rightEdgePresentation ? 'sidecar' : 'default'}
       />
     )
-  }, [capturing, captureError, ask.answer, retryAnswer, goDeeper, captureAccel, rightEdgePresentation])
+  }, [
+    capturing, captureError, ask.answer, retryAnswer, goDeeper, captureAccel, rightEdgePresentation, onSignInDust
+  ])
   // Demo overrides (DEMO is a build/query-time constant, so these memos are inert in real sessions).
   const demoBody = useMemo(() => {
     if (DEMO === 'answer')

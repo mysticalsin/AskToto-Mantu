@@ -65,6 +65,8 @@ export interface AskControllerDeps {
   setScreenCapturedAt: Dispatch<SetStateAction<number | null>>
   setFocusSignal: Dispatch<SetStateAction<number>>
   openSettings: (tab?: OpenTab, notice?: string) => void
+  /** Dust is the provider and the org allows it: open the Dust card instead of Settings. */
+  onNeedDustSignIn?: () => void
   setOperatorGateNotice: Dispatch<SetStateAction<string | null>>
 }
 
@@ -73,7 +75,7 @@ export function useAskController(deps: AskControllerDeps) {
     ask, suggest, speculative, listen, settings, patch, auth, input, setInput, view, setView,
     setCollapsed, minimized, unminimize, mode, interventionGate, onQuestionRef, meetingStartRef,
     meetingSessionRef, coach, setCaptureError, setCapturing, capturingRef, setScreenCapturedAt,
-    setFocusSignal, openSettings, setOperatorGateNotice
+    setFocusSignal, openSettings, onNeedDustSignIn, setOperatorGateNotice
   } = deps
   const [showSpec, setShowSpec] = useState(false)
   const specWatermarkRef = useRef<{
@@ -166,6 +168,10 @@ export function useAskController(deps: AskControllerDeps) {
       if (settings?.providerReady || localTaskReady || settings?.localFallbackReady) return true
       const blockedByOrg =
         !!settings?.provider && !!settings.allowedProviders && !settings.allowedProviders.includes(settings.provider)
+      if (settings?.provider === 'dust' && !blockedByOrg && onNeedDustSignIn) {
+        onNeedDustSignIn()
+        return false
+      }
       const needsEndpoint =
         !!settings?.provider &&
         requiresUserBaseUrl(settings.provider) &&
@@ -190,7 +196,8 @@ export function useAskController(deps: AskControllerDeps) {
       settings?.customBaseUrl,
       settings?.cloudflareBaseUrl, // both read by providerBaseUrl for the needsEndpoint branch
       settings?.provider,
-      openSettings
+      openSettings,
+      onNeedDustSignIn
     ]
   )
   const askScreen = useCallback(

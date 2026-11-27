@@ -53,7 +53,7 @@ is the contract the `egressAllowlist` policy enforces. Update it in the same cha
 | Company intel: reference (Coach tab) | `en.wikipedia.org` | Same conditions as above. Sends the company name as the page title. Reads the short public summary | Switch the source off; `egressAllowlist` without the host |
 | Company intel summary (the coach's own AI route) | The provider already selected for the coach (see the provider rows above) | When a brief is built. Sends only the public headlines, snippets, dates and links fetched above, never meeting content, to the coach's base (Haiku-class) tier. A failing or absent model leaves the headlines as they are | `allowedProviders`; switch the coach off |
 | License server | `licenseServerUrl` (IT) | Activation, heartbeat | Compiled off in shipped builds (MQA-068) |
-| Auto-update check | `api.github.com`, `github.com`, `objects.githubusercontent.com` | Launch, then periodic | `updateFeedUrl` (private feed) or `disableAutoUpdate: true` |
+| Auto-update check | Placeholder feed, or admin `updateFeedUrl` | Only with a real feed | `disableAutoUpdate` |
 | On-device speech backup (Parakeet model, about 670 MB, pinned commit, checksummed) | `huggingface.co` and its CDN redirect targets (`*.hf.co`; the exact redirect host is UNKNOWN until the QA run) | Automatically, once, after first launch of a lean install; resumes and retries with backoff; paused during meetings | Admin `localSpeechPack: blocked`, a managed cloud-only profile, `egressAllowlist` without `huggingface.co`, or Settings › Audio › Turn off on-device backup |
 | On-device model weights | `huggingface.co` (and its CDN redirect targets) | First enable of Local AI / Best transcription | Do not enable Local AI; or pre-seed the model folder |
 | CLI provider install | `registry.npmjs.org`, `nodejs.org`; for the Dust CLI only, also `github.com` and `objects.githubusercontent.com` (its redirect target) | "Install" for Claude Code / Codex CLI, or Set up Dust. The GitHub hosts serve keytar's prebuilt native module, which the Dust CLI needs to store its login in the OS keychain. The archive is sha256-pinned in the app, checked before anything is written, and fetched only when the user installs the Dust CLI | Do not use CLI providers; `egressAllowlist` without the GitHub hosts makes the Dust install fail closed |
@@ -121,12 +121,14 @@ used for MCP connections.
 
 ### Corporate TLS inspection
 
-Métis does not read the operating-system certificate store for MCP or Graph connections and sets no
-`NODE_EXTRA_CA_CERTS`. A proxy that re-signs HTTPS traffic with a company root CA can therefore make Graph
-research and https custom MCP servers fail with a certificate error. There is no classified message for this yet:
-the call reports a generic connection failure. Either exempt `graph.microsoft.com`, `login.microsoftonline.com` and
-the allowlisted MCP hosts from inspection, or ask Mantu about a supported CA bundle. This has not been tested
-behind a real inspecting proxy.
+Métis adds the operating-system certificate store (Windows LocalMachine Root, macOS System keychain) to the
+roots trusted by all main-process networking, MCP and Graph included (`src/main/net/system-ca.ts`). The bundled
+roots are kept; nothing is removed. The store is read shortly after the first window shows; a request that hits a
+certificate error before then loads it and retries once. So a proxy that re-signs HTTPS traffic with a company root
+CA works when that root CA is installed in the OS store. If it is not, Graph research and https custom MCP servers
+fail with a certificate error (custom MCP reports it as TLS inspection; other calls report a generic connection
+failure): install the root CA, or exempt `graph.microsoft.com`, `login.microsoftonline.com` and the allowlisted MCP
+hosts from inspection. This has not been tested behind a real inspecting proxy.
 
 ## Enforcing it: `egressAllowlist`
 

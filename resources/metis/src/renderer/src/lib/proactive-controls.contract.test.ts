@@ -27,7 +27,7 @@ describe('proactive controls contract (G77)', () => {
       ['../App', 4571],
       ['../../../main/index', 9808],
       ['../../../shared/ipc', 2181],
-      ['../../../preload/index', 798]
+      ['../../../preload/index', 800]
     ]
     for (const [specifier, max] of baseline) {
       const { text } = readModuleSource(__dirname, specifier)
@@ -40,5 +40,31 @@ describe('proactive controls contract (G77)', () => {
       const { text } = readModuleSource(__dirname, specifier)
       expect(/console\.|report\(/.test(text), specifier).toBe(false)
     }
+  })
+})
+
+describe('merge of azure/main keeps R7B fixes and the owner defaults', () => {
+  it('auto-record follows the meeting-phase listening decision, not a flag set after it', () => {
+    const index = readModuleSource(__dirname, '../../../main/index').text
+    const start = index.indexOf('function setListeningActive')
+    const end = index.indexOf('function bindMeetingPhaseSideEffects')
+    const body = index.slice(start, end)
+    const note = body.indexOf('meetingAutoStart.noteListening(on)')
+    const early = body.indexOf('if (listeningActive === on) return')
+    expect(note).toBeGreaterThan(-1)
+    expect(early).toBeGreaterThan(note)
+  })
+
+  it('a saved meeting keeps the measured duration R7B records', () => {
+    const ipc = readModuleSource(__dirname, '../../../shared/ipc').text
+    const summary = ipc.slice(ipc.indexOf('export interface MeetingSummary'), ipc.indexOf('export interface RecallHit'))
+    expect(summary).toContain('durationMs?: number')
+    const app = readModuleSource(__dirname, '../App').text
+    expect(app).toContain('durationMs: storedMeetingDurationMs')
+  })
+
+  it('an empty stopped answer says it was stopped', () => {
+    const answer = readModuleSource(__dirname, '../components/Answer').text
+    expect(answer).toContain('Stopped before an answer.')
   })
 })

@@ -257,6 +257,7 @@ export const IPC = {
   // Renderer -> main (one way): the live meeting is flushed, so a pending quit may proceed (Q02).
   quitFlushDone: 'window:quitFlushDone',
   windowMinimize: 'window:minimize',
+  windowMinimizeOs: 'window:minimizeOs', // first-run Minimize (feature 003); windowMinimize is the bar's orb
   // Vibe-Island auto-hide: pin the overlay to the top-center of its current display and re-arm the
   // resizeTo anchor there, so the peek strip / revealed bar grow downward from the top edge. Never
   // shows or focuses the window — a pure setBounds, so the user's foreground app keeps focus.
@@ -910,15 +911,7 @@ const BundledLocalModelIdSchema = z.preprocess(
   z.string().refine((value) => (LOCAL_MODEL_IDS as readonly string[]).includes(value), 'Unknown bundled local model.')
 )
 
-/**
- * The operator-deployed Worker Métis talks to by default. A URL, never a credential: the Cloudflare
- * account token lives as a Wrangler secret ON this Worker and never ships, which is the whole reason
- * the Worker exists. Shipping the endpoint means a user pastes one string (their METIS_PROXY_KEY)
- * instead of two, and an org can still override it per install through managed config.
- *
- * Verified live before being pinned here: GET /health returns configured:true, an unauthenticated POST
- * returns 401, and an authenticated one streams SSE frames back.
- */
+/** Shipped Cloudflare Worker. A URL is not a secret; the proxy key never lives here. */
 export const METIS_WORKER_URL = 'https://metis-cloudflare-proxy.tony-walteur.workers.dev/v1'
 
 export const BaseSettingsSchema = z.object({
@@ -931,7 +924,7 @@ export const BaseSettingsSchema = z.object({
   // OpenAI-compatible API key in Settings → AI. Métis Local routing is opt-in (localLlm.enabled defaults
   // off) but the weights still download in the background when the app opens so enabling Local later is
   // instant. Local only preempts Cloudflare when the user turns a useFor toggle on.
-  provider: ProviderIdSchema.default('cloudflare'),
+  provider: ProviderIdSchema.default('dust'), // feature 003 (owner 2026-11-19): first run asks to sign in to Dust
   // CLI-vs-API priority. 'api' (default) keeps the explicitly-chosen `provider` as primary. 'cli' makes a
   // connected CLI integration (Claude/Codex) the primary so the user's local subscription is used before
   // any metered API key, and prefers CLI on failover. With no CLI connected, 'cli' behaves like 'api'.
@@ -1027,15 +1020,13 @@ export const BaseSettingsSchema = z.object({
   // BaseSettingsSchema.parse() call site that skips that derivation (e.g. tests).
   // Every publish.ts entry point re-checks this flag itself, so it's always safe to leave off.
   publishBrainPages: z.boolean().default(false),
-  // Auto-delete saved meetings older than N days (GDPR/CCPA storage-limitation control). 0 = off, keep
-  // forever (the historical default — an explicit choice, not a silent one, since flipping this on is
-  // itself destructive). Swept once per app launch; see sweepExpiredMeetings in main/recall.ts.
+  // Auto-delete saved meetings older than N days (GDPR/CCPA storage limitation). 0 = off, keep forever (the historic
+  // default; turning it on is itself destructive). Swept once per app launch; see sweepExpiredMeetings in recall.ts.
   transcriptRetentionDays: z.number().int().min(0).max(3650).default(0),
   systemPrompt: z.string(),
   // Per-mode system prompts (pre-filled from DEFAULT_MODE_PROMPTS; user edits override). Plug-and-play.
   modePrompts: z.record(z.string(), z.string()).default({}),
-  // Imported reference documents (Cluely-style "add files for context"), keyed PER MODE so a doc
-  // attached for Interview never leaks into Sales/Meeting/General. Text-extracted client-side.
+  // Imported reference documents, keyed PER MODE (an Interview doc never leaks into Sales). Text-extracted client-side.
   contextDocs: z
     .record(z.string(), z.array(z.object({ name: z.string().max(200), text: z.string().max(120000) })).max(25))
     .default({}),
@@ -1046,7 +1037,8 @@ export const BaseSettingsSchema = z.object({
     .default([]),
   // Fire a native notification 1 minute before each calendar meeting starts (gated; off by default).
   meetingNotifications: z.boolean().default(false),
-  teamsChatNotice: z.boolean().default(false), // Opt-in: posts one line in the Teams meeting chat, as the user, on Listen
+  meetingAutoRecord: z.boolean().default(false),
+  teamsChatNotice: z.boolean().default(true), // On Listen, one line in the Teams meeting chat, as the user
   keepOnTop: z.boolean().default(false), // Windows only: float above other apps; off = an ordinary window (owner 2026-11-18)
   temperature: z.number().min(0).max(1),
   // Hide the Métis window from screen capture and sharing. Opt-in: the default is off, so
@@ -1569,7 +1561,7 @@ export const DUST_BASE_AGENT_ID = 'vJxYHvTRBT' // Dust agent "Métis" — defaul
 export const DUST_SPOTLIGHT_REF_AGENT_ID = 'GOr913Zr5V' // Dust agent "Spotlight Ref"
 
 export const DEFAULT_SETTINGS: Settings = {
-  provider: 'cloudflare', // keep in lockstep with BaseSettingsSchema's ProviderIdSchema default above
+  provider: 'dust', // keep in lockstep with BaseSettingsSchema's ProviderIdSchema default above
   providerPriority: 'api',
   providerFallbackOrder: [],
   providerModels: { dust: DUST_BASE_AGENT_ID },
@@ -1610,7 +1602,8 @@ export const DEFAULT_SETTINGS: Settings = {
   contextDocs: {},
   customModes: [],
   meetingNotifications: false,
-  teamsChatNotice: false,
+  meetingAutoRecord: false,
+  teamsChatNotice: true,
   keepOnTop: false,
   temperature: 0.4,
   contentProtection: CONTENT_PROTECTION_DEFAULT,
@@ -1791,7 +1784,8 @@ export interface MeetingSummary {
   durationMs?: number
   participants: string[]
   topics?: string[]
-  /** Frontmatter confidential: true excludes this meeting from published wiki surfaces. */
+  /** Task MI-5: frontmatter `confidential: true` — excludes this meeting from every published wiki
+   *  surface (note card, entity timelines/current-facts, indexes). Undefined/false = not confidential. */
   confidential?: boolean
   /** Frontmatter `status: recovered` — this meeting was promoted from an interrupted autosave draft. */
   recovered?: boolean

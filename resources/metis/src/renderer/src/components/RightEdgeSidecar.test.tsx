@@ -454,13 +454,13 @@ describe('right-edge dock', () => {
     expect(css).toMatch(/\.right-edge-sidecar__rail \{[\s\S]*?width: 12px/)
     expect(css).toMatch(/prefers-reduced-motion/)
     expect(app).toContain('const rightEdgeDockVisible = rightEdgePresentation && !isPanelBody')
-    // The drawer is absolutely positioned, so its host must own the native sidecar height. Otherwise
-    // the root hugs a sibling setup CTA and clips the dock to a thin strip at the top of the window.
+    // The drawer host must own the sidecar height, or a sibling CTA clips the dock to a strip.
     expect(app).toMatch(/rightEdgeDockVisible \? 'h-full min-h-0' : ''/)
     expect(app).toMatch(
       /overlayPeeked\s*\?\s*'p-0'\s*:\s*rightEdgeDockVisible\s*\?\s*'p-0'\s*:\s*overlayShowsSettingsSheet/
     )
-    expect(flattenSource(app)).toContain(flattenSource('settings && !rightEdgeDockVisible && !settings.providerReady'))
+    expect(flattenSource(app)).toContain(flattenSource("provider !== 'dust' && !rightEdgeDockVisible"))
+    expect(flattenSource(app)).toContain(flattenSource('nudgeAllowed: !rightEdgeDockVisible'))
     expect(app).toMatch(/rightEdgeDockVisible \? 'h-full' : ''/)
     expect(app).toMatch(
       /rightEdgeDockVisible\s*\?\s*\(\s*<RightEdgeSidecar[\s\S]*?\)\s*:\s*rightEdgePresentation\s*\?\s*null\s*:\s*\(?\s*<Bar/

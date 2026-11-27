@@ -4,7 +4,7 @@ import { DustSignInFlow, type DustSignInState, type DustWorkspace } from './dust
 
 /** React binding of the one Dust sign-in flow. Main keeps the device code and the tokens. */
 export function useDustSignIn(opts: {
-  settings: PublicSettings
+  settings: PublicSettings | null | undefined
   patch: (next: Partial<PublicSettings>) => Promise<unknown> | void
   refresh: () => Promise<unknown> | void
 }): {
@@ -27,16 +27,21 @@ export function useDustSignIn(opts: {
       installCli: () => window.toto.dustInstallCli(),
       useDust: async () => {
         const current = latest.current
-        const list = current.settings.allowedProviders
+        const settings = current.settings
+        if (!settings) {
+          await current.refresh()
+          return
+        }
+        const list = settings.allowedProviders
         if (list && !list.includes('dust')) {
           await current.refresh()
           return
         }
-        const locked = current.settings.managedKeys?.includes('provider') ?? false
-        if (!locked && current.settings.provider !== 'dust') await current.patch({ provider: 'dust' })
+        const locked = settings.managedKeys?.includes('provider') ?? false
+        if (!locked && settings.provider !== 'dust') await current.patch({ provider: 'dust' })
         await current.refresh()
       },
-      preferredWorkspaceId: () => latest.current.settings.dustWorkspaceId ?? '',
+      preferredWorkspaceId: () => latest.current.settings?.dustWorkspaceId ?? '',
       now: () => Date.now(),
       wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms))
     })

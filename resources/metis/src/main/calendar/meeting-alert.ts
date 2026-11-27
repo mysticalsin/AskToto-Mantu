@@ -1,5 +1,6 @@
 import type { CalendarEvent, CalendarTodayResult } from '@shared/ipc'
 import { BoundedSet } from '../bounded-set'
+import { AUTOSTART_EARLY_MS, AUTOSTART_GRACE_MS } from './meeting-autostart'
 
 const CACHE_TTL_MS = 30_000
 const NEGATIVE_TTL_MS = 5 * 60_000
@@ -25,6 +26,10 @@ export interface MeetingAlertDeps {
   fetchToday: (tz: string) => Promise<CalendarTodayResult>
   /** Shows the OS notification; clicking it reveals the overlay and starts nothing. */
   notify: (title: string, body: string) => void
+  /** The meetingAutoRecord setting. The tick also runs for it when meeting alerts are off. */
+  autoStartEnabled?: () => boolean
+  /** Called once per event, on the first poll where its start (within the late-join grace) has been reached. */
+  onEventStart?: (ev: CalendarEvent) => void
   warn: (message: string, error?: unknown) => void
 }
 
@@ -43,6 +48,7 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
   let ownerGen: number | null = null
   // Bounded: the notifier polls for the life of the process.
   const notifiedKeys = new BoundedSet<string>(1_000)
+  const startedKeys = new BoundedSet<string>(1_000)
   // One fetch at a time per owner. 0 means idle. A newer owner may run beside an older fetch.
   let activeFlight = 0
   let nextFlight = 0
@@ -57,6 +63,7 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
     backoffUntil = 0
     prevPollMs = 0
     notifiedKeys.clear()
+    startedKeys.clear()
   }
 
   async function todaysEvents(now: number, gen: number): Promise<CalendarEvent[]> {
@@ -96,14 +103,29 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
   }
 
   function announce(events: CalendarEvent[], now: number, prev: number): void {
+    const alertOn = deps.enabled()
+    const autoStartOn = deps.autoStartEnabled?.() === true
     for (const ev of events) {
       if (!ev.start) continue
       const startMs = Date.parse(ev.start)
       if (Number.isNaN(startMs)) continue
-      // Edge trigger: fire on the first poll where the 60 s mark has been crossed, whatever the poll jitter.
       const msUntil = startMs - now
-      if (msUntil < TOO_LATE_MS || msUntil > WINDOW_MS) continue
       const prevMsUntil = prev > 0 ? startMs - prev : Number.POSITIVE_INFINITY
+      // A second edge, at the start itself: the first poll that reaches it (or finds it within the late-join grace).
+      const inStartWindow = msUntil <= AUTOSTART_EARLY_MS && msUntil >= -AUTOSTART_GRACE_MS
+      if (autoStartOn && inStartWindow && prevMsUntil > AUTOSTART_EARLY_MS) {
+        const startKey = `${ev.subject}@${ev.start}`
+        if (!startedKeys.has(startKey)) {
+          startedKeys.add(startKey)
+          try {
+            deps.onEventStart?.(ev)
+          } catch (e) {
+            deps.warn('[meeting-notifier] auto start failed:', e instanceof Error ? e.message : String(e))
+          }
+        }
+      }
+      // Edge trigger: fire on the first poll where the 60 s mark has been crossed, whatever the poll jitter.
+      if (!alertOn || msUntil < TOO_LATE_MS || msUntil > WINDOW_MS) continue
       if (prevMsUntil <= WINDOW_MS) continue
       const key = `${ev.subject}@${ev.start}`
       if (notifiedKeys.has(key)) continue
@@ -113,7 +135,9 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
   }
 
   return async () => {
-    if (!deps.enabled()) return
+    const alertOn = deps.enabled()
+    const autoStartOn = deps.autoStartEnabled?.() === true
+    if (!alertOn && !autoStartOn) return
     const now = deps.now()
     const gen = deps.authGeneration()
     // Same owner, fetch already out: keep this poll time and do not hit Graph again.

@@ -89,6 +89,14 @@ describe('AnswerContainer', () => {
     expect(pending.props.onRetry).toBeUndefined()
   })
 
+  it('forwards Sign in to Dust and leaves it unset when the caller has no Dust card', () => {
+    const onSignInDust = vi.fn()
+    const wired = views({ onSignInDust }).answerBody as ReactElement
+    expect(wired.props.onSignInDust).toBe(onSignInDust)
+    const plain = views().answerBody as ReactElement
+    expect(plain.props.onSignInDust).toBeUndefined()
+  })
+
   it('hides the answer body when nothing is on screen and withholds retry without a prompt', () => {
     expect(views({ ask: { answer: null }, capturing: false, captureError: null }).answerBody).toBeNull()
     const failed = views({ ask: { answer: answer({ prompt: '', error: 'Nothing to answer from.' }) } })
