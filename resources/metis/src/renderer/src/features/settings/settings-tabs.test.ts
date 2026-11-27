@@ -43,4 +43,9 @@ describe('Settings tabs', () => {
       ).toContain('coach')
     }
   })
+
+  it('microsoft account search opens Identity, the Settings account surface', () => {
+    expect(searchSettingsTabs('microsoft account').map((t) => t.id)).toEqual(['profile'])
+    expect(searchSettingsTabs('Account').map((t) => t.id)).toContain('profile')
+  })
 })
