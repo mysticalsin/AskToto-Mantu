@@ -37,7 +37,7 @@ export function OnboardingOperatorName({
   const id = useId()
   return (
     <label htmlFor={id} className="flex w-full max-w-[420px] flex-col items-start gap-2 text-left">
-      <span className="text-[16px] font-semibold text-[color:var(--color-ink)]">Your name</span>
+      <span className="text-[15px] font-semibold text-[color:var(--color-ink)]">Your name</span>
       <input
         id={id}
         value={name}

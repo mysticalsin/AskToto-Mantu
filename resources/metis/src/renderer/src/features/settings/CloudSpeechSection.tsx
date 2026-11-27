@@ -150,7 +150,7 @@ export function CloudSpeechSection({
       >
         {status.detail}
       </p>
-      <p className="mt-1 text-[10px] text-[color:var(--cl-muted-foreground)]">
+      <p className="mt-1 text-[11px] text-[color:var(--cl-muted-foreground)]">
         Availability is checked when Settings opens or regains focus. Session start verifies current authorization and
         route policy again.
       </p>

@@ -47,7 +47,7 @@ export function ReviewDebrief({ savedPath }: { savedPath: string }): JSX.Element
             className="no-drag focus-ring w-full resize-none rounded-lg border border-[var(--color-hair-soft)] bg-white/[0.03] px-2.5 py-1.5 text-[12px] text-[color:var(--color-ink)] placeholder:text-[color:var(--color-ink-3)]"
           />
           <div className="mt-1.5 flex items-center justify-between">
-            <span className="text-[10px] text-[color:var(--color-ink-3)]">
+            <span className="text-[11px] text-[color:var(--color-ink-3)]">
               {state === 'error'
                 ? error || 'Could not save. Try again.'
                 : 'Impressions, not transcript. 90 seconds, then move on.'}

@@ -106,7 +106,7 @@ export function GraphBar(): JSX.Element {
           ) : null}
         </div>
         {lastIndexed && !displayError && !updating && (
-          <div className="mt-0.5 text-[10px] text-[color:var(--color-ink-3)]">Last indexed {lastIndexed}</div>
+          <div className="mt-0.5 text-[11px] text-[color:var(--color-ink-3)]">Last indexed {lastIndexed}</div>
         )}
         {updating && (
           <div className="mt-1.5 flex items-center gap-2">

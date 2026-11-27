@@ -133,7 +133,7 @@ function ProvenanceChip({
   if (!label) return null
   const clickable = field?.state === 'extracted' && !!field.source_file && !!onOpenMeeting
   const className =
-    'inline-flex max-w-full items-center truncate rounded-full bg-white/[0.05] px-2 py-0.5 text-[10px] font-medium text-[color:var(--color-ink-3)]'
+    'inline-flex max-w-full items-center truncate rounded-full bg-white/[0.05] px-2 py-0.5 text-[11px] font-medium text-[color:var(--color-ink-3)]'
   if (clickable) {
     return (
       <button
@@ -502,7 +502,7 @@ export function BrainRecordPage({
                   void saveRename()
                 }
               }}
-              className="no-drag focus-ring rounded-lg border border-[var(--color-hair-soft)] bg-white/[0.03] px-2 py-1 text-[14px] text-[color:var(--color-ink)]"
+              className="no-drag focus-ring rounded-lg border border-[var(--color-hair-soft)] bg-white/[0.03] px-2 py-1 text-[15px] text-[color:var(--color-ink)]"
             />
             {isMeaningfulRename(entity.name, nameDraft) && (
               <label className="flex items-center gap-1.5 text-[11px] text-[color:var(--color-ink-3)]">
@@ -527,20 +527,20 @@ export function BrainRecordPage({
           </div>
         ) : (
           <div className="flex items-center gap-2">
-            <span className="min-w-0 flex-1 truncate font-ui text-[16px] font-semibold text-[color:var(--color-ink)]">
+            <span className="min-w-0 flex-1 truncate font-ui text-[15px] font-semibold text-[color:var(--color-ink)]">
               {entity.name}
             </span>
             <TextButton icon={Pencil} ariaLabel="Rename" onClick={startRename} title="Rename" />
           </div>
         )}
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
+          <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
             {KIND_LABEL[kind]}
           </span>
           {entity.aliases.map((a) => (
             <span
               key={a}
-              className="rounded-full bg-white/[0.04] px-2 py-0.5 text-[10px] text-[color:var(--color-ink-3)]"
+              className="rounded-full bg-white/[0.04] px-2 py-0.5 text-[11px] text-[color:var(--color-ink-3)]"
             >
               also: {a}
             </span>

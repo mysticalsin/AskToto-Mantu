@@ -140,7 +140,7 @@ export function SignInWall({
       <div className="relative flex flex-col items-center gap-5">
         <MantuLogo size={148} />
         <div className="flex flex-col gap-2">
-          <div className="font-ui text-[19px] font-semibold tracking-tight text-[color:var(--cl-foreground)]">
+          <div className="font-ui text-[18px] font-semibold tracking-tight text-[color:var(--cl-foreground)]">
             Sign in to Métis
           </div>
           <p className="max-w-[420px] text-[13px] leading-relaxed text-[color:var(--cl-muted-foreground)]">
@@ -155,7 +155,7 @@ export function SignInWall({
             type="button"
             onClick={go}
             disabled={busy}
-            className="no-drag cl-focus flex w-[280px] items-center justify-center gap-2.5 rounded-[12px] bg-[var(--cl-primary)] px-5 py-3 text-[14px] font-semibold text-white shadow-[0_6px_24px_-8px_var(--cl-primary)] transition hover:brightness-110 disabled:opacity-60"
+            className="no-drag cl-focus flex w-[280px] items-center justify-center gap-2.5 rounded-[12px] bg-[var(--cl-primary)] px-5 py-3 text-[15px] font-semibold text-white shadow-[0_6px_24px_-8px_var(--cl-primary)] transition hover:brightness-110 disabled:opacity-60"
           >
             {busy ? <InlineOrb kind="connecting" /> : <MsLogo size={18} />}
             {busy ? 'Waiting for your browser…' : 'Sign in with Microsoft'}

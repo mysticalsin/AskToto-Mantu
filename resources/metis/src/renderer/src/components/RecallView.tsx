@@ -202,7 +202,7 @@ export const MeetingRow = memo(function MeetingRow({
                   role="img"
                   aria-label="Recovered after interruption"
                   title="Recovered after interruption"
-                  className="shrink-0 rounded-full bg-[var(--color-accent-soft)] px-2 py-0.5 text-[10px] font-medium text-[color:var(--color-accent-text)]"
+                  className="shrink-0 rounded-full bg-[var(--color-accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--color-accent-text)]"
                 >
                   Recovered
                 </span>
@@ -212,7 +212,7 @@ export const MeetingRow = memo(function MeetingRow({
 
               {/* Analyzing badge */}
               {isActive && (
-                <span className="shrink-0 rounded-full bg-[var(--color-accent-soft)] px-2 py-0.5 text-[10px] text-[color:var(--color-accent-text)]">
+                <span className="shrink-0 rounded-full bg-[var(--color-accent-soft)] px-2 py-0.5 text-[11px] text-[color:var(--color-accent-text)]">
                   Just saved
                 </span>
               )}
@@ -221,7 +221,7 @@ export const MeetingRow = memo(function MeetingRow({
               {m.confidential && (
                 <span
                   title="Confidential: excluded from published intelligence"
-                  className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--color-danger)]/10 px-2 py-0.5 text-[10px] text-[var(--color-danger)]"
+                  className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--color-danger)]/10 px-2 py-0.5 text-[11px] text-[var(--color-danger)]"
                 >
                   <Lock size={10} /> Confidential
                 </span>
@@ -234,7 +234,7 @@ export const MeetingRow = memo(function MeetingRow({
                   for a real quick meeting, hide the badge only when there is truly no content. */}
               <div className="ml-auto flex shrink-0 items-center gap-1.5">
                 {(m.durationMin > 0 || m.participants.length > 0) && (
-                  <span className="rounded-full bg-white/[0.06] px-1.5 text-[10px] text-[color:var(--color-ink-3)]">
+                  <span className="rounded-full bg-white/[0.06] px-1.5 text-[11px] text-[color:var(--color-ink-3)]">
                     {meetingLengthLabel(m)}
                   </span>
                 )}
@@ -313,7 +313,7 @@ export const MeetingRow = memo(function MeetingRow({
           {m.topics.slice(0, 3).map((t, i) => (
             <span
               key={`${t}-${i}`}
-              className="truncate max-w-full rounded-full bg-[var(--color-accent-soft)] px-2 py-0.5 text-[10px] font-medium text-[color:var(--color-accent-text)]"
+              className="truncate max-w-full rounded-full bg-[var(--color-accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--color-accent-text)]"
             >
               {t}
             </span>
@@ -891,7 +891,7 @@ export function RecallView({
         <div className="flex items-center gap-1.5">
           <TextButton onClick={openSelected} disabled={items.length === 0}>
             Open
-            <kbd className="rounded bg-white/[0.06] px-1 py-0.5 text-[10px] text-[color:var(--color-ink-3)]">
+            <kbd className="rounded bg-white/[0.06] px-1 py-0.5 text-[11px] text-[color:var(--color-ink-3)]">
               {accelLabel('Return')}
             </kbd>
           </TextButton>
@@ -908,7 +908,7 @@ export function RecallView({
         {onNewChat && (
           <TextButton onClick={onNewChat}>
             New chat
-            <kbd className="rounded bg-white/[0.06] px-1 py-0.5 text-[10px] text-[color:var(--color-ink-3)]">
+            <kbd className="rounded bg-white/[0.06] px-1 py-0.5 text-[11px] text-[color:var(--color-ink-3)]">
               {accelLabel('CommandOrControl+R')}
             </kbd>
           </TextButton>
