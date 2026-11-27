@@ -12,5 +12,15 @@ describe('History empty state (PE-9)', () => {
 
   it('keeps the search wording for a query with no hits', () => {
     expect(emptyHistoryCopy('acme')).toBe('No matching meetings.')
+    expect(emptyHistoryCopy('acme', false)).toBe('No matching meetings.')
+  })
+
+  it('asks for a microphone when this computer has none', () => {
+    expect(emptyHistoryCopy('', false)).toBe(
+      'No meetings saved yet. Connect a microphone, then choose Start listening.'
+    )
+    expect(emptyHistoryCopy('', false)).not.toContain(END_MEETING_LABEL)
+    expect(emptyHistoryCopy('', null)).toContain('Start listening')
+    expect(emptyHistoryCopy('', true)).toContain(END_MEETING_LABEL)
   })
 })

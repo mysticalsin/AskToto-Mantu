@@ -12,6 +12,7 @@ import {
   Lock
 } from 'lucide-react'
 import { TextButton } from './ui'
+import { useAudioDeviceCounts } from './CaptureRightRow'
 import { AgentStatus } from './AgentStatus'
 import { beginHistoryRequest, type HistoryRequest } from '../lib/history-trace'
 import { DEFAULT_SHORTCUTS } from '@shared/ipc'
@@ -367,6 +368,8 @@ export function RecallView({
   onDashboardOpen?: () => void
 }): JSX.Element {
   const [q, setQ] = useState('')
+  const audioDevices = useAudioDeviceCounts()
+  const canListen = audioDevices == null ? null : audioDevices.input > 0
   // Always the LATEST typed query, readable from a stable (empty-deps) callback — refreshList (below)
   // reads this instead of closing over `q` directly, so a call issued from an already-in-flight async
   // import always searches by what's currently in the box, not whatever was typed when import started.
@@ -837,7 +840,7 @@ export function RecallView({
             <AgentStatus kind="searching" size="inline" caption />
           </div>
         ) : body === 'blank' ? null : body === 'empty' ? (
-          <div className="py-2 text-[13px] text-[color:var(--color-ink-2)]">{emptyHistoryCopy(q)}</div>
+          <div className="py-2 text-[13px] text-[color:var(--color-ink-2)]">{emptyHistoryCopy(q, canListen)}</div>
         ) : (
           <>
             {capNotice && <div className="px-1 pt-2 text-[11px] text-[color:var(--color-ink-3)]">{capNotice}</div>}

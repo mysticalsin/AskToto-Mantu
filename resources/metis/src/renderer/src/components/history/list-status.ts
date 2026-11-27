@@ -35,11 +35,12 @@ export function armSlowNotice(onSlow: () => void, ms = HISTORY_DEGRADED_MS): () 
   return () => clearTimeout(timer)
 }
 
-/** The line shown in place of the list: a search with no hits, or no saved meetings at all. */
-export function emptyHistoryCopy(query: string): string {
-  return query.trim()
-    ? 'No matching meetings.'
-    : `No meetings saved yet. Start listening, then choose ${END_MEETING_LABEL}.`
+/** The line shown in place of the list: a search with no hits, or no saved meetings at all.
+ *  `canListen` is false only after this computer reports no microphone. Unknown stays on the button. */
+export function emptyHistoryCopy(query: string, canListen: boolean | null = null): string {
+  if (query.trim()) return 'No matching meetings.'
+  if (canListen === false) return 'No meetings saved yet. Connect a microphone, then choose Start listening.'
+  return `No meetings saved yet. Start listening, then choose ${END_MEETING_LABEL}.`
 }
 
 /** What the list area shows: 'blank' leaves it to the banner rather than claim there are no meetings. */
