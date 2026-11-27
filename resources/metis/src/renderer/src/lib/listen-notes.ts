@@ -108,7 +108,7 @@ export const TRANSCRIPT_SAVED_SUFFIX = ' Your transcript is saved.'
 export const ADMISSION_DENIED_MSG = "Métis couldn't start listening. Try again."
 
 /** Start only counts when a person clicks a Start control; a start without that click is refused before main. */
-export const ADMISSION_NO_GESTURE_MSG = 'Listening starts only from a click on Start. Click Start to begin.'
+export const ADMISSION_NO_GESTURE_MSG = 'Listening starts only from a click on Start listening.'
 
 /** The sentence for a refused start: specific when the missing click is the cause, generic otherwise. */
 export function admissionDeniedMessage(denial: 'no-gesture' | null | undefined): string {
