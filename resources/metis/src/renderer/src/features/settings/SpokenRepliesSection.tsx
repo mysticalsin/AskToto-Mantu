@@ -183,7 +183,7 @@ export function SpokenRepliesSection({
       <div data-pending={pendingOn !== null ? 'true' : undefined}>
         <ToggleRow
           label={SPOKEN_REPLIES_COPY.toggleLabel}
-          on={shownOn}
+          on={unavailable ? false : shownOn}
           onChange={(value) => {
             const gen = ++writeGen.current
             setPendingOn(value)
@@ -200,7 +200,7 @@ export function SpokenRepliesSection({
               rollback()
             }
           }}
-          disabled={settings.managedKeys.includes('spokenReplies') || managed}
+          disabled={settings.managedKeys.includes('spokenReplies') || managed || unavailable}
           managedChip={managed}
         >
           {!shownOn && !managed && !unavailable && (

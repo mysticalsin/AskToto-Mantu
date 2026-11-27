@@ -186,7 +186,10 @@ describe('Settings › Speech › Spoken replies (G27)', () => {
     })
     await notice.waitFor()
     const preview = page.getByRole('button', { name: 'Preview voice', exact: true })
+    const toggle = page.getByRole('switch', { name: 'Read answers aloud', exact: true })
     expect(await preview.isDisabled()).toBe(true)
+    expect(await toggle.isDisabled()).toBe(true)
+    expect(await toggle.getAttribute('aria-checked')).toBe('false')
     expect((await inspect()).settings.spokenReplies.speakReplies).toBe(false)
   })
 
