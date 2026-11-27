@@ -738,11 +738,11 @@ export function AiSection({
             {PROVIDERS.anthropic.blurb}
           </span>
         </div>
-        {provider === 'anthropic' && anthropicAllowed ? (
+        {provider === 'anthropic' && anthropicAllowed && settings.hasKeys.anthropic ? (
           <span className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-primary)]">
             <CircleCheck size={12} /> Ready
           </span>
-        ) : providerLocked ? (
+        ) : provider === 'anthropic' && anthropicAllowed ? null : providerLocked ? (
           <span className={managedChipCls}>Managed by your organization</span>
         ) : !anthropicAllowed ? (
           // Also fires when provider === 'anthropic': an allowlist without it must not still read "Ready".
