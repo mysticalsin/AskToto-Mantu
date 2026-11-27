@@ -200,6 +200,90 @@ describe('exchangeAuthorizationCode', () => {
     expect(fetchImpl).not.toHaveBeenCalled()
   })
 
+  it('strips an authorization code or PKCE verifier the token endpoint echoes into the stored error', async () => {
+    const entry = getConnectorCatalogEntry('googledrive') as ConnectorCatalogEntry
+    const code = 'auth-code-super-secret'
+    const verifier = 'verifier-super-secret-value'
+    const fetchImpl = vi.fn(async () => new Response(`invalid_grant ${code} ${verifier}`, { status: 400 }))
+    const result = await exchangeAuthorizationCode(
+      entry,
+      {},
+      { code, redirectUri: 'https://example.com/cb', codeVerifier: verifier },
+      { clientId: 'id', clientSecret: 'client-secret-xyz' },
+      { fetch: fetchImpl as unknown as typeof fetch }
+    )
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.error.message).not.toContain(code)
+      expect(result.error.message).not.toContain(verifier)
+      expect(result.error.message).not.toContain('client-secret-xyz')
+      expect(result.error.message).toContain('[redacted]')
+    }
+  })
+
+  it('strips a trimmed code and its percent-encoding when the stored code had surrounding spaces', async () => {
+    const entry = getConnectorCatalogEntry('googledrive') as ConnectorCatalogEntry
+    const code = 'auth/code+secret'
+    const encoded = encodeURIComponent(code)
+    const fetchImpl = vi.fn(async () => new Response(`invalid_grant ${code} ${encoded}`, { status: 400 }))
+    const result = await exchangeAuthorizationCode(
+      entry,
+      {},
+      {
+        code: `  ${code}  `,
+        redirectUri: 'https://example.com/cb',
+        codeVerifier: 'verifier-super-secret-value'
+      },
+      { clientId: 'id', clientSecret: 'client-secret-xyz' },
+      { fetch: fetchImpl as unknown as typeof fetch }
+    )
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.error.message).not.toContain(code)
+      expect(result.error.message).not.toContain(encoded)
+    }
+  })
+
+  it('redacts a code that contains the client secret before the shorter secret can split it', async () => {
+    const entry = getConnectorCatalogEntry('googledrive') as ConnectorCatalogEntry
+    const code = 'super-secret-code'
+    const fetchImpl = vi.fn(async () => new Response(`invalid_grant ${code}`, { status: 400 }))
+    const result = await exchangeAuthorizationCode(
+      entry,
+      {},
+      { code, redirectUri: 'https://example.com/cb' },
+      { clientId: 'id', clientSecret: 'super' },
+      { fetch: fetchImpl as unknown as typeof fetch }
+    )
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.error.message).not.toContain('secret-code')
+      expect(result.error.message).toContain('[redacted]')
+    }
+  })
+
+  it('strips a 4-character code and a verifier echoed in a JSON error body', async () => {
+    const entry = getConnectorCatalogEntry('googledrive') as ConnectorCatalogEntry
+    const code = 'cqrt'
+    const verifier = 'vxyz'
+    const body = JSON.stringify({ error: 'invalid_grant', error_description: `${code} ${verifier}` })
+    const fetchImpl = vi.fn(async () => new Response(body, { status: 400 }))
+    const result = await exchangeAuthorizationCode(
+      entry,
+      {},
+      { code, redirectUri: 'https://example.com/cb', codeVerifier: verifier },
+      { clientId: 'id', clientSecret: 'client-secret-xyz' },
+      { fetch: fetchImpl as unknown as typeof fetch }
+    )
+    expect(fetchImpl).toHaveBeenCalled()
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.error.message).toContain('[redacted]')
+      expect(result.error.message).not.toContain(code)
+      expect(result.error.message).not.toContain(verifier)
+    }
+  })
+
   it('never leaks the client secret in an error message when the token endpoint rejects the request', async () => {
     const entry = getConnectorCatalogEntry('googledrive') as ConnectorCatalogEntry
     const fetchImpl = vi.fn(async () => new Response('invalid_client: secret client-secret-xyz is wrong', { status: 401 }))
@@ -279,6 +363,75 @@ describe('refreshOAuthToken', () => {
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.error.code).toBe('oauth-unconfigured')
     expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it('strips a refresh token the token endpoint echoes into the stored error', async () => {
+    const refresh = 'refresh-super-secret-value'
+    const fetchImpl = vi.fn(async () => new Response(`invalid_grant ${refresh}`, { status: 400 }))
+    const result = await refreshOAuthToken(
+      'googledrive',
+      { accessToken: 'old-access', refreshToken: refresh, expiresAt: NOW },
+      {},
+      { OAUTH_GOOGLEDRIVE_CLIENT_ID: 'id', OAUTH_GOOGLEDRIVE_CLIENT_SECRET: 'client-secret-xyz' },
+      { fetch: fetchImpl as unknown as typeof fetch },
+      getConnectorCatalogEntry
+    )
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.error.message).not.toContain(refresh)
+      expect(result.error.message).not.toContain('client-secret-xyz')
+      expect(result.error.message).toContain('[redacted]')
+    }
+  })
+
+  it('strips a trimmed refresh token when the stored token had surrounding spaces', async () => {
+    const refresh = 'refresh-super-secret-value'
+    const fetchImpl = vi.fn(async () => new Response(`invalid_grant ${refresh}`, { status: 400 }))
+    const result = await refreshOAuthToken(
+      'googledrive',
+      { accessToken: 'old-access', refreshToken: `  ${refresh}  `, expiresAt: NOW },
+      {},
+      { OAUTH_GOOGLEDRIVE_CLIENT_ID: 'id', OAUTH_GOOGLEDRIVE_CLIENT_SECRET: 'client-secret-xyz' },
+      { fetch: fetchImpl as unknown as typeof fetch },
+      getConnectorCatalogEntry
+    )
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.error.message).not.toContain(refresh)
+  })
+
+  it('strips a percent-encoded refresh token from the stored error', async () => {
+    const refresh = 'refresh/token+value'
+    const encoded = encodeURIComponent(refresh)
+    const fetchImpl = vi.fn(async () => new Response(`invalid_grant ${encoded}`, { status: 400 }))
+    const result = await refreshOAuthToken(
+      'googledrive',
+      { accessToken: 'old-access', refreshToken: refresh, expiresAt: NOW },
+      {},
+      { OAUTH_GOOGLEDRIVE_CLIENT_ID: 'id', OAUTH_GOOGLEDRIVE_CLIENT_SECRET: 'client-secret-xyz' },
+      { fetch: fetchImpl as unknown as typeof fetch },
+      getConnectorCatalogEntry
+    )
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.error.message).not.toContain(refresh)
+      expect(result.error.message).not.toContain(encoded)
+    }
+  })
+
+  it('strips a refresh token echoed inside a JSON error body', async () => {
+    const refresh = 'refresh-super-secret-value'
+    const body = JSON.stringify({ error: 'invalid_grant', error_description: refresh })
+    const fetchImpl = vi.fn(async () => new Response(body, { status: 400 }))
+    const result = await refreshOAuthToken(
+      'googledrive',
+      { accessToken: 'old-access', refreshToken: refresh, expiresAt: NOW },
+      {},
+      { OAUTH_GOOGLEDRIVE_CLIENT_ID: 'id', OAUTH_GOOGLEDRIVE_CLIENT_SECRET: 'client-secret-xyz' },
+      { fetch: fetchImpl as unknown as typeof fetch },
+      getConnectorCatalogEntry
+    )
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.error.message).not.toContain(refresh)
   })
 
   it('a failing refresh (upstream rejects) returns a typed failure - the caller decides to mark last_test_json, never to delete the row (refreshOAuthToken has no store access at all)', async () => {

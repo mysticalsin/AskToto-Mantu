@@ -4,6 +4,8 @@
  * and recognised API-key/token formats. Deliberately conservative: it does NOT touch phone numbers, emails,
  * or ordinary digits, because those are routinely discussed in meetings and redacting them would gut the
  * copilot's usefulness. The bias is "only redact what is almost certainly a secret."
+ * Authorization Bearer/Basic values, Cookie and Set-Cookie values, and user:password in a URL are
+ * secrets (the URL host stays). Emails stay visible.
  *
  * Applied to the AUTO-CAPTURED transcript on the cloud-send path only — never the user's own typed question
  * (that's deliberate) and never the locally-saved meeting file (that keeps the verbatim original).
@@ -51,6 +53,84 @@ function luhnValid(digits: string): boolean {
   return sum % 10 === 0
 }
 
+// Quoted values may contain spaces. A backslash escapes the next character. An already-redacted
+// value stays, so the key remains visible in the log line.
+function readTokenValue(text: string, i: number): { value: string; end: number } | null {
+  if (i >= text.length) return null
+  const quote = text[i]
+  if (quote === '"' || quote === "'") {
+    let j = i + 1
+    while (j < text.length) {
+      if (text[j] === '\\') {
+        j += 2
+        continue
+      }
+      if (text[j] === quote) return { value: text.slice(i + 1, j), end: j + 1 }
+      j += 1
+    }
+    let k = i + 1
+    while (k < text.length && !/\s/.test(text[k])) k += 1
+    return { value: text.slice(i + 1, k), end: k }
+  }
+  let k = i
+  while (k < text.length && !/\s/.test(text[k]) && text[k] !== '"' && text[k] !== "'") k += 1
+  if (k === i) return null
+  return { value: text.slice(i, k), end: k }
+}
+
+// `[redacted]}` is the marker plus JSON punctuation, not a new secret.
+function isRedactedMarker(value: string): boolean {
+  return value === '[redacted]' || /^\[redacted\][}\],);.]+$/.test(value)
+}
+
+function redactGitlabTokenKeys(text: string): string {
+  const re = /(["']?)(\bprivate[-_]token\b)\1(\s*[:=]\s*)/gi
+  let out = ''
+  let from = 0
+  let match: RegExpExecArray | null
+  while ((match = re.exec(text))) {
+    const at = match.index + match[0].length
+    const read = readTokenValue(text, at)
+    if (!read) {
+      re.lastIndex = at + 1
+      continue
+    }
+    re.lastIndex = read.end
+    if (read.value === '' || isRedactedMarker(read.value)) continue
+    const quote = match[1] ?? ''
+    const name = match[2] ?? ''
+    const sep = match[3] ?? ''
+    const label = name.includes('_') ? name : 'PRIVATE-TOKEN'
+    out += text.slice(from, match.index) + `${quote}${label}${quote}${sep}[redacted]`
+    from = read.end
+  }
+  return out + text.slice(from)
+}
+
+// https://user:pass@host keeps the host. A port (host:8080) has no "@", so it stays.
+function redactUrlCredentials(text: string): string {
+  return text.replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^/\s:@]*:[^/\s@]+@/gi, (_m, scheme: string) => {
+    return `${scheme}[redacted]@`
+  })
+}
+
+// A real cookie header has name=value. Prose such as "Cookie recipe: flour" has no equals.
+function redactCookieValues(text: string): string {
+  return text.replace(
+    /\b(set-cookie|cookie)(\s*[:=]\s*)([^\s=;,]+=[^\s;,]{4,}(?:\s*;\s*[^\s=;,]+=[^\s;,]*)*)/gi,
+    (_m, label: string, sep: string) => `${label}${sep}[redacted]`
+  )
+}
+
+// Runs after the long Bearer key rule, so a 20+ char bearer stays "[redacted key]".
+// Shorter Bearer and Basic values are masked here. "Bearer of ..." is too short to match.
+function redactAuthorizationValues(text: string): string {
+  return text.replace(
+    /\b(authorization)(\s*[:=]\s*)(["']?)((?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,})\3?/gi,
+    (_m, label: string, sep: string) => `${label}${sep}[redacted]`
+  )
+}
+
 export function redactSecrets(input: string): string {
   if (!input) return input
   let text = input
@@ -61,6 +141,12 @@ export function redactSecrets(input: string): string {
     '[redacted private key]'
   )
 
+  // GitLab sends PRIVATE-TOKEN. A value that is not glpat-shaped still must not reach a log line.
+  // Run before the token patterns so a glpat value is removed whole, not split around "[redacted key]".
+  text = redactUrlCredentials(text)
+  text = redactGitlabTokenKeys(text)
+  text = redactCookieValues(text)
+
   // 2. Recognised API-key / token formats (provider-specific prefixes are near-zero false-positive).
   const keyPatterns: RegExp[] = [
     /\bsk-ant-[A-Za-z0-9_-]{20,}\b/g, // Anthropic
@@ -70,6 +156,7 @@ export function redactSecrets(input: string): string {
     /\bsk-[A-Za-z0-9_-]{20,}\b/g, // OpenAI + generic sk- keys, flat or dash-prefixed
     /\bgh[posru]_[A-Za-z0-9]{20,}\b/g, // GitHub tokens (ghp_/gho_/ghs_/ghr_/ghu_)
     /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, // GitHub fine-grained PAT
+    /\bglpat-[A-Za-z0-9_-]{20,}\b/g, // GitLab personal access tokens
     /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, // Slack tokens
     /\bAKIA[0-9A-Z]{16}\b/g, // AWS access key id
     /\bAIza[0-9A-Za-z_-]{35}\b/g, // Google API key
@@ -80,6 +167,7 @@ export function redactSecrets(input: string): string {
   // the generic shapes above. Order does not matter — every rule replaces with the same marker — but the
   // derived set is what guarantees a newly added provider is never silently uncovered.
   for (const re of [...PROVIDER_KEY_PATTERNS, ...keyPatterns]) text = text.replace(re, '[redacted key]')
+  text = redactAuthorizationValues(text)
 
   // 3. Generic "secret: <value>" assignments — only when a secret-ish label precedes the value, so we don't
   // nuke ordinary numbers/words. Keeps the label, redacts the value.
