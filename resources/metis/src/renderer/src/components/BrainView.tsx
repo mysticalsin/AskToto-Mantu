@@ -520,14 +520,16 @@ export function BrainView({
           <div className="text-[11px] text-[color:var(--color-ink-3)]">
             {record
               ? 'Record'
-              : status?.lastIndexedAt
-                ? `Last indexed ${new Date(status.lastIndexedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
-                : 'Your meeting knowledge, compounding. Grounded in transcripts, never invented.'}
+              : meetings.length === 0
+                ? 'Save a meeting to build this.'
+                : status?.lastIndexedAt
+                  ? `Last indexed ${new Date(status.lastIndexedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
+                  : 'Your meeting knowledge, compounding. Grounded in transcripts, never invented.'}
           </div>
         </div>
         <IntelligenceUpdateButton
           updating={backfilling || statusWorking}
-          disabled={backfilling}
+          disabled={backfilling || meetings.length === 0}
           onClick={() => void runIntelligencePass()}
         />
       </div>
