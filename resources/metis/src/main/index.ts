@@ -6812,7 +6812,7 @@ function registerIpc(): void {
     if (!conn || !conn.connected || !conn.endpointUrl || !hasMcpApiKey(connectionId)) {
       return {
         ok: false,
-        error: `${mcpLabelFor(connectionId)} is not connected. Set it up in Settings → Mantu Intelligence first.`
+        error: `${mcpLabelFor(connectionId)} is not connected. Set it up in Settings → Brain, under Connections.`
       }
     }
     let clickupList: ClickupList | undefined
@@ -6953,7 +6953,7 @@ function registerIpc(): void {
     const s = getSettings()
     const conn = s.mcpConnections.find((c) => c.id === 'clickup')
     if (!conn || !conn.connected || !conn.endpointUrl || !hasMcpApiKey('clickup')) {
-      return { ok: false, error: 'ClickUp is not connected. Set it up in Settings → Mantu Intelligence first.' }
+      return { ok: false, error: 'ClickUp is not connected. Set it up in Settings → Brain, under Connections.' }
     }
     const dest = await discoverListForClickup(conn)
     if (!dest.ok) return dest
