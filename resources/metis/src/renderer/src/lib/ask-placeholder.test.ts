@@ -5,6 +5,7 @@ import {
   askReadinessFromSettings,
   captureControlHint,
   hideFromCaptureHint,
+  screenAskHint,
   captureWaitingStatus,
   screenReaderFromAvailability,
   thinkingControlHint
@@ -64,6 +65,8 @@ describe('ask placeholder', () => {
     )
     expect(hideFromCaptureHint('on')).toContain('Screen questions still work.')
     expect(hideFromCaptureHint('unknown')).toContain('Screen questions still work.')
+    expect(screenAskHint('off')).toBe(SCREEN_READER_ABSENT)
+    expect(screenAskHint('on')).toContain('Typed questions never capture your screen.')
   })
 
   it('says the screen reader is not on this computer when OCR is unavailable, and does not offer Dust instead', () => {

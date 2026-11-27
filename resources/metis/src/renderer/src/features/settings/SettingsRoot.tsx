@@ -3,7 +3,7 @@ import { clearOnboardingResumeSetup } from '../../components/OnboardingScreenSet
 import { confirmAction, type NavigationGuardService } from '../../lib/navigation-guard'
 import { isWindows } from '../../lib/keys'
 import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
-import { hideFromCaptureHint, screenReaderFromAvailability } from '../../lib/ask-placeholder'
+import { hideFromCaptureHint, screenAskHint, screenReaderFromAvailability } from '../../lib/ask-placeholder'
 import { PersonalizeModes } from './PersonalizeModes'
 import { ShowOnDisplay } from './ShowOnDisplay'
 import { IntelligenceTab } from './IntelligenceTab'
@@ -172,6 +172,7 @@ export function Settings({
   const [signedIn, setSignedIn] = useState<boolean | null>(null)
   const [microsoftConfigured, setMicrosoftConfigured] = useState<boolean | null>(null)
   const [signInNote, setSignInNote] = useState<string | null>(null)
+  const screenReader = screenReaderFromAvailability(settings.ocrAvailable, settingsCopyPlatform())
   useEffect(() => {
     const read = window.toto.authStatus
     if (typeof read !== 'function') return
@@ -535,7 +536,7 @@ export function Settings({
                 <Section title="Screen capture" icon={Camera}>
                   <ToggleRow
                     label="Hide from screen capture"
-                    desc={hideFromCaptureHint(screenReaderFromAvailability(settings.ocrAvailable, settingsCopyPlatform()))}
+                    desc={hideFromCaptureHint(screenReader)}
                     on={settings.contentProtection}
                     onChange={(v) => reportedPatch({ contentProtection: v })}
                     disabled={settings.managedKeys.includes('contentProtection')}
@@ -559,10 +560,11 @@ export function Settings({
                 <Section title="Screen access" icon={Eye}>
                   <ToggleRow
                     label="Let Métis see your screen on request"
-                    desc="Capture and its shortcut can look at your screen. Typed questions never capture your screen."
-                    on={settings.screenAsk}
+                    desc={screenAskHint(screenReader)}
+                    on={screenReader === 'off' ? false : settings.screenAsk}
                     onChange={(v) => reportedPatch({ screenAsk: v })}
-                    disabled={settings.managedKeys.includes('screenAsk')}
+                    disabled={settings.managedKeys.includes('screenAsk') || screenReader === 'off'}
+                    managedChip={settings.managedKeys.includes('screenAsk')}
                     icon={Eye}
                   />
                 </Section>

@@ -35,6 +35,12 @@ export function hideFromCaptureHint(screenReader: ScreenReader = 'unknown'): str
   return `${hidden} Screen questions still work.`
 }
 
+/** The screen-ask switch. A missing reader is named. The switch does not claim a capture can read the screen. */
+export function screenAskHint(screenReader: ScreenReader = 'unknown'): string {
+  if (screenReader === 'off') return SCREEN_READER_ABSENT
+  return 'Capture and its shortcut can look at your screen. Typed questions never capture your screen.'
+}
+
 /** The capture control. Seeing the screen is on-device OCR. It does not wait on an AI sign-in. */
 export function captureControlHint(input: {
   accelLabel: string
