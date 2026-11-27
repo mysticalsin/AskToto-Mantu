@@ -5,6 +5,7 @@ import { LANGUAGE_OPTIONS } from '@shared/lang-id'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { effectiveCloudSttProvider, type CloudSttProviderId } from '@shared/cloud-stt-provider'
 import { MODEL_POLICY_CAPABILITY_LABELS } from '@shared/model-policy'
+import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
 import { isWindows } from '../../lib/keys'
 import { FieldHint, TextButton } from '../../components/ui'
 import { LazyInput } from '../../ui/LazyText'
@@ -376,6 +377,7 @@ export function AudioTab({
   const [asrBundled, setAsrBundled] = useState(true)
   const quietTitleId = useId()
   const quietHelpId = useId()
+  const host = settingsCopyPlatform()
   useEffect(() => {
     void window.toto
       .asrBundled()
@@ -427,13 +429,15 @@ export function AudioTab({
           <div className="mt-1 flex min-w-0 flex-wrap items-start justify-between gap-2 pl-1 text-[12px] text-[color:var(--color-ink-3)]">
             <span className="min-w-0 flex-1 break-words">
               A recent meeting captured your microphone only. The other side&apos;s audio was not recorded
-              {isWindows
+              {host === 'windows'
                 ? ' (check that the call plays through your default output device)'
-                : ' (usually the Screen Recording permission)'}
+                : host === 'mac'
+                  ? ' (usually the Screen Recording permission)'
+                  : ''}
               . {new Date(settings.micOnlyFallbackAt).toLocaleString()}.
             </span>
             <span className="flex shrink-0 items-center gap-2">
-              {!isWindows && (
+              {host === 'mac' && (
                 <TextButton onClick={() => void window.toto.openPermissionSettings('screenRecording')}>
                   Open System Settings
                 </TextButton>
