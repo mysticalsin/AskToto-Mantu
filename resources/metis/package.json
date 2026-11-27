@@ -15,6 +15,7 @@
     "check:offline-package": "node scripts/check-offline-package.mjs",
     "check:ffmpeg": "node scripts/check-ffmpeg-sidecar.mjs",
     "check:sherpa": "node scripts/check-sherpa-platform.mjs",
+    "verify:device-asr": "node scripts/verify-device-asr.mjs",
     "fetch:llama": "node scripts/fetch-llama-server.mjs",
     "fetch:managed-node": "node scripts/fetch-managed-node.mjs",
     "check:llama": "node scripts/check-llama-sidecar.mjs",

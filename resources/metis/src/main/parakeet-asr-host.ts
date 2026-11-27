@@ -10,8 +10,9 @@ import { cpus, totalmem } from 'node:os'
 import { isFaintAudioHallucination } from '../shared/faint-transcript-filter'
 import { applyTermCorrector, compileTermCorrector, type TermCorrector } from '../shared/asr-term-corrector'
 import { asrThreadsForCpu, listeningAsrThreads, marketedRamGB } from '../shared/device-budget'
+import { parakeetOfflineConfig, PARAKEET_SAMPLE_RATE } from '../shared/parakeet-session'
 
-const SAMPLE_RATE = 16_000
+const SAMPLE_RATE = PARAKEET_SAMPLE_RATE
 const MAX_SAMPLES = SAMPLE_RATE * 30
 /** A chunk at or above this RMS holds audible sound, so an empty decode of it is suspect. */
 const AUDIBLE_RMS = 0.005
@@ -117,18 +118,9 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
       return recognizer
     }
     const native = addon()
-    recognizer = new native.OfflineRecognizer({
-      featConfig: { sampleRate: SAMPLE_RATE, featureDim: 80 },
-      modelConfig: {
-        transducer: { encoder: files.encoder, decoder: files.decoder, joiner: files.joiner },
-        tokens: files.tokens,
-        numThreads: listeningAsrThreads(cpus().length, marketedRamGB(totalmem())),
-        provider: 'cpu',
-        modelType: 'nemo_transducer',
-        debug: 0
-      },
-      decodingMethod: 'greedy_search'
-    })
+    recognizer = new native.OfflineRecognizer(
+      parakeetOfflineConfig(files, listeningAsrThreads(cpus().length, marketedRamGB(totalmem())))
+    )
     recognizerKey = key
     return recognizer
   }

@@ -42,8 +42,9 @@ export function hasHighMemoryWhisperImportHeadroom(totalMemoryBytes: unknown, fr
 }
 
 /**
- * Fresh-setup default. Parakeet is the live default at every RAM size: it is faster, more accurate and follows
- * language switches that Whisper cannot. Whisper is chosen only by the user, or by language coverage at start.
+ * Fresh-setup default. Parakeet is the live default at every RAM size until this machine is measured.
+ * `verifyDeviceAsrFit` is that measurement: speed, word accuracy, and whether decode stays inside a live
+ * window. Whisper is chosen by the user, by a language Parakeet does not cover, or by that check.
  * The memory argument is kept so callers and tests keep one signature.
  */
 export function preferredFreshAsrEngine(_totalMemoryBytes: unknown): FreshAsrEngine {
