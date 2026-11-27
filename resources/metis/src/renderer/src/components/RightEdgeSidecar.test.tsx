@@ -768,8 +768,8 @@ describe('RE-K01: right-edge keyboard and IME in Chromium (D4, D10, D11)', () =>
 
   beforeAll(async () => {
     const { js, css } = await bundleK01Harness()
-    const { chromium } = await import('playwright')
-    browser = await chromium.launch({ headless: true })
+    const { launchChromium } = await import('../../../test-helpers/launch-chromium')
+    browser = await launchChromium()
     page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
     await page.setContent(
       `<!doctype html><html><head><meta charset="utf-8"><style>${css}</style></head><body>` +
@@ -779,9 +779,7 @@ describe('RE-K01: right-edge keyboard and IME in Chromium (D4, D10, D11)', () =>
     await page.waitForSelector('#dock [data-re-surface]')
   }, 120_000)
 
-  afterAll(async () => {
-    await browser?.close()
-  })
+  afterAll(() => import('../../../test-helpers/launch-chromium').then((m) => m.closeChromium(browser)))
 
   it('D4: a hover reveal never moves focus to the composer', async () => {
     await setDock({ open: false })

@@ -3,8 +3,14 @@ import { join } from 'node:path'
 import vm from 'node:vm'
 import ts from 'typescript'
 import { describe, expect, expectTypeOf, it } from 'vitest'
-import type { CaptureDegraded as CaptureStateDegraded } from './lib/listen-capture-state'
+import type { CaptureDegraded as CaptureStateDegraded, CaptureHealth } from './lib/listen-capture-state'
 import type { CaptureDegraded } from './lib/listen'
+import {
+  initialListenSession,
+  listenPhaseReducer,
+  projectListenPublicState,
+  projectListenView
+} from './lib/listen-phase-reducer'
 import { sourceIndexOf } from '../../../scripts/lib/source-layout'
 import { readModuleSource } from '../../test-helpers/module-source'
 
@@ -262,12 +268,110 @@ describe('mic-only capture degradation stays visible', () => {
     // Set from the start()-time soft note, with the Screen-Recording cause carried as `permission`.
     expect(listen).toMatch(/const micCaptured = capturedTracks\.includes\('microphone'\)/)
     expect(listen).toMatch(/side: micCaptured \? 'them' : 'you', note, permission: micCaptured && isSysPermDenied/)
-    // Reset on every fresh start and on final teardown — a stale flag must not leak across sessions.
-    expect(listen).toMatch(
-      /error: null,\s+captureDegraded: null,\s+captureHealth: null,\s+noSpeechWarning: false,[\s\S]*?listening: true,\s+capturing: false,\s+paused: false/
+    // Fresh start clears the previous session in the phase reducer, then projects that clear onto the
+    // view. listening/capturing/paused are no longer a sibling literal of captureDegraded: null.
+    expect(listen).toMatch(/type: 'START_REQUEST'/)
+    expect(listen).toMatch(/projectListenView\(/)
+    const them = {
+      side: 'them' as const,
+      note: 'System audio needs Screen Recording permission.',
+      permission: true
+    }
+    const you = { side: 'you' as const, note: 'Microphone unavailable.', permission: true }
+    const health: CaptureHealth = {
+      requestedDevice: false,
+      selectionOutcome: 'unavailable',
+      inputSampleRate: null,
+      inputChannelCount: null,
+      processingSampleRate: 16000,
+      trackState: 'unavailable'
+    }
+    const prior = {
+      ...initialListenSession(),
+      phase: 'drained' as const,
+      error: 'previous session',
+      captureDegraded: them,
+      captureHealth: health,
+      noSpeechWarning: true
+    }
+    const started = listenPhaseReducer(prior, {
+      type: 'START_REQUEST',
+      epoch: 8,
+      startedAt: 10,
+      startToken: Symbol('fresh'),
+      error: null,
+      recognizerStatus: null
+    })
+    expect(started.captureDegraded).toBeNull()
+    expect(started.captureHealth).toBeNull()
+    expect(started.noSpeechWarning).toBe(false)
+    expect(started.error).toBeNull()
+    const gated = listenPhaseReducer(
+      { ...prior, captureDegraded: you },
+      {
+        type: 'START_REQUEST',
+        epoch: 9,
+        startedAt: 11,
+        startToken: Symbol('gate'),
+        error: 'Confirm cloud speech disclosure before starting Listen.',
+        recognizerStatus: null
+      }
     )
+    expect(gated.captureDegraded).toBeNull()
+    expect(gated.error).toBe('Confirm cloud speech disclosure before starting Listen.')
+    const admitted = listenPhaseReducer(started, { type: 'MAIN_ADMITTED', epoch: 8 })
+    expect(admitted.captureDegraded).toBeNull()
+    expect(projectListenPublicState(admitted)).toMatchObject({
+      listening: true,
+      capturing: false,
+      paused: false
+    })
+    const staleAdmit = listenPhaseReducer(started, { type: 'MAIN_ADMITTED', epoch: 7 })
+    expect(staleAdmit.admitted).toBe(false)
+    expect(projectListenPublicState(staleAdmit).listening).toBe(false)
+    const view = projectListenView(
+      {
+        captureDegraded: them,
+        captureHealth: health,
+        noSpeechWarning: true,
+        error: 'previous session',
+        listening: false,
+        capturing: true,
+        paused: true
+      },
+      admitted
+    )
+    expect(view).toMatchObject({
+      captureDegraded: null,
+      captureHealth: null,
+      noSpeechWarning: false,
+      listening: true,
+      capturing: false,
+      paused: false
+    })
+    const stopping = {
+      ...initialListenSession(),
+      phase: 'stopping' as const,
+      epoch: 8,
+      admitted: true,
+      captureDegraded: them,
+      captureHealth: health,
+      noSpeechWarning: true
+    }
+    expect(listenPhaseReducer(stopping, { type: 'STOP_DRAINED', epoch: 1, error: 'ended' }).captureDegraded).toBe(them)
+    const drained = listenPhaseReducer(stopping, { type: 'STOP_DRAINED', epoch: 8, error: 'ended' })
+    expect(drained.captureDegraded).toBeNull()
+    expect(drained.captureHealth).toBeNull()
+    expect(projectListenPublicState(drained)).toMatchObject({
+      listening: false,
+      capturing: false,
+      paused: false
+    })
     expect(listen).toMatch(
-      /listening: false,\s+capturing: false,\s+paused: false,\s+loading: false,\s+error,\s+captureDegraded: null,\s+captureHealth: null/
+      new RegExp(
+        'listening: false,\\s+capturing: false,\\s+paused: false,\\s+' +
+          'loading: false,\\s+error,\\s+captureDegraded: null,\\s+captureHealth: null'
+      )
     )
   })
 
