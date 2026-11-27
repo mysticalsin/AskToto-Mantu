@@ -225,7 +225,7 @@ export function CustomMcpSection(): JSX.Element {
             />
           )}
           <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-            Local-program (stdio) servers can only be set up by your organisation.
+            A program on this computer can only be set up by your organisation.
           </p>
           <div>
             <button type="button" className={btn} disabled={busy} onClick={() => void add()}>
