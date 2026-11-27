@@ -750,7 +750,7 @@ export function DustSetup({
                 })()
               }
               disabled={loading || !keySaved || !hasWs}
-              title={!keySaved || !hasWs ? 'Save your key + workspace first' : 'Load your Dust agents'}
+              title={!keySaved || !hasWs ? 'Set up Dust automatically above first.' : 'Load your Dust agents'}
               className="no-drag cl-focus flex items-center gap-1 rounded-[8px] border border-[var(--cl-input)] bg-white/[0.04] px-2.5 py-1.5 text-[12px] text-[color:var(--cl-foreground)] hover:bg-white/[0.08] disabled:opacity-40"
             >
               {loading ? <InlineOrb kind="searching" /> : <RefreshCw size={13} />}
