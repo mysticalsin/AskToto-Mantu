@@ -34,8 +34,21 @@ export function encryptionAtRestCopy(platform: CopyPlatform, keyInKeychain = fal
 export function apiKeyStorageCopy(platform: CopyPlatform, hasEncryption: boolean, keyInKeychain = false): string {
   if (!hasEncryption) return 'Stored locally (encryption unavailable).'
   if (platform === 'windows') return 'Stored encrypted on this device.'
-  if (keyInKeychain) {
+  if (platform === 'mac' && keyInKeychain) {
     return 'Stored encrypted on this device; the key is kept in your login Keychain, so other software running as you could still request it.'
   }
   return 'Stored encrypted on this device; the key is kept next to it, so other software running as you could read it.'
+}
+
+/** The secret store this computer actually uses. Linux uses the system keyring, not a Mac Keychain. */
+export function dustCredentialStoreName(platform: CopyPlatform): string {
+  if (platform === 'windows') return 'Windows Credential Manager'
+  if (platform === 'linux') return 'the system keyring'
+  return 'Keychain'
+}
+
+export function profileCredentialStoreName(platform: CopyPlatform): string {
+  if (platform === 'windows') return 'Windows credential store'
+  if (platform === 'linux') return 'the system keyring'
+  return 'Keychain'
 }

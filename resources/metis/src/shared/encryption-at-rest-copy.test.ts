@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { apiKeyStorageCopy, encryptionAtRestCopy, settingsCopyPlatform } from './encryption-at-rest-copy'
+import {
+  apiKeyStorageCopy,
+  dustCredentialStoreName,
+  encryptionAtRestCopy,
+  profileCredentialStoreName,
+  settingsCopyPlatform
+} from './encryption-at-rest-copy'
 
 describe('encryption at rest copy', () => {
   it('macOS copy never claims Keychain or OS protection the local keystore does not give', () => {
@@ -34,6 +40,10 @@ describe('encryption at rest copy', () => {
     expect(linux).toMatch(/this computer/)
     expect(linux).not.toMatch(/Mac|Keychain/i)
     expect(linux).toMatch(/any app running as you can read it/)
+    expect(dustCredentialStoreName('linux')).toBe('the system keyring')
+    expect(profileCredentialStoreName('linux')).toBe('the system keyring')
+    expect(dustCredentialStoreName('mac')).toBe('Keychain')
+    expect(dustCredentialStoreName('windows')).toBe('Windows Credential Manager')
     expect(settingsCopyPlatform('Linux x86_64')).toBe('linux')
     expect(settingsCopyPlatform('MacIntel')).toBe('mac')
     expect(settingsCopyPlatform('Win32')).toBe('windows')
@@ -50,6 +60,8 @@ describe('encryption at rest copy', () => {
     expect(apiKeyStorageCopy('mac', true)).toMatch(/next to/i)
     expect(apiKeyStorageCopy('windows', true)).toBe('Stored encrypted on this device.')
     expect(apiKeyStorageCopy('mac', false)).toBe('Stored locally (encryption unavailable).')
+    expect(apiKeyStorageCopy('linux', true, true)).not.toMatch(/Keychain/i)
+    expect(apiKeyStorageCopy('linux', true, true)).toMatch(/next to it/i)
   })
 
   it('macOS copy for a Keychain-held key says so, and still admits other apps running as you can ask for it', () => {

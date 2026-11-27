@@ -194,7 +194,7 @@ function KeyRecorder({
       setConflictMsg(null)
       return
     }
-    const acc = keyEventToAccelerator(e)
+    const acc = keyEventToAccelerator(e, settingsCopyPlatform() !== 'mac')
     if (acc === null) {
       setPreview(null)
       return

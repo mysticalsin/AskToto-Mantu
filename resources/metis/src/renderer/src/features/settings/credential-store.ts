@@ -1,17 +1,19 @@
-import { apiKeyStorageCopy } from '@shared/encryption-at-rest-copy'
-import { isWindows } from '../../lib/keys'
+import {
+  apiKeyStorageCopy,
+  dustCredentialStoreName,
+  profileCredentialStoreName,
+  settingsCopyPlatform
+} from '@shared/encryption-at-rest-copy'
 
-// Name the OS credential facility the way the user's own OS names it — "Keychain" is macOS-only, and
-// telling a Windows user to "restore Keychain access" names something their machine does not have. Two
-// constants, not one, because these are genuinely different facilities on Windows: the Dust CLI session
-// is read out of Credential Manager (dust-secret-store.ts CredReadW), while the encrypted profile's key
-// is wrapped by DPAPI via safeStorage. On a Mac the profile key is in the login Keychain (or, when that is
-// unavailable, in secret-key.bin). The wording matches main's KeychainKeyRecoveryError.
-export const DUST_CREDENTIAL_STORE = isWindows ? 'Windows Credential Manager' : 'Keychain'
-export const PROFILE_CREDENTIAL_STORE = isWindows ? 'Windows credential store' : 'Keychain'
+// Name the secret store this computer actually has. Windows uses Credential Manager for the Dust CLI
+// session and the Windows credential store for the profile key. A Mac uses the login Keychain. Linux
+// uses the system keyring. "Keychain" is macOS-only.
+const platform = settingsCopyPlatform()
+export const DUST_CREDENTIAL_STORE = dustCredentialStoreName(platform)
+export const PROFILE_CREDENTIAL_STORE = profileCredentialStoreName(platform)
 
 export function apiKeyStorageNote(hasEncryption: boolean, keyInKeychain = false): string {
-  return apiKeyStorageCopy(isWindows ? 'windows' : 'mac', hasEncryption, keyInKeychain)
+  return apiKeyStorageCopy(platform, hasEncryption, keyInKeychain)
 }
 
 export function isProfileUnlockError(message: string): boolean {
