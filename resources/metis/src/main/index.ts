@@ -780,6 +780,7 @@ import {
   parakeetModelReady,
   ensureParakeetModel,
   parakeetTranscribe,
+  parakeetTranscribeDictation,
   parakeetRelease,
   peekParakeetHostFault,
   killParakeetHostForQuit
@@ -1474,7 +1475,7 @@ commandSpeechCapture = new CommandSpeechCapture({
     if (!sessionId || !commandLeaseCurrentAndAllowed(sessionId)) throw new Error('command_policy_blocked')
     await ensureParakeetModel()
     if (!commandLeaseCurrentAndAllowed(sessionId)) throw new Error('command_policy_blocked')
-    return parakeetTranscribe(samples)
+    return parakeetTranscribeDictation(samples)
   },
   ingestTranscript: (text) => {
     if (!voiceActions?.onTranscript(text)) getMetisCommandRuntime()?.ingestTranscript(text, 'command')
@@ -1505,7 +1506,7 @@ conversation.init({
   availability: commandMicAvailability,
   authority: inputSessionAuthority,
   ensureParakeet: ensureParakeetModel,
-  transcribe: parakeetTranscribe
+  transcribe: parakeetTranscribeDictation
 })
 voiceActions = createVoiceActionsRuntime({
   spokenReplies: spokenRepliesWiring.runtime,

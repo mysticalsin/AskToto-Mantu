@@ -56,6 +56,8 @@ type HostRequest =
       files: ModelFiles
       pcm: ArrayBuffer
       vocabulary?: string[]
+      /** A dictation or spoken command. It runs before queued meeting windows, never instead of the one already decoding. */
+      lane?: 'dictation'
     }
 
 export interface ParakeetHostPort {
@@ -96,7 +98,37 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
   let recognizerKey: string | null = null
   let correctorKey = ''
   let corrector: TermCorrector | null = null
-  let queue = Promise.resolve()
+  const waiting: Array<{ raw: unknown; lane: 'live' | 'dictation' }> = []
+  let pumping = false
+
+  function laneOf(raw: unknown): 'live' | 'dictation' {
+    if (!raw || typeof raw !== 'object') return 'live'
+    return (raw as { lane?: unknown }).lane === 'dictation' ? 'dictation' : 'live'
+  }
+
+  function enqueue(raw: unknown): void {
+    waiting.push({ raw, lane: laneOf(raw) })
+    void pump()
+  }
+
+  async function pump(): Promise<void> {
+    if (pumping) return
+    pumping = true
+    try {
+      while (waiting.length > 0) {
+        const dictation = waiting.findIndex((job) => job.lane === 'dictation')
+        const job = waiting.splice(dictation === -1 ? 0 : dictation, 1)[0]
+        try {
+          await handle(job.raw)
+        } catch {
+          // handle reports its own failure; one throw must not freeze the lane
+        }
+      }
+    } finally {
+      pumping = false
+      if (waiting.length > 0) void pump()
+    }
+  }
 
   function getTermCorrector(vocabulary: readonly string[]): TermCorrector {
     const key = vocabulary.join('\u0000')
@@ -196,7 +228,7 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
 
   port.on('message', (event) => {
     const raw = event && typeof event === 'object' && 'data' in event ? (event as { data: unknown }).data : event
-    queue = queue.then(() => handle(raw), () => handle(raw))
+    enqueue(raw)
   })
   port.start?.()
 }

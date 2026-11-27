@@ -11,7 +11,7 @@ import { globalShortcut, systemPreferences } from 'electron'
 import { startForegroundWatcher, type ForegroundWatcher } from '../../foreground-watcher'
 import { devEnv } from '../../dev-env'
 import { mainLog } from '../../logger'
-import { ensureParakeetModel, parakeetModelReady, parakeetTranscribe } from '../../parakeet'
+import { ensureParakeetModel, parakeetModelReady, parakeetTranscribeDictation } from '../../parakeet'
 import { displayTarget } from '../../display-target-runtime'
 import { createDictationHudWindow } from '../../windows/dictation-hud-window'
 import type { DictationCaptureHost } from '../dictation'
@@ -107,7 +107,7 @@ export function createStandaloneDictationCapture(
         hudWindow.dispose()
       }
     },
-    transcribe: parakeetTranscribe,
+    transcribe: parakeetTranscribeDictation,
     warm: () => recognizer.warm(),
     micAccess: () => micAccess(platform),
     micGranted: () => {
