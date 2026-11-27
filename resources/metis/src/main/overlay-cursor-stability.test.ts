@@ -293,7 +293,7 @@ function nativeHover(
     let overlayCursorWatchEnteredAt = null;
     let rightEdgeUnhoveredRevealAt = ${rightEdge?.unhoveredRevealAt ?? null};
     let currentWidth = ${bar ? bounds.width : 0};
-    let lastBarHeight = 120;
+    let lastBarHeight = 120; const moveSizeLatch = { hold: (b) => b, release: () => {} };
     const userAnchor = createUserAnchor(() => win, screen);
     userAnchor.restore({ y: ${bar ? (bar.anchorY ?? bar.y) : 0}, displayId: ${bar?.anchorDisplayId ?? 1} });
     ${resizeTopForHandler}
@@ -968,9 +968,9 @@ describe('the drag end rides the windowMoveBy channel and settles the orb only t
     expect(begin).toBeGreaterThan(-1)
     expect(stop).toBeGreaterThan(begin)
     const { code } = await transformWithEsbuild(source.slice(begin, stop), 'lifted', { loader: 'ts' })
-    const calls: string[] = []
+    const calls: string[] = []; const withLatch = `const moveSizeLatch={hold:(b)=>b,release(){}};${code}`
     let handler: ((e: unknown, d: unknown) => void) | undefined
-    new Function('ipcMain', 'IPC', 'assertMainWindow', 'onboardingExclusiveLive', 'moveBy', 'orbDrag', code)(
+    new Function('ipcMain', 'IPC', 'assertMainWindow', 'onboardingExclusiveLive', 'moveBy', 'orbDrag', withLatch)(
       { handle: (_channel: string, fn: typeof handler) => (handler = fn) },
       { windowMoveBy: 'window:moveBy' },
       (e: unknown) => calls.push(`gate:${String(e)}`),
