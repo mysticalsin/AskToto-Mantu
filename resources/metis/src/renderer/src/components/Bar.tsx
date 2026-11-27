@@ -202,9 +202,6 @@ export interface BarProps {
   onTranscript?: () => void
   /** Whether the live transcript panel is currently shown, so the button label reads Hide vs Show. */
   transcriptShown?: boolean
-  /** Start a fresh meeting (ends + saves the current one). Not rendered on the listening
-   *  toolbar row — that row is already a meeting. Review / History / after Stop keep the action. */
-  onNewMeeting?: () => void
   /** When true, calling prewarmCapture() on input focus is permitted (pass visionReady && screenAsk). */
   canPrewarm?: boolean
   /** Deep-thinking toggle (settings.thinkingMode === 'always') — forces every answer to the deepest model. */
