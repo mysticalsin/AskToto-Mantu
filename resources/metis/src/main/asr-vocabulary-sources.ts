@@ -28,6 +28,31 @@ function pushString(terms: string[], value: unknown): void {
   if (typeof value === 'string') terms.push(value)
 }
 
+/** Correction targets already in memory. No dictionary read and no brain scan. */
+function correctionTerms(settings: AsrVocabularySettings): string[] {
+  const terms: string[] = []
+  for (const pair of settings.asrCorrections ?? []) {
+    pushString(terms, pair?.to)
+    if (typeof pair?.to !== 'string') pushString(terms, pair?.target)
+  }
+  return terms
+}
+
+/**
+ * Terms a live decode can use without waiting. Signed-out sessions and a switched-off bias contribute nothing.
+ * Dictation spellings and brain names stay out of this path: those reads are cached separately.
+ */
+export function collectSyncLocalAsrVocabulary(deps: AsrVocabularySourceDeps = defaultAsrVocabularyDeps()): string[] {
+  try {
+    if (deps.requireAuth() !== true) return []
+    const settings = deps.getSettings()
+    if (!settings || settings.asrEntityBias === false) return []
+    return correctionTerms(settings)
+  } catch {
+    return []
+  }
+}
+
 /** Preferred spellings from the installed dictation memory. Missing memory or a read error is empty. */
 async function readInstalledDictationTerms(): Promise<string[]> {
   try {
@@ -61,11 +86,7 @@ export async function collectLocalAsrVocabulary(deps: AsrVocabularySourceDeps): 
   }
   if (!settings || settings.asrEntityBias === false) return []
 
-  const terms: string[] = []
-  for (const pair of settings.asrCorrections ?? []) {
-    pushString(terms, pair?.to)
-    if (typeof pair?.to !== 'string') pushString(terms, pair?.target)
-  }
+  const terms = correctionTerms(settings)
   try {
     for (const term of await readInstalledDictationTerms()) pushString(terms, term)
   } catch {

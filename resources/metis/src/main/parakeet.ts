@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { utilityProcess, type UtilityProcess } from 'electron'
 import { mainLog } from './logger'
 import { SILENCE_RMS_THRESHOLD, isSilentChunk } from './silence-gate'
-import { resolveAsrVocabulary } from './asr-vocabulary'
+import { liveAsrVocabulary, resolveAsrVocabulary } from './asr-vocabulary'
 import { assertPackagedParakeetRuntime } from './features/components/speech-pack/package-runtime-state'
 import {
   ASR_ASSETS_MISSING,
@@ -354,7 +354,7 @@ export async function ensureParakeetModel(onProgress?: (pct: number) => void): P
 /** Transcribe one mono 16kHz Float32 PCM window. Empty text means genuine silence. */
 export async function parakeetTranscribe(
   samples: Float32Array,
-  options?: { vocabulary?: readonly string[] }
+  options?: { vocabulary?: readonly string[]; waitForVocabulary?: boolean }
 ): Promise<string> {
   // Validation and bounded reservation precede authority so the caller cannot mutate an awaited view.
   // Malformed/busy inputs take precedence over a simultaneous runtime refusal; valid work still gates host use.
@@ -378,7 +378,11 @@ export async function parakeetTranscribe(
     const dir = await modelDir()
     assertCurrentOperation(revision)
     const files = modelFiles(dir)
-    const vocabulary = await resolveAsrVocabulary(options?.vocabulary)
+    // A live caption must not wait on the brain-name scan. Import and probes still wait.
+    const vocabulary =
+      options?.waitForVocabulary === false
+        ? liveAsrVocabulary(options?.vocabulary)
+        : await resolveAsrVocabulary(options?.vocabulary)
     assertCurrentOperation(revision)
     const response = await requestHost(
       { type: 'transcribe', files, pcm, ...(vocabulary.length > 0 ? { vocabulary } : {}) },

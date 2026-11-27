@@ -12,7 +12,13 @@ vi.mock('./brain/store', () => ({
   loadEntityDisplayNames: () => onDevice.loadEntityDisplayNames()
 }))
 
-import { clearAsrVocabularyProviders, registerAsrVocabularyProvider, resolveAsrVocabulary } from './asr-vocabulary'
+import {
+  clearAsrVocabularyProviders,
+  liveAsrVocabulary,
+  refreshAsrVocabulary,
+  registerAsrVocabularyProvider,
+  resolveAsrVocabulary
+} from './asr-vocabulary'
 
 describe('main ASR vocabulary provider registry', () => {
   afterEach(() => {
@@ -53,5 +59,28 @@ describe('main ASR vocabulary provider registry', () => {
     })
 
     await expect(resolveAsrVocabulary()).resolves.toEqual(['Tailspinergy', 'Woodgrove'])
+  })
+
+  it('a live caption uses in-memory corrections and does not wait for a slow provider', async () => {
+    let release: (() => void) | undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const slow = vi.fn(() => gate.then(() => ['FromDisk']))
+    registerAsrVocabularyProvider('slow-brain', { getTerms: slow })
+    onDevice.requireAuth.mockReturnValue(true)
+    onDevice.getSettings.mockReturnValue({ asrEntityBias: true, asrCorrections: [{ to: 'Contoso' }] })
+
+    const started = Date.now()
+    expect(liveAsrVocabulary()).toEqual(['Contoso'])
+    expect(Date.now() - started).toBeLessThan(50)
+    expect(slow).toHaveBeenCalled()
+
+    release?.()
+    await refreshAsrVocabulary()
+    expect(liveAsrVocabulary()).toEqual(['Contoso', 'FromDisk'])
+    slow.mockClear()
+    expect(liveAsrVocabulary()).toEqual(['Contoso', 'FromDisk'])
+    expect(slow).not.toHaveBeenCalled()
   })
 })

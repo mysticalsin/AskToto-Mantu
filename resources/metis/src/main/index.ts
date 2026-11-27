@@ -7166,20 +7166,20 @@ function registerIpc(): void {
     // synchronous decode of an arbitrarily large buffer and hang or OOM the whole app.
     if (p.samples.length > 16_000 * 30) return ''
     const speakerKey = captureLiveSpeakerKey(p.startedAt)
-    const text = await parakeetTranscribe(p.samples)
-    // Speaker Intelligence (SPEAKER-INTELLIGENCE-PLAN §3): label THEM windows with a voice-derived name
-    // ("Jane Doe" from an enrolled profile, else a stable "Speaker N" session label). Same PCM buffer the
-    // ASR just consumed — no extra capture. Strictly additive and best-effort: any failure or the feature
-    // being off/unprovisioned attaches no name and the line renders exactly as before.
-    if (p.speaker === 'them') {
-      const label = await labelThemAudio(p.samples, speakerKey, 'live')
+    // Speaker labeling starts beside the decode. The caption still waits for the label so echo bleed
+    // can drop the line, but the wait is the slower of the two jobs, not the sum.
+    const transcript = parakeetTranscribe(p.samples, { waitForVocabulary: false })
+    const them = p.speaker === 'them' ? labelThemAudio(p.samples, speakerKey, 'live') : null
+    const operator = p.speaker === 'you' ? observeOperatorAudio(p.samples, speakerKey) : null
+    const text = await transcript
+    if (them) {
+      const label = await them
       // P2 echo defense: this window is the operator's OWN voice bleeding through the loopback —
       // drop the transcribed text rather than mislabel the operator's words as THEM.
       if (label?.echo) return { text: '', echo: true }
       if (text && label) return { text, name: label.name }
-    } else if (p.speaker === 'you') {
-      await observeOperatorAudio(p.samples, speakerKey)
     }
+    if (operator) await operator
     return { text }
   })
 
@@ -7197,14 +7197,17 @@ function registerIpc(): void {
     if (p.samples.length > 16_000 * 30) return ''
     const speakerKey = captureLiveSpeakerKey(p.startedAt)
     // Spoken-language hint (Settings → Audio) pins the recognizer locale; 'auto' keeps system locale.
-    const text = await appleSpeechTranscribe(p.samples, appleSpeechLocale(getSettings().asrLanguage))
-    if (p.speaker === 'them') {
-      const label = await labelThemAudio(p.samples, speakerKey, 'live')
+    // Labeling runs beside the decode, same as Parakeet, and is still awaited so echo bleed can drop the line.
+    const transcript = appleSpeechTranscribe(p.samples, appleSpeechLocale(getSettings().asrLanguage))
+    const them = p.speaker === 'them' ? labelThemAudio(p.samples, speakerKey, 'live') : null
+    const operator = p.speaker === 'you' ? observeOperatorAudio(p.samples, speakerKey) : null
+    const text = await transcript
+    if (them) {
+      const label = await them
       if (label?.echo) return { text: '', echo: true } // see parakeetFeed's identical echo-defense comment above
       if (text && label) return { text, name: label.name }
-    } else if (p.speaker === 'you') {
-      await observeOperatorAudio(p.samples, speakerKey)
     }
+    if (operator) await operator
     return { text }
   })
 
