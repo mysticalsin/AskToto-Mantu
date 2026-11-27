@@ -16,6 +16,7 @@ import {
   Camera,
   Eye,
   FileSearch,
+  LogIn,
   LogOut,
   MessageSquare,
   Power,
@@ -172,6 +173,23 @@ export function Settings({
   // Guided search: matches the tab label plus its real card keywords (see TABS above) and opens the tab
   // as soon as exactly one matches.
   const [query, setQuery] = useState('')
+  const [signedIn, setSignedIn] = useState<boolean | null>(null)
+  const [signInNote, setSignInNote] = useState<string | null>(null)
+  useEffect(() => {
+    const read = window.toto.authStatus
+    if (typeof read !== 'function') return
+    let cancelled = false
+    void read()
+      .then((status) => {
+        if (!cancelled) setSignedIn(status?.signedIn === true)
+      })
+      .catch(() => {
+        if (!cancelled) setSignedIn(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
   // Tabs get `reportedPatch`; fields that explain a failure themselves use the raw `patch`.
   const [saveError, setSaveError] = useState<string | null>(null)
   const reportedPatch = useMemo(() => reportingPatch(patch, setSaveError), [patch])
@@ -678,6 +696,18 @@ export function Settings({
                   <button
                     type="button"
                     onClick={() => {
+                      if (signedIn === false) {
+                        void (async () => {
+                          const result = await window.toto.signIn()
+                          if (result?.ok === true && result.configured !== false) {
+                            setSignedIn(true)
+                            setSignInNote(null)
+                            return
+                          }
+                          setSignInNote(result?.error || 'Add your organization’s IDs in Settings → Meetings first.')
+                        })()
+                        return
+                      }
                       void (async () => {
                         const logOut = await confirmAction(navigationGuard, LOG_OUT_CONFIRMATION)
                         if (logOut) onLogout ? onLogout() : void window.toto.signOut()
@@ -689,9 +719,16 @@ export function Settings({
                       'transition-colors hover:border-[var(--cl-input)] hover:bg-white/[0.08]'
                     ].join(' ')}
                   >
-                    <LogOut size={13} className="shrink-0 text-[color:var(--cl-muted-foreground)]" />
-                    Sign out of Métis
+                    {signedIn === false ? (
+                      <LogIn size={13} className="shrink-0 text-[color:var(--cl-muted-foreground)]" />
+                    ) : (
+                      <LogOut size={13} className="shrink-0 text-[color:var(--cl-muted-foreground)]" />
+                    )}
+                    {signedIn === false ? 'Sign in with Microsoft' : 'Sign out of Métis'}
                   </button>
+                  {signInNote && (
+                    <p className="w-full text-[11px] text-[color:var(--cl-muted-foreground)]">{signInNote}</p>
+                  )}
                   <button
                     type="button"
                     onClick={() => (onQuit ? onQuit() : void window.toto.quit())}
