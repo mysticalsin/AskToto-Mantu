@@ -1044,7 +1044,7 @@ function ResilienceSection({
           disabled={settings.managedKeys.includes('resilience') || !anyConnected}
           managedChip={settings.managedKeys.includes('resilience')}
           label="Prefer a free backup when a paid provider runs out"
-          on={settings.resilience.preferFreeOnExhaustion}
+          on={anyConnected ? settings.resilience.preferFreeOnExhaustion : false}
           onChange={(v) => patch({ resilience: { ...settings.resilience, preferFreeOnExhaustion: v } })}
         />
 
@@ -1052,7 +1052,7 @@ function ResilienceSection({
           disabled={settings.managedKeys.includes('resilience') || !anyConnected}
           managedChip={settings.managedKeys.includes('resilience')}
           label="Switch before hitting a limit"
-          on={settings.resilience.budgetPreempt}
+          on={anyConnected ? settings.resilience.budgetPreempt : false}
           onChange={(v) => patch({ resilience: { ...settings.resilience, budgetPreempt: v } })}
         />
 
@@ -1061,7 +1061,7 @@ function ResilienceSection({
           managedChip={settings.managedKeys.includes('resilience')}
           label="Race a backup provider on a slow answer"
           desc="Starts a second provider after 3 seconds. May occasionally use both."
-          on={settings.resilience.hedge}
+          on={anyConnected ? settings.resilience.hedge : false}
           onChange={(v) => patch({ resilience: { ...settings.resilience, hedge: v } })}
         />
       </div>

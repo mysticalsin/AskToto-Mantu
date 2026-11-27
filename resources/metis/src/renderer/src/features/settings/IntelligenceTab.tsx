@@ -673,7 +673,7 @@ export function GraphSection({
             disabled={settings.managedKeys.includes('graphifyAutoRebuild') || (status != null && !status.installed)}
             managedChip={settings.managedKeys.includes('graphifyAutoRebuild')}
             label="Auto-rebuild after each note"
-            on={settings.graphifyAutoRebuild}
+            on={status != null && !status.installed ? false : settings.graphifyAutoRebuild}
             onChange={(v) => patch({ graphifyAutoRebuild: v })}
           >
             <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
