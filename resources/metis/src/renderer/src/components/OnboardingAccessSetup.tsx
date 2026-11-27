@@ -8,7 +8,7 @@
  */
 import type { PublicSettings } from '@shared/ipc'
 import type { PlatformPermissions } from '@shared/screen-permission'
-import { isWindows } from '../lib/keys'
+import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
 import { nudgeOnDeviceDownload } from '../lib/on-device-speech-wait'
 import { openSettingsTitle, osSettingsWhere } from '../lib/os-settings-copy'
 import { asrRowNeedsRepair, asrRowNeedsRetry, type SetupRow, type SetupRowState } from '../lib/onboarding-setup-rows'
@@ -21,7 +21,7 @@ export function AccessSetupActions({
   state,
   onOpen,
   onRecheck,
-  windows = isWindows
+  windows = settingsCopyPlatform() !== 'mac'
 }: {
   state: SetupRowState
   onOpen: () => void
@@ -47,7 +47,7 @@ export function AccessSetupActions({
 }
 
 /** Opens the pane that fixes the Accessibility row (the helper on macOS, the microphone page on Windows), then re-reads. */
-export async function openAccessPane(windows: boolean = isWindows): Promise<PlatformPermissions | null> {
+export async function openAccessPane(windows: boolean = settingsCopyPlatform() !== 'mac'): Promise<PlatformPermissions | null> {
   await window.toto.openPermissionHelper(windows ? 'microphone' : 'accessibility').catch(() => false)
   return await window.toto.getPermissions().catch(() => null)
 }

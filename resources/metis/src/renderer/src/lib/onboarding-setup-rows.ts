@@ -5,7 +5,14 @@ import {
 } from '@shared/bundle-response'
 import { Cloud, FolderLock, Keyboard, Mic, MonitorUp, Sparkles } from 'lucide-react'
 import type { AsrAssetsStatus, PermissionStatus, PlatformPermissions, PublicSettings } from '@shared/ipc'
-import { isWindows } from './keys'
+import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
+
+/** Explicit true is Windows and explicit false is a Mac, for tests. Omitted follows this computer. */
+export function macAccessibility(windows?: boolean): boolean {
+  if (windows === true) return false
+  if (windows === false) return true
+  return settingsCopyPlatform() === 'mac'
+}
 import { MEETING_AUDIO_SCREEN_LABEL } from './screen-permission-copy'
 import { speechPackSetupRowVisible, type LocalSpeechPackSetting } from './local-speech-pack-policy'
 
@@ -26,14 +33,15 @@ export interface SetupRow {
   retry?: boolean
 }
 
-export function setupRowsForSpeechPackPolicy(policy: LocalSpeechPackSetting, windows: boolean = isWindows): SetupRow[] {
+export function setupRowsForSpeechPackPolicy(policy: LocalSpeechPackSetting, windows?: boolean): SetupRow[] {
+  const macAccess = macAccessibility(windows)
   return [
     ...(speechPackSetupRowVisible(policy)
       ? [{ key: 'asr', label: 'On-device transcription', icon: Sparkles, state: 'checking' } satisfies SetupRow]
       : []),
     { key: 'brain', label: 'Private meeting brain', icon: FolderLock, state: 'checking' },
     { key: 'mic', label: 'Microphone', icon: Mic, state: 'checking' },
-    { key: 'access', label: windows ? 'Typing and keys' : 'Accessibility', icon: Keyboard, state: 'checking' },
+    { key: 'access', label: macAccess ? 'Accessibility' : 'Typing and keys', icon: Keyboard, state: 'checking' },
     { key: 'screen', label: MEETING_AUDIO_SCREEN_LABEL, icon: MonitorUp, state: 'checking' },
     { key: 'ai', label: 'Métis AI', icon: Cloud, state: 'checking' }
   ]
@@ -57,9 +65,9 @@ export function micRowStatus(status: PermissionStatus | undefined): { state: Set
  */
 export function accessRowStatus(
   perms: Pick<PlatformPermissions, 'microphone' | 'accessibility'> | null | undefined,
-  windows: boolean = isWindows
+  windows?: boolean
 ): { state: SetupRowState; detail: string } {
-  if (windows) {
+  if (!macAccessibility(windows)) {
     return perms?.microphone === 'denied'
       ? { state: 'action', detail: 'Windows microphone privacy is off for desktop apps' }
       : { state: 'ready', detail: 'nothing to allow on Windows, microphone privacy is on' }

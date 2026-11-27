@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { PROVIDERS } from '@shared/providers'
 import { openSettingsTitle, osSettingsWhere } from '../lib/os-settings-copy'
+import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
 import { accessRowStatus, micRowStatus, setupRowsForSpeechPackPolicy } from '../lib/onboarding-setup-rows'
 import { AccessSetupActions } from './OnboardingAccessSetup'
 import { MicSetupActions } from './OnboardingMicSetup'
@@ -27,6 +28,12 @@ describe('P1 #5: onboarding permissions step', () => {
     expect(accessRowStatus({ microphone: 'granted', accessibility: 'unknown' }, false).state).toBe('action')
     expect(accessRowStatus({ microphone: 'granted' }, false).state).toBe('action')
     expect(accessRowStatus(null, false).state).toBe('action')
+  })
+
+  it('Linux: no Accessibility row and nothing to grant when the microphone is not denied', () => {
+    if (settingsCopyPlatform() !== 'linux') return
+    expect(setupRowsForSpeechPackPolicy('offered').find((row) => row.key === 'access')?.label).toBe('Typing and keys')
+    expect(accessRowStatus({ microphone: 'not-required' }).state).toBe('ready')
   })
 
   it('Windows: no Accessibility; the row follows the microphone privacy setting', () => {
