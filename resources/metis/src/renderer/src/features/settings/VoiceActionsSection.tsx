@@ -52,6 +52,20 @@ export const VOICE_ACTIONS_COPY = {
   conversationNeedsToggle: 'Turn on continuous conversation below to start a spoken conversation.'
 } as const
 
+/** The double-press row only explains the shortcut when that shortcut can hear this computer. */
+export function voiceLatchDesc(input: {
+  managed: boolean
+  noMic: boolean
+  shortcutUnavailable: boolean
+  on: boolean
+}): string | undefined {
+  if (input.managed) return undefined
+  if (input.noMic) return 'No microphone was found, so this cannot keep listening.'
+  if (input.shortcutUnavailable) return 'Hold to talk is not available on this computer, so this stays off.'
+  if (!input.on) return 'Turn on Use voice actions above. This stays off until then.'
+  return VOICE_ACTIONS_COPY.latchDesc
+}
+
 /** Voice actions state from main: the effective on/off (build default, QA, policy) and whether the shortcut runs. */
 function useVoiceSnapshot(): VoiceStateSnapshot | null {
   const [snapshot, setSnapshot] = useState<VoiceStateSnapshot | null>(null)
@@ -281,10 +295,6 @@ export function VoiceActionsSection({
       {on && snapshot?.shortcut === 'paused' && (
         <Notice icon={<Info size={12} aria-hidden />}>{VOICE_ACTIONS_COPY.paused}</Notice>
       )}
-      {on && snapshot?.shortcut === 'unavailable' && (
-        <Notice icon={<Info size={12} aria-hidden />}>{VOICE_ACTIONS_COPY.unavailable}</Notice>
-      )}
-
       <div
         className={[
           'mt-1 flex flex-col border-t border-[var(--cl-border)] pt-1 pl-3 transition-opacity',
@@ -311,10 +321,10 @@ export function VoiceActionsSection({
         />
         <ToggleRow
           label={VOICE_ACTIONS_COPY.latchLabel}
-          desc={VOICE_ACTIONS_COPY.latchDesc}
-          on={voice.doublePressLatch}
+          desc={voiceLatchDesc({ managed, noMic, shortcutUnavailable, on })}
+          on={!managed && (noMic || shortcutUnavailable || !on) ? false : voice.doublePressLatch}
           onChange={(v) => void patch({ voiceActions: { ...voice, doublePressLatch: v } })}
-          disabled={settings.managedKeys.includes('voiceActions') || !on || shortcutUnavailable}
+          disabled={settings.managedKeys.includes('voiceActions') || !on || shortcutUnavailable || noMic}
           managedChip={false}
         >
           {latchNote && <div className={`mt-0.5 ${HINT}`}>{latchNote}</div>}
