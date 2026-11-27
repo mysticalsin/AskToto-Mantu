@@ -6,9 +6,18 @@ This file is the gate. Do not add or restyle overlay / onboarding UI unless it m
 
 Three modes in Settings (persist, no reinstall). Default on a fresh install is **hide**.
 
-1. **hide** (default). Fully hidden until the pointer approaches the **top edge** of the display (left, camera, or right), then reveal down. Leave that strip hides. Do not hunt tray Show/Hide. Windows: top edge of the display, **no fake notch**.
-2. **island**. The always-visible peek capsule (may sit in the island / notch). Hover the same top edge expands down. Leave that strip returns to the peek. Island must never minimize to a second disk.
-3. **bar**. Classic bar. Always visible. Idle rest is the **full bar plus a clickable Jarvis circle** (visible 41×41, tonys-jarvis particle orb, never a gray box, never CSS rings). The only layout that can collapse to that same circle. Hide and Island must never grow a minimize-to-circle control, and any minimize call while those layouts are active is a no-op (do not jump Hide → Bar). The circle is invisible whenever the bar is invisible. Contract: `docs/design/BAR-PILL.md`. Settings Appearance Minimized bar look: Full bar (default) or Circle (Sparkle). Persist may still say `obsidian`. Never label it Obsidian. That key never changes Hide or Island.
+1. **hide** (default). Fully hidden until the pointer approaches the **top-center zone** (±150 px around the bar's
+centre, `TOP_CENTER_HOVER_HALF_WIDTH_PX`), not the full top edge, then reveal down. Leave that zone hides. Do not hunt
+tray Show/Hide. Windows: top edge of the display, **no fake notch**.
+2. **island**. The always-visible peek capsule (may sit in the island / notch). Hover the same top-center zone expands
+down. Leave that zone returns to the peek. Island must never minimize to a second disk.
+3. **bar**. Classic bar. Always visible. Idle rest is the **full bar plus a clickable circle** (visible 41×41,
+thinking-orb by default, never a gray box, never CSS rings). The only layout that can collapse to that same circle.
+Hide and Island must never grow a minimize-to-circle control, and any minimize call while those layouts are active is a
+no-op (do not jump Hide → Bar). The circle is invisible whenever the bar is invisible. Contract:
+`docs/design/BAR-PILL.md`. Settings Appearance, Minimized bar look: Circle (`jakub`, thinking-orb, default) or
+Sparkle (`obsidian`, moving dots). No Full bar card. A leftover `bar` selects Circle. Persist may still say `obsidian`.
+Never label it Obsidian. That key never changes Hide or Island.
 
 ### Bar sphere (thinking-orb, Bar only)
 
@@ -23,7 +32,8 @@ The Bar control is Jakub Antalik's thinking-orb on Métis dark glass, not a WebG
 - **Materials.** Real `thinking-orbs` 2D canvas. Monochrome. No WebGL glitter. No Fit Studio glow core / bloom / specular kiss on this control. No invented particle constellation. No filled disc behind the ring.
 - **Moods.** Idle `solving`. Listen `listening` (waveform; no second red disc on this circle). Think `working`. Fact-check `searching`. Connecting `connecting`. Priority: connecting > listening > fact-check > think > idle. No painted "Solving" word.
 - **Same circle.** Minimize (Bar only) is this circle, not a second disc. Windows: same circle, top-center, no Mac-only look.
-- **Out of scope.** Island/Hide park sizes stay frozen (Hide 8×2, Island peek 132×15). Hide/Island wake on the top-edge watch strip.
+- **Out of scope.** Island/Hide park sizes stay frozen (Hide 8×2, Island peek 132×15). Hide/Island wake on the
+top-center zone.
 
 Do/don'ts and tests: `docs/design/BAR-PILL.md`. Quality hats: `docs/design/QUALITY.md`.
 
@@ -43,37 +53,78 @@ Settings shows these as **cards with a tiny desktop diagram**, not three text ra
 
 ## Island Y
 
-Hide and island **rest at** `display.bounds.y` so the top-edge watch rect can hit. The watch rect is the full top-edge approach strip.
+Hide and island **rest at** `display.bounds.y` so the watch rect can hit. The watch rect is the
+top-center zone, not the full top edge.
 
-- **Hide/island watch rect.** `y = display.bounds.y` (0 on the built-in Retina). Width is the display `workArea.width` (full top edge, **not** a leftover 560 slab). Height is the reserved menu-bar / notch inset plus the first work-area row (`workArea.y`, typically 39) so approach from below hits. Cap is `HOVER_ISLAND_HEIGHT_MAX_PX` === `TEAMS_UNDER_ISLAND_Y` (40), exclusive of Teams mute — not a 44px leftover slab, not `HOVER_HIT_BAND_MAX_PX` 44, not an 80–120px pad. Left, camera, and right at Y≈0–12 **and** Y≈39 reveal. Teams mute / camera / share sit **under** the island (Y≈40 and `TEAMS_MEETING_CHROME_Y` 48) and must not hit. Cursor watch (`hoverWatchRestRect`) hit-tests this always-on strip. The parked **hide window** is not this strip. The idle Island peek stays the small top-center rest (`OVERLAY_ISLAND_PEEK` 132×15). Hide rest paint stays 8×2. A hidden LSUIElement window uses `showInactive` on reveal.
+- **Hide/island watch rect.** `y = display.bounds.y` (0 on the built-in Retina). Width is ±150 px around the bar's
+centre (`TOP_CENTER_HOVER_HALF_WIDTH_PX`), never narrower than the physical notch and never wider than
+`workArea.width`, and **not** a leftover 560 slab. Height is
+the reserved menu-bar / notch inset plus the first work-area row (`workArea.y`, typically 39) so approach from below
+hits. Cap is `HOVER_ISLAND_HEIGHT_MAX_PX` === `TEAMS_UNDER_ISLAND_Y` (40), exclusive of Teams mute — not a 44px leftover
+slab, not `HOVER_HIT_BAND_MAX_PX` 44, not an 80–120px pad. Only that top-center zone reveals at Y≈0–12 **and** Y≈39.
+Teams mute / camera / share sit **under** the island (Y≈40 and `TEAMS_MEETING_CHROME_Y` 48) and must not hit. Cursor
+watch (`hoverWatchRestRect`) hit-tests this always-on strip. The parked **hide window** is not this strip. The idle
+Island peek stays the small top-center rest (`OVERLAY_ISLAND_PEEK` 132×15). Hide rest paint stays 8×2. A hidden
+LSUIElement window uses `showInactive` on reveal.
 - **Hide park (invisible).** 1–8px fully transparent hairline (or click-through). Not a 44px tint, not a 103px stub, not a 560-wide glass chip. Apple Hide is gone until the pointer enters the island. `clampHeight` / `BAR_MIN_HEIGHT` 44 must not grow this rest after a display move — stay 8×2 on every display. Ultron CGWindowList **8×2 at y=39** with opaque Mantu purple `#3A0B6B` is FAIL. Hide rest is transparent at `bounds.y`, or window opacity 0 / off-screen rest, so no purple hairline under the menu bar. Hover watch still uses `hoverWatchRestRect`.
 - **Display move (required).** `registerScreenListeners` must re-park hide/island with `parkOverlayAfterHideSpring` / `parkedHoverReanchor`. Do not treat a hide rest at `bounds.y` as off-screen against `workArea.y` (~39) and slide it. Do not `clampHeight` a parked hide. Window `minWidth`/`minHeight` is 1 so darwin does not report 8×44.
 - **Path A.** Electron `display.workArea.y` is the first unobstructed row under the notch / menu bar — used by **bar** chrome (`workArea.y + margin`) and as `islandSafeTop` for revealed hide/island chrome. It is **not** the hover hit height (that was the 37–44 slab). Do not park hide/island *below* the island at `workArea.y` (Tony live: Y=39 pad never intersects the island).
 - **Path C.** When `workArea.y` is 0 on a notched display, hide/island still rest at `bounds.y`. Revealed chrome uses a strut (`menuBarHeight`, or 37px) so content clears the notch. The hover hit stays peek-tall (no inset), not a strut-tall strip. Bar still floats; never a fake notch on Windows.
 
-Hide/island **rest** stays at `bounds.y` (the top edge). Revealed chrome sits at `islandSafeTop` / `workArea.y` (~39) so content is fully below the notch — macOS clamps there anyway. Cursor watch **stays** open if the pointer is on the top-edge strip **or** the already-revealed Métis bar. Do not fight the OS with `setBounds(y=0)` on the full bar (that hide/reveal loop is the live stutter). Windows: top edge of the display, **no fake notch**.
+Hide/island **rest** stays at `bounds.y` (the top edge). Revealed chrome sits at `islandSafeTop` / `workArea.y` (~39) so
+content is fully below the notch — macOS clamps there anyway. Cursor watch **stays** open if the pointer is in the
+top-center zone **or** on the already-revealed Métis bar. Do not fight the OS with `setBounds(y=0)` on the full bar
+(that hide/reveal loop is the live stutter). Windows: top edge of the display, **no fake notch**.
 
 ## Hover / leave
 
-Hide and island: hover or click expands **down** from the top edge to the full bar at `islandSafeTop` (below the notch). Reveal when the cursor is on the top-edge strip (left, camera, or right, Y≈0–12 or the first work-area row ≈39). Center X at Y=40 (under the island, typical Teams) misses. Center X at `TEAMS_MEETING_CHROME_Y` 48 misses. Leaving the strip hides again. No sticky reveal from a mid-window hover — a leftover Settings-tall, 560-wide, or 44-tall window must not keep or trigger Métis. Teams meeting chrome must never reveal Métis. Leave collapses (`pointer-leave` → grace → hide or peek). Bar does not auto-collapse. Pushing the pointer **up** into the top edge must keep the bar open (smooth, no flicker).
+Hide and island: hover or click expands **down** from the top edge to the full bar at `islandSafeTop` (below the notch).
+Reveal when the cursor is in the top-center zone (Y≈0–12 or the first work-area row ≈39). Center X at Y=40 (under the
+island, typical Teams) misses. Center X at `TEAMS_MEETING_CHROME_Y` 48 misses. Leaving the strip hides again. No sticky
+reveal from a mid-window hover — a leftover Settings-tall, 560-wide, or 44-tall window must not keep or trigger Métis.
+Teams meeting chrome must never reveal Métis. Leave collapses (`pointer-leave` → grace → hide or peek). Bar does not
+auto-collapse. Pushing the pointer **up** into the top edge must keep the bar open (smooth, no flicker).
 
-**Hide (default).** Fully gone until the pointer enters the top-edge strip. The parked window is a **1–8px fully transparent** rest (`ignoreMouseEvents` click-through). `.overlay-hide-target` must not paint a visible rectangle (`background: transparent`). Cursor watch (`getCursorScreenPoint` vs `hoverWatchRestRect`) is the sensor — the window is not a 560×44 hittable slab. Do not park a 44px/103px card. Do not hug hide to 120px. Do not require tray Show/Hide. Top-edge hover must open the **full Ask bar** (880 × at least 120, Ask + Settings, `hasAsk=true`). Ultron `f12003d`: 120×44 Show Métis is FAIL. Ultron `a40a22f`: 880×44 buttons=[Show Métis] `hasAsk=false` is the same FAIL (`isShowMetisOnlyStub`). Hide keeps Bar mounted while parked (8×2 clips it). Do not unmount Ask for OverlayPeek.
+**Hide (default).** Fully gone until the pointer enters the top-center zone. The parked window is a **1–8px fully
+transparent** rest (`ignoreMouseEvents` click-through). `.overlay-hide-target` must not paint a visible rectangle
+(`background: transparent`). Cursor watch (`getCursorScreenPoint` vs `hoverWatchRestRect`) is the sensor — the window is
+not a 560×44 hittable slab. Do not park a 44px/103px card. Do not hug hide to 120px. Do not require tray Show/Hide.
+Top-edge hover must open the **full Ask bar** (880 × at least 120, Ask + Settings, `hasAsk=true`). Ultron `f12003d`:
+120×44 Show Métis is FAIL. Ultron `a40a22f`: 880×44 buttons=[Show Métis] `hasAsk=false` is the same FAIL
+(`isShowMetisOnlyStub`). Hide keeps Bar mounted while parked (8×2 clips it). Do not unmount Ask for OverlayPeek.
 
 **Hide mid-session Ask (Tony 2026-09-06).** Bake this into the tip:
 
 1. Ask a question. The answer shows on the overlay.
 2. Overlay chrome is Hide. Mouse leaves the overlay. Auto-hide (park). Escape is not required.
-3. Mouse back to the top-edge strip. The full Ask bar reveals. The same answer is still there.
+3. Mouse back to the top-center zone. The full Ask bar reveals. The same answer is still there.
 4. Ask another question. That answer replaces the previous one (one live answer surface).
 5. The same leave / re-hover pattern applies when a meeting starts and listening chrome is up.
 
 `overlayHoverIdle` stays true with a standing answer and while listening. Do not force-open on `listen.listening`. Hug-width must not shrink a revealed Hide/Island bar to 120×44. `ask.clear` is not called on park.
 
-**Hide leave → park (Ultron `c74e389`).** Mouse away from the overlay (for example ~(900, 600)) must park Hide to 8×2 within **1–2s**, no Escape. Main cursor-watch `hide` arms `scheduleOverlayLeavePark` (`OVERLAY_LEAVE_PARK_MS` 800). Do not rely only on the renderer spring. `restoreBarWidth` must not send hover-true (that re-opened Ask after leave). `parkOverlayAfterHideSpring` must not refuse park because the hover latch is stuck. Re-hover top-edge: 880×120+ `hasAsk=true`, same answer still there. The tick is one pure step (`overlayWatchStep`): main parks on leave only after it has SEEN the OS cursor in the strip or on the bar (`osHoverSeen` latch). A reveal the renderer opened on its own (forced toast, typed input, Island peek mouseenter, a CDP-synthetic hover) is parked by the renderer's own leave / force-end path, never by main 800ms later. A refused ghost heal (pointer already in the strip) falls through to reveal. Main logs `[overlay-watch] reveal / leave / park` transitions to main.log for Ultron.
+**Hide leave → park (Ultron `c74e389`).** Mouse away from the overlay (for example ~(900, 600)) must park Hide to 8×2
+within **1–2s**, no Escape. Main cursor-watch `hide` arms `scheduleOverlayLeavePark` (`OVERLAY_LEAVE_PARK_MS` 800). Do
+not rely only on the renderer spring. `restoreBarWidth` must not send hover-true (that re-opened Ask after leave).
+`parkOverlayAfterHideSpring` must not refuse park because the hover latch is stuck. Re-hover the top-center zone:
+880×120+ `hasAsk=true`, same answer still there. The tick is one pure step (`overlayWatchStep`): main parks on leave
+only after it has SEEN the OS cursor in the strip or on the bar (`osHoverSeen` latch). A reveal the renderer opened on
+its own (forced toast, typed input, Island peek mouseenter, a CDP-synthetic hover) is parked by the renderer's own leave
+/ force-end path, never by main 800ms later. A refused ghost heal (pointer already in the strip) falls through to
+reveal. Main logs `[overlay-watch] reveal / leave / park` transitions to main.log for Ultron.
 
-**Relaunch.** Start from Hide park 8×2. No Settings window. Kill the previous Ultron pid first. Top-edge left/camera/right must stay PASS (Ask+Settings, not Show Métis). Then dwell away ~1–2s and confirm 8×2.
+**Relaunch.** Start from Hide park 8×2. No Settings window. Kill the previous Ultron pid first. The top-center zone must
+stay PASS (Ask+Settings, not Show Métis). Points outside that zone must not reveal. Then dwell away ~1–2s and confirm
+8×2.
 
-**Cursor watch (required).** macOS menu bar / Dynamic Island often does **not** deliver `mouseenter` to an Electron window, even at Y=0. Renderer `onMouseEnter` is not enough. Main polls `screen.getCursorScreenPoint()` every ~16-32ms on darwin and Windows top-edge while hide/island is resting and `onboardingDone`: cursor inside the hide/island rest rect (the always-on top-edge strip, menu-bar inset plus first work-area row, never a leftover 560×44 slab or 80–120 hit pad) → reveal via `restoreBarWidth` + `showInactive` if the LSUIElement window was hidden; a tray `hide()` is not revealed (`overlayWatchTreatAsRevealed`); cursor in that strip **or** the already-revealed Métis bar (+ small grace) → stay (never `setBounds` on a stay tick); cursor in neither → hide. A mid-window hover is not a stay. No Accessibility / CGEvent tap required. Do not animate window y every frame.
+**Cursor watch (required).** macOS menu bar / Dynamic Island often does **not** deliver `mouseenter` to an Electron
+window, even at Y=0. Renderer `onMouseEnter` is not enough. Main polls `screen.getCursorScreenPoint()` every ~16-32ms on
+darwin and Windows top-edge while hide/island is resting and `onboardingDone`: cursor inside the hide/island rest rect
+(the top-center zone, menu-bar inset plus first work-area row, never a leftover 560×44 slab or 80–120 hit pad) → reveal
+via `restoreBarWidth` + `showInactive` if the LSUIElement window was hidden; a tray `hide()` is not revealed
+(`overlayWatchTreatAsRevealed`); cursor in that strip **or** the already-revealed Métis bar (+ small grace) → stay
+(never `setBounds` on a stay tick); cursor in neither → hide. A mid-window hover is not a stay. No Accessibility /
+CGEvent tap required. Do not animate window y every frame.
 
 **Motion (Apple-grade).** Live Dynamic Island feel. Transform and opacity only. `--ease-spring: cubic-bezier(0.22, 1, 0.36, 1)`. The bar is **one surface** (no peek/bar React unmount pop).
 - **Reveal:** 320–380ms, `transform-origin: top center`, from `scale(0.92) translateY(-8px)` opacity 0.85 → full. One `setBounds` to the below-notch full bar (`islandSafeTop`) **before** the spring plays.
@@ -92,7 +143,13 @@ Hide and island: hover or click expands **down** from the top edge to the full b
 
 ## After exclusive exit
 
-When `onboardingDone` flips true, `exitExclusiveOnboardingStage` leaves exclusive fullscreen and parks the default **hide** rest (or island / bar if Settings already chose one). Never an **880×816** mid-flow card. Never a 120×50 pill for hide. Re-apply `setAlwaysOnTop(true, 'screen-saver')` (the level exclusive used). Hide parks a 1–8px transparent rest; `hoverWatchRestRect` still covers the top-edge strip (`y = display.bounds.y`, width = `workArea.width`, height = menu-bar inset plus first work-area row). Island is the peek capsule at the same Y. Bar keeps `workArea.y + margin`. Auto-resize must not grow hide into a 44px/103px slab or 880×816. Then destroy the exclusive stage. Do not leave layer 0. Start the cursor watch when layout is hide/island.
+When `onboardingDone` flips true, `exitExclusiveOnboardingStage` leaves exclusive fullscreen and parks the default
+**hide** rest (or island / bar if Settings already chose one). Never an **880×816** mid-flow card. Never a 120×50 pill
+for hide. Re-apply `setAlwaysOnTop(true, 'screen-saver')` (the level exclusive used). Hide parks a 1–8px transparent
+rest; `hoverWatchRestRect` still covers the top-center zone (`y = display.bounds.y`, ±150 px,
+`TOP_CENTER_HOVER_HALF_WIDTH_PX`, height = menu-bar inset plus first work-area row). Island is the peek capsule at the
+same Y. Bar keeps `workArea.y + margin`. Auto-resize must not grow hide into a 44px/103px slab or 880×816. Then destroy
+the exclusive stage. Do not leave layer 0. Start the cursor watch when layout is hide/island.
 
 Exclusive onboarding is an **opaque** hero/universe hold (`transparent: false`, `#05010A`). Mac `setSimpleFullScreen` on a transparent `BrowserWindow` composites as a dead black void (Totos-Mac 044c0f1, 3600×2338 RGBA(0,0,0,0)). First visible frame is the lady+universe hero or this hold — never `#3A0B6B` stripe wash, even for one second. After `onboardingDone` the overlay is transparent again. Replay re-enters opaque exclusive and halts Goldberg first.
 
@@ -107,7 +164,9 @@ Stage API: `exclusiveOnboardingBounds(display.bounds, display.workArea)`; exit o
 
 **Portal close.** When `onboardingDone` is about to flip (Ready Get started only): reverse the same soft pill into the top-center island (1.1–1.4s), play the CLOSE tone with the collapse, then exit exclusive fullscreen and park path A (`Y >= 25`). Do not snap to a 120×50 hole while the stage is still full-bleed. Do not call `setSimpleFullScreen(false)` before the close has been seen (or reduced-motion skip). Renderer plays close, then persists `onboardingDone` so main can `exitExclusiveOnboardingStage`. Do not leave a 1800×1169 hole or a `y=0` peek.
 
-**Skip only after the permissions step (D-27, G56).** There is no Skip the tour chip, no skip scene and no Skip to the end. Before and during Your setup there is no skip at all. From personalize, the role interview and license, a quiet "Skip setup" text button (top right, beside mute) appears once recording consent is ticked (`canSkipOnboarding`). It opens an in-stage sheet ("Keep going" is the default and Escape); Skip runs one ordered cleanup (`lib/onboarding-skip.ts`: abort the mic request, discard an unfinished interview, the same audio teardown as Ready, the durable save, then exit) and persists `onboardingDone` with consent. Downloads are not cancelled and the appearance choice stays. Replay after a completed tour (Settings) still works and still calls `haltAllOnboardingAudio()` first; it never recreates assistants the interview already made.
+**No Skip.** There is no Skip control, no skip scene, and no Skip to the end. Ready is the only finish.
+Replay after a completed tour (Settings) still works and still calls `haltAllOnboardingAudio()` first; it never
+recreates assistants the interview already made.
 
 **Onboarding flow (Tony 11:52–11:53pm).** Full contract: `docs/design/ONBOARDING-FLOW.md`.
 
@@ -115,7 +174,9 @@ Stage API: `exclusiveOnboardingBounds(display.bounds, display.workArea)`; exit o
 hero → problem → reveal → appearance → setup → personalize → [license if enabled] → ready
 ```
 
-GUIDED_SCENES is problem / reveal / appearance / setup / personalize / interview. Reveal Continue uses `sceneAfterReveal()` → appearance. Appearance Continue → setup. Personalize Continue → the role interview when signed in, else license or Ready (never appearance). Interview → license or Ready. License → Ready. Skip setup only from personalize, interview and license.
+GUIDED_SCENES is problem / reveal / appearance / setup / personalize / interview. Reveal Continue uses
+`sceneAfterReveal()` → appearance. Appearance Continue → setup. Personalize Continue → the role interview when signed
+in, else license or Ready (never appearance). Interview → license or Ready. License → Ready.
 
 **Your setup loading orb.** Downloading / idle transcription and downloading / starting on-device model are `SetupRowState 'loading'`, not `'action'`. They show the Jakub thinking-orb (`InlineOrb` / `AgentStatus` kind=loading). Real progress in (0, 1) becomes a determinate % next to the orb. Empty progress: orb only, no fake 0%. `'action'` / **needed** is user work only (Allow Microphone, disk full, Retry). Continue stays blocked only while ASR is genuinely not ready and the list does not already claim complete. A complete-looking setup with a dead muted Continue is FAIL.
 
@@ -137,7 +198,10 @@ Persist the existing overlay setting. Seed from `settings.overlayLayout` (replay
 
 Do **not** change Hide park **8×2**, Island hover (camera / notch square, `hoverWatchRestRect` at `bounds.y`), cursor-watch, or overlay park leftover (PR 94). After exclusive exit, park the layout they picked using the existing rest surfaces. Windows: no fake notch in the preview either.
 
-Original Métis copy. No em dash. No Vibe Island trademark strings. Continue is `onboard-cta`, always visible, full opacity. Appearance scene mounts the KineticGrid bed (not hero, not the lady+universe video). See `docs/design/ONBOARDING-KINETIC-GRID.md`. No Skip before the permissions step. Starfield / space-with-moving-lights does not mount after the first beat.
+Original Métis copy. No em dash. No Vibe Island trademark strings. Continue is `onboard-cta`, always visible, full
+opacity. Appearance scene mounts the KineticGrid bed (not hero, not the lady+universe video). See
+`docs/design/ONBOARDING-KINETIC-GRID.md`. No Skip. Starfield / space-with-moving-lights does not mount after the first
+beat.
 
 Out of scope: Operator, Listen, ClickUp, overlay park PR 94, pack, Goldberg Aria, merge. READY TO MERGE stays no until Tony Mac-shows.
 
@@ -171,7 +235,11 @@ User-facing onboarding copy never uses an em dash (U+2014). Use a comma, period,
 - Why: Saying it out loud is how we stay transparent and aligned with GDPR.
 - Checkbox: I'll tell everyone on the call before I record.
 
-Ready is the only finish of the tour; Skip setup (after the permissions step, with consent) runs the same teardown and save. Role interview (G56): four one-line questions with chip answers and static "2 of 4" dots, then "Here's your team" with three editable cards created only through the G48 confirm path; every step is saved so a quit resumes at the same question. Setup work goes to the setup meter bucket, never a usage meter, and Ready says so. Motion is the existing `.scene-enter` plus a 180 ms sheet fade and 6 px rise, transform and opacity only, off under reduced motion. Incomplete ASR is Retry, not a dead screen.
+Ready is the only finish of the tour. Role interview (G56): four one-line questions with chip answers and static
+"2 of 4" dots, then "Here's your team" with three editable cards created only through the G48 confirm path; every step
+is saved so a quit resumes at the same question. Setup work goes to the setup meter bucket, never a usage meter, and
+Ready says so. Motion is the existing `.scene-enter` plus a 180 ms sheet fade and 6 px rise, transform and opacity
+only, off under reduced motion. Incomplete ASR is Retry, not a dead screen.
 
 Act 3 shows on-device model **download/install progress** (weights already fetch via `ensureLocalModel` on app open). Never copy "not installed" as a dead state. If RAM-gated, say so honestly.
 
