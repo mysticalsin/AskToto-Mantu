@@ -1036,13 +1036,8 @@ describe('DEFAULT_SHORTCUTS scroll defaults', () => {
   })
 })
 
-describe('local AI IPC channel constants', () => {
-  it('defines the five exact on-device local-AI channel names without collisions', () => {
-    expect(IPC.localAiStatus).toBe('local-ai:status')
-    expect(IPC.localTranscriptBegin).toBe('local-ai:transcript:begin')
-    expect(IPC.localTranscriptAppend).toBe('local-ai:transcript:append')
-    expect(IPC.localTranscriptResync).toBe('local-ai:transcript:resync')
-    expect(IPC.localTranscriptEnd).toBe('local-ai:transcript:end')
+describe('IPC channel names', () => {
+  it('does not reuse a channel name', () => {
     const values = Object.values(IPC)
     expect(new Set(values).size).toBe(values.length)
   })

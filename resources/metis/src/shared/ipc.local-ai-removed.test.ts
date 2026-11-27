@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { BaseSettingsSchema, DEFAULT_SETTINGS, SettingsSchema } from './ipc'
+import { BaseSettingsSchema, DEFAULT_SETTINGS, IPC, SettingsSchema } from './ipc'
+
+/** Keys and channel names removed with Local AI. Main and preload must not grow handlers for them. */
+const REMOVED_LOCAL_AI_CHANNELS = [
+  ['localAiStatus', 'local-ai:status'],
+  ['localTranscriptBegin', 'local-ai:transcript:begin'],
+  ['localTranscriptAppend', 'local-ai:transcript:append'],
+  ['localTranscriptResync', 'local-ai:transcript:resync'],
+  ['localTranscriptEnd', 'local-ai:transcript:end']
+] as const
 
 /** Local AI no longer exists for users: the settings layer is where it is made impossible. */
 describe('Local AI is removed from the settings schema', () => {
@@ -43,6 +52,15 @@ describe('Local AI is removed from the settings schema', () => {
   it.each(['local', 'auto'] as const)('migrates routingMode %s to api', (mode) => {
     expect(SettingsSchema.parse({ ...DEFAULT_SETTINGS, routingMode: mode }).routingMode).toBe('api')
     expect(BaseSettingsSchema.shape.routingMode.parse(mode)).toBe('api')
+  })
+
+  it('does not declare the five removed local-ai channel keys or their names', () => {
+    const channels = IPC as Record<string, string>
+    const values = Object.values(IPC)
+    for (const [key, name] of REMOVED_LOCAL_AI_CHANNELS) {
+      expect(channels[key], key).toBeUndefined()
+      expect(values, name).not.toContain(name)
+    }
   })
 
   it('a field-level write that tries to enable local is coerced off', () => {
