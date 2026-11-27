@@ -7,7 +7,7 @@ import tailwindcss from '@tailwindcss/vite'
 
 /**
  * "Your setup" must fit without scrolling: at 1280x720 and up Continue is fully inside the viewport, the rows
- * are one compact line each, and there is exactly one AI row ("Connect your AI"), never separate Claude Code and
+ * are one compact line each, and there is exactly one AI row ("Connect CLI"), never separate Claude Code and
  * Codex cards. The real frame, row class, AI card and stylesheet are mounted with the six production rows' content.
  */
 describe('onboarding setup scene layout', () => {
@@ -111,7 +111,7 @@ describe('onboarding setup scene layout', () => {
         // Only one AI row, one button for it, and no separate Claude Code / Codex connect cards.
         expect(await page.locator('[data-row="ai"]').count()).toBe(1)
         expect(await page.locator('[data-ai-connect]').count()).toBe(1)
-        expect(await page.getByRole('button', { name: 'Connect your AI', exact: true }).count()).toBe(1)
+        expect(await page.getByRole('button', { name: 'Connect CLI', exact: true }).count()).toBe(1)
         expect(await page.getByText(/Connect (Claude Code|Codex)/).count()).toBe(0)
       } finally {
         await page.close()

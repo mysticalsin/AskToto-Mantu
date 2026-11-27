@@ -131,7 +131,14 @@ describe('Gemini CLI adapter', () => {
       const name = providerEnvironmentVariable(id)
       if (name) expect(env[name], name).toBeUndefined()
     }
-    expect(env.PATH).toBe(process.env.PATH) // everything else is untouched
+    const home = process.env.HOME ?? ''
+    const safeHome = home.startsWith('/') && !/[:\0\r\n]/.test(home)
+    if (process.platform === 'win32' || !safeHome) {
+      expect(env.PATH).toBe(process.env.PATH)
+    } else {
+      expect(env.PATH?.split(':')[0]).toBe(`${home}/.local/bin`)
+      expect(env.PATH).toContain(process.env.PATH ?? '')
+    }
     vi.unstubAllEnvs()
   })
 })

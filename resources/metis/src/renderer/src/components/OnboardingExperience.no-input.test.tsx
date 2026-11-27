@@ -9,7 +9,7 @@ vi.mock('../lib/onboarding-demo-prefetch', () => ({
   prefetchOnboardingDemoChunks: () => undefined
 }))
 
-const AI_DETECT_TIMEOUT_COPY = 'Could not check local AI tools. Press Connect your AI to try again.'
+const AI_DETECT_TIMEOUT_COPY = 'Could not check local AI tools. Press Connect CLI to try again.'
 
 class MiniEvent {
   type: string

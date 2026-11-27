@@ -67,16 +67,23 @@ describe('pickBestAiCli', () => {
 })
 
 describe('aiCliStatusText', () => {
-  it('installed detect-only tools use the approved sentence in every sign-in state', () => {
+  it('Cursor and Dust show Connected or Not signed in; an unknown sign-in stays unused', () => {
     const sentence = 'Found. Not used for answers yet.'
-    for (const key of ['cursor-cli', 'grok-cli', 'dust-cli'] as const) {
-      for (const signedIn of [true, false, null] as const) {
-        expect(aiCliStatusText(found(key, { signedIn }), false)).toBe(sentence)
-        expect(aiCliStatusText(found(key, { signedIn }), true)).toBe(sentence)
-      }
-      expect(aiCliStatusText(found(key, { installed: false, signedIn: false }), false)).toBe('Not installed')
+    for (const key of ['cursor-cli', 'dust-cli'] as const) {
+      expect(aiCliStatusText(found(key, { signedIn: true }), false)).toBe('Connected')
+      expect(aiCliStatusText(found(key, { signedIn: true }), true)).toBe('Connected')
+      expect(aiCliStatusText(found(key, { signedIn: false }), false)).toBe('Not signed in')
+      expect(aiCliStatusText(found(key, { signedIn: false }), true)).toBe('Not signed in')
+      expect(aiCliStatusText(found(key, { signedIn: null }), false)).toBe(sentence)
+      expect(aiCliStatusText(found(key, { signedIn: null }), true)).toBe(sentence)
+      expect(aiCliStatusText(found(key, { installed: false, signedIn: true }), false)).toBe('Not installed')
       expect(aiCliStatusText(found(key, { installed: false, signedIn: false }), true)).toBe('Not installed')
     }
+    for (const signedIn of [true, false, null] as const) {
+      expect(aiCliStatusText(found('grok-cli', { signedIn }), false)).toBe(sentence)
+      expect(aiCliStatusText(found('grok-cli', { signedIn }), true)).toBe(sentence)
+    }
+    expect(aiCliStatusText(found('grok-cli', { installed: false, signedIn: false }), false)).toBe('Not installed')
     expect(aiCliStatusText(found('claude-cli'), false)).toBe('Signed in')
     expect(aiCliStatusText(found('codex-cli'), true)).toBe('Ready')
     expect(aiCliStatusText(found('gemini-cli', { signedIn: false }), false)).toBe('Not signed in')
@@ -103,8 +110,10 @@ describe('classifyStatusLogin', () => {
     expect(classifyStatusLogin('', 'Not logged in')).toBe(false)
     expect(classifyStatusLogin('about this tool', '')).toBeNull()
   })
-  it('a signed-in detect-only tool says so without offering to use it', () => {
-    expect(aiCliStatusText(found('cursor-cli', { signedIn: true }), false)).toBe(
+  it('a signed-in Cursor says Connected and a signed-out Dust says Not signed in', () => {
+    expect(aiCliStatusText(found('cursor-cli', { signedIn: true }), false)).toBe('Connected')
+    expect(aiCliStatusText(found('dust-cli', { signedIn: false }), false)).toBe('Not signed in')
+    expect(aiCliStatusText(found('cursor-cli', { signedIn: null }), false)).toBe(
       'Found. Not used for answers yet.'
     )
   })

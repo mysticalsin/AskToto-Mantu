@@ -39,7 +39,7 @@ describe('HAM-MET-001 OB-FOOT shared footer', () => {
   })
 })
 
-describe('HAM-MET-003 OB-CODE one Connect your AI row', () => {
+describe('HAM-MET-003 OB-CODE one Connect CLI row', () => {
   const card = read('components/AiConnectCard')
   it('OB-CODE-1 the setup scene hosts the one AI card and no separate Code section', () => {
     expect(experience).toContain('<AiConnectCard')
@@ -48,7 +48,7 @@ describe('HAM-MET-003 OB-CODE one Connect your AI row', () => {
   })
 
   it('OB-CODE-2 one button, no separate Claude Code / Codex connect buttons', () => {
-    expect(card).toContain('Connect your AI')
+    expect(card).toContain('Connect CLI')
     expect(card).not.toMatch(/Connect (Claude Code|Codex)/)
     expect(experience).not.toMatch(/Connect (Claude Code|Codex)/)
   })

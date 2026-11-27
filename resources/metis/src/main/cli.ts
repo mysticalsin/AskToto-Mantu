@@ -42,7 +42,7 @@ import type { CliActionResult, CliInstallResult, CliSessionVerdict } from '@shar
 import { managedCliEntry, managedCliCommand, installManagedCli, requireManagedNodePath } from './cli-installer'
 import type { CliConfig } from './cli-config'
 import { EXTRA_CLI_CONFIGS, scrubExtraCliEnv } from './cli-extra-adapters'
-import { childEnv, providerLoginEnv } from './child-env'
+import { childEnv, providerLoginEnv, withCliSearchPath } from './child-env'
 import { resolveComSpec, resolveLoginShell, system32Path } from './windows-system-root'
 import { classifyExhaustion } from './llm/exhaustion'
 import { noteCliProbe } from './llm/cli-limit-park'
@@ -265,7 +265,7 @@ export async function resolveBin(bin: string): Promise<string | null> {
   const shell = await resolveLoginShell()
   try {
     const { stdout } = await execFileAsync(shell, ['-lc', RESOLVE_BIN_SCRIPT], {
-      env: childEnv({ [RESOLVE_BIN_VAR]: bin })
+      env: withCliSearchPath(childEnv({ [RESOLVE_BIN_VAR]: bin })), timeout: 8_000
     })
     const resolved = stdout.trim() || null
     // Only cache positive hits; null (not-found) must not be cached so that a subsequent
@@ -317,7 +317,7 @@ export function cliEnv(provider: ProviderId): NodeJS.ProcessEnv {
     delete env.OPENAI_BASE_URL
     delete env.OPENAI_API_KEY
   } else scrubExtraCliEnv(env, provider)
-  return env
+  return withCliSearchPath(env)
 }
 
 // ─── Windows .cmd shim spawn ─────────────────────────────────────────────────────
