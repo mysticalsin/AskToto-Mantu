@@ -173,6 +173,7 @@ export function Settings({
   // as soon as exactly one matches.
   const [query, setQuery] = useState('')
   const [signedIn, setSignedIn] = useState<boolean | null>(null)
+  const [microsoftConfigured, setMicrosoftConfigured] = useState<boolean | null>(null)
   const [signInNote, setSignInNote] = useState<string | null>(null)
   useEffect(() => {
     const read = window.toto.authStatus
@@ -180,7 +181,9 @@ export function Settings({
     let cancelled = false
     void read()
       .then((status) => {
-        if (!cancelled) setSignedIn(status?.signedIn === true)
+        if (cancelled) return
+        setSignedIn(status?.signedIn === true)
+        setMicrosoftConfigured(status?.configured === true)
       })
       .catch(() => {
         if (!cancelled) setSignedIn(false)
@@ -688,11 +691,16 @@ export function Settings({
                   <button
                     type="button"
                     onClick={() => {
+                      if (signedIn === false && microsoftConfigured === false) {
+                        setTab('meetings')
+                        return
+                      }
                       if (signedIn === false) {
                         void (async () => {
                           const result = await window.toto.signIn()
                           if (result?.ok === true && result.configured !== false) {
                             setSignedIn(true)
+                            setMicrosoftConfigured(true)
                             setSignInNote(null)
                             return
                           }
@@ -716,8 +724,17 @@ export function Settings({
                     ) : (
                       <LogOut size={13} className="shrink-0 text-[color:var(--cl-muted-foreground)]" />
                     )}
-                    {signedIn === false ? 'Sign in with Microsoft' : 'Sign out of Métis'}
+                    {signedIn === false
+                      ? microsoftConfigured === false
+                        ? 'Open Meetings'
+                        : 'Sign in with Microsoft'
+                      : 'Sign out of Métis'}
                   </button>
+                  {signedIn === false && microsoftConfigured === false ? (
+                    <p className="w-full text-[11px] text-[color:var(--cl-muted-foreground)]">
+                      Add your organization’s IDs in Settings → Meetings first.
+                    </p>
+                  ) : null}
                   {signInNote && (
                     <p className="w-full text-[11px] text-[color:var(--cl-muted-foreground)]">{signInNote}</p>
                   )}
