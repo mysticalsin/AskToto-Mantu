@@ -217,8 +217,8 @@ export function PermissionsSection(): JSX.Element {
           </button>
         </div>
         <div className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-          The first check only looks at permission. Check again to ask the AI to read one frame. The result stays
-          here and is not sent to anyone else.
+          The first check only looks at permission. Check again to ask your AI to read one frame. That frame goes
+          to the AI you connected. The written result stays on this computer.
         </div>
         <div role="status" data-check-state={checkState}>
           {checkBusy ? (
