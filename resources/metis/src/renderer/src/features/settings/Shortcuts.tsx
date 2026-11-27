@@ -122,7 +122,7 @@ function KeyChips({ accelerator, id }: { accelerator: string; id?: string }): JS
   if (!accelerator) {
     return (
       <span id={id} className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-        Click to record
+        Click to set a shortcut
       </span>
     )
   }
