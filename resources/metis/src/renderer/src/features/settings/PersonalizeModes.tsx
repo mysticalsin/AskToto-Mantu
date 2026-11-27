@@ -63,7 +63,6 @@ function ModePromptEditor({
   }
   return (
     <div className="flex flex-col gap-1.5">
-      <label className="text-[12px] font-medium text-[color:var(--cl-muted-foreground)]">Prompt</label>
       <LazyTextarea
         value={value}
         disabled={locked}
@@ -608,9 +607,15 @@ export function PersonalizeModes({
           </div>
         </div>
 
-        {/* Prompt editor + context docs */}
-        <ModePromptEditor settings={settings} patch={patch} mode={safeSelected} />
-        <ContextDocs settings={settings} patch={patch} mode={safeSelected} />
+        <details className="rounded-[10px] border border-[var(--cl-border)] px-3 py-2">
+          <summary className="cursor-pointer text-[12px] font-medium text-[color:var(--cl-foreground)]">
+            Prompt
+          </summary>
+          <div className="mt-2 flex flex-col gap-3">
+            <ModePromptEditor settings={settings} patch={patch} mode={safeSelected} />
+            <ContextDocs settings={settings} patch={patch} mode={safeSelected} />
+          </div>
+        </details>
 
         {/* Sticky footer: Set active */}
         {active !== safeSelected && (
