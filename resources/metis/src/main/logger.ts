@@ -571,9 +571,13 @@ export function setAuditActor(fn: () => string | undefined): void {
   actorResolver = fn
 }
 
+/** Chain and identity fields. A caller detail must not replace them. */
+const ENVELOPE_OWNED = new Set(['ts', 'seq', 'prev', 'event', 'actor'])
+
 /**
  * Append a structured audit record. NEVER pass secrets or message/transcript CONTENT — metadata only
  * (provider id, mode, outcome, byte counts, domain, event type). Best-effort; never throws.
+ * The envelope owns ts, seq, prev, event and actor; a detail cannot replace those fields.
  */
 export function auditLog<E extends AuditEvent>(event: E, detail?: AuditDetail<E>): void {
   try {
@@ -590,13 +594,16 @@ export function auditLog<E extends AuditEvent>(event: E, detail?: AuditDetail<E>
     }
     if (!chainLoaded) loadChainTip()
     chainSeq += 1
+    const payload = Object.fromEntries(
+      Object.entries(fields).filter(([key]) => !ENVELOPE_OWNED.has(key))
+    )
     const line = JSON.stringify({
       ts: new Date().toISOString(),
       seq: chainSeq,
       prev: chainPrev,
       event,
       ...(actor ? { actor } : {}),
-      ...fields
+      ...payload
     })
     // Advance the tip BEFORE handing the line to the transport: audit.info is synchronous here
     // (file transport sync:true), but the chain must stay correct even if a future transport buffers.
