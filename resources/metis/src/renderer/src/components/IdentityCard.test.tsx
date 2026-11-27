@@ -66,6 +66,12 @@ describe('IdentityCard', () => {
     expect(html).toContain('pending')
   })
 
+  it('points at the licence below when managed AI is not connected yet', () => {
+    const html = renderToStaticMarkup(<IdentityCard snapshot={SNAP} managedAi={false} reducedMotion />)
+    expect(html).toContain('Managed AI turns on after you activate the licence below.')
+    expect(html).not.toContain('A licence key cannot connect it from here')
+  })
+
   it('MQA-304 — shows a verified managed licence instead of the legacy Personal state', () => {
     for (const [tier, label] of [['metis', 'Métis'], ['metis-light', 'Métis Light']] as const) {
       const html = renderToStaticMarkup(<IdentityCard snapshot={SNAP} managedTier={tier} reducedMotion />)

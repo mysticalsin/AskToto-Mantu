@@ -6,6 +6,14 @@ import { describeOperatorPlan, type OperatorPlan } from '@shared/operator-plan'
 import { ctl } from '../../ui/ctl'
 import { activePillStyle, OPERATOR_ENTITLEMENT_LABELS, primaryBtnStyle } from './ProductConnections'
 
+/** What the licence card says. A missing seat is the moment to paste a key, which is how managed AI connects. */
+export function licenceLead(configured: boolean | undefined): string {
+  if (configured === false) {
+    return 'Paste the licence your administrator provided. Métis checks this device before managed AI turns on.'
+  }
+  return 'Activate the licence your administrator provided. Métis verifies this device and connects managed AI automatically; no personal API key is needed.'
+}
+
 /**
  * Operator seat license (METIS-OP-1) activation, PLAN.md P2.2b #1. Paste-once: the field clears after a
  * successful activate — the desktop keeps the token, but there's nothing more to type or re-paste.
@@ -88,9 +96,7 @@ export function OperatorLicenseCard({
       <div className="mt-2 flex flex-col gap-2 rounded-[10px] border border-[var(--cl-border)] bg-white/[0.02] p-3">
         <span className="text-[13px] font-medium text-[color:var(--cl-foreground)]">Métis licence</span>
         <p className="text-[12px] text-[color:var(--cl-muted-foreground)]">
-          {status && !status.configured
-            ? 'Managed AI is not connected on this computer. A licence key cannot connect it from here.'
-            : 'Activate the licence your administrator provided. Métis verifies this device and connects managed AI automatically; no personal API key is needed.'}
+          {licenceLead(status ? status.configured : undefined)}
         </p>
         <div className="flex gap-2">
           <input

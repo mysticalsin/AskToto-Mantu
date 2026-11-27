@@ -248,7 +248,7 @@ export function IdentityCard({
             {managedTier
               ? 'Managed licence verified. Features and AI readiness are shown below.'
               : managedAi === false
-                ? 'Managed AI is not connected on this computer.'
+                ? 'Managed AI turns on after you activate the licence below.'
                 : 'Activate your Métis licence below to connect this device to managed AI.'}
           </p>
           {snapshot.license.managedFilePresent && (
