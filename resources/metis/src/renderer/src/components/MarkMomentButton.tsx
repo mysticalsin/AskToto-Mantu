@@ -35,7 +35,9 @@ export function MarkMomentButton({ startedAt }: { startedAt: number | null | und
     timer.current = setTimeout(close, NOTE_WINDOW_MS)
   }
   const save = (): void => {
-    if (pending !== null && typeof startedAt === 'number' && draft.trim()) liveMeetingMarks.setNote(startedAt, pending, draft)
+    if (pending !== null && typeof startedAt === 'number' && draft.trim()) {
+      liveMeetingMarks.setNote(startedAt, pending, draft)
+    }
     close()
   }
   return (
@@ -45,7 +47,11 @@ export function MarkMomentButton({ startedAt }: { startedAt: number | null | und
         title="Mark this moment"
         aria-label="Mark this moment"
         onClick={mark}
-        className="no-drag focus-ring grid place-items-center rounded-[10px] p-1 text-[color:var(--color-ink-3)] transition-colors duration-[var(--duration-hover)] hover:text-[color:var(--color-ink)]"
+        className={[
+          'no-drag focus-ring grid place-items-center rounded-[10px] p-1',
+          'text-[color:var(--color-ink-3)] transition-colors duration-[var(--duration-hover)]',
+          'hover:text-[color:var(--color-ink)]'
+        ].join(' ')}
       >
         <Bookmark size={16} strokeWidth={1.85} fill={count > 0 ? 'currentColor' : 'none'} />
       </button>
@@ -62,7 +68,11 @@ export function MarkMomentButton({ startedAt }: { startedAt: number | null | und
             else if (e.key === 'Escape') close()
           }}
           onBlur={save}
-          className="no-drag focus-ring absolute left-0 top-full z-20 mt-1 w-[220px] rounded-lg border border-[var(--color-hair-soft)] bg-[var(--color-surface,#16161a)] px-2 py-1 text-[12px] text-[color:var(--color-ink)]"
+          className={[
+            'no-drag focus-ring absolute left-0 top-full z-20 mt-1 w-[220px] rounded-lg',
+            'border border-[var(--color-hair-soft)] bg-[var(--color-mark-note)] px-2 py-1',
+            'text-[12px] text-[color:var(--color-ink)]'
+          ].join(' ')}
         />
       ) : null}
     </span>

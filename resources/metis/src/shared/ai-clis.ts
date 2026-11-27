@@ -88,13 +88,16 @@ export function pickBestAiCli(
   return AI_CLI_TOOLS.map((t) => found.find((f) => f.key === t.key)).find((f) => f && isUsableAiCli(f, allowed)) ?? null
 }
 
-/** The one short status word for a found tool. */
+/** Approved wording for a tool that is installed but cannot answer (D-REPAIR-05). */
+export const AI_CLI_DETECT_ONLY_STATUS = 'Found. Not used for answers yet.'
+
+/** The short status for a found tool. Detect-only tools use the approved sentence. */
 export function aiCliStatusText(f: AiCliFound, selected: boolean): string {
   if (!f.installed) return 'Not installed'
+  if (!f.askProvider) return AI_CLI_DETECT_ONLY_STATUS
   if (selected) return 'Ready'
   if (f.signedIn === false) return 'Not signed in'
-  if (f.signedIn === null) return f.askProvider ? 'Sign-in not confirmed' : 'Found'
-  if (!f.askProvider) return f.signedIn === true ? 'Signed in, not used for answers' : 'Found'
+  if (f.signedIn === null) return 'Sign-in not confirmed'
   return 'Signed in'
 }
 

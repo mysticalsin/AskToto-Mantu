@@ -829,7 +829,7 @@ export function BrainView({
                         className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold"
                         style={{
                           color: yours ? 'var(--color-accent-2)' : MIXED_COLOR,
-                          background: 'rgba(255,255,255,0.05)'
+                          background: 'var(--color-chip-wash)'
                         }}
                       >
                         {yours ? 'You' : c.by === 'them' ? 'Them' : c.by}
@@ -964,7 +964,7 @@ export function BrainView({
                     {m.firstContact && (
                       <span
                         className="shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-semibold"
-                        style={{ color: 'var(--color-accent-2)', background: 'rgba(255,255,255,0.05)' }}
+                        style={{ color: 'var(--color-accent-2)', background: 'var(--color-chip-wash)' }}
                       >
                         First contact
                       </span>
@@ -981,14 +981,14 @@ export function BrainView({
               {(mars.openFollowups.length > 0 || mars.atRisk.length > 0) && (
                 <div className="mt-1.5 flex flex-wrap gap-1 text-[10px] text-[color:var(--color-ink-3)]">
                   {mars.openFollowups.length > 0 && (
-                    <span className="rounded px-1.5 py-0.5" style={{ background: 'rgba(255,255,255,0.04)' }}>
+                    <span className="rounded px-1.5 py-0.5" style={{ background: 'var(--color-chip-wash-quiet)' }}>
                       {mars.openFollowups.length} open follow-up{mars.openFollowups.length === 1 ? '' : 's'}
                     </span>
                   )}
                   {mars.atRisk.length > 0 && (
                     <span
                       className="rounded px-1.5 py-0.5"
-                      style={{ background: 'rgba(255,255,255,0.04)', color: MIXED_COLOR }}
+                      style={{ background: 'var(--color-chip-wash-quiet)', color: MIXED_COLOR }}
                     >
                       {mars.atRisk.length} at risk
                     </span>
@@ -1023,7 +1023,7 @@ export function BrainView({
                       {s.wentDark ? (
                         <span
                           className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold"
-                          style={{ color: 'var(--color-danger)', background: 'rgba(255,255,255,0.05)' }}
+                          style={{ color: 'var(--color-danger)', background: 'var(--color-chip-wash)' }}
                         >
                           Silent {s.daysQuiet}d
                         </span>
@@ -1042,7 +1042,7 @@ export function BrainView({
                           <span
                             key={t.topic}
                             className="rounded px-1.5 py-0.5"
-                            style={{ background: 'rgba(255,255,255,0.04)' }}
+                            style={{ background: 'var(--color-chip-wash-quiet)' }}
                           >
                             dropped: {t.topic}
                           </span>
@@ -1051,7 +1051,7 @@ export function BrainView({
                           <span
                             key={p}
                             className="rounded px-1.5 py-0.5"
-                            style={{ background: 'rgba(255,255,255,0.04)' }}
+                            style={{ background: 'var(--color-chip-wash-quiet)' }}
                           >
                             {p} went quiet
                           </span>
@@ -1121,7 +1121,7 @@ export function BrainView({
                           title={`${kept} kept, ${broken} broken (settled promises only)`}
                           style={{
                             color: broken > kept ? 'var(--color-danger)' : 'var(--color-success)',
-                            background: 'rgba(255,255,255,0.05)'
+                            background: 'var(--color-chip-wash)'
                           }}
                         >
                           kept {kept}/{kept + broken}

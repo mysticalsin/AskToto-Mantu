@@ -27,7 +27,7 @@ export function IconButton({
       className={[
         'no-drag focus-ring-strong grid h-[30px] w-[30px] place-items-center rounded-full transition-[transform,background-color,color] duration-[var(--duration-hover)] ease-[var(--ease-spring)] active:scale-[0.9]',
         solid
-          ? 'bg-[var(--color-accent)] text-white shadow-[0_4px_14px_-4px_rgba(127,0,218,0.45)] hover:brightness-110'
+          ? 'bg-[var(--color-accent)] text-white shadow-[var(--shadow-accent-button)] hover:brightness-110'
           : active
             ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent-text)]'
             : danger
