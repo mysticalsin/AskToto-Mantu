@@ -14,6 +14,7 @@ import {
   Timer
 } from 'lucide-react'
 import type { GraphStatus, MeetingSummary, PublicSettings } from '@shared/ipc'
+import type { BrainStructureView } from '@shared/brain-structure'
 import { timeSavedFromTotals } from '@shared/time-saved'
 import { wikiPublishDisclosure } from '@shared/wiki-publish-disclosure'
 import { MantuMark } from '../../components/MantuMark'
@@ -169,6 +170,29 @@ export function IntelligenceTab({
   onOpenMeeting?: (file: string) => void
 }): JSX.Element {
   const [meetings, setMeetings] = useState<MeetingSummary[] | null>(lastMeetings)
+  const [brainLine, setBrainLine] = useState('Organized')
+  const [brainItems, setBrainItems] = useState<string[]>([])
+  const [restoreArmed, setRestoreArmed] = useState(false)
+  useEffect(() => {
+    const read = window.toto.brainStructure
+    if (typeof read !== 'function') return
+    let alive = true
+    const tick = (): void => {
+      void Promise.resolve(read({ op: 'status' }))
+        .then((view: BrainStructureView) => {
+          if (!alive || !view) return
+          setBrainLine(view.line || 'Organized')
+          setBrainItems(view.items ?? [])
+        })
+        .catch(() => undefined)
+    }
+    tick()
+    const id = window.setInterval(tick, 2000)
+    return () => {
+      alive = false
+      window.clearInterval(id)
+    }
+  }, [])
   useEffect(() => {
     let alive = true
     void window.toto.recallList().then((list) => {
@@ -190,6 +214,73 @@ export function IntelligenceTab({
 
   return (
     <div className="flex flex-col gap-6">
+      <Section title="Brain">
+        <div className="cl-card flex flex-col gap-2 px-3 py-3">
+          <div aria-live="polite" className="text-[13px] text-[color:var(--cl-foreground)]">
+            {brainLine}
+          </div>
+          {brainItems.length > 0 ? (
+            <ul className="m-0 flex list-disc flex-col gap-1 pl-4 text-[12px] text-[color:var(--cl-muted-foreground)]">
+              {brainItems.map((item) => (
+                <li key={item}>{item}</li>
+              ))}
+            </ul>
+          ) : null}
+          <button
+            type="button"
+            className={
+              'no-drag cl-focus w-fit rounded-[10px] bg-[var(--cl-primary)] ' +
+              'px-3 py-2 text-[12px] font-medium text-white'
+            }
+            onClick={() => {
+              const act = window.toto.brainStructure
+              if (typeof act === 'function') void act({ op: 'reorganize' })
+            }}
+          >
+            Reorganize
+          </button>
+          {restoreArmed ? (
+            <div className="flex flex-col gap-2">
+              <p className="m-0 text-[12px] text-[color:var(--cl-foreground)]">Restore the previous layout?</p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  className={
+                    'no-drag cl-focus w-fit rounded-[10px] bg-[var(--cl-primary)] ' +
+                    'px-3 py-2 text-[12px] font-medium text-white'
+                  }
+                  onClick={() => {
+                    setRestoreArmed(false)
+                    const act = window.toto.brainStructure
+                    if (typeof act === 'function') void act({ op: 'restore' })
+                  }}
+                >
+                  Restore previous layout
+                </button>
+                <button
+                  type="button"
+                  className="no-drag cl-focus w-fit rounded-[10px] px-3 py-2 text-[12px]"
+                  onClick={() => setRestoreArmed(false)}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="no-drag cl-focus w-fit px-3 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]"
+              onClick={() => setRestoreArmed(true)}
+            >
+              Restore previous layout
+            </button>
+          )}
+          <p className="m-0 text-[11px] text-[color:var(--cl-muted-foreground)]">
+            Copies the folder before moving files.
+          </p>
+        </div>
+      </Section>
+
       <Section title="Mantu Intelligence">
         <div className="cl-card flex items-center gap-3 px-3 py-3">
           <MantuMark size={34} />

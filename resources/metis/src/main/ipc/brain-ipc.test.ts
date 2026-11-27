@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { IPC, type Settings } from '@shared/ipc'
+import { BRAIN_STRUCTURE_IPC } from '@shared/brain-structure'
 
 const settings = { asrCorrections: [] } as unknown as Settings
 
@@ -128,7 +129,8 @@ const MAIN_WINDOW_CHANNELS = [
   IPC.brainCommitmentReject,
   IPC.brainMeetingExtraction,
   IPC.brainAttention,
-  IPC.brainCommitmentSettle
+  IPC.brainCommitmentSettle,
+  BRAIN_STRUCTURE_IPC
 ]
 
 function setup(
