@@ -37,9 +37,21 @@ describe('onboarding interview reducer (G56, R005)', () => {
     ])
     expect(s.step).toBe(4)
     expect(s.drafts).toHaveLength(3)
-    const back = run([{ type: 'back' }, { type: 'back' }], s)
-    expect(back.step).toBe(2)
+    const back = run([{ type: 'back' }], s)
+    expect(back.step).toBe(0)
     expect(back.answers).toEqual({ role: 'consulting', meetings: ['client'], outcome: 'actions', tone: 'brief' })
+  })
+
+  it('finish-questions skips the wizard and builds the team', () => {
+    const s = run([
+      {
+        type: 'finish-questions',
+        patch: { role: 'sales', meetings: ['client'], outcome: 'actions', tone: 'brief' }
+      }
+    ])
+    expect(s.step).toBe(4)
+    expect(s.drafts).toHaveLength(3)
+    expect(s.drafts[0]!.name).toBe('Discovery call')
   })
 
   it('an excluded draft is not counted for the proposal; an edit keeps the name', () => {

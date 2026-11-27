@@ -668,8 +668,9 @@ button.onboard-cta {
   background-color: transparent;
 }
 [data-setup-scene] .glass-strong {
-  background-image: none;
-  background-color: rgba(255, 255, 255, 0.06);
+  background: none;
+  box-shadow: none;
+  border-color: transparent;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
