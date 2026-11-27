@@ -414,7 +414,7 @@ export function Settings({
                   <div className="glass-strong mt-1 flex items-center gap-2 rounded-[12px] px-3 py-2.5">
                     <MetisMark size={16} />
                     <span className="text-[12px] text-[color:var(--color-ink)]">
-                      This is how the overlay bar will look.
+                      This is how the bar looks when it is open.
                     </span>
                   </div>
                   <div className="mt-3 px-1">
