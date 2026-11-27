@@ -310,6 +310,8 @@ async function importAsrAssetsReadyForProfile(
 export async function importAsrAssetsReady(): Promise<boolean> {
   const profile = await speechPackBuildProfile()
   if (profile.profile === 'lean' && !(await legacyRuntimeClosureAvailable())) return false
+  // Development listens with one engine. A login page saved as a model file is not that engine.
+  if (!app.isPackaged && profile.profile === 'development') return selectedLiveEngineReady(selectedAsrEngine(), profile.profile)
   return asrMetadataStatusReady(asrMetadataOptions(profile))
 }
 
@@ -361,7 +363,7 @@ export async function asrAssetsStatusSnapshot(): Promise<AsrAssetsProgress & { r
     }
   }
   const runtimeReady = await legacyRuntimeClosureAvailable()
-  const ready = runtimeReady && (await asrMetadataStatusReady(asrMetadataOptions(profile)))
+  const ready = runtimeReady && (await importAsrAssetsReady())
   if (profile.profile === 'lean' && !ready) {
     return {
       ready: false,
@@ -582,7 +584,22 @@ export function ensureWhisperFloorAssets(onProgress?: AsrProgressReporter): Prom
   return observeWhisperEnsure(whisperInFlight, onProgress)
 }
 
-/** One shared ensure for import + live Parakeet. Concurrent callers share the transfer. */
+/** The model this computer will listen with. Apple needs no download. */
+async function selectedLiveEngineReady(
+  engine: 'whisper' | 'parakeet' | 'apple',
+  profile: 'full' | 'lean' | 'development' | null
+): Promise<boolean> {
+  if (engine === 'apple') return true
+  if (profile === 'lean' || profile === null) return asrModelMetadataReadyForEngine(engine, profile)
+  if (engine === 'whisper') {
+    if (await whisperFloorReady(join(bundledResourceRoot(), 'models'))) return true
+    return whisperFloorReady(userDataAsrRoot())
+  }
+  if (await parakeetFilesReady(parakeetBundledDir())) return true
+  return parakeetFilesReady(parakeetUserDir())
+}
+
+/** One shared ensure for the engine this computer will use. Concurrent callers share the transfer. */
 export function ensureImportAsrAssets(onProgress?: (pct: number) => void): Promise<void> {
   if (inFlight) return inFlight
   inFlight = runEnsure(onProgress).finally(() => {
@@ -605,7 +622,11 @@ async function runEnsure(onProgress?: (pct: number) => void): Promise<void> {
   if (!(await legacyRuntimeClosureAvailable())) {
     throw new Error('An ASR runtime is not configured for this package.')
   }
-  const initiallyReady = await importAsrAssetsReadyForProfile(profile)
+  const selected = selectedAsrEngine()
+  const initiallyReady =
+    profile.profile === 'lean' || app.isPackaged
+      ? await importAsrAssetsReadyForProfile(profile)
+      : await selectedLiveEngineReady(selected, profile.profile)
   if (app.isPackaged && !initiallyReady) throw new Error(ASR_PACKAGED_ASSETS_MISSING)
   if (initiallyReady) {
     publish({ status: 'ready', progress: 1, label: 'Transcription files ready' }, onProgress)
@@ -613,21 +634,26 @@ async function runEnsure(onProgress?: (pct: number) => void): Promise<void> {
   }
   try {
     publish({ status: 'downloading', progress: 0, label: 'Getting transcription files…' }, onProgress)
-    await ensureParakeetAssets((pct, label) => {
-      publish(
-        { status: 'downloading', progress: (pct / 100) * 0.75, label: label || 'Getting transcription files…' },
-        onProgress
-      )
-    })
-    await ensureWhisperFloorAssets((pct, label) => {
-      publish(
-        { status: 'downloading', progress: 0.75 + (pct / 100) * 0.25, label: label || 'Getting transcription files…' },
-        onProgress
-      )
-    })
-    if (!(await importAsrAssetsReadyForProfile(await speechPackBuildProfile()))) throw new Error(ASR_ASSETS_MISSING)
+    if (selected === 'whisper') {
+      await ensureWhisperFloorAssets((pct, label) => {
+        publish(
+          { status: 'downloading', progress: pct / 100, label: label || 'Getting transcription files…' },
+          onProgress
+        )
+      })
+    } else if (selected === 'parakeet') {
+      await ensureParakeetAssets((pct, label) => {
+        publish(
+          { status: 'downloading', progress: pct / 100, label: label || 'Getting transcription files…' },
+          onProgress
+        )
+      })
+    }
+    if (!(await selectedLiveEngineReady(selected, (await speechPackBuildProfile()).profile))) {
+      throw new Error(ASR_ASSETS_MISSING)
+    }
     publish({ status: 'ready', progress: 1, label: 'Transcription files ready' }, onProgress)
-    mainLog.info('[asr-assets] Parakeet and Whisper floor ready')
+    mainLog.info('[asr-assets] on-device speech ready', { engine: selected })
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e)
     const message =

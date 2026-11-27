@@ -48,7 +48,7 @@ export function OnDeviceSpeechSettings({
       <div className="flex flex-col gap-1.5 px-1 py-1">
         <label className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
           Transcription engine
-          <FieldHint text="Parakeet is the default for live transcription. Choose Whisper only for a language it does not cover.">
+          <FieldHint text="Métis installs the engine that fits this computer. Parakeet when it can keep up, Whisper on a smaller machine. Change it only for a language this engine does not cover.">
             <Info
               size={12}
               className="shrink-0 text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]"

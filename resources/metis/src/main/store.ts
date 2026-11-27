@@ -4,7 +4,7 @@ import {
   readdirSync, mkdtempSync, unlinkSync, openSync, writeSync, fsyncSync, closeSync
 } from 'node:fs'
 import { join } from 'node:path'
-import { totalmem as physicalTotalMemory } from 'node:os'
+import { cpus as physicalCpus, totalmem as physicalTotalMemory } from 'node:os'
 import {
   DEFAULT_SETTINGS,
   DUST_BASE_AGENT_ID,
@@ -486,12 +486,18 @@ let _freshAsrEngine: FreshAsrEngine | null = null
 function freshAsrEngineForThisDevice(): FreshAsrEngine {
   if (_freshAsrEngine) return _freshAsrEngine
   let totalMemoryBytes: unknown
+  let cpuCount: unknown
   try {
     totalMemoryBytes = physicalTotalMemory()
   } catch {
     totalMemoryBytes = undefined
   }
-  _freshAsrEngine = preferredFreshAsrEngine(totalMemoryBytes)
+  try {
+    cpuCount = physicalCpus().length
+  } catch {
+    cpuCount = undefined
+  }
+  _freshAsrEngine = preferredFreshAsrEngine(totalMemoryBytes, cpuCount)
   return _freshAsrEngine
 }
 

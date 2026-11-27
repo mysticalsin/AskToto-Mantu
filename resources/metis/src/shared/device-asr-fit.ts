@@ -1,7 +1,7 @@
 /**
  * Which on-device speech model fits the machine Métis is running on.
  *
- * A fresh install still defaults to Parakeet (`preferredFreshAsrEngine`). This check is the measured
+ * A fresh install uses `preferredFreshAsrEngine` for the machine. This check is the measured
  * one: speed is the real-time factor of a decode, accuracy is word overlap with a known fixture, and
  * the quality of a live meeting is whether that decode finishes before the next window is due.
  * Deepgram Nova-3 is not an installed model. It is named only when every measured on-device engine

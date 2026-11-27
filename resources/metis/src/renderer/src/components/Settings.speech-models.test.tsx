@@ -49,9 +49,9 @@ describe('MQA-311: Speech controls describe the model the runtime can actually u
     expect(html.includes('Live Whisper uses the compact Whisper base model')).toBe(true)
   })
 
-  it('states that Parakeet is the live default at every RAM size and Whisper is an explicit choice', () => {
+  it('says the install picks the engine that fits this computer', () => {
     const html = renderSpeech()
-    expect(html.includes('Parakeet is the default for live transcription')).toBe(true)
+    expect(html.includes('Métis installs the engine that fits this computer')).toBe(true)
     expect(/more than 8 GB[^<]*Whisper/.test(html)).toBe(false)
   })
 

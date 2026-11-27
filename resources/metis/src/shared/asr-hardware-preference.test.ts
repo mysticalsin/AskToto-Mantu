@@ -12,19 +12,28 @@ const GIB = 1024 ** 3
 
 describe('preferredFreshAsrEngine', () => {
   it.each([
-    ['below 8 GiB', 4 * GIB, 'parakeet'],
     ['exactly 8 GiB', 8 * GIB, 'parakeet'],
     ['one byte above 8 GiB', 8 * GIB + 1, 'parakeet'],
     ['16 GiB', 16 * GIB, 'parakeet'],
     ['32 GiB', 32 * GIB, 'parakeet']
-  ] as const)('selects Parakeet as the fresh default for %s: Whisper is never a default', (_label, totalMemoryBytes, expected) => {
+  ] as const)('installs Parakeet when %s can keep up', (_label, totalMemoryBytes, expected) => {
     expect(preferredFreshAsrEngine(totalMemoryBytes)).toBe(expected)
+    expect(preferredFreshAsrEngine(totalMemoryBytes, 4)).toBe(expected)
   })
 
-  it.each([undefined, null, NaN, Infinity, -Infinity, -1, 0, '16 GiB']) (
-    'uses conservative Parakeet for invalid or unknown physical memory %s',
+  it.each([
+    ['below 8 GiB', 4 * GIB, 8],
+    ['8 GiB with too few cores', 8 * GIB, 2],
+    ['16 GiB with one core', 16 * GIB, 1]
+  ] as const)('installs Whisper for %s', (_label, totalMemoryBytes, cores) => {
+    expect(preferredFreshAsrEngine(totalMemoryBytes, cores)).toBe('whisper')
+  })
+
+  it.each([undefined, null, NaN, Infinity, -Infinity, -1, 0, '16 GiB'])(
+    'installs the lighter Whisper model when physical memory cannot be read: %s',
     (totalMemoryBytes) => {
-      expect(preferredFreshAsrEngine(totalMemoryBytes)).toBe('parakeet')
+      expect(preferredFreshAsrEngine(totalMemoryBytes)).toBe('whisper')
+      expect(preferredFreshAsrEngine(totalMemoryBytes, 8)).toBe('whisper')
     }
   )
 })

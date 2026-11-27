@@ -41,12 +41,23 @@ export function hasHighMemoryWhisperImportHeadroom(totalMemoryBytes: unknown, fr
   )
 }
 
+/** Parakeet stays ahead of a live window on a machine with this much memory and this many cores. */
+export const PARAKEET_INSTALL_MIN_MEMORY_BYTES = 8 * GIB_BYTES
+export const PARAKEET_INSTALL_MIN_CORES = 4
+
 /**
- * Fresh-setup default. Parakeet is the live default at every RAM size until this machine is measured.
- * `verifyDeviceAsrFit` is that measurement: speed, word accuracy, and whether decode stays inside a live
- * window. Whisper is chosen by the user, by a language Parakeet does not cover, or by that check.
- * The memory argument is kept so callers and tests keep one signature.
+ * The engine a fresh install should download. Parakeet is the accurate model when the machine can
+ * keep up. A smaller machine, or one whose memory cannot be read, gets Whisper so setup stays light
+ * and listening can start. A missing core count does not by itself reject a machine that has the memory.
+ * `verifyDeviceAsrFit` remains the measured check after a decode. An explicit or managed choice wins.
  */
-export function preferredFreshAsrEngine(_totalMemoryBytes: unknown): FreshAsrEngine {
-  return 'parakeet'
+export function preferredFreshAsrEngine(totalMemoryBytes: unknown, cpuCount?: unknown): FreshAsrEngine {
+  const ram =
+    typeof totalMemoryBytes === 'number' &&
+    Number.isFinite(totalMemoryBytes) &&
+    totalMemoryBytes >= PARAKEET_INSTALL_MIN_MEMORY_BYTES
+  if (!ram) return 'whisper'
+  if (cpuCount === undefined) return 'parakeet'
+  const cores = typeof cpuCount === 'number' && Number.isFinite(cpuCount) ? Math.floor(cpuCount) : 0
+  return cores >= PARAKEET_INSTALL_MIN_CORES ? 'parakeet' : 'whisper'
 }

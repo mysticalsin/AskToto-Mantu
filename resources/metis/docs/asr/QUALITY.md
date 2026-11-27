@@ -6,7 +6,7 @@ The packaged model and the model actually running must be described accurately. 
 
 ## Default path
 
-- Fresh setup starts on Parakeet at every RAM size, including unknown or invalid memory. `preferredFreshAsrEngine` returns parakeet. Whisper is a user choice, a language Parakeet does not cover, or the measured fit from `verifyDeviceAsrFit`. Existing user and managed preferences are preserved.
+- A fresh setup installs the engine that fits the machine. `preferredFreshAsrEngine` returns Parakeet at 8 GiB and above with at least 4 cores, and Whisper on a smaller machine or when memory cannot be read. A missing core count does not reject a machine that has the memory. Whisper is also a user choice, a language Parakeet does not cover, or the measured fit from `verifyDeviceAsrFit`. Existing user and managed preferences are preserved. Setup downloads that engine and is ready when it is on disk.
 - Packaged live Whisper uses Whisper base. The packaged Speech screen does not offer a Best/Fast switch that leaves this model unchanged.
 - The optional larger Whisper model (`whisper-large-v3-turbo`) applies to imported recordings only; it does not replace the packaged live model. Its availability and download state are shown separately.
 - `asrQuality` still defaults to `best` in the schema and listener for compatibility with existing profiles. The large-live preference is development-only in unbundled builds; it is not a customer-package model guarantee.

@@ -1123,7 +1123,8 @@ export const BaseSettingsSchema = z.object({
   overlayRightEdgeAnchorByDisplay: z.record(z.string(), z.number().finite().min(0).max(1)).default({}), // handle centre (default 0.15); a lock on either key locks it
   showFullTranscriptInReview: z.boolean().default(false), // review = summary-first; transcript opt-in
   asrQuality: z.enum(['best', 'fast']).default('best'), // Best is default; Fast is a Settings power option (docs/asr/QUALITY.md)
-  // Fresh installs start on Parakeet (preferredFreshAsrEngine). Whisper is a user choice, a language
+  // Fresh installs use preferredFreshAsrEngine: Parakeet when the machine can keep up, Whisper when it
+  // cannot. Whisper is also a user choice, a language
   // Parakeet does not cover, or the measured fit check. apple = on-device Apple Speech
   // (SFSpeechRecognizer via the mac-helper sidecar), macOS 13+ only — see main/apple-speech.ts.
   // Deepgram is not an asrEngine value. It stays the broker slot and is named only when on-device
