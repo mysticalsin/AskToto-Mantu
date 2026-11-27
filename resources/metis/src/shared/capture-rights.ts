@@ -277,7 +277,14 @@ export function deriveCaptureRights(input: RightsInput): CaptureRightRow[] {
   )
   if (input.platform !== 'linux') return rows
   return rows.map((item) =>
-    item.buttonLabel === 'Open System Settings' ? { ...item, buttonLabel: 'Open Settings' } : item
+    item.buttonLabel === 'Open System Settings'
+      ? {
+          ...item,
+          fix: 'none',
+          buttonLabel: null,
+          hint: 'There is no settings page for this on this computer.'
+        }
+      : item
   )
 }
 
