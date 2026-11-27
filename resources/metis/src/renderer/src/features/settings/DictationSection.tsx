@@ -6,6 +6,7 @@ import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterp
 import { DEFAULT_DICTATION_SETTINGS, DICTATION_LANGUAGE_AUTO, type DictationSettings } from '@shared/dictation-options'
 import { DEFAULT_VOICE_ACTIONS_SETTINGS, type VoiceActionsSettings } from '@shared/voice-actions-settings'
 import { chordChips } from '@shared/voice/chord-recorder'
+import { useAudioDeviceCounts } from '../../components/CaptureRightRow'
 import { usePermissions } from '../../state'
 import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
 import { pickBridge, totoMembers, useBridgeState, type StateBridge } from '../../components/voice/use-bridge-state'
@@ -67,6 +68,9 @@ export function DictationSection({
   const { permissions } = usePermissions()
   const cloudOnly = isCloudOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive))
   const managed = settings.managedKeys?.includes('voiceActions') === true
+  const audioDevices = useAudioDeviceCounts()
+  const noMic = audioDevices != null && audioDevices.input === 0
+  const noSpeaker = audioDevices != null && audioDevices.output === 0
   const testRef = useRef<HTMLTextAreaElement>(null)
   const [testing, setTesting] = useState(false)
 
@@ -188,7 +192,11 @@ export function DictationSection({
         />
         <ToggleRow
           label={DICTATION_COPY.keepWarmLabel}
-          desc={DICTATION_COPY.keepWarmDesc}
+          desc={
+            noMic
+              ? 'No microphone was found, so this cannot keep one ready.'
+              : DICTATION_COPY.keepWarmDesc
+          }
           on={dictation.keepMicWarm === true}
           onChange={(v) => void patch({ voiceActions: { ...voice, dictation: { ...dictation, keepMicWarm: v } } })}
           disabled={settings.managedKeys.includes('voiceActions') || !on}
@@ -197,7 +205,11 @@ export function DictationSection({
         />
         <ToggleRow
           label={DICTATION_COPY.soundsLabel}
-          desc={DICTATION_COPY.soundsDesc}
+          desc={
+            noSpeaker
+              ? 'This computer has no speaker output, so this cannot play.'
+              : DICTATION_COPY.soundsDesc
+          }
           on={dictation.sounds !== false}
           onChange={(v) => void patch({ voiceActions: { ...voice, dictation: { ...dictation, sounds: v } } })}
           disabled={settings.managedKeys.includes('voiceActions') || !on}
