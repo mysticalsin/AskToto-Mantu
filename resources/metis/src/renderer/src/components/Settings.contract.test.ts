@@ -349,7 +349,7 @@ describe('Set up Dust installs the managed CLI, then signs in', () => {
   })
 
   it('the Set up Dust button copy is install, not reconnect / No CLI', () => {
-    const block = blockAfter("title={active ? 'Dust CLI · Your agents (active)'", '\n// FILE: ')
+    const block = blockAfter("title={active && connected ? 'Dust CLI · Your agents (active)'", '\n// FILE: ')
     const copy = block.replace(/^\s*\/\/.*$/gm, '')
     expect(copy).toMatch(/Installing Dust CLI/)
     expect(copy).toMatch(/Installs the Dust CLI, then opens your browser/)
