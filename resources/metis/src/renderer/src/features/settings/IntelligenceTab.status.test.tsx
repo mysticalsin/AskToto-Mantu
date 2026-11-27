@@ -119,6 +119,19 @@ describe('Intelligence graph status', () => {
     expect(buttonNamed(mounted, 'Retry')).toBeDefined()
   })
 
+  it('shows the switch off when the graph builder is not on this computer', async () => {
+    graphifyStatus.mockResolvedValue(readyStatus({ installed: false, backend: null, hasGraph: false, nodes: 0, edges: 0 }))
+    const mounted = mountGraph()
+    await mounted.settle()
+    expect(mounted.text()).toContain('The graph builder is not on this computer, so the graph stays off.')
+    expect(mounted.text()).not.toContain('Each rebuild is a model call')
+    expect(buttonNamed(mounted, 'Rebuild now')).toBeUndefined()
+    const toggle = mounted.all().find((el) => el.props.label === 'Build a knowledge graph of my notes')
+    expect(toggle?.props.on).toBe(false)
+    expect(toggle?.props.disabled).toBe(true)
+    expect(toggle?.props.managedChip).toBe(false)
+  })
+
   it('keeps the error and hides the loader when Retry rejects again', async () => {
     graphifyStatus.mockRejectedValue(new Error('still-down'))
     const mounted = mountGraph()
