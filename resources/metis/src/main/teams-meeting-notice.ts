@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { BrowserWindow } from 'electron'
 import { COMMAND_CONFIRM_IPC } from '@shared/metis-command-contract'
 import {
   TEAMS_NOTICE_LINES,
@@ -150,9 +151,8 @@ const defaultDeps: TeamsNoticeDeps = {
   fetch: (input, init) => fetch(input, init),
   log: (message) => mainLog.info(message),
   notify: (line) => {
-    // require, not import(): the bytecode build has no dynamic-import callback.
+    // Static BrowserWindow: a dynamic import() throws under the bytecode build.
     try {
-      const { BrowserWindow } = require('electron') as typeof import('electron')
       for (const win of BrowserWindow.getAllWindows()) {
         if (win.isDestroyed()) continue
         win.webContents.send(COMMAND_CONFIRM_IPC.notice, { code: 'teams_notice', copy: line })
@@ -190,7 +190,7 @@ function threadHash(threadId: string): string {
 
 function toldDirectory(deps: TeamsNoticeDeps): string {
   if (deps.toldDir) return deps.toldDir
-  // require, not import(): bytecode-safe. Tests pass toldDir, so they never load Electron.
+  // require, not import(): bytecode-safe. Callers that pass toldDir never read userData.
   const { app } = require('electron') as typeof import('electron')
   return app.getPath('userData')
 }

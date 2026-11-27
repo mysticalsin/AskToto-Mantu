@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+vi.mock('electron')
 vi.mock('./auth', () => ({ getGraphToken: vi.fn(async () => null) }))
 vi.mock('./logger', () => ({
   auditLog: vi.fn(),
@@ -12,6 +13,7 @@ vi.mock('./logger', () => ({
 }))
 
 import { DATA_DISCLOSURES } from '@shared/data-disclosure'
+import { COMMAND_CONFIRM_IPC } from '@shared/metis-command-contract'
 import { TEAMS_NOTICE_LINES } from '@shared/teams-chat-notice'
 import { readModuleSource } from '../test-helpers/module-source'
 import { auditLog } from './logger'
@@ -107,9 +109,18 @@ function deps(
   return { d, calls, toldDir }
 }
 
+type NoticeWindow = {
+  isDestroyed: () => boolean
+  webContents: { send: (channel: string, payload: unknown) => void }
+}
+
+const getAllWindows = vi.fn(() => [] as NoticeWindow[])
+
 afterEach(() => {
   resetTeamsNoticeMemory()
   vi.mocked(auditLog).mockClear()
+  getAllWindows.mockReset()
+  getAllWindows.mockImplementation(() => [])
   for (const dir of temps) rmSync(dir, { recursive: true, force: true })
   temps.length = 0
 })
@@ -593,5 +604,105 @@ describe('told chats survive a restart for 7 days [MF-42]', () => {
     expect(text).toContain("getPath('userData')")
     expect(text).toContain("createHash('sha256')")
     expect(text).toContain('7 * 24 * 60 * 60 * 1000')
+  })
+})
+
+function noticeWindow(send: ReturnType<typeof vi.fn>, destroyed: boolean): NoticeWindow {
+  return {
+    isDestroyed: () => destroyed,
+    webContents: { send: send as NoticeWindow['webContents']['send'] }
+  }
+}
+
+async function loadNotice(windows: NoticeWindow[]) {
+  vi.resetModules()
+  getAllWindows.mockReset()
+  getAllWindows.mockImplementation(() => windows)
+  const electron = await import('electron')
+  Object.assign(electron.BrowserWindow, { getAllWindows })
+  return import('./teams-meeting-notice')
+}
+
+describe('the notice line reaches open windows synchronously', () => {
+  const payload = {
+    code: 'teams_notice',
+    copy: TEAMS_NOTICE_LINES['no-token']
+  }
+  const live = (send: ReturnType<typeof vi.fn>): NoticeWindow => noticeWindow(send, false)
+  const dead = (send: ReturnType<typeof vi.fn>): NoticeWindow => noticeWindow(send, true)
+
+  it('looks up windows before the call resolves and skips destroyed ones', async () => {
+    const send = vi.fn()
+    const deadSend = vi.fn()
+    const notice = await loadNotice([dead(deadSend), live(send)])
+    const lines: string[] = []
+    const { d } = deps([], { token: null })
+    d.notify = (line) => lines.push(line)
+    expect(await notice.tellTeamsMeetingChat(true, d)).toBe('no-token')
+    expect(lines).toEqual([TEAMS_NOTICE_LINES['no-token']])
+    expect(getAllWindows).not.toHaveBeenCalled()
+    expect(await notice.tellTeamsMeetingChat(false)).toBe('off')
+    expect(getAllWindows).not.toHaveBeenCalled()
+    let looked = false
+    getAllWindows.mockImplementation(() => {
+      looked = true
+      return [dead(deadSend), live(send)]
+    })
+    const pending = notice.tellTeamsMeetingChat(true)
+    expect(looked).toBe(false)
+    expect(await pending).toBe('no-token')
+    expect(looked).toBe(true)
+    expect(getAllWindows).toHaveBeenCalledTimes(1)
+    expect(deadSend).not.toHaveBeenCalled()
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(send).toHaveBeenCalledWith(COMMAND_CONFIRM_IPC.notice, payload)
+    expect(JSON.stringify(send.mock.calls)).not.toMatch(/meetup-join|thread\.v2/)
+  })
+
+  it('keeps the outcome when the window list is empty, null, or a send throws', async () => {
+    const empty = await loadNotice([])
+    expect(await empty.tellTeamsMeetingChat(true)).toBe('no-token')
+    expect(getAllWindows).toHaveBeenCalledTimes(1)
+    const send = vi.fn(() => {
+      throw new Error('gone')
+    })
+    const second = vi.fn()
+    const throwing = await loadNotice([live(send), live(second)])
+    expect(await throwing.tellTeamsMeetingChat(true)).toBe('no-token')
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(second).not.toHaveBeenCalled()
+    const boom = await loadNotice([
+      {
+        isDestroyed: () => {
+          throw new Error('destroyed-check')
+        },
+        webContents: { send: vi.fn() }
+      }
+    ])
+    expect(await boom.tellTeamsMeetingChat(true)).toBe('no-token')
+    expect(getAllWindows).toHaveBeenCalled()
+    const missing = await loadNotice([])
+    getAllWindows.mockImplementation(() => null as unknown as NoticeWindow[])
+    expect(await missing.tellTeamsMeetingChat(true)).toBe('no-token')
+    expect(getAllWindows).toHaveBeenCalled()
+  })
+
+  it('two notices at once each reach the window before they resolve', async () => {
+    const send = vi.fn()
+    const notice = await loadNotice([live(send)])
+    const both = await Promise.all([notice.tellTeamsMeetingChat(true), notice.tellTeamsMeetingChat(true)])
+    expect(both).toEqual(['no-token', 'no-token'])
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(send).toHaveBeenNthCalledWith(1, COMMAND_CONFIRM_IPC.notice, payload)
+    expect(send).toHaveBeenNthCalledWith(2, COMMAND_CONFIRM_IPC.notice, payload)
+  })
+
+  it('imports BrowserWindow statically and does not dynamically import electron', () => {
+    const { text } = readModuleSource(__dirname, './teams-meeting-notice')
+    expect(text).toContain("import { BrowserWindow } from 'electron'")
+    expect(text).toContain('BrowserWindow.getAllWindows()')
+    expect(text).toContain('isDestroyed()')
+    expect(text).not.toContain("import('electron').then")
+    expect(text).not.toContain('void import(')
   })
 })
