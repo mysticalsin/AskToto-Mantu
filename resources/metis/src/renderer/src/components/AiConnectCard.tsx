@@ -6,7 +6,7 @@
  * action. Nothing is ever installed from here: a missing tool only offers "How to install".
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { aiCliStatusText, isUsableAiCli, type AiCliFound } from '@shared/ai-clis'
+import { aiCliStatusText, isUsableAiCli, type AiCliFound, type AiCliKey } from '@shared/ai-clis'
 import { GEMINI_CLI_UNAVAILABLE, geminiCliAskState, geminiCliHeld } from '@shared/cli-extra-providers'
 import type { CliProviderId } from '@shared/ask-routing'
 import type { PublicSettings } from '@shared/ipc'
@@ -14,24 +14,47 @@ import { limitRowFor, ProviderLimitLine } from '../features/settings/ProviderLim
 
 type Variant = 'settings' | 'onboarding'
 const AI_DETECT_TIMEOUT_MS = 8_000
+const CLI_COLOR: Record<AiCliKey, string> = {
+  'claude-cli': '--color-cli-claude',
+  'codex-cli': '--color-cli-codex',
+  'gemini-cli': '--color-cli-gemini',
+  'cursor-cli': '--color-cli-cursor',
+  'grok-cli': '--color-cli-grok',
+  'dust-cli': '--color-cli-dust'
+}
+
+/** Colour variable for one Connect-your-AI row. The dot and the border use it; the label stays ink. */
+export function cliColor(id: AiCliKey): string {
+  return `var(${CLI_COLOR[id]})`
+}
 const AI_DETECT_UNAVAILABLE = 'Could not check local AI tools. Press Connect your AI to try again.'
 const STYLE: Record<
   Variant,
   { primary: string; soft: string; muted: string; text: string; selected: string; row: string }
 > = {
   settings: {
-    primary:
-      'no-drag cl-focus rounded-[8px] bg-[var(--cl-primary)] px-3 py-1.5 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-50',
-    soft: 'no-drag cl-focus rounded-full bg-[var(--cl-primary-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[color:var(--cl-primary)] hover:opacity-80',
+    primary: [
+      'no-drag cl-focus rounded-[8px] bg-[var(--cl-primary)] px-3 py-1.5 text-[12px]',
+      'font-medium text-white hover:opacity-90 disabled:opacity-50'
+    ].join(' '),
+    soft: [
+      'no-drag cl-focus rounded-full bg-[var(--cl-primary-soft)] px-2.5 py-0.5 text-[11px]',
+      'font-medium text-[color:var(--cl-primary)] hover:opacity-80'
+    ].join(' '),
     muted: 'text-[color:var(--cl-muted-foreground)]',
     text: 'text-[color:var(--cl-foreground)]',
     selected: 'border-[var(--cl-primary)] bg-[var(--cl-primary-soft)]/40',
     row: 'border-[var(--cl-border)] bg-white/[0.02]'
   },
   onboarding: {
-    primary:
-      'no-drag focus-ring rounded-full bg-[var(--color-accent)] px-2.5 py-1 text-[11px] font-semibold text-white hover:brightness-110 disabled:opacity-60',
-    soft: 'no-drag focus-ring rounded-full bg-[var(--color-accent)]/15 px-2 py-0.5 text-[11px] font-semibold text-[color:var(--color-accent-2)] hover:bg-[var(--color-accent)]/25',
+    primary: [
+      'no-drag focus-ring rounded-full bg-[var(--color-accent)] px-2.5 py-1 text-[11px]',
+      'font-semibold text-white hover:brightness-110 disabled:opacity-60'
+    ].join(' '),
+    soft: [
+      'no-drag focus-ring rounded-full bg-[var(--color-accent)]/15 px-2 py-0.5 text-[11px]',
+      'font-semibold text-[color:var(--color-accent-2)] hover:bg-[var(--color-accent)]/25'
+    ].join(' '),
     muted: 'text-[color:var(--color-ink-3)]',
     text: 'text-[color:var(--color-ink)]',
     selected: 'border-[var(--color-accent)] bg-[var(--color-accent)]/10',
@@ -162,6 +185,7 @@ export function AiConnectCard({
             const held = f.key === 'gemini-cli' && geminiHeld
             const isSel = !held && !!f.askProvider && selected === f.askProvider
             const blocked = !!f.askProvider && !!allowed && !allowed.includes(f.askProvider)
+            const accent = cliColor(f.key)
             const limitRow =
               isSel && f.askProvider ? limitRowFor(settings.unhealthyProviders ?? [], f.askProvider) : null
             return (
@@ -169,10 +193,20 @@ export function AiConnectCard({
                 key={f.key}
                 data-ai-cli={f.key}
                 data-selected={isSel ? 'true' : undefined}
+                style={{ borderColor: accent }}
                 className={`flex flex-col rounded-[8px] border px-2.5 py-1 ${isSel ? st.selected : st.row}`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className={`text-[12px] font-medium ${st.text}`}>{f.label}</span>
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span
+                      data-cli-dot=""
+                      data-ready={isSel ? 'true' : undefined}
+                      aria-hidden="true"
+                      className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
+                      style={{ background: accent }}
+                    />
+                    <span className={`truncate text-[12px] font-medium ${st.text}`}>{f.label}</span>
+                  </span>
                   <span className="flex items-center gap-2">
                     <span className={`text-[11px] ${isSel ? st.text : st.muted}`}>
                       {held
