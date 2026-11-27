@@ -228,9 +228,10 @@ export function IntelligenceTab({
           ) : null}
           <button
             type="button"
+            disabled={brainItems.length === 0}
             className={
               'no-drag cl-focus w-fit rounded-[10px] bg-[var(--cl-primary)] ' +
-              'px-3 py-2 text-[12px] font-medium text-white'
+              'px-3 py-2 text-[12px] font-medium text-white disabled:opacity-50'
             }
             onClick={() => {
               const act = window.toto.brainStructure
@@ -275,9 +276,11 @@ export function IntelligenceTab({
               Restore previous layout
             </button>
           )}
-          <p className="m-0 text-[11px] text-[color:var(--cl-muted-foreground)]">
-            Copies the folder before moving files.
-          </p>
+          {brainItems.length > 0 ? (
+            <p className="m-0 text-[11px] text-[color:var(--cl-muted-foreground)]">
+              Copies the folder before moving files.
+            </p>
+          ) : null}
         </div>
       </Section>
 
