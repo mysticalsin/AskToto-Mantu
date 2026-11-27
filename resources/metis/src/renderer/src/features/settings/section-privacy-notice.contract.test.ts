@@ -64,7 +64,6 @@ const DISCLOSURE = new RegExp(
 )
 
 const REQUIRED_PRIVACY = [
-  'Keeps a short-lived copy of the meeting audio so the transcript can be improved after you stop.',
   'Sign in to Microsoft 365 with read-only access. Ask does not use it in this version.',
   'Whose audio Métis transcribes during a meeting.'
 ] as const
@@ -213,6 +212,11 @@ describe('section privacy notices', () => {
     const coach = readModuleSource(__dirname, './LiveCoachSection').text
     expect(coach).toContain('const desc = settings.liveCoach ? copy.descriptionOn : copy.description')
     expect(coach).toContain("notice: 'consent'")
+    const meetingAudio = readModuleSource(__dirname, './MeetingAudioSection').text
+    expect(meetingAudio).toContain('notice="privacy"')
+    expect(meetingAudio).toContain(
+      'Keeps a short-lived copy of the meeting audio so the transcript can be improved after you stop.'
+    )
     const meetings = readModuleSource(__dirname, './MeetingsTab').text
     expect(meetings).toContain('desc={meetingsFolderNotice(settings.encryptTranscripts, settings.publishBrainPages)}')
     expect(meetings).toContain(

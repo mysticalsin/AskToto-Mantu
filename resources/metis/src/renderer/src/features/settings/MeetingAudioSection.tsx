@@ -26,18 +26,27 @@ export function MeetingAudioSection({
   const devices = useAudioDeviceCounts()
   const noAudio = devices != null && devices.input === 0 && devices.output === 0
   return (
-    <Section title={MEETING_AUDIO_COPY.title} desc={MEETING_AUDIO_COPY.desc} notice="privacy" icon={Mic}>
+    <Section
+      title={MEETING_AUDIO_COPY.title}
+      desc={
+        noAudio
+          ? 'No microphone or speaker was found, so no meeting audio can be kept.'
+          : MEETING_AUDIO_COPY.desc
+      }
+      notice="privacy"
+      icon={Mic}
+    >
       <ToggleRow
         label={MEETING_AUDIO_COPY.toggle}
         on={settings.keepMeetingAudioForCarefulPass}
         onChange={(on) => patch({ keepMeetingAudioForCarefulPass: on })}
         disabled={settings.managedKeys.includes('keepMeetingAudioForCarefulPass')}
       >
-        <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-          {noAudio
-            ? 'No microphone or speaker was found, so no meeting audio can be kept.'
-            : MEETING_AUDIO_COPY.detail}
-        </div>
+        {noAudio ? null : (
+          <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+            {MEETING_AUDIO_COPY.detail}
+          </div>
+        )}
       </ToggleRow>
     </Section>
   )
