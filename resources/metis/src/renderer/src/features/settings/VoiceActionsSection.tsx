@@ -189,7 +189,7 @@ export function VoiceActionsSection({
     >
       <ToggleRow
         label={VOICE_ACTIONS_COPY.toggleLabel}
-        on={on}
+        on={noMic ? false : on}
         onChange={(value) => {
           const gen = ++writeGen.current
           setPendingEnabled(value)
@@ -206,7 +206,7 @@ export function VoiceActionsSection({
             rollback()
           }
         }}
-        disabled={settings.managedKeys.includes('voiceActions') || cloudOnly}
+        disabled={settings.managedKeys.includes('voiceActions') || cloudOnly || noMic}
         managedChip={managed}
       >
         {toggleError ? (
