@@ -50,6 +50,13 @@ import { registerVoiceprintCache } from './speaker-id-cache'
 import type { SpeakerEmbeddingOwner } from './speaker-embedding-protocol'
 import { isReservedSpeakerName } from '@shared/speaker-names'
 import { createSpeakerClusterer, cosineSimilarity, meanEmbedding, type SpeakerClusterer } from './speaker-cluster'
+import {
+  clearTeamsRosterBindings,
+  keyedRosterSession,
+  labelVoiceCluster,
+  LIVE_ROSTER_SESSION,
+  remapRosterBindings
+} from './features/speaker-attribution/roster-session'
 
 /** Minimum cosine similarity for an enrolled-profile match. Deliberately above the session-cluster
  *  threshold (0.5): claiming "this is Jane" needs more evidence than "same unnamed voice as before". */
@@ -88,6 +95,8 @@ const ENROLLMENT_SNAPSHOT_TTL_MS = SESSION_GAP_MS
 
 export interface SpeakerLabel {
   name: string
+  /** Roster or corrected display label. `name` stays the stable cluster key. */
+  displayName?: string
   source: 'profile' | 'cluster'
   similarity: number
   /** True when this window was the operator's OWN voice bleeding through the loopback (see
@@ -144,6 +153,7 @@ export interface SpeakerEnrollmentSnapshot {
 }
 
 interface SpeakerSessionState {
+  id: string
   clusterer: SpeakerClusterer
   clusterEmbeddings: Map<string, Float32Array[]>
   operatorBuffer: Float32Array[]
@@ -261,13 +271,17 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     return extractor
   }
 
-  const newSessionState = (clusterer: SpeakerClusterer = createSpeakerClusterer()): SpeakerSessionState => ({
+  const newSessionState = (
+    id: string,
+    clusterer: SpeakerClusterer = createSpeakerClusterer()
+  ): SpeakerSessionState => ({
+    id,
     clusterer,
     clusterEmbeddings: new Map(),
     operatorBuffer: [],
     lastWindowAt: 0
   })
-  let legacySession = newSessionState(legacyClusterer)
+  let legacySession = newSessionState(LIVE_ROSTER_SESSION, legacyClusterer)
   const sessions = new Map<string, SpeakerSessionState>()
   const snapshots = new Map<SpeakerEnrollmentSnapshot, EnrollmentSnapshotState>()
   let policyEpoch = 0
@@ -444,6 +458,7 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
   }
 
   const clearSessionState = (session: SpeakerSessionState): void => {
+    clearTeamsRosterBindings(session.id)
     session.operatorBuffer = []
     session.clusterEmbeddings.clear()
     session.clusterer.reset()
@@ -471,6 +486,7 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     if (!embedding || epoch !== policyEpoch || !isCurrent()) return null
     if (resetAfterGap && session.lastWindowAt && t - session.lastWindowAt > SESSION_GAP_MS) {
       session.clusterer.reset()
+      clearTeamsRosterBindings(session.id)
     }
     session.lastWindowAt = t
     if (isEchoBleed(embedding, operatorCentroid(session))) {
@@ -485,7 +501,14 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
       session.clusterEmbeddings.set(assigned.label, buf)
     }
     pushCapped(buf, embedding)
-    return { name: assigned.label, source: 'cluster', similarity: assigned.similarity }
+    const stable = assigned.label
+    const display = labelVoiceCluster(session.id, stable)
+    return {
+      name: stable,
+      ...(display !== stable ? { displayName: display } : {}),
+      source: 'cluster',
+      similarity: assigned.similarity
+    }
   }
 
   const observeInSession = async (
@@ -536,7 +559,7 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
 
   const resetLegacyState = (): void => {
     clearSessionState(legacySession)
-    legacySession = newSessionState(legacyClusterer)
+    legacySession = newSessionState(LIVE_ROSTER_SESSION, legacyClusterer)
   }
 
   const discardSession = (): void => {
@@ -573,7 +596,11 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
       return observeInSession(session, () => legacySession === session, samples, owner)
     },
     autoEnrollFromLabeledWindows: (pairs) => enrollBuffered(legacySession.clusterEmbeddings, pairs),
-    finalizeSession: () => legacySession.clusterer.mergePass(),
+    finalizeSession: () => {
+      const mapping = legacySession.clusterer.mergePass()
+      remapRosterBindings(legacySession.id, mapping)
+      return mapping
+    },
     listProfiles: () =>
       loadProfiles()
         .filter((p) => p.name !== OPERATOR_PROFILE_NAME)
@@ -612,7 +639,7 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
       if (!existing && sessions.size >= MAX_TRANSIENT_SESSIONS) return false
       if (existing) clearSessionState(existing)
       revokeSnapshotsForKey(sessionKey)
-      sessions.set(sessionKey, newSessionState())
+      sessions.set(sessionKey, newSessionState(keyedRosterSession(sessionKey)))
       return true
     },
     labelSessionWindow: (sessionKey, samples, owner) => {
@@ -631,7 +658,11 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     },
     finalizeSessionByKey: (sessionKey) => {
       if (!validSessionKey(sessionKey)) return new Map()
-      return sessions.get(sessionKey)?.clusterer.mergePass() ?? new Map()
+      const session = sessions.get(sessionKey)
+      if (!session) return new Map()
+      const mapping = session.clusterer.mergePass()
+      remapRosterBindings(session.id, mapping)
+      return mapping
     },
     disposeSession: (sessionKey) => {
       if (!validSessionKey(sessionKey)) return false
