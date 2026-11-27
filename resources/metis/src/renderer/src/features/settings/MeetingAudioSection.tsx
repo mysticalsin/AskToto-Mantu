@@ -38,7 +38,7 @@ export function MeetingAudioSection({
     >
       <ToggleRow
         label={MEETING_AUDIO_COPY.toggle}
-        on={settings.keepMeetingAudioForCarefulPass}
+        on={noAudio ? false : settings.keepMeetingAudioForCarefulPass}
         onChange={(on) => patch({ keepMeetingAudioForCarefulPass: on })}
         disabled={settings.managedKeys.includes('keepMeetingAudioForCarefulPass') || noAudio}
         managedChip={settings.managedKeys.includes('keepMeetingAudioForCarefulPass')}
