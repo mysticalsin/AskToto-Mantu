@@ -613,11 +613,11 @@ export function GraphSection({
         on={settings.graphifyEnabled}
         onChange={(v) => patch({ graphifyEnabled: v })}
       >
-        <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-          {status != null && !status.installed
-            ? 'The graph builder is not on this computer, so this does not run.'
-            : 'Each rebuild is a model call: Claude Code on this device, or a cloud model with your Claude or OpenAI key.'}
-        </div>
+        {status != null && !status.installed && settings.graphifyEnabled ? null : (
+          <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+            Each rebuild is a model call: Claude Code on this device, or a cloud model with your Claude or OpenAI key.
+          </div>
+        )}
       </ToggleRow>
       {settings.graphifyEnabled && (
         <div className="mt-2 flex flex-col gap-2">
