@@ -714,17 +714,22 @@ async function probeMcp(
  * + `redact.ts` pattern match) only catches text that *looks* like a secret; a vendor's own token format
  * (HubSpot's `pat-...`, a Trello token, ...) does not always match those generic patterns, but an upstream
  * error that echoes the credential back verbatim (a 401 body quoting "bad token <token>") still must never
- * reach `summary`, `error.message`, or a tool's `name`/`description`. Also scrubs
- * `encodeURIComponent(credential)`: a query-param-auth vendor (Trello) or a Basic/query credential
- * containing characters like `+`, `/`, `=`, or a space can come back percent-encoded in an echoed URL or
- * form-encoded error body, which the raw substring scrub below would miss. */
+ * reach `summary`, `error.message`, or a tool's `name`/`description`. Scrub the stored value and its
+ * trim, plus the percent-encoding of each: an echoed body often has the trimmed token, and a query
+ * credential (`+`, `/`, `=`, or a space) can come back percent-encoded. Skip a variant under 4 characters
+ * so a short string is not stripped out of unrelated text. */
 function scrubCredential(result: ProbeResult, credential: string): ProbeResult {
   if (!credential) return result
-  const encoded = encodeURIComponent(credential)
-  const scrub = (s: string): string => {
-    const raw = s.split(credential).join('[redacted]')
-    return encoded !== credential ? raw.split(encoded).join('[redacted]') : raw
+  const variants: string[] = []
+  const add = (value: string): void => {
+    if (value.length < 4 || variants.includes(value)) return
+    variants.push(value)
+    const encoded = encodeURIComponent(value)
+    if (encoded !== value && !variants.includes(encoded)) variants.push(encoded)
   }
+  add(credential)
+  add(credential.trim())
+  const scrub = (s: string): string => variants.reduce((out, variant) => out.split(variant).join('[redacted]'), s)
   return {
     ...result,
     summary: scrub(result.summary),

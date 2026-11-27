@@ -20,6 +20,80 @@ describe('redactSecrets', () => {
     expect(redactSecrets('call 415-555-2671')).toBe('call 415-555-2671')
   })
 
+  it('redacts GitLab personal access tokens and PRIVATE-TOKEN headers', () => {
+    const token = 'glpat-AbCdEf0123456789abcd'
+    const short = 'glpat-AbCdEf0123456789abc'
+    expect(redactSecrets(`GitLab rejected ${token}`)).toBe('GitLab rejected [redacted key]')
+    expect(redactSecrets(`PRIVATE-TOKEN: ${token}`)).not.toContain(token)
+    expect(redactSecrets('PRIVATE-TOKEN: notapattern123456')).toBe('PRIVATE-TOKEN: [redacted]')
+    expect(redactSecrets('private-token=notapattern123456')).toBe('PRIVATE-TOKEN=[redacted]')
+    expect(redactSecrets('PRIVATE-TOKEN: "notapattern123456"')).toBe('PRIVATE-TOKEN: [redacted]')
+    expect(redactSecrets("PRIVATE-TOKEN: 'notapattern123456'")).toBe('PRIVATE-TOKEN: [redacted]')
+    expect(redactSecrets('Private-Token: notapattern123456')).toBe('PRIVATE-TOKEN: [redacted]')
+    expect(redactSecrets('PRIVATE-TOKEN = notapattern123456')).toBe('PRIVATE-TOKEN = [redacted]')
+    expect(redactSecrets('PRIVATE-TOKEN: "notapattern123456')).toBe('PRIVATE-TOKEN: [redacted]')
+    expect(redactSecrets("PRIVATE-TOKEN: 'notapattern123456")).toBe('PRIVATE-TOKEN: [redacted]')
+    expect(redactSecrets('PRIVATE-TOKEN: onevalue1234 and PRIVATE-TOKEN: twovalue5678')).toBe(
+      'PRIVATE-TOKEN: [redacted] and PRIVATE-TOKEN: [redacted]'
+    )
+    const other = 'glpat-ZyXwVu9876543210qwer'
+    expect(redactSecrets(`${token} and ${other}`)).toBe('[redacted key] and [redacted key]')
+    expect(redactSecrets(`kept ${short} visible`)).toBe(`kept ${short} visible`)
+  })
+
+  it('redacts JSON PRIVATE-TOKEN and private_token values and keeps the key', () => {
+    const secret = 'notapattern123456'
+    expect(redactSecrets(`before {"PRIVATE-TOKEN":"${secret}"} after`)).toBe(
+      'before {"PRIVATE-TOKEN":[redacted]} after'
+    )
+    expect(redactSecrets(`before {"private_token":"${secret}"} after`)).toBe(
+      'before {"private_token":[redacted]} after'
+    )
+    expect(redactSecrets(`{ "PRIVATE-TOKEN" : "${secret}" }`)).toBe('{ "PRIVATE-TOKEN" : [redacted] }')
+    expect(redactSecrets(`{'private_token':'${secret}'}`)).toBe("{'private_token':[redacted]}")
+    expect(redactSecrets(`{"private_token":"aaaa1111","PRIVATE-TOKEN":"bbbb2222"}`)).toBe(
+      '{"private_token":[redacted],"PRIVATE-TOKEN":[redacted]}'
+    )
+    expect(redactSecrets(`[{"private_token":"${secret}"}]`)).toBe('[{"private_token":[redacted]}]')
+    expect(redactSecrets('note {"PRIVATE-TOKEN":"[redacted]"} later')).toBe(
+      'note {"PRIVATE-TOKEN":"[redacted]"} later'
+    )
+    expect(redactSecrets('note {"private_token":"[redacted]"} later')).toBe(
+      'note {"private_token":"[redacted]"} later'
+    )
+    expect(redactSecrets('PRIVATE-TOKEN: "one two three"')).toBe('PRIVATE-TOKEN: [redacted]')
+    expect(redactSecrets('{"private_token":"one two three"}')).toBe('{"private_token":[redacted]}')
+    expect(redactSecrets('{ "PRIVATE-TOKEN" : "alpha beta" }')).toBe('{ "PRIVATE-TOKEN" : [redacted] }')
+    expect(redactSecrets('{"private_token":"ab\\" cd"}')).toBe('{"private_token":[redacted]}')
+  })
+
+  it('redacts Authorization, Cookie, and URL userinfo without masking ordinary text', () => {
+    const basic = 'dXNlcjpwYXNzMTIz'
+    const bearer = 'abcdefghijk'
+    const session = 'abcdef0123456789'
+    expect(redactSecrets(`hdr Authorization: Basic ${basic} tail`)).toBe('hdr Authorization: [redacted] tail')
+    expect(redactSecrets(`hdr Authorization: Bearer ${bearer} tail`)).toBe('hdr Authorization: [redacted] tail')
+    expect(redactSecrets(`authorization=Basic ${basic}`)).toBe('authorization=[redacted]')
+    expect(redactSecrets(`Authorization: "Bearer ${bearer}"`)).toBe('Authorization: [redacted]')
+    expect(redactSecrets('Authorization: Basic needs a review')).toBe('Authorization: Basic needs a review')
+    expect(redactSecrets('Bearer of the signed agreement')).toBe('Bearer of the signed agreement')
+    expect(redactSecrets(`sent Cookie: session=${session}; theme=light done`)).toBe('sent Cookie: [redacted] done')
+    expect(redactSecrets(`sent Set-Cookie: sid=${session}; Path=/; HttpOnly done`)).toBe(
+      'sent Set-Cookie: [redacted]; HttpOnly done'
+    )
+    expect(redactSecrets(`SET-COOKIE: sid=${session}`)).toBe('SET-COOKIE: [redacted]')
+    expect(redactSecrets('Cookie: a=bc')).toBe('Cookie: a=bc')
+    expect(redactSecrets('Cookie recipe: flour and sugar.')).toBe('Cookie recipe: flour and sugar.')
+    expect(redactSecrets('clone https://deployer:s3cret-token@git.example/repo.git now')).toBe(
+      'clone https://[redacted]@git.example/repo.git now'
+    )
+    expect(redactSecrets('also https://user:p%40ss@git.example/a')).toBe('also https://[redacted]@git.example/a')
+    const twoUrls = 'https://deployer:s3cret-token@git.example:8443/a and http://ci:tokentok@files.example/b'
+    expect(redactSecrets(twoUrls)).toBe('https://[redacted]@git.example:8443/a and http://[redacted]@files.example/b')
+    expect(redactSecrets('see http://files.example:8080/readme')).toBe('see http://files.example:8080/readme')
+    expect(redactSecrets('mail maya@example.com about the plan')).toBe('mail maya@example.com about the plan')
+  })
+
   it('redacts recognised API keys / tokens', () => {
     expect(redactSecrets(`key ${syntheticKey('sk-ant-')}`)).toContain('[redacted key]')
     expect(redactSecrets('ghp_0123456789abcdefghijABCDEFG')).toBe('[redacted key]')

@@ -25,7 +25,14 @@ const SECRET_KEYS = new Set([
   'operator_skill_private_key'
 ])
 
+// A value that is already `[redacted]` must not count: scrubbing keeps the key, and treating that
+// leftover as a secret would replace the whole error line. The quote before ":" is the JSON-key form
+// {"PRIVATE-TOKEN":"..."} / {"private_token":"..."}; } or a comma may follow the marker.
+const PRIVATE_TOKEN_RE =
+  /["']?\bprivate[-_]token\b["']?\s*[:=]\s*["']?(?!\[redacted\]["']?(?=[\s,}\]]|$))[^\s"']+/i
+
 const TOKEN_RE = [
+  /\bglpat-[a-z0-9_-]{20,}/i,
   /bearer\s+[a-z0-9._\-+/=]{8,}/i,
   /\bsk-[a-z0-9_-]{10,}/i,
   /\bsk-ant-[a-z0-9_-]{8,}/i,
@@ -42,6 +49,7 @@ export function looksLikeSecret(value: unknown): boolean {
   const s = value.trim()
   if (!s) return false
   if (SECRET_KEYS.has(s.toLowerCase())) return true
+  if (hasUnredactedGitlabToken(s)) return true
   return TOKEN_RE.some((re) => re.test(s))
 }
 
@@ -66,7 +74,17 @@ export function safeChips(props: Record<string, unknown> | null | undefined): Sa
 }
 
 export function tokenPatternForTests(): RegExp {
-  return /bearer\s+[a-z0-9._\-+/=]{8,}|\bsk-[a-z0-9_-]{10,}|\bsk-ant-|\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.|[a-f0-9]{64}|[A-Za-z0-9+/]{40,}={0,2}/i
+  const parts = [
+    'bearer\\s+[a-z0-9._\\-+/=]{8,}',
+    '\\bsk-[a-z0-9_-]{10,}',
+    '\\bsk-ant-',
+    '\\beyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.',
+    '[a-f0-9]{64}',
+    '[A-Za-z0-9+/]{40,}={0,2}',
+    '\\bglpat-[a-z0-9_-]{20,}',
+    PRIVATE_TOKEN_RE.source
+  ]
+  return new RegExp(parts.join('|'), 'i')
 }
 
 export const UPSTREAM_SNIPPET_CAP = 200
@@ -102,12 +120,84 @@ function scrubKnownSecrets(text: string, secrets: readonly string[]): string {
   return s
 }
 
+function readTokenValue(text: string, i: number): { value: string; end: number } | null {
+  if (i >= text.length) return null
+  const quote = text[i]
+  if (quote === '"' || quote === "'") {
+    let j = i + 1
+    while (j < text.length) {
+      if (text[j] === '\\') {
+        j += 2
+        continue
+      }
+      if (text[j] === quote) return { value: text.slice(i + 1, j), end: j + 1 }
+      j += 1
+    }
+    let k = i + 1
+    while (k < text.length && !/\s/.test(text[k])) k += 1
+    return { value: text.slice(i + 1, k), end: k }
+  }
+  let k = i
+  while (k < text.length && !/\s/.test(text[k]) && text[k] !== '"' && text[k] !== "'") k += 1
+  if (k === i) return null
+  return { value: text.slice(i, k), end: k }
+}
+
+function isRedactedMarker(value: string): boolean {
+  return value === '[redacted]' || /^\[redacted\][}\],);.]+$/.test(value)
+}
+
+function replaceGitlabTokenKeys(text: string): string {
+  const re = /(["']?)(\bprivate[-_]token\b)\1(\s*[:=]\s*)/gi
+  let out = ''
+  let from = 0
+  let match: RegExpExecArray | null
+  while ((match = re.exec(text))) {
+    const at = match.index + match[0].length
+    const read = readTokenValue(text, at)
+    if (!read) {
+      re.lastIndex = at + 1
+      continue
+    }
+    re.lastIndex = read.end
+    if (read.value === '' || isRedactedMarker(read.value)) continue
+    const quote = match[1] ?? ''
+    const label = match[2] ?? ''
+    const sep = match[3] ?? ''
+    out += text.slice(from, match.index) + `${quote}${label}${quote}${sep}[redacted]`
+    from = read.end
+  }
+  return out + text.slice(from)
+}
+
+function hasUnredactedGitlabToken(text: string): boolean {
+  const re = /(["']?)(\bprivate[-_]token\b)\1(\s*[:=]\s*)/gi
+  let match: RegExpExecArray | null
+  while ((match = re.exec(text))) {
+    const at = match.index + match[0].length
+    const read = readTokenValue(text, at)
+    if (!read) {
+      re.lastIndex = at + 1
+      continue
+    }
+    re.lastIndex = read.end
+    if (read.value !== '' && !isRedactedMarker(read.value)) return true
+  }
+  return false
+}
+
+function scrubPrivateToken(text: string): string {
+  return replaceGitlabTokenKeys(text)
+}
+
 function scrubAuthShapes(text: string): string {
-  return text
-    .replace(AUTH_HEADER_RE, 'authorization:[redacted]')
-    .replace(X_API_KEY_RE, 'x-api-key:[redacted]')
-    .replace(BEARER_RE, '[redacted]')
-    .replace(BASIC_RE, '[redacted]')
+  return scrubPrivateToken(
+    text
+      .replace(AUTH_HEADER_RE, 'authorization:[redacted]')
+      .replace(X_API_KEY_RE, 'x-api-key:[redacted]')
+      .replace(BEARER_RE, '[redacted]')
+      .replace(BASIC_RE, '[redacted]')
+  )
 }
 
 function scrubTokenPatterns(text: string): string {
