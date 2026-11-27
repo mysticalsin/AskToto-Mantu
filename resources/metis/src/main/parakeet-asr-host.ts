@@ -40,6 +40,28 @@ function rmsOf(samples: Float32Array): number {
   return samples.length === 0 ? 0 : Math.sqrt(sum / samples.length)
 }
 
+/** Drop a quiet lead-in, keeping a short onset so the first consonant is not cut. */
+function dropLeadingQuiet(samples: Float32Array): Float32Array {
+  const hop = Math.round(SAMPLE_RATE * 0.02)
+  if (samples.length < hop * 2) return samples
+  let heard = -1
+  for (let i = 0; i + hop <= samples.length; i += hop) {
+    let sum = 0
+    for (let j = 0; j < hop; j++) {
+      const value = samples[i + j]
+      sum += value * value
+    }
+    if (Math.sqrt(sum / hop) >= AUDIBLE_RMS) {
+      heard = i
+      break
+    }
+  }
+  if (heard < 0) return samples
+  const start = Math.max(0, heard - Math.round(SAMPLE_RATE * 0.08))
+  if (start === 0 || samples.length - start < RETRY_MIN_SAMPLES) return samples
+  return samples.subarray(start)
+}
+
 interface ModelFiles {
   encoder: string
   decoder: string
@@ -199,18 +221,19 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
       if (preview) {
         text = await decode(samples)
       } else {
-        const withTail = new Float32Array(samples.length + TAIL_PAD_SAMPLES)
-        withTail.set(samples)
+        const body = dropLeadingQuiet(samples)
+        const withTail = new Float32Array(body.length + TAIL_PAD_SAMPLES)
+        withTail.set(body)
         text = await decode(withTail)
-        if (text === '' && level >= AUDIBLE_RMS && samples.length >= RETRY_MIN_SAMPLES) {
+        if (text === '' && level >= AUDIBLE_RMS && body.length >= RETRY_MIN_SAMPLES) {
           // Audible but empty: the decoder can lose the last word at a hard edge. One padded retry, never a loop.
-          const padded = new Float32Array(samples.length + RETRY_PAD_SAMPLES)
-          padded.set(samples)
+          const padded = new Float32Array(body.length + RETRY_PAD_SAMPLES)
+          padded.set(body)
           text = await decode(padded)
         }
-        if (text === '' && level >= AUDIBLE_RMS && samples.length >= HEAD_TRIM_MIN_SAMPLES) {
+        if (text === '' && level >= AUDIBLE_RMS && body.length >= HEAD_TRIM_MIN_SAMPLES) {
           for (const seconds of HEAD_TRIMS_SEC) {
-            const trimmed = samples.subarray(Math.round(SAMPLE_RATE * seconds))
+            const trimmed = body.subarray(Math.round(SAMPLE_RATE * seconds))
             const padded = new Float32Array(trimmed.length + TAIL_PAD_SAMPLES)
             padded.set(trimmed)
             text = await decode(padded)

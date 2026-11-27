@@ -60,6 +60,20 @@ describe('parakeet empty-decode retry', () => {
     expect(port.sent[0]).toEqual({ type: 'result', id: 'a', text: 'hello there' })
   })
 
+  it('drops a quiet lead-in before the finished decode', async () => {
+    const { port, decodedLengths } = host(['heard'])
+    const quiet = new Float32Array(Math.round(16_000 * 0.5))
+    const tone = new Float32Array(Math.round(16_000)).fill(0.2)
+    const pcm = new Float32Array(quiet.length + tone.length)
+    pcm.set(tone, quiet.length)
+    port.emit('message', { data: { type: 'transcribe', id: 'lead', files, pcm: pcm.buffer } })
+    await waitForCount(port, 1)
+    const lead = Math.round(16_000 * 0.08)
+    const kept = pcm.length - (quiet.length - lead)
+    expect(decodedLengths).toEqual([kept + Math.round(16_000 * 0.5)])
+    expect(port.sent[0]).toEqual({ type: 'result', id: 'lead', text: 'heard' })
+  })
+
   it('decodes a live preview once, without padding or a retry', async () => {
     const { port, decodedLengths } = host(['', 'should not run'])
     port.emit('message', { data: { type: 'transcribe', id: 'p', files, pcm: speech(0.64), preview: true } })
