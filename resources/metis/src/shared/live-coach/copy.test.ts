@@ -110,13 +110,17 @@ describe('live coach copy', () => {
     expect(LIVE_COACH_COPY.followUpsOne).toBe('1 follow-up saved for after the call')
   })
 
-  it('tells the truth in Settings: transcript excerpts are sent to the AI, nobody on the call sees anything', () => {
+  it('tells the truth in Settings: a private tip, transcript excerpts go to the AI, nobody on the call sees it', () => {
     const text = LIVE_COACH_COPY.settings.description
+    expect(text.startsWith('During a call you get a short private tip, only for you, never shown to the other people')).toBe(
+      true
+    )
     expect(text).not.toContain('Nothing is sent to anyone')
-    expect(text.toLowerCase()).toContain('short parts of the transcript go to your company ai to check things off')
+    expect(text).toContain('Short parts of the transcript go to your company AI to check things off.')
     expect(JSON.stringify(LIVE_COACH_COPY.settings)).not.toContain('tick the checklist')
-    expect(text.toLowerCase()).toContain('nothing is shown to other people on the call')
-    expect(text.split(/[.!?]+/).filter((part) => part.trim()).length).toBe(1)
+    expect(text).toContain('never shown to the other people')
+    expect(text).not.toMatch(/transcript[^.]*other people/)
+    expect(text.split(/[.!?]+/).filter((part) => part.trim()).length).toBe(3)
   })
 
   it('gives every scorecard tip as one short sentence', () => {

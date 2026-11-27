@@ -53,6 +53,9 @@ export function CoachSourcesSection({
   const { setSource, isOn } = useSourceToggles({ saved: settings.liveCoachSources })
   return (
     <Section title={copy.settingsTitle} desc={copy.settingsHelp} notice="consent" icon={Plug}>
+      {!settings.liveCoach && (
+        <p className="px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.coachOff}</p>
+      )}
       {sources === null && <p className="px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.loading}</p>}
       {sources !== null && sources.every((s) => s.slot) && (
         <p className="px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.none}</p>

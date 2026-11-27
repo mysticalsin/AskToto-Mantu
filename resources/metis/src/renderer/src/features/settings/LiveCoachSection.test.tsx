@@ -144,9 +144,9 @@ describe('LiveCoachSection', () => {
 
   it('reads the levels in plain words', () => {
     const text = textOf(setup().tree)
-    expect(text).toContain('Gentle: a tip every 15 to 60 seconds')
-    expect(text).toContain('Standard: a tip every 10 to 30 seconds')
-    expect(text).toContain('Strict: a tip every 5 to 10 seconds')
+    expect(text).toContain('Gentle: a tip every 15 to 60 seconds, and the tip stays private.')
+    expect(text).toContain('Standard: a tip every 10 to 30 seconds, and the tip stays private.')
+    expect(text).toContain('Strict: a tip every 5 to 10 seconds, and the tip stays private.')
     expect(text).not.toContain('Calm')
     expect(text).not.toContain('Coach me hard')
   })

@@ -275,9 +275,10 @@ Home is the one window that composes the person's assistants, conversations and 
 
 ## Live coach
 
-Short private cues while the user records a call. The engine is pure and reads the transcript lines the overlay already holds; `src/shared/live-coach/copy.ts` is the single source of every string below.
+A short private tip while you record a call. Only you see it. It is never shown to the other people on the call, and only after you allow it. The engine is pure and reads the transcript lines the overlay already holds; `src/shared/live-coach/copy.ts` is the single source of every string below.
 
 - **Placement.** The coach has its own transparent window on the display's right edge, never part of the chat overlay (the chat stays top center). Shut it is a 24 by 72 handle flush with the edge; hovering opens the panel (cue card, next question, follow-ups line) and it stays open a moment after the pointer leaves. A pending consent question opens it by itself. The window exists only while the coach is on: with the switch off there is no window, no model check and no listening. The engine runs in the overlay, where the transcript is, and publishes plain data to the edge window; the edge window sends back only a fixed set of taps. It follows Hide from screen capture like every other window. The panel is never blank: a calm line shows while it waits.
+- **Settings.** The Coach tab leads with the switch and the private-tip sentence. Connections and company intel stay below it. While the coach is off, company intel says the coach is off and to switch it on before choosing sources. A source the company has not connected stays disabled and says "Your company can connect this." A connection search sends the company name and up to three short topics, never the transcript. Nothing is written until you confirm.
 - **Consent.** Once per meeting, before anything else, the panel asks one question with two buttons, Accept and Refuse. They are the same element with the same classes and size, and neither is primary. While the question shows, nothing else renders and the coach does nothing: no tick, no cue, no model check. Refuse keeps the coach silent for that meeting; the next meeting asks again. Main enforces it, so a model check without a recorded Accept answers unavailable. The wording is a placeholder until the owner approves the legal text.
 - **Simplicity.** The checklist, the stage, the talk ratio and the captured items are never shown during a call. They pick the next line and feed the scorecard.
 - **One cue.** At most one cue card is visible: a chip, the line to say in quotes, and a short why. It lives 20 s, or until Used it or Skip. Each level has a fastest and a slowest: Strict 5 s and 10 s, Standard 10 s and 30 s, Gentle 15 s and 60 s. Fastest is the least time between two cues; slowest is the longest the coach stays silent, after which the next open item is offered as the next line to say (a Next line cue, shown at every level). No gap goes under 5 s or over 60 s, and a visible cue gives way when the next one is due. The model check runs every 5 s (Strict), 10 s (Standard) or 15 s (Gentle), never while the previous check is still running. Two Skips on one cue type mute that type for the meeting.
@@ -347,12 +348,13 @@ Copy, English in this release:
 | Organisation off | Your organisation has turned coaching off. |
 | Strip | The chip and the line to say, or the idle line (button: Open coach / Close coach) |
 | Settings title | Live coach |
-| Settings description | Off until you turn it on, and every call still asks first. Short private cues while you record a call, one at a time. Short parts of the transcript go to your company AI to check things off. Nothing is shown to other people on the call. |
+| Settings description, off | During a call you get a short private tip, only for you, never shown to the other people, and only after you allow it. Every call still asks first. Short parts of the transcript go to your company AI to check things off. |
+| Settings description, on | During a call you get a short private tip, only for you, never shown to the other people. Every call still asks first. Short parts of the transcript go to your company AI to check things off. |
 | Settings toggle | Live coach |
 | Settings intensity label | How often |
-| Gentle | Gentle: a tip every 15 to 60 seconds |
-| Standard | Standard: a tip every 10 to 30 seconds |
-| Strict | Strict: a tip every 5 to 10 seconds |
+| Gentle | Gentle: a tip every 15 to 60 seconds, and the tip stays private. |
+| Standard | Standard: a tip every 10 to 30 seconds, and the tip stays private. |
+| Strict | Strict: a tip every 5 to 10 seconds, and the tip stays private. |
 | Brief | Before the call / Pre-call brief / Close brief / Refresh / Reading your notes. / Last refreshed {time} |
 | Brief sections | Last meeting / You promised / They promised / People / Concerns they raised / Questions to ask |
 | Brief empty | Nothing on file for this meeting yet. |

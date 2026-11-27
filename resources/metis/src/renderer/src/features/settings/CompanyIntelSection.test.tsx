@@ -51,6 +51,8 @@ describe('Coach tab, Company intel', () => {
   it('says the coach is off when it is, and a managed key locks the switches', () => {
     const off = setup({}, { liveCoach: false })
     expect(off.text).toContain(LIVE_COACH_COPY.intel.coachOff)
+    expect(off.text).toContain('Your company can connect this.')
+    expect(off.text.indexOf(LIVE_COACH_COPY.intel.coachOff)).toBeLessThan(off.text.indexOf('Company newsroom'))
     for (const t of off.toggles) expect((t.props as { disabled: boolean }).disabled).toBe(true)
     const locked = setup({}, { managedKeys: ['companyIntelSources'] } as never)
     for (const t of locked.toggles) expect((t.props as { disabled: boolean }).disabled).toBe(true)

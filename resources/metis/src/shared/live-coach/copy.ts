@@ -85,7 +85,8 @@ export const LIVE_COACH_COPY = {
     actionFailed: 'That did not go through. Nothing was added.',
     settingsTitle: 'Connections',
     settingsHelp:
-      'Let the coach read from a connection and suggest what to do next. Everything is off until you switch it on. Nothing is written or sent until you confirm.',
+      'Each connection stays off until you switch it on. The coach can read it and suggest a next step. A search sends the company name and up to three short topics, never the transcript. Nothing is written until you confirm.',
+    coachOff: 'The coach is off. A connection you switch on here is not read until the coach is on.',
     switchLabel: 'Let the coach use this',
     notConnected: 'Not connected yet',
     noReadTool: 'Connected, but it has no read-only search the coach can use',
@@ -95,7 +96,7 @@ export const LIVE_COACH_COPY = {
   },
   intel: {
     title: 'Company intel',
-    help: 'Before a call with an outside company, and during it, the coach can use what trusted sources say about that company. Every source is off until you switch it on. Only the company name leaves this device, never your meeting, your attendees or what is said.',
+    help: 'The coach can use these sources before a call with an outside company, and during it. Every source stays off until you switch it on. Only the company name leaves this device, never your meeting, your attendees or what is said.',
     coachOff: 'The coach is off. Switch it on above, then choose sources.',
     switchLabel: 'Let the coach use this source',
     slot: 'Set up by your company. Not available yet.',
@@ -128,7 +129,8 @@ export const LIVE_COACH_COPY = {
   /** Placeholder wording until the owner approves the legal text. */
   consent: {
     text: 'Use the live coach for this meeting?',
-    settingsText: 'Turn on the live coach? It listens to your calls and shows short private cues.',
+    settingsText:
+      'Turn on the live coach? You get a short private tip during a call, only for you, never shown to the other people. Short parts of the transcript go to your company AI to check things off.',
     accept: 'Accept',
     refuse: 'Refuse'
   },
@@ -151,16 +153,16 @@ export const LIVE_COACH_COPY = {
   settings: {
     title: 'Live coach',
     description:
-      'Off until you turn it on: every call still asks first, short parts of the transcript go to your ' +
-      'company AI to check things off, and nothing is shown to other people on the call.',
+      'During a call you get a short private tip, only for you, never shown to the other people, and only after you allow it. ' +
+      'Every call still asks first. Short parts of the transcript go to your company AI to check things off.',
     descriptionOn:
-      'On: every call still asks first, short parts of the transcript go to your company AI to check ' +
-      'things off, and nothing is shown to other people on the call.',
+      'During a call you get a short private tip, only for you, never shown to the other people. ' +
+      'Every call still asks first. Short parts of the transcript go to your company AI to check things off.',
     toggle: 'Live coach',
     intensityLabel: 'How often',
-    calm: 'Gentle: a tip every 15 to 60 seconds',
-    standard: 'Standard: a tip every 10 to 30 seconds',
-    hard: 'Strict: a tip every 5 to 10 seconds'
+    calm: 'Gentle: a tip every 15 to 60 seconds, and the tip stays private.',
+    standard: 'Standard: a tip every 10 to 30 seconds, and the tip stays private.',
+    hard: 'Strict: a tip every 5 to 10 seconds, and the tip stays private.'
   },
   /** The pre-call brief: what was said and promised last time, from your own meeting notes. */
   brief: {
