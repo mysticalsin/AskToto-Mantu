@@ -23,7 +23,9 @@ import {
   accessibilityCardView,
   chordsClash,
   dictationLiveLine,
-  dictationShortcutNotice
+  dictationShortcutNotice,
+  dictationTestHint,
+  type DictationTestBlock
 } from './dictation-section-model'
 
 const HINT = 'text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]'
@@ -82,6 +84,16 @@ export function DictationSection({
   const dictationOff = !on && !managed && !cloudOnly
   const dictationOffReasonId = dictationOff ? 'dictation-off-reason' : undefined
   const clash = chordsClash(chord, holdChord)
+  const testBlock: DictationTestBlock = noMic
+    ? 'microphone'
+    : cloudOnly
+      ? 'cloud'
+      : managed && !on
+        ? 'managed'
+        : !on
+          ? 'off'
+          : null
+  const testDisabled = subDisabled || noMic
   const notice = on ? dictationShortcutNotice(status?.shortcut) : null
   const live = on ? dictationLiveLine(status?.state, status?.message) : null
   const micStatus = permissions?.microphone
@@ -277,7 +289,7 @@ export function DictationSection({
             </label>
             <button
               type="button"
-              disabled={subDisabled}
+              disabled={testDisabled}
               aria-describedby={dictationOffReasonId}
               onClick={() => setTesting(true)}
               className="no-drag cl-focus rounded-md border border-[var(--cl-border)] px-2.5 py-1.5 text-xs font-medium text-[color:var(--cl-foreground)] disabled:cursor-not-allowed disabled:opacity-50"
@@ -289,8 +301,8 @@ export function DictationSection({
             id="dictation-test-box"
             ref={testRef}
             rows={3}
-            disabled={subDisabled}
-            placeholder={DICTATION_COPY.testPlaceholder}
+            disabled={testDisabled}
+            placeholder={testBlock ? DICTATION_COPY.testBlockedPlaceholder : DICTATION_COPY.testPlaceholder}
             onBlur={() => setTesting(false)}
             aria-describedby={
               dictationOffReasonId
@@ -300,7 +312,7 @@ export function DictationSection({
             className={'w-full resize-none ' + ctl}
           />
           <span id="dictation-test-hint" className={HINT}>
-            {DICTATION_COPY.testHint(chordChips(chord, platform).join(' '))}
+            {dictationTestHint(chordChips(chord, platform).join(' '), testBlock)}
           </span>
           <span id="dictation-test-live" aria-live="polite" className={`min-h-[14px] ${HINT}`}>
             {live}

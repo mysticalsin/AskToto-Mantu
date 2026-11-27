@@ -47,6 +47,7 @@ export const DICTATION_COPY = {
   testButton: 'Test dictation',
   testHint: (chord: string): string => `Click the box, hold ${chord}, say a sentence, then let go. Your words appear in the box.`,
   testPlaceholder: 'Your dictated words appear here',
+  testBlockedPlaceholder: 'Nothing can be dictated here right now.',
   micWhy: 'Dictation listens only while you hold the shortcut. Métis needs your microphone to hear you.'
 } as const
 
@@ -63,6 +64,24 @@ export function dictationShortcutNotice(shortcut: DictationShortcut | undefined)
       return 'The dictation shortcut stopped working, so restart Métis to bring it back.'
     default:
       return null
+  }
+}
+
+export type DictationTestBlock = 'microphone' | 'cloud' | 'managed' | 'off' | null
+
+/** The test box only invites a real try when dictation can hear this computer. */
+export function dictationTestHint(chord: string, block: DictationTestBlock): string {
+  switch (block) {
+    case 'microphone':
+      return 'No microphone was found, so this test cannot hear you.'
+    case 'cloud':
+      return 'Your organization requires cloud speech, so this test stays off.'
+    case 'managed':
+      return "Your organization sets this, so this test stays off."
+    case 'off':
+      return 'Turn on Use dictation above. This test stays off until then.'
+    default:
+      return DICTATION_COPY.testHint(chord)
   }
 }
 
