@@ -1,31 +1,14 @@
-// Static (eager) import — NOT `await import()`. The main process is bytecode-compiled (electron-vite
-// bytecodePlugin → index.jsc); dynamic import() throws "A dynamic import callback was not specified" under
-// bytecode, which broke Spotlight Ref / every Dust call in the built app. @dust-tt/client is CJS, so a
-// static import resolves to a require at build time and is bytecode-safe (same pattern as the Anthropic SDK).
-import { DustAPI } from '@dust-tt/client'
+// DustAPI is constructed only in dust-client.ts. A dynamic import() throws under the bytecode build.
 import { authStatus } from '../auth'
-import { mainLog, auditLog } from '../logger'
+import { auditLog } from '../logger'
 import { type StreamOptions, type StreamHandle, errMsg, idleWatchdog, userText } from './shared'
 import { registerDustConversationState } from './dust-conversation-state'
 import { attachScreenshot, type DustFileContentFragment } from './dust-attachments'
-import { redactSecrets } from '@shared/redact'
+import { createDustApi } from './dust-client'
 import { dustAgentUnavailableMessage } from '@shared/quick-actions'
 import { DUST_SPOTLIGHT_REF_AGENT_ID } from '@shared/ipc'
 import { runManagedDustChat, projectNameForDataAndAiAsk } from '../dust-cli-chat'
 import { fetchDustProjects, matchDataAndAiProjects } from '../dust-projects'
-
-/**
- * Logger for the @dust-tt/client. It logs several EXPECTED, already-handled conditions straight to
- * whatever logger we hand it — and passing raw `console` spammed the terminal with scary errors:
- *   - the pre-refresh 401 (`expired_oauth_token_error`) that our self-heal re-mints + retries,
- *   - the terminal `done` line the client's SSE JSON parser chokes on at end-of-stream,
- *   - the AbortError on normal teardown (we abort the controller when the answer completes / is stopped).
- * Genuine, unexpected client errors still reach the user via handlers.onError. This wrapper swallows the
- * benign lines and routes anything else to the diagnostic log, keeping the console clean. Built on
- * `console` so any method the client calls still exists.
- */
-const DUST_BENIGN =
-  /expired_oauth_token|valid authenticat\w+ credentials?|is not valid json|failed parsing chunk|failed processing event stream|aborterror|operation was aborted/i
 
 // A Dust OAuth token that has expired surfaces as a 401 before any answer token — but the exact
 // wording drifts across Dust API versions: "expired_oauth_token_error", "…does not have valid
@@ -70,53 +53,6 @@ export function isDustAgentUnavailableError(err: any): boolean {
 // everything else surfaces its own message unchanged.
 const mapDustError = (e: unknown, spotlight: boolean): string =>
   isDustAgentUnavailableError(e) ? dustAgentUnavailableMessage(spotlight) : errMsg(e)
-function dustLogger(): Console {
-  const blobOf = (args: unknown[]): string =>
-    args
-      .map((a) => {
-        if (a instanceof Error) return `${a.name}: ${a.message}`
-        if (a && typeof a === 'object') {
-          try {
-            return JSON.stringify(a, (_k, v) => (v instanceof Error ? `${v.name}: ${v.message}` : v))
-          } catch {
-            return String(a)
-          }
-        }
-        return String(a)
-      })
-      .join(' ')
-  const forward = (level: 'info' | 'warn', args: unknown[]): void => {
-    try {
-      // The SDK attaches content-bearing fields (rawText/conversation/message) to error objects on schema
-      // drift — rawText is the raw response body, which for a conversation call is the full transcript +
-      // prompt just sent to Dust. Strip those fields before this ever reaches the on-disk log; redactSecrets
-      // alone only catches high-confidence secret patterns, not general transcript content.
-      const sanitized = args.map((a) => {
-        if (a && typeof a === 'object' && !(a instanceof Error)) {
-          const { rawText, conversation, message, ...rest } = a as Record<string, unknown>
-          return rest
-        }
-        return a
-      })
-      const blob = blobOf(sanitized)
-      // Named rather than "handled elsewhere": an unspecific pointer is the shape that let three real
-      // defects hide behind a comment (MQA-244 the worst). These lines are console noise from the Dust
-      // client during a normal reconnect; the failure they describe surfaces through streamDust's own
-      // error path (onError / the auth-retry below), which is what actually acts on it.
-      if (DUST_BENIGN.test(blob)) return
-      mainLog[level]('[dust-client]', redactSecrets(blob))
-    } catch {
-      /* logging must never throw into the stream */
-    }
-  }
-  const logger = Object.create(console) as Console // inherit every console method, override the noisy ones
-  logger.error = (...a: unknown[]) => forward('warn', a)
-  logger.warn = (...a: unknown[]) => forward('warn', a)
-  logger.info = (...a: unknown[]) => forward('info', a)
-  logger.log = (...a: unknown[]) => forward('info', a)
-  logger.debug = (...a: unknown[]) => forward('info', a)
-  return logger
-}
 
 // One Dust conversation per meeting per agent, not one per request. Fact-check, Explain, Spotlight Ref, and
 // every other Dust-routed quick-action fired during the SAME meeting reuse their agent's conversation, so
@@ -192,11 +128,11 @@ export async function prewarmDustConversation(
   )
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const api: any = new DustAPI(
-      { url: creds.baseURL || 'https://dust.tt' },
-      { workspaceId: creds.workspaceId, apiKey: creds.apiKey },
-      dustLogger()
-    )
+    const api: any = createDustApi({
+      baseURL: creds.baseURL,
+      workspaceId: creds.workspaceId,
+      apiKey: creds.apiKey
+    })
     // No message: an empty unlisted conversation. The first real ask lands in it through the normal
     // reused-conversation path (postUserMessage + stream) instead of paying createConversation.
     const created = await api.createConversation({ title: null, visibility: 'unlisted' })
@@ -335,11 +271,11 @@ export function streamDust(opts: StreamOptions): StreamHandle {
     // types don't match this code's message shape, and reconciling the full Dust SDK surface is out of
     // scope for the bytecode fix. Runtime behavior is unchanged; only the static import differs.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const api: any = new DustAPI(
-      { url: creds.baseURL || 'https://dust.tt' },
-      { workspaceId: creds.workspaceId || '', apiKey: creds.apiKey },
-      dustLogger()
-    )
+    const api: any = createDustApi({
+      baseURL: creds.baseURL,
+      workspaceId: creds.workspaceId || '',
+      apiKey: creds.apiKey
+    })
     // On a pre-token auth failure, refresh the token once and replay the same request.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const retryIfAuth = async (err: any): Promise<boolean> => {
@@ -516,11 +452,11 @@ export function streamDust(opts: StreamOptions): StreamHandle {
           // before the provider retry, matching the main dispatch contract.
           await opts.beforeProviderAttempt?.()
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          const freshApi: any = new DustAPI(
-            { url: fresh.baseURL || 'https://dust.tt' },
-            { workspaceId: fresh.workspaceId || '', apiKey: fresh.apiKey },
-            dustLogger()
-          )
+          const freshApi: any = createDustApi({
+            baseURL: fresh.baseURL,
+            workspaceId: fresh.workspaceId || '',
+            apiKey: fresh.apiKey
+          })
           streamed = await freshApi.streamAgentAnswerEvents({
             conversation,
             userMessageId: messageSId,

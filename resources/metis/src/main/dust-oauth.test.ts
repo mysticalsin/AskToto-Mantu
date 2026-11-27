@@ -266,6 +266,15 @@ describe('dust-oauth', () => {
       const r = await listDustWorkspacesForToken('token', 'us-central1')
       expect(r).toEqual({ ok: false, error: 'boom' })
     })
+
+    it('strips an echoed access token from a workspace-list failure', async () => {
+      const token = 'dust-live-token-0123456789abcdef'
+      me.mockResolvedValue({ isErr: () => true, error: new Error(`rejected ${token}`) })
+      const r = await listDustWorkspacesForToken(token, 'us-central1')
+      expect(r.ok).toBe(false)
+      if (r.ok) return
+      expect(r.error).not.toContain(token)
+    })
   })
 
   describe('completeDustOAuthLogin', () => {
