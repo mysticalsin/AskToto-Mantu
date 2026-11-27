@@ -28,6 +28,11 @@ import { AutomationSections } from './AutomationSections'
 import { CustomMcpSection } from './CustomMcpSection'
 import { M365ConnectSection } from './M365ConnectSection'
 import { OpenClaudeFolderButton } from './OpenClaudeFolderButton'
+import { DustConnectionRow } from './connections/DustConnectionRow'
+
+function dustSignOutUnavailable(): Promise<void> {
+  return Promise.reject(new Error('Dust sign-out is unavailable.'))
+}
 
 // Last recent-meetings list fetched this session — reused on remount so revisiting this tab shows the
 // prior list instantly instead of flashing "Loading…" again, while the effect below still refreshes it.
@@ -149,12 +154,16 @@ export function TimeSavedSettings({
 export function IntelligenceTab({
   settings,
   patch,
+  clearKey = dustSignOutUnavailable,
+  refreshSettings = async () => {},
   onOpenIntelligence,
   onOpenHistory,
   onOpenMeeting
 }: {
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => void
+  clearKey?: (provider: 'dust') => Promise<void>
+  refreshSettings?: () => Promise<void>
   onOpenIntelligence?: () => void
   onOpenHistory?: () => void
   onOpenMeeting?: (file: string) => void
@@ -337,6 +346,12 @@ export function IntelligenceTab({
 
       <Section title="Connections" icon={Link2}>
         <div className="flex flex-col gap-3">
+          <DustConnectionRow
+            settings={settings}
+            patch={patch}
+            clearKey={clearKey}
+            refresh={refreshSettings}
+          />
           <div data-connection-row="bidstack" className="flex items-start gap-2.5">
             <MessageSquare
               size={16}
