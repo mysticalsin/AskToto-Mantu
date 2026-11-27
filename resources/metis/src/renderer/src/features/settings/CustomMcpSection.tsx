@@ -76,13 +76,13 @@ export function CustomMcpSection(): JSX.Element {
   return (
     <Section
       title="Servers you add"
-      desc="Read-only research sources you add yourself. Nothing is used until you review its tools and turn it on, and your organisation can block any server. A tool you tick for Ask receives the question you type; it is the only thing sent."
+      desc="Research sources you add yourself. Nothing is used until you look at what the server can do and turn it on. Your organisation can block a server. Only the question you type is sent."
       notice="privacy"
       icon={Plug}
     >
       <div className="flex flex-col gap-2">
         {servers.length === 0 && (
-          <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">No custom servers yet.</p>
+          <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">No servers yet.</p>
         )}
         {servers.map((v) => {
           const row = toServerRow(v)
