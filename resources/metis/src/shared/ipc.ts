@@ -1736,6 +1736,19 @@ function isWindowsPlatform(): boolean {
   return false
 }
 
+// Ctrl+Alt+Arrow cannot be grabbed on Windows (Intel display-rotation hotkey) or Linux (workspace
+// switching). macOS can. `typeof` guards match isWindowsPlatform: a bare `process` throws in the renderer.
+function platformReservesCtrlAltArrow(): boolean {
+  if (typeof process !== 'undefined' && process.platform) {
+    return process.platform === 'win32' || process.platform === 'linux'
+  }
+  if (typeof navigator !== 'undefined' && navigator.platform) {
+    const platform = navigator.platform.toLowerCase()
+    return platform.includes('win') || platform.includes('linux')
+  }
+  return false
+}
+
 export const DEFAULT_SHORTCUTS: Record<HotkeyAction, string> = {
   ask: 'CommandOrControl+Shift+Return',
   hide: 'CommandOrControl+\\',
@@ -1750,13 +1763,12 @@ export const DEFAULT_SHORTCUTS: Record<HotkeyAction, string> = {
   explain: '',
   summarize: '',
   'spotlight-ref': '',
-  // Ctrl+Alt+Arrow is the long-standing Intel iGPU control-panel hotkey for rotating the display on
-  // Windows — Windows gets a different modifier set to avoid that collision; mac/Linux are unaffected
-  // and keep Cmd/Ctrl+Alt+Arrow.
-  'scroll-up': isWindowsPlatform() ? 'Alt+Shift+Up' : 'CommandOrControl+Alt+Up',
-  'scroll-down': isWindowsPlatform() ? 'Alt+Shift+Down' : 'CommandOrControl+Alt+Down',
-  'scroll-left': isWindowsPlatform() ? 'Alt+Shift+Left' : 'CommandOrControl+Alt+Left',
-  'scroll-right': isWindowsPlatform() ? 'Alt+Shift+Right' : 'CommandOrControl+Alt+Right',
+  // Ctrl+Alt+Arrow is reserved: Intel display rotation on Windows, workspace switching on Linux.
+  // Those platforms use Alt+Shift+Arrow. macOS keeps Cmd+Alt+Arrow.
+  'scroll-up': platformReservesCtrlAltArrow() ? 'Alt+Shift+Up' : 'CommandOrControl+Alt+Up',
+  'scroll-down': platformReservesCtrlAltArrow() ? 'Alt+Shift+Down' : 'CommandOrControl+Alt+Down',
+  'scroll-left': platformReservesCtrlAltArrow() ? 'Alt+Shift+Left' : 'CommandOrControl+Alt+Left',
+  'scroll-right': platformReservesCtrlAltArrow() ? 'Alt+Shift+Right' : 'CommandOrControl+Alt+Right',
   settings: '', // no global shortcut by default; opened from bar or tray
   home: isWindowsPlatform() ? 'Alt+Shift+H' : 'Control+Command+A', // G51 Home (Clicky's Control+Command+A on macOS)
   // Agenda is reached from the tray only (the Cluely bar redesign dropped its toolbar button). Kept out
