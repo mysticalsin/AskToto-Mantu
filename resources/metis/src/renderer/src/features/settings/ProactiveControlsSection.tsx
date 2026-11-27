@@ -7,7 +7,7 @@ import { ctl } from '../../ui/ctl'
 
 /** What the person is told: behavior per mode, not intensity. Kept in one place so it is reviewed together. */
 export const PROACTIVE_CONTROLS_COPY = {
-  title: 'When Métis speaks up',
+  title: 'When to answer',
   label: 'Automatic cards',
   modes: {
     manual: {

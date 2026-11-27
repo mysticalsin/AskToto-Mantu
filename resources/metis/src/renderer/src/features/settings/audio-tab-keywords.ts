@@ -44,6 +44,7 @@ export const AUDIO_TAB_KEYWORDS: string[] = [
   'speed',
   'preview voice',
   // Proactive controls (G77)
+  'when to answer',
   'when métis speaks up',
   'when metis speaks up',
   'automatic cards',
