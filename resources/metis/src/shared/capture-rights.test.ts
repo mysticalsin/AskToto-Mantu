@@ -369,4 +369,22 @@ describe('F9: app path helpers and pane fallbacks', () => {
     expect(by(linux, 'microphone').statusText).toBe('No permission needed')
     expect(by(linux, 'microphone').statusText).not.toBe('Ready')
   })
+
+  it('an unrun capture test says it has not been tested', () => {
+    const linux = deriveCaptureRights({
+      platform: 'linux',
+      perms: {
+        microphone: 'not-required',
+        screenRecording: 'not-required',
+        screenDiagnosis: diag('granted')
+      },
+      tests: {}
+    })
+    expect(by(linux, 'screen')).toMatchObject({ statusText: 'Not tested', fix: 'test', buttonLabel: 'Test screen' })
+    expect(by(linux, 'meetingAudio')).toMatchObject({
+      statusText: 'Not tested',
+      fix: 'test',
+      buttonLabel: 'Test meeting audio'
+    })
+  })
 })

@@ -253,7 +253,7 @@ function afterGrant(
       }
       return stamp(row(kind, 'needs-ok', 'open-settings', windows, TURN_ON))
     default:
-      return stamp(row(kind, 'needs-ok', 'test', windows))
+      return stamp({ ...row(kind, 'needs-ok', 'test', windows), statusText: 'Not tested' })
   }
 }
 
