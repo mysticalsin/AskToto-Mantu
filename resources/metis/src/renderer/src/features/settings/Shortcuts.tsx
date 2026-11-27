@@ -344,7 +344,10 @@ export function Shortcuts({
         if (actions.length === 0) return null
         return (
           <div key={group} className="flex flex-col gap-1">
-            <div className="cl-eyebrow mb-1 px-1 text-[11px] font-semibold uppercase tracking-wider text-[color:var(--cl-muted-foreground)]">
+            <div
+              className="cl-eyebrow mb-1 px-1 text-[11px] font-semibold text-[color:var(--cl-muted-foreground)]"
+              style={{ textTransform: 'none', letterSpacing: '0' }}
+            >
               {group}
             </div>
             {actions.map((action) => {
@@ -370,7 +373,8 @@ export function Shortcuts({
                       <button
                         type="button"
                         onClick={() => set(action, '')}
-                        className="no-drag cl-focus rounded-md px-2 py-1 text-[11px] text-[color:var(--cl-muted-foreground)] hover:bg-white/[0.06] hover:text-[color:var(--cl-foreground)]"
+                        disabled={!current}
+                        className="no-drag cl-focus rounded-md px-2 py-1 text-[11px] text-[color:var(--cl-muted-foreground)] hover:bg-white/[0.06] hover:text-[color:var(--cl-foreground)] disabled:opacity-40"
                       >
                         Clear
                       </button>
