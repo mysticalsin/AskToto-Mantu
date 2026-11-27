@@ -403,6 +403,9 @@ export function AudioTab({
   const quietTitleId = useId()
   const quietHelpId = useId()
   const host = settingsCopyPlatform()
+  const audioDevices = useAudioDeviceCounts()
+  const noSpeaker = audioDevices != null && audioDevices.output === 0
+  const speakerNote = 'This computer has no speaker output, so this cannot play.'
   useEffect(() => {
     void window.toto
       .asrBundled()
@@ -698,21 +701,21 @@ export function AudioTab({
         )}
         <ToggleRow
           label="Start-of-recording chime"
-          desc="Plays a short tone so everyone knows the moment Métis starts listening."
+          desc={noSpeaker ? speakerNote : 'Plays a short tone so everyone knows the moment Métis starts listening.'}
           on={settings.playListenChime}
           onChange={(v) => patch({ playListenChime: v })}
           disabled={settings.managedKeys.includes('playListenChime')}
         />
         <ToggleRow
           label="Sound cues"
-          desc="A subtle tone when an answer is ready, and a gentle one if it fails."
+          desc={noSpeaker ? speakerNote : 'A subtle tone when an answer is ready, and a gentle one if it fails.'}
           on={settings.soundCues}
           onChange={(v) => patch({ soundCues: v })}
           disabled={settings.managedKeys.includes('soundCues')}
         />
         <ToggleRow
           label="Interface sounds"
-          desc="A soft click when you tap buttons. Turn off for fully silent interaction."
+          desc={noSpeaker ? speakerNote : 'A soft click when you tap buttons. Turn off for fully silent interaction.'}
           on={settings.uiSounds}
           onChange={(v) => patch({ uiSounds: v })}
           disabled={settings.managedKeys.includes('uiSounds')}
