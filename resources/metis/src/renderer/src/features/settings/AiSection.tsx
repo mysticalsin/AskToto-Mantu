@@ -570,7 +570,7 @@ export function AiSection({
           className="no-drag mt-2 flex items-center gap-1 text-[12px] text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]"
         >
           <ChevronDown size={12} className={adv ? 'rotate-180 transition-transform' : 'transition-transform'} />
-          Advanced
+          Change the model
         </button>
         {adv && (
           <div className="mt-2 flex flex-col gap-2">
