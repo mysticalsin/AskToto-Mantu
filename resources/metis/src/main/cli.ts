@@ -29,7 +29,7 @@
 import { spawn, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { mkdtemp, rm } from 'node:fs/promises'
-import { join, isAbsolute, posix } from 'node:path'
+import { join, posix } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createInterface } from 'node:readline'
 import { app, shell } from 'electron'
@@ -42,7 +42,8 @@ import type { CliActionResult, CliInstallResult, CliSessionVerdict } from '@shar
 import { managedCliEntry, managedCliCommand, installManagedCli, requireManagedNodePath } from './cli-installer'
 import type { CliConfig } from './cli-config'
 import { EXTRA_CLI_CONFIGS, scrubExtraCliEnv } from './cli-extra-adapters'
-import { childEnv, providerLoginEnv, validatedWindowsSystemRoot } from './child-env'
+import { childEnv, providerLoginEnv } from './child-env'
+import { resolveComSpec, resolveLoginShell, system32Path } from './windows-system-root'
 import { classifyExhaustion } from './llm/exhaustion'
 import { noteCliProbe } from './llm/cli-limit-park'
 import { CODEX_STREAM, LEAN_CLAUDE_ARGS, cliWarmHooks, codexModelArgs, isProtocolLine, withCodexModelFallback } from './cli-lean'
@@ -71,23 +72,19 @@ export function idleWatchdog(
   }
 }
 
-// ─── Known Windows system-binary fallbacks, pinned absolute ────────────────────────────────────
-// Windows CreateProcess resolves a bare filename by searching the launching app's own directory, then
-// the CURRENT WORKING DIRECTORY, before it ever consults PATH — so a bare 'cmd.exe'/'where' could be
-// shadowed by a binary planted in an attacker-writable cwd. Pin these known system binaries to the
-// validated Windows System32 path so a planted SystemRoot cannot redirect them.
-function system32(name: string): string {
-  // Explicit backslashes, not join(): these paths are only ever consumed by Windows CreateProcess, and
-  // host-native join() would emit '/' separators when the win32 branch runs under a platform-pinned test.
-  return `${validatedWindowsSystemRoot()}\\System32\\${name}`
-}
-
-/** cmd.exe target for cmdShimSpawn/installCli: prefer a valid absolute ComSpec (the user's real shell)
- *  when one is set, else pin to the known System32 binary rather than trust a bare 'cmd.exe' name. */
-function comSpecExe(): string {
-  const cs = process.env.ComSpec
-  return cs && isAbsolute(cs) ? cs : system32('cmd.exe')
-}
+// Windows CreateProcess searches the launching directory and the current directory before PATH.
+// taskkill.exe and where.exe therefore go through system32Path(), whose root is the loader-reported
+// Windows directory, or a corroborated <drive>:\Windows, else C:\Windows. The tool name is a relative
+// segment list: a drive, a .. segment, or a trailing space is refused. Backslashes are written out so
+// a win32 test on another OS does not turn them into slashes.
+// cmd.exe is resolveComSpec(). ComSpec is kept only when it is exactly that validated System32 cmd.exe.
+// Any other absolute path, including one that only normalizes onto cmd.exe, is discarded. The pin is
+// what CreateProcess receives.
+// The login shell is resolveLoginShell(). SHELL is kept only when it is an absolute path listed in
+// /etc/shells, that list and every parent directory are not group- or world-writable, and the shell
+// file is not group- or world-writable either. Otherwise the shell is /bin/zsh. The list is read once.
+// Child processes still receive childEnv(), which sets SystemRoot from the same validator. Spawn sites
+// pass an argv array and shell: false.
 
 /** On the Windows `.cmd`-shim path the spawned process is cmd.exe, which in turn launches the real
  *  node/claude (or node/codex) process as a grandchild. Aborting/killing only the immediate child
@@ -103,7 +100,7 @@ function comSpecExe(): string {
  */
 export function killWindowsProcessTree(pid: number | undefined): void {
   if (!pid || process.platform !== 'win32') return
-  execFile(system32('taskkill.exe'), ['/pid', String(pid), '/T', '/F'], { env: childEnv() }, () => {
+  execFile(system32Path('taskkill.exe'), ['/pid', String(pid), '/T', '/F'], { env: childEnv() }, () => {
     /* best-effort — nothing to do if the tree is already gone */
   })
 }
@@ -248,7 +245,10 @@ export async function resolveBin(bin: string): Promise<string | null> {
       // windowsHide: `where` is a console-subsystem binary — without this a child console window
       // flashes on screen even though nothing is printed to it. Absolute System32 path (not bare
       // 'where') so a planted where.exe earlier on PATH/cwd can't hijack the lookup.
-      const { stdout } = await execFileAsync(system32('where.exe'), [bin], { windowsHide: true, env: childEnv() })
+      const { stdout } = await execFileAsync(system32Path('where.exe'), [bin], {
+        windowsHide: true,
+        env: childEnv()
+      })
       const resolved = parseWhereOutput(stdout)
       if (resolved) return cacheResolved(bin, resolved)
     } catch {
@@ -262,7 +262,7 @@ export async function resolveBin(bin: string): Promise<string | null> {
     return managedBinFallback(bin)
   }
 
-  const shell = process.env.SHELL || '/bin/zsh'
+  const shell = await resolveLoginShell()
   try {
     const { stdout } = await execFileAsync(shell, ['-lc', RESOLVE_BIN_SCRIPT], {
       env: childEnv({ [RESOLVE_BIN_VAR]: bin })
@@ -412,7 +412,7 @@ export function cmdShimSpawn(
   // not glob, and the child's CRT strips the quotes, so `"*"` still reaches the child as `*`. cmd /s
   // still peels exactly the one outer pair; these inner pairs are untouched.
   const inner = [`"${bin}"`, ...args.map((a) => `"${a}"`)].join(' ')
-  return { command: comSpecExe(), args: ['/d', '/s', '/c', `"${inner}"`], windowsVerbatimArguments: true }
+  return { command: resolveComSpec(), args: ['/d', '/s', '/c', `"${inner}"`], windowsVerbatimArguments: true }
 }
 
 /** True when `bin` is a managed-CLI entry script installed by cli-installer.ts (one-click onboarding)
@@ -1400,12 +1400,12 @@ export async function installCli(provider: ProviderId, onProgress: (line: string
     return { ok: false, error: 'No installer for this provider.' }
   }
 
+  const loginShell = await resolveLoginShell()
   return new Promise<CliInstallResult>((resolve) => {
-    const loginShell = process.env.SHELL || '/bin/zsh'
     // pkg is a compile-time constant — no user input is interpolated here.
     const child =
       process.platform === 'win32'
-        ? spawn(comSpecExe(), ['/d', '/s', '/c', 'npm', 'i', '-g', pkg], {
+        ? spawn(resolveComSpec(), ['/d', '/s', '/c', 'npm', 'i', '-g', pkg], {
             env: childEnv(),
             shell: false,
             // Avoid a flashing console window for the cmd.exe install step.
