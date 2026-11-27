@@ -209,7 +209,9 @@ export function CaptureRightRowView({
               Open settings
             </button>
           )}
-          {row.kind === 'microphone' && granted.micTest && (
+          {row.kind === 'microphone' &&
+            granted.micTest &&
+            !(granted.micTest === 'blocked' && row.hint === MICROPHONE_MISSING_HINT) && (
             <span role="status" className="text-[11px] leading-snug opacity-70">
               {MIC_TEST_TEXT[granted.micTest]}
             </span>
