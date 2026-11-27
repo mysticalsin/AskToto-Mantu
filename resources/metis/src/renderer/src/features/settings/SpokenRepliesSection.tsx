@@ -31,6 +31,7 @@ export const SPOKEN_REPLIES_COPY = {
   meeting: 'Spoken replies are paused while Métis records a meeting. Answers stay on screen.',
   voiceLabel: 'Voice',
   systemVoice: 'Automatic · approved installed voice',
+  noVoice: 'No system voice',
   speedLabel: 'Speed',
   previewButton: 'Preview voice',
   stopPreviewButton: 'Stop preview',
@@ -239,7 +240,7 @@ export function SpokenRepliesSection({
             aria-label={SPOKEN_REPLIES_COPY.voiceLabel}
             className={'min-w-0 flex-1 ' + ctl}
           >
-            <option value="">{SPOKEN_REPLIES_COPY.systemVoice}</option>
+            <option value="">{unavailable ? SPOKEN_REPLIES_COPY.noVoice : SPOKEN_REPLIES_COPY.systemVoice}</option>
             {voices.map((voice) => (
               <option key={voice.id} value={voice.id}>
                 {voice.name} · {voice.language}
