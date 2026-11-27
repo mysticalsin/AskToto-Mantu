@@ -1,20 +1,26 @@
 /**
  * translation-channel.ts — the per-meeting live translation state machine (Métis 2.12 G73).
  *
- * A translation is bound to `(utteranceId, revision)`. The channel translates each applied final once, pushes the result
+ * A translation is bound to `(utteranceId, revision)`. The channel translates each applied final once and pushes it
  * only if that revision is still the latest final when the model answers, withdraws a delivered translation when its
- * line is corrected or retracted, and never touches the original transcript. Pure: the model call, the settings read and
- * the pushes are injected. Logs are codes only; meeting text never reaches `log`.
+ * line is corrected or retracted, and never touches the original transcript. Up to TRANSLATION_CONCURRENCY requests
+ * run at once. When at least two finals are already waiting, the oldest lines share one numbered request (at most
+ * TRANSLATION_MAX_BATCH, within TRANSLATION_MAX_SOURCE). A batch reply that is not one line per input is translated
+ * again, one line at a time. Pure: the model call, the settings read and the pushes are injected. Logs are codes only;
+ * meeting text never reaches `log`.
  */
-import type {
-  LiveTranslationTarget,
-  TranslationReset,
-  TranslationRetract,
-  TranslationSegment,
-  TranslationStatus
+import {
+  TRANSLATION_MAX_SOURCE,
+  type LiveTranslationTarget,
+  type TranslationReset,
+  type TranslationRetract,
+  type TranslationSegment,
+  type TranslationStatus
 } from '@shared/live-translation'
 
 export const TRANSLATION_MAX_PENDING = 32
+export const TRANSLATION_CONCURRENCY = 2
+export const TRANSLATION_MAX_BATCH = 4
 const MAX_TRACKED_UTTERANCES = 4_096
 
 export type TranslationLogCode = 'translation.unavailable' | 'translation.failed' | 'translation.stale_dropped'
@@ -41,16 +47,32 @@ export interface TranslationUtterance {
 
 export type ActiveTranslationTarget = Exclude<LiveTranslationTarget, 'off'>
 
+export interface TranslationSourceLine {
+  utteranceId: string
+  revision: number
+  text: string
+  lang?: string
+}
+
 export interface TranslateRequest {
   utteranceId: string
   revision: number
   text: string
   lang?: string
   target: ActiveTranslationTarget
+  /** Set only when this call covers two or more finals. Absent on a single line. */
+  lines?: readonly TranslationSourceLine[]
+}
+
+export interface TranslatedLine {
+  text: string
+  lowConfidence: boolean
 }
 
 export type TranslateOutcome =
   | { kind: 'ok'; text: string; lowConfidence: boolean }
+  | { kind: 'lines'; lines: readonly TranslatedLine[] }
+  | { kind: 'retry-lines' }
   | { kind: 'unavailable'; message: string }
   | { kind: 'failed' }
 
@@ -83,6 +105,13 @@ interface Job {
   text: string
   lang?: string
   epoch: number
+  /** A line from a batch that did not parse. It must not be coalesced again. */
+  alone?: boolean
+}
+
+interface Flight {
+  controller: AbortController
+  jobs: readonly Job[]
 }
 
 interface Channel {
@@ -96,7 +125,20 @@ interface Channel {
   readonly latest: Map<string, { revision: number; state: 'final' | 'retracted' }>
   readonly delivered: Map<string, number>
   readonly pending: Map<string, Job>
-  inFlight: AbortController | null
+  readonly inFlight: Set<Flight>
+}
+
+/** Numbered source for one coalesced request. Whitespace inside a line is flattened so one final stays one line. */
+export function translationBatchTranscript(texts: readonly string[]): string {
+  return texts.map((text, index) => `${index + 1}. ${text.replace(/\s+/g, ' ').trim()}`).join('\n')
+}
+
+function translationBatchFits(texts: readonly string[]): boolean {
+  return (
+    texts.length >= 2 &&
+    texts.length <= TRANSLATION_MAX_BATCH &&
+    translationBatchTranscript(texts).length <= TRANSLATION_MAX_SOURCE
+  )
 }
 
 const sameScope = (a: TranslationScope, b: TranslationScope): boolean =>
@@ -112,6 +154,51 @@ function bound<K, V>(map: Map<K, V>, key: K, value: V): void {
   }
 }
 
+function takeOldest(channel: Channel): Job[] | null {
+  for (const job of [...channel.pending.values()]) {
+    if (job.epoch !== channel.epoch) channel.pending.delete(job.utteranceId)
+  }
+  if (channel.pending.size === 0) return null
+  const queued = [...channel.pending.values()]
+  const first = queued[0]
+  let chosen: Job[]
+  if (first.alone || queued.length < 2) {
+    chosen = [first]
+  } else {
+    const batch: Job[] = []
+    for (const job of queued) {
+      if (job.alone || batch.length === TRANSLATION_MAX_BATCH) break
+      const texts = [...batch.map((row) => row.text), job.text]
+      if (batch.length >= 1 && !translationBatchFits(texts)) break
+      batch.push(job)
+    }
+    chosen = batch.length >= 2 ? batch : [first]
+  }
+  for (const job of chosen) channel.pending.delete(job.utteranceId)
+  return chosen
+}
+
+function requestFor(jobs: readonly Job[], target: ActiveTranslationTarget): TranslateRequest {
+  const first = jobs[0]
+  const base: TranslateRequest = {
+    utteranceId: first.utteranceId,
+    revision: first.revision,
+    text: first.text,
+    lang: first.lang,
+    target
+  }
+  if (jobs.length < 2) return base
+  return {
+    ...base,
+    lines: jobs.map((job) => ({
+      utteranceId: job.utteranceId,
+      revision: job.revision,
+      text: job.text,
+      lang: job.lang
+    }))
+  }
+}
+
 export function createTranslationChannels(deps: TranslationChannelDeps): TranslationChannels {
   const channels = new Map<number, Channel>()
 
@@ -123,11 +210,15 @@ export function createTranslationChannels(deps: TranslationChannelDeps): Transla
     }
   }
 
+  const abortFlights = (channel: Channel): void => {
+    for (const flight of channel.inFlight) flight.controller.abort()
+    channel.inFlight.clear()
+  }
+
   const close = (channel: Channel): void => {
     if (channel.closed) return
     channel.closed = true
-    channel.inFlight?.abort()
-    channel.inFlight = null
+    abortFlights(channel)
     channel.pending.clear()
     channel.latest.clear()
     channel.delivered.clear()
@@ -138,6 +229,12 @@ export function createTranslationChannels(deps: TranslationChannelDeps): Transla
     if (!channel.delivered.has(utteranceId)) return
     channel.delivered.delete(utteranceId)
     safe(() => deps.push.retract(channel.frame, { meetingStartedAt: channel.startedAt, utteranceIds: [utteranceId] }))
+  }
+
+  const stillCurrent = (channel: Channel, job: Job): boolean => {
+    if (channel.closed || job.epoch !== channel.epoch) return false
+    const latest = channel.latest.get(job.utteranceId)
+    return latest?.revision === job.revision && latest.state === 'final'
   }
 
   const accept = (channel: Channel, job: Job, outcome: TranslateOutcome): void => {
@@ -179,35 +276,89 @@ export function createTranslationChannels(deps: TranslationChannelDeps): Transla
     deps.log('translation.failed')
   }
 
-  const pump = (channel: Channel): void => {
-    if (channel.closed || channel.inFlight || channel.target === 'off') return
-    const next = channel.pending.entries().next()
-    if (next.done) return
-    const [id, job] = next.value
-    channel.pending.delete(id)
-    if (job.epoch !== channel.epoch) {
-      pump(channel)
+  const prependOwed = (channel: Channel, jobs: readonly Job[]): void => {
+    const rest = [...channel.pending.entries()]
+    channel.pending.clear()
+    for (const job of jobs) {
+      if (!stillCurrent(channel, job)) continue
+      channel.pending.set(job.utteranceId, { ...job, alone: true })
+    }
+    for (const [id, job] of rest) {
+      if (!channel.pending.has(id)) channel.pending.set(id, job)
+    }
+    while (channel.pending.size > TRANSLATION_MAX_PENDING) {
+      const last = [...channel.pending.keys()].at(-1)
+      if (last === undefined) break
+      channel.pending.delete(last)
+    }
+  }
+
+  const settle = (channel: Channel, flight: Flight, outcome: TranslateOutcome): void => {
+    if (channel.closed) return
+    const aborted = flight.controller.signal.aborted
+    const staleEpoch = flight.jobs.some((job) => job.epoch !== channel.epoch)
+    if (aborted || staleEpoch) {
+      for (const job of flight.jobs) {
+        if (!stillCurrent(channel, job)) deps.log('translation.stale_dropped')
+      }
       return
     }
-    const controller = new AbortController()
-    channel.inFlight = controller
-    const target = channel.target
-    let call: Promise<TranslateOutcome>
-    try {
-      call = deps.translate(
-        { utteranceId: job.utteranceId, revision: job.revision, text: job.text, lang: job.lang, target },
-        controller.signal
-      )
-    } catch {
-      call = Promise.resolve({ kind: 'failed' })
+    if (flight.jobs.length > 1) {
+      if (outcome.kind === 'lines' && outcome.lines.length === flight.jobs.length) {
+        flight.jobs.forEach((job, index) => {
+          const line = outcome.lines[index]
+          accept(channel, job, { kind: 'ok', text: line.text, lowConfidence: line.lowConfidence })
+        })
+        return
+      }
+      if (outcome.kind === 'unavailable') {
+        const live = flight.jobs.find((job) => stillCurrent(channel, job))
+        if (live) accept(channel, live, outcome)
+        for (const job of flight.jobs) {
+          if (!stillCurrent(channel, job)) deps.log('translation.stale_dropped')
+        }
+        return
+      }
+      const owed: Job[] = []
+      for (const job of flight.jobs) {
+        if (stillCurrent(channel, job)) owed.push(job)
+        else deps.log('translation.stale_dropped')
+      }
+      prependOwed(channel, owed)
+      return
     }
-    void call
-      .catch((): TranslateOutcome => ({ kind: 'failed' }))
-      .then((outcome) => {
-        if (channel.inFlight === controller) channel.inFlight = null
-        accept(channel, job, outcome)
-        pump(channel)
-      })
+    const job = flight.jobs[0]
+    if (outcome.kind === 'lines' || outcome.kind === 'retry-lines') {
+      accept(channel, job, { kind: 'failed' })
+      return
+    }
+    accept(channel, job, outcome)
+  }
+
+  const pump = (channel: Channel): void => {
+    if (channel.closed) return
+    const target = channel.target
+    if (target === 'off') return
+    while (channel.inFlight.size < TRANSLATION_CONCURRENCY) {
+      const jobs = takeOldest(channel)
+      if (!jobs) return
+      const controller = new AbortController()
+      const flight: Flight = { controller, jobs }
+      channel.inFlight.add(flight)
+      let call: Promise<TranslateOutcome>
+      try {
+        call = deps.translate(requestFor(jobs, target), controller.signal)
+      } catch {
+        call = Promise.resolve({ kind: 'failed' })
+      }
+      void call
+        .catch((): TranslateOutcome => ({ kind: 'failed' }))
+        .then((outcome) => {
+          channel.inFlight.delete(flight)
+          settle(channel, flight, outcome)
+          pump(channel)
+        })
+    }
   }
 
   const syncTarget = (channel: Channel, target: LiveTranslationTarget): void => {
@@ -215,8 +366,7 @@ export function createTranslationChannels(deps: TranslationChannelDeps): Transla
     channel.target = target
     channel.epoch += 1
     channel.unavailableNotified = false
-    channel.inFlight?.abort()
-    channel.inFlight = null
+    abortFlights(channel)
     channel.pending.clear()
     channel.delivered.clear()
     safe(() => deps.push.reset(channel.frame, { meetingStartedAt: channel.startedAt, target }))
@@ -239,7 +389,7 @@ export function createTranslationChannels(deps: TranslationChannelDeps): Transla
           latest: new Map(),
           delivered: new Map(),
           pending: new Map(),
-          inFlight: null
+          inFlight: new Set()
         }
         channels.set(meetingStartedAt, channel)
       } else if (!sameScope(channel.scope, utterance.scope)) {
