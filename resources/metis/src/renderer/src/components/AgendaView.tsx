@@ -66,7 +66,8 @@ export function AgendaView({ heading = true }: { heading?: boolean } = {}): JSX.
   const load = useCallback(async (): Promise<void> => {
     setLoading(true)
     setNotConfigured(false)
-    const settings = await window.toto.getSettings().catch(() => null)
+    const settings =
+      typeof window.toto.getSettings === 'function' ? await window.toto.getSettings().catch(() => null) : null
     if (settings?.microsoftAuth === 'skipped') {
       setRes({ ok: false, error: SIGN_IN_TO_ENABLE })
       setLoading(false)
@@ -144,7 +145,7 @@ export function AgendaView({ heading = true }: { heading?: boolean } = {}): JSX.
   } else if (notConfigured) {
     body = (
       <div className="px-1 py-5 text-[12px] leading-relaxed text-[color:var(--color-ink-2)]">
-        This needs your org’s Microsoft sign-in configured first.
+        Add your organization’s IDs in Settings → Meetings first.
       </div>
     )
   } else if (res?.needsConsent) {
