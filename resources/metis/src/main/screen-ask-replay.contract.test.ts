@@ -33,7 +33,10 @@ const askContextSrc = readModuleSource(join(__dirname, '..', 'renderer', 'src'),
   /\r\n/g,
   '\n'
 )
-const appSrc = readFileSync(join(__dirname, '..', 'renderer', 'src', 'App.tsx'), 'utf8').replace(/\r\n/g, '\n')
+const askSrc = readModuleSource(
+  join(__dirname, '..', 'renderer', 'src'),
+  './features/answer/useAskController'
+).text.replace(/\r\n/g, '\n')
 
 const askStartStart = indexSrc.indexOf('ipcMain.handle(IPC.askStart')
 const askStartBody = indexSrc.slice(
@@ -118,7 +121,7 @@ describe('MQA-180 — main reports whether the answer actually saw the screen', 
     // Same contract as the live capture path: a screen ask that ends up without the screen says so
     // (App.tsx's captureError banner), it does not just quietly drop the badge.
     expect(askContextSrc).toMatch(/export const SCREEN_CONTEXT_LOST_NOTICE =/)
-    expect(appSrc).toMatch(/setCaptureError\(SCREEN_CONTEXT_LOST_NOTICE\)/)
-    expect(appSrc).toMatch(/ask\.answer\?\.screenMissed/)
+    expect(askSrc).toMatch(/setCaptureError\(SCREEN_CONTEXT_LOST_NOTICE\)/)
+    expect(askSrc).toMatch(/ask\.answer\?\.screenMissed/)
   })
 })

@@ -9,7 +9,7 @@ const notification = source('src/main', './quiet-output')
 const settingsIpc = source('src/main/ipc', './settings-system-ipc')
 const askTurns = source('src/main/features/session-context', './ask-turn')
 const overlayToasts = source('src/renderer/src/components', './OverlayToasts')
-const app = source('src/renderer/src', './App')
+const askController = source('src/renderer/src', './features/answer/useAskController')
 const audioSettings = source('src/renderer/src/features/settings', './AudioTab')
 
 describe('G68 unsolicited output wiring', () => {
@@ -47,7 +47,7 @@ describe('G68 unsolicited output wiring', () => {
   })
 
   it('marks ambient suggestion and wrap-up requests for the main ask-turn gate', () => {
-    expect(app).toContain("outputIntent: 'ambient'")
+    expect(askController).toContain("outputIntent: 'ambient'")
     expect(askTurns).toContain('outputIntent')
     expect(askTurns).toContain('quietAction')
   })

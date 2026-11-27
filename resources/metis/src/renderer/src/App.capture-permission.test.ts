@@ -2,10 +2,16 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { sourceIndexOf, sourceLastIndexOf } from '../../../scripts/lib/source-layout'
+import { readModuleSource } from '../../test-helpers/module-source'
 
 // Normalize CRLF → LF: on a Windows checkout these files have \r\n endings, and an anchor whose
 // newline sits mid-string (e.g. "suggest.run({\n      mode: 'answer'") would never match "…({\r\n…".
-const app = readFileSync(join(__dirname, 'App.tsx'), 'utf8').replace(/\r\n/g, '\n')
+const app = [
+  readModuleSource(__dirname, './features/answer/useAskController').text,
+  readModuleSource(__dirname, './features/answer/AnswerContainer').text
+]
+  .join('\n')
+  .replace(/\r\n/g, '\n')
 const answer = readFileSync(join(__dirname, 'components', 'Answer.tsx'), 'utf8').replace(/\r\n/g, '\n')
 
 describe('screen-capture permission recovery', () => {
@@ -34,7 +40,7 @@ describe('screen-capture permission recovery', () => {
     // permission-denied class the old pin protected (typed chat swallowed by the screen notice) is now
     // structurally impossible — a typed ask never touches the capture path at all.
     const submitStart = sourceIndexOf(app, 'const submit = useCallback')
-    const submitEnd = sourceIndexOf(app, 'const factCheck = useCallback', submitStart)
+    const submitEnd = sourceIndexOf(app, 'const readySpeculative = useCallback', submitStart)
     const submitBlock = app.slice(submitStart, submitEnd)
     expect(submitStart).toBeGreaterThan(-1)
     // No typed-question askScreen call survives …
