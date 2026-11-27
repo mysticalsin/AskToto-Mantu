@@ -70,6 +70,12 @@ export function systemVoiceProvider(voiceCount: number | null | undefined): stri
   return 'A voice from your operating system, when one is installed'
 }
 
+/** With no voice, replies cannot be spoken, so the row says they stay on screen. */
+export function systemVoiceNote(voiceCount: number | null | undefined): string {
+  if (voiceCount === 0) return 'Spoken replies stay on screen until a system voice is installed.'
+  return 'Spoken replies use a voice from your operating system, on this computer.'
+}
+
 function ReceiptCard({ receipt }: { receipt: OffloadReceipt }): JSX.Element {
   return (
     <div
@@ -255,8 +261,8 @@ export function OptionalComponentsView(props: OptionalComponentsViewProps): JSX.
           <li key={item.id} data-component={item.id} className="text-[color:var(--cl-muted-foreground)]">
             <span className="font-medium text-[color:var(--cl-foreground)]">{item.label}</span> ·{' '}
             {item.id === 'system-voices' ? systemVoiceProvider(props.systemVoiceCount) : item.provider}.{' '}
-            {item.privacyNote} Not removable.
-            {item.failures.map((failure) => (
+            {item.id === 'system-voices' ? systemVoiceNote(props.systemVoiceCount) : item.privacyNote} Not removable.
+            {(item.id === 'system-voices' && props.systemVoiceCount === 0 ? [] : item.failures).map((failure) => (
               <span key={failure.seam}> If it fails: {failure.stillWorks}</span>
             ))}
           </li>
