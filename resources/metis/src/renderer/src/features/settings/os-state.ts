@@ -5,9 +5,20 @@
  */
 import { useCallback, useEffect, useState } from 'react'
 import type { LoginItemOsState, NotificationOsState, SettingsOsState } from '@shared/contracts/settings-os-state'
-import { isWindows } from '../../lib/keys'
+import { settingsCopyPlatform, type CopyPlatform } from '@shared/encryption-at-rest-copy'
 import { onAppActive } from '../../lib/permission-ask'
 import { osSettingsWhere } from '../../lib/os-settings-copy'
+
+/** Explicit true is Windows and explicit false is a Mac, so tests stay stable. Omitted follows this computer. */
+function copyHost(windows?: boolean): CopyPlatform {
+  if (windows === true) return 'windows'
+  if (windows === false) return 'mac'
+  return settingsCopyPlatform()
+}
+
+function whereFor(target: Parameters<typeof osSettingsWhere>[0], host: CopyPlatform): string {
+  return osSettingsWhere(target, host === 'windows' ? true : host === 'mac' ? false : undefined)
+}
 
 /** The OS state, read when Settings mounts and again each time Métis becomes active (focus or visible again). */
 export function useSettingsOsState(): { osState: SettingsOsState | null; refreshOsState: () => Promise<void> } {
@@ -36,23 +47,28 @@ export function loginItemView(
   wanted: boolean,
   cached: boolean,
   os: LoginItemOsState | null | undefined,
-  windows: boolean = isWindows
+  windows?: boolean
 ): OsToggleView {
   if (!os?.supported) return { on: cached, hint: null }
-  const where = osSettingsWhere('loginItems', windows)
+  const host = copyHost(windows)
+  const where = whereFor('loginItems', host)
   if (os.requiresApproval) {
-    return {
-      on: false,
-      hint: windows
-        ? `Windows has turned off Métis in your startup apps. ${where}`
-        : `macOS needs your approval before Métis can open at login. ${where}`
-    }
+    const refused =
+      host === 'windows'
+        ? 'Windows has turned off Métis in your startup apps.'
+        : host === 'linux'
+          ? 'This computer needs approval before Métis can open at login.'
+          : 'macOS needs your approval before Métis can open at login.'
+    return { on: false, hint: `${refused} ${where}` }
   }
   if (wanted && !os.enabled) {
-    return {
-      on: false,
-      hint: `${windows ? "Windows didn't add Métis to your startup apps." : "macOS didn't add Métis to your login items."} ${where}`
-    }
+    const missed =
+      host === 'windows'
+        ? "Windows didn't add Métis to your startup apps."
+        : host === 'linux'
+          ? "This computer didn't add Métis to its startup apps."
+          : "macOS didn't add Métis to your login items."
+    return { on: false, hint: `${missed} ${where}` }
   }
   return { on: os.enabled, hint: null }
 }
@@ -61,11 +77,11 @@ export function loginItemView(
 export function notificationsView(
   wanted: boolean,
   os: NotificationOsState | null | undefined,
-  windows: boolean = isWindows
+  windows?: boolean
 ): OsToggleView {
   if (!os || os.supported) return { on: wanted, hint: null }
   return {
     on: false,
-    hint: `This computer isn't letting Métis show notifications. ${osSettingsWhere('notifications', windows)}`
+    hint: `This computer isn't letting Métis show notifications. ${whereFor('notifications', copyHost(windows))}`
   }
 }
