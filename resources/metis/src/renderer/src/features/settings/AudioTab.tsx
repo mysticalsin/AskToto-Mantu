@@ -505,14 +505,14 @@ export function AudioTab({
         </label>
         <ToggleRow
           label="Show live transcript"
-          desc="On shows the rolling transcript alongside suggested replies; off shows replies only."
+          desc="Shows the transcript next to suggested replies. Off leaves only the replies."
           on={settings.showLiveTranscript}
           onChange={(v) => patch({ showLiveTranscript: v })}
           disabled={settings.managedKeys.includes('showLiveTranscript')}
         />
         <ToggleRow
           label="Show full transcript in review"
-          desc="Off = the end-of-meeting screen shows just the summary; the transcript stays one click away."
+          desc="Shows the full transcript when the meeting ends. Off leaves the summary, with the transcript one click away."
           on={settings.showFullTranscriptInReview}
           onChange={(v) => patch({ showFullTranscriptInReview: v })}
           disabled={settings.managedKeys.includes('showFullTranscriptInReview')}
