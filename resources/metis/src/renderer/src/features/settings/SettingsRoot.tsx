@@ -632,6 +632,8 @@ export function Settings({
               <IntelligenceTab
                 settings={settings}
                 patch={reportedPatch}
+                clearKey={clearKey}
+                refreshSettings={refreshSettings}
                 onOpenIntelligence={onOpenIntelligence}
                 onOpenHistory={onOpenHistory}
                 onOpenMeeting={onOpenMeeting}

@@ -55,7 +55,7 @@ import { parseEgressAllowlist } from './net/egress-policy'
 // Static (eager) imports — dynamic import() throws under the bytecode-compiled main (electron-vite
 // bytecodePlugin). These SDKs are already eager-loaded by the streaming modules (llm/anthropic|dust|openai),
 // so this adds no startup cost; it just makes the key-test + Dust-agent-list paths bytecode-safe.
-import { DustAPI } from '@dust-tt/client'
+import { createDustApi, scrubDustLogText } from './llm/dust-client'
 import Anthropic from '@anthropic-ai/sdk'
 import OpenAI from 'openai'
 import { stripProxyFaultMarker } from './llm/retry'
@@ -1088,18 +1088,18 @@ async function fetchDustAgentList(apiKey: string, settings: Settings): Promise<D
   if (!apiKey) return { ok: false, error: 'Paste and Save your Dust API key first.' }
   if (!settings.dustWorkspaceId) return { ok: false, error: 'Add your Dust workspace ID first.' }
   try {
-    const api = new DustAPI(
-      { url: settings.dustBaseUrl || PROVIDERS.dust.baseUrl },
-      { workspaceId: settings.dustWorkspaceId, apiKey },
-      console
-    )
+    const api = createDustApi({
+      baseURL: settings.dustBaseUrl || PROVIDERS.dust.baseUrl,
+      workspaceId: settings.dustWorkspaceId,
+      apiKey
+    })
     const bySid = new Map<string, DustAgent>()
     let lastError: string | null = null
     let anyOk = false
     for (const view of DUST_AGENT_LIST_VIEWS) {
       const r = await api.getAgentConfigurations({ view })
       if (r.isErr()) {
-        lastError = r.error.message
+        lastError = scrubDustLogText(r.error.message, apiKey)
         continue
       }
       anyOk = true
@@ -1116,7 +1116,7 @@ async function fetchDustAgentList(apiKey: string, settings: Settings): Promise<D
     for (const a of agents) _dustAgentVision.set(a.sId, dustAgentVision(a))
     return { ok: true, agents }
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e) }
+    return { ok: false, error: scrubDustLogText(e instanceof Error ? e.message : String(e), apiKey) }
   }
 }
 

@@ -137,6 +137,7 @@ export const TABS: SettingsTab[] = [
       'published wiki',
       'polo pre-sales',
       'connections',
+      'dust',
       'crm',
       'integrations',
       'knowledge graph',
