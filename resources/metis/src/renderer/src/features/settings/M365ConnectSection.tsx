@@ -133,30 +133,32 @@ export function M365ConnectSection(): JSX.Element {
           </div>
         )}
 
-        <ul className="flex flex-col gap-1">
-          {SOURCE_TOGGLES.map((t) => (
-            <li key={t.source} className="flex items-start gap-2 text-[11px]">
-              <input
-                type="checkbox"
-                id={`m365-${t.source}`}
-                className="no-drag cl-focus mt-0.5"
-                checked={sel[t.source]}
-                disabled={waiting || connected}
-                onChange={(e) => setSel({ ...sel, [t.source]: e.target.checked })}
-              />
-              <label htmlFor={`m365-${t.source}`}>
-                <span className="font-medium text-[color:var(--cl-foreground)]">{t.label}</span>{' '}
-                <span className="text-[color:var(--cl-muted-foreground)]">
-                  ({t.scope}) {t.hint}
-                </span>
-              </label>
-            </li>
-          ))}
-        </ul>
-        {!connected && (
-          <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-            Will ask for: {consentScopes(sel).join(', ')}
-          </span>
+        {copy.actions.includes('connect') && (
+          <>
+            <ul className="flex flex-col gap-1">
+              {SOURCE_TOGGLES.map((t) => (
+                <li key={t.source} className="flex items-start gap-2 text-[11px]">
+                  <input
+                    type="checkbox"
+                    id={`m365-${t.source}`}
+                    className="no-drag cl-focus mt-0.5"
+                    checked={sel[t.source]}
+                    disabled={waiting || connected}
+                    onChange={(e) => setSel({ ...sel, [t.source]: e.target.checked })}
+                  />
+                  <label htmlFor={`m365-${t.source}`}>
+                    <span className="font-medium text-[color:var(--cl-foreground)]">{t.label}</span>{' '}
+                    <span className="text-[color:var(--cl-muted-foreground)]">
+                      ({t.scope}) {t.hint}
+                    </span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+            <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">
+              Will ask for: {consentScopes(sel).join(', ')}
+            </span>
+          </>
         )}
 
         <div className="flex flex-wrap gap-2">
