@@ -67,13 +67,33 @@ describe('pickBestAiCli', () => {
 })
 
 describe('aiCliStatusText', () => {
+  it('installed detect-only tools use the approved sentence in every sign-in state', () => {
+    const sentence = 'Found. Not used for answers yet.'
+    for (const key of ['cursor-cli', 'grok-cli', 'dust-cli'] as const) {
+      for (const signedIn of [true, false, null] as const) {
+        expect(aiCliStatusText(found(key, { signedIn }), false)).toBe(sentence)
+        expect(aiCliStatusText(found(key, { signedIn }), true)).toBe(sentence)
+      }
+      expect(aiCliStatusText(found(key, { installed: false, signedIn: false }), false)).toBe('Not installed')
+      expect(aiCliStatusText(found(key, { installed: false, signedIn: false }), true)).toBe('Not installed')
+    }
+    expect(aiCliStatusText(found('claude-cli'), false)).toBe('Signed in')
+    expect(aiCliStatusText(found('codex-cli'), true)).toBe('Ready')
+    expect(aiCliStatusText(found('gemini-cli', { signedIn: false }), false)).toBe('Not signed in')
+    expect(aiCliStatusText(found('claude-cli', { signedIn: null }), false)).toBe('Sign-in not confirmed')
+    for (const key of ['claude-cli', 'codex-cli', 'gemini-cli'] as const) {
+      expect(aiCliStatusText(found(key), false)).not.toBe(sentence)
+      expect(aiCliStatusText(found(key), true)).not.toBe(sentence)
+    }
+  })
+
   it('says one plain word per state', () => {
     expect(aiCliStatusText(found('claude-cli', { installed: false, signedIn: false }), false)).toBe('Not installed')
     expect(aiCliStatusText(found('claude-cli'), true)).toBe('Ready')
     expect(aiCliStatusText(found('claude-cli'), false)).toBe('Signed in')
     expect(aiCliStatusText(found('claude-cli', { signedIn: false }), false)).toBe('Not signed in')
     expect(aiCliStatusText(found('claude-cli', { signedIn: null }), false)).toBe('Sign-in not confirmed')
-    expect(aiCliStatusText(found('dust-cli', { signedIn: null }), false)).toBe('Found')
+    expect(aiCliStatusText(found('dust-cli', { signedIn: null }), false)).toBe('Found. Not used for answers yet.')
   })
 })
 
@@ -84,6 +104,8 @@ describe('classifyStatusLogin', () => {
     expect(classifyStatusLogin('about this tool', '')).toBeNull()
   })
   it('a signed-in detect-only tool says so without offering to use it', () => {
-    expect(aiCliStatusText(found('cursor-cli', { signedIn: true }), false)).toBe('Signed in, not used for answers')
+    expect(aiCliStatusText(found('cursor-cli', { signedIn: true }), false)).toBe(
+      'Found. Not used for answers yet.'
+    )
   })
 })
