@@ -6,9 +6,10 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import { cpus } from 'node:os'
+import { cpus, totalmem } from 'node:os'
 import { isFaintAudioHallucination } from '../shared/faint-transcript-filter'
 import { applyTermCorrector, compileTermCorrector, type TermCorrector } from '../shared/asr-term-corrector'
+import { asrThreadsForCpu, listeningAsrThreads, marketedRamGB } from '../shared/device-budget'
 
 const SAMPLE_RATE = 16_000
 const MAX_SAMPLES = SAMPLE_RATE * 30
@@ -29,7 +30,7 @@ const HEAD_TRIMS_SEC = [0.1, 0.2, 0.3, 0.4]
 
 /** Decode threads: three quarters of the cores, at least 1 and at most 4, so capture and UI keep headroom. */
 export function parakeetThreadCount(cpuCount: number = cpus().length): number {
-  return Math.min(4, Math.max(1, Math.floor(0.75 * cpuCount)))
+  return asrThreadsForCpu(cpuCount)
 }
 
 function rmsOf(samples: Float32Array): number {
@@ -121,7 +122,7 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
       modelConfig: {
         transducer: { encoder: files.encoder, decoder: files.decoder, joiner: files.joiner },
         tokens: files.tokens,
-        numThreads: parakeetThreadCount(),
+        numThreads: listeningAsrThreads(cpus().length, marketedRamGB(totalmem())),
         provider: 'cpu',
         modelType: 'nemo_transducer',
         debug: 0

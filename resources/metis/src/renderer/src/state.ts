@@ -14,6 +14,7 @@ import type {
 } from '@shared/ipc'
 import type { ProviderId } from '@shared/providers'
 import { composerAttachments } from './lib/composer-attachments'
+import { runPermissionRefresh, type PermissionRefreshEnv } from './lib/permission-refresh'
 import { signInUntilSessionVisible } from './lib/post-auth-load'
 import { reportCardOutcomeAfterReceipt, reportDisplayReceiptWhenPainted } from './lib/display-receipt'
 import { lexicalDuplicateScore, SuggestionCardController } from './lib/duplicate-review'
@@ -754,36 +755,12 @@ export function useAuth(): {
 
 export const PERMISSIONS_POLL_MS = 1000
 
-type PermissionRefreshEnv = {
-  window: Pick<Window, 'addEventListener' | 'removeEventListener'>
-  document: Pick<Document, 'addEventListener' | 'removeEventListener' | 'visibilityState'>
-}
-
-/** Keep permission UI live while it is mounted.
- *
- * macOS users often grant Screen Recording / Mic in System Settings while Métis's Settings panel or the
- * onboarding setup scene stays open in the split-view alongside it. Focus/visibility refreshes catch the
- * common return-to-app path, but they miss that split-view case entirely (Métis never loses focus).
- * Polling at ~1s keeps the status dots honest and flips them the instant the user toggles the switch,
- * without adding meaningful work.
- */
+/** Settings permission dots. One second while shown, paused while the document is hidden. */
 export function startPermissionRefreshLoop(
   refresh: () => void,
   env: PermissionRefreshEnv = { window, document }
 ): () => void {
-  refresh()
-  const onFocus = (): void => refresh()
-  const onVisibilityChange = (): void => {
-    if (env.document.visibilityState === 'visible') refresh()
-  }
-  const interval = setInterval(refresh, PERMISSIONS_POLL_MS)
-  env.window.addEventListener('focus', onFocus)
-  env.document.addEventListener('visibilitychange', onVisibilityChange)
-  return () => {
-    clearInterval(interval)
-    env.window.removeEventListener('focus', onFocus)
-    env.document.removeEventListener('visibilitychange', onVisibilityChange)
-  }
+  return runPermissionRefresh(refresh, env, PERMISSIONS_POLL_MS)
 }
 
 export function usePermissions(): {

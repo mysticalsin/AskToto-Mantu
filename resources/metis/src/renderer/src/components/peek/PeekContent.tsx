@@ -29,6 +29,8 @@ export interface PeekBridges {
     getQuietPolicy(): Promise<QuietPolicy>
     onSettingsChanged(cb: () => void): Unsub
     onQuietOutputReleased(cb: (batch: unknown) => void): Unsub
+    /** Meeting phase. The call flag is the second writer of the policy; settings and the 15s read cover the rest. */
+    onMeetingPhaseChanged?(cb: () => void): Unsub
   }
   calendarToday?: (tz: string) => Promise<CalendarTodayResult>
 }
@@ -77,7 +79,10 @@ export function watchPeekSources(bridges: PeekBridges, emit: (patch: PeekSources
     }
     refresh()
     const timer = setInterval(refresh, PEEK_QUIET_REFRESH_MS)
-    stops.push(() => clearInterval(timer), quiet.onSettingsChanged(refresh), quiet.onQuietOutputReleased(refresh))
+    stops.push(() => clearInterval(timer))
+    stops.push(quiet.onSettingsChanged(refresh))
+    stops.push(quiet.onQuietOutputReleased(refresh))
+    if (quiet.onMeetingPhaseChanged) stops.push(quiet.onMeetingPhaseChanged(refresh))
   }
   const calendarToday = bridges.calendarToday
   if (calendarToday) {
