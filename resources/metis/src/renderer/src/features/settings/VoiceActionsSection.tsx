@@ -301,7 +301,7 @@ export function VoiceActionsSection({
         {wakeOpen && (
           <ToggleRow
             label={VOICE_ACTIONS_COPY.wakeLabel}
-            desc={windows ? VOICE_ACTIONS_COPY.wakeDescWin : VOICE_ACTIONS_COPY.wakeDescMac}
+            desc={host === 'mac' ? VOICE_ACTIONS_COPY.wakeDescMac : VOICE_ACTIONS_COPY.wakeDescWin}
             on={voice.wakeWord}
             onChange={(v) => void patch({ voiceActions: { ...voice, wakeWord: v } })}
             disabled={settings.managedKeys.includes('voiceActions') || !on}
@@ -316,7 +316,7 @@ export function VoiceActionsSection({
             kind="microphone"
             label="Microphone"
             status={permissions.microphone}
-            windows={windows}
+            windows={host === 'windows'}
             why={VOICE_ACTIONS_COPY.micWhy}
           />
         </div>
