@@ -440,7 +440,7 @@ describe('C26 — MicLevelMeter opens the microphone only at the moment of need'
     await mount('granted', 'granted', 1, { message: 'Requested device not found', name: 'NotFoundError' })
     await page.waitForFunction(() => window.__micState.opens.length === 1)
     await page
-      .getByText('Device unavailable, choose another mic, or reconnect it and retry.')
+      .getByText('No microphone was found. Connect one and try again.')
       .waitFor({ state: 'attached' })
     await page.evaluate(() => {
       window.__micState.refuse = 1
@@ -453,7 +453,7 @@ describe('C26 — MicLevelMeter opens the microphone only at the moment of need'
       .waitFor({ state: 'attached', timeout: 2_500 })
       .catch(() => undefined)
     expect(await page.getByRole('meter', { name: 'Microphone input level' }).count()).toBe(1)
-    expect(await page.getByText('Device unavailable, choose another mic, or reconnect it and retry.').count()).toBe(0)
+    expect(await page.getByText('No microphone was found. Connect one and try again.').count()).toBe(0)
     expect(await page.evaluate(() => window.__micState.leaseEnds.length)).toBe(1)
   })
 

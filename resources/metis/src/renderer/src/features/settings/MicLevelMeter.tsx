@@ -75,7 +75,7 @@ export function MicLevelMeter({
   const metering = mode === 'meter'
   // null = not blocked. Otherwise the getUserMedia failure kind, so the hint below can name the actual
   // cause instead of always saying "allow microphone access" (wrong for a disconnected/OverconstrainedError device).
-  const [blockedReason, setBlockedReason] = useState<'permission' | 'device' | 'other' | null>(null)
+  const [blockedReason, setBlockedReason] = useState<'permission' | 'device' | 'missing' | 'other' | null>(null)
   // Bumped by the effect itself when its lease ended or was refused for a transient reason, so the effect runs again.
   const [restarts, setRestarts] = useState(0)
   const barRef = useRef<HTMLDivElement>(null)
@@ -214,7 +214,8 @@ export function MicLevelMeter({
         }
         const name = e instanceof Error ? e.name : ''
         if (name === 'NotAllowedError') setBlockedReason('permission')
-        else if (name === 'OverconstrainedError' || name === 'NotFoundError') setBlockedReason('device')
+        else if (name === 'NotFoundError') setBlockedReason('missing')
+        else if (name === 'OverconstrainedError') setBlockedReason('device')
         else setBlockedReason('other')
       }
     })()
@@ -277,9 +278,11 @@ export function MicLevelMeter({
     const hint =
       blockedReason === 'permission'
         ? 'No signal. Allow microphone access to test this device.'
-        : blockedReason === 'device'
-          ? 'Device unavailable, choose another mic, or reconnect it and retry.'
-          : 'No signal from this microphone.'
+        : blockedReason === 'missing'
+          ? 'No microphone was found. Connect one and try again.'
+          : blockedReason === 'device'
+            ? 'That microphone is not available. Choose another, or reconnect it and try again.'
+            : 'No signal from this microphone.'
     return (
       <FieldHint text={hint}>
         <span className="flex h-2 w-16 shrink-0 items-center justify-center text-[color:var(--cl-muted-foreground)]">
