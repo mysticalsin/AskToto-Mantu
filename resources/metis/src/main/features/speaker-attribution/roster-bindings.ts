@@ -23,7 +23,7 @@ export interface WindowSpeakerRead {
 
 interface PendingRead {
   name: string
-  count: number
+  windows: string[]
 }
 
 interface SessionBindings {
@@ -101,25 +101,28 @@ export function attributeWindowSpeaker(read: WindowSpeakerRead): string {
   if (!overlaps(read)) return current ?? cluster
   const canonical = canonicalRosterName(read.windowName, candidates)
   if (!canonical) return current ?? cluster
+  const key = speechWindowKey(read)
   if (current && current !== canonical) {
     state.bound.delete(cluster)
     if (nameTaken(state, canonical, cluster)) {
       state.pending.delete(cluster)
       return cluster
     }
-    state.pending.set(cluster, { name: canonical, count: 1 })
+    state.pending.set(cluster, { name: canonical, windows: [key] })
     return cluster
   }
   if (nameTaken(state, canonical, cluster)) return current ?? cluster
   if (current === canonical) return canonical
   const prior = state.pending.get(cluster)
-  const count = prior?.name === canonical ? prior.count + 1 : 1
-  if (count >= CONFIRMATIONS) {
+  const seen = prior?.name === canonical ? prior.windows : []
+  if (seen.includes(key)) return current ?? cluster
+  const windows = [...seen, key]
+  if (windows.length >= CONFIRMATIONS) {
     state.bound.set(cluster, canonical)
     state.pending.delete(cluster)
     return canonical
   }
-  state.pending.set(cluster, { name: canonical, count })
+  state.pending.set(cluster, { name: canonical, windows })
   return cluster
 }
 
@@ -140,6 +143,10 @@ function nameTaken(state: SessionBindings, name: string, cluster: string): boole
     if (label !== cluster && bound === name) return true
   }
   return false
+}
+
+function speechWindowKey(read: WindowSpeakerRead): string {
+  return `${read.speechStartMs}\u0000${read.speechEndMs}`
 }
 
 function overlaps(read: WindowSpeakerRead): boolean {
