@@ -5,7 +5,7 @@
  * request id, presence base URL and user token. Call `stop` when Listen stops.
  * Assumed spk-names hook: when a window read is the active speaker for a diarized
  * cluster, call `attributeWindowSpeaker` with the speech window. Two agreeing
- * reads that overlap that window bind the roster display name. The cluster key
+ * reads from distinct speech windows bind the roster display name. The cluster key
  * stays "Speaker n". `labelVoiceCluster` returns the display label.
  */
 import { audit as reportRoster } from './roster-audit'
