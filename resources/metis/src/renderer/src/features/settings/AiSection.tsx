@@ -760,7 +760,7 @@ export function AiSection({
             disabled={providerLocked}
             className="no-drag cl-focus flex shrink-0 items-center gap-1.5 rounded-[8px] border border-[var(--cl-input)] bg-white/[0.04] px-3 py-1.5 text-[12px] text-[color:var(--cl-foreground)] hover:bg-white/[0.08]"
           >
-            Use this
+            Add a key
           </button>
         )}
       </div>
