@@ -75,6 +75,7 @@ await copyTree('intelligence/dist', 'intelligence')
 await copyTree('build/managed-config.example.json', 'managed-config.example.json')
 await copyTree('build/managed-config.enterprise.example.json', 'managed-config.enterprise.example.json')
 await copyTree('build/icon.png', 'icon.png')
+await copyTree('build/teams-notice-logo.png', 'teams-notice-logo.png')
 await copyTree('build/tray', 'tray')
 await copyTree('resources/graphify_runner.py', 'graphify_runner.py')
 // G24: the Windows dictation helper (UI Automation focus snapshot + SendInput insert) and the hold-to-talk key helper

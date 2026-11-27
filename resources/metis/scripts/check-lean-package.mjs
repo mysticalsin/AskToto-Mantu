@@ -136,6 +136,7 @@ const requiredResources = [
   ['graphify_runner.py', 'Graphify runner'],
   ['THIRD_PARTY_NOTICES.md', 'third-party notices'],
   ['icon.png', 'application icon'],
+  ['teams-notice-logo.png', 'Teams notice logo'],
   ['tray/tray.png', 'tray image'],
   ['speech-pack-fixtures/en.wav', 'speech-pack self-test fixture'],
   ['managed-config.example.json', 'managed config example'],
