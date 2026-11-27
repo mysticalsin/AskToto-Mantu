@@ -118,12 +118,8 @@ export function DictationSection({
     box?.focus()
   }, [testing])
 
-  return (
-    <Section
-      title={DICTATION_COPY.title}
-      desc={noMic ? 'No microphone was found, so dictation cannot hear you.' : DICTATION_COPY.desc}
-      icon={Keyboard}
-    >
+  const controls = (
+    <>
       <ToggleRow
         label={DICTATION_COPY.toggleLabel}
         desc={noMic ? undefined : DICTATION_COPY.toggleDesc}
@@ -348,6 +344,26 @@ export function DictationSection({
           />
         </div>
       )}
+    </>
+  )
+
+  // A missing microphone is an error, so that sentence stays visible. The hold-to-talk line is how-to copy, so it is not a notice.
+  if (noMic) {
+    return (
+      <Section
+        title={DICTATION_COPY.title}
+        desc="No microphone was found, so dictation cannot hear you."
+        notice="error"
+        icon={Keyboard}
+      >
+        {controls}
+      </Section>
+    )
+  }
+
+  return (
+    <Section title={DICTATION_COPY.title} desc={DICTATION_COPY.desc} icon={Keyboard}>
+      {controls}
     </Section>
   )
 }
