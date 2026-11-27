@@ -22,6 +22,7 @@ import {
   DICTATION_LANGUAGE_CHOICES,
   accessibilityCardView,
   chordsClash,
+  dictationBrokerConfigured,
   dictationLiveLine,
   dictationShortcutNotice,
   dictationTestHint,
@@ -50,11 +51,14 @@ function Notice({ icon, children }: { icon: ReactNode; children: ReactNode }): J
 export function DictationSection({
   settings,
   patch,
-  windows
+  windows,
+  audioInputs
 }: {
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => Promise<unknown> | void
   windows?: boolean
+  /** Set in tests. The live app counts devices itself. */
+  audioInputs?: number
 }): JSX.Element {
   const voice: VoiceActionsSettings = settings.voiceActions ?? DEFAULT_VOICE_ACTIONS_SETTINGS
   const dictation: DictationSettings = voice.dictation ?? DEFAULT_DICTATION_SETTINGS
@@ -71,7 +75,9 @@ export function DictationSection({
   const cloudOnly = isCloudOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive))
   const managed = settings.managedKeys?.includes('voiceActions') === true
   const audioDevices = useAudioDeviceCounts()
-  const noMic = audioDevices != null && audioDevices.input === 0
+  const inputs = audioInputs ?? audioDevices?.input
+  const noMic = inputs === 0
+  const brokerReady = dictationBrokerConfigured(settings.brokerSpeech)
   const noSpeaker = audioDevices != null && audioDevices.output === 0
   const testRef = useRef<HTMLTextAreaElement>(null)
   const [testing, setTesting] = useState(false)
@@ -86,14 +92,16 @@ export function DictationSection({
   const clash = chordsClash(chord, holdChord)
   const testBlock: DictationTestBlock = noMic
     ? 'microphone'
-    : cloudOnly
-      ? 'cloud'
-      : managed && !on
-        ? 'managed'
-        : !on
-          ? 'off'
-          : null
-  const testDisabled = subDisabled || noMic
+    : !brokerReady
+      ? 'broker'
+      : cloudOnly
+        ? 'cloud'
+        : managed && !on
+          ? 'managed'
+          : !on
+            ? 'off'
+            : null
+  const testDisabled = subDisabled || noMic || !brokerReady
   const notice = on ? dictationShortcutNotice(status?.shortcut) : null
   const live = on ? dictationLiveLine(status?.state, status?.message) : null
   const micStatus = permissions?.microphone
@@ -137,6 +145,11 @@ export function DictationSection({
       </ToggleRow>
       {managed && <Notice icon={<Lock size={12} aria-hidden />}>{DICTATION_COPY.managed}</Notice>}
       {cloudOnly && <Notice icon={<Info size={12} aria-hidden />}>{DICTATION_COPY.cloudOnly}</Notice>}
+      {!brokerReady && (
+        <div data-dictation-broker="missing">
+          <Notice icon={<Info size={12} aria-hidden />}>{DICTATION_COPY.brokerMissing}</Notice>
+        </div>
+      )}
       {notice && (
         <div data-dictation-shortcut-notice={status?.shortcut}>
           <Notice icon={<AlertCircle size={12} aria-hidden />}>{notice}</Notice>

@@ -18,6 +18,7 @@ export type DictationCaptureFailure =
   | 'device_missing'
   | 'device_lost'
   | 'device_busy'
+  | 'broker_unconfigured'
 
 /** What a sealed capture produced when it has no text to insert. */
 export type DictationCaptureEmpty = 'no_speech' | 'recognition_unavailable'
@@ -39,7 +40,13 @@ export interface DictationCaptureHost {
   /** Bind the session. Called once by the runtime before any turn. */
   attach(sink: DictationCaptureSink): void
   /** Open the microphone for a turn. Fire and forget: the outcome arrives through the sink. */
-  begin(turn: { readonly turnId: string; readonly maxMs: number; readonly warm?: boolean }): void
+  begin(turn: {
+    readonly turnId: string
+    readonly maxMs: number
+    readonly warm?: boolean
+    /** Dictation streams the existing microphone frames to the cloud broker. Voice does not. */
+    readonly cloud?: boolean
+  }): void
   /**
    * Early arm: the dictation key just went down and may become a hold. Start opening the microphone so the hold's
    * confirmation delay is not added to the microphone's own. Optional: a host without it simply opens at `begin`.

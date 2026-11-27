@@ -31,6 +31,7 @@ export type DictationReason =
   | 'device_missing'
   | 'device_lost'
   | 'device_busy'
+  | 'broker_unconfigured'
   | 'no_speech'
   | 'recognition_unavailable'
   | 'meeting_started'

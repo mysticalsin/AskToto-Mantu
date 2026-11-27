@@ -186,6 +186,18 @@ describe('dictation HUD status', () => {
     expect(hud.label.textWrites).toBe(0)
   })
 
+  it('shows a partial while listening and commits back to the status when listening ends', async () => {
+    const hud = await boot()
+    hud.send(view('listening'))
+    expect(hud.label.textContent).toBe('Listening')
+    hud.send({ type: 'partial', text: 'hello there' })
+    expect(hud.label.textContent).toBe('hello there')
+    hud.send(view('listening'))
+    expect(hud.label.textContent).toBe('hello there')
+    hud.send(view('thinking'))
+    expect(hud.label.textContent).toBe('Writing it down')
+  })
+
   it('the same status twice writes the text once, and a new sentence writes again', async () => {
     const hud = await boot()
     const states: HudViewState[] = ['starting', 'listening', 'thinking', 'inserting', 'done', 'failed']

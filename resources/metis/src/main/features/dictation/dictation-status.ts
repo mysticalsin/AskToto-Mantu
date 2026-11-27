@@ -28,6 +28,7 @@ export const DICTATION_REASON_COPY: Readonly<Record<DictationReason, string>> = 
   device_missing: 'No microphone was found.',
   device_lost: 'The microphone was disconnected.',
   device_busy: 'The microphone is in use by another app.',
+  broker_unconfigured: 'Cloud speech is not set up, so dictation cannot hear you.',
   no_speech: "Métis didn't hear anything.",
   recognition_unavailable: "Métis couldn't recognize that. Try again.",
   meeting_started: 'A meeting started, so dictation stopped.',

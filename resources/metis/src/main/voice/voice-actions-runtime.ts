@@ -427,7 +427,8 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
     microphone_unavailable: 'microphone_unavailable',
     device_missing: 'device_missing',
     device_lost: 'device_lost',
-    device_busy: 'device_busy'
+    device_busy: 'device_busy',
+    broker_unconfigured: 'speech_unavailable'
   } as const satisfies Record<DictationCaptureFailure, string>
   /**
    * What the standalone host tells the voice session. Every call names a turn and a call for a turn that is not the

@@ -22,6 +22,56 @@ function render(enabled: boolean): string {
   return renderToStaticMarkup(createElement(DictationSection, { settings, patch: () => undefined, windows: false }))
 }
 
+const MIC = 'No microphone was found, so dictation cannot hear you.'
+const BROKER = 'Cloud speech is not set up, so dictation cannot hear you.'
+
+function renderWith(options: { enabled?: boolean; audioInputs?: number; broker?: boolean } = {}): string {
+  const settings = {
+    managedKeys: [] as string[],
+    enterpriseLive: { managed: false, inferenceMode: 'legacy', summaryOnly: false },
+    brokerSpeech: options.broker
+      ? { transport: 'broker-v1', engine: 'deepgram-nova3' }
+      : { transport: 'legacy', engine: 'unconfigured' },
+    voiceActions: {
+      ...DEFAULT_VOICE_ACTIONS_SETTINGS,
+      dictation: { ...DEFAULT_DICTATION_SETTINGS, enabled: options.enabled === true }
+    }
+  } as unknown as PublicSettings
+  return renderToStaticMarkup(
+    createElement(DictationSection, {
+      settings,
+      patch: () => undefined,
+      windows: false,
+      audioInputs: options.audioInputs
+    })
+  )
+}
+
+describe('Dictation hears only through a real microphone and the broker', () => {
+  it('keeps the missing microphone sentence as an error and does not claim the test heard anyone', () => {
+    const html = renderWith({ enabled: true, audioInputs: 0 })
+    expect(html).toContain(MIC)
+    expect(html).toContain('data-section-notice="error"')
+    expect(html).toContain('No microphone was found, so this test cannot hear you.')
+    expect(html).not.toContain('Your words appear')
+  })
+
+  it('says when cloud speech is not set up, and the test does not invite a sentence', () => {
+    const html = renderWith({ enabled: true, audioInputs: 1 })
+    expect(html).toContain(BROKER)
+    expect(html).toContain('data-dictation-broker="missing"')
+    expect(html).toContain('Cloud speech is not set up, so this test cannot hear you.')
+    expect(html).not.toContain('Your words appear')
+    expect(html).not.toContain('data-section-notice="error"')
+  })
+
+  it('invites a real try only when a microphone and the broker are both ready', () => {
+    const html = renderWith({ enabled: true, audioInputs: 1, broker: true })
+    expect(html).not.toContain(BROKER)
+    expect(html).toContain('Your words appear')
+  })
+})
+
 describe('Dictation disabled reason', () => {
   it('explains why language, hold mode, warm mic, cue tone, learning, and paste are off', () => {
     const html = render(false)

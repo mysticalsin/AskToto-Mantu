@@ -41,10 +41,13 @@ describe('dictation Settings copy', () => {
     expect(dictationTestHint('Left Ctrl Left Alt', 'microphone')).toBe(
       'No microphone was found, so this test cannot hear you.'
     )
+    expect(dictationTestHint('Left Ctrl Left Alt', 'broker')).toBe(
+      'Cloud speech is not set up, so this test cannot hear you.'
+    )
     expect(dictationTestHint('Left Ctrl Left Alt', 'off')).toMatch(/Turn on Use dictation/)
     expect(dictationTestHint('Left Ctrl Left Alt', 'cloud')).toMatch(/cloud speech/)
     expect(dictationTestHint('Left Ctrl Left Alt', 'managed')).toMatch(/organization sets this/)
-    for (const block of ['microphone', 'cloud', 'managed', 'off'] as const) {
+    for (const block of ['microphone', 'broker', 'cloud', 'managed', 'off'] as const) {
       expect(dictationTestHint('Left Ctrl Left Alt', block)).not.toMatch(/Your words appear/)
       expect(dictationTestHint('Left Ctrl Left Alt', block)).not.toMatch(/[\u2013\u2014]/)
     }

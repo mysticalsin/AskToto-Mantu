@@ -91,7 +91,7 @@ export function shareCaptureHost(host: DictationCaptureHost): SharedCapture {
       owners.set(turn.turnId, client)
       current = { turnId: turn.turnId, client }
       armedBy = null // the turn takes an early arm over
-      host.begin(turn)
+      host.begin(client === 'dictation' ? { ...turn, cloud: true } : turn)
     },
     end(turn) {
       if (owners.get(turn.turnId) !== client) return

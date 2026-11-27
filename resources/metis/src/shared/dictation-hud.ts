@@ -65,6 +65,8 @@ export type DictationHudCommand =
   | { readonly type: 'seal'; readonly turnId: string }
   | { readonly type: 'cancel'; readonly turnId: string }
   | { readonly type: 'view'; readonly view: DictationHudView }
+  /** The running cloud transcript. Shown while listening. Never a status sentence. */
+  | { readonly type: 'partial'; readonly text: string }
   /** Close the microphone now, whatever the warm setting says (the feature was turned off, the app is quitting). */
   | { readonly type: 'release' }
   /** Whether the HUD plays its short start, stop and error sounds. Off until told otherwise. */
