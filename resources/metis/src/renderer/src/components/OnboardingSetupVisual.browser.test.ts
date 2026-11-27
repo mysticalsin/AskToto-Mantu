@@ -1,0 +1,457 @@
+import { mkdirSync } from 'node:fs'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { resolve } from 'node:path'
+import { chromium, type Browser, type Page } from 'playwright'
+import sharp from 'sharp'
+import { createServer, type ViteDevServer } from 'vite'
+import react from '@vitejs/plugin-react'
+import tailwindcss from '@tailwindcss/vite'
+
+/**
+ * Tony 2026-11-26, packaged QA, "Your setup": the kinetic grid showed through the title and the
+ * privacy line, the meeting-audio card split its status off the hint, and on-device speech
+ * ellipsized. Proved at 1280x720, the size the onboarding fit suite already treats as the window.
+ */
+const SHOTS = '/private/tmp/claude-501/onboarding-setup-visual/screenshots'
+const VIEW = { width: 1280, height: 720 }
+const PLATES = [
+  'problem', 'reveal', 'coach', 'appearance', 'setup', 'personalize', 'interview', 'license', 'ready'
+] as const
+
+describe('onboarding setup visual at 1280x720', () => {
+  let server: ViteDevServer
+  let browser: Browser
+  let url: string
+
+  beforeAll(async () => {
+    mkdirSync(SHOTS, { recursive: true })
+    const rendererRoot = resolve(__dirname, '../..')
+    server = await createServer({
+      root: rendererRoot,
+      configFile: false,
+      logLevel: 'silent',
+      server: { host: '127.0.0.1', port: 0 },
+      plugins: [
+        {
+          name: 'setup-visual-entry',
+          configureServer(vite) {
+            vite.middlewares.use(async (req, res, next) => {
+              const path = req.url?.split('?')[0]
+              if (path !== '/__setup_visual') return next()
+              res.setHeader('content-type', 'text/html; charset=utf-8')
+              res.end(await vite.transformIndexHtml(path, visualPage()))
+            })
+          }
+        },
+        react(),
+        tailwindcss()
+      ],
+      resolve: { alias: { '@shared': resolve(__dirname, '../../../shared') } }
+    })
+    await server.listen()
+    const address = server.httpServer?.address()
+    if (!address || typeof address === 'string') throw new Error('setup visual test did not bind a port')
+    url = `http://127.0.0.1:${address.port}/__setup_visual`
+    browser = await launchChromium()
+  }, 180_000)
+
+  afterAll(async () => {
+    await Promise.race([
+      (async () => {
+        await browser?.close()
+        await server?.close()
+      })(),
+      new Promise((done) => setTimeout(done, 12_000))
+    ])
+  }, 20_000)
+
+  it('keeps the kinetic grid outside every scene surface', async () => {
+    const problems: string[] = []
+    for (const scene of PLATES) {
+      const page = await openVisual(browser, `${url}?kind=plate&scene=${scene}`)
+      try {
+        problems.push(...(await plateStyleProblems(page)).map((item) => `${scene}: ${item}`))
+        const bleed = await gridBleed(page)
+        if (bleed > 0) problems.push(`${scene}: ${bleed} content pixels change when the grid hides`)
+        if (scene === 'setup' || scene === 'coach' || scene === 'personalize') {
+          await page.screenshot({ path: `${SHOTS}/plate-${scene}.png` })
+        }
+      } finally {
+        await page.close()
+      }
+    }
+    expect(problems).toEqual([])
+  }, 240_000)
+
+  it('lays the meeting-audio card out as one block', async () => {
+    const page = await openVisual(browser, `${url}?kind=audio`)
+    try {
+      await page.screenshot({ path: `${SHOTS}/meeting-audio.png` })
+      expect(await page.evaluate(audioProblems)).toEqual([])
+    } finally {
+      await page.close()
+    }
+  }, 120_000)
+
+  it('wraps on-device speech status instead of ellipsizing it', async () => {
+    const page = await openVisual(browser, `${url}?kind=speech`)
+    try {
+      await page.screenshot({ path: `${SHOTS}/speech-status.png` })
+      expect(await page.evaluate(speechProblems)).toEqual([])
+    } finally {
+      await page.close()
+    }
+  }, 120_000)
+})
+
+async function launchChromium(): Promise<Browser> {
+  try {
+    return await chromium.launch({ headless: true })
+  } catch {
+    return await chromium.launch({ headless: true, channel: 'chrome' })
+  }
+}
+
+async function openVisual(browser: Browser, target: string): Promise<Page> {
+  const page = await browser.newPage({ viewport: VIEW, deviceScaleFactor: 1, reducedMotion: 'reduce' })
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 60_000 })
+  await page.waitForFunction(
+    () => document.body.dataset.sceneReady === '1' || document.body.dataset.sceneError,
+    null,
+    { timeout: 90_000 }
+  )
+  const sceneError = await page.evaluate(() => document.body.dataset.sceneError || '')
+  if (sceneError) throw new Error(sceneError)
+  if (errors.length > 0) throw new Error(errors.join('\n'))
+  await page.evaluate(() => document.fonts.ready)
+  if (target.includes('kind=plate')) {
+    await page.waitForFunction(
+      () => {
+        const canvas = document.querySelector('.onboard-kinetic-grid canvas')
+        return canvas instanceof HTMLCanvasElement && canvas.width > 10
+      },
+      null,
+      { timeout: 20_000 }
+    )
+  }
+  return page
+}
+
+async function plateStyleProblems(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const problems: string[] = []
+    const alphaOf = (el: Element): number => {
+      const match = /rgba?\(([^)]+)\)/.exec(getComputedStyle(el).backgroundColor)
+      if (!match) return 1
+      const parts = match[1].split(',').map((part) => Number(part.trim()))
+      return parts.length < 4 || Number.isNaN(parts[3]) ? 1 : parts[3]
+    }
+    const kids = [...document.querySelectorAll('.onboard-tour-slot > *')]
+    if (kids.length === 0) problems.push('scene root missing')
+    for (const el of kids) {
+      const rect = el.getBoundingClientRect()
+      if (rect.width < 8 || rect.height < 8) continue
+      const alpha = alphaOf(el)
+      if (alpha < 0.98) problems.push(`surface alpha ${alpha}`)
+    }
+    const card = document.querySelector('[data-setup-scene] .glass-strong')
+    if (card) {
+      const style = getComputedStyle(card)
+      if (style.backgroundImage !== 'none') problems.push('setup card is not a solid fill')
+      const blur = `${style.backdropFilter} ${style.getPropertyValue('-webkit-backdrop-filter')}`
+      if (blur.includes('blur')) problems.push('setup card blurs the bed')
+      if (alphaOf(card) < 0.98) problems.push(`setup card alpha ${alphaOf(card)}`)
+    }
+    return problems
+  })
+}
+
+async function gridBleed(page: Page): Promise<number> {
+  const rects = await page.evaluate(() =>
+    [...document.querySelectorAll('.onboard-tour-slot > *')]
+      .map((el) => {
+        const rect = el.getBoundingClientRect()
+        return { x: rect.x, y: rect.y, w: rect.width, h: rect.height }
+      })
+      .filter((rect) => rect.w >= 8 && rect.h >= 8)
+  )
+  const withGrid = await rgba(await page.screenshot({ type: 'png' }))
+  await page.evaluate(() => {
+    const grid = document.querySelector('.onboard-kinetic-grid')
+    if (grid instanceof HTMLElement) grid.style.visibility = 'hidden'
+  })
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(0)))))
+  const bare = await rgba(await page.screenshot({ type: 'png' }))
+  let changed = 0
+  for (const rect of rects) changed += diffCount(withGrid, bare, rect)
+  return changed
+}
+
+async function rgba(png: Buffer): Promise<{ data: Buffer; width: number; height: number }> {
+  const { data, info } = await sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+  return { data, width: info.width, height: info.height }
+}
+
+function diffCount(
+  a: { data: Buffer; width: number; height: number },
+  b: { data: Buffer; width: number; height: number },
+  rect: { x: number; y: number; w: number; h: number }
+): number {
+  if (a.width !== b.width || a.height !== b.height) return 1
+  const inset = 3
+  const x0 = Math.max(0, Math.floor(rect.x) + inset)
+  const y0 = Math.max(0, Math.floor(rect.y) + inset)
+  const x1 = Math.min(a.width, Math.ceil(rect.x + rect.w) - inset)
+  const y1 = Math.min(a.height, Math.ceil(rect.y + rect.h) - inset)
+  let changed = 0
+  for (let y = y0; y < y1; y += 2) {
+    for (let x = x0; x < x1; x += 2) {
+      const i = (y * a.width + x) * 4
+      const delta = Math.max(
+        Math.abs(a.data[i] - b.data[i]),
+        Math.abs(a.data[i + 1] - b.data[i + 1]),
+        Math.abs(a.data[i + 2] - b.data[i + 2])
+      )
+      if (delta > 24) changed += 1
+    }
+  }
+  return changed
+}
+
+function audioProblems(): string[] {
+  const problems: string[] = []
+  const box = (el: Element): DOMRect => el.getBoundingClientRect()
+  const card = document.querySelector('[data-audio-card]')
+  const root = card?.querySelector('[data-capture-right]')
+  if (!card || !root) return ['meeting-audio card missing']
+  const dot = root.querySelector('span[aria-hidden="true"]')
+  const status = [...root.querySelectorAll('span')].find((el) => (el.textContent || '').trim() === 'Needs your OK')
+  const hint = root.querySelector('[data-capture-hint]')
+  const button = [...root.querySelectorAll('button')].find(
+    (el) => (el.textContent || '').trim() === 'Open System Settings'
+  )
+  const toggle = card.querySelector('[data-screen-toggle]')
+  if (!dot || !status || !hint || !button || !toggle) return ['meeting-audio pieces missing']
+  const dotBox = box(dot)
+  const statusBox = box(status)
+  const hintBox = box(hint)
+  const buttonBox = box(button)
+  const toggleBox = box(toggle)
+  if (Math.abs(dotBox.top + dotBox.height / 2 - (statusBox.top + statusBox.height / 2)) > 6) {
+    problems.push('status dot is not on the Needs your OK line')
+  }
+  if (statusBox.left > dotBox.right + 20) problems.push('Needs your OK floats away from its dot')
+  if (Math.abs(hintBox.left - statusBox.left) > 2) problems.push('instruction is not aligned with Needs your OK')
+  if (hintBox.top < statusBox.bottom - 1) problems.push('instruction overlaps the status line')
+  if (buttonBox.top < hintBox.bottom - 1) problems.push('button overlaps the instruction')
+  const gapStatus = hintBox.top - statusBox.bottom
+  const gapButton = buttonBox.top - hintBox.bottom
+  if (gapStatus < 2 || gapButton < 2 || Math.abs(gapStatus - gapButton) > 4) {
+    problems.push(`uneven gaps status ${gapStatus} button ${gapButton}`)
+  }
+  if (toggleBox.top < buttonBox.bottom - 1) problems.push('screen toggle overlaps the button')
+  if (hint.scrollWidth > hint.clientWidth + 1 || hint.scrollHeight > hint.clientHeight + 1) {
+    problems.push('instruction text is clipped')
+  }
+  const empty = document.querySelector('[data-audio-empty]')
+  const emptyStatus = [...(empty?.querySelectorAll('span') || [])].find(
+    (el) => (el.textContent || '').trim() === 'Needs your OK'
+  )
+  const emptyButton = empty?.querySelector('button')
+  if (emptyStatus && emptyButton) {
+    const hole = box(emptyButton).top - box(emptyStatus).bottom
+    if (hole > 16) problems.push(`empty hint leaves a ${hole}px hole`)
+  }
+  const settings = document.querySelector('[data-settings-row]')
+  const settingsLabel = [...(settings?.querySelectorAll('span') || [])].find(
+    (el) => (el.textContent || '').trim() === 'Screen'
+  )
+  const settingsStatus = [...(settings?.querySelectorAll('span') || [])].find(
+    (el) => (el.textContent || '').trim() === 'Needs your OK'
+  )
+  const labelBox = settingsLabel?.getBoundingClientRect()
+  const statusEdge = settingsStatus?.getBoundingClientRect().left ?? 0
+  if (!settingsLabel || !settingsStatus || !labelBox || statusEdge < labelBox.right) {
+    problems.push('settings row no longer keeps its status on the right')
+  }
+  return problems
+}
+
+function speechProblems(): string[] {
+  const problems: string[] = []
+  const full = 'Ready. Listening works on this computer, offline too.'
+  const nodes = [...document.querySelectorAll('[data-setup-status]')]
+  if (nodes.length < 3) problems.push(`expected three status lines, saw ${nodes.length}`)
+  const owner = nodes.find((el) => (el.textContent || '').includes(full))
+  if (!owner) problems.push('on-device speech status is missing its full sentence')
+  for (const el of nodes) {
+    const style = getComputedStyle(el)
+    const text = (el.textContent || '').trim()
+    if (style.textOverflow === 'ellipsis' || style.whiteSpace === 'nowrap') {
+      problems.push(`ellipsis on ${text.slice(0, 32)}`)
+    }
+    if (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1) {
+      problems.push(`clipped ${text.slice(0, 32)}`)
+    }
+    const card = el.closest('[data-row]')
+    if (card && el.getBoundingClientRect().right > card.getBoundingClientRect().right + 1) {
+      problems.push(`overflows the card ${text.slice(0, 32)}`)
+    }
+  }
+  const short = nodes.find((el) => (el.textContent || '').trim() === 'ready')
+  if (short && short.getBoundingClientRect().height > 22) problems.push('a short status wrapped onto extra lines')
+  return problems
+}
+
+function visualPage(): string {
+  return `<!doctype html><html><head><meta charset="utf-8"><style>
+    html, body, #root { margin: 0; height: 100%; background: #05010a; }
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  </style></head><body><div id="root"></div><script type="module">
+    const params = new URLSearchParams(location.search)
+    const kind = params.get('kind') || 'plate'
+    const scene = params.get('scene') || 'coach'
+    try {
+      const React = await import('react')
+      const { createRoot } = await import('react-dom/client')
+      const h = React.createElement
+      await import('/src/styles.css')
+      const { KineticGrid } = await import('/src/components/onboarding/KineticGrid.tsx')
+      const rootClass = 'onboard-root relative flex h-full w-full flex-col items-center ' +
+        'overflow-hidden px-10 text-center'
+      const slotClass = 'onboard-tour-slot onboard-scene-layer flex min-h-0 w-full flex-1 ' +
+        'flex-col items-center justify-center'
+      const shell = (child) => h('div', { className: 'onboard-stage' },
+        h('div', { className: rootClass }, h(KineticGrid), h('div', { className: slotClass }, child)))
+      let child = null
+      if (kind === 'plate') child = await plateChild(h, scene)
+      if (kind === 'audio') child = await audioChild(h)
+      if (kind === 'speech') child = await speechChild(h)
+      createRoot(document.getElementById('root')).render(shell(child))
+      document.body.dataset.sceneReady = '1'
+    } catch (error) {
+      document.body.dataset.sceneError = error instanceof Error ? error.message : 'load failed'
+      document.body.dataset.sceneReady = '1'
+    }
+
+    async function plateChild(h, scene) {
+      if (scene === 'problem') {
+        return h('div', { className: 'onboard-post-lady flex flex-col items-center gap-8' },
+          h('p', { className: 'm-0 text-[22px]' }, "You're in the meeting."),
+          h('button', { type: 'button', className: 'onboard-cta' }, 'Continue'))
+      }
+      if (scene === 'reveal') {
+        return h('div', { className: 'flex min-h-0 w-full max-w-[880px] flex-col items-center gap-4' },
+          h('h2', { className: 'm-0 text-[24px]' }, 'Here is what that looks like.'),
+          h('p', { className: 'm-0 text-[13px]' }, 'Scripted example. No recording or desktop actions.'))
+      }
+      if (scene === 'coach') {
+        const { OnboardingCoachScene } = await import('/src/components/OnboardingCoachScene.tsx')
+        return h(OnboardingCoachScene, { onContinue: () => {} })
+      }
+      if (scene === 'appearance') {
+        const { OnboardingAppearance } = await import('/src/components/OnboardingAppearance.tsx')
+        return h(OnboardingAppearance, { value: 'bar', locked: false, onChange: () => {}, onContinue: () => {} })
+      }
+      if (scene === 'setup') return setupSurface(h)
+      if (scene === 'personalize') return personalizeSurface(h)
+      if (scene === 'interview') {
+        return h('div', { className: 'scene-enter onboard-interview flex flex-col items-center gap-5' },
+          h('h2', { className: 'm-0 text-[22px]' }, 'Your assistants'),
+          h('p', { className: 'm-0 text-[13px]' }, 'Rename any of them, or leave one out.'))
+      }
+      if (scene === 'license') {
+        return h('div', { className: 'scene-enter flex flex-col items-center gap-6' },
+          h('h2', { className: 'm-0 text-[22px]' }, 'Activate your license'),
+          h('p', { className: 'm-0 max-w-[380px] text-[13px]' }, 'Paste the key you were given.'))
+      }
+      const mod = await import('/src/components/OnboardingExperience.tsx')
+      window.toto = { relaunch: () => Promise.resolve() }
+      return h(mod.ActReady, {
+        mode: 'general', onFinish: () => new Promise(() => {}), asrReady: true, aiReady: true, asrHint: '',
+        showAsrRetry: false, onRetryAsr: () => {}, authReady: true, operatorName: 'Ada'
+      })
+    }
+
+    function setupSurface(h) {
+      const privacy = 'Metis only starts listening when you press Listen and tell the room. ' +
+        'Nothing is captured before that.'
+      return h('div', {
+        className: 'scene-enter flex max-h-[calc(100vh-72px)] w-full max-w-[440px] flex-col items-center gap-2',
+        'data-setup-scene': ''
+      },
+        h('h2', { className: 'm-0 text-[20px] font-semibold' }, 'Your setup'),
+        h('div', { className: 'glass-strong w-full rounded-[10px] px-3 py-1.5 text-left text-[13px]' },
+          'On-device speech'),
+        h('p', { className: 'm-0 text-center text-[11px] leading-snug' }, privacy),
+        h('button', { type: 'button', className: 'onboard-cta' }, 'Continue'))
+    }
+
+    async function personalizeSurface(h) {
+      const { OnboardingOperatorName } = await import('/src/components/OnboardingOperatorName.tsx')
+      const { OnboardingPersonaCard } = await import('/src/components/OnboardingPersonaCard.tsx')
+      const { ONBOARDING_PERSONAS } = await import('/src/lib/persona-vibe.ts')
+      const persona = ONBOARDING_PERSONAS[0]
+      return [
+        h(OnboardingOperatorName, { name: 'Ada', onName: () => {} }),
+        h('div', { className: 'onboard-act4 flex flex-col items-center' },
+          h('h2', { className: 'onboard-act4-title' }, 'How should Metis show up?'),
+          h(OnboardingPersonaCard, { persona, selected: true, onPick: () => {} }))
+      ]
+    }
+
+    async function audioChild(h) {
+      const { CaptureRightRowView } = await import('/src/components/CaptureRightRow.tsx')
+      const { SetupFrame } = await import('/src/components/OnboardingSetupFrame.tsx')
+      const row = {
+        kind: 'screen', label: 'Screen', status: 'needs-ok', statusText: 'Needs your OK', fix: 'open-settings',
+        buttonLabel: 'Open System Settings', hint: 'Turn on Metis, then come back.'
+      }
+      const empty = { ...row, hint: null }
+      const settings = { ...row, label: 'Screen' }
+      const toggleText = 'Let Metis see your screen when you ask (on by default, your call).'
+      const card = (extra, body) => h('div', {
+        className: 'w-full rounded-[10px] px-3 py-1.5 text-left ' + extra.className,
+        ...extra.attr
+      }, h('p', { className: 'm-0 text-[13px]' }, 'Meeting audio & screen'), body)
+      return h(SetupFrame, null,
+        card(
+          { className: '', attr: { 'data-audio-card': '' } },
+          h('div', null,
+            h(CaptureRightRowView, {
+              row, busy: false, onFix: () => {}, variant: 'onboarding', hideLabel: true, stacked: true
+            }),
+            h('div', {
+              'data-screen-toggle': '',
+              className: 'mt-1.5 flex items-center justify-between gap-2 border-t border-white/10 pt-1.5'
+            },
+              h('span', { className: 'text-[11px] leading-snug' }, toggleText),
+              h('span', { className: 'h-5 w-9 shrink-0 rounded-full bg-white/20' })))
+        ),
+        h('div', { 'data-audio-empty': '', className: 'w-full' },
+          h(CaptureRightRowView, {
+            row: empty, busy: false, onFix: () => {}, variant: 'onboarding', hideLabel: true, stacked: true
+          })),
+        h('div', { 'data-settings-row': '', className: 'w-full' },
+          h(CaptureRightRowView, { row: settings, busy: false, onFix: () => {}, variant: 'settings' })))
+    }
+
+    async function speechChild(h) {
+      const frame = await import('/src/components/OnboardingSetupFrame.tsx')
+      if (typeof frame.SetupStatusLine !== 'function') throw new Error('SetupStatusLine missing')
+      const { SetupFrame, SetupRows, SETUP_ROW_CLASS, SetupStatusLine } = frame
+      const full = 'Ready. Listening works on this computer, offline too.'
+      const token = 'Ready. Listeningworksonthiscomputerwithoutspacesofflinetoo'
+      const row = (key, label, detail) => h('div', { className: SETUP_ROW_CLASS, 'data-row': key },
+        h('span', { className: 'mt-0.5 inline-block h-4 w-4 shrink-0' }),
+        h('div', { className: 'min-w-0 flex-1' }, h(SetupStatusLine, { label, detail })),
+        h('span', { className: 'mt-0.5 inline-block h-4 w-4 shrink-0' }))
+      return h(SetupFrame, null, h(SetupRows, null,
+        row('asr', 'On-device speech', full),
+        row('token', 'On-device speech', token),
+        row('mic', 'Microphone', 'ready')))
+    }
+  </script></body></html>`
+}
