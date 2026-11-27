@@ -669,26 +669,26 @@ export function GraphSection({
               </span>
             )}
           </div>
+          {status != null && !status.installed ? null : (
           <ToggleRow
-            disabled={settings.managedKeys.includes('graphifyAutoRebuild') || (status != null && !status.installed)}
+            disabled={settings.managedKeys.includes('graphifyAutoRebuild')}
             managedChip={settings.managedKeys.includes('graphifyAutoRebuild')}
             label="Auto-rebuild after each note"
-            on={status != null && !status.installed ? false : settings.graphifyAutoRebuild}
+            on={settings.graphifyAutoRebuild}
             onChange={(v) => patch({ graphifyAutoRebuild: v })}
           >
             <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-              {status != null && !status.installed
-                ? 'The graph builder is not on this computer, so this does not run.'
-                : 'Updates the graph shortly after you save a note. Turn this off to update only when you select Rebuild now.'}
+              Updates the graph shortly after you save a note. Turn this off to update only when you select Rebuild now.
             </div>
           </ToggleRow>
+          )}
+          {status != null && !status.installed ? null : (
           <div className="flex items-center gap-2">
             <span className="shrink-0 text-[12px] text-[color:var(--cl-muted-foreground)]">Engine</span>
             <select
               value={settings.graphifyBackend}
               onChange={(e) => patch({ graphifyBackend: e.target.value as 'auto' | 'claude' | 'openai' })}
               aria-label="Graphify engine"
-              disabled={status != null && !status.installed}
               className={'flex-1 ' + ctl}
             >
               <option value="auto">Auto · Claude Code, then your Claude or OpenAI key</option>
@@ -696,6 +696,8 @@ export function GraphSection({
               <option value="openai">OpenAI · uses your OpenAI key</option>
             </select>
           </div>
+          )}
+          {status != null && !status.installed ? null : (
           <div className="flex gap-2">
             <button
               type="button"
@@ -715,6 +717,7 @@ export function GraphSection({
               </button>
             )}
           </div>
+          )}
           {rebuildErr && (
             <div className="flex items-center gap-1.5 text-[11px] text-[color:var(--color-danger)]">
               <AlertCircle size={12} /> {rebuildErr}
