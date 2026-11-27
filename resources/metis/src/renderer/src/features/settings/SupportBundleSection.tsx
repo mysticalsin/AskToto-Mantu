@@ -2,7 +2,12 @@ import { useCallback, useEffect, useState } from 'react'
 import { Check, ExternalLink, RefreshCw } from 'lucide-react'
 import type { DiagnosticsPreviewResult } from '@shared/export-types'
 import type { DiagnosticsExportResult, UpdateCheckResult } from '@shared/ipc'
-import { UPDATE_DEFERRED_COPY, UPDATE_QUARANTINE_COPY, type UpdateLifecycleState } from '@shared/update-lifecycle'
+import {
+  UPDATE_DEFERRED_COPY,
+  UPDATE_NO_FEED_COPY,
+  UPDATE_QUARANTINE_COPY,
+  type UpdateLifecycleState
+} from '@shared/update-lifecycle'
 import { ExportReceiptNotice } from '../export/ExportReceiptNotice'
 import { followLifecycle, updateRowView } from './update-row-view'
 import { TextButton } from '../../components/ui'
@@ -155,6 +160,7 @@ export function UpdatesSection(): JSX.Element {
 
   const view = updateRowView(lifecycle, result, refused)
   const showError = view.primary === 'download' || view.primary === 'none'
+  const noFeed = result?.ok === false && result.error === UPDATE_NO_FEED_COPY
 
   return (
     <Section title="Updates" desc="Métis only offers tested releases." notice="safety" icon={RefreshCw}>
@@ -232,8 +238,18 @@ export function UpdatesSection(): JSX.Element {
             You&apos;re on the latest version.
           </span>
         )}
-        {result && !result.ok && <span className="text-[12px] text-[var(--color-danger)]">{result.error}</span>}
-        <TextButton onClick={check} disabled={checking}>
+        {result && !result.ok && (
+          <span
+            className={
+              noFeed
+                ? 'text-[12px] text-[color:var(--cl-muted-foreground)]'
+                : 'text-[12px] text-[var(--color-danger)]'
+            }
+          >
+            {result.error}
+          </span>
+        )}
+        <TextButton onClick={check} disabled={checking || noFeed}>
           {checking ? <AgentStatus kind="searching" size="inline" caption /> : 'Check for updates'}
         </TextButton>
       </div>

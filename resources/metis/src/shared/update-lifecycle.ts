@@ -77,5 +77,6 @@ export type UpdateInstallResult =
   | { installed: false; deferred: UpdateBusyReason[] }
   | { installed: false; reason: 'not-ready' | 'receipt-failed' | 'install-failed' | 'not-signed-in' }
 
+export const UPDATE_NO_FEED_COPY = 'No update feed is configured for this build.'
 export const UPDATE_DEFERRED_COPY = 'Installs after your meeting or task ends. Nothing is closed now.'
 export const UPDATE_QUARANTINE_COPY = 'Helper check failed after update'
