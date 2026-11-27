@@ -2,8 +2,9 @@
  * The audio of one standalone dictation turn, in memory only. Pure.
  *
  * Frames arrive from the HUD as 16 kHz mono floats, numbered from zero. The buffer accepts them in order, refuses
- * anything malformed (a gap, a repeat, a non-finite sample), stops at the turn cap, and on seal hands back one
- * contiguous buffer. It never writes to disk and zeroes itself on dispose, so a cancelled turn leaves no audio behind.
+ * a gap or a repeat, zeroes a non-finite sample so one glitch cannot drop the rest of the turn, stops at the turn
+ * cap, and on seal hands back one contiguous buffer. It never writes to disk and zeroes itself on dispose, so a
+ * cancelled turn leaves no audio behind.
  */
 import { HUD_SAMPLE_RATE } from '@shared/dictation-hud'
 
@@ -32,17 +33,20 @@ export class PcmTurnBuffer {
     if (this.#disposed || !Number.isInteger(sequence) || sequence < 0) return 'invalid'
     if (this.#full) return sequence >= this.#next ? this.#advance(sequence) : 'invalid'
     if (sequence !== this.#next) return 'invalid'
-    for (let i = 0; i < samples.length; i++) if (!Number.isFinite(samples[i])) return 'invalid'
+    // One bad sample used to reject the whole frame without advancing the sequence, so every later frame looked
+    // like a gap and the seal threw the utterance away. The sample is silence; the words around it stay.
+    const clean = samples.slice()
+    for (let i = 0; i < clean.length; i++) if (!Number.isFinite(clean[i])) clean[i] = 0
     this.#next += 1
     const room = this.#maxSamples - this.#total
-    if (samples.length > room) {
-      if (room > 0) this.#chunks.push(samples.slice(0, room))
+    if (clean.length > room) {
+      if (room > 0) this.#chunks.push(clean.slice(0, room))
       this.#total = this.#maxSamples
       this.#full = true
       return 'full'
     }
-    this.#chunks.push(samples.slice())
-    this.#total += samples.length
+    this.#chunks.push(clean)
+    this.#total += clean.length
     return 'ok'
   }
 

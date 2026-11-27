@@ -8,7 +8,13 @@
  * and a cold start begins streaming from the first frame the graph produces. The microphone is open only while a turn
  * is live, plus the warm hold when the person opted into one.
  */
-import { HUD_ARM_MS, HUD_FRAME_MAX_SAMPLES, hudLevel, type DictationHudEvent } from '@shared/dictation-hud'
+import {
+  HUD_ARM_AUDIO_MS,
+  HUD_ARM_MS,
+  HUD_FRAME_MAX_SAMPLES,
+  hudLevel,
+  type DictationHudEvent
+} from '@shared/dictation-hud'
 import { DICTATION_HUD_WORKLET_NAME, DICTATION_HUD_WORKLET_SRC } from './worklet-src'
 import { PreRollRing, failureForError } from './hud-model'
 
@@ -147,6 +153,7 @@ export class HudCapture {
     this.#armed = true
     const seq = ++this.#armSeq
     this.#clearWarm()
+    this.#ring.arm((this.options.now ?? Date.now)())
     this.#armTimer = setTimeout(() => this.disarm(), HUD_ARM_MS)
     if (this.#graph && this.#alive(this.#graph)) return
     this.#releaseStaleGraph()
@@ -164,6 +171,7 @@ export class HudCapture {
   /** The press ended without a hold: close what `arm` opened (a warm hold keeps it, as after any turn). */
   disarm(): void {
     if (!this.#armed) return
+    this.#ring.disarm()
     this.#armSeq += 1
     this.#endArm()
     if (this.#unclaimed()) this.#maybeRelease()
@@ -196,10 +204,14 @@ export class HudCapture {
         return
       }
       void graph
-      this.#turn = { id: turnId, sequence: 0, maxFrames: Math.ceil(((maxMs / 1000) * 16_000) / 1024) + 2 }
+      const prerollFrames = Math.ceil(((HUD_ARM_AUDIO_MS / 1000) * 16_000) / 1024)
+      const turnFrames = Math.ceil(((maxMs / 1000) * 16_000) / 1024) + prerollFrames + 2
+      this.#turn = { id: turnId, sequence: 0, maxFrames: turnFrames }
       this.options.send({ type: 'opened', turnId, warm })
-      // A warm microphone hands over what it heard just before the key: the first syllable is not lost.
-      for (const samples of this.#ring.drain((this.options.now ?? Date.now)())) this.#deliver(samples)
+      // Speech from the key-down, not only the short warm pre-roll: the field can still be binding.
+      const rolled = this.#ring.drain((this.options.now ?? Date.now)())
+      this.#ring.disarm()
+      for (const samples of rolled) this.#deliver(samples)
       if (this.#sealWhenOpen === turnId) {
         this.#sealWhenOpen = null
         await this.seal(turnId)
@@ -258,7 +270,8 @@ export class HudCapture {
   }
 
   #releaseStaleGraph(): void {
-    if (!this.#turn && this.#graph && !this.#alive(this.#graph)) this.#teardown()
+    // A dead context must not keep the microphone. The key-down arm stays, so speech while the new one opens is kept.
+    if (!this.#turn && this.#graph && !this.#alive(this.#graph)) this.#teardown(true)
   }
 
   #watchDevices(graph: Graph): void {
@@ -402,6 +415,8 @@ export class HudCapture {
 
   #maybeRelease(): void {
     if (this.#warmMs > 0 && this.#graph && this.#alive(this.#graph)) {
+      // open() drops the arm flag before the ring is drained. A cancel then must not leave the 3s window armed.
+      this.#ring.disarm()
       this.#ring.clear()
       this.#clearWarm()
       this.#warmTimer = setTimeout(() => this.#teardown(), this.#warmMs)
@@ -416,9 +431,10 @@ export class HudCapture {
     this.#warmTimer = null
   }
 
-  #teardown(): void {
+  #teardown(keepArm = false): void {
     this.#deviceDirty = false
     this.#clearWarm()
+    if (!keepArm) this.#ring.disarm()
     this.#ring.clear()
     const graph = this.#graph
     this.#graph = null
