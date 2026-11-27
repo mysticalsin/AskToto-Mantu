@@ -99,7 +99,7 @@ export function OperatorLicenseCard({
             }}
             spellCheck={false}
             autoComplete="off"
-            placeholder="METIS-OP-1...."
+            placeholder="Paste the licence key"
             className={`${ctl} w-full`}
           />
           <button
