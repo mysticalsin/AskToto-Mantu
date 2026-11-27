@@ -275,7 +275,10 @@ export function deriveCaptureRights(input: RightsInput): CaptureRightRow[] {
       ? row('accessibility', 'ready', 'none', false)
       : row('accessibility', 'needs-ok', 'open-settings', false, TURN_ON)
   )
-  return rows
+  if (input.platform !== 'linux') return rows
+  return rows.map((item) =>
+    item.buttonLabel === 'Open System Settings' ? { ...item, buttonLabel: 'Open Settings' } : item
+  )
 }
 
 /**

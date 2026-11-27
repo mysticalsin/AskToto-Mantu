@@ -351,4 +351,11 @@ describe('F9: app path helpers and pane fallbacks', () => {
     expect(captureRightPaneUrls('darwin', '12.6', 'screen')).toHaveLength(2)
     expect(captureRightPaneUrls('linux', '1', 'screen')).toEqual([])
   })
+
+  it('Linux does not call the settings button System Settings', () => {
+    const rows = deriveCaptureRights(mac({ accessibility: 'denied' }, {}))
+    const linux = deriveCaptureRights({ ...mac({ accessibility: 'denied' }), platform: 'linux' })
+    expect(by(rows, 'accessibility').buttonLabel).toBe('Open System Settings')
+    expect(by(linux, 'accessibility').buttonLabel).toBe('Open Settings')
+  })
 })

@@ -14,7 +14,7 @@ import {
   type CaptureTestState
 } from '@shared/capture-rights'
 import type { PlatformPermissions } from '@shared/screen-permission'
-import { isWindows } from '../lib/keys'
+import { isLinux, isWindows } from '../lib/keys'
 import {
   MEETING_LIVE_POLL_MS,
   STOP_MEETING_TO_TEST,
@@ -317,7 +317,7 @@ export function useCaptureRights(opts: { resumeOnboarding?: boolean; autoTest?: 
   const testsRef = useRef(tests)
   testsRef.current = tests
   const micPending = useRef<AbortController | null>(null)
-  const platform = isWindows ? 'win32' : 'darwin'
+  const platform = isWindows ? 'win32' : isLinux ? 'linux' : 'darwin'
   const derive = useCallback(
     (p: PlatformPermissions, t: typeof tests, b: typeof blocked = {}, w = false) =>
       deriveCaptureRights({ platform, perms: p, tests: t, blocked: b, ui: { waiting: w } }),
