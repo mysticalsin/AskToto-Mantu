@@ -1,4 +1,5 @@
 import { Eye } from 'lucide-react'
+import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
 import { Section } from '../../ui/Section'
 import { AmbientObservationSection } from './AmbientObservationSection'
 
@@ -7,10 +8,15 @@ import { AmbientObservationSection } from './AmbientObservationSection'
  * browser are not mounted here. Their modules stay in the tree.
  */
 export function PrivacyObservationSections(): JSX.Element {
+  const linux = settingsCopyPlatform() === 'linux'
   return (
     <Section
       title="Background observation"
-      desc="What Métis notices in the background, and what it keeps."
+      desc={
+        linux
+          ? 'This computer does not notice which app is in front.'
+          : 'What Métis notices in the background, and what it keeps.'
+      }
       notice="privacy"
       icon={Eye}
     >
