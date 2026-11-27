@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { describe, expect, it, vi } from 'vitest'
-import { attachParakeetHost, parakeetThreadCount, type ParakeetHostPort } from './parakeet-asr-host'
+import { attachParakeetHost, type ParakeetHostPort } from './parakeet-asr-host'
 
 class FakePort extends EventEmitter implements ParakeetHostPort {
   readonly sent: Array<Record<string, unknown>> = []
@@ -134,10 +134,6 @@ describe('parakeet trailing context pad', () => {
 })
 
 describe('parakeet thread count', () => {
-  it('is min(4, max(1, floor(0.75 * cpus)))', () => {
-    expect([1, 2, 3, 4, 6, 8, 16].map(parakeetThreadCount)).toEqual([1, 1, 2, 3, 4, 4, 4])
-  })
-
   it('feeds the recognizer config', async () => {
     const h = host(['x'])
     h.port.emit('message', { data: { type: 'warmup', id: 'w', files } })

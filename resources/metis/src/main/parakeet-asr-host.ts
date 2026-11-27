@@ -9,7 +9,7 @@
 import { cpus, totalmem } from 'node:os'
 import { isFaintAudioHallucination } from '../shared/faint-transcript-filter'
 import { applyTermCorrector, compileTermCorrector, type TermCorrector } from '../shared/asr-term-corrector'
-import { asrThreadsForCpu, listeningAsrThreads, marketedRamGB } from '../shared/device-budget'
+import { listeningAsrThreads, marketedRamGB } from '../shared/device-budget'
 import { parakeetOfflineConfig, PARAKEET_SAMPLE_RATE } from '../shared/parakeet-session'
 
 const SAMPLE_RATE = PARAKEET_SAMPLE_RATE
@@ -28,11 +28,6 @@ const TAIL_PAD_SAMPLES = Math.round(SAMPLE_RATE * 0.5)
  */
 const HEAD_TRIM_MIN_SAMPLES = Math.round(SAMPLE_RATE * 2.5)
 const HEAD_TRIMS_SEC = [0.1, 0.2, 0.3, 0.4]
-
-/** Decode threads: three quarters of the cores, at least 1 and at most 4, so capture and UI keep headroom. */
-export function parakeetThreadCount(cpuCount: number = cpus().length): number {
-  return asrThreadsForCpu(cpuCount)
-}
 
 function rmsOf(samples: Float32Array): number {
   let sum = 0
