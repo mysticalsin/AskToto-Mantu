@@ -6,7 +6,7 @@ The packaged model and the model actually running must be described accurately. 
 
 ## Default path
 
-- Fresh setup measures total RAM: 8 GiB or less selects Parakeet; more than 8 GiB selects Whisper. Invalid or unavailable RAM information falls back to Parakeet. Existing user and managed preferences are preserved. See `preferredFreshAsrEngine` and the onboarding preference tests.
+- Fresh setup starts on Parakeet at every RAM size, including unknown or invalid memory. `preferredFreshAsrEngine` returns parakeet. Whisper is a user choice, a language Parakeet does not cover, or the measured fit from `verifyDeviceAsrFit`. Existing user and managed preferences are preserved.
 - Packaged live Whisper uses Whisper base. The packaged Speech screen does not offer a Best/Fast switch that leaves this model unchanged.
 - The optional larger Whisper model (`whisper-large-v3-turbo`) applies to imported recordings only; it does not replace the packaged live model. Its availability and download state are shown separately.
 - `asrQuality` still defaults to `best` in the schema and listener for compatibility with existing profiles. The large-live preference is development-only in unbundled builds; it is not a customer-package model guarantee.
@@ -46,7 +46,7 @@ The packaged model and the model actually running must be described accurately. 
 
 ## How to try
 
-1. Use isolated fresh profiles at the 8 GiB boundary and above it; confirm Parakeet and Whisper respectively. Reopen an existing profile and confirm its choice is preserved.
+1. Use a fresh profile at any RAM size and confirm Parakeet. Reopen an existing profile and confirm its choice is preserved.
 2. Settings → Audio → Speech: confirm the packaged live model is named accurately and the optional larger model is marked for imports only. There must be no no-op packaged Best/Fast toggle.
 3. Auto language, bilingual call (e.g. French greeting then English). First pin needs two confirming probes; a later switch re-pins after the same bar.
 4. End meeting → recap stays in the spoken language(s) unless Summary language is set.

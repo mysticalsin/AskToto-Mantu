@@ -56,8 +56,8 @@ dictation into other apps and spoken replies.
 **Speech recognition**
 
 - **LISTEN-FR-11**: On-device engines MUST be Parakeet (sherpa-onnx), Whisper, and Apple Speech (macOS only, opt-in). A
-  fresh profile MUST default to Parakeet at 8 GiB RAM or less (or unknown RAM) and Whisper above; an existing choice is
-  kept.
+  fresh profile MUST default to Parakeet at every RAM size, including unknown RAM; an existing choice is
+  kept. Whisper is a user choice, a language Parakeet does not cover, or the measured device fit.
 - **LISTEN-FR-12**: The packaged live Whisper model MUST be named accurately (Whisper base); the larger Whisper model
   applies to imports only and MUST never be presented as the live model.
 - **LISTEN-FR-13**: Language MUST be auto-detected unless pinned; a first pin and a later switch each need the same
@@ -114,7 +114,7 @@ dictation into other apps and spoken replies.
 |---|---|---|---|---|
 | LISTEN-AC-1 | User is signed out | A Start request reaches main | Nothing changes state and a `not-authenticated` start audit is recorded | test `src/main/listening-state-ipc.test.ts` |
 | LISTEN-AC-2 | A Stop is draining | User clicks Start | The app says to wait; no new start and no second Stop | test `src/renderer/src/lib/listen-toggle.test.ts` |
-| LISTEN-AC-3 | Fresh profile, 8 GiB RAM or unknown RAM | Settings are created | Engine is Parakeet; above 8 GiB it is Whisper | test `src/shared/asr-hardware-preference.test.ts` |
+| LISTEN-AC-3 | Fresh profile, any RAM including unknown | Settings are created | Engine is Parakeet | test `src/shared/asr-hardware-preference.test.ts` |
 | LISTEN-AC-4 | Source "both", system audio fails | Listen starts | Listening continues on the microphone with a note naming the missing side | by hand |
 | LISTEN-AC-5 | macOS, Screen Recording denied, source "system" | Listen starts | Message says to grant Screen Recording; on Windows it names the default output device instead | test `src/renderer/src/lib/listen-notes.test.ts` |
 | LISTEN-AC-6 | Broker cloud speech healthy, online | User starts Listen | Consent dialog shows service and tracks; nothing captured until "Allow and start" | test `src/renderer/src/lib/cloud-speech-consent.test.ts` |

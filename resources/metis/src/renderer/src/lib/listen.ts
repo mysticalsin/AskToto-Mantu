@@ -2822,7 +2822,7 @@ export function useListen(
   // MQA-285: once Settings has resolved a concrete Whisper choice, prewarm it after first paint so Listen
   // finds ASR already running. No 4s delay, requestIdleCallback, or idle-unload of that hot worker.
   // Unknown must not guess: App's first render has settings=null, and guessing Whisper there used to
-  // load it before a <=8 GiB fresh profile resolved to Parakeet. Parakeet is intentionally cold until
+  // load it before a fresh profile resolved to Parakeet. Parakeet is intentionally cold until
   // capture starts: its isolated recognizer is a large native allocation, while start() already begins
   // capture before engine readiness and queues bounded worklet windows until pump() can consume them.
   //

@@ -634,7 +634,7 @@ describe('store', () => {
     expect(readPersisted(settingsFile)).toEqual({ onboardingDone: true, onboardingDoneAt: 123 })
   })
 
-  describe('RAM-aware fresh ASR default', () => {
+  describe('fresh ASR default', () => {
     it('selects Parakeet for a fresh 16 GiB profile without writing settings and memoizes the hardware read', () => {
       const settingsFile = join(userData, 'settings.json')
 
