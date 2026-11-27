@@ -219,9 +219,7 @@ export function CalendarTab({
         <ToggleRow
           label="Tell the Teams meeting chat"
           desc={
-            'On by default. When you start Listen in a Teams meeting from your calendar, Métis posts ' +
-            `this one line in that meeting's chat, as you: "${TEAMS_NOTICE_TEXT}" Once per meeting. ` +
-            'Needs the ChatMessage.Send permission for the Métis app.'
+            `On by default. Posts this once, as you, when Listen starts in a Teams meeting: "${TEAMS_NOTICE_TEXT}"`
           }
           on={settings.teamsChatNotice === true}
           onChange={(v) => void patch({ teamsChatNotice: v })}
@@ -285,7 +283,7 @@ export function CalendarTab({
               <div className="flex items-start gap-2">
                 <ShieldCheck size={14} className="mt-0.5 shrink-0 text-[color:var(--cl-primary)]" />
                 <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                  Register an app in{' '}
+                  Paste the public IDs from your{' '}
                   <a
                     href="https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade"
                     target="_blank"
@@ -294,9 +292,8 @@ export function CalendarTab({
                   >
                     Microsoft Entra <ExternalLink size={10} />
                   </a>{' '}
-                  (platform: Mobile &amp; desktop, redirect:{' '}
-                  <code className="rounded bg-white/[0.06] px-1">http://localhost</code>). These are public IDs. No
-                  secret needed.
+                  app. No secret. Redirect:{' '}
+                  <code className="rounded bg-white/[0.06] px-1">http://localhost</code>.
                 </p>
               </div>
               {azureLocked && (
