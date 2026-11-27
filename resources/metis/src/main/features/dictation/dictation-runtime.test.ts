@@ -680,3 +680,116 @@ describe('dictation runtime: the encrypted segment journal (G26)', () => {
     expect(sink.draftPreserved).toHaveBeenCalledWith('turn-a', expect.objectContaining({ text: 'Synthetic words' }))
   })
 })
+
+describe('dictation runtime: the recognizer is released after the burst', () => {
+  async function dictate(h: ReturnType<typeof setup>): Promise<void> {
+    h.runtime.start()
+    h.wiring().onChordEvent?.(armed)
+    await flush()
+    h.state.lease = lease('dictation')
+    h.runtime.report({ turnId: 'turn-a', phase: 'capturing' })
+    h.wiring().onChordEvent?.({ type: 'released', reason: 'release' })
+    h.runtime.onTranscript('synthetic words')
+    await flush()
+  }
+
+  it('releases the model 60s after a turn, not before, not at boot, and not while speech is shared', async () => {
+    const release = vi.fn(async () => {})
+    const ensure = vi.fn(async () => {})
+    const idle = setup({
+      parakeet: { ensure, release },
+      asrSharedBusy: () => false
+    } as Partial<DictationRuntimeDeps>)
+    idle.runtime.start()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(release).not.toHaveBeenCalled()
+
+    await dictate(idle)
+    await vi.advanceTimersByTimeAsync(59_999)
+    expect(release).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(release).toHaveBeenCalledTimes(1)
+
+    const busyRelease = vi.fn(async () => {})
+    const busy = setup({
+      parakeet: { ensure: vi.fn(async () => {}), release: busyRelease },
+      asrSharedBusy: () => true
+    } as Partial<DictationRuntimeDeps>)
+    await dictate(busy)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(busyRelease).not.toHaveBeenCalled()
+  })
+
+  it('releases once a shared owner lets go, without releasing while that owner holds it', async () => {
+    let shared = true
+    const release = vi.fn(async () => {})
+    const h = setup({
+      parakeet: { ensure: vi.fn(async () => {}), release },
+      asrSharedBusy: () => shared
+    } as Partial<DictationRuntimeDeps>)
+    await dictate(h)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(release).not.toHaveBeenCalled()
+    shared = false
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(release).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not load a new turn until the in-flight release has finished', async () => {
+    let open: (() => void) | null = null
+    const order: string[] = []
+    const ensure = vi.fn(async () => {
+      order.push('ensure')
+    })
+    const release = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          open = () => {
+            order.push('release')
+            resolve()
+          }
+        })
+    )
+    const h = setup({
+      parakeet: { ensure, release },
+      asrSharedBusy: () => false
+    } as Partial<DictationRuntimeDeps>)
+    await dictate(h)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(release).toHaveBeenCalledTimes(1)
+    h.state.lease = null
+    h.wiring().onChordEvent?.(armed)
+    await flush()
+    expect(order.filter((item) => item === 'ensure').length).toBe(1)
+    open!()
+    await flush()
+    expect(order.filter((item) => item === 'ensure').length).toBe(2)
+    expect(order.at(-2)).toBe('release')
+    expect(order.at(-1)).toBe('ensure')
+  })
+
+  it('does not load again if dispose wins the in-flight release', async () => {
+    let open: (() => void) | null = null
+    const ensure = vi.fn(async () => {})
+    const release = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          open = resolve
+        })
+    )
+    const h = setup({
+      parakeet: { ensure, release },
+      asrSharedBusy: () => false
+    } as Partial<DictationRuntimeDeps>)
+    await dictate(h)
+    await vi.advanceTimersByTimeAsync(60_000)
+    h.state.lease = null
+    h.wiring().onChordEvent?.(armed)
+    await flush()
+    const armedCalls = ensure.mock.calls.length
+    h.runtime.dispose()
+    open!()
+    await flush()
+    expect(ensure.mock.calls.length).toBe(armedCalls)
+  })
+})
