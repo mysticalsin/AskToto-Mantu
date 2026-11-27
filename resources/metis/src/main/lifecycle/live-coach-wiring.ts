@@ -1,4 +1,5 @@
 import type { App, IpcMain } from 'electron'
+import { newsFromItems, type BriefFact } from '@shared/live-coach/brief'
 import type { BriefService } from '../features/live-coach/brief-service'
 import { createCoachSources } from '../features/live-coach/coach-sources'
 import type { CustomMcpService } from '../features/custom-mcp/custom-mcp-service'
@@ -58,6 +59,26 @@ export interface LiveCoachWiringDeps {
   intel?: CompanyIntel
   /** Test seam: a stand-in brief. Without it the production brief and its T-10 timer are built on first need. */
   brief?: BriefService
+}
+
+/** Headlines for the pre-call brief. Empty when intel is off, the company is unknown, or the read fails. */
+async function briefNews(
+  intel: { headlines?: CompanyIntel['headlines'] },
+  meeting: { startMs: number; endMs?: number; title: string; domains?: readonly string[] }
+): Promise<BriefFact[]> {
+  if (!intel.headlines) return []
+  try {
+    return newsFromItems(
+      await intel.headlines({
+        startMs: meeting.startMs,
+        endMs: meeting.endMs,
+        title: meeting.title,
+        attendeeDomains: meeting.domains ?? []
+      })
+    )
+  } catch {
+    return []
+  }
 }
 
 /**
@@ -124,7 +145,8 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
             title: meeting.title,
             attendeeDomains: meeting.domains ?? []
           })
-          .catch(() => undefined)
+          .catch(() => undefined),
+      news: (meeting) => briefNews(intel, meeting)
     }).service)
   const brief: BriefService = deps.brief ?? {
     get: async (k) => productionBrief().get(k),

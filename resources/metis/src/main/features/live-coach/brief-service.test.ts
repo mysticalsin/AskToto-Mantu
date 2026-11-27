@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { BriefInput, CoachBrief } from '@shared/live-coach/brief'
+import type { BriefFact, BriefInput, CoachBrief } from '@shared/live-coach/brief'
 import type { SealedScope } from '../../infra/storage/sealed-scoped-store'
 import type { BrainBriefPort, BrainBriefRead } from './brief-brain-port'
 import { BRIEF_CACHE_FRESH_MS, createBriefService, type BriefCachePort } from './brief-service'
@@ -38,6 +38,7 @@ function service(
     /** A brain read that never answers in time. */
     slowRead?: boolean
     buildLimitMs?: number
+    news?: (meeting: { title: string; startMs: number; endMs?: number; domains?: readonly string[] }) => Promise<readonly BriefFact[]>
   } = {}
 ) {
   const brain = {
@@ -64,7 +65,8 @@ function service(
     callLive: () => options.live ?? false,
     store,
     now: () => NOW,
-    ...(options.buildLimitMs ? { buildLimitMs: options.buildLimitMs } : {})
+    ...(options.buildLimitMs ? { buildLimitMs: options.buildLimitMs } : {}),
+    ...(options.news ? { news: options.news } : {})
   })
   return { svc, brain, counterpart, store }
 }
@@ -116,6 +118,45 @@ describe('brief service', () => {
     const empty: BriefInput = { ...INPUT, lastMeeting: null, commitments: [], people: [], objections: [] }
     await expect(service({ read: { kind: 'ready', input: empty } }).svc.get()).resolves.toEqual({ kind: 'empty' })
     await expect(service({ read: { kind: 'empty' } }).svc.get()).resolves.toEqual({ kind: 'empty' })
+  })
+
+  it('adds cited headlines and leaves competitors and CRM empty', async () => {
+    const news = vi.fn(async () => [{ text: 'Acme opens Lyon office', source: 'Reuters', date: '2026-11-12' }])
+    const result = await service({ news }).svc.get()
+    expect(result.kind).toBe('ready')
+    if (result.kind !== 'ready') return
+    expect(result.brief.news).toEqual([{ text: 'Acme opens Lyon office', source: 'Reuters', date: '2026-11-12' }])
+    expect(result.brief.competitors).toEqual([])
+    expect(result.brief.crm).toEqual([])
+    expect(result.brief.questions.some((q) => q.includes('Lyon'))).toBe(false)
+    expect(news).toHaveBeenCalledWith({ title: NEXT.title, startMs: NEXT.startMs, endMs: NEXT.endMs, domains: undefined })
+  })
+
+  it('keeps news empty when the read returns nothing or fails', async () => {
+    const none = await service({ news: async () => [] }).svc.get()
+    expect(none.kind === 'ready' && none.brief.news).toEqual([])
+    const failed = await service({ news: async () => Promise.reject(new Error('off')) }).svc.get()
+    expect(failed.kind === 'ready' && failed.brief.news).toEqual([])
+  })
+
+  it('shows headlines when the brain has nothing else', async () => {
+    const news = async () => [{ text: 'Acme opens Lyon office', source: 'Reuters', date: '2026-11-12' }]
+    const result = await service({ read: { kind: 'empty' }, news }).svc.get()
+    expect(result.kind).toBe('ready')
+    if (result.kind !== 'ready') return
+    expect(result.brief.news).toEqual([{ text: 'Acme opens Lyon office', source: 'Reuters', date: '2026-11-12' }])
+    expect(result.brief.company).toBeNull()
+    expect(result.brief.commitments).toEqual([])
+    expect(result.brief.competitors).toEqual([])
+    expect(result.brief.crm).toEqual([])
+  })
+
+  it('does not ask company intel while coaching is off, the meeting is restricted, or the brain cannot answer', async () => {
+    const news = vi.fn(async () => [{ text: 'Acme opens Lyon office', source: 'Reuters', date: '2026-11-12' }])
+    await service({ allowed: false, news }).svc.get()
+    await service({ next: { ...NEXT, restricted: true }, news }).svc.get()
+    await service({ read: { kind: 'unavailable' }, news }).svc.get()
+    expect(news).not.toHaveBeenCalled()
   })
 
   it('shows a fresh saved brief on get, and rebuilds it on refresh', async () => {

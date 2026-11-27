@@ -99,6 +99,10 @@ function briefBody(brief: CoachBrief): JSX.Element {
         brief.objections.map((o, i) => factRow(`o${i}`, o))
       )}
       {section(
+        copy.news,
+        brief.news.map((n, i) => factRow(`n${i}`, n))
+      )}
+      {section(
         copy.questions,
         brief.questions.map((q, i) => (
           <li key={`q${i}`} className={LINE}>

@@ -116,6 +116,22 @@ describe('CoachBriefCard', () => {
     expect(m.text()).not.toContain('They promised')
   })
 
+  it('shows a fetched headline with its source and date', async () => {
+    const withNews: BriefResult = {
+      kind: 'ready',
+      brief: {
+        ...(READY as Extract<BriefResult, { kind: 'ready' }>).brief,
+        news: [{ text: 'Acme opens Lyon office', source: 'Reuters', date: '2026-11-12' }]
+      }
+    }
+    const m = mountCard(withNews)
+    await press(m, 'Pre-call brief')
+    expect(m.text()).toContain('Recent news')
+    expect(m.text()).toContain('Acme opens Lyon office [Reuters, 2026-11-12]')
+    expect(m.text()).not.toContain('steps down')
+    expect(m.text()).not.toContain('Crunchbase')
+  })
+
   it('shows when the brief was last refreshed', async () => {
     const m = mountCard()
     await press(m, 'Pre-call brief')

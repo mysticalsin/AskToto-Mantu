@@ -121,8 +121,9 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
   const adapters: IntelAdapter[] = buildAdapters()
   const timeoutMs = deps.timeoutMs ?? INTEL_FETCH_TIMEOUT_MS
   const summariseTimeoutMs = deps.summariseTimeoutMs ?? INTEL_SUMMARISE_TIMEOUT_MS
-  const cache = new Map<string, { at: number; sources: string; brief: IntelBrief | null; failed: string[]; timedOut: boolean }>()
+  const cache = new Map<string, { at: number; sources: string; brief: IntelBrief | null; items: IntelItem[]; failed: string[]; timedOut: boolean; summarised: boolean }>()
   const inFlight = new Map<string, Promise<IntelBrief | null>>()
+  const gatherFlight = new Map<string, Promise<{ items: IntelItem[]; failed: string[]; timedOut: boolean }>>()
 
   const enabled = (): IntelAdapter[] => {
     const s = deps.settings()
@@ -187,13 +188,53 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
     })
   }
 
-  async function build(company: CompanyRef, active: IntelAdapter[]): Promise<{ brief: IntelBrief | null; failed: string[]; timedOut: boolean }> {
-    const runs = await Promise.all(active.map(async (a) => ({ a, ...(await runAdapter(a, company)) })))
-    const failed = runs.filter((r) => r.failed).map((r) => r.a.def.label)
-    const timedOut = runs.some((r) => r.timedOut)
-    const gathered = runs.flatMap((r) => r.items)
-    const ranked = rankAndDedupe(screenItems(gathered), deps.now()).slice(0, INTEL_ITEMS_MAX)
-    if (ranked.length === 0) return { brief: null, failed, timedOut }
+  const fresh = (hit: { at: number; brief: IntelBrief | null; items: IntelItem[] }): boolean => {
+    const ttl = hit.brief || hit.items.length > 0 ? INTEL_CACHE_MS : NEGATIVE_CACHE_MS
+    return deps.now() - hit.at < ttl
+  }
+
+  function remember(
+    key: string,
+    sources: string,
+    entry: { brief: IntelBrief | null; items: IntelItem[]; failed: string[]; timedOut: boolean; summarised: boolean }
+  ): void {
+    if (cache.size >= 50 && !cache.has(key)) cache.clear()
+    cache.set(key, { at: deps.now(), sources, ...entry })
+  }
+
+  /** Ranked source items. Shared by the summary and the pre-call headlines, so a meeting is fetched once. */
+  async function gather(company: CompanyRef, active: IntelAdapter[]): Promise<{ items: IntelItem[]; failed: string[]; timedOut: boolean }> {
+    const key = keyOf(company)
+    const sources = setKey(active)
+    const hit = cache.get(key)
+    if (hit && hit.sources === sources && fresh(hit)) return { items: hit.items, failed: hit.failed, timedOut: hit.timedOut }
+    const flightKey = `${key}|${sources}`
+    const running = gatherFlight.get(flightKey)
+    if (running) return running
+    const job = (async () => {
+      const runs = await Promise.all(active.map(async (a) => ({ a, ...(await runAdapter(a, company)) })))
+      const failed = runs.filter((r) => r.failed).map((r) => r.a.def.label)
+      const timedOut = runs.some((r) => r.timedOut)
+      const items = rankAndDedupe(screenItems(runs.flatMap((r) => r.items)), deps.now()).slice(0, INTEL_ITEMS_MAX)
+      const current = cache.get(key)
+      const keepSummary = current && current.sources === sources && current.summarised && fresh(current)
+      if (!keepSummary) {
+        remember(key, sources, {
+          brief: current && current.sources === sources && fresh(current) ? current.brief : null,
+          items,
+          failed,
+          timedOut,
+          summarised: items.length === 0
+        })
+      }
+      return { items, failed, timedOut }
+    })().finally(() => gatherFlight.delete(flightKey))
+    gatherFlight.set(flightKey, job)
+    return job
+  }
+
+  async function summariseRanked(company: CompanyRef, ranked: readonly IntelItem[]): Promise<IntelBrief | null> {
+    if (ranked.length === 0) return null
     const top = ranked.slice(0, MODEL_ITEMS)
     let bullets = headlineBullets(top)
     if (deps.summarise) {
@@ -206,7 +247,7 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
         // The headlines stand: no model, no summary, or the model did not answer in time.
       }
     }
-    return { brief: bullets.length > 0 ? { company: company.name, generatedAtMs: deps.now(), bullets } : null, failed, timedOut }
+    return bullets.length > 0 ? { company: company.name, generatedAtMs: deps.now(), bullets } : null
   }
 
   return {
@@ -230,20 +271,37 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
       if (active.length === 0 || !usable(company)) return null
       const key = keyOf(company)
       const sources = setKey(active)
-      const hit = cache.get(key)
-      if (hit && hit.sources === sources && deps.now() - hit.at < (hit.brief ? INTEL_CACHE_MS : NEGATIVE_CACHE_MS)) return hit.brief
-      const running = inFlight.get(`${key}|${sources}`)
+      const flightKey = `${key}|${sources}`
+      const running = inFlight.get(flightKey)
       if (running) return running
-      const job = build(company, active)
-        .then(({ brief, failed, timedOut }) => {
-          if (cache.size >= 50) cache.clear()
-          cache.set(key, { at: deps.now(), sources, brief, failed, timedOut })
-          return brief
-        })
+      const job = (async () => {
+        const hit = cache.get(key)
+        if (hit && hit.sources === sources && hit.summarised && fresh(hit)) return hit.brief
+        const gathered = await gather(company, active)
+        const after = cache.get(key)
+        if (after && after.sources === sources && after.summarised && fresh(after)) return after.brief
+        const brief = await summariseRanked(company, gathered.items)
+        remember(key, sources, { brief, items: gathered.items, failed: gathered.failed, timedOut: gathered.timedOut, summarised: true })
+        return brief
+      })()
         .catch(() => null)
-        .finally(() => inFlight.delete(`${key}|${sources}`))
-      inFlight.set(`${key}|${sources}`, job)
+        .finally(() => inFlight.delete(flightKey))
+      inFlight.set(flightKey, job)
       return job
+    },
+
+    /**
+     * The source headlines, in rank order, with the title the source published. Empty when intel is off or the company
+     * is unsure. A model rewrite is never returned here.
+     */
+    async items(company: CompanyRef): Promise<IntelItem[]> {
+      const active = enabled()
+      if (active.length === 0 || !usable(company)) return []
+      try {
+        return (await gather(company, active)).items
+      } catch {
+        return []
+      }
     },
 
     /** The sources (by label) that failed or ran late in the last lookup for this company. Empty when none did. */

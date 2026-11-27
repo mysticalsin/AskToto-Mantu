@@ -4,7 +4,7 @@
  * in the call that was not fetched yet starts a background fetch and gets an answer next time. The meeting's title and
  * attendee addresses stay in this object; only a `CompanyRef` is ever handed on.
  */
-import type { CompanyRef, IntelBrief, IntelSourceStatus, IntelTestReply } from '@shared/live-coach/company-intel'
+import type { CompanyRef, IntelBrief, IntelItem, IntelSourceStatus, IntelTestReply } from '@shared/live-coach/company-intel'
 import type { IntelPipeline } from './pipeline'
 import { guessDomain } from './adapters'
 import { isCompanyMention } from '@shared/live-coach/company-intel'
@@ -22,7 +22,8 @@ export interface IntelMeeting {
 }
 
 export interface CompanyIntelDeps {
-  pipeline: Pick<IntelPipeline, 'lookup' | 'cached' | 'sources' | 'forget'> & Partial<Pick<IntelPipeline, 'failed' | 'needsContact' | 'timedOut'>>
+  pipeline: Pick<IntelPipeline, 'lookup' | 'cached' | 'sources' | 'forget'> &
+    Partial<Pick<IntelPipeline, 'failed' | 'needsContact' | 'timedOut' | 'items'>>
   /** The owner's own organisation domains: never the company. */
   ownDomains(): string[]
 }
@@ -89,6 +90,22 @@ export function createCompanyIntel(deps: CompanyIntelDeps) {
     /** Before the call: what the pre-call fetch cached for the next meeting. No call. */
     held(): IntelBrief | null {
       return active ? deps.pipeline.cached(active) : null
+    },
+
+    /**
+     * Headlines for the pre-call brief. Empty when intel is off or the company cannot be resolved. The title is the
+     * one the source published. This does not replace the meeting a call is bound to.
+     */
+    async headlines(next: IntelMeeting): Promise<IntelItem[]> {
+      const company = resolveCompany({
+        title: next.title,
+        attendeeDomains: next.attendeeDomains,
+        ownDomains: deps.ownDomains(),
+        participantNames: next.participantNames ?? [],
+        mentions: []
+      })
+      if (!company || !deps.pipeline.items) return []
+      return deps.pipeline.items(company)
     },
 
     /** Sign-out, a changed owner, or the coach stopping: the meeting, the company and everything fetched for it go. */

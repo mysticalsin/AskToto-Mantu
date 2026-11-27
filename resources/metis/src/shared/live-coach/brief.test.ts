@@ -4,6 +4,7 @@ import {
   BriefInProgressReplySchema,
   BriefResultSchema,
   composeBrief,
+  newsFromItems,
   type BriefFact,
   type BriefInput
 } from './brief'
@@ -104,6 +105,47 @@ describe('composeBrief', () => {
   it('is valid for the schema the preload checks, even with a very long meeting title', () => {
     const brief = composeBrief(input({ lastMeeting: fact('x', 'T'.repeat(500)) }), NOW)
     expect(BriefResultSchema.safeParse({ kind: 'ready', brief }).success).toBe(true)
+  })
+
+  it('keeps fetched headlines and does not turn them into questions', () => {
+    const headline = fact('Acme opens Lyon office', 'Reuters', '2026-11-12')
+    const brief = composeBrief(input({ news: [headline, fact('No source', '')] }), NOW)
+    expect(brief.news).toEqual([headline])
+    expect(brief.competitors).toEqual([])
+    expect(brief.crm).toEqual([])
+    expect(brief.questions.some((q) => q.includes('Lyon'))).toBe(false)
+    expect(BriefResultSchema.safeParse({ kind: 'ready', brief }).success).toBe(true)
+  })
+
+  it('caps headlines and drops a repeat', () => {
+    const many = Array.from({ length: 8 }, (_, n) => fact(`Headline ${n}`, 'Reuters', '2026-11-12'))
+    const brief = composeBrief(input({ news: [many[0]!, ...many] }), NOW)
+    expect(brief.news).toHaveLength(6)
+    expect(brief.news.map((n) => n.text)).toEqual(['Headline 0', 'Headline 1', 'Headline 2', 'Headline 3', 'Headline 4', 'Headline 5'])
+  })
+})
+
+describe('newsFromItems', () => {
+  it('copies titles from the sources that already fetch, and drops slots', () => {
+    const facts = newsFromItems([
+      { sourceId: 'company-newsroom', title: 'Microsoft opens Paris hub', sourceName: 'Microsoft newsroom', date: '2026-11-23' },
+      { sourceId: 'sec-edgar', title: 'Current report (8-K): Results', sourceName: 'SEC EDGAR', date: '2026-11-10' },
+      { sourceId: 'gdelt-news', title: 'Acme opens Lyon office', sourceName: 'Reuters', date: '2026-11-12' },
+      { sourceId: 'publisher-feeds', title: 'Acme shares jump', sourceName: 'Financial Times', date: '2026-11-23' },
+      { sourceId: 'wikipedia', title: 'Acme: American manufacturer', sourceName: 'Wikipedia', date: '2026-11-25' },
+      { sourceId: 'companies-house', title: 'Invented filing', sourceName: 'Companies House', date: '2026-11-01' },
+      { sourceId: 'exchange-announcements', title: 'Invented notice', sourceName: 'Exchange', date: '2026-11-01' },
+      { sourceId: 'crunchbase', title: 'Invented round', sourceName: 'Crunchbase', date: '2026-11-01' },
+      { sourceId: 'pitchbook', title: 'Invented metric', sourceName: 'PitchBook', date: '2026-11-01' }
+    ])
+    expect(facts.map((f) => f.text)).toEqual([
+      'Microsoft opens Paris hub',
+      'Current report (8-K): Results',
+      'Acme opens Lyon office',
+      'Acme shares jump',
+      'Acme: American manufacturer'
+    ])
+    expect(facts.map((f) => f.source)).toEqual(['Microsoft newsroom', 'SEC EDGAR', 'Reuters', 'Financial Times', 'Wikipedia'])
   })
 })
 

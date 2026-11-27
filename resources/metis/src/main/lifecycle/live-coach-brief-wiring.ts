@@ -2,7 +2,7 @@ import { realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { BrowserWindow, type App } from 'electron'
 import type { AccountEntity } from '@shared/brain'
-import { BRIEF_DUE_EVENT } from '@shared/live-coach/brief'
+import { BRIEF_DUE_EVENT, type BriefFact } from '@shared/live-coach/brief'
 import type { QaBrainFixture } from '@shared/live-coach/qa'
 import { brainRecallStatus } from '../brain/recall-status'
 import { readConfidentialMeetings } from '../brain/publish'
@@ -44,6 +44,8 @@ export interface ProductionBriefHost {
   harnessCallLive(): boolean
   /** Called once, at T-10, with the meeting that is about to start. Never for a private or confidential event. */
   onMeetingDue?(meeting: Counterpart): void
+  /** Cited headlines for the meeting. Empty when company intel is off or the company is unknown. */
+  news?(meeting: Counterpart): Promise<readonly BriefFact[]>
 }
 
 /** The settings of the profile in force, only while they are readable. */
@@ -97,7 +99,8 @@ export function createProductionBrief(host: ProductionBriefHost): { service: Bri
       host.partition
     ),
     now: Date.now,
-    scope: ownerPartitionScope({ ownerSession: host.ownerSession, partition: host.partition })
+    scope: ownerPartitionScope({ ownerSession: host.ownerSession, partition: host.partition }),
+    ...(host.news ? { news: host.news } : {})
   })
   const notify = (meetingKey: string): void => {
     for (const win of BrowserWindow.getAllWindows()) win.webContents.send(BRIEF_DUE_EVENT, { meetingKey })

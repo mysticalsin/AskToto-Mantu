@@ -181,6 +181,7 @@ export const LIVE_COACH_COPY = {
     othersOwe: 'Also promised',
     people: 'People',
     objections: 'Concerns they raised',
+    news: 'Recent news',
     questions: 'Questions to ask',
     undated: 'undated',
     companyIntel: 'Company intel',
