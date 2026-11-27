@@ -108,8 +108,7 @@ export function OptionalComponentsView(props: OptionalComponentsViewProps): JSX.
     >
       <h3 className="text-[13px] font-medium text-[color:var(--cl-foreground)]">Optional components</h3>
       <p className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-        What each one is, who supplies it, what it costs on disk and what keeps working without it. Removing one frees
-        its space and never touches your meetings or notes.
+        Extra downloads. Listen works without them. Removing one frees disk space and never touches your meetings or notes.
       </p>
       {message && (
         <p role="alert" className="mt-2 text-[11px] text-amber-300">

@@ -49,6 +49,8 @@ export function CalendarTab({
   // user can switch to another Settings tab (unmounting this tab) before it resolves.
   const mountedRef = useRef(true)
   useEffect(() => {
+    // StrictMode runs cleanup once on mount. Reset the flag or the first status read is dropped and the card stays a spinner.
+    mountedRef.current = true
     return () => {
       mountedRef.current = false
     }

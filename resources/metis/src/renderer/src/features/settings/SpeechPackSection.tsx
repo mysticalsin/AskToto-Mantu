@@ -275,7 +275,7 @@ export function SpeechPackSection({
           ) : null}
           {downloadsOff ? (
             <p role="status" className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-              {downloadsOff}
+              {downloadsOff} If the transcription files above say ready, you can ignore this row.
             </p>
           ) : null}
           {selectedReadiness?.state === 'runtime-needed' && (

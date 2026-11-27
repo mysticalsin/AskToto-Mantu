@@ -22,15 +22,13 @@ export function SensitiveDataSection({
     >
       <ToggleRow
         label="Redact secrets before sending to AI"
-        desc="Strips credit-card numbers, API keys, SSNs, and private keys from the captured transcript before it goes to a cloud model. Your typed questions and the saved transcript are never changed."
+        desc="Strips card numbers, keys and ID numbers from text sent to a cloud model. Your questions and the saved transcript stay as they are."
         on={settings.redactSensitive}
         onChange={(v) => patch({ redactSensitive: v })}
         disabled={settings.managedKeys.includes('redactSensitive')}
       >
         <div className="mt-1.5 text-[11px] leading-snug text-[color:var(--color-danger)]">
-          This only scrubs text. Screenshots sent for screen-based questions are NOT redacted; anything visible
-          on-screen (passwords, IDs, open documents) goes to the provider as-is. Turn on Private View before capturing a
-          screen you don't want sent.
+          Screenshots are not scrubbed. Turn on Private View if you do not want a screen sent.
         </div>
       </ToggleRow>
     </Section>

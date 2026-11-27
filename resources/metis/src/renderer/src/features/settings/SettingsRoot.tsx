@@ -525,7 +525,7 @@ export function Settings({
                     // MQA-036: the bar's eye button toggles contentProtection (whether OTHERS can see the
                     // overlay), not this setting (whether MÉTIS can see your screen). Claiming they are
                     // the same switch is what made the eye button read as a privacy control.
-                    desc="Métis won't look at or capture your screen while this is on. Screen questions answer from context only."
+                    desc="Métis won't look at your screen while this is on. Screen questions answer from context only."
                     on={settings.privateView}
                     onChange={(v) => reportedPatch({ privateView: v })}
                     disabled={settings.managedKeys.includes('privateView')}
@@ -538,7 +538,7 @@ export function Settings({
                 <Section title="Screen access" icon={Eye}>
                   <ToggleRow
                     label="Let Métis see your screen on request"
-                    desc="Covers the Capture button, its shortcut, quick actions and Enter on an empty box. Typed questions never capture your screen."
+                    desc="Capture and its shortcut can look at your screen. Typed questions never capture your screen."
                     on={settings.screenAsk}
                     onChange={(v) => reportedPatch({ screenAsk: v })}
                     disabled={settings.managedKeys.includes('screenAsk')}
@@ -555,8 +555,7 @@ export function Settings({
                     disabled={settings.managedKeys.includes('askFollowUpMemory')}
                   >
                     <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                      On by default. Follow-ups can refer back to the recent answers of this chat and expire after 10 idle minutes.
-                      During a live meeting, the meeting context is always kept.
+                      On by default. Follow-ups can use this chat's recent answers for 10 minutes. During a live meeting, the meeting context is always kept.
                     </div>
                   </ToggleRow>
                   <ToggleRow
@@ -566,8 +565,7 @@ export function Settings({
                     disabled={settings.managedKeys.includes('askSaveConversations')}
                   >
                     <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                      Off by default. When on, your questions and answers are saved on this computer and come back after you restart.
-                      When off, nothing from your chats is saved. Needs the follow-up setting above to be on.
+                      Off by default. Saves this chat on this computer so it comes back after a restart. Turn it off and nothing from your chats is saved.
                     </div>
                   </ToggleRow>
                   <UserMemorySection />

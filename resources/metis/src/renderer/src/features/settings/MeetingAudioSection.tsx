@@ -12,7 +12,7 @@ export const MEETING_AUDIO_COPY = {
   desc: 'Keeps a short-lived copy of the meeting audio so the transcript can be improved after you stop.',
   toggle: 'Keep meeting audio briefly to improve the transcript',
   detail:
-    'Métis keeps the audio on this device, encrypted, while the meeting runs, then re-reads it more carefully once you stop and deletes it as soon as that is done, and always within 24 hours, or the next time Métis opens after an unexpected close. It is never uploaded and never part of an export. It is also deleted if you delete the meeting or erase your data. Turn this off and no audio is written; the live transcript stays as it was.'
+    'On this device only, encrypted. Deleted when the improved transcript is ready, within 24 hours, or if you delete the meeting or erase your data. Never uploaded. Turn it off and no audio is saved. The live transcript stays.'
 } as const
 
 export function MeetingAudioSection({

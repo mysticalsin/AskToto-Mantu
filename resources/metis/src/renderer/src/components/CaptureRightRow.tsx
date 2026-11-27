@@ -332,6 +332,7 @@ export function useCaptureRights(opts: { resumeOnboarding?: boolean; autoTest?: 
   const inflight = useRef<{ meetingAudio?: boolean; screen?: boolean }>({})
   const [meetingLive, setMeetingLiveState] = useState(meetingIsLive)
   useEffect(() => {
+    alive.current = true
     return () => {
       alive.current = false
     }
@@ -489,6 +490,7 @@ export function CaptureRightsPanel({
   const alive = useRef(true)
   const micInflight = useRef(false)
   useEffect(() => {
+    alive.current = true
     return () => {
       alive.current = false
     }
