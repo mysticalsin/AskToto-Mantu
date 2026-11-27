@@ -13,6 +13,10 @@ export function SensitiveDataSection({
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => Promise<PublicSettings> | void
 }): JSX.Element {
+  const anyConnected =
+    settings.providerReady ||
+    Object.values(settings.cliConnected ?? {}).some(Boolean) ||
+    Object.values(settings.hasKeys ?? {}).some(Boolean)
   return (
     <Section
       title="Sensitive data"
@@ -22,13 +26,19 @@ export function SensitiveDataSection({
     >
       <ToggleRow
         label="Redact secrets before sending to AI"
-        desc="Strips card numbers, keys and ID numbers from text sent to a cloud model. Your questions and the saved transcript stay as they are."
+        desc={
+          anyConnected
+            ? 'Strips card numbers, keys and ID numbers from text sent to a cloud model. Your questions and the saved transcript stay as they are.'
+            : 'No AI is connected, so nothing is sent yet. When one is, this strips card numbers, keys and ID numbers from text sent to it. Your questions and the saved transcript stay as they are.'
+        }
         on={settings.redactSensitive}
         onChange={(v) => patch({ redactSensitive: v })}
         disabled={settings.managedKeys.includes('redactSensitive')}
       >
         <div className="mt-1.5 text-[11px] leading-snug text-[color:var(--color-danger)]">
-          Screenshots are not scrubbed. Turn on Private View if you do not want a screen sent.
+          {anyConnected
+            ? 'Screenshots are not scrubbed. Turn on Private View if you do not want a screen sent.'
+            : 'Screenshots are not scrubbed. Once an AI is connected, turn on Private View if you do not want a screen sent.'}
         </div>
       </ToggleRow>
     </Section>
