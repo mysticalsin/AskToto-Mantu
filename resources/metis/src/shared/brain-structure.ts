@@ -24,6 +24,8 @@ export interface BrainStructureView {
   progress: string
   ok?: boolean
   error?: string
+  /** True only when a finished move left a layout that can be put back. */
+  canRestore?: boolean
 }
 
 /** One line for Settings. Zero findings is the healthy state. */

@@ -172,6 +172,7 @@ export function IntelligenceTab({
   const [meetings, setMeetings] = useState<MeetingSummary[] | null>(lastMeetings)
   const [brainLine, setBrainLine] = useState('Organized')
   const [brainItems, setBrainItems] = useState<string[]>([])
+  const [canRestore, setCanRestore] = useState(false)
   const [restoreArmed, setRestoreArmed] = useState(false)
   useEffect(() => {
     const read = window.toto.brainStructure
@@ -183,6 +184,8 @@ export function IntelligenceTab({
           if (!alive || !view) return
           setBrainLine(view.line || 'Organized')
           setBrainItems(view.items ?? [])
+          setCanRestore(view.canRestore === true)
+          if (view.canRestore !== true) setRestoreArmed(false)
         })
         .catch(() => undefined)
     }
@@ -270,7 +273,8 @@ export function IntelligenceTab({
           ) : (
             <button
               type="button"
-              className="no-drag cl-focus w-fit px-3 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]"
+              disabled={!canRestore}
+              className="no-drag cl-focus w-fit px-3 py-2 text-[12px] text-[color:var(--cl-muted-foreground)] disabled:opacity-50"
               onClick={() => setRestoreArmed(true)}
             >
               Restore previous layout

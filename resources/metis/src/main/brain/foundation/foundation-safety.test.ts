@@ -480,3 +480,18 @@ describe('one migration at a time', () => {
     expect(await text(root, 'people/ada-quarry.md')).toBe(page)
   })
 })
+
+describe('restore is offered only when a previous layout exists', () => {
+  it('stays off with no map and on when a finished move was saved', async () => {
+    const folder = await tempRoot()
+    const root = join(folder, '.brain')
+    await mkdir(root, { recursive: true })
+    expect((await foundationStatus({ meetingsFolder: folder })).canRestore).toBe(false)
+    await mkdir(join(root, '.metis'), { recursive: true })
+    await writeFile(
+      join(root, '.metis/migration-map.json'),
+      `${JSON.stringify({ moves: [{ from: 'notes/see.md', to: 'topics/see.md' }], backup: 'bak', completed: true })}\n`
+    )
+    expect((await foundationStatus({ meetingsFolder: folder })).canRestore).toBe(true)
+  })
+})
