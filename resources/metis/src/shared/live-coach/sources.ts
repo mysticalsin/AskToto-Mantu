@@ -1,6 +1,7 @@
 import { z } from 'zod'
-import type { TranscriptLine } from '../transcript-line'
+import { redactSecrets } from '../redact'
 import { LIVE_COACH_COPY, cueLine } from './copy'
+import { topicTags } from './topic-tags'
 import type { CaptureItem, CoachActionProposal, CoachCue } from './types'
 
 /**
@@ -45,12 +46,23 @@ export type CoachSourceStatus = z.infer<typeof CoachSourceStatusSchema>
 
 export const CoachSourcesListReplySchema = z.object({ sources: z.array(CoachSourceStatusSchema).max(40) }).strict()
 
+/** A topic tag is a few words, never a sentence. The wire form is what main will send. */
+export const TopicTagSchema = z
+  .string()
+  .regex(/^[\p{L}\p{N}][\p{L}\p{N} &.+#'-]{0,31}$/u)
+  .refine((tag) => {
+    const words = tag.split(/\s+/).filter(Boolean)
+    return words.length > 0 && words.length <= 3
+  })
+
 export const CoachSourcesQueryRequestSchema = z
   .object({
     meetingStartedAt: z.number().int().positive(),
-    query: z.string().min(1).max(SOURCE_QUERY_MAX_CHARS)
+    company: z.string().min(1).max(120).nullable(),
+    topics: z.array(TopicTagSchema).max(3)
   })
   .strict()
+  .refine((value) => value.company !== null || value.topics.length > 0)
 export type CoachSourcesQueryRequest = z.infer<typeof CoachSourcesQueryRequestSchema>
 
 export const CoachSourceTipSchema = z
@@ -132,32 +144,27 @@ export function sourceTipCue(tip: CoachSourceTip, nowMs: number, label?: string)
 }
 
 const COMPANY_MAX = 120
-const TOPICS = 3
-const THEM_LINE_MAX = 200
+
+/** Cut to a code-unit cap without leaving a split surrogate pair. */
+function clipUnits(text: string, max: number): string {
+  if (text.length <= max) return text
+  const end = text.charCodeAt(max - 1)
+  return text.slice(0, end >= 0xd800 && end <= 0xdbff ? max - 1 : max)
+}
 
 /**
- * What the coach asks the connections: the customer, what they said hurts or what they use, and their latest words.
- * Your own words are never part of it. Null until the coach knows something about the call. Capped, and main redacts
- * it again before it leaves.
+ * What the coach may ask a connection: the company name and short topic tags. Transcript lines are not an input.
+ * Null until there is a company or a tag. A key is removed before the 120-character cap. Main redacts again.
  */
-export function coachSourceQuery(input: {
+export function coachSourceTerms(input: {
   company: string | null
   captures: readonly CaptureItem[]
-  lines: readonly TranscriptLine[]
-}): string | null {
-  const parts: string[] = []
-  const company = oneLine(input.company ?? '')
-  if (company) parts.push(cut(company, COMPANY_MAX))
-  const topics = input.captures
-    .filter((c) => c.kind === 'pain' || c.kind === 'tool')
-    .slice(-TOPICS)
-    .map((c) => oneLine(c.text))
-    .filter(Boolean)
-  parts.push(...topics)
-  const them = input.lines.filter((l) => l.speaker === 'them' && !l.provisional && l.text.trim()).slice(-1)
-  for (const line of them) parts.push(cut(line.text, THEM_LINE_MAX))
-  const query = parts.join('. ')
-  return query ? cut(query, SOURCE_QUERY_MAX_CHARS) : null
+}): { company: string | null; topics: string[] } | null {
+  const normalized = oneLine((input.company ?? '').replace(/;/g, ' '))
+  const company = clipUnits(redactSecrets(normalized), COMPANY_MAX) || null
+  const topics = topicTags(input.captures)
+  if (!company && topics.length === 0) return null
+  return { company, topics }
 }
 
 const TITLE_MAX = 300

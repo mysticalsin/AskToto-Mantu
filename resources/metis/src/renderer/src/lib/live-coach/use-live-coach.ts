@@ -384,7 +384,6 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
         meetingStartedAt: meetingStart.current,
         company: next.brief?.company ?? null,
         captures: next.captures,
-        lines: cur.lines,
         now
       })
       intelFeed.current?.tick({ meetingStartedAt: meetingStart.current, lines: cur.lines, now })
