@@ -124,6 +124,9 @@ function statusView(props: DustConnectionViewProps): JSX.Element {
   return (
     <div className="flex flex-col gap-2">
       {props.signOutError ? alertLine(props.signOutError) : null}
+      <p className="m-0 text-[12px] text-[color:var(--cl-muted-foreground)]">
+        Same sign-in as Settings → AI. This opens Dust in your browser.
+      </p>
       <button type="button" className={signInClass} onClick={props.onSignIn}>
         Sign in to Dust
       </button>
