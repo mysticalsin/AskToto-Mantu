@@ -58,7 +58,7 @@ export function registerScreenPermissionIpc(assertMainWindow: AssertMainWindow):
   ipcMain.handle(IPC.permissionsOpenSettings, (e, kind: unknown) => {
     assertMainWindow(e)
     const url = permissionSettingsUrl(process.platform, kind)
-    if (url) void shell.openExternal(url)
+    if (url) void shell.openExternal(url).catch(() => undefined)
   })
   // C32 Part D: the guided grant helper beside the pane (drag Métis into the list, then turn it on).
   registerPermissionHelperIpc({
