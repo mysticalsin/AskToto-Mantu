@@ -29,6 +29,7 @@ import { AutomationSections } from './AutomationSections'
 import { CustomMcpSection } from './CustomMcpSection'
 import { M365ConnectSection } from './M365ConnectSection'
 import { OpenClaudeFolderButton } from './OpenClaudeFolderButton'
+import { AiConnectCard } from '../../components/AiConnectCard'
 import { DustConnectionRow } from './connections/DustConnectionRow'
 
 function dustSignOutUnavailable(): Promise<void> {
@@ -437,6 +438,14 @@ export function IntelligenceTab({
 
       <Section title="Connections" icon={Link2}>
         <div className="flex flex-col gap-3">
+          <AiConnectCard
+            settings={settings}
+            patch={async (p) => {
+              patch(p)
+              return settings
+            }}
+            variant="settings"
+          />
           <DustConnectionRow
             settings={settings}
             patch={patch}

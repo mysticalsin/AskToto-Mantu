@@ -117,3 +117,28 @@ export function providerLoginEnv(
   // gemini-cli login is the OAuth file at $HOME/.gemini/oauth_creds.json. HOME is already shared.
   return out
 }
+
+const GUI_CLI_DIRS = ['/opt/homebrew/bin', '/usr/local/bin'] as const
+
+/** A home directory that can sit on PATH. A colon, break, or relative path would inject another entry. */
+function cliHomePrefix(home: string | undefined): string | null {
+  if (!home || !home.startsWith('/') || /[:\0\r\n]/.test(home)) return null
+  return `${home}/.local/bin`
+}
+
+/**
+ * Finder and Dock launch with a short PATH. Prepend the login-shell locations a CLI install uses.
+ * Windows keeps the path `childEnv` already built. Never invokes a shell.
+ */
+export function withCliSearchPath(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform
+): NodeJS.ProcessEnv {
+  if (platform === 'win32') return env
+  const prefix = [cliHomePrefix(env.HOME), ...GUI_CLI_DIRS].filter((dir): dir is string => dir !== null)
+  const current = (env.PATH ?? '').split(':').filter((part) => part.length > 0)
+  const seen = new Set(current)
+  const head = prefix.filter((dir) => !seen.has(dir))
+  if (head.length === 0) return env
+  return { ...env, PATH: [...head, ...current].join(':') }
+}

@@ -142,7 +142,7 @@ import {
   clearSonioxApiKey,
   migrateSettingsFileOnBoot
 } from './store'
-import { encryptionView, localKeystoreEnabled } from './secrets'
+import { encryptionView, localKeystoreEnabled, noteUserDataLocalKeystore } from './secrets'
 import { createStream } from './llm'
 import { cappedNotice } from './llm/capped-notice'
 import { NO_SCREEN_TEXT_MESSAGE, visionSwitchAdvice as visionAdviceText } from './vision-advice'
@@ -1053,8 +1053,8 @@ if (process.platform === 'darwin' && !localKeystoreEnabled()) process.env.ASKTOT
 redirectSelfTestUserData()
 
 // Final user-data profile, set before crashReporter resolves a default; long Windows paths get the \\?\ prefix.
-// biome-ignore format: index.ts is at its line ceiling; this stays one line.
-if (process.env.ASKTOTO_USERDATA) { process.env.ASKTOTO_LOCAL_KEYSTORE ??= '1'; app.setPath('userData', chromiumProfilePath(process.env.ASKTOTO_USERDATA)) }
+const isolatedUserData = process.env.ASKTOTO_USERDATA
+if (isolatedUserData) { noteUserDataLocalKeystore(); app.setPath('userData', chromiumProfilePath(isolatedUserData)) }
 
 // Unpackaged (npm run dev / QA) runs must never share the packaged app's userData: its settings.json
 // is safeStorage-encrypted under the packaged binary's keychain identity, so a dev process can't

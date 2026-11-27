@@ -52,6 +52,8 @@ const dirs = { home: '', temp: '' }
 const SHARED = [
   'PATH',
   'HOME',
+  'USER',
+  'LOGNAME',
   'USERPROFILE',
   'APPDATA',
   'LOCALAPPDATA',
@@ -65,6 +67,8 @@ function stubParentEnv(): void {
   dirs.home = mkdtempSync(join(tmpdir(), 'metis-a10-home-'))
   dirs.temp = mkdtempSync(join(tmpdir(), 'metis-a10-tmp-'))
   vi.stubEnv('HOME', dirs.home)
+  vi.stubEnv('USER', 'fixture-user')
+  vi.stubEnv('LOGNAME', 'fixture-user')
   vi.stubEnv('TMPDIR', dirs.temp)
   vi.stubEnv('TEMP', dirs.temp)
   vi.stubEnv('TMP', dirs.temp)
@@ -88,11 +92,15 @@ function stubParentEnv(): void {
   vi.stubEnv('LC_CTYPE', 'UTF-8')
 }
 
-function expectClean(env: NodeJS.ProcessEnv | undefined, extras: readonly string[] = []): void {
+function expectClean(env: NodeJS.ProcessEnv | undefined, extras: readonly string[] = [], gui = false): void {
   expect(env).toBeTruthy()
   const child = env as NodeJS.ProcessEnv
-  expect(child.PATH).toBe('/usr/bin:/bin')
+  const basePath = '/usr/bin:/bin'
+  const guiPath = `${dirs.home}/.local/bin:/opt/homebrew/bin:/usr/local/bin:${basePath}`
+  expect(child.PATH).toBe(gui ? guiPath : basePath)
   expect(child.HOME).toBe(dirs.home)
+  expect(child.USER).toBe('fixture-user')
+  expect(child.LOGNAME).toBe('fixture-user')
   expect(child.TMPDIR).toBe(dirs.temp)
   expect(child.LANG).toBe('en_US.UTF-8')
   expect(child.LC_ALL).toBe('en_US.UTF-8')
@@ -168,7 +176,7 @@ describe('MF-95 child environment for ask, detect, and npm', () => {
     expect(env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC).toBe('1')
     expect(env.CLAUDE_CODE_SESSION).toBeUndefined()
     expect(env.CLAUDE_CONFIG_DIR).toBe(join(dirs.home, '.claude'))
-    expectClean(env, ['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', 'CLAUDE_CONFIG_DIR'])
+    expectClean(env, ['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', 'CLAUDE_CONFIG_DIR'], true)
   })
 
   it('codex ask keeps CODEX_HOME and drops provider keys', () => {
@@ -176,7 +184,7 @@ describe('MF-95 child environment for ask, detect, and npm', () => {
     expect(env.CODEX_HOME).toBe(join(dirs.home, '.codex'))
     expect(env.OPENAI_BASE_URL).toBeUndefined()
     expect(env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC).toBeUndefined()
-    expectClean(env, ['CODEX_HOME'])
+    expectClean(env, ['CODEX_HOME'], true)
   })
 
   it('gemini ask keeps the home login file location and drops provider keys', () => {
@@ -187,7 +195,7 @@ describe('MF-95 child environment for ask, detect, and npm', () => {
     expect(env.GOOGLE_API_KEY).toBeUndefined()
     expect(env.GOOGLE_GENAI_USE_VERTEXAI).toBeUndefined()
     expect(env.SONIOX_API_KEY).toBeUndefined()
-    expectClean(env)
+    expectClean(env, [], true)
   })
 
   it('passes that allowlist to the ask spawn', async () => {
@@ -205,9 +213,9 @@ describe('MF-95 child environment for ask, detect, and npm', () => {
       const env = (h.spawnImpl.mock.calls[0][2] as { env: NodeJS.ProcessEnv }).env
       if (providerId === 'claude-cli') {
         expect(env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC).toBe('1')
-        expectClean(env, ['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', 'CLAUDE_CONFIG_DIR'])
+        expectClean(env, ['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', 'CLAUDE_CONFIG_DIR'], true)
       } else {
-        expectClean(env, ['CODEX_HOME'])
+        expectClean(env, ['CODEX_HOME'], true)
       }
       stream.abort()
     }
@@ -220,14 +228,14 @@ describe('MF-95 child environment for ask, detect, and npm', () => {
     expect(versionCall).toBeTruthy()
     const env = (versionCall?.[2] as { env: NodeJS.ProcessEnv }).env
     expect(env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC).toBe('1')
-    expectClean(env, ['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', 'CLAUDE_CONFIG_DIR'])
+    expectClean(env, ['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', 'CLAUDE_CONFIG_DIR'], true)
   })
 
   it('resolveBin does not hand the parent secrets to the login shell', async () => {
     await resolveBin('claude')
     const env = (h.execFileImpl.mock.calls[0][2] as { env: NodeJS.ProcessEnv }).env
     expect(env.METIS_RESOLVE_BIN).toBe('claude')
-    expectClean(env, ['METIS_RESOLVE_BIN'])
+    expectClean(env, ['METIS_RESOLVE_BIN'], true)
   })
 
   it('the npm global-install fallback keeps PATH, HOME, TMPDIR, and LANG only', async () => {

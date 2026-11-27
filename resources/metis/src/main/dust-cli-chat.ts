@@ -18,7 +18,7 @@ import { installManagedCli, managedCliEntry, type CliInstallProgress } from './c
 import { ensureManagedNode, resolveManagedNode, vcredistExePath, vcredistQuietArgs } from './managed-node'
 import { killWindowsProcessTree } from './cli'
 import { childEnv } from './child-env'
-import { localKeystoreEnabled } from './secrets'
+import { localKeystoreExplicitlyForced } from './secrets'
 
 export const DUST_SPOTLIGHT_REF_AGENT_NAME = 'Spotlight Ref'
 export const DUST_MANAGED_CLI_ID = 'dust' as const
@@ -233,7 +233,7 @@ export function seededDustTokenForDisconnect(origin: string | undefined, token: 
  * nothing seeded means nothing to clean.
  */
 export async function clearSeededDustCliSession(token: string): Promise<{ cleared: boolean }> {
-  if (!token || localKeystoreEnabled()) return { cleared: false }
+  if (!token || localKeystoreExplicitlyForced()) return { cleared: false }
   const found = managedCliEntry('dust')
   if (!found) return { cleared: false }
   try {
@@ -281,7 +281,7 @@ export async function runManagedDustChat(opts: {
   signal?: AbortSignal
 }): Promise<{ ok: true; text: string } | { ok: false; kind: DustChatKind; error: string }> {
   if (opts.signal?.aborted) return { ok: false, kind: 'error', error: 'Dust chat canceled.' }
-  if (localKeystoreEnabled()) {
+  if (localKeystoreExplicitlyForced()) {
     return { ok: false, kind: 'error', error: 'Dust CLI is not used while the local keystore is on.' }
   }
   const ensured = await ensureManagedDustCli(opts.onProgress)
