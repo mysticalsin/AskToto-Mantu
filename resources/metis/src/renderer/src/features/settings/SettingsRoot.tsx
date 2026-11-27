@@ -745,7 +745,7 @@ export function Settings({
               </div>
             )}
 
-            {tab === 'about' && <AboutTab />}
+            {tab === 'about' && <AboutTab onOpenPrivacy={() => setTab('privacy')} />}
           </div>
         </TabIconContext.Provider>
       </main>
