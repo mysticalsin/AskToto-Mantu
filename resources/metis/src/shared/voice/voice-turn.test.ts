@@ -5,10 +5,14 @@ import {
   VOICE_REPORT_REASONS,
   VoiceReportSchema,
   VoiceShortcutSchema,
+  VoiceStateSnapshotSchema,
   commandMicReasonToVoice,
   voiceReasonCopy,
   voiceReasonRecovery
 } from './voice-turn'
+
+const SCREEN_LOCKED = 'Stopped because the screen locked. Nothing was done.'
+const COMPUTER_ASLEEP = 'Stopped because the computer went to sleep. Nothing was done.'
 
 describe('interactive voice failure taxonomy (G18)', () => {
   it('is one closed list that lives inside the one voice reason vocabulary', () => {
@@ -100,5 +104,78 @@ describe('interactive voice failure taxonomy (G18)', () => {
 describe('the voice shortcut state the Settings page reads', () => {
   it('includes paused (signed out, locked or suspended), which the watcher reports and Settings explains', () => {
     expect(VoiceShortcutSchema.options).toEqual(['running', 'paused', 'stopped', 'unavailable'])
+  })
+})
+
+describe('voice sleep and lock copy (FA-07)', () => {
+  it('uses one neutral sentence on Windows and macOS, and neither sentence names a Mac', () => {
+    expect(voiceReasonCopy('screen_locked')).toBe(SCREEN_LOCKED)
+    expect(voiceReasonCopy('system_suspend')).toBe(COMPUTER_ASLEEP)
+    for (const sentence of [voiceReasonCopy('screen_locked'), voiceReasonCopy('system_suspend')]) {
+      expect(sentence).not.toMatch(/\bmac\b/i)
+      expect(sentence).not.toMatch(/\b(windows|pc|macos|macintosh)\b/i)
+      expect(sentence).toBe(sentence.trim())
+      expect(sentence).not.toMatch(/[\r\n\t]/)
+      expect(sentence).not.toMatch(/—|–/)
+      expect(sentence.length).toBeGreaterThan(0)
+      expect(sentence.length).toBeLessThanOrEqual(120)
+      expect(sentence).not.toMatch(/system_suspend|screen_locked|error/i)
+    }
+    expect(voiceReasonCopy('screen_locked').toLowerCase()).toContain('the screen locked')
+    expect(voiceReasonCopy('system_suspend').toLowerCase()).toContain('the computer went to sleep')
+    expect(voiceReasonCopy('screen_locked')).not.toBe(voiceReasonCopy('system_suspend'))
+    expect(voiceReasonCopy('timeout')).toBe('Stopped. Nothing was done.')
+    expect(voiceReasonRecovery('screen_locked')).toBeNull()
+    expect(voiceReasonRecovery('system_suspend')).toBeNull()
+  })
+
+  it('keeps every voice reason sentence free of the word Mac', () => {
+    for (const reason of VOICE_REASONS) {
+      expect(voiceReasonCopy(reason), reason).not.toMatch(/\bmac\b/i)
+    }
+  })
+
+  it('is the only voice copy that mentions sleep or the screen locking', () => {
+    const hits = VOICE_REASONS.filter((reason) => /went to sleep|screen locked/i.test(voiceReasonCopy(reason)))
+    expect(hits).toEqual(['screen_locked', 'system_suspend'])
+    expect(voiceReasonCopy('screen_locked')).toBe(SCREEN_LOCKED)
+    expect(voiceReasonCopy('system_suspend')).toBe(COMPUTER_ASLEEP)
+  })
+
+  it('publishes the neutral sentence on a failed snapshot, and the renderer cannot invent the reason', () => {
+    const message = voiceReasonCopy('system_suspend')
+    expect(message).toBe(COMPUTER_ASLEEP)
+    const parsed = VoiceStateSnapshotSchema.safeParse({
+      revision: 0,
+      state: 'failed',
+      turnId: null,
+      reason: 'system_suspend',
+      message,
+      enabled: false,
+      shortcut: 'paused'
+    })
+    expect(parsed.success).toBe(true)
+    if (parsed.success) expect(JSON.stringify(parsed.data)).not.toMatch(/\bmac\b/i)
+    expect(
+      VoiceStateSnapshotSchema.safeParse({
+        revision: 0,
+        state: 'failed',
+        turnId: null,
+        reason: 'system_suspend',
+        message,
+        enabled: false,
+        shortcut: 'paused',
+        transcript: 'spoken words'
+      }).success
+    ).toBe(false)
+    expect(VoiceReportSchema.safeParse({ turnId: 't', phase: 'failed', reason: 'screen_locked' }).success).toBe(false)
+    expect(VoiceReportSchema.safeParse({ turnId: 't', phase: 'failed', reason: 'system_suspend' }).success).toBe(false)
+    expect(commandMicReasonToVoice('screen_locked')).toBe('screen_locked')
+    expect(voiceReasonCopy(commandMicReasonToVoice('screen_locked') ?? 'timeout')).toBe(SCREEN_LOCKED)
+    expect(commandMicReasonToVoice('SYSTEM_SUSPEND')).toBeNull()
+    expect(commandMicReasonToVoice('Mac')).toBeNull()
+    expect(commandMicReasonToVoice('')).toBeNull()
+    expect(commandMicReasonToVoice('system_suspend ')).toBeNull()
+    expect(commandMicReasonToVoice(undefined)).toBeNull()
   })
 })
