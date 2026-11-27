@@ -231,6 +231,8 @@ import {
   recenterXForWidth,
   refitToDisplay as islandRefitToDisplay,
   exclusiveOnboardingBounds,
+  clampOnboardingToWorkArea,
+  onboardingNativeBoundsCover,
   exclusiveMayUseSimpleFullScreen,
   exclusiveOsFullscreenAllowed,
   EXCLUSIVE_ONBOARDING_BACKGROUND,
@@ -255,7 +257,7 @@ import {
 } from './island/geometry'
 import { circleRestActive, circleRestAt, createUserAnchor, resizeTopY, resolveDragBounds } from './island/orb-placement'
 import { createOrbDrag } from './island/orb-drag'
-import { observeExclusiveBounds, sameRect } from './island/exclusive-bounds-repair'
+import { observeExclusiveBounds } from './island/exclusive-bounds-repair'
 import {
   applyRestChrome,
   applySettingsSurfaceChrome,
@@ -2819,7 +2821,17 @@ function ensureExclusiveBoundsEventGuard(w: BrowserWindow, displayId: number): v
     expected: () => {
       const display =
         screen.getAllDisplays().find((candidate) => candidate.id === displayId) ?? screen.getPrimaryDisplay()
-      return exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
+      const stage = exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
+      // Linux: a frame already inside the work area is settled. Forcing the exact inset only
+      // feeds the compositor's 1px growth and walks the bottom off the screen.
+      if (process.platform !== 'linux') return stage
+      try {
+        const actual = w.getBounds()
+        if (onboardingNativeBoundsCover(actual, stage, display.workArea, 'linux')) return actual
+        return clampOnboardingToWorkArea(actual, display.workArea)
+      } catch {
+        return stage
+      }
     },
     ownsDisplay: () => onboardingExclusiveLive() && !overlayWindowTransparent && win === w && !w.isMinimized()
   })
@@ -2832,18 +2844,26 @@ function coversExclusiveOnboardingDisplay(w: BrowserWindow, expectedDisplay?: El
     if (w.isDestroyed() || !w.isVisible()) return false
     const bounds = w.getBounds()
     const display = expectedDisplay ?? screen.getDisplayMatching(bounds)
-    return sameRect(bounds, exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform))
+    const stage = exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
+    return onboardingNativeBoundsCover(bounds, stage, display.workArea, process.platform)
   } catch {
     return false
   }
 }
 
-/** Reapply the exact display rect when Electron/macOS has clamped the first onboarding setBounds. */
+/** Reapply the stage when Electron has clamped the first onboarding setBounds. */
 function reconcileExclusiveOnboardingBounds(w: BrowserWindow, display: Electron.Display): void {
   const stage = exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
   try {
-    w.setBounds(stage, false)
-    if (!sameRect(w.getBounds(), stage)) {
+    const actual = w.getBounds()
+    if (onboardingNativeBoundsCover(actual, stage, display.workArea, process.platform)) return
+    // Linux: shorten a frame taller than the work area. Another exact setBounds is what the
+    // compositor refuses (it parks y at the panel and keeps the fullscreen height).
+    const next = process.platform === 'linux' ? clampOnboardingToWorkArea(actual, display.workArea) : stage
+    w.setBounds(next, false)
+    if (process.platform === 'linux') return
+    const after = w.getBounds()
+    if (!onboardingNativeBoundsCover(after, stage, display.workArea, process.platform)) {
       w.setBounds(stage, false)
       w.setPosition(stage.x, stage.y, false)
     }
@@ -2852,7 +2872,7 @@ function reconcileExclusiveOnboardingBounds(w: BrowserWindow, display: Electron.
   }
 }
 
-/** Keep the opaque onboarding window edge-to-edge only while it owns the display. */
+/** Keep the opaque onboarding window on its stage only while it owns the display. */
 function armExclusiveBoundsWatch(w: BrowserWindow, displayId: number): void {
   stopExclusiveBoundsWatch()
   const expiresAt = Date.now() + EXCLUSIVE_BOUNDS_WATCH_DURATION_MS
@@ -2867,7 +2887,7 @@ function armExclusiveBoundsWatch(w: BrowserWindow, displayId: number): void {
       screen.getAllDisplays().find((candidate) => candidate.id === displayId) ?? screen.getPrimaryDisplay()
     const stage = exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
     try {
-      if (sameRect(w.getBounds(), stage)) {
+      if (onboardingNativeBoundsCover(w.getBounds(), stage, display.workArea, process.platform)) {
         if (Date.now() >= expiresAt) stopExclusiveBoundsWatch()
         return
       }
