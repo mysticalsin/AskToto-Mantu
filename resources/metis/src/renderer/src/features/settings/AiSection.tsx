@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import { useAudioDeviceCounts } from '../../components/CaptureRightRow'
 import {
   AlertCircle,
   Check,
@@ -1173,6 +1174,8 @@ function SpeakerIdSection({
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => void
 }): JSX.Element {
+  const audioDevices = useAudioDeviceCounts()
+  const noMic = audioDevices != null && audioDevices.input === 0
   return (
     <Section title="Speaker identification" icon={Cpu}>
       <div className="flex flex-col gap-3">
@@ -1180,7 +1183,11 @@ function SpeakerIdSection({
           <ToggleRow
             disabled={settings.managedKeys.includes('speakerId')}
             label="Speaker identification (beta)"
-            desc="Label who's speaking in meetings using on-device voice recognition. Voice data never leaves this device."
+            desc={
+              noMic
+                ? 'No microphone was found, so speakers cannot be labeled. Voice data never leaves this device.'
+                : "Label who's speaking in meetings using on-device voice recognition. Voice data never leaves this device."
+            }
             on={settings.speakerId.enabled}
             onChange={(v) => patch({ speakerId: { ...settings.speakerId, enabled: v } })}
           />
