@@ -10,6 +10,8 @@ describe('Teams notice sentence', () => {
       expect(line).not.toContain("I'm using Métis")
       expect(line).not.toContain('take notes in this meeting')
     }
+    expect(TEAMS_NOTICE_LINES['no-token']).toContain('Settings → Meetings')
+    expect(TEAMS_NOTICE_LINES['no-token']).not.toMatch(/IT admin/i)
   })
 
   it('escapes text that follows the logo in the HTML body', () => {

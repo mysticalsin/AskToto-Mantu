@@ -263,8 +263,9 @@ export const Copilot = memo(function Copilot({
               'Pick an action below, or type a question.'
             ) : (
               <>
-                Press the <AudioLines size={12} className="inline-block align-middle" /> in the toolbar to start
-                listening to your call.
+                Press{' '}
+                <AudioLines size={12} className="inline-block align-middle" aria-hidden /> Listen in the toolbar
+                to start listening to your call.
               </>
             )}
           </div>

@@ -21,6 +21,24 @@ describe('Copilot copy control', () => {
     expect(copilotSrc).toMatch(/<CopilotCopyControl/)
   })
 
+  it('the empty prompt names Listen instead of a bare icon', () => {
+    const html = renderToStaticMarkup(
+      <Copilot
+        lines={[]}
+        suggestion={null}
+        mode="general"
+        listening={false}
+        loading={false}
+        loadingPct={null}
+        error={null}
+        showTranscript={false}
+        onEnd={() => undefined}
+      />
+    )
+    expect(html).toContain('Listen in the toolbar')
+    expect(html).not.toContain('Press the <')
+  })
+
   it('an idle card does not claim the text was copied', () => {
     const html = renderToStaticMarkup(
       <Copilot

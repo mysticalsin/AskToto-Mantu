@@ -59,7 +59,7 @@ export const TEAMS_NOTICE_LINES = {
   posted: 'Told the Teams meeting chat that Métis is taking notes.',
   'already-told': 'The Teams meeting chat was already told for this meeting.',
   'no-token':
-    'Could not tell the Teams meeting chat: Métis has no permission to post there. Ask your IT admin to allow it.',
+    'Sign in with Microsoft in Settings → Meetings before Métis can tell a Teams chat.',
   'no-teams-meeting': 'Could not tell the Teams meeting chat: no single Teams meeting is on your calendar right now.',
   'no-chat': 'Could not find the Teams meeting chat, so nothing was posted.',
   failed: 'Could not post to the Teams meeting chat. Nothing was sent.'
