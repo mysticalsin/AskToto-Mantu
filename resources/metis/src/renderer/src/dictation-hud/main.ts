@@ -16,7 +16,7 @@ if (bridge && host) {
   host.innerHTML =
     '<div class="hud-bars" aria-hidden="true">' +
     '<i></i>'.repeat(METER_BARS) +
-    '</div><div class="hud-label"></div>'
+    '</div><div class="hud-label" role="status" aria-live="polite"></div>'
   const bars = Array.from(host.querySelectorAll<HTMLElement>('.hud-bars i'))
   const label = host.querySelector<HTMLElement>('.hud-label')
   const history: number[] = []
@@ -79,11 +79,14 @@ if (bridge && host) {
           }
         }
         return
-      case 'view':
+      case 'view': {
         sound(command.view.state)
         host.dataset.state = command.view.state
-        if (label) label.textContent = viewLabel(command.view)
+        const text = viewLabel(command.view)
+        // Rewriting the same sentence would make a live region announce it again.
+        if (label && label.textContent !== text) label.textContent = text
         return
+      }
     }
   })
   draw()
