@@ -6112,7 +6112,7 @@ function registerIpc(): void {
   ipcMain.handle(IPC.operatorOpen, (e) => {
     assertMainWindow(e)
     const url = resolveOperatorBaseUrl(getSettings())
-    if (url) void shell.openExternal(url)
+    if (url) void shell.openExternal(url).catch(() => undefined)
   })
   // A candidate licence is verified by the service before it replaces a working credential (operator-license-service.ts).
   ipcMain.handle(IPC.operatorLicenseActivate, async (e, payload: unknown) => {
@@ -6179,7 +6179,7 @@ function registerIpc(): void {
     assertMainWindow(e)
     const target = cloudflareConnectTarget(getSettings())
     if (!target.ok) return target
-    void shell.openExternal(target.href)
+    void shell.openExternal(target.href).catch(() => undefined)
     return target
   })
   // Read-only, local settings only — never touches the network. Mirrors metricsRead's pattern of
@@ -9104,13 +9104,13 @@ function registerIpc(): void {
     if (!requireAuth()) throw new Error('Not signed in.')
     const subject = typeof input?.subject === 'string' ? input.subject : ''
     const rawBody = typeof input?.body === 'string' ? input.body : ''
-    const MAX_BODY = 1500
-    const truncated = rawBody.length > MAX_BODY
+    const MAX_BODY = 1500, truncated = rawBody.length > MAX_BODY
     const body = truncated
       ? rawBody.slice(0, MAX_BODY) + '\n\n[Truncated — full text copied to your clipboard.]'
       : rawBody
     if (truncated) clipboard.writeText(rawBody)
     void shell.openExternal(`mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`)
+      .catch(() => undefined)
     return { truncated }
   })
 }
