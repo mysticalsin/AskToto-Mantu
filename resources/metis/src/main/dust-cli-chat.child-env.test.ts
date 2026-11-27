@@ -35,6 +35,8 @@ const dirs = { home: '', temp: '', dust: '' }
 const SHARED = [
   'PATH',
   'HOME',
+  'USER',
+  'LOGNAME',
   'USERPROFILE',
   'APPDATA',
   'LOCALAPPDATA',
@@ -49,6 +51,8 @@ function stubParentEnv(): void {
   dirs.temp = mkdtempSync(join(tmpdir(), 'metis-a10-tmp-'))
   dirs.dust = mkdtempSync(join(tmpdir(), 'metis-a10-dust-'))
   vi.stubEnv('HOME', dirs.home)
+  vi.stubEnv('USER', 'fixture-user')
+  vi.stubEnv('LOGNAME', 'fixture-user')
   vi.stubEnv('TMPDIR', dirs.temp)
   vi.stubEnv('TEMP', dirs.temp)
   vi.stubEnv('TMP', dirs.temp)
@@ -68,6 +72,8 @@ function expectClean(env: NodeJS.ProcessEnv | undefined, extras: readonly string
   const child = env as NodeJS.ProcessEnv
   expect(child.PATH).toBe('/usr/bin:/bin')
   expect(child.HOME).toBe(dirs.home)
+  expect(child.USER).toBe('fixture-user')
+  expect(child.LOGNAME).toBe('fixture-user')
   expect(child.TMPDIR).toBe(dirs.temp)
   expect(child.LANG).toBe('en_US.UTF-8')
   expect(child.LC_ALL).toBe('en_US.UTF-8')

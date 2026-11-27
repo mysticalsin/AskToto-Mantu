@@ -67,7 +67,7 @@ describe('Check again on a parked card', () => {
     expect(renderToStaticMarkup(<ProviderLimitLine row={row} onCheckAgain={async () => {}} />)).toContain('Check again')
     expect(renderToStaticMarkup(<ProviderLimitLine row={row} />)).not.toContain('Check again')
   })
-  it('the AI card offers Check again on the parked tool, and says Ready when nothing is parked', () => {
+  it('the AI card offers Check again on the parked tool, and says Connected when nothing is parked', () => {
     const parked = renderToStaticMarkup(
       <AiConnectCard
         settings={{ ...cardSettings, unhealthyProviders: rows }}
@@ -79,7 +79,7 @@ describe('Check again on a parked card', () => {
     const healthy = renderToStaticMarkup(
       <AiConnectCard settings={cardSettings} patch={async () => ({}) as never} initialFound={found} />
     )
-    expect(healthy).toContain('Ready')
+    expect(healthy).toContain('Connected')
     expect(healthy).not.toContain('Check again')
     expect(healthy).not.toContain('Limit reached')
   })

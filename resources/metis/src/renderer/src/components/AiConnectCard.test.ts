@@ -17,46 +17,58 @@ const f = (key: AiCliFound['key'], over: Partial<AiCliFound> = {}): AiCliFound =
 const settings = { lastClickedCli: null, cliConnected: {}, allowedProviders: null, managedKeys: [] }
 
 describe('AiConnectCard', () => {
-  it('is ONE "Connect your AI" button, and never separate Claude Code or Codex connect buttons', () => {
+  it('is ONE "Connect CLI" button, and never separate Claude Code or Codex connect buttons', () => {
     for (const variant of ['settings', 'onboarding'] as const) {
       const html = renderToStaticMarkup(
         createElement(AiConnectCard, { settings, patch: async () => ({}) as never, variant })
       )
       expect([...html.matchAll(/<button/g)]).toHaveLength(1)
-      expect(html).toContain('Connect your AI')
+      expect(html).toContain('Connect CLI')
       expect(html).not.toMatch(/Connect (Claude Code|Codex)/)
     }
   })
 
-  it('uses the app palette tokens only (no off-brand colours), with an accent selected state', () => {
-    const src = (variant: 'settings' | 'onboarding') =>
-      renderToStaticMarkup(createElement(AiConnectCard, { settings, patch: async () => ({}) as never, variant }))
-    expect(src('onboarding')).toContain('var(--color-accent)')
-    expect(src('settings')).toContain('var(--cl-primary)')
-    expect(src('onboarding') + src('settings')).not.toMatch(
-      /#[0-9a-fA-F]{3,6}|rgb\(|bg-(blue|green|red|orange|emerald|sky)-/
+  it('uses the Dust connect button on both steps, with an accent selected state', () => {
+    const dust =
+      'no-drag cl-focus rounded-[8px] bg-[var(--cl-primary)] px-3 py-1.5 text-[12px] font-medium text-white'
+    const buttonClass = (html: string): string => html.match(/<button[^>]*class="([^"]*)"/)?.[1] ?? ''
+    for (const variant of ['settings', 'onboarding'] as const) {
+      const html = renderToStaticMarkup(
+        createElement(AiConnectCard, { settings, patch: async () => ({}) as never, variant })
+      )
+      const klass = buttonClass(html)
+      expect(klass, variant).toContain(dust)
+      expect(klass, variant).not.toContain('rounded-full')
+      expect(klass, variant).not.toContain('bg-[var(--color-accent)]')
+      expect(html).not.toMatch(/#[0-9a-fA-F]{3,6}|rgb\(|bg-(blue|green|red|orange|emerald|sky)-/)
+    }
+    const selected = renderToStaticMarkup(
+      createElement(AiConnectCard, {
+        settings,
+        patch: async () => ({}) as never,
+        variant: 'onboarding',
+        initialFound: [f('claude-cli', { label: 'Claude Code' })]
+      })
     )
+    expect(selected).toContain('var(--color-accent)')
+    expect(buttonClass(selected)).toContain(dust)
+    expect(selected).not.toContain('rounded-full bg-[var(--color-accent)]')
   })
 
-  it('onboarding lists only what is installed, or the options when nothing is; Settings lists every usable tool', () => {
+  it('onboarding and Settings list every tool in the sweep, including one that is not installed', () => {
     const all = [
       f('claude-cli'),
       f('codex-cli', { installed: false, signedIn: false }),
       f('grok-cli'),
       f('dust-cli', { installed: false })
     ]
-    expect(rowsToShow(all, 'onboarding').map((x) => x.key)).toEqual(['claude-cli', 'grok-cli'])
-    expect(rowsToShow(all, 'settings').map((x) => x.key)).toEqual(['claude-cli', 'codex-cli', 'grok-cli'])
-    const none = [
-      f('claude-cli', { installed: false }),
-      f('codex-cli', { installed: false }),
-      f('grok-cli', { installed: false })
-    ]
-    expect(rowsToShow(none, 'onboarding').map((x) => x.key)).toEqual(['claude-cli', 'codex-cli'])
+    const keys = ['claude-cli', 'codex-cli', 'grok-cli', 'dust-cli']
+    expect(rowsToShow(all, 'onboarding').map((x) => x.key)).toEqual(keys)
+    expect(rowsToShow(all, 'settings').map((x) => x.key)).toEqual(keys)
   })
 })
 
-const AI_DETECT_TIMEOUT_COPY = 'Could not check local AI tools. Press Connect your AI to try again.'
+const AI_DETECT_TIMEOUT_COPY = 'Could not check local AI tools. Press Connect CLI to try again.'
 
 class MiniEvent {
   type: string
@@ -406,7 +418,7 @@ describe('AiConnectCard detect timeout', () => {
       root?.render(createElement(AiConnectCard, { settings, patch: async () => ({}) as never, variant: 'onboarding' }))
     })
     expect(host.textContent).not.toContain(AI_DETECT_TIMEOUT_COPY)
-    expect(host.textContent).toContain('Connect your AI')
+    expect(host.textContent).toContain('Connect CLI')
     expect(vi.getTimerCount()).toBeGreaterThan(0)
     await act(async () => {
       await vi.advanceTimersByTimeAsync(7_999)
@@ -417,7 +429,7 @@ describe('AiConnectCard detect timeout', () => {
     })
     expect(host.textContent).toContain(AI_DETECT_TIMEOUT_COPY)
     expect(host.querySelector('[role="status"]')?.textContent).toContain(AI_DETECT_TIMEOUT_COPY)
-    expect(host.textContent).toContain('Connect your AI')
+    expect(host.textContent).toContain('Connect CLI')
   })
 
   it('unmounting clears the detect timer before it can settle', async () => {
@@ -475,7 +487,7 @@ describe('AiConnectCard detect timeout', () => {
     expect(host.textContent).not.toContain(AI_DETECT_TIMEOUT_COPY)
   })
 
-  it('Connect your AI replaces the timeout notice when the sweep returns a tool', async () => {
+  it('Connect CLI replaces the timeout notice when the sweep returns a tool', async () => {
     vi.useFakeTimers()
     const doc = installRendererDom()
     const connect = vi.fn(async () => ({ found: [f('codex-cli')], selected: 'codex-cli' as const }))
@@ -493,7 +505,7 @@ describe('AiConnectCard detect timeout', () => {
       await vi.advanceTimersByTimeAsync(8_000)
     })
     expect(host.textContent).toContain(AI_DETECT_TIMEOUT_COPY)
-    const button = host.querySelectorAll('button').find((node) => node.textContent.includes('Connect your AI'))
+    const button = host.querySelectorAll('button').find((node) => node.textContent.includes('Connect CLI'))
     await act(async () => {
       button?.click()
       await Promise.resolve()
@@ -501,6 +513,97 @@ describe('AiConnectCard detect timeout', () => {
     expect(connect).toHaveBeenCalledTimes(1)
     expect(host.textContent).toContain('codex-cli')
     expect(host.textContent).not.toContain(AI_DETECT_TIMEOUT_COPY)
+  })
+
+  it('a failed connect shows one failure line and returns the button', async () => {
+    vi.useFakeTimers()
+    const doc = installRendererDom()
+    const connect = vi.fn(async () => {
+      throw new Error('boom')
+    })
+    let resolveDetect: (found: AiCliFound[]) => void = () => undefined
+    vi.stubGlobal('window', {
+      ...(window as unknown as Record<string, unknown>),
+      toto: {
+        aiClisDetect: () => new Promise<AiCliFound[]>((resolve) => { resolveDetect = resolve }),
+        aiClisConnect: connect
+      }
+    })
+    const host = doc.createElement('div')
+    doc.body.appendChild(host)
+    root = createRoot(host as unknown as Element)
+    await act(async () => {
+      root?.render(createElement(AiConnectCard, { settings, patch: async () => ({}) as never, variant: 'settings' }))
+    })
+    const button = host.querySelectorAll('button').find((node) => node.textContent.includes('Connect CLI'))
+    await act(async () => {
+      button?.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(connect).toHaveBeenCalledTimes(1)
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('Could not connect.')
+    await act(async () => {
+      resolveDetect([f('claude-cli', { label: 'Claude Code', signedIn: true })])
+      await Promise.resolve()
+    })
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('Could not connect.')
+    expect(host.textContent).toContain('Connect CLI')
+    expect(host.textContent).not.toContain('Connecting…')
+    expect(button?.getAttribute('aria-busy')).toBe('false')
+  })
+
+  it('Connect CLI shows Connecting, then Connected on the status line', async () => {
+    vi.useFakeTimers()
+    const doc = installRendererDom()
+    let release: (value: { found: AiCliFound[]; selected: null }) => void = () => undefined
+    let resolveDetect: (found: AiCliFound[]) => void = () => undefined
+    const connect = vi.fn(
+      () =>
+        new Promise<{ found: AiCliFound[]; selected: null }>((resolve) => {
+          release = resolve
+        })
+    )
+    vi.stubGlobal('window', {
+      ...(window as unknown as Record<string, unknown>),
+      toto: {
+        aiClisDetect: () => new Promise<AiCliFound[]>((resolve) => { resolveDetect = resolve }),
+        aiClisConnect: connect
+      }
+    })
+    const host = doc.createElement('div')
+    doc.body.appendChild(host)
+    root = createRoot(host as unknown as Element)
+    await act(async () => {
+      root?.render(createElement(AiConnectCard, { settings, patch: async () => ({}) as never, variant: 'onboarding' }))
+    })
+    const button = host.querySelectorAll('button').find((node) => node.textContent.includes('Connect CLI'))
+    await act(async () => {
+      button?.click()
+      await Promise.resolve()
+    })
+    expect(connect).toHaveBeenCalledTimes(1)
+    expect(button?.getAttribute('aria-busy')).toBe('true')
+    expect(button?.textContent).toBe('Connecting…')
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('Connecting…')
+    await act(async () => {
+      release({
+        found: [f('cursor-cli', { askProvider: null, label: 'Cursor', signedIn: true })],
+        selected: null
+      })
+      await Promise.resolve()
+    })
+    expect(button?.getAttribute('aria-busy')).toBe('false')
+    expect(button?.textContent).toBe('Connect CLI')
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('Connected')
+    const labels = [...host.querySelectorAll('button')].map((node) => node.textContent)
+    expect(labels).not.toContain('Use')
+    await act(async () => {
+      resolveDetect([])
+      await Promise.resolve()
+    })
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('Connected')
+    expect(host.textContent).toContain('Cursor')
   })
 
   it('an empty sweep passed after mount cancels the detect timeout', async () => {
@@ -591,7 +694,7 @@ describe('AiConnectCard detect timeout', () => {
       root?.render(createElement(AiConnectCard, { settings, patch: async () => ({}) as never, variant: 'onboarding' }))
     })
     expect(vi.getTimerCount()).toBeGreaterThan(0)
-    const button = host.querySelectorAll('button').find((node) => node.textContent.includes('Connect your AI'))
+    const button = host.querySelectorAll('button').find((node) => node.textContent.includes('Connect CLI'))
     await act(async () => {
       button?.click()
       await Promise.resolve()
@@ -629,9 +732,10 @@ describe('Gemini CLI row while the lockdown check is unrecorded', () => {
         initialFound: [f('gemini-cli', { label: 'Gemini CLI', installed: false, signedIn: false })]
       })
     )
-    expect(html).toContain('Not available yet')
+    expect(html).toContain('Not installed')
+    expect(html).not.toContain('Not available yet')
     expect(html).not.toContain('How to install')
-    expect(html).not.toContain('Not installed')
+    expect(html.replace(/\s+/g, '')).not.toContain('>Use</button>')
   })
 
   it('stays Not available yet when Gemini was already selected', () => {
@@ -676,7 +780,9 @@ describe('Gemini CLI row while the lockdown check is unrecorded', () => {
     expect(geminiAt).toBeGreaterThan(claudeAt)
     const claude = html.slice(claudeAt, geminiAt).replace(/\s+/g, '')
     const gemini = html.slice(geminiAt).replace(/\s+/g, '')
-    expect(claude).toContain('>Use</button>')
+    expect(claude).toContain('Connected')
+    expect(claude).toContain('data-selected="true"')
+    expect(claude).not.toContain('>Use</button>')
     expect(gemini).toContain('Notavailableyet')
     expect(gemini).not.toContain('>Use</button>')
     expect(gemini).not.toContain('>Ready<')

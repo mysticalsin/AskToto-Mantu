@@ -27,6 +27,8 @@ const dirs = { home: '', temp: '' }
 const SHARED = [
   'PATH',
   'HOME',
+  'USER',
+  'LOGNAME',
   'USERPROFILE',
   'APPDATA',
   'LOCALAPPDATA',
@@ -40,6 +42,8 @@ function stubParentEnv(): void {
   dirs.home = mkdtempSync(join(tmpdir(), 'metis-a10-home-'))
   dirs.temp = mkdtempSync(join(tmpdir(), 'metis-a10-tmp-'))
   vi.stubEnv('HOME', dirs.home)
+  vi.stubEnv('USER', 'fixture-user')
+  vi.stubEnv('LOGNAME', 'fixture-user')
   vi.stubEnv('TMPDIR', dirs.temp)
   vi.stubEnv('TEMP', dirs.temp)
   vi.stubEnv('TMP', dirs.temp)

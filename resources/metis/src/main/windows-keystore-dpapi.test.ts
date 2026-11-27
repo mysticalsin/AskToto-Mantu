@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { readFileSync as readSource } from 'node:fs'
 import { join } from 'node:path'
+import { readModuleSource } from '../test-helpers/module-source'
 import { tmpdir } from 'node:os'
 
 /**
@@ -111,21 +112,41 @@ describe('windows keystore — the forced local keystore is darwin-only', () => 
   // index.ts boots Electron on import (BrowserWindow, globalShortcut, crashReporter), so its wiring is
   // pinned via the raw source text — the same structural-proof pattern as c-main-fixes.contract.test.ts.
   const source = readSource(join(__dirname, 'index.ts'), 'utf8')
+  const secrets = readModuleSource(__dirname, './secrets').text
 
   it('defaults the local keystore only for an isolated userData profile, not every macOS launch', () => {
-    expect(source).toContain("if (process.env.ASKTOTO_USERDATA) { process.env.ASKTOTO_LOCAL_KEYSTORE ??= '1';")
+    const boot = source.split('\n').find((line) => line.includes('noteUserDataLocalKeystore(); app.setPath'))
+    expect(boot).toBeTruthy()
+    expect((boot ?? '').length).toBeLessThanOrEqual(120)
+    expect(boot).toContain('noteUserDataLocalKeystore()')
+    expect((boot ?? '').indexOf('noteUserDataLocalKeystore()')).toBeLessThan(
+      (boot ?? '').indexOf("app.setPath('userData'")
+    )
+    expect(source).toContain('const isolatedUserData = process.env.ASKTOTO_USERDATA')
+    const expectedBoot =
+      "if (isolatedUserData) { noteUserDataLocalKeystore(); " +
+      "app.setPath('userData', chromiumProfilePath(isolatedUserData)) }"
+    expect(source).toContain(expectedBoot)
     expect(source).not.toContain("if (process.platform === 'darwin') process.env.ASKTOTO_LOCAL_KEYSTORE ??= '1'")
+    expect(secrets).toContain('if (!process.env.ASKTOTO_USERDATA) return')
+    expect(secrets).toContain("process.env.ASKTOTO_LOCAL_KEYSTORE ??= '1'")
+    const assignments = secrets.match(/ASKTOTO_LOCAL_KEYSTORE \?\?= '1'/g) ?? []
+    expect(assignments).toHaveLength(1)
   })
 
   it('has no unconditional assignment left that would re-force it on Windows', () => {
-    const assignments = source.match(/^.*process\.env\.ASKTOTO_LOCAL_KEYSTORE\s*(?:\?\?)?=(?!=).*$/gm) ?? []
-    expect(assignments).toHaveLength(1)
-    expect(assignments[0]).toMatch(/ASKTOTO_USERDATA/)
+    const inIndex = source.match(/^.*process\.env\.ASKTOTO_LOCAL_KEYSTORE\s*(?:\?\?)?=(?!=).*$/gm) ?? []
+    expect(inIndex).toEqual([])
+    const inSecrets = secrets.match(/^.*process\.env\.ASKTOTO_LOCAL_KEYSTORE\s*(?:\?\?)?=(?!=).*$/gm) ?? []
+    expect(inSecrets).toHaveLength(1)
+    expect(secrets).toMatch(/if \(!process\.env\.ASKTOTO_USERDATA\) return/)
   })
 
   it('still honours an explicit operator/QA override on both platforms (nullish-assign, not assign)', () => {
-    expect(source).toMatch(/ASKTOTO_LOCAL_KEYSTORE \?\?= '1'/)
+    expect(secrets).toMatch(/ASKTOTO_LOCAL_KEYSTORE \?\?= '1'/)
+    expect(secrets).not.toMatch(/ASKTOTO_LOCAL_KEYSTORE = '1'/)
     expect(source).not.toMatch(/ASKTOTO_LOCAL_KEYSTORE = '1'/)
+    expect(source).not.toMatch(/ASKTOTO_LOCAL_KEYSTORE \?\?= '1'/)
   })
 })
 

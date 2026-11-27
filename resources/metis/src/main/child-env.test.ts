@@ -5,6 +5,8 @@ import { childEnv, providerLoginEnv } from './child-env'
 const BASE: Record<string, string> = {
   PATH: '/usr/bin:/bin',
   HOME: '/home/fixture',
+  USER: 'fixture-user',
+  LOGNAME: 'fixture-user',
   USERPROFILE: 'C:\\Users\\Fixture',
   APPDATA: 'C:\\Users\\Fixture\\AppData\\Roaming',
   LOCALAPPDATA: 'C:\\Users\\Fixture\\AppData\\Local',
@@ -34,6 +36,8 @@ const BASE: Record<string, string> = {
 const SHARED = [
   'PATH',
   'HOME',
+  'USER',
+  'LOGNAME',
   'USERPROFILE',
   'APPDATA',
   'LOCALAPPDATA',
@@ -50,6 +54,8 @@ describe('childEnv', () => {
     const env = childEnv(undefined, { platform: 'darwin', baseEnv: BASE })
     expect(env.PATH).toBe('/usr/bin:/bin')
     expect(env.HOME).toBe('/home/fixture')
+    expect(env.USER).toBe('fixture-user')
+    expect(env.LOGNAME).toBe('fixture-user')
     expect(env.TMPDIR).toBe('/tmp/fixture')
     expect(env.LANG).toBe('en_US.UTF-8')
     expect(env.LC_ALL).toBe('en_US.UTF-8')
