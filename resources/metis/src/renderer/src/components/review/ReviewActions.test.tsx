@@ -51,11 +51,12 @@ function renderReview(props: {
   meetingMeta?: { title: string; date: string }
   isPastMeeting?: boolean
   recapStatus?: 'incomplete'
+  mode?: string
 }): string {
   return renderToStaticMarkup(
     <Review
       lines={props.lines ?? []}
-      mode="meeting"
+      mode={props.mode ?? 'meeting'}
       startedAt={1_700_000_000_000}
       savedPath={null}
       saveError={null}
@@ -155,6 +156,7 @@ describe('review document column', () => {
     const html = renderReview({
       lines: [SPEECH],
       recap: { id: 'recap', prompt: '', text: SUMMARY, streaming: false, error: null },
+      mode: 'cold-call',
       onGenerateFollowup: () => undefined,
       coldCall: { coaching: null, booking: null, onBookMeetings: () => undefined },
       coach: { enabled: true, snapshot: null }
