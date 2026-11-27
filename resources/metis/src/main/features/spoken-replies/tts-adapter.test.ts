@@ -166,6 +166,41 @@ describe('Windows adapter (G27, BLOCKED: PowerShell is not run here)', () => {
   const adapterFor = (fake: ReturnType<typeof createFakeTtsPort>): TtsAdapter =>
     createWindowsTtsAdapter({ port: fake.port, systemRoot: 'C:\\Windows' })
 
+  it.each([
+    ['a planted SystemRoot', { SystemRoot: 'C:\\Users\\Public\\evil', windir: 'C:\\Users\\Public\\evil' }],
+    ['a UNC SystemRoot', { SystemRoot: '\\\\attacker\\share\\Windows' }],
+    ['a SystemRoot and windir disagreement', { SystemRoot: 'D:\\Windows', windir: 'C:\\Windows' }]
+  ])('ignores %s when no systemRoot is injected', (_name, env) => {
+    const saved = {
+      SystemRoot: process.env.SystemRoot,
+      windir: process.env.windir,
+      SystemDrive: process.env.SystemDrive
+    }
+    Object.assign(process.env, env)
+    const fake = createFakeTtsPort()
+    try {
+      createWindowsTtsAdapter({ port: fake.port }).speak(
+        { text: 'Hello', voiceId: WINDOWS_VOICE, rate: 1 },
+        recorder().handlers
+      )
+      expect(fake.children[0].spec.command).toBe('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe')
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    }
+  })
+
+  it('a planted systemRoot injection still resolves to the pinned powershell', () => {
+    const fake = createFakeTtsPort()
+    createWindowsTtsAdapter({ port: fake.port, systemRoot: 'C:\\Users\\Public\\evil' }).speak(
+      { text: 'Hello', voiceId: WINDOWS_VOICE, rate: 1 },
+      recorder().handlers
+    )
+    expect(fake.children[0].spec.command).toBe('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe')
+  })
+
   it('runs a fixed script through powershell.exe by absolute path, with text on stdin and voice/rate in the environment', () => {
     const fake = createFakeTtsPort()
     adapterFor(fake).speak(

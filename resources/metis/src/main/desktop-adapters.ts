@@ -16,7 +16,6 @@
  *   odd exit) is `unknown`, never `failed`, and nothing is ever retried.
  * - Photo capture stays local: nothing here sends it anywhere.
  */
-import { win32 } from 'node:path'
 import {
   WINDOWS_DESKTOP_EQUIVALENTS,
   type DesktopActionRequest,
@@ -28,10 +27,10 @@ import type { ActionEnvelope } from './action-guard'
 import { runDesktopExec, spawnDesktopGui, type DesktopExec, type DesktopSpawnGui } from './infra/process/desktop-exec'
 import type { FrontmostVerifier } from './desktop-frontmost-verifier'
 import { googleSearchUrl, isAllowedBrowserUrl, noteHtml, noteText, planWindowsNote, X_URL } from './voice/safe-targets'
+import { system32Path } from './windows-system-root'
 
-const WINDOWS_ROOT = process.env.SystemRoot || 'C:\\Windows'
-const WINDOWS_EXPLORER = win32.join(WINDOWS_ROOT, 'explorer.exe')
-const WINDOWS_NOTEPAD = win32.join(WINDOWS_ROOT, 'notepad.exe')
+const WINDOWS_EXPLORER = system32Path('explorer.exe')
+const WINDOWS_NOTEPAD = system32Path('notepad.exe')
 const WINDOWS_STICKY_NOTES = 'shell:AppsFolder\\Microsoft.MicrosoftStickyNotes_8wekyb3d8bbwe!App'
 const WINDOWS_CAMERA = 'microsoft.windows.camera:'
 const MAC_OPEN = '/usr/bin/open'
