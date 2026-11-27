@@ -525,7 +525,7 @@ function requireRecoveryConsumerBinding(): void {
     currentEpoch: '() => sessionEpochRef.current',
     admissionOpen: 'captureAdmissionIsOpen',
     wantsSystemAudio: '() => wantsSystemRef.current',
-    isListening: '() => liveRef.current',
+    isListening: '() => liveNow()',
     getPermissions: '() => window.toto.getPermissions()',
     isWindows: '() => isWindows'
   }))
@@ -571,7 +571,7 @@ function requireRecoveryConsumerBinding(): void {
       descendants(admission).filter((node): node is ts.ReturnStatement => ts.isReturnStatement(node)),
       'admission result'
     ).expression?.getText(source)
-  ).toBe('meetingAdmittedRef.current && captureSessionIsOpen(epoch)')
+  ).toBe('sessionRef.current.admitted && captureSessionIsOpen(epoch)')
   // Meeting admission (14ccce62) narrows the recovery gate; the session half keeps the exact prior check.
   const session = only(
     nodes.filter(
@@ -586,7 +586,7 @@ function requireRecoveryConsumerBinding(): void {
       descendants(session).filter((node): node is ts.ReturnStatement => ts.isReturnStatement(node)),
       'session result'
     ).expression?.getText(source)
-  ).toBe('liveRef.current && !stoppingRef.current && sessionEpochRef.current === epoch')
+  ).toBe("isListenSessionLive(session) && session.phase !== 'stopping' && sessionEpochRef.current === epoch")
 }
 
 function recoveryFixture(overrides: Partial<ListenAudioRecoveryHost> = {}) {

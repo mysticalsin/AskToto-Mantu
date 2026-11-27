@@ -326,7 +326,10 @@ describe('probeResultIsStale — a probe must not outlive its session (MQA-157)'
       /const probeLanguageWindow = useCallback\(\(audio: Float32Array, speaker: Speaker, startedAt\?: number\): void => \{\n\s*const epoch = sessionEpochRef\.current/
     )
     expect(listenSrc).toMatch(
-      /if \(\s*probeResultIsStale\(\s*epoch,\s*sessionEpochRef\.current,\s*liveRef\.current,\s*engineRef\.current,\s*asrLanguageRef\.current\s*\)\s*\)\s*\n?\s*return/
+      new RegExp(
+        /if \(\s*probeResultIsStale\(\s*epoch,\s*sessionEpochRef\.current,\s*liveNow\(\),\s*/.source +
+          /engineRef\.current,\s*asrLanguageRef\.current\s*\)\s*\)\s*\n?\s*return/.source
+      )
     )
   })
 })
@@ -449,7 +452,7 @@ describe('trimQueue — backpressure drop keeps the newest window per speaker (1
   it('is what pushAudio actually calls on backpressure, surfacing DROPPED_MSG', () => {
     expect(listenSrc).toMatch(/queue\.current = trimQueue\(queue\.current, MAX_QUEUE\)/)
     // Q03/D2-7: while the model is still loading the note says so; once ready it is the original DROPPED_MSG.
-    expect(listenSrc).toMatch(/const note = readyRef\.current \? DROPPED_MSG : LOADING_DROPPED_MSG/)
+    expect(listenSrc).toMatch(/const note = readyNow\(\) \? DROPPED_MSG : LOADING_DROPPED_MSG/)
     expect(listenSrc).toMatch(/setState\(\(s\) => \(s\.error == null \? \{ \.\.\.s, error: note \} : s\)\)/)
   })
 })

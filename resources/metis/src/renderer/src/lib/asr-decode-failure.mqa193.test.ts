@@ -140,7 +140,7 @@ describe('MQA-193 — wiring', () => {
     const block = blockBetween("} else if (m.type === 'error') {", "} else if (m.type === 'text') {")
     // readyRef true == armNetworkRetry declined it as a per-window failure, not a load failure. A load
     // failure must stay sticky — there is nothing to recover from on the next window.
-    expect(block).toMatch(/readyRef\.current/)
+    expect(block).toMatch(/readyNow\(\)/)
     expect(block).toMatch(/decodeNoteRef\.current = /)
   })
 

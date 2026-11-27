@@ -1,4 +1,5 @@
 import type { TranscriptLine } from '@shared/ipc'
+import type { MeetingPhase } from '@shared/meeting-phase'
 import type { Capture } from '@shared/contracts/speech'
 import type { CaptureDegraded, CaptureHealth } from './listen-capture-state'
 import type { CloudSpeechConsentAcknowledgement } from './cloud-speech-listen'
@@ -15,6 +16,9 @@ export interface BrokerStartInput {
 }
 
 export interface ListenApi {
+  phase: MeetingPhase
+  /** True only after main has accepted this session's setListeningState(true). */
+  admitted: boolean
   listening: boolean
   /** True only once capture is actually confirmed (mic and/or system audio channel open) — see the
    *  `capturing` field on the internal state above for why this must not be conflated with `listening`. */
