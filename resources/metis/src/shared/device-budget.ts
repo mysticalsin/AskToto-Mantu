@@ -8,10 +8,10 @@ export function marketedRamGB(bytes: number): number {
   return Math.ceil(bytes / GIB)
 }
 
-/** Decode threads from the core count alone: three quarters, at least 1, at most 4. */
+/** Decode threads from the core count alone: three quarters, at least 1, at most 2. Four changed the Spanish fixture. */
 export function asrThreadsForCpu(cpuCount: number): number {
   const cores = Number.isFinite(cpuCount) ? Math.max(0, cpuCount) : 0
-  return Math.min(4, Math.max(1, Math.floor(0.75 * cores)))
+  return Math.min(2, Math.max(1, Math.floor(0.75 * cores)))
 }
 
 /**

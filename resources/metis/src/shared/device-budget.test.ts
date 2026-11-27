@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { readModuleSource } from '../test-helpers/module-source'
-import { listeningAsrThreads, marketedRamGB, staticScreenHoldMs } from './device-budget'
+import { asrThreadsForCpu, listeningAsrThreads, marketedRamGB, staticScreenHoldMs } from './device-budget'
 
 describe('marketedRamGB', () => {
   it('rounds an 8 GB class machine up and rejects a reading that is not a byte count', () => {
@@ -11,6 +11,12 @@ describe('marketedRamGB', () => {
     expect(marketedRamGB(-1)).toBe(0)
     expect(marketedRamGB(Number.NaN)).toBe(0)
     expect(marketedRamGB(Number.POSITIVE_INFINITY)).toBe(0)
+  })
+})
+
+describe('asrThreadsForCpu', () => {
+  it('stops at two threads', () => {
+    expect([1, 2, 3, 4, 8, 16].map(asrThreadsForCpu)).toEqual([1, 1, 2, 2, 2, 2])
   })
 })
 
