@@ -39,6 +39,10 @@ describe('About keeps usage stats and drops the responsiveness block', () => {
     expect(section).not.toMatch(/Queue depth peak/)
   })
 
+  it('does not keep the removed responsiveness panel module', () => {
+    expect(() => readModuleSource(__dirname, './ResponsivenessPanel')).toThrow(/did not resolve/)
+  })
+
   it('keeps tokens, answers, dust and the provider id name', () => {
     const html = renderToStaticMarkup(createElement(usageView(), { metrics: metrics({ dust: 2, udi: 1 }) }))
     expect(html).toContain('Answers')
