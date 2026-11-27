@@ -299,6 +299,17 @@ function speechProblems(): string[] {
     if (card && el.getBoundingClientRect().right > card.getBoundingClientRect().right + 1) {
       problems.push(`overflows the card ${text.slice(0, 32)}`)
     }
+    const badge = card?.lastElementChild
+    if (badge && badge !== el) {
+      const statusBox = el.getBoundingClientRect()
+      const badgeBox = badge.getBoundingClientRect()
+      const crosses =
+        statusBox.right > badgeBox.left + 1 &&
+        statusBox.left < badgeBox.right - 1 &&
+        statusBox.top < badgeBox.bottom - 1 &&
+        statusBox.bottom > badgeBox.top + 1
+      if (crosses) problems.push(`runs under the badge ${text.slice(0, 32)}`)
+    }
   }
   const short = nodes.find((el) => (el.textContent || '').trim() === 'ready')
   if (short && short.getBoundingClientRect().height > 22) problems.push('a short status wrapped onto extra lines')
