@@ -92,6 +92,6 @@ export function resumeScreenRepairOnBoot(): void {
   void resumeScreenRepair({
     takePending: () => screenPermission().takePendingRepair(),
     probe: probeScreenWithHistory,
-    openScreenRecordingPane: () => void shell.openExternal(SCREEN_RECORDING_PANE)
+    openScreenRecordingPane: () => void shell.openExternal(SCREEN_RECORDING_PANE).catch(() => undefined)
   })
 }
