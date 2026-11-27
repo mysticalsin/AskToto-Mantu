@@ -54,24 +54,35 @@ describe('LiveCoachPanel', () => {
   it('shows one cue card and, under Then ask, the next question', () => {
     const out = html(stateOf({}, cue))
     expect(count(out, 'data-cue-card')).toBe(1)
+    expect(out).toContain('data-cue-priority')
+    expect(out).toContain('CONSIDER')
+    expect(out).toContain(cue.why)
+    expect(out).not.toContain(cue.chip)
     expect(out).toContain('Then ask')
     expect(out).not.toContain('Next question')
     expect(out).toContain('When do you need this in place?')
     expect(count(out, cue.say)).toBe(1)
+    expect(out).not.toContain('glass-strong')
   })
 
-  it('shows Next question and the question when there is no cue', () => {
+  it('with no cue says only that the coach is quiet', () => {
     const out = html(stateOf())
     expect(out).not.toContain('data-cue-card')
-    expect(out).toContain('Next question')
+    expect(out).not.toContain('Next question')
     expect(out).not.toContain('Then ask')
-    expect(out).toContain('How many hours a week does this take?')
+    expect(out).not.toContain('How many hours a week does this take?')
+    expect(out).toContain(LIVE_COACH_COPY.edgeWaiting)
+    expect(out).not.toContain('ACT NOW')
+    expect(out).not.toContain('CONSIDER')
+    expect(out).not.toContain('REMEMBER')
   })
 
-  it('says it is listening when on with no cue, and not while a cue is shown', () => {
+  it('does not claim to be listening when on with no cue, and not while a cue is shown', () => {
     const idle = 'Listening. I will speak up only when it helps.'
-    expect(html(stateOf())).toContain(idle)
+    expect(html(stateOf())).not.toContain(idle)
+    expect(html(stateOf())).toContain(LIVE_COACH_COPY.edgeWaiting)
     expect(html(stateOf({}, cue))).not.toContain(idle)
+    expect(html(stateOf({}, cue))).not.toContain(LIVE_COACH_COPY.edgeWaiting)
   })
 
   it('OVERLAY-AC-21: one cue says who it is for, and an idle panel does not invent that line', () => {
@@ -82,12 +93,14 @@ describe('LiveCoachPanel', () => {
     expect(html(stateOf())).not.toContain(LIVE_COACH_COPY.forYou)
   })
 
-  it('says how many follow-ups were saved, in the singular for one', () => {
+  it('does not turn saved commitments into a second line on the card', () => {
     const two = html(stateOf({ captures: [commitment(1, 'send the deck'), commitment(2, 'book a call')] }))
-    expect(two).toContain('2 follow-ups saved for after the call')
-    const one = html(stateOf({ captures: [commitment(1, 'send the deck')] }))
-    expect(one).toContain('1 follow-up saved for after the call')
-    expect(one).not.toContain('1 follow-ups')
+    expect(two).toContain(LIVE_COACH_COPY.edgeWaiting)
+    expect(two).not.toContain('follow-ups saved')
+    expect(two).not.toContain('send the deck')
+    const one = html(stateOf({ captures: [commitment(1, 'send the deck')] }, cue))
+    expect(one).toContain(cue.say)
+    expect(one).not.toContain('follow-up')
   })
 
   it('never shows the checklist, the talk bar or what was captured', () => {
@@ -111,72 +124,61 @@ describe('LiveCoachPanel', () => {
     }
   })
 
-  it('is never blank: paused with nothing to show still reads a calm placeholder', () => {
+  it('is never blank: paused with nothing to show still reads the quiet sentence', () => {
     for (const status of ['paused-user', 'paused-quiet', 'paused-transcript'] as const) {
       const out = html(stateOf({ status }))
       expect(out, status).toContain('data-live-coach-panel')
-      expect(out, status).toContain(LIVE_COACH_COPY.waiting)
+      expect(out, status).toContain(LIVE_COACH_COPY.edgeWaiting)
+      expect(out, status).not.toContain(LIVE_COACH_COPY.waiting)
     }
     expect(html(stateOf({}, cue))).not.toContain(LIVE_COACH_COPY.waiting)
+    expect(html(stateOf({}, cue))).not.toContain(LIVE_COACH_COPY.edgeWaiting)
   })
 
-  it('shows only the line, the question and the follow-ups, with Used it and Skip', () => {
+  it('shows the line, why it appeared, the question, Used it and Skip', () => {
     const out = html(stateOf({ captures: [commitment(1, 'send the deck')] }, cue))
     expect(out).toContain(cue.say)
     expect(out).toContain(cue.why)
+    expect(out).toContain('CONSIDER')
     expect(out).toContain('Used it')
     expect(out).toContain('Skip')
-    expect(out).toContain('1 follow-up saved for after the call')
+    expect(out).not.toContain('follow-up')
   })
 
-  it('still says the AI checks are off once a model check was tried and failed', () => {
-    const out = html(stateOf({ modelAttempted: true, modelAvailable: false }))
-    expect(out).toContain('AI checks are off right now. Pace and clarity cues still work.')
+  it('does not add an AI or microphone line beside the recommendation', () => {
+    const quiet = html(stateOf({ modelAttempted: true, modelAvailable: false, farSideHeard: false }), false)
+    expect(quiet).toContain(LIVE_COACH_COPY.edgeWaiting)
+    expect(quiet).not.toContain(LIVE_COACH_COPY.modelOff)
+    expect(quiet).not.toContain(LIVE_COACH_COPY.noAi)
+    expect(quiet).not.toContain(LIVE_COACH_COPY.micOnly)
+    const withCue = html(stateOf({ modelAttempted: true, modelAvailable: false, farSideHeard: false }, cue), false)
+    expect(withCue).toContain(cue.say)
+    expect(withCue).not.toContain(LIVE_COACH_COPY.modelOff)
+    expect(withCue).not.toContain(LIVE_COACH_COPY.noAi)
+    expect(withCue).not.toContain(LIVE_COACH_COPY.micOnly)
   })
 
-  const NO_AI = 'No AI connected yet. Pace tips only.'
-
-  it('says no AI is connected when main answered that none is ready, and then not that the checks are off', () => {
-    const out = html(stateOf({ modelAttempted: true, modelAvailable: false }), false)
-    expect(out).toContain(NO_AI)
-    expect(out).not.toContain('AI checks are off right now')
-  })
-
-  it('does not say it while main has not answered or says an AI is ready', () => {
-    expect(html(stateOf())).not.toContain(NO_AI)
-    expect(html(stateOf(), null)).not.toContain(NO_AI)
-    expect(html(stateOf(), true)).not.toContain(NO_AI)
-  })
-
-  it('says no AI is connected even while cues are paused', () => {
-    expect(html(stateOf({ status: 'paused-user' }), false)).toContain(NO_AI)
-  })
-
-  it('says only the microphone is heard when the far side is not', () => {
-    const out = html(stateOf({ farSideHeard: false }))
-    expect(out).toContain('Only your microphone is heard.')
-    expect(html(stateOf({ farSideHeard: true }))).not.toContain('Only your microphone is heard.')
-  })
-
-  it('shows one quiet count when another cue is waiting, and still only one card', () => {
+  it('shows one card when another cue is waiting, and does not preview it', () => {
     const waiting = { ...cue, id: 'next:budget', key: 'next:budget', say: 'Who owns the budget?' }
     const state = stateOf({}, cue)
     state.arbiter.queue = [waiting]
     const out = html(state)
     expect(count(out, 'data-cue-card')).toBe(1)
-    expect(out).toContain('data-coach-queue-count')
-    expect(out).toContain('+1')
+    expect(out).not.toContain('data-coach-queue-count')
+    expect(out).not.toContain('+1')
     expect(out).not.toContain(waiting.say)
-    expect(html(stateOf({}, cue))).not.toContain('data-coach-queue-count')
   })
 
-  it('shows the action notice, and nothing when there is none', () => {
-    const asking = html(stateOf(), null, 'asking')
+  it('shows the action notice beside a cue, and only the quiet sentence when there is no cue', () => {
+    const asking = html(stateOf({}, cue), null, 'asking')
     expect(asking).toContain(LIVE_COACH_COPY.sources.actionAsked)
     expect(asking).toContain('role="status"')
     expect(asking).toContain('data-live-coach-action-notice')
-    expect(html(stateOf(), null, 'failed')).toContain(LIVE_COACH_COPY.sources.actionFailed)
-    expect(html(stateOf())).not.toContain(LIVE_COACH_COPY.sources.actionAsked)
-    expect(html(stateOf())).not.toContain('data-live-coach-action-notice')
+    expect(html(stateOf({}, cue), null, 'failed')).toContain(LIVE_COACH_COPY.sources.actionFailed)
+    const quiet = html(stateOf(), null, 'asking')
+    expect(quiet).toContain(LIVE_COACH_COPY.edgeWaiting)
+    expect(quiet).not.toContain(LIVE_COACH_COPY.sources.actionAsked)
+    expect(quiet).not.toContain('data-live-coach-action-notice')
+    expect(html(stateOf({}, cue))).not.toContain('data-live-coach-action-notice')
   })
 })

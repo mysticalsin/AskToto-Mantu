@@ -200,8 +200,10 @@ describe('LiveCoachMount cue and states', () => {
     expect(coach.togglePause).toHaveBeenCalledTimes(1)
   })
 
-  it('shows the idle line when on with no cue', () => {
-    expect(html()).toContain('Listening. I will speak up only when it helps.')
+  it('shows the quiet sentence when on with no cue', () => {
+    expect(html()).toContain(LIVE_COACH_COPY.edgeWaiting)
+    expect(html()).not.toContain('Listening. I will speak up only when it helps.')
+    expect(html()).not.toContain('ACT NOW')
   })
 })
 
@@ -316,11 +318,12 @@ describe('LiveCoachMount brief context in a call', () => {
     0
   )
 
-  it('adds nothing beyond the cue, the next question and the follow-ups line', () => {
+  it('with no cue does not dump the brief onto the card', () => {
     const out = html({ coach: coachOf({ brief }) })
     expect(count(out, 'data-live-coach-panel')).toBe(1)
-    expect(count(out, brief.questions[0])).toBe(1)
-    for (const text of ['Acme Corp', 'Dana Reyes', 'VP Operations', 'rollout', 'Before the call', 'Questions to ask'])
+    expect(out).toContain(LIVE_COACH_COPY.edgeWaiting)
+    expect(out).not.toContain(brief.questions[0] ?? 'missing-question')
+    for (const text of ['Acme Corp', 'Dana Reyes', 'VP Operations', 'rollout', 'Before the call', 'Questions to ask', 'Recent news'])
       expect(out, text).not.toContain(text)
   })
 
@@ -344,15 +347,17 @@ describe('LiveCoachMount brief context in a call', () => {
 describe('LiveCoachMount model line', () => {
   const MODEL_OFF = 'AI checks are off right now. Pace and clarity cues still work.'
 
-  it('says AI checks are off once a model check was tried and is not available', () => {
-    expect(html({ coach: coachOf({ modelAttempted: true, modelAvailable: false }) })).toContain(MODEL_OFF)
+  it('does not add an AI-checks line on the card once a model check was tried', () => {
+    const out = html({ coach: coachOf({ modelAttempted: true, modelAvailable: false }) })
+    expect(out).toContain(LIVE_COACH_COPY.edgeWaiting)
+    expect(out).not.toContain(MODEL_OFF)
   })
 
-  it('says nothing before the first attempt', () => {
+  it('says nothing about AI checks before the first attempt', () => {
     expect(html({ coach: coachOf() })).not.toContain(MODEL_OFF)
   })
 
-  it('says nothing while the model is available', () => {
+  it('says nothing about AI checks while the model is available', () => {
     expect(html({ coach: coachOf({ modelAttempted: true, modelAvailable: true }) })).not.toContain(MODEL_OFF)
   })
 })
@@ -436,27 +441,25 @@ describe('LiveCoachMount talk share', () => {
   )
   const text = (out: string): string => out.replace(/<[^>]*>/g, ' ')
 
-  it('says only the microphone is heard when the far side is not, as one short line', () => {
+  it('does not add a microphone line on the card when the far side is not heard', () => {
     const out = html({ coach: coachOf({ farSideHeard: false }) })
-    expect(out).toContain(LIVE_COACH_COPY.micOnly)
+    expect(out).toContain(LIVE_COACH_COPY.edgeWaiting)
+    expect(out).not.toContain(LIVE_COACH_COPY.micOnly)
     expect(LIVE_COACH_COPY.micOnly).toBe('Only your microphone is heard.')
-    expect(count(out, 'Only your microphone is heard.')).toBe(1)
   })
 
-  it('does not say it when the far side is heard', () => {
+  it('does not say the microphone line when the far side is heard', () => {
     expect(html({ coach: coachOf({ farSideHeard: true }) })).not.toContain('Only your microphone is heard.')
   })
 
-  it('shows the microphone and no-AI lines once', () => {
-    const mic = html({ coach: coachOf({ farSideHeard: false }) })
-    expect(count(mic, 'Only your microphone is heard.')).toBe(1)
-    expect(html({ coach: coachOf({ farSideHeard: true }) })).not.toContain('Only your microphone is heard.')
+  it('does not add a no-AI line on the card', () => {
     const none = html({ coach: { ...coachOf(), aiReady: false } })
-    expect(count(none, 'No AI connected yet. Pace tips only.')).toBe(1)
+    expect(none).toContain(LIVE_COACH_COPY.edgeWaiting)
+    expect(none).not.toContain(LIVE_COACH_COPY.noAi)
     expect(html({ coach: { ...coachOf(), aiReady: true } })).not.toContain('No AI connected')
   })
 
-  it('says no AI is connected in one short line', () => {
+  it('keeps the no-AI sentence in copy for settings, off the card', () => {
     expect(LIVE_COACH_COPY.noAi).toBe('No AI connected yet. Pace tips only.')
   })
 
@@ -476,10 +479,12 @@ describe('LiveCoachMount talk share', () => {
     }
   })
 
-  it('tells the panel whether any AI is ready', () => {
-    const none = html({ coach: { ...coachOf(), aiReady: false } })
-    expect(none).toContain(LIVE_COACH_COPY.noAi)
-    expect(html({ coach: { ...coachOf(), aiReady: true } })).not.toContain(LIVE_COACH_COPY.noAi)
+  it('passes AI readiness through without printing it on the card', () => {
+    const none = elementsOf(LiveCoachMount(propsOf({ coach: { ...coachOf(), aiReady: false } }))).find(
+      (e) => e.type === LiveCoachPanel
+    )
+    expect(none?.props.aiReady).toBe(false)
+    expect(html({ coach: { ...coachOf(), aiReady: false } })).not.toContain(LIVE_COACH_COPY.noAi)
   })
 })
 

@@ -116,6 +116,17 @@ describe('CoachBriefCard', () => {
     expect(m.text()).not.toContain('They promised')
   })
 
+  it('omits news and does not invent a spotlight proof when none was stored', async () => {
+    const m = mountCard()
+    await press(m, 'Pre-call brief')
+    const text = m.text()
+    expect((READY as Extract<BriefResult, { kind: 'ready' }>).brief.news).toEqual([])
+    expect(text).not.toContain('Recent news')
+    expect(text).not.toContain('Spotlight')
+    expect(text).not.toContain('case study')
+    expect(text).not.toContain('Nothing was found')
+  })
+
   it('shows a fetched headline with its source and date', async () => {
     const withNews: BriefResult = {
       kind: 'ready',

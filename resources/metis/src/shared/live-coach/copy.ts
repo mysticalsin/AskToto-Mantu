@@ -21,6 +21,26 @@ export const LIVE_COACH_COPY = {
     'next-move': 'Next move',
     recap: 'Wrap up'
   } satisfies Record<CueType, string>,
+  /**
+   * The three words on a cue the engine already produced. Each kind maps to one word.
+   * Nothing here asks a model.
+   */
+  priorityLabel: {
+    objection: 'ACT NOW',
+    risk: 'ACT NOW',
+    pace: 'ACT NOW',
+    close: 'ACT NOW',
+    commitment: 'ACT NOW',
+    action: 'ACT NOW',
+    discovery: 'CONSIDER',
+    clarity: 'CONSIDER',
+    next: 'CONSIDER',
+    'next-move': 'CONSIDER',
+    reference: 'CONSIDER',
+    context: 'CONSIDER',
+    answer: 'REMEMBER',
+    recap: 'REMEMBER'
+  } satisfies Record<CueType, 'ACT NOW' | 'CONSIDER' | 'REMEMBER'>,
   /** The question for each checklist item: the say line of a discovery cue and the standing "Then ask" line. */
   ask: {
     context: 'Tell me about your team and what you do day to day.',
@@ -278,6 +298,13 @@ export interface CueDetail {
   /** The ready words of a source cue (reference, context, action). */
   say?: string
   why?: string
+}
+
+export type CoachPriorityLabel = (typeof LIVE_COACH_COPY.priorityLabel)[CueType]
+
+/** The priority word for a cue kind the engine already stored. */
+export function coachCueLabel(type: CueType): CoachPriorityLabel {
+  return LIVE_COACH_COPY.priorityLabel[type]
 }
 
 const MAX_CUE_CHARS = 90

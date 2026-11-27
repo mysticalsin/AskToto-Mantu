@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { LIVE_COACH_COPY, cueLine } from './copy'
-import { CHECKLIST_ITEMS, CUE_TYPES } from './types'
+import { coachCueLabel, LIVE_COACH_COPY, cueLine } from './copy'
+import { CHECKLIST_ITEMS, CUE_TYPES, type CueType } from './types'
 
 function strings(value: unknown): string[] {
   if (typeof value === 'string') return [value]
@@ -129,6 +129,27 @@ describe('live coach copy', () => {
       expect(tip.length, tip).toBeLessThanOrEqual(90)
       expect(tip.endsWith('.'), tip).toBe(true)
     }
+  })
+
+  it('maps every cue kind onto ACT NOW, CONSIDER or REMEMBER', () => {
+    const expected: Record<CueType, string> = {
+      objection: 'ACT NOW',
+      risk: 'ACT NOW',
+      pace: 'ACT NOW',
+      close: 'ACT NOW',
+      commitment: 'ACT NOW',
+      action: 'ACT NOW',
+      discovery: 'CONSIDER',
+      clarity: 'CONSIDER',
+      next: 'CONSIDER',
+      'next-move': 'CONSIDER',
+      reference: 'CONSIDER',
+      context: 'CONSIDER',
+      answer: 'REMEMBER',
+      recap: 'REMEMBER'
+    }
+    for (const type of CUE_TYPES) expect(coachCueLabel(type), type).toBe(expected[type])
+    expect(new Set(CUE_TYPES.map((type) => coachCueLabel(type)))).toEqual(new Set(['ACT NOW', 'CONSIDER', 'REMEMBER']))
   })
 
   it('names the grounded insight chips in one short line', () => {

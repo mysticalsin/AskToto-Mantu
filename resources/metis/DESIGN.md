@@ -278,11 +278,11 @@ Home is the one window that composes the person's assistants, conversations and 
 
 A short private tip while you record a call. Only you see it. It is never shown to the other people on the call, and only after you allow it. The engine is pure and reads the transcript lines the overlay already holds; `src/shared/live-coach/copy.ts` is the single source of every string below.
 
-- **Placement.** The coach has its own transparent window on the display's right edge, never part of the chat overlay (the chat stays top center). Shut it is a 24 by 72 handle flush with the edge; hovering opens the panel (cue card, next question, follow-ups line) and it stays open a moment after the pointer leaves. A pending consent question opens it by itself. The window exists only while the coach is on: with the switch off there is no window, no model check and no listening. The engine runs in the overlay, where the transcript is, and publishes plain data to the edge window; the edge window sends back only a fixed set of taps. It follows Hide from screen capture like every other window. The panel is never blank: a calm line shows while it waits.
+- **Placement.** The coach has its own transparent window on the display's right edge, never part of the chat overlay (the chat stays top center). Shut it is a 24 by 72 handle flush with the edge; hovering opens the panel (one recommendation, or the quiet sentence) and it stays open a moment after the pointer leaves. A pending consent question opens it by itself. With the switch off there is no model check and no listening. The window stays on the right edge. It does not listen and it does not take focus. The top bar stays at the top and does not carry the coach. The engine runs in the overlay, where the transcript is, and publishes plain data to the edge window; the edge window sends back only a fixed set of taps. It follows Hide from screen capture like every other window. The panel is never blank. With no cue, the recommendation slot is one sentence: "The coach is quiet until a call gives it something worth saying."
 - **Settings.** The Coach tab leads with the switch and the private-tip sentence. Connections and company intel stay below it. While the coach is off, company intel says the coach is off and to switch it on before choosing sources. A source the company has not connected stays disabled and says "Your company can connect this." A connection search sends the company name and up to three short topics, never the transcript. Nothing is written until you confirm.
 - **Consent.** Once per meeting, before anything else, the panel asks one question with two buttons, Accept and Refuse. They are the same element with the same classes and size, and neither is primary. While the question shows, nothing else renders and the coach does nothing: no tick, no cue, no model check. Refuse keeps the coach silent for that meeting; the next meeting asks again. Main enforces it, so a model check without a recorded Accept answers unavailable. The wording is a placeholder until the owner approves the legal text.
 - **Simplicity.** The checklist, the stage, the talk ratio and the captured items are never shown during a call. They pick the next line and feed the scorecard.
-- **One cue.** At most one cue card is visible: a chip, the line to say in quotes, and a short why. It lives 20 s, or until Used it or Skip. Each level has a fastest and a slowest: Strict 5 s and 10 s, Standard 10 s and 30 s, Gentle 15 s and 60 s. Fastest is the least time between two cues; slowest is the longest the coach stays silent, after which the next open item is offered as the next line to say (a Next line cue, shown at every level). No gap goes under 5 s or over 60 s, and a visible cue gives way when the next one is due. The model check runs every 5 s (Strict), 10 s (Standard) or 15 s (Gentle), never while the previous check is still running. Two Skips on one cue type mute that type for the meeting.
+- **One cue.** At most one recommendation is visible. Its label is one of three words mapped from the cue kind the engine already stored, with no new model call: ACT NOW (objection, risk, pace, close, commitment, action), CONSIDER (discovery, clarity, next, next-move, reference, context), REMEMBER (answer, recap). Under that: the recommendation, why it appeared (the trigger already on the cue), and the suggested question when one exists. Skip dismisses it. Used it stays for a cue with no suggested write. No nested plate. It lives 20 s, or until Used it or Skip. Each level has a fastest and a slowest: Strict 5 s and 10 s, Standard 10 s and 30 s, Gentle 15 s and 60 s. Fastest is the least time between two cues; slowest is the longest the coach stays silent, after which the next open item is offered as the next line to say (a Next line cue, shown at every level). No gap goes under 5 s or over 60 s, and a visible cue gives way when the next one is due. The model check runs every 5 s (Strict), 10 s (Standard) or 15 s (Gentle), never while the previous check is still running. Two Skips on one cue type mute that type for the meeting.
 - **Grounded insights (D-COACH-01).** A check may return up to two insights:
   objection, answer, risk, next move, or recap. Main attaches on-device notes
   and cached company facts as quoted data, inside a 150 ms local budget, and
@@ -298,14 +298,15 @@ A short private tip while you record a call. Only you see it. It is never shown 
   relevant, plus at most one warm line after 90 seconds of silence. While AI
   checks are off, the cited two-minute fallback stays. A closing window with
   undated promises adds one local recap.
-- **Next question.** One fixed question for the first item the coach has checked and found still open, never an item it could not check and never the one the visible cue already asks. It shows under Then ask, or under Next question when no cue is visible.
-- **Follow-ups.** When a commitment was captured, a quiet line says how many are saved for after the call.
+- **Next question.** One fixed question for the first item the coach has checked and found still open, never an item it could not check and never the one the visible cue already asks. It shows under Then ask only while a cue is visible. With no cue it is not shown.
+- **Follow-ups.** Commitments stay in the engine for after the call. The card does not add a count beside the one recommendation.
+- **Proof.** Spotlight and news appear only when the engine already stored them (a reference cue, or a brief headline with its source). If they are absent, the card omits that block. It does not invent a case study, a metric, or a headline.
 - **States.** On, paused (transcript unavailable), paused (quiet), paused (user), off (setting or organisation). Each state has words and an icon, never colour alone. Pausing keeps what the coach has noted.
 - **Quiet.** Cues are allowed during a call. They are held when Quiet mode is Always, when a readable screen share is active, or when text Focus is on.
 - **Keyboard.** Card buttons are real buttons. Enter on the focused card means Used it, Escape means Skip. Nothing in the coach is modal and nothing takes focus on its own.
-- **Motion.** Reduced motion: no slide, fade only, and the 20 s progress hairline is static.
+- **Motion.** The coach panel and the quiet card enter from the right on transform only, `translate3d(100%, 0, 0)` to rest, in 180 ms, with no scale and no bounce. Reduced motion: no slide, fade only, and the 20 s progress hairline is static. Nothing in the coach takes focus on its own.
 - **Privacy line.** The panel says it is private while content protection is on, and warns (with a Hide it button) while it is off.
-- **Pre-call brief.** Before a call (never during one, never while stopping), in the same right-edge slot: a small Pre-call brief button that opens on a click, or by itself ten minutes before the next meeting. It lists the last meeting, what you promised, what they promised, the people and their roles, the concerns they raised, and up to five questions. Every line ends with `[meeting, date]`, and the card says when it was last refreshed (Refresh rebuilds it). It is built from the owner's own meeting notes with no model. Confidential meetings never appear, and a meeting the calendar marks private or confidential gets no brief. Nothing from document grants or the screen is used. Recent company news is a later round.
+- **Pre-call brief.** Before a call (never during one, never while stopping), in the same right-edge slot: a small Pre-call brief button that opens on a click, or by itself ten minutes before the next meeting. It lists the last meeting, what you promised, what they promised, the people and their roles, the concerns they raised, and up to five questions. Every line ends with `[meeting, date]`, and the card says when it was last refreshed (Refresh rebuilds it). It is built from the owner's own meeting notes with no model. Confidential meetings never appear, and a meeting the calendar marks private or confidential gets no brief. Nothing from document grants or the screen is used. Recent news is listed only when a fetch already stored a headline. An empty list omits that block.
 
 Copy, English in this release:
 
@@ -334,9 +335,11 @@ Copy, English in this release:
 | Question, timeline | When do you need this in place? (Why: No date yet.) |
 | Question, next step | What should we each do next, and by when? (Why: No next step yet.) |
 | Card buttons | Used it / Skip |
-| Question labels | Then ask (a cue is visible) / Next question (no cue) |
-| Follow-ups | {n} follow-ups saved for after the call / 1 follow-up saved for after the call |
-| Idle | Listening. I will speak up only when it helps. |
+| Priority | ACT NOW / CONSIDER / REMEMBER, only while a cue is visible |
+| Question labels | Then ask, only while a cue is visible |
+| Idle | Not on the card. No cue uses the right-edge quiet sentence. |
+| Right-edge quiet | The coach is quiet until a call gives it something worth saying. |
+| For you | This is only for the person using Métis, never shown to the other people on the call. |
 | Waiting (paused, nothing to show) | Nothing to add right now. I am here if you need me. |
 | Paused, transcript | Coach paused: transcript unavailable. Cues come back when the transcript does. |
 | Paused, quiet | Cues are held while Quiet mode is on. |
@@ -371,7 +374,7 @@ Copy, English in this release:
 | Action failed | That did not work. Try again. |
 | Scorecard row | Label, level as text and icon, the quote, and a time button (mm:ss) that jumps to the line. A row with no evidence says Not enough evidence and shows no quote. |
 
-The say line is set in the serif face, italic, 16 px, between typographic quotes. The chip is a small pill, and the why is 12 px in the secondary ink.
+The recommendation is 15 px in the primary ink, one short sentence, not a quoted italic line. The priority word and the why are 12 px or 11 px in the secondary ink. No second plate inside the coach surface.
 
 ## Copy
 
