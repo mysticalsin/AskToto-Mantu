@@ -360,12 +360,12 @@ function MicPicker({
             </p>
           ) : null}
         </>
-      ) : (
+      ) : devices.length > 0 ? (
         <span className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
           Choose a specific mic, or keep the system default. If a chosen device disconnects, Métis falls back to the
           default so a meeting never loses its mic.
         </span>
-      )}
+      ) : null}
     </div>
   )
 }
