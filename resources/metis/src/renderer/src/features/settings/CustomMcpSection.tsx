@@ -204,24 +204,26 @@ export function CustomMcpSection(): JSX.Element {
           <input
             className={ctl}
             aria-label="Server address"
-            placeholder="https://example.com/mcp"
+            placeholder="https://example.com/server"
             value={url}
             onChange={(e) => setUrl(e.target.value)}
           />
           <select
             className={ctl}
+            aria-label="Sign-in"
             value={auth}
             onChange={(e) => setAuth(e.target.value === 'bearer' ? 'bearer' : 'none')}
           >
-            <option value="none">No authentication</option>
-            <option value="bearer">Access token</option>
+            <option value="none">No sign-in</option>
+            <option value="bearer">Needs a token</option>
           </select>
           {auth === 'bearer' && (
             <input
               className={ctl}
               type="password"
               autoComplete="off"
-              placeholder="Access token"
+              aria-label="Token"
+              placeholder="Paste the token"
               value={secret}
               onChange={(e) => setSecret(e.target.value)}
             />
