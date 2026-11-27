@@ -337,7 +337,18 @@ export function CalendarTab({
                 <button
                   type="button"
                   onClick={() => void saveOutlookIds()}
-                  disabled={savingOutlook || azureLocked}
+                  disabled={
+                    savingOutlook ||
+                    azureLocked ||
+                    !clientId.trim() ||
+                    !tenantId.trim() ||
+                    !domain.trim()
+                  }
+                  title={
+                    !clientId.trim() || !tenantId.trim() || !domain.trim()
+                      ? 'Fill in all three IDs first.'
+                      : undefined
+                  }
                   className="no-drag cl-focus flex items-center gap-1.5 rounded-[8px] bg-[var(--cl-primary)] px-3 py-1.5 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-50"
                 >
                   {savingOutlook ? <InlineOrb kind="loading" /> : null}
