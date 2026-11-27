@@ -117,6 +117,8 @@ export function AsrModelRow({ engine }: { engine: PublicSettings['asrEngine'] })
 
   if (!state || state.available === false) return null // a lean install cannot run this import-only model
   const gb = (state.bytes / 1e9).toFixed(2)
+  // Parakeet imports do not use this file. Do not start a large download until Whisper is selected.
+  const offerTransfer = engine !== 'parakeet' || state.ready || state.status === 'downloading'
 
   return (
     <div className="-mt-1 flex flex-col gap-1 pl-1 text-[12px] text-[color:var(--color-ink-3)]">
@@ -125,7 +127,7 @@ export function AsrModelRow({ engine }: { engine: PublicSettings['asrEngine'] })
           {asrImportModelDescription(state, engine)}
           {state.status === 'error' && state.error ? ` ${state.error}` : ''}
         </span>
-        {state.status !== 'downloading' && (
+        {offerTransfer && state.status !== 'downloading' && (
           <TextButton
             disabled={busy}
             onClick={async () => {

@@ -182,6 +182,25 @@ describe('Whisper model download and removal errors (BTN-04)', () => {
     expect(textOf(view().all.find((el) => el.props.role === 'status'))).toMatch(/disk busy|Could not remove Whisper/)
   })
 
+  it('does not offer the large download while Parakeet is selected and the file is absent', async () => {
+    view('parakeet')
+    await flush()
+    const opened = view('parakeet')
+
+    expect(opened.html).toContain('imports still use Parakeet')
+    expect(opened.html).not.toContain('Download 1.61 GB')
+    expect(opened.all.some((el) => el.type === 'button' && /Download|Remove/.test(textOf(el)))).toBe(false)
+  })
+
+  it('still offers removal when the import file is installed and Parakeet is selected', async () => {
+    asr.state.mockResolvedValue(installed)
+    view('parakeet')
+    await flush()
+    const opened = view('parakeet')
+
+    expect(textOf(actionButton(opened.all))).toBe('Remove')
+  })
+
   it('does not start a second download while the first request is still pending', async () => {
     asr.fetch.mockImplementation(() => new Promise(() => undefined))
     const opened = await openRow()
