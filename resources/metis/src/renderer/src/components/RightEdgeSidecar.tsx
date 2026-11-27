@@ -17,6 +17,8 @@ import type { MetisCommandState } from '@shared/ipc'
 import { RIGHT_EDGE_DRAWER_WIDTH, RIGHT_EDGE_TAB_WIDTH } from '@shared/right-edge-geometry'
 import { RIGHT_EDGE_STRINGS, type RightEdgeStrings } from '../lib/right-edge/strings'
 import { ElapsedClock } from './Bar'
+import { useAudioDeviceCounts } from './CaptureRightRow'
+import { listenNeedsAMicrophone } from '../lib/listen-tool-hint'
 import { AttachButton, AttachmentChips, composerDropProps, onComposerPaste } from './ComposerAttachments'
 import { MantuMark } from './MantuMark'
 import { TaskCardsHost } from './TaskCardsHost'
@@ -353,6 +355,8 @@ export function RightEdgeSidecar({
 } & SidecarChatProps &
   RightEdgeDockActions): JSX.Element {
   const pendingCancel = usePendingCommandCancel(commandState)
+  const audioDevices = useAudioDeviceCounts()
+  const noMicrophone = listenNeedsAMicrophone(audioDevices == null ? null : audioDevices.input)
   const [intelligence, setIntelligence] = useState<{ status: 'idle' | 'opening' | 'error'; error?: string }>({
     status: 'idle'
   })
@@ -597,7 +601,12 @@ export function RightEdgeSidecar({
                 <span className="right-edge-sidecar__action-divider" aria-hidden="true" />
               ) : null}
               {!listening && onToggleListen ? (
-                <DockAction label="Start listening" onClick={onToggleListen} meetingStart>
+                <DockAction
+                  label="Start listening"
+                  status={noMicrophone ? 'Connect a microphone first' : undefined}
+                  onClick={onToggleListen}
+                  meetingStart
+                >
                   <AudioLines size={17} strokeWidth={1.9} />
                 </DockAction>
               ) : null}

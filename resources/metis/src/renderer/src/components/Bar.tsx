@@ -24,7 +24,9 @@ import { modeLabel, type ConversationMode, type CustomMode } from '@shared/ipc'
 import { formatScreenFreshness } from '@shared/perception'
 import { accelLabel } from '../lib/keys'
 import type { CaptureDegraded, CaptureHealth, RecognizerStatus } from '../lib/listen'
-import { CaptureRightFix } from './CaptureRightRow'
+import { CaptureRightFix, useAudioDeviceCounts } from './CaptureRightRow'
+import { listenToolVisibleHint, START_LISTENING_LABEL } from '../lib/listen-tool-hint'
+import { END_MEETING_LABEL } from '@shared/meeting-labels'
 import { ObsidianOrb } from './ObsidianOrb'
 import { JarvisOrbButton } from './JarvisOrbButton'
 import { MarkMomentButton } from './MarkMomentButton'
@@ -221,6 +223,7 @@ export interface BarProps {
  *  than the native `title` attribute; `aria-label` keeps it accessible to screen readers. */
 function IconTool({
   title,
+  hint,
   onClick,
   onMouseEnter,
   onMouseDown,
@@ -238,6 +241,8 @@ function IconTool({
   children
 }: {
   title: string
+  /** Hover text when it should say more than the button name. */
+  hint?: string
   onClick: () => void
   /** Optional hover hook — used by the Capture tool to pre-warm the OS capture pipeline at the one
    *  moment screen intent is actually signalled (MQA-236: never on text-input focus). */
@@ -310,7 +315,7 @@ function IconTool({
           edgeRight ? 'right-0' : edgeLeft ? 'left-0' : 'left-1/2 -translate-x-1/2'
         ].join(' ')}
       >
-        {title}
+        {hint ?? title}
       </span>
     </div>
   )
@@ -318,6 +323,8 @@ function IconTool({
 
 export const Bar = memo(function Bar(props: BarProps): JSX.Element {
   const inputRef = useRef<HTMLInputElement>(null)
+  const audioDevices = useAudioDeviceCounts()
+  const listenHint = listenToolVisibleHint(props.listening, audioDevices == null ? null : audioDevices.input)
 
   useEffect(() => {
     if (props.focusSignal > 0) inputRef.current?.focus()
@@ -711,7 +718,8 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
           </IconTool>
           <span className="h-5 w-px bg-[var(--color-hair-soft)]" />
           <IconTool
-            title={props.listening ? 'End meeting & get summary' : 'Start listening'}
+            title={props.listening ? END_MEETING_LABEL : START_LISTENING_LABEL}
+            hint={listenHint}
             onClick={props.onToggleListen}
             active={props.listening}
             danger
@@ -854,6 +862,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
       props.onToggleStealth,
       props.stealthLocked,
       props.onToggleListen,
+      listenHint,
       props.paused,
       props.startedAt,
       props.pausedMs,
