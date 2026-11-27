@@ -5,6 +5,13 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createCompanyBrain, mapCompanyRecord } from './company'
 import { checkBrainHealth } from './health'
+import {
+  claimRootLock,
+  releaseRootLock,
+  setLockReclaimGapHook,
+  setLockReclaimHook,
+  setLockStampHook
+} from './io'
 import { foundationStatus, runDueFoundationHealth, scheduleFoundationMigration, startReorganize } from './maintain'
 import { migrateBrain, restoreBrain } from './migrate'
 import { queryBrain } from './reader'
@@ -38,6 +45,9 @@ async function removeTree(path: string): Promise<void> {
 }
 
 afterEach(async () => {
+  setLockReclaimHook(null)
+  setLockReclaimGapHook(null)
+  setLockStampHook(null)
   await Promise.all(
     roots.splice(0).map(async (root) => {
       const base = root.split('/').pop() ?? ''
@@ -478,5 +488,255 @@ describe('one migration at a time', () => {
     await writeFile(join(root, 'people/ada-quarry.md.tmp'), 'partial')
     await runDueFoundationHealth({ meetingsFolder: folder })
     expect(await text(root, 'people/ada-quarry.md')).toBe(page)
+  })
+})
+
+describe('a dead brain lock has one owner', () => {
+  const lockPidPath = (root: string) => join(root, '.metis/root.lock/pid')
+
+  async function plantDeadLock(root: string): Promise<void> {
+    const child = spawn('sleep', ['30'], { stdio: 'ignore' })
+    const pid = child.pid ?? 0
+    await killed(child)
+    expect(pid).toBeGreaterThan(0)
+    let alive = true
+    try {
+      process.kill(pid, 0)
+    } catch {
+      alive = false
+    }
+    expect(alive).toBe(false)
+    await mkdir(join(root, '.metis/root.lock'), { recursive: true })
+    await writeFile(lockPidPath(root), `${pid}\n`)
+  }
+
+  async function plantStaleLock(root: string): Promise<void> {
+    const dir = join(root, '.metis/root.lock')
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'pid'), 'not-a-pid\n')
+    const old = new Date(Date.now() - 10_000)
+    await utimes(dir, old, old)
+  }
+
+  // Both callers have already decided the lock is reclaimable. The second runs only after
+  // the first has published, which is when delete-then-create lets both believe they own it.
+  async function claimPair(root: string): Promise<boolean[]> {
+    let entered = 0
+    let releaseSecond: () => void = () => undefined
+    const secondGate = new Promise<void>((resolve) => {
+      releaseSecond = resolve
+    })
+    let markBoth: () => void = () => undefined
+    const bothSeen = new Promise<void>((resolve) => {
+      markBoth = resolve
+    })
+    setLockReclaimHook(() => {
+      entered += 1
+      if (entered === 1) return bothSeen
+      markBoth()
+      return secondGate
+    })
+    const first = claimRootLock(root)
+    const second = claimRootLock(root)
+    try {
+      await bothSeen
+      expect(entered).toBe(2)
+      const early = await Promise.race([first, second])
+      expect(early).toBe(true)
+      releaseSecond()
+      return await Promise.all([first, second])
+    } finally {
+      releaseSecond()
+      setLockReclaimHook(null)
+    }
+  }
+
+  async function expectOneOwner(root: string): Promise<void> {
+    try {
+      const results = await claimPair(root)
+      expect(results.filter((won) => won)).toHaveLength(1)
+      const recorded = await readFile(lockPidPath(root), 'utf8')
+      expect(recorded.trim()).toBe(String(process.pid))
+      const names = await readdir(join(root, '.metis'))
+      expect(names.filter((name) => name.startsWith('.root-lock-'))).toEqual([])
+    } finally {
+      await releaseRootLock(root)
+    }
+  }
+
+  it('grants a dead lock to only one caller when both have already seen that pid', async () => {
+    const root = await tempRoot()
+    await plantDeadLock(root)
+    await expectOneOwner(root)
+  })
+
+  it('grants a stale lock to only one caller when both have already seen it', async () => {
+    const root = await tempRoot()
+    await plantStaleLock(root)
+    await expectOneOwner(root)
+  })
+
+  it('grants an old empty lock to only one caller when both have already seen it', async () => {
+    const root = await tempRoot()
+    const dir = join(root, '.metis/root.lock')
+    await mkdir(dir, { recursive: true })
+    const old = new Date(Date.now() - 10_000)
+    await utimes(dir, old, old)
+    await expectOneOwner(root)
+  })
+
+  it('does not delete the published lock when another caller loses the stamp', async () => {
+    const root = await tempRoot()
+    await plantDeadLock(root)
+    let releaseGap: () => void = () => undefined
+    const gapGate = new Promise<void>((resolve) => {
+      releaseGap = resolve
+    })
+    let markGap: () => void = () => undefined
+    const gapSeen = new Promise<void>((resolve) => {
+      markGap = resolve
+    })
+    let releaseStamp: () => void = () => undefined
+    const stampGate = new Promise<void>((resolve) => {
+      releaseStamp = resolve
+    })
+    let markStamp: () => void = () => undefined
+    const stampSeen = new Promise<void>((resolve) => {
+      markStamp = resolve
+    })
+    setLockReclaimGapHook(() => {
+      markGap()
+      return gapGate
+    })
+    setLockStampHook(() => {
+      markStamp()
+      return stampGate
+    })
+    const publisher = claimRootLock(root)
+    try {
+      await gapSeen
+      const second = claimRootLock(root)
+      await stampSeen
+      releaseGap()
+      const published = await publisher
+      releaseStamp()
+      const stamped = await second
+      expect([published, stamped].filter((won) => won)).toHaveLength(1)
+      const recorded = await readFile(lockPidPath(root), 'utf8')
+      expect(recorded.trim()).toBe(String(process.pid))
+    } finally {
+      releaseGap()
+      releaseStamp()
+      setLockReclaimGapHook(null)
+      setLockStampHook(null)
+      await releaseRootLock(root)
+    }
+  })
+
+  it('leaves the lock name free when reclaim crashes after the old lock is set aside', async () => {
+    const root = await tempRoot()
+    await plantDeadLock(root)
+    setLockReclaimGapHook(() => {
+      throw new Error('crash')
+    })
+    try {
+      await expect(claimRootLock(root)).rejects.toThrow('crash')
+      await expect(readFile(lockPidPath(root))).rejects.toThrow()
+    } finally {
+      setLockReclaimGapHook(null)
+    }
+    expect(await claimRootLock(root)).toBe(true)
+    const recorded = await readFile(lockPidPath(root), 'utf8')
+    expect(recorded.trim()).toBe(String(process.pid))
+    await releaseRootLock(root)
+  })
+
+  it('puts a live pid back when it appears after the reclaim decision', async () => {
+    const root = await tempRoot()
+    await plantDeadLock(root)
+    const child = spawn('sleep', ['30'], { stdio: 'ignore' })
+    const pid = child.pid ?? 0
+    setLockReclaimHook(async () => {
+      await writeFile(lockPidPath(root), `${pid}\n`)
+    })
+    try {
+      expect(pid).toBeGreaterThan(0)
+      expect(await claimRootLock(root)).toBe(false)
+      expect((await readFile(lockPidPath(root), 'utf8')).trim()).toBe(String(pid))
+      const names = await readdir(join(root, '.metis'))
+      expect(names).toContain('root.lock')
+      expect(names.filter((name) => name.startsWith('.root-lock-'))).toEqual([])
+    } finally {
+      setLockReclaimHook(null)
+      await killed(child)
+    }
+  })
+
+  it('does not create a lock when the dead directory vanishes before it is set aside', async () => {
+    const root = await tempRoot()
+    await plantDeadLock(root)
+    setLockReclaimHook(async () => {
+      await rm(join(root, '.metis/root.lock'), { recursive: true, force: true })
+    })
+    try {
+      expect(await claimRootLock(root)).toBe(false)
+      const names = await readdir(join(root, '.metis'))
+      expect(names).not.toContain('root.lock')
+      expect(names.filter((name) => name.startsWith('.root-lock-'))).toEqual([])
+    } finally {
+      setLockReclaimHook(null)
+    }
+  })
+
+  it('does not delete a lock published while another caller waits to stamp', async () => {
+    const root = await tempRoot()
+    const dir = join(root, '.metis/root.lock')
+    let published = false
+    setLockStampHook(async () => {
+      const old = new Date(Date.now() - 10_000)
+      await utimes(dir, old, old)
+      published = await claimRootLock(root)
+    })
+    const waiting = claimRootLock(root)
+    try {
+      expect(await waiting).toBe(false)
+      expect(published).toBe(true)
+      expect((await readFile(lockPidPath(root), 'utf8')).trim()).toBe(String(process.pid))
+    } finally {
+      setLockStampHook(null)
+      await releaseRootLock(root)
+    }
+  })
+
+  it('fails closed when a new lock directory disappears before its pid is written', async () => {
+    const root = await tempRoot()
+    setLockStampHook(async () => {
+      await rm(join(root, '.metis/root.lock'), { recursive: true, force: true })
+    })
+    try {
+      expect(await claimRootLock(root)).toBe(false)
+      const names = await readdir(join(root, '.metis'))
+      expect(names).not.toContain('root.lock')
+    } finally {
+      setLockStampHook(null)
+    }
+  })
+
+  it('leaves a fresh empty lock busy', async () => {
+    const root = await tempRoot()
+    await mkdir(join(root, '.metis/root.lock'), { recursive: true })
+    expect(await claimRootLock(root)).toBe(false)
+    const names = await readdir(join(root, '.metis'))
+    expect(names).toContain('root.lock')
+    await expect(readFile(lockPidPath(root))).rejects.toThrow()
+  })
+
+  it('leaves a fresh malformed lock busy', async () => {
+    const root = await tempRoot()
+    const dir = join(root, '.metis/root.lock')
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'pid'), 'not-a-pid\n')
+    expect(await claimRootLock(root)).toBe(false)
+    expect(await readFile(lockPidPath(root), 'utf8')).toBe('not-a-pid\n')
   })
 })
