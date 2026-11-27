@@ -16,6 +16,7 @@ import {
   themDeviceChangeAction,
   themRecoveryFailureIsNoop,
   themTracksLookDead,
+  dropSupersededPartials,
   trimQueue
 } from './listen'
 import type { CaptureDegraded } from './listen'
@@ -449,8 +450,36 @@ describe('trimQueue — backpressure drop keeps the newest window per speaker (1
     expect(trimmed.map((j) => j.id)).toEqual([4, 5, 6])
   })
 
+  it('drops a preview once a later window from that speaker is queued', () => {
+    const queue = [
+      { speaker: 'them', id: 1, partial: true },
+      { speaker: 'you', id: 2, partial: true },
+      { speaker: 'them', id: 3, partial: false }
+    ]
+    expect(dropSupersededPartials(queue).map((job) => job.id)).toEqual([2, 3])
+  })
+
+  it('keeps the newest preview when the turn has not finished', () => {
+    const queue = [
+      { speaker: 'them', id: 1, partial: true },
+      { speaker: 'them', id: 2, partial: true }
+    ]
+    expect(dropSupersededPartials(queue).map((job) => job.id)).toEqual([2])
+  })
+
+  it('drops a preview before a finished window when the queue is over the cap', () => {
+    const queue = [
+      { speaker: 'them', id: 1, partial: false },
+      { speaker: 'you', id: 2, partial: true },
+      { speaker: 'them', id: 3, partial: true },
+      { speaker: 'you', id: 4, partial: false }
+    ]
+    expect(trimQueue(queue, 2).map((job) => job.id)).toEqual([1, 4])
+  })
+
   it('is what pushAudio actually calls on backpressure, surfacing DROPPED_MSG', () => {
-    expect(listenSrc).toMatch(/queue\.current = trimQueue\(queue\.current, MAX_QUEUE\)/)
+    expect(listenSrc).toMatch(/queue\.current = dropSupersededPartials\(queue\.current\)/)
+    expect(listenSrc).toMatch(/queue\.current = trimQueue\(before, MAX_QUEUE\)/)
     // Q03/D2-7: while the model is still loading the note says so; once ready it is the original DROPPED_MSG.
     expect(listenSrc).toMatch(/const note = readyNow\(\) \? DROPPED_MSG : LOADING_DROPPED_MSG/)
     expect(listenSrc).toMatch(/setState\(\(s\) => \(s\.error == null \? \{ \.\.\.s, error: note \} : s\)\)/)

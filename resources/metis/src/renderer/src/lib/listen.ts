@@ -133,7 +133,7 @@ import {
   type ListenSessionState
 } from './listen-phase-reducer'
 export type { AudioSource, ListenApi } from './listen-api-types'
-import { feedEmptyIsEcho, trimQueue } from './listen-queue-policy'
+import { dropSupersededPartials, feedEmptyIsEcho, trimQueue } from './listen-queue-policy'
 import { classifyTurn, type TurnTrigger } from './listen-question'
 import { recognizerStatusFor, statusAfterLanguageChange, type RecognizerStatus } from './listen-recognizer-status'
 export {
@@ -143,7 +143,7 @@ export {
   shouldProbeLanguageWindow
 } from './listen-language-probe'
 export { looksLikeNetworkError, noteAfterDecodedWindow } from './listen-notes'
-export { feedEmptyIsEcho, trimQueue } from './listen-queue-policy'
+export { dropSupersededPartials, feedEmptyIsEcho, trimQueue } from './listen-queue-policy'
 export { isQuestion } from './listen-question'
 export { recognizerStatusFor, type RecognizerStatus } from './listen-recognizer-status'
 
@@ -1182,18 +1182,22 @@ export function useListen(
         }
       }
       queue.current.push({ audio, speaker: sp, partial, startedAt })
+      // A preview is covered by the later window from that speaker. Drop it before it delays that line.
+      queue.current = dropSupersededPartials(queue.current)
       if (queue.current.length > MAX_QUEUE) {
-        const before = queue.current.length
-        // bound memory; drop oldest, but never the newest window of either speaker — see trimQueue.
-        queue.current = trimQueue(queue.current, MAX_QUEUE)
-        const dropped = before - queue.current.length
-        // Backpressure: transcription is falling behind capture, so audio windows are being lost (corrupts
-        // the recap). Logged rather than silently swallowed so it's diagnosable instead of an invisible gap.
-        console.warn(`[listen] audio backpressure: dropped ${dropped} window(s) (queue > ${MAX_QUEUE})`)
-        // Surface it — a silent drop reads as "the transcript stopped" with no explanation. Never
-        // clobber a more specific note already showing (offline, device-lost, them-silent).
-        const note = readyNow() ? DROPPED_MSG : LOADING_DROPPED_MSG
-        setState((s) => (s.error == null ? { ...s, error: note } : s))
+        const before = queue.current
+        const finalsBefore = before.filter((job) => !job.partial).length
+        // Bound memory. Previews go first. The newest window of each speaker stays — see trimQueue.
+        queue.current = trimQueue(before, MAX_QUEUE)
+        const droppedFinals = finalsBefore - queue.current.filter((job) => !job.partial).length
+        if (droppedFinals > 0) {
+          // A finished window was lost, so the recap can have a gap. A dropped preview is not that gap.
+          console.warn(`[listen] audio backpressure: dropped ${droppedFinals} window(s) (queue > ${MAX_QUEUE})`)
+          // Surface it — a silent drop reads as "the transcript stopped" with no explanation. Never
+          // clobber a more specific note already showing (offline, device-lost, them-silent).
+          const note = readyNow() ? DROPPED_MSG : LOADING_DROPPED_MSG
+          setState((s) => (s.error == null ? { ...s, error: note } : s))
+        }
       }
       pump()
     },
