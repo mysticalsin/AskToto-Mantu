@@ -66,9 +66,11 @@ function readTool(reg: Registration): { name: string; arg: string } | null {
   return null
 }
 
+/** Catalog id wins. The Spotlight Ref label applies only when no registration carries that id. */
 function bind(regs: readonly Registration[]): Bound[] {
-  const named = regs.filter((r) => norm(r.label) === SLOT_NAME)
-  const slotReg = named.find((r) => r.state === 'enabled') ?? named[0]
+  const marked = regs.filter((reg) => reg.catalogId === SPOTLIGHT_REF_ID)
+  const pool = marked.length > 0 ? marked : regs.filter((reg) => norm(reg.label) === SLOT_NAME)
+  const slotReg = pool.find((reg) => reg.state === 'enabled') ?? pool[0]
   return regs.map((reg) => ({
     sourceId: reg === slotReg ? SPOTLIGHT_REF_ID : reg.id,
     slot: reg === slotReg,

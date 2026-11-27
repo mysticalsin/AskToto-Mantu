@@ -110,6 +110,53 @@ describe('Spotlight Ref slot', () => {
     expect(list.filter((s) => s.label === 'Spotlight Ref')).toHaveLength(1)
     expect(list.find((s) => s.id === 'spotlight-ref')).toMatchObject({ connected: true, allowed: true, note: 'ready' })
   })
+  it('binds the slot to catalogId spotlight-ref even when the label is different', async () => {
+    const acme = reg({ id: REG_ID, label: 'Acme refs', catalogId: 'spotlight-ref', state: 'enabled' })
+    const named = reg({ id: OTHER_ID, label: 'Spotlight Ref', state: 'enabled' })
+    const { sources, callTool } = setup({ regs: [acme, named], allowed: { 'spotlight-ref': true } })
+    const list = await sources.list()
+    expect(list.find((s) => s.id === 'spotlight-ref')).toMatchObject({
+      slot: true,
+      connected: true,
+      label: 'Spotlight Ref'
+    })
+    expect(list.find((s) => s.id === REG_ID)).toBeUndefined()
+    expect(list.find((s) => s.id === OTHER_ID)).toMatchObject({ slot: false, label: 'Spotlight Ref' })
+    expect((await ask(sources))[0]).toMatchObject({ kind: 'reference', sourceId: 'spotlight-ref' })
+    expect(callTool.mock.calls.map((call) => (call[0] as { id?: string }).id)).toEqual([REG_ID])
+  })
+  it('prefers the enabled catalog-bound registration when several share the id', async () => {
+    const off = reg({ id: REG_ID, label: 'Acme refs', catalogId: 'spotlight-ref', state: 'disabled' })
+    const on = reg({ id: OTHER_ID, label: 'Other refs', catalogId: 'spotlight-ref', state: 'enabled' })
+    const { sources, callTool } = setup({ regs: [off, on], allowed: { 'spotlight-ref': true } })
+    expect((await sources.list()).find((s) => s.id === 'spotlight-ref')).toMatchObject({ connected: true })
+    expect(callTool).not.toHaveBeenCalled()
+    await ask(sources)
+    expect(callTool.mock.calls.map((call) => (call[0] as { id?: string }).id)).toEqual([OTHER_ID])
+  })
+  it('does not use the label fallback while any registration carries the catalog id', async () => {
+    const off = reg({ id: REG_ID, label: 'Acme refs', catalogId: 'spotlight-ref', state: 'disabled' })
+    const named = reg({ id: OTHER_ID, label: 'Spotlight Ref', state: 'enabled' })
+    const { sources, callTool } = setup({
+      regs: [off, named],
+      allowed: { 'spotlight-ref': true, [OTHER_ID]: true }
+    })
+    const list = await sources.list()
+    expect(list.find((s) => s.id === 'spotlight-ref')).toMatchObject({ connected: false, slot: true })
+    expect(list.find((s) => s.id === OTHER_ID)).toMatchObject({ slot: false, label: 'Spotlight Ref', connected: true })
+    const tips = await ask(sources)
+    expect(tips.every((tip) => tip.sourceId !== 'spotlight-ref')).toBe(true)
+    expect(callTool.mock.calls.map((call) => (call[0] as { id?: string }).id)).toEqual([OTHER_ID])
+  })
+  it('falls back to the Spotlight Ref label only when no registration carries the catalog id', async () => {
+    const { sources, callTool } = setup({
+      regs: [reg({ label: 'Spotlight Ref', state: 'enabled' })],
+      allowed: { 'spotlight-ref': true }
+    })
+    expect((await sources.list()).find((s) => s.id === 'spotlight-ref')).toMatchObject({ connected: true, slot: true })
+    expect((await ask(sources))[0]).toMatchObject({ kind: 'reference', sourceId: 'spotlight-ref' })
+    expect(callTool.mock.calls.map((call) => (call[0] as { id?: string }).id)).toEqual([REG_ID])
+  })
   it('stays not connected while its registration is not enabled', async () => {
     const { sources, callTool } = setup({ regs: [reg({ state: 'disabled' })], allowed: { 'spotlight-ref': true } })
     expect((await sources.list()).find((s) => s.id === 'spotlight-ref')?.connected).toBe(false)

@@ -18,8 +18,15 @@ export const CUSTOM_MCP_IPC = {
   disable: 'custom-mcp:disable',
   remove: 'custom-mcp:remove',
   /** Owner opt-in "Use for Ask" for read tools. Main validates class and shape; the renderer decides nothing. */
-  setResearchTools: 'custom-mcp:set-research-tools'
+  setResearchTools: 'custom-mcp:set-research-tools',
+  /** Content-free list of the servers the admin policy admits. */
+  catalog: 'custom-mcp:catalog',
+  /** Draft one admitted server. Main builds the transport; the renderer sends a key, not a path or URL. */
+  draftFromCatalog: 'custom-mcp:draft-from-catalog'
 } as const
+
+/** Admin catalog id. Not an identity: `serverKey` stays the URL or the pinned command. */
+export const CUSTOM_MCP_CATALOG_ID = /^[a-z][a-z0-9-]{1,31}$/
 
 export const CUSTOM_MCP_REFUSALS = [
   'auth_required',
@@ -169,6 +176,15 @@ export const CustomMcpDraftPayloadSchema = z
   .strict()
 export type CustomMcpDraftPayload = z.infer<typeof CustomMcpDraftPayloadSchema>
 
+export const CustomMcpDraftFromCatalogPayloadSchema = z
+  .object({
+    key: z.string().regex(/^[a-f0-9]{24}$/),
+    auth: CustomMcpAuthSchema.optional(),
+    secret: z.string().max(4096).optional()
+  })
+  .strict()
+export type CustomMcpDraftFromCatalogPayload = z.infer<typeof CustomMcpDraftFromCatalogPayloadSchema>
+
 export const CustomMcpIdPayloadSchema = z.object({ id: CustomMcpIdSchema }).strict()
 
 export const CustomMcpRequestEnablePayloadSchema = z
@@ -193,9 +209,22 @@ export interface CustomMcpToolView {
   researchable: boolean
 }
 
+/** What Settings may show for one admitted server. No path, hash, arguments, env, URL path, query or scope. */
+export interface CustomMcpCatalogEntry {
+  key: string
+  label: string
+  transport: 'https' | 'stdio'
+  /** URL host, or the literal `This device` for a pinned stdio server. */
+  target: string
+  catalogId?: string
+  auth: 'none' | 'entra' | 'choose'
+}
+
 export interface CustomMcpView {
   id: string
   label: string
+  /** Set when this registration was drafted from an admin catalog entry. */
+  catalogId?: string
   transport: 'https' | 'stdio'
   /** Host only for https; never path, query or credentials. */
   target: string
