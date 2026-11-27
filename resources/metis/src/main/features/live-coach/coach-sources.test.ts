@@ -42,6 +42,7 @@ interface Setup {
   conns?: McpConnection[]
   timeoutMs?: number
   redact?: (s: string) => string
+  redactSensitive?: boolean
 }
 
 function setup(o: Setup = {}) {
@@ -55,7 +56,7 @@ function setup(o: Setup = {}) {
     settings: () => ({
       liveCoach: o.liveCoach ?? true,
       liveCoachSources: o.allowed ?? {},
-      redactSensitive: true,
+      redactSensitive: o.redactSensitive ?? true,
       mcpConnections: o.conns ?? []
     }),
     redact,
@@ -64,8 +65,12 @@ function setup(o: Setup = {}) {
   return { sources, callTool, redact }
 }
 
-const ask = (sources: ReturnType<typeof setup>['sources'], query = 'Globex manual invoices', at = 1000) =>
-  sources.query({ meetingStartedAt: at, query })
+const ask = (
+  sources: ReturnType<typeof setup>['sources'],
+  company: string | null = 'Globex',
+  at = 1000,
+  topics: string[] = ['manual invoices']
+) => sources.query({ meetingStartedAt: at, company, topics })
 
 describe('defaults: everything is off', () => {
   it('lists the Spotlight Ref slot and the connection as not allowed, and calls nothing', async () => {
@@ -123,7 +128,11 @@ describe('Spotlight Ref slot', () => {
       { kind: 'reference', sourceId: 'spotlight-ref', title: 'Acme rollout', why: 'Same industry, same team size' }
     ])
     expect(callTool).toHaveBeenCalledTimes(1)
-    expect(callTool.mock.calls[0]?.[0]).toMatchObject({ id: REG_ID, tool: 'search_projects', args: { query: 'Globex manual invoices' } })
+    expect(callTool.mock.calls[0]?.[0]).toMatchObject({
+      id: REG_ID,
+      tool: 'search_projects',
+      args: { query: 'Globex; manual invoices' }
+    })
   })
   it('gives other custom connections the context kind', async () => {
     const { sources } = setup({ regs: [reg({ label: 'Deals' })], allowed: { [REG_ID]: true } })
@@ -209,9 +218,11 @@ describe('untrusted results', () => {
       allowed: { 'spotlight-ref': true },
       reply: text([{ title: 'Key sk-abc123 rollout', why: 'ok' }])
     })
-    const tips = await ask(sources, 'Globex sk-secret9 invoices')
-    expect(callTool.mock.calls[0]?.[0]?.args).toEqual({ query: 'Globex [redacted] invoices' })
+    const secret = `sk-${'abc123def456ghi789jkl0'}`
+    const tips = await ask(sources, 'Globex', 1000, [secret])
+    expect(callTool.mock.calls[0]?.[0]?.args).toEqual({ query: 'Globex; [redacted key]' })
     expect(tips[0]?.title).toBe('Key [redacted] rollout')
+    expect(JSON.stringify(callTool.mock.calls)).not.toContain(secret)
   })
 })
 
@@ -319,5 +330,131 @@ describe('push connections (actions only)', () => {
   it('reflects the switch', async () => {
     const { sources } = setup({ regs: [], conns: [conn()], allowed: { clickup: true } })
     expect((await sources.list()).find((s) => s.id === 'clickup')?.allowed).toBe(true)
+  })
+})
+
+describe('the outgoing question is company and tags only', () => {
+  const secret = `sk-${'abc123def456ghi789jkl0'}`
+
+  it('redacts with redactSecrets even when redactSensitive is false, and ignores a free query', async () => {
+    const { sources, callTool, redact } = setup({
+      allowed: { 'spotlight-ref': true },
+      redactSensitive: false,
+      redact: (s: string) => s,
+      reply: { ok: true, effect: 'read', output: { content: [] } }
+    })
+    await sources.query({
+      meetingStartedAt: 1000,
+      company: 'Globex',
+      topics: [secret],
+      query: secret
+    } as never)
+    expect(callTool.mock.calls[0]?.[0]?.args).toEqual({ query: 'Globex; [redacted key]' })
+    expect(JSON.stringify(callTool.mock.calls)).not.toContain(secret)
+    expect(redact).not.toHaveBeenCalled()
+  })
+
+  it('caches on the built string, so a different free query with the same terms is not asked again', async () => {
+    const { sources, callTool } = setup({ allowed: { 'spotlight-ref': true }, redactSensitive: false })
+    await sources.query({ meetingStartedAt: 1000, company: 'Globex', topics: ['invoices'], query: 'one' } as never)
+    await sources.query({
+      meetingStartedAt: 1000,
+      company: '  Globex  ',
+      topics: ['invoices'],
+      query: 'two'
+    } as never)
+    expect(callTool).toHaveBeenCalledTimes(1)
+    expect(callTool.mock.calls[0]?.[0]?.args).toEqual({ query: 'Globex; invoices' })
+    await sources.query({ meetingStartedAt: 1000, company: 'Globex', topics: ['payroll'], query: 'one' } as never)
+    expect(callTool).toHaveBeenCalledTimes(2)
+    expect(callTool.mock.calls[1]?.[0]?.args).toEqual({ query: 'Globex; payroll' })
+  })
+
+  it('slices a long company and does not call when the built question is empty', async () => {
+    const { sources, callTool } = setup({ allowed: { 'spotlight-ref': true }, redactSensitive: false })
+    await sources.query({ meetingStartedAt: 1000, company: 'x'.repeat(5000), topics: [], query: 'y' } as never)
+    expect(callTool.mock.calls[0]?.[0]?.args).toEqual({ query: 'x'.repeat(120) })
+    const quiet = setup({ allowed: { 'spotlight-ref': true }, redactSensitive: false })
+    const empty = await quiet.sources.query({
+      meetingStartedAt: 1000,
+      company: null,
+      topics: [],
+      query: 'y'
+    } as never)
+    expect(empty).toEqual([])
+    expect(quiet.callTool).not.toHaveBeenCalled()
+    const blank = await quiet.sources.query({
+      meetingStartedAt: 1000,
+      company: ';;;',
+      topics: ['not a tag!!!'],
+      query: 'the zebra quartet ships on the ninth of fog'
+    } as never)
+    expect(blank).toEqual([])
+    expect(quiet.callTool).not.toHaveBeenCalled()
+  })
+
+  it('flattens a semicolon in the company so it cannot invent a tag', async () => {
+    const { sources, callTool } = setup({ allowed: { 'spotlight-ref': true }, redactSensitive: false })
+    await sources.query({
+      meetingStartedAt: 1000,
+      company: 'Northwind; Holdings Group',
+      topics: ['sap']
+    })
+    expect(callTool.mock.calls[0]?.[0]?.args).toEqual({ query: 'Northwind Holdings Group; sap' })
+  })
+
+  it('drops a transcript sentence passed as a topic and still sends the company', async () => {
+    const { sources, callTool } = setup({ allowed: { 'spotlight-ref': true }, redactSensitive: false })
+    const sentence = 'our onboarding approvals take far too long for every regional team'
+    await sources.query({ meetingStartedAt: 1000, company: 'Globex', topics: [sentence, 'sap'] })
+    expect(callTool.mock.calls[0]?.[0]?.args).toEqual({ query: 'Globex; sap' })
+    expect(JSON.stringify(callTool.mock.calls)).not.toContain('onboarding')
+  })
+
+  it('redacts a secret in the company name', async () => {
+    const { sources, callTool } = setup({
+      allowed: { 'spotlight-ref': true },
+      redactSensitive: false,
+      redact: (s: string) => s
+    })
+    await sources.query({ meetingStartedAt: 1000, company: `Globex ${secret}`, topics: [] })
+    expect(callTool.mock.calls[0]?.[0]?.args).toEqual({ query: 'Globex [redacted key]' })
+    expect(JSON.stringify(callTool.mock.calls)).not.toContain(secret)
+  })
+
+  it('ignores a malformed company or topic list and does not throw', async () => {
+    const { sources, callTool } = setup({ allowed: { 'spotlight-ref': true }, redactSensitive: false })
+    await sources.query({
+      meetingStartedAt: 1000,
+      company: `${'a'.repeat(119)}\uD83D\uDE00`,
+      topics: []
+    })
+    expect(callTool.mock.calls[0]?.[0]?.args).toEqual({ query: 'a'.repeat(119) })
+    const kept = `${'b'.repeat(118)}\uD83D\uDE00`
+    await sources.query({ meetingStartedAt: 2000, company: kept, topics: [] })
+    expect(callTool.mock.calls[1]?.[0]?.args).toEqual({ query: kept })
+    const bad = await sources.query({ meetingStartedAt: 3000, company: 12, topics: 'sap' } as never)
+    expect(bad).toEqual([])
+    await sources.query({ meetingStartedAt: 4000, company: null, topics: ['sap', 4, null] } as never)
+    expect(callTool.mock.calls[2]?.[0]?.args).toEqual({ query: 'sap' })
+    expect(callTool).toHaveBeenCalledTimes(3)
+  })
+
+  it('redacts a key that crosses the company cap before the cap is applied', async () => {
+    const secret = `sk-${'a'.repeat(22)}`
+    const { sources, callTool } = setup({
+      allowed: { 'spotlight-ref': true },
+      redactSensitive: false,
+      redact: (text: string) => text
+    })
+    await sources.query({
+      meetingStartedAt: 1000,
+      company: `${'x'.repeat(100)} ${secret}`,
+      topics: []
+    })
+    const sent = JSON.stringify(callTool.mock.calls)
+    expect(callTool.mock.calls[0]?.[0]?.args).toEqual({ query: `${'x'.repeat(100)} [redacted key]` })
+    expect(sent).not.toContain(secret)
+    expect(sent).not.toContain('sk-')
   })
 })
