@@ -201,9 +201,9 @@ export function DictationSection({
               ? 'No microphone was found, so this cannot keep one ready.'
               : DICTATION_COPY.keepWarmDesc
           }
-          on={dictation.keepMicWarm === true}
+          on={noMic ? false : dictation.keepMicWarm === true}
           onChange={(v) => void patch({ voiceActions: { ...voice, dictation: { ...dictation, keepMicWarm: v } } })}
-          disabled={settings.managedKeys.includes('voiceActions') || !on}
+          disabled={settings.managedKeys.includes('voiceActions') || !on || noMic}
           describedBy={dictationOffReasonId}
           managedChip={managed}
         />
@@ -214,9 +214,9 @@ export function DictationSection({
               ? 'This computer has no speaker output, so this cannot play.'
               : DICTATION_COPY.soundsDesc
           }
-          on={dictation.sounds !== false}
+          on={noSpeaker ? false : dictation.sounds !== false}
           onChange={(v) => void patch({ voiceActions: { ...voice, dictation: { ...dictation, sounds: v } } })}
-          disabled={settings.managedKeys.includes('voiceActions') || !on}
+          disabled={settings.managedKeys.includes('voiceActions') || !on || noSpeaker}
           describedBy={dictationOffReasonId}
           managedChip={managed}
         />
