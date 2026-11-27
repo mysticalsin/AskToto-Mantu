@@ -783,7 +783,7 @@ export function AudioTab({
       >
         <ToggleRow
           label="Spell known names correctly"
-          desc="Spell names from your meeting history correctly in transcripts (people and accounts your brain already knows)."
+          desc="Uses names from saved meetings in later transcripts. Your own corrections below always win."
           on={settings.asrEntityBias}
           onChange={(v) => patch({ asrEntityBias: v })}
           disabled={settings.managedKeys.includes('asrEntityBias')}
