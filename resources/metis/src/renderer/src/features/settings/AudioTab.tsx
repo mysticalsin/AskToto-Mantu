@@ -250,6 +250,7 @@ function MicPicker({
 }): JSX.Element {
   const unlockAbortRef = useRef<AbortController | null>(null)
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
+  const [devicesKnown, setDevicesKnown] = useState(false)
   const [needsPerm, setNeedsPerm] = useState(false)
   const [unlockState, setUnlockState] = useState<'idle' | 'pending' | 'denied'>('idle')
   const unlockStateRef = useRef<'idle' | 'pending' | 'denied'>('idle')
@@ -268,9 +269,13 @@ function MicPicker({
       const unlabeled = mics.length > 0 && mics.every((d) => !d.label) // labels blank until permission granted
       setNeedsPerm(unlabeled)
       setDevices(mics)
+      setDevicesKnown(true)
       return unlabeled
     } catch {
-      if (isLatest()) setDevices([])
+      if (isLatest()) {
+        setDevices([])
+        setDevicesKnown(true)
+      }
       return true
     }
   }, [])
@@ -326,18 +331,19 @@ function MicPicker({
   }, [refresh])
 
   const locked = settings.managedKeys.includes('micDeviceId')
+  const noMic = devicesKnown && devices.length === 0
   return (
     <div className="mt-3 flex min-w-0 flex-col gap-1.5">
       <div className="flex min-w-0 items-center gap-2">
         <span className="shrink-0 text-[12px] text-[color:var(--cl-muted-foreground)]">Microphone</span>
         <select
           value={settings.micDeviceId}
-          disabled={locked}
+          disabled={locked || noMic}
           onChange={(e) => patch({ micDeviceId: e.target.value })}
           aria-label="Microphone"
-          className={'no-drag min-w-0 flex-1 ' + ctl + (locked ? ' opacity-60' : '')}
+          className={'no-drag min-w-0 flex-1 ' + ctl + (locked || noMic ? ' opacity-60' : '')}
         >
-          <option value="">System default</option>
+          <option value="">{noMic ? 'No microphone' : 'System default'}</option>
           {devices.map((d, i) => (
             <option key={d.deviceId || i} value={d.deviceId}>
               {d.label || `Microphone ${i + 1}`}
