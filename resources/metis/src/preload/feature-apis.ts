@@ -48,6 +48,7 @@ import { createSpeechRoutePreloadApi } from './speech-route'
 import { createMeetingParticipantPreloadApi } from './meeting-participant'
 import { createCallTypePreloadApi } from './call-type'
 import { createBrainGovernancePreloadApi } from './brain-governance'
+import { createBrainStructurePreloadApi } from './brain-structure'
 import { createDealDecisionPreloadApi } from './deal-decision'
 import { createLiveCoachPreloadApi, exposeLiveCoachQa } from './live-coach'
 import { createSignInCancelPreloadApi } from './sign-in-cancel'
@@ -114,6 +115,7 @@ export function createFeaturePreloadApis(ipc: IpcRenderer) {
     ...createMeetingParticipantPreloadApi(ipc),
     ...createCallTypePreloadApi(ipc),
     ...createBrainGovernancePreloadApi(ipc),
+    ...createBrainStructurePreloadApi(ipc),
     ...createDealDecisionPreloadApi(ipc),
     ...createLiveCoachPreloadApi(ipc),
     ...createCoachEdgePreloadApi(ipc),

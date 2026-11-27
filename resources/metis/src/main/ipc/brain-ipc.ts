@@ -78,6 +78,7 @@ import { brainStatusCounts, readBrainDashboard } from '../brain/dashboard-read'
 import { registerCallTypeIpc } from './call-type-ipc'
 import { startBrainGovernance } from '../brain/brain-governance'
 import { registerBrainGovernanceIpc } from './brain-governance-ipc'
+import { registerBrainStructureIpc } from './brain-structure-ipc'
 import { forgetPersonWithReceipt } from './brain-governance-live'
 import { liveSecondPassDeps, setSecondPassSettings } from '../brain/second-pass-port'
 import { liveCallTypePort } from '../brain/call-type-port'
@@ -124,6 +125,7 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     secondPass: liveSecondPassDeps,
     forget: forgetPersonWithReceipt
   })
+  registerBrainStructureIpc({ ipcMain, assertMainWindow, assertBrainReader, requireAuth, settings: getSettings })
   // --- Mantu Intelligence brain (see src/main/brain/) ---
   ipcMain.handle(IPC.brainOpenDashboard, (e) => {
     assertMainWindow(e)
