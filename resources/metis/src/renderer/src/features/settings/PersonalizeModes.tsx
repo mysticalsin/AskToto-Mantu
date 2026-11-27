@@ -206,7 +206,7 @@ function ContextDocs({
               <span className="min-w-0 flex-1 truncate text-[12px] text-[color:var(--cl-foreground)]" title={d.name}>
                 {d.name}
               </span>
-              <span className="shrink-0 text-[10px] text-[color:var(--cl-muted-foreground)]">
+              <span className="shrink-0 text-[11px] text-[color:var(--cl-muted-foreground)]">
                 {(d.text.length / 1000).toFixed(1)}k chars
               </span>
               <button
@@ -461,7 +461,7 @@ export function PersonalizeModes({
         {MODE_GROUPS.map((group, index) => (
           <div key={group.label} className={['flex flex-col gap-0.5', index > 0 ? 'mt-2' : ''].join(' ')}>
             {!(group.modes.length === 1 && BUILTIN_MODE_LABELS[group.modes[0]] === group.label) && (
-              <div className="cl-eyebrow mb-0.5 px-1 text-[10px] font-semibold uppercase tracking-wider text-[color:var(--cl-muted-foreground)]">
+              <div className="cl-eyebrow mb-0.5 px-1 text-[11px] font-semibold uppercase tracking-wider text-[color:var(--cl-muted-foreground)]">
                 {group.label}
               </div>
             )}
@@ -472,7 +472,7 @@ export function PersonalizeModes({
         {/* Custom modes group */}
         {customModes.length > 0 && (
           <div className="mt-1 flex flex-col gap-0.5">
-            <div className="cl-eyebrow mb-0.5 px-1 text-[10px] font-semibold uppercase tracking-wider text-[color:var(--cl-muted-foreground)]">
+            <div className="cl-eyebrow mb-0.5 px-1 text-[11px] font-semibold uppercase tracking-wider text-[color:var(--cl-muted-foreground)]">
               Custom
             </div>
             {customModes.map((c) => renderModeButton(c.id, c.label))}

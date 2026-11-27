@@ -21,7 +21,7 @@ function EventRow({ ev }: { ev: CalendarEvent }): JSX.Element {
           {ev.allDay ? 'All day' : fmtTime(ev.start)}
         </div>
         {!ev.allDay && (
-          <div className="whitespace-nowrap text-[10px] tabular-nums text-[color:var(--color-ink-3)]">
+          <div className="whitespace-nowrap text-[11px] tabular-nums text-[color:var(--color-ink-3)]">
             {fmtTime(ev.end)}
           </div>
         )}

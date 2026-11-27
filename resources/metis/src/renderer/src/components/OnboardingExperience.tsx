@@ -377,7 +377,7 @@ export function ActReady({
     <div key="ready" className="scene-enter onboard-ready-screen flex flex-col items-center">
       <OnboardingReadyMark />
       <div className="flex flex-col items-center gap-2">
-        <h2 className="m-0 text-[24px] font-semibold text-[color:var(--color-ink)]">{readinessCopy.title}</h2>
+        <h2 className="m-0 text-[18px] font-semibold text-[color:var(--color-ink)]">{readinessCopy.title}</h2>
         {persona && (
           <p className="fade-up m-0 text-[11px] font-medium uppercase tracking-[0.08em] text-[color:var(--color-accent-2)]">
             {persona.label} mode
@@ -1097,7 +1097,7 @@ export function OnboardingExperience({
                 {PROBLEM_STORY.map((line) => (
                   <p
                     key={line}
-                    className="m-0 text-[22px] font-medium leading-snug text-[color:var(--color-ink)]"
+                    className="m-0 text-[18px] font-medium leading-snug text-[color:var(--color-ink)]"
                     style={{ opacity: 1 }}
                   >
                     {line}
@@ -1121,7 +1121,7 @@ export function OnboardingExperience({
             <Suspense
               fallback={
                 <div className="flex flex-col items-center gap-6">
-                  <p className="m-0 text-[22px] font-semibold text-[color:var(--color-ink)]">See Métis in action</p>
+                  <p className="m-0 text-[18px] font-semibold text-[color:var(--color-ink)]">See Métis in action</p>
                   <button
                     type="button"
                     className="onboard-cta no-drag focus-ring"

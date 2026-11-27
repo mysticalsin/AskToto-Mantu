@@ -106,7 +106,7 @@ export function LicenseGate({
       <MantuLogo size={140} />
 
       <div className="flex flex-col gap-2">
-        <div className="font-ui text-[20px] font-semibold tracking-tight text-[color:var(--color-ink)]">
+        <div className="font-ui text-[18px] font-semibold tracking-tight text-[color:var(--color-ink)]">
           This copy of Métis needs an active license
         </div>
         {reason === 'expired_grace' ? (

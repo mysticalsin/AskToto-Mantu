@@ -138,7 +138,7 @@ export function CallTypeControl({ file, tabIndex }: { file: string; tabIndex?: n
         title={chip.title}
         disabled={working}
         onClick={() => setOpen((v) => !v)}
-        className={`no-drag focus-ring flex max-w-[150px] shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium transition-colors disabled:opacity-60 ${
+        className={`no-drag focus-ring flex max-w-[150px] shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium transition-colors disabled:opacity-60 ${
           error
             ? 'bg-black/25 text-[var(--color-danger)] ring-1 ring-inset ring-[var(--color-danger)]/40'
             : needs
@@ -149,7 +149,7 @@ export function CallTypeControl({ file, tabIndex }: { file: string; tabIndex?: n
         <Tag size={10} className="shrink-0" aria-hidden="true" />
         <span className="truncate">{working ? 'Updating…' : chip.label}</span>
         {!needs && !error && !working && (
-          <span className="hidden shrink-0 text-[9px] opacity-70 min-[420px]:inline">
+          <span className="hidden shrink-0 text-[11px] opacity-70 min-[420px]:inline">
             {CALL_SOURCE_LABEL[item.source]}
           </span>
         )}
@@ -185,7 +185,7 @@ export function CallTypeControl({ file, tabIndex }: { file: string; tabIndex?: n
           >
             {GROUPS.map((g) => (
               <div key={g.group} role="group" aria-label={g.group} className="py-0.5">
-                <div className="px-2 pb-0.5 pt-1 text-[10px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
+                <div className="px-2 pb-0.5 pt-1 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
                   {g.group}
                 </div>
                 {g.choices.map((c) => (

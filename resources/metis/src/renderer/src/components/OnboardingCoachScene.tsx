@@ -56,9 +56,9 @@ export function OnboardingCoachScene({
   return (
     <div key="coach" data-scene="coach" className="scene-enter onboard-coach flex flex-col items-center gap-5">
       <div className="flex flex-col items-center gap-1.5">
-        <h2 className="m-0 text-[22px] font-semibold text-[color:var(--color-ink)]">{COACH_SCENE_TITLE}</h2>
+        <h2 className="m-0 text-[18px] font-semibold text-[color:var(--color-ink)]">{COACH_SCENE_TITLE}</h2>
         {COACH_SCENE_LINES.map((line) => (
-          <p key={line} className="m-0 max-w-[400px] text-[12.5px] leading-snug text-[color:var(--color-ink-2)]">
+          <p key={line} className="m-0 max-w-[400px] text-[13px] leading-snug text-[color:var(--color-ink-2)]">
             {line}
           </p>
         ))}

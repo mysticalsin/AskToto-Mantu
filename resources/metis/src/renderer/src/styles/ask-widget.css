@@ -235,7 +235,7 @@
 }
 .overlay-peek__badge {
   flex: none;
-  font-size: 9px;
+  font-size: 11px;
   line-height: 11px;
   min-width: 11px;
   padding: 0 3px;
@@ -251,7 +251,7 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: 10px;
+  font-size: 11px;
   line-height: 13px;
   color: var(--color-ink-2);
   font-variant-numeric: tabular-nums;

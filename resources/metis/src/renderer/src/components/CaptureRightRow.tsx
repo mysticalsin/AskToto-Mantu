@@ -104,7 +104,7 @@ function CaptureRightHelpLines({ help, variant }: { help: CaptureRightHelp; vari
       {help.appPath && (
         <>
           <span>If it is missing, add it with the + button. Its path:</span>
-          <span className="break-all font-mono text-[10px]">{help.appPath}</span>
+          <span className="break-all font-mono text-[11px]">{help.appPath}</span>
           <button type="button" onClick={copy} className={`${BUTTON[variant]} w-fit`}>
             {copied ? 'Copied' : 'Copy path'}
           </button>

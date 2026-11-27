@@ -51,7 +51,7 @@ const TranscriptRow = memo(function TranscriptRow({
           line.provisional ? 'opacity-40' : ''
         ].join(' ')}
       >
-        <span className="mr-1.5 text-[10px] font-semibold uppercase text-[color:var(--color-ink-3)]">{label}</span>
+        <span className="mr-1.5 text-[11px] font-semibold uppercase text-[color:var(--color-ink-3)]">{label}</span>
         {transcriptDisplayText(line)}
         {translation && (
           <div className="mt-0.5 text-[12px] italic text-[color:var(--color-ink-3)]">

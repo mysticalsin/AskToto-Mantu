@@ -27,13 +27,13 @@
 }
 .overlay-chrome-card__default {
   margin-left: 6px;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 500;
   color: var(--cl-muted-foreground);
 }
 .overlay-chrome-card__desc {
   display: block;
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.35;
   color: var(--cl-muted-foreground);
 }
