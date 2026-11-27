@@ -1,12 +1,13 @@
 /**
  * The Métis Coach lives in its own window on the display's right edge. The overlay window keeps the chat at top
- * center. The coach engine runs where the transcript is (the overlay's renderer) and publishes what the panel shows;
- * the edge window renders it and sends the person's taps back. This module is the contract between the two.
+ * center. While the switch is off, that same window shows one quiet sentence and does not listen. A live view is a
+ * different payload: the coach engine runs where the transcript is (the overlay's renderer) and publishes what the
+ * panel shows; the edge window renders it and sends the person's taps back. This module is the contract between the two.
  */
 import type { BriefResult } from './live-coach/brief'
 import type { IntelBrief } from './live-coach/company-intel'
 import type { CoachState } from './live-coach/engine'
-import { RIGHT_EDGE_CARD_WIDTH, anchorY, cardTop, restRect, type Rect } from './right-edge-geometry'
+import { RIGHT_EDGE_CARD_WIDTH, type Rect } from './right-edge-geometry'
 
 export const COACH_EDGE_IPC = 'coach-edge'
 /** Main to the edge window: the latest published view. */
@@ -36,7 +37,7 @@ export const isCoachEdgeAction = (value: unknown): value is CoachEdgeAction =>
 
 /** Everything the panel needs, as plain data. Nothing here is a function. */
 export interface CoachEdgeView {
-  /** The person's switch and the organisation's switch both allow the coach. False means no window at all. */
+  /** The person's switch and the organisation's switch both allow the coach. A live view is published only when this is true. */
   enabled: boolean
   contentProtection: boolean
   listening: boolean
@@ -58,13 +59,26 @@ export function coachActionNotice(value: unknown): CoachActionNotice {
   return value === 'asking' || value === 'failed' ? value : null
 }
 
-/** The one view that means "show nothing": a coach that is off has no window, no panel and no state. */
+/** Close the edge window. This is not the quiet panel. */
 export const COACH_EDGE_OFF = { enabled: false } as const
-export type CoachEdgePayload = CoachEdgeView | typeof COACH_EDGE_OFF
 
-/** A payload counts as live only with an explicit yes. Anything malformed is off. */
+/**
+ * The right-edge panel while the switch is off. Not a live view: no listening, no model, no taps.
+ * The sentence is the only thing the window draws.
+ */
+export const COACH_EDGE_QUIET = { enabled: false, quiet: true } as const
+export type CoachEdgePayload = CoachEdgeView | typeof COACH_EDGE_OFF | typeof COACH_EDGE_QUIET
+
+/** A payload counts as live only with an explicit yes. Anything malformed, including the quiet panel, is not live. */
 export function isCoachEdgeLive(payload: unknown): payload is CoachEdgeView {
   return typeof payload === 'object' && payload !== null && (payload as { enabled?: unknown }).enabled === true
+}
+
+/** The quiet panel is the off switch plus an explicit quiet flag. A live view is never this. */
+export function isCoachEdgeQuiet(payload: unknown): payload is typeof COACH_EDGE_QUIET {
+  if (typeof payload !== 'object' || payload === null) return false
+  const row = payload as { enabled?: unknown; quiet?: unknown }
+  return row.enabled === false && row.quiet === true
 }
 
 /** Open card width, the same 344 px card the right edge already uses. */
@@ -104,27 +118,18 @@ export function coachEdgeWantsOpen(view: CoachEdgeView | null, hoverOpen: boolea
   return reveal && view.listening && !view.stopping
 }
 
-const finiteHeight = (heightPx: number | undefined): number =>
-  typeof heightPx === 'number' && Number.isFinite(heightPx) ? heightPx : COACH_DEFAULT_OPEN_HEIGHT
-
 /**
- * Shut handle is 24 by 72 and flush with the display edge. Open is a compact card: 12 px in from the right,
- * height ceiled to 8 px and clamped so the window stays inside the work area.
+ * The coach window is its own surface, stuck to the display's right edge for the full work-area height.
+ * It is not a badge beside the top bar. `open` and `heightPx` stay so a cue can ask the window to show;
+ * they do not pull the panel up next to the bar or inset it from the edge.
  */
-export function coachEdgeRect(workArea: Rect, open: boolean, heightPx?: number): Rect {
-  const anchor = anchorY(workArea)
-  if (!open) return restRect('handle', workArea, anchor)
-  const width = Math.max(0, Math.min(COACH_OPEN_WIDTH, Math.max(0, workArea.width - 24)))
-  const limit = Math.max(0, Math.min(COACH_MAX_OPEN_HEIGHT, workArea.height - 24))
-  const ceiled = Math.ceil(finiteHeight(heightPx) / 8) * 8
-  const height = Math.min(Math.max(ceiled, Math.min(COACH_MIN_OPEN_HEIGHT, limit)), limit)
-  let x = workArea.x + workArea.width - 12 - width
+export function coachEdgeRect(workArea: Rect, _open = false, _heightPx?: number): Rect {
+  const width = Math.max(0, Math.min(COACH_OPEN_WIDTH, Math.max(0, workArea.width)))
+  const height = Math.max(0, workArea.height)
+  let x = workArea.x + workArea.width - width
   if (x < workArea.x) x = workArea.x
   const fittedW = Math.min(width, Math.max(0, workArea.x + workArea.width - x))
-  const yRaw = cardTop(workArea, anchor, height)
-  const bottom = workArea.y + workArea.height - height
-  const y = Math.min(Math.max(yRaw, workArea.y), Math.max(workArea.y, bottom))
-  return { x, y, width: fittedW, height }
+  return { x, y: workArea.y, width: fittedW, height }
 }
 
 /** The next open height to send, or null when the raw size is unusable or moved by less than 8 px. */

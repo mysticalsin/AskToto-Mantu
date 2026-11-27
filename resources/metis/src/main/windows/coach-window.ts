@@ -1,6 +1,7 @@
 /**
- * The Métis Coach window. It is the display's right edge, not a second top bar.
- * Transparent, never focused on show, and it follows Hide from screen capture.
+ * The Métis Coach window. Its own surface, stuck to the display's right edge for the full work-area height.
+ * Not a chip on the top bar. Transparent, never focused on show (the caller uses showInactive), and it follows
+ * Hide from screen capture.
  */
 import { BrowserWindow } from 'electron'
 import { windowPolicy } from '@shared/window-layering'

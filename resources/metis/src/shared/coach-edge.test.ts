@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { RIGHT_EDGE_HANDLE, anchorY, cardTop, restRect } from './right-edge-geometry'
 import {
   COACH_EDGE_ACTIONS,
   COACH_EDGE_OFF,
+  COACH_EDGE_QUIET,
   COACH_FIRST_OPEN_MS,
   COACH_HOVER_GRACE_MS,
   coachActionNotice,
@@ -12,6 +12,7 @@ import {
   coachRevealTrigger,
   isCoachEdgeAction,
   isCoachEdgeLive,
+  isCoachEdgeQuiet,
   type CoachEdgeView
 } from './coach-edge'
 import type { CoachCue } from './live-coach/types'
@@ -34,47 +35,25 @@ const view = (over: Partial<CoachEdgeView> = {}): CoachEdgeView => ({
 })
 
 describe('coach display edge', () => {
-  it('places a hoverable handle on the display edge and opens a compact card inside the work area', () => {
+  it('sticks a full-height panel to the right edge, shut or open', () => {
     const shut = coachEdgeRect(WORK, false)
     const open = coachEdgeRect(WORK, true, 180)
-    const anchor = anchorY(WORK)
-    expect(shut).toEqual(restRect('handle', WORK, anchor))
-    expect(shut.width).toBe(RIGHT_EDGE_HANDLE.width)
-    expect(shut.height).toBe(RIGHT_EDGE_HANDLE.height)
-    expect(shut.x + shut.width).toBe(WORK.x + WORK.width)
-    expect(open.width).toBe(344)
-    expect(open.height).toBe(184)
-    expect(WORK.x + WORK.width - (open.x + open.width)).toBe(12)
-    expect(open.y).toBe(cardTop(WORK, anchor, open.height))
-    expect(open.x).toBeGreaterThanOrEqual(WORK.x)
-    expect(open.y).toBeGreaterThanOrEqual(WORK.y)
-    expect(open.x + open.width).toBeLessThanOrEqual(WORK.x + WORK.width)
-    expect(open.y + open.height).toBeLessThanOrEqual(WORK.y + WORK.height)
+    expect(shut).toEqual(open)
+    expect(open).toEqual({ x: WORK.x + WORK.width - 344, y: WORK.y, width: 344, height: WORK.height })
+    expect(open.x + open.width).toBe(WORK.x + WORK.width)
+    expect(coachEdgeRect(WORK, true, 50)).toEqual(open)
+    expect(coachEdgeRect(WORK, true, 900)).toEqual(open)
   })
 
-  it('ceils the open height to 8 px and clamps it, including on a display with a negative origin', () => {
-    expect(coachEdgeRect(WORK, true, 50).height).toBe(136)
-    expect(coachEdgeRect(WORK, true, 900).height).toBe(460)
-    expect(coachEdgeRect(WORK, true, Number.NaN).height).toBe(320)
-    expect(coachEdgeRect(WORK, true, Number.POSITIVE_INFINITY).height).toBe(320)
-    expect(coachEdgeRect(WORK, true).height).toBe(320)
+  it('stays on the right edge of a narrow, short, or negative-origin display', () => {
     const narrow = { x: 10, y: 0, width: 200, height: 800 }
-    const slim = coachEdgeRect(narrow, true, 180)
-    expect(slim.width).toBe(176)
-    expect(slim.x + slim.width).toBeLessThanOrEqual(narrow.x + narrow.width)
+    expect(coachEdgeRect(narrow, true, 180)).toEqual({ x: 10, y: 0, width: 200, height: 800 })
     const top = { x: -70, y: -1055, width: 1920, height: 1055 }
-    const raised = coachEdgeRect(top, true, 180)
-    expect(raised.width).toBe(344)
-    expect(raised.height).toBe(184)
-    expect(top.x + top.width - (raised.x + raised.width)).toBe(12)
-    expect(raised.x).toBeGreaterThanOrEqual(top.x)
-    expect(raised.y).toBeGreaterThanOrEqual(top.y)
-    expect(raised.x + raised.width).toBeLessThanOrEqual(top.x + top.width)
-    expect(raised.y + raised.height).toBeLessThanOrEqual(top.y + top.height)
+    const raised = coachEdgeRect(top, false)
+    expect(raised).toEqual({ x: -70 + 1920 - 344, y: -1055, width: 344, height: 1055 })
+    expect(raised.x + raised.width).toBe(top.x + top.width)
     const short = { x: 0, y: 0, width: 800, height: 100 }
-    const fitted = coachEdgeRect(short, true, 400)
-    expect(fitted.y).toBeGreaterThanOrEqual(short.y)
-    expect(fitted.y + fitted.height).toBeLessThanOrEqual(short.y + short.height)
+    expect(coachEdgeRect(short, true, 400)).toEqual({ x: 800 - 344, y: 0, width: 344, height: 100 })
   })
 
   it('keeps the hover grace and the first open long enough to read', () => {
@@ -102,10 +81,17 @@ describe('coach display edge', () => {
     expect(coachEdgeWantsOpen(null, true)).toBe(true)
   })
 
-  it('only an explicit enabled view is live; off and malformed payloads are not', () => {
+  it('only an explicit enabled view is live; off, quiet, and malformed payloads are not', () => {
     expect(isCoachEdgeLive(view())).toBe(true)
     expect(isCoachEdgeLive(COACH_EDGE_OFF)).toBe(false)
-    for (const bad of [null, undefined, 'yes', 1, {}, { enabled: 'true' }]) expect(isCoachEdgeLive(bad)).toBe(false)
+    expect(isCoachEdgeLive(COACH_EDGE_QUIET)).toBe(false)
+    expect(isCoachEdgeQuiet(COACH_EDGE_QUIET)).toBe(true)
+    expect(isCoachEdgeQuiet(COACH_EDGE_OFF)).toBe(false)
+    expect(isCoachEdgeQuiet(view())).toBe(false)
+    for (const bad of [null, undefined, 'yes', 1, {}, { enabled: 'true' }, { quiet: true }]) {
+      expect(isCoachEdgeLive(bad)).toBe(false)
+      expect(isCoachEdgeQuiet(bad)).toBe(false)
+    }
   })
 
   it('the view is plain data that survives the structured clone between windows', () => {

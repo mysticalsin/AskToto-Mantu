@@ -1,7 +1,9 @@
 /**
- * The Métis Coach edge window. The overlay publishes the coach's view; only a coach that is switched on has a window
- * at all. The edge window may open or shut itself and send back the fixed set of taps, nothing else. Bounds come from
- * the display's right edge, and screen-capture protection follows the same setting as every other window.
+ * The Métis Coach edge window. The overlay publishes the coach's view. A live view is the coach switched on. The
+ * quiet payload is the same window with one sentence, and it does not listen. Anything else closes the window. The
+ * edge window may open or shut itself and send back the fixed set of taps, nothing else. Bounds come from the
+ * display's right edge, and screen-capture protection follows the same setting as every other window. Show is
+ * inactive: the panel never takes focus.
  */
 import { BrowserWindow, screen, type IpcMain, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import { join } from 'node:path'
@@ -13,7 +15,8 @@ import {
   COACH_MIN_OPEN_HEIGHT,
   coachEdgeRect,
   isCoachEdgeAction,
-  isCoachEdgeLive
+  isCoachEdgeLive,
+  isCoachEdgeQuiet
 } from '@shared/coach-edge'
 import { devEnv } from '../dev-env'
 import { getSettings } from '../store'
@@ -68,8 +71,15 @@ export function registerCoachEdgeIpc(deps: {
   let lastHeightPx: number | undefined
   let firstShown = false
   let stopWatchingScreen: (() => void) | null = null
+  let quietEcho: ReturnType<typeof setTimeout>[] = []
+
+  const clearQuietEcho = (): void => {
+    for (const id of quietEcho) clearTimeout(id)
+    quietEcho = []
+  }
 
   const close = (): void => {
+    clearQuietEcho()
     if (coachWin && !coachWin.isDestroyed()) coachWin.destroy()
     coachWin = null
     latest = null
@@ -156,9 +166,31 @@ export function registerCoachEdgeIpc(deps: {
         requireOwner: true,
         allowedFrames: 'main-window-top'
       })
-      // Off, or anything unreadable: no window, no cached state.
+      // Quiet opens the panel. Live opens the coach. Anything else closes the window.
       if (sessionBlocked()) return
-      if (!isCoachEdgeLive(payload) || !getSettings().onboardingDone) return close()
+      if (!getSettings().onboardingDone) return close()
+      // The quiet sentence uses this window. It is not a live coach, so it does not follow the live path below.
+      if (isCoachEdgeQuiet(payload)) {
+        clearQuietEcho()
+        overlay = event.sender
+        latest = payload
+        const win = ensure()
+        if (!win) return
+        win.setContentProtection(coachCpOn())
+        place(true)
+        const echo = (): void => {
+          if (coachWin !== win || win.isDestroyed() || !isCoachEdgeQuiet(latest)) return
+          if (!win.webContents.isLoading()) win.webContents.send(COACH_EDGE_STATE, latest)
+        }
+        echo()
+        // The page subscribes after load. One later send covers that without a second channel.
+        const later = setTimeout(echo, 250)
+        later.unref?.()
+        quietEcho = [later]
+        return
+      }
+      if (!isCoachEdgeLive(payload)) return close()
+      clearQuietEcho()
       overlay = event.sender
       latest = payload
       const win = ensure()

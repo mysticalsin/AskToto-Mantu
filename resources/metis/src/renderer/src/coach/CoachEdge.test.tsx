@@ -6,7 +6,7 @@ import { initialCoachState } from '@shared/live-coach/engine'
 import type { CoachBriefApi } from '../lib/live-coach/use-coach-brief'
 import type { LiveCoachApi } from '../lib/live-coach/use-live-coach'
 import { readModuleSource } from '../../../test-helpers/module-source'
-import { CoachEdgeSurface } from './CoachEdge'
+import { CoachEdgeQuiet, CoachEdgeSurface } from './CoachEdge'
 
 const view = (over: Partial<CoachEdgeView> = {}): CoachEdgeView => ({
   enabled: true,
@@ -47,6 +47,15 @@ const draw = (v: CoachEdgeView, open: boolean): string =>
   )
 
 describe('the right-edge coach window', () => {
+  it('draws one quiet sentence in the tall right-edge panel and does not take focus', () => {
+    const html = renderToStaticMarkup(<CoachEdgeQuiet />)
+    expect(html).toContain('data-coach-edge="right"')
+    expect(html).toContain('data-coach-quiet="true"')
+    expect(html).toContain('coach-edge__panel--opening')
+    expect(html).toContain(LIVE_COACH_COPY.edgeWaiting)
+    expect(html).not.toMatch(/autoFocus|autofocus|<button/i)
+  })
+
   it('is a closed handle until the pointer arrives', () => {
     const html = draw(view(), false)
     expect(html).toContain('data-coach-edge="right"')
@@ -86,7 +95,8 @@ describe('the right-edge coach window', () => {
     const html = draw(view(), true)
     expect(html).toContain('data-coach-open="true"')
     expect(html).toContain('data-live-coach-panel')
-    expect(html).toContain(LIVE_COACH_COPY.idle)
+    expect(html).toContain(LIVE_COACH_COPY.edgeWaiting)
+    expect(html).not.toContain(LIVE_COACH_COPY.idle)
   })
 
   it('before a call it shows the brief button instead of an empty box', () => {
@@ -98,6 +108,10 @@ describe('the right-edge coach window', () => {
     const src = readModuleSource(__dirname, './CoachEdge').text
     expect(src).toContain('actionNotice')
     expect(src).toContain('coachEdgeMachineStep')
+    expect(src).toContain('isCoachEdgeQuiet')
+    expect(src).toContain('CoachEdgeQuiet')
+    expect(src).toContain('quietRef')
+    expect(src).not.toContain('CoachQuietSlide')
     expect(src).not.toContain('placement=')
     expect(src.match(/onMouseEnter/g)).toHaveLength(1)
     expect(src).not.toMatch(/transcript[^\n]{0,80}onMouseEnter/)

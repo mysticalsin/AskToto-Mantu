@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { COACH_EDGE_ACT, COACH_EDGE_IPC, COACH_EDGE_STATE, COACH_EDGE_OFF } from '@shared/coach-edge'
+import { COACH_EDGE_ACT, COACH_EDGE_IPC, COACH_EDGE_STATE, COACH_EDGE_OFF, COACH_EDGE_QUIET } from '@shared/coach-edge'
 import { readModuleSource } from '../../test-helpers/module-source'
 import { placeWindowOn } from '../display-target'
 
@@ -106,6 +106,27 @@ describe('coach edge window in main', () => {
     )
   })
 
+  it('opens the quiet panel on the right without a live coach and without taking focus', () => {
+    handler(overlayEvent, 'state', COACH_EDGE_QUIET)
+    expect(created).toHaveLength(1)
+    const win = created[0]!
+    expect(win.protection).toBe(true)
+    expect(win.visible).toBe(false)
+    const area = BUILT_IN.workArea
+    expect(win.bounds).toEqual(coachEdgeRect(area, true))
+    expect(win.bounds.width).toBe(344)
+    expect(win.bounds.height).toBe(area.height)
+    expect(win.bounds.y).toBe(area.y)
+    expect(win.bounds.x + win.bounds.width).toBe(area.x + area.width)
+    win.readyToShow()
+    expect(win.visible).toBe(true)
+    expect(win.sent).toContainEqual([COACH_EDGE_STATE, COACH_EDGE_QUIET])
+    expect(win.show).not.toHaveBeenCalled()
+    expect(win.focus).not.toHaveBeenCalled()
+    handler(overlayEvent, 'state', COACH_EDGE_OFF)
+    expect(win.destroyed).toBe(true)
+  })
+
   it('creates the window only on a live view, with capture protection following the setting, and feeds it', () => {
     handler(overlayEvent, 'state', live)
     expect(created).toHaveLength(1)
@@ -159,35 +180,33 @@ describe('coach edge window in main', () => {
     expect(overlayEvent.sender.send).not.toHaveBeenCalled()
   })
 
-  it('opens to a compact height, rejects a bad height, and never steals focus', () => {
+  it('stays a full-height panel on the right edge and never steals focus', () => {
     handler(overlayEvent, 'state', live)
     const win = created[0]!
     win.readyToShow()
     const edge = { sender: win.webContents }
     const stranger = { sender: { id: 9 } }
-    handler(stranger, 'open', 220)
-    expect(win.bounds.height).toBe(72)
-    handler(edge, 'open', 220)
-    expect(win.bounds.width).toBe(344)
-    expect(win.bounds.height).toBe(224)
     const area = BUILT_IN.workArea
-    expect(area.x + area.width - (win.bounds.x + win.bounds.width)).toBe(12)
-    expect(win.bounds.x).toBeGreaterThanOrEqual(area.x)
-    expect(win.bounds.y).toBeGreaterThanOrEqual(area.y)
-    expect(win.bounds.y + win.bounds.height).toBeLessThanOrEqual(area.y + area.height)
+    const stuck = coachEdgeRect(area, true)
+    handler(stranger, 'open', 220)
+    expect(win.bounds).toEqual(coachEdgeRect(area, false))
+    handler(edge, 'open', 220)
+    expect(win.bounds).toEqual(stuck)
+    expect(win.bounds.x + win.bounds.width).toBe(area.x + area.width)
+    expect(win.bounds.y).toBe(area.y)
+    expect(win.bounds.height).toBe(area.height)
     handler(edge, 'open', 'bad')
-    expect(win.bounds.height).toBe(320)
+    expect(win.bounds).toEqual(stuck)
     handler(edge, 'open', Number.NaN)
-    expect(win.bounds.height).toBe(320)
+    expect(win.bounds).toEqual(stuck)
     handler(edge, 'open', undefined)
-    expect(win.bounds.height).toBe(320)
+    expect(win.bounds).toEqual(stuck)
     handler(edge, 'shut', undefined)
-    expect(win.bounds.width).toBe(24)
-    expect(win.bounds.height).toBe(72)
+    expect(win.bounds).toEqual(coachEdgeRect(area, false))
     handler(edge, 'open', 220)
     handler(edge, 'shut', undefined)
     handler(edge, 'open', undefined)
-    expect(win.bounds.height).toBe(320)
+    expect(win.bounds).toEqual(stuck)
     expect(win.show).not.toHaveBeenCalled()
     expect(win.focus).not.toHaveBeenCalled()
     const src = readModuleSource(__dirname, './coach-edge-ipc').text

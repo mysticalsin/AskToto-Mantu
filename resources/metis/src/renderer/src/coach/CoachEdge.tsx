@@ -5,6 +5,7 @@ import {
   coachActionNotice,
   coachEdgeContentHeight,
   isCoachEdgeLive,
+  isCoachEdgeQuiet,
   type CoachEdgeAction,
   type CoachEdgeView
 } from '@shared/coach-edge'
@@ -49,6 +50,8 @@ export function CoachEdge(): JSX.Element | null {
   const lastRaw = useRef<number | null>(null)
   const lastSent = useRef<number | null>(null)
   const frame = useRef(0)
+  const quietRef = useRef(false)
+  const [quiet, setQuiet] = useState(false)
 
   const clearTimer = (key: TimerKey): void => {
     const id = timers.current[key]
@@ -68,6 +71,8 @@ export function CoachEdge(): JSX.Element | null {
         void window.toto.coachEdge.open(lastSent.current ?? undefined)
         return
       case 'shut-window':
+        // The quiet sentence keeps this window on the right edge. A live close does not move it beside the bar.
+        if (quietRef.current) return
         lastSent.current = null
         lastRaw.current = null
         void window.toto.coachEdge.shut()
@@ -145,6 +150,16 @@ export function CoachEdge(): JSX.Element | null {
     let live = true
     const stop = window.toto.coachEdge.onView((payload) => {
       if (!live) return
+      if (isCoachEdgeQuiet(payload)) {
+        quietRef.current = true
+        setQuiet(true)
+        if (machineRef.current.view || machineRef.current.phase !== 'shut') {
+          dispatchRef.current({ type: 'view', view: null })
+        }
+        return
+      }
+      quietRef.current = false
+      setQuiet(false)
       dispatchRef.current({ type: 'view', view: isCoachEdgeLive(payload) ? payload : null })
     })
     return () => {
@@ -232,6 +247,7 @@ export function CoachEdge(): JSX.Element | null {
       },
     [view]
   )
+  if (quiet) return <CoachEdgeQuiet />
   if (!view || !coach || !brief) return null
   return (
     <CoachEdgeSurface
@@ -260,7 +276,26 @@ export function CoachEdge(): JSX.Element | null {
   )
 }
 
-/** What the edge window draws: the resting pill while shut, the coach panel while it opens, shows, or closes. */
+/** One sentence, in the tall right-edge panel. No buttons, so it cannot take the keyboard. */
+export function CoachEdgeQuiet(): JSX.Element {
+  return (
+    <div
+      className="coach-edge"
+      data-coach-edge="right"
+      data-coach-quiet="true"
+      data-coach-phase="opening"
+      data-coach-open="true"
+    >
+      <div className="coach-edge__panel coach-edge__panel--opening live-coach-surface">
+        <p data-coach-waiting className="coach-edge__waiting">
+          {LIVE_COACH_COPY.edgeWaiting}
+        </p>
+      </div>
+    </div>
+  )
+}
+
+/** What the edge window draws: the resting rail while shut, the coach panel while it opens, shows, or closes. */
 export function CoachEdgeSurface({
   view,
   coach,
