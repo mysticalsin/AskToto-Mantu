@@ -1,0 +1,308 @@
+import { join, posix } from 'node:path'
+import { hasMeetingFlag } from '../../features/meetings/meeting-document'
+import { FOUNDATION_FOLDERS, FOLDER_TYPE, isLiveStoreFile } from './legacy-map'
+import { rebuildIndexes } from './indexes'
+import {
+  cloudSyncActive,
+  exists,
+  listFiles,
+  losslessText,
+  moveFile,
+  readText,
+  replaceText,
+  writeNewVerified
+} from './io'
+import { DECISION_FILE, MEETING_FILE, SLUG_FILE, slugifyConcept } from './slug'
+import {
+  assignBody,
+  assignFields,
+  frontFields,
+  headingTitle,
+  looksConfidential,
+  markdownTargets,
+  pageBody,
+  parsePage,
+  rewriteMarkdownLinks,
+  setSection,
+  transcriptBody
+} from './text'
+
+export interface HealthItem {
+  rule: string
+  path: string
+}
+
+const KNOWN = new Set(['person', 'organization', 'project', 'decision', 'meeting', 'topic', 'data-source'])
+const BACKLINK = new Set(['person', 'organization', 'project'])
+const TRANSCRIPT_LIMIT = 600
+const MARK = '## Transcript'
+
+interface Page {
+  rel: string
+  folder: string
+  stem: string
+  text: string
+  rawType: string
+  inferred: string
+  title: string
+  aliases: string[]
+  body: string
+}
+
+async function loadPages(root: string): Promise<{ pages: Page[]; items: HealthItem[] }> {
+  const items: HealthItem[] = []
+  const pages: Page[] = []
+  for (const file of await listFiles(root)) {
+    const rel = file.rel
+    if (rel.startsWith('.metis/')) continue
+    const base = rel.split('/').pop() ?? rel
+    if (base === 'index.md' || base === 'transcript.md' || rel === 'log.md') continue
+    if (rel.startsWith('meetings/') && /^transcript-\d+\.md$/.test(base)) continue
+    if (isLiveStoreFile(rel)) continue
+    const folder = rel.includes('/') ? (rel.split('/')[0] ?? '') : ''
+    const knownFolder = (FOUNDATION_FOLDERS as readonly string[]).includes(folder)
+    if (!knownFolder) {
+      items.push({ rule: 'outside', path: rel })
+      continue
+    }
+    if (!rel.endsWith('.md') || rel.split('/').length !== 2) {
+      items.push({ rule: 'folder', path: rel })
+      continue
+    }
+    const text = (await readText(join(root, rel))) ?? ''
+    const fields = parsePage(text)?.fields ?? {}
+    const body = parsePage(text)?.body ?? text
+    const rawType = fields.type ?? ''
+    const inferred = rawType || FOLDER_TYPE[folder] || ''
+    const title = fields.title || headingTitle(body) || base.replace(/\.md$/, '')
+    const aliases = (fields.aliases ?? '')
+      .split(',')
+      .map((alias) => alias.trim())
+      .filter((alias) => alias.length > 0)
+    pages.push({ rel, folder, stem: base.replace(/\.md$/, ''), text, rawType, inferred, title, aliases, body })
+  }
+  return { pages, items }
+}
+
+function slugBad(page: Page): boolean {
+  const name = `${page.stem}.md`
+  if (page.folder === 'meetings') return !MEETING_FILE.test(name)
+  if (page.folder === 'decisions') return !DECISION_FILE.test(name)
+  return !SLUG_FILE.test(name)
+}
+
+function transcriptChunk(text: string): string {
+  return transcriptBody(text)
+}
+
+async function linkBroken(root: string, rel: string, text: string): Promise<boolean> {
+  for (const target of markdownTargets(text)) {
+    if (target.includes('://') || target.startsWith('mailto:')) continue
+    const cleaned = target.split('#')[0]?.split('?')[0] ?? ''
+    if (!cleaned) continue
+    const abs = posix.normalize(posix.join(posix.dirname(rel), cleaned))
+    if (abs.startsWith('..') || !(await exists(join(root, abs)))) return true
+  }
+  return false
+}
+
+function pickKeeper(pages: Page[]): Page {
+  const canonical = slugifyConcept(pages[0]?.title ?? '')
+  return pages.find((page) => page.stem === canonical) ?? [...pages].sort((a, b) => a.stem.localeCompare(b.stem))[0]
+}
+
+async function collectIssues(root: string): Promise<HealthItem[]> {
+  const { pages, items } = await loadPages(root)
+  for (const page of pages) {
+    if (!KNOWN.has(page.rawType)) items.push({ rule: 'front-matter', path: page.rel })
+    const expected = page.rawType ? Object.entries(FOLDER_TYPE).find(([, type]) => type === page.rawType)?.[0] : ''
+    if (expected && expected !== page.folder) items.push({ rule: 'folder', path: page.rel })
+    if (slugBad(page)) items.push({ rule: 'slug', path: page.rel })
+    if ((page.rawType === 'meeting' || page.folder === 'meetings') && !page.text.includes('people/')) {
+      items.push({ rule: 'orphan', path: page.rel })
+    }
+    if (BACKLINK.has(page.inferred) && (!page.text.includes('## Meetings') || !page.text.includes('## Decisions'))) {
+      items.push({ rule: 'backlink', path: page.rel })
+    }
+    if (await linkBroken(root, page.rel, page.text)) items.push({ rule: 'link', path: page.rel })
+    if (transcriptChunk(page.text).length > TRANSCRIPT_LIMIT) items.push({ rule: 'transcript', path: page.rel })
+  }
+  const groups = new Map<string, Page[]>()
+  for (const page of pages) {
+    if (!BACKLINK.has(page.inferred) || !page.title) continue
+    const key = `${page.inferred}:${slugifyConcept(page.title)}`
+    groups.set(key, [...(groups.get(key) ?? []), page])
+  }
+  for (const group of groups.values()) {
+    if (group.length < 2) continue
+    const keeper = pickKeeper(group)
+    for (const page of group) {
+      if (page !== keeper) items.push({ rule: 'duplicate', path: page.rel })
+    }
+  }
+  for (const page of pages) {
+    for (const alias of page.aliases) {
+      if (slugifyConcept(alias) === slugifyConcept(page.title)) continue
+      const key = `${page.inferred}:${slugifyConcept(alias)}`
+      if ((groups.get(key) ?? []).some((other) => other.rel !== page.rel)) {
+        items.push({ rule: 'duplicate', path: page.rel })
+      }
+    }
+  }
+  if (pages.length > 0 && !(await exists(join(root, 'index.md')))) items.push({ rule: 'index', path: 'index.md' })
+  for (const folder of FOUNDATION_FOLDERS) {
+    const inFolder = pages.filter((page) => page.folder === folder)
+    if (inFolder.length === 0) continue
+    const index = await readText(join(root, folder, 'index.md'))
+    if (!index) {
+      items.push({ rule: 'index', path: `${folder}/index.md` })
+      continue
+    }
+    for (const page of inFolder) {
+      const name = page.rel.split('/').pop() ?? page.rel
+      if (!index.includes(name) && !index.includes(page.title)) {
+        items.push({ rule: 'index', path: `${folder}/index.md` })
+      }
+    }
+  }
+  return items
+}
+
+async function addMissingFrontMatter(root: string): Promise<void> {
+  const { pages } = await loadPages(root)
+  for (const page of pages) {
+    if (page.rawType) continue
+    const type = FOLDER_TYPE[page.folder]
+    if (!type) continue
+    if ((await losslessText(join(root, page.rel))) == null) continue
+    const existing = frontFields(page.text)
+    const patch: Record<string, string> = { type }
+    if (!existing.title && page.title) patch.title = page.title
+    await replaceText(join(root, page.rel), assignFields(page.text, patch))
+  }
+}
+
+async function parkMerged(root: string, rel: string): Promise<void> {
+  const slash = rel.lastIndexOf('/')
+  const folder = slash >= 0 ? rel.slice(0, slash) : ''
+  const name = slash >= 0 ? rel.slice(slash + 1) : rel
+  const stem = name.replace(/\.md$/i, '')
+  const ext = name.slice(stem.length)
+  let destRel = folder ? `${folder}/${name}` : name
+  let n = 1
+  while (await exists(join(root, '.metis/merged', destRel))) {
+    n += 1
+    const next = `${stem}-${n}${ext}`
+    destRel = folder ? `${folder}/${next}` : next
+  }
+  await moveFile(join(root, rel), join(root, '.metis/merged', destRel))
+}
+
+async function mergeExactDuplicates(root: string): Promise<void> {
+  const { pages } = await loadPages(root)
+  const groups = new Map<string, Page[]>()
+  for (const page of pages) {
+    if (!BACKLINK.has(page.inferred) || !page.title) continue
+    const key = `${page.inferred}:${slugifyConcept(page.title)}`
+    groups.set(key, [...(groups.get(key) ?? []), page])
+  }
+  const moves = new Map<string, string>()
+  for (const group of groups.values()) {
+    if (group.length < 2) continue
+    const keeper = pickKeeper(group)
+    if ((await losslessText(join(root, keeper.rel))) == null) continue
+    let body = pageBody(keeper.text)
+    let secret = hasMeetingFlag(keeper.text, 'confidential')
+    for (const loser of group) {
+      if (loser === keeper) continue
+      if ((await losslessText(join(root, loser.rel))) == null) continue
+      if (hasMeetingFlag(loser.text, 'confidential') || looksConfidential(loser.text)) secret = true
+      const extra = pageBody(loser.text).trim()
+      if (extra && !body.includes(extra)) body = `${body.trimEnd()}\n\n${extra}\n`
+      moves.set(loser.rel, keeper.rel)
+      await parkMerged(root, loser.rel)
+    }
+    const fields = frontFields(keeper.text)
+    const patch: Record<string, string> = {}
+    if (!fields.type && keeper.inferred) patch.type = keeper.inferred
+    if (!fields.title && keeper.title) patch.title = keeper.title
+    if (secret && !hasMeetingFlag(keeper.text, 'confidential')) patch.confidential = 'true'
+    await replaceText(join(root, keeper.rel), assignBody(keeper.text, body, patch))
+  }
+  if (moves.size === 0) return
+  for (const file of await listFiles(root)) {
+    if (!file.rel.endsWith('.md') || file.rel.startsWith('.metis/')) continue
+    const abs = join(root, file.rel)
+    const text = await losslessText(abs)
+    if (text == null) continue
+    const next = rewriteMarkdownLinks(text, file.rel, moves, file.rel)
+    if (next !== text) await replaceText(abs, next)
+  }
+}
+
+async function addBacklinkHeadings(root: string): Promise<void> {
+  const { pages } = await loadPages(root)
+  for (const page of pages) {
+    if (!BACKLINK.has(page.inferred)) continue
+    if (page.text.includes('## Meetings') && page.text.includes('## Decisions')) continue
+    if ((await losslessText(join(root, page.rel))) == null) continue
+    let body = pageBody(page.text)
+    if (!page.text.includes('## Meetings')) body = setSection(body, 'Meetings', [])
+    if (!body.includes('## Decisions')) body = setSection(body, 'Decisions', [])
+    const fields = frontFields(page.text)
+    const patch: Record<string, string> = {}
+    if (!fields.type && page.inferred) patch.type = page.inferred
+    if (!fields.title && page.title) patch.title = page.title
+    await replaceText(join(root, page.rel), assignBody(page.text, body, patch))
+  }
+}
+
+async function freshTranscript(root: string, folder: string, stem: string, text: string): Promise<string> {
+  const dir = join(root, folder, stem)
+  for (let n = 1; n < 100; n++) {
+    const name = n === 1 ? 'transcript.md' : `transcript-${n}.md`
+    try {
+      await writeNewVerified(join(dir, name), text)
+      return `${stem}/${name}`
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code
+      if (code !== 'EEXIST') throw err
+    }
+  }
+  throw new Error('transcript')
+}
+
+async function splitTranscripts(root: string, afterStep?: (step: string) => void): Promise<void> {
+  const { pages } = await loadPages(root)
+  for (const page of pages) {
+    const chunk = transcriptChunk(page.text)
+    if (chunk.length <= TRANSCRIPT_LIMIT) continue
+    if ((await losslessText(join(root, page.rel))) == null) continue
+    afterStep?.('split-start')
+    const link = await freshTranscript(root, page.folder, page.stem, `${chunk}\n`)
+    afterStep?.('transcript-written')
+    const at = page.text.indexOf(MARK)
+    const after = page.text.slice(at + MARK.length).replace(/^\r?\n/, '')
+    const next = after.indexOf('\n## ')
+    const rest = next < 0 ? '' : after.slice(next)
+    const pageText = `${page.text.slice(0, at)}${MARK}\n\n[Transcript](${link})\n${rest}`
+    const nextPage = pageText.endsWith('\n') ? pageText : `${pageText}\n`
+    await replaceText(join(root, page.rel), nextPage)
+    afterStep?.('page-rewritten')
+  }
+}
+
+export async function checkBrainHealth(
+  root: string,
+  opts: { fix: boolean; afterStep?: (step: string) => void }
+): Promise<{ items: HealthItem[] }> {
+  if (opts.fix && (await cloudSyncActive(root))) return { items: await collectIssues(root) }
+  if (opts.fix) {
+    await addMissingFrontMatter(root)
+    await mergeExactDuplicates(root)
+    await addBacklinkHeadings(root)
+    await splitTranscripts(root, opts.afterStep)
+    await rebuildIndexes(root)
+  }
+  return { items: await collectIssues(root) }
+}
