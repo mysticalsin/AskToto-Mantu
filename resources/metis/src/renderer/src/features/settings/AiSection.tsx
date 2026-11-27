@@ -399,7 +399,11 @@ export function AiSection({
     !CLI_PROVIDERS.has(provider) && provider !== 'cloudflare' && PROVIDERS[provider].kind !== 'local' ? (
       <Section
         title={`${def.label} key`}
-        desc="Stored encrypted on this device. Sent only to the provider."
+        desc={
+          envKeyActive || settings.hasKeys[provider]
+            ? 'Stored encrypted on this device. Sent only to the provider.'
+            : 'Nothing is saved yet. A saved key stays encrypted on this device and is sent only to the provider.'
+        }
         notice="privacy"
         icon={Lock}
       >
@@ -544,7 +548,9 @@ export function AiSection({
 
         <div className="mt-2 flex items-center justify-between text-[12px]">
           <span className="text-[color:var(--cl-muted-foreground)]">
-            {apiKeyStorageNote(settings.hasEncryption, settings.masterKeyInKeychain)}
+            {envKeyActive || settings.hasKeys[provider]
+              ? apiKeyStorageNote(settings.hasEncryption, settings.masterKeyInKeychain)
+              : ''}
           </span>
           {def.keyUrl && (
             <a
