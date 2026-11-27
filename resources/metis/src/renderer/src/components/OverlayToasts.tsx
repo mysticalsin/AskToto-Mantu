@@ -11,6 +11,7 @@ import { VisibilityToast, type VisibilityToastState } from './VisibilityToast'
 import type { UpdateReadyState } from '../lib/update-ready'
 import { updateInstallOutcomeMessage } from '../lib/update-install-outcome'
 import type { QuietDeferredBatch, QuietPolicy } from '@shared/quiet-mode-settings'
+import { startQuietPolicyPoll } from '../lib/quiet-policy-poll'
 
 /** Contract-tested inventory of the overlay toasts that can arrive without a current owner request. */
 export const QUIET_TOAST_COMPONENTS = [
@@ -124,9 +125,18 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
         .then((policy) => live && setQuietPolicy(policy))
         .catch(() => {})
     }
-    refresh()
-    const timer = setInterval(refresh, 1000)
-    const offSettings = window.toto.onSettingsChanged(refresh)
+    const stopPoll = startQuietPolicyPoll(refresh, {
+      window,
+      document: typeof document === 'undefined' ? undefined : document,
+      subscribeSettings: (cb) => window.toto.onSettingsChanged(cb),
+      subscribeMeeting: (cb) => {
+        const listen = window.toto.onMeetingPhaseChanged
+        if (typeof listen !== 'function') return () => {}
+        return listen(() => {
+          cb()
+        })
+      }
+    })
     const offReleased = window.toto.onQuietOutputReleased((batch) => {
       if (
         live &&
@@ -138,8 +148,7 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
     return () => {
       alive.current = false
       live = false
-      clearInterval(timer)
-      offSettings()
+      stopPoll()
       offReleased()
     }
   }, [])
