@@ -297,6 +297,13 @@ export function VoiceActionsSection({
           defaultTokens={DEFAULT_VOICE_ACTIONS_SETTINGS.holdChord[chordKey]}
           platform={platform}
           disabled={subDisabled}
+          idleHint={
+            noMic
+              ? 'No microphone was found.'
+              : shortcutUnavailable
+                ? VOICE_ACTIONS_COPY.unavailable
+                : undefined
+          }
           onCommit={(tokens) =>
             void patch({ voiceActions: { ...voice, holdChord: { ...voice.holdChord, [chordKey]: tokens } } })
           }

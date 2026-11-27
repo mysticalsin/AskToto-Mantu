@@ -107,13 +107,17 @@ export function DictationSection({
   }, [testing])
 
   return (
-    <Section title={DICTATION_COPY.title} desc={DICTATION_COPY.desc} icon={Keyboard}>
+    <Section
+      title={DICTATION_COPY.title}
+      desc={noMic ? 'No microphone was found, so dictation cannot hear you.' : DICTATION_COPY.desc}
+      icon={Keyboard}
+    >
       <ToggleRow
         label={DICTATION_COPY.toggleLabel}
-        desc={DICTATION_COPY.toggleDesc}
-        on={on}
+        desc={noMic ? undefined : DICTATION_COPY.toggleDesc}
+        on={noMic ? false : on}
         onChange={(v) => void patch({ voiceActions: { ...voice, dictation: { ...dictation, enabled: v } } })}
-        disabled={settings.managedKeys.includes('voiceActions') || cloudOnly}
+        disabled={settings.managedKeys.includes('voiceActions') || cloudOnly || noMic}
         managedChip={managed}
       >
         {preview && (
@@ -141,7 +145,7 @@ export function DictationSection({
       >
         {dictationOff ? (
           <p id="dictation-off-reason" className={HINT}>
-            {DICTATION_OFF_REASON}
+            {noMic ? 'No microphone was found, so these stay off.' : DICTATION_OFF_REASON}
           </p>
         ) : null}
         <HoldChordRecorder
@@ -150,7 +154,7 @@ export function DictationSection({
           platform={platform}
           disabled={subDisabled}
           label={DICTATION_COPY.chordLabel}
-          idleHint={DICTATION_COPY.chordHint}
+          idleHint={noMic ? 'No microphone was found.' : DICTATION_COPY.chordHint}
           onCommit={(tokens) => change({ chord: { ...dictation.chord, [chordKey]: tokens } })}
           onRecordingChange={notifyRecorder}
         />
