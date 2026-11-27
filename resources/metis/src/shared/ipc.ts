@@ -1123,11 +1123,11 @@ export const BaseSettingsSchema = z.object({
   overlayRightEdgeAnchorByDisplay: z.record(z.string(), z.number().finite().min(0).max(1)).default({}), // handle centre (default 0.15); a lock on either key locks it
   showFullTranscriptInReview: z.boolean().default(false), // review = summary-first; transcript opt-in
   asrQuality: z.enum(['best', 'fast']).default('best'), // Best is default; Fast is a Settings power option (docs/asr/QUALITY.md)
-  // parakeet = conservative schema/legacy fallback. Fresh incomplete profiles with >8 GiB physical RAM
-  // prefer Whisper in main/store.ts; <=8 GiB or unknown RAM stays Parakeet. This is only a preference,
-  // not a runtime/language availability guarantee. apple = on-device Apple Speech
+  // Fresh installs start on Parakeet (preferredFreshAsrEngine). Whisper is a user choice, a language
+  // Parakeet does not cover, or the measured fit check. apple = on-device Apple Speech
   // (SFSpeechRecognizer via the mac-helper sidecar), macOS 13+ only — see main/apple-speech.ts.
-  // Completed sparse legacy profiles keep Parakeet; every explicit or managed engine remains authoritative.
+  // Deepgram is not an asrEngine value. It stays the broker slot and is named only when on-device
+  // decode falls behind. Every explicit or managed engine remains authoritative.
   // NOTE: this zod default is effectively dead (store.ts layers DEFAULT_SETTINGS first); keep both declarations identical.
   asrEngine: z.enum(['whisper', 'parakeet', 'apple']).default('parakeet'),
   ...CloudSpeechSettingsSchema.shape,
