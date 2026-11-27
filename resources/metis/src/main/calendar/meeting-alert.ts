@@ -32,7 +32,9 @@ export interface MeetingAlertDeps {
  * One tick of the meeting notifier, run on main's 30 s interval (the timer stays in index.ts). Owns the
  * agenda cache, the previous-poll edge trigger and the dedupe set, all bound to the auth generation. A consent
  * failure, an error or a thrown fetch is remembered for five minutes, so an unavailable calendar is not
- * re-requested every tick (D9-6).
+ * re-requested every tick (D9-6). A same-owner tick that starts during the fetch returns without a second
+ * request. Its poll time is applied only if that owner still holds the result, and the poll clock only
+ * moves forward.
  */
 export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> {
   let cache: { events: CalendarEvent[]; ts: number } | null = null
@@ -41,6 +43,11 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
   let ownerGen: number | null = null
   // Bounded: the notifier polls for the life of the process.
   const notifiedKeys = new BoundedSet<string>(1_000)
+  // One fetch at a time per owner. 0 means idle. A newer owner may run beside an older fetch.
+  let activeFlight = 0
+  let nextFlight = 0
+  let queuedFlight = 0
+  let queuedNows: number[] = []
 
   /** Everything remembered here belongs to one owner: a new generation (sign-out, sign-in) starts over. */
   function bindOwner(gen: number): void {
@@ -73,14 +80,22 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
     return []
   }
 
-  return async () => {
-    if (!deps.enabled()) return
-    const now = deps.now()
-    const gen = deps.authGeneration()
-    bindOwner(gen)
-    const events = await todaysEvents(now, gen)
-    const prev = prevPollMs
-    prevPollMs = now
+  function rememberPoll(flight: number, at: number): void {
+    if (queuedFlight !== flight) {
+      queuedFlight = flight
+      queuedNows = []
+    }
+    queuedNows.push(at)
+  }
+
+  function takeQueued(flight: number): number[] {
+    if (queuedFlight !== flight || queuedNows.length === 0) return []
+    const taken = queuedNows
+    queuedNows = []
+    return taken
+  }
+
+  function announce(events: CalendarEvent[], now: number, prev: number): void {
     for (const ev of events) {
       if (!ev.start) continue
       const startMs = Date.parse(ev.start)
@@ -94,6 +109,52 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
       if (notifiedKeys.has(key)) continue
       notifiedKeys.add(key)
       deps.notify('Meeting starting soon', meetingAlertBody(ev.subject, msUntil))
+    }
+  }
+
+  return async () => {
+    if (!deps.enabled()) return
+    const now = deps.now()
+    const gen = deps.authGeneration()
+    // Same owner, fetch already out: keep this poll time and do not hit Graph again.
+    if (activeFlight !== 0 && ownerGen !== null && gen === ownerGen) {
+      rememberPoll(activeFlight, now)
+      return
+    }
+
+    const flight = ++nextFlight
+    try {
+      bindOwner(gen)
+      // Captured before the await so a later poll cannot classify this crossing as already seen.
+      const prevAtStart = prevPollMs
+      activeFlight = flight
+      queuedFlight = flight
+      queuedNows = []
+      const events = await todaysEvents(now, gen)
+      const sameOwner = (): boolean => activeFlight === flight && deps.authGeneration() === gen
+      if (!sameOwner()) return
+      const times = [now, ...takeQueued(flight)]
+      times.sort((a, b) => a - b)
+      const seen = new Set<number>()
+      let prev = prevAtStart
+      for (const pollNow of times) {
+        if (seen.has(pollNow)) continue
+        seen.add(pollNow)
+        if (!sameOwner()) return
+        const edgePrev = prev
+        prev = Math.max(prev, pollNow)
+        prevPollMs = Math.max(prevPollMs, pollNow)
+        announce(events, pollNow, edgePrev)
+        if (!sameOwner()) return
+      }
+    } finally {
+      if (activeFlight === flight) {
+        activeFlight = 0
+        if (queuedFlight === flight) {
+          queuedFlight = 0
+          queuedNows = []
+        }
+      }
     }
   }
 }
