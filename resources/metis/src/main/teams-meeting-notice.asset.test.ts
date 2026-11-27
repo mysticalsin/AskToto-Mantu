@@ -212,6 +212,18 @@ describe('Teams notice card and plain-text fallback', () => {
     expect(readFileSync(join(toldDir, TOLD_FILE), 'utf8')).not.toContain(THREAD)
   })
 
+  it('a text fallback still tells the person the recording sentence that was posted', async () => {
+    const { d, calls } = scripted([NOW_EVENT], [400, 200])
+    const lines: string[] = []
+    d.notify = (line) => lines.push(line)
+    expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
+    expect(bodyOf(postsOf(calls)[1]).body.content).toBe(NOTICE)
+    expect(lines).toEqual([expect.stringContaining(NOTICE)])
+    expect(lines[0]).not.toContain('taking notes')
+    const logged = JSON.stringify((d.log as ReturnType<typeof vi.fn>).mock.calls)
+    expect(logged).not.toContain(NOTICE)
+  })
+
   it('a rejected text fallback does not count as told', async () => {
     const { d, calls, toldDir } = scripted([NOW_EVENT], [400, 403])
     expect(await tellTeamsMeetingChat(true, d)).toBe('failed')
