@@ -40,7 +40,8 @@ export function MeetingAudioSection({
         label={MEETING_AUDIO_COPY.toggle}
         on={settings.keepMeetingAudioForCarefulPass}
         onChange={(on) => patch({ keepMeetingAudioForCarefulPass: on })}
-        disabled={settings.managedKeys.includes('keepMeetingAudioForCarefulPass')}
+        disabled={settings.managedKeys.includes('keepMeetingAudioForCarefulPass') || noAudio}
+        managedChip={settings.managedKeys.includes('keepMeetingAudioForCarefulPass')}
       >
         {noAudio ? null : (
           <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
