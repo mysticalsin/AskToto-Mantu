@@ -48,7 +48,7 @@ export const VOICE_ACTIONS_COPY = {
   conversationStart: 'Start conversation',
   startFailed: 'Could not start the conversation. Try again.',
   conversationNeedsVoice: 'Turn on Voice actions above to use spoken conversations.',
-  conversationNeedsToggle: 'Turn on continuous conversation above to start a spoken conversation.'
+  conversationNeedsToggle: 'Turn on continuous conversation below to start a spoken conversation.'
 } as const
 
 /** Voice actions state from main: the effective on/off (build default, QA, policy) and whether the shortcut runs. */
