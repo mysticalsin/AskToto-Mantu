@@ -237,6 +237,19 @@ describe('the person is told what happened, in one line', () => {
     expect(await lineFor([NOW_EVENT], { post: fail() })).toEqual([TEAMS_NOTICE_LINES.failed])
   })
 
+  it('a successful post tells the person the same recording sentence the chat received', async () => {
+    const { d, calls } = deps([NOW_EVENT])
+    const lines: string[] = []
+    d.notify = (line) => lines.push(line)
+    expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
+    expect(bodyOf(messageCalls(calls)[0]).body.content).toContain(TEAMS_NOTICE_TEXT)
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain(TEAMS_NOTICE_TEXT)
+    expect(lines[0]).not.toContain('taking notes')
+    const logged = JSON.stringify((d.log as ReturnType<typeof vi.fn>).mock.calls)
+    expect(logged).not.toContain(TEAMS_NOTICE_TEXT)
+  })
+
   it('says nothing while the setting is off, and a failing display never changes the outcome', async () => {
     expect(await lineFor([NOW_EVENT], {}, false)).toEqual([])
     const { d } = deps([NOW_EVENT])
