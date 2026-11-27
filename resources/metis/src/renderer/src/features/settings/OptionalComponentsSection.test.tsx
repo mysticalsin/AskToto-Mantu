@@ -123,7 +123,7 @@ describe('OptionalComponentsSection (G87)', () => {
     if (platform.includes('linux') || platform.includes('win')) expect(text).not.toContain('macOS helper')
     else expect(text).toContain('macOS helper')
     expect(text).toContain('System voices')
-    expect(text).toContain('MCP servers')
+    expect(text).toContain('Servers you add')
     expect(text).toContain('Not removable.')
   })
 

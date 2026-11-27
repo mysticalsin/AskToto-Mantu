@@ -75,7 +75,7 @@ export function CustomMcpSection(): JSX.Element {
 
   return (
     <Section
-      title="Custom MCP servers"
+      title="Servers you add"
       desc="Read-only research sources you add yourself. Nothing is used until you review its tools and turn it on, and your organisation can block any server. A tool you tick for Ask receives the question you type; it is the only thing sent."
       notice="privacy"
       icon={Plug}

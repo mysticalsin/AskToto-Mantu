@@ -227,9 +227,9 @@ export const NON_REMOVABLE_COMPONENTS: readonly NonRemovableComponent[] = [
   },
   {
     id: 'mcp-servers',
-    label: 'MCP servers',
+    label: 'Servers you add',
     provider: 'Servers you add yourself',
-    privacyNote: 'Each server decides what it receives. Métis sends a server only what a tool call needs.',
+    privacyNote: 'Each server decides what it receives. Métis sends a server only what you asked it to do.',
     removable: false,
     failures: []
   }
