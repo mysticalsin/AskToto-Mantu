@@ -14,7 +14,6 @@ import {
   Lock,
   Network,
   RotateCcw,
-  Search,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -50,7 +49,7 @@ import { AskSourceNote } from './AskSourceNote'
 
 // Providers excluded from generic provider tiles because they have dedicated setup cards.
 // The retired on-device provider is also excluded wherever `selectable`/`keyEntrySection` is computed.
-const CLI_PROVIDERS = new Set<ProviderId>(['dust', 'claude-cli', 'codex-cli'])
+const CLI_PROVIDERS = new Set<ProviderId>(['dust', 'claude-cli', 'codex-cli', 'gemini-cli'])
 /** These nine are not a menu. A pasted key selects one of them. */
 const AUTO_DETECTED_PROVIDERS = new Set<ProviderId>([
   'nvidia',
@@ -153,7 +152,7 @@ export function detectHint(
   if (/^sk-/.test(v)) {
     return {
       kind: 'tip',
-      text: 'This key shape is shared by several providers. Pick the right one in "Experience: more models".'
+      text: 'This key shape is shared by several providers, so it was not selected automatically.'
     }
   }
   return null
@@ -191,7 +190,6 @@ export function AiSection({
   useEffect(() => {
     if (requiresUserBaseUrl(provider)) setAdv(true)
   }, [provider])
-  const [filter, setFilter] = useState('')
   // Reset on provider changes so a confirm armed on one tile cannot affect another.
   const [confirmRemove, setConfirmRemove] = useState(false)
   const [restoreMsg, setRestoreMsg] = useState<string | null>(null)
@@ -241,7 +239,8 @@ export function AiSection({
       )
       return
     }
-    if (orgAllowed && !orgAllowed.includes(id)) {
+    const allowed = settings.allowedProviders
+    if (allowed && !allowed.includes(id)) {
       setDetectNote('Your organization does not allow that provider.')
       return
     }
@@ -400,16 +399,9 @@ export function AiSection({
   }
 
   const hint = detectHint(key, provider, settings.allowedProviders)
-  const q = filter.trim().toLowerCase()
-  // Dust + CLI providers have dedicated UI sections; Anthropic has its own always-visible card below;
-  // The retired on-device provider (kind === 'local') is never offered either —
-  // exclude all three from the generic tiles grid. The remainder splits by `tier`: 'featured' (GPT, Grok,
-  // Kimi, Gemini) gets its own always-visible grid right under Anthropic's card, matching the CLI
-  // cards' prominence; 'more' (Qwen, OpenRouter, Groq, Mistral, Grok, Gemini, Dust, custom) stays tucked
-  // in the collapsed "Experience: more models" section. Cloudflare is 'featured'. Happy path is
-  // Operator OAuth (tile click → default browser `/cloudflare/connect`), not Worker URL + METIS_PROXY_KEY paste.
-  // When the org sets a data-residency allowlist, only approved providers are offered — mirroring what
-  // the main process enforces at request time, so the UI can't offer a provider every ask would reject.
+  // Dust and the installed CLIs have their own cards. Anthropic has its own card. The nine pasted-key
+  // providers stay off this grid and are selected by the API key field. Gemini stays visible with the
+  // other named providers. The retired on-device provider is never offered.
   const orgAllowed = settings.allowedProviders
   const selectable = PROVIDER_IDS.filter(
     (id) =>
@@ -418,21 +410,9 @@ export function AiSection({
       PROVIDERS[id].kind !== 'local' &&
       (!orgAllowed || orgAllowed.includes(id))
   )
-  const featured = selectable.filter(
-    (id) => PROVIDERS[id].tier === 'featured' && !AUTO_DETECTED_PROVIDERS.has(id)
-  )
-  const shown = selectable.filter(
-    (id) =>
-      PROVIDERS[id].tier === 'more' &&
-      !AUTO_DETECTED_PROVIDERS.has(id) &&
-      (!q || PROVIDERS[id].label.toLowerCase().includes(q))
-  )
-  // The always-visible Anthropic quick-select card below isn't covered by the `shown` filter above (it's
-  // excluded from the grid on purpose) — gate it here too so an org allowlist that omits 'anthropic' can't
-  // be bypassed via this separate control. Independent from `locked` (managedKeys.includes('provider')).
+  const tileProviders = selectable.filter((id) => !AUTO_DETECTED_PROVIDERS.has(id))
   const anthropicAllowed = !orgAllowed || orgAllowed.includes('anthropic')
   const recommended = recommendedProvider(settings)
-  const isFeatured = featured.includes(provider)
 
   // The "{provider} key" card — shown for whichever raw provider is currently active. Rendered at the
   // top level when that's Anthropic or a featured provider (the primary flows), or inside "Experience:
@@ -858,7 +838,7 @@ export function AiSection({
       {/* Featured API providers that are not detected from a pasted key. */}
       <Section title="Other providers" icon={Network}>
         <div className="grid min-w-0 grid-cols-2 gap-2">
-          {featured.map((id) => (
+          {tileProviders.map((id) => (
             <ProviderTile
               key={id}
               id={id}
@@ -961,64 +941,11 @@ export function AiSection({
         </Section>
       )}
 
-      {isFeatured && keyEntrySection}
+      {tileProviders.includes(provider) && keyEntrySection}
 
-      <ExpandableSection title="Experience: more models">
-        <Section title="Model provider" icon={Cpu}>
-          {orgAllowed && (
-            <div className="mb-2 flex items-center gap-1.5 rounded-lg bg-[var(--cl-primary-soft)] px-2.5 py-1.5 text-[11px] text-[color:var(--cl-muted-foreground)]">
-              <ShieldCheck size={12} className="shrink-0 text-[color:var(--cl-primary)]" />
-              Your organization restricts Métis to approved providers.
-            </div>
-          )}
-          {shown.length + featured.length > 8 && (
-            <div className="relative mb-2">
-              <Search
-                size={13}
-                className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[color:var(--cl-muted-foreground)]"
-              />
-              <input
-                value={filter}
-                onChange={(e) => setFilter(e.target.value)}
-                placeholder="Filter providers…"
-                className={'w-full pl-7 ' + ctl}
-              />
-            </div>
-          )}
-          <div className="grid min-w-0 grid-cols-2 gap-2">
-            {shown.map((id) => (
-              <ProviderTile
-                key={id}
-                id={id}
-                active={id === provider}
-                recommended={id === recommended}
-                hasKey={!!settings.hasKeys[id]}
-                locked={providerLocked}
-                onSelect={() =>
-                  // Custom's SettingsSchema refine requires customBaseUrl to already be a valid https://
-                  // URL whenever provider === 'custom' (shared/ipc.ts); a bare {provider:'custom'} patch
-                  // fails that refine on the full-object re-parse and getSettings()'s repair path silently
-                  // reverts provider back to the default. The Base URL field is itself only rendered once
-                  // provider === 'custom' is already active, so there is no other way to set a valid URL
-                  // first — seed a placeholder together with the provider switch so the write survives.
-                  patch(
-                    id === 'custom' && !/^https:\/\//i.test(settings.customBaseUrl)
-                      ? { provider: id, customBaseUrl: 'https://your-endpoint/v1' }
-                      : { provider: id }
-                  )
-                }
-              />
-            ))}
-          </div>
-          {providerLocked && (
-            <div className="mt-2">
-              <span className={managedChipCls}>Managed by your organization</span>
-            </div>
-          )}
-        </Section>
-
-        {provider !== 'anthropic' && !isFeatured && keyEntrySection}
-      </ExpandableSection>
+      {AUTO_DETECTED_PROVIDERS.has(provider) && (
+        <ExpandableSection title="This key">{keyEntrySection}</ExpandableSection>
+      )}
 
       {/* Thinking mode — applies to whatever's active (raw model tiers, or your two Dust agents) */}
       <Section title="Thinking mode" icon={Lightbulb}>

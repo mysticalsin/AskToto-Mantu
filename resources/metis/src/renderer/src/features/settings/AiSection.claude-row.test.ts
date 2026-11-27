@@ -11,6 +11,15 @@ describe('provider tiles', () => {
   })
 })
 
+describe('named providers', () => {
+  it('keeps one paste field and does not open an empty extra-model list', () => {
+    const source = readFileSync(join(__dirname, 'AiSection.tsx'), 'utf8')
+    expect(source).toContain('Paste a key. Métis detects the provider.')
+    expect(source).toContain("'gemini-cli'")
+    expect(source).not.toContain('Experience: more models')
+  })
+})
+
 describe('Claude provider row', () => {
   it('asks for a key when Claude is not the current AI', () => {
     const source = readFileSync(join(__dirname, 'AiSection.tsx'), 'utf8')
