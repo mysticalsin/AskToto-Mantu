@@ -18,6 +18,7 @@ import { openedMeetingStillWanted } from './lib/past-meeting'
 import { IDLE_SESSION, meetingSessionNext } from './lib/meeting-session'
 import { QUIT_DRAIN_CAP_MS, drainWithCap } from './lib/quit-flush'
 import { storedMeetingDurationMs } from '@shared/meeting-length'
+import { readModuleSource } from '../../test-helpers/module-source'
 import {
   OwnedOperationGate,
   RecapWriteCoordinator,
@@ -30,13 +31,39 @@ import { resolveReviewRecap } from './lib/review-recap'
 
 // Execute the application's actual boundary callbacks without importing App (which boots many hooks).
 // Only React refs/setters and IPC storage are supplied by the host; ordering/ownership logic is real.
-const app = ts.createSourceFile(
-  'App.tsx',
-  readFileSync(join(__dirname, 'App.tsx'), 'utf8'),
-  ts.ScriptTarget.Latest,
-  true,
-  ts.ScriptKind.TSX
-)
+const rendererSources = (
+  [
+    ['./App', ts.ScriptKind.TSX],
+    ['./features/answer/useAskController', ts.ScriptKind.TS],
+    ['./features/answer/useQuickActions', ts.ScriptKind.TS],
+    ['./features/answer/AnswerContainer', ts.ScriptKind.TSX]
+  ] as const
+).map(([specifier, kind]) => {
+  const mod = readModuleSource(__dirname, specifier)
+  return ts.createSourceFile(mod.path, mod.text, ts.ScriptTarget.Latest, true, kind)
+})
+const app = rendererSources[0]!
+
+function owningSource(name: string): ts.SourceFile {
+  const hits = rendererSources.filter((source) => {
+    let found = false
+    const visit = (node: ts.Node): void => {
+      if (found) return
+      const declared =
+        (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === name) ||
+        (ts.isFunctionDeclaration(node) && node.name?.text === name)
+      if (declared) {
+        found = true
+        return
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(source)
+    return found
+  })
+  if (hits.length !== 1) throw new Error(`Expected one ${name} declaration, found ${hits.length}`)
+  return hits[0]!
+}
 const review = ts.createSourceFile(
   'Review.tsx',
   readFileSync(join(__dirname, 'components/Review.tsx'), 'utf8'),
@@ -98,7 +125,7 @@ function evaluate<T>(expression: string, context: vm.Context): T {
   return context.result as T
 }
 
-function callback<T>(name: string, context: vm.Context, source = app): T {
+function callback<T>(name: string, context: vm.Context, source = owningSource(name)): T {
   return evaluate<T>(namedExpression(source, name), context)
 }
 
@@ -2057,8 +2084,17 @@ function assignedExpression(source: ts.SourceFile, target: string): string {
 
 /** The argument expressions App passes to its one call of `name`. */
 function appCallArgs(name: string): string[] {
-  const call = uniqueNode(app, (n) => ts.isCallExpression(n) && n.expression.getText(app) === name) as ts.CallExpression
-  return call.arguments.map((a) => a.getText(app))
+  const hits: Array<{ source: ts.SourceFile; call: ts.CallExpression }> = []
+  for (const source of rendererSources) {
+    const visit = (node: ts.Node): void => {
+      if (ts.isCallExpression(node) && node.expression.getText(source) === name) hits.push({ source, call: node })
+      ts.forEachChild(node, visit)
+    }
+    visit(source)
+  }
+  if (hits.length !== 1) throw new Error(`Expected one ${name}() call, found ${hits.length}`)
+  const hit = hits[0]!
+  return hit.call.arguments.map((argument) => argument.getText(hit.source))
 }
 
 async function settle(): Promise<void> {
