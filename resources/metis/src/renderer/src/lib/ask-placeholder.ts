@@ -10,6 +10,13 @@ export function askReadinessFromSettings(
   return 'connect'
 }
 
+/** The deep-thinking control. The preference can still be set; the words say when it cannot change an answer yet. */
+export function thinkingControlHint(on: boolean, readiness: AskReadiness = 'ready'): string {
+  if (readiness === 'dust') return 'Deep thinking waits until you sign in to Dust'
+  if (readiness === 'connect') return 'Deep thinking waits until an AI is connected'
+  return on ? 'Deep thinking on: slower, more careful answers' : 'Deep thinking off: quicker answers'
+}
+
 export function askPlaceholder(input: {
   listening: boolean
   hasAnswer: boolean

@@ -26,7 +26,7 @@ import { accelLabel } from '../lib/keys'
 import type { CaptureDegraded, CaptureHealth, RecognizerStatus } from '../lib/listen'
 import { CaptureRightFix, useAudioDeviceCounts } from './CaptureRightRow'
 import { listenToolVisibleHint, START_LISTENING_LABEL } from '../lib/listen-tool-hint'
-import { askPlaceholder } from '../lib/ask-placeholder'
+import { askPlaceholder, thinkingControlHint, type AskReadiness } from '../lib/ask-placeholder'
 import { END_MEETING_LABEL } from '@shared/meeting-labels'
 import { ObsidianOrb } from './ObsidianOrb'
 import { JarvisOrbButton } from './JarvisOrbButton'
@@ -217,6 +217,8 @@ export interface BarProps {
   spotlightReady?: boolean
   /** The Ask box invitation. App supplies it so a missing AI says so before the person types. */
   askPlaceholder?: string
+  /** Whether an answer can be sent. Deep thinking says it is waiting when one cannot. */
+  askReadiness?: AskReadiness
 }
 
 /** A centered toolbar icon: muted by default, accent-2 when active, danger when flagged.
@@ -676,9 +678,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
           </div>
           {/* Deep thinking: every answer uses the strongest model; the rainbow ring marks "on". */}
           <IconTool
-            title={
-              props.thinkingOn ? 'Deep thinking on: slower, more careful answers' : 'Deep thinking off: quicker answers'
-            }
+            title={thinkingControlHint(props.thinkingOn === true, props.askReadiness ?? 'ready')}
             onClick={() => props.onToggleThinking?.()}
             active={props.thinkingOn}
             rainbow={props.thinkingOn}
@@ -859,6 +859,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
       props.customModes,
       modeOpen,
       props.thinkingOn,
+      props.askReadiness,
       props.onToggleThinking,
       props.stealth,
       props.onToggleStealth,

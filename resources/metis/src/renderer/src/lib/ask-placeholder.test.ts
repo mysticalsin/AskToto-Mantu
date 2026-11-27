@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { askPlaceholder, askReadinessFromSettings } from './ask-placeholder'
+import { askPlaceholder, askReadinessFromSettings, thinkingControlHint } from './ask-placeholder'
 
 describe('ask placeholder', () => {
   it('keeps the screen invitation when an AI can answer', () => {
@@ -25,6 +25,13 @@ describe('ask placeholder', () => {
     expect(askPlaceholder({ listening: false, hasAnswer: false, readiness: 'connect' })).toBe(
       'Connect your AI in Settings to ask'
     )
+  })
+
+  it('says deep thinking waits when no AI can answer yet', () => {
+    expect(thinkingControlHint(false, 'dust')).toBe('Deep thinking waits until you sign in to Dust')
+    expect(thinkingControlHint(true, 'connect')).toBe('Deep thinking waits until an AI is connected')
+    expect(thinkingControlHint(false, 'ready')).toBe('Deep thinking off: quicker answers')
+    expect(thinkingControlHint(true, 'unknown')).toBe('Deep thinking on: slower, more careful answers')
   })
 
   it('treats a local fallback as ready and a missing settings object as unknown', () => {

@@ -3286,6 +3286,7 @@ export function App(): JSX.Element {
                 customModes={settings?.customModes}
                 canPrewarm={!!settings?.visionAvailable && (settings?.screenAsk ?? true)}
                 thinkingOn={settings?.thinkingMode === 'always'}
+                askReadiness={askReadinessFromSettings(settings)}
                 onToggleThinking={onToggleThinking}
                 onSpotlightRef={spotlightRef}
                 spotlightReady={isSpotlightRefReady(
