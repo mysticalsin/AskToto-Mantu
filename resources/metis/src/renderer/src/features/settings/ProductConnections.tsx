@@ -614,7 +614,7 @@ export function ClickupCard({ settings, patch }: { settings: PublicSettings; pat
       mark={<ClickUpMark size={28} />}
       connect={() => window.toto.mcpClickupConnect()}
       pinnedEndpoint="https://mcp.clickup.com/mcp"
-      apiKeyHint="ClickUp API token (power option, Connect is the usual path)"
+      apiKeyHint="Paste a ClickUp token. Connect is the usual way."
     />
   )
 }
