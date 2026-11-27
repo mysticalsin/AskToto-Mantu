@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   canMarkOnboardingDone,
+  onboardingBrainHome,
   sceneAfterAppearance,
   sceneAfterCoach,
   sceneAfterInterview,
@@ -86,5 +87,13 @@ describe('G56 role interview and skip (D-27)', () => {
 
   it('the interview never marks onboarding done; only Ready does', () => {
     expect(canMarkOnboardingDone({ scene: 'interview', asrReady: true, consent: true })).toBe(false)
+  })
+})
+
+describe('onboarding brain home', () => {
+  it('names the computer it is actually on', () => {
+    expect(onboardingBrainHome('mac')).toBe('stays on this Mac')
+    expect(onboardingBrainHome('windows')).toBe('stays on this PC')
+    expect(onboardingBrainHome('linux')).toBe('stays on this computer')
   })
 })

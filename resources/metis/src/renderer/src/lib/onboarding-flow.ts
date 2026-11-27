@@ -110,3 +110,10 @@ export function showsOperatorNameField(scene: string): boolean {
 export function sceneAfterLicense(): OnboardingScene {
   return 'ready'
 }
+
+/** Where the onboarding setup row says the private brain lives. */
+export function onboardingBrainHome(platform: 'mac' | 'windows' | 'linux'): string {
+  if (platform === 'windows') return 'stays on this PC'
+  if (platform === 'linux') return 'stays on this computer'
+  return 'stays on this Mac'
+}

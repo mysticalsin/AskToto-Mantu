@@ -44,11 +44,11 @@ import { OnboardingPersonaCard } from './OnboardingPersonaCard'
 import { OnboardingWindowControls } from './OnboardingWindowControls'
 import { KineticGrid } from './onboarding/KineticGrid'
 import { shouldMountKineticGrid } from '../lib/onboarding-kinetic-grid'
-import { isWindows } from '../lib/keys'
+import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
 import { onAppActive } from '../lib/permission-ask'
 import { ONBOARDING_PERSONAS, onboardingModeChoices, type OnboardingPersonaId } from '../lib/persona-vibe'
 import {
-  canContinueFromPersonalize, canMarkOnboardingDone,
+  canContinueFromPersonalize, canMarkOnboardingDone, onboardingBrainHome,
   operatorNameIsTyped,
   sceneAfterAppearance,
   sceneAfterCoach,
@@ -867,7 +867,7 @@ export function OnboardingExperience({
         set('asr', 'checking', 'Checking the installed package profile…')
       }
       await delay(450)
-      set('brain', 'ready', isWindows ? 'stays on this PC' : 'stays on this Mac')
+      set('brain', 'ready', onboardingBrainHome(settingsCopyPlatform()))
       await delay(450)
       const perms = await Promise.race([
         window.toto.getPermissions().catch(() => null),
