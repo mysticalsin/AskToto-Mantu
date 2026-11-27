@@ -48,4 +48,10 @@ describe('Settings tabs', () => {
     expect(searchSettingsTabs('microsoft account').map((t) => t.id)).toEqual(['profile'])
     expect(searchSettingsTabs('Account').map((t) => t.id)).toContain('profile')
   })
+
+  it('Identity is found by Dust and by today\'s agenda, after Meetings for the agenda', () => {
+    expect(searchSettingsTabs("today's agenda").map((t) => t.id)).toEqual(['meetings', 'profile'])
+    expect(searchSettingsTabs('Sign in to Dust').map((t) => t.id)).toContain('profile')
+    expect(searchSettingsTabs('Dust').map((t) => t.id)).toContain('profile')
+  })
 })

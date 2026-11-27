@@ -9,7 +9,7 @@ import { OperatorLicenseCard } from './OperatorLicenseCard'
 import { SupportBundleSection } from './SupportBundleSection'
 import { Shortcuts } from './Shortcuts'
 import { ProfileEditor } from './ProfileEditor'
-import { MicrosoftAccountSection } from './MicrosoftAccountSection'
+import { IdentityAccount } from './IdentityAccount'
 import { LicenseSection } from './LicenseSection'
 import {
   AlignLeft,
@@ -646,7 +646,13 @@ export function Settings({
               <div className="flex flex-col gap-6">
                 <OperatorLicenseCard refreshSettings={refreshSettings} showIdentity />
                 <OperatorSourceLine />
-                <MicrosoftAccountSection onSignOut={onLogout} />
+                <IdentityAccount
+                  settings={settings}
+                  patch={reportedPatch}
+                  clearKey={clearKey}
+                  refresh={refreshSettings}
+                  onSignOut={onLogout}
+                />
                 <Section title="About you" icon={User}>
                   <ProfileEditor
                     profile={settings.profile}

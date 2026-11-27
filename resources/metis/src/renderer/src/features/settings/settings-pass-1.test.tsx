@@ -91,6 +91,15 @@ describe('Quit and Sign out', () => {
   })
 })
 
+describe('Identity account', () => {
+  it('shows Dust sign-in and today\'s agenda on Identity', () => {
+    const html = renderTab('profile')
+    expect(html).toContain('Sign in to Dust')
+    expect(html).toContain('Today&#x27;s agenda')
+    expect(html).toContain('data-agent-status="searching"')
+  })
+})
+
 describe('settings copy that should leave the tabs', () => {
   it('does not render CLI Integration or the license-server deploy sentence', () => {
     const ai = renderTab('ai')

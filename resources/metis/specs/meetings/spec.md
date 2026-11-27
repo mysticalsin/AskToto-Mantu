@@ -72,7 +72,9 @@ record of decisions and actions, imported recordings, exports, and the calendar 
   preview, never overwrite silently (keep both, replace, cancel), write atomically, and record a content-free receipt
   with the SHA-256 of the bytes written.
 - **MEETINGS-FR-18**: The agenda MUST show today's Outlook events read-only through Microsoft Graph in the user's time
-  zone, offer a connect action when consent is missing, and keep only `https` join links.
+  zone, offer a connect action when consent is missing, and keep only `https` join links. Settings → Identity shows
+  this same agenda beside Microsoft and Dust sign-in and loads it when that tab opens. The read is the Entra session
+  (`Calendars.Read` via `calendarToday`). A skipped seat shows "Sign in to enable" and does not start a connection.
 - **MEETINGS-FR-19**: With meeting notifications on (default off), the app MUST notify once per event in the minute
   before it starts, stating the real time left; clicking reveals the overlay and starts nothing.
 - **MEETINGS-FR-20** (macOS): Adding an event to Apple Calendar MUST go through the confirmation card, and counts as
@@ -113,6 +115,7 @@ record of decisions and actions, imported recordings, exports, and the calendar 
 | MEETINGS-AC-17 | Source tree | Contract check runs | No Teams calling/join API, no auto-join key; Join is a user-click link | test `src/main/teams-auto-join-disposition.contract.test.ts` |
 | MEETINGS-AC-18 | Meeting participant opt-in off | A register is attempted | It is refused `not_opted_in` and no request is sent | test `src/main/features/meeting-participant/service.test.ts` |
 | MEETINGS-AC-19 | macOS, Apple Calendar permission granted | User confirms "Add to calendar" | Event is reported created only after readback matches | by hand |
+| MEETINGS-AC-20 | Settings → Identity | The tab source is checked | Microsoft, Dust, and today's agenda are on that tab; the agenda is AgendaView with its own heading off | test `src/renderer/src/lib/microsoft-account-shared.contract.test.ts` |
 
 ## Out of scope
 
@@ -131,3 +134,4 @@ record of decisions and actions, imported recordings, exports, and the calendar 
 |---|---|---|
 | 2026-11-12 | First version (baseline from code) | — |
 | 2026-11-12 | Decisions recorded; comment/doc gaps fixed | — |
+| 2026-11-27 | Identity shows the same today's agenda beside Microsoft and Dust | — |

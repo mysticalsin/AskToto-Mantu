@@ -57,7 +57,7 @@ function EventRow({ ev }: { ev: CalendarEvent }): JSX.Element {
 
 /** Today's Outlook / Microsoft 365 agenda. Pulls on mount; offers a one-click connect when not yet
  *  consented; degrades gracefully when SSO isn't configured or the calendar is unreachable. */
-export function AgendaView(): JSX.Element {
+export function AgendaView({ heading = true }: { heading?: boolean } = {}): JSX.Element {
   const [loading, setLoading] = useState(true)
   const [res, setRes] = useState<CalendarTodayResult | null>(null)
   const [connecting, setConnecting] = useState(false)
@@ -198,7 +198,7 @@ export function AgendaView(): JSX.Element {
     // tabpanel (main.cl-content, flex-1 min-h-0 overflow-y-auto) is the ONE scroll container. A
     // taller nested scroll box trapped the wheel and clipped the bottom of the section.
     <div className="no-drag">
-      {header}
+      {heading ? header : null}
       {body}
     </div>
   )
