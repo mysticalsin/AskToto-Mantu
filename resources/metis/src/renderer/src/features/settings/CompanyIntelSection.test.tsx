@@ -49,7 +49,9 @@ describe('Coach tab, Company intel', () => {
     expect(patch).toHaveBeenCalledWith({ companyIntelSources: { wikipedia: true, 'gdelt-news': true } })
   })
   it('says the coach is off when it is, and a managed key locks the switches', () => {
-    expect(setup({}, { liveCoach: false }).text).toContain(LIVE_COACH_COPY.intel.coachOff)
+    const off = setup({}, { liveCoach: false })
+    expect(off.text).toContain(LIVE_COACH_COPY.intel.coachOff)
+    for (const t of off.toggles) expect((t.props as { disabled: boolean }).disabled).toBe(true)
     const locked = setup({}, { managedKeys: ['companyIntelSources'] } as never)
     for (const t of locked.toggles) expect((t.props as { disabled: boolean }).disabled).toBe(true)
   })

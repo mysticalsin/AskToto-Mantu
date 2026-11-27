@@ -159,7 +159,7 @@ export function CompanyIntelSection({
             ariaLabel={`${s.label}: ${copy.switchLabel}`}
             on={isOn(s.id)}
             onChange={(on) => setSource(s.id, on, (merged) => patch({ companyIntelSources: merged }))}
-            disabled={s.slot || settings.managedKeys.includes('companyIntelSources')}
+            disabled={s.slot || !settings.liveCoach || settings.managedKeys.includes('companyIntelSources')}
             managedChip={managed}
           />
         </div>
