@@ -637,7 +637,7 @@ export function GraphSection({
               <AgentStatus kind="loading" size="inline" caption />
             ) : !status.installed ? (
               <span className="text-[color:var(--cl-muted-foreground)]">
-                The optional knowledge-graph tool is not installed. Install graphifyy explicitly, then reopen Settings.
+                This tool is not on this computer, so the graph stays off.
               </span>
             ) : !status.backend ? (
               <span className="text-[color:var(--cl-muted-foreground)]">
