@@ -18,6 +18,12 @@ export interface RecordingConsentReminderProps {
   listening: boolean
   /** Start was requested and is waiting for this banner before capture opens. */
   requested?: boolean
+  /** Renderer phase is still admitting. */
+  admitting?: boolean
+  /** Main has accepted this session. */
+  admitted?: boolean
+  /** A microphone or system track is open. */
+  capturing?: boolean
   lastReminderAt: number
   requireIndicator: boolean
   /** Explicit yes. This is the only control that may start capture. */
@@ -40,6 +46,9 @@ export interface RecordingConsentReminderProps {
 export function RecordingConsentReminder({
   listening,
   requested = false,
+  admitting = false,
+  admitted,
+  capturing,
   lastReminderAt,
   requireIndicator,
   onAcknowledge,
@@ -50,9 +59,19 @@ export function RecordingConsentReminder({
   onOpenChange,
   startFailed = false
 }: RecordingConsentReminderProps): JSX.Element | null {
-  const preCapture = requested && !listening
+  const admittedFlag = admitted ?? listening
+  const capturingFlag = capturing ?? admittedFlag
   const failed = startFailed && !listening && !requested
-  const [open, setOpen] = useState(preCapture || failed)
+  const phase = deriveListenPhase({
+    consentPending: requested && !admittedFlag,
+    admitting,
+    admitted: admittedFlag,
+    capturing: capturingFlag,
+    failed
+  })
+  const activelyRecording = bannerClaimsListening(phase)
+  const preCapture = requested && !activelyRecording
+  const [open, setOpen] = useState(preCapture || failed || (requireIndicator && activelyRecording))
   const [collapsed, setCollapsed] = useState(false)
   const acknowledgeRef = useRef<HTMLButtonElement>(null)
   const compactRef = useRef<HTMLDivElement>(null)
@@ -70,8 +89,8 @@ export function RecordingConsentReminder({
   useLayoutEffect(() => {
     openChangeRef.current?.(open)
     if (open && preCapture) cancelRef.current?.focus()
-    if (collapsed && requireIndicator && listening && !preCapture && !failed) compactRef.current?.focus()
-  }, [open, preCapture, collapsed, requireIndicator, listening, failed])
+    if (collapsed && requireIndicator && activelyRecording && !preCapture && !failed) compactRef.current?.focus()
+  }, [open, preCapture, collapsed, requireIndicator, activelyRecording, failed])
 
   const dismissListeningReminder = (): void => {
     const next = document.querySelector<HTMLElement>(
@@ -83,14 +102,14 @@ export function RecordingConsentReminder({
     seenRef.current?.()
   }
   const collapseRequiredIndicator = (): void => {
-    if (!requireIndicator || !listening || preCapture || failed) return
+    if (!requireIndicator || !activelyRecording || preCapture || failed) return
     setCollapsed(true)
   }
   useEffect(() => {
     let cancel = false
     let timer: ReturnType<typeof setTimeout> | undefined
-    const listeningStart = listening && !sawListeningRef.current
-    sawListeningRef.current = listening
+    const listeningStart = activelyRecording && !sawListeningRef.current
+    sawListeningRef.current = activelyRecording
     if (listeningStart) {
       sessionRef.current = beginCaptureSession(sessionRef.current)
       setCollapsed(false)
@@ -102,7 +121,7 @@ export function RecordingConsentReminder({
         sessionRef.current = next
       }
       const show = consentReminderOpen(sessionRef.current, {
-        listening,
+        listening: activelyRecording,
         requested,
         failed,
         preCapture,
@@ -122,7 +141,7 @@ export function RecordingConsentReminder({
       // In "require indicator" mode the banner is meant to stay up for the whole session. Do NOT arm the
       // auto-dismiss timer: hiding it would patch lastReminderAt, which re-runs this effect and re-arms
       // the timer, an unbounded settings-write loop (~every 6s) that also re-registers global shortcuts.
-      if (requireIndicator && listening) return
+      if (requireIndicator && activelyRecording) return
       timer = setTimeout(dismissListeningReminder, AUTO_DISMISS_MS)
     }
     void run()
@@ -130,10 +149,10 @@ export function RecordingConsentReminder({
       cancel = true
       if (timer) clearTimeout(timer)
     }
-  }, [listening, requested, preCapture, failed, lastReminderAt, requireIndicator])
+  }, [activelyRecording, requested, preCapture, failed, lastReminderAt, requireIndicator])
 
   const onBannerKey = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
-    if (event.key === 'Escape' && !preCapture && listening && !failed) {
+    if (event.key === 'Escape' && !preCapture && activelyRecording && !failed) {
       event.preventDefault()
       if (requireIndicator) collapseRequiredIndicator()
       else dismissListeningReminder()
@@ -173,7 +192,7 @@ export function RecordingConsentReminder({
     else onCancel()
   }
   if (!open) return null
-  if (collapsed && requireIndicator && listening && !preCapture && !failed) {
+  if (collapsed && requireIndicator && activelyRecording && !preCapture && !failed) {
     return (
       <div
         ref={compactRef}
@@ -188,12 +207,6 @@ export function RecordingConsentReminder({
       </div>
     )
   }
-  const phase = deriveListenPhase({
-    consentPending: preCapture,
-    admitting: false,
-    admitted: listening,
-    failed
-  })
   return (
     <div
       onKeyDown={onBannerKey}

@@ -47,6 +47,33 @@ describe('listen phase', () => {
     ).toBe('idle')
   })
 
+  it('does not claim listening when main has not admitted or no track is open', () => {
+    expect(
+      deriveListenPhase({ consentPending: false, admitting: true, admitted: false, capturing: false, failed: false })
+    ).toBe('admitting')
+    expect(
+      bannerClaimsListening(
+        deriveListenPhase({ consentPending: false, admitting: true, admitted: false, capturing: false, failed: false })
+      )
+    ).toBe(false)
+    expect(
+      deriveListenPhase({ consentPending: false, admitting: false, admitted: true, capturing: false, failed: false })
+    ).toBe('admitting')
+    expect(
+      bannerClaimsListening(
+        deriveListenPhase({ consentPending: false, admitting: false, admitted: true, capturing: false, failed: false })
+      )
+    ).toBe(false)
+    expect(
+      deriveListenPhase({ consentPending: false, admitting: false, admitted: true, capturing: true, failed: false })
+    ).toBe('listening')
+    expect(
+      bannerClaimsListening(
+        deriveListenPhase({ consentPending: false, admitting: false, admitted: true, capturing: true, failed: false })
+      )
+    ).toBe(true)
+  })
+
   it('the consent reminder source uses that phase and keeps the ack click on the start marker', () => {
     const src = readFileSync(new URL('../renderer/src/components/RecordingConsentReminder.tsx', import.meta.url), 'utf8')
     expect(src).toContain('bannerClaimsListening')

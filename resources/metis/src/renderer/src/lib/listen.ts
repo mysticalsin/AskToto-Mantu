@@ -59,7 +59,8 @@ import {
   stopBannerError,
   stopDrainNoProgressMs,
   type StopDrainCallback,
-  type StopDrainOperation
+  type StopDrainOperation,
+  type StopDrainOutcome
 } from './listen-stop-drain'
 import {
   createListenAudioChannels,
@@ -119,7 +120,17 @@ import { createOnDeviceSwitch, legacyStartRefusal } from './listen-on-device-swi
 import { liveEngineForLanguage } from '@shared/parakeet-languages'
 import { feedParakeetWindow, windowHadSpeech, withParakeetStallNote } from './listen-parakeet-window'
 import { applyTermCorrector, compileTermCorrector } from './asr-term-corrector'
+import type { MeetingPhase } from '@shared/meeting-phase'
 import type { AudioSource, BrokerStartInput, ListenApi } from './listen-api-types'
+import {
+  initialListenSession,
+  isListenSessionLive,
+  listenPhaseReducer,
+  projectListenView,
+  telemetryPatch,
+  type ListenPhaseAction,
+  type ListenSessionState
+} from './listen-phase-reducer'
 export type { AudioSource, ListenApi } from './listen-api-types'
 import { feedEmptyIsEcho, trimQueue } from './listen-queue-policy'
 import { classifyTurn, type TurnTrigger } from './listen-question'
@@ -212,26 +223,16 @@ export function useListen(
   micProfileName?: string,
   brokerSpeech?: BrokerSpeechSettingsLoaded
 ): ListenApi {
-  const [state, setState] = useState({
-    listening: false,
-    // True only once at least one audio channel (mic or system loopback) has actually opened — distinct
-    // from `listening`, which flips true optimistically at the top of start() before mic/system acquisition
-    // even begins. Consumers that gate a "you are being recorded" consent indicator should read this
-    // instead of `listening`, so the banner can't flash on a start() that ultimately fails to capture
-    // anything (see the both-failed early-return branch below, which never sets this true).
-    capturing: false,
-    paused: false,
-    ready: false,
-    loading: false,
-    error: null as string | null,
-    loadingPct: null as number | null,
-    qualityDegraded: false,
-    captureDegraded: null as CaptureDegraded | null,
-    captureHealth: null as CaptureHealth | null,
-    noSpeechWarning: false,
+  const [state, setReactState] = useState({
+    phase: 'idle' as MeetingPhase, admitted: false, listening: false, capturing: false, paused: false,
+    ready: false, loading: false, error: null as string | null, loadingPct: null as number | null,
+    qualityDegraded: false, captureDegraded: null as CaptureDegraded | null,
+    captureHealth: null as CaptureHealth | null, noSpeechWarning: false,
     recognizerStatus: null as RecognizerStatus | null,
     endedBy: null as { reason: string; startedAt: number } | null
   })
+  const sessionRef = useRef(initialListenSession())
+  const viewRef = useRef(state)
   const [lines, setLines] = useState<TranscriptLine[]>([])
 
   const workerRef = useRef<Worker | null>(null)
@@ -298,12 +299,60 @@ export function useListen(
   }, [])
   const workerIdleTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const channels = useRef<Partial<Record<Speaker, Channel>>>({})
-  const stoppingRef = useRef(false) // double-stop guard; repeated callers subscribe to stopDrainRef
   const drainTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const stopDrainRef = useRef<StopDrainOperation | null>(null)
   const stopFlushAckRef = useRef<((speaker: Speaker, requestId: string) => void) | null>(null)
   const nextStopRequestRef = useRef(1)
   const sessionEpochRef = useRef(0) // incremented each start(); drain/finishTeardown bails if epoch changed
+  function commitSession(action: ListenPhaseAction): ListenSessionState {
+    const previous = sessionRef.current
+    const next = listenPhaseReducer(previous, action)
+    sessionRef.current = next
+    if (next.epoch !== previous.epoch) sessionEpochRef.current = next.epoch
+    viewRef.current = projectListenView(viewRef.current, next)
+    setReactState(viewRef.current)
+    return next
+  }
+  function setState(value: typeof state | ((previous: typeof state) => typeof state)): void {
+    const previous = viewRef.current
+    const next = typeof value === 'function' ? value(previous) : value
+    const patch = telemetryPatch(previous, next)
+    if (patch) sessionRef.current = listenPhaseReducer(sessionRef.current, { type: 'PATCH_TELEMETRY', patch })
+    viewRef.current = projectListenView(next, sessionRef.current)
+    setReactState(viewRef.current)
+  }
+  function notifyMeetingPhase(action: 'pause' | 'resume' | 'stopping'): void {
+    const startedAt = sessionStartedAtRef.current
+    const stamp = typeof startedAt === 'number' && startedAt > 0 ? startedAt : null
+    void window.toto.transitionMeetingPhase?.({ action, startedAt: stamp })
+  }
+  function flushBrokerStopCallbacks(outcome: StopDrainOutcome): void {
+    const callbacks = brokerStopCallbacksRef.current
+    brokerStopCallbacksRef.current = []
+    for (const callback of callbacks) {
+      try {
+        callback(outcome)
+      } catch {
+        /* one stop observer cannot block the rest */
+      }
+    }
+  }
+  function setReadyNow(ready: boolean): void {
+    if (sessionRef.current.ready !== ready) commitSession({ type: 'PATCH_TELEMETRY', patch: { ready } })
+  }
+  const readyNow = (): boolean => sessionRef.current.ready
+  const liveNow = (): boolean => isListenSessionLive(sessionRef.current)
+  const stoppingNow = (): boolean => sessionRef.current.phase === 'stopping'
+  const pausedNow = (): boolean => sessionRef.current.phase === 'paused'
+  const crashedNow = (): boolean => sessionRef.current.crashed
+  function clearStartToken(startToken: symbol | null = sessionRef.current.startToken): void {
+    if (startToken) commitSession({ type: 'START_CLEAR_TOKEN', startToken })
+  }
+  function endOpenSession(error: string | null = sessionRef.current.error): void {
+    const epoch = sessionEpochRef.current
+    if (sessionRef.current.phase !== 'stopping') commitSession({ type: 'STOP_BEGIN', epoch })
+    if (sessionRef.current.phase === 'stopping') commitSession({ type: 'STOP_DRAINED', epoch, error })
+  }
   const captureStateRef = useRef(createListenCaptureState())
   const captureStateFailureRef = useRef<((epoch: number) => void) | null>(null)
   // The actual track object is session-local opaque identity only. It is never exposed in state, IPC,
@@ -317,19 +366,17 @@ export function useListen(
   const sessionStartedAtRef = useRef<number | undefined>(undefined)
   const queue = useRef<LiveAudioWindow[]>([])
   const busy = useRef(false)
-  const readyRef = useRef(false)
   const loadFailedRef = useRef(false) // the Whisper worker reported a load failure: Stop must not wait on it
 
   // Exact text of the note a failed audio window put in the banner, so the next window that decodes can
   // retract THAT note and nothing else (see noteAfterDecodedWindow). Null whenever nothing is outstanding.
   const decodeNoteRef = useRef<string | null>(null)
-  const liveRef = useRef(false) // true only between start() and stop() — guards stale results
-  const meetingAdmittedRef = useRef(false)
   function captureSessionIsOpen(epoch: number): boolean {
-    return liveRef.current && !stoppingRef.current && sessionEpochRef.current === epoch
+    const session = sessionRef.current
+    return isListenSessionLive(session) && session.phase !== 'stopping' && sessionEpochRef.current === epoch
   }
   function captureAdmissionIsOpen(epoch: number): boolean {
-    return meetingAdmittedRef.current && captureSessionIsOpen(epoch)
+    return sessionRef.current.admitted && captureSessionIsOpen(epoch)
   }
   function publishCaptureState(epoch: number): boolean {
     const result = captureStateRef.current.snapshot(epoch)
@@ -337,9 +384,8 @@ export function useListen(
       if (result.reason === 'invalid-state') captureStateFailureRef.current?.(epoch)
       return false
     }
-    const capturing = result.state.capturedTracks.length > 0
-    setState((current) => (current.capturing === capturing ? current : { ...current, capturing }))
-    return capturing
+    commitSession({ type: 'TRACKS_CHANGED', epoch, tracks: result.state.capturedTracks })
+    return result.state.capturedTracks.length > 0
   }
   function updateCaptureTrack(epoch: number, speaker: Speaker, captured: boolean): boolean {
     const track = speaker === 'you' ? 'microphone' : 'system'
@@ -395,15 +441,6 @@ export function useListen(
       )
     }, NO_SPEECH_WARNING_MS)
   }
-  // Synchronous in-flight guard for start(): a rapid double-click/double-hotkey on Listen calls start()
-  // twice before React re-renders listen.listening to true (that state update is async), so an owner
-  // ref — set synchronously at the very top of start(), before any `await` — is required; guarding on
-  // component state or disabling the button is not enough to stop the second call from ever entering.
-  // Stop/failure releases the owner immediately. A retired start's finally cannot clear its successor.
-  const startingRef = useRef<symbol | null>(null)
-  const pausedRef = useRef(false) // true only between pause() and resume() — belt-and-suspenders on pushAudio;
-  // suspending each channel's AudioContext already stops the worklet from emitting in the first place.
-  const crashedRef = useRef(false) // set in worker onerror (it already tore down) → stop() must not redo it
   const parakeetFailures = useRef(0) // consecutive Parakeet IPC failures → switch to Whisper after a few
   const parakeetEmptyRunRef = useRef(0) // consecutive '' returns on flowing audio → engine stall detection
   const themWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null) // fires if 'them' emits nothing for THEM_WATCHDOG_MS
@@ -463,7 +500,7 @@ export function useListen(
   const pendingWhisperEmbedRef = useRef<Float32Array | null>(null)
   // Epoch stamped when the Whisper audio window was posted — the worker reply is async and can land
   // after stop()/start() of the next meeting; without this check commitLine would paste into the new
-  // transcript (liveRef is true again). Same class as the Parakeet/Apple jobEpoch guards in pump().
+  // transcript. Same class as the Parakeet/Apple jobEpoch guards in pump().
   const pendingWhisperEpochRef = useRef(0)
   const pendingWhisperStartedAtRef = useRef<number | undefined>(undefined)
   // Cloud STT: last 'them' window audio kept so onCloudSttFinal can voiceprint after commit
@@ -483,10 +520,7 @@ export function useListen(
   // the MAX_CONSECUTIVE_DUPES guard. Reset on start() so a phrase legitimately reopening a new meeting
   // is never suppressed by the previous session's tail.
   const repeatRunRef = useRef<{ key: string; speaker: string; count: number }>({ key: '', speaker: '', count: 0 })
-  // Whisper 'auto' language probe state (see PROBE_EVERY's block comment above) — mirrors
-  // whisper-import.ts's module-level probePinned/activeLang/switchRun, scoped per session via refs since
-  // this hook only ever runs one live session at a time (liveRef). Reset on every start() and on a real
-  // setLanguage() change so a new/changed session never inherits a previous pin.
+  // Per-session Whisper language probe. Reset on start and on a real language change.
   const probePinnedRef = useRef(false)
   const pinnedLangRef = useRef<string | null>(null)
   const probeWindowCountRef = useRef(0)
@@ -571,7 +605,7 @@ export function useListen(
       // During a cloud provider's bounded graceful close, main may still deliver the protocol's final
       // transcript. Accept only that explicitly marked tail window; all other stopped-session results stay
       // rejected so an old worker cannot bleed into the next meeting.
-      if (!corrected || (!liveRef.current && !cloudSttFinalizingRef.current)) return null
+      if (!corrected || (!liveNow() && !cloudSttFinalizingRef.current)) return null
       // Cross-line repetition-loop guard: same normalized line, same speaker, window after window.
       if (!options?.preserveProviderText) {
         const key = repeatKey(corrected)
@@ -632,24 +666,15 @@ export function useListen(
     []
   )
 
-  // Probes ONE window through Parakeet (main-side IPC, language-agnostic) to pin/re-pin the live Whisper
-  // worker's decode language — see PROBE_EVERY's block comment above and whisper.worker.ts's for the full
-  // design. Fire-and-forget by construction: called from pump() alongside (never blocking) the whisper
-  // decode, and a probe failure — Parakeet released between meetings (parakeetRelease), a flaky IPC round
-  // trip, the model simply not being bundled on this platform — must never disturb whisper transcription,
-  // so every exit here is silent. Mirrors whisper-import.ts's probeLanguage + reprobeForSwitch, merged into
-  // one function since listen.ts (unlike the import job) drives its own single probe cadence in pump().
+  // One Parakeet probe pins the live Whisper language. A probe failure must not disturb transcription.
   const probeLanguageWindow = useCallback((audio: Float32Array, speaker: Speaker, startedAt?: number): void => {
     const epoch = sessionEpochRef.current
     window.toto
       .parakeetFeed(audio, speaker, startedAt)
       .then((res) => {
-        // The session may have moved on (stopped, switched engine, or the user set an explicit language)
-        // by the time this async round trip resolves — a stale probe must not touch the current state.
-        // The epoch stamped at dispatch is what makes "same session" checkable: liveRef is true again for
-        // the NEXT meeting, so without it a probe from the previous one pinned this worker (MQA-157).
+        // Epoch, not liveness, rejects a stale probe (MQA-157).
         if (
-          probeResultIsStale(epoch, sessionEpochRef.current, liveRef.current, engineRef.current, asrLanguageRef.current)
+          probeResultIsStale(epoch, sessionEpochRef.current, liveNow(), engineRef.current, asrLanguageRef.current)
         )
           return
         const text = typeof res === 'string' ? res : res.text
@@ -720,7 +745,7 @@ export function useListen(
   const pump = useCallback((): void => {
     if (engineRef.current === 'cloud') {
       // Live cloud WS: drain capture queue into main-side Nova/Soniox PCM stream (no local decode).
-      if (!readyRef.current || queue.current.length === 0) return
+      if (!readyNow() || queue.current.length === 0) return
       while (queue.current.length > 0) {
         const job = queue.current.shift() as LiveAudioWindow
         if (!job?.audio?.length) continue
@@ -753,12 +778,10 @@ export function useListen(
       return
     }
 
-    if (!readyRef.current || busy.current || queue.current.length === 0) return
+    if (!readyNow() || busy.current || queue.current.length === 0) return
     const job = queue.current.shift() as LiveAudioWindow
     busy.current = true
-    // Stamp the session epoch at dequeue so an in-flight decode that lands after stop()/start() of the
-    // NEXT meeting cannot commitLine into the wrong transcript (liveRef is true again for the new
-    // session — epoch is the only reliable "same meeting" check; same class as MQA-157 for probes).
+    // Epoch at dequeue stops a late decode from writing into the next meeting (MQA-157).
     const jobEpoch = sessionEpochRef.current
     // ASR quality (1B.2b) — show the "…" placeholder for this speaker the instant decode actually BEGINS
     // (not merely queued), so its timing matches when real speech was captured rather than however long
@@ -897,7 +920,7 @@ export function useListen(
     if (workerRef.current) return workerRef.current
     ensureWhisperWorkerProfile()
     const w = new Worker(new URL('./whisper.worker.ts', import.meta.url), { type: 'module' })
-    readyRef.current = false
+    setReadyNow(false)
     w.onmessage = (e: MessageEvent): void => {
       if (workerRef.current !== w) return // terminated/replaced worker from an earlier session
       const m = e.data as {
@@ -914,7 +937,7 @@ export function useListen(
       } else if (m.type === 'progress') {
         setState((s) => ({ ...s, loadingPct: (m as { pct?: number }).pct ?? null }))
       } else if (m.type === 'ready') {
-        readyRef.current = true
+        setReadyNow(true)
         loadFailedRef.current = false
         if (m.engine) console.info('[whisper] engine:', m.engine)
         // Clear the offline/reconnecting note on a successful recovery — but ONLY that exact note, so an
@@ -937,16 +960,13 @@ export function useListen(
       } else if (m.type === 'error') {
         // armNetworkRetry is initialized before this handler fires; its forward reference is omitted from deps.
         // An unready worker's load error belongs to its current holder; ready-worker errors belong to a window.
-        if (readyRef.current && pendingWhisperEpochRef.current !== sessionEpochRef.current) {
+        if (readyNow() && pendingWhisperEpochRef.current !== sessionEpochRef.current) {
           return // replacement session owns the placeholder, embed slot, busy flag and queue
         }
         if (!armNetworkRetry(m.message ?? '')) {
           const note = m.message ?? 'transcription error'
-          // armNetworkRetry declines once the model is loaded because this is a per-window decode
-          // failure, not a load failure — and a per-window failure is transient. Record the exact note so
-          // the next successful window takes it back down; a LOAD failure (readyRef false) stays sticky,
-          // because nothing is going to recover it on its own.
-          if (readyRef.current) decodeNoteRef.current = note
+          // A loaded model records a transient note. A load failure stays sticky.
+          if (readyNow()) decodeNoteRef.current = note
           else loadFailedRef.current = true
           setState((s) => ({ ...s, error: note, loading: false }))
         }
@@ -1000,7 +1020,7 @@ export function useListen(
     }
     w.onerror = (err: ErrorEvent): void => {
       if (workerRef.current !== w) return // crash from a worker retired with an earlier session
-      const ownedSession = liveRef.current || stopDrainRef.current !== null
+      const ownedSession = liveNow() || stopDrainRef.current !== null
       const startedAt = sessionStartedAtRef.current
       // A worker crash must FULLY tear down capture, not just the worker — otherwise the mic + system
       // AudioContexts stay hot and the tray stays in 'recording' while the UI reads 'not listening',
@@ -1013,10 +1033,7 @@ export function useListen(
         activeStop.ackTimer = null
         drainTimerRef.current = null
         stopDrainRef.current = null
-        stoppingRef.current = false
       }
-      liveRef.current = false
-      pausedRef.current = false
       queue.current = []
       provisionalRef.current = null // no decode is ever coming back to replace it now
       pendingWhisperEmbedRef.current = null
@@ -1028,31 +1045,17 @@ export function useListen(
       brokerRetainedStreamsRef.current = {}
       captureStateRef.current.clear(sessionEpochRef.current)
       if (ownedSession) void window.toto.setListeningState(false, startedAt).catch(() => {})
-      setState((s) => ({
-        ...s,
-        error: err.message || 'transcription worker error',
-        listening: false,
-        capturing: false,
-        paused: false,
-        loading: false
-      }))
       busy.current = false
       workerRef.current?.terminate()
       workerRef.current = null
-      readyRef.current = false
-      crashedRef.current = true // the crash handler already tore everything down — stop() must not redo it
+      commitSession({ type: 'WORKER_CRASH', error: err.message || 'transcription worker error' })
       if (activeStop) settleStopCallbacks(activeStop, 'aborted')
     }
     workerRef.current = w
     return w
   }, [pump])
 
-  // Repeated Parakeet failures mid-session → permanently switch this session to Whisper so transcription
-  // keeps working, loading it at the quality the user actually asked for at start() (requestedQualityRef),
-  // not whatever loadedQualityRef happens to hold (it's null throughout a Parakeet session — Whisper's
-  // worker was never touched). The window that tripped the threshold is lost, but every subsequent window
-  // is transcribed by Whisper once its worker finishes loading.
-  // (ensureWorker/getAsrBundled are stable; referenced from pump above before this line — fine at call time.)
+  // Repeated local-engine failures switch the rest of this session to Whisper.
   const fallBackToWhisper = useCallback((): void => {
     if (engineRef.current === 'cloud') return
 
@@ -1069,7 +1072,7 @@ export function useListen(
     console.warn(`[listen] ${failedEngine} failing repeatedly — switching to Whisper for the rest of this session`)
     if (!updateCaptureEngine(epoch, 'whisper')) return
     engineRef.current = 'whisper'
-    readyRef.current = false
+    setReadyNow(false)
     parakeetFailures.current = 0
     onFallbackRef.current?.(`${failedEngine === 'apple' ? 'Apple Speech' : 'Parakeet'} failed repeatedly`)
     // Keep fallback silent; onEngineFallback records its Settings footnote.
@@ -1114,20 +1117,20 @@ export function useListen(
    */
   const armNetworkRetry = useCallback(
     (rawMessage: string): boolean => {
-      if (readyRef.current) return false // already loaded — a per-window error, not a load failure
+      if (readyNow()) return false // already loaded — a per-window error, not a load failure
       if (!looksLikeNetworkError(rawMessage, navigator.onLine)) return false // unrelated failure — surface as-is
       setState((s) => ({ ...s, loading: false, loadingPct: null, error: OFFLINE_MSG }))
       disarmNetworkRetry()
       const retry = (): void => {
         disarmNetworkRetry()
-        if (!liveRef.current || readyRef.current || engineRef.current !== 'whisper') return
+        if (!liveNow() || readyNow() || engineRef.current !== 'whisper') return
         setState((s) => ({ ...s, loading: true, loadingPct: null, error: RECONNECTING_MSG }))
         workerRef.current?.terminate()
         workerRef.current = null
-        readyRef.current = false
+        setReadyNow(false)
         void getAsrBundled()
           .then((bundled) => {
-            if (!liveRef.current || readyRef.current) return
+            if (!liveNow() || readyNow()) return
             ensureWorker().postMessage({
               type: 'init',
               quality: requestedQualityRef.current,
@@ -1152,7 +1155,7 @@ export function useListen(
 
   const pushAudio = useCallback(
     (sp: Speaker, audio: Float32Array, partial = false, startedAt?: number): void => {
-      if (!liveRef.current || pausedRef.current) return
+      if (!liveNow() || pausedNow()) return
       // Worklet output reaches this boundary only after its VAD/window admission. This is intentionally
       // per admitted window (never per render quantum), so a verified mic utterance clears the low-priority
       // silent-capture cue immediately without adding audio-path state churn.
@@ -1188,7 +1191,7 @@ export function useListen(
         console.warn(`[listen] audio backpressure: dropped ${dropped} window(s) (queue > ${MAX_QUEUE})`)
         // Surface it — a silent drop reads as "the transcript stopped" with no explanation. Never
         // clobber a more specific note already showing (offline, device-lost, them-silent).
-        const note = readyRef.current ? DROPPED_MSG : LOADING_DROPPED_MSG
+        const note = readyNow() ? DROPPED_MSG : LOADING_DROPPED_MSG
         setState((s) => (s.error == null ? { ...s, error: note } : s))
       }
       pump()
@@ -1215,9 +1218,9 @@ export function useListen(
       createListenAudioChannels(
         () => ({
           isAdmissionOpen: captureAdmissionIsOpen,
-          isLive: () => liveRef.current,
-          isStopping: () => stoppingRef.current,
-          isPaused: () => pausedRef.current,
+          isLive: () => liveNow(),
+          isStopping: () => stoppingNow(),
+          isPaused: () => pausedNow(),
           isBrokerCapture: () => activeBrokerSpeechRef.current?.transport === 'broker-v1',
           currentEpoch: () => sessionEpochRef.current,
           startedAt: () => sessionStartedAtRef.current,
@@ -1250,7 +1253,7 @@ export function useListen(
             setState((current) => (current.error === THEM_SILENT_MSG ? { ...current, error: null } : current))
           },
           onUnexpectedTrackEnd: (speaker, track, channel) => {
-            if (!liveRef.current || stoppingRef.current || audioChannels.current[speaker] !== channel) return
+            if (!liveNow() || stoppingNow() || audioChannels.current[speaker] !== channel) return
             if (channel.brokerSpeech) {
               const captureId = cloudCaptureIdRef.current
               failAdmittedCapture('A cloud speech audio source ended unexpectedly.', {
@@ -1283,9 +1286,9 @@ export function useListen(
           },
           onContextState: (_speaker, channel) => {
             if (
-              liveRef.current &&
-              !stoppingRef.current &&
-              !pausedRef.current &&
+              liveNow() &&
+              !stoppingNow() &&
+              !pausedNow() &&
               !channel.brokerSpeech &&
               audioChannels.current[_speaker] === channel &&
               channel.ctx.state === 'suspended'
@@ -1318,7 +1321,7 @@ export function useListen(
         admissionOpen: captureAdmissionIsOpen,
         wantsSystemAudio: () => wantsSystemRef.current,
         wantsSystemReconnect: () => systemAudioWanted(wantsSystemRef.current, themDegradedRef.current),
-        wantsMic: () => wantsMicRef.current && liveRef.current && !pausedRef.current && !stoppingRef.current,
+        wantsMic: () => wantsMicRef.current && liveNow() && !pausedNow() && !stoppingNow(),
         micDeviceId: () => micDeviceIdRef.current,
         meetingStartedAt: () => sessionStartedAtRef.current,
         acquireMic: (deviceId, meetingStartedAt, signal) => acquireMic(deviceId, meetingStartedAt, signal),
@@ -1372,10 +1375,10 @@ export function useListen(
                 }
           )
         },
-        isLive: () => liveRef.current,
-        isStopping: () => stoppingRef.current,
-        isPaused: () => pausedRef.current,
-        isListening: () => liveRef.current,
+        isLive: () => liveNow(),
+        isStopping: () => stoppingNow(),
+        isPaused: () => pausedNow(),
+        isListening: () => liveNow(),
         scheduleThemProbation: (callback, delay) => {
           audioChannels.clearThemWatchdog()
           if (themWatchdogRef.current) clearTimeout(themWatchdogRef.current)
@@ -1441,14 +1444,10 @@ export function useListen(
       startedAt?: number,
       cloudConsent?: CloudSpeechConsentAcknowledgement
     ): Promise<void> => {
-      // Re-entrancy guard: a rapid double-click/double-hotkey calls start() twice before React re-renders
-      // listen.listening to true (that state flip is async), so this MUST be a synchronous ref check right
-      // at the top, before the first `await` — checking/disabling on component state is too late and lets
-      // the second call open a full second set of mic/system-audio channels (leaked AudioContext + stream).
-      // Cleared in the `finally` below so it never wedges a future session.
-      if (startingRef.current) return
+      // Synchronous re-entry guard, cleared in finally so a later start is not wedged.
+      if (sessionRef.current.startToken) return
       const startOwner = Symbol('listen-start')
-      startingRef.current = startOwner
+      commitSession({ type: 'ARM_START', startToken: startOwner })
       try {
         const configuredBroker = brokerSpeechRef.current
         const brokerMode = configuredBroker?.transport === 'broker-v1' && !cloudConsent?.onDeviceFallback
@@ -1535,7 +1534,7 @@ export function useListen(
           closeChannel('them')
         }
         if (activeBrokerSpeechRef.current?.transport === 'broker-v1') {
-          liveRef.current = false
+          flushBrokerStopCallbacks('aborted')
           const retiringController = cloudSpeechControllerRef.current
           cloudSpeechControllerRef.current = null
           cloudSttFinalizingRef.current = false
@@ -1545,8 +1544,8 @@ export function useListen(
           closeChannel('you')
           closeChannel('them')
           cloudSegmentLinesRef.current.clear()
-          brokerStopCallbacksRef.current = []
           cloudCaptureIdRef.current = null
+          endOpenSession()
         }
         if (cloudSttFinalizingRef.current) {
           // A fresh session supersedes the old meeting's bounded provider close. This matters especially
@@ -1563,7 +1562,6 @@ export function useListen(
         // Do not let an unresponsive cloud IPC from the superseded meeting hold the fresh meeting's
         // graceful close. Each current session re-registers only its own accepted pushes in pump().
         cloudSttPushesRef.current.clear()
-        stoppingRef.current = false
         // A warm Whisper worker can be reused only when it has no decode in flight. If a replacement
         // session starts mid-decode, retire that worker so its eventual text/error callback cannot be
         // confused with the new session's job (worker replies carry no request/session identifier).
@@ -1572,11 +1570,20 @@ export function useListen(
           workerRef.current = null
           staleWorker.terminate()
           loadedQualityRef.current = null
-          readyRef.current = false
+          setReadyNow(false)
         }
+        const releasedStart = sessionRef.current.startToken !== startOwner
         const myEpoch = ++sessionEpochRef.current
         loadFailedRef.current = false
-        meetingAdmittedRef.current = false
+        commitSession({
+          type: 'START_REQUEST',
+          epoch: myEpoch,
+          startedAt,
+          startToken: startOwner,
+          error: startGate.note,
+          recognizerStatus: recognizerStatusFor(engine, null, language, null)
+        })
+        if (releasedStart) clearStartToken(startOwner)
         micAcquisitionAbortRef.current?.abort()
         micAcquisitionAbortRef.current = new AbortController()
         const captureStart = captureStateRef.current.begin({
@@ -1586,15 +1593,11 @@ export function useListen(
           cloudProvider
         })
         if (!captureStart.ok) {
-          liveRef.current = false
-          setState((s) => ({
-            ...s,
-            listening: false,
-            capturing: false,
-            loading: false,
-            ready: false,
+          commitSession({
+            type: 'FAIL_CAPTURE',
+            epoch: myEpoch,
             error: 'Capture state could not be validated; Listen stopped.'
-          }))
+          })
           return
         }
         // This identity lets a failed capture tear down only its own asynchronous cloud start.  A
@@ -1618,13 +1621,10 @@ export function useListen(
         pendingWhisperEmbedRef.current = null
         pendingWhisperStartedAtRef.current = undefined
         busy.current = false
-        liveRef.current = true
         wantsSystemRef.current = source === 'system' || source === 'both'
         wantsMicRef.current = source === 'mic' || source === 'both'
         audioRecovery.resetSystemRetry() // fresh session → no carried-over loopback-retry backoff
-        pausedRef.current = false
         disarmNetworkRetry() // a fresh session supersedes any retry armed for the previous one
-        crashedRef.current = false // fresh session — re-enable stop()'s teardown after any prior crash
         parakeetFailures.current = 0 // reset the failure streak so a new session gets a clean shot at Parakeet
         parakeetEmptyRunRef.current = 0 // clear the empty-window run counter for a fresh session
         engineRef.current = engine
@@ -1641,18 +1641,6 @@ export function useListen(
         captureHealthRef.current = null
         micSpeechAdmittedRef.current = false
         clearNoSpeechWarning()
-        setState((s) => ({
-          ...s,
-          error: startGate.note, // null, or the one-line note that the engine was switched before capture
-          captureDegraded: null,
-          captureHealth: null,
-          noSpeechWarning: false,
-          recognizerStatus: recognizerStatusFor(engine, null, language, null),
-          listening: true,
-          capturing: false,
-          paused: false,
-          endedBy: null
-        }))
         // Both input paths and recovery must wait for Main's exact reservation. A live local
         // epoch alone is not permission to arm loopback, acquire media, or start speech transport.
         const meetingAdmitted = await window.toto.setListeningState(true, startedAt).catch(() => false)
@@ -1665,7 +1653,7 @@ export function useListen(
           failAdmittedCapture(admissionDeniedMessage(window.toto.lastMeetingStartDenial?.()))
           return
         }
-        meetingAdmittedRef.current = true
+        commitSession({ type: 'MAIN_ADMITTED', epoch: myEpoch })
         if (cloudConsent?.onDeviceFallback) onDevice.reportStart(cloudConsent.onDeviceFallback.code)
         const micP: Promise<MicCapture> | null =
           source === 'mic' || source === 'both'
@@ -1678,7 +1666,7 @@ export function useListen(
               workerRef.current = null
             }
             loadedQualityRef.current = null
-            readyRef.current = false
+            setReadyNow(false)
             setState((s) => ({ ...s, loading: true, loadingPct: null }))
             return
           }
@@ -1690,7 +1678,7 @@ export function useListen(
               workerRef.current = null
             }
             loadedQualityRef.current = null
-            readyRef.current = false
+            setReadyNow(false)
             engineRef.current = 'cloud'
             if (!cloudProvider) {
               failAdmittedCapture('Cloud STT is not configured.', {
@@ -1715,7 +1703,7 @@ export function useListen(
             cloudSttUnsubRef.current?.()
             cloudSttUnsubRef.current = null
             const offFinal = window.toto.onCloudSttFinal((line) => {
-              if ((!liveRef.current && !cloudSttFinalizingRef.current) || sessionEpochRef.current !== myEpoch) return
+              if ((!liveNow() && !cloudSttFinalizingRef.current) || sessionEpochRef.current !== myEpoch) return
               const committedAt = commitLine(line.text, line.speaker, line.name)
               // Cloud finals already carry Speaker N / Unknown from mapCloudFinalToLine — voiceprint
               // upgrade mirrors Whisper echo handling so enrolled names replace session placeholders.
@@ -1738,7 +1726,7 @@ export function useListen(
               }
             })
             const track = cloudTrackListeners(
-              () => (liveRef.current || cloudSttFinalizingRef.current) && sessionEpochRef.current === myEpoch,
+              () => (liveNow() || cloudSttFinalizingRef.current) && sessionEpochRef.current === myEpoch,
               themDegradedRef,
               setState,
               () => onDevice.attempt('TRANSPORT', myEpoch, () => undefined)
@@ -1785,10 +1773,10 @@ export function useListen(
                 return
               }
               if (!updateCaptureEngine(myEpoch, 'cloud', started.provider)) return
-              readyRef.current = true
+              setReadyNow(true)
               onDevice.established()
               setState((s) => ({ ...s, ready: true, loading: false, loadingPct: null }))
-              if (readyRef.current) pump() // drain windows captured while WS connected
+              if (readyNow()) pump() // drain windows captured while WS connected
             } catch (e) {
               if (!captureAdmissionIsOpen(myEpoch)) return
               const msg = e instanceof Error ? e.message : String(e)
@@ -1807,7 +1795,7 @@ export function useListen(
               workerRef.current = null
             }
             loadedQualityRef.current = null
-            readyRef.current = false
+            setReadyNow(false)
             setState((s) => ({ ...s, loading: true, loadingPct: null }))
             const loaded = await loadParakeet(
               window.toto,
@@ -1816,7 +1804,7 @@ export function useListen(
             )
             if (loaded === 'closed') return
             if (loaded === 'ready') {
-              readyRef.current = true
+              setReadyNow(true)
               setState((s) => ({ ...s, ready: true, loading: false, loadingPct: null }))
               pump()
             } else {
@@ -1833,18 +1821,13 @@ export function useListen(
           }
 
           if (engine === 'apple') {
-            // Apple Speech also runs in the MAIN process via the mac-helper sidecar, but — unlike
-            // Parakeet — ships no bundled model to check/download: availability (macOS + helper present +
-            // on-device authorization) is resolved lazily inside appleSpeechTranscribe. A genuinely
-            // unavailable engine (non-mac, helper missing, authorization denied) simply returns '' for
-            // every window, which the empty-run fallback in pump() above already catches — so there is no
-            // separate status/ensure round trip to make here.
+            // Apple Speech has no bundled-model check; an unavailable helper returns empty windows.
             if (workerRef.current) {
               workerRef.current.terminate()
               workerRef.current = null
             }
             loadedQualityRef.current = null
-            readyRef.current = true
+            setReadyNow(true)
             setState((s) => ({ ...s, ready: true, loading: false, loadingPct: null }))
             pump()
           }
@@ -1857,17 +1840,17 @@ export function useListen(
             if (workerRef.current && loadedQualityRef.current !== null && loadedQualityRef.current !== quality) {
               workerRef.current.terminate()
               workerRef.current = null
-              readyRef.current = false
+              setReadyNow(false)
             }
             loadedQualityRef.current = quality
-            setState((s) => ({ ...s, loading: !readyRef.current }))
+            setState((s) => ({ ...s, loading: !readyNow() }))
             // The worker selects the model: 'best' → WebGPU + whisper-large-v3-turbo (~99 languages); 'fast'
             // (or fallback) → WASM + whisper-base. init is a no-op if a model is already loaded.
             // bundled: true → worker uses the asr-model:// scheme (offline, packaged resources);
             //          false → development-only remote resolver when local assets were not provisioned.
             const bundled = await getAsrBundled()
             if (!captureAdmissionIsOpen(myEpoch)) return
-            if (!bundled && !navigator.onLine && !readyRef.current) {
+            if (!bundled && !navigator.onLine && !readyNow()) {
               // Non-bundled (remote-model) path needs the network to fetch the model and we're offline right
               // now — skip the guaranteed-to-fail fetch and go straight to the "waiting for network" state
               // instead of surfacing a raw, confusing fetch error. armNetworkRetry arms the auto-restart.
@@ -1896,15 +1879,11 @@ export function useListen(
                 return
               }
             }
-            if (readyRef.current) pump() // warm worker already ready → drain immediately
+            if (readyNow()) pump() // warm worker already ready → drain immediately
           }
         })()
 
-        // Capture each side INDEPENDENTLY. The mic ("you") and the system loopback ("them") fail for
-        // different reasons (mic = Microphone permission; loopback = Screen Recording + Electron's
-        // getDisplayMedia, which throws a raw "user aborted a request" on many machines). Isolating them
-        // means a system-audio failure never masks a perfectly good microphone — you keep listening,
-        // mic-only, with a clear note instead of a scary abort.
+        // Mic and system capture fail independently so one side cannot mask the other.
         let micOk = false
         let sysOk = false
         let sysErr: Error | null = null // captured for error-message classification below
@@ -2011,8 +1990,6 @@ export function useListen(
             sysPermDenied: isSysPermDenied,
             windows: isWindows
           })
-          // Nothing came up.  A cloud start may still be in flight, so use its exact identity rather
-          // than leaving an authenticated provider session alive behind an idle UI.
           failAdmittedCapture(msg, {
             forceCloudStop: engineRef.current === 'cloud',
             cloudCaptureId: engineRef.current === 'cloud' ? cloudCaptureId : undefined
@@ -2044,7 +2021,7 @@ export function useListen(
           listening: true,
           capturing: capturedTracks.length > 0,
           error: noteAfterCapture(engineRef.current, s.error, banner, !!cloudConsent?.onDeviceFallback),
-          loading: !readyRef.current && (engineRef.current !== 'whisper' || s.error === null || s.loading)
+          loading: !readyNow() && (engineRef.current !== 'whisper' || s.error === null || s.loading)
         }))
 
         if (engineRef.current === 'cloud' && activeBrokerSpeechRef.current?.transport === 'broker-v1') {
@@ -2064,7 +2041,7 @@ export function useListen(
       } finally {
         // Every exit path (the several early `return`s above, a thrown error, or the normal fall-through)
         // clears the guard so a later, legitimate start() is never permanently blocked.
-        if (startingRef.current === startOwner) startingRef.current = null
+        if (sessionRef.current.startToken === startOwner) clearStartToken(startOwner)
       }
     },
     // closeChannel referenced in body (defined below); stable useCallback, omitted to avoid TDZ in deps
@@ -2084,21 +2061,34 @@ export function useListen(
    * must instead release every capture handle immediately and send the same start identity back to main.
    */
   const failAdmittedCapture = useCallback(
-    (error: string, options: { forceCloudStop?: boolean; cloudCaptureId?: string; force?: boolean } = {}): void => {
-      // A normal Stop owns its seal and drain once stoppingRef is true. A decoder rejection that lands
+    (
+      error: string,
+      options: {
+        forceCloudStop?: boolean
+        cloudCaptureId?: string
+        force?: boolean
+        endedBy?: { reason: string; startedAt: number }
+      } = {}
+    ): void => {
+      // A normal Stop owns its seal and drain once phase is stopping. A decoder rejection that lands
       // after that boundary belongs to the retiring session and must not bypass the final-audio path.
       if (!options.force && !captureSessionIsOpen(sessionEpochRef.current)) return
-      startingRef.current = null
+      clearStartToken()
       micAcquisitionAbortRef.current?.abort()
       micAcquisitionAbortRef.current = null
       const startedAt = sessionStartedAtRef.current
       const epoch = sessionEpochRef.current
-      liveRef.current = false
       if (options.force) {
         // A main-owned revoke is terminal even when the ordinary Stop path is sealing/draining.
         // Invalidate that drain so it cannot later publish or retain work for this revoked epoch.
         sessionEpochRef.current += 1
-        stoppingRef.current = true
+        // Idle before observers run, so a stop() inside a revoke callback cannot open another drain.
+        commitSession({
+          type: 'FAIL_CAPTURE',
+          epoch: sessionEpochRef.current,
+          error,
+          endedBy: options.endedBy
+        })
         if (drainTimerRef.current) clearTimeout(drainTimerRef.current)
         drainTimerRef.current = null
         const activeStop = stopDrainRef.current
@@ -2109,13 +2099,7 @@ export function useListen(
           settleStopCallbacks(activeStop, 'revoked')
         }
         stopDrainRef.current = null
-        for (const callback of brokerStopCallbacksRef.current.splice(0)) {
-          try {
-            callback('revoked')
-          } catch {
-            /* finish the remaining stop observers */
-          }
-        }
+        flushBrokerStopCallbacks('revoked')
         workerRef.current?.terminate()
         workerRef.current = null
       }
@@ -2133,8 +2117,6 @@ export function useListen(
       }
       activeMicTrackRef.current = null
       clearNoSpeechWarning()
-      pausedRef.current = false
-      readyRef.current = false
       busy.current = false
       queue.current = []
       clearProvisional()
@@ -2159,15 +2141,7 @@ export function useListen(
           .catch(() => {})
       }
       void window.toto.setListeningState(false, startedAt).catch(() => {})
-      setState((s) => ({
-        ...s,
-        listening: false,
-        capturing: false,
-        paused: false,
-        loading: false,
-        ready: false,
-        error
-      }))
+      commitSession({ type: 'FAIL_CAPTURE', epoch: sessionEpochRef.current, error })
     },
     [clearProvisional, closeChannel, disarmNetworkRetry]
   )
@@ -2191,7 +2165,7 @@ export function useListen(
           activeBrokerSpeechRef.current = null
           brokerConsentRef.current = null
           engineRef.current = 'parakeet' // queued windows now wait for the engine; nothing is pushed to the cloud
-          readyRef.current = false
+          setReadyNow(false)
           void controller?.cancel()
           controller?.dispose()
           cloudSttUnsubRef.current?.()
@@ -2233,7 +2207,7 @@ export function useListen(
           return typeof loaded === 'string' ? loaded : 'unavailable'
         },
         ready: () => {
-          readyRef.current = true
+          setReadyNow(true)
           setState((s) => ({ ...s, ready: true, loading: false, loadingPct: null }))
           pump()
         },
@@ -2292,7 +2266,7 @@ export function useListen(
       fail: failAdmittedCapture,
       retired: () => onDevice.claimed(sessionEpochRef.current),
       setReady: () => {
-        readyRef.current = true
+        setReadyNow(true)
         onDevice.established()
         setState((s) => ({ ...s, ready: true, loading: false, loadingPct: null }))
       }
@@ -2309,12 +2283,11 @@ export function useListen(
     const source = audioSourceForTracks(requested)
     const generation = sessionEpochRef.current + 1
     const captureId = crypto.randomUUID()
-    stoppingRef.current = false
-    pausedRef.current = false
     brokerPausedCompleteRef.current = false
     cloudSttFinalizingRef.current = false
-    liveRef.current = true
-    sessionEpochRef.current = generation
+    commitSession({ type: 'RESUME', epoch: generation, reopen: true })
+    notifyMeetingPhase('resume')
+    setReadyNow(false)
     cloudCaptureIdRef.current = captureId
     cloudSegmentLinesRef.current.clear()
     const begun = captureStateRef.current.begin({
@@ -2370,19 +2343,13 @@ export function useListen(
     })
   }
 
-  // Suspending each open channel's AudioContext (rather than closing it) halts the worklet's audio-render
-  // callback entirely — no new windows reach pushAudio — while leaving the MediaStream tracks alive. That
-  // matters most for the macOS 'them' channel: its video+audio pair shares one ScreenCaptureKit SCStream
-  // session (see the IMPORTANT comment in start() above), and stopping any track there would kill the whole
-  // session. Suspend/resume never touches tracks, so the loopback session survives a pause intact.
+  // Pause suspends AudioContexts and leaves tracks open so macOS loopback survives.
   const pause = useCallback((): void => {
-    if (!liveRef.current || pausedRef.current || stoppingRef.current) return
-    pausedRef.current = true
+    if (!sessionRef.current.admitted || !liveNow() || pausedNow() || stoppingNow()) return
+    commitSession({ type: 'PAUSE', epoch: sessionEpochRef.current })
+    notifyMeetingPhase('pause')
     clearNoSpeechWarning()
-    // The 'them' watchdog is armed once at channel-open and otherwise runs on a wall-clock timer that
-    // doesn't know about pause — left ticking, an ordinary pause longer than THEM_WATCHDOG_MS (20s) fires
-    // a false "not hearing the other side" note over what is actually an intentional pause with nothing
-    // wrong. Clear it here; resume() re-arms from the resume point so the full window applies post-pause.
+    // Pause clears the them watchdog so a quiet pause is not reported as silence.
     if (themWatchdogRef.current) {
       clearTimeout(themWatchdogRef.current)
       themWatchdogRef.current = null
@@ -2421,32 +2388,22 @@ export function useListen(
         if (cloudSpeechControllerRef.current === controller) cloudSpeechControllerRef.current = null
         cloudCaptureIdRef.current = null
         brokerPausedCompleteRef.current = true
-        readyRef.current = false
+        setReadyNow(false)
+        commitSession({ type: 'DROP_TRACKS', epoch })
         cloudSttFinalizingRef.current = false
-        setState((s) => ({ ...s, paused: true, capturing: false, ready: false, loading: false }))
+        setState((s) => ({ ...s, loading: false }))
       })().finally(() => {
         if (brokerPausePromiseRef.current === pauseOperation) brokerPausePromiseRef.current = null
         if (brokerResumeAfterPauseRef.current) {
           brokerResumeAfterPauseRef.current = false
-          if (liveRef.current && pausedRef.current && brokerPausedCompleteRef.current && !stoppingRef.current)
+          if (liveNow() && pausedNow() && brokerPausedCompleteRef.current && !stoppingNow())
             void resumeBrokerSessionRef.current?.()
         }
       })
       brokerPausePromiseRef.current = pauseOperation
-      setState((s) => ({ ...s, paused: true }))
       return
     }
-    // Flush each worklet's partial PCM/VAD buffer before its AudioContext actually suspends. Without this,
-    // whatever's mid-utterance in the worklet (buf/fill/vad hysteresis) survives the pause untouched, and
-    // resume() lets it keep writing new audio straight into that stale buffer with no reset in between --
-    // splicing pre-pause and post-resume speech into one garbled utterance. flush (the worklet's emit())
-    // always resets buf/fill/vad even when the flushed audio itself is silence/near-empty, so this alone
-    // stops the splice; pushAudio already drops anything it emits since pausedRef.current is true.
-    // The actual ctx.suspend() is deferred behind a short drain wait -- same pattern as stop()'s
-    // waitForDrain, minus its teardown side effects (no closeChannel, no session/queue wipe) since pause is
-    // reversible and the channels must stay alive -- giving the cross-thread flush message time to reach
-    // the worklet before rendering halts. Flushed again right before suspending in case fresh audio arrived
-    // during that wait.
+    // Flush partial PCM before suspend so resume cannot splice it into the next utterance.
     const flushAll = (): void => {
       for (const ch of Object.values(channels.current)) {
         try {
@@ -2460,7 +2417,7 @@ export function useListen(
     const PAUSE_DRAIN_CEILING_MS = 4000
     const startedAt = Date.now()
     const waitThenSuspend = (): void => {
-      if (!pausedRef.current) return // resumed before the drain finished — nothing left to suspend
+      if (!pausedNow()) return // resumed before the drain finished — nothing left to suspend
       if ((queue.current.length === 0 && !busy.current) || Date.now() - startedAt > PAUSE_DRAIN_CEILING_MS) {
         flushAll()
         for (const ch of Object.values(channels.current)) {
@@ -2471,11 +2428,10 @@ export function useListen(
       setTimeout(waitThenSuspend, 60)
     }
     setTimeout(waitThenSuspend, 80)
-    setState((s) => ({ ...s, paused: true }))
   }, [closeChannel, failAdmittedCapture])
 
   const resume = useCallback((): void => {
-    if (!liveRef.current || !pausedRef.current || stoppingRef.current) return
+    if (!liveNow() || !pausedNow() || stoppingNow()) return
     if (activeBrokerSpeechRef.current?.transport === 'broker-v1') {
       if (brokerPausePromiseRef.current) {
         brokerResumeAfterPauseRef.current = true
@@ -2484,7 +2440,8 @@ export function useListen(
       void resumeBrokerSessionRef.current?.()
       return
     }
-    pausedRef.current = false
+    commitSession({ type: 'RESUME', epoch: sessionEpochRef.current, reopen: false })
+    notifyMeetingPhase('resume')
     for (const ch of Object.values(channels.current)) {
       void ch?.ctx.resume().catch(() => {})
     }
@@ -2493,7 +2450,6 @@ export function useListen(
     // open, or if it already emitted audio before the pause (the channel manager checks its first-window state).
     if (channels.current.them) audioChannels.armThemWatchdog()
     if (captureHealthRef.current?.trackState === 'connected') armNoSpeechWarning(sessionEpochRef.current)
-    setState((s) => ({ ...s, paused: false }))
   }, [])
 
   stopFlushAckRef.current = (speaker, requestId): void => {
@@ -2510,78 +2466,80 @@ export function useListen(
 
   const stop = useCallback(
     (onDrained?: StopDrainCallback): void => {
-      // crashedRef → the worker onerror handler already ran the full teardown; running it again here would
-      // thrash state (re-fire setListeningState(false), wipe the crash error) → the "dead-end" tray mismatch.
-      if (crashedRef.current) {
-        // The crash handler already tore capture down and surfaced the failure; there is no live drain to join.
+      // A worker crash already tore capture down. stop() must not wipe that error or redo the teardown.
+      if (crashedNow()) {
         onDrained?.('aborted')
         return
       }
-      if (stoppingRef.current) {
-        // Join the exact active stop. "Already stopping" never means "already drained": the prior operation
-        // may still own a worklet flush, queued PCM, or an in-flight decode.
-        if (onDrained) {
-          if (activeBrokerSpeechRef.current?.transport === 'broker-v1') brokerStopCallbacksRef.current.push(onDrained)
-          else stopDrainRef.current?.callbacks.push(onDrained)
+      const phase = sessionRef.current.phase
+      if (phase === 'idle' || phase === 'drained') {
+        if (sessionRef.current.startToken) clearStartToken()
+        onDrained?.(sessionRef.current.endedBy ? 'revoked' : 'drained')
+        return
+      }
+      if (phase === 'stopping') {
+        const brokerLive = activeBrokerSpeechRef.current?.transport === 'broker-v1'
+        if (onDrained && stopDrainRef.current) stopDrainRef.current.callbacks.push(onDrained)
+        else if (onDrained && (brokerStopCallbacksRef.current.length > 0 || brokerLive))
+          brokerStopCallbacksRef.current.push(onDrained)
+        else if (onDrained) {
+          commitSession({ type: 'FAIL_CAPTURE', epoch: sessionEpochRef.current, error: sessionRef.current.error })
+          onDrained('revoked')
         }
         return
       }
-      stoppingRef.current = true
-      startingRef.current = null
-      micAcquisitionAbortRef.current?.abort()
-      micAcquisitionAbortRef.current = null
+      const wasPaused = pausedNow()
       const myEpoch = sessionEpochRef.current
       const cloudCaptureId = cloudCaptureIdRef.current
       const startedAt = sessionStartedAtRef.current
-      const ownedSession = liveRef.current
+      const ownedSession = liveNow()
+      commitSession({ type: 'STOP_BEGIN', epoch: myEpoch })
+      notifyMeetingPhase('stopping')
+      clearStartToken()
+      micAcquisitionAbortRef.current?.abort()
+      micAcquisitionAbortRef.current = null
       if (activeBrokerSpeechRef.current?.transport === 'broker-v1') {
         if (onDrained) brokerStopCallbacksRef.current.push(onDrained)
+        const ownedStops = brokerStopCallbacksRef.current
         cloudSttFinalizingRef.current = true
         const controller = cloudSpeechControllerRef.current
         const wasPausedComplete = !controller && brokerPausedCompleteRef.current
         void (async () => {
-          let result: Awaited<ReturnType<CloudSpeechController['stop']>> | null = null
+          let outcome: StopDrainOutcome = 'aborted'
           try {
-            if (controller) result = await controller.stop()
-          } catch {
-            result = null
-          }
-          const complete = wasPausedComplete || (!!result?.ok && result.complete)
-          if (sessionEpochRef.current !== myEpoch) return
-          liveRef.current = false
-          cloudSttFinalizingRef.current = false
-          readyRef.current = false
-          activeMicTrackRef.current = null
-          clearNoSpeechWarning()
-          closeChannel('you')
-          closeChannel('them')
-          for (const capture of Object.values(brokerRetainedStreamsRef.current)) releaseBrokerRetainedCapture(capture)
-          brokerRetainedStreamsRef.current = {}
-          brokerPausedCompleteRef.current = false
-          captureStateRef.current.clear(myEpoch)
-          if (controller) controller.dispose()
-          if (cloudSpeechControllerRef.current === controller) cloudSpeechControllerRef.current = null
-          activeBrokerSpeechRef.current = null
-          if (cloudCaptureIdRef.current === cloudCaptureId) cloudCaptureIdRef.current = null
-          if (ownedSession) void window.toto.setListeningState(false, startedAt).catch(() => {})
-          setState((s) => ({
-            ...s,
-            listening: false,
-            capturing: false,
-            paused: false,
-            loading: false,
-            ready: false,
-            captureDegraded: null,
-            captureHealth: null,
-            error: !complete ? s.error || 'Cloud speech could not confirm a complete transcript before Stop.' : s.error
-          }))
-          stoppingRef.current = false
-          for (const callback of brokerStopCallbacksRef.current.splice(0)) {
+            let result: Awaited<ReturnType<CloudSpeechController['stop']>> | null = null
             try {
-              callback('drained')
+              if (controller) result = await controller.stop()
             } catch {
-              // A caller callback cannot strand the completed Stop state.
+              result = null
             }
+            const complete = wasPausedComplete || (!!result?.ok && result.complete)
+            if (sessionEpochRef.current !== myEpoch) return
+            cloudSttFinalizingRef.current = false
+            setReadyNow(false)
+            activeMicTrackRef.current = null
+            clearNoSpeechWarning()
+            closeChannel('you')
+            closeChannel('them')
+            for (const capture of Object.values(brokerRetainedStreamsRef.current)) {
+              releaseBrokerRetainedCapture(capture)
+            }
+            brokerRetainedStreamsRef.current = {}
+            brokerPausedCompleteRef.current = false
+            captureStateRef.current.clear(myEpoch)
+            if (controller) controller.dispose()
+            if (cloudSpeechControllerRef.current === controller) cloudSpeechControllerRef.current = null
+            activeBrokerSpeechRef.current = null
+            if (cloudCaptureIdRef.current === cloudCaptureId) cloudCaptureIdRef.current = null
+            if (ownedSession) void window.toto.setListeningState(false, startedAt).catch(() => {})
+            const incomplete = 'Cloud speech could not confirm a complete transcript before Stop.'
+            const error = !complete ? sessionRef.current.error || incomplete : sessionRef.current.error
+            commitSession({ type: 'STOP_DRAINED', epoch: myEpoch, error })
+            outcome = 'drained'
+          } finally {
+            if (brokerStopCallbacksRef.current !== ownedStops) return
+            if (sessionEpochRef.current !== myEpoch) outcome = 'aborted'
+            flushBrokerStopCallbacks(outcome)
           }
         })()
         return
@@ -2591,14 +2549,11 @@ export function useListen(
       // 0. A worklet's port message is handled on the audio-rendering thread — it won't run while that
       //    thread is suspended. Resume before flushing so a Stop hit while Paused still processes the flush
       //    and commits the final window, instead of silently dropping it.
-      if (pausedRef.current) {
-        pausedRef.current = false
+      if (wasPaused) {
         for (const ch of Object.values(channels.current)) void ch?.ctx.resume().catch(() => {})
       }
 
-      // 1. Atomically seal and flush each open worklet WHILE liveRef is still true. Each worklet posts its
-      //    final audio first, then the matching request-id ACK. Only after all ACKs do we know the producer
-      //    frontier is closed and the in-memory queue is finite enough for the existing drain stage.
+      // Seal each open worklet, then drain only after every flush ACK.
       const speakers: Speaker[] = ['you', 'them']
       let operation!: StopDrainOperation
       const beginDrain = (): void => {
@@ -2611,7 +2566,7 @@ export function useListen(
         operation.phase = 'draining'
         if (operation.ackTimer) clearTimeout(operation.ackTimer)
         operation.ackTimer = null
-        setState((state) => (state.capturing ? { ...state, capturing: false } : state))
+        commitSession({ type: 'DROP_TRACKS', epoch: myEpoch })
 
         // 2. Once the producer frontier is sealed, drain the finite queue/busy state. Healthy serial work can
         //    take longer than one decode window in aggregate, so bound *lack of progress*, not total elapsed
@@ -2632,7 +2587,6 @@ export function useListen(
             operation.phase !== 'draining'
           )
             return
-          liveRef.current = false
           activeMicTrackRef.current = null
           captureHealthRef.current = null
           clearNoSpeechWarning()
@@ -2661,10 +2615,12 @@ export function useListen(
               cloudCaptureIdRef.current = null
             }
             if (ownedSession) void window.toto.setListeningState(false, startedAt).catch(() => {})
-            setState((s) => {
-              // A speech failure ends with its meeting.
-              const error = stopBannerError(loadFailedRef.current ? null : s.error, operation, finalizeIncomplete)
-              return {
+            // A speech failure ends with its meeting.
+            const priorError = loadFailedRef.current ? null : sessionRef.current.error
+            const error = stopBannerError(priorError, operation, finalizeIncomplete)
+            commitSession({ type: 'STOP_DRAINED', epoch: myEpoch, error })
+            if (sessionRef.current.phase === 'drained') {
+              setState((s) => ({
                 ...s,
                 listening: false,
                 capturing: false,
@@ -2673,11 +2629,10 @@ export function useListen(
                 error,
                 captureDegraded: null,
                 captureHealth: null
-              }
-            })
+              }))
+            }
             drainTimerRef.current = null
             stopDrainRef.current = null
-            stoppingRef.current = false
             settleStopCallbacks(operation, 'drained')
             // MQA-285: keep the hot engine. Unmount still tears the worker down.
           }
@@ -2704,7 +2659,7 @@ export function useListen(
             finishTeardown()
             return
           }
-          if (engineRef.current === 'whisper' && !readyRef.current && loadFailedRef.current) {
+          if (engineRef.current === 'whisper' && !readyNow() && loadFailedRef.current) {
             finishTeardown() // nothing will ever decode the queue: do not wait out the no-progress bound
             return
           }
@@ -2719,7 +2674,7 @@ export function useListen(
             if (engineRef.current === 'whisper') {
               const stalledWorker = workerRef.current
               workerRef.current = null // invalidate late messages before terminating this exact generation
-              readyRef.current = false
+              setReadyNow(false)
               stalledWorker?.terminate()
             }
             finishTeardown()
@@ -2795,9 +2750,9 @@ export function useListen(
         failAdmittedCapture(revokedCaptureMessage(event.reason, isWindows), {
           force: true,
           forceCloudStop: true,
-          cloudCaptureId: cloudCaptureIdRef.current ?? undefined
+          cloudCaptureId: cloudCaptureIdRef.current ?? undefined,
+          endedBy: { reason: event.reason, startedAt: event.startedAt }
         })
-        setState((s) => ({ ...s, endedBy: { reason: event.reason, startedAt: event.startedAt } }))
       }),
     [failAdmittedCapture]
   )
@@ -2818,7 +2773,7 @@ export function useListen(
       // Unmount must release hardware synchronously -- stop()'s drain is asynchronously bounded
       // and would keep running (and re-arm a new workerIdleTimer) after this instance is gone with nothing
       // left able to cancel it. So this bypasses stop() entirely and tears everything down directly.
-      const ownedSession = liveRef.current || stopDrainRef.current !== null
+      const ownedSession = liveNow() || stopDrainRef.current !== null
       const brokerCapture = activeBrokerSpeechRef.current?.transport === 'broker-v1'
       const cloudSession = (engineRef.current === 'cloud' || cloudSttFinalizingRef.current) && !brokerCapture
       const cloudCaptureId = cloudCaptureIdRef.current
@@ -2837,8 +2792,8 @@ export function useListen(
       const activeStop = stopDrainRef.current
       if (activeStop?.ackTimer) clearTimeout(activeStop.ackTimer)
       stopDrainRef.current = null
-      liveRef.current = false
-      startingRef.current = null
+      endOpenSession()
+      clearStartToken()
       cloudSttFinalizingRef.current = false
       cloudSttPushesRef.current.clear()
       pendingWhisperEmbedRef.current = null
@@ -2887,7 +2842,7 @@ export function useListen(
         const bundled = await getAsrBundled()
         // Settings may have changed, the hook may have unmounted, or live startup may have claimed the
         // worker while the bundled-path lookup was pending. Prewarm never supersedes that newer owner.
-        if (cancelled || liveRef.current || workerRef.current) return
+        if (cancelled || liveNow() || workerRef.current) return
         // Prewarm carries no language: the setting is only known per-session at start(), whose init
         // message updates the (already warm) worker's language before the first audio window.
         // Quality matches the Settings request (default Best) so first Listen is not a cold Best load.
@@ -2909,6 +2864,12 @@ export function useListen(
     }
   }, [ensureWorker, getAsrBundled, asrEngine, asrQuality, enterpriseLive])
 
+  useEffect(() => {
+    return window.toto.onMeetingPhaseChanged?.((snapshot) => {
+      commitSession({ type: 'MAIN_PHASE_SYNC', snapshot })
+    })
+  }, [])
+
   // Mid-session spoken-language change (Settings → Audio while listening). The ref update covers every
   // engine's future reads; only a live Whisper worker needs an explicit nudge — a warm re-init whose
   // language lands before the worker's already-loaded early return (see whisper.worker.ts).
@@ -2929,7 +2890,7 @@ export function useListen(
       probeSwitchRunRef.current = null
       // A live cloud session cannot switch language on its open sockets, so the running session keeps its
       // status and the banner says when the change lands (D2-2). Main's reconnect reads the updated options.
-      const cloudLive = engineRef.current === 'cloud' && liveRef.current
+      const cloudLive = engineRef.current === 'cloud' && liveNow()
       if (cloudLive)
         void window.toto.cloudSttUpdateLang(language, null, cloudCaptureIdRef.current ?? undefined).catch(() => {})
       setState((state) => ({
@@ -2937,7 +2898,7 @@ export function useListen(
         error: cloudLive ? (state.error ?? CLOUD_LANGUAGE_NEXT_START_MSG) : state.error,
         recognizerStatus: statusAfterLanguageChange(state.recognizerStatus, engineRef.current, language, cloudLive)
       }))
-      if (engineRef.current !== 'whisper' || !workerRef.current || !liveRef.current) return
+      if (engineRef.current !== 'whisper' || !workerRef.current || !liveNow()) return
       try {
         const bundled = await getAsrBundled()
         workerRef.current.postMessage({ type: 'init', quality: requestedQualityRef.current, bundled, language })
