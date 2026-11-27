@@ -99,9 +99,9 @@ export function sceneAfterInterview(licenseGateEnabled: boolean | null | undefin
   return licenseGateEnabled ? 'license' : 'ready'
 }
 
-const OPERATOR_NAME_SCENES: ReadonlySet<string> = new Set(['personalize', 'interview', 'license', 'ready'])
+const OPERATOR_NAME_SCENES: ReadonlySet<string> = new Set(['personalize', 'license', 'ready'])
 
-/** The typed-name field stays on screen from personalize through Ready, through Ready. */
+/** The name is asked once, on personalize. The interview does not ask it again. */
 export function showsOperatorNameField(scene: string): boolean {
   return OPERATOR_NAME_SCENES.has(scene)
 }

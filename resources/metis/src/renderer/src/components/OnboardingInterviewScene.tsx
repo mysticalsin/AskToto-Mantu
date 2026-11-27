@@ -247,11 +247,17 @@ export function OnboardingInterviewScene({
 
   const count = includedCount(state)
   return (
-    <div key="interview-team" className="scene-enter onboard-interview flex flex-col items-center gap-5">
+    <div key="interview-team" className="scene-enter onboard-interview flex flex-col items-center gap-4">
       <h2 className="onboard-act4-title m-0">Your team</h2>
-      <div className="flex w-full max-w-[420px] flex-col gap-2">
+      <ul className="onboard-team-list">
         {state.drafts.map((draft, index) => (
-          <div key={index} className="flex items-center gap-3">
+          <li key={index}>
+            <input
+              type="checkbox"
+              checked={draft.include}
+              aria-label={`Include ${draft.name || `assistant ${index + 1}`}`}
+              onChange={(e) => dispatch({ type: 'edit', index, patch: { include: e.target.checked } })}
+            />
             <input
               type="text"
               aria-label={`Assistant ${index + 1} name`}
@@ -260,17 +266,9 @@ export function OnboardingInterviewScene({
               onChange={(e) => dispatch({ type: 'edit', index, patch: { name: e.target.value } })}
               className="onboard-interview-name no-drag focus-ring min-w-0 flex-1"
             />
-            <label className="onboard-interview-include no-drag">
-              <input
-                type="checkbox"
-                checked={draft.include}
-                onChange={(e) => dispatch({ type: 'edit', index, patch: { include: e.target.checked } })}
-              />
-              Include
-            </label>
-          </div>
+          </li>
         ))}
-      </div>
+      </ul>
       {error && (
         <p role="alert" className="onboard-interview-error">
           {error}

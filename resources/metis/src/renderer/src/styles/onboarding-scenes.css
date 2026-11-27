@@ -545,8 +545,7 @@ button.onboard-cta {
   border-color: rgba(244, 244, 245, 0.55);
   background: rgba(255, 255, 255, 0.14);
 }
-.onboard-interview-input,
-.onboard-interview-name {
+.onboard-interview-input {
   width: min(100%, 320px);
   min-height: 40px;
   padding: 0 12px;
@@ -556,10 +555,30 @@ button.onboard-cta {
   color: var(--color-ink);
   font-size: 14px;
 }
+.onboard-team-list {
+  display: flex;
+  width: min(100%, 320px);
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.onboard-team-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
 .onboard-interview-name {
   width: 100%;
   min-height: 32px;
-  font-size: 13px;
+  padding: 0 2px;
+  border: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-ink);
+  font-size: 15px;
   font-weight: 600;
 }
 .onboard-interview-card {
