@@ -3,9 +3,9 @@ import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS, PublicSettingsSchema, type PublicSettings } from '@shared/ipc'
 import { M365ConnectSection } from './M365ConnectSection'
 import { MEETING_AUDIO_COPY, MeetingAudioSection } from './MeetingAudioSection'
-import { MeetingsTab } from './MeetingsTab'
+import { MeetingsTab, meetingsFolderNotice } from './MeetingsTab'
 
-const DUST_AGENTS = 'Meetings are saved here as notes your Dust agents can read.'
+const DUST_AGENTS = meetingsFolderNotice(true, false)
 const M365_SCOPE = 'Sign in to Microsoft 365 with read-only access. Ask does not use it in this version.'
 
 function settings(): PublicSettings {
@@ -28,7 +28,7 @@ describe('privacy disclosures stay on the section', () => {
     expect(html).toContain(MEETING_AUDIO_COPY.detail)
   })
 
-  it('shows that saved meetings can be read by Dust agents', () => {
+  it('says encrypted meetings stay unreadable until a copy is published', () => {
     const html = renderToStaticMarkup(<MeetingsTab settings={settings()} patch={() => Promise.resolve(settings())} />)
     expect(html).toContain(DUST_AGENTS)
     expect(html).toContain('data-section-notice="privacy"')

@@ -28,6 +28,20 @@ export function teamFolderAddError(result: PublicSettings | TeamFolderRefusal): 
   return 'ok' in result && result.ok === false ? result.message : null
 }
 
+/** Dust reads the published copy, not the saved files while they are encrypted or unpublished. */
+export function meetingsFolderNotice(encrypted: boolean, published: boolean): string {
+  if (published && encrypted) {
+    return 'Meetings are saved here and stay encrypted. Dust reads the published copy from Settings → Brain.'
+  }
+  if (published) {
+    return 'Meetings are saved here as notes. Dust reads the published copy from Settings → Brain.'
+  }
+  if (encrypted) {
+    return 'Meetings are saved here and stay encrypted. Dust cannot read them until you publish a copy in Settings → Brain.'
+  }
+  return 'Meetings are saved here as notes. Dust cannot read them until you publish a copy in Settings → Brain.'
+}
+
 export const FOLDER_CHANGED_NOTE =
   'Meetings already in the previous folder stay there. Métis now saves, lists and cleans up only this folder.'
 
@@ -67,7 +81,7 @@ export function MeetingsTab({
       <CalendarTab settings={settings} patch={patch} onSignOut={onSignOut} />
       <Section
         title="Meetings & transcripts"
-        desc="Meetings are saved here as notes your Dust agents can read."
+        desc={meetingsFolderNotice(settings.encryptTranscripts, settings.publishBrainPages)}
         notice="privacy"
         icon={FolderOpen}
       >

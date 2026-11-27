@@ -15,7 +15,6 @@ const SECTION_MODULES = [
   './CompanyIntelSection',
   './CustomMcpSection',
   './DangerZoneSection',
-  './DataDisclosureSection',
   './DataRightsSection',
   './DiagnosticsSection',
   './DictationSection',
@@ -34,7 +33,6 @@ const SECTION_MODULES = [
   './SpokenRepliesSection',
   './SupportBundleSection',
   './TapControlCard',
-  './TaskBrowserSection',
   './VoiceActionsSection'
 ] as const
 
@@ -67,7 +65,6 @@ const DISCLOSURE = new RegExp(
 
 const REQUIRED_PRIVACY = [
   'Keeps a short-lived copy of the meeting audio so the transcript can be improved after you stop.',
-  'Meetings are saved here as notes your Dust agents can read.',
   'Sign in to Microsoft 365 with read-only access. Ask does not use it in this version.',
   'Whose audio Métis transcribes during a meeting.'
 ] as const
@@ -201,20 +198,25 @@ describe('section privacy notices', () => {
       expect(hits.length, phrase).toBeGreaterThan(0)
       expect(hits.every((hit) => hit.notice === 'privacy'), phrase).toBe(true)
     }
-    const m365 = REQUIRED_PRIVACY[2]
+    const m365 = 'Sign in to Microsoft 365 with read-only access. Ask does not use it in this version.'
     expect(shown.filter((hit) => hit.text === m365)).toHaveLength(2)
 
     expect(DISCLOSURE.test(DICTATION_COPY.desc)).toBe(false)
     expect(DISCLOSURE.test(TASK_BROWSER_COPY.desc)).toBe(false)
     expect(DISCLOSURE.test(VOCAB_HELPER)).toBe(false)
-    const task = readModuleSource(__dirname, './TaskBrowserSection').text
-    expect(task).toContain('<p className={HINT}>{TASK_BROWSER_COPY.disclosure}</p>')
-    expect(task).not.toContain('notice=')
+    const privacy = readModuleSource(__dirname, './PrivacyObservationSections').text
+    expect(privacy).not.toMatch(/TaskBrowserSection/)
     const audio = readModuleSource(__dirname, './AudioTab').text
     const vocab = sectionOpenings(audio).find((opening) => opening.includes('Vocabulary corrections'))
     expect(vocab).toBeTruthy()
     expect(vocab ?? '').not.toContain('notice=')
     const coach = readModuleSource(__dirname, './LiveCoachSection').text
-    expect(coach).toContain('desc={settings.liveCoach ? copy.descriptionOn : copy.description}')
+    expect(coach).toContain('const desc = settings.liveCoach ? copy.descriptionOn : copy.description')
+    expect(coach).toContain("notice: 'consent'")
+    const meetings = readModuleSource(__dirname, './MeetingsTab').text
+    expect(meetings).toContain('desc={meetingsFolderNotice(settings.encryptTranscripts, settings.publishBrainPages)}')
+    expect(meetings).toContain(
+      'Meetings are saved here and stay encrypted. Dust cannot read them until you publish a copy in Settings → Brain.'
+    )
   })
 })
