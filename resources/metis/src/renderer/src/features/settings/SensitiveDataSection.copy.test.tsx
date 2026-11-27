@@ -1,0 +1,52 @@
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it } from 'vitest'
+import { DEFAULT_SETTINGS, PublicSettingsSchema, type PublicSettings } from '@shared/ipc'
+import { readModuleSource } from '../../../../test-helpers/module-source'
+import { SensitiveDataSection } from './SensitiveDataSection'
+
+const TOPICS_NOTE =
+  'Sensitive topics (health, legal, financial) are not flagged. Everything spoken is transcribed the same way. The saved transcript is not filtered by topic.'
+
+function settings(over: Partial<PublicSettings> = {}): PublicSettings {
+  return PublicSettingsSchema.parse({
+    ...DEFAULT_SETTINGS,
+    hasApiKey: false,
+    providerReady: false,
+    visionReady: false,
+    hasKeys: {},
+    hasEncryption: true,
+    resolvedMeetingsFolder: '/tmp/meetings',
+    ...over
+  })
+}
+
+function labelAround(html: string, marker: string): string {
+  const at = html.indexOf(marker)
+  expect(at).toBeGreaterThan(-1)
+  const start = html.lastIndexOf('<label', at)
+  const end = html.indexOf('</label>', at)
+  return html.slice(start, end)
+}
+
+describe('sensitive topics stay off the consent reminder', () => {
+  it('says health, legal, and financial topics are not flagged, apart from secret redaction', () => {
+    const html = renderToStaticMarkup(<SensitiveDataSection settings={settings()} patch={() => undefined} />)
+    expect(html).toContain(TOPICS_NOTE)
+    expect(html.indexOf(TOPICS_NOTE)).toBeLessThan(html.indexOf('Redact secrets before sending to AI'))
+
+    const redact = labelAround(html, 'Redact secrets before sending to AI')
+    expect(redact).not.toContain('Sensitive topics')
+    expect(redact).not.toContain('not filtered by topic')
+    expect(redact).toContain('Screenshots are not scrubbed.')
+    expect(redact).toContain('card numbers, keys and ID numbers')
+
+    const root = readModuleSource(__dirname, './SettingsRoot').text
+    const consentAt = root.indexOf('label="Require consent reminder"')
+    expect(consentAt).toBeGreaterThan(-1)
+    const consentRow = root.slice(consentAt, root.indexOf('/>', consentAt))
+    expect(consentRow).not.toContain('Sensitive topics')
+    expect(consentRow).not.toContain('health, legal')
+    expect(root).not.toContain('Sensitive topics')
+    expect(root).not.toContain('not filtered by topic')
+  })
+})

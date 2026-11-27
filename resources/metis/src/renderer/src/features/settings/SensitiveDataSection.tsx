@@ -28,6 +28,10 @@ export function SensitiveDataSection({
       notice="privacy"
       icon={Lock}
     >
+      <p className="mb-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+        Sensitive topics (health, legal, financial) are not flagged. Everything spoken is transcribed the same way.
+        The saved transcript is not filtered by topic.
+      </p>
       <ToggleRow
         label="Redact secrets before sending to AI"
         desc={

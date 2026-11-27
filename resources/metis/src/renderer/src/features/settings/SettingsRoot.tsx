@@ -608,12 +608,7 @@ export function Settings({
                     on={settings.requireConsentIndicator}
                     onChange={(v) => reportedPatch({ requireConsentIndicator: v })}
                     disabled={settings.managedKeys.includes('requireConsentIndicator')}
-                  >
-                    <div className="mt-1.5 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                      Sensitive topics (health, legal, financial) are not flagged. Everything spoken is transcribed the
-                      same way.
-                    </div>
-                  </ToggleRow>
+                  />
                 </Section>
                 <SensitiveDataSection settings={settings} patch={reportedPatch} />
                 <Section title="Permissions" icon={ShieldCheck}>
