@@ -1730,14 +1730,14 @@ export type HotkeyAction =
 // (no Node globals — falls back to the `navigator.platform` check already used elsewhere for
 // renderer-side platform branching). `typeof` guards are required: referencing a bare undeclared
 // global throws in the renderer, but `typeof x !== 'undefined'` never does.
-function isWindowsPlatform(): boolean {
-  if (typeof process !== 'undefined' && process.platform) return process.platform === 'win32'
-  if (typeof navigator !== 'undefined' && navigator.platform) return navigator.platform.toLowerCase().includes('win')
+function isMacPlatform(): boolean {
+  if (typeof process !== 'undefined' && process.platform) return process.platform === 'darwin'
+  if (typeof navigator !== 'undefined' && navigator.platform) return navigator.platform.toLowerCase().includes('mac')
   return false
 }
 
 // Ctrl+Alt+Arrow cannot be grabbed on Windows (Intel display-rotation hotkey) or Linux (workspace
-// switching). macOS can. `typeof` guards match isWindowsPlatform: a bare `process` throws in the renderer.
+// switching). macOS can. `typeof` guards match isMacPlatform: a bare `process` throws in the renderer.
 function platformReservesCtrlAltArrow(): boolean {
   if (typeof process !== 'undefined' && process.platform) {
     return process.platform === 'win32' || process.platform === 'linux'
@@ -1770,7 +1770,7 @@ export const DEFAULT_SHORTCUTS: Record<HotkeyAction, string> = {
   'scroll-left': platformReservesCtrlAltArrow() ? 'Alt+Shift+Left' : 'CommandOrControl+Alt+Left',
   'scroll-right': platformReservesCtrlAltArrow() ? 'Alt+Shift+Right' : 'CommandOrControl+Alt+Right',
   settings: '', // no global shortcut by default; opened from bar or tray
-  home: isWindowsPlatform() ? 'Alt+Shift+H' : 'Control+Command+A', // G51 Home (Clicky's Control+Command+A on macOS)
+  home: isMacPlatform() ? 'Control+Command+A' : 'Alt+Shift+H', // G51 Home. macOS keeps Control+Command+A. Linux and Windows use Alt+Shift+H.
   // Agenda is reached from the tray only (the Cluely bar redesign dropped its toolbar button). Kept out
   // of HOTKEY_ACTIONS so it gets no global key / no Settings row, but typed so the tray can trigger it.
   agenda: ''
