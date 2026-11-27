@@ -23,6 +23,14 @@ describe('IdentityCard', () => {
     expect(passAriaLabel({ ...SNAP, memberNumber: 1284, memberNumberLabel: '1284' })).toBe(
       'Métis member pass. Member 1284. MacBook Pro. License Personal.'
     )
+    expect(
+      passAriaLabel({
+        ...SNAP,
+        memberNumberLabel: 'Your number appears when your licence is active.'
+      })
+    ).toBe(
+      'Métis member pass. Member Your number appears when your licence is active. MacBook Pro. License Personal.'
+    )
   })
 
   it('renders identity on the front and the license face on the back', () => {

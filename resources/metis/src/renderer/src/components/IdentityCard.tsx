@@ -13,8 +13,12 @@ import {
 
 type ManagedTier = 'metis' | 'metis-light' | null
 
+function spokenClause(text: string): string {
+  return text.trim().replace(/[.!?]+$/, '')
+}
+
 export function passAriaLabel(snap: IdentitySnapshot, managedTier: ManagedTier = null): string {
-  return `Métis member pass. Member ${snap.memberNumberLabel}. ${snap.deviceName}. License ${licenseWord(snap, managedTier)}.`
+  return `Métis member pass. Member ${spokenClause(snap.memberNumberLabel)}. ${spokenClause(snap.deviceName)}. License ${spokenClause(licenseWord(snap, managedTier))}.`
 }
 
 function licenseWord(snap: IdentitySnapshot, managedTier: ManagedTier = null): string {
