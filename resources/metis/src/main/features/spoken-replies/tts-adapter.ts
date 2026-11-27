@@ -13,11 +13,22 @@
  * environment, stdin and line handling are unit-tested through the port; running it on Windows hardware is part of
  * the owner's audio checklist.
  */
-import { win32 as winPath } from 'node:path'
 import type { TtsVoice } from '@shared/spoken-replies'
 import { clampSpeechRate } from '@shared/spoken-replies-settings'
 import type { TtsProcessPort, TtsProcessSpec } from '../../infra/process/tts-process-host'
 import { parsePlaybackLine, parseVoiceList } from './tts-protocol'
+import { system32Path } from '../../windows-system-root'
+
+const WINDOWS_POWERSHELL_TOOL = 'WindowsPowerShell\\v1.0\\powershell.exe'
+
+/** PowerShell from the validated Windows directory. An injected systemRoot is a hint, not a path. */
+function windowsPowerShell(systemRoot: string | undefined): string {
+  if (systemRoot === undefined) return system32Path(WINDOWS_POWERSHELL_TOOL)
+  return system32Path(WINDOWS_POWERSHELL_TOOL, {
+    env: { SystemRoot: systemRoot, windir: systemRoot },
+    loadedModules: []
+  })
+}
 
 export interface TtsSpeakRequest {
   readonly text: string
@@ -172,13 +183,7 @@ export const WINDOWS_VOICES_SCRIPT = [
 const encodePowerShell = (script: string): string => Buffer.from(script, 'utf16le').toString('base64')
 
 export function createWindowsTtsAdapter(deps: { port: TtsProcessPort; systemRoot?: string }): TtsAdapter {
-  const powershell = winPath.join(
-    deps.systemRoot ?? process.env.SystemRoot ?? 'C:\\Windows',
-    'System32',
-    'WindowsPowerShell',
-    'v1.0',
-    'powershell.exe'
-  )
+  const powershell = windowsPowerShell(deps.systemRoot)
   const argsFor = (script: string): string[] => [
     '-NoLogo',
     '-NoProfile',
