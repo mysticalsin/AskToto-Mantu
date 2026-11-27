@@ -450,7 +450,7 @@ describe('MQA-197 — the overlay height is re-clamped whenever it changes displ
       'const auditLog = () => {}',
       'const liveOverlayLayout = () => "bar"',
       'const resolvedOverlayPlacementForDisplay = () => "top-center"',
-      'const userAnchor = createUserAnchor(() => win, { getDisplayMatching: () => ({ id: 1 }) })',
+      'const userAnchor = createUserAnchor(() => win, { getDisplayMatching: () => ({ id: 1 }) }); const moveSizeLatch = { hold: (b) => b, release: () => {} }',
       'const getDisplayMetrics = (d) => ({ bounds: d.workArea, workArea: d.workArea, hasNotch: false, notchWidth: 0, menuBarHeight: 0, source: "heuristic" })',
       'const ISLAND_TOP_MARGIN = 8',
       'const RESIZE_EDGE_MARGIN = 8',

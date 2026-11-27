@@ -3,8 +3,12 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writ
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { BrowserWindow } from 'electron'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+vi.mock('electron', () => ({
+  BrowserWindow: { getAllWindows: vi.fn(() => []) }
+}))
 vi.mock('./auth', () => ({ getGraphToken: vi.fn(async () => null) }))
 vi.mock('./logger', () => ({
   auditLog: vi.fn(),
@@ -19,6 +23,7 @@ import {
   TEAMS_NOTICE_SCOPES,
   TEAMS_NOTICE_TEXT,
   type TeamsNoticeDeps,
+  broadcastTeamsNotice,
   currentTeamsJoinUrl,
   resetTeamsNoticeMemory,
   tellTeamsMeetingChat,
@@ -593,5 +598,17 @@ describe('told chats survive a restart for 7 days [MF-42]', () => {
     expect(text).toContain("getPath('userData')")
     expect(text).toContain("createHash('sha256')")
     expect(text).toContain('7 * 24 * 60 * 60 * 1000')
+    expect(text).toContain("require('electron')")
+    expect(text).not.toMatch(/^\s*import\s*\{[^}]*BrowserWindow[^}]*\}\s*from\s*'electron'/m)
+  })
+})
+
+describe('broadcastTeamsNotice', () => {
+  it('does not throw when a window cannot be reached', () => {
+    const list = BrowserWindow.getAllWindows as ReturnType<typeof vi.fn>
+    list.mockImplementationOnce(() => {
+      throw new Error('display gone')
+    })
+    expect(() => broadcastTeamsNotice('Métis is recording this call.')).not.toThrow()
   })
 })

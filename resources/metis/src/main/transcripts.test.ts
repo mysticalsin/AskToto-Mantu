@@ -251,7 +251,7 @@ describe('transcripts', () => {
     expect(safeStorage.decryptString).not.toHaveBeenCalled()
   })
 
-  it('writes plaintext + index when encryption is off (unchanged default)', async () => {
+  it('writes plaintext + index when encryption is turned off (opt-out; the default is encrypted)', async () => {
     const file = await saveMeeting(settings, {
       title: 'Open meeting',
       mode: 'meeting',

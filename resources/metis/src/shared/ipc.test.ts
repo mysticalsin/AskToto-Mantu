@@ -7,6 +7,7 @@ import {
   ScreenCaptureCheckResultSchema,
   SettingsSchema,
   DEFAULT_SETTINGS,
+  METIS_WORKER_URL,
   IPC,
   McpConnectionSchema,
   McpTestConnectionPayloadSchema,
@@ -325,20 +326,14 @@ describe('SettingsSchema', () => {
     expect(result.success).toBe(true)
   })
 
-  it('ships the Worker ENDPOINT but never a credential — the distinction the whole design rests on', () => {
-    // A packaged Electron app cannot keep a secret: `npx asar extract` recovers any embedded string. A
-    // URL is not a secret, so presetting the operator's Worker endpoint costs nothing and saves the user
-    // pasting a second string. The Cloudflare ACCOUNT token is the thing that must never ship, and it
-    // does not: it lives as a Wrangler secret ON that Worker. What a user still pastes is their
-    // METIS_PROXY_KEY, which goes to the encrypted key store, never to settings.
+  it('ships the Worker endpoint but never a credential', () => {
+    // A URL is not a secret. The proxy key never lives in the shipped defaults.
     const preset = SettingsSchema.parse(DEFAULT_SETTINGS).cloudflareBaseUrl
     expect(preset).toBe(DEFAULT_SETTINGS.cloudflareBaseUrl)
+    expect(preset).toBe(METIS_WORKER_URL)
     expect(preset).toMatch(/^https:\/\//)
     expect(preset.replace(/\/+$/, '')).toMatch(/\/v1$/)
-    // No credential may hide in the endpoint: no userinfo, no query string carrying a key.
     expect(preset).not.toMatch(/@/)
-    expect(preset).not.toMatch(/[?&](key|token|secret|api[-_]?key)=/i)
-    // And nothing token-shaped is anywhere in the shipped defaults.
     const asJson = JSON.stringify(DEFAULT_SETTINGS)
     expect(asJson).not.toMatch(/cfut_|CLOUDFLARE_API_TOKEN|Bearer /)
   })

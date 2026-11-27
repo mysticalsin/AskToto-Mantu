@@ -168,7 +168,7 @@ describe('DustConnectionRow sign-in', () => {
         { sId: 'ws-fjord', name: 'Fjord' }
       ]
     })
-    const row = mount({ settings: settings() })
+    const row = mount({ settings: settings({ provider: 'cloudflare' }) })
     row.button(/Sign in to Dust/).props.onClick?.({} as never)
     await settle()
     await vi.advanceTimersByTimeAsync(5000)
@@ -177,6 +177,20 @@ describe('DustConnectionRow sign-in', () => {
     await settle()
     expect(toto.dustLoginPickWorkspace).toHaveBeenCalledWith('ws-fjord')
     expect(row.patch).toHaveBeenCalledWith({ provider: 'dust' })
+    expect(row.refresh).toHaveBeenCalled()
+  })
+
+  it('does not rewrite the provider when Dust is already the saved provider', async () => {
+    toto.dustLoginPoll.mockResolvedValue({
+      status: 'ok',
+      workspaces: [{ sId: 'ws-north', name: 'Northwind' }]
+    })
+    const row = mount({ settings: settings() })
+    row.button(/Sign in to Dust/).props.onClick?.({} as never)
+    await settle()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(toto.dustLoginPickWorkspace).toHaveBeenCalledWith('ws-north')
+    expect(row.patch).not.toHaveBeenCalledWith({ provider: 'dust' })
     expect(row.refresh).toHaveBeenCalled()
   })
 

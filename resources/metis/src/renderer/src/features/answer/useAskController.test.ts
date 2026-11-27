@@ -219,6 +219,25 @@ describe('requireProvider', () => {
       'Sign in to use your company AI, or connect your AI CLI in Settings.'
     )
   })
+
+  it('opens Dust sign-in instead of Settings when Dust is allowed and not ready', () => {
+    const onNeedDustSignIn = vi.fn()
+    const dust = render({ settings: { provider: 'dust' }, onNeedDustSignIn })
+    expect(dust.api.requireProvider()).toBe(false)
+    expect(onNeedDustSignIn).toHaveBeenCalledTimes(1)
+    expect(dust.openSettings).not.toHaveBeenCalled()
+  })
+
+  it('still opens Settings when the organization blocks Dust', () => {
+    const onNeedDustSignIn = vi.fn()
+    const org = render({ settings: { provider: 'dust', allowedProviders: ['openai'] }, onNeedDustSignIn })
+    expect(org.api.requireProvider()).toBe(false)
+    expect(onNeedDustSignIn).not.toHaveBeenCalled()
+    expect(org.openSettings).toHaveBeenCalledWith(
+      'ai',
+      'Your organization restricts which providers you can use. Switch to an approved provider here.'
+    )
+  })
 })
 
 describe('askScreen', () => {

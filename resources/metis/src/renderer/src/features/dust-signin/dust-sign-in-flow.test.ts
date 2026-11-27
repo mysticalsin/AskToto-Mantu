@@ -133,10 +133,10 @@ describe('friendlyDustSignInError', () => {
   })
 })
 
-// Owner rule: the user's own CLI first, then the company AI; Dust is used only when the user picks it in Settings > AI.
-describe('Dust is an option, never the default', () => {
-  it('a new profile does not start on Dust, and the schema default agrees', () => {
-    expect(DEFAULT_SETTINGS.provider).not.toBe('dust')
-    expect(BaseSettingsSchema.shape.provider.parse(undefined)).not.toBe('dust')
+// Owner 2026-11-26: Dust is the default for a new profile. A signed-in CLI still stays first (cli-autoselect).
+describe('Dust is the default for a new profile', () => {
+  it('a new profile and the schema default both start on Dust', () => {
+    expect(DEFAULT_SETTINGS.provider).toBe('dust')
+    expect(BaseSettingsSchema.shape.provider.parse(undefined)).toBe('dust')
   })
 })
