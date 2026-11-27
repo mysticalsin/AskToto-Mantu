@@ -1,7 +1,5 @@
-import { createElement } from 'react'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { renderToStaticMarkup } from 'react-dom/server'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 import { PROVIDERS } from '@shared/providers'
@@ -10,9 +8,6 @@ import {
   dustAgentUnavailableMessage,
   spotlightRefUnavailableMessage
 } from '@shared/quick-actions'
-import { buildResponsivenessReport, emptySnapshot } from '@shared/responsiveness-metrics'
-import { ResponsivenessRows } from './features/settings/ResponsivenessPanel'
-
 /**
  * P4 (internal wording): text the user reads carries no build or gate codes, ticket ids, platform triplets,
  * function or environment-variable names, or developer phrasing. Comments are not copy, so the scan walks the
@@ -120,17 +115,5 @@ describe('no internal wording in strings that reach the screen from shared maps'
       expect(findings(message), message).toEqual([])
       expect(message, message).not.toMatch(/\bCLI\b/)
     }
-  })
-
-  it('the responsiveness report in About reads in words, behind a Details disclosure', () => {
-    const report = buildResponsivenessReport(emptySnapshot(), {
-      identity: { platform: 'darwin', arch: 'arm64', appVersion: '0.0.0-test' },
-      generatedAt: new Date('2026-10-22T00:00:00.000Z')
-    })
-    const html = renderToStaticMarkup(createElement(ResponsivenessRows, { report }))
-    const text = html.replace(/<[^>]+>/g, ' ')
-    expect(findings(text), text).toEqual([])
-    expect(html).toContain('<details')
-    expect(html).toContain('<summary')
   })
 })

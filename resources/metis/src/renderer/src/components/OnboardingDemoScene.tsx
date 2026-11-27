@@ -415,7 +415,6 @@ export function OnboardingDemoScene({
                   mode="general"
                   onSetMode={() => {}}
                   body={body}
-                  onNewMeeting={() => {}}
                   onTranscript={() => {}}
                   transcriptShown
                 />
