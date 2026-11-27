@@ -438,7 +438,7 @@ export function Settings({
                     />
                     <ToggleRow
                       label="Always keep answers open"
-                      desc="An answer stays on screen when the pointer moves away, instead of resting. Esc or Close still closes it."
+                      desc="An answer stays on screen when the pointer moves away, instead of resting. Escape still closes it."
                       disabled={settings.managedKeys.includes('keepAnswersOpen')}
                       on={settings.keepAnswersOpen}
                       onChange={(v) => reportedPatch({ keepAnswersOpen: v })}
