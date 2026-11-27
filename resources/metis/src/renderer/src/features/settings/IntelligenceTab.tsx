@@ -637,11 +637,11 @@ export function GraphSection({
               <AgentStatus kind="loading" size="inline" caption />
             ) : !status.installed ? (
               <span className="text-[color:var(--cl-muted-foreground)]">
-                This tool is not on this computer, so the graph stays off.
+                The graph builder is not on this computer, so the graph stays off.
               </span>
             ) : !status.backend ? (
               <span className="text-[color:var(--cl-muted-foreground)]">
-                Connect Claude Code, or add a Claude or OpenAI key in Settings, AI tab, to build the graph.
+                Connect Claude Code, or add a Claude or OpenAI key in Settings → AI, to build the graph.
               </span>
             ) : status.error && !status.hasGraph ? (
               <span className="text-[color:var(--color-danger)]">{status.error}</span>
