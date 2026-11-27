@@ -38,7 +38,7 @@ import { HeroWelcome, OnboardingHeroVideo, prefersReducedMotion } from './Onboar
 import { OnboardingSignInScene } from './OnboardingSignInScene'
 import { AiConnectCard } from './AiConnectCard'
 import { OperatorReportingCaption } from '../features/settings/OperatorReportingSection'
-import { SETUP_ROW_CLASS, SetupFooter, SetupFrame, SetupRows } from './OnboardingSetupFrame'
+import { SETUP_ROW_CLASS, SetupFooter, SetupFrame, SetupRows, SetupStatusLine } from './OnboardingSetupFrame'
 import { prefetchOnboardingDemoChunks } from '../lib/onboarding-demo-prefetch'
 // Keep the scripted demo ready when the user reaches Reveal; its heavy Answer/Copilot
 // children remain lazy inside the demo scene.
@@ -1165,14 +1165,7 @@ export function OnboardingExperience({
                   >
                     <r.icon size={16} className="mt-0.5 shrink-0 text-[color:var(--color-ink-2)]" />
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-baseline gap-2">
-                        <p className="m-0 shrink-0 text-[13px] text-[color:var(--color-ink)]">{r.label}</p>
-                        {r.detail && (
-                          <p className="m-0 min-w-0 truncate text-[11px] text-[color:var(--color-ink-3)]" title={r.detail}>
-                            {r.detail}
-                          </p>
-                        )}
-                      </div>
+                      <SetupStatusLine label={r.label} detail={r.detail} />
                       {r.key === 'asr' && r.progress != null && (
                         <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/10">
                           <div

@@ -122,7 +122,8 @@ export function CaptureRightRowView({
   granted,
   help,
   hideLabel = false,
-  meetingLive
+  meetingLive,
+  stacked = false
 }: {
   row: CaptureRightRow
   busy: boolean
@@ -135,6 +136,8 @@ export function CaptureRightRowView({
   hideLabel?: boolean
   /** Settings is open during a live meeting: meeting-audio tests must not arm or play a tone. */
   meetingLive?: boolean
+  /** Onboarding setup: dot and status on one line, then the hint, then the button. */
+  stacked?: boolean
 }): JSX.Element {
   const phase = rowPhase(row, granted?.micTest)
   const showGranted =
@@ -148,6 +151,88 @@ export function CaptureRightRowView({
   const retestLabel = row.kind === 'screen' ? 'Test screen' : 'Test meeting audio'
   const held = meetingAudioHeld(row, variant, meetingLive)
   const blockTone = (): boolean => meetingAudioHeld(row, variant, meetingLive)
+  const hintText = held ? STOP_MEETING_TO_TEST : row.hint
+  const action = (
+    <>
+      {selfTesting ? (
+        <button type="button" disabled className={BUTTON[variant]}>
+          Testing…
+        </button>
+      ) : row.buttonLabel ? (
+        <button
+          type="button"
+          onClick={() => {
+            if (blockTone()) return
+            onFix(row)
+          }}
+          disabled={busy || held}
+          className={BUTTON[variant]}
+        >
+          {busy ? 'Working…' : row.buttonLabel}
+        </button>
+      ) : retest ? (
+        <button
+          type="button"
+          onClick={() => {
+            if (blockTone()) return
+            onFix({ ...row, fix: 'test' })
+          }}
+          disabled={busy || held}
+          className={BUTTON[variant]}
+        >
+          {retestLabel}
+        </button>
+      ) : granted && showGranted ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          {row.kind === 'microphone' && (
+            <button
+              type="button"
+              onClick={granted.onTestMic}
+              disabled={granted.micTest === 'running'}
+              className={BUTTON[variant]}
+            >
+              {granted.micTest === 'running' ? 'Testing…' : 'Test'}
+            </button>
+          )}
+          <button type="button" onClick={() => granted.onOpenSettings(row)} className={LINK}>
+            Open settings
+          </button>
+          {row.kind === 'microphone' && granted.micTest && (
+            <span role="status" className="text-[11px] leading-snug opacity-70">
+              {MIC_TEST_TEXT[granted.micTest]}
+            </span>
+          )}
+        </div>
+      ) : null}
+    </>
+  )
+  if (stacked) {
+    return (
+      <div
+        className="grid grid-cols-[8px_1fr] items-center gap-x-2 gap-y-1.5"
+        data-capture-right={row.kind}
+        data-status={row.status}
+        data-test-state={phase}
+        data-capture-layout="stack"
+      >
+        <span className={`h-2 w-2 rounded-full ${STATUS_COLOR[row.status]}`} aria-hidden="true" />
+        <span className="text-[11px] leading-snug opacity-70">{row.statusText}</span>
+        {hintText ? (
+          <p data-capture-hint="" className="col-start-2 m-0 text-[11px] leading-snug opacity-70">
+            {hintText}
+          </p>
+        ) : null}
+        <div data-capture-action="" className="col-start-2">
+          {action}
+        </div>
+        {help && row.status === 'needs-ok' && (
+          <div className="col-start-2">
+            <CaptureRightHelpLines help={help} variant={variant} />
+          </div>
+        )}
+      </div>
+    )
+  }
   return (
     <div
       className="flex items-start gap-2 px-2.5 py-2"
@@ -162,59 +247,10 @@ export function CaptureRightRowView({
           <span className="text-[11px] opacity-70">{row.statusText}</span>
         </div>
         <div data-capture-hint="" className={HINT_SLOT}>
-          {held ? STOP_MEETING_TO_TEST : row.hint}
+          {hintText}
         </div>
         <div data-capture-action="" className={ACTION_SLOT}>
-          {selfTesting ? (
-            <button type="button" disabled className={BUTTON[variant]}>
-              Testing…
-            </button>
-          ) : row.buttonLabel ? (
-            <button
-              type="button"
-              onClick={() => {
-                if (blockTone()) return
-                onFix(row)
-              }}
-              disabled={busy || held}
-              className={BUTTON[variant]}
-            >
-              {busy ? 'Working…' : row.buttonLabel}
-            </button>
-          ) : retest ? (
-            <button
-              type="button"
-              onClick={() => {
-                if (blockTone()) return
-                onFix({ ...row, fix: 'test' })
-              }}
-              disabled={busy || held}
-              className={BUTTON[variant]}
-            >
-              {retestLabel}
-            </button>
-          ) : granted && showGranted ? (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              {row.kind === 'microphone' && (
-                <button
-                  type="button"
-                  onClick={granted.onTestMic}
-                  disabled={granted.micTest === 'running'}
-                  className={BUTTON[variant]}
-                >
-                  {granted.micTest === 'running' ? 'Testing…' : 'Test'}
-                </button>
-              )}
-              <button type="button" onClick={() => granted.onOpenSettings(row)} className={LINK}>
-                Open settings
-              </button>
-              {row.kind === 'microphone' && granted.micTest && (
-                <span role="status" className="text-[11px] leading-snug opacity-70">
-                  {MIC_TEST_TEXT[granted.micTest]}
-                </span>
-              )}
-            </div>
-          ) : null}
+          {action}
         </div>
         {help && row.status === 'needs-ok' && <CaptureRightHelpLines help={help} variant={variant} />}
       </div>
