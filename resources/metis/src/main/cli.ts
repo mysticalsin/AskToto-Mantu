@@ -600,7 +600,7 @@ function runCliStreamOnce(opts: RunCliStreamOpts): { abort: () => void } {
     const absBin = await resolveBin(cfg.bin)
     if (!absBin) {
       wd.clear()
-      return fail(`${label} CLI not found. Set it up in Settings → CLI Integration.`)
+      return fail(`${label} CLI not found. Set it up in Settings → AI.`)
     }
 
     // Both CLIs need a throwaway working directory so they never touch the user's project.

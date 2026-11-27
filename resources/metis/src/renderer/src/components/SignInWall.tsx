@@ -192,7 +192,7 @@ export function SignInWall({
               onClick={onOpenSettings}
               className="no-drag cl-focus w-[280px] rounded-[12px] border border-[var(--cl-border)] px-5 py-2.5 text-[13px] font-semibold text-[color:var(--cl-foreground)] transition hover:brightness-110"
             >
-              Open Settings → Calendar
+              Open Settings → Meetings
             </button>
           )}
 

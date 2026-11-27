@@ -21,9 +21,9 @@ export const OUTLOOK_DRAFT_SCOPES = ['Mail.ReadWrite']
 export const OUTLOOK_EVENT_SCOPES = ['Calendars.ReadWrite']
 
 export const OUTLOOK_DRAFT_CONSENT_COPY =
-  'Outlook draft permission is not granted. Métis will not send mail. Use Open in Mail, or grant Mail.ReadWrite in Settings → Calendar.'
+  'Outlook draft permission is not granted. Métis will not send mail. Use Open in Mail, or grant Mail.ReadWrite in Settings → Meetings.'
 export const OUTLOOK_EVENT_CONSENT_COPY =
-  'Outlook calendar write is not granted. Métis will not send invites. Connect Outlook in Settings → Calendar.'
+  'Outlook calendar write is not granted. Métis will not send invites. Connect Outlook in Settings → Meetings.'
 
 export interface OutlookWriteStatus {
   signedIn: boolean

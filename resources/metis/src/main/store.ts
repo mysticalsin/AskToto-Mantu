@@ -973,7 +973,7 @@ export async function testApiKey(provider: ProviderId, key: string): Promise<Tes
   if (PROVIDERS[provider]?.kind === 'cli')
     return {
       ok: false,
-      error: 'CLI providers do not use API keys — connect via Settings → CLI Integration.'
+      error: 'CLI providers do not use API keys — connect via Settings → AI.'
     }
   // MQA-060: an empty key means "test the key I already have saved". The Settings input is cleared after a
   // save and never re-renders the secret, so without this the Test button could only ever test a freshly

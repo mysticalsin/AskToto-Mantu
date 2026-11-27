@@ -181,7 +181,7 @@ describe('MQA-062 — a dead CLI session stops reporting itself as connected', (
     expect(body).toMatch(
       /def\.kind === 'cli' && isAuthFailure\(message\)\s*\n\s*\? `\$\{def\.label\} is no longer signed in\./
     )
-    expect(body).toMatch(/Settings → CLI Integration/)
+    expect(body).toMatch(/Settings → AI/)
   })
 
   // Retiring on rejection only fires once the user has ALREADY asked something and watched it fail.

@@ -20,9 +20,9 @@ export function shortcutFailureMessage(
   const labels: Record<string, string> = SHORTCUT_LABELS
   const named = `${labels[first.action] ?? first.action} shortcut ${format(first.accel)}`
   if (failures.length === 1) {
-    return `${named} is used by another app. Choose a different one in Settings → Shortcuts.`
+    return `${named} is used by another app. Choose a different one in Settings → Identity.`
   }
-  return `${named} and ${failures.length - 1} more are used by another app. Choose different ones in Settings → Shortcuts.`
+  return `${named} and ${failures.length - 1} more are used by another app. Choose different ones in Settings → Identity.`
 }
 
 /** Returns the toast copy the first time a failure set is seen in this session and null afterwards. */
