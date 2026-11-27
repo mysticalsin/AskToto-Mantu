@@ -33,10 +33,13 @@ function licenseWord(snap: IdentitySnapshot, managedTier: ManagedTier = null): s
 export function IdentityCard({
   snapshot,
   managedTier = null,
+  managedAi,
   reducedMotion: reducedMotionProp
 }: {
   snapshot: IdentitySnapshot
   managedTier?: ManagedTier
+  /** False when this computer has no managed-AI connection. Omitted leaves the licence prompt. */
+  managedAi?: boolean
   reducedMotion?: boolean
 }): JSX.Element {
   const reduced = reducedMotionProp ?? prefersReducedMotion()
@@ -244,7 +247,9 @@ export function IdentityCard({
           <p className="metis-pass-copy">
             {managedTier
               ? 'Managed licence verified. Features and AI readiness are shown below.'
-              : 'Activate your Métis licence below to connect this device to managed AI.'}
+              : managedAi === false
+                ? 'Managed AI is not connected on this computer.'
+                : 'Activate your Métis licence below to connect this device to managed AI.'}
           </p>
           {snapshot.license.managedFilePresent && (
             <p className="metis-pass-copy metis-pass-copy--soft">An offline licence file is on this device. Managed AI uses the Métis licence below.</p>

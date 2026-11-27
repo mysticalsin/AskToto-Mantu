@@ -80,13 +80,17 @@ export function OperatorLicenseCard({
   return (
     <>
       {showIdentity && (
-        <IdentitySection managedTier={checking ? (plan?.lastKnownTier ?? null) : (status?.tier ?? null)} />
+        <IdentitySection
+          managedTier={checking ? (plan?.lastKnownTier ?? null) : (status?.tier ?? null)}
+          managedAi={status ? status.configured : undefined}
+        />
       )}
       <div className="mt-2 flex flex-col gap-2 rounded-[10px] border border-[var(--cl-border)] bg-white/[0.02] p-3">
         <span className="text-[13px] font-medium text-[color:var(--cl-foreground)]">Métis licence</span>
         <p className="text-[12px] text-[color:var(--cl-muted-foreground)]">
-          Activate the licence your administrator provided. Métis verifies this device and connects managed AI
-          automatically; no personal API key is needed.
+          {status && !status.configured
+            ? 'Managed AI is not connected on this computer. A licence key cannot connect it from here.'
+            : 'Activate the licence your administrator provided. Métis verifies this device and connects managed AI automatically; no personal API key is needed.'}
         </p>
         <div className="flex gap-2">
           <input
