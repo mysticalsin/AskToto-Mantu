@@ -500,7 +500,7 @@ describe('runCliStream — kill-on-result settles without waiting for child exit
         idleMs: 1000,
         handlers: { onDelta, onDone: vi.fn(), onError }
       })
-      await tick(6)
+      await tick(80)
       expect(h.spawnImpl).toHaveBeenCalled()
       vi.advanceTimersByTime(1000)
       expect(onError).toHaveBeenCalledTimes(1)

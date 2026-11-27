@@ -20,20 +20,19 @@ import { execFile, execFileSync } from 'node:child_process'
 import { closeSync, fstatSync, openSync, readFileSync, statSync, type Stats } from 'node:fs'
 import { constants as fsConstants, lstat, open, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
+import { system32Path } from './windows-system-root'
 // Via logger.ts, never `electron-log` directly — see the note on the same import in updater.ts.
 import { mainLog as log } from './logger'
 
-// Invoke Windows system tools by ABSOLUTE %SystemRoot%\System32 path, never bare name. Windows'
-// CreateProcess search order includes the current working directory, so a bare `powershell`/`icacls`
-// could execute an attacker-planted binary if AskToto is ever launched from an attacker-writable cwd —
-// and here that would subvert the very ACL check that decides whether to trust machine policy. An
-// absolute path removes cwd/PATH from the resolution entirely.
-const SYS32 = join(process.env.SystemRoot || process.env.windir || 'C:\\Windows', 'System32')
+// Invoke Windows system tools by an absolute path from the validated Windows directory, never a bare
+// name and never a raw SystemRoot. CreateProcess searches the current working directory first, so a
+// bare powershell or icacls could run a binary planted next to a shortcut. That would subvert the ACL
+// check that decides whether to trust machine policy.
 /** The ONE name any main-process module may use for powershell. Exported (rather than each caller
  *  re-deriving or, worse, spelling a bare 'powershell.exe') so the invariant above holds repo-wide:
  *  no main-process module spells a bare 'powershell.exe'. */
-export const WINDOWS_POWERSHELL = join(SYS32, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-const ICACLS = join(SYS32, 'icacls.exe')
+export const WINDOWS_POWERSHELL = system32Path('WindowsPowerShell\\v1.0\\powershell.exe')
+const ICACLS = system32Path('icacls.exe')
 
 /** Single source of truth for the machine-wide org-policy managed-config path (was duplicated across
  *  store.ts / auth.ts / transcripts.ts). */
