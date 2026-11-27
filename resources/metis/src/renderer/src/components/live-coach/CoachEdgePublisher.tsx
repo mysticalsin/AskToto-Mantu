@@ -41,22 +41,24 @@ export function CoachEdgeLivePublisher({
 }
 
 /**
- * While the live coach is off, the five-minute recap can still open. It is not a live view.
- * With no recap, the quiet payload keeps the window from becoming a live coach. It draws no card.
+ * The overlay's side of the right-edge coach. While the switch is off it does not publish a live view.
+ * A due recap publishes the recap card. Otherwise it publishes the quiet payload, which draws no card.
+ * Turning the switch on publishes the live view through the same window.
  */
-function CoachEdgeRecapWatch(): null {
+export function CoachEdgePublisher(props: PublisherProps): JSX.Element | null {
+  const on = props.coach.enabled === true
   const brief = useCoachBrief()
   const latest = useRef(brief)
   latest.current = brief
   useEffect(() => {
+    if (on) return
     const api = window.toto?.coachEdge
     if (!api) return
     void api.publish(brief.shown ? coachEdgeRecap(brief) : coachEdgeQuiet())
-  }, [brief.shown, brief.loading, brief.result, brief.intel])
+  }, [on, brief.shown, brief.loading, brief.result, brief.intel])
   useEffect(() => {
-    if (!brief.shown) return
+    if (on || !brief.shown) return
     return window.toto?.coachEdge?.onAct((action) => {
-      const held = latest.current
       applyCoachEdgeAction(action, {
         coach: {
           done() {},
@@ -64,19 +66,10 @@ function CoachEdgeRecapWatch(): null {
           togglePause() {},
           answerConsent() {}
         },
-        brief: held,
+        brief: latest.current,
         hideIt() {}
       })
     })
-  }, [brief.shown])
-  return null
-}
-
-/**
- * The overlay's side of the right-edge coach. While the switch is off it does not publish a live view.
- * Turning the switch on publishes the live view through the same window. The recap can show with the switch off.
- */
-export function CoachEdgePublisher(props: PublisherProps): JSX.Element | null {
-  const on = props.coach.enabled === true
-  return on ? <CoachEdgeLivePublisher {...props} /> : <CoachEdgeRecapWatch />
+  }, [on, brief.shown])
+  return on ? <CoachEdgeLivePublisher {...props} /> : null
 }
