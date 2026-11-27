@@ -162,7 +162,7 @@ export function registerWorkspaceIpc(deps: WorkspaceIpcDependencies): void {
     if (!requireAuth()) return publicSettings() // adds a folder to the brain's ingestion set — gate it like every other settings write
     const openDialogOpts: Electron.OpenDialogOptions = {
       properties: ['openDirectory'],
-      message: "Choose a shared folder whose transcripts feed this brain (e.g. a teammate's meetings folder)"
+      message: "Choose a folder of someone else's meetings. Your own meetings stay where they are."
     }
     const r = await showOpenDialog(openDialogOpts)
     if (!r.canceled && r.filePaths[0]) {

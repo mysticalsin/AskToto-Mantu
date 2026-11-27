@@ -172,8 +172,8 @@ export function MeetingsTab({
             <ManagedChip keys={settings.managedKeys} k="teamTranscriptFolders" />
           </div>
           <p className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-            Shared folders whose meeting transcripts also feed this brain, attributed by folder name. Point one at a
-            teammate&apos;s synced meetings folder to centralize the team&apos;s calls automatically.
+            Add a folder of someone else&apos;s meetings. Métis reads those transcripts and labels them with the folder
+            name. Your own meetings stay in the folder above.
           </p>
           {(settings.teamTranscriptFolders ?? []).length > 0 && (
             <div className="mt-2 flex flex-col gap-1">
@@ -193,8 +193,8 @@ export function MeetingsTab({
                       await window.toto.removeTeamTranscriptFolder(folder)
                       refreshSettings()
                     }}
-                    title="Stop ingesting this folder"
-                    aria-label={`Stop ingesting ${folder}`}
+                    title="Remove this folder"
+                    aria-label={`Remove ${folder}`}
                     className="no-drag cl-focus rounded-md p-1 text-[color:var(--cl-muted-foreground)] hover:bg-white/[0.08] hover:text-[color:var(--cl-foreground)] disabled:opacity-60"
                   >
                     <X size={12} aria-hidden="true" />
