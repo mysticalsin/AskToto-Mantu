@@ -998,6 +998,10 @@ function ResilienceSection({
   patch: (p: Partial<PublicSettings>) => void
 }): JSX.Element {
   const limited = settings.unhealthyProviders ?? []
+  const anyConnected =
+    settings.providerReady ||
+    Object.values(settings.cliConnected ?? {}).some(Boolean) ||
+    Object.values(settings.hasKeys ?? {}).some(Boolean)
   return (
     <Section
       title="Backups & limits"
@@ -1007,8 +1011,12 @@ function ResilienceSection({
         <div className="rounded-[10px] border border-[var(--cl-border)] bg-white/[0.02] p-3">
           {limited.length === 0 ? (
             <div className="flex items-center gap-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
-              <CircleCheck size={13} className="shrink-0 text-[color:var(--cl-primary)]" />
-              No provider limits hit right now.
+              {anyConnected ? (
+                <CircleCheck size={13} className="shrink-0 text-[color:var(--cl-primary)]" />
+              ) : null}
+              {anyConnected
+                ? 'No provider limits hit right now.'
+                : 'No AI is connected, so there is no limit to show.'}
             </div>
           ) : (
             <ul className="flex flex-col gap-1.5">
