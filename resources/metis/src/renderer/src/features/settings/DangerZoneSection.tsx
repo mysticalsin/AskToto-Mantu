@@ -175,7 +175,7 @@ export function DangerZoneSection({
       </select>
       <div className="mt-4 flex items-start justify-between gap-3 rounded-lg border border-[var(--cl-destructive)]/30 bg-[var(--cl-destructive)]/5 px-3 py-2.5">
         <div className="min-w-0">
-          <div className="text-[13px] font-medium text-[color:var(--cl-foreground)]">Delete all my data</div>
+          <div className="text-[13px] font-medium text-[color:var(--cl-foreground)]">Delete saved meetings</div>
           <div className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
             Permanently removes every saved meeting, note, and the knowledge graph from this device. Cannot be undone.
           </div>
@@ -186,7 +186,7 @@ export function DangerZoneSection({
           disabled={busy}
           className="no-drag cl-focus flex shrink-0 items-center gap-1.5 rounded-[10px] border border-[var(--cl-destructive)]/40 bg-[var(--cl-destructive)]/15 px-3 py-2 text-[12px] font-medium text-[color:var(--cl-destructive)] hover:bg-[var(--cl-destructive)]/25 disabled:opacity-50"
         >
-          <Trash2 size={13} /> {busy ? 'Deleting…' : 'Delete everything'}
+          <Trash2 size={13} /> {busy ? 'Deleting…' : 'Delete meetings'}
         </button>
       </div>
       {preservedCopies.length > 0 && (

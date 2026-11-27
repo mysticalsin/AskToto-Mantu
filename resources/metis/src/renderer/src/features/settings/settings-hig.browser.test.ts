@@ -298,7 +298,7 @@ describe('Settings HIG behaviour (C25)', () => {
       }
     })
     await expect.poll(() => page.locator('section').textContent()).toContain('could not be removed')
-    expect(await page.getByRole('button', { name: 'Delete everything' }).isDisabled()).toBe(false)
+    expect(await page.getByRole('button', { name: 'Delete meetings' }).isDisabled()).toBe(false)
   })
 
   it('a pane opened mid delete-all shows it running, then the pushed outcome, and starts no run itself', async () => {

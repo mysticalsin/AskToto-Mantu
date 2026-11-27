@@ -403,16 +403,16 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
       }
       const dialogOpts = {
         type: 'warning' as const,
-        title: 'Delete all Métis data',
+        title: 'Delete saved meetings',
         // Zero meetings is NOT an empty profile: the derived artifacts (.brain, the published wiki mirror,
         // the graph) outlive the transcripts they were built from, so a folder whose meetings were already
         // deleted one at a time still has plaintext to erase. This flow runs for it too.
         message: meetingCount
           ? `Delete all ${meetingCount} saved meeting${meetingCount === 1 ? '' : 's'}?`
-          : 'Delete all Métis data on this device?',
+          : 'Delete saved meetings, notes, and the knowledge graph on this device?',
         detail:
           'This permanently removes every saved transcript, note, and the knowledge graph from this device. This cannot be undone.',
-        buttons: ['Delete everything', 'Cancel'],
+        buttons: ['Delete meetings', 'Cancel'],
         defaultId: 1,
         cancelId: 1
       }
