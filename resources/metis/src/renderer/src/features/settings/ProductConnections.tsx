@@ -646,7 +646,7 @@ export function PlaneCard({ settings, patch }: { settings: PublicSettings; patch
       mark={<PlaneMark size={28} />}
       connect={() => window.toto.mcpPlaneConnect()}
       pinnedEndpoint="https://mcp.plane.so/http/api-key/mcp"
-      apiKeyHint="Personal or workspace access token"
+      apiKeyHint="Paste a Plane token. Connect is the usual way."
       extraFields={[{ key: 'X-Workspace-slug', label: 'Workspace name in the address', placeholder: 'acme' }]}
       operatorManaged={operatorPlane ?? undefined}
     />
