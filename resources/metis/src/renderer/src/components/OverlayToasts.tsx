@@ -47,6 +47,12 @@ export interface OverlayToastsProps {
   onListenRightsReady?: () => void
   /** Recording chrome is showing (the consent reminder only arms while it is). */
   listening: boolean
+  /** Renderer phase is still admitting. */
+  admitting?: boolean
+  /** Main has accepted this session. */
+  admitted?: boolean
+  /** A microphone or system track is open. */
+  capturing?: boolean
   lastConsentReminderAt: number
   requireConsentIndicator: boolean
   /** Mirrors the consent banner's own open state; the caller keeps it for its auto-hide rules. */
@@ -60,6 +66,19 @@ export interface OverlayToastsProps {
   onOpenShortcuts: () => void
   /** Failed-start action. Opens Settings on Speech, not Identity. */
   onOpenSpeechSettings?: () => void
+}
+
+/** Banner inputs for the listen session: phase, admission, and whether a track is open. */
+export function consentListenProps(
+  listen: { readonly phase: string; readonly admitted: boolean; readonly capturing: boolean },
+  listening: boolean
+): Pick<OverlayToastsProps, 'listening' | 'admitting' | 'admitted' | 'capturing'> {
+  return {
+    listening,
+    admitting: listen.phase === 'admitting',
+    admitted: listen.admitted,
+    capturing: listen.capturing
+  }
 }
 
 /** Every transient toast of the overlay, in one stable wrapper that widens the minimized pill's window. */
@@ -176,6 +195,9 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
       />
       <RecordingConsentReminder
         listening={props.listening}
+        admitting={props.admitting}
+        admitted={props.admitted}
+        capturing={props.capturing}
         lastReminderAt={props.lastConsentReminderAt}
         requireIndicator={props.requireConsentIndicator}
         onOpenChange={props.onConsentReminderOpenChange}
