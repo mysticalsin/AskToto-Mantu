@@ -14,8 +14,8 @@
  * Privacy/cost guardrails, all enforced here:
  *  - Private View hard-blocks it: getScreenshot() throws while it's on, and any cached description is dropped.
  *  - On-device only: the describe talks to the local llama-server sidecar; it never calls a cloud provider.
- *  - Screen-hash dedupe: an unchanged screen re-uses the existing description (only its freshness stamp is
- *    bumped) — a static screen costs a capture + hash, never a re-inference.
+ *  - Screen-hash dedupe: every refresh tick hashes the frame. An unchanged screen re-uses the
+ *    description and does not run OCR or a vision read. A hold, never longer than 30s, keeps that text fresh.
  *  - Throttled + single-flight: at most one describe at a time, no more often than MIN_DESCRIBE_INTERVAL_MS.
  *  - Failure backoff (M2-0429): a capture that keeps failing is retried 6 s → 10 min apart and stops after 5
  *    permission failures, with one screen.preprocess.suspended audit per streak (capture-backoff.ts).
@@ -34,7 +34,9 @@
  * Dependency-injected so the whole engine (eligibility, freshness/window matching, hash dedupe, the describe
  * request) is unit-testable with no Electron, no real sidecar, and no timers.
  */
+import { totalmem } from 'node:os'
 import type { ForegroundInfo, ForegroundWatcher } from './foreground-watcher'
+import { marketedRamGB, staticScreenHoldMs } from '../shared/device-budget'
 import { createCaptureBackoff, isPermissionTypeCaptureFailure } from './capture-backoff'
 import type { NormalizedBox } from './features/screen-ocr/picture-regions'
 import { formatScreenText, type ScreenPicture, type ScreenReading } from './features/screen-ocr/screen-layout'
@@ -126,6 +128,8 @@ export interface ScreenPreprocessDeps {
   now?: () => number
   log?: (level: 'warn' | 'info', message: string) => void
   audit?: (event: string, data?: Record<string, unknown>) => void
+  /** Marketed RAM in GiB. Absent: this module reads the machine. Tests inject a fixed class. */
+  advertisedRamGB?: () => number
 }
 
 export interface ScreenContext {
@@ -152,8 +156,9 @@ export interface ScreenPreprocess {
   isActive: () => boolean
   /** Test-only hooks (deterministic, timer-free). Never called by production code. */
   _test: {
-    describeForWindow: (windowId: string) => Promise<void>
+    describeForWindow: (windowId: string) => Promise<'unchanged' | 'updated' | undefined>
     handleWindowChange: (info: ForegroundInfo) => void
+    onRefreshTick: () => Promise<void>
     peekCache: () => CacheEntry | null
   }
 }
@@ -221,7 +226,10 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
   // failures, instead of every 6 s tick — reset by refresh() (a settings change) and by any success.
   const captureBackoff = createCaptureBackoff()
   let settingsKey = ''
+  let unchangedPasses = 0
+  let holdUntil = 0
   const platform = deps.platform ?? process.platform
+  const ramClass = (): number => deps.advertisedRamGB?.() ?? marketedRamGB(totalmem())
 
   // The dep is only ever wired on macOS (index.ts passes extractScreenText iff process.platform === 'darwin');
   // its presence IS the "OCR available" signal — no separate platform check needed here.
@@ -316,7 +324,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
     return pictures
   }
 
-  async function describeForWindow(forWindowId: string): Promise<void> {
+  async function describeForWindow(forWindowId: string): Promise<'unchanged' | 'updated' | undefined> {
     if (!eligible()) return
     if (deps.privateViewOn()) {
       cache = null // never hold a description while Private View is on
@@ -362,7 +370,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
         cache.generation === generation
       ) {
         cache = { ...cache, capturedAt: now() }
-        return
+        return 'unchanged'
       }
       // OCR-first when the platform provides it (macOS Vision helper): no model inference, structured
       // text, same cache/injection surface. Text-poor screens (or any OCR failure) fall through to the
@@ -425,6 +433,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
           ? { chars: text.length, mode, ...(pictureCount ? { pictures: pictureCount } : {}) }
           : { chars: text.length }
       )
+      return 'updated'
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       if (/private view/i.test(msg)) {
@@ -432,6 +441,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       } else {
         log('warn', `[screen-preprocess] describe failed: ${msg}`)
       }
+      return
     } finally {
       describing = false
     }
@@ -458,6 +468,8 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
 
   function handleWindowChange(info: ForegroundInfo): void {
     currentWindowId = info.windowId
+    unchangedPasses = 0
+    holdUntil = 0
     cache = null // the cached description belonged to the window we just left
     if (debounceTimer) clearTimeout(debounceTimer)
     debounceTimer = setTimeout(() => {
@@ -466,7 +478,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
     }, DESCRIBE_DEBOUNCE_MS)
   }
 
-  function onRefreshTick(): void {
+  async function onRefreshTick(): Promise<void> {
     // The watcher gave up mid-session (killed powershell, restart budget spent). From here on nothing can
     // drop the cache when the user switches apps, so shut down rather than keep describing blind.
     if (!windowSignalOk()) {
@@ -478,7 +490,15 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
     }
     const wid = activeWindowId()
     if (wid === null) return // no window observed yet — a description keyed to nothing is unusable
-    void describeForWindow(wid)
+    // The hold does not skip this tick. The hash is the cheap check; a full read runs only when it changes.
+    const pass = await describeForWindow(wid)
+    if (pass === 'unchanged') {
+      unchangedPasses += 1
+      holdUntil = now() + staticScreenHoldMs(unchangedPasses, ramClass())
+    } else if (pass === 'updated') {
+      unchangedPasses = 0
+      holdUntil = now() + REFRESH_INTERVAL_MS
+    }
   }
 
   function start(): void {
@@ -514,6 +534,8 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
     }
     currentWindowId = null
     cache = null
+    unchangedPasses = 0
+    holdUntil = 0
   }
 
   return {
@@ -551,7 +573,8 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
         cache = null
         return null
       }
-      if (now() - c.capturedAt > CONTEXT_TTL_MS) return null
+      const heldFresh = holdUntil > 0 && now() < holdUntil + CONTEXT_TTL_MS
+      if (!heldFresh && now() - c.capturedAt > CONTEXT_TTL_MS) return null
       // MQA-181: the window guard below is only a guard while the watcher is alive to move the window.
       // A dead watcher freezes activeWindowId() at whatever it last saw, so a stale description matches
       // itself and gets served for the previous app. Drop it and let the ask capture live instead.
@@ -571,6 +594,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
     _test: {
       describeForWindow,
       handleWindowChange,
+      onRefreshTick,
       peekCache: () => cache
     }
   }

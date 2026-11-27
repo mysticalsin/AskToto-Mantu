@@ -10,7 +10,8 @@ import {
   createStandaloneDictationCapture,
   shareCaptureHost
 } from '../features/dictation-capture'
-import { createFreshTermSource, type DictationVocabularyEntry } from '../features/dictation-capture/term-source'
+import { createDictationTermCache } from '../features/dictation-capture/dictation-term-cache'
+import type { DictationVocabularyEntry } from '../features/dictation-capture/term-source'
 import {
   createVoiceActionsRuntime as createRuntime,
   type VoiceActionsRuntime,
@@ -32,6 +33,7 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
   // One window serves both: dictation and hold-to-talk share the host, so the microphone, the warm model and the
   // pre-roll are not duplicated. A caller that brought its own dictation host (a test) keeps it, and then voice listens
   // in the renderer as before unless it brought a voice host too.
+  const dictionary = createDictationTermCache(loadDictionary)
   const own = deps.dictation?.capture ? null : createStandaloneDictationCapture(deps.platform)
   const shared = own ? shareCaptureHost(own) : null
   const capture = deps.dictation?.capture ?? shared?.dictation ?? undefined
@@ -41,8 +43,11 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
     dictation: {
       ...deps.dictation,
       capture,
-      refine: deps.dictation?.refine ?? createDictationRefiner(createFreshTermSource(loadDictionary)),
-      rescue: deps.dictation?.rescue ?? createDictationRescue()
+      refine: deps.dictation?.refine ?? createDictationRefiner(() => dictionary.terms()),
+      rescue: deps.dictation?.rescue ?? createDictationRescue(),
+      warmDictionary: () => {
+        void dictionary.warm()
+      }
     }
   })
 }
