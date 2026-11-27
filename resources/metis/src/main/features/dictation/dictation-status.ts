@@ -32,7 +32,7 @@ export const DICTATION_REASON_COPY: Readonly<Record<DictationReason, string>> = 
   recognition_unavailable: "Métis couldn't recognize that. Try again.",
   meeting_started: 'A meeting started, so dictation stopped.',
   screen_locked: 'The screen locked, so dictation stopped.',
-  system_suspend: 'The Mac went to sleep, so dictation stopped.',
+  system_suspend: 'The computer went to sleep, so dictation stopped.',
   renderer_reset: 'Métis restarted its window, so dictation stopped.',
   timeout: 'Dictation ran too long and stopped.',
   insertion_unsupported: "Métis can't type into this field, so your words were kept.",
