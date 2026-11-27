@@ -15,7 +15,6 @@ import {
   AlignLeft,
   Camera,
   Eye,
-  FileSearch,
   LogIn,
   LogOut,
   MessageSquare,
@@ -622,14 +621,7 @@ export function Settings({
                 <Section title="Permissions" icon={ShieldCheck}>
                   <PermissionsSection />
                 </Section>
-                <Section
-                  title="Usage"
-                  desc="On-device performance and quality. Never leaves this device."
-                  notice="privacy"
-                  icon={FileSearch}
-                >
-                  <SupportBundleSection />
-                </Section>
+                <SupportBundleSection />
                 <Section
                   title="Organisation reporting"
                   desc="What this device reports to your organisation."
