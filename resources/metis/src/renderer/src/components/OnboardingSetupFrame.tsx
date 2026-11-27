@@ -29,6 +29,23 @@ export function SetupRows({ children }: { children: ReactNode }): JSX.Element {
   )
 }
 
+/** Label and status on one wrapping line. Status text is never ellipsized. */
+export function SetupStatusLine({ label, detail }: { label: string; detail?: string }): JSX.Element {
+  return (
+    <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+      <p className="m-0 shrink-0 text-[13px] text-[color:var(--color-ink)]">{label}</p>
+      {detail ? (
+        <p
+          className="m-0 min-w-0 flex-1 break-words text-[11px] leading-snug text-[color:var(--color-ink-3)]"
+          data-setup-status=""
+        >
+          {detail}
+        </p>
+      ) : null}
+    </div>
+  )
+}
+
 export function SetupFooter({ children }: { children: ReactNode }): JSX.Element {
   return (
     <div className="flex shrink-0 items-center gap-2 py-2" data-setup-footer>

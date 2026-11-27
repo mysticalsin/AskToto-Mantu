@@ -43,6 +43,7 @@ export function OnboardingCaptureRight({
         variant="onboarding"
         help={helpFor(row)}
         hideLabel
+        stacked
       />
     </div>
   )
