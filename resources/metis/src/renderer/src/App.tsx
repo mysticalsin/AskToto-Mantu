@@ -58,7 +58,7 @@ import { AgentStatus } from './components/AgentStatus'
 import { SignInWall } from './components/SignInWall'
 import { LicenseGate } from './components/LicenseGate'
 import type { VisibilityToastState } from './components/VisibilityToast'
-import { OverlayToasts } from './components/OverlayToasts'
+import { OverlayToasts, consentListenProps } from './components/OverlayToasts'
 import { CoachEdgePublisher } from './components/live-coach/CoachEdgePublisher'
 import { useAppCoach } from './lib/live-coach/use-app-coach'
 import { CloudSpeechConsentPrompt } from './components/CloudSpeechConsentPrompt'
@@ -463,7 +463,7 @@ export function App(): JSX.Element {
   const [capturing, setCapturing] = useState(false)
   // Synchronous in-flight guard for askScreen(): capturing (state) only flips true via startTransition, so
   // two fast triggers (double-click / hotkey-plus-click) both read the OLD `capturing` and both start a
-  // capture before the deferred state update ever commits (mirrors listen.ts's startingRef pattern). Set in
+  // capture before the deferred state update ever commits (mirrors listen.ts's startToken pattern). Set in
   // askScreen before its first `await`, after the early returns the `finally` doesn't cover; cleared there.
   const capturingRef = useRef(false)
   const [captureError, setCaptureError] = useState<string | null>(null)
@@ -3140,7 +3140,7 @@ export function App(): JSX.Element {
             listen.listening
           )
         }
-        listening={showListeningChrome}
+        {...consentListenProps(listen, showListeningChrome)}
         lastConsentReminderAt={settings?.lastConsentReminderAt ?? 0}
         requireConsentIndicator={settings?.requireConsentIndicator ?? false}
         consentReminderOpen={consentReminderOpen}

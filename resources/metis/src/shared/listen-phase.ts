@@ -9,11 +9,12 @@ export function deriveListenPhase(input: {
   consentPending: boolean
   admitting: boolean
   admitted: boolean
+  capturing?: boolean
   failed: boolean
 }): ListenPhase {
-  if (input.admitted) return 'listening'
+  if (input.admitted && (input.capturing ?? true)) return 'listening'
   if (input.failed) return 'failed'
-  if (input.admitting) return 'admitting'
+  if (input.admitting || (input.admitted && input.capturing === false)) return 'admitting'
   if (input.consentPending) return 'awaiting-consent'
   return 'idle'
 }
