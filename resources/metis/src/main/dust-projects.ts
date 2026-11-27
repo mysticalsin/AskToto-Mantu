@@ -1,3 +1,5 @@
+import { scrubDustLogText } from './llm/dust-log'
+
 /**
  * Dust spaces + data sources ("projects" in Tony's wording). Spotlight Ref searches this corpus.
  * The cloud VM usually cannot call Totos-Mac's Dust; the live test hits the same endpoints when
@@ -134,11 +136,14 @@ export async function fetchDustProjects(opts: {
     const res = await fetchImpl(`${base}/api/v1/w/${encodeURIComponent(workspaceId)}/spaces`, { headers })
     if (!res.ok) {
       const body = await res.text().catch(() => '')
-      return { ok: false, error: `Dust spaces ${res.status}${body ? `: ${body.slice(0, 180)}` : ''}` }
+      const scrubbed = scrubDustLogText(body, key)
+      const detail = scrubbed ? `: ${scrubbed.slice(0, 180)}` : ''
+      return { ok: false, error: `Dust spaces ${res.status}${detail}` }
     }
     spacesJson = await res.json()
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e) }
+    const raw = e instanceof Error ? e.message : String(e)
+    return { ok: false, error: scrubDustLogText(raw, key) }
   }
 
   const spaceEntries = asArray(asRecord(spacesJson)?.spaces ?? asRecord(spacesJson)?.data)
