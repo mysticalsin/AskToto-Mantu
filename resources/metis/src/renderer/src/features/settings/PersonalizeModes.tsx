@@ -70,7 +70,7 @@ function ModePromptEditor({
         onCommit={(v) => patch({ modePrompts: { ...settings.modePrompts, [mode]: v } })}
         className={[
           ctl,
-          'min-h-24 w-full resize-y overflow-y-auto text-[12px] leading-relaxed [field-sizing:content]',
+          'min-h-[280px] w-full flex-1 resize-y overflow-y-auto rounded-2xl border-[var(--cl-border)] bg-white/[0.03] px-4 py-3 text-[13px] leading-relaxed [field-sizing:content]',
           locked ? 'opacity-60' : ''
         ].join(' ')}
       />
@@ -480,7 +480,7 @@ export function PersonalizeModes({
       </div>
 
       {/* Right — selected mode's prompt + files + sticky footer */}
-      <div className="flex min-w-0 flex-col gap-4">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4">
         {/* Header */}
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
@@ -607,15 +607,10 @@ export function PersonalizeModes({
           </div>
         </div>
 
-        <details className="rounded-[10px] border border-[var(--cl-border)] px-3 py-2">
-          <summary className="cursor-pointer text-[12px] font-medium text-[color:var(--cl-foreground)]">
-            Prompt
-          </summary>
-          <div className="mt-2 flex flex-col gap-3">
-            <ModePromptEditor settings={settings} patch={patch} mode={safeSelected} />
-            <ContextDocs settings={settings} patch={patch} mode={safeSelected} />
-          </div>
-        </details>
+        <div className="flex min-h-0 flex-1 flex-col gap-4">
+          <ModePromptEditor settings={settings} patch={patch} mode={safeSelected} />
+          <ContextDocs settings={settings} patch={patch} mode={safeSelected} />
+        </div>
 
         {/* Sticky footer: Set active */}
         {active !== safeSelected && (
