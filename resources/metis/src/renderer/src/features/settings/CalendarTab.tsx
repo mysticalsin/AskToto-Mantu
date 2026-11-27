@@ -13,6 +13,7 @@ import { notificationsView, useSettingsOsState } from './os-state'
 import { OsSettingsHint } from './OsSettingsHint'
 import { OUTLOOK_SIGN_OUT_CONFIRMATION } from './settings-confirmations'
 import { SIGN_IN_TO_ENABLE, accountSurfaceForMicrosoftAuth } from '@shared/sso-onboarding'
+import { microsoftAccountFromStatus } from '../../lib/microsoft-account'
 import { TEAMS_NOTICE_TEXT } from '@shared/teams-chat-notice'
 
 // ---------------------------------------------------------------------------
@@ -184,7 +185,8 @@ export function CalendarTab({
     )
   }
 
-  const isOutlookConnected = !!authStatus?.signedIn
+  const account = microsoftAccountFromStatus(authStatus)
+  const isOutlookConnected = account?.signedIn === true
   const accountSurface = accountSurfaceForMicrosoftAuth(settings.microsoftAuth)
   // Meeting alerts show what the OS allows, with a way to fix it when it refuses (HIG).
   const { osState } = useSettingsOsState()
@@ -223,7 +225,7 @@ export function CalendarTab({
             <div className="cl-card flex items-center justify-between gap-3 px-3 py-2.5">
               <div className="flex items-center gap-2">
                 {connectedPill}
-                <span className="text-[12px] text-[color:var(--cl-foreground)]">{authStatus?.email}</span>
+                <span className="text-[12px] text-[color:var(--cl-foreground)]">{account?.email}</span>
               </div>
               <button
                 type="button"

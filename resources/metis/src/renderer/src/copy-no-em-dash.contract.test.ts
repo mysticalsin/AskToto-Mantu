@@ -30,6 +30,8 @@ const MODULES = [
   './components/Answer',
   './components/Copilot',
   './components/SignInWall',
+  './components/OnboardingSignInScene',
+  './lib/microsoft-account',
   './components/LicenseGate',
   './components/AgendaView',
   './components/UpdateReadyToast',
