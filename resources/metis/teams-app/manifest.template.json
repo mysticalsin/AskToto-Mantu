@@ -1,0 +1,48 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.31/MicrosoftTeams.schema.json",
+  "manifestVersion": "1.31",
+  "version": "{{VERSION}}",
+  "id": "{{PRESENCE_APP_ID}}",
+  "developer": {
+    "name": "Métis",
+    "websiteUrl": "https://{{VALID_DOMAIN}}/",
+    "privacyUrl": "https://{{VALID_DOMAIN}}/privacy",
+    "termsOfUseUrl": "https://{{VALID_DOMAIN}}/terms"
+  },
+  "name": {
+    "short": "Métis",
+    "full": "Métis"
+  },
+  "description": {
+    "short": "Métis joins to tell the room, captures no audio, leaves when recording stops.",
+    "full": "Métis joins the Teams call to tell the room, captures no audio, and leaves when recording stops."
+  },
+  "icons": {
+    "color": "color.png",
+    "outline": "outline.png"
+  },
+  "accentColor": "#936a85",
+  "bots": [
+    {
+      "botId": "{{PRESENCE_APP_ID}}",
+      "scopes": ["groupChat"],
+      "supportsCalling": true,
+      "supportsVideo": false
+    }
+  ],
+  "webApplicationInfo": {
+    "id": "{{PRESENCE_APP_ID}}",
+    "resource": "api://{{PRESENCE_APP_ID}}"
+  },
+  "authorization": {
+    "permissions": {
+      "resourceSpecific": [
+        {
+          "name": "Calls.JoinGroupCalls.Chat",
+          "type": "Application"
+        }
+      ]
+    }
+  },
+  "validDomains": ["{{VALID_DOMAIN}}"]
+}
