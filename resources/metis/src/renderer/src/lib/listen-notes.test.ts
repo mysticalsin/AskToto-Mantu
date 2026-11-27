@@ -120,7 +120,7 @@ describe('LS-2 lean cloudSpeechStartMessage', () => {
       for (const code of codes) {
         const message = cloudSpeechStartMessage(code, { state, pct: 42.9 })
         expect(message).toMatch(/The on-device backup is still downloading \(42%\); try again in a few minutes\./)
-        expect(message).not.toMatch(/Settings → Audio/)
+        expect(message).not.toMatch(/Settings → Speech/)
       }
     expect(cloudSpeechStartMessage('CONNECT', { state: 'downloading', pct: null })).toBe(
       "Couldn't reach cloud speech. The on-device backup is still downloading; try again in a few minutes."
@@ -133,14 +133,14 @@ describe('LS-2 lean cloudSpeechStartMessage', () => {
       for (const code of codes) {
         const message = cloudSpeechStartMessage(code, { state, pct: 10 })
         expect(message).toMatch(/The on-device backup isn't available\./)
-        expect(message).not.toMatch(/Settings → Audio|downloading/)
+        expect(message).not.toMatch(/Settings → Speech|downloading/)
       }
   })
 
   it('keeps the on-device advice only when the backup is ready or the package bundles Parakeet', () => {
     for (const code of codes) {
       const plain = cloudSpeechStartMessage(code)
-      expect(plain).toMatch(/Settings → Audio/)
+      expect(plain).toMatch(/Settings → Speech/)
       expect(cloudSpeechStartMessage(code, null)).toBe(plain)
       expect(cloudSpeechStartMessage(code, undefined)).toBe(plain)
       expect(cloudSpeechStartMessage(code, { state: 'ready', pct: 100 })).toBe(plain)
