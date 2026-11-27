@@ -30,7 +30,7 @@ export const DICTATION_COPY = {
     'Starts the next dictation without losing your first word. The microphone stays open for a few seconds after each one, and your computer shows its microphone indicator meanwhile. Off by default.',
   soundsLabel: 'Play a sound when dictation starts and stops',
   soundsDesc:
-    'A short, quiet tone tells you when to speak and when Métis has stopped listening. Turning off Interface sounds in Audio settings silences it too.',
+    'A short, quiet tone tells you when to speak and when Métis has stopped listening. Turning off Interface sounds in Speech silences it too.',
   rememberLabel: 'Remember what I dictate on this computer',
   rememberDesc:
     'Keeps recovery drafts and learns the corrections you make, so dictation gets your words right. Stored encrypted on this computer. Off by default.',
