@@ -17,12 +17,14 @@ import {
   SOURCE_WHY_MAX,
   SPOTLIGHT_REF_ID,
   SPOTLIGHT_REF_LABEL,
+  TopicTagSchema,
   injectionLike,
   type CoachSourceStatus,
   type CoachSourceTip,
   type CoachSourcesQueryRequest
 } from '@shared/live-coach/sources'
 import type { McpConnection } from '@shared/mcp-connections'
+import { redactSecrets } from '@shared/redact'
 import type { CustomMcpService } from '../custom-mcp/custom-mcp-service'
 import { customToolEffectClass, researchQueryArg } from '../custom-mcp/effect-class'
 import type { Registration } from '../custom-mcp/registry'
@@ -157,6 +159,30 @@ function tipsFrom(
   return tips
 }
 
+const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim()
+
+/** Cut to a code-unit cap without leaving a split surrogate pair. */
+function clip(text: string, max: number): string {
+  if (text.length <= max) return text
+  const end = text.charCodeAt(max - 1)
+  return text.slice(0, end >= 0xd800 && end <= 0xdbff ? max - 1 : max)
+}
+
+/**
+ * The only string a coach connection is asked. Company, then up to three topic tags. A free-form question is ignored.
+ * A semicolon in the company cannot open a fake tag. Secrets are removed before either cap.
+ */
+function outgoingQuery(request: { company?: unknown; topics?: unknown }): string {
+  const rawCompany = typeof request.company === 'string' ? request.company : ''
+  const company = clip(redactSecrets(oneLine(rawCompany.replace(/;/g, ' '))), 120)
+  const rawTopics = Array.isArray(request.topics) ? request.topics : []
+  const topics = rawTopics
+    .filter((tag): tag is string => typeof tag === 'string' && TopicTagSchema.safeParse(tag).success)
+    .slice(0, 3)
+  const built = [company, topics.join(', ')].filter(Boolean).join('; ')
+  return clip(redactSecrets(built), SOURCE_QUERY_MAX_CHARS).trim()
+}
+
 export function createCoachSources(deps: CoachSourcesDeps) {
   const timeoutMs = deps.timeoutMs ?? SOURCE_TIMEOUT_MS
   let cacheMeeting = 0
@@ -270,15 +296,15 @@ export function createCoachSources(deps: CoachSourcesDeps) {
 
     /**
      * Tips for the live conversation from the connections that are connected, read-capable and switched on. Nothing is
-     * called while the coach or the connection is off. Cached per meeting and question, a skip included.
+     * called while the coach or the connection is off. The question is built here from the company and topic tags.
+     * Cached per meeting and built question, a skip included.
      */
     async query(request: CoachSourcesQueryRequest): Promise<CoachSourceTip[]> {
       const s = deps.settings()
       if (!s.liveCoach) return []
       const wanted = bind(await registrations()).filter((b) => s.liveCoachSources[b.sourceId] === true)
       if (wanted.length === 0) return []
-      const redacted = s.redactSensitive ? deps.redact(request.query) : request.query
-      const query = redacted.slice(0, SOURCE_QUERY_MAX_CHARS).trim()
+      const query = outgoingQuery(request)
       if (!query) return []
       if (cacheMeeting !== request.meetingStartedAt) {
         cacheMeeting = request.meetingStartedAt
