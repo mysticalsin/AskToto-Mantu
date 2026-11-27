@@ -88,6 +88,20 @@ export function optionalConfirmKey(key: string): 'keep' | null {
   return key === 'Escape' ? 'keep' : null
 }
 
+/** The macOS helper is part of the Mac app. Other computers should not be told it is on this device. */
+export function nonRemovableForPlatform(platform: string) {
+  const name = platform.toLowerCase()
+  if (name.includes('linux') || name.includes('win')) {
+    return NON_REMOVABLE_COMPONENTS.filter((item) => item.id !== 'mac-helper')
+  }
+  return NON_REMOVABLE_COMPONENTS
+}
+
+function fixedComponents() {
+  const platform = typeof navigator === 'undefined' ? '' : navigator.platform
+  return nonRemovableForPlatform(platform)
+}
+
 /** Presentational: one row per optional component with size, provider, privacy, failure and a two-step Remove. */
 export function OptionalComponentsView(props: OptionalComponentsViewProps): JSX.Element {
   const { components, plan, receipt, receipts, message, busy } = props
@@ -212,7 +226,7 @@ export function OptionalComponentsView(props: OptionalComponentsViewProps): JSX.
       </ul>
       <h4 className="mt-3 text-[12px] font-medium text-[color:var(--cl-foreground)]">Also on this device</h4>
       <ul className="mt-1 flex flex-col gap-1.5 p-0 text-[11px]" style={{ listStyle: 'none' }}>
-        {NON_REMOVABLE_COMPONENTS.map((item) => (
+        {fixedComponents().map((item) => (
           <li key={item.id} data-component={item.id} className="text-[color:var(--cl-muted-foreground)]">
             <span className="font-medium text-[color:var(--cl-foreground)]">{item.label}</span> · {item.provider}.{' '}
             {item.privacyNote} Not removable.

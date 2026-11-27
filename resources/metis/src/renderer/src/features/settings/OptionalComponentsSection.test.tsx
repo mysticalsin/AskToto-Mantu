@@ -7,6 +7,7 @@ import type { OptionalComponentStatus } from '@shared/speech-pack'
 import {
   OptionalComponentsView,
   formatBytes,
+  nonRemovableForPlatform,
   optionalConfirmKey,
   type OptionalComponentsViewProps
 } from './OptionalComponentsSection'
@@ -87,6 +88,14 @@ function render(over: Partial<OptionalComponentsViewProps> = {}): { html: string
   }
 }
 
+describe('non-removable components follow the computer', () => {
+  it('hides the macOS helper on Linux and Windows', () => {
+    expect(nonRemovableForPlatform('Linux x86_64').map((item) => item.id)).not.toContain('mac-helper')
+    expect(nonRemovableForPlatform('Win32').map((item) => item.id)).not.toContain('mac-helper')
+    expect(nonRemovableForPlatform('MacIntel').map((item) => item.id)).toContain('mac-helper')
+  })
+})
+
 describe('OptionalComponentsSection (G87)', () => {
   it('shows size, provider, source host and privacy for each component', () => {
     const { text } = render()
@@ -102,7 +111,9 @@ describe('OptionalComponentsSection (G87)', () => {
   it('lists the components that are not removable, with provider and privacy', () => {
     const { text } = render()
     expect(text).toContain('Also on this device')
-    expect(text).toContain('macOS helper')
+    const platform = typeof navigator === 'undefined' ? '' : navigator.platform.toLowerCase()
+    if (platform.includes('linux') || platform.includes('win')) expect(text).not.toContain('macOS helper')
+    else expect(text).toContain('macOS helper')
     expect(text).toContain('System voices')
     expect(text).toContain('MCP servers')
     expect(text).toContain('Not removable.')
