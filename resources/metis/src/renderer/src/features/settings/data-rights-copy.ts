@@ -76,7 +76,7 @@ export function signedOutEraseConfirmation(savedMeetings?: number | null): Confi
 /** What the person is told about each closed code a receipt can carry. No path, no error text: only these sentences. */
 const EXCEPTION_COPY: Readonly<Record<string, string>> = {
   'cloud-sync-recycle-bin':
-    'Copies kept by OneDrive or your other devices are outside Métis. Empty the OneDrive recycle bin and delete them on your other devices.',
+    'Copies kept by a cloud folder or your other devices are outside Métis. Delete those copies where they are kept.',
   'operator-endpoint-missing':
     "Records your organisation keeps are not removed from here. Ask your organisation's administrator to delete them.",
   'memory-server-owner-delete-missing': 'Some memory held outside this device could not be removed from here yet.',

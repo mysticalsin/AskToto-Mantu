@@ -43,6 +43,14 @@ describe('data rights copy (G82)', () => {
     }
   })
 
+  it('a cloud copy is not described as an OneDrive recycle bin', () => {
+    const text = exceptionText('cloud-sync-recycle-bin')
+    expect(text).toBe(
+      'Copies kept by a cloud folder or your other devices are outside Métis. Delete those copies where they are kept.'
+    )
+    expect(text).not.toContain('OneDrive')
+  })
+
   it('the owner-changed code has plain text', () => {
     expect(exceptionText('owner-changed')).not.toBe('Not removed.')
   })
