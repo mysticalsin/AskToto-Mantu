@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { audioChoiceLine, preloadScreenOffHint } from './AudioTab'
+import { audioChoiceLine, liveTranscriptDesc, preloadScreenOffHint } from './AudioTab'
 
 describe('Listen to choice lines', () => {
   it('names a missing microphone or speaker instead of describing a capture that cannot run', () => {
@@ -18,6 +18,15 @@ describe('Listen to choice lines', () => {
     expect(audioChoiceLine('mic', 'Needs a microphone', { input: 1, output: 0 })).toBe('Needs a microphone')
     expect(audioChoiceLine('both', 'Needs Mic + Screen Recording', { input: 1, output: 1 })).toBe(
       'Needs Mic + Screen Recording'
+    )
+  })
+
+  it('does not offer a live transcript when nothing can be heard', () => {
+    expect(liveTranscriptDesc(true)).toBe(
+      'No microphone or speaker was found, so there is no live transcript to show.'
+    )
+    expect(liveTranscriptDesc(false)).toBe(
+      'Shows the transcript next to suggested replies. Off leaves only the replies.'
     )
   })
 

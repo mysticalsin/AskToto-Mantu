@@ -102,6 +102,12 @@ export function audioChoiceLine(
   return perm
 }
 
+/** A live transcript needs something to hear. The row stays off when this computer has neither device. */
+export function liveTranscriptDesc(noAudio: boolean): string {
+  if (noAudio) return 'No microphone or speaker was found, so there is no live transcript to show.'
+  return 'Shows the transcript next to suggested replies. Off leaves only the replies.'
+}
+
 function AudioChoices({
   settings,
   patch
@@ -465,10 +471,11 @@ export function AudioTab({
         </label>
         <ToggleRow
           label="Show live transcript"
-          desc="Shows the transcript next to suggested replies. Off leaves only the replies."
-          on={settings.showLiveTranscript}
+          desc={liveTranscriptDesc(noMic && noSpeaker)}
+          on={noMic && noSpeaker ? false : settings.showLiveTranscript}
           onChange={(v) => patch({ showLiveTranscript: v })}
-          disabled={settings.managedKeys.includes('showLiveTranscript')}
+          disabled={settings.managedKeys.includes('showLiveTranscript') || (noMic && noSpeaker)}
+          managedChip={settings.managedKeys.includes('showLiveTranscript')}
         />
         <ToggleRow
           label="Show full transcript in review"
