@@ -522,18 +522,21 @@ export function AudioTab({
           </select>
         </label>
         <LiveTranslationRow settings={settings} patch={patch} />
+        {noMic || !canDraft ? (
+          <p className="m-0 px-1 py-2 text-[12px] leading-snug text-[color:var(--cl-foreground)]">
+            Auto-answer. {autoAnswerDesc({ noMic, canDraft })}
+          </p>
+        ) : (
         <ToggleRow
           label="Auto-answer"
           desc={autoAnswerDesc({ noMic, canDraft })}
-          on={noMic || !canDraft ? false : settings.autoSuggest}
-          onChange={(v) => {
-            if (noMic || !canDraft) return
-            patch({ autoSuggest: v })
-          }}
-          disabled={settings.managedKeys.includes('autoSuggest') || !canDraft || noMic}
+          on={settings.autoSuggest}
+          onChange={(v) => patch({ autoSuggest: v })}
+          disabled={settings.managedKeys.includes('autoSuggest')}
           managedChip={settings.managedKeys.includes('autoSuggest')}
           icon={MessageSquare}
         />
+        )}
         {noMic || !canDraft ? null : (
         <label className="flex items-center justify-between gap-3 px-1 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
           <span className="flex items-center gap-2">
@@ -556,14 +559,25 @@ export function AudioTab({
           />
         </label>
         )}
+        {noMic && noSpeaker ? (
+          <p className="m-0 px-1 py-2 text-[12px] leading-snug text-[color:var(--cl-foreground)]">
+            Show live transcript. {liveTranscriptDesc(true)}
+          </p>
+        ) : (
         <ToggleRow
           label="Show live transcript"
-          desc={liveTranscriptDesc(noMic && noSpeaker)}
-          on={noMic && noSpeaker ? false : settings.showLiveTranscript}
+          desc={liveTranscriptDesc(false)}
+          on={settings.showLiveTranscript}
           onChange={(v) => patch({ showLiveTranscript: v })}
-          disabled={settings.managedKeys.includes('showLiveTranscript') || (noMic && noSpeaker)}
+          disabled={settings.managedKeys.includes('showLiveTranscript')}
           managedChip={settings.managedKeys.includes('showLiveTranscript')}
         />
+        )}
+        {noMic && noSpeaker ? (
+          <p className="m-0 px-1 py-2 text-[12px] leading-snug text-[color:var(--cl-foreground)]">
+            Show full transcript in review. {review.desc}
+          </p>
+        ) : (
         <ToggleRow
           label="Show full transcript in review"
           desc={review.desc}
@@ -572,9 +586,10 @@ export function AudioTab({
             if (!review.writes) return
             patch({ showFullTranscriptInReview: v })
           }}
-          disabled={review.disabled || settings.managedKeys.includes('showFullTranscriptInReview')}
+          disabled={review.disabled}
           managedChip={review.managedChip}
         />
+        )}
         {!isCloudOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive)) && (
           <OnDeviceSpeechSettings settings={settings} patch={patch} bridge={speechPackBridge} bundled={asrBundled} />
         )}

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
   LISTEN_TO_ABSENT,
@@ -13,6 +14,13 @@ import {
 } from './AudioTab'
 
 describe('Auto-answer', () => {
+  it('puts the blocker in the page when the switch cannot run', () => {
+    const src = readFileSync(new URL('./AudioTab.tsx', import.meta.url), 'utf8')
+    expect(src).toContain('Auto-answer. {autoAnswerDesc({ noMic, canDraft })}')
+    expect(src).toContain('Show live transcript. {liveTranscriptDesc(true)}')
+    expect(src).toContain('Show full transcript in review. {review.desc}')
+  })
+
   it('names one blocker, the microphone before the missing AI', () => {
     expect(autoAnswerDesc({ noMic: true, canDraft: false })).toBe(
       'No microphone was found, so a reply cannot start.'
