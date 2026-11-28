@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, memo, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, memo, type ReactNode } from 'react'
 import {
   Image,
   CornerDownLeft,
@@ -291,11 +291,14 @@ function IconTool({
   ariaPressed?: boolean
   children: ReactNode
 }): JSX.Element {
+  const hintId = useId()
+  const described = hint != null && hint !== title
   return (
     <div className="group relative inline-flex">
       <button
         type="button"
         aria-label={title}
+        aria-describedby={described ? hintId : undefined}
         aria-haspopup={ariaHasPopup ? 'menu' : undefined}
         aria-expanded={ariaExpanded}
         aria-pressed={ariaPressed}
@@ -326,6 +329,7 @@ function IconTool({
           on-screen and clear of "Ask anything…" above, at the cost of a couple of px tucked over the
           icon's own padding — invisible in practice since the cursor is already on the icon on hover. */}
       <span
+        id={described ? hintId : undefined}
         className={[
           'pointer-events-none absolute top-1.5 z-20 -translate-y-full whitespace-nowrap rounded-lg bg-black/90 px-2.5 py-0.5 text-[11px] font-medium text-white opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100 peer-focus-visible:opacity-100',
           edgeRight ? 'right-0' : edgeLeft ? 'left-0' : 'left-1/2 -translate-x-1/2'
