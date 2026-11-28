@@ -48,6 +48,7 @@ export type DataStoreId =
   | 'artifacts-registry'
   | 'task-browser-profile'
   | 'operator-outbox'
+  | 'feedback-outbox'
   | 'mcp-push-queue'
   | 'history-cache'
   | 'crash-logs'
@@ -507,6 +508,19 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     recreatedBy: ['operator reporting'],
     names: ['operator-queue.json'],
     owner: 'operator-queue.ts'
+  }),
+  row({
+    id: 'feedback-outbox',
+    label: 'Queued feedback reports',
+    dataClass: 'outbox',
+    location: 'user-data',
+    encryptedAtRest: 'always',
+    scope: 'device',
+    phase: 1,
+    recreatedBy: ['a feedback report waiting to send'],
+    names: ['feedback-outbox'],
+    owner: 'features/feedback/outbox.ts',
+    paths: ['feedback-outbox']
   }),
   row({
     id: 'mcp-push-queue',

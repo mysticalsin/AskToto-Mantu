@@ -24,6 +24,9 @@ import { sha256Hex } from './crypto'
 import { geoFromRequest, type CfGeo } from './geo'
 import { verifyDeviceRequest, withVerifiedLicense, type VerifiedDeviceLicense } from './device-auth'
 import { json } from './http'
+import { rateBucketFor } from './rate-buckets'
+import { handleFeedbackDevice, readFeedbackBody } from './feedback/device-route'
+import { emailNotifier } from './feedback/notifier'
 import { d1Store, type D1DatabaseLike } from './d1'
 import { fundedProviders } from './keys'
 import { issuedLicenseActive, licenseFromIngest, parseLicenseId, seatAuthorizedForKeys } from './fleet'
@@ -69,37 +72,12 @@ export type { Env, HandleOpts } from './routes/admin-ctx'
 export { SpeechSessionDurableObject }
 
 const RATE_WINDOW_MS = 60_000
-/** Per-route HMAC buckets: heartbeats and manifest pulls are cheap and frequent by nature but never need
- *  to burst, ingest carries every ask, `use` is the one route that spends money per call, and
- *  `integrations` is pulled once per heartbeat cycle at most. */
-const RATE_LIMITS: Record<string, number> = {
-  heartbeat: 5,
-  ingest: 60,
-  use: 120,
-  ask: 120,
-  manifest: 5,
-  integrations: 10,
-  modelPolicy: 10,
-  brainPolicy: 10
-}
 
 /** Admin console mutations (every non-GET `/v1/admin/*` request), keyed by the signed-in email, same
- *  window as the device buckets above: generous enough for normal console use (bulk group or member
- *  edits, a run of license generates), low enough to blunt a compromised session or a buggy client
- *  hammering D1 with writes. GET is never limited. */
+ *  window as the device buckets in rate-buckets.ts: generous enough for normal console use (bulk group
+ *  or member edits, a run of license generates), low enough to blunt a compromised session or a buggy
+ *  client hammering D1 with writes. GET is never limited. */
 const ADMIN_MUTATION_RATE_LIMIT = 60
-
-function rateBucketFor(pathname: string): { key: string; max: number } | null {
-  if (pathname === '/v1/heartbeat') return { key: 'heartbeat', max: RATE_LIMITS.heartbeat }
-  if (pathname === '/v1/ingest') return { key: 'ingest', max: RATE_LIMITS.ingest }
-  if (pathname === '/v1/use') return { key: 'use', max: RATE_LIMITS.use }
-  if (pathname === '/v1/ask') return { key: 'ask', max: RATE_LIMITS.ask }
-  if (pathname === '/v1/skills/manifest') return { key: 'manifest', max: RATE_LIMITS.manifest }
-  if (pathname === '/v1/integrations') return { key: 'integrations', max: RATE_LIMITS.integrations }
-  if (pathname === '/v1/model-policy') return { key: 'modelPolicy', max: RATE_LIMITS.modelPolicy }
-  if (pathname === '/v1/brain-policy') return { key: 'brainPolicy', max: RATE_LIMITS.brainPolicy }
-  return null
-}
 
 /** A device-supplied id (ask or CRM) is stored and later echoed in audit rows and exports, so it is
  *  stripped of control characters, trimmed and capped before use; an empty result gets a fresh UUID. */
@@ -372,6 +350,7 @@ async function routeRequest(request: Request, env: Env, ctx: AccessCtx, opts: Ha
   }
 
   if (
+    url.pathname === '/v1/feedback' ||
     url.pathname === '/v1/ingest' ||
     url.pathname === '/v1/heartbeat' ||
     url.pathname === '/v1/skills/manifest' ||
@@ -423,20 +402,20 @@ async function routeRequest(request: Request, env: Env, ctx: AccessCtx, opts: Ha
         ? ''
         : signedSpeechControl
           ? await readSpeechBody(request)
-          : url.pathname === '/v1/ask' || url.pathname === '/v1/use'
-            ? await readUseBody(request)
-            : await request.text()
+          : url.pathname === '/v1/feedback'
+            ? await readFeedbackBody(request)
+            : url.pathname === '/v1/ask' || url.pathname === '/v1/use'
+              ? await readUseBody(request)
+              : await request.text()
     if (bodyText === null) {
-      return json(
-        {
-          ok: false,
-          error:
-            speechCreate || speechCancelMatch || speechStatusMatch || speechCapabilities || speechTrackMatch
-              ? 'Speech request is too large.'
-              : 'Request is too large. Capture a smaller region or start a new Ask.'
-        },
-        413
-      )
+      const speechTooLarge =
+        speechCreate || speechCancelMatch || speechStatusMatch || speechCapabilities || speechTrackMatch
+      const error = speechTooLarge
+        ? 'Speech request is too large.'
+        : url.pathname === '/v1/feedback'
+          ? 'Request is too large.'
+          : 'Request is too large. Capture a smaller region or start a new Ask.'
+      return json({ ok: false, error }, 413)
     }
     const hmac =
       (speechCancelMatch || speechStatusMatch) !== null
@@ -531,6 +510,19 @@ async function routeRequest(request: Request, env: Env, ctx: AccessCtx, opts: Ha
         opts.providerFetch ?? opts.cfFetch ?? fetch,
         request.signal
       )
+    }
+    if (url.pathname === '/v1/feedback') {
+      return handleFeedbackDevice({
+        request,
+        bodyText,
+        env,
+        store,
+        deviceId: hmac.deviceId,
+        license: hmac.license,
+        now,
+        notifier: opts.feedbackNotifier ?? emailNotifier(env),
+        waitUntil: opts.waitUntil
+      })
     }
     return ingest(store, hmac.deviceId, bodyText, now, geo, hmac.license)
   }
@@ -973,8 +965,13 @@ function num(v: unknown): number | null {
 }
 
 export default {
-  async fetch(request: Request, env: Env, ctx: AccessCtx): Promise<Response> {
-    return handleRequest(request, env, ctx)
+  async fetch(
+    request: Request,
+    env: Env,
+    ctx: AccessCtx & { waitUntil?: (promise: Promise<unknown>) => void }
+  ): Promise<Response> {
+    const waitUntil = typeof ctx.waitUntil === 'function' ? ctx.waitUntil.bind(ctx) : undefined
+    return handleRequest(request, env, ctx, waitUntil ? { waitUntil } : {})
   },
   async scheduled(_event: unknown, env: Env, _ctx: unknown): Promise<void> {
     if (!env.DB) {

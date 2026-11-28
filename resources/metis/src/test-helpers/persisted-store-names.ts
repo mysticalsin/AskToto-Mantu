@@ -233,7 +233,18 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['update/update-receipt.ts::update-receipt.json', store('update-receipt.json')],
   ['voice/safe-targets.ts::con.txt', skip('a reserved device name tested against, not a file written')],
   ['voice/safe-targets.ts::${stem}.txt', skip('a note the owner asked for, written to their Documents folder')],
-  ['win-security.ts::managed-config.json', store('managed-config.json')]
+  ['win-security.ts::managed-config.json', store('managed-config.json')],
+  [
+    'features/feedback/crash-offer.ts::feedback-crash-ack.json',
+    skip('content-free timestamp of a dismissed crash offer, no report text')
+  ],
+  ['features/feedback/outbox.ts::${id}.bin', store('feedback-outbox')],
+  ['features/feedback/outbox.ts::${item.payload.reportId}.bin', store('feedback-outbox')],
+  ['features/feedback/outbox.ts::feedback-outbox', store('feedback-outbox')],
+  [
+    'ipc/feedback-ipc.ts::report.json',
+    skip('a member name inside the in-memory feedback archive, not a file on disk')
+  ]
 ])
 
 /** The review of one hit, or undefined when none exists (the tests then fail with the hit's key). */

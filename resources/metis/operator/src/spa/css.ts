@@ -1,4 +1,5 @@
 import { STATUS_BADGE_CSS } from '../components/ui/status-badge'
+import { FEEDBACK_CSS } from './css-feedback'
 import { GENERATED_FONTS } from './fonts.generated'
 
 /**
@@ -985,8 +986,7 @@ svg:not(.shoey-world) path { vector-effect: non-scaling-stroke; }
 .dialog-input-wrap { display: flex; gap: 6px; margin-bottom: 16px; }
 .dialog-input { flex: 1; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
-
 /* exportMenu() */
 .export-menu { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
-${STATUS_BADGE_CSS}
+${STATUS_BADGE_CSS}${FEEDBACK_CSS}
 `
