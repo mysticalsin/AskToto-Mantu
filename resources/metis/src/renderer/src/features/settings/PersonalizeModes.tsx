@@ -461,7 +461,7 @@ export function PersonalizeModes({
         {/* Built-in groups */}
         {MODE_GROUPS.map((group, index) => (
           <div key={group.label} className={['flex flex-col gap-0.5', index > 0 ? 'mt-2' : ''].join(' ')}>
-            {!(group.modes.length === 1 && BUILTIN_MODE_LABELS[group.modes[0]] === group.label) && (
+            {group.modes.length > 1 && (
               <div
                 className="cl-eyebrow mb-0.5 px-1 text-[11px] font-semibold text-[color:var(--cl-muted-foreground)]"
                 style={{ textTransform: 'none', letterSpacing: '0' }}
