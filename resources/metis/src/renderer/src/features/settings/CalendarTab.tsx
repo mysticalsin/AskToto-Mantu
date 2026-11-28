@@ -247,15 +247,19 @@ export function CalendarTab({
         />
         <ToggleRow
           label="Tell the Teams meeting chat"
-          desc={teamsChatNoticeDesc({
-            signedIn: authStatus === null ? null : authStatus.signedIn === true,
-            noAudio: audioDevices != null && audioDevices.input === 0 && audioDevices.output === 0
-          })}
           on={settings.teamsChatNotice === true}
           onChange={(v) => void patch({ teamsChatNotice: v })}
           disabled={settings.managedKeys.includes('teamsChatNotice')}
+          managedChip={settings.managedKeys.includes('teamsChatNotice')}
           icon={Calendar}
-        />
+        >
+          <p className="m-0 mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+            {teamsChatNoticeDesc({
+              signedIn: authStatus === null ? null : authStatus.signedIn === true,
+              noAudio: audioDevices != null && audioDevices.input === 0 && audioDevices.output === 0
+            })}
+          </p>
+        </ToggleRow>
       </Section>
 
       {/* Microsoft / Outlook */}
