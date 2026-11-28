@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, memo, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, memo, type ReactNode } from 'react'
 import {
   Image,
   CornerDownLeft,
@@ -377,12 +377,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
   const [modeOpen, setModeOpen] = useState(false)
   const modeRef = useRef<HTMLDivElement>(null)
   const modePopoverRef = useRef<HTMLDivElement>(null)
-  // The outer wrapper is the popover's actual positioned ancestor (it renders as a sibling of
-  // .aw-widget, not inside it) — modeAnchorLeft is computed against this, not the viewport.
   const wrapRef = useRef<HTMLDivElement>(null)
-  // Horizontal anchor (px from wrapRef's left edge) for the popover below, measured off modeRef's real
-  // position so it originates from the icon that opens it instead of centering under the whole bar.
-  const [modeAnchorLeft, setModeAnchorLeft] = useState<number | null>(null)
   useEffect(() => {
     if (!modeOpen) return
     const onDown = (e: MouseEvent): void => {
@@ -439,26 +434,6 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
   useEffect(() => {
     if (!modeOpen) return
     modePopoverRef.current?.querySelector('button')?.focus()
-  }, [modeOpen])
-
-  // Anchor the popover horizontally to the Mode icon's real position rather than the bar's center —
-  // useLayoutEffect so this lands before paint (no visible snap from a fallback center position).
-  // Clamped against the popover's own measured width so a long custom-mode list can never push it past
-  // the bar's edges even though modeRef itself sits well left of center.
-  useLayoutEffect(() => {
-    if (!modeOpen) return
-    const place = (): void => {
-      const iconRect = modeRef.current?.getBoundingClientRect()
-      const wrapRect = wrapRef.current?.getBoundingClientRect()
-      if (!iconRect || !wrapRect) return
-      const iconCenter = iconRect.left + iconRect.width / 2 - wrapRect.left
-      const half = (modePopoverRef.current?.offsetWidth ?? 0) / 2
-      const margin = 8
-      setModeAnchorLeft(Math.min(Math.max(iconCenter, half + margin), wrapRect.width - half - margin))
-    }
-    place()
-    window.addEventListener('resize', place)
-    return () => window.removeEventListener('resize', place)
   }, [modeOpen])
 
   // When a body is present the bar EXPANDS into one surface (big input → body → toolbar at the bottom).
@@ -1010,16 +985,13 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
         </p>
       ) : null}
 
-      {/* Mode popover — deliberately a SIBLING of .aw-widget (not nested inside it), because .aw-widget
-          has overflow:hidden for its rounded-corner blur backdrop, which would otherwise clip this.
-          Anchored to modeAnchorLeft (the Mode icon's own measured position, see the layout effect
-          above) rather than centering under the whole bar, so it opens directly under its trigger. */}
+      {/* Mode row sits in the bar's own flow, under the toolbar and above whatever panel is open.
+          An absolute menu covered History's search. .aw-widget clips overflow, so the row stays its sibling. */}
       {modeOpen && (
         <div
           ref={modePopoverRef}
           data-overlay
-          className="glass-strong absolute top-full z-20 mt-1.5 -translate-x-1/2 rounded-[14px] p-1.5"
-          style={{ left: modeAnchorLeft ?? '50%' }}
+          className="glass-strong w-full rounded-[14px] p-1.5"
         >
           <ModePicker
             mode={props.mode}
