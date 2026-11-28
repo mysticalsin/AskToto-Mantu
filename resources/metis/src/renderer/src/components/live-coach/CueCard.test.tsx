@@ -194,3 +194,80 @@ describe('CueCard', () => {
     }
   })
 })
+
+function citationPill(mounted: { all: () => El[] }): El | undefined {
+  return mounted.all().find((node) => node.props['data-cue-citation'] !== undefined)
+}
+
+describe('CueCard citation tooltip', () => {
+  const onDone = (): void => {}
+  const onNotUseful = (): void => {}
+
+  it('names the citation with the full string and omits the pill when there is none', () => {
+    const citation = 'Northwind note, 12 Nov'
+    const mounted = mountComponent(CueCard, { cue: { ...cue, citation }, onDone, onNotUseful })
+    const pill = citationPill(mounted)
+    expect(pill?.props.title).toBe(citation)
+    expect(mounted.text()).toContain(citation)
+    expect(String(pill?.props.className)).toContain('truncate')
+    expect(String(pill?.props.className)).toContain('text-[11px]')
+    expect(String(pill?.props.className)).toContain('max-w-[180px]')
+    expect(String(pill?.props.className)).not.toMatch(/text-\[(?:9|10)px\]/)
+    const chip = mounted.all().find((node) => node.props.children === cue.chip)
+    expect(chip?.props.title).toBeUndefined()
+    mounted.unmount()
+
+    for (const missing of [undefined, '', null] as const) {
+      const plain = mountComponent(CueCard, {
+        cue: { ...cue, citation: missing as unknown as string },
+        onDone,
+        onNotUseful
+      })
+      expect(plain.all().some((node) => node.props['data-cue-citation'] !== undefined)).toBe(false)
+      expect(plain.text()).toContain(cue.say)
+      plain.unmount()
+    }
+  })
+
+  it('does not slice a long citation down to the 180px box or the 56-character note', () => {
+    const fiftySix = 'N'.repeat(56)
+    const long = `Northwind ${'detail '.repeat(40)}end`
+    expect(long.length).toBeGreaterThan(180)
+    for (const citation of [fiftySix, long]) {
+      const mounted = mountComponent(CueCard, { cue: { ...cue, citation }, onDone, onNotUseful })
+      expect(citationPill(mounted)?.props.title).toBe(citation)
+      expect(mounted.text()).toContain(citation)
+      mounted.unmount()
+    }
+  })
+
+  it('keeps quotes, ampersands, and brackets in the citation title', () => {
+    const citation = 'Say "hello" & <wait>'
+    const mounted = mountComponent(CueCard, { cue: { ...cue, citation }, onDone, onNotUseful })
+    expect(citationPill(mounted)?.props.title).toBe(citation)
+    expect(citationPill(mounted)?.props.title).not.toContain('&quot;')
+    mounted.unmount()
+  })
+
+  it('keeps surrounding spaces and a line break in the citation title', () => {
+    for (const citation of ['   ', '  Northwind  ', 'Line one\nLine two', '\t']) {
+      const mounted = mountComponent(CueCard, { cue: { ...cue, citation }, onDone, onNotUseful })
+      expect(citationPill(mounted)?.props.title).toBe(citation)
+      mounted.unmount()
+    }
+  })
+
+  it('still names the citation when reduced motion is on', () => {
+    vi.stubGlobal('window', {
+      matchMedia: () => ({ matches: true, media: '(prefers-reduced-motion: reduce)' })
+    })
+    try {
+      const citation = 'Northwind, reduced motion'
+      const mounted = mountComponent(CueCard, { cue: { ...cue, citation }, onDone, onNotUseful })
+      expect(citationPill(mounted)?.props.title).toBe(citation)
+      mounted.unmount()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})
