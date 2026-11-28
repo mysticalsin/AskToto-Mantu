@@ -249,7 +249,7 @@ export function DictationSection({
         )}
         <ToggleRow
           label={DICTATION_COPY.rememberLabel}
-          desc={noMic ? 'No microphone was found, so nothing new can be dictated.' : DICTATION_COPY.rememberDesc}
+          desc={noMic ? undefined : DICTATION_COPY.rememberDesc}
           on={noMic ? false : dictation.rememberText === true}
           onChange={(v) => {
             if (noMic) return
@@ -258,7 +258,13 @@ export function DictationSection({
           disabled={settings.managedKeys.includes('voiceActions') || !on || noMic}
           describedBy={noMic ? undefined : dictationOffReasonId}
           managedChip={managed}
-        />
+        >
+          {noMic ? (
+            <p className="m-0 mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+              No microphone was found, so nothing new can be dictated.
+            </p>
+          ) : null}
+        </ToggleRow>
 
         <MyWords disabled={false} noMic={noMic} />
         <DictationHistory
