@@ -48,7 +48,6 @@ const STATUS_COLOR: Record<CaptureRightRow['status'], string> = {
 }
 
 function statusDot(row: CaptureRightRow): string {
-  if (row.hint === MICROPHONE_MISSING_HINT) return STATUS_COLOR['needs-ok']
   return STATUS_COLOR[row.status]
 }
 

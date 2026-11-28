@@ -374,9 +374,13 @@ describe('F9: app path helpers and pane fallbacks', () => {
     })
     expect(by(linux, 'microphone').statusText).toBe('No permission needed')
     expect(by(linux, 'microphone').statusText).not.toBe('Ready')
-    expect(withMicrophoneDevices(by(linux, 'microphone'), 0).hint).toBe(
-      'No microphone was found. Connect one and try again.'
-    )
+    expect(withMicrophoneDevices(by(linux, 'microphone'), 0)).toMatchObject({
+      status: 'needs-ok',
+      statusText: 'No microphone',
+      hint: 'No microphone was found. Connect one and try again.',
+      buttonLabel: null
+    })
+    expect(withMicrophoneDevices(by(linux, 'microphone'), 0).statusText).not.toBe('No permission needed')
     expect(withMicrophoneDevices(by(linux, 'microphone'), null).hint).toBeNull()
     expect(withMicrophoneDevices(by(linux, 'microphone'), 1).hint).toBeNull()
     const audio = by(linux, 'meetingAudio')

@@ -78,10 +78,20 @@ export const MICROPHONE_MISSING_HINT = 'No microphone was found. Connect one and
 /** Shown when this computer has no speaker, so the meeting-audio self-test cannot run. */
 export const SPEAKER_MISSING_HINT = 'This computer has no speaker output, so meeting audio cannot be tested.'
 
-/** Keep the permission line, and say when there is no microphone to use. A null count means the list is still unknown. */
+/**
+ * No microphone is the reason this row cannot be used. Do not also say permission is fine.
+ * A null count means the list is still unknown, so the permission line stays.
+ */
 export function withMicrophoneDevices(row: CaptureRightRow, deviceCount: number | null): CaptureRightRow {
-  if (row.kind !== 'microphone' || deviceCount !== 0 || row.hint) return row
-  return { ...row, hint: MICROPHONE_MISSING_HINT }
+  if (row.kind !== 'microphone' || deviceCount !== 0) return row
+  return {
+    ...row,
+    status: 'needs-ok',
+    statusText: 'No microphone',
+    hint: MICROPHONE_MISSING_HINT,
+    fix: 'none',
+    buttonLabel: null
+  }
 }
 
 /** A meeting-audio row cannot be tested when this computer lists no speakers. A null count is still unknown. */
