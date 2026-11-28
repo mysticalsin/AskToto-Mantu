@@ -14,6 +14,7 @@ vi.mock('./logger', () => ({
 
 import { createSpeakerId, isEchoBleed } from './speaker-id'
 import { sourceIndexOf } from '../../scripts/lib/source-layout'
+import { readModuleSource } from '../test-helpers/module-source'
 
 /** Fake extractor: derives the "embedding" from the first sample value — window [v, ...] becomes a
  *  one-hot-ish vector along axis v, so tests choose voices by constructing windows. */
@@ -542,8 +543,9 @@ describe('autoEnrollFromLabeledWindows — Teams-VTT auto-enrollment flywheel (P
 })
 
 describe('speaker:embed — the Whisper-engine speaker-embedding tap (contract)', () => {
-  // index.ts has no unit harness (see MQA-043's test above), so this pins the wiring against the source.
+  // The live feeds moved to asr-feed-ipc.ts. index.ts still owns the import speaker owner.
   const indexSrc = readFileSync(join(__dirname, 'index.ts'), 'utf8')
+  const feedSrc = readModuleSource(__dirname, './ipc/asr-feed-ipc').text
   const preloadSrc = readFileSync(join(__dirname, '..', 'preload', 'index.ts'), 'utf8')
 
   it('the IPC channel name exists and follows the parakeetFeed/appleSpeechFeed naming convention', () => {
@@ -552,9 +554,9 @@ describe('speaker:embed — the Whisper-engine speaker-embedding tap (contract)'
   })
 
   it('the handler returns a best-effort { name?, echo? } shape, gated on Float32Array + size, and flags echo', () => {
-    const start = sourceIndexOf(indexSrc, 'ipcMain.handle(IPC.speakerEmbed')
+    const start = sourceIndexOf(feedSrc, 'ipcMain.handle(IPC.speakerEmbed')
     expect(start).toBeGreaterThan(-1)
-    const body = indexSrc.slice(start, start + 2500)
+    const body = feedSrc.slice(start, start + 2500)
     expect(body).toMatch(/if \(!\(p\?\.samples instanceof Float32Array\)\) return \{\}/)
     expect(body).toMatch(/if \(p\.samples\.length > 16_000 \* 30\) return \{\}/)
     expect(body).toMatch(/const speakerKey = captureLiveSpeakerKey\(p\.startedAt\)/)
@@ -563,22 +565,24 @@ describe('speaker:embed — the Whisper-engine speaker-embedding tap (contract)'
     // (silent skip used to leave operator loopback bleed labeled as THEM).
     expect(body).toMatch(/if \(label\?\.echo\) return \{ echo: true/)
     expect(body).toMatch(/if \(label\) return \{ name: label\.name \}/)
-    expect(body).toMatch(/await observeOperatorAudio\(p\.samples, speakerKey\)/)
+    expect(body).toMatch(/p\.partial === true/)
+    expect(body).not.toMatch(/await observeOperatorAudio/)
+    expect(body).toMatch(/observeOperatorAudio\(p\.samples, speakerKey\)/)
     expect(body).toMatch(/return \{\}\s*\n\s*\}\)/)
   })
 
-  it('awaits every live native-dependent speaker call and marks the import owner', () => {
-    for (const marker of [
-      'ipcMain.handle(IPC.parakeetFeed',
-      'ipcMain.handle(IPC.appleSpeechFeed',
-      'ipcMain.handle(IPC.speakerEmbed'
-    ]) {
-      const start = sourceIndexOf(indexSrc, marker)
+  it('runs the live embed beside decode and still marks the import owner', () => {
+    for (const marker of ['ipcMain.handle(IPC.parakeetFeed', 'ipcMain.handle(IPC.appleSpeechFeed']) {
+      const start = sourceIndexOf(feedSrc, marker)
       expect(start, marker).toBeGreaterThan(-1)
-      const body = indexSrc.slice(start, start + 2500)
+      const body = feedSrc.slice(start, start + 2500)
       expect(body).toMatch(/const speakerKey = captureLiveSpeakerKey\(p\.startedAt\)/)
-      expect(body).toMatch(/await labelThemAudio\(p\.samples, speakerKey, 'live'\)/)
-      expect(body).toMatch(/await observeOperatorAudio\(p\.samples, speakerKey\)/)
+      expect(body).toMatch(/Promise\.all\(/)
+      expect(body).toMatch(/labelThemAudio\(p\.samples, speakerKey, 'live'\)/)
+      expect(body).toMatch(/p\.partial === true/)
+      expect(body).not.toMatch(/await observeOperatorAudio/)
+      expect(body).toMatch(/observeOperatorAudio\(p\.samples, speakerKey\)/)
+      expect(body).toMatch(/if \(label\?\.echo\) return \{ text: '', echo: true \}/)
     }
     expect(indexSrc).toMatch(
       /speakerFor:\s*async\s*\(samples,\s*attempt\)\s*=>\s*\(await labelThemAudio\(samples, captureImportSpeakerKey\(attempt\), 'import'\)\)\?\.name \?\? null/

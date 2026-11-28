@@ -146,7 +146,7 @@ const fullText = 'What is the roadmap for Europe?'
 const laterText = 'Please send the revised plan tomorrow.'
 const fixedNow = 1_700_000_000_000
 
-type EngineResponse = { text: string; name: string }
+type EngineResponse = { text: string; name?: string; echo?: boolean }
 type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void }
 
 let engineResponsePromises: Array<Promise<EngineResponse>> = []
@@ -288,6 +288,62 @@ describe.each(['parakeet', 'apple', 'whisper'] as const)('%s live caption behavi
     expect(api.lines.map((line) => line.text)).toEqual([fullText, laterText])
     expect(api.text()).toBe(`THEM (Alice): ${fullText}\nTHEM (Alice): ${laterText}`)
     expect(onQuestion).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe.each(['parakeet', 'apple'] as const)('%s echo final clears the partial caption', (engine) => {
+  it('drops the provisional caption and keeps no empty echo text', async () => {
+    const onQuestion = vi.fn()
+    engineResponsePromises = [
+      Promise.resolve({ text: 'operator words in the partial', name: 'Alice' }),
+      Promise.resolve({ text: '', echo: true })
+    ]
+    await startSession(engine, onQuestion)
+
+    await emitCaption(engine, 'operator words in the partial', true)
+    let api = render(onQuestion, engine)
+    expect(api.lines).toHaveLength(1)
+    expect(api.lines[0]).toMatchObject({
+      speaker: 'them',
+      text: 'operator words in the partial',
+      provisional: true
+    })
+
+    // Same-timestamp placeholder cleanup would delete this caption for the wrong reason.
+    vi.setSystemTime(fixedNow + 1000)
+    await emitCaption(engine, '', false)
+    api = render(onQuestion, engine)
+
+    expect(api.lines).toEqual([])
+    expect(api.text()).toBe('')
+    expect(onQuestion).not.toHaveBeenCalled()
+  })
+
+  it('keeps an earlier final line when echo removes only the later partial', async () => {
+    const onQuestion = vi.fn()
+    const kept = 'Please send the revised plan tomorrow.'
+    engineResponsePromises = [
+      Promise.resolve({ text: kept, name: 'Alice' }),
+      Promise.resolve({ text: 'operator words in the partial', name: 'Alice' }),
+      Promise.resolve({ text: '', echo: true })
+    ]
+    await startSession(engine, onQuestion)
+
+    await emitCaption(engine, kept, false)
+    vi.setSystemTime(fixedNow + 1000)
+    await emitCaption(engine, 'operator words in the partial', true)
+    let api = render(onQuestion, engine)
+    expect(api.lines.map((line) => line.text)).toEqual([kept, 'operator words in the partial'])
+    expect(api.lines[0]?.provisional).toBeUndefined()
+    expect(api.lines[1]?.provisional).toBe(true)
+
+    vi.setSystemTime(fixedNow + 2000)
+    await emitCaption(engine, '', false)
+    api = render(onQuestion, engine)
+
+    expect(api.lines.map((line) => line.text)).toEqual([kept])
+    expect(api.lines[0]?.provisional).toBeUndefined()
+    expect(api.text()).toBe(`THEM (Alice): ${kept}`)
   })
 })
 

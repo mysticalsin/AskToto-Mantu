@@ -27,7 +27,8 @@ const onDevice = vi.hoisted(() => ({
 vi.mock('./auth', () => ({ requireAuth: () => onDevice.requireAuth() }))
 vi.mock('./store', () => ({ getSettings: () => onDevice.getSettings() }))
 vi.mock('./brain/store', () => ({
-  loadEntityDisplayNames: () => onDevice.loadEntityDisplayNames()
+  loadEntityDisplayNames: () => onDevice.loadEntityDisplayNames(),
+  brainWriteGeneration: () => 0
 }))
 vi.mock('./asr-bundled-ensure', () => ({
   ASR_ASSETS_MISSING: 'assets missing',

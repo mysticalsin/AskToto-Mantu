@@ -334,27 +334,26 @@ const api = {
   calendarToday: (tz: string): Promise<CalendarTodayResult> => ipcRenderer.invoke(IPC.calendarToday, tz),
   parakeetStatus: (): Promise<{ ready: boolean; addonError: string | null }> => ipcRenderer.invoke(IPC.parakeetStatus),
   parakeetEnsure: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke(IPC.parakeetEnsure),
-  // Returns {text, name?, echo?} — name is the Speaker Intelligence label for THEM windows when enabled;
-  // echo:true means operator bleed was dropped (renderer must not count that as an ASR stall).
-  // (Older shape was a bare string; the renderer normalizes both while the contract settles.)
+  // {text, name?, echo?}. echo:true is operator bleed and must not count as an ASR stall.
   parakeetFeed: (
     samples: Float32Array,
     speaker: string,
-    startedAt?: number
+    startedAt?: number, partial?: boolean
   ): Promise<string | { text: string; name?: string; echo?: boolean }> =>
-    ipcRenderer.invoke(IPC.parakeetFeed, { samples, speaker, startedAt }),
+    ipcRenderer.invoke(IPC.parakeetFeed, { samples, speaker, startedAt, ...(partial ? { partial: true } : {}) }),
   onParakeetProgress: (cb: (pct: number) => void): (() => void) => {
     const h = (_e: unknown, d: { pct: number }): void => cb(d.pct)
     ipcRenderer.on(IPC.parakeetProgress, h)
     return () => ipcRenderer.removeListener(IPC.parakeetProgress, h)
   },
-  // Apple Speech (on-device, macOS only) — same {text, name?, echo?} shape and speaker ride-along as parakeetFeed.
   appleSpeechFeed: (
     samples: Float32Array,
     speaker: string,
-    startedAt?: number
+    startedAt?: number, partial?: boolean
   ): Promise<string | { text: string; name?: string; echo?: boolean }> =>
-    ipcRenderer.invoke(IPC.appleSpeechFeed, { samples, speaker, startedAt }),
+    ipcRenderer.invoke(IPC.appleSpeechFeed, {
+      samples, speaker, startedAt, ...(partial ? { partial: true } : {})
+    }),
   // Cloud STT live WS (main-side Nova-3 / Soniox). Credentials never enter the renderer.
   cloudSttStart: (opts: {
     provider: string

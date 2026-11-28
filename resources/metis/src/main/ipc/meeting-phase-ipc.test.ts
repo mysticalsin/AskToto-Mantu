@@ -114,4 +114,49 @@ describe('meeting phase IPC', () => {
     expect(deps.acceptTransition).not.toHaveBeenCalled()
     expect(deps.setListeningActive).not.toHaveBeenCalled()
   })
+
+  it('warms the listen path only after an accepted start, and notes the stop', async () => {
+    const warmListenPath = vi.fn()
+    const noteListeningStopped = vi.fn()
+    const { handler, requireAuth } = setup({
+      warmListenPath,
+      noteListeningStopped
+    } as Partial<MeetingPhaseIpcDependencies>)
+    requireAuth.mockReturnValueOnce(false)
+    await expect(handler(IPC.listeningState)(event(), { on: true, startedAt: 4 })).resolves.toBe(false)
+    expect(warmListenPath).not.toHaveBeenCalled()
+    await expect(handler(IPC.listeningState)(event(), { on: true, startedAt: 4 })).resolves.toBe(true)
+    expect(warmListenPath).toHaveBeenCalledOnce()
+    await expect(handler(IPC.listeningState)(event(), { on: false, startedAt: 4 })).resolves.toBe(true)
+    expect(noteListeningStopped).toHaveBeenCalledOnce()
+  })
+
+  it('notes the stop once when helper release rejects', async () => {
+    const noteListeningStopped = vi.fn()
+    const { handler, deps } = setup({
+      noteListeningStopped,
+      releaseParakeet: vi.fn(async () => {
+        expect(noteListeningStopped).toHaveBeenCalledOnce()
+        throw new Error('helper stuck')
+      })
+    })
+    await expect(handler(IPC.listeningState)(event(), { on: false, startedAt: 4 })).rejects.toThrow(/helper stuck/)
+    expect(noteListeningStopped).toHaveBeenCalledOnce()
+    expect(deps.setListeningActive).toHaveBeenCalledWith(false)
+    expect(deps.releaseSpeakerEmbedding).toHaveBeenCalledOnce()
+  })
+
+  it('does not note a stop when the window gate throws', async () => {
+    const noteListeningStopped = vi.fn()
+    const { handler, deps } = setup({
+      noteListeningStopped,
+      assertMainWindow: vi.fn(() => {
+        throw new Error('wrong-window')
+      })
+    })
+    await expect(handler(IPC.listeningState)(event(), { on: false, startedAt: 4 })).rejects.toThrow(/wrong-window/)
+    expect(noteListeningStopped).not.toHaveBeenCalled()
+    expect(deps.setListeningActive).not.toHaveBeenCalled()
+    expect(deps.releaseParakeet).not.toHaveBeenCalled()
+  })
 })

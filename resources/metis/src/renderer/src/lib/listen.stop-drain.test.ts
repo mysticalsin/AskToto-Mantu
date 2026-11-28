@@ -1648,12 +1648,12 @@ describe('live audio transport identity', () => {
     await start(engine, 123)
     worklets.at(-1)!.emit({ audio: Float32Array.from([0.2]), partial: false })
     await settle()
-    expect(feed).toHaveBeenLastCalledWith(expect.any(Float32Array), 'them', 123)
+    expect(feed).toHaveBeenLastCalledWith(expect.any(Float32Array), 'them', 123, false)
     expect(render(engine).text()).toBe('THEM: Identity-bound speech.')
     await start(engine)
     worklets.at(-1)!.emit({ audio: Float32Array.from([0.3]), partial: false })
     await settle()
-    expect(feed).toHaveBeenLastCalledWith(expect.any(Float32Array), 'them', undefined)
+    expect(feed).toHaveBeenLastCalledWith(expect.any(Float32Array), 'them', undefined, false)
   })
 
   it('an old worklet callback cannot enqueue its audio under a newer owner', async () => {
@@ -1666,7 +1666,7 @@ describe('live audio transport identity', () => {
     expect(window.toto.parakeetFeed).not.toHaveBeenCalled()
     worklets.at(-1)!.emit({ audio: Float32Array.from([0.2]), partial: false })
     await settle()
-    expect(window.toto.parakeetFeed).toHaveBeenCalledExactlyOnceWith(expect.any(Float32Array), 'them', 456)
+    expect(window.toto.parakeetFeed).toHaveBeenCalledExactlyOnceWith(expect.any(Float32Array), 'them', 456, false)
     expect(render().text()).toBe('THEM: Only B speech.')
   })
 
@@ -1879,7 +1879,7 @@ describe('ASR idle prewarm ownership', () => {
     await started
     await settle()
     expect(window.toto.parakeetFeed).toHaveBeenCalledTimes(1)
-    expect(window.toto.parakeetFeed).toHaveBeenCalledWith(expect.any(Float32Array), 'them', undefined)
+    expect(window.toto.parakeetFeed).toHaveBeenCalledWith(expect.any(Float32Array), 'them', undefined, false)
   })
 })
 

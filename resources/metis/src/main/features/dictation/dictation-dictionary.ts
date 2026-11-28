@@ -28,6 +28,51 @@ import { DICTATION_DICTIONARY_LIMITS, type DictationDictionaryLimits } from './d
 import { isOwnedSpan, type OwnedSpan } from './dictation-owned-span'
 import { extractTermCorrections } from './dictation-term-diff'
 
+let dictionaryWriteGeneration = 0
+const dictionaryWriteListeners = new Set<() => void>()
+const dictationKeyDownListeners = new Set<() => void>()
+
+function notifyListeners(listeners: Set<() => void>): void {
+  for (const listener of listeners) {
+    try {
+      listener()
+    } catch {
+      /* a vocabulary listener must not fail the dictionary write or the key */
+    }
+  }
+}
+
+function bumpDictionaryWrites(): void {
+  dictionaryWriteGeneration += 1
+  notifyListeners(dictionaryWriteListeners)
+}
+
+/** Successful add, learn, remove, and clear. The vocabulary snapshot rebuilds when this changes. */
+export function dictationDictionaryWriteGeneration(): number {
+  return dictionaryWriteGeneration
+}
+
+/** Fired after each successful add, learn, remove, or clear. */
+export function subscribeDictationDictionaryWrites(listener: () => void): () => void {
+  dictionaryWriteListeners.add(listener)
+  return () => {
+    dictionaryWriteListeners.delete(listener)
+  }
+}
+
+/** Dictation key-down. The vocabulary snapshot warms off this, not off the decode. */
+export function subscribeDictationKeyDown(listener: () => void): () => void {
+  dictationKeyDownListeners.add(listener)
+  return () => {
+    dictationKeyDownListeners.delete(listener)
+  }
+}
+
+/** A dictation key went down. No listeners is a no-op. */
+export function noteDictationKeyDown(): void {
+  notifyListeners(dictationKeyDownListeners)
+}
+
 export interface DictationDictionaryDeps {
   /** `<userData>/dictation-memory/dictionary`. Created on first write. */
   rootDir(): string
@@ -234,9 +279,10 @@ export function createDictationDictionary(deps: DictationDictionaryDeps): Dictat
         if (entries.length > limits.maxEntries) {
           entries = [...entries].sort((a, b) => b.updatedAtMs - a.updatedAtMs).slice(0, limits.maxEntries)
         }
-        return (await save(partition, epoch, { v: 1, partition, entries })) && ownerIsCurrent(partition, epoch)
-          ? { learned: pairs.length }
-          : { learned: 0 }
+        const learned = (await save(partition, epoch, { v: 1, partition, entries })) && ownerIsCurrent(partition, epoch)
+        if (!learned) return { learned: 0 }
+        bumpDictionaryWrites()
+        return { learned: pairs.length }
       })
     },
 
@@ -260,9 +306,9 @@ export function createDictationDictionary(deps: DictationDictionaryDeps): Dictat
         if (entries.length > limits.maxEntries) {
           entries = [...entries].sort((a, b) => b.updatedAtMs - a.updatedAtMs).slice(0, limits.maxEntries)
         }
-        return {
-          added: (await save(partition, epoch, { v: 1, partition, entries })) && ownerIsCurrent(partition, epoch)
-        }
+        const added = (await save(partition, epoch, { v: 1, partition, entries })) && ownerIsCurrent(partition, epoch)
+        if (added) bumpDictionaryWrites()
+        return { added }
       })
     },
 
@@ -276,7 +322,9 @@ export function createDictationDictionary(deps: DictationDictionaryDeps): Dictat
         if (loaded.status !== 'ok' || !ownerIsCurrent(partition, epoch)) return false
         const entries = loaded.stored.entries.filter((entry) => entry.id !== id)
         if (entries.length === loaded.stored.entries.length || !ownerIsCurrent(partition, epoch)) return false
-        return (await save(partition, epoch, { v: 1, partition, entries })) && ownerIsCurrent(partition, epoch)
+        const removed = (await save(partition, epoch, { v: 1, partition, entries })) && ownerIsCurrent(partition, epoch)
+        if (removed) bumpDictionaryWrites()
+        return removed
       })
     },
 
@@ -296,7 +344,9 @@ export function createDictationDictionary(deps: DictationDictionaryDeps): Dictat
         } catch (error) {
           if (!isMissing(error) || !ownerIsCurrent(partition, epoch)) return 0
         }
-        return ownerIsCurrent(partition, epoch) ? count : 0
+        if (!ownerIsCurrent(partition, epoch)) return 0
+        bumpDictionaryWrites()
+        return count
       })
     }
   }
