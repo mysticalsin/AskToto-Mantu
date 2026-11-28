@@ -3,21 +3,21 @@
 **Area id**: `COMPUTER` · **Status**: Draft · **Last updated**: 2026-11-12
 **Code** (under `resources/metis/`): `src/main/computer-control/`, `src/main/command-control.ts`,
 `src/main/metis-command-*.ts`, `src/shared/metis-command-contract.ts`, `src/main/task-browser/`, `src/main/tasks/`,
-`src/main/features/{routines,assistants,screen-observation,screen-ocr,screen-marks}/`,
-`src/main/ipc/{command-confirm,task-card,task-browser,routines,assistants}-ipc.ts`; renderer `CommandProposalCard.tsx`,
-`CommandProposalHost.tsx`, `src/renderer/src/annotation/`, `features/routines/RoutinesSection.tsx`,
+`src/main/features/{assistants,screen-observation,screen-ocr,screen-marks}/`,
+`src/main/ipc/{command-confirm,task-card,task-browser,assistants}-ipc.ts`; renderer `CommandProposalCard.tsx`,
+`CommandProposalHost.tsx`, `src/renderer/src/annotation/`,
 `features/settings/TaskBrowserSection.tsx` · **UI rules**: `resources/metis/DESIGN.md` (Transient pointers, Copy)
 
 ## Purpose
 
 Let Métis look at the screen when asked and act on the user's computer only with their explicit, per-action approval:
-voice/typed commands, desktop tasks, a sandboxed task browser, routines, assistants and on-screen pointers.
+voice/typed commands, desktop tasks, a sandboxed task browser, assistants and on-screen pointers.
 
 ## Who uses it
 
 | Role | Can |
 |---|---|
-| Signed-in user | Approve or cancel a command card, stop/dismiss task cards, release control with Escape, manage routines and assistants, clear the task-browser profile |
+| Signed-in user | Approve or cancel a command card, stop/dismiss task cards, release control with Escape, manage assistants, clear the task-browser profile |
 | macOS user | Additionally: let Métis drive another app's controls through the Accessibility helper, screen OCR |
 
 ## Requirements
@@ -71,13 +71,8 @@ voice/typed commands, desktop tasks, a sandboxed task browser, routines, assista
 - **COMPUTER-FR-16**: The first task window MUST wait for the one-time profile disclosure; Settings MUST be able to clear
   the task profile and report a failure.
 
-**Routines and assistants**
+**Assistants**
 
-- **COMPUTER-FR-17**: A routine MUST be created only after a preview (next three runs, "Runs while Métis is open") and the
-  user's consent echoing its hash; it runs only while Métis is open, on wall-clock time in its zone across DST.
-- **COMPUTER-FR-18**: Missed runs MUST coalesce into one; resume never replays them; network or quiet hours wait rather
-  than fail; three real failures pause the routine; a scheduled task only proposes an action, never executes it; tools
-  are read-only (`connector.read`, `web.search`).
 - **COMPUTER-FR-19**: An assistant MUST be created only from the owner's own command and an exact-preview confirm within
   10 minutes (up to 5 per confirm, 100 per owner); built-in system assistants are read-only, and assistants are visible
   only to their owner.
@@ -111,8 +106,6 @@ voice/typed commands, desktop tasks, a sandboxed task browser, routines, assista
 | COMPUTER-AC-11 | Windows host | Computer control is asked | Unavailable, nothing spawned | by hand |
 | COMPUTER-AC-12 | Task browser | A non-https address is requested | No window is created | test `resources/metis/src/main/task-browser/task-browser.test.ts` |
 | COMPUTER-AC-13 | Disclosure not acknowledged | First task window requested | Refused until acknowledged | test `resources/metis/src/main/task-browser/task-browser.test.ts` |
-| COMPUTER-AC-14 | Routine with five missed runs | Engine ticks | One run claimed, one coalesced(4) | test `resources/metis/src/main/features/routines/routine-engine.test.ts` |
-| COMPUTER-AC-15 | Daily 09:00 routine | DST changes | Still runs at 09:00 local | test `resources/metis/src/main/features/routines/schedule.test.ts` |
 | COMPUTER-AC-16 | Assistant proposal | It is not confirmed within the TTL | Nothing is created | test `resources/metis/src/main/features/assistants/assistant-service.test.ts` |
 | COMPUTER-AC-17 | Background reader off | A background capture is requested | Refused, no frame | test `resources/metis/src/main/features/screen-observation/screen-observation.test.ts` |
 | COMPUTER-AC-18 | A captured frame | A revocation (e.g. lock) happens before send | Frame is refused | test `resources/metis/src/main/features/screen-observation/screen-observation.test.ts` |
@@ -130,7 +123,7 @@ voice/typed commands, desktop tasks, a sandboxed task browser, routines, assista
 - **Decided 2026-11-12**: computer-plan execution and task-browser windows are **not shipped** (dormant, no production caller); their requirements describe the built-but-unwired behaviour.
 - Screen marks are placed only through the QA-only IPC today (walkthrough and voice placement not wired). Ship date?
   `[NEEDS CLARIFICATION]`
-- **Decided 2026-11-12**: the 12-step / 60 s action cap and the routine bounds are final; the PROPOSED tags in code go.
+- **Decided 2026-11-12**: the 12-step / 60 s action cap is final; the PROPOSED tags in code go. Routines are removed.
 
 ## Changes
 

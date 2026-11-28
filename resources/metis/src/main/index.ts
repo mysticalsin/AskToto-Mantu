@@ -685,7 +685,7 @@ import { registerCommandConfirmIpc } from './ipc/command-confirm-ipc'
 import { shortcutClaimKey } from './shortcut-claim-key'
 import { ensureMetisCommandRuntime, getMetisCommandRuntime } from './metis-command-register'
 import { smokeReopenAction } from './smoke-reopen-action'
-import { installHandoff } from './features/handoff/handoff-wiring'
+import { dropRemovedConnectorStores } from './lifecycle/removed-store-drop'
 import {
   consumeSecurityLimit,
   RATE_LIMIT_USER_MESSAGE,
@@ -9075,12 +9075,10 @@ protocol.registerSchemesAsPrivileged([
   }
 ])
 
-const handoffDeps = { app, commandControl, getWindow: () => win, audit: auditLog }
 const ctx = { app, dialog, ...startupDiagnostics(app) }
 if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: true }), argv: handleSmokeReopenProbe })) {
   // G85: unsupported OS or lost the single-instance lock; quit requested, nothing booted.
 } else {
-  installHandoff(handoffDeps) // G37: only the lock winner registers metis:// and second-instance forwarding
   app
     .whenReady()
     .then(async () => {
@@ -9089,6 +9087,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       if (process.platform === 'win32') {
         await portableToastShortcut(toastAppUserModelId(QA_IDENTITY_BUILD), portableShortcutIo(app, shell, mainLog))
       }
+      await dropRemovedConnectorStores(app.getPath('userData'))
       const resourcesRoot = app.isPackaged ? process.resourcesPath : join(__dirname, '..', '..', 'resources')
       const { packageRuntimeContract, verifiedPackageContract } = await prepareSpeechPackRuntime(
         resourcesRoot,

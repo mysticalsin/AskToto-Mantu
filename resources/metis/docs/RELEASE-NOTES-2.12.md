@@ -67,16 +67,16 @@ still to run. A `Not run:` line marks a check that needs hardware or an account 
 | CAP-20 Dictation sessions and target-bound insertion | Pending qualification | Off by default in release builds. Unblock: run an installed Windows build and insert dictated text into other apps with Accessibility granted. |
 | CAP-21 Dictation quality, cleanup, drafting, dictionary, recovery | Preview (off) | Off by default in release builds until its hardware checks pass. |
 | CAP-22 Durable tasks, grants, queues, steering | Preview (off) | Confirmed spoken desktop commands run as durable tasks and can be stopped from their task card. Voice actions are off by default in release builds; turn them on with Use voice actions in Settings. Standing grants and task steering have no entry point in 2.12. |
-| CAP-23 Scoped external handoff | Pending qualification | The receiver is on and only creates a note after confirmation. No app sends handoff links yet. Unblock: on an installed macOS build, open a handoff link for a note from another app. The card must say another app asks Métis to create a note, Confirm must create it, and opening the same link again must be refused. |
+| CAP-23 Scoped external handoff | Not in 2.12 | Link handoff is removed. The app does not register a custom URL scheme. |
 | CAP-24 Native computer control | Not in 2.12 | Native computer control has no production caller in 2.12, so it is not wired. |
 | CAP-25 Visual marks, annotations and walkthroughs | Not in 2.12 | Visual marks and walkthroughs have no release trigger in 2.12. They run only in internal QA builds. |
 | CAP-26 Persistent assistants and conversations | Preview (off) | Saving conversations is off by default. Turn it on with Carry context into follow-up questions in Settings. Assistants are created from the onboarding role interview; continuous voice conversation is a separate opt-in. |
 | CAP-27 Home workspace, notch peek and indicators | Available | The notch peek shows Home shortcuts when Overlay chrome is set to Island. |
 | CAP-28 Artifacts, attachments, previews and export | Pending qualification | The first artifact producer is built: an answer's saved note becomes that turn's artifact chip, tested in code (registration, preview and copy, error and no-owner cases). No other producer exists yet. Unblock: on an installed build, save an answer's note, then open, preview and drag the artifact from its chip. |
 | CAP-29 Memory and enterprise knowledge | Pending qualification | Unblock: deploy the server memory service, then on an installed build correct a memory, delete it, and confirm both survive a relaunch. |
-| CAP-30 Account-aware connectors and governed MCP | Pending qualification | Ask can search the read-only tools you opt in for Ask on a custom MCP server, sending only the question you type (never meeting content), and Settings can connect and disconnect Microsoft 365, which Ask does not use in this version. Tested in code against local fakes. Custom MCP is off until an administrator lists servers. Unblock: a controlled Microsoft 365 test tenant and an installed Windows build. |
-| CAP-31 Routines | Available | Reminder routines run while Métis is open. Suggestion and scheduled-task routines say they are not supported yet. |
-| CAP-32 Read-only suggestions and quiet mode | Preview (off) | Off by default. No source is read for suggestions until the owner turns them on in Settings. |
+| CAP-30 Account-aware connectors and governed MCP | Pending qualification | Ask can search read-only Use-for-Ask custom MCP tools (typed question only, never meeting content). The Microsoft 365 research connect card is removed. Entra sign-in, Outlook agenda, Outlook drafts and Teams transcript backfill stay. Custom MCP is off until an administrator lists servers. Unblock: an installed Windows build. |
+| CAP-31 Routines | Not in 2.12 | Routines are removed. No schedule runs while the app is open. |
+| CAP-32 Read-only suggestions and quiet mode | Preview (off) | Suggestion research cards are removed. Quiet mode stays and is off until chosen: unsolicited notices still wait. |
 | CAP-33 Entitlements, meters and usage ledger | Pending qualification | Meters and the usage ledger live in the Operator; the desktop only shows them. Unblock: apply the Operator database migration to the deployed Operator, set a daily token budget for an enrolled seat, then confirm the meter appears in Settings and the nightly usage reconcile succeeds. |
 | CAP-34 Operator zero-config and team admin | Pending qualification | Unblock: apply the Operator database migration to a deployed Operator and complete an SSO sign-in. |
 | CAP-35 Privacy, data rights, credentials and diagnostics | Pending qualification | Unblock: a live consent check. The Operator speech relay disclosure and custom MCP erasure findings are closed. The disclosure copy now names the real Erase route (Settings › Meetings › Your data) and the host the on-device speech backup downloads from, tested in code. |
@@ -115,11 +115,8 @@ still to run. A `Not run:` line marks a check that needs hardware or an account 
 - Not run: CAP-27 Display hot-unplug
 - Not run: CAP-28 Open, preview and drag an answer's note artifact from its chip on an installed build
 - Not run: CAP-29 Server memory rows
-- Not run: CAP-30 Controlled Microsoft 365 test accounts
-- Not run: CAP-30 Real Microsoft 365 consent and disconnect on a test tenant
 - Not run: CAP-30 Custom MCP stdio server and path pinning on a real Windows machine
 - Not run: CAP-30 Graph and https MCP calls behind a TLS-inspecting proxy
-- Not run: CAP-31 Real sleep and wake cycles
 - Not run: CAP-34 Operator deployment and SSO sign-in
 - Not run: CAP-35 Live Entra consent and refresh
 - Not run: CAP-37 Real download of the pinned Parakeet files to Ready on an installed lean build (macOS arm64; Windows x64 needs a Windows machine)

@@ -21,7 +21,7 @@
 import { isRegisteredSettingKey } from './settings-registry'
 
 export const SETTINGS_VERSION_KEY = 'settingsSchemaVersion'
-export const CURRENT_SETTINGS_SCHEMA_VERSION = 2
+export const CURRENT_SETTINGS_SCHEMA_VERSION = 3
 
 export interface SettingsMigration {
   readonly id: string
@@ -33,10 +33,10 @@ export interface SettingsMigration {
   readonly removes?: readonly string[]
 }
 
-function withoutTapControl(raw: Readonly<Record<string, unknown>>): Record<string, unknown> {
-  if (!Object.hasOwn(raw, 'tapControl')) return { ...raw }
+function withoutStoredKey(raw: Readonly<Record<string, unknown>>, key: string): Record<string, unknown> {
+  if (!Object.hasOwn(raw, key)) return { ...raw }
   const next = { ...raw }
-  delete next.tapControl
+  delete next[key]
   return next
 }
 
@@ -46,7 +46,22 @@ export const SETTINGS_MIGRATIONS: readonly SettingsMigration[] = [
   { id: 'stamp-schema-version', from: 0, to: 1, up: (raw) => ({ ...raw }) },
   // Desk Tap Control is gone. Drop only its stored key. A file that never had it is unchanged, so boot
   // does not rewrite it. The next ordinary save stamps the version.
-  { id: 'drop-desk-tap-control', from: 1, to: 2, up: withoutTapControl, removes: ['tapControl'] }
+  {
+    id: 'drop-desk-tap-control',
+    from: 1,
+    to: 2,
+    up: (raw) => withoutStoredKey(raw, 'tapControl'),
+    removes: ['tapControl']
+  },
+  // Suggestion cards are gone. Drop only that stored key. A file that never had it is unchanged, so boot
+  // does not rewrite it. The next ordinary save stamps the version.
+  {
+    id: 'drop-suggestions-enabled',
+    from: 2,
+    to: 3,
+    up: (raw) => withoutStoredKey(raw, 'suggestionsEnabled'),
+    removes: ['suggestionsEnabled']
+  }
 ]
 
 export type SettingsMigrationPlan =
