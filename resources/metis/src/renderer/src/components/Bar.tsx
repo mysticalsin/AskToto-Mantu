@@ -429,7 +429,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
           'flex items-center gap-3 px-5', // no padding/size tween: each frame would resize the window (C32)
           expanded ? 'border-b border-[var(--color-hair-soft)]' : ''
         ].join(' ')}
-        style={{ paddingTop: expanded ? 11 : 5, paddingBottom: expanded ? 11 : 5 }}
+        style={{ paddingTop: expanded ? 12 : 4, paddingBottom: expanded ? 12 : 4 }}
       >
         {/* Back arrow — far left of the input row when an answer is open and onBack is provided */}
         {hasAnswer && props.onBack && (
@@ -554,7 +554,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
             // The .aw-widget scrim is what keeps this text readable.
             'no-drag focus-ring font-body min-w-0 flex-1 bg-transparent tracking-[-0.01em]',
             'text-[color:var(--color-ink)] placeholder:text-[color:var(--color-ink-2)] caret-[var(--color-accent-2)]',
-            expanded ? 'text-[18px] font-[450]' : 'text-[15px] font-[450]'
+            expanded ? 'aw-ask-input aw-ask-input--expanded' : 'aw-ask-input'
           ].join(' ')}
         />
 

@@ -28,7 +28,7 @@
   background: var(--aw-glass-bot);
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   padding: 4px 20px;
   box-sizing: border-box;
   width: 100%;
@@ -49,7 +49,7 @@
   flex: 0 0 auto;
   align-items: center;
   justify-content: flex-end;
-  gap: 6px;
+  gap: 4px;
 }
 .aw-toolbar__timer {
   display: flex;
@@ -77,6 +77,14 @@
 }
 .aw-fill:hover {
   background: var(--aw-btnfill-hover);
+}
+/* Ask field. 14px at rest, 16px while the bar is expanded. Weight 500. */
+.aw-ask-input {
+  font-size: 14px;
+  font-weight: 500;
+}
+.aw-ask-input--expanded {
+  font-size: 16px;
 }
 /* the Mantu mark gets a soft brand glow ring. Kept tight (small blur, generous negative spread) since
    the control pill's own window is hugged to its visible content — a wider glow than this gets hard-
