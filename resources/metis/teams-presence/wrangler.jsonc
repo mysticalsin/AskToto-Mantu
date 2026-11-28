@@ -1,0 +1,33 @@
+{
+  // metis-teams-presence. The owner deploys this. The factory never deploys it and never fills the
+  // placeholders below. Product steps: the Teams join plan, section 4, O-2 through O-9.
+  "name": "metis-teams-presence",
+  "main": "src/index.ts",
+  // Pinned to the date this Worker was written. Raising it opts into later runtime behaviour changes,
+  // so change it deliberately and redeploy, never as drive-by housekeeping.
+  "compatibility_date": "2026-11-26",
+
+  // No compatibility_flags: this Worker uses only web-standard APIs (fetch, Request/Response, WebCrypto,
+  // Durable Object storage and alarms).
+
+  // Secret, named here and never given a value in the repository:
+  //   wrangler secret put PRESENCE_CLIENT_SECRET
+
+  // Placeholders only. The owner replaces each `<set by owner>` locally and does not commit the real
+  // values. PRESENCE_ENABLED must be the string on before any join is accepted.
+  "vars": {
+    "PRESENCE_ENABLED": "<set by owner>",
+    "PRESENCE_APP_ID": "<set by owner>",
+    "ALLOWED_TENANTS": "<set by owner>",
+    "TEAMS_APP_CATALOG_ID": "<set by owner>"
+  },
+
+  // One SQLite Durable Object class. Meeting state and the per-person join counter are separate
+  // instances of this class, not a second class.
+  "durable_objects": {
+    "bindings": [{ "name": "MEETING_PRESENCE", "class_name": "MeetingPresence" }]
+  },
+  "migrations": [{ "tag": "v1-meeting-presence", "new_sqlite_classes": ["MeetingPresence"] }],
+
+  "observability": { "enabled": true }
+}

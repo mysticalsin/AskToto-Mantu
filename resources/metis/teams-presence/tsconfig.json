@@ -1,0 +1,23 @@
+{
+  // Scoped to this directory on purpose. The repo's tsconfig.node.json / tsconfig.web.json describe the
+  // Electron main and renderer trees; this Worker targets the Cloudflare runtime, whose globals come
+  // from the WebWorker lib rather than from @types/node or the DOM.
+  //
+  //   npx tsc --noEmit -p teams-presence/tsconfig.json
+  //
+  // No @cloudflare/workers-types dependency: this Worker uses only web-standard APIs plus a Durable
+  // Object class written against the storage methods the tests stub. Root `npm run typecheck` includes
+  // this project. Test files and the vitest harness stay out: they run under Node.
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022", "WebWorker"],
+    "types": [],
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true
+  },
+  "include": ["src/**/*.ts"],
+  "exclude": ["**/*.test.ts", "src/testing/**"]
+}
