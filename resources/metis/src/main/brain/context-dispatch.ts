@@ -37,8 +37,8 @@ interface CancelRegistry {
 }
 
 /**
- * Make a pending async step cancellable. Without a race, the ask's stream-registry entry becomes a hold;
- * with a hedge race, the hold joins the race's cleanups (the combined abort registration already exists).
+ * Make a pending async step cancellable. Without an extra cleanup holder, the ask's stream-registry entry
+ * becomes the hold. With one, the hold joins that holder instead of replacing the registry entry.
  * `release()` removes the hold and returns true when the ask was cancelled meanwhile.
  */
 export function holdForCancel(
@@ -119,7 +119,7 @@ export interface BrainContextDispatchDeps {
   /**
    * CAP-30: owner-opted research sources (custom MCP read tools, Microsoft 365). Main picks the tools; `gather` gets the
    * owner's redacted question and an abort signal tied to the ask's cancel hold. `skip` (Private View) means it is never
-   * called. The fan-out runs once per ask: a retry, failover or hedged leg reuses the first result.
+   * called. The fan-out runs once per ask: a retry or a failover reuses the first result.
    */
   research?: {
     /**
@@ -290,7 +290,7 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
   }
 
   type Gathered = { blocks: readonly string[]; sources: readonly ContextManifestEntry[] }
-  /** One fan-out per ask, shared by every provider attempt (retry, failover, hedged leg, auth replay). */
+  /** One fan-out per ask, shared by every provider attempt (retry, failover, auth replay). */
   let researchRun: { promise: Promise<Gathered>; owner: BrainContextOwner } | undefined
 
   const setApplied = (local: string | undefined, remote: readonly ContextManifestEntry[]): void => {

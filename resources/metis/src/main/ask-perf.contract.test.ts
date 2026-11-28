@@ -23,7 +23,7 @@ describe('ask hot path wiring', () => {
     const gate = blockAfter(indexSrc, "if (req.mode === 'answer' && req.kind !== 'factcheck') {")
     expect(gate).toMatch(/buildBrainContextWithSources\(s,/)
     expect(gate).not.toMatch(/areBrainContextSourcesCurrent/)
-    expect(indexSrc).toMatch(/brain\.dispatch\(race\?\.gate, again,/)
+    expect(indexSrc).toMatch(/brain\.dispatch\(undefined, again,/)
   })
 
   it('retrieval takes the confidential set from the memoised reader, not a full folder read per ask', () => {

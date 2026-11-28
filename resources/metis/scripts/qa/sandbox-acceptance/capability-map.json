@@ -136,7 +136,7 @@
         {
           "kind": "blocked-external",
           "decision": "D-15",
-          "unblock": "The owner chooses the classifier provider and supplies a labelled dataset"
+          "unblock": "No classifier channel remains. Answers use the existing auto-answer rules."
         }
       ]
     },

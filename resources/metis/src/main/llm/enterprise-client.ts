@@ -12,7 +12,7 @@
  *   - fail closed: a hung call errors with a specific timeout sentence, never "Something went wrong"
  *
  * Retry-with-jitter and the fallback chain are pure helpers here (`runWithRetry`, `runFallbackChain`).
- * index.ts's attempt()/failover remains the live ask dispatcher (hedge + local-cloud boundary);
+ * index.ts's attempt()/failover remains the live ask dispatcher (one chain, local-cloud boundary);
  * those helpers are the tested primitives and the place a future extract should land.
  */
 

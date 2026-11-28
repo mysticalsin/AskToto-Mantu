@@ -52,7 +52,7 @@ grounded markdown answer from the provider they chose, with honest failover when
   CLI is the primary for every user question (last-clicked first, the other next), then Operator-funded providers.
 - **ASK-FR-12**: Métis Local (`qwen3.5-0.8b` on device, keyless) MUST be used only when enabled and ready, for its
   in-scope modes (suggest, summary, vision) or as the last-resort answer floor when `localLlm.fallback` is on; a
-  screenshot the user pinned to on-device MUST never go to a cloud provider (no hedge race either).
+  screenshot the user pinned to on-device MUST never go to a cloud provider.
 - **ASK-FR-13**: Dust MUST answer only when the ask is pinned to Dust; it is never a general-chat or failover target,
   and a request pinned to a Dust agent MUST NOT fail over to another provider.
 
@@ -67,8 +67,8 @@ grounded markdown answer from the provider they chose, with honest failover when
   after it), else declaration order with CLI-first under `providerPriority: 'cli'` and free-tier providers floated
   ahead after a quota/credit/usage-cap exhaustion (`preferFreeOnExhaustion`); unconfigured or cooling-down providers are
   skipped, and a provider near its rate limit is skipped when `budgetPreempt` is on.
-- **ASK-FR-17**: With `resilience.hedge` on, a fresh base-tier answer/vision/suggest ask MUST race a backup provider
-  when the primary has not produced a token within the hedge delay; the first to answer wins, the other is cancelled.
+- **ASK-FR-17**: An ask MUST use one provider chain. It MUST NOT start a second provider in parallel. Failover
+  (ASK-FR-16) still walks the next provider after the current one fails or returns nothing.
 - **ASK-FR-18**: After a failover the overlay MUST show a one-shot dismissible chip "Switched from X to Y" (with
   "(quota)" for exhaustion); an exhausted provider's error MUST name the limit (and reset time when stated).
 
@@ -107,7 +107,7 @@ grounded markdown answer from the provider they chose, with honest failover when
 | ASK-AC-9 | Ask pinned to a Dust agent | Dust cannot answer | no cross-provider failover happens | test `resources/metis/src/main/llm/local-routing.test.ts` |
 | ASK-AC-10 | A user failover chain is set | failover is needed | the chain is walked first, unlisted providers after it | test `resources/metis/src/main/provider-fallback-order.contract.test.ts` |
 | ASK-AC-11 | Paid primary ran out of credit, `preferFreeOnExhaustion` on | failover is picked | a free-tier provider is preferred | test `resources/metis/src/main/exhaustion-routing.contract.test.ts` |
-| ASK-AC-12 | Hedge on, primary silent past the delay | the backup answers first | the backup wins and the primary is aborted | test `resources/metis/src/main/llm/hedge.test.ts` |
+| ASK-AC-12 | Any ask | one chain | no second provider starts | `hedging-intervention-removal.contract.test.ts` |
 | ASK-AC-13 | Private View on | an ask carrying a screenshot arrives | it is refused, audited, and the user told why | test `resources/metis/src/main/screen-ask-replay.contract.test.ts` |
 | ASK-AC-14 | Default settings | a typed question is asked | the locked caveman block at `full` is in the prompt; after "stop caveman" it is not | test `resources/metis/src/main/caveman-ask.contract.test.ts` |
 | ASK-AC-15 | Any setting | a fact-check is composed | no caveman or live-playbook skill is included | test `resources/metis/src/main/caveman-ask.contract.test.ts` |

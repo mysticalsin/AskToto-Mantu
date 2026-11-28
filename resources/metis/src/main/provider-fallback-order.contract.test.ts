@@ -12,8 +12,8 @@ const APP = readFileSync(join(__dirname, '..', 'renderer', 'src', 'App.tsx'), 'u
  * MQA-269 — a user-ordered failover chain, and a failover that stops narrating itself.
  *
  * Failover was already automatic and silent on the wire — pickFailover walks to the next eligible
- * provider with no interruption, at all four seams (retry-budget sizing, pre-token failover,
- * dead-primary skip, hedge backup). What did not exist was any way for the user to say WHICH provider
+ * provider with no interruption, at the retry-budget, pre-token failover, and dead-primary
+ * seams. What did not exist was any way for the user to say WHICH provider
  * is tried next: providerPriority is a two-value cli/api preference, not an order. And the UI narrated
  * every successful hop — the streaming byline and the thinking label re-render per attempt, so the user
  * watched the brand change mid-wait for a failover that worked.
