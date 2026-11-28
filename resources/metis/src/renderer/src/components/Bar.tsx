@@ -695,7 +695,8 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
           </div>
           {/* Deep thinking: every answer uses the strongest model; the rainbow ring marks "on". */}
           <IconTool
-            title={thinkingControlHint(props.thinkingOn === true, props.askReadiness ?? 'ready')}
+            title="Deep thinking"
+            hint={thinkingControlHint(props.thinkingOn === true, props.askReadiness ?? 'ready')}
             onClick={() => props.onToggleThinking?.()}
             active={props.thinkingOn}
             rainbow={props.thinkingOn}
