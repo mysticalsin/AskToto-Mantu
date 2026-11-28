@@ -17,7 +17,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { BIOME_VERSION, lintablePaths } from './lint-ratchet.mjs'
 
 export const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
-const ROOTS = ['src', 'operator', 'cloudflare-proxy', 'license-server', 'scripts']
+const ROOTS = ['src', 'operator', 'cloudflare-proxy', 'scripts']
 const SKIP_DIRS = new Set(['node_modules', 'out', 'dist'])
 
 /** Package-relative path of the test whose self-assign Biome flags on main. */

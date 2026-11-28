@@ -53,6 +53,11 @@ function stripStaleMainBytecode(): { name: string; apply: 'build'; buildStart: (
 // a literal, so every branch guarded by QA_IDENTITY_BUILD (src/main/qa-identity.ts) is dropped from shipping
 // bytes; scripts/check-packaged-runtime.mjs verifies that on every package.
 const QA_IDENTITY = process.env.METIS_QA_IDENTITY === '1'
+
+/** Release bundles treat these modules as side-effect free so a dead import is dropped. QA builds do not. */
+function qaHookModuleSideEffects(id: string): boolean {
+  return !/[\\/](qa-hooks|qa-hk-m|qa-voice-hooks|qa-capture-source|act1-dom-probe)\.[cm]?[jt]s$/.test(id)
+}
 const FEEDBACK_EMAIL = process.env.METIS_FEEDBACK_EMAIL?.trim() || ''
 const PACKAGE_PROFILE = process.env.METIS_PACKAGE_PROFILE ?? 'full'
 if (PACKAGE_PROFILE !== 'full' && PACKAGE_PROFILE !== 'lean') {
@@ -75,6 +80,7 @@ export default defineConfig({
       // packaged builds. The diagnostic workflow never packages or releases this output.
       sourcemap: process.env.METIS_QA_STARTUP_SOURCEMAP === '1',
       rollupOptions: {
+        ...(QA_IDENTITY ? {} : { treeshake: { moduleSideEffects: qaHookModuleSideEffects } }),
         input: {
           index: resolve(__dirname, 'src/main/index.ts'),
           // Parakeet's sherpa/ONNX runtime is isolated from both the main event loop and Whisper's

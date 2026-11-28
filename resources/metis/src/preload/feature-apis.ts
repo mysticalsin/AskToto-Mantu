@@ -56,14 +56,19 @@ import { createCoachEdgePreloadApi } from './coach-edge'
 import { createDisplayTargetPreloadApi } from './display-target'
 import { createOverlayVisibilityPreloadApi } from './overlay-visibility'
 
+declare const __METIS_QA_IDENTITY__: boolean
+
 /** The preload bridges that are one self-contained feature each, composed here so index.ts stays under its size cap. */
 export function createFeaturePreloadApis(ipc: IpcRenderer) {
-  const page = globalThis as typeof globalThis & { postMessage(message: unknown, origin: string): void }
-  void exposeLiveCoachQa(
-    ipc,
-    (api) => contextBridge.exposeInMainWorld('totoQa', api),
-    (event) => page.postMessage(event, '*')
-  )
+  // Release preloads drop this branch, so window.totoQa is not exposed. QA-identity builds keep it.
+  if (__METIS_QA_IDENTITY__) {
+    const page = globalThis as typeof globalThis & { postMessage(message: unknown, origin: string): void }
+    void exposeLiveCoachQa(
+      ipc,
+      (api) => contextBridge.exposeInMainWorld('totoQa', api),
+      (event) => page.postMessage(event, '*')
+    )
+  }
   return {
     ...createCloudSpeechPreloadApi(ipc),
     ...createTranscriptRevisionPreloadApi(ipc),

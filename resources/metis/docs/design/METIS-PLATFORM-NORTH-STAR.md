@@ -10,7 +10,7 @@ owns:
 does-not-own:
   - overlay chrome paint (Hide 8×2, Island 132×15, Bar 880)
   - thinking-orbs renderer internals
-  - Fly license-server payments
+  - a separate license host
   - leftover Intelligence PR 61
   - installer packing / version bump
   - Goldberg Aria
@@ -81,9 +81,11 @@ If a change serves none of those three, subtract it.
 | Operator | Control plane. Keys, approval, cost, skills, CRM retry. | the owner only. |
 | Native | Apple flagship. Foundation Models now, PCC later. | Apple-device seats, after Electron is honest. |
 
-There is no third plane. Intelligence is a local dashboard a seat already has. `license-server` on Fly is seats and leases, not prompts. `cloudflare-proxy` is the AI token proxy, not the ops console. Do not merge them.
+There is no third plane. Intelligence is a local dashboard a seat already has.
+Operator holds seat licences. `cloudflare-proxy` is the AI token proxy, not the
+ops console. Do not merge them.
 
-Evidence: `docs/PLATFORM-MAP.md`, `docs/design/OPERATOR.md`, `docs/design/DESIGN.md`, `native-app/README.md`.
+Evidence: `docs/PLATFORM-MAP.md`, `docs/design/OPERATOR.md`, `docs/design/DESIGN.md`.
 
 ---
 
@@ -210,7 +212,9 @@ Portal-funded Ask (no seat key): `docs/design/METIS-CF-LLM-GATEWAY.md`.
 
 ## 5. Security — subtract the ways to leak
 
-The attack surface that exists: packaged Electron, optional Fly license-server, optional `cloudflare-proxy`, Operator Worker, outbound Graph / MCP / Dust / LLM. There is no cloud notes database. Do not invent one.
+The attack surface that exists: packaged Electron, optional `cloudflare-proxy`,
+Operator Worker, outbound Graph / MCP / Dust / LLM. There is no cloud notes
+database. Do not invent one.
 
 ### 5.1 Admin is Access only
 
@@ -327,7 +331,9 @@ MeetingIntelligence
   suggestStream / summarize / nextSteps
 ```
 
-Electron today: `createStream` → `wrapEnterpriseStream` (timeout, cancel, retry, redact). Local path already dispatches Apple `fm serve` on macOS 27+ (`src/main/llm/fm-runtime.ts`) and falls back to llama-server. Native today: `MetisKit` `FoundationModelsIntelligence` + `HeuristicIntelligence` (`native-app/MetisKit/Sources/MetisKit/Intelligence.swift`).
+Electron today: `createStream` → `wrapEnterpriseStream` (timeout, cancel, retry, redact).
+Local path already dispatches Apple `fm serve` on macOS 27+ (`src/main/llm/fm-runtime.ts`)
+and falls back to llama-server. The legacy SwiftUI app is removed.
 
 The missing piece is a named provider kind `apple-pcc` that:
 
@@ -348,9 +354,10 @@ Electron keeps `fm serve` / llama as the Mac local path. Windows stays llama + P
 | Métis Local / on-device AFM | Electricity |
 | Native PCC | ~zero API cost, Apple quota |
 
-Native last means: make Electron install→works and Operator keys honest first. Then turn the seam on when the 27 SDK and the entitlement are real. Until then the comment in `Intelligence.swift` is the implementation.
+Native last means: make Electron install-to-works and Operator keys honest first.
+Then turn the seam on when the 27 SDK and the entitlement are real.
 
-Evidence: `docs/APPLE-INTELLIGENCE-PLAN.md` §3, `native-app/README.md`, `docs/PROVIDER-ROUTING-POLICY.md`.
+Evidence: `docs/APPLE-INTELLIGENCE-PLAN.md` §3, `docs/PROVIDER-ROUTING-POLICY.md`.
 
 ---
 
@@ -512,7 +519,7 @@ Do not parallelize R11 with R16. A desktop that spends vault keys before approva
 - Do not auto-send CRM, Outlook, or MCP. Ever.
 - Do not advance `latest.yml` because CI is green.
 - Do not implement PCC in Electron. Do not fake a PCC Settings row.
-- Do not merge Operator with `license-server` or `cloudflare-proxy`.
+- Do not merge Operator with `cloudflare-proxy`.
 - Do not clone Bklit Studio, OpenPanel Pages/Funnels, or Cluely assets.
 - Do not invent a cloud notes DB so "RLS" has somewhere to live.
 - Do not write a second design system. `DESIGN.md` tokens stay.

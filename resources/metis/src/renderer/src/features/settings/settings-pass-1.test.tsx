@@ -7,7 +7,6 @@ import { Settings } from '../../components/Settings'
 import { AboutTab } from './AboutTab'
 import { ratingsPlacement } from './DiagnosticsSection'
 import { IntelligenceTab } from './IntelligenceTab'
-import { licenseErrorMessage, LicenseSection } from './LicenseSection'
 import { PersonalizeModes } from './PersonalizeModes'
 import { searchSettingsTabs } from './settings-tabs'
 
@@ -92,14 +91,13 @@ describe('Quit and Sign out', () => {
 })
 
 describe('settings copy that should leave the tabs', () => {
-  it('does not render CLI Integration or the license-server deploy sentence', () => {
+  it('does not render CLI Integration or a Settings license section', () => {
     const ai = renderTab('ai')
     expect(ai).not.toContain('CLI Integration')
     expect(ai).toContain('AI from your CLI')
-    const license = renderToStaticMarkup(<LicenseSection settings={settings()} patch={() => {}} />)
-    expect(license).not.toContain('deployed a license server')
-    expect(license).toContain('locks this device out')
-    expect(licenseErrorMessage('network')).toContain('license server')
+    const profile = renderTab('profile')
+    expect(profile).not.toContain('locks this device out')
+    expect(profile).not.toContain('License server URL')
   })
 
   it('finds the renamed CLI section and the merged Connections section from search', () => {

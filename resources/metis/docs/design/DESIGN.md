@@ -147,7 +147,10 @@ local-first agent pass (API once if Local is missing, refused, or errors) and re
 dashboard. The button is the trigger. Never auto-send. Not leftover PR 61.
 
 ## Operator
-See [OPERATOR.md](./OPERATOR.md). Cloudflare Access packed ops console (`operator/`, Worker `metis-operator`). Client keeps prompt cache on. Map geo comes from `request.cf`, never from the app. Not overlay chrome. Not the Fly license-server. Not `cloudflare-proxy`.
+See [OPERATOR.md](./OPERATOR.md). Cloudflare Access packed ops console
+(`operator/`, Worker `metis-operator`). Client keeps prompt cache on. Map geo
+comes from `request.cf`, never from the app. Not overlay chrome. Not a separate
+license host. Not `cloudflare-proxy`.
 
 **2.0 reconciliation.** The kit specifies 11 named portal surfaces (MASTER §12.2) against this
 file's 8-tab rail below. Whether and how those additional surfaces join this console is an open

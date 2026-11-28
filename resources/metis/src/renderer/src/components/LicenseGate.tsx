@@ -4,10 +4,8 @@ import { InlineOrb } from './AgentStatus'
 import { MantuLogo } from './MantuLogo'
 import type { PublicSettings } from '@shared/ipc'
 
-// Styling duplicated from Settings.tsx's LicenseSection on purpose, not imported: Settings is a
-// lazy-loaded chunk (see App.tsx), and this gate has to render before that chunk would even be
-// fetched. The classNames themselves are tiny and copying them keeps this file's one screen fully
-// self-contained rather than reaching into an unrelated lazy module for three lines of styling.
+// Local styling on purpose. The Settings license section is removed. This gate still has to render
+// from App.tsx when LICENSE_ENFORCEMENT is on, before Settings would load. The class names stay here.
 const ctl =
   'no-drag font-body cl-input cl-focus px-3 py-2.5 text-[13px] text-[color:var(--cl-foreground)]'
 const primaryBtnStyle =

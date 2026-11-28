@@ -11,7 +11,7 @@ passes every station of the code factory procedure (`AGENTS.md`, section 7).
 - **No dev merges or deployments.** Never use the gateway's merge-into-`dev` tool or the VibeApps dev deployment
   for this repo. The tool has no human approval step. Staging is a green draft PR; the merge follows the promote station of `AGENTS.md` section 7.
 - **File modes.** The gateway writes every file as `644`, so an executable such as
-  `resources/metis/license-server/deploy/run.sh` loses its mode. Change those through a normal git push or the web
+  `resources/metis/scripts/ci/native-changes.sh` loses its mode. Change those through a normal git push or the web
   editor, then read the mode back from the tree.
 - **`.env` files.** The gateway refuses `.env*` paths. Never commit a real `.env` and never work around the refusal.
 - **PR descriptions.** Azure DevOps PRs do not load `.github/pull_request_template.md`: copy its sections into the
