@@ -662,7 +662,10 @@ export function GraphSection({
         managedChip={graphManaged}
         label="Build a knowledge graph of my notes"
         on={builderMissing ? false : settings.graphifyEnabled}
-        onChange={(v) => patch({ graphifyEnabled: v })}
+        onChange={(v) => {
+          if (builderMissing) return
+          patch({ graphifyEnabled: v })
+        }}
       >
         <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
           {builderMissing
@@ -698,10 +701,6 @@ export function GraphSection({
               </>
             ) : !status ? (
               <AgentStatus kind="loading" size="inline" caption />
-            ) : !status.installed ? (
-              <span className="text-[color:var(--cl-muted-foreground)]">
-                The graph builder is not on this computer, so the graph stays off.
-              </span>
             ) : !status.backend ? (
               <span className="text-[color:var(--cl-muted-foreground)]">
                 Connect Claude Code, or add a Claude or OpenAI key in Settings → AI, to build the graph.
