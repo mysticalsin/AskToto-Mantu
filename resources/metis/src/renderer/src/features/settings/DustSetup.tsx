@@ -48,6 +48,12 @@ import { DUST_DISCONNECT_CONFIRMATION, DUST_REMOVE_KEY_CONFIRMATION } from './se
 import { dustDisconnectPatch } from './dust-disconnect'
 import { dustAgentLabel, dustAgentMissingFallback } from './dust-agent-label'
 
+/** The Dust card title. Agents are named only after a workspace is connected. */
+export function dustSectionTitle(active: boolean, connected: boolean): string {
+  if (!connected) return 'Dust CLI'
+  return active ? 'Dust CLI · Your agents (active)' : 'Dust CLI · Your agents'
+}
+
 export function DustSetup({
   settings,
   patch,
@@ -408,7 +414,7 @@ export function DustSetup({
     ].join(' ')
 
   return (
-    <Section title={active && connected ? 'Dust CLI · Your agents (active)' : 'Dust CLI · Your agents'} icon={Link2}>
+    <Section title={dustSectionTitle(active, connected)} icon={Link2}>
       <div className="flex flex-col gap-4">
         {/* PRIMARY — install the managed Dust CLI, then native OAuth (main/dust-oauth.ts). One
             click installs @dust-tt/dust-cli into userData and opens the browser for consent. */}
