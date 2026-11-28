@@ -36,12 +36,6 @@ export const VOICE_ACTIONS_COPY = {
   paused: 'The shortcut is paused until you sign in to Métis or unlock your screen.',
   latchLabel: 'Double press to keep listening',
   latchDesc: 'Press the shortcut twice quickly to listen hands-free, then press it once to stop.',
-  wakeLabel: 'Listen for “Hey Métis”',
-  wakeDescMac:
-    'Keeps the microphone on to hear “Hey Métis”. Speech is processed on this Mac and never saved. Uses more battery.',
-  wakeDescWin:
-    'Keeps the microphone on to hear “Hey Métis”. Speech is processed on this computer and never saved. ' +
-    'Uses more battery.',
   micWhy: 'Voice actions listen only while you hold the shortcut. Métis needs your microphone to hear you.',
   conversationLabel: 'Enable continuous conversation',
   conversationDesc: 'Opt in to an ongoing voice conversation. Métis listens in short turns until you stop it.',
