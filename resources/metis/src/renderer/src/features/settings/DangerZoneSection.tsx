@@ -208,7 +208,7 @@ export function DangerZoneSection({
         value={settings.transcriptRetentionDays}
         onChange={(e) => void changeRetention(Number(e.target.value))}
         disabled={settings.managedKeys.includes('transcriptRetentionDays')}
-        aria-label="Auto-delete meetings older than"
+        aria-label={retentionFieldLabel(savedMeetings)}
         className={'w-full ' + ctl}
       >
         {retentionOptions(settings.transcriptRetentionDays).map((o) => (

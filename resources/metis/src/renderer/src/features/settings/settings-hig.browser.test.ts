@@ -252,7 +252,7 @@ describe('Settings HIG behaviour (C25)', () => {
 
   it('shortening retention states the count and Cancel keeps the current window', async () => {
     await mount({ section: 'danger', settings: SETTINGS, retentionPreview: { ok: true, expired: 12 } })
-    const select = page.getByLabel('Auto-delete meetings older than')
+    const select = page.getByLabel('Auto-delete')
     await select.selectOption('30')
     const sheet = page.getByRole('alertdialog', { name: 'Delete 12 older meetings?' })
     await sheet.waitFor()
@@ -273,7 +273,7 @@ describe('Settings HIG behaviour (C25)', () => {
       settings: { ...SETTINGS, transcriptRetentionDays: 30 },
       retentionPreview: { ok: true, expired: 5 }
     })
-    await page.getByLabel('Auto-delete meetings older than').selectOption('365')
+    await page.getByLabel('Auto-delete').selectOption('365')
     await expect.poll(async () => (await inspect()).patches).toEqual([{ transcriptRetentionDays: 365 }])
     expect((await inspect()).calls).not.toContain('retentionPreview')
     expect(await page.getByRole('alertdialog').count()).toBe(0)
@@ -281,7 +281,7 @@ describe('Settings HIG behaviour (C25)', () => {
 
   it('a retention window that is none of the five options shows its own day count', async () => {
     await mount({ section: 'danger', settings: { ...SETTINGS, transcriptRetentionDays: 60 } })
-    const select = page.getByLabel('Auto-delete meetings older than')
+    const select = page.getByLabel('Auto-delete')
     expect(await select.inputValue()).toBe('60')
     expect(await select.evaluate((el) => (el as HTMLSelectElement).selectedOptions[0]?.textContent)).toBe('60 days')
     expect(await select.isDisabled()).toBe(false)
@@ -292,7 +292,7 @@ describe('Settings HIG behaviour (C25)', () => {
       section: 'danger',
       settings: { ...SETTINGS, transcriptRetentionDays: 60, managedKeys: ['transcriptRetentionDays'] }
     })
-    const select = page.getByLabel('Auto-delete meetings older than')
+    const select = page.getByLabel('Auto-delete')
     expect(await select.isDisabled()).toBe(true)
     expect(await select.inputValue()).toBe('60')
     expect(await page.locator('section').textContent()).toContain('Managed by your organization')
