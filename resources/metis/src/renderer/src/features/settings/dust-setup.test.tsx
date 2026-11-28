@@ -410,6 +410,9 @@ describe('DustSetup', () => {
     const waiting = card.view().text
     expect(waiting).toContain('Waiting for you to finish in your browser…')
     expect(waiting).toContain('ABCD-1234')
+    expect(waiting).toContain('If the browser did not open the page, copy this address:')
+    expect(waiting).toContain('https://example.invalid/verify')
+    expect(waiting).not.toContain('Click here')
     card.button(/Cancel/).props.onClick()
     expect(card.view().text).toContain('Set up Dust automatically')
   })

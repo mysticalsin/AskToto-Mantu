@@ -426,14 +426,9 @@ export function DustSetup({
                 </span>
               )}
               {oauth.verificationUri && (
-                <a
-                  href={oauth.verificationUri}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-[11px] text-[color:var(--cl-primary)] underline"
-                >
-                  Browser didn&apos;t open? Click here
-                </a>
+                <p className="m-0 max-w-full break-all text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                  If the browser did not open the page, copy this address: {oauth.verificationUri}
+                </p>
               )}
               <button type="button" onClick={() => setOauth(oauthIdle)} className={cancelCls}>
                 Cancel
