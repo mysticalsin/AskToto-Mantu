@@ -4,6 +4,8 @@ import { confirmAction, type NavigationGuardService } from '../../lib/navigation
 import { isWindows } from '../../lib/keys'
 import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
 import { hideFromCaptureHint, screenAskHint, screenReaderFromAvailability } from '../../lib/ask-placeholder'
+import { useAudioDeviceCounts } from '../../components/CaptureRightRow'
+import { consentReminderDesc } from './consent-reminder-copy'
 import { PersonalizeModes } from './PersonalizeModes'
 import { ShowOnDisplay } from './ShowOnDisplay'
 import { IntelligenceTab } from './IntelligenceTab'
@@ -163,6 +165,8 @@ export function Settings({
   // HIG: Settings reopens on the most recently viewed pane unless a caller targets one.
   // A moved tab id (the old 'calendar') is mapped before the saved pane is validated, so it never falls back.
   const initialTarget = resolveSettingsTab(initialTab)
+  const audioDevices = useAudioDeviceCounts()
+  const noAudio = audioDevices != null && audioDevices.input === 0 && audioDevices.output === 0
   const [tab, setTab] = useState<TabId>(
     () => initialTarget ?? resolveSettingsTab(readLastSettingsPane(SAVED_PANE_IDS)) ?? 'personalize'
   )
@@ -608,7 +612,7 @@ export function Settings({
                   />
                   <ToggleRow
                     label="Require consent reminder"
-                    desc='Show the "other participants are being recorded" reminder every time Listen starts, not once a day.'
+                    desc={consentReminderDesc(noAudio)}
                     on={settings.requireConsentIndicator}
                     onChange={(v) => reportedPatch({ requireConsentIndicator: v })}
                     disabled={settings.managedKeys.includes('requireConsentIndicator')}

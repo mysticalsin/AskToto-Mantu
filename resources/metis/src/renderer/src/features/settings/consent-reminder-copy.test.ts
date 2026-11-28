@@ -1,0 +1,17 @@
+import { describe, expect, it } from 'vitest'
+import { consentReminderDesc } from './consent-reminder-copy'
+
+describe('consent reminder copy', () => {
+  it('keeps the Listen reminder when something can be heard', () => {
+    expect(consentReminderDesc(false)).toBe(
+      'Show the "other participants are being recorded" reminder every time Listen starts, not once a day.'
+    )
+  })
+
+  it('does not say the reminder shows when nothing can be heard', () => {
+    const text = consentReminderDesc(true)
+    expect(text).toBe('No microphone or speaker was found, so the recording reminder cannot show.')
+    expect(text).not.toContain('Listen starts')
+    expect(text.split(/[.!?]+/).filter((part) => part.trim())).toHaveLength(1)
+  })
+})
