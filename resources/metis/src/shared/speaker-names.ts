@@ -198,6 +198,33 @@ export function spokenSpeakerName(
 }
 
 /**
+ * The name a meeting transcript may show. A cluster such as "Speaker 1" is not a person.
+ * The microphone side uses the profile name. Another voice uses a confirmed name only.
+ * Hold-to-talk does not call this.
+ */
+export function personNameForMeeting(
+  spoken: string | null | undefined,
+  profile?: { name?: string | null; role?: string | null; title?: string | null } | null,
+  side?: 'you' | 'them'
+): string | null {
+  const name = spoken?.trim() ?? ''
+  if (
+    name &&
+    !isSessionSpeakerLabel(name) &&
+    !isUnknownSpeakerLabel(name) &&
+    !isOverlapSpeakerLabel(name) &&
+    !isReservedSpeakerName(name)
+  ) {
+    return name
+  }
+  if (side === 'you') {
+    const you = micSpeakerLabel(profile)
+    return you === 'You' ? null : you
+  }
+  return null
+}
+
+/**
  * Mic-side ("you") label from the Métis user profile (name filled in onboarding/settings).
  * Name stays primary; when role (or title) is set, append as `Name · role`. Honest fallback
  * when empty — never invent a person name.

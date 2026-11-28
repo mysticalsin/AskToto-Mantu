@@ -563,7 +563,8 @@ describe('speaker:embed — the Whisper-engine speaker-embedding tap (contract)'
     // (silent skip used to leave operator loopback bleed labeled as THEM).
     expect(body).toMatch(/if \(label\?\.echo\) return \{ echo: true/)
     expect(body).toMatch(/const spoken = spokenSpeakerName\(label\)/)
-    expect(body).toMatch(/if \(spoken\) return \{ name: spoken \}/)
+    expect(body).toMatch(/personNameForMeeting\(spoken, getSettings\(\)\.profile, 'them'\)/)
+    expect(body).toMatch(/if \(name\) return \{ name \}/)
     expect(body).toMatch(/await observeOperatorAudio\(p\.samples, speakerKey\)/)
     expect(body).toMatch(/return \{\}\s*\n\s*\}\)/)
   })
@@ -584,13 +585,14 @@ describe('speaker:embed — the Whisper-engine speaker-embedding tap (contract)'
       expect(body).toMatch(/if \(operator\) await operator/)
       expect(body).toMatch(/if \(label\?\.echo\) return \{ text: '', echo: true \}/)
       expect(body).toMatch(/spokenSpeakerName\(label\)/)
+      expect(body).toMatch(/personNameForMeeting\(spoken, getSettings\(\)\.profile, 'them'\)/)
     }
     const embedStart = sourceIndexOf(indexSrc, 'ipcMain.handle(IPC.speakerEmbed')
     const embed = indexSrc.slice(embedStart, embedStart + 2500)
     expect(embed).toMatch(/const label = await labelThemAudio\(p\.samples, speakerKey, 'live'\)/)
     expect(embed).toMatch(/await observeOperatorAudio\(p\.samples, speakerKey\)/)
     expect(indexSrc).toMatch(
-      /speakerFor:\s*async\s*\(samples,\s*attempt\)\s*=>\s*\n?\s*spokenSpeakerName\(await labelThemAudio\(samples, captureImportSpeakerKey\(attempt\), 'import'\)\)/
+      /personNameForMeeting\(\s*spokenSpeakerName\(await labelThemAudio\(samples, captureImportSpeakerKey\(attempt\), 'import'\)\),\s*getSettings\(\)\.profile,\s*'them'\s*\)/
     )
   })
 

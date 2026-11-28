@@ -1,4 +1,5 @@
 import type { TranscriptLine } from '@shared/transcript-line'
+import { isSessionSpeakerLabel, isUnknownSpeakerLabel } from '@shared/speaker-names'
 import { sanitizeSpeakerName, speakerLabel } from './transcript-format'
 
 const CLUSTER_LABEL = /^Speaker \d+$/
@@ -8,7 +9,7 @@ const NOTE_LINE_CAP = 12
 /** The name a person sees for one line: a detected voice, a known name, or You / Them. */
 export function spokenLineName(line: Pick<TranscriptLine, 'speaker' | 'name'>): string {
   const name = sanitizeSpeakerName(line.name)
-  if (name) return name
+  if (name && !isSessionSpeakerLabel(name) && !isUnknownSpeakerLabel(name)) return name
   return speakerLabel(line.speaker)
 }
 
@@ -23,7 +24,16 @@ export function meetingParticipants(lines: readonly Pick<TranscriptLine, 'speake
     const role = speakerLabel(line.speaker)
     if (!roles.includes(role)) roles.push(role)
     const name = sanitizeSpeakerName(line.name)
-    if (name && name !== role && !names.includes(name) && !roles.includes(name)) names.push(name)
+    if (
+      name &&
+      !CLUSTER_LABEL.test(name) &&
+      !isUnknownSpeakerLabel(name) &&
+      name !== role &&
+      !names.includes(name) &&
+      !roles.includes(name)
+    ) {
+      names.push(name)
+    }
   }
   return [...roles, ...names]
 }
@@ -36,7 +46,7 @@ export function meetingParticipants(lines: readonly Pick<TranscriptLine, 'speake
 export function localSpeakerNotes(lines: readonly TranscriptLine[]): string {
   const detected = lines.some((line) => {
     const name = sanitizeSpeakerName(line.name)
-    return name.length > 0 && (CLUSTER_LABEL.test(name) || name !== speakerLabel(line.speaker))
+    return name.length > 0 && !CLUSTER_LABEL.test(name) && !isUnknownSpeakerLabel(name)
   })
   if (!detected) return ''
   const speakers: string[] = []

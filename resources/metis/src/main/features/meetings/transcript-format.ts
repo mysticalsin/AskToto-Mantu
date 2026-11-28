@@ -31,14 +31,10 @@ export function sanitizeSpeakerName(name: string | undefined): string {
 /** The display-line shape recall.ts reads back, with an optional resolved speaker name. */
 function formatTranscriptLine(l: TranscriptLine, clock?: string): string {
   const t = clock ?? transcriptClock(l.t)
-  const name = sanitizeSpeakerName(l.name)
-  // A diarization cluster label carries the identity itself; a real name still qualifies the role.
-  const label =
-    isClusterLabel(name) && speakerLabel(l.speaker) === 'Speaker'
-      ? name
-      : name
-        ? `${speakerLabel(l.speaker)} (${name})`
-        : speakerLabel(l.speaker)
+  const rawName = sanitizeSpeakerName(l.name)
+  // "Speaker 1" is a voice cluster, not a person. A real name still qualifies the role.
+  const name = isClusterLabel(rawName) ? '' : rawName
+  const label = name ? `${speakerLabel(l.speaker)} (${name})` : speakerLabel(l.speaker)
   return `**[${t}] ${label}:** ${l.text}`
 }
 

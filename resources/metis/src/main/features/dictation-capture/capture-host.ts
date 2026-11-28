@@ -32,6 +32,7 @@ import type {
   DictationCaptureSink
 } from '../dictation'
 import type { DictationBrokerHandle, DictationCloudBroker } from './dictation-broker'
+import { holdToTalkText } from './hold-to-talk-text'
 import { PcmTurnBuffer } from './pcm-turn'
 
 /** The HUD window as the host sees it. */
@@ -279,15 +280,16 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
           const line = handle.line()
           text = line || null
           if (!line) handle.cancel()
-        } else if (done.ok) text = done.text
+        } else if (done.ok) text = holdToTalkText(done.text)
         else text = done.reason === 'no_speech' ? '' : null
       } else {
-        text = await Promise.race([
+        const heard = await Promise.race([
           deps.transcribe(sealed.pcm),
           new Promise<null>((resolve) => {
             timer = setTimeout(() => resolve(null), RECOGNIZE_TIMEOUT_MS)
           })
         ])
+        text = heard === null ? null : holdToTalkText(heard)
       }
     } catch {
       text = null

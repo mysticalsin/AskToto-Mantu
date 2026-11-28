@@ -223,7 +223,7 @@ import { registerHistoryTraceIpc } from './ipc/history-trace-ipc'
 import { configureSidecarRegistry, createSidecarRegistry } from './infra/process/registry'
 import { runBootSidecarReaper } from './infra/process/reaper'
 import { startAvailableMemorySampler } from './infra/scheduler/memory-sampler'
-import { spokenSpeakerName } from '@shared/speaker-names'
+import { personNameForMeeting, spokenSpeakerName } from '@shared/speaker-names'
 import {
   createSpeakerId,
   speakerModelLocations,
@@ -2305,7 +2305,11 @@ function initializeImportJobs(): void {
     // finalize, or dispose a replacement attempt that happens to reuse the same durable job ID.
     beginSpeakers: beginImportSpeakers,
     speakerFor: async (samples, attempt) =>
-      spokenSpeakerName(await labelThemAudio(samples, captureImportSpeakerKey(attempt), 'import')),
+      personNameForMeeting(
+        spokenSpeakerName(await labelThemAudio(samples, captureImportSpeakerKey(attempt), 'import')),
+        getSettings().profile,
+        'them'
+      ),
     finalizeSpeakers: finalizeImportSpeakers,
     disposeSpeakers: disposeImportSpeakers,
     // Polish is skipped on import: sequential batches of 8 with a 120s idle made one meeting take
@@ -7232,9 +7236,14 @@ function registerIpc(): void {
       // drop the transcribed text rather than mislabel the operator's words as THEM.
       if (label?.echo) return { text: '', echo: true }
       const spoken = spokenSpeakerName(label)
-      if (text && spoken) return { text, name: spoken }
+      const name = personNameForMeeting(spoken, getSettings().profile, 'them')
+      if (text && name) return { text, name }
     }
     if (operator) await operator
+    if (p.speaker === 'you' && text) {
+      const name = personNameForMeeting(null, getSettings().profile, 'you')
+      if (name) return { text, name }
+    }
     return { text }
   })
 
@@ -7263,9 +7272,14 @@ function registerIpc(): void {
       const label = await them
       if (label?.echo) return { text: '', echo: true } // see parakeetFeed's identical echo-defense comment above
       const spoken = spokenSpeakerName(label)
-      if (text && spoken) return { text, name: spoken }
+      const name = personNameForMeeting(spoken, getSettings().profile, 'them')
+      if (text && name) return { text, name }
     }
     if (operator) await operator
+    if (p.speaker === 'you' && text) {
+      const name = personNameForMeeting(null, getSettings().profile, 'you')
+      if (name) return { text, name }
+    }
     return { text }
   })
 
@@ -7414,9 +7428,12 @@ function registerIpc(): void {
       // Echo bleed: Whisper already committed the line — return echo:true so the renderer can drop it.
       if (label?.echo) return { echo: true as const }
       const spoken = spokenSpeakerName(label)
-      if (spoken) return { name: spoken }
+      const name = personNameForMeeting(spoken, getSettings().profile, 'them')
+      if (name) return { name }
     } else if (p.speaker === 'you') {
       await observeOperatorAudio(p.samples, speakerKey)
+      const name = personNameForMeeting(null, getSettings().profile, 'you')
+      if (name) return { name }
     }
     return {}
   })

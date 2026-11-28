@@ -94,8 +94,8 @@ export function shareCaptureHost(
       owners.set(turn.turnId, client)
       current = { turnId: turn.turnId, client }
       armedBy = null // the turn takes an early arm over
-      // Handy is a hold-and-release transcription, so a dictation turn stays local when it is installed.
-      // Otherwise dictation still streams to the existing broker. Voice turns never do.
+      // Hold to talk types the user's words. It never labels who spoke. A meeting transcript does that
+      // on its own path. Cloud dictation stays on the broker until a local hold-to-talk tool is installed.
       const cloud = client === 'dictation' && options?.localDictation?.() !== true
       host.begin(cloud ? { ...turn, cloud: true } : turn)
     },

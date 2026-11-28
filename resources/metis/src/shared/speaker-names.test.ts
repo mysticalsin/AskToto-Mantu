@@ -10,6 +10,7 @@ import {
   isSessionSpeakerLabel,
   isUnknownSpeakerLabel,
   micSpeakerLabel,
+  personNameForMeeting,
   OVERLAP_SPEAKER_LABEL,
   remapTranscriptSpeakerNames,
   sessionLabelFromCloudCluster,
@@ -167,6 +168,13 @@ describe('micSpeakerLabel / profile you label', () => {
     expect(micSpeakerLabel(null)).toBe('You')
     expect(micSpeakerLabel(undefined)).toBe('You')
   })
+  it('a meeting shows a person, never Speaker 1, and hold-to-talk does not use this', () => {
+    expect(personNameForMeeting('Speaker 1', { name: 'Ada' }, 'them')).toBeNull()
+    expect(personNameForMeeting('Sam', { name: 'Ada' }, 'them')).toBe('Sam')
+    expect(personNameForMeeting(null, { name: 'Ada' }, 'you')).toBe('Ada')
+    expect(personNameForMeeting(null, { name: '' }, 'you')).toBeNull()
+  })
+
   it('transcriptDisplayName prefers youLabel over generic You', () => {
     expect(transcriptDisplayName({ speaker: 'you' }, { youLabel: 'Metis Maintainers' })).toBe('Metis Maintainers')
     expect(transcriptDisplayName({ speaker: 'you' }, { youLabel: '' })).toBe('You')
