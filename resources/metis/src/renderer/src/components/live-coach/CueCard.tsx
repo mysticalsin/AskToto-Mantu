@@ -109,7 +109,11 @@ function card(
           {cue.chip}
         </span>
         {cue.citation ? (
-          <span data-cue-citation className="max-w-[180px] truncate text-[11px] text-[color:var(--color-ink-2)]">
+          <span
+            data-cue-citation
+            title={cue.citation}
+            className="max-w-[180px] truncate text-[11px] text-[color:var(--color-ink-2)]"
+          >
             {cue.citation}
           </span>
         ) : null}
