@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { app, safeStorage } from 'electron'
 import { DEFAULT_SETTINGS } from '@shared/ipc'
+import { REMOVED_PROVIDER_NOTICE, currentRemovedProviderNotice } from '@shared/provider-key-detect'
 import {
   MODEL_POLICY_CAPABILITIES,
   effectiveLocalSpeechPackPolicy,
@@ -583,23 +584,23 @@ describe('store', () => {
       const s = b.toString('utf8')
       return s.startsWith('B64:') ? Buffer.from(s.slice(4), 'base64').toString('utf8') : s
     })
-    const prev = process.env.MINIMAX_API_KEY
-    delete process.env.MINIMAX_API_KEY
+    const prev = process.env.OPENAI_API_KEY
+    delete process.env.OPENAI_API_KEY
     try {
-      const keyFile = join(userData, 'key-minimax.bin')
+      const keyFile = join(userData, 'key-openai.bin')
       writeFileSync(keyFile, Buffer.from('plain:sk-legacy-0001'))
 
       // First read returns the plaintext...
-      expect(getApiKey('minimax')).toBe('sk-legacy-0001')
+      expect(getApiKey('openai')).toBe('sk-legacy-0001')
       // ...and the file on disk is no longer the legacy plaintext marker, nor readable plaintext.
       const after = readFileSync(keyFile)
       expect(after.subarray(0, 6).toString('utf8')).not.toBe('plain:')
       expect(after.toString('utf8')).not.toContain('sk-legacy-0001')
       // Subsequent reads still return the same key (now via the decrypt path) — idempotent.
-      expect(getApiKey('minimax')).toBe('sk-legacy-0001')
+      expect(getApiKey('openai')).toBe('sk-legacy-0001')
     } finally {
-      if (prev === undefined) delete process.env.MINIMAX_API_KEY
-      else process.env.MINIMAX_API_KEY = prev
+      if (prev === undefined) delete process.env.OPENAI_API_KEY
+      else process.env.OPENAI_API_KEY = prev
     }
   })
 
@@ -945,10 +946,10 @@ describe('store', () => {
     })
   })
 
-  // A settings.json with provider 'kimi', backgroundScreenContext and Local AI enabled loads with no
-  // allowlist and no locked keys — same as every other build, regardless of which edition wrote it.
+  // A settings.json with a removed provider, backgroundScreenContext and Local AI enabled loads with no
+  // allowlist and no locked keys. The removed provider falls back to Cloudflare; the rest is kept.
   describe('M2-0214: settings written by the retired Cahê edition load as the standard edition', () => {
-    it('loads without error, keeping the provider choice and turning Local AI off', () => {
+    it('loads without error, falls back from a removed provider, and turns Local AI off', () => {
       const settingsFile = join(userData, 'settings.json')
       writeFileSync(
         settingsFile,
@@ -964,7 +965,8 @@ describe('store', () => {
 
       const s = getSettings()
 
-      expect(s.provider).toBe('kimi')
+      expect(s.provider).toBe('cloudflare')
+      expect(currentRemovedProviderNotice()).toBe(REMOVED_PROVIDER_NOTICE)
       expect(s.backgroundScreenContext).toBe(true)
       expect(s.localLlm.enabled).toBe(false)
       // No edition ever narrows or locks anything post-removal — same as every other build.
@@ -1281,11 +1283,96 @@ describe('store', () => {
     })
 
     it('still returns the no-key error when the box is empty AND nothing is stored', async () => {
-      // 'grok' is never set in this block, so the module-level _apiKeyCache cannot leak a stored key into
-      // this assertion the way reusing 'openai' from the test above would (see the env-var/cache note in
-      // this file's beforeEach).
-      const result = await testApiKey('grok', '')
+      // 'gemini' is never set in this file, so the module-level _apiKeyCache cannot leak a stored key
+      // into this assertion the way reusing 'openai' from the test above would.
+      const result = await testApiKey('gemini', '')
       expect(result).toEqual({ ok: false, error: 'No API key provided.' })
+    })
+  })
+
+  describe('removed provider secrets are not released', () => {
+    const fixture = 'nvapi-FIXTUREKEY'
+
+    it('returns an empty string after a removed provider key is saved', () => {
+      setApiKey('nvidia', fixture)
+      const stored = getApiKey('nvidia')
+      expect(stored).toBe('')
+      expect(stored).not.toContain(fixture)
+      expect(getApiKey('nvidia')).toBe('')
+    })
+
+    it('does not return NVIDIA_API_KEY for a removed provider', () => {
+      setApiKey('nvidia', '')
+      vi.stubEnv('NVIDIA_API_KEY', fixture)
+      const fromEnv = getApiKey('nvidia')
+      expect(fromEnv).toBe('')
+      expect(fromEnv).not.toContain(fixture)
+    })
+
+    it('returns an empty string for every other removed id, stored or from the environment', () => {
+      const ids = [
+        ['deepseek', 'DEEPSEEK_API_KEY'],
+        ['qwen', 'DASHSCOPE_API_KEY'],
+        ['minimax', 'MINIMAX_API_KEY'],
+        ['kimi', 'KIMI_API_KEY'],
+        ['openrouter', 'OPENROUTER_API_KEY'],
+        ['groq', 'GROQ_API_KEY'],
+        ['mistral', 'MISTRAL_API_KEY'],
+        ['grok', 'XAI_API_KEY']
+      ] as const
+      for (const [id, envName] of ids) {
+        setApiKey(id, fixture)
+        const stored = getApiKey(id)
+        expect(stored).toBe('')
+        expect(stored).not.toContain(fixture)
+        setApiKey(id, '')
+        vi.stubEnv(envName, fixture)
+        const fromEnv = getApiKey(id)
+        expect(fromEnv).toBe('')
+        expect(fromEnv).not.toContain(fixture)
+      }
+    })
+
+    it('encrypts a legacy plaintext key for a removed provider and does not return it', () => {
+      vi.spyOn(safeStorage, 'encryptString').mockImplementation((v: string) =>
+        Buffer.from('B64:' + Buffer.from(v, 'utf8').toString('base64'))
+      )
+      vi.spyOn(safeStorage, 'decryptString').mockImplementation((b: Buffer) => {
+        const s = b.toString('utf8')
+        return s.startsWith('B64:') ? Buffer.from(s.slice(4), 'base64').toString('utf8') : s
+      })
+      const prev = process.env.NVIDIA_API_KEY
+      delete process.env.NVIDIA_API_KEY
+      try {
+        setApiKey('nvidia', fixture)
+        setApiKey('nvidia', '')
+        const keyFile = join(userData, 'key-nvidia.bin')
+        writeFileSync(keyFile, Buffer.from(`plain:${fixture}`))
+        const key = getApiKey('nvidia')
+        expect(key).toBe('')
+        expect(key).not.toContain(fixture)
+        const after = readFileSync(keyFile)
+        expect(after.subarray(0, 6).toString('utf8')).not.toBe('plain:')
+        expect(after.toString('utf8')).not.toContain(fixture)
+      } finally {
+        if (prev === undefined) delete process.env.NVIDIA_API_KEY
+        else process.env.NVIDIA_API_KEY = prev
+      }
+    })
+
+    it('does not call the OpenAI client when testing a removed provider key', async () => {
+      const result = await testApiKey('nvidia', fixture)
+      expect(chatCompletionsCreate).not.toHaveBeenCalled()
+      expect(result).toEqual({ ok: false, error: 'That provider is no longer available.' })
+      expect(JSON.stringify(result)).not.toContain(fixture)
+    })
+
+    it('does not test a removed provider when the box is empty and the env var is set', async () => {
+      vi.stubEnv('NVIDIA_API_KEY', fixture)
+      const result = await testApiKey('nvidia', '   ')
+      expect(chatCompletionsCreate).not.toHaveBeenCalled()
+      expect(result).toEqual({ ok: false, error: 'That provider is no longer available.' })
+      expect(JSON.stringify(result)).not.toContain(fixture)
     })
   })
 })

@@ -75,10 +75,17 @@ describe('Settings > AI has no Local AI', () => {
         'Apple Intelligence',
         'sudo fm license',
         'Live suggestions',
-        'Use as a fallback when cloud AI is unavailable'
+        'Use as a fallback when cloud AI is unavailable',
+        'Experience: more models',
+        'Other providers',
+        'NVIDIA',
+        'OpenRouter',
+        'checked as OpenAI'
       ]) {
         expect(html, text).not.toContain(text)
       }
+      expect(html).toContain('API key')
+      expect(html).toContain('type="password"')
     })
 
     it(`offers no Local routing option for ${name}`, () => {
@@ -87,6 +94,17 @@ describe('Settings > AI has no Local AI', () => {
       expect(html).not.toMatch(/<button[^>]*>Local<\/button>/)
     })
   }
+
+  it('does not put an organisation chip on the only key field', () => {
+    for (const allowedProviders of [['openai'], ['gemini'], []]) {
+      const html = render('ai', { allowedProviders })
+      const start = html.indexOf('aria-label="API key"')
+      const end = html.indexOf('Your coding level')
+      expect(start, String(allowedProviders)).toBeGreaterThanOrEqual(0)
+      expect(end, String(allowedProviders)).toBeGreaterThan(start)
+      expect(html.slice(start, end), String(allowedProviders)).not.toContain('Restricted by your organization')
+    }
+  })
 
   it('keeps speaker identification, which only lived inside the removed card', () => {
     const html = render('ai', {})

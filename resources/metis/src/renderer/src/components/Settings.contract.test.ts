@@ -228,20 +228,43 @@ describe('MQA-095 — provider auto-selection respects the org allowlist', () =>
     expect(pickReadyProvider('grok', {}, {}, '', {}, ['openai'])).toBe('openai')
   })
 
-  it('is unchanged with no allowlist: the first ready provider wins, else Anthropic', () => {
-    expect(pickReadyProvider('anthropic', hasGrokKey, {}, '', {}, null)).toBe('grok')
+  it('does not treat a removed provider as ready when there is no allowlist', () => {
+    expect(pickReadyProvider('anthropic', { openai: true, grok: true }, {}, '', {}, null)).toBe('openai')
+    expect(pickReadyProvider('anthropic', hasGrokKey, {}, '', {}, null)).toBe('anthropic')
     expect(pickReadyProvider('anthropic', {}, {}, '', {}, null)).toBe('anthropic')
   })
 
-  it('detectHint stops promising an auto-switch to a blocked provider', () => {
-    const blocked = detectHint('xai-abcdef', 'openai', ['openai'])
+  it('keeps the saved-key card for OpenAI, Gemini, and a custom endpoint', () => {
+    const gate = blockAfter("title=\"API key\"", 'CodingLevelSetting')
+    expect(gate).toMatch(/provider === 'openai'/)
+    expect(gate).toMatch(/provider === 'gemini'/)
+    expect(gate).toMatch(/provider === 'custom'/)
+    expect(gate).toMatch(/keyEntrySection/)
+  })
+
+  it('detectHint stops promising an auto-switch to a blocked or removed provider', () => {
+    const blocked = detectHint('sk-ant-FIXTUREKEYFIXTURE', 'openai', ['openai'])
     expect(blocked?.kind).toBe('tip')
     expect(blocked?.text).toMatch(/restricted by your organization/)
-    // Unrestricted orgs keep the original copy.
-    expect(detectHint('xai-abcdef', 'openai', null)).toEqual({
+    expect(detectHint('sk-ant-FIXTUREKEYFIXTURE', 'openai', null)).toEqual({
       kind: 'ok',
-      text: 'Detected Grok · xAI. Selected automatically.'
+      text: 'Detected Claude · Anthropic. Selected automatically.'
     })
+    expect(detectHint('xai-abcdef', 'openai', null)?.text).toMatch(/no longer available/)
+    expect(detectHint('xai-abcdef', 'openai', null)?.text).not.toMatch(/Selected automatically/)
+    const shared = detectHint('sk-FIXTUREKEYFIXTUREKEY', 'cloudflare', null)
+    expect(shared).toEqual({
+      kind: 'tip',
+      text: 'This key shape is shared, so Métis did not send it.'
+    })
+    expect(shared?.text).not.toMatch(/will check/i)
+    expect(shared?.text).not.toContain('sk-FIXTUREKEYFIXTUREKEY')
+    const project = detectHint('sk-proj-FIXTUREKEYFIXTURE', 'cloudflare', null)
+    expect(project?.text ?? '').not.toMatch(/did not send/)
+    expect(project?.text ?? '').not.toMatch(/will check/i)
+    const service = detectHint('sk-svcacct-FIXTUREKEYFIXTURE', 'cloudflare', null)
+    expect(service?.text ?? '').not.toMatch(/did not send/)
+    expect(detectHint('sk-short', 'cloudflare', null)).toBeNull()
   })
 
   it('onKeyChange gates the auto-switch on the allowlist', () => {

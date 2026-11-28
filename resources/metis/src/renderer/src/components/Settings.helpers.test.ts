@@ -160,8 +160,9 @@ describe('searchSettingsTabs — settings search must find real section titles, 
     expect(searchSettingsTabs('Race a backup provider').map((m) => m.id)).toContain('ai')
   })
 
-  it('finds the default NVIDIA NIM provider by name', () => {
-    expect(searchSettingsTabs('NVIDIA').map((m) => m.id)).toContain('ai')
+  it('does not offer NVIDIA NIM in settings search', () => {
+    expect(searchSettingsTabs('NVIDIA').map((m) => m.id)).not.toContain('ai')
+    expect(searchSettingsTabs('NIM').map((m) => m.id)).not.toContain('ai')
   })
 
   it('finds the Identity tab by member pass, serial, and license', () => {

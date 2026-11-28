@@ -174,25 +174,21 @@ describe('M2-0430: local slot size, summary warm and Apple engine qualification'
     expect(llama.prewarm).toHaveBeenLastCalledWith(messages)
   })
 
-  it('a summary Apple\'s 4,096-token window cannot hold goes to llama-server without probing', async () => {
+  it('keeps every summary on llama-server and does not probe the Apple engine', async () => {
     fm.supported.mockReturnValue(true)
     fm.probeAvailability.mockResolvedValue({ available: true, reason: null })
-    expect(await pickLocalEngine('summary', 3_000, 512)).toBe('apple')
-    fm.probeAvailability.mockClear()
+    expect(await pickLocalEngine('summary', 3_000, 512)).toBe('llama')
     expect(await pickLocalEngine('summary', 40_000, 512)).toBe('llama')
     expect(fm.probeAvailability).not.toHaveBeenCalled()
-    fm.supported.mockReturnValue(false)
+    expect(fm.start).not.toHaveBeenCalled()
   })
 
-  it('reports an unaccepted Foundation Models CLI licence as unlicensed for Settings', async () => {
+  it('reports the Apple engine as unsupported without probing', async () => {
     fm.supported.mockReturnValue(true)
     fm.probeAvailability.mockResolvedValue({ available: false, reason: 'cli-license-not-accepted' })
-    expect(await appleEngineStatus()).toBe('unlicensed')
-    fm.probeAvailability.mockResolvedValue({ available: false, reason: 'appleIntelligenceNotEnabled' })
-    expect(await appleEngineStatus()).toBe('unavailable')
-    fm.probeAvailability.mockResolvedValue({ available: true, reason: null })
-    expect(await appleEngineStatus()).toBe('available')
-    fm.supported.mockReturnValue(false)
     expect(await appleEngineStatus()).toBe('unsupported')
+    fm.probeAvailability.mockResolvedValue({ available: true, reason: null })
+    expect(await appleEngineStatus()).toBe('unsupported')
+    expect(fm.probeAvailability).not.toHaveBeenCalled()
   })
 })

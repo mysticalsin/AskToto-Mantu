@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { SETTINGS_OS_STATE_IPC } from '@shared/contracts/settings-os-state'
+import { PROVIDER_KEY_IPC } from '@shared/provider-key-detect'
 import { QUIET_IPC } from '@shared/quiet-ipc'
 
 vi.mock('electron', () => ({ app: {}, ipcMain: { handle: vi.fn() }, shell: {}, Notification: {} }))
@@ -60,7 +61,12 @@ beforeEach(() => vi.clearAllMocks())
 describe('settings system IPC', () => {
   it('registers OS and quiet channels and checks the main-window sender on each', async () => {
     const { handlers, assertMainWindow, call } = setup()
-    const channels = [...Object.values(SETTINGS_OS_STATE_IPC), QUIET_IPC.policyGet, QUIET_IPC.outputOffer]
+    const channels = [
+      ...Object.values(SETTINGS_OS_STATE_IPC),
+      QUIET_IPC.policyGet,
+      QUIET_IPC.outputOffer,
+      ...Object.values(PROVIDER_KEY_IPC)
+    ]
     expect([...handlers.keys()].sort()).toEqual(channels.sort())
     for (const channel of channels) {
       assertMainWindow.mockClear()

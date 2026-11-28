@@ -84,66 +84,45 @@ beforeEach(() => {
 })
 
 describe('pickLocalEngine', () => {
-  it('vision NEVER picks apple — even with fm live (image path unproven on fm serve)', async () => {
+  it('never selects the Apple engine, and never probes it', async () => {
     expect(await pickLocalEngine('vision')).toBe('llama')
-    expect(fm.probeAvailability).not.toHaveBeenCalled()
-  })
-
-  it('suggest/summary pick apple when supported + available', async () => {
-    expect(await pickLocalEngine('suggest')).toBe('apple')
-    expect(await pickLocalEngine('summary')).toBe('apple')
-  })
-
-  it('falls to llama when the probe says unavailable', async () => {
+    expect(await pickLocalEngine('suggest')).toBe('llama')
+    expect(await pickLocalEngine('summary', 3_000, 512)).toBe('llama')
+    expect(await pickLocalEngine('summary', 40_000, 512)).toBe('llama')
+    fm.supported.mockReturnValue(false)
+    fm.disabledByEnv.mockReturnValue(true)
+    fm.getState.mockReturnValue('unavailable')
     fm.probeAvailability.mockResolvedValue({ available: false, reason: 'appleIntelligenceNotEnabled' })
     expect(await pickLocalEngine('suggest')).toBe('llama')
-  })
-
-  it('falls to llama on wrong platform/binary without probing', async () => {
-    fm.supported.mockReturnValue(false)
-    expect(await pickLocalEngine('suggest')).toBe('llama')
     expect(fm.probeAvailability).not.toHaveBeenCalled()
-  })
-
-  it('METIS_DISABLE_APPLE_FM kill switch wins without probing', async () => {
-    fm.disabledByEnv.mockReturnValue(true)
-    expect(await pickLocalEngine('suggest')).toBe('llama')
-    expect(fm.probeAvailability).not.toHaveBeenCalled()
-  })
-
-  it('a crash-budget-exhausted fm session falls to llama without probing', async () => {
-    fm.getState.mockReturnValue('unavailable')
-    expect(await pickLocalEngine('suggest')).toBe('llama')
-    expect(fm.probeAvailability).not.toHaveBeenCalled()
+    expect(fm.start).not.toHaveBeenCalled()
   })
 })
 
-describe('streamLocal — apple engine (text)', () => {
-  it('routes suggest through fm serve with the system model, no llama slot options, same budget', async () => {
+describe('streamLocal — llama-server only', () => {
+  it('routes suggest through llama-server with the suggest budget and slot 0', async () => {
     const opts = makeOpts('suggest')
     streamLocal(opts)
     const sent = await waitForStream()
-    expect(sent.baseURL).toBe('http://127.0.0.1:9999/v1')
-    expect(sent.model).toBe('system')
-    expect(sent.apiKey).toBe('fm-loopback')
-    expect(sent.llamaSlotOptions).toBeUndefined()
+    expect(sent.baseURL).toBe('http://127.0.0.1:1111/v1')
+    expect(sent.model).toBe('qwen3.5-0.8b')
+    expect(sent.apiKey).toBe('llama-session-key')
+    expect(sent.llamaSlotOptions).toEqual({ id_slot: 0, cache_prompt: true })
     expect(sent.maxOutputTokens).toBe(LOCAL_OUTPUT_TOKEN_BUDGETS.suggest)
-    expect(fm.beginStream).toHaveBeenCalledTimes(1)
-    // The llama sidecar is never touched on the apple path.
-    expect(llama.start).not.toHaveBeenCalled()
-    expect(llama.beginStream).not.toHaveBeenCalled()
+    expect(llama.beginStream).toHaveBeenCalledTimes(1)
+    expect(fm.start).not.toHaveBeenCalled()
+    expect(fm.beginStream).not.toHaveBeenCalled()
   })
 
-  it('onDone releases the FM stream exactly once and re-arms the FM idle timer', async () => {
+  it('onDone releases the llama stream exactly once', async () => {
     const opts = makeOpts('summary')
     streamLocal(opts)
     const sent = await waitForStream()
     sent.handlers.onDone({})
-    expect(fm.endStream).toHaveBeenCalledTimes(1)
-    expect(fm.markActivity.mock.calls.length).toBeGreaterThanOrEqual(2) // start + done
+    expect(llama.endStream).toHaveBeenCalledTimes(1)
+    expect(llama.markActivity.mock.calls.length).toBeGreaterThanOrEqual(1)
     expect(opts.handlers.onDone).toHaveBeenCalled()
-    // A late abort after done must not double-release.
-    expect(llama.endStream).not.toHaveBeenCalled()
+    expect(fm.endStream).not.toHaveBeenCalled()
   })
 
   it('preserves incomplete completion metadata through the local usage wrapper', async () => {
@@ -159,28 +138,29 @@ describe('streamLocal — apple engine (text)', () => {
     )
   })
 
-  it('falls back to llama-server when fm start() rejects — losslessly, no user-facing error', async () => {
-    fm.start.mockRejectedValue(new Error('spawn failed'))
+  it('does not call the Apple engine when that engine would have accepted the request', async () => {
+    fm.probeAvailability.mockResolvedValue({ available: true, reason: null })
     const opts = makeOpts('suggest')
     streamLocal(opts)
     const sent = await waitForStream()
     expect(sent.baseURL).toBe('http://127.0.0.1:1111/v1')
     expect(sent.apiKey).toBe('llama-session-key')
-    expect(sent.model).toBe('qwen3.5-0.8b')
     expect(opts.handlers.onError).not.toHaveBeenCalled()
+    expect(fm.start).not.toHaveBeenCalled()
   })
 
-  it('abort during fm start never opens a stream', async () => {
+  it('abort during llama start never opens a stream', async () => {
     let releaseStart!: () => void
-    fm.start.mockImplementation(() => new Promise<void>((resolve) => (releaseStart = resolve)))
+    llama.start.mockImplementation(() => new Promise<void>((resolve) => (releaseStart = resolve)))
     const opts = makeOpts('suggest')
     const handle = streamLocal(opts)
-    await vi.waitFor(() => expect(fm.start).toHaveBeenCalled())
+    await vi.waitFor(() => expect(llama.start).toHaveBeenCalled())
     handle.abort()
     releaseStart()
     await new Promise((resolve) => setTimeout(resolve, 10))
     expect(streamOpenAIMock).not.toHaveBeenCalled()
     expect(opts.handlers.onError).not.toHaveBeenCalled()
+    expect(fm.start).not.toHaveBeenCalled()
   })
 })
 
@@ -204,37 +184,32 @@ describe('streamLocal — llama engine keeps vision and fallbacks byte-identical
   })
 })
 
-describe('prewarmLocal — engine-aware', () => {
-  it('warms fm serve (start + prewarm) when the apple engine would take the next suggest', async () => {
-    await prewarmLocal('qwen3.5-0.8b', [{ role: 'user', content: 'hi' }])
-    expect(fm.start).toHaveBeenCalledTimes(1)
-    expect(fm.prewarm).toHaveBeenCalledWith([{ role: 'user', content: 'hi' }])
-    expect(llama.prewarm).not.toHaveBeenCalled()
-    expect(llama.start).not.toHaveBeenCalled()
-  })
-
-  it('keeps the original llama prewarm order (markActivity → ensure → prewarm) when fm is off', async () => {
-    fm.probeAvailability.mockResolvedValue({ available: false, reason: 'appleIntelligenceNotEnabled' })
+describe('prewarmLocal — llama-server only', () => {
+  it('warms llama-server even when the Apple probe would succeed', async () => {
+    fm.probeAvailability.mockResolvedValue({ available: true, reason: null })
     await prewarmLocal('qwen3.5-0.8b', [{ role: 'user', content: 'hi' }])
     expect(llama.markActivity).toHaveBeenCalled()
     expect(llama.start).toHaveBeenCalled()
     expect(llama.prewarm).toHaveBeenCalledWith([{ role: 'user', content: 'hi' }])
     expect(fm.start).not.toHaveBeenCalled()
     expect(fm.prewarm).not.toHaveBeenCalled()
+    expect(fm.probeAvailability).not.toHaveBeenCalled()
   })
 
-  it('rechecks import pressure after async engine selection before starting fm serve', async () => {
-    let allowSpeculativeStart = true
-    fm.probeAvailability.mockImplementation(async () => {
-      allowSpeculativeStart = false
-      return { available: true, reason: null }
-    })
+  it('keeps markActivity, then ensure, then prewarm', async () => {
+    await prewarmLocal('qwen3.5-0.8b', [{ role: 'user', content: 'hi' }])
+    expect(llama.markActivity).toHaveBeenCalled()
+    expect(llama.start).toHaveBeenCalled()
+    expect(llama.prewarm).toHaveBeenCalledWith([{ role: 'user', content: 'hi' }])
+    expect(fm.start).not.toHaveBeenCalled()
+  })
 
-    await prewarmLocal('qwen3.5-0.8b', [{ role: 'user', content: 'hi' }], () => allowSpeculativeStart)
-
+  it('does not start llama-server when speculative work is already refused', async () => {
+    await prewarmLocal('qwen3.5-0.8b', [{ role: 'user', content: 'hi' }], () => false)
     expect(fm.start).not.toHaveBeenCalled()
     expect(fm.prewarm).not.toHaveBeenCalled()
     expect(llama.start).not.toHaveBeenCalled()
+    expect(fm.probeAvailability).not.toHaveBeenCalled()
   })
 
   it('rechecks import pressure after llama integrity verification before starting the sidecar', async () => {
@@ -252,8 +227,7 @@ describe('prewarmLocal — engine-aware', () => {
 })
 
 describe('streamLocal — failure-path completeness (Sonnet audit locks)', () => {
-  it('double failure (apple start rejects, llama fallback also fails) surfaces exactly ONE onError', async () => {
-    fm.start.mockRejectedValue(new Error('fm spawn failed'))
+  it('a llama start failure surfaces exactly ONE onError', async () => {
     llama.start.mockRejectedValue(new Error('llama binary missing'))
     const opts = makeOpts('suggest')
     streamLocal(opts)
@@ -265,18 +239,16 @@ describe('streamLocal — failure-path completeness (Sonnet audit locks)', () =>
     expect(llama.endStream).not.toHaveBeenCalled()
   })
 
-  it('a mid-generation error on the APPLE stream releases the FM accounting exactly once (no llama retry)', async () => {
+  it('a mid-generation error releases the llama stream exactly once', async () => {
     const opts = makeOpts('summary')
     streamLocal(opts)
     const sent = await waitForStream()
-    expect(sent.baseURL).toBe('http://127.0.0.1:9999/v1')
+    expect(sent.baseURL).toBe('http://127.0.0.1:1111/v1')
     sent.handlers.onError('model overloaded mid-stream')
-    expect(fm.endStream).toHaveBeenCalledTimes(1)
+    expect(llama.endStream).toHaveBeenCalledTimes(1)
     expect(opts.handlers.onError).toHaveBeenCalledWith('model overloaded mid-stream')
-    // Post-start stream errors report via handlers — never a second silent engine hop that would
-    // desync the renderer's stream state.
-    expect(llama.start).not.toHaveBeenCalled()
-    // A late abort after the error must not double-release.
-    expect(fm.endStream).toHaveBeenCalledTimes(1)
+    expect(fm.start).not.toHaveBeenCalled()
+    expect(fm.endStream).not.toHaveBeenCalled()
+    expect(llama.endStream).toHaveBeenCalledTimes(1)
   })
 })
