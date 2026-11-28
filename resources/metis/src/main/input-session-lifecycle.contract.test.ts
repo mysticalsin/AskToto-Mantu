@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { readModuleSource } from '../test-helpers/module-source'
 
 const source = readModuleSource(__dirname, './index').text
-const listenSource = readModuleSource(__dirname, '../renderer/src/lib/listen').text
+const listenSource = [
+  readModuleSource(__dirname, '../renderer/src/lib/listen-stop-controller').text,
+  readModuleSource(__dirname, '../renderer/src/lib/listen').text
+].join('\n')
 const meetingPhaseWiring = readModuleSource(__dirname, './lifecycle/meeting-phase-wiring').text
 
 function declarationIn(sourceText: string, name: string): string {
@@ -70,11 +73,18 @@ function hasDirectStatement(scope: string, statement: string): boolean {
   return new RegExp('^' + escapeRegExp(indent) + escapeRegExp(statement) + '[\\t ]*;?[\\t ]*$', 'm').test(code)
 }
 
-function replaceInFailAdmittedCapture(sourceText: string, needle: string): string {
-  const start = sourceText.indexOf('const failAdmittedCapture = useCallback(')
+function failAdmittedCaptureRange(sourceText: string): { start: number; end: number } {
+  const start = sourceText.indexOf('const failAdmittedCapture = (')
   if (start < 0) throw new Error('Missing failAdmittedCapture callback for in-memory mutation')
-  const end = sourceText.indexOf('failAdmittedCaptureRef.current = failAdmittedCapture', start)
-  if (end < 0) throw new Error('Missing forward failAdmittedCapture ref boundary for in-memory mutation')
+  const refAt = sourceText.indexOf('failAdmittedCaptureRef.current = failAdmittedCapture', start)
+  if (refAt < 0) throw new Error('Missing forward failAdmittedCapture ref boundary for in-memory mutation')
+  const pauseAt = sourceText.indexOf('\n  const pause = (): void => {', start)
+  if (pauseAt < 0 || pauseAt > refAt) throw new Error('Missing pause boundary after failAdmittedCapture')
+  return { start, end: pauseAt }
+}
+
+function replaceInFailAdmittedCapture(sourceText: string, needle: string): string {
+  const { start, end } = failAdmittedCaptureRange(sourceText)
   const callback = sourceText.slice(start, end)
   return sourceText.slice(0, start) + replaceOnce(callback, needle, '') + sourceText.slice(end)
 }
@@ -162,11 +172,8 @@ function assertMainInputShutdownBindings(mainSource: string): void {
 }
 
 function failAdmittedCaptureBody(listenSourceText: string): string {
-  return boundedBody(
-    listenSourceText,
-    /const failAdmittedCapture = useCallback\(/,
-    /failAdmittedCaptureRef\.current\s*=\s*failAdmittedCapture/
-  )
+  const { start, end } = failAdmittedCaptureRange(listenSourceText)
+  return listenSourceText.slice(start + 'const failAdmittedCapture = ('.length, end)
 }
 
 function meetingRevocationBody(listenSourceText: string): string {
