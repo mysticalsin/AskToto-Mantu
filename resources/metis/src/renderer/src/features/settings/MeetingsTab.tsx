@@ -3,6 +3,7 @@ import { AlertCircle, Check, CircleCheck, FolderCog, FolderOpen, X } from 'lucid
 import type { MeetingsFolderPickResult, TeamFolderRefusal } from '@shared/contracts/settings-os-state'
 import { encryptionAtRestCopy, settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
 import type { PublicSettings } from '@shared/ipc'
+import { useAudioDeviceCounts } from '../../components/CaptureRightRow'
 import { unreportedPatch } from '../../lib/report-settings-patch'
 import { ManagedChip } from '../../ui/ManagedChip'
 import { Section } from '../../ui/Section'
@@ -26,6 +27,22 @@ export function meetingsFolderPickError(result: MeetingsFolderPickResult): strin
 /** Inline reason a picked team folder was refused; null for a settings snapshot (added, cancelled, signed out). */
 export function teamFolderAddError(result: PublicSettings | TeamFolderRefusal): string | null {
   return 'ok' in result && result.ok === false ? result.message : null
+}
+
+/** The always-saved card. A check means a meeting can be written. With no audio, there is nothing to write. */
+export function meetingsAlwaysSaved(noAudio: boolean): { title: string; body: string; marked: boolean } {
+  if (noAudio) {
+    return {
+      title: 'Meetings are always saved',
+      body: 'No microphone or speaker was found, so there is no meeting to write to the folder above.',
+      marked: false
+    }
+  }
+  return {
+    title: 'Meetings are always saved',
+    body: 'Every meeting’s transcript and notes are written to the folder above when it ends. Remove any you don’t want from History.',
+    marked: true
+  }
 }
 
 /** Dust reads the published copy, not the saved files while they are encrypted or unpublished. */
@@ -75,6 +92,9 @@ export function MeetingsTab({
   // goes around the reporting wrapper: its failure is not "couldn't save this change".
   const refreshSettings = (): void => void unreportedPatch(patch)({}).catch(() => undefined)
   const { osState, refreshOsState } = useSettingsOsState()
+  const audioDevices = useAudioDeviceCounts()
+  const noAudio = audioDevices != null && audioDevices.input === 0 && audioDevices.output === 0
+  const alwaysSaved = meetingsAlwaysSaved(noAudio)
   const loginItem = loginItemView(settings.launchAtLogin, settings.loginItemOpenAtLogin, osState?.loginItem)
   return (
     <>
@@ -233,12 +253,11 @@ export function MeetingsTab({
         <div className="mt-2">
           <div className="rounded-lg bg-white/[0.03] px-3 py-2">
             <div className="flex items-center gap-2 text-[13px] font-medium text-[color:var(--cl-foreground)]">
-              <Check size={14} className="text-[var(--color-accent-text)]" />
-              Meetings are always saved
+              {alwaysSaved.marked ? <Check size={14} className="text-[var(--color-accent-text)]" /> : null}
+              {alwaysSaved.title}
             </div>
             <div className="mt-0.5 text-[12px] leading-snug text-[color:var(--cl-muted-foreground)]">
-              Every meeting&rsquo;s transcript and notes are written to the folder above when it ends. Remove any you
-              don&rsquo;t want from History.
+              {alwaysSaved.body}
             </div>
           </div>
           {!settings.encryptTranscripts && (

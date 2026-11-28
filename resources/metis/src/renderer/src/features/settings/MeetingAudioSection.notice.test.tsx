@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS, PublicSettingsSchema, type PublicSettings } from '@shared/ipc'
 import { M365ConnectSection } from './M365ConnectSection'
 import { MEETING_AUDIO_COPY, MeetingAudioSection } from './MeetingAudioSection'
-import { MeetingsTab, meetingsFolderNotice } from './MeetingsTab'
+import { MeetingsTab, meetingsAlwaysSaved, meetingsFolderNotice } from './MeetingsTab'
 
 const DUST_AGENTS = meetingsFolderNotice(true, false)
 const M365_SCOPE = 'Sign in to Microsoft 365 with read-only access. Ask does not use it in this version.'
@@ -26,6 +26,16 @@ describe('privacy disclosures stay on the section', () => {
     expect(html).toContain(MEETING_AUDIO_COPY.desc)
     expect(html).toContain('data-section-notice="privacy"')
     expect(html).toContain(MEETING_AUDIO_COPY.detail)
+  })
+
+  it('does not mark meetings as saved when this computer has no audio', () => {
+    expect(meetingsAlwaysSaved(true)).toEqual({
+      title: 'Meetings are always saved',
+      body: 'No microphone or speaker was found, so there is no meeting to write to the folder above.',
+      marked: false
+    })
+    expect(meetingsAlwaysSaved(false).marked).toBe(true)
+    expect(meetingsAlwaysSaved(false).body).toContain('written to the folder above')
   })
 
   it('says encrypted meetings stay unreadable until a copy is published', () => {
