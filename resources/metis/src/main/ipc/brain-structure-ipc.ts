@@ -2,6 +2,9 @@ import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { realpath } from 'node:fs/promises'
 import { relative, resolve } from 'node:path'
 import {
+  BRAIN_LAYOUT_INCOMPLETE,
+  BRAIN_REORGANIZE_FAILED,
+  BRAIN_RESTORE_FAILED,
   BRAIN_STRUCTURE_IPC,
   type BrainStructureView,
   type CompanySharePage
@@ -23,6 +26,24 @@ export interface BrainStructureIpcDeps {
 }
 
 const EMPTY: BrainStructureView = { ok: false, error: 'signed-out', line: '', items: [], progress: '' }
+
+function stopped(op: 'restore' | 'reorganize'): BrainStructureView {
+  const lead = op === 'restore' ? BRAIN_RESTORE_FAILED : BRAIN_REORGANIZE_FAILED
+  return { ok: false, error: 'failed', line: `${lead} ${BRAIN_LAYOUT_INCOMPLETE}`, items: [], progress: '' }
+}
+
+async function settleOp(
+  op: 'restore' | 'reorganize',
+  run: () => Promise<BrainStructureView>
+): Promise<BrainStructureView> {
+  try {
+    const view = await run()
+    if (!view || typeof view.line !== 'string' || !Array.isArray(view.items)) return stopped(op)
+    return view
+  } catch {
+    return stopped(op)
+  }
+}
 
 function badPath(value: string): boolean {
   return value.includes('..') || value.includes('\\') || value.startsWith('/') || /^[A-Za-z]:/.test(value)
@@ -84,19 +105,8 @@ export function registerBrainStructureIpc(deps: BrainStructureIpcDeps): void {
     const request = readRequest(raw)
     if (!request) return { ...EMPTY, error: 'invalid' }
     if (request.op === 'status') return foundationStatus(deps.settings())
-    if (request.op === 'reorganize') {
-      startReorganize(deps.settings())
-      return { ok: true, line: 'Reorganizing the brain.', items: [], progress: 'Reorganizing the brain.' }
-    }
-    if (request.op === 'restore') {
-      startRestore(deps.settings())
-      return {
-        ok: true,
-        line: 'Restoring the previous layout.',
-        items: [],
-        progress: 'Restoring the previous layout.'
-      }
-    }
+    if (request.op === 'reorganize') return settleOp('reorganize', () => startReorganize(deps.settings()))
+    if (request.op === 'restore') return settleOp('restore', () => startRestore(deps.settings()))
     if (!request.path) return { ...EMPTY, error: 'invalid' }
     const root = foundationRoot(deps.settings())
     if (!root) return { ...EMPTY, error: 'unavailable' }
