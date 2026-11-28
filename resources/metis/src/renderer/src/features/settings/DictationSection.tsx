@@ -246,11 +246,14 @@ export function DictationSection({
         />
         <ToggleRow
           label={DICTATION_COPY.rememberLabel}
-          desc={noMic ? undefined : DICTATION_COPY.rememberDesc}
-          on={dictation.rememberText === true}
-          onChange={(v) => void patch({ voiceActions: { ...voice, dictation: { ...dictation, rememberText: v } } })}
-          disabled={settings.managedKeys.includes('voiceActions') || !on}
-          describedBy={dictationOffReasonId}
+          desc={noMic ? 'No microphone was found, so nothing new can be dictated.' : DICTATION_COPY.rememberDesc}
+          on={noMic ? false : dictation.rememberText === true}
+          onChange={(v) => {
+            if (noMic) return
+            void patch({ voiceActions: { ...voice, dictation: { ...dictation, rememberText: v } } })
+          }}
+          disabled={settings.managedKeys.includes('voiceActions') || !on || noMic}
+          describedBy={noMic ? undefined : dictationOffReasonId}
           managedChip={managed}
         />
 
