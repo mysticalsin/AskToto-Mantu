@@ -67,6 +67,11 @@ export function providerTileNeedsKey(id: ProviderId, hasKey: boolean): boolean {
   return !hasKey && id !== 'cloudflare'
 }
 
+/** A tile that still needs a key must not switch the provider. The key field detects it. */
+export function providerTileDisabled(locked: boolean, id: ProviderId, hasKey: boolean): boolean {
+  return locked || providerTileNeedsKey(id, hasKey)
+}
+
 /** Drives the small "Best pick" badge on a provider tile. */
 function recommendedProvider(settings: PublicSettings): ProviderId {
   if (settings.hasKeys['anthropic']) return 'anthropic'
@@ -94,18 +99,22 @@ function ProviderTile({
   locked: boolean
   onSelect: () => void
 }): JSX.Element {
+  const held = providerTileDisabled(locked, id, hasKey)
   return (
     <button
       type="button"
       aria-pressed={active}
-      disabled={locked}
-      onClick={onSelect}
+      disabled={held}
+      onClick={() => {
+        if (held) return
+        onSelect()
+      }}
       className={[
         'no-drag cl-focus flex min-w-0 w-full flex-col items-start gap-0.5 rounded-[10px] border px-2.5 py-2 text-left transition-colors',
         active
           ? 'border-[var(--cl-primary)] bg-[var(--cl-primary-soft)]'
           : 'border-[var(--cl-border)] bg-white/[0.02] hover:bg-white/[0.05]',
-        locked ? 'opacity-60 cursor-not-allowed' : ''
+        held ? 'opacity-60 cursor-not-allowed' : ''
       ].join(' ')}
     >
       <span className="flex w-full items-center justify-between gap-1.5">
