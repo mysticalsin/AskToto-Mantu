@@ -3170,6 +3170,7 @@ export function App(): JSX.Element {
           )
         }
         {...consentListenProps(listen, showListeningChrome)}
+        suggestionsEnabled={settings?.suggestionsEnabled === true}
         lastConsentReminderAt={settings?.lastConsentReminderAt ?? 0}
         requireConsentIndicator={settings?.requireConsentIndicator ?? false}
         consentReminderOpen={consentReminderOpen}

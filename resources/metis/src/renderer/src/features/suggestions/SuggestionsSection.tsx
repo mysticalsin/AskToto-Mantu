@@ -23,7 +23,7 @@ export function SuggestionsSection({
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => void
 }): JSX.Element {
-  const source = useSuggestionList()
+  const source = useSuggestionList(enabled)
   const [checking, setChecking] = useState(false)
   const [notice, setNotice] = useState('')
   const managed = (settings.managedKeys ?? []).includes('suggestionsEnabled')

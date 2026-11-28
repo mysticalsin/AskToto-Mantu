@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
@@ -7,6 +8,16 @@ import { SuggestionCarousel, SuggestionCarouselView, createOfferLatch, quietGate
 import { carouselReducer, createShownTracker, currentCard, initialCarousel, refOf } from './carousel-model'
 import { AdjustSession, ackShown } from './suggestion-actions'
 import { acceptOutcomeCopy } from './suggestion-copy'
+
+describe('suggestion polling stays off until suggestions are on', () => {
+  it('the overlay passes the saved switch and an empty list does not keep a clock', () => {
+    const carousel = readFileSync(new URL('./SuggestionCarousel.tsx', import.meta.url), 'utf8')
+    const overlay = readFileSync(new URL('../../components/OverlayToasts.tsx', import.meta.url), 'utf8')
+    expect(carousel).toContain('useSuggestionList(suggestionsEnabled && !source)')
+    expect(carousel).toContain('if (!suggestionsEnabled || state.cards.length === 0) return')
+    expect(overlay).toContain('suggestionsEnabled={props.suggestionsEnabled === true}')
+  })
+})
 
 const NOW = Date.UTC(2026, 9, 24, 12, 0)
 const card = (n: number, over: Partial<CardView> = {}): CardView => ({

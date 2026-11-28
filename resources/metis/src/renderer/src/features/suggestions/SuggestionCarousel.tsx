@@ -213,7 +213,8 @@ export function SuggestionCarousel({
   mode,
   quietPolicy,
   source,
-  suspended = false
+  suspended = false,
+  suggestionsEnabled = true
 }: {
   mode: CarouselMode
   quietPolicy?: QuietPolicy | null
@@ -221,8 +222,10 @@ export function SuggestionCarousel({
   suspended?: boolean
   /** Settings passes its own list so queue health and the carousel share one fetch. */
   source?: SuggestionSource
+  /** Off skips the list poll. Settings turns this on with the switch. */
+  suggestionsEnabled?: boolean
 }): JSX.Element | null {
-  const own = useSuggestionList(!source)
+  const own = useSuggestionList(suggestionsEnabled && !source)
   const { list, refetch } = source ?? own
   // Read lazily: a held overlay never touches the bridge during render.
   const api = (): SuggestionsApi => window.toto.suggestions
@@ -246,9 +249,10 @@ export function SuggestionCarousel({
   }, [list])
 
   useEffect(() => {
+    if (!suggestionsEnabled || state.cards.length === 0) return
     const timer = setInterval(() => dispatch({ type: 'tick', now: Date.now() }), TICK_MS)
     return () => clearInterval(timer)
-  }, [])
+  }, [suggestionsEnabled, state.cards.length])
 
   const hasCards = state.cards.length > 0
   useEffect(() => latch.current.update(gate, hasCards), [gate, hasCards])
