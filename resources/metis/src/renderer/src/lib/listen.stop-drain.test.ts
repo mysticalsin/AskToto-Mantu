@@ -539,6 +539,7 @@ beforeEach(() => {
         }
       }),
       setListeningState: vi.fn(async (_listening: boolean, _startedAt?: number) => true),
+      transitionMeetingPhase: vi.fn(async () => true),
       armAudio: vi.fn(async () => {}),
       parakeetStatus: vi.fn(async () => ({ ready: true, addonError: null })),
       parakeetEnsure: vi.fn(async () => ({ ok: true })),
@@ -1133,6 +1134,7 @@ describe('live audio transport identity', () => {
     const openedStreamCount = streams.length
 
     api.pause()
+    await settle()
     expect(render('parakeet')).toMatchObject({ capturing: true, paused: true })
     await vi.advanceTimersByTimeAsync(100)
     render('parakeet').resume()
@@ -1285,8 +1287,7 @@ describe('live audio transport identity', () => {
     expect(offFinal).toHaveBeenCalledTimes(1)
     expect(offError).toHaveBeenCalledTimes(1)
 
-    // This is the dangerous ordering: the renderer has already failed capture, but main accepts the
-    // delayed start afterwards.  The acknowledgement must issue a second, identity-scoped close.
+    // Capture already failed, then main accepts the delayed start. The ack must issue a second identity-scoped close.
     resolveCloudStart({ ok: true, provider: 'cloudflare-nova3' })
     await settle()
     api = render('cloud')
@@ -1564,8 +1565,7 @@ describe('live audio transport identity', () => {
     await settle()
     await vi.advanceTimersByTimeAsync(60)
     expect(window.toto.cloudSttStop).toHaveBeenCalledWith({ captureId: 'listen:1' })
-    // The app's automatic recap is gated on `listening === false`, so it must not become eligible while
-    // the provider still owns the terminal response.
+    // Recap is gated on listening === false, so it stays ineligible while the provider owns the terminal response.
     expect(render('cloud').listening).toBe(true)
     expect(window.toto.setListeningState).toHaveBeenCalledTimes(1)
 

@@ -70,10 +70,11 @@ describe('listen phase reducer', () => {
   })
 
   it('moves admitting to capturing only after a track is open', () => {
-    const admitted = listenPhaseReducer(
-      session({ phase: 'admitting', epoch: 3, admitted: true, startedAt: 1 }),
-      { type: 'TRACKS_CHANGED', epoch: 3, tracks: ['microphone'] }
-    )
+    const admitted = listenPhaseReducer(session({ phase: 'admitting', epoch: 3, admitted: true, startedAt: 1 }), {
+      type: 'TRACKS_CHANGED',
+      epoch: 3,
+      tracks: ['microphone']
+    })
     expect(projectListenPublicState(admitted)).toMatchObject({
       phase: 'capturing',
       listening: true,
@@ -112,6 +113,63 @@ describe('listen phase reducer', () => {
     expect(drained.phase).toBe('drained')
     expect(drained.capturedTracks).toEqual([])
     expect(drained.admitted).toBe(false)
+  })
+
+  it('ignores pause while admitting and keeps a user pause across a capturing sync', () => {
+    const admitting = session({
+      phase: 'admitting',
+      epoch: 4,
+      admitted: true,
+      startedAt: 20,
+      noSpeechWarning: true
+    })
+    expect(listenPhaseReducer(admitting, { type: 'PAUSE', epoch: 4 })).toBe(admitting)
+    expect(listenPhaseReducer(admitting, { type: 'PAUSE', epoch: 3 })).toBe(admitting)
+    const notAdmitted = session({ phase: 'admitting', epoch: 4, admitted: false, startedAt: 20 })
+    expect(listenPhaseReducer(notAdmitted, { type: 'PAUSE', epoch: 4 })).toBe(notAdmitted)
+    const capturing = session({
+      phase: 'capturing',
+      epoch: 4,
+      admitted: true,
+      startedAt: 20,
+      capturedTracks: ['microphone'],
+      noSpeechWarning: true
+    })
+    const paused = listenPhaseReducer(capturing, { type: 'PAUSE', epoch: 4 })
+    expect(paused.phase).toBe('paused')
+    expect(paused.noSpeechWarning).toBe(false)
+    expect(paused.capturedTracks).toEqual(['microphone'])
+    const snapshotCapturing = snapshot({ phase: 'capturing', startedAt: 20, generation: 9 })
+    expect(listenPhaseReducer(paused, { type: 'MAIN_PHASE_SYNC', snapshot: snapshotCapturing })).toBe(paused)
+    expect(
+      listenPhaseReducer(paused, {
+        type: 'MAIN_PHASE_SYNC',
+        snapshot: snapshot({ phase: 'capturing', startedAt: 21, generation: 1 })
+      })
+    ).toBe(paused)
+    expect(
+      listenPhaseReducer(paused, {
+        type: 'MAIN_PHASE_SYNC',
+        snapshot: snapshot({ phase: 'stopping', startedAt: 20, generation: 3 })
+      }).phase
+    ).toBe('stopping')
+    expect(
+      listenPhaseReducer(paused, {
+        type: 'MAIN_PHASE_SYNC',
+        snapshot: snapshot({
+          phase: 'idle',
+          startedAt: 20,
+          generation: 4,
+          endedBy: { reason: 'user-stop', startedAt: 20 }
+        })
+      }).phase
+    ).toBe('idle')
+    const stillAdmitting = listenPhaseReducer(admitting, {
+      type: 'MAIN_PHASE_SYNC',
+      snapshot: snapshotCapturing
+    })
+    expect(stillAdmitting.phase).toBe('capturing')
+    expect(projectListenPublicState(stillAdmitting).paused).toBe(false)
   })
 
   it('does not claim listening when stop begins before main admits', () => {
@@ -283,10 +341,7 @@ describe('listen phase reducer', () => {
             [{ type: 'START_CLEAR_TOKEN', startToken: Symbol('other') }, false],
             [{ type: 'MAIN_ADMITTED', epoch }, current && phase === 'admitting'],
             [{ type: 'TRACKS_CHANGED', epoch, tracks: ['system'] }, current && admitted && open.has(phase)],
-            [
-              { type: 'PAUSE', epoch },
-              current && admitted && (phase === 'capturing' || phase === 'admitting')
-            ],
+            [{ type: 'PAUSE', epoch }, current && admitted && phase === 'capturing'],
             [{ type: 'RESUME', epoch }, phase === 'paused'],
             [{ type: 'STOP_BEGIN', epoch }, current && open.has(phase)],
             [{ type: 'DROP_TRACKS', epoch }, current && droppable.has(phase)],
