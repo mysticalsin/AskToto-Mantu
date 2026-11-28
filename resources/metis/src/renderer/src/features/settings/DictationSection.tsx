@@ -265,7 +265,7 @@ export function DictationSection({
           noMic={noMic}
         />
 
-        {mac && (
+        {mac && !noMic && (
           <div className="flex flex-col gap-1.5 px-1 py-1">
             <label htmlFor="dictation-insert-mode" className="text-[13px] text-[color:var(--cl-foreground)]">
               {DICTATION_COPY.insertLabel}
@@ -289,7 +289,7 @@ export function DictationSection({
           </div>
         )}
 
-        {mac && (
+        {mac && !noMic && (
           <PasteInApps
             apps={dictation.pasteInApps ?? []}
             disabled={subDisabled}

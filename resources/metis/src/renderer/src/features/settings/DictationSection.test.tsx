@@ -64,6 +64,8 @@ describe('Dictation hears only through a real microphone and the broker', () => 
     expect(html).not.toContain('from what you say')
     expect(html).not.toContain('press it once to start')
     expect(html).not.toContain('id="dictation-language"')
+    expect(html).not.toContain('id="dictation-insert-mode"')
+    expect(html).not.toContain('dictation-paste-apps')
     expect(html).toContain('No microphone was found, so nothing new can be dictated.')
     expect(html).toMatch(/aria-checked="false"[^>]*aria-label="Remember what I dictate on this computer"[^>]*disabled=""/)
     expect(html).not.toContain('Press once to start, again to stop')
