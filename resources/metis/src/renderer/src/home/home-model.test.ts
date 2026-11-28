@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { CONV_A, CONV_B, CONV_C, syntheticSnapshot, USER_ASSISTANT } from './__fixtures__/home-snapshot'
-import { cueViews, endedSentence, homeSections, listKeyTarget, rowLabel, rowsInOrder } from './home-model'
+import {
+  cueViews,
+  endedSentence,
+  homeDetailPlaceholder,
+  homeSections,
+  listKeyTarget,
+  rowLabel,
+  rowsInOrder
+} from './home-model'
 
 const NOW = new Date(2026, 9, 25, 12, 0).getTime()
 
@@ -29,6 +37,11 @@ describe('Home view model (G51)', () => {
     expect(s.assistants.map((a) => a.assistantId)).toEqual([USER_ASSISTANT, 'sys-sales'])
     const only = homeSections(syntheticSnapshot(), { showArchived: false, assistantId: USER_ASSISTANT })
     expect(rowsInOrder(only).map((r) => r.id)).toEqual([CONV_B])
+  })
+
+  it('an empty conversation list does not ask for a pick', () => {
+    expect(homeDetailPlaceholder(false)).toBe('No conversation to read yet.')
+    expect(homeDetailPlaceholder(true)).toBe('Pick a conversation to read it here.')
   })
 
   it('names come from the assistant list; an unknown assistant reads as a neutral word, never a guess', () => {

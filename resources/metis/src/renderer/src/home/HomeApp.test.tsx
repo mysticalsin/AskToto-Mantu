@@ -107,6 +107,11 @@ describe('Home window view (G51)', () => {
     const html = render(state({ snapshot: empty }))
     expect(html).not.toContain('Ask Métis from the bar')
     expect(html).toContain('<p class="home-empty">No conversations yet.</p>')
+    expect(html).toContain('No conversation to read yet.')
+    expect(html).not.toContain('Pick a conversation to read it here.')
+    const unselected = render(state())
+    expect(unselected).toContain('Pick a conversation to read it here.')
+    expect(unselected).not.toContain('No conversation to read yet.')
     expect(render(state({ status: 'signed-out', snapshot: null }))).toContain(
       'Sign in to Métis from the bar to see your conversations.'
     )

@@ -11,6 +11,7 @@ import {
   cueViews,
   endedSentence,
   formatUpdated,
+  homeDetailPlaceholder,
   homeSections,
   listKeyTarget,
   rowLabel,
@@ -252,7 +253,7 @@ function Detail({
   if (!selectedId || !item) {
     return (
       <div className="home-placeholder">
-        <p>Pick a conversation to read it here.</p>
+        <p>{homeDetailPlaceholder(rowsInOrder(sections).length > 0)}</p>
       </div>
     )
   }

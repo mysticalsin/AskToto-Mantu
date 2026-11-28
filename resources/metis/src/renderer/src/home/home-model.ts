@@ -121,6 +121,12 @@ export function endedSentence(reason: DeadReason | null): string {
   return reason ? DEAD_COPY[reason] : 'This conversation ended.'
 }
 
+/** The reading pane when nothing is open. An empty list has nothing to pick. */
+export function homeDetailPlaceholder(hasRows: boolean): string {
+  if (!hasRows) return 'No conversation to read yet.'
+  return 'Pick a conversation to read it here.'
+}
+
 const DAY_MS = 24 * 60 * 60 * 1000
 
 /** A short local time: the clock today, "Yesterday", else the date. */
