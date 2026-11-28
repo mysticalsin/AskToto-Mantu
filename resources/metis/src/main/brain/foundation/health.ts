@@ -1,5 +1,6 @@
 import { join, posix } from 'node:path'
 import { hasMeetingFlag } from '../../features/meetings/meeting-document'
+import { allowRoots, isVaultEscape, vaultHasLink } from './contain'
 import { FOUNDATION_FOLDERS, FOLDER_TYPE, isLiveStoreFile } from './legacy-map'
 import { rebuildIndexes } from './indexes'
 import {
@@ -296,13 +297,24 @@ export async function checkBrainHealth(
   root: string,
   opts: { fix: boolean; afterStep?: (step: string) => void }
 ): Promise<{ items: HealthItem[] }> {
-  if (opts.fix && (await cloudSyncActive(root))) return { items: await collectIssues(root) }
-  if (opts.fix) {
+  return allowRoots([root], () => checkBrainHealthInside(root, opts))
+}
+
+async function checkBrainHealthInside(
+  root: string,
+  opts: { fix: boolean; afterStep?: (step: string) => void }
+): Promise<{ items: HealthItem[] }> {
+  if (opts.fix && !(await vaultHasLink(root)) && !(await cloudSyncActive(root))) {
     await addMissingFrontMatter(root)
     await mergeExactDuplicates(root)
     await addBacklinkHeadings(root)
     await splitTranscripts(root, opts.afterStep)
     await rebuildIndexes(root)
   }
-  return { items: await collectIssues(root) }
+  try {
+    return { items: await collectIssues(root) }
+  } catch (err) {
+    if (isVaultEscape(err)) return { items: [] }
+    throw err
+  }
 }
