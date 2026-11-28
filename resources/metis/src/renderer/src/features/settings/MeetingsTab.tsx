@@ -3,6 +3,7 @@ import { AlertCircle, Check, CircleCheck, FolderCog, FolderOpen, X } from 'lucid
 import type { MeetingsFolderPickResult, TeamFolderRefusal } from '@shared/contracts/settings-os-state'
 import { encryptionAtRestCopy, settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
 import type { PublicSettings } from '@shared/ipc'
+import { MEETINGS_FOLDER_SIGN_IN } from '@shared/meetings-folder-open'
 import { useAudioDeviceCounts } from '../../components/CaptureRightRow'
 import { unreportedPatch } from '../../lib/report-settings-patch'
 import { ManagedChip } from '../../ui/ManagedChip'
@@ -21,7 +22,7 @@ export function meetingsFolderPickError(result: MeetingsFolderPickResult): strin
   if (result.reason === 'not-writable') {
     return "Métis can't save meetings in that folder. Choose a folder you can write to. The current folder is unchanged."
   }
-  return 'Sign in with your Mantu account first.'
+  return MEETINGS_FOLDER_SIGN_IN
 }
 
 /** Inline reason a picked team folder was refused; null for a settings snapshot (added, cancelled, signed out). */

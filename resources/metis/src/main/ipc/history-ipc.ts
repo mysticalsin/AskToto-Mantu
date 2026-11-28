@@ -6,6 +6,7 @@
  */
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { IPC } from '@shared/ipc'
+import { MEETINGS_FOLDER_SIGN_IN } from '@shared/meetings-folder-open'
 import { getSettings } from '../store'
 import { auditLog } from '../logger'
 import { safeMeetingBasename } from '../meeting-path'
@@ -38,7 +39,7 @@ export function registerHistoryIpc(deps: HistoryIpcDependencies): void {
   })
   ipcMain.handle(IPC.recallOpen, async (e, file: string) => {
     assertMainWindow(e)
-    if (!requireAuth()) return ''
+    if (!requireAuth()) return MEETINGS_FOLDER_SIGN_IN
     const folder = resolveMeetingsFolder(getSettings())
     const safeName = safeMeetingBasename(file)
     // Only ever open Métis's own .md meeting transcripts. The meetings folder is user-chosen

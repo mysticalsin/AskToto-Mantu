@@ -9,6 +9,7 @@
 import type { IpcMain, IpcMainInvokeEvent, OpenDialogOptions } from 'electron'
 import { IPC, type PublicSettings } from '@shared/ipc'
 import type { MeetingsFolderPickResult, TeamFolderRefusal } from '@shared/contracts/settings-os-state'
+import { graphOpenRefusal, MEETINGS_FOLDER_SIGN_IN } from '@shared/meetings-folder-open'
 import { getLockedKeys, getSettings, setSettings } from '../store'
 import { readEvalMetrics, aggregateMetrics } from '../metrics'
 import { RESPONSIVENESS_IPC } from '@shared/responsiveness-ipc'
@@ -125,7 +126,7 @@ export function registerWorkspaceIpc(deps: WorkspaceIpcDependencies): void {
 
   ipcMain.handle(IPC.graphifyOpenGraph, async (e) => {
     assertMainWindow(e)
-    if (!requireAuth()) return ''
+    if (!requireAuth()) return graphOpenRefusal(MEETINGS_FOLDER_SIGN_IN)
     const html = graphHtml()
     if (!html) return ''
     const failed = await openPathWithDeadline(openPath, html)
@@ -195,7 +196,7 @@ export function registerWorkspaceIpc(deps: WorkspaceIpcDependencies): void {
 
   ipcMain.handle(IPC.openPath, (e) => {
     assertMainWindow(e)
-    if (!requireAuth()) return ''
+    if (!requireAuth()) return MEETINGS_FOLDER_SIGN_IN
     return openPathWithDeadline(openPath, resolveMeetingsFolder(getSettings()))
   })
 

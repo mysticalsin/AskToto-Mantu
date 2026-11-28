@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { IPC, type PublicSettings } from '@shared/ipc'
+import { graphOpenRefusal, MEETINGS_FOLDER_SIGN_IN } from '@shared/meetings-folder-open'
 import { RESPONSIVENESS_IPC, ResponsivenessReportSchema } from '@shared/responsiveness-metrics'
 import {
   askTiming,
@@ -39,6 +40,7 @@ function setup(options: { auth?: boolean; picked?: string | null; writable?: boo
   const handlers = new Map<string, Handler>()
   const assertMainWindow = vi.fn()
   const probeWritable = vi.fn(async () => options.writable ?? true)
+  const openPath = vi.fn(async () => '')
   registerWorkspaceIpc({
     ipcMain: { handle: (channel: string, h: unknown) => void handlers.set(channel, h as Handler) } as Pick<
       IpcMain,
@@ -52,7 +54,7 @@ function setup(options: { auth?: boolean; picked?: string | null; writable?: boo
         ? { canceled: true, filePaths: [] }
         : { canceled: false, filePaths: [options.picked ?? '/picked'] }
     ),
-    openPath: vi.fn(async () => ''),
+    openPath,
     pathExists: () => true,
     probeWritable,
     canReadFolder: async () => options.readable ?? true
@@ -61,7 +63,7 @@ function setup(options: { auth?: boolean; picked?: string | null; writable?: boo
   const addTeam = (): Promise<unknown> => (handlers.get(IPC.addTeamTranscriptFolder) as Handler)(event)
   const call = (channel: string, ...args: unknown[]): Promise<unknown> =>
     Promise.resolve((handlers.get(channel) as Handler)(event, ...args))
-  return { assertMainWindow, probeWritable, pick, addTeam, call }
+  return { assertMainWindow, probeWritable, openPath, pick, addTeam, call }
 }
 
 beforeEach(() => {
@@ -91,6 +93,25 @@ describe('meetings folder picker (HIG: inline validation, last valid value kept)
     expect(await signedOut.pick()).toEqual({ ok: false, reason: 'signed-out' })
     expect(signedOut.probeWritable).not.toHaveBeenCalled()
     expect(store.setSettings).not.toHaveBeenCalled()
+  })
+})
+
+describe('open meetings folder', () => {
+  it('says the folder opened only when the opener succeeds', async () => {
+    const { call, openPath } = setup()
+    expect(await call(IPC.openPath)).toBe('')
+    expect(openPath).toHaveBeenCalledWith('/meetings')
+  })
+
+  it('does not say the folder opened when sign-in is required', async () => {
+    const { call, openPath } = setup({ auth: false })
+    expect(await call(IPC.openPath)).toBe(MEETINGS_FOLDER_SIGN_IN)
+    expect(openPath).not.toHaveBeenCalled()
+  })
+
+  it('names sign-in when the graph cannot be opened', async () => {
+    const { call } = setup({ auth: false })
+    expect(await call(IPC.graphifyOpenGraph)).toBe(graphOpenRefusal(MEETINGS_FOLDER_SIGN_IN))
   })
 })
 
