@@ -134,19 +134,23 @@ export function CompanyIntelTest({ blocked = false }: { blocked?: boolean } = {}
 export function CompanyIntelSection({
   sources,
   settings,
-  patch
+  patch,
+  noAudio = false
 }: {
   sources: readonly IntelSourceStatus[] | null
   settings: PublicSettings
   patch(p: Partial<PublicSettings>): void | Promise<unknown>
+  /** The Live coach switch cannot be turned on, so this line must not tell the person to switch it on. */
+  noAudio?: boolean
 }): JSX.Element {
   const copy = LIVE_COACH_COPY.intel
   const managed = settings.managedKeys.includes('companyIntelSources')
   const { setSource, isOn } = useSourceToggles({ saved: settings.companyIntelSources })
+  const offLine = noAudio ? copy.coachOffNoAudio : copy.coachOff
   return (
     <Section
       title={copy.title}
-      desc={settings.liveCoach ? copy.help : copy.coachOff}
+      desc={settings.liveCoach ? copy.help : offLine}
       notice="privacy"
       icon={Newspaper}
     >

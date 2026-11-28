@@ -52,6 +52,13 @@ describe('Coach tab, Company intel', () => {
   it('says the coach is off when it is, and a managed key locks the switches', () => {
     const off = setup({}, { liveCoach: false })
     expect(String(off.tree.props.desc)).toBe(LIVE_COACH_COPY.intel.coachOff)
+    const quiet = mountComponent(CompanyIntelSection as never, {
+      sources: null,
+      settings: { liveCoach: false, companyIntelSources: {}, managedKeys: [] } as unknown as PublicSettings,
+      patch: vi.fn(),
+      noAudio: true
+    } as never)
+    expect(String((quiet.tree() as El).props.desc)).toBe(LIVE_COACH_COPY.intel.coachOffNoAudio)
     expect(off.text).not.toContain('The coach can use these sources')
     expect(off.text).not.toContain('Company newsroom')
     expect(off.text).not.toContain(LIVE_COACH_COPY.intel.testTitle)

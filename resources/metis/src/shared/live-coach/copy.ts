@@ -118,6 +118,8 @@ export const LIVE_COACH_COPY = {
     title: 'Company intel',
     help: 'The coach can use these sources before a call with an outside company, and during it. Every source stays off until you switch it on. Only the company name leaves this device, never your meeting, your attendees or what is said.',
     coachOff: 'The coach is off. Switch it on above, then choose sources.',
+    coachOffNoAudio:
+      'The coach is off. No microphone or speaker was found, so it cannot be turned on, and these sources are not read.',
     switchLabel: 'Let the coach use this source',
     slot: 'Set up by your company. Not available yet.',
     loading: 'Loading sources.',
