@@ -28,6 +28,7 @@ import { CaptureRightFix, useAudioDeviceCounts } from './CaptureRightRow'
 import { listenToolVisibleHint, START_LISTENING_LABEL } from '../lib/listen-tool-hint'
 import {
   askPlaceholder,
+  blankAskNotice,
   captureControlHint,
   captureReaderHint,
   thinkingControlHint,
@@ -446,6 +447,22 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
   // When a body is present the bar EXPANDS into one surface (big input → body → toolbar at the bottom).
   const expanded = !!props.body
   const hasAnswer = props.hasAnswer ?? expanded
+  const [blockedNote, setBlockedNote] = useState<string | null>(null)
+  useEffect(() => {
+    if (!blockedNote) return
+    const timer = setTimeout(() => setBlockedNote(null), 4200)
+    return () => clearTimeout(timer)
+  }, [blockedNote])
+  const askBlockedReason =
+    props.value.trim() || props.listening
+      ? undefined
+      : props.screenReader === 'off' || props.privateView
+        ? blankAskNotice({
+            ocrAvailable: props.screenReader === 'off' ? false : true,
+            screenAsk: !props.privateView,
+            visionAvailable: true
+          })
+        : undefined
 
   // Row 1 and the toolbar row are memoized ELEMENTS: `body` gets a fresh reference on every RAF-batched
   // stream flush (up to 60/sec while an answer streams), which defeats Bar's outer memo — without these,
@@ -599,15 +616,29 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
           </button>
         ) : (
           // Hero submit — accent-filled, ~38px. The only aw-fill control in the bar row.
-          <button
-            type="button"
-            title={`Ask (${accelLabel('Return')})`}
-            aria-label="Ask"
-            onClick={() => { inputRef.current?.focus(); props.onSubmit() }}
-            className="aw-fill no-drag focus-ring flex-none grid h-[38px] w-[46px] place-items-center rounded-[10px] text-white transition-colors duration-[var(--duration-hover)]"
-          >
-            <CornerDownLeft size={15} strokeWidth={ICON_STROKE} />
-          </button>
+          <span className="relative flex-none">
+            <button
+              type="button"
+              title={`Ask (${accelLabel('Return')})`}
+              aria-label="Ask"
+              disabled={!!askBlockedReason}
+              onClick={() => { inputRef.current?.focus(); props.onSubmit() }}
+              className={[
+                'aw-fill no-drag focus-ring grid h-[38px] w-[46px] place-items-center rounded-[10px] text-white transition-colors duration-[var(--duration-hover)]',
+                askBlockedReason ? 'opacity-40' : ''
+              ].join(' ')}
+            >
+              <CornerDownLeft size={15} strokeWidth={ICON_STROKE} />
+            </button>
+            {askBlockedReason ? (
+              <button
+                type="button"
+                aria-label={askBlockedReason}
+                onClick={() => setBlockedNote(askBlockedReason)}
+                className="absolute inset-0 cursor-not-allowed rounded-[10px]"
+              />
+            ) : null}
+          </span>
         )}
       </div>
     ),
@@ -627,18 +658,13 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
       props.canPrewarm,
       props.onSubmit,
       props.askPlaceholder,
+      askBlockedReason,
       props.busy,
       props.onToggleListen,
       props.onStop
     ]
   )
 
-  const [blockedNote, setBlockedNote] = useState<string | null>(null)
-  useEffect(() => {
-    if (!blockedNote) return
-    const timer = setTimeout(() => setBlockedNote(null), 4200)
-    return () => clearTimeout(timer)
-  }, [blockedNote])
   const shareHidden = props.screenShareHideSupported !== false && props.stealth
   const thinkingBlocked = props.askReadiness === 'dust' || props.askReadiness === 'connect'
   const thinkingTitle = thinkingControlHint(props.thinkingOn === true, props.askReadiness ?? 'ready')
