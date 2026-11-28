@@ -20,6 +20,12 @@ import {
 const BUTTON =
   'no-drag cl-focus flex shrink-0 items-center gap-1.5 rounded-[10px] border px-3 py-2 text-[12px] font-medium disabled:opacity-50'
 
+/** Export needs Microsoft sign-in. Say that before the click, using the same sentence the click would show. */
+export function exportDataNote(signedIn: boolean | null): string | null {
+  if (signedIn === false) return refusalText('signed-out')
+  return null
+}
+
 /** What Erase would remove. An empty meeting list does not say meetings are removed. */
 export function eraseDataDesc(savedMeetings?: number | null): string {
   if (savedMeetings === 0) {
@@ -36,6 +42,23 @@ export function DataRightsSection({
   const askToConfirm = useConfirm()
   const [busy, setBusy] = useState<'erase' | 'export' | null>(null)
   const [message, setMessage] = useState<string | null>(null)
+  const [signedIn, setSignedIn] = useState<boolean | null>(null)
+  useEffect(() => {
+    let live = true
+    const read = typeof window === 'undefined' ? undefined : window.toto?.authStatus
+    if (typeof read !== 'function') return
+    void read()
+      .then((status) => {
+        if (live) setSignedIn(status?.signedIn === true)
+      })
+      .catch(() => {
+        if (live) setSignedIn(false)
+      })
+    return () => {
+      live = false
+    }
+  }, [])
+  const exportNote = exportDataNote(signedIn)
   const [receipt, setReceipt] = useState<ErasureReceipt | null>(null)
 
   useEffect(() => {
@@ -101,6 +124,7 @@ export function DataRightsSection({
       <div className="flex items-start justify-between gap-3 px-1">
         <div className="min-w-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
           <div className="text-[13px] font-medium text-[color:var(--cl-foreground)]">Export my data</div>
+          {exportNote ? <p className="m-0 mt-1">{exportNote}</p> : null}
         </div>
         <button
           type="button"
