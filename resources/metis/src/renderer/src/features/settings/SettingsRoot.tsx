@@ -537,7 +537,9 @@ export function Settings({
                     aria-label="Answers and live assist language"
                     className={'w-full ' + ctl}
                   >
-                    <option value="auto">Auto · match the conversation</option>
+                    <option value="auto">
+                      {aiIsConnected(settings) ? 'Auto · match the conversation' : 'Auto'}
+                    </option>
                     {LANGUAGE_OPTIONS.map((l) => (
                       <option key={l} value={l}>
                         {l}
