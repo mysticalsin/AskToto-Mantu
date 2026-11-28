@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { AlertCircle, RotateCcw, Trash2 } from 'lucide-react'
 import type { PreservedBrainIndexCopy, PublicSettings } from '@shared/ipc'
 import type { RecallDeleteAllOutcome, RecallDeleteAllRun } from '@shared/contracts/recall-delete-all'
+import { useAudioDeviceCounts } from '../../components/CaptureRightRow'
 import { Section } from '../../ui/Section'
 import { ManagedChip } from '../../ui/ManagedChip'
 import { ctl } from '../../ui/ctl'
@@ -47,6 +48,17 @@ export async function confirmRetentionChange(
   return askToConfirm(retentionDeleteConfirmation(counted.expired, label))
 }
 
+const RECORDINGS_CAPTURE_OTHERS =
+  "Meeting recordings capture other people's speech too, not just yours, so these controls bound or fully erase what's stored on this device."
+
+/** The danger-zone notice. With no audio, it does not say a recording is capturing anyone. */
+export function dangerZoneNotice(noAudio: boolean): string {
+  if (noAudio) {
+    return 'No microphone or speaker was found, so this computer has no new recording. These controls still erase meetings, notes, and the knowledge graph already stored on this device.'
+  }
+  return RECORDINGS_CAPTURE_OTHERS
+}
+
 /** What delete-all left alone: files in the folder that are not Métis meetings. */
 export function skippedFilesNote(count: number): string {
   return `${count} file${count === 1 ? '' : 's'} that aren't Métis meetings ${count === 1 ? 'was' : 'were'} left in place.`
@@ -77,6 +89,8 @@ export function DangerZoneSection({
   const [preservedMsg, setPreservedMsg] = useState<string | null>(null)
   const [preservedCopies, setPreservedCopies] = useState<PreservedBrainIndexCopy[]>([])
   const askToConfirm = useConfirm()
+  const audioDevices = useAudioDeviceCounts()
+  const noAudio = audioDevices != null && audioDevices.input === 0 && audioDevices.output === 0
   // A shorter window deletes saved meetings at the next sweep: say how many and ask first. Cancel leaves the
   // controlled select on the current window.
   const changeRetention = async (days: number): Promise<void> => {
@@ -152,7 +166,7 @@ export function DangerZoneSection({
   return (
     <Section
       title="Danger zone"
-      desc="Meeting recordings capture other people's speech too, not just yours, so these controls bound or fully erase what's stored on this device."
+      desc={dangerZoneNotice(noAudio)}
       notice="data-loss"
       icon={AlertCircle}
     >

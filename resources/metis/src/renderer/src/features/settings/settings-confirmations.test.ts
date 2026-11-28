@@ -10,7 +10,7 @@ import {
   retentionDeleteConfirmation,
   retentionDeleteUnknownConfirmation
 } from './settings-confirmations'
-import { confirmRetentionChange, retentionLabel } from './DangerZoneSection'
+import { confirmRetentionChange, dangerZoneNotice, retentionLabel } from './DangerZoneSection'
 
 const ALL: [string, ConfirmActionInput][] = [
   ['log out', LOG_OUT_CONFIRMATION],
@@ -97,5 +97,16 @@ describe('confirmRetentionChange', () => {
     expect(retentionLabel(1)).toBe('1 day')
     expect(retentionLabel(2)).toBe('2 days')
     expect(retentionLabel(365)).toBe('1 year')
+  })
+})
+
+describe('danger zone notice', () => {
+  it('does not say a recording is capturing anyone when this computer has no audio', () => {
+    const note = dangerZoneNotice(true)
+    expect(note).toBe(
+      'No microphone or speaker was found, so this computer has no new recording. These controls still erase meetings, notes, and the knowledge graph already stored on this device.'
+    )
+    expect(note).not.toMatch(/other people's speech/)
+    expect(dangerZoneNotice(false)).toMatch(/other people's speech/)
   })
 })
