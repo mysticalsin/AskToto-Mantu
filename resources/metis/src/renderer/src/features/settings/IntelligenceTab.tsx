@@ -42,7 +42,11 @@ export function consolidationExtractDesc(input: {
   enabled: boolean
   maxPasses: number
   canExtract: boolean
+  noAudio?: boolean
 }): string {
+  if (input.noAudio) {
+    return 'No microphone or speaker was found, so there is no meeting to save. The named 06:00 / 12:00 / 18:00 local-time index still runs.'
+  }
   if (!input.canExtract) {
     return input.enabled
       ? 'No AI is connected, so an extract waits. Named slots stay 06:00, 12:00, and 18:00 local time.'
@@ -195,6 +199,7 @@ export function IntelligenceTab({
   onOpenMeeting?: (file: string) => void
 }): JSX.Element {
   const audioDevices = useAudioDeviceCounts()
+  const noAudio = audioDevices != null && audioDevices.input === 0 && audioDevices.output === 0
   const canExtract = !!(settings.providerReady || settings.localSuggestReady || settings.localFallbackReady)
   const emptyMeetings = emptyHistoryCopy(
     '',
@@ -416,7 +421,8 @@ export function IntelligenceTab({
               ? consolidationExtractDesc({
                   enabled: settings.brainConsolidation.enabled,
                   maxPasses: settings.brainConsolidation.maxPassesPerDay,
-                  canExtract: true
+                  canExtract: true,
+                  noAudio
                 })
               : undefined
           }
@@ -431,7 +437,8 @@ export function IntelligenceTab({
               {consolidationExtractDesc({
                 enabled: false,
                 maxPasses: settings.brainConsolidation.maxPassesPerDay,
-                canExtract: false
+                canExtract: false,
+                noAudio
               })}
             </p>
           ) : null}
