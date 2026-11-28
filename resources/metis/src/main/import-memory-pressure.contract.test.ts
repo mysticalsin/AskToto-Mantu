@@ -60,18 +60,13 @@ describe('import-memory pressure contract', () => {
     const rendererPrewarm = between(index, 'ipcMain.handle(IPC.localPrewarm', '// --- Screen capture ---')
     const earlyEnsure = between(index, 'Overlap local sidecar start', '// Receipt Mode:')
     const bootWarm = between(index, 'const warmLocalIfReady = (): void => {', '// Windows toast attribution:')
-    const backgroundVlm = between(screenPreprocess, 'if (!text) {', 'if (!text) return')
-    const backgroundVlmStart = between(
-      screenPreprocess,
-      'async function describeOnce',
-      'async function describeForWindow'
-    )
-
     expectBefore(rendererPrewarm, 'speculativeLocalWorkAllowed()', 'void prewarmLocal(')
     expectBefore(earlyEnsure, 'speculativeLocalWorkAllowed()', 'ensureLocalRuntimeStarted(')
     expectBefore(bootWarm, 'speculativeLocalWorkAllowed()', 'void prewarmLocal(')
     expect(bootWarm).not.toContain('provisionLocalModel')
-    expectBefore(backgroundVlm, 'allowSpeculativeLocalWork?.() === false', 'describeOnce(shot.image)')
+    expect(screenPreprocess).not.toContain('describeOnce')
+    expect(screenPreprocess).not.toContain('image_url')
+    expect(screenPreprocess).not.toContain('chat/completions')
     expect(flattenSource(rendererPrewarm)).toContain(
       flattenSource('prewarmLocal(s.localLlm.modelId, buildPrewarmMessages(text, s), speculativeLocalWorkAllowed)')
     )
@@ -81,11 +76,9 @@ describe('import-memory pressure contract', () => {
       )
     )
     expect(earlyEnsure).toContain(
-      "ensureLocalRuntimeStarted(s.localLlm.modelId, req.mode === 'vision', speculativeLocalWorkAllowed)"
+      "ensureLocalRuntimeStarted(s.localLlm.modelId, false, speculativeLocalWorkAllowed)"
     )
-    expect(backgroundVlmStart).toContain(
-      'ensureLocalRuntimeStarted(s.localLlm.modelId, true, deps.allowSpeculativeLocalWork)'
-    )
+    expect(screenPreprocess).not.toContain('ensureLocalRuntimeStarted(')
   })
 
   it('reserves high-tier pressure after digest verification and clears it only after the helper stops', () => {

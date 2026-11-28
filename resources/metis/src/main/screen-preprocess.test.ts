@@ -1,9 +1,9 @@
 import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest'
 import { createScreenPreprocess, fnv1a, type ScreenPreprocessDeps } from './screen-preprocess'
 import type { ForegroundInfo, ForegroundWatcher } from './foreground-watcher'
+import { NO_SCREEN_TEXT_MESSAGE } from './vision-advice'
 
-/** A controllable harness: a fake clock, a fake foreground watcher whose "current" window the test can
- *  move, a settings object the test can flip, and a fake fetch whose body + call count the test inspects. */
+/** Controllable harness: fake clock, foreground watcher, settings, and a fetch the test inspects. */
 function makeHarness(init?: {
   backgroundScreenContext?: boolean
   localReady?: boolean
@@ -17,8 +17,7 @@ function makeHarness(init?: {
   authorized?: boolean
   /** Foreground-watcher health at start(): false is linux / a mac install with no bundled helper. */
   watcherHealthy?: boolean
-  /** macOS Screen Recording (TCC) grant. Omit entirely for the Windows wiring, where index.ts leaves the
-   *  dep undefined because there is no queryable screen grant and a capture raises no prompt. */
+  /** macOS Screen Recording grant. Omit off Windows, where the dep stays undefined. */
   screenCaptureGranted?: boolean
   /** Wire the screen-observation generation, as index.ts does (G16). */
   observation?: boolean
@@ -32,7 +31,7 @@ function makeHarness(init?: {
     speculativeLocalWorkAllowed: init?.allowSpeculativeLocalWork ?? true,
     image: 'IMG_A',
     describeBody: 'A code editor with an error panel.' as string | null,
-    ocrText: null as string | null,
+    ocrText: undefined as string | null | undefined,
     ocrThrow: false,
     authorized: init?.authorized ?? true,
     watcherHealthy: init?.watcherHealthy ?? true,
@@ -118,7 +117,8 @@ function makeHarness(init?: {
           ocrCalls++
           state.duringOcr?.()
           if (state.ocrThrow) throw new Error('helper died')
-          return state.ocrText
+          if (state.ocrText === null) return null
+          return state.ocrText ?? state.describeBody
         }
       : undefined,
     // Wired only when the test asks for it, mirroring index.ts: the dep exists on darwin and nowhere else.
@@ -166,14 +166,14 @@ describe('fnv1a', () => {
 describe('createScreenPreprocess — describe + cache', () => {
   let h: ReturnType<typeof makeHarness>
   beforeEach(() => {
-    h = makeHarness()
+    h = makeHarness({ withOcr: true })
     h.sp.refresh() // eligible → starts (sets the fake watcher so window matching works)
     h.setWindow('w1')
   })
 
   it('describes the screen once and serves it as fresh context for the focused window', async () => {
     await h.sp._test.describeForWindow('w1')
-    expect(h.fetchCalls()).toBe(1)
+    expect(h.ocrCalls()).toBe(1); expect(h.fetchCalls()).toBe(0)
     const ctx = h.sp.currentFreshContext()
     expect(ctx?.description).toBe('A code editor with an error panel.')
   })
@@ -181,19 +181,19 @@ describe('createScreenPreprocess — describe + cache', () => {
   it('screen-hash dedupe: an unchanged screen refreshes the stamp WITHOUT re-inferring', async () => {
     await h.sp._test.describeForWindow('w1')
     const firstAt = h.peek()?.capturedAt
-    h.advance(3000) // past MIN_DESCRIBE_INTERVAL so the throttle doesn't mask the dedupe
+    h.advance(8000) // idle look: the stamp refreshes and OCR does not run again
     await h.sp._test.describeForWindow('w1') // same image → same hash
-    expect(h.fetchCalls()).toBe(1) // no second describe
+    expect(h.ocrCalls()).toBe(1); expect(h.fetchCalls()).toBe(0)
     expect(h.peek()?.capturedAt).toBeGreaterThan(firstAt!) // but freshness bumped
   })
 
   it('re-describes when the screen content actually changes', async () => {
     await h.sp._test.describeForWindow('w1')
-    h.advance(3000)
+    h.advance(1000) // still inside the fast interval that follows a change
     h.state.image = 'IMG_B'
     h.state.describeBody = 'A browser on a docs page.'
     await h.sp._test.describeForWindow('w1')
-    expect(h.fetchCalls()).toBe(2)
+    expect(h.ocrCalls()).toBe(2); expect(h.fetchCalls()).toBe(0)
     expect(h.sp.currentFreshContext()?.description).toBe('A browser on a docs page.')
   })
 
@@ -240,8 +240,7 @@ describe('createScreenPreprocess — describe + cache', () => {
 describe('createScreenPreprocess — gating', () => {
   it('does nothing when the backgroundScreenContext setting is off', async () => {
     const h = makeHarness({ backgroundScreenContext: false })
-    await h.sp._test.describeForWindow('w1')
-    expect(h.fetchCalls()).toBe(0)
+    await h.sp._test.describeForWindow('w1'); expect(h.fetchCalls()).toBe(0)
     expect(h.sp.isActive()).toBe(false)
     h.sp.refresh()
     expect(h.sp.isActive()).toBe(false) // refresh must not start it while ineligible
@@ -249,12 +248,11 @@ describe('createScreenPreprocess — gating', () => {
 
   it('does nothing when the local model is not ready', async () => {
     const h = makeHarness({ localReady: false })
-    await h.sp._test.describeForWindow('w1')
-    expect(h.fetchCalls()).toBe(0)
+    await h.sp._test.describeForWindow('w1'); expect(h.fetchCalls()).toBe(0)
   })
 
   it('drops any cached description and skips the describe while Private View is on', async () => {
-    const h = makeHarness()
+    const h = makeHarness({ withOcr: true })
     h.sp.refresh()
     h.setWindow('w1')
     await h.sp._test.describeForWindow('w1')
@@ -263,31 +261,30 @@ describe('createScreenPreprocess — gating', () => {
     h.advance(3000)
     await h.sp._test.describeForWindow('w1')
     expect(h.peek()).toBeNull() // cache cleared
-    expect(h.fetchCalls()).toBe(1) // no describe attempted under Private View
+    expect(h.ocrCalls()).toBe(1) // no second read under Private View; expect(h.fetchCalls()).toBe(0)
   })
 
-  it('yields to a real in-flight local stream instead of competing for a slot', async () => {
-    const h = makeHarness({ activeStreams: 1 })
+  it('keeps reading on-device text while a local stream is in flight, and never calls a model', async () => {
+    const h = makeHarness({ withOcr: true, activeStreams: 1 })
     h.sp.refresh()
     h.setWindow('w1')
     await h.sp._test.describeForWindow('w1')
-    expect(h.fetchCalls()).toBe(0)
+    expect(h.ocrCalls()).toBe(1); expect(h.fetchCalls()).toBe(0)
+    expect(h.peek()?.description).toBe('A code editor with an error panel.')
   })
 
   it('defers speculative VLM work during a memory-heavy import without disabling the screen reader itself', async () => {
     const h = makeHarness({ allowSpeculativeLocalWork: false })
     h.sp.refresh()
     h.setWindow('w1')
-
     await h.sp._test.describeForWindow('w1')
 
     expect(h.sp.isActive()).toBe(true)
-    expect(h.ensureStarted).not.toHaveBeenCalled()
-    expect(h.fetchCalls()).toBe(0)
+    expect(h.ensureStarted).not.toHaveBeenCalled(); expect(h.fetchCalls()).toBe(0)
     expect(h.peek()).toBeNull()
   })
 
-  it('rechecks the speculative gate after runtime admission before sending the background VLM request', async () => {
+  it('never starts the local runtime for a screen read', async () => {
     const h = makeHarness()
     h.sp.refresh()
     h.setWindow('w1')
@@ -297,25 +294,24 @@ describe('createScreenPreprocess — gating', () => {
 
     await h.sp._test.describeForWindow('w1')
 
-    expect(h.ensureStarted).toHaveBeenCalledWith('qwen3.5-0.8b', true, expect.any(Function))
-    expect(h.fetchCalls()).toBe(0)
+    expect(h.ensureStarted).not.toHaveBeenCalled(); expect(h.fetchCalls()).toBe(0)
     expect(h.peek()).toBeNull()
   })
 
   it('throttles: a second describe inside the minimum interval is skipped', async () => {
-    const h = makeHarness()
+    const h = makeHarness({ withOcr: true })
     h.sp.refresh()
     h.setWindow('w1')
     await h.sp._test.describeForWindow('w1')
-    h.state.image = 'IMG_B' // even a changed screen must wait out the throttle
+    h.state.image = 'IMG_B' // even a changed screen must wait out the fast interval
     await h.sp._test.describeForWindow('w1')
-    expect(h.fetchCalls()).toBe(1)
+    expect(h.ocrCalls()).toBe(1); expect(h.fetchCalls()).toBe(0)
   })
 })
 
 describe('createScreenPreprocess — window change invalidation', () => {
   it('handleWindowChange immediately drops the stale description for the window just left', async () => {
-    const h = makeHarness()
+    const h = makeHarness({ withOcr: true })
     h.sp.refresh()
     h.setWindow('w1')
     await h.sp._test.describeForWindow('w1')
@@ -334,39 +330,35 @@ describe('createScreenPreprocess — OCR-first hybrid (mac Vision helper)', () =
     h.setWindow('w1')
     await h.sp._test.describeForWindow('w1')
     expect(h.peek()?.description).toContain('Q3 pipeline review')
-    expect(h.ocrCalls()).toBe(1)
-    expect(h.fetchCalls()).toBe(0) // VLM describe never ran
+    expect(h.ocrCalls()).toBe(1); expect(h.fetchCalls()).toBe(0) // VLM describe never ran
     expect(h.ensureStarted).not.toHaveBeenCalled() // OCR path never touches llama-server
   })
 
-  it('falls back to the VLM caption when OCR returns null (text-poor screen)', async () => {
+  it('says nothing was readable when OCR returns null, and does not call a model', async () => {
     const h = makeHarness({ withOcr: true })
     h.state.ocrText = null
     h.sp.refresh()
     h.setWindow('w1')
     await h.sp._test.describeForWindow('w1')
-    expect(h.ocrCalls()).toBe(1)
-    expect(h.fetchCalls()).toBe(1)
-    expect(h.peek()?.description).toBe('A code editor with an error panel.')
+    expect(h.ocrCalls()).toBe(1); expect(h.fetchCalls()).toBe(0)
+    expect(h.peek()?.description).toBe(NO_SCREEN_TEXT_MESSAGE)
   })
 
-  it('falls back to the VLM caption when the OCR helper throws', async () => {
+  it('does not latch a thrown OCR read, and does not call a model', async () => {
     const h = makeHarness({ withOcr: true })
     h.state.ocrThrow = true
     h.sp.refresh()
     h.setWindow('w1')
-    await h.sp._test.describeForWindow('w1')
-    expect(h.fetchCalls()).toBe(1)
-    expect(h.peek()?.description).toBe('A code editor with an error panel.')
+    await h.sp._test.describeForWindow('w1'); expect(h.fetchCalls()).toBe(0)
+    expect(h.peek()).toBeNull()
   })
 
-  it('without the OCR dep (Windows), behavior is byte-identical to before: VLM only', async () => {
+  it('without the OCR dep, captures nothing into the cache and calls no model', async () => {
     const h = makeHarness()
     h.sp.refresh()
     h.setWindow('w1')
-    await h.sp._test.describeForWindow('w1')
-    expect(h.fetchCalls()).toBe(1)
-    expect(h.peek()?.description).toBe('A code editor with an error panel.')
+    await h.sp._test.describeForWindow('w1'); expect(h.fetchCalls()).toBe(0)
+    expect(h.peek()).toBeNull(); expect(h.shots()).toBe(0)
   })
 
   it('OCR results still respect the screen-hash dedupe (unchanged screen re-uses the extract)', async () => {
@@ -376,7 +368,7 @@ describe('createScreenPreprocess — OCR-first hybrid (mac Vision helper)', () =
     h.setWindow('w1')
     await h.sp._test.describeForWindow('w1')
     expect(h.ocrCalls()).toBe(1)
-    h.advance(3000)
+    h.advance(8000)
     await h.sp._test.describeForWindow('w1')
     expect(h.ocrCalls()).toBe(1) // unchanged hash: stamp refreshed, no second OCR
   })
@@ -394,21 +386,19 @@ describe('createScreenPreprocess — OCR available without the local LLM (Qwen n
       h.setWindow('w1')
       await h.sp._test.describeForWindow('w1')
       expect(h.ocrCalls()).toBe(1)
-      expect(h.peek()?.description).toContain('Q3 pipeline review')
-      expect(h.fetchCalls()).toBe(0) // VLM never called
+      expect(h.peek()?.description).toContain('Q3 pipeline review'); expect(h.fetchCalls()).toBe(0) // VLM never called
       expect(h.ensureStarted).not.toHaveBeenCalled() // local runtime never spun up
     }
   )
 
-  it('localReady=false + OCR present + OCR returns null: caches nothing, no fetch, no crash', async () => {
+  it('localReady=false + OCR present + OCR returns null: says so, no fetch, no crash', async () => {
     const h = makeHarness({ withOcr: true, localReady: false })
     h.state.ocrText = null
     h.sp.refresh()
     h.setWindow('w1')
     await expect(h.sp._test.describeForWindow('w1')).resolves.toBeUndefined()
     expect(h.ocrCalls()).toBe(1)
-    expect(h.peek()).toBeNull() // nothing cached
-    expect(h.fetchCalls()).toBe(0) // no VLM fallback attempted
+    expect(h.peek()?.description).toBe(NO_SCREEN_TEXT_MESSAGE); expect(h.fetchCalls()).toBe(0)
     expect(h.ensureStarted).not.toHaveBeenCalled()
   })
 
@@ -417,20 +407,18 @@ describe('createScreenPreprocess — OCR available without the local LLM (Qwen n
     h.sp.refresh()
     expect(h.sp.isActive()).toBe(false)
     h.setWindow('w1')
-    await h.sp._test.describeForWindow('w1')
-    expect(h.fetchCalls()).toBe(0)
+    await h.sp._test.describeForWindow('w1'); expect(h.fetchCalls()).toBe(0)
     expect(h.peek()).toBeNull()
   })
 
-  it('localReady=true + OCR present: unchanged OCR-first-then-VLM behavior still holds', async () => {
+  it('localReady=true + OCR present + empty OCR: says nothing was readable and does not call a model', async () => {
     const h = makeHarness({ withOcr: true, localReady: true })
-    h.state.ocrText = null // text-poor screen → falls through to VLM
+    h.state.ocrText = null
     h.sp.refresh()
     h.setWindow('w1')
     await h.sp._test.describeForWindow('w1')
-    expect(h.ocrCalls()).toBe(1)
-    expect(h.fetchCalls()).toBe(1) // VLM fallback still runs when the runtime is ready
-    expect(h.peek()?.description).toBe('A code editor with an error panel.')
+    expect(h.ocrCalls()).toBe(1); expect(h.fetchCalls()).toBe(0)
+    expect(h.peek()?.description).toBe(NO_SCREEN_TEXT_MESSAGE)
   })
 })
 
@@ -511,7 +499,7 @@ describe('createScreenPreprocess — the boot arm must not raise the macOS TCC p
  */
 describe('createScreenPreprocess — a dead window signal must fail closed (MQA-181)', () => {
   it('MQA-181 — a watcher that dies mid-session stops the cache being served, instead of answering about the window the user just left', async () => {
-    const h = makeHarness()
+    const h = makeHarness({ withOcr: true })
     h.sp.refresh()
     h.setWindow('w1')
     await h.sp._test.describeForWindow('w1')
@@ -551,7 +539,7 @@ describe('createScreenPreprocess — a dead window signal must fail closed (MQA-
  */
 describe('createScreenPreprocess — the description is bound to the display it came from (MQA-183)', () => {
   it('MQA-183 — serves null once the user is looking at a different monitor than the one described', async () => {
-    const h = makeHarness()
+    const h = makeHarness({ withOcr: true })
     h.sp.refresh()
     h.setWindow('w1')
     h.state.dispId = 2 // pointer was resting over monitor 2 when the tick fired
@@ -564,13 +552,12 @@ describe('createScreenPreprocess — the description is bound to the display it 
   })
 
   it('MQA-183 — a frame main already flagged as the wrong monitor is never cached at all', async () => {
-    const h = makeHarness()
+    const h = makeHarness({ withOcr: true })
     h.sp.refresh()
     h.setWindow('w1')
     h.state.displayMismatch = true
     await h.sp._test.describeForWindow('w1')
-    expect(h.peek()).toBeNull()
-    expect(h.fetchCalls()).toBe(0) // and no inference is spent describing it
+    expect(h.peek()).toBeNull(); expect(h.fetchCalls()).toBe(0) // and no inference is spent describing it
   })
 })
 
@@ -584,7 +571,7 @@ describe('createScreenPreprocess — failing captures back off instead of stormi
     'Screen Recording permission is off for Métis. Enable it in System Settings → Privacy & Security → Screen Recording, then restart Métis.'
 
   it('100 ticks of a denied capture make at most 5 attempts and one suspended audit', async () => {
-    const h = makeHarness()
+    const h = makeHarness({ withOcr: true })
     h.sp.refresh()
     h.setWindow('w1')
     h.state.captureError = PERMISSION_OFF
@@ -600,7 +587,7 @@ describe('createScreenPreprocess — failing captures back off instead of stormi
   })
 
   it('a success resets the streak, so the next failure is retried after 6 s again', async () => {
-    const h = makeHarness()
+    const h = makeHarness({ withOcr: true })
     h.sp.refresh()
     h.setWindow('w1')
     h.state.captureError = PERMISSION_OFF
@@ -610,7 +597,7 @@ describe('createScreenPreprocess — failing captures back off instead of stormi
     await h.sp._test.describeForWindow('w1')
     expect(h.shots()).toBe(2)
     h.state.captureError = PERMISSION_OFF
-    h.advance(6_000)
+    h.advance(8_000) // the next look waits out the idle interval after a success
     await h.sp._test.describeForWindow('w1')
     h.advance(6_000)
     await h.sp._test.describeForWindow('w1')
@@ -618,7 +605,7 @@ describe('createScreenPreprocess — failing captures back off instead of stormi
   })
 
   it('a settings change clears the latch; a refresh that changes nothing it reads does not', async () => {
-    const h = makeHarness()
+    const h = makeHarness({ withOcr: true })
     h.sp.refresh()
     h.setWindow('w1')
     h.state.captureError = PERMISSION_OFF
@@ -640,7 +627,7 @@ describe('createScreenPreprocess — failing captures back off instead of stormi
   })
 
   it('Private View is a deliberate block, never counted as a failure', async () => {
-    const h = makeHarness()
+    const h = makeHarness({ withOcr: true })
     h.sp.refresh()
     h.setWindow('w1')
     h.state.captureError = 'Private View is on — screen capture is blocked. Turn it off to let Métis see your screen.'
@@ -668,20 +655,33 @@ describe('createScreenPreprocess — a revoked observation drops pending work an
     expect(h.audits.some((a) => a.event === 'capture.dropped')).toBe(true)
   })
 
-  it('drops a description whose capture was revoked while the local describe request was in flight', async () => {
-    const h = makeHarness({ observation: true })
+  it('reads again after a revocation even when the idle interval has not elapsed', async () => {
+    const h = makeHarness({ withOcr: true, observation: true })
     h.sp.refresh()
     h.setWindow('w1')
-    h.state.duringFetch = () => {
+    await h.sp._test.describeForWindow('w1')
+    h.state.generation += 1
+    expect(h.sp.currentFreshContext()).toBeNull()
+    h.advance(4_000)
+    await h.sp._test.describeForWindow('w1')
+    expect(h.ocrCalls()).toBe(2)
+    expect(h.sp.currentFreshContext()?.description).toContain('code editor')
+  })
+
+  it('drops a read revoked in flight and never calls a model', async () => {
+    const h = makeHarness({ withOcr: true, observation: true })
+    h.sp.refresh()
+    h.setWindow('w1')
+    h.state.duringOcr = () => {
       h.state.generation += 1
     }
-    await h.sp._test.describeForWindow('w1')
-    expect(h.fetchCalls()).toBe(1)
+    await h.sp._test.describeForWindow('w1'); expect(h.fetchCalls()).toBe(0)
     expect(h.peek()).toBeNull()
+    expect(h.audits.some((a) => a.event === 'capture.dropped')).toBe(true)
   })
 
   it('stops serving a cached description the moment the generation moves, and forgets it', async () => {
-    const h = makeHarness({ observation: true })
+    const h = makeHarness({ withOcr: true, observation: true })
     h.sp.refresh()
     h.setWindow('w1')
     await h.sp._test.describeForWindow('w1')
@@ -692,19 +692,19 @@ describe('createScreenPreprocess — a revoked observation drops pending work an
   })
 
   it('does not re-stamp a description that predates the revocation just because the pixels are unchanged', async () => {
-    const h = makeHarness({ observation: true })
+    const h = makeHarness({ withOcr: true, observation: true })
     h.sp.refresh()
     h.setWindow('w1')
     await h.sp._test.describeForWindow('w1')
     h.state.generation += 1
     h.advance(3_000)
     await h.sp._test.describeForWindow('w1')
-    expect(h.fetchCalls()).toBe(2) // described again under the new generation
+    expect(h.ocrCalls()).toBe(2) // read again under the new generation; expect(h.fetchCalls()).toBe(0)
     expect(h.sp.currentFreshContext()).not.toBeNull()
   })
 
-  it('still behaves exactly as before when no observation generation is wired', async () => {
-    const h = makeHarness()
+  it('still keeps a fresh description when no observation generation is wired', async () => {
+    const h = makeHarness({ withOcr: true })
     h.sp.refresh()
     h.setWindow('w1')
     await h.sp._test.describeForWindow('w1')
@@ -712,7 +712,7 @@ describe('createScreenPreprocess — a revoked observation drops pending work an
   })
 
   it('a refusal from the observation gate (locked, idle) is not a failure and never feeds the backoff', async () => {
-    const h = makeHarness({ observation: true })
+    const h = makeHarness({ withOcr: true, observation: true })
     h.sp.refresh()
     h.setWindow('w1')
     h.state.captureError = 'Métis does not capture the screen while it is locked.'
@@ -781,7 +781,7 @@ describe('foreground watcher — idle, opt-in only, no history (R111, D-19)', ()
   })
 
   it('opt-out stops the watcher, drops the cache and forgets the focused window', async () => {
-    const h = makeHarness()
+    const h = makeHarness({ withOcr: true })
     h.sp.refresh()
     h.setWindow('w1')
     await h.sp._test.describeForWindow('w1')
@@ -802,7 +802,7 @@ describe('foreground watcher — idle, opt-in only, no history (R111, D-19)', ()
     expect(h.peek()).toBeNull()
     // G46 added `foreground()`: a read-only view of the single latest observation, never a list.
     expect(Object.keys(h.sp).sort()).toEqual(
-      ['_test', 'canRun', 'currentFreshContext', 'foreground', 'isActive', 'refresh', 'stop'].sort()
+      ['_test', 'canRun', 'currentFreshContext', 'foreground', 'isActive', 'recent', 'refresh', 'stop'].sort()
     )
     const latest = h.sp.foreground()
     expect(Array.isArray(latest)).toBe(false)

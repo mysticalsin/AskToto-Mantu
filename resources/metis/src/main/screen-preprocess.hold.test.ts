@@ -109,7 +109,7 @@ describe('createScreenPreprocess — a static screen stops being captured every 
   })
 
   it('does not run a full vision read on an unchanged frame', async () => {
-    const h = makeHarness()
+    const h = makeHarness(undefined, true)
     h.sp.refresh()
     h.setWindow('w1')
     const tick = tickOf(h)
@@ -145,7 +145,7 @@ describe('createScreenPreprocess — a static screen stops being captured every 
   })
 
   it('keeps the description for the whole hold, past the 12s cache TTL', async () => {
-    const h = makeHarness()
+    const h = makeHarness(undefined, true)
     h.sp.refresh()
     h.setWindow('w1')
     const tick = tickOf(h)

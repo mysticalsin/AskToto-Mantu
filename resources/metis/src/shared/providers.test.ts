@@ -18,8 +18,7 @@ import {
   requiresUserBaseUrl,
   resolveModelTier,
   PROVIDERS,
-  PROVIDER_IDS,
-  dustAgentVision
+  PROVIDER_IDS
 } from './providers'
 
 // MQA-001 (docs/qa/BUG-LEDGER.md): the registry shipped DeepSeek's retired 'deepseek-chat' /
@@ -84,33 +83,6 @@ describe('reasoningEffortFor', () => {
       expect(reasoningEffortFor(id, 'base', false)).toBeUndefined()
       expect(reasoningEffortFor(id, 'deep', true)).toBeUndefined()
     }
-  })
-})
-
-describe('dustAgentVision', () => {
-  it('treats every Claude (anthropic) agent as vision-capable', () => {
-    expect(dustAgentVision({ modelProviderId: 'anthropic', modelId: 'claude-3-5-sonnet-20241022' })).toBe(true)
-    expect(dustAgentVision({ modelProviderId: 'anthropic', modelId: 'claude-sonnet-4-20250514' })).toBe(true)
-  })
-
-  it('treats modern multimodal OpenAI models as vision, legacy text ones as not', () => {
-    expect(dustAgentVision({ modelProviderId: 'openai', modelId: 'gpt-4o' })).toBe(true)
-    expect(dustAgentVision({ modelProviderId: 'openai', modelId: 'gpt-4.1' })).toBe(true)
-    expect(dustAgentVision({ modelProviderId: 'openai', modelId: 'o3' })).toBe(true)
-    expect(dustAgentVision({ modelProviderId: 'openai', modelId: 'gpt-3.5-turbo' })).toBe(false)
-  })
-
-  it('treats Gemini as vision and honors explicit vl/vision/pixtral hints', () => {
-    expect(dustAgentVision({ modelProviderId: 'google_ai_studio', modelId: 'gemini-1.5-pro' })).toBe(true)
-    expect(dustAgentVision({ modelProviderId: 'mistral', modelId: 'pixtral-large' })).toBe(true)
-    expect(dustAgentVision({ modelProviderId: 'fireworks', modelId: 'qwen-vl-max' })).toBe(true)
-  })
-
-  it('is false for text-only providers/models and missing input', () => {
-    expect(dustAgentVision({ modelProviderId: 'mistral', modelId: 'mistral-large' })).toBe(false)
-    expect(dustAgentVision({ modelProviderId: 'deepseek', modelId: 'deepseek-chat' })).toBe(false)
-    expect(dustAgentVision(null)).toBe(false)
-    expect(dustAgentVision({})).toBe(false)
   })
 })
 
@@ -425,32 +397,16 @@ describe('Cloudflare provider registry', () => {
     expect(PROVIDERS.cloudflare.models).toContain(base)
   })
 
-  it('MQA-259 (supersedes MQA-227, which superseded MQA-212): claims vision, because the endpoint now carries an image', () => {
-    // The history matters, because this flag has moved twice and each move was evidence-led:
-    //   MQA-212 set it TRUE against the MOCK — Scout is multimodal, and false was sending screen-asks to
-    //           the on-device floor. Sound reasoning, wrong evidence.
-    //   MQA-227 set it FALSE against the LIVE endpoint — every image_url shape returned code 6004,
-    //           "Property image_url only supports base64 encoded image data". A transport limit, and it
-    //           left instructions: revisit only against a live endpoint, never the mock.
-    //   MQA-259 set it TRUE against the LIVE endpoint, following those instructions exactly. Re-probed
-    //           2026-08-25 with the shipped embedded key: the nested data-URI shape answers 200 and the
-    //           model genuinely reads the image. Two rendered images returned "INVOICE 84213" and
-    //           "RECEIPT 90577" verbatim — content it could not guess — and a 2560x1440 screenshot
-    //           (0.75 MB base64) returned its banner text in 1.86s, against 12s+ on-device.
-    expect(PROVIDERS.cloudflare.vision).toBe(true)
+  it('no provider is vision-capable; screen text is read on device', () => {
+    for (const def of Object.values(PROVIDERS)) expect(def.vision, def.id).toBe(false)
+    const listed = Object.values(PROVIDERS).flatMap((def) => def.models)
+    expect(listed.join('\n')).not.toMatch(/qwen-vl|pixtral/)
   })
 
-  it('MQA-259: the app builds the ONE image shape the endpoint accepts', () => {
-    // Only the nested data-URI form works. Re-probed live on 2026-08-25:
-    //   {image_url: {url: 'data:image/jpeg;base64,…'}}  -> 200
-    //   {image_url: {url: '<bare base64>'}}             -> 400
-    //   {image_url: 'data:image/jpeg;base64,…'}         -> 400
-    // So vision:true is only safe while llm/openai.ts keeps building the first form. A refactor to bare
-    // base64 would 400 every screen-ask on the default provider, and the flag above would then be a lie.
+  it('does not build an image payload for a screen ask', () => {
     const openai = readFileSync(join(__dirname, '..', 'main', 'llm', 'openai.ts'), 'utf8')
-    expect(openai).toMatch(
-      /type: 'image_url', image_url: \{ url: `data:\$\{imageMime\(req\.image\)\};base64,\$\{req\.image\}` \}/
-    )
+    expect(openai).not.toContain('image_url')
+    expect(openai).not.toContain('req.image')
   })
 
   it('claims no free tier, because requests bill to the operator', () => {
