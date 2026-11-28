@@ -235,7 +235,7 @@ export function CalendarTab({
         )}
         <ToggleRow
           label="Auto record meetings"
-          desc={autoRecord.desc}
+          desc={!autoRecord.writes && !autoRecord.managedChip ? undefined : autoRecord.desc}
           on={autoRecord.on}
           onChange={(v) => {
             if (!autoRecord.writes) return
@@ -244,7 +244,13 @@ export function CalendarTab({
           disabled={autoRecord.disabled}
           managedChip={autoRecord.managedChip}
           icon={Video}
-        />
+        >
+          {!autoRecord.writes && !autoRecord.managedChip ? (
+            <p className="m-0 mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+              {autoRecord.desc}
+            </p>
+          ) : null}
+        </ToggleRow>
         <ToggleRow
           label="Tell the Teams meeting chat"
           on={settings.teamsChatNotice === true}

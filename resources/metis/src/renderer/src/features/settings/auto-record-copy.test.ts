@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { autoRecordMeetingsControl } from './auto-record-copy'
 
@@ -48,5 +49,13 @@ describe('auto record meetings', () => {
       expect(row.desc).not.toMatch(/[\u2013\u2014]/)
       expect(row.desc.split(/[.!?]+/).filter((part) => part.trim())).toHaveLength(1)
     }
+  })
+
+  it('shows a blocked reason on the page, not only in a hint', () => {
+    const src = readFileSync(new URL('./CalendarTab.tsx', import.meta.url), 'utf8')
+    const start = src.indexOf('label="Auto record meetings"')
+    const row = src.slice(start, start + 700)
+    expect(row).toContain('{autoRecord.desc}')
+    expect(row).toContain('!autoRecord.writes && !autoRecord.managedChip')
   })
 })
