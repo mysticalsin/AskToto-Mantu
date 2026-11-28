@@ -12,9 +12,11 @@ import { ackRefusalCopy, queueHealth } from './suggestion-copy'
 export function suggestionsDesc(calendarReady: boolean | null, remembered?: number | null): string {
   if (calendarReady === false) {
     const memory =
-      remembered === 0
-        ? 'Nothing is remembered yet.'
-        : 'It can use what you have asked Métis to remember.'
+      remembered === null
+        ? 'Checking whether anything is remembered.'
+        : remembered === 0
+          ? 'Nothing is remembered yet.'
+          : 'It can use what you have asked Métis to remember.'
     return `Off by default. ${memory} Calendar suggestions wait until Microsoft sign-in can read your calendar.`
   }
   return 'Off by default. When on, Métis reads your calendar and memory to suggest what to prepare.'
