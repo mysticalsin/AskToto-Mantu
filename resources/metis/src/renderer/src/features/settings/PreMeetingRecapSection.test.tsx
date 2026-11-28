@@ -35,6 +35,8 @@ describe('PreMeetingRecapSection', () => {
     expect(waiting).toMatch(/Microsoft sign-in/)
     expect(waiting).toMatch(/Settings → Meetings/)
     expect(waiting).toMatch(/empty/i)
+    expect(waiting).toContain('until you save a domain there')
+    expect(waiting).not.toContain('every meeting')
     expect(externalRecapHint(true)).toBe(LIVE_COACH_COPY.recapSettings.externalHint)
     expect(externalRecapHint(null)).toBe(LIVE_COACH_COPY.recapSettings.externalHint)
     const { text } = setup()
