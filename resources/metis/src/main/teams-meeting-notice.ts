@@ -17,9 +17,9 @@ import { auditLog, mainLog } from './logger'
 export { TEAMS_NOTICE_TEXT }
 
 /**
- * Teams chat notice. OFF unless the user turns it on in Settings > Calendar (a message posted as the user is
- * never sent without that opt-in). When it is on and Listen starts during a Teams meeting on the signed-in user's
- * calendar, Métis posts the Métis logo and TEAMS_NOTICE_TEXT (shown in full next to the setting) in that
+ * Teams chat notice. ON unless the user turns it off in Settings > Calendar (a message posted as the user is
+ * sent only while that setting stays on). When it is on and Listen starts during a Teams meeting on the signed-in
+ * user's calendar, Métis posts the Métis logo and TEAMS_NOTICE_TEXT (shown in full next to the setting) in that
  * meeting's chat, as the user. If the chat rejects the logo message for a reason other than missing permission,
  * the same sentence is posted once as plain text. Once per meeting chat for 7 days; a restart inside that window
  * posts nothing. The record is a hash of the chat id and the time.
@@ -379,7 +379,7 @@ export async function tellTeamsMeetingChat(
 }
 
 async function tell(enabled: boolean, deps: TeamsNoticeDeps): Promise<TeamsNoticeOutcome> {
-  if (enabled !== true) return 'off' // strictly opt-in: anything but an explicit true posts nothing
+  if (enabled !== true) return 'off' // anything other than true posts nothing
   const token = await deps.getToken(TEAMS_NOTICE_SCOPES)
   if (!token) return 'no-token'
   const signal = AbortSignal.timeout(CHAIN_TIMEOUT_MS)

@@ -192,6 +192,10 @@ export function CalendarTab({
   const { osState } = useSettingsOsState()
   const alerts = notificationsView(settings.meetingNotifications ?? false, osState?.notifications)
   const alertsHintId = useId()
+  const teamsNotice =
+    'On by default. When you start Listen in a Teams meeting from your calendar, ' +
+    `Métis posts this one line in that meeting's chat, as you: "${TEAMS_NOTICE_TEXT}" ` +
+    'Once per meeting. Needs the ChatMessage.Send permission for the Métis app.'
 
   return (
     <div className="flex flex-col gap-6">
@@ -208,9 +212,9 @@ export function CalendarTab({
         {alerts.hint && <OsSettingsHint id={alertsHintId} text={alerts.hint} pane="notifications" />}
         <ToggleRow
           label="Tell the Teams meeting chat"
-          desc={`Off by default. When on, and you start Listen in a Teams meeting from your calendar, Métis posts this one line in that meeting's chat, as you: "${TEAMS_NOTICE_TEXT}" Once per meeting. Needs the ChatMessage.Send permission for the Métis app.`}
+          desc={teamsNotice}
           on={settings.teamsChatNotice === true}
-          onChange={(v) => void patch({ teamsChatNotice: v })}
+          onChange={(v) => void patch({ teamsChatNotice: v, teamsChatNoticeSetByUser: true })}
           disabled={settings.managedKeys.includes('teamsChatNotice')}
           icon={Calendar}
         />

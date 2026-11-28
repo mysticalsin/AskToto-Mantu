@@ -118,12 +118,13 @@ describe('planSettingsMigration', () => {
   })
 
   it('drops retired keys in order, and a quiet version 2 file only stamps', () => {
-    expect(CURRENT_SETTINGS_SCHEMA_VERSION).toBe(4)
+    expect(CURRENT_SETTINGS_SCHEMA_VERSION).toBe(5)
     expect(SETTINGS_MIGRATIONS.map((step) => [step.id, step.from, step.to, [...(step.removes ?? [])]])).toEqual([
       ['stamp-schema-version', 0, 1, []],
       ['drop-desk-tap-control', 1, 2, ['tapControl']],
       ['drop-suggestions-enabled', 2, 3, ['suggestionsEnabled']],
-      ['drop-meeting-participant', 3, 4, [participantOptIn, participantDelivery]]
+      ['drop-meeting-participant', 3, 4, [participantOptIn, participantDelivery]],
+      ['teams-notice-default-on', 4, 5, ['teamsChatNotice']]
     ])
     const both = {
       temperature: 0.2,
@@ -140,10 +141,11 @@ describe('planSettingsMigration', () => {
       'stamp-schema-version',
       'drop-desk-tap-control',
       'drop-suggestions-enabled',
-      'drop-meeting-participant'
+      'drop-meeting-participant',
+      'teams-notice-default-on'
     ])
     expect(plan.changesData).toBe(true)
-    expect(plan.to).toBe(4)
+    expect(plan.to).toBe(5)
     expect(plan.raw.temperature).toBe(0.2)
     expect(plan.raw.someFutureOrRetiredKey).toBe(1)
     expect(plan.raw).not.toHaveProperty('tapControl')
@@ -160,11 +162,15 @@ describe('planSettingsMigration', () => {
     expect(quietPlan.status).toBe('migrate')
     if (quietPlan.status !== 'migrate') return
     expect(quietPlan.changesData).toBe(false)
-    expect(quietPlan.applied).toEqual(['drop-suggestions-enabled', 'drop-meeting-participant'])
+    expect(quietPlan.applied).toEqual([
+      'drop-suggestions-enabled',
+      'drop-meeting-participant',
+      'teams-notice-default-on'
+    ])
     expect(quietPlan.raw.temperature).toBe(0.2)
     expect(quietPlan.raw).not.toHaveProperty(participantOptIn)
     expect(stampSettingsVersion(quiet, { ...quiet, overlayOpacity: 0.4 })).toMatchObject({
-      [SETTINGS_VERSION_KEY]: 4,
+      [SETTINGS_VERSION_KEY]: 5,
       temperature: 0.2,
       overlayOpacity: 0.4
     })
@@ -176,7 +182,11 @@ describe('planSettingsMigration', () => {
     expect(dropping.status).toBe('migrate')
     if (dropping.status !== 'migrate') return
     expect(dropping.changesData).toBe(true)
-    expect(dropping.applied).toEqual(['drop-suggestions-enabled', 'drop-meeting-participant'])
+    expect(dropping.applied).toEqual([
+      'drop-suggestions-enabled',
+      'drop-meeting-participant',
+      'teams-notice-default-on'
+    ])
     expect(dropping.raw.temperature).toBe(0.2)
     expect(dropping.raw).not.toHaveProperty('suggestionsEnabled')
     expect(dropping.raw).not.toHaveProperty(participantDelivery)
@@ -194,7 +204,8 @@ describe('planSettingsMigration', () => {
     expect(fromVersionOne.applied).toEqual([
       'drop-desk-tap-control',
       'drop-suggestions-enabled',
-      'drop-meeting-participant'
+      'drop-meeting-participant',
+      'teams-notice-default-on'
     ])
     expect(fromVersionOne.changesData).toBe(true)
     expect(fromVersionOne.raw.temperature).toBe(0.2)
@@ -224,8 +235,8 @@ describe('planSettingsMigration', () => {
       expect(plan.status, String(optInValue)).toBe('migrate')
       if (plan.status !== 'migrate') continue
       expect(plan.from).toBe(3)
-      expect(plan.to).toBe(4)
-      expect(plan.applied).toEqual(['drop-meeting-participant'])
+      expect(plan.to).toBe(5)
+      expect(plan.applied).toEqual(['drop-meeting-participant', 'teams-notice-default-on'])
       expect(plan.changesData).toBe(true)
       expect(plan.raw.temperature).toBe(0.2)
       expect(plan.raw.micDeviceId).toBe(windowsMic)
@@ -247,7 +258,7 @@ describe('planSettingsMigration', () => {
     expect(macPlan.status).toBe('migrate')
     if (macPlan.status === 'migrate') {
       expect(macPlan.changesData).toBe(true)
-      expect(macPlan.applied).toEqual(['drop-meeting-participant'])
+      expect(macPlan.applied).toEqual(['drop-meeting-participant', 'teams-notice-default-on'])
       expect(macPlan.raw.micDeviceId).toBe(macMic)
       expect(macPlan.raw).not.toHaveProperty(participantDelivery)
       expect(macPlan.raw).not.toHaveProperty(participantOptIn)
@@ -259,12 +270,12 @@ describe('planSettingsMigration', () => {
     expect(quietThreePlan.status).toBe('migrate')
     if (quietThreePlan.status === 'migrate') {
       expect(quietThreePlan.changesData).toBe(false)
-      expect(quietThreePlan.applied).toEqual(['drop-meeting-participant'])
+      expect(quietThreePlan.applied).toEqual(['drop-meeting-participant', 'teams-notice-default-on'])
       expect(quietThreePlan.raw.temperature).toBe(0.2)
       expect(quietThreePlan.raw.someFutureOrRetiredKey).toBe(1)
     }
     expect(stampSettingsVersion(quietThree, { ...quietThree, overlayOpacity: 0.4 })).toMatchObject({
-      [SETTINGS_VERSION_KEY]: 4,
+      [SETTINGS_VERSION_KEY]: 5,
       temperature: 0.2,
       overlayOpacity: 0.4
     })
@@ -278,7 +289,7 @@ describe('planSettingsMigration', () => {
     const mixed = planSettingsMigration(alreadyThree)
     expect(mixed.status).toBe('migrate')
     if (mixed.status === 'migrate') {
-      expect(mixed.applied).toEqual(['drop-meeting-participant'])
+      expect(mixed.applied).toEqual(['drop-meeting-participant', 'teams-notice-default-on'])
       expect(mixed.changesData).toBe(true)
       expect(mixed.raw.suggestionsEnabled).toBe(true)
       expect(mixed.raw).not.toHaveProperty(participantOptIn)
@@ -298,7 +309,11 @@ describe('planSettingsMigration', () => {
     const fromTwo = planSettingsMigration(versionTwo)
     expect(fromTwo.status).toBe('migrate')
     if (fromTwo.status === 'migrate') {
-      expect(fromTwo.applied).toEqual(['drop-suggestions-enabled', 'drop-meeting-participant'])
+      expect(fromTwo.applied).toEqual([
+        'drop-suggestions-enabled',
+        'drop-meeting-participant',
+        'teams-notice-default-on'
+      ])
       expect(fromTwo.changesData).toBe(true)
       expect(fromTwo.raw.encryptTranscripts).toBe(false)
       expect(fromTwo.raw.micDeviceId).toBe(macMic)
@@ -317,16 +332,28 @@ describe('planSettingsMigration', () => {
       [participantOptIn]: true,
       [participantDelivery]: 'email'
     }
-    expect(planSettingsMigration(current)).toEqual({ status: 'current' })
+    const currentPlan = planSettingsMigration(current)
+    expect(currentPlan.status).toBe('migrate')
+    if (currentPlan.status === 'migrate') {
+      expect(currentPlan.applied).toEqual(['teams-notice-default-on'])
+      expect(currentPlan.changesData).toBe(false)
+      expect(currentPlan.raw[participantOptIn]).toBe(true)
+      expect(currentPlan.raw[participantDelivery]).toBe('email')
+      expect(currentPlan.raw).not.toHaveProperty('teamsChatNotice')
+      expect(current[participantOptIn]).toBe(true)
+    }
     expect(planSettingsMigration({ [SETTINGS_VERSION_KEY]: 5, [participantOptIn]: true })).toEqual({
+      status: 'current'
+    })
+    expect(planSettingsMigration({ [SETTINGS_VERSION_KEY]: 6, [participantOptIn]: true })).toEqual({
       status: 'future',
-      version: 5
+      version: 6
     })
     const empty = planSettingsMigration({ [SETTINGS_VERSION_KEY]: 3 })
     expect(empty.status).toBe('migrate')
     if (empty.status === 'migrate') {
       expect(empty.changesData).toBe(false)
-      expect(empty.raw).toEqual({ [SETTINGS_VERSION_KEY]: 4 })
+      expect(empty.raw).toEqual({ [SETTINGS_VERSION_KEY]: 5 })
     }
   })
 
@@ -339,6 +366,43 @@ describe('planSettingsMigration', () => {
     const after = SettingsSchema.parse({ ...DEFAULT_SETTINGS, ...plan.raw })
     expect(after).toEqual(before)
     expect(SETTINGS_VERSION_KEY in after).toBe(false)
+  })
+
+  it('drops an unchosen Teams notice false and keeps an explicit off or on', () => {
+    const windowsMic = String.raw`\\.\usb#vid_046d`
+    const dropped = planSettingsMigration({
+      [SETTINGS_VERSION_KEY]: 4,
+      teamsChatNotice: false,
+      temperature: 0.2,
+      micDeviceId: windowsMic
+    })
+    expect(dropped.status).toBe('migrate')
+    if (dropped.status !== 'migrate') return
+    expect(dropped.changesData).toBe(true)
+    expect(dropped.applied).toEqual(['teams-notice-default-on'])
+    expect(dropped.raw).not.toHaveProperty('teamsChatNotice')
+    expect(dropped.raw.temperature).toBe(0.2)
+    expect(dropped.raw.micDeviceId).toBe(windowsMic)
+    expect(SettingsSchema.parse({ ...DEFAULT_SETTINGS, ...dropped.raw }).teamsChatNotice).toBe(true)
+
+    const keptOff = planSettingsMigration({
+      [SETTINGS_VERSION_KEY]: 4,
+      teamsChatNotice: false,
+      teamsChatNoticeSetByUser: true,
+      micDeviceId: '/Users/me/Meetings/mic-id'
+    })
+    expect(keptOff.status).toBe('migrate')
+    if (keptOff.status !== 'migrate') return
+    expect(keptOff.changesData).toBe(false)
+    expect(keptOff.raw.teamsChatNotice).toBe(false)
+    expect(keptOff.raw.teamsChatNoticeSetByUser).toBe(true)
+    expect(keptOff.raw.micDeviceId).toBe('/Users/me/Meetings/mic-id')
+
+    const keptOn = planSettingsMigration({ [SETTINGS_VERSION_KEY]: 4, teamsChatNotice: true })
+    expect(keptOn.status).toBe('migrate')
+    if (keptOn.status !== 'migrate') return
+    expect(keptOn.changesData).toBe(false)
+    expect(keptOn.raw.teamsChatNotice).toBe(true)
   })
 })
 
