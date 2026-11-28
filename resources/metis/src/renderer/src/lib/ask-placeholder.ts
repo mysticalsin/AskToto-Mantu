@@ -28,10 +28,10 @@ export function askReadinessFromSettings(
   return 'connect'
 }
 
-/** Hide-from-capture does not turn the reader on. A missing reader is named instead of promising a screen question. */
+/** Hide-from-capture does not turn the reader on. A missing reader is named on the screen-ask row, not here. */
 export function hideFromCaptureHint(screenReader: ScreenReader = 'unknown'): string {
   const hidden = 'Hides the Métis window from screen capture and sharing so people you share with never see it.'
-  if (screenReader === 'off') return `${hidden} ${SCREEN_READER_ABSENT}`
+  if (screenReader === 'off') return hidden
   return `${hidden} Screen questions still work.`
 }
 

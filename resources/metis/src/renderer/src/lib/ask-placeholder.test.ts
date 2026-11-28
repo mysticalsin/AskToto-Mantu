@@ -59,8 +59,9 @@ describe('ask placeholder', () => {
 
   it('does not promise that screen questions work when this computer has no reader', () => {
     expect(hideFromCaptureHint('off')).toBe(
-      'Hides the Métis window from screen capture and sharing so people you share with never see it. The screen reader is not on this computer.'
+      'Hides the Métis window from screen capture and sharing so people you share with never see it.'
     )
+    expect(hideFromCaptureHint('off')).not.toContain('screen reader')
     expect(hideFromCaptureHint('on')).toContain('Screen questions still work.')
     expect(hideFromCaptureHint('unknown')).toContain('Screen questions still work.')
     expect(screenAskHint('off')).toBe(SCREEN_READER_ABSENT)
