@@ -587,6 +587,24 @@ export function useListen(
     linesRef.current = next
     setLines(next)
   }, [])
+  // A finished on-device window returns text before a cold embedding load. The name, or an echo drop,
+  // follows on the same upgrade Whisper already uses once the helper can answer.
+  const upgradeThemSpeaker = useCallback(
+    (audio: Float32Array, startedAt: number | undefined, epoch: number, committedAt: number): void => {
+      void window.toto
+        .speakerEmbed(audio.slice(), 'them', startedAt)
+        .then((res) => {
+          if (speakerEmbedResultIsStale(epoch, sessionEpochRef.current)) return
+          if (res?.echo) {
+            dropCommittedLine(committedAt)
+            return
+          }
+          if (res?.name) attachSpeakerName(committedAt, res.name)
+        })
+        .catch(() => {})
+    },
+    [attachSpeakerName, dropCommittedLine]
+  )
 
   // Add a transcribed line + fire the auto-answer hook. Shared by the Whisper worker and Parakeet paths.
   // `name` is the optional Speaker Intelligence label (main-side voice embedding on THEM windows) — the
@@ -840,8 +858,11 @@ export function useListen(
           parakeetFailures.current = 0
           setState((s) => withParakeetStallNote(s, 0))
           if (text !== '') {
-            const committed = commitLine(text, job.speaker, speakerName, !!job.partial) !== null
-            retireUncommittedDraft(job.speaker, !!job.partial, committed)
+            const committedAt = commitLine(text, job.speaker, speakerName, !!job.partial)
+            if (committedAt !== null && !job.partial && job.speaker === 'them' && !speakerName) {
+              upgradeThemSpeaker(job.audio, job.startedAt, jobEpoch, committedAt)
+            }
+            retireUncommittedDraft(job.speaker, !!job.partial, committedAt !== null)
           } else {
             retireUncommittedDraft(job.speaker, !!job.partial, false)
           }
@@ -883,8 +904,11 @@ export function useListen(
             retireUncommittedDraft(job.speaker, !!job.partial, false)
           } else {
             parakeetEmptyRunRef.current = 0
-            const committed = commitLine(text, job.speaker, speakerName, !!job.partial) !== null
-            retireUncommittedDraft(job.speaker, !!job.partial, committed)
+            const committedAt = commitLine(text, job.speaker, speakerName, !!job.partial)
+            if (committedAt !== null && !job.partial && job.speaker === 'them' && !speakerName) {
+              upgradeThemSpeaker(job.audio, job.startedAt, jobEpoch, committedAt)
+            }
+            retireUncommittedDraft(job.speaker, !!job.partial, committedAt !== null)
           }
         })
         .catch((err) => {
@@ -948,7 +972,7 @@ export function useListen(
     )
     // fallBackToWhisper (Apple path) and parakeetStalled are forward-declared below and omitted from deps:
     // pump → fallBackToWhisper → ensureWorker → pump is a cycle (TDZ at render). All are stable (created once).
-  }, [commitLine, probeLanguageWindow, beginProvisional, clearProvisional, retireUncommittedDraft])
+  }, [commitLine, probeLanguageWindow, beginProvisional, clearProvisional, retireUncommittedDraft, upgradeThemSpeaker])
 
   const ensureWorker = useCallback((): Worker => {
     if (workerRef.current) return workerRef.current

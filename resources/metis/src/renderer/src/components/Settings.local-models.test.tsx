@@ -96,6 +96,9 @@ describe('Settings > AI has no Local AI', () => {
   it('offers Save voiceprints, off, on a fresh install and says voiceprints from earlier versions are kept', () => {
     const html = render('ai', { speakerId: DEFAULT_SETTINGS.speakerId })
     expect(html).toContain('aria-checked="false" aria-label="Save voiceprints"')
+    expect(html).toContain('Other voices in this meeting are labeled Speaker 1, Speaker 2, and so on.')
+    expect(html).toMatch(/Other people(?:'|&#x27;)s voices are not kept\./)
+    expect(html).not.toContain('name people in later meetings')
     expect(html).toContain('Voiceprints saved by earlier versions are kept and still used.')
   })
 

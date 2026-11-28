@@ -562,7 +562,8 @@ describe('speaker:embed — the Whisper-engine speaker-embedding tap (contract)'
     // Echo must surface as echo:true so the renderer can drop the already-committed Whisper THEM line
     // (silent skip used to leave operator loopback bleed labeled as THEM).
     expect(body).toMatch(/if \(label\?\.echo\) return \{ echo: true/)
-    expect(body).toMatch(/if \(label\) return \{ name: label\.name \}/)
+    expect(body).toMatch(/const spoken = spokenSpeakerName\(label\)/)
+    expect(body).toMatch(/if \(spoken\) return \{ name: spoken \}/)
     expect(body).toMatch(/await observeOperatorAudio\(p\.samples, speakerKey\)/)
     expect(body).toMatch(/return \{\}\s*\n\s*\}\)/)
   })
@@ -575,18 +576,21 @@ describe('speaker:embed — the Whisper-engine speaker-embedding tap (contract)'
       const labelAt = body.indexOf("labelThemAudio(p.samples, speakerKey, 'live')")
       const transcriptAwait = body.indexOf('await transcript')
       expect(body).toMatch(/const speakerKey = captureLiveSpeakerKey\(p\.startedAt\)/)
+      expect(body).toMatch(/speakerEmbeddingIsWarm\(\)/)
+      expect(body).toMatch(/speakerWarm && p\.speaker === 'them' \? labelThemAudio/)
       expect(labelAt).toBeGreaterThan(-1)
       expect(transcriptAwait).toBeGreaterThan(labelAt)
       expect(body).toMatch(/const label = await them/)
       expect(body).toMatch(/if \(operator\) await operator/)
       expect(body).toMatch(/if \(label\?\.echo\) return \{ text: '', echo: true \}/)
+      expect(body).toMatch(/spokenSpeakerName\(label\)/)
     }
     const embedStart = sourceIndexOf(indexSrc, 'ipcMain.handle(IPC.speakerEmbed')
     const embed = indexSrc.slice(embedStart, embedStart + 2500)
     expect(embed).toMatch(/const label = await labelThemAudio\(p\.samples, speakerKey, 'live'\)/)
     expect(embed).toMatch(/await observeOperatorAudio\(p\.samples, speakerKey\)/)
     expect(indexSrc).toMatch(
-      /speakerFor:\s*async\s*\(samples,\s*attempt\)\s*=>\s*\(await labelThemAudio\(samples, captureImportSpeakerKey\(attempt\), 'import'\)\)\?\.name \?\? null/
+      /speakerFor:\s*async\s*\(samples,\s*attempt\)\s*=>\s*\n?\s*spokenSpeakerName\(await labelThemAudio\(samples, captureImportSpeakerKey\(attempt\), 'import'\)\)/
     )
   })
 

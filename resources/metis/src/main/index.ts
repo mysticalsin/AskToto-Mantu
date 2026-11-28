@@ -223,8 +223,17 @@ import { registerHistoryTraceIpc } from './ipc/history-trace-ipc'
 import { configureSidecarRegistry, createSidecarRegistry } from './infra/process/registry'
 import { runBootSidecarReaper } from './infra/process/reaper'
 import { startAvailableMemorySampler } from './infra/scheduler/memory-sampler'
-import { createSpeakerId, type SpeakerEnrollmentSnapshot, type SpeakerId, type SpeakerLabel } from './speaker-id'
-import { releaseSpeakerEmbedding, killSpeakerEmbeddingHostForQuit } from './speaker-embedding-client'
+import { spokenSpeakerName } from '@shared/speaker-names'
+import {
+  createSpeakerId,
+  speakerModelLocations,
+  speakerModelPath,
+  type SpeakerEnrollmentSnapshot,
+  type SpeakerId,
+  type SpeakerLabel
+} from './speaker-id'
+import { releaseSpeakerEmbedding, killSpeakerEmbeddingHostForQuit, speakerEmbeddingIsWarm } from './speaker-embedding-client'
+import { ensurePinnedSpeakerModel, type SpeakerModelFetch } from './speaker-model'
 import {
   clampAxis,
   clampHeight as islandClampHeight,
@@ -522,6 +531,8 @@ function applySpeakerIdPolicy(enabled: boolean): boolean {
     liveSpeakerReceipts.clear()
     importSpeakerOwners.clear()
     speakerIdInstance?.discardSession()
+  } else {
+    prepareSpeakerIdentification()
   }
   return enabled
 }
@@ -543,6 +554,34 @@ function publicSettingsWithSpeakerPolicy(): ReturnType<typeof publicSettings> {
   return settings
 }
 
+let speakerPrepare: Promise<void> | null = null
+let speakerPrepareRetryAt = 0
+
+/** Fetch and warm the pinned speaker model off the caption path. A missing file must not hold a line. */
+function prepareSpeakerIdentification(): Promise<void> {
+  if (!getSettings().speakerId.enabled) return Promise.resolve()
+  if (speakerEmbeddingIsWarm()) return Promise.resolve()
+  if (speakerPrepare) return speakerPrepare
+  if (Date.now() < speakerPrepareRetryAt) return Promise.resolve()
+  const run = (async () => {
+    const path = await ensurePinnedSpeakerModel(speakerModelLocations(), {
+      fetchImpl: net.fetch as unknown as SpeakerModelFetch
+    })
+    if (!path || !getSettings().speakerId.enabled || speakerEmbeddingIsWarm()) return
+    await getSpeakerId().available('live')
+    if (!speakerEmbeddingIsWarm()) speakerPrepareRetryAt = Date.now() + 30_000
+  })()
+    .catch((error) => {
+      speakerPrepareRetryAt = Date.now() + 30_000
+      warnSpeakerFailure('speaker model prepare failed', error)
+    })
+    .finally(() => {
+      speakerPrepare = null
+    })
+  speakerPrepare = run
+  return run
+}
+
 /** Keyed Speaker Intelligence label lookup. A null/unadmitted key returns before settings/profile/native
  *  work, and every failure degrades to no name so transcription remains authoritative. */
 async function labelThemAudio(
@@ -552,6 +591,12 @@ async function labelThemAudio(
 ): Promise<SpeakerLabel | null> {
   if (!key || !speakerIdProcessingEnabled()) return null
   try {
+    // The live feed calls this only once the helper is warm. A later upgrade may be the first caller,
+    // and that one can wait for the download because the caption is already on screen.
+    if (!speakerModelPath()) {
+      await prepareSpeakerIdentification()
+      if (!speakerModelPath() || !speakerIdProcessingEnabled()) return null
+    }
     const label = await getSpeakerId().labelSessionWindow(key, samples, owner)
     return speakerIdProcessingEnabled() ? label : null
   } catch (error) {
@@ -2260,7 +2305,7 @@ function initializeImportJobs(): void {
     // finalize, or dispose a replacement attempt that happens to reuse the same durable job ID.
     beginSpeakers: beginImportSpeakers,
     speakerFor: async (samples, attempt) =>
-      (await labelThemAudio(samples, captureImportSpeakerKey(attempt), 'import'))?.name ?? null,
+      spokenSpeakerName(await labelThemAudio(samples, captureImportSpeakerKey(attempt), 'import')),
     finalizeSpeakers: finalizeImportSpeakers,
     disposeSpeakers: disposeImportSpeakers,
     // Polish is skipped on import: sequential batches of 8 with a 120s idle made one meeting take
@@ -7170,21 +7215,24 @@ function registerIpc(): void {
     if (p.samples.length > 16_000 * 30) return ''
     const speakerKey = captureLiveSpeakerKey(p.startedAt)
     const preview = p.preview === true
-    // Speaker labeling starts beside a finished window. A preview skips it so the first caption is not
-    // held for a name. The finished window still waits for the label so echo bleed can drop the line.
+    // A preview skips labeling. A cold helper or a model download must not hold a finished window.
+    // Once the helper is warm, labeling still starts beside the decode and is awaited so echo can drop the line.
     const transcript = parakeetTranscribe(p.samples, {
       waitForVocabulary: false,
       ...(preview ? { preview: true } : {})
     })
-    const them = !preview && p.speaker === 'them' ? labelThemAudio(p.samples, speakerKey, 'live') : null
-    const operator = !preview && p.speaker === 'you' ? observeOperatorAudio(p.samples, speakerKey) : null
+    if (!speakerEmbeddingIsWarm()) prepareSpeakerIdentification()
+    const speakerWarm = !preview && speakerEmbeddingIsWarm()
+    const them = speakerWarm && p.speaker === 'them' ? labelThemAudio(p.samples, speakerKey, 'live') : null
+    const operator = speakerWarm && p.speaker === 'you' ? observeOperatorAudio(p.samples, speakerKey) : null
     const text = await transcript
     if (them) {
       const label = await them
       // P2 echo defense: this window is the operator's OWN voice bleeding through the loopback —
       // drop the transcribed text rather than mislabel the operator's words as THEM.
       if (label?.echo) return { text: '', echo: true }
-      if (text && label) return { text, name: label.name }
+      const spoken = spokenSpeakerName(label)
+      if (text && spoken) return { text, name: spoken }
     }
     if (operator) await operator
     return { text }
@@ -7204,15 +7252,18 @@ function registerIpc(): void {
     if (p.samples.length > 16_000 * 30) return ''
     const speakerKey = captureLiveSpeakerKey(p.startedAt)
     // Spoken-language hint (Settings → Audio) pins the recognizer locale; 'auto' keeps system locale.
-    // Labeling runs beside the decode, same as Parakeet, and is still awaited so echo bleed can drop the line.
+    // A warm label still starts beside the decode and is awaited so echo can drop the line. A cold helper does not.
     const transcript = appleSpeechTranscribe(p.samples, appleSpeechLocale(getSettings().asrLanguage))
-    const them = p.speaker === 'them' ? labelThemAudio(p.samples, speakerKey, 'live') : null
-    const operator = p.speaker === 'you' ? observeOperatorAudio(p.samples, speakerKey) : null
+    if (!speakerEmbeddingIsWarm()) prepareSpeakerIdentification()
+    const speakerWarm = speakerEmbeddingIsWarm()
+    const them = speakerWarm && p.speaker === 'them' ? labelThemAudio(p.samples, speakerKey, 'live') : null
+    const operator = speakerWarm && p.speaker === 'you' ? observeOperatorAudio(p.samples, speakerKey) : null
     const text = await transcript
     if (them) {
       const label = await them
       if (label?.echo) return { text: '', echo: true } // see parakeetFeed's identical echo-defense comment above
-      if (text && label) return { text, name: label.name }
+      const spoken = spokenSpeakerName(label)
+      if (text && spoken) return { text, name: spoken }
     }
     if (operator) await operator
     return { text }
@@ -7362,7 +7413,8 @@ function registerIpc(): void {
       const label = await labelThemAudio(p.samples, speakerKey, 'live')
       // Echo bleed: Whisper already committed the line — return echo:true so the renderer can drop it.
       if (label?.echo) return { echo: true as const }
-      if (label) return { name: label.name }
+      const spoken = spokenSpeakerName(label)
+      if (spoken) return { name: spoken }
     } else if (p.speaker === 'you') {
       await observeOperatorAudio(p.samples, speakerKey)
     }

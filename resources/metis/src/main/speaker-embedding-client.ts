@@ -336,6 +336,11 @@ export async function releaseSpeakerEmbedding(
   return hasNewOwner() ? 'superseded' : 'released'
 }
 
+/** True once the live helper has answered, which means its model is loaded. Captions must not wait on a cold start. */
+export function speakerEmbeddingIsWarm(): boolean {
+  return current?.state === 'active' && current.warm === true
+}
+
 /** Quit-time teardown only: invalidate both owners and kill the live helper outright without waiting
  *  for releaseSpeakerEmbedding's owner coordination. Signal-only, never waits; safe when idle. */
 export function killSpeakerEmbeddingHostForQuit(): void {

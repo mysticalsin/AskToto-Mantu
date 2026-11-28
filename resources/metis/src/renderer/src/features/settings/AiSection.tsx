@@ -1219,7 +1219,7 @@ function SpeakerIdSection({
             <ToggleRow
               disabled={settings.managedKeys.includes('speakerId')}
               label="Save voiceprints"
-              desc="Keep voiceprints on this device so Métis can name people in later meetings. Voiceprints saved by earlier versions are kept and still used."
+              desc="Other voices in this meeting are labeled Speaker 1, Speaker 2, and so on. Other people's voices are not kept. This keeps your own voice on this device to ignore echo. Voiceprints saved by earlier versions are kept and still used."
               on={settings.speakerId.saveVoiceprints}
               onChange={(v) => patch({ speakerId: { ...settings.speakerId, saveVoiceprints: v } })}
             />

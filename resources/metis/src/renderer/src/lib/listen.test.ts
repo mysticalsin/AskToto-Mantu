@@ -681,6 +681,13 @@ describe('speakerEmbedResultIsStale — late Whisper labels stay in their meetin
 })
 
 describe('cloud them named WHO — attach upgrades + embed after final', () => {
+  it('upgrades a nameless on-device them line after the caption is already shown', () => {
+    expect(listenSrc.match(/upgradeThemSpeaker\(job\.audio, job\.startedAt, jobEpoch, committedAt\)/g)?.length).toBe(2)
+    expect(listenSrc).toMatch(
+      /speakerEmbed\(audio\.slice\(\), 'them', startedAt\)[\s\S]{0,240}?if \(speakerEmbedResultIsStale\(epoch, sessionEpochRef\.current\)\) return/
+    )
+  })
+
   it('attachSpeakerName upgrades session/unknown placeholders via canUpgradeSpeakerLabel', () => {
     expect(listenSrc).toMatch(/l\.t === t && l\.speaker === 'them' && canUpgradeSpeakerLabel\(l\.name\)/)
     expect(listenSrc).toMatch(/import \{ canUpgradeSpeakerLabel \} from '@shared\/speaker-names'/)

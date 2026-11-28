@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import {
   applyConfirmedSpeakerNames,
   canUpgradeSpeakerLabel,
+  spokenSpeakerName,
   isOverlapSpeakerLabel,
   isReservedSpeakerName,
   isSessionSpeakerLabel,
@@ -170,6 +171,16 @@ describe('micSpeakerLabel / profile you label', () => {
     expect(transcriptDisplayName({ speaker: 'you' }, { youLabel: 'Metis Maintainers' })).toBe('Metis Maintainers')
     expect(transcriptDisplayName({ speaker: 'you' }, { youLabel: '' })).toBe('You')
     expect(transcriptDisplayName({ speaker: 'you', name: 'Override' }, { youLabel: 'Example' })).toBe('Override')
+  })
+})
+
+describe('spokenSpeakerName', () => {
+  it('prefers a roster display name and otherwise keeps the cluster name', () => {
+    expect(spokenSpeakerName({ name: 'Speaker 1', displayName: 'Ada Lovelace' })).toBe('Ada Lovelace')
+    expect(spokenSpeakerName({ name: 'Speaker 2' })).toBe('Speaker 2')
+    expect(spokenSpeakerName({ name: 'Speaker 3', displayName: '   ' })).toBe('Speaker 3')
+    expect(spokenSpeakerName({ name: 'Speaker 1', displayName: 'Ada', echo: true })).toBeNull()
+    expect(spokenSpeakerName(null)).toBeNull()
   })
 })
 

@@ -184,6 +184,20 @@ export function canUpgradeSpeakerLabel(name: string | undefined | null): boolean
 }
 
 /**
+ * The name a live or imported line should show. A roster display name wins when one is bound.
+ * Otherwise the cluster name (Speaker N) is the name. Echo has nothing to show.
+ */
+export function spokenSpeakerName(
+  label: { name?: string | null; displayName?: string | null; echo?: boolean } | null | undefined
+): string | null {
+  if (!label || label.echo) return null
+  const display = label.displayName?.trim()
+  if (display) return display
+  const name = label.name?.trim()
+  return name || null
+}
+
+/**
  * Mic-side ("you") label from the Métis user profile (name filled in onboarding/settings).
  * Name stays primary; when role (or title) is set, append as `Name · role`. Honest fallback
  * when empty — never invent a person name.

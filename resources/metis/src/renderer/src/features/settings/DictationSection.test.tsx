@@ -59,6 +59,9 @@ describe('Dictation hears only through a real microphone and the broker', () => 
     expect(html).not.toContain('cannot keep one ready')
     expect(html).not.toContain('>No microphone was found.<')
     expect(html).not.toContain('from what you say')
+    expect(html).not.toContain('press it once to start')
+    expect(html).not.toContain('gets your words right')
+    expect(html).not.toContain('Off until you turn it on.')
     expect(html).not.toContain('Your words appear')
   })
 

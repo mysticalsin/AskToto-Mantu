@@ -137,7 +137,7 @@ export function DictationSection({
         disabled={settings.managedKeys.includes('voiceActions') || cloudOnly || noMic}
         managedChip={managed}
       >
-        {preview && (
+        {preview && !noMic && (
           <div className={`mt-1 flex flex-wrap items-center gap-2 ${HINT}`}>
             <span className={managedChipCls}>Preview</span>
             <span>{DICTATION_COPY.preview}</span>
@@ -215,7 +215,7 @@ export function DictationSection({
 
         <ToggleRow
           label={DICTATION_COPY.toggleModeLabel}
-          desc={DICTATION_COPY.toggleModeDesc}
+          desc={noMic ? undefined : DICTATION_COPY.toggleModeDesc}
           on={dictation.toggleMode === true}
           onChange={(v) => void patch({ voiceActions: { ...voice, dictation: { ...dictation, toggleMode: v } } })}
           disabled={settings.managedKeys.includes('voiceActions') || !on}
@@ -246,7 +246,7 @@ export function DictationSection({
         />
         <ToggleRow
           label={DICTATION_COPY.rememberLabel}
-          desc={DICTATION_COPY.rememberDesc}
+          desc={noMic ? undefined : DICTATION_COPY.rememberDesc}
           on={dictation.rememberText === true}
           onChange={(v) => void patch({ voiceActions: { ...voice, dictation: { ...dictation, rememberText: v } } })}
           disabled={settings.managedKeys.includes('voiceActions') || !on}

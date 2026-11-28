@@ -46,6 +46,7 @@ import { app } from 'electron'
 import { mainLog } from './logger'
 import { decryptSecret, encryptSecret } from './secrets'
 import { computeSpeakerEmbedding, speakerEmbeddingAvailable } from './speaker-embedding-client'
+import { resolveVerifiedSpeakerModel, type SpeakerModelLocations } from './speaker-model'
 import { registerVoiceprintCache } from './speaker-id-cache'
 import type { SpeakerEmbeddingOwner } from './speaker-embedding-protocol'
 import { isReservedSpeakerName } from '@shared/speaker-names'
@@ -167,11 +168,20 @@ interface EnrollmentSnapshotState {
   clusterEmbeddings: Map<string, Float32Array[]>
 }
 
-export function speakerModelPath(): string {
-  const base = app.isPackaged
+/** Packaged/repo model first, then userData/models/speaker/embedding.onnx. One file on Mac and Windows. */
+export function speakerModelLocations(): SpeakerModelLocations {
+  const bundledBase = app.isPackaged
     ? join(process.resourcesPath, 'models')
     : join(findRepoRoot(__dirname), 'resources', 'models')
-  return join(base, 'speaker', 'embedding.onnx')
+  return {
+    bundled: join(bundledBase, 'speaker', 'embedding.onnx'),
+    userData: join(app.getPath('userData'), 'models', 'speaker', 'embedding.onnx')
+  }
+}
+
+/** A checksum-verified model path, or null when neither location has the pinned file. */
+export function speakerModelPath(): string | null {
+  return resolveVerifiedSpeakerModel(speakerModelLocations())
 }
 
 function findRepoRoot(startDir: string): string {
@@ -185,11 +195,12 @@ function findRepoRoot(startDir: string): string {
   return startDir
 }
 
-/** Build a lightweight facade over the child-owned native extractor. The parent checks only whether the
- *  model file exists; addon load, constructor, warmup and compute happen exclusively in the utility process. */
+/** Build a lightweight facade over the child-owned native extractor. The parent checks only whether a
+ *  checksum-pinned model file is already on disk (bundle or userData). A later appearance is retried.
+ *  Addon load, constructor, warmup and compute happen exclusively in the utility process. */
 function buildSherpaExtractor(): EmbeddingExtractor | null {
   const modelPath = speakerModelPath()
-  if (!existsSync(modelPath)) return null
+  if (!modelPath) return null
   return {
     compute: (samples, owner = 'live') => computeSpeakerEmbedding(modelPath, samples, owner),
     available: (owner = 'live') => speakerEmbeddingAvailable(modelPath, owner)
