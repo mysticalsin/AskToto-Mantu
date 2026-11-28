@@ -194,6 +194,7 @@ export function IntelligenceTab({
   onOpenMeeting?: (file: string) => void
 }): JSX.Element {
   const audioDevices = useAudioDeviceCounts()
+  const canExtract = !!(settings.providerReady || settings.localSuggestReady || settings.localFallbackReady)
   const emptyMeetings = emptyHistoryCopy(
     '',
     audioDevices == null ? null : audioDevices.input > 0,
@@ -408,17 +409,21 @@ export function IntelligenceTab({
           <span className="text-[color:var(--cl-foreground)]">06:00 · 12:00 · 18:00 local time</span>
         </div>
         <ToggleRow
-          disabled={settings.managedKeys.includes('brainConsolidation')}
+          disabled={settings.managedKeys.includes('brainConsolidation') || !canExtract}
+          managedChip={settings.managedKeys.includes('brainConsolidation')}
           label="Extra batch extracts between slots"
           desc={consolidationExtractDesc({
-            enabled: settings.brainConsolidation.enabled,
+            enabled: canExtract && settings.brainConsolidation.enabled,
             maxPasses: settings.brainConsolidation.maxPassesPerDay,
-            canExtract: !!(settings.providerReady || settings.localSuggestReady || settings.localFallbackReady)
+            canExtract
           })}
-          on={settings.brainConsolidation.enabled}
-          onChange={(v) => patch({ brainConsolidation: { ...settings.brainConsolidation, enabled: v } })}
+          on={canExtract ? settings.brainConsolidation.enabled : false}
+          onChange={(v) => {
+            if (!canExtract) return
+            patch({ brainConsolidation: { ...settings.brainConsolidation, enabled: v } })
+          }}
         />
-        {settings.brainConsolidation.enabled && (
+        {canExtract && settings.brainConsolidation.enabled && (
           <>
             <div className="mt-2 flex items-center justify-between gap-3">
               <span className="text-[12px] text-[color:var(--cl-foreground)]">Max passes per day</span>
