@@ -182,6 +182,7 @@ export function DictationSection({
         />
         {clash && on && <Notice icon={<AlertCircle size={12} aria-hidden />}>{DICTATION_COPY.clash}</Notice>}
 
+        {noMic ? null : (
         <div className="flex flex-col gap-1.5 px-1 py-1">
           <label htmlFor="dictation-language" className="text-[13px] text-[color:var(--cl-foreground)]">
             {DICTATION_COPY.languageLabel}
@@ -192,11 +193,7 @@ export function DictationSection({
             disabled={subDisabled}
             onChange={(e) => change({ language: e.target.value || DICTATION_LANGUAGE_AUTO })}
             aria-describedby={
-              noMic
-                ? undefined
-                : dictationOffReasonId
-                  ? `${dictationOffReasonId} dictation-language-desc`
-                  : 'dictation-language-desc'
+              dictationOffReasonId ? `${dictationOffReasonId} dictation-language-desc` : 'dictation-language-desc'
             }
             className={'w-full ' + ctl}
           >
@@ -206,12 +203,11 @@ export function DictationSection({
               </option>
             ))}
           </select>
-          {noMic ? null : (
-            <span id="dictation-language-desc" className={HINT}>
-              {DICTATION_COPY.languageDesc}
-            </span>
-          )}
+          <span id="dictation-language-desc" className={HINT}>
+            {DICTATION_COPY.languageDesc}
+          </span>
         </div>
+        )}
 
         {noMic ? null : (
           <ToggleRow

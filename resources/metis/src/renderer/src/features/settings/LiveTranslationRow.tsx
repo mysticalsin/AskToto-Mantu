@@ -30,12 +30,13 @@ export function LiveTranslationRow({
         <span id={titleId}>Live translation</span> <ManagedChip keys={settings.managedKeys} k="liveTranslationTarget" />
       </span>
       <span id={helpId}>{liveTranslationHelp(noMic)}</span>
+      {noMic ? null : (
       <select
         aria-labelledby={titleId}
         aria-describedby={helpId}
         value={settings.liveTranslationTarget}
         onChange={(e) => patch({ liveTranslationTarget: e.target.value as PublicSettings['liveTranslationTarget'] })}
-        disabled={managed || noMic}
+        disabled={managed}
         className={'w-full ' + ctl}
       >
         <option value="off">Off</option>
@@ -44,6 +45,7 @@ export function LiveTranslationRow({
         <option value="pt-BR">Portuguese (Brazil)</option>
         <option value="es">Spanish</option>
       </select>
+      )}
     </label>
   )
 }
