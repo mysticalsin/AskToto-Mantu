@@ -7,6 +7,7 @@ import { hideFromCaptureHint, screenAskHint, screenReaderFromAvailability } from
 import { SCREEN_SHARE_HIDE_UNAVAILABLE, screenShareHideSupported } from '@shared/screen-share-visibility'
 import { useAudioDeviceCounts } from '../../components/CaptureRightRow'
 import { consentReminderDesc } from './consent-reminder-copy'
+import { settingsTabAfterRequest } from './settings-tab-request'
 import { followUpMemoryDesc } from './follow-up-memory-copy'
 import { PersonalizeModes } from './PersonalizeModes'
 import { ShowOnDisplay } from './ShowOnDisplay'
@@ -133,6 +134,7 @@ export function Settings({
   testKey,
   onClose,
   initialTab,
+  tabRequest = 0,
   notice,
   onQuit,
   onLogout,
@@ -151,6 +153,8 @@ export function Settings({
   testKey: (provider: ProviderId, k: string) => Promise<TestKeyResponse>
   onClose?: () => void
   initialTab?: TabId
+  /** Bumps on every open, including a repeat of the same tab. Settings stays mounted. */
+  tabRequest?: number
   // Mantu Intelligence tab navigation — routed through the parent because the dashboard (BrainView),
   // meeting History, and a past meeting's Review are top-level views, not children of Settings.
   onOpenIntelligence?: () => void
@@ -174,6 +178,7 @@ export function Settings({
   const [tab, setTab] = useState<TabId>(
     () => initialTarget ?? resolveSettingsTab(readLastSettingsPane(SAVED_PANE_IDS)) ?? 'personalize'
   )
+  const seenTabRequest = useRef(tabRequest)
   // Guided search: matches the tab label plus its real card keywords (see TABS above) and opens the tab
   // as soon as exactly one matches.
   const [query, setQuery] = useState('')
@@ -230,12 +235,21 @@ export function Settings({
     }
     setReplayState({ busy: false, error: null })
   }
-  // App reuses the same Settings instance across opens (no remount), so a later requireProvider redirect
-  // that passes a new initialTab (e.g. 'ai') would otherwise leave `tab` stuck on whatever tab was open
-  // before — re-sync whenever the caller hands us a fresh target tab.
+  // Settings stays mounted, so a second open of the same tab must still win after the person
+  // has moved to another tab. The request number is that second open. A local tab click does not
+  // change the number, so it does not run this effect.
   useEffect(() => {
-    if (initialTarget) setTab(initialTarget)
-  }, [initialTarget])
+    const next = settingsTabAfterRequest({
+      current: tab,
+      requested: initialTarget,
+      request: tabRequest,
+      seen: seenTabRequest.current
+    })
+    seenTabRequest.current = next.seen
+    if (next.tab !== tab) setTab(next.tab)
+    // `tab` is the pane at the moment of the request. Listing it would jump back on every local click.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialTarget, tabRequest])
   const managed = settings.managedKeys.length > 0
   // Switching tabs must land at the top of the new tab's content — the scroll container otherwise
   // keeps whatever scroll position the previous tab was left at. useLayoutEffect (not useEffect) so this

@@ -509,6 +509,8 @@ export function App(): JSX.Element {
   const [recapSaveError, setRecapSaveError] = useState<string | null>(null)
   // Which Settings tab to open on (e.g. the bar's mode icon → 'personalize', calendar CTA → 'meetings').
   const [settingsInitialTab, setSettingsInitialTab] = useState<OpenTab | undefined>(initialSettingsTabFromLaunch)
+  // Settings stays mounted. Repeating the same tab still has to move the person there.
+  const [settingsTabRequest, setSettingsTabRequest] = useState(0)
   // Shown as a banner inside Settings — set when we redirect the user there for a specific reason (e.g. no provider configured).
   const [settingsNotice, setSettingsNotice] = useState<string | undefined>(undefined)
   // Wave 2 failover chip: hide locally the instant the user dismisses, keyed by the event's `at` (a stale poll cannot re-show the same hop).
@@ -1259,6 +1261,7 @@ export function App(): JSX.Element {
 
   const openSettings = useCallback((tab?: OpenTab, notice?: string): void => {
     setSettingsInitialTab(tab) // generic open (no tab) → default tab; callers can target a specific one
+    setSettingsTabRequest((n) => n + 1)
     setSettingsNotice(notice)
     setMinimized(false)
     void window.toto.minimize(false)
@@ -2582,6 +2585,7 @@ export function App(): JSX.Element {
         clearKey={clearKey}
         testKey={testKey}
         initialTab={settingsInitialTab}
+        tabRequest={settingsTabRequest}
         notice={settingsNotice}
         onClose={() => setView('answer')}
         onQuit={quitApp}
@@ -2605,6 +2609,7 @@ export function App(): JSX.Element {
     clearKey,
     testKey,
     settingsInitialTab,
+    settingsTabRequest,
     settingsNotice,
     quitApp,
     logOut,
@@ -2625,12 +2630,7 @@ export function App(): JSX.Element {
           return err ?? ''
         }}
         onBack={() => setView('answer')}
-        onConnectCalendar={() => {
-          setSettingsInitialTab('meetings')
-          setSettingsNotice(undefined)
-          setView('settings')
-          setCollapsed(false)
-        }}
+        onConnectCalendar={() => openSettings('meetings')}
         onNewChat={reset}
         newChatAccel={settings?.shortcuts.reset}
         // savedPath is the FULL path returned by the save IPC; RecallView's rows compare against the bare
