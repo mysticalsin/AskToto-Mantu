@@ -236,7 +236,7 @@ function AudioChoices({
 }): JSX.Element {
   const locked = settings.managedKeys.includes('audioSource')
   const devices = useAudioDeviceCounts()
-  if (listenToChoicesAbsent(devices)) return <></>
+  if (!devices || listenToChoicesAbsent(devices)) return <></>
   const missing = (id: PublicSettings['audioSource']): boolean => {
     if (!devices) return false
     if (id === 'mic') return devices.input === 0

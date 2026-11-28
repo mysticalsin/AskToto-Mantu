@@ -13,6 +13,10 @@ const hooks = vi.hoisted(() => ({
 
 vi.mock('thinking-orbs', () => ({ ThinkingOrb: () => null }))
 
+vi.mock('../../components/CaptureRightRow', () => ({
+  useAudioDeviceCounts: () => ({ input: 1, output: 1 })
+}))
+
 vi.mock('react', async (importOriginal) => {
   const actual = await importOriginal<typeof import('react')>()
   const take = (): number => hooks.next++
