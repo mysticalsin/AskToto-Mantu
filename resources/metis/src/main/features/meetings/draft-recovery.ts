@@ -21,6 +21,7 @@ import {
   recoveredDraftIndexFields
 } from './draft-transcript-document'
 import { currentLiveJournalLifecycle, endLiveMeetingJournal, purgeLiveMeetingJournal } from './live-journal-lifecycle'
+import { crashedMeetingAudioRecovery } from './meeting-audio-launch'
 import { readMeetingFields } from './meeting-document'
 import { getMeetingSpeechReadLimitBytes, renderMeetingTranscriptAsync } from './meeting-speech'
 import { stamp } from './transcript-document-format'
@@ -198,6 +199,8 @@ async function promoteJournalOnlyMeeting(
 
 /** Launch recovery: finish journaled saves, drop drafts whose meeting was already saved, then promote true orphans. */
 export async function recoverOrphanDrafts(settings: Settings): Promise<{ recovered: number }> {
+  // The careful pass may still be writing this draft. Promotion waits so it cannot publish the pre-pass copy.
+  await crashedMeetingAudioRecovery()
   await erasureFenceReady() // G82: the fence file is read before any recovery asks it a question
   // A save killed between its temp write and its rename leaves `<meeting>.md.<hex>.tmp`; recovery rebuilds the
   // meeting from the draft or journal, so the stale temp is dead weight (and a stray copy of the transcript).
