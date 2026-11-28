@@ -24,6 +24,8 @@ describe('AiConnectCard', () => {
       )
       expect([...html.matchAll(/<button/g)]).toHaveLength(1)
       expect(html).toContain('Connect your AI')
+      expect(html).toContain('Checking whether an AI tool is installed on this computer.')
+      expect(html).not.toContain('No AI tool is installed')
       expect(html).not.toMatch(/Connect (Claude Code|Codex)/)
     }
   })

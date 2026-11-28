@@ -174,9 +174,11 @@ export function AiConnectCard({
             ? 'Managed by your organization.'
             : notice
               ? notice
-              : found && !anyUsable
-                ? aiConnectEmptyNote(found, geminiHeld)
-                : null}
+              : found == null
+                ? 'Checking whether an AI tool is installed on this computer.'
+                : !anyUsable
+                  ? aiConnectEmptyNote(found, geminiHeld)
+                  : null}
         </span>
       </div>
       {found && (
