@@ -552,6 +552,12 @@ export function useListen(
     linesRef.current = next
     setLines(next)
   }, [])
+  const dropProvisionalSpeaker = useCallback((speaker: Speaker): void => {
+    const next = linesRef.current.filter((line) => !(line.provisional && line.speaker === speaker))
+    if (next.length === linesRef.current.length) return
+    linesRef.current = next
+    setLines(next)
+  }, [])
   // Speaker Intelligence (1C.2) — attaches a name resolved AFTER the line committed to its line (by the `t`
   // commitLine returned), here and in main's ledger. Upgrades placeholders; never overwrites a confirmed name.
   const attachSpeakerName = useCallback((t: number, name: string): void => {
@@ -788,12 +794,9 @@ export function useListen(
     // it sat behind a backlog.
     beginProvisional(job.speaker)
     if (engineRef.current === 'parakeet') {
-      // Parakeet runs in the MAIN process (native addon): hand the window over IPC, get text back. Each window
-      // is retried once; if it still fails only that window is lost and the session stays on Parakeet (the
-      // weaker Whisper path is never entered mid-session). An empty string is genuine silence (phantom-filtered
-      // in commitLine), never a failure.
+      // Parakeet stays on this engine when one window is lost. Empty text is silence, not a failure.
       void feedParakeetWindow(
-        () => window.toto.parakeetFeed(job.audio, job.speaker, job.startedAt),
+        () => window.toto.parakeetFeed(job.audio, job.speaker, job.startedAt, job.partial),
         PARAKEET_FEED_TIMEOUT_MS
       )
         .then((out) => {
@@ -805,13 +808,12 @@ export function useListen(
             if (parakeetFailures.current >= PARAKEET_MAX_FAILURES) parakeetStalled()
             return
           }
-          // Normalize both feed shapes: bare string (legacy/error paths) and {text, name?} (Speaker
-          // Intelligence labels THEM windows main-side — see SPEAKER-INTELLIGENCE-PLAN §3).
           const res = out.value
           const text = typeof res === 'string' ? res : res.text
           const speakerName = typeof res === 'string' ? undefined : res.name
           parakeetFailures.current = 0
           setState((s) => withParakeetStallNote(s, 0))
+          if (typeof res !== 'string' && res.echo === true) dropProvisionalSpeaker(job.speaker)
           if (text !== '') commitLine(text, job.speaker, speakerName, !!job.partial)
         })
         .finally(() => {
@@ -823,11 +825,8 @@ export function useListen(
       return
     }
     if (engineRef.current === 'apple') {
-      // Apple Speech (SFSpeechRecognizer, on-device) also runs in the MAIN process via the mac-helper
-      // sidecar — same batch-per-window IPC contract as Parakeet above, just a different engine and IPC
-      // channel. Reuses the exact same race-against-timeout / failure-count / empty-run / fallback-to-
-      // Whisper logic (the two engines are mutually exclusive per session, so sharing the counters is safe).
-      const feed = window.toto.appleSpeechFeed(job.audio, job.speaker, job.startedAt)
+      // Apple Speech uses the same per-window contract, failure streak, and Whisper fallback as Parakeet.
+      const feed = window.toto.appleSpeechFeed(job.audio, job.speaker, job.startedAt, job.partial)
       const timeout = new Promise<string>((_, reject) =>
         setTimeout(() => reject(new Error('apple speech feed timed out')), PARAKEET_FEED_TIMEOUT_MS)
       )
@@ -841,6 +840,7 @@ export function useListen(
           if (text === '') {
             if (feedEmptyIsEcho(res)) {
               parakeetEmptyRunRef.current = 0
+              dropProvisionalSpeaker(job.speaker)
             } else {
               parakeetEmptyRunRef.current += 1
               if (parakeetEmptyRunRef.current >= PARAKEET_EMPTY_RUN_MAX) {
@@ -914,7 +914,7 @@ export function useListen(
     )
     // fallBackToWhisper (Apple path) and parakeetStalled are forward-declared below and omitted from deps:
     // pump → fallBackToWhisper → ensureWorker → pump is a cycle (TDZ at render). All are stable (created once).
-  }, [commitLine, probeLanguageWindow, beginProvisional, clearProvisional])
+  }, [commitLine, probeLanguageWindow, beginProvisional, clearProvisional, dropProvisionalSpeaker])
 
   const ensureWorker = useCallback((): Worker => {
     if (workerRef.current) return workerRef.current

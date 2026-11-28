@@ -27,6 +27,10 @@ export interface MeetingPhaseIpcDependencies {
   onMeetingStart(): void
   releaseParakeet(): Promise<void>
   releaseSpeakerEmbedding(): Promise<unknown>
+  /** Vocabulary rebuild and speaker-host warmup after an accepted Listen start. */
+  warmListenPath?: () => void
+  /** Stops the background vocabulary refresh when Listen stops. */
+  noteListeningStopped?: () => void
 }
 
 /** Listening state moves here so main/index.ts no longer registers it (FF-09). */
@@ -43,11 +47,12 @@ export function registerMeetingPhaseIpc(deps: MeetingPhaseIpcDependencies): void
     setRecordingPowerSaveBlock,
     onMeetingStart,
     releaseParakeet,
-    releaseSpeakerEmbedding
+    releaseSpeakerEmbedding,
+    warmListenPath,
+    noteListeningStopped
   } = deps
-  ipcMain.handle(
-    IPC.listeningState,
-    createListeningStateHandler({
+  ipcMain.handle(IPC.listeningState, async (event, raw: unknown) => {
+    const accepted = await createListeningStateHandler({
       assertMainWindow,
       requireAuth,
       acceptTransition: acceptLiveSpeakerTransition,
@@ -57,9 +62,19 @@ export function registerMeetingPhaseIpc(deps: MeetingPhaseIpcDependencies): void
       setRecordingPowerSaveBlock,
       onMeetingStart,
       releaseParakeet,
-      releaseSpeakerEmbedding
-    })
-  )
+      releaseSpeakerEmbedding,
+      ...(typeof noteListeningStopped === 'function' ? { noteListeningStopped } : {})
+    })(event, raw)
+    const started = raw === true || (typeof raw === 'object' && raw !== null && (raw as { on?: unknown }).on === true)
+    if (accepted && started && typeof warmListenPath === 'function') {
+      try {
+        warmListenPath()
+      } catch {
+        /* vocabulary and speaker warmup must not refuse Listen */
+      }
+    }
+    return accepted
+  })
   ipcMain.handle(IPC.meetingPhaseGet, (event): MeetingPhaseSnapshot | null => {
     assertMainWindow(event)
     if (!requireAuth()) return null

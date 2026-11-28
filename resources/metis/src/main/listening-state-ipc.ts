@@ -17,6 +17,8 @@ interface ListeningStateDependencies<Event> {
   startAudit?: MeetingStartAudit
   releaseParakeet(): Promise<void>
   releaseSpeakerEmbedding(): Promise<unknown>
+  /** Runs after an accepted stop is applied and before helper release, even if release rejects. */
+  noteListeningStopped?: () => void
 }
 
 /**
@@ -79,6 +81,13 @@ export function createListeningStateHandler<Event>(
       startAudit('transition', 'accepted')
       dependencies.onMeetingStart()
       return true
+    }
+    if (typeof dependencies.noteListeningStopped === 'function') {
+      try {
+        dependencies.noteListeningStopped()
+      } catch {
+        /* stopping the refresh must not fail Listen stop or skip helper release */
+      }
     }
     // Both native helpers must get their teardown attempt even if one rejects. The handler stays pending
     // until both settle, then propagates the first failure so an unconfirmed exit is never reported clean.
