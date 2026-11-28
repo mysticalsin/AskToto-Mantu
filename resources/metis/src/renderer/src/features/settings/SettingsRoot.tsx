@@ -4,6 +4,7 @@ import { confirmAction, type NavigationGuardService } from '../../lib/navigation
 import { isWindows } from '../../lib/keys'
 import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
 import { hideFromCaptureHint, screenAskHint, screenReaderFromAvailability } from '../../lib/ask-placeholder'
+import { SCREEN_SHARE_HIDE_UNAVAILABLE, screenShareHideSupported } from '@shared/screen-share-visibility'
 import { useAudioDeviceCounts } from '../../components/CaptureRightRow'
 import { consentReminderDesc } from './consent-reminder-copy'
 import { followUpMemoryDesc } from './follow-up-memory-copy'
@@ -553,14 +554,20 @@ export function Settings({
             {tab === 'privacy' && (
               <div className="flex flex-col gap-6">
                 <Section title="Screen capture" icon={Camera}>
-                  <ToggleRow
-                    label="Hide from screen capture"
-                    desc={hideFromCaptureHint(screenReader)}
-                    on={settings.contentProtection}
-                    onChange={(v) => reportedPatch({ contentProtection: v })}
-                    disabled={settings.managedKeys.includes('contentProtection')}
-                    icon={Camera}
-                  />
+                  {screenShareHideSupported(settingsCopyPlatform()) ? (
+                    <ToggleRow
+                      label="Hide from screen capture"
+                      desc={hideFromCaptureHint(screenReader)}
+                      on={settings.contentProtection}
+                      onChange={(v) => reportedPatch({ contentProtection: v })}
+                      disabled={settings.managedKeys.includes('contentProtection')}
+                      icon={Camera}
+                    />
+                  ) : (
+                    <p className="m-0 px-1 py-2 text-[12px] leading-snug text-[color:var(--cl-foreground)]">
+                      Hide from screen capture. {SCREEN_SHARE_HIDE_UNAVAILABLE}
+                    </p>
+                  )}
                   <ToggleRow
                     label="Private View"
                     // MQA-036: the bar's eye button toggles contentProtection (whether OTHERS can see the

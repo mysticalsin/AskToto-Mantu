@@ -387,6 +387,14 @@ describe('Bar eye hide-from-share is opt-in (t1171u)', () => {
     expect(html).not.toContain('aw-hidden-rainbow')
   })
 
+  it('does not offer a hide click where the window cannot leave a screen share', () => {
+    const html = renderToStaticMarkup(<Bar {...props({ stealth: true, screenShareHideSupported: false })} />)
+    expect(html).toContain('Hiding Métis from a screen share is not available on this computer.')
+    expect(html).not.toContain('Click to hide Métis')
+    expect(html).toContain('disabled')
+    expect(html).not.toContain('aw-hidden-rainbow')
+  })
+
   it('presses the eye on to hide the bar and paint the hide rainbow', () => {
     const html = renderToStaticMarkup(<Bar {...props({ stealth: true, busy: false })} />)
     expect(html).toContain('aria-pressed="true"')

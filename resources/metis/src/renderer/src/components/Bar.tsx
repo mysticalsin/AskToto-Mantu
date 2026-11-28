@@ -35,6 +35,7 @@ import {
   type ScreenReader
 } from '../lib/ask-placeholder'
 import { END_MEETING_LABEL } from '@shared/meeting-labels'
+import { SCREEN_SHARE_HIDE_UNAVAILABLE } from '@shared/screen-share-visibility'
 import { ObsidianOrb } from './ObsidianOrb'
 import { JarvisOrbButton } from './JarvisOrbButton'
 import { MarkMomentButton } from './MarkMomentButton'
@@ -181,6 +182,8 @@ export interface BarProps {
   /** True when IT has locked `contentProtection` (Settings' managedKeys) — the Private-view icon renders
    *  inert (disabled + a "managed" tooltip) instead of a click that silently does nothing. */
   stealthLocked?: boolean
+  /** False on Linux, where the window cannot be excluded from a screen share. Defaults to supported. */
+  screenShareHideSupported?: boolean
   /** Wall-clock start time of the current meeting (Date.now() at startListen) — ElapsedClock derives the
    *  ticking display from this instead of App owning a 1 Hz `seconds` counter. Ignored while !listening. */
   startedAt: number
@@ -630,6 +633,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
     ]
   )
 
+  const shareHidden = props.screenShareHideSupported !== false && props.stealth
   const toolbarRow = useMemo(
     () => (
       <div
@@ -719,18 +723,20 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
                 everyone on the call. The label now states what it actually does. */}
           <IconTool
             title={
-              props.stealthLocked
-                ? 'Hidden from screen share: managed by your organization'
-                : props.stealth
-                  ? 'Hidden from screen share. Click to make Métis visible.'
-                  : 'Visible in screen share. Click to hide Métis.'
+              props.screenShareHideSupported === false
+                ? SCREEN_SHARE_HIDE_UNAVAILABLE
+                : props.stealthLocked
+                  ? 'Hidden from screen share: managed by your organization'
+                  : shareHidden
+                    ? 'Hidden from screen share. Click to make Métis visible.'
+                    : 'Visible in screen share. Click to hide Métis.'
             }
-            onClick={props.onToggleStealth}
-            active={props.stealth}
-            ariaPressed={props.stealth}
-            disabled={props.stealthLocked}
+            onClick={props.screenShareHideSupported === false ? undefined : props.onToggleStealth}
+            active={shareHidden}
+            ariaPressed={shareHidden}
+            disabled={props.stealthLocked || props.screenShareHideSupported === false}
           >
-            {props.stealth ? (
+            {shareHidden ? (
               <EyeOff size={19} strokeWidth={ICON_STROKE} />
             ) : (
               <Eye size={19} strokeWidth={ICON_STROKE} />
@@ -885,7 +891,8 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
       modeOpen,
       props.thinkingOn,
       props.onToggleThinking,
-      props.stealth,
+      shareHidden,
+      props.screenShareHideSupported,
       props.onToggleStealth,
       props.stealthLocked,
       props.onToggleListen,
@@ -915,7 +922,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
         className={[
           'aw-widget w-full',
           // Working → fast rainbow ring; hide-from-share on → calm slow rainbow contour as the indicator.
-          props.busy ? 'rainbow-ring' : props.stealth ? 'aw-hidden-rainbow' : ''
+          props.busy ? 'rainbow-ring' : shareHidden ? 'aw-hidden-rainbow' : ''
         ].join(' ')}
       >
         {/* Row 1 — hero input + ↵ submit (memoized element above). */}

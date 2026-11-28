@@ -171,7 +171,7 @@ import { savedRecapMode, useModesUsed } from './lib/modes-used'
 import { useAppSoundCues } from './lib/app-sound-cues'
 import { useAddKeyNudgeExpired } from './lib/add-key-nudge'
 import { toggleScreenShareVisibility } from './lib/screen-share-visibility'
-import { hiddenFromScreenShare } from '@shared/screen-share-visibility'
+import { hiddenFromScreenShare, screenShareHideSupported } from '@shared/screen-share-visibility'
 import { resolveReviewRecap } from './lib/review-recap'
 import { engineFallbackPatch, useWebgpuFallbackNote } from './lib/asr-fallback-notes'
 import { setPinned, useEscapeKeyListener, useSettingsShortcut, useSettingsWindowMode } from './lib/overlay-window-effects'
@@ -2111,6 +2111,7 @@ export function App(): JSX.Element {
   // privateView (whether Métis captures YOUR screen for screen questions) — that's a separate,
   // less-frequent switch in Settings → Privacy, kept off the bar to avoid conflating the two.
   const onToggleStealth = useCallback(() => {
+    if (!screenShareHideSupported(settingsCopyPlatform())) return
     void toggleScreenShareVisibility(hiddenFromScreenShare(settings?.contentProtection), patch, setVisibilityToast)
   }, [patch, settings?.contentProtection])
   const onTogglePanel = useCallback(() => {
@@ -3182,7 +3183,7 @@ export function App(): JSX.Element {
         coach={coach}
         listening={listen.listening}
         stopping={stopInProgress(meetingSessionRef.current)}
-        contentProtection={settings?.contentProtection ?? true}
+        contentProtection={hiddenFromScreenShare(settings?.contentProtection)}
         onHideIt={() => void patch({ contentProtection: true })}
       />
       {showBarOrb ? (
@@ -3279,7 +3280,7 @@ export function App(): JSX.Element {
                   void patch(next)
                 }}
                 coachStopping={stopInProgress(meetingSessionRef.current)}
-                coachContentProtection={settings?.contentProtection ?? true}
+                coachContentProtection={hiddenFromScreenShare(settings?.contentProtection)}
                 onCoachPrivacy={() => void patch({ contentProtection: true })}
                 onOpenIntelligence={openIntelligenceDashboard}
                 onSpotlightRef={spotlightRef}
@@ -3345,9 +3346,13 @@ export function App(): JSX.Element {
                   factcheck: ask.answer?.kind === 'factcheck' && !!ask.answer?.streaming,
                   thinking: !!(ask.answer?.streaming || suggest.answer?.streaming)
                 })}
-                stealth={hiddenFromScreenShare(settings?.contentProtection)}
+                stealth={
+                  screenShareHideSupported(settingsCopyPlatform()) &&
+                  hiddenFromScreenShare(settings?.contentProtection)
+                }
                 onToggleStealth={onToggleStealth}
                 stealthLocked={stealthLocked}
+                screenShareHideSupported={screenShareHideSupported(settingsCopyPlatform())}
                 startedAt={meetingStartRef.current}
                 pausedMs={meetingPauseRef.current.pausedMs}
                 pausedAt={meetingPauseRef.current.pausedAt}
