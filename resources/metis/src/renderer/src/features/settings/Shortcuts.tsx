@@ -24,6 +24,8 @@ import {
 import type { HotkeyAction, PublicSettings, ShortcutFailure } from '@shared/ipc'
 import { DEFAULT_SHORTCUTS, HOTKEY_ACTIONS } from '@shared/ipc'
 import { SCREEN_READER_ABSENT } from '@shared/ocr-availability'
+import { isDustReady } from '@shared/providers'
+import { spotlightRefUnavailableMessage } from '@shared/quick-actions'
 import { voiceReasonCopy } from '@shared/voice/voice-turn'
 import { screenReaderFromAvailability } from '../../lib/ask-placeholder'
 import { listenDeviceBlock } from '../../lib/listen-tool-hint'
@@ -47,6 +49,12 @@ export function unsetScreenShortcutNote(
   return SCREEN_READER_ABSENT
 }
 
+/** An unset deals shortcut must not invite a binding when Dust is not set up. */
+export function unsetDealShortcutNote(action: HotkeyAction, dustReady: boolean, hasBinding: boolean): string | null {
+  if (action !== 'spotlight-ref' || dustReady || hasBinding) return null
+  return spotlightRefUnavailableMessage()
+}
+
 /**
  * A shortcut that already has a chord still names why it cannot finish.
  * An unknown device list stays quiet. Explain and the other unset rows stay editable.
@@ -57,6 +65,7 @@ export function shortcutRunNote(
     readerOff: boolean
     devices: { input: number; output: number } | null
     audioSource: 'mic' | 'system' | 'both'
+    dustReady?: boolean
   }
 ): string | null {
   if (action === 'toggle-listen') return listenDeviceBlock(input.audioSource, input.devices)
@@ -64,6 +73,7 @@ export function shortcutRunNote(
     if (!input.devices || input.devices.input > 0) return null
     return voiceReasonCopy('device_missing')
   }
+  if (action === 'spotlight-ref' && input.dustReady === false) return spotlightRefUnavailableMessage()
   if (!input.readerOff) return null
   if (action === 'capture' || action === 'factcheck' || action === 'summarize') return SCREEN_READER_ABSENT
   return null
@@ -336,6 +346,11 @@ export function Shortcuts({
   }, [])
   const voiceNote = voiceShortcutListNote({ noMic, shortcut: voiceShortcut })
   const readerOff = screenReaderFromAvailability(settings.ocrAvailable, settingsCopyPlatform()) === 'off'
+  const dustReady = isDustReady(
+    settings.hasKeys ?? {},
+    settings.dustWorkspaceId ?? '',
+    settings.providerModelsSpotlightRef ?? {}
+  )
   // Bindings main could NOT register globally (another app or the OS already owns the combo — Electron
   // fails silently, so without this the row looks bound but the key does nothing). Keyed on
   // settings.shortcuts rather than a manual refetch-after-save: patch() only updates settings once the
@@ -413,13 +428,17 @@ export function Shortcuts({
               const current = user[action] ?? DEFAULT_SHORTCUTS[action] ?? ''
               const isDefault = current === (DEFAULT_SHORTCUTS[action] ?? '')
               const Icon = SHORTCUT_ICONS[action]
-              const heldNote = unsetScreenShortcutNote(action, readerOff, current.trim().length > 0)
+              const hasBinding = current.trim().length > 0
+              const heldNote =
+                unsetScreenShortcutNote(action, readerOff, hasBinding) ??
+                unsetDealShortcutNote(action, dustReady, hasBinding)
               const runNote = heldNote
                 ? null
                 : shortcutRunNote(action, {
                     readerOff,
                     devices: audioDevices,
-                    audioSource: settings.audioSource
+                    audioSource: settings.audioSource,
+                    dustReady
                   })
               return (
                 <div key={action}>
