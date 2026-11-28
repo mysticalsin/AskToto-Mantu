@@ -11,7 +11,7 @@ import { CalendarTab } from './CalendarTab'
 import { DangerZoneSection } from './DangerZoneSection'
 import { DataRightsSection } from './DataRightsSection'
 import { meetingsFolderOutcome } from './meetings-folder'
-import { loginItemView, useSettingsOsState } from './os-state'
+import { LINUX_LOGIN_UNSUPPORTED, loginItemView, useSettingsOsState } from './os-state'
 import { OsSettingsHint } from './OsSettingsHint'
 
 /** Inline reason for a refused meetings-folder choice; null when nothing needs saying (saved or cancelled). */
@@ -273,7 +273,10 @@ export function MeetingsTab({
                 .catch(() => undefined)
                 .finally(() => void refreshOsState())
             }
-            disabled={settings.managedKeys.includes('launchAtLogin')}
+            disabled={
+              settings.managedKeys.includes('launchAtLogin') || loginItem.hint === LINUX_LOGIN_UNSUPPORTED
+            }
+            managedChip={settings.managedKeys.includes('launchAtLogin')}
             describedBy={loginItem.hint ? loginHintId : undefined}
           />
           {loginItem.hint && <OsSettingsHint id={loginHintId} text={loginItem.hint} pane="loginItems" />}

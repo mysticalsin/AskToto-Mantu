@@ -10,11 +10,15 @@ import { onAppActive } from '../../lib/permission-ask'
 import { osSettingsWhere } from '../../lib/os-settings-copy'
 
 /** Explicit true is Windows and explicit false is a Mac, so tests stay stable. Omitted follows this computer. */
-function copyHost(windows?: boolean): CopyPlatform {
+/** True is Windows, false is a Mac, `'linux'` is Linux. Omitted follows this computer. */
+function copyHost(windows?: boolean | 'linux'): CopyPlatform {
+  if (windows === 'linux') return 'linux'
   if (windows === true) return 'windows'
   if (windows === false) return 'mac'
   return settingsCopyPlatform()
 }
+
+export const LINUX_LOGIN_UNSUPPORTED = 'This computer cannot open Métis at login.'
 
 function whereFor(target: Parameters<typeof osSettingsWhere>[0], host: CopyPlatform): string {
   return osSettingsWhere(target, host === 'windows' ? true : host === 'mac' ? false : undefined)
@@ -47,9 +51,12 @@ export function loginItemView(
   wanted: boolean,
   cached: boolean,
   os: LoginItemOsState | null | undefined,
-  windows?: boolean
+  windows?: boolean | 'linux'
 ): OsToggleView {
-  if (!os?.supported) return { on: cached, hint: null }
+  if (!os?.supported) {
+    if (copyHost(windows) === 'linux') return { on: false, hint: LINUX_LOGIN_UNSUPPORTED }
+    return { on: cached, hint: null }
+  }
   const host = copyHost(windows)
   const where = whereFor('loginItems', host)
   if (os.requiresApproval) {

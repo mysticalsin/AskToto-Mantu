@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { loginItemView, notificationsView } from './os-state'
+import { LINUX_LOGIN_UNSUPPORTED, loginItemView, notificationsView } from './os-state'
 
 const MAC_WHERE = 'Turn on Métis in System Settings › General › Login Items.'
 const WIN_WHERE = 'Turn on Métis in Settings › Apps › Startup.'
@@ -40,6 +40,10 @@ describe('OS-dependent toggles show what the OS will do (HIG)', () => {
     expect(loginItemView(false, true, { supported: false, enabled: false, requiresApproval: false }, false)).toEqual({
       on: true,
       hint: null
+    })
+    expect(loginItemView(true, true, { supported: false, enabled: false, requiresApproval: false }, 'linux')).toEqual({
+      on: false,
+      hint: LINUX_LOGIN_UNSUPPORTED
     })
   })
 
