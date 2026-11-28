@@ -1240,13 +1240,16 @@ function SpeakerIdSection({
             disabled={settings.managedKeys.includes('speakerId') || noMic}
             managedChip={settings.managedKeys.includes('speakerId')}
             label="Speaker identification (beta)"
-            desc={speakerIdDesc(noMic)}
             on={noMic ? false : settings.speakerId.enabled}
             onChange={(v) => {
               if (noMic) return
               patch({ speakerId: { ...settings.speakerId, enabled: v } })
             }}
-          />
+          >
+            <p className="m-0 mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+              {speakerIdDesc(noMic)}
+            </p>
+          </ToggleRow>
           {settings.speakerId.enabled && !noMic && (
             <ToggleRow
               disabled={settings.managedKeys.includes('speakerId')}
