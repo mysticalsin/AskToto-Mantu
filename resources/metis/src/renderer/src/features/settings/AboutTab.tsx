@@ -8,7 +8,43 @@ import { UpdatesSection } from './SupportBundleSection'
 
 declare const __METIS_FEEDBACK_EMAIL__: string
 
-export const METIS_FEEDBACK_EMAIL = typeof __METIS_FEEDBACK_EMAIL__ === 'string' ? __METIS_FEEDBACK_EMAIL__.trim() : ''
+/** Blank and non-strings are no address. The build constant and the footer share this rule. */
+export function feedbackAddress(raw: unknown): string {
+  return typeof raw === 'string' ? raw.trim() : ''
+}
+
+export const METIS_FEEDBACK_EMAIL = feedbackAddress(
+  typeof __METIS_FEEDBACK_EMAIL__ === 'string' ? __METIS_FEEDBACK_EMAIL__ : ''
+)
+
+export const FEEDBACK_ADDRESS_STATUS = 'No feedback address in this build.'
+
+const FOOTER_LINK_CLASS = 'no-drag focus-ring transition-colors hover:text-[color:var(--cl-foreground)]'
+
+/** Mailto links when this build has an address, otherwise one status. Not a form. */
+export function AboutFooterLinks({ address }: { address: string }): JSX.Element {
+  const email = feedbackAddress(address)
+  if (!email) {
+    return (
+      <>
+        <span aria-hidden>·</span>
+        <span role="status">{FEEDBACK_ADDRESS_STATUS}</span>
+      </>
+    )
+  }
+  return (
+    <>
+      <span aria-hidden>·</span>
+      <a href={`mailto:${email}`} className={FOOTER_LINK_CLASS}>
+        Support
+      </a>
+      <span aria-hidden>·</span>
+      <a href={`mailto:${email}?subject=M%C3%A9tis%20feedback`} className={FOOTER_LINK_CLASS}>
+        Send feedback
+      </a>
+    </>
+  )
+}
 
 /** Settings → About: the update check, diagnostics, the story, the thanks and the version footer. */
 export function AboutTab(): JSX.Element {
@@ -88,7 +124,7 @@ export function AboutTab(): JSX.Element {
             href="https://www.mantu.com/legal/privacy-policy"
             target="_blank"
             rel="noopener noreferrer"
-            className="transition-colors hover:text-[color:var(--cl-foreground)]"
+            className={FOOTER_LINK_CLASS}
           >
             Privacy
           </a>
@@ -97,28 +133,11 @@ export function AboutTab(): JSX.Element {
             href="https://www.mantu.com/legal/data-handling"
             target="_blank"
             rel="noopener noreferrer"
-            className="transition-colors hover:text-[color:var(--cl-foreground)]"
+            className={FOOTER_LINK_CLASS}
           >
             Data handling
           </a>
-          {METIS_FEEDBACK_EMAIL ? (
-            <>
-              <span aria-hidden>·</span>
-              <a
-                href={`mailto:${METIS_FEEDBACK_EMAIL}`}
-                className="transition-colors hover:text-[color:var(--cl-foreground)]"
-              >
-                Support
-              </a>
-              <span aria-hidden>·</span>
-              <a
-                href={`mailto:${METIS_FEEDBACK_EMAIL}?subject=M%C3%A9tis%20feedback`}
-                className="transition-colors hover:text-[color:var(--cl-foreground)]"
-              >
-                Send feedback
-              </a>
-            </>
-          ) : null}
+          <AboutFooterLinks address={METIS_FEEDBACK_EMAIL} />
         </div>
         <div className="text-[11px] text-[color:var(--cl-muted-foreground)]">Built at Mantu</div>
       </div>

@@ -25,7 +25,10 @@ export function RecoveredDraftToast({ count, onOpenHistory, onDismiss }: Recover
         </div>
         <button
           type="button"
-          className="rounded-md px-2 py-1 text-[11px] font-medium text-[color:var(--color-accent-2)] hover:bg-[var(--color-accent-soft)]"
+          className={
+            'no-drag focus-ring rounded-md px-2 py-1 text-[11px] font-medium ' +
+            'text-[color:var(--color-accent-2)] hover:bg-[var(--color-accent-soft)]'
+          }
           onClick={onOpenHistory}
         >
           Open History
@@ -33,7 +36,9 @@ export function RecoveredDraftToast({ count, onOpenHistory, onDismiss }: Recover
         <button
           type="button"
           aria-label="Dismiss recovered meetings notice"
-          className="rounded p-1 text-[color:var(--color-ink-2)] hover:bg-[var(--color-accent-soft)]"
+          className={
+            'no-drag focus-ring rounded p-1 text-[color:var(--color-ink-2)] hover:bg-[var(--color-accent-soft)]'
+          }
           onClick={onDismiss}
         >
           <X size={14} />
