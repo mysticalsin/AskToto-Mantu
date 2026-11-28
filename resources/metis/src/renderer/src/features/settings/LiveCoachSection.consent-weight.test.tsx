@@ -8,6 +8,18 @@ import { elementsOf, textOf, type El } from '../../test-helpers/hook-runtime'
 import { ToggleRow } from '../../ui/Toggle'
 import { LiveCoachSection } from './LiveCoachSection'
 
+const PINNED = LIVE_COACH_COPY.settings.description
+const CHIP = LIVE_COACH_COPY.settings.descriptionOn
+const NO_MOTION = /animate-|transition|motion-safe|motion-reduce/
+
+type SetupOver = {
+  liveCoach?: boolean
+  asking?: boolean
+  orgCoachingOff?: boolean
+  managedKeys?: string[]
+  omitLiveCoach?: boolean
+}
+
 function inCallClass(): string {
   const buttons = elementsOf(CoachConsentGate({ onAccept: vi.fn(), onRefuse: vi.fn() })).filter(
     (entry) => entry.type === 'button'
@@ -24,19 +36,11 @@ function inCallClass(): string {
   expect(shared).not.toMatch(/primary|accent/)
   expect(shared).not.toMatch(/\btext-white\b/)
   expect(shared).not.toMatch(/\bborder\b/)
-  expect(shared).not.toMatch(/animate-|transition|motion-safe|motion-reduce/)
+  expect(shared).not.toMatch(NO_MOTION)
   return shared
 }
 
-function setup(
-  over: {
-    liveCoach?: boolean
-    asking?: boolean
-    orgCoachingOff?: boolean
-    managedKeys?: string[]
-    omitLiveCoach?: boolean
-  } = {}
-) {
+function setup(over: SetupOver = {}) {
   const patch = vi.fn()
   const onAsk = vi.fn()
   const onAnswer = vi.fn()
@@ -64,6 +68,36 @@ function consentClassNames(html: string): string[] {
   return [...html.slice(start).matchAll(/<button\b[^>]*\bclass="([^"]*)"/g)].map((match) => match[1] ?? '')
 }
 
+function markup(over: SetupOver = {}): string {
+  const { settings, patch, onAsk, onAnswer } = setup(over)
+  return renderToStaticMarkup(
+    createElement(LiveCoachSection, {
+      settings,
+      patch,
+      orgCoachingOff: over.orgCoachingOff ?? false,
+      asking: over.asking ?? false,
+      onAsk,
+      onAnswer
+    })
+  )
+}
+
+function consentNotice(html: string): { className: string; text: string } {
+  const match = html.match(/<div class="([^"]*)" data-section-notice="consent">([^<]*)</)
+  expect(match).not.toBeNull()
+  return { className: match?.[1] ?? '', text: match?.[2] ?? '' }
+}
+
+function statusChip(html: string): { className: string; text: string } | null {
+  const match = html.match(/<span class="(rounded-full[^"]*)">([^<]*)<\/span>/)
+  if (!match) return null
+  return { className: match[1] ?? '', text: match[2] ?? '' }
+}
+
+function setPlatform(platform: NodeJS.Platform): void {
+  Object.defineProperty(process, 'platform', { value: platform, configurable: true })
+}
+
 describe('Live coach consent weight', () => {
   it('gives Accept and Refuse the same in-call class, and neither is primary', () => {
     const { buttons, toggle, onAnswer, patch } = setup({ asking: true })
@@ -88,17 +122,7 @@ describe('Live coach consent weight', () => {
   })
 
   it('prints that one class on both buttons in the rendered Settings gate', () => {
-    const { settings, patch, onAsk, onAnswer } = setup({ asking: true })
-    const html = renderToStaticMarkup(
-      createElement(LiveCoachSection, {
-        settings,
-        patch,
-        orgCoachingOff: false,
-        asking: true,
-        onAsk,
-        onAnswer
-      })
-    )
+    const html = markup({ asking: true })
     expect(consentClassNames(html)).toEqual([inCallClass(), inCallClass()])
     expect(html).toContain('role="group"')
     expect(html).toContain(`aria-label="${LIVE_COACH_COPY.settings.title}"`)
@@ -113,11 +137,79 @@ describe('Live coach consent weight', () => {
     expect(buttons[1]?.props.className).toBe(shared)
   })
 
-  it('keeps the description behind the consent safety flag when the coach is off or on', () => {
-    expect(setup({ liveCoach: false }).tree.props.notice).toBe('consent')
-    expect(setup({ liveCoach: true }).tree.props.notice).toBe('consent')
-    expect(setup({ liveCoach: false }).tree.props.desc).toBe(LIVE_COACH_COPY.settings.description)
-    expect(setup({ liveCoach: true }).tree.props.desc).toBe(LIVE_COACH_COPY.settings.descriptionOn)
+  it('keeps the pinned description behind the consent flag, and the on state is a chip', () => {
+    const off = setup({ liveCoach: false })
+    const on = setup({ liveCoach: true })
+    const missing = setup({ asking: true, omitLiveCoach: true })
+    const askingOn = setup({ liveCoach: true, asking: true })
+    const orgOff = setup({ liveCoach: true, orgCoachingOff: true })
+    for (const view of [off, on, missing, askingOn, orgOff]) {
+      expect(view.tree.props.notice).toBe('consent')
+      expect(view.tree.props.desc).toBe(PINNED)
+      expect(view.tree.props.desc).not.toBe(CHIP)
+      expect(String(view.tree.props.desc)).not.toMatch(/[\r\n]/)
+      expect(String(view.tree.props.desc)).toContain('Short private cues while you record a call, one at a time.')
+    }
+    expect(on.tree.props.chip).toBe(CHIP)
+    expect(askingOn.tree.props.chip).toBe(CHIP)
+    expect(orgOff.tree.props.chip).toBe(CHIP)
+    expect(off.tree.props.chip).toBeUndefined()
+    expect(missing.tree.props.chip).toBeUndefined()
+    expect(askingOn.buttons).toHaveLength(0)
+    expect(orgOff.buttons).toHaveLength(0)
+    expect(missing.buttons).toHaveLength(2)
+  })
+
+  it('prints the pinned notice and an On chip, with no motion on either', () => {
+    const onHtml = markup({ liveCoach: true })
+    const offHtml = markup({ liveCoach: false })
+    const askingHtml = markup({ asking: true })
+    const missingHtml = markup({ asking: true, omitLiveCoach: true })
+    for (const html of [onHtml, offHtml, askingHtml, missingHtml]) {
+      const notice = consentNotice(html)
+      expect(notice.text).toBe(PINNED)
+      expect(notice.className).not.toMatch(NO_MOTION)
+      expect(html).not.toMatch(/data-section-notice="consent"[^>]*hidden/)
+    }
+    const onChip = statusChip(onHtml)
+    expect(onChip?.text).toBe('On')
+    expect(onChip?.className).toContain('rounded-full')
+    expect(onChip?.className).toContain('text-[11px]')
+    expect(onChip?.className).not.toMatch(/border|animate-|transition|motion-safe|motion-reduce/)
+    expect(onHtml).not.toMatch(/<button[^>]*>On<\/button>/)
+    expect(statusChip(offHtml)).toBeNull()
+    expect(statusChip(askingHtml)).toBeNull()
+    expect(statusChip(missingHtml)).toBeNull()
+    expect(consentClassNames(askingHtml)).toEqual([inCallClass(), inCallClass()])
+    expect(consentClassNames(missingHtml)).toEqual([inCallClass(), inCallClass()])
+  })
+
+  it('keeps the pinned notice when coaching is locked off but the switch is saved on', () => {
+    const html = markup({ liveCoach: true, orgCoachingOff: true, managedKeys: ['liveCoach'] })
+    const notice = consentNotice(html)
+    expect(notice.text).toBe(PINNED)
+    expect(notice.text).not.toContain(LIVE_COACH_COPY.orgOff)
+    expect(statusChip(html)?.text).toBe(CHIP)
+    expect(html).toContain(LIVE_COACH_COPY.orgOff)
+    expect(html).toContain('Managed by your organization')
+    expect(html).not.toContain('data-coach-consent')
+  })
+
+  it('prints the same notice and chip on darwin and win32', () => {
+    const previous = process.platform
+    try {
+      setPlatform('darwin')
+      const darwin = markup({ liveCoach: true })
+      setPlatform('win32')
+      const win = markup({ liveCoach: true })
+      expect(win).toBe(darwin)
+      expect(consentNotice(win).text).toBe(PINNED)
+      expect(statusChip(win)?.text).toBe('On')
+      expect(statusChip(darwin)?.text).toBe('On')
+      expect(win).not.toMatch(/macOS|Windows|darwin|win32/i)
+    } finally {
+      setPlatform(previous)
+    }
   })
 
   it('does not turn the coach on when Refuse is chosen', () => {

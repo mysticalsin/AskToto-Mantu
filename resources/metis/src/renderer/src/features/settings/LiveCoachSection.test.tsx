@@ -130,10 +130,29 @@ describe('LiveCoachSection', () => {
     expect(elementsOf(setup({ liveCoach: true, asking: true }).tree).filter((e) => e.type === 'button')).toHaveLength(0)
   })
 
-  it('updates the description when the coach is on', () => {
-    expect(String(setup({ liveCoach: true }).tree.props.desc)).toBe(LIVE_COACH_COPY.settings.descriptionOn)
-    expect(String(setup({ liveCoach: false }).tree.props.desc)).toBe(LIVE_COACH_COPY.settings.description)
-    expect(LIVE_COACH_COPY.settings.descriptionOn).not.toBe(LIVE_COACH_COPY.settings.description)
+  it('keeps the pinned description and shows the on state as a status chip', () => {
+    const on = setup({ liveCoach: true })
+    const off = setup({ liveCoach: false })
+    const asking = setup({ liveCoach: false, asking: true })
+    const managed = setup({ liveCoach: true, managedKeys: ['liveCoach'] })
+    const orgOff = setup({ liveCoach: true, orgCoachingOff: true })
+    const pinned = LIVE_COACH_COPY.settings.description
+    const chip = LIVE_COACH_COPY.settings.descriptionOn
+    expect(String(on.tree.props.desc)).toBe(pinned)
+    expect(String(off.tree.props.desc)).toBe(pinned)
+    expect(String(asking.tree.props.desc)).toBe(pinned)
+    expect(String(managed.tree.props.desc)).toBe(pinned)
+    expect(String(orgOff.tree.props.desc)).toBe(pinned)
+    expect(String(on.tree.props.desc)).toContain('Short private cues while you record a call, one at a time.')
+    expect(String(on.tree.props.desc)).not.toContain(chip)
+    expect(on.tree.props.chip).toBe(chip)
+    expect(managed.tree.props.chip).toBe(chip)
+    expect(orgOff.tree.props.chip).toBe(chip)
+    expect(off.tree.props.chip).toBeUndefined()
+    expect(asking.tree.props.chip).toBeUndefined()
+    expect(on.tree.props.notice).toBe('consent')
+    expect(off.tree.props.notice).toBe('consent')
+    expect(chip).not.toMatch(/[.!?]/)
   })
 
   it('offers three intensity options with the plain copy', () => {

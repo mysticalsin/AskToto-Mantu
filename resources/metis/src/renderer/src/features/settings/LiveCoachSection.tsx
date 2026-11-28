@@ -26,11 +26,10 @@ export function LiveCoachSection({
 }): JSX.Element {
   const copy = LIVE_COACH_COPY.settings
   const gate = LIVE_COACH_COPY.consent
-  const desc = settings.liveCoach ? copy.descriptionOn : copy.description
-  // Section on this base still shows desc. notice keeps the consent sentence when unmarked text is hidden.
   const section = {
     title: copy.title,
-    desc,
+    desc: copy.description,
+    chip: settings.liveCoach ? copy.descriptionOn : undefined,
     icon: Radio,
     notice: 'consent' as const
   }
