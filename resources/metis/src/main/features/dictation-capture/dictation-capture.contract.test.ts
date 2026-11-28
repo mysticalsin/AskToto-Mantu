@@ -42,6 +42,17 @@ describe('standalone dictation capture is independent of meetings, Listen, the c
   it('the dictation feature does not open a microphone itself: only the host does, through the HUD', () => {
     expect(code('./capture-host')).not.toMatch(/getUserMedia|AudioContext/)
   })
+
+  it('standalone wiring asks the recognizer for the dictation lane', () => {
+    expect(code('./standalone-wiring')).toMatch(/priority:\s*'dictation'/)
+  })
+
+  it('pre-decode stays off disk, off the network and out of Electron', () => {
+    const text = code('./pre-decode')
+    expect(text).not.toMatch(/from 'node:fs|from 'fs'|writeFile|appendFile|fetch\(|net\.request/)
+    expect(text).not.toMatch(/from 'electron'/)
+    expect(text).not.toMatch(/\bimport\s*\(/)
+  })
 })
 
 describe('the dictation HUD window never steals focus, a click or the screen capture', () => {

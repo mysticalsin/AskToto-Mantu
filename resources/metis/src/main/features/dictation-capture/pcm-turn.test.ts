@@ -68,11 +68,27 @@ describe('PcmTurnBuffer', () => {
     expect(sealed.pcm[2050]).toBe(0)
   })
 
+  it('copies a range for a segment without dropping the rest of the turn', () => {
+    const buf = new PcmTurnBuffer(16_000)
+    buf.push(0, frame(2000, 0.1))
+    buf.push(1, frame(2000, 0.2))
+    const mid = buf.copy(1900, 2100)
+    expect(mid.length).toBe(200)
+    expect(mid[0]).toBeCloseTo(0.1)
+    expect(mid[100]).toBeCloseTo(0.2)
+    expect(buf.samples).toBe(4000)
+    expect(buf.copy(-10, 5).length).toBe(5)
+    expect(buf.copy(3000, 3000).length).toBe(0)
+    expect(buf.copy(3900, 8000).length).toBe(100)
+    expect(buf.seal(2).ok).toBe(true)
+  })
+
   it('zeroes its audio on dispose and refuses anything after', () => {
     const buf = new PcmTurnBuffer(16_000)
     buf.push(0, frame(1024))
     buf.dispose()
     expect(buf.push(1, frame(1024))).toBe('invalid')
     expect(buf.seal(1)).toEqual({ ok: false, reason: 'too_short' })
+    expect(buf.copy(0, 10).length).toBe(0)
   })
 })

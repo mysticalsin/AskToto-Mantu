@@ -570,6 +570,98 @@ describe('Parakeet utilityProcess client', () => {
     }
   })
 
+  it('marks dictation on the helper message and does not leak that mark onto the next live window', async () => {
+    const dictation = api.parakeetTranscribe(speechChunk(16), { priority: 'dictation' })
+    const marked = await waitForRequest(child, 'transcribe')
+    const live = api.parakeetTranscribe(speechChunk(16))
+    const unmarked = await waitForRequest(child, 'transcribe', 2)
+    expect(marked.priority).toBe('dictation')
+    expect(unmarked.priority).toBeUndefined()
+    child.emit('message', { type: 'result', id: marked.id, text: 'said' })
+    child.emit('message', { type: 'result', id: unmarked.id, text: 'live' })
+    await expect(dictation).resolves.toBe('said')
+    await expect(live).resolves.toBe('live')
+  })
+
+  it('admits a dictation when live windows already fill the queued PCM budget', async () => {
+    const maxWindow = speechChunk(16_000 * 30)
+    const first = api.parakeetTranscribe(maxWindow)
+    const second = api.parakeetTranscribe(maxWindow)
+    void first.catch(() => undefined)
+    void second.catch(() => undefined)
+    await waitForRequest(child, 'transcribe', 2)
+    const dictation = api.parakeetTranscribe(maxWindow, { priority: 'dictation' })
+    void dictation.catch(() => undefined)
+    const sent = await waitForRequest(child, 'transcribe', 3)
+    expect(sent.priority).toBe('dictation')
+    await expect(api.parakeetTranscribe(speechChunk(1))).rejects.toMatchObject({ code: 'PARAKEET_BUSY' })
+    await expect(api.parakeetTranscribe(maxWindow, { priority: 'dictation' })).rejects.toMatchObject({
+      code: 'PARAKEET_BUSY'
+    })
+    child.emit('message', { type: 'result', id: sent.id, text: 'kept' })
+    await expect(dictation).resolves.toBe('kept')
+    const again = api.parakeetTranscribe(speechChunk(8), { priority: 'dictation' })
+    const againSent = await waitForRequest(child, 'transcribe', 4)
+    expect(againSent.priority).toBe('dictation')
+    child.emit('message', { type: 'result', id: againSent.id, text: 'again' })
+    await expect(again).resolves.toBe('again')
+    const liveIds = child.postMessage.mock.calls
+      .map(([message]) => message as { id?: string; priority?: string })
+      .filter((message) => message.priority !== 'dictation')
+      .map((message) => message.id)
+    for (const id of liveIds) child.emit('message', { type: 'result', id, text: 'live' })
+    await expect(first).resolves.toBe('live')
+    await expect(second).resolves.toBe('live')
+  })
+
+  it('spends the shared byte budget before the dictation reserve', async () => {
+    const maxWindow = speechChunk(16_000 * 30)
+    const first = api.parakeetTranscribe(maxWindow, { priority: 'dictation' })
+    void first.catch(() => undefined)
+    await waitForRequest(child, 'transcribe')
+    const live = api.parakeetTranscribe(maxWindow)
+    void live.catch(() => undefined)
+    await waitForRequest(child, 'transcribe', 2)
+    const reserved = api.parakeetTranscribe(maxWindow, { priority: 'dictation' })
+    void reserved.catch(() => undefined)
+    const sent = await waitForRequest(child, 'transcribe', 3)
+    expect(sent.priority).toBe('dictation')
+    await expect(api.parakeetTranscribe(maxWindow)).rejects.toMatchObject({ code: 'PARAKEET_BUSY' })
+    await expect(api.parakeetTranscribe(maxWindow, { priority: 'dictation' })).rejects.toMatchObject({
+      code: 'PARAKEET_BUSY'
+    })
+    for (const [message] of child.postMessage.mock.calls) {
+      const id = (message as { id?: string }).id
+      child.emit('message', { type: 'result', id, text: 'ok' })
+    }
+    await expect(first).resolves.toBe('ok')
+    await expect(live).resolves.toBe('ok')
+    await expect(reserved).resolves.toBe('ok')
+  })
+
+  it('gives the dictation reservation back when the runtime refuses the held request', async () => {
+    const authority = await heldRuntimeAuthority()
+    const maxWindow = speechChunk(16_000 * 30)
+    const pending = [
+      api.parakeetTranscribe(maxWindow),
+      api.parakeetTranscribe(maxWindow),
+      api.parakeetTranscribe(maxWindow, { priority: 'dictation' })
+    ]
+    const refused = Promise.allSettled(pending)
+    authority.settle(invalidRuntime)
+    const settled = await refused
+    expect(settled[2]?.status).toBe('rejected')
+    if (settled[2]?.status === 'rejected') {
+      expect(String(settled[2].reason)).not.toMatch(/busy/i)
+    }
+    authority.settle(fullRuntime)
+    const again = api.parakeetTranscribe(speechChunk(16), { priority: 'dictation' })
+    const sent = await waitForRequest(child, 'transcribe')
+    expect(sent.priority).toBe('dictation')
+    child.emit('message', { type: 'result', id: sent.id, text: 'back' })
+    await expect(again).resolves.toBe('back')
+  })
+
   it('sends on-device vocabulary with no injected provider', async () => {
     onDevice.requireAuth.mockReturnValue(true)
     onDevice.getSettings.mockReturnValue({
