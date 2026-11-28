@@ -668,4 +668,64 @@ describe('careful pass service', () => {
     expect(sleeps).toBeLessThanOrEqual(1)
     expect(service.status('m.md')).toEqual({ state: 'none' })
   })
+
+  it('keeps the audio when the meeting write keeps failing', async () => {
+    const h = harness()
+    const events: Array<{ phase: string }> = []
+    let writes = 0
+    h.deps.writeLines = async () => {
+      writes += 1
+      return false
+    }
+    const service = createCarefulPassService({ ...h.deps, onEvent: (event) => events.push(event) })
+    await service.schedule(START, 'm.md')
+    await service.idle()
+    expect(writes).toBe(3)
+    expect(h.purged).toEqual([])
+    expect(events).toEqual([{ phase: 'gave-up' }])
+    expect(JSON.stringify(events).includes('improved')).toBe(false)
+    expect(service.status('m.md').state).toBe('none')
+  })
+
+  it('keeps the audio when the meeting cannot be read', async () => {
+    const h = harness()
+    let reads = 0
+    h.deps.readMeeting = async () => {
+      reads += 1
+      return { ok: false }
+    }
+    const service = createCarefulPassService(h.deps)
+    await service.schedule(START, 'm.md')
+    await service.idle()
+    expect(reads).toBe(3)
+    expect(h.written).toHaveLength(0)
+    expect(h.purged).toEqual([])
+  })
+
+  it('keeps the audio when the meeting read throws', async () => {
+    const h = harness()
+    let reads = 0
+    h.deps.readMeeting = async () => {
+      reads += 1
+      throw new Error('disk')
+    }
+    const service = createCarefulPassService(h.deps)
+    await service.schedule(START, 'm.md')
+    await service.idle()
+    expect(reads).toBe(3)
+    expect(h.written).toHaveLength(0)
+    expect(h.purged).toEqual([])
+  })
+
+  it('keeps the audio when the meeting write throws', async () => {
+    const h = harness()
+    h.deps.writeLines = async () => {
+      throw new Error('disk')
+    }
+    const service = createCarefulPassService(h.deps)
+    await service.schedule(START, 'm.md')
+    await service.idle()
+    expect(h.purged).toEqual([])
+    expect(h.written).toHaveLength(0)
+  })
 })
