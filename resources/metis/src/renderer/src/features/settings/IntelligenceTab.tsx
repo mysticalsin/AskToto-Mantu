@@ -344,7 +344,7 @@ export function IntelligenceTab({
             <div className="text-[13px] font-medium text-[color:var(--cl-foreground)]">Intelligence dashboard</div>
             <div className="truncate text-[11px] text-[color:var(--cl-muted-foreground)]">
               {meetings === null
-                ? 'Graphs and insights from your indexed meetings.'
+                ? 'Checking saved meetings.'
                 : meetings.length === 0
                   ? 'No meetings indexed yet.'
                   : `Graphs and insights from ${meetings.length} indexed meeting${meetings.length === 1 ? '' : 's'}.`}
