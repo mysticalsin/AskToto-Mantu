@@ -4,7 +4,7 @@
 
 Métis (npm `asktoto`, bundle id `com.mantu.asktoto`) is an Electron + React + TypeScript desktop meeting copilot: a
 frameless, transparent, always-on-top overlay for macOS and Windows (Ask, Capture, Listen, Brain), with its services
-(`operator/`, `cloudflare-proxy/`, `license-server/`, `meeting-bot/`, `intelligence/`). The app lives in
+(`operator/`, `cloudflare-proxy/`, `meeting-bot/`, `intelligence/`). The app lives in
 `resources/metis/`; specs live in `specs/` at the repository root.
 
 This file holds the rules every change must respect. Specs (`specs/`) say **what** to build; this says what must stay

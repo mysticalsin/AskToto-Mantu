@@ -171,7 +171,7 @@ function safeHostname(): string | undefined {
 }
 
 /** The signed-in Mantu/Azure AD identity (src/main/auth.ts), when one exists. Never a guess, never the
- *  local license-server email — only a verified, domain-locked SSO session counts as "signed in". */
+ *  guessed address. Only a verified, domain-locked SSO session counts as "signed in". */
 function safeSsoEmail(): string | undefined {
   try {
     const status = authStatus()

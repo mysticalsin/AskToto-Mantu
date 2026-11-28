@@ -13,7 +13,8 @@ Métis has three desktop distribution lanes:
 - Store distribution: Mac App Store and Microsoft Store packages, with updates handled by the store.
 - Owner-channel QA prereleases: the exact tested bytes of one build-once candidate, published as a prerelease that no installed app updates to (see Owner-Channel QA Prereleases below).
 
-The repo can enforce build gates and package shapes. It cannot create Tony's certificates, App Store Connect account access, Microsoft Partner Center access, or the hosted license-server URL.
+The repo can enforce build gates and package shapes. It cannot create Tony's
+certificates, App Store Connect account access, or Microsoft Partner Center access.
 
 ## Current Release Gates
 

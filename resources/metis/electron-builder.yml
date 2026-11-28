@@ -306,7 +306,7 @@ mac:
     # scripts/macos-purpose-strings.test.ts; the mas block below and the helper's Info.plist use the same words.
     NSMicrophoneUsageDescription: Métis uses the microphone to transcribe your side of the meetings you start.
     # ScreenCaptureKit shows its own Screen Recording alert and Apple documents no Info.plist key for it, so this
-    # key is harmless; kept so any surface that does read it gets an accurate sentence (see native-app/project.yml).
+    # key is harmless; kept so any surface that does read it gets an accurate sentence.
     NSScreenCaptureUsageDescription: Métis uses screen recording to hear meeting audio and to see your screen when you ask.
     # macOS 14.4+ system audio capture (Core Audio process taps).
     NSAudioCaptureUsageDescription: Métis uses system audio to transcribe the other side of the meetings you start.

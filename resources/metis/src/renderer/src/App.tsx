@@ -221,11 +221,9 @@ export function App(): JSX.Element {
   const bootError = settingsBootError ?? auth.bootError
 
   // ── License enforcement master switch ──────────────────────────────────────────────────────────
-  // OFF for now: every copy is treated as valid and the activation gate never renders, regardless of the stored
-  // `licenseGateEnabled` (even a locked managed-config one is inert while this is off). The licensing code is intact.
-  // Flipping this constant ALONE ships a brick: Settings.tsx's LICENSE_UI_ENABLED gates the only
-  // activation form in the app, and main's 12h heartbeat is gated on `licenseValid`, which nothing but a
-  // successful activation can set. Both switches move together, in one change, or not at all.
+  // OFF: the activation gate never renders, regardless of the stored `licenseGateEnabled` (even a locked
+  // managed-config one is inert while this is off). The Settings license section is removed. Frozen
+  // onboarding still has an optional license scene. Do not flip this constant alone.
   const LICENSE_ENFORCEMENT = false
   const licenseEnforced = LICENSE_ENFORCEMENT && settings?.licenseGateEnabled === true
   const { licenseGate, recheckLicenseGate, bootSlow } = useAppBootGates({
