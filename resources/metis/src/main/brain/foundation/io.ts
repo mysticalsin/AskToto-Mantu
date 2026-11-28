@@ -1,7 +1,29 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
-import { copyFile, link, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import {
+  copyFile,
+  link,
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  stat,
+  writeFile
+} from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import {
+  allowRoots,
+  entryEscapes,
+  guardBoundary,
+  isBoundaryRoot,
+  isVaultEscape,
+  staysInside,
+  VaultEscape
+} from './contain'
 
 const held = new AsyncLocalStorage<Set<string>>()
 const tails = new Map<string, Promise<void>>()
@@ -37,7 +59,7 @@ export function setLockStampHook(hook: (() => void | Promise<void>) | null): voi
 /** Serializes writers for one brain. Re-enters when a write calls health on the same root. */
 export function withRootLock<T>(root: string, fn: () => Promise<T>): Promise<T> {
   const current = held.getStore()
-  if (current?.has(root)) return fn()
+  if (current?.has(root)) return allowRoots([root], fn)
   const prev = (tails.get(root) ?? Promise.resolve()).then(
     () => undefined,
     () => undefined
@@ -54,7 +76,7 @@ export function withRootLock<T>(root: string, fn: () => Promise<T>): Promise<T> 
   return prev.then(() =>
     held.run(next, async () => {
       try {
-        return await fn()
+        return await allowRoots([root], fn)
       } finally {
         release()
       }
@@ -63,15 +85,18 @@ export function withRootLock<T>(root: string, fn: () => Promise<T>): Promise<T> 
 }
 
 export async function exists(path: string): Promise<boolean> {
+  await guardBoundary(path)
   try {
     await stat(path)
     return true
-  } catch {
+  } catch (err) {
+    if (isVaultEscape(err)) throw err
     return false
   }
 }
 
 export async function writeText(path: string, text: string): Promise<void> {
+  await guardBoundary(path)
   await mkdir(dirname(path), { recursive: true })
   await writeFile(path, text)
 }
@@ -81,10 +106,38 @@ export interface ListedFile {
   bytes: number
 }
 
-/** Every regular file under root, relative paths using forward slashes. */
+/** Every regular file under root. Symlinks and junctions are not followed or counted. */
 export async function listFiles(root: string): Promise<ListedFile[]> {
+  try {
+    await guardBoundary(root)
+  } catch (err) {
+    if (isVaultEscape(err)) return []
+    throw err
+  }
+  let rootInfo: { isSymbolicLink(): boolean }
+  try {
+    rootInfo = await lstat(root)
+  } catch {
+    return []
+  }
+  if (rootInfo.isSymbolicLink() && !isBoundaryRoot(root)) return []
   const out: ListedFile[] = []
+  let rootReal: string
+  try {
+    rootReal = await realpath(root)
+  } catch {
+    return []
+  }
+  const seen = new Set<string>()
   async function walk(dir: string, prefix: string): Promise<void> {
+    let dirReal = dir
+    try {
+      dirReal = await realpath(dir)
+    } catch {
+      return
+    }
+    if (!staysInside(rootReal, dirReal) || seen.has(dirReal)) return
+    seen.add(dirReal)
     let names: string[]
     try {
       names = await readdir(dir)
@@ -97,48 +150,67 @@ export async function listFiles(root: string): Promise<ListedFile[]> {
       const rel = prefix ? `${prefix}/${name}` : name
       let info
       try {
-        info = await stat(abs)
+        info = await lstat(abs)
       } catch {
         continue
       }
-      if (info.isDirectory()) await walk(abs, rel)
-      else if (info.isFile()) out.push({ rel, bytes: info.size })
+      if (await entryEscapes(rootReal, abs, info)) continue
+      if (info.isDirectory()) {
+        await walk(abs, rel)
+        continue
+      }
+      if (!info.isFile()) continue
+      try {
+        const real = await realpath(abs)
+        if (!staysInside(rootReal, real)) continue
+      } catch {
+        continue
+      }
+      out.push({ rel, bytes: info.size })
     }
   }
-  await walk(root, '')
+  await walk(rootReal, '')
   return out
 }
 
 export async function readText(path: string): Promise<string | null> {
+  await guardBoundary(path)
   try {
     return await readFile(path, 'utf8')
-  } catch {
+  } catch (err) {
+    if (isVaultEscape(err)) throw err
     return null
   }
 }
 
 /** Null when the file is missing or not valid UTF-8, so a rewrite cannot replace bytes. */
 export async function losslessText(path: string): Promise<string | null> {
+  await guardBoundary(path)
   try {
     const raw = await readFile(path)
     const text = raw.toString('utf8')
     return Buffer.from(text, 'utf8').equals(raw) ? text : null
-  } catch {
+  } catch (err) {
+    if (isVaultEscape(err)) throw err
     return null
   }
 }
 
 export async function sameBytes(a: string, b: string): Promise<boolean> {
+  await guardBoundary(a)
+  await guardBoundary(b)
   try {
     const [left, right] = await Promise.all([readFile(a), readFile(b)])
     return left.length === right.length && left.equals(right)
-  } catch {
+  } catch (err) {
+    if (isVaultEscape(err)) throw err
     return false
   }
 }
 
 /** Creates a new file, syncs it, and reads it back. Fails if the path already exists. */
 export async function writeNewVerified(path: string, text: string): Promise<void> {
+  await guardBoundary(path)
   await mkdir(dirname(path), { recursive: true })
   const handle = await open(path, 'wx')
   try {
@@ -155,7 +227,10 @@ export async function writeNewVerified(path: string, text: string): Promise<void
 }
 
 async function stageCopy(from: string, partial: string): Promise<void> {
+  await guardBoundary(from)
+  await guardBoundary(partial)
   await mkdir(dirname(partial), { recursive: true })
+  await notLink(from)
   await copyFile(from, partial)
   const handle = await open(partial, 'r+')
   try {
@@ -171,6 +246,8 @@ async function stageCopy(from: string, partial: string): Promise<void> {
 
 /** Publishes a staged copy without replacing an existing destination. */
 async function placeCopy(partial: string, to: string): Promise<void> {
+  await guardBoundary(partial)
+  await guardBoundary(to)
   try {
     await link(partial, to)
     return
@@ -198,9 +275,14 @@ async function placeCopy(partial: string, to: string): Promise<void> {
 
 /** Copies then removes the source. A crash after the copy leaves both; the source is removed only after verify. */
 export async function commitFileCopy(from: string, to: string, afterStage?: () => void): Promise<void> {
+  await guardBoundary(from)
+  await guardBoundary(to)
+  await notLink(from)
   await mkdir(dirname(to), { recursive: true })
+  await notLink(to)
   if (await exists(to)) {
     if (await sameBytes(from, to)) {
+      await notLink(from)
       await rm(from, { force: true })
       return
     }
@@ -212,6 +294,7 @@ export async function commitFileCopy(from: string, to: string, afterStage?: () =
     afterStage?.()
     if (await exists(to)) {
       if (await sameBytes(from, to)) {
+        await notLink(from)
         await rm(from, { force: true })
         return
       }
@@ -225,24 +308,40 @@ export async function commitFileCopy(from: string, to: string, afterStage?: () =
   }
 }
 
+async function notLink(path: string): Promise<void> {
+  const info = await lstat(path).catch((err: NodeJS.ErrnoException) => {
+    if (err.code === 'ENOENT') return null
+    throw err
+  })
+  if (info?.isSymbolicLink()) throw new VaultEscape()
+}
+
 export async function moveFile(from: string, to: string): Promise<void> {
+  await guardBoundary(from)
+  await guardBoundary(to)
+  await notLink(from)
   await mkdir(dirname(to), { recursive: true })
+  await notLink(to)
   if (await exists(to)) {
     if (await sameBytes(from, to)) {
+      await notLink(from)
       await rm(from, { force: true })
       return
     }
     throw new Error('exists')
   }
   try {
+    await notLink(from)
     await link(from, to)
     if (!(await sameBytes(from, to))) throw new Error('verify')
+    await notLink(from)
     await rm(from)
     return
   } catch (err) {
     if ((err as Error).message === 'verify') throw err
     if (await exists(to)) {
       if (await sameBytes(from, to)) {
+        await notLink(from)
         await rm(from, { force: true })
         return
       }
@@ -254,8 +353,10 @@ export async function moveFile(from: string, to: string): Promise<void> {
 
 /** Replaces an existing file by syncing a temp sibling, then renaming. A crash before rename leaves the old bytes. */
 export async function replaceText(path: string, text: string): Promise<void> {
+  await guardBoundary(path)
   await mkdir(dirname(path), { recursive: true })
   const partial = join(dirname(path), `.metis-rewrite-${randomUUID()}`)
+  await guardBoundary(partial)
   const handle = await open(partial, 'wx')
   try {
     await handle.writeFile(text)
@@ -267,6 +368,7 @@ export async function replaceText(path: string, text: string): Promise<void> {
     const back = await readFile(partial)
     if (!back.equals(Buffer.from(text, 'utf8'))) throw new Error('verify')
     replaceStageHook?.()
+    await notLink(path)
     await rename(partial, path)
   } catch (err) {
     await rm(partial, { force: true }).catch(() => undefined)
@@ -285,8 +387,24 @@ function pidAlive(pid: number): boolean {
 }
 
 async function lockPid(dir: string): Promise<number> {
-  const raw = await readFile(join(dir, 'pid'), 'utf8').catch(() => '')
+  const path = join(dir, 'pid')
+  await guardBoundary(path)
+  const raw = await readFile(path, 'utf8').catch((err) => {
+    if (isVaultEscape(err)) throw err
+    return ''
+  })
   return Number(raw.trim())
+}
+
+async function removeLockDir(dir: string): Promise<void> {
+  await guardBoundary(dir)
+  const info = await lstat(dir).catch((err: NodeJS.ErrnoException) => {
+    if (err.code === 'ENOENT') return null
+    throw err
+  })
+  if (!info) return
+  if (info.isSymbolicLink()) throw new VaultEscape()
+  await rm(dir, { recursive: true, force: true })
 }
 
 /** Cross-process brain lock. A live other pid blocks; a dead pid is reclaimed. */
@@ -296,16 +414,33 @@ export async function claimRootLock(root: string): Promise<boolean> {
     lockDepth.set(root, depth + 1)
     return true
   }
-  const dir = join(root, '.metis', 'root.lock')
-  await mkdir(join(root, '.metis'), { recursive: true })
+  const metis = join(root, '.metis')
+  const dir = join(metis, 'root.lock')
+  await guardBoundary(dir)
+  const metisInfo = await lstat(metis).catch((err: NodeJS.ErrnoException) => {
+    if (err.code === 'ENOENT') return null
+    throw err
+  })
+  if (metisInfo?.isSymbolicLink()) throw new VaultEscape()
+  await mkdir(metis, { recursive: true })
   const owned = await takeLockDir(dir)
   if (!owned) return false
   lockDepth.set(root, 1)
   return true
 }
 
-function discardTree(path: string): Promise<void> {
-  return rm(path, { recursive: true, force: true }).catch(() => undefined)
+async function discardTree(path: string): Promise<void> {
+  let info: { isSymbolicLink(): boolean } | null
+  try {
+    info = await lstat(path)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return
+    throw err
+  }
+  if (!info) return
+  if (info.isSymbolicLink()) throw new VaultEscape()
+  await guardBoundary(path)
+  await rm(path, { recursive: true, force: true }).catch(() => undefined)
 }
 
 function sameLockClaim(observed: number | null, moved: number): boolean {
@@ -334,10 +469,18 @@ async function replaceLockDir(dir: string, observed: number | null): Promise<boo
   let published = false
   let asideIsDead = false
   try {
+    await guardBoundary(staged)
     await mkdir(staged)
-    await writeFile(join(staged, 'pid'), `${process.pid}\n`, { flag: 'wx' })
+    const stagedPid = join(staged, 'pid')
+    await guardBoundary(stagedPid)
+    await writeFile(stagedPid, `${process.pid}\n`, { flag: 'wx' })
     if (!(await reclaimableLock(dir, observed))) return false
     if (lockReclaimHook) await lockReclaimHook()
+    const current = await lstat(dir).catch((err: NodeJS.ErrnoException) => {
+      if (err.code === 'ENOENT') return null
+      throw err
+    })
+    if (current?.isSymbolicLink()) throw new VaultEscape()
     try {
       await rename(dir, aside)
     } catch {
@@ -369,8 +512,15 @@ async function replaceLockDir(dir: string, observed: number | null): Promise<boo
 }
 
 async function stampLockPid(dir: string): Promise<boolean> {
+  const pidPath = join(dir, 'pid')
+  await guardBoundary(pidPath)
+  const existing = await lstat(pidPath).catch((err: NodeJS.ErrnoException) => {
+    if (err.code === 'ENOENT') return null
+    throw err
+  })
+  if (existing?.isSymbolicLink()) throw new VaultEscape()
   try {
-    await writeFile(join(dir, 'pid'), `${process.pid}\n`, { flag: 'wx' })
+    await writeFile(pidPath, `${process.pid}\n`, { flag: 'wx' })
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code
     // The directory we just created is already gone, or it now holds another pid.
@@ -384,17 +534,33 @@ async function stampLockPid(dir: string): Promise<boolean> {
 }
 
 async function takeLockDir(dir: string): Promise<boolean> {
+  await guardBoundary(dir)
   try {
     await mkdir(dir)
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
+    const info = await lstat(dir).catch(() => null)
+    if (info?.isSymbolicLink()) throw new VaultEscape()
+    // A link inside the lock stays. Reclaim removes that directory.
+    if (info?.isDirectory()) {
+      const names = await readdir(dir).catch((err: NodeJS.ErrnoException) => {
+        if (err.code === 'ENOENT') return null
+        if (err.code === 'ENOTDIR') return [] as string[]
+        throw err
+      })
+      if (!names) return false
+      for (const name of names) {
+        const child = await lstat(join(dir, name)).catch((err: NodeJS.ErrnoException) => {
+          if (err.code === 'ENOENT') return null
+          throw err
+        })
+        if (child?.isSymbolicLink()) throw new VaultEscape()
+      }
+    }
     const pid = await lockPid(dir)
     if (pid !== process.pid && pidAlive(pid)) return false
     const stale = !Number.isInteger(pid) || pid <= 0
-    if (stale) {
-      const info = await stat(dir).catch(() => null)
-      if (info && Date.now() - info.mtimeMs < 2000) return false
-    }
+    if (stale && info && Date.now() - info.mtimeMs < 2000) return false
     return replaceLockDir(dir, stale ? null : pid)
   }
   if (lockStampHook) await lockStampHook()
@@ -409,8 +575,13 @@ export async function releaseRootLock(root: string): Promise<void> {
   }
   lockDepth.delete(root)
   const dir = join(root, '.metis', 'root.lock')
-  if ((await lockPid(dir)) !== process.pid) return
-  await rm(dir, { recursive: true, force: true })
+  try {
+    if ((await lockPid(dir)) !== process.pid) return
+    await removeLockDir(dir)
+  } catch (err) {
+    if (isVaultEscape(err)) return
+    throw err
+  }
 }
 
 const CLOUD_ROOT = /OneDrive|CloudStorage/i
@@ -418,13 +589,20 @@ const SYNC_PARTIAL = /(^~\$)|\.tmp$|conflicted copy/i
 
 /** True when this folder looks cloud-backed and a recent partial is still in it. */
 export async function cloudSyncActive(root: string): Promise<boolean> {
+  return allowRoots([root], () => cloudPartialActive(root))
+}
+
+async function cloudPartialActive(root: string): Promise<boolean> {
   if (!CLOUD_ROOT.test(root)) return false
   const now = Date.now()
   for (const file of await listFiles(root)) {
     if (file.rel.startsWith('.metis/')) continue
     const name = file.rel.split('/').pop() ?? file.rel
     if (!SYNC_PARTIAL.test(name)) continue
-    const info = await stat(join(root, file.rel)).catch(() => null)
+    const abs = join(root, file.rel)
+    await guardBoundary(abs)
+    const info = await lstat(abs).catch(() => null)
+    if (info?.isSymbolicLink()) continue
     if (info && now - info.mtimeMs < 120000) return true
   }
   return false
