@@ -78,7 +78,8 @@ describe('assistant model (G48)', () => {
       { file: '2026-10-01-a.md', mode: 'sales' },
       { file: '2026-10-02-b.md', mode: 'custom-1' },
       { file: '2026-10-03-c.md', mode: 'deleted-mode' },
-      { file: '2026-10-04-d.md', mode: '' }
+      { file: '2026-10-04-d.md', mode: '' },
+      { file: '2026-10-05-e.md', mode: 'recruiting' }
     ]
     const mapping = mapMeetingsToAssistants(meetings, [{ id: 'custom-1', label: 'My Mode' }])
     expect(mapping.map((m) => m.meetingId)).toEqual(meetings.map((m) => m.file))
@@ -86,7 +87,8 @@ describe('assistant model (G48)', () => {
       ['sys-sales', true],
       ['sys-custom-1', true],
       ['sys-general', false],
-      ['sys-general', false]
+      ['sys-general', false],
+      ['sys-interview', true]
     ])
   })
 })
