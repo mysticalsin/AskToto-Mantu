@@ -66,9 +66,11 @@ export function historyNotice(input: {
   remember: boolean
   status: DictationHistoryList['status']
   count: number
+  noMic?: boolean
 }): string | null {
   if (input.status === 'unavailable') return LIBRARY_COPY.historyUnavailable
   if (input.count > 0) return input.remember ? null : LIBRARY_COPY.historyOffKept
+  if (input.noMic) return 'Nothing is kept now.'
   return input.remember ? LIBRARY_COPY.historyEmpty : LIBRARY_COPY.historyOff
 }
 

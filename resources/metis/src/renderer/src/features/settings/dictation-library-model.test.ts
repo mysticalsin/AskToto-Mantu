@@ -35,6 +35,11 @@ describe('History notice', () => {
     expect(historyNotice({ remember: false, status: 'ok', count: 0 })).toBe(LIBRARY_COPY.historyOff)
   })
 
+  it('does not ask you to turn history on when no microphone can dictate', () => {
+    expect(historyNotice({ remember: false, status: 'ok', count: 0, noMic: true })).toBe('Nothing is kept now.')
+    expect(historyNotice({ remember: false, status: 'ok', count: 0, noMic: true })).not.toMatch(/Turn on/)
+  })
+
   it('still lists old entries when remembering was turned off, with the off hint', () => {
     expect(historyNotice({ remember: false, status: 'ok', count: 3 })).toBe(LIBRARY_COPY.historyOffKept)
   })

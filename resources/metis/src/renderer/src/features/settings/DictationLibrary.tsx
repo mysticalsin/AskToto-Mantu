@@ -135,12 +135,14 @@ export function MyWords({ disabled, noMic = false }: { disabled: boolean; noMic?
 export function DictationHistory({
   remember,
   refreshKey,
-  disabled
+  disabled,
+  noMic = false
 }: {
   remember: boolean
   /** Changes when a dictation finishes, so a new entry appears without reopening Settings. */
   refreshKey: string
   disabled: boolean
+  noMic?: boolean
 }): JSX.Element {
   const [history, setHistory] = useState<DictationHistoryList>(EMPTY_HISTORY)
   const reload = useCallback(() => {
@@ -153,7 +155,7 @@ export function DictationHistory({
   }, [])
   useEffect(reload, [reload, remember, refreshKey])
 
-  const notice = historyNotice({ remember, status: history.status, count: history.entries.length })
+  const notice = historyNotice({ remember, status: history.status, count: history.entries.length, noMic })
   const now = Date.now()
   const copy = (text: string): void => void navigator.clipboard?.writeText(text).catch(() => undefined)
 

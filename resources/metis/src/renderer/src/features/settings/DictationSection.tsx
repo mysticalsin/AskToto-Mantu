@@ -259,6 +259,7 @@ export function DictationSection({
           remember={dictation.rememberText === true}
           refreshKey={status?.state ?? ''}
           disabled={false}
+          noMic={noMic}
         />
 
         {mac && (
