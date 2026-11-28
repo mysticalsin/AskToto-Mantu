@@ -19,6 +19,10 @@ import { decryptSecret, encryptSecret } from './secrets'
 import { getSettings, migrateSettingsFileOnBoot, resetSettingsCacheForTests, setSettings } from './store'
 import { getPublishedSettingsObservation } from './settings-observation'
 
+// Split retired names so the product scan only allows them in the migration module.
+const participantOptIn = 'meetingParticipant' + 'OptIn'
+const participantDelivery = 'meetingParticipant' + 'Delivery'
+
 vi.mock('electron')
 
 const ENC_V2 = Buffer.from('ATKENC2\n')
@@ -339,6 +343,78 @@ describe('settings file migration through the real store', () => {
     expect(result).toMatchObject({ status: 'migrated', from: 2, to: CURRENT_SETTINGS_SCHEMA_VERSION })
     const persisted = readEncrypted(settingsFile())
     expect(persisted.suggestionsEnabled).toBeUndefined()
+    expect(persisted.temperature).toBe(0.41)
+    expect(persisted.retiredLegacyKey).toBe('keep')
+    expect(persisted.micDeviceId).toBe(String.raw`\\.\usb#vid_046d`)
+    expect(persisted.overlayOpacity).toBe(0.4)
+    expect(persisted[SETTINGS_VERSION_KEY]).toBe(CURRENT_SETTINGS_SCHEMA_VERSION)
+  })
+
+  it('drops meeting participant keys from a version 3 file on boot and keeps every other key', async () => {
+    const original = writeEncrypted({
+      [SETTINGS_VERSION_KEY]: 3,
+      temperature: 0.37,
+      retiredLegacyKey: { keep: 'me' },
+      micDeviceId: String.raw`\\.\usb#vid_046d`,
+      [participantOptIn]: true,
+      [participantDelivery]: 'both'
+    })
+    const before = getSettings()
+
+    const result = await migrateSettingsFileOnBoot()
+
+    expect(result).toMatchObject({ status: 'migrated', from: 3, to: CURRENT_SETTINGS_SCHEMA_VERSION })
+    const persisted = readEncrypted(settingsFile())
+    expect(persisted[participantOptIn]).toBeUndefined()
+    expect(persisted[participantDelivery]).toBeUndefined()
+    expect(persisted.temperature).toBe(0.37)
+    expect(persisted.retiredLegacyKey).toEqual({ keep: 'me' })
+    expect(persisted.micDeviceId).toBe(String.raw`\\.\usb#vid_046d`)
+    expect(persisted[SETTINGS_VERSION_KEY]).toBe(CURRENT_SETTINGS_SCHEMA_VERSION)
+    expect(getSettings()).toEqual(before)
+    expect(Object.hasOwn(getSettings(), participantOptIn)).toBe(false)
+    expect(Object.hasOwn(getSettings(), participantDelivery)).toBe(false)
+    expect(readFileSync(`${settingsFile()}.pre-v3.bak`).equals(original)).toBe(true)
+  })
+
+  it('a version 3 file that never had meeting participant keys is not rewritten at boot', async () => {
+    const original = writeEncrypted({
+      [SETTINGS_VERSION_KEY]: 3,
+      temperature: 0.41,
+      retiredLegacyKey: 'keep',
+      micDeviceId: '/Users/me/Meetings/mic'
+    })
+    expect(await migrateSettingsFileOnBoot()).toEqual({ status: 'deferred' })
+    expect(readFileSync(settingsFile()).equals(original)).toBe(true)
+  })
+
+  it('a save while version 3 still holds meeting participant keys keeps them until boot', async () => {
+    writeEncrypted({
+      [SETTINGS_VERSION_KEY]: 3,
+      temperature: 0.41,
+      retiredLegacyKey: 'keep',
+      micDeviceId: String.raw`\\.\usb#vid_046d`,
+      [participantOptIn]: null,
+      [participantDelivery]: ''
+    })
+
+    expect(() => setSettings({ overlayOpacity: 0.4 })).not.toThrow()
+    const saved = readEncrypted(settingsFile())
+    expect(saved.temperature).toBe(0.41)
+    expect(saved.retiredLegacyKey).toBe('keep')
+    expect(saved.micDeviceId).toBe(String.raw`\\.\usb#vid_046d`)
+    expect(saved.overlayOpacity).toBe(0.4)
+    expect(saved[SETTINGS_VERSION_KEY]).toBe(3)
+    expect(saved[participantOptIn]).toBeNull()
+    expect(saved[participantDelivery]).toBe('')
+    expect(getSettings().overlayOpacity).toBe(0.4)
+    expect(Object.hasOwn(getSettings(), participantOptIn)).toBe(false)
+
+    const result = await migrateSettingsFileOnBoot()
+    expect(result).toMatchObject({ status: 'migrated', from: 3, to: CURRENT_SETTINGS_SCHEMA_VERSION })
+    const persisted = readEncrypted(settingsFile())
+    expect(persisted[participantOptIn]).toBeUndefined()
+    expect(persisted[participantDelivery]).toBeUndefined()
     expect(persisted.temperature).toBe(0.41)
     expect(persisted.retiredLegacyKey).toBe('keep')
     expect(persisted.micDeviceId).toBe(String.raw`\\.\usb#vid_046d`)

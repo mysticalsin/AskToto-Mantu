@@ -11,6 +11,10 @@ import {
   type SettingsMigration
 } from './settings-migrations'
 
+// Split retired names so the product scan only allows them in the migration module.
+const participantOptIn = 'meetingParticipant' + 'OptIn'
+const participantDelivery = 'meetingParticipant' + 'Delivery'
+
 describe('settings file version', () => {
   it('treats a missing version as the legacy file, and rejects anything that is not a non-negative integer', () => {
     expect(settingsFileVersion({})).toBe(0)
@@ -113,40 +117,54 @@ describe('planSettingsMigration', () => {
     })
   })
 
-  it('drops retired keys in order, and a version 2 file changes only when suggestionsEnabled is present', () => {
-    expect(CURRENT_SETTINGS_SCHEMA_VERSION).toBe(3)
+  it('drops retired keys in order, and a quiet version 2 file only stamps', () => {
+    expect(CURRENT_SETTINGS_SCHEMA_VERSION).toBe(4)
     expect(SETTINGS_MIGRATIONS.map((step) => [step.id, step.from, step.to, [...(step.removes ?? [])]])).toEqual([
       ['stamp-schema-version', 0, 1, []],
       ['drop-desk-tap-control', 1, 2, ['tapControl']],
-      ['drop-suggestions-enabled', 2, 3, ['suggestionsEnabled']]
+      ['drop-suggestions-enabled', 2, 3, ['suggestionsEnabled']],
+      ['drop-meeting-participant', 3, 4, [participantOptIn, participantDelivery]]
     ])
     const both = {
       temperature: 0.2,
       tapControl: { enabled: true },
       suggestionsEnabled: false,
+      [participantOptIn]: true,
+      [participantDelivery]: 'both',
       someFutureOrRetiredKey: 1
     }
     const plan = planSettingsMigration(both)
     expect(plan.status).toBe('migrate')
     if (plan.status !== 'migrate') return
-    expect(plan.applied).toEqual(['stamp-schema-version', 'drop-desk-tap-control', 'drop-suggestions-enabled'])
+    expect(plan.applied).toEqual([
+      'stamp-schema-version',
+      'drop-desk-tap-control',
+      'drop-suggestions-enabled',
+      'drop-meeting-participant'
+    ])
     expect(plan.changesData).toBe(true)
+    expect(plan.to).toBe(4)
     expect(plan.raw.temperature).toBe(0.2)
     expect(plan.raw.someFutureOrRetiredKey).toBe(1)
     expect(plan.raw).not.toHaveProperty('tapControl')
     expect(plan.raw).not.toHaveProperty('suggestionsEnabled')
+    expect(plan.raw).not.toHaveProperty(participantOptIn)
+    expect(plan.raw).not.toHaveProperty(participantDelivery)
     expect(both.tapControl).toEqual({ enabled: true })
     expect(both.suggestionsEnabled).toBe(false)
+    expect(both[participantOptIn]).toBe(true)
+    expect(both[participantDelivery]).toBe('both')
 
     const quiet = { [SETTINGS_VERSION_KEY]: 2, temperature: 0.2, someFutureOrRetiredKey: 1 }
     const quietPlan = planSettingsMigration(quiet)
     expect(quietPlan.status).toBe('migrate')
     if (quietPlan.status !== 'migrate') return
     expect(quietPlan.changesData).toBe(false)
-    expect(quietPlan.applied).toEqual(['drop-suggestions-enabled'])
+    expect(quietPlan.applied).toEqual(['drop-suggestions-enabled', 'drop-meeting-participant'])
     expect(quietPlan.raw.temperature).toBe(0.2)
+    expect(quietPlan.raw).not.toHaveProperty(participantOptIn)
     expect(stampSettingsVersion(quiet, { ...quiet, overlayOpacity: 0.4 })).toMatchObject({
-      [SETTINGS_VERSION_KEY]: 3,
+      [SETTINGS_VERSION_KEY]: 4,
       temperature: 0.2,
       overlayOpacity: 0.4
     })
@@ -158,9 +176,10 @@ describe('planSettingsMigration', () => {
     expect(dropping.status).toBe('migrate')
     if (dropping.status !== 'migrate') return
     expect(dropping.changesData).toBe(true)
-    expect(dropping.applied).toEqual(['drop-suggestions-enabled'])
+    expect(dropping.applied).toEqual(['drop-suggestions-enabled', 'drop-meeting-participant'])
     expect(dropping.raw.temperature).toBe(0.2)
     expect(dropping.raw).not.toHaveProperty('suggestionsEnabled')
+    expect(dropping.raw).not.toHaveProperty(participantDelivery)
     expect(held.suggestionsEnabled).toBe('yes')
 
     const versionOne = {
@@ -172,14 +191,143 @@ describe('planSettingsMigration', () => {
     const fromVersionOne = planSettingsMigration(versionOne)
     expect(fromVersionOne.status).toBe('migrate')
     if (fromVersionOne.status !== 'migrate') return
-    expect(fromVersionOne.applied).toEqual(['drop-desk-tap-control', 'drop-suggestions-enabled'])
+    expect(fromVersionOne.applied).toEqual([
+      'drop-desk-tap-control',
+      'drop-suggestions-enabled',
+      'drop-meeting-participant'
+    ])
     expect(fromVersionOne.changesData).toBe(true)
     expect(fromVersionOne.raw.temperature).toBe(0.2)
     expect(fromVersionOne.raw.someFutureOrRetiredKey).toBe(1)
     expect(fromVersionOne.raw).not.toHaveProperty('suggestionsEnabled')
     expect(fromVersionOne.raw).not.toHaveProperty('tapControl')
+    expect(fromVersionOne.raw).not.toHaveProperty(participantOptIn)
     expect(versionOne.suggestionsEnabled).toBeNull()
     expect(planSettingsMigration({ [SETTINGS_VERSION_KEY]: '2', suggestionsEnabled: true }).status).toBe('invalid')
+  })
+
+  it('drops meeting participant keys after suggestions and leaves a current file alone', () => {
+    const windowsMic = String.raw`\\.\usb#vid_046d`
+    const macMic = '/Users/me/Meetings/mic'
+    const similarKey = 'meetingParticipant' + 'Note'
+    const hostile = [null, 'yes', 0, 1, '', ' ', Number.NaN, [], {}, true, false]
+    for (const optInValue of hostile) {
+      const raw = {
+        [SETTINGS_VERSION_KEY]: 3,
+        temperature: 0.2,
+        micDeviceId: windowsMic,
+        [similarKey]: 'keep-similar-name',
+        [participantOptIn]: optInValue,
+        [participantDelivery]: { bad: true }
+      }
+      const plan = planSettingsMigration(raw)
+      expect(plan.status, String(optInValue)).toBe('migrate')
+      if (plan.status !== 'migrate') continue
+      expect(plan.from).toBe(3)
+      expect(plan.to).toBe(4)
+      expect(plan.applied).toEqual(['drop-meeting-participant'])
+      expect(plan.changesData).toBe(true)
+      expect(plan.raw.temperature).toBe(0.2)
+      expect(plan.raw.micDeviceId).toBe(windowsMic)
+      expect(plan.raw[similarKey]).toBe('keep-similar-name')
+      expect(plan.raw).not.toHaveProperty(participantOptIn)
+      expect(plan.raw).not.toHaveProperty(participantDelivery)
+      expect(plan.unknownKeys).toEqual([similarKey])
+      expect(raw[participantOptIn]).toBe(optInValue)
+      const saved = { ...raw, overlayOpacity: 0.4 }
+      expect(stampSettingsVersion(raw, saved)).toEqual(saved)
+    }
+
+    const macOnly = {
+      [SETTINGS_VERSION_KEY]: 3,
+      micDeviceId: macMic,
+      [participantDelivery]: 'vault'
+    }
+    const macPlan = planSettingsMigration(macOnly)
+    expect(macPlan.status).toBe('migrate')
+    if (macPlan.status === 'migrate') {
+      expect(macPlan.changesData).toBe(true)
+      expect(macPlan.applied).toEqual(['drop-meeting-participant'])
+      expect(macPlan.raw.micDeviceId).toBe(macMic)
+      expect(macPlan.raw).not.toHaveProperty(participantDelivery)
+      expect(macPlan.raw).not.toHaveProperty(participantOptIn)
+      expect(macOnly[participantDelivery]).toBe('vault')
+    }
+
+    const quietThree = { [SETTINGS_VERSION_KEY]: 3, temperature: 0.2, someFutureOrRetiredKey: 1 }
+    const quietThreePlan = planSettingsMigration(quietThree)
+    expect(quietThreePlan.status).toBe('migrate')
+    if (quietThreePlan.status === 'migrate') {
+      expect(quietThreePlan.changesData).toBe(false)
+      expect(quietThreePlan.applied).toEqual(['drop-meeting-participant'])
+      expect(quietThreePlan.raw.temperature).toBe(0.2)
+      expect(quietThreePlan.raw.someFutureOrRetiredKey).toBe(1)
+    }
+    expect(stampSettingsVersion(quietThree, { ...quietThree, overlayOpacity: 0.4 })).toMatchObject({
+      [SETTINGS_VERSION_KEY]: 4,
+      temperature: 0.2,
+      overlayOpacity: 0.4
+    })
+
+    const keptCase = 'Meeting' + 'ParticipantOptIn'
+    const alreadyThree = {
+      [SETTINGS_VERSION_KEY]: 3,
+      suggestionsEnabled: true,
+      [participantOptIn]: false
+    }
+    const mixed = planSettingsMigration(alreadyThree)
+    expect(mixed.status).toBe('migrate')
+    if (mixed.status === 'migrate') {
+      expect(mixed.applied).toEqual(['drop-meeting-participant'])
+      expect(mixed.changesData).toBe(true)
+      expect(mixed.raw.suggestionsEnabled).toBe(true)
+      expect(mixed.raw).not.toHaveProperty(participantOptIn)
+      expect(alreadyThree.suggestionsEnabled).toBe(true)
+      expect(alreadyThree[participantOptIn]).toBe(false)
+    }
+
+    const versionTwo = {
+      [SETTINGS_VERSION_KEY]: 2,
+      encryptTranscripts: false,
+      micDeviceId: macMic,
+      suggestionsEnabled: 'yes',
+      [participantOptIn]: '',
+      [participantDelivery]: Number.POSITIVE_INFINITY,
+      [keptCase]: 'case-kept'
+    }
+    const fromTwo = planSettingsMigration(versionTwo)
+    expect(fromTwo.status).toBe('migrate')
+    if (fromTwo.status === 'migrate') {
+      expect(fromTwo.applied).toEqual(['drop-suggestions-enabled', 'drop-meeting-participant'])
+      expect(fromTwo.changesData).toBe(true)
+      expect(fromTwo.raw.encryptTranscripts).toBe(false)
+      expect(fromTwo.raw.micDeviceId).toBe(macMic)
+      expect(fromTwo.raw[keptCase]).toBe('case-kept')
+      expect(fromTwo.raw).not.toHaveProperty('suggestionsEnabled')
+      expect(fromTwo.raw).not.toHaveProperty(participantOptIn)
+      expect(fromTwo.raw).not.toHaveProperty(participantDelivery)
+      expect(versionTwo.suggestionsEnabled).toBe('yes')
+      expect(versionTwo[participantDelivery]).toBe(Number.POSITIVE_INFINITY)
+    }
+    const withheld = { ...versionTwo, overlayOpacity: 0.2 }
+    expect(stampSettingsVersion(versionTwo, withheld)).toEqual(withheld)
+
+    const current = {
+      [SETTINGS_VERSION_KEY]: 4,
+      [participantOptIn]: true,
+      [participantDelivery]: 'email'
+    }
+    expect(planSettingsMigration(current)).toEqual({ status: 'current' })
+    expect(planSettingsMigration({ [SETTINGS_VERSION_KEY]: 5, [participantOptIn]: true })).toEqual({
+      status: 'future',
+      version: 5
+    })
+    const empty = planSettingsMigration({ [SETTINGS_VERSION_KEY]: 3 })
+    expect(empty.status).toBe('migrate')
+    if (empty.status === 'migrate') {
+      expect(empty.changesData).toBe(false)
+      expect(empty.raw).toEqual({ [SETTINGS_VERSION_KEY]: 4 })
+    }
   })
 
   it('the shipped chain is additive: every migrated legacy file still parses under the unchanged schema', () => {

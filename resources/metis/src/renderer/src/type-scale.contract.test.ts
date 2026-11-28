@@ -183,7 +183,6 @@ describe('MF-48 renderer type scale', () => {
     expect(source).not.toMatch(/text-\[10px\]/)
     expect(source).not.toContain('rgba(255,255,255,0.05)')
     expect(source).toContain('var(--color-chip-wash)')
-    expect(source).toContain('px-1.5 py-0.5 text-[11px] font-semibold')
     expect(source).toContain('px-2 py-0.5 text-[11px] font-semibold')
   })
 

@@ -352,7 +352,7 @@ describe('render-gate property — no unverified NUMBER ever reaches the Attenti
     expect(items.filter((i) => i.entityKind === 'deal' && i.id === slug)).toEqual([]) // nothing contradicts it — not flagged
 
     // The redaction lives ONLY in the attention feed; every other reader of the record (money card,
-    // Mars, formatDeal) still shows the real, legitimately-verified figure untouched.
+    // formatDeal) still shows the real, legitimately-verified figure untouched.
     const stored = readDeal(s, slug)!
     expect(containsValue(formatDeal(stored), CLEAN_VERIFIED_AMOUNT)).toBe(true)
   })
