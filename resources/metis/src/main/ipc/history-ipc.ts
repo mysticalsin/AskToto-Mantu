@@ -6,7 +6,7 @@
  */
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { IPC } from '@shared/ipc'
-import { MEETINGS_FOLDER_SIGN_IN } from '@shared/meetings-folder-open'
+import { MEETING_FILE_CANNOT_OPEN, MEETINGS_FOLDER_SIGN_IN } from '@shared/meetings-folder-open'
 import { getSettings } from '../store'
 import { auditLog } from '../logger'
 import { safeMeetingBasename } from '../meeting-path'
@@ -45,7 +45,7 @@ export function registerHistoryIpc(deps: HistoryIpcDependencies): void {
     // Only ever open Métis's own .md meeting transcripts. The meetings folder is user-chosen
     // (could be Desktop/Downloads), and shell.openPath launches the OS handler for whatever it finds,
     // which would execute a .command/.app/.exe. Mirror deleteMeeting()/debriefSave()'s .md guard.
-    if (!safeName) return ''
+    if (!safeName) return MEETING_FILE_CANNOT_OPEN
     // Encrypted transcripts are unreadable in an editor — the target is a decrypted temp copy instead.
     const target = await openExplicitly(
       safeName,

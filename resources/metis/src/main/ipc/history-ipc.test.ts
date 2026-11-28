@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { IPC } from '@shared/ipc'
-import { MEETINGS_FOLDER_SIGN_IN } from '@shared/meetings-folder-open'
+import { MEETING_FILE_CANNOT_OPEN, MEETINGS_FOLDER_SIGN_IN } from '@shared/meetings-folder-open'
 
+const safeMeetingBasename = vi.hoisted(() => vi.fn((file: string) => file))
 vi.mock('electron', () => ({}))
 vi.mock('../store', () => ({ getSettings: () => ({}) }))
 vi.mock('../logger', () => ({ auditLog: vi.fn() }))
-vi.mock('../meeting-path', () => ({ safeMeetingBasename: (file: string) => file }))
+vi.mock('../meeting-path', () => ({ safeMeetingBasename }))
 vi.mock('../transcripts', () => ({ resolveMeetingsFolder: () => '/meetings' }))
 vi.mock('../history-actions', () => ({ meetingOpenTarget: vi.fn() }))
 vi.mock('../history-read', () => ({ listMeetings: vi.fn(), searchMeetingsLatest: vi.fn() }))
@@ -39,6 +40,12 @@ describe('recallOpen sign-in', () => {
 
   it('does not report a meeting as opened when sign-in is required', async () => {
     expect(await openMeeting(false)).toBe(MEETINGS_FOLDER_SIGN_IN)
+    expect(openExplicitly).not.toHaveBeenCalled()
+  })
+
+  it('does not report a meeting as opened when the file is not a meeting', async () => {
+    safeMeetingBasename.mockReturnValueOnce('')
+    expect(await openMeeting(true)).toBe(MEETING_FILE_CANNOT_OPEN)
     expect(openExplicitly).not.toHaveBeenCalled()
   })
 })
