@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { audioChoiceLine } from './AudioTab'
+import { audioChoiceLine, preloadScreenOffHint } from './AudioTab'
 
 describe('Listen to choice lines', () => {
   it('names a missing microphone or speaker instead of describing a capture that cannot run', () => {
@@ -19,5 +19,12 @@ describe('Listen to choice lines', () => {
     expect(audioChoiceLine('both', 'Needs Mic + Screen Recording', { input: 1, output: 1 })).toBe(
       'Needs Mic + Screen Recording'
     )
+  })
+
+  it('does not promise that preloading the screen will read it when there is no reader', () => {
+    expect(preloadScreenOffHint(true)).toBe(
+      'This stays off. The screen reader is not on this computer.'
+    )
+    expect(preloadScreenOffHint(false)).toMatch(/when you switch windows/)
   })
 })

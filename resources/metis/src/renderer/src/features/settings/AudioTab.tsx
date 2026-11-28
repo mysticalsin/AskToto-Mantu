@@ -7,6 +7,8 @@ import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterp
 import { effectiveCloudSttProvider, type CloudSttProviderId } from '@shared/cloud-stt-provider'
 import { MODEL_POLICY_CAPABILITY_LABELS } from '@shared/model-policy'
 import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
+import { SCREEN_READER_ABSENT } from '@shared/ocr-availability'
+import { screenReaderFromAvailability } from '../../lib/ask-placeholder'
 import { useAudioDeviceCounts } from '../../components/CaptureRightRow'
 import { FieldHint, TextButton } from '../../components/ui'
 import { LazyInput } from '../../ui/LazyText'
@@ -76,6 +78,12 @@ function getAudioChoices(): {
 
 const AUDIO_SOURCE_LOCK_REASON =
   "Your organization chooses whose audio is transcribed. You can't change it here."
+
+/** The off-state line for preloading the screen. A missing reader must not promise that turning it on will read. */
+export function preloadScreenOffHint(readerOff: boolean): string {
+  if (readerOff) return `This stays off. ${SCREEN_READER_ABSENT}`
+  return 'This stays off until you turn it on. It then reads the screen on this device when you switch windows, so a screen question can answer without a new capture. Nothing extra is sent, and Private View turns it off.'
+}
 
 /** The line under a Listen to choice. A missing device is named. A present device keeps the requirement. */
 export function audioChoiceLine(
@@ -671,7 +679,7 @@ export function AudioTab({
           label="Preload screen context (on-device)"
           desc={
             !settings.backgroundScreenContext
-              ? "This stays off until you turn it on. It then reads the screen on this device when you switch windows, so a screen question can answer without a new capture. Nothing extra is sent, and Private View turns it off."
+              ? preloadScreenOffHint(screenReaderFromAvailability(settings.ocrAvailable, host) === 'off')
               : settings.backgroundScreenReady
               ? // Deliberately does not name the local model as the reader: on macOS the
                 // reader can be the Vision OCR helper, with no model involved at all.
