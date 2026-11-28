@@ -58,10 +58,10 @@ const SYSTEM_SETTINGS_URLS: Partial<Record<NodeJS.Platform, Record<SystemSetting
   }
 }
 
-/** Read the OS state. A failed login-item read reports unsupported rather than guessing. */
+/** Read the OS state. A failed login-item read reports unsupported rather than guessing. Linux has no login-item API. */
 export function readSettingsOsState(os: SettingsSystemOs, refreshLoginItem: () => boolean | null): SettingsOsState {
   let loginItem: SettingsOsState['loginItem'] = { supported: false, enabled: false, requiresApproval: false }
-  const openAtLogin = refreshLoginItem()
+  const openAtLogin = os.platform === 'linux' ? null : refreshLoginItem()
   if (openAtLogin !== null) {
     let read: LoginItemSettings | undefined
     try {
@@ -95,10 +95,12 @@ export function applyLoginItem(
   refreshLoginItem: () => boolean | null,
   os: SettingsSystemOs = electronOs
 ): void {
-  try {
-    os.setLoginItemSettings({ openAtLogin })
-  } catch {
-    /* not supported on this platform; the refresh below records what is true */
+  if (os.platform !== 'linux') {
+    try {
+      os.setLoginItemSettings({ openAtLogin })
+    } catch {
+      /* not supported on this platform; the refresh below records what is true */
+    }
   }
   refreshLoginItem()
 }
