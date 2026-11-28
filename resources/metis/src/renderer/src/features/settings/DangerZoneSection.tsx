@@ -7,6 +7,7 @@ import { Section } from '../../ui/Section'
 import { ManagedChip } from '../../ui/ManagedChip'
 import { ctl } from '../../ui/ctl'
 import { useConfirm, type ConfirmFn } from '../../ui/confirm-context'
+import { deleteAllMeetingsDialog } from '@shared/recall-delete-all-dialog'
 import { retentionDeleteConfirmation, retentionDeleteUnknownConfirmation } from './settings-confirmations'
 
 const RETENTION_OPTIONS: { days: number; label: string }[] = [
@@ -218,7 +219,9 @@ export function DangerZoneSection({
       </select>
       <div className="mt-4 flex items-start justify-between gap-3 rounded-lg border border-[var(--cl-destructive)]/30 bg-[var(--cl-destructive)]/5 px-3 py-2.5">
         <div className="min-w-0">
-          <div className="text-[13px] font-medium text-[color:var(--cl-foreground)]">Delete saved meetings</div>
+          <div className="text-[13px] font-medium text-[color:var(--cl-foreground)]">
+            {savedMeetings == null ? 'Saved data' : deleteAllMeetingsDialog(savedMeetings).title}
+          </div>
           <div className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
             {deleteMeetingsDesc(savedMeetings)}
           </div>
@@ -229,7 +232,8 @@ export function DangerZoneSection({
           disabled={busy}
           className="no-drag cl-focus flex shrink-0 items-center gap-1.5 rounded-[10px] border border-[var(--cl-destructive)]/40 bg-[var(--cl-destructive)]/15 px-3 py-2 text-[12px] font-medium text-[color:var(--cl-destructive)] hover:bg-[var(--cl-destructive)]/25 disabled:opacity-50"
         >
-          <Trash2 size={13} /> {busy ? 'Deleting…' : savedMeetings === 0 ? 'Delete notes and graph' : 'Delete meetings'}
+          <Trash2 size={13} />{' '}
+          {busy ? 'Deleting…' : savedMeetings === 0 ? deleteAllMeetingsDialog(0).confirm : 'Delete meetings'}
         </button>
       </div>
       {preservedCopies.length > 0 && (

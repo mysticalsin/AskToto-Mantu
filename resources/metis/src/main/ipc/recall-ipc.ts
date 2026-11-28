@@ -8,7 +8,7 @@
  * write come in through the dependencies so this module stays free of window state and synchronous fs.
  */
 import { basename, join } from 'node:path'
-import { deleteAllMeetingsDialog } from './recall-delete-all-dialog'
+import { deleteAllMeetingsDialog } from '../../shared/recall-delete-all-dialog'
 import { app, type IpcMain, type IpcMainInvokeEvent, type MessageBoxOptions } from 'electron'
 import {
   IPC,
@@ -405,7 +405,7 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
       const dialogCopy = deleteAllMeetingsDialog(meetingCount)
       const dialogOpts = {
         type: 'warning' as const,
-        title: 'Delete saved meetings',
+        title: dialogCopy.title,
         // Zero meetings is NOT an empty profile: the derived artifacts (.brain, the published wiki mirror,
         // the graph) outlive the transcripts they were built from, so a folder whose meetings were already
         // deleted one at a time still has plaintext to erase. This flow runs for it too.
