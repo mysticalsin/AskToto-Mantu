@@ -45,6 +45,8 @@ export function SuggestionsSection({
     }
   }, [])
   const health = source.list ? queueHealth(source.list) : null
+  const calendarWaits = calendarReady === false
+  const desc = suggestionsDesc(calendarReady)
 
   const checkNow = (): void => {
     setChecking(true)
@@ -64,7 +66,8 @@ export function SuggestionsSection({
     <div className="flex flex-col gap-2">
       <ToggleRow
         label="Suggestions"
-        desc={suggestionsDesc(calendarReady)}
+        desc={calendarWaits ? undefined : desc}
+        describedBy={calendarWaits ? 'suggestions-calendar-wait' : undefined}
         on={enabled}
         disabled={managed}
         onChange={(v) => {
@@ -72,6 +75,14 @@ export function SuggestionsSection({
           setTimeout(() => void source.refetch(), 300)
         }}
       />
+      {calendarWaits ? (
+        <p
+          id="suggestions-calendar-wait"
+          className="m-0 px-1 pb-1 text-[12px] leading-snug text-[color:var(--cl-foreground)]"
+        >
+          {desc}
+        </p>
+      ) : null}
       {enabled ? (
         <div className="flex items-center gap-2">
           <button

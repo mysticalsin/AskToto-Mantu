@@ -8,6 +8,9 @@ describe('suggestions description', () => {
       'Off by default. It can use what you have asked Métis to remember. Calendar suggestions wait until Microsoft sign-in can read your calendar.'
     )
     expect(suggestionsDesc(false)).not.toMatch(/reads your calendar/)
+    const src = readFileSync(new URL('./SuggestionsSection.tsx', import.meta.url), 'utf8')
+    expect(src).toContain('id="suggestions-calendar-wait"')
+    expect(src).toMatch(/calendarWaits \? undefined : desc/)
   })
 
   it('offers Check now only while suggestions are on', () => {
