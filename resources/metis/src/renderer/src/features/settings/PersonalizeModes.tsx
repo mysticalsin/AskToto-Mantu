@@ -119,6 +119,10 @@ function ContextDocs({
   const [drag, setDrag] = useState(false)
   const [note, setNote] = useState<string | null>(null)
   const inputId = useId()
+  // The add note belongs to the mode that was just changed. Another mode, or a removal, must not keep it.
+  useEffect(() => {
+    setNote(null)
+  }, [mode])
   const writeDocs = (next: { name: string; text: string }[]): void =>
     patch({ contextDocs: { ...settings.contextDocs, [mode]: next } })
 
@@ -154,7 +158,10 @@ function ContextDocs({
     setNote(bits.join(' '))
   }
 
-  const remove = (i: number): void => writeDocs(docs.filter((_, idx) => idx !== i))
+  const remove = (i: number): void => {
+    setNote(null)
+    writeDocs(docs.filter((_, idx) => idx !== i))
+  }
 
   return (
     <Section title="Context documents" desc="Kept per mode and read on this device." notice="privacy">
