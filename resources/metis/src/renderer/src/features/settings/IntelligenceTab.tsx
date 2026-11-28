@@ -647,7 +647,7 @@ export function OperatorMcpServersSection(): JSX.Element | null {
 
 /** The graph switch. With no saved meeting it does not say the graph is of notes that exist. */
 export function knowledgeGraphLabel(savedMeetings?: number | null): string {
-  if (savedMeetings === 0) return 'Build a knowledge graph'
+  if (savedMeetings == null || savedMeetings === 0) return 'Build a knowledge graph'
   return 'Build a knowledge graph of my notes'
 }
 
