@@ -596,5 +596,8 @@ describe('Settings brain health', () => {
     expect(src).toContain('Reorganize')
     expect(src).toContain('brainStructure')
     expect(src).toContain('Copies the folder before moving files.')
+    const connections = src.slice(src.indexOf('title="Connections"'))
+    expect(connections.startsWith('title="Connections"')).toBe(true)
+    expect(connections).toContain('<CompanyKnowledgeRow />')
   })
 })
