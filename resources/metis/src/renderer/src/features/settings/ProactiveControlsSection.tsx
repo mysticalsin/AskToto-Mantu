@@ -27,6 +27,12 @@ export function questionsChoiceDisabled(noMic: boolean): boolean {
   return noMic
 }
 
+/** The choice the page shows. A saved room question stays saved, and the page shows the choice that can run. */
+export function shownInterruptionMode(mode: InterruptionMode, noMic: boolean): InterruptionMode {
+  if (noMic && mode === 'questions') return 'manual'
+  return mode
+}
+
 /** The line under Automatic cards. A mode that cannot run says why, instead of promising cards. */
 export function automaticCardsNote(input: {
   mode: InterruptionMode
@@ -62,7 +68,7 @@ export function ProactiveControlsSection({
         </span>
         <span>{note}</span>
         <select
-          value={settings.interruptionMode}
+          value={shownInterruptionMode(settings.interruptionMode, noMic)}
           onChange={(e) => {
             const next = e.target.value as InterruptionMode
             if (next === 'questions' && questionsChoiceDisabled(noMic)) return
@@ -71,8 +77,8 @@ export function ProactiveControlsSection({
           disabled={locked}
           className={'w-full ' + ctl}
         >
-          {INTERRUPTION_MODES.map((mode) => (
-            <option key={mode} value={mode} disabled={mode === 'questions' && questionsChoiceDisabled(noMic)}>
+          {INTERRUPTION_MODES.filter((mode) => !(mode === 'questions' && questionsChoiceDisabled(noMic))).map((mode) => (
+            <option key={mode} value={mode}>
               {PROACTIVE_CONTROLS_COPY.modes[mode].label}
             </option>
           ))}
