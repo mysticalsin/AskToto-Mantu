@@ -45,6 +45,20 @@ export function meetingsAlwaysSaved(noAudio: boolean): { title: string; body: st
   }
 }
 
+export const NEW_MEETINGS_ENCRYPTED =
+  'New meetings are encrypted at rest. Meetings saved before you turned this on stay as they were.'
+
+/** The success line under encryption. A check means a new meeting can be written. */
+export function encryptionCoverageNote(noAudio: boolean): { text: string; marked: boolean } {
+  if (noAudio) {
+    return {
+      text: 'No microphone or speaker was found, so there is no new meeting to encrypt. Meetings saved before you turned this on stay as they were.',
+      marked: false
+    }
+  }
+  return { text: NEW_MEETINGS_ENCRYPTED, marked: true }
+}
+
 /** Dust reads the published copy, not the saved files while they are encrypted or unpublished. */
 export function meetingsFolderNotice(encrypted: boolean, published: boolean): string {
   if (published && encrypted) {
@@ -95,6 +109,7 @@ export function MeetingsTab({
   const audioDevices = useAudioDeviceCounts()
   const noAudio = audioDevices != null && audioDevices.input === 0 && audioDevices.output === 0
   const alwaysSaved = meetingsAlwaysSaved(noAudio)
+  const encryptionNote = encryptionCoverageNote(noAudio)
   const loginItem = loginItemView(settings.launchAtLogin, settings.loginItemOpenAtLogin, osState?.loginItem)
   return (
     <>
@@ -278,9 +293,16 @@ export function MeetingsTab({
               {encryptionAtRestCopy(settingsCopyPlatform(), settings.masterKeyInKeychain)}
             </p>
             {settings.encryptTranscripts && (
-              <div className="mt-1 flex items-start gap-1.5 px-1 text-[11px] leading-snug text-[color:var(--cl-success)]">
-                <CircleCheck size={12} className="mt-0.5 shrink-0" />
-                New meetings are encrypted at rest. Meetings saved before you turned this on stay as they were.
+              <div
+                className={[
+                  'mt-1 flex items-start gap-1.5 px-1 text-[11px] leading-snug',
+                  encryptionNote.marked
+                    ? 'text-[color:var(--cl-success)]'
+                    : 'text-[color:var(--cl-muted-foreground)]'
+                ].join(' ')}
+              >
+                {encryptionNote.marked ? <CircleCheck size={12} className="mt-0.5 shrink-0" /> : null}
+                {encryptionNote.text}
               </div>
             )}
           </ToggleRow>

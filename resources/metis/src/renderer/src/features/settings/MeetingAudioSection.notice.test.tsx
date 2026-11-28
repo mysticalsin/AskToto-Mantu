@@ -3,7 +3,13 @@ import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS, PublicSettingsSchema, type PublicSettings } from '@shared/ipc'
 import { M365ConnectSection } from './M365ConnectSection'
 import { MEETING_AUDIO_COPY, MeetingAudioSection } from './MeetingAudioSection'
-import { MeetingsTab, meetingsAlwaysSaved, meetingsFolderNotice } from './MeetingsTab'
+import {
+  MeetingsTab,
+  encryptionCoverageNote,
+  meetingsAlwaysSaved,
+  meetingsFolderNotice,
+  NEW_MEETINGS_ENCRYPTED
+} from './MeetingsTab'
 
 const DUST_AGENTS = meetingsFolderNotice(true, false)
 const M365_SCOPE = 'Sign in to Microsoft 365 with read-only access. Ask does not use it in this version.'
@@ -36,6 +42,14 @@ describe('privacy disclosures stay on the section', () => {
     })
     expect(meetingsAlwaysSaved(false).marked).toBe(true)
     expect(meetingsAlwaysSaved(false).body).toContain('written to the folder above')
+  })
+
+  it('does not say new meetings are encrypted when this computer has no audio', () => {
+    const absent = encryptionCoverageNote(true)
+    expect(absent.marked).toBe(false)
+    expect(absent.text).toContain('no new meeting to encrypt')
+    expect(absent.text).not.toContain('New meetings are encrypted')
+    expect(encryptionCoverageNote(false)).toEqual({ text: NEW_MEETINGS_ENCRYPTED, marked: true })
   })
 
   it('says encrypted meetings stay unreadable until a copy is published', () => {

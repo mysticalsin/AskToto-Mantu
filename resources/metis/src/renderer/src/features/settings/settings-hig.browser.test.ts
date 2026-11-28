@@ -211,6 +211,22 @@ describe('Settings HIG behaviour (C25)', () => {
   async function mount(config: Record<string, unknown>): Promise<void> {
     page.on('pageerror', (error) => console.error('PAGEERROR', error.message))
     await page.setContent('<!doctype html><html><body><div id="root"></div></body></html>')
+    if (config.withAudioDevices) {
+      await page.evaluate(() => {
+        const list = [
+          { kind: 'audioinput', deviceId: 'mic', label: 'Microphone' },
+          { kind: 'audiooutput', deviceId: 'speaker', label: 'Speaker' }
+        ]
+        Object.defineProperty(navigator, 'mediaDevices', {
+          configurable: true,
+          value: {
+            enumerateDevices: async () => list,
+            addEventListener: () => undefined,
+            removeEventListener: () => undefined
+          }
+        })
+      })
+    }
     await page.evaluate((value) => {
       window.__higConfig = value
       window.__unhandled = []
@@ -618,7 +634,7 @@ describe('Settings HIG behaviour (C25)', () => {
   })
 
   it('states honestly what encryption covers (Q10, D3-9)', async () => {
-    await mount({ section: 'meetings', settings: SETTINGS })
+    await mount({ section: 'meetings', settings: SETTINGS, withAudioDevices: true })
     await page
       .getByText('New meetings are encrypted at rest. Meetings saved before you turned this on stay as they were.')
       .waitFor()
