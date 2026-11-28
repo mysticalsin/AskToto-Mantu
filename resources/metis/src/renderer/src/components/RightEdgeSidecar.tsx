@@ -754,6 +754,7 @@ export function RightEdgeSidecar({
                   label="Start listening"
                   status={listenBlock ?? undefined}
                   onClick={onToggleListen}
+                  disabled={listenBlock != null}
                   meetingStart
                 >
                   <AudioLines size={17} strokeWidth={1.9} />
