@@ -20,7 +20,6 @@ import { registerBrainPolicyRoutes } from './brain-policy'
 import { registerAdminSpeechEvidenceRoutes } from './admin-speech-evidence'
 import { registerEnrollAdminRoutes } from './enroll-admin'
 import { registerMetersRoutes } from './meters'
-import { registerMeetingAdminRoutes } from './meeting-admin'
 
 registerAdminCoreRoutes()
 registerLiveRoutes()
@@ -39,4 +38,3 @@ registerBrainPolicyRoutes()
 registerAdminSpeechEvidenceRoutes()
 registerEnrollAdminRoutes()
 registerMetersRoutes()
-registerMeetingAdminRoutes()

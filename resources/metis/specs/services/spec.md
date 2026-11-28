@@ -3,24 +3,23 @@
 **Area id**: `SERVICES` · **Status**: Draft · **Last updated**: 2026-11-12
 **Code** (under `resources/metis/`): `operator/` (Worker `src/index.ts`, `src/routes/**`, `src/enroll/`, `src/export/`,
 `src/licenses/`, console SPA `client/`, `schema.sql`, `schema-alter.sql`), `cloudflare-proxy/src/index.ts`,
-`meeting-bot/src/**`, `services/compose.yml`;
+`services/compose.yml`;
 `operator/README.md`, `cloudflare-proxy/README.md`, `services/README.md`,
 `docs/license-v1.openapi.yaml`, `docs/NETWORK-EGRESS.md` · **UI rules**: `resources/metis/DESIGN.md` (Operator)
 
 ## Purpose
 
 The server-side pieces beside the desktop app: the Operator (fleet control plane and admin console), the Cloudflare
-AI proxy that holds the provider account token, the meeting note-taker bot, and the
-local profile for the server intelligence plane.
+AI proxy that holds the provider account token, and the local profile for the server
+intelligence plane.
 
 ## Who uses it
 
 | Role | Can |
 |---|---|
-| Owner / admin (browser) | Sign in to the Operator console; approve and revoke seats; mint licences and enrolment tokens; pause enrolment; review sessions, events and audit; export tables; set meeting-bot switches |
-| Métis desktop seat | Enrol, heartbeat, report usage metadata, fetch skill packs and integrations, register meetings for the note-taker, stream cloud speech; call the AI proxy |
+| Owner / admin (browser) | Sign in to the Operator console; approve and revoke seats; mint licences and enrolment tokens; pause enrolment; review sessions, events and audit; export tables |
+| Métis desktop seat | Enrol, heartbeat, report usage metadata, fetch skill packs and integrations, stream cloud speech; call the AI proxy |
 | Operator of the proxy | Set secrets, rotate or revoke keys, administer Operator licences |
-| Meeting participant | See the bot's announcement and stop it from the meeting chat |
 
 ## Requirements
 
@@ -55,10 +54,6 @@ local profile for the server intelligence plane.
 - **SERVICES-FR-9**: Admins MUST be able to export `audit`, `events`, `sessions`, `asks`, `licenses`, `integrations`
   or `seats` as CSV or XLSX, with the same redaction as the console (credentials as last 4 only); each export writes
   one audit row with table, format, row count and filters, and exports are limited to 10 per minute per admin.
-- **SERVICES-FR-10**: The meeting note-taker routes (`/v1/meetings/*`) MUST accept only requests signed with the
-  device's own licence (a fleet-signed request gets 401), and only after the user's explicit opt-in; they are closed
-  while the org switch is off or the kill switch is on. The meeting join link is sealed and returned only to the bot
-  holding the claim. Stop-and-delete removes the transcript, stops the bot and refuses any new intent for that meeting.
 - **SERVICES-FR-11**: Cloud speech sessions MUST refuse a fleet-signed request and fail closed without verified
   privacy evidence; the Operator keeps only session metadata, never audio or transcript text.
 - **SERVICES-FR-12**: `GET /health` MUST be open and say whether the service is configured, never what a secret or
@@ -84,14 +79,8 @@ local profile for the server intelligence plane.
 - **SERVICES-FR-19**: Frozen onboarding may still call the desktop license client. `LICENSE_ENFORCEMENT` stays false.
 - **SERVICES-FR-20**: No deploy, admin cookie, or plain-HTTP rule remains for that service.
 
-### Meeting bot and intelligence plane
+### Intelligence plane
 
-- **SERVICES-FR-21**: The bot MUST join as "Métis notes for <host>" with camera and microphone off (refusing to stay
-  otherwise), post the announcement in the configured language (en, fr, pt, es, de) before accepting any audio, wait
-  at most 10 minutes in a lobby, and re-announce for new participants at most once per minute.
-- **SERVICES-FR-22**: The bot MUST stop within one audio frame, drop its buffers and have the meeting deleted when a
-  participant types a stop phrase in any supported language; it also stops when the host removes it, when its lease
-  is fenced, or at the next heartbeat after the kill switch or org switch turns off. Its audit trail is content-free.
 - **SERVICES-FR-23**: The local intelligence-plane profile MUST run Postgres with vector search and the Hindsight API
   bound to loopback only, with test credentials and a mock model provider, and discard its data on shutdown. Nothing
   in it is deployed.
@@ -110,15 +99,12 @@ local profile for the server intelligence plane.
 | SERVICES-AC-8 | A seat was revoked | The same device reinstalls and enrols | Refused | test `operator/src/enroll/enroll.test.ts` |
 | SERVICES-AC-9 | Admin signed in | Exports a table as CSV | BOM-prefixed CSV, no-store, one `export` audit row | test `operator/src/routes/export.test.ts` |
 | SERVICES-AC-10 | Admin signed in | Exports an unknown table | 400 | test `operator/src/routes/export.test.ts` |
-| SERVICES-AC-11 | A request signed with the fleet secret | It calls any `/v1/meetings/*` route | 401 `license-required`; nothing registered | test `operator/src/routes/meeting-seat-licence.test.ts` |
-| SERVICES-AC-12 | A registered meeting | A participant sends stop-and-delete | Transcript removed, bot fenced, re-intent refused | test `operator/src/routes/meeting-routes.test.ts` |
 | SERVICES-AC-13 | No Authorization header | A completion is requested from the proxy | 401 and upstream is never called | test `cloudflare-proxy/src/index.test.ts` |
 | SERVICES-AC-14 | Per-user key list is malformed | A caller presents the valid shared key | Refused | test `cloudflare-proxy/src/index.test.ts` |
 | SERVICES-AC-15 | Proxy configured | A model outside the allowlist is requested | Refused without calling upstream | test `cloudflare-proxy/src/index.test.ts` |
 | SERVICES-AC-16 | License service | Directory checked | Absent | rm-legacy contract |
 | SERVICES-AC-17 | Settings license section | Settings checked | Absent | rm-legacy contract |
 | SERVICES-AC-18 | Non-QA build | QA hooks bundled | Compiled out | rm-legacy contract |
-| SERVICES-AC-19 | The bot is recording | A participant types a stop phrase | It stops within one frame and drops its buffers | test `meeting-bot/src/core/bot-runner.test.ts` |
 | SERVICES-AC-20 | The local profile is up | A non-loopback client connects to Postgres or Hindsight | The ports are not reachable | by hand |
 
 ## Out of scope
@@ -126,13 +112,10 @@ local profile for the server intelligence plane.
 - What the desktop app sends and when, and its Operator settings (Platform area; `docs/NETWORK-EGRESS.md`).
 - Deploy, migrate, backup and secret rotation procedures (`docs/operator/RUNBOOKS.md`, the service READMEs).
 - Hosting, region and owner of the intelligence plane (pending decision ADR-014).
-- A real meeting-platform join adapter for the bot: only a test provider exists in `meeting-bot/`.
 
 ## Open questions
 
 - Fleet secret: device requests authenticated by `verifyDeviceRequest` (`operator/src/device-auth.ts`) without a licence header still pass with the legacy fleet HMAC until `LEGACY_FLEET_HMAC_SUNSET_MS` (2027-06-30), then need a per-device licence. Update `operator/README.md` when it retires.
-- The meeting bot has no production join adapter or deployment in this repository; how and where it runs is
-  undecided.
 
 ## Changes
 
@@ -141,3 +124,4 @@ local profile for the server intelligence plane.
 | 2026-11-12 | First version (baseline from code) | — |
 | 2026-11-12 | Docs aligned with code; resolved doc gaps removed from open questions | — |
 | 2026-11-12 | Decisions recorded; comment/doc gaps fixed | — |
+| 2026-11-27 | Meeting note-taker routes and bot product behavior removed | — |

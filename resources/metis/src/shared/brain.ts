@@ -325,7 +325,7 @@ export type MeetingRef = z.infer<typeof MeetingRefSchema>
  * DESIGN NOTE — why this is a SIDECAR (`<field>_provenance`), not a replacement of the plain field:
  * PersonEntity.role/.account, AccountEntity.sector, and DealEntity.stage/.win_likelihood_band/.velocity
  * are read as plain strings/enums/objects by code this task must not touch — src/main/brain/context.ts
- * (buildBrainContext), src/shared/mars.ts, and src/renderer/src/components/BrainView.tsx all do direct
+ * (buildBrainContext) and src/renderer/src/components/BrainView.tsx all do direct
  * property access (e.g. `deal.velocity.signal`, `BAND_META[deal.win_likelihood_band]`, `[p.role,
  * p.account].join(...)`) and, for the renderer, render the value as a JSX child. Replacing those fields
  * with `ProvenantField<T>` in place would break the TypeScript build (direct sub-property access like
@@ -338,7 +338,7 @@ export const ProvenanceStateSchema = z.enum(['extracted', 'verified', 'edited', 
 export type ProvenanceState = z.infer<typeof ProvenanceStateSchema>
 
 /** MI-4 render-gate invariant, shared by every numeric surface that reads a provenant field's value
- *  (Mars's pipeline-value line, context.ts's formatDeal, BrainRecordPage's money card): a bare 'extracted'
+ *  (context.ts's formatDeal, BrainRecordPage's money card): a bare 'extracted'
  *  (LLM-only, never independently confirmed) value must NEVER render as a real figure, no matter how
  *  confident the extraction — only a human-verified/-pinned/-edited value may. */
 export const RENDERABLE_PROVENANCE_STATES: ReadonlySet<ProvenanceState> = new Set(['verified', 'pinned', 'edited'])

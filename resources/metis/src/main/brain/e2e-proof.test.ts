@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os'
 import type { Settings } from '@shared/ipc'
 import { MeetingExtractionSchema, type MeetingExtraction } from '@shared/brain'
 import { computeSilence } from '@shared/silence'
-import { buildMarsWeek } from '@shared/mars'
 import { ingestExtraction, settleCommitment } from './ingest'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
@@ -32,7 +31,7 @@ vi.mock('electron')
  * unmapped account, one won + one lost deal in the current week) is pushed through the REAL
  * pipeline — real mergeExtraction, real JSON files on a real temp disk, real store readers — and
  * then every number the dashboard derives (entity counts, graph, commitment ledger, Silence
- * Detector, Mars week) is asserted against what was planted. Nothing is mocked except Electron
+ * Detector) is asserted against what was planted. Nothing is mocked except Electron
  * itself. If any surface invented or lost a number, this file fails.
  *
  * The one nondeterministic step in production — the LLM extraction — is represented by fixture
@@ -86,7 +85,7 @@ const transcriptMd = (daysAgo: number): string =>
 // topic). Claire Dubois present in the old three only (vanished champion). Two deals: Core Banking
 // (open) and Add-on (later marked WON by human action, touched this week).
 // Globex (retail): 2 meetings, both months old — went dark. One person (Maria) → its open Renewal
-// deal is single-threaded. RFP deal later marked LOST (old — must NOT appear in this week's Mars).
+// deal is single-threaded. RFP deal later marked LOST (old, so it stays out of the current silence window).
 // Initech (technology): first-ever meeting 2 days ago (first contact / new account), no people
 // mapped (unexplored), its Pilot deal marked LOST this week.
 const FIXTURES: Fixture[] = [
@@ -131,7 +130,7 @@ describe.each([
     pilot.outcome = 'lost'
     await writeDeal(s, slugify('Initech Pilot'), pilot)
     const rfp = readDeal(s, slugify('Globex RFP'))!
-    rfp.outcome = 'lost' // lost long ago — must NOT count in this week's Mars
+    rfp.outcome = 'lost' // lost long ago — kept so the ledger still has a closed deal outside the silence window
     await writeDeal(s, slugify('Globex RFP'), rfp)
     // Claire delivered her intro — settled through the real settlement path (deal + person mirror).
     const settled = await settleCommitment(s, slugify('Acme Core Banking'), 'intro Métis to the CISO', 'kept')
@@ -234,26 +233,8 @@ describe.each([
     expect(acme.daysQuiet).toBe(1)
   })
 
-  it('Mars week reports exactly this week: 3 meetings, 1 new account, 1 won, 1 lost, 2 follow-ups, 1 at-risk', () => {
-    const deals = listEntities(s, 'deal').map((d) => readDeal(s, d)!)
-    const mars = buildMarsWeek(extractions, deals, NOW)
-
-    expect(mars.meetings).toHaveLength(3) // acme-4 (d-3), initech-1 (d-2), acme-5 (d-1)
-    expect(mars.meetings.map((m) => m.title)).toEqual(['Pricing rollout', 'Pilot debrief', 'Add-on close'])
-    expect(mars.newAccounts).toEqual(['Initech']) // Acme is old; only Initech's FIRST meeting is this week
-    expect(mars.meetings.find((m) => m.account === 'Initech')!.firstContact).toBe(true)
-    expect(mars.meetings.filter((m) => m.firstContact)).toHaveLength(1)
-
-    expect(mars.won).toEqual([{ name: 'Acme Add-on', account: 'Acme' }])
-    expect(mars.lost).toEqual([{ name: 'Initech Pilot', account: 'Initech' }]) // Globex RFP lost months ago — correctly absent
-
-    expect(mars.openFollowups.map((f) => f.text).sort()).toEqual(['send renewal terms', 'send the security pack'])
-    expect(mars.atRisk.map((d) => d.name)).toEqual(['Globex Renewal']) // concerning + open; lost deals excluded
-  })
-
   it('PROOF TABLE — every number above, printed from the real store', () => {
     const deals = listEntities(s, 'deal').map((d) => readDeal(s, d)!)
-    const mars = buildMarsWeek(extractions, deals, NOW)
     const silence = computeSilence(extractions, NOW)
     const g = readGraph(s)
     const rows = [
@@ -266,13 +247,7 @@ describe.each([
       ['open commitments', 2, deals.flatMap((d) => d.commitments).filter((c) => c.status === 'open').length],
       ['kept commitments', 1, deals.flatMap((d) => d.commitments).filter((c) => c.status === 'kept').length],
       ['silence signals', 2, silence.length],
-      ['dark accounts', 1, silence.filter((x) => x.wentDark).length],
-      ['Mars meetings this week', 3, mars.meetings.length],
-      ['Mars new accounts', 1, mars.newAccounts.length],
-      ['Mars won', 1, mars.won.length],
-      ['Mars lost', 1, mars.lost.length],
-      ['Mars open follow-ups', 2, mars.openFollowups.length],
-      ['Mars at-risk', 1, mars.atRisk.length]
+      ['dark accounts', 1, silence.filter((x) => x.wentDark).length]
     ] as const
     // eslint-disable-next-line no-console
     console.log('\nPROOF OF NUMBERS — planted ground truth vs computed from the real on-disk store')

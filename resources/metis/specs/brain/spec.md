@@ -59,7 +59,7 @@ request.
 - **BRAIN-FR-12**: "Open Mantu Intelligence" MUST open a separate window placed clear of the overlay and inside the work
   area, and start one background index check; if the dashboard bundle is missing it MUST return a clear error.
 - **BRAIN-FR-13**: The dashboard window MUST only reach the brain channels gated by the reader check (read, status,
-  backfill, Update Intelligence, call types, recruiting, governance status, second pass, accept a pending field
+  backfill, Update Intelligence, call types, governance status, second pass, accept a pending field
   suggestion); it MUST NOT reach capture, keys, settings or transcripts, MUST NOT navigate or open new windows, and MUST
   follow the Private View (content protection) setting.
 - **BRAIN-FR-14**: When the latest dashboard refresh fails, it MUST keep the last good data and say the refresh failed.

@@ -4,7 +4,6 @@ import { CALL_TYPE_IPC } from '@shared/call-type-ipc'
 const m = vi.hoisted(() => ({
   reclassifyFile: vi.fn(async () => ({ ok: true as const, changed: true })),
   listCallTypes: vi.fn(async () => ({ 'a.md': { category: 'sales', source: 'user' } })),
-  readRecruiting: vi.fn(async () => ({ roles: [], candidates: [], meetings: 3, expired: 0 })),
   setOwnDomainsProvider: vi.fn(),
   setEmploymentExcludedHandler: vi.fn(),
   retractAllRecruiting: vi.fn(async () => 2),
@@ -22,8 +21,6 @@ vi.mock('../brain/retention-stage', () => ({
   setOwnDomainsProvider: m.setOwnDomainsProvider,
   setEmploymentExcludedHandler: m.setEmploymentExcludedHandler
 }))
-vi.mock('../brain/recruiting-store', () => ({ readRecruiting: m.readRecruiting }))
-
 import { registerCallTypeIpc } from './call-type-ipc'
 
 type Handler = (event: unknown, raw?: unknown) => Promise<unknown>
@@ -48,7 +45,7 @@ const ev = { sender: { id: 1 } }
 beforeEach(() => vi.clearAllMocks())
 
 describe('call-type IPC', () => {
-  it('registers all five channels and installs the own-domain provider from the account (domains only)', () => {
+  it('registers every call-type channel and installs the own-domain provider from the account (domains only)', () => {
     const { handlers } = setup()
     expect([...handlers.keys()].sort()).toEqual(Object.values(CALL_TYPE_IPC).sort())
     const provider = m.setOwnDomainsProvider.mock.calls[0]?.[0] as () => string[]
@@ -100,13 +97,8 @@ describe('call-type IPC', () => {
     expect(await handlers.get(CALL_TYPE_IPC.set)?.(ev, { file: 'a.md', callType: 'sales' })).toMatchObject({
       ok: false
     })
-    expect(await handlers.get(CALL_TYPE_IPC.intelligenceRecruiting)?.(ev)).toMatchObject({
-      candidates: [],
-      meetings: 0
-    })
     expect(m.reclassifyFile).not.toHaveBeenCalled()
     expect(m.listCallTypes).not.toHaveBeenCalled()
-    expect(m.readRecruiting).not.toHaveBeenCalled()
   })
 
   it('a sender that fails its gate reaches nothing, per channel family', async () => {
@@ -114,25 +106,19 @@ describe('call-type IPC', () => {
     for (const ch of [CALL_TYPE_IPC.list, CALL_TYPE_IPC.set])
       await expect(main.handlers.get(ch)?.(ev, { file: 'a.md', callType: 'sales' })).rejects.toThrow('IPC denied: main')
     const reader = setup({ denyReader: true })
-    for (const ch of [
-      CALL_TYPE_IPC.intelligenceList,
-      CALL_TYPE_IPC.intelligenceSet,
-      CALL_TYPE_IPC.intelligenceRecruiting
-    ])
+    for (const ch of [CALL_TYPE_IPC.intelligenceList, CALL_TYPE_IPC.intelligenceSet])
       await expect(reader.handlers.get(ch)?.(ev, { file: 'a.md', callType: 'sales' })).rejects.toThrow(
         'IPC denied: reader'
       )
     expect(m.reclassifyFile).not.toHaveBeenCalled()
     expect(m.listCallTypes).not.toHaveBeenCalled()
-    expect(m.readRecruiting).not.toHaveBeenCalled()
   })
 
-  it('the Intelligence window reads the list and the recruiting model through the reader gate', async () => {
+  it('the Intelligence window reads the list through the reader gate', async () => {
     const { handlers, assertBrainReader } = setup()
     expect(await handlers.get(CALL_TYPE_IPC.intelligenceList)?.(ev)).toEqual({
       'a.md': { category: 'sales', source: 'user' }
     })
-    expect(await handlers.get(CALL_TYPE_IPC.intelligenceRecruiting)?.(ev)).toMatchObject({ meetings: 3 })
-    expect(assertBrainReader).toHaveBeenCalledTimes(2)
+    expect(assertBrainReader).toHaveBeenCalledTimes(1)
   })
 })
