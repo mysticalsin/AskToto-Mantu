@@ -151,11 +151,12 @@ export const LIVE_COACH_COPY = {
   settings: {
     title: 'Live coach',
     description:
-      'Off until you turn it on, every call still asks first, short parts of the transcript go to your ' +
-      'company AI to check things off, and nothing is shown to other people on the call.',
-    descriptionOn:
-      'On, every call still asks first, short parts of the transcript go to your company AI to check ' +
-      'things off, and nothing is shown to other people on the call.',
+      'Off until you turn it on, and every call still asks first. ' +
+      'Short private cues while you record a call, one at a time. ' +
+      'Short parts of the transcript go to your company AI to check things off. ' +
+      'Nothing is shown to other people on the call.',
+    /** Status word for the title chip when the switch is on. Not a second description. */
+    descriptionOn: 'On',
     toggle: 'Live coach',
     intensityLabel: 'How often',
     calm: 'Gentle: a tip every 15 to 60 seconds',
