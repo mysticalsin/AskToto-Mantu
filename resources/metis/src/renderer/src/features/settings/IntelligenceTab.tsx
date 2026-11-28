@@ -34,9 +34,7 @@ import { Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
 import { ctl } from '../../ui/ctl'
 import { activePillStyle, ClickupCard, McpConnectionCard, PlaneCard } from './ProductConnections'
-import { AutomationSections } from './AutomationSections'
 import { CustomMcpSection } from './CustomMcpSection'
-import { M365ConnectSection } from './M365ConnectSection'
 import { OpenClaudeFolderButton } from './OpenClaudeFolderButton'
 import { AiConnectCard } from '../../components/AiConnectCard'
 import { DustConnectionRow } from './connections/DustConnectionRow'
@@ -379,8 +377,6 @@ export function IntelligenceTab({
 
       <TimeSavedSettings settings={settings} patch={patch} />
 
-      <AutomationSections settings={settings} patch={patch} />
-
       <Section title="Meetings & follow-up" icon={FolderOpen}>
         <div className="flex flex-col gap-1.5">
           {meetings === null ? (
@@ -548,8 +544,6 @@ export function IntelligenceTab({
           </div>
         </div>
       </Section>
-
-      <M365ConnectSection />
 
       <CustomMcpSection />
 

@@ -137,12 +137,11 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
     void service.onRevoked({ ownerKey: ref.ownerKey, tenantKey: ref.tenantKey })
   })
   // CAP-30: the Ask research source. Only owner-opted, read-class, single-query tools are ever called (research-source).
-  // Microsoft 365 is not passed yet: it needs the owner opt-in store, so it stays out of Ask until then.
+  // `m365.enabled` is still parsed so a managed file stays valid. Nothing in this process opens a connect card from it.
   const research = createResearchSource({
     enabled: () => scope() !== null,
     registry,
     service
   })
-  // The real policy source for the Microsoft 365 Settings card: admin `customMcp.m365.enabled`, off under the kill switch.
   return { registry, service, research, m365Allowed: (): boolean => m365PolicyAllows(policy) }
 }

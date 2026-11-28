@@ -34,7 +34,7 @@ describe('planSettingsMigration', () => {
     expect(plan.to).toBe(CURRENT_SETTINGS_SCHEMA_VERSION)
     expect(plan.raw).toEqual({ ...raw, [SETTINGS_VERSION_KEY]: CURRENT_SETTINGS_SCHEMA_VERSION })
     expect(plan.unknownKeys).toEqual(['someFutureOrRetiredKey'])
-    expect(plan.changesData).toBe(false) // the shipped step only stamps the version
+    expect(plan.changesData).toBe(false) // retired keys are absent, so the chain only stamps the version
     expect(plan.applied).toEqual(SETTINGS_MIGRATIONS.map((m) => m.id))
   })
 
@@ -111,6 +111,75 @@ describe('planSettingsMigration', () => {
       status: 'failed',
       reason: 'CHAIN_GAP'
     })
+  })
+
+  it('drops retired keys in order, and a version 2 file changes only when suggestionsEnabled is present', () => {
+    expect(CURRENT_SETTINGS_SCHEMA_VERSION).toBe(3)
+    expect(SETTINGS_MIGRATIONS.map((step) => [step.id, step.from, step.to, [...(step.removes ?? [])]])).toEqual([
+      ['stamp-schema-version', 0, 1, []],
+      ['drop-desk-tap-control', 1, 2, ['tapControl']],
+      ['drop-suggestions-enabled', 2, 3, ['suggestionsEnabled']]
+    ])
+    const both = {
+      temperature: 0.2,
+      tapControl: { enabled: true },
+      suggestionsEnabled: false,
+      someFutureOrRetiredKey: 1
+    }
+    const plan = planSettingsMigration(both)
+    expect(plan.status).toBe('migrate')
+    if (plan.status !== 'migrate') return
+    expect(plan.applied).toEqual(['stamp-schema-version', 'drop-desk-tap-control', 'drop-suggestions-enabled'])
+    expect(plan.changesData).toBe(true)
+    expect(plan.raw.temperature).toBe(0.2)
+    expect(plan.raw.someFutureOrRetiredKey).toBe(1)
+    expect(plan.raw).not.toHaveProperty('tapControl')
+    expect(plan.raw).not.toHaveProperty('suggestionsEnabled')
+    expect(both.tapControl).toEqual({ enabled: true })
+    expect(both.suggestionsEnabled).toBe(false)
+
+    const quiet = { [SETTINGS_VERSION_KEY]: 2, temperature: 0.2, someFutureOrRetiredKey: 1 }
+    const quietPlan = planSettingsMigration(quiet)
+    expect(quietPlan.status).toBe('migrate')
+    if (quietPlan.status !== 'migrate') return
+    expect(quietPlan.changesData).toBe(false)
+    expect(quietPlan.applied).toEqual(['drop-suggestions-enabled'])
+    expect(quietPlan.raw.temperature).toBe(0.2)
+    expect(stampSettingsVersion(quiet, { ...quiet, overlayOpacity: 0.4 })).toMatchObject({
+      [SETTINGS_VERSION_KEY]: 3,
+      temperature: 0.2,
+      overlayOpacity: 0.4
+    })
+
+    const held = { [SETTINGS_VERSION_KEY]: 2, temperature: 0.2, suggestionsEnabled: 'yes' }
+    const heldNext = { ...held, overlayOpacity: 0.4 }
+    expect(stampSettingsVersion(held, heldNext)).toEqual(heldNext)
+    const dropping = planSettingsMigration(held)
+    expect(dropping.status).toBe('migrate')
+    if (dropping.status !== 'migrate') return
+    expect(dropping.changesData).toBe(true)
+    expect(dropping.applied).toEqual(['drop-suggestions-enabled'])
+    expect(dropping.raw.temperature).toBe(0.2)
+    expect(dropping.raw).not.toHaveProperty('suggestionsEnabled')
+    expect(held.suggestionsEnabled).toBe('yes')
+
+    const versionOne = {
+      [SETTINGS_VERSION_KEY]: 1,
+      temperature: 0.2,
+      suggestionsEnabled: null,
+      someFutureOrRetiredKey: 1
+    }
+    const fromVersionOne = planSettingsMigration(versionOne)
+    expect(fromVersionOne.status).toBe('migrate')
+    if (fromVersionOne.status !== 'migrate') return
+    expect(fromVersionOne.applied).toEqual(['drop-desk-tap-control', 'drop-suggestions-enabled'])
+    expect(fromVersionOne.changesData).toBe(true)
+    expect(fromVersionOne.raw.temperature).toBe(0.2)
+    expect(fromVersionOne.raw.someFutureOrRetiredKey).toBe(1)
+    expect(fromVersionOne.raw).not.toHaveProperty('suggestionsEnabled')
+    expect(fromVersionOne.raw).not.toHaveProperty('tapControl')
+    expect(versionOne.suggestionsEnabled).toBeNull()
+    expect(planSettingsMigration({ [SETTINGS_VERSION_KEY]: '2', suggestionsEnabled: true }).status).toBe('invalid')
   })
 
   it('the shipped chain is additive: every migrated legacy file still parses under the unchanged schema', () => {

@@ -120,8 +120,7 @@ describe('Skip on exclusive SSO', () => {
     for (const rel of [
       'src/renderer/src/components/AgendaView.tsx',
       'src/renderer/src/components/UpcomingSection.tsx',
-      'src/renderer/src/components/Review.tsx',
-      'src/renderer/src/features/settings/M365ConnectSection.tsx'
+      'src/renderer/src/components/Review.tsx'
     ]) {
       const text = src(rel)
       const gatesSkip =
@@ -135,7 +134,7 @@ describe('Skip on exclusive SSO', () => {
     expect(calendar.indexOf("microsoftAuth === 'skipped'")).toBeLessThan(calendar.indexOf('return calendarToday'))
   })
 
-  it('after Skip, M365 and Settings account surfaces show Sign in to enable and do not offer Connect', async () => {
+  it('after Skip, Calendar shows Sign in to enable and does not offer Connect', async () => {
     const mod = await import('./sso-onboarding')
     const surfaceFor = mod.accountSurfaceForMicrosoftAuth
     expect(typeof surfaceFor).toBe('function')
@@ -147,18 +146,6 @@ describe('Skip on exclusive SSO', () => {
     expect(surfaceFor('signedOut')).toBeNull()
     expect(surfaceFor('signedIn')).toBeNull()
     expect(surfaceFor(undefined)).toBeNull()
-
-    const m365 = src('src/renderer/src/features/settings/M365ConnectSection.tsx')
-    const connectAt = m365.indexOf('window.toto.m365.connect')
-    expect(connectAt).toBeGreaterThan(-1)
-    const gate = m365.indexOf('accountSurfaceForMicrosoftAuth(')
-    expect(gate).toBeGreaterThan(-1)
-    expect(gate).toBeLessThan(connectAt)
-    const blocked = m365.slice(gate, connectAt)
-    expect(blocked).toMatch(/if\s*\([^)]*accountSurface[^)]*\)\s*\{/)
-    expect(blocked).toContain('return')
-    expect(blocked).toContain('SIGN_IN_TO_ENABLE')
-    expect(blocked).not.toContain('window.toto.m365.connect')
 
     const calendar = src('src/renderer/src/features/settings/CalendarTab.tsx')
     const labelAt = calendar.indexOf('Connect Microsoft account')

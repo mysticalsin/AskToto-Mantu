@@ -37,14 +37,11 @@ export type DataStoreId =
   | 'live-coach-consent'
   | 'live-coach-brief'
   | 'onboarding-interview'
-  | 'suggestions'
-  | 'routines'
   | 'conversations'
   | 'conversation-workspace'
   | 'context-snapshots'
   | 'connector-accounts'
   | 'custom-mcp'
-  | 'm365-research'
   | 'desktop-tasks'
   | 'desktop-task-acks'
   | 'computer-control-receipts'
@@ -315,34 +312,6 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     partitionPaths: ['onboarding/{pid}.bin']
   }),
   row({
-    id: 'suggestions',
-    label: 'Your suggestions and their feedback',
-    dataClass: 'derived-knowledge',
-    location: 'user-data',
-    encryptedAtRest: 'always',
-    scope: 'owner-partition',
-    exportable: false,
-    phase: 3,
-    recreatedBy: ['suggestion research run'],
-    names: ['suggestions'],
-    owner: 'lifecycle/suggestions-wiring.ts',
-    partitionPaths: ['suggestions/{pid}.bin']
-  }),
-  row({
-    id: 'routines',
-    label: 'Your routines and their run history',
-    dataClass: 'task',
-    location: 'user-data',
-    encryptedAtRest: 'always',
-    scope: 'owner-partition',
-    exportable: false,
-    phase: 3,
-    recreatedBy: ['routine engine write'],
-    names: ['routines'],
-    owner: 'lifecycle/routines-wiring.ts',
-    partitionPaths: ['routines/{pid}.bin']
-  }),
-  row({
     id: 'conversations',
     label: 'Your conversations, threads and drafts',
     dataClass: 'meeting-content',
@@ -464,20 +433,6 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     names: ['custom-mcp'],
     owner: 'features/custom-mcp/registry.ts',
     paths: ['custom-mcp']
-  }),
-  row({
-    id: 'm365-research',
-    label: 'Microsoft 365 research state',
-    dataClass: 'connector',
-    location: 'user-data',
-    encryptedAtRest: 'never',
-    // Only {connected, grantedScopes, updatedAt}: allowlisted scope names, never a token. Tokens live in msal-cache.bin.
-    scope: 'device',
-    phase: 3,
-    recreatedBy: ['Microsoft 365 connect'],
-    names: ['m365-research.json', 'm365-research.json.tmp'],
-    owner: 'features/m365/m365-state-store.ts',
-    paths: ['m365-research.json', 'm365-research.json.tmp']
   }),
   row({
     id: 'desktop-tasks',
