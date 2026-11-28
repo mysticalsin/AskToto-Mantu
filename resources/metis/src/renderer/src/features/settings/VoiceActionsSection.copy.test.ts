@@ -3,6 +3,7 @@ import {
   VOICE_ACTIONS_COPY,
   showDoublePressLatch,
   showVoiceHoldChord,
+  voiceActionsIntro,
   voiceConversationReason,
   voiceLatchDesc,
   voiceShortcutListNote
@@ -13,6 +14,16 @@ describe('Voice actions copy', () => {
     expect(VOICE_ACTIONS_COPY.paused.match(/\./g)).toHaveLength(1)
     expect(VOICE_ACTIONS_COPY.paused).not.toMatch(/[\u2013\u2014]/)
     expect(VOICE_ACTIONS_COPY.paused).toMatch(/sign in/)
+  })
+
+  it('does not offer hold to talk before the microphone check finishes', () => {
+    const text = voiceActionsIntro({ noMic: null, shortcutUnavailable: false })
+    expect(text).toBe('Checking whether a microphone is connected.')
+    expect(text).not.toContain('Hold the shortcut')
+    expect(voiceActionsIntro({ noMic: true, shortcutUnavailable: false })).toBe(
+      'No microphone was found, so voice actions cannot hear you.'
+    )
+    expect(voiceActionsIntro({ noMic: false, shortcutUnavailable: false })).toBe(VOICE_ACTIONS_COPY.desc)
   })
 
   it('the off state does not mention testing', () => {

@@ -1,6 +1,10 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+
+vi.mock('../../components/CaptureRightRow', () => ({
+  useAudioDeviceCounts: () => ({ input: 1, output: 0 })
+}))
 import type { PublicSettings } from '@shared/ipc'
 import { DEFAULT_VOICE_ACTIONS_SETTINGS } from '@shared/voice-actions-settings'
 import { VoiceActionsSection } from './VoiceActionsSection'

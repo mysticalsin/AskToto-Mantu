@@ -86,6 +86,14 @@ export function voiceLatchDesc(input: {
   return VOICE_ACTIONS_COPY.latchDesc
 }
 
+/** The card line. Unknown means the microphone list has not been read, so it does not offer hold to talk yet. */
+export function voiceActionsIntro(input: { noMic: boolean | null; shortcutUnavailable: boolean }): string {
+  if (input.shortcutUnavailable) return VOICE_ACTIONS_COPY.unavailable
+  if (input.noMic == null) return 'Checking whether a microphone is connected.'
+  if (input.noMic) return 'No microphone was found, so voice actions cannot hear you.'
+  return VOICE_ACTIONS_COPY.desc
+}
+
 /**
  * The conversation line under Voice actions (LISTEN-AC-19).
  * When the microphone is missing and hold to talk is already unavailable, the card says that.
@@ -207,14 +215,15 @@ export function VoiceActionsSection({
     })()
   }
   const audioDevices = useAudioDeviceCounts()
-  const noMic = audioDevices != null && audioDevices.input === 0
-  const canStartConversation = on && conversationEnabled && !managed && !cloudOnly && !noMic
+  const noMic: boolean | null = audioDevices == null ? null : audioDevices.input === 0
+  const micUnconfirmed = noMic !== false
+  const canStartConversation = on && conversationEnabled && !managed && !cloudOnly && noMic === false
   const shortcutUnavailable = on && snapshot?.shortcut === 'unavailable'
   const subDisabled = managed || !on || shortcutUnavailable
   const conversationReason = voiceConversationReason({
     managed,
     cloudOnly,
-    noMic,
+    noMic: noMic === true,
     shortcutUnavailable,
     on,
     conversationEnabled
@@ -236,19 +245,13 @@ export function VoiceActionsSection({
   return (
     <Section
       title={VOICE_ACTIONS_COPY.title}
-      desc={
-        shortcutUnavailable
-          ? VOICE_ACTIONS_COPY.unavailable
-          : noMic
-            ? 'No microphone was found, so voice actions cannot hear you.'
-            : VOICE_ACTIONS_COPY.desc
-      }
-      notice={noMic && !shortcutUnavailable ? 'error' : 'consent'}
+      desc={voiceActionsIntro({ noMic, shortcutUnavailable })}
+      notice={noMic === true && !shortcutUnavailable ? 'error' : 'consent'}
       icon={AudioLines}
     >
       <ToggleRow
         label={VOICE_ACTIONS_COPY.toggleLabel}
-        on={noMic ? false : on}
+        on={micUnconfirmed ? false : on}
         onChange={(value) => {
           const gen = ++writeGen.current
           setPendingEnabled(value)
@@ -265,7 +268,7 @@ export function VoiceActionsSection({
             rollback()
           }
         }}
-        disabled={settings.managedKeys.includes('voiceActions') || cloudOnly || noMic}
+        disabled={settings.managedKeys.includes('voiceActions') || cloudOnly || micUnconfirmed}
         managedChip={managed}
       >
         {toggleError ? (
@@ -282,7 +285,7 @@ export function VoiceActionsSection({
       </ToggleRow>
       {managed && <Notice icon={<Lock size={12} aria-hidden />}>{VOICE_ACTIONS_COPY.managed}</Notice>}
       {cloudOnly && <Notice icon={<Info size={12} aria-hidden />}>{VOICE_ACTIONS_COPY.cloudOnly}</Notice>}
-      {noMic && !startError ? null : (
+      {micUnconfirmed && !startError ? null : (
       <div
         className="mt-1 flex flex-col gap-1 border-t border-[var(--cl-border)] pt-2 pl-3"
         aria-describedby={conversationReasonId}
@@ -292,7 +295,7 @@ export function VoiceActionsSection({
             {conversationReason}
           </p>
         ) : null}
-        {noMic ? null : (
+        {micUnconfirmed ? null : (
           <ToggleRow
             label={VOICE_ACTIONS_COPY.conversationLabel}
             desc={VOICE_ACTIONS_COPY.conversationDesc}
@@ -305,7 +308,7 @@ export function VoiceActionsSection({
             managedChip={managed}
           />
         )}
-        {noMic ? null : (
+        {micUnconfirmed ? null : (
           <button
             type="button"
             data-metis-conversation-start
@@ -342,7 +345,7 @@ export function VoiceActionsSection({
       {on && snapshot?.shortcut === 'paused' && (
         <Notice icon={<Info size={12} aria-hidden />}>{VOICE_ACTIONS_COPY.paused}</Notice>
       )}
-      {showVoiceHoldChord({ noMic, shortcutUnavailable }) ? (
+      {showVoiceHoldChord({ noMic: micUnconfirmed, shortcutUnavailable }) ? (
       <div
         className={[
           'mt-1 flex flex-col border-t border-[var(--cl-border)] pt-1 pl-3 transition-opacity',
@@ -362,7 +365,7 @@ export function VoiceActionsSection({
         />
         <ToggleRow
           label={VOICE_ACTIONS_COPY.latchLabel}
-          desc={voiceLatchDesc({ managed, noMic, shortcutUnavailable, on })}
+          desc={voiceLatchDesc({ managed, noMic: micUnconfirmed, shortcutUnavailable, on })}
           on={!managed && !on ? false : voice.doublePressLatch}
           onChange={(v) => void patch({ voiceActions: { ...voice, doublePressLatch: v } })}
           disabled={settings.managedKeys.includes('voiceActions') || !on}
@@ -373,7 +376,7 @@ export function VoiceActionsSection({
       </div>
       ) : null}
 
-      {needsMic && permissions && (
+      {needsMic && permissions && noMic === false && (
         <div className="mt-2">
           <PermissionRow
             kind="microphone"
