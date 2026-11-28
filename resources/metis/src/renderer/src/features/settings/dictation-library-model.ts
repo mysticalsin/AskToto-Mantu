@@ -12,6 +12,12 @@ export function myWordsDesc(noMic: boolean): string {
   return 'Names and terms you want spelled your way. Métis uses them when it listens and when it types.'
 }
 
+/** The empty list. Without a microphone it does not claim Métis has been misspelling words. */
+export function myWordsEmpty(noMic: boolean): string {
+  if (noMic) return 'No words yet. Add names or terms for when a microphone is connected.'
+  return 'No words yet. Add names, products or terms that Métis often gets wrong.'
+}
+
 export const LIBRARY_COPY = {
   wordsTitle: 'My words',
   wordsDesc: myWordsDesc(false),
@@ -19,7 +25,7 @@ export const LIBRARY_COPY = {
   wordAdd: 'Add',
   wordRemove: 'Remove',
   wordsClear: 'Remove all',
-  wordsEmpty: 'No words yet. Add names, products or terms that Métis often gets wrong.',
+  wordsEmpty: myWordsEmpty(false),
   wordsUnavailable: 'My words is not available right now. Sign in and try again.',
   wordEmpty: 'Type a word or name first.',
   wordTooLong: `Keep it under ${DICTATION_WORD_MAX_CHARS} characters.`,

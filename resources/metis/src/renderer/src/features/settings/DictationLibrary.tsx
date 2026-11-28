@@ -6,6 +6,7 @@ import { ctl } from '../../ui/ctl'
 import {
   LIBRARY_COPY,
   myWordsDesc,
+  myWordsEmpty,
   historyNotice,
   historyWhen,
   pasteAppsFromText,
@@ -101,7 +102,7 @@ export function MyWords({ disabled, noMic = false }: { disabled: boolean; noMic?
         {problem}
       </span>
       {words.status === 'unavailable' && <span className={HINT}>{LIBRARY_COPY.wordsUnavailable}</span>}
-      {words.status === 'ok' && words.entries.length === 0 && <span className={HINT}>{LIBRARY_COPY.wordsEmpty}</span>}
+      {words.status === 'ok' && words.entries.length === 0 && <span className={HINT}>{myWordsEmpty(noMic)}</span>}
       {words.entries.length > 0 && (
         <ul className="flex flex-col gap-1" aria-label={LIBRARY_COPY.wordsTitle}>
           {words.entries.map((entry) => (

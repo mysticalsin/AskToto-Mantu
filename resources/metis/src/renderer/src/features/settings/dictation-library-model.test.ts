@@ -1,12 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import {
   LIBRARY_COPY,
+  myWordsEmpty,
   historyNotice,
   historyWhen,
   pasteAppsFromText,
   pasteAppsToText,
   validateWordInput
 } from './dictation-library-model'
+
+describe('My words empty line', () => {
+  it('does not claim misspellings when no microphone is connected', () => {
+    expect(myWordsEmpty(true)).toBe('No words yet. Add names or terms for when a microphone is connected.')
+    expect(myWordsEmpty(true)).not.toMatch(/gets wrong/)
+    expect(myWordsEmpty(false)).toBe(LIBRARY_COPY.wordsEmpty)
+  })
+})
 
 describe('My words input', () => {
   it('accepts a word or short phrase, trimmed', () => {
