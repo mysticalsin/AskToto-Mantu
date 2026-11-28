@@ -21,7 +21,7 @@
 import { isRegisteredSettingKey } from './settings-registry'
 
 export const SETTINGS_VERSION_KEY = 'settingsSchemaVersion'
-export const CURRENT_SETTINGS_SCHEMA_VERSION = 4
+export const CURRENT_SETTINGS_SCHEMA_VERSION = 5
 
 export interface SettingsMigration {
   readonly id: string
@@ -46,6 +46,19 @@ function withoutMeetingParticipant(raw: Readonly<Record<string, unknown>>): Reco
   if (!MEETING_PARTICIPANT_SETTING_KEYS.some((key) => Object.hasOwn(raw, key))) return { ...raw }
   const next = { ...raw }
   for (const key of MEETING_PARTICIPANT_SETTING_KEYS) delete next[key]
+  return next
+}
+
+/**
+ * A stored false with no Settings-toggle marker is the old written default, not a choice.
+ * Drop that key. The schema default (on) then applies, and a managed value still wins on read.
+ * An explicit true, an explicit false, or any other value stays put.
+ */
+function teamsNoticeDefaultOn(raw: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const chosen = raw.teamsChatNoticeSetByUser === true
+  if (raw.teamsChatNotice !== false || chosen) return { ...raw }
+  const next = { ...raw }
+  delete next.teamsChatNotice
   return next
 }
 
@@ -79,6 +92,16 @@ export const SETTINGS_MIGRATIONS: readonly SettingsMigration[] = [
     to: 4,
     up: withoutMeetingParticipant,
     removes: MEETING_PARTICIPANT_SETTING_KEYS
+  },
+  // Drop an unchosen stored false. The schema default then turns the notice on, and a managed
+  // value still wins on read. Only the Settings toggle writes the choice marker. The key stays in
+  // the schema: `removes` allows this drop and does not retire the setting.
+  {
+    id: 'teams-notice-default-on',
+    from: 4,
+    to: 5,
+    up: teamsNoticeDefaultOn,
+    removes: ['teamsChatNotice']
   }
 ]
 

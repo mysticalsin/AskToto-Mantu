@@ -1036,9 +1036,9 @@ export const BaseSettingsSchema = z.object({
     .max(40)
     .default([])
     .transform(foldCustomModes),
-  // Fire a native notification 1 minute before each calendar meeting starts (gated; off by default).
-  meetingNotifications: z.boolean().default(false),
-  teamsChatNotice: z.boolean().default(false), // Opt-in: posts one line in the Teams meeting chat, as the user, on Listen
+  meetingNotifications: z.boolean().default(false), // one minute before a meeting; off until chosen
+  teamsChatNotice: z.boolean().default(true), // on unless the user turns it off
+  teamsChatNoticeSetByUser: z.boolean().default(false), // written only by the Settings toggle
   keepOnTop: z.boolean().default(false), // Windows only: float above other apps; off = an ordinary window (owner 2026-11-18)
   temperature: z.number().min(0).max(1),
   // Hide the Métis window from screen capture and sharing. Opt-in: the default is off, so
@@ -1503,7 +1503,6 @@ export type SettingsPatch = Partial<
     | 'profileName'
   >
 >
-
 // Dust agent sIds. The BASE agent is a user-editable Settings picker (DustSetup) that DEFAULTS to
 // Métis — an empty value always falls back here, and the picker offers a one-click reset. Spotlight
 // Ref stays hard-locked (read-only in Settings); rotating IT without a release: hand-edit
@@ -1553,7 +1552,8 @@ export const DEFAULT_SETTINGS: Settings = {
   contextDocs: {},
   customModes: [],
   meetingNotifications: false,
-  teamsChatNotice: false,
+  teamsChatNotice: true,
+  teamsChatNoticeSetByUser: false,
   keepOnTop: false,
   temperature: 0.4,
   contentProtection: CONTENT_PROTECTION_DEFAULT,
