@@ -46,6 +46,10 @@ describe('When Métis speaks up copy', () => {
   })
 
   it('does not promise automatic cards when nobody can be heard or no AI can answer', () => {
+    expect(automaticCardsNote({ mode: 'questions', noMic: null, canAnswer: true })).toBe(
+      'Checking whether a microphone is connected.'
+    )
+    expect(automaticCardsNote({ mode: 'questions', noMic: null, canAnswer: true })).not.toMatch(/6 per 10 minutes/)
     expect(automaticCardsNote({ mode: 'questions', noMic: true, canAnswer: false })).toBe(
       'No microphone was found, so a question in the room cannot start a card. The menu shows Only when I ask until a microphone is connected.'
     )

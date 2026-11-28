@@ -44,9 +44,12 @@ export function shownInterruptionMode(mode: InterruptionMode, noMic: boolean): I
 /** The line under Automatic cards. A mode that cannot run says why, instead of promising cards. */
 export function automaticCardsNote(input: {
   mode: InterruptionMode
-  noMic: boolean
+  noMic: boolean | null
   canAnswer: boolean
 }): string {
+  if (input.mode === 'questions' && input.noMic == null) {
+    return 'Checking whether a microphone is connected.'
+  }
   if (input.mode === 'questions' && input.noMic) {
     return `No microphone was found, so a question in the room cannot start a card. The menu shows ${PROACTIVE_CONTROLS_COPY.modes.manual.label} until a microphone is connected.`
   }
@@ -65,7 +68,8 @@ export function ProactiveControlsSection({
 }) {
   const locked = settings.managedKeys.includes('interruptionMode')
   const audioDevices = useAudioDeviceCounts()
-  const noMic = audioDevices != null && audioDevices.input === 0
+  const noMic: boolean | null = audioDevices == null ? null : audioDevices.input === 0
+  const questionBlocked = noMic !== false
   const canAnswer = !!(settings.providerReady || settings.localFallbackReady || settings.localSuggestReady)
   const note = automaticCardsNote({ mode: settings.interruptionMode, noMic, canAnswer })
   return (
@@ -76,18 +80,18 @@ export function ProactiveControlsSection({
         </span>
         <span id="automatic-cards-note">{note}</span>
         <select
-          value={shownInterruptionMode(settings.interruptionMode, noMic)}
+          value={shownInterruptionMode(settings.interruptionMode, questionBlocked)}
           aria-describedby="automatic-cards-note"
           onChange={(e) => {
-            if (automaticCardsSelectDisabled({ locked, noMic })) return
+            if (automaticCardsSelectDisabled({ locked, noMic: questionBlocked })) return
             const next = e.target.value as InterruptionMode
-            if (next === 'questions' && questionsChoiceDisabled(noMic)) return
+            if (next === 'questions' && questionsChoiceDisabled(questionBlocked)) return
             patch({ interruptionMode: next })
           }}
-          disabled={automaticCardsSelectDisabled({ locked, noMic })}
+          disabled={automaticCardsSelectDisabled({ locked, noMic: questionBlocked })}
           className={'w-full disabled:cursor-not-allowed disabled:opacity-60 ' + ctl}
         >
-          {INTERRUPTION_MODES.filter((mode) => !(mode === 'questions' && questionsChoiceDisabled(noMic))).map((mode) => (
+          {INTERRUPTION_MODES.filter((mode) => !(mode === 'questions' && questionsChoiceDisabled(questionBlocked))).map((mode) => (
             <option key={mode} value={mode}>
               {PROACTIVE_CONTROLS_COPY.modes[mode].label}
             </option>
