@@ -161,14 +161,16 @@ export function speakerSoundsAbsent(): string {
 }
 
 /** Auto-answer. One reason: a missing microphone, otherwise a missing AI, otherwise the real behavior. */
-export function autoAnswerDesc(input: { noMic: boolean; canDraft: boolean }): string {
+export function autoAnswerDesc(input: { noMic: boolean | null; canDraft: boolean }): string {
+  if (input.noMic == null) return 'Checking whether a microphone is connected.'
   if (input.noMic) return 'No microphone was found, so a reply cannot start.'
   if (!input.canDraft) return 'No AI is connected, so this cannot draft a reply.'
   return 'Draft a reply the moment they ask a question.'
 }
 
 /** Instant suggestions need an AI and a live meeting. One reason, or null when the switch can show. */
-export function instantSuggestionsNote(input: { canPrepare: boolean; noMic: boolean }): string | null {
+export function instantSuggestionsNote(input: { canPrepare: boolean; noMic: boolean | null }): string | null {
+  if (input.noMic == null) return 'Checking whether a microphone is connected.'
   if (!input.canPrepare) return 'No AI is connected, so this cannot prepare a reply.'
   if (input.noMic) return 'No microphone was found, so a live meeting cannot prepare a reply.'
   return null
@@ -460,10 +462,11 @@ export function AudioTab({
   const speakerNote = speakerSoundsAbsent()
   const canDraft = settings.providerReady || settings.localSuggestReady || settings.localFallbackReady
   const noMic = audioDevices != null && audioDevices.input === 0
+  const micKnown: boolean | null = audioDevices == null ? null : audioDevices.input === 0
   const replyWaitLocked = settings.managedKeys.includes('suggestEverySec')
   const replyWaitPaused = !canDraft || noMic
   const canPrepare = settings.providerReady || settings.localSuggestReady
-  const instantNote = instantSuggestionsNote({ canPrepare, noMic })
+  const instantNote = instantSuggestionsNote({ canPrepare, noMic: micKnown })
   const vocabNote = vocabCorrectionsNote(noMic && noSpeaker)
   const readerOff = screenReaderFromAvailability(settings.ocrAvailable, host) === 'off'
   const audioUnknown = audioDevices == null
@@ -578,14 +581,14 @@ export function AudioTab({
           ) : null}
         </label>
         <LiveTranslationRow settings={settings} patch={patch} />
-        {noMic || !canDraft ? (
+        {micKnown !== false || !canDraft ? (
           <p className="m-0 px-1 py-2 text-[12px] leading-snug text-[color:var(--cl-foreground)]">
-            Auto-answer. {autoAnswerDesc({ noMic, canDraft })}
+            Auto-answer. {autoAnswerDesc({ noMic: micKnown, canDraft })}
           </p>
         ) : (
         <ToggleRow
           label="Auto-answer"
-          desc={autoAnswerDesc({ noMic, canDraft })}
+          desc={autoAnswerDesc({ noMic: micKnown, canDraft })}
           on={settings.autoSuggest}
           onChange={(v) => patch({ autoSuggest: v })}
           disabled={settings.managedKeys.includes('autoSuggest')}
@@ -593,7 +596,7 @@ export function AudioTab({
           icon={MessageSquare}
         />
         )}
-        {noMic || !canDraft ? null : (
+        {micKnown !== false || !canDraft ? null : (
         <label className="flex items-center justify-between gap-3 px-1 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
           <span className="flex items-center gap-2">
             {`Wait ${settings.suggestEverySec} seconds between replies`}

@@ -21,13 +21,17 @@ import {
 describe('Auto-answer', () => {
   it('puts the blocker in the page when the switch cannot run', () => {
     const src = readFileSync(new URL('./AudioTab.tsx', import.meta.url), 'utf8')
-    expect(src).toContain('Auto-answer. {autoAnswerDesc({ noMic, canDraft })}')
+    expect(src).toContain('Auto-answer. {autoAnswerDesc({ noMic: micKnown, canDraft })}')
     expect(src).toContain('Show live transcript. {liveTranscriptDesc(true)}')
     expect(src).toContain('Show full transcript in review. {review.desc}')
     expect(src).toContain('Instant suggestions. {instantNote}')
   })
 
   it('names one blocker, the microphone before the missing AI', () => {
+    expect(autoAnswerDesc({ noMic: null, canDraft: true })).toBe(
+      'Checking whether a microphone is connected.'
+    )
+    expect(autoAnswerDesc({ noMic: null, canDraft: true })).not.toContain('Draft a reply')
     expect(autoAnswerDesc({ noMic: true, canDraft: false })).toBe(
       'No microphone was found, so a reply cannot start.'
     )
@@ -59,6 +63,10 @@ describe('Quiet mode help', () => {
 
 describe('Instant suggestions', () => {
   it('names one blocker, the missing AI before the missing microphone', () => {
+    expect(instantSuggestionsNote({ canPrepare: true, noMic: null })).toBe(
+      'Checking whether a microphone is connected.'
+    )
+    expect(instantSuggestionsNote({ canPrepare: true, noMic: null })).not.toContain('meeting')
     expect(instantSuggestionsNote({ canPrepare: false, noMic: true })).toBe(
       'No AI is connected, so this cannot prepare a reply.'
     )
