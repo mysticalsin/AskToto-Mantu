@@ -125,6 +125,13 @@ export function VocabSuggestions({
   }, [])
 
   if (names === null) {
+    if (savedMeetings == null) {
+      return (
+        <div className="mt-0.5 text-[11px] text-[color:var(--cl-muted-foreground)]">
+          Checking whether any meeting is saved.
+        </div>
+      )
+    }
     if (savedMeetings === 0) {
       return (
         <div className="mt-0.5 text-[11px] text-[color:var(--cl-muted-foreground)]">
