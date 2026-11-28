@@ -22,6 +22,10 @@ describe('two cards on the right edge', () => {
     const slots = edge.slice(edge.indexOf('.coach-edge__slot {'), edge.indexOf('.coach-edge__slot--opening'))
     expect(slots).toContain('height: auto')
     expect(slots).not.toContain('min-height: 100%')
+    // OVERLAY-AC-21: a dark color-scheme paints this full-height window as a solid column.
+    const root = edge.slice(0, edge.indexOf('.coach-edge {'))
+    expect(root).toContain('color-scheme: only light')
+    expect(root).not.toContain('color-scheme: dark')
     const opening = edge.slice(edge.indexOf('.coach-edge__slot--opening'), edge.indexOf('.coach-edge__slot--closing'))
     expect(opening).toContain('animation: coach-edge-in 180ms cubic-bezier(0.2, 0, 0, 1) both;')
     expect(opening).not.toContain('scale')

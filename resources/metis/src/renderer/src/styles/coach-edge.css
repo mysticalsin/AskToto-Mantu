@@ -1,4 +1,8 @@
-/* The Métis Coach window on the display's right edge. The page stays transparent; the panel is the opaque surface. */
+/* The Métis Coach window on the display's right edge. The page stays transparent; each card is its own opaque surface.
+   A dark color-scheme paints this full-height window as a solid column, so the root stays light. */
+:root {
+  color-scheme: only light;
+}
 html,
 body,
 #root {
