@@ -1,31 +1,24 @@
 /**
- * Phone-home license activation against a self-hosted license server (server side lives in
- * license-server/, built separately — this file only ever speaks its fixed JSON contract).
+ * License client kept for the frozen onboarding scene and the compiled-off boot gate. It speaks a
+ * fixed JSON contract. The self-hosted server tree and the 12h phone-home timer are removed.
  *
- * MQA-068 — enforcement is COMPILED OFF in the shipped app, and no setting turns it on. The wiring is
- * all present (main/index.ts's license:gate IPC handler calls checkLicenseGrace() for the renderer's
- * boot gate, and a 12h interval re-validates via heartbeat() whenever licenseGateEnabled &&
- * licenseValid) but two renderer constants sit above it: App.tsx's LICENSE_ENFORCEMENT, which stops the
- * gate ever being consulted, and Settings.tsx's LICENSE_UI_ENABLED, which hides the only activation
- * form in the app. So licenseValid can never become true, so the heartbeat can never run, so nothing
- * here executes on a shipped build no matter what licenseGateEnabled says — including a machine-wide
- * managed-config that sets and locks it. This header used to claim the subsystem was live whenever that
- * setting was on, which is the drift the ledger row is about: do not restore that phrasing without
- * flipping BOTH constants and re-verifying activation end to end.
+ * MQA-068 — enforcement is COMPILED OFF in the shipped app, and no setting turns it on. App.tsx's
+ * LICENSE_ENFORCEMENT stops the gate from being consulted. The Settings license section is removed.
+ * Nothing here phones home on a timer. A machine-wide managed-config that sets licenseGateEnabled
+ * does not start a heartbeat. Do not restore that phrasing without a new activation form and a
+ * re-verified gate. The frozen onboarding scene can still call licenseActivate when its own flag is on.
  *
- * MQA-281/282 (Act 5 — License/trial) added three things, all still behind the same off-by-default
- * switches above:
- *   1. `verifyLease` — Ed25519 verification of the server's signed offline "lease" (license-server's
- *      lib/lease.mjs), delegated to the pure, Electron-free `license-lease-verify.ts` so it's trivially
- *      testable and tamper-proof. `checkLicenseGrace()` now prefers a valid lease over the wall-clock
- *      grace below whenever one is present — a stronger, tamper-resistant proof, never a weaker one.
- *   2. `noteQualifyingUse` / the local trial fallback (`license-trial.ts`) — someone who never gets (or
- *      never wants) a real license key still gets a bounded, HONEST trial window, but the clock starts
- *      on the first REAL suggestion/summary Métis actually delivers, never on install or first launch.
- *   3. `fetchLicenseConfig` — reads the server's `GET /license/config` declaration (license-server's
- *      lib/license-gate.mjs) for the onboarding ActLicense scene to show, informational only.
- * No price, no checkout, anywhere in this file: keys are minted and handed out by an operator, or a
- * device runs on the local trial above. See license-server/README.md's "no purchase, no price" note.
+ * MQA-281/282 (Act 5, License/trial) added three things, all still behind the compiled-off gate:
+ *   1. `verifyLease` — Ed25519 verification of a signed offline lease, delegated to the pure,
+ *      Electron-free `license-lease-verify.ts`. `checkLicenseGrace()` prefers a valid lease over the
+ *      wall-clock grace below whenever one is present.
+ *   2. `noteQualifyingUse` / the local trial fallback (`license-trial.ts`) — someone who never gets a
+ *      license key still gets a bounded trial window. The clock starts on the first real suggestion
+ *      or summary Métis delivers, never on install or first launch.
+ *   3. `fetchLicenseConfig` — reads `GET /license/config` for the frozen onboarding ActLicense scene.
+ *      Informational only.
+ * No price and no checkout in this file. Operator licences stay. A device with no key uses the local
+ * trial above.
  */
 import { app } from 'electron'
 import { randomUUID } from 'node:crypto'
@@ -205,8 +198,7 @@ const ServerOkSchema = z.object({
   seatCap: z.number(),
   seatsUsed: z.number(),
   expiresAt: z.number().nullable(),
-  // Additive-only (license-server README's "Offline leases" contract): absent entirely on a server
-  // that never set LICENSE_LEASE_PRIVATE_KEY, so an older/lease-unaware deployment is unaffected.
+  // Additive-only: absent when the server never issued a lease, so an older response still parses.
   lease: z.string().optional()
 })
 const ServerErrSchema = z.object({
@@ -389,12 +381,11 @@ export function checkLicenseGrace(): LicenseGraceResult {
 
   const age = Date.now() - s.licenseLastValidatedAt
 
-  // A negative age means the last validation is stamped in the FUTURE — the system clock was set
-  // backwards (or the stored timestamp is corrupt). Local time can't be trusted to bound the offline
-  // grace, so don't grant it: fire a background re-check and require a real server verdict. An online
-  // machine self-heals on the next tick/retry (heartbeat restamps lastValidatedAt to a sane now); an
-  // offline clock-manipulator is blocked instead of getting an indefinite bypass. (The separate 12h
-  // heartbeat interval in index.ts is unaffected by clock skew and still catches revokes independently.)
+  // A negative age means the last validation is stamped in the FUTURE. The system clock was set
+  // backwards, or the stored timestamp is corrupt. Local time cannot bound the offline grace, so
+  // this refuses it and asks the saved server once. An online machine self-heals on that call
+  // (heartbeat restamps lastValidatedAt). An offline clock change stays blocked. No interval in
+  // index.ts repeats this.
   if (age < 0) {
     void heartbeat()
     return { allowed: false, reason: 'expired_grace' }
@@ -428,7 +419,7 @@ export function noteQualifyingUse(mode: AskMode | string, ...taggedFields: Array
   setSettings({ trialStartedAt: Date.now() })
 }
 
-/** Live status for display (Settings' LicenseSection, and the boot-gate LicenseGate.tsx's copy) —
+/** Live status for the compiled-off LicenseGate. The Settings license section is removed.
  *  independent of whether the gate is currently enforcing anything, so a device can see "you're covered
  *  by a lease until …" or "N days left in your trial" even while `licenseGateEnabled` is off. Trial
  *  status is deliberately reported as inactive once a real activation exists (`licenseValid`) — the
@@ -457,11 +448,8 @@ const LicenseConfigResponseSchema = z.object({
   drift: z.boolean()
 })
 
-/** Reads the server's declared intent (`GET /license/config`, license-server's lib/license-gate.mjs) —
- *  purely informational, never itself a gate (see that module's own header: "does not itself gate
- *  anything on this server"). Used by the ActLicense onboarding scene to show, e.g., "your organization
- *  has not turned on license enforcement yet" before the user bothers pasting a key. Unauthenticated on
- *  the server side, so no license key is needed to call this — only a server URL. */
+/** Reads `GET /license/config`. Informational only, never itself a gate. The frozen onboarding
+ *  ActLicense scene is the caller. Unauthenticated, so no license key is required, only a server URL. */
 export async function fetchLicenseConfig(serverUrl: string): Promise<LicenseConfigResult> {
   const url = normalizeServerUrl(serverUrl)
   if (!isSecureLicenseServerUrl(url)) return { ok: false, error: 'insecure_url' }

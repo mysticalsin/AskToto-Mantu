@@ -27,7 +27,7 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 export const FORMAT_BLOCKING_FROM = '2026-10-06'
 // The roots in biome.json's files.includes. A path outside them is ignored by Biome, and Biome fails a run in which
 // every path it is given is ignored, so such paths are never passed.
-const ROOTS = ['src/', 'operator/', 'cloudflare-proxy/', 'license-server/', 'scripts/']
+const ROOTS = ['src/', 'operator/', 'cloudflare-proxy/', 'scripts/']
 const LINTABLE = /\.(?:[cm]?[jt]s|[jt]sx)$/
 // Same exclusions as biome.json's files.includes: generated output is never hand-edited.
 const GENERATED = /(?:^|\/)[^/]*\.generated\.[cm]?[jt]s$/

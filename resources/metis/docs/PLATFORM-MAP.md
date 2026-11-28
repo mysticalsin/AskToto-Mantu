@@ -3,9 +3,9 @@
 The current desktop target is Electron for Windows and macOS, with the required native helpers.
 This map answers "where do I fix X, and how does the fix reach users?"
 
-There is **no per-OS fork of the Electron source** — Windows and macOS share `src/**` and differ only by
-runtime checks and per-platform packaging overlays. The legacy SwiftUI app sources under `native-app/`
-remain in the repository; a separate native app is not an active delivery target.
+There is **no per-OS fork of the Electron source**. Windows and macOS share `src/**` and differ only by
+runtime checks and per-platform packaging overlays. The legacy SwiftUI app is removed. `native/` is the
+macOS helper that ships inside the Electron app.
 
 ---
 
@@ -34,22 +34,12 @@ remain in the repository; a separate native app is not an active delivery target
 - **Dispatch / auto-update:** `release/latest-mac.yml` (`.zip` / `.dmg`) → `electron-updater`. MAS uses
   the App Store, not this feed.
 
-## 3. Legacy native app sources — Swift / SwiftUI
-
-- **Location:** `native-app/` — `App/` (SwiftUI shell) + `MetisKit/` (Swift package with the tested
-  logic). Separate product, `appId com.mantu.metis.native`; Apple Intelligence (Foundation Models), App
-  Intents, SwiftData. These sources are distinct from the active Electron application and its helpers.
-- **Build / test:** `xcodegen generate` (`native-app/project.yml`) → Xcode; the core builds and tests via
-  `swift build` / `swift test` (runs on Linux/CI too, since Apple-only frameworks are `canImport`-guarded).
-- **Delivery:** no separate native-app release is part of the current desktop target. Its CI checks
-  do not establish Electron package acceptance.
-
 ## Shared across the Electron products
 
 `src/main` (the trust boundary), `src/preload`, `src/renderer`, `src/shared`. Platform differences are
 runtime checks, never separate source trees. Orthogonal services that are **not** part of any app build:
-`intelligence/` (dashboard bundle), `cloudflare-proxy/` (the Worker), `license-server/` (standalone Node
-service).
+`intelligence/` (dashboard bundle) and `cloudflare-proxy/` (the Worker). Operator seat licences stay in
+`operator/`.
 
 ---
 
@@ -69,10 +59,6 @@ flowchart LR
 - The public **update feed** is the `mysticalsin/Metis-Releases` GitHub repo (the "update folder"), not a
   tracked `release/` directory — `release/` is gitignored build output.
 - Enterprise fleets can point at a private generic feed via managed-config `updateFeedUrl`.
-
-### Legacy native macOS sources (Swift)
-
-There is no active separate-app submission target. These sources do not use the `Metis-Releases` feeds.
 
 ---
 
@@ -133,5 +119,4 @@ There is no active separate-app submission target. These sources do not use the 
 
 - Settings panel bug → section code in `src/renderer/src/features/settings/**`, shared primitives in
   `src/renderer/src/ui/**`, and the compatibility export at `src/renderer/src/components/Settings.tsx`.
-- Legacy native source maintenance → `native-app/App/**` (UI) or `native-app/MetisKit/**` (logic).
 - "How does it ship" → bump version + tag; CI publishes to `Metis-Releases`; clients poll `latest*.yml`.

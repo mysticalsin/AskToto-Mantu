@@ -51,8 +51,6 @@
     "dev:operator": "cd operator && npx wrangler@4 dev --local",
     "test:smoke:import": "npm run fetch-models && npm run build && node scripts/smoke-import.mjs",
     "check:xcode": "node scripts/check-xcode-tools.mjs",
-    "build:native-mac": "node scripts/build-native-mac.mjs",
-    "package:native-mac:local": "npm run check:xcode && node scripts/build-native-mac.mjs",
     "check:release-secrets": "node scripts/check-release-secrets.mjs",
     "check:release": "node scripts/check-release.mjs",
     "qa:agent-browser:install": "npm ci --prefix scripts/qa/agent-browser-package --ignore-scripts --no-audit --no-fund",

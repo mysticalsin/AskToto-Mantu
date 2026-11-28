@@ -33,9 +33,9 @@ Outside the monolith are the few things that run elsewhere, each with its own co
 |---|---|---|
 | Operator | `operator/` | Cloudflare Worker + D1 fleet control plane behind Cloudflare Access ([runbook](operator/RUNBOOKS.md)) |
 | Cloudflare proxy | `cloudflare-proxy/` | Worker that keeps provider account tokens out of the app ([CLOUDFLARE.md](CLOUDFLARE.md)) |
-| License service | `license-server/` | Activation service; enforcement is compiled off in the app ([plan](license-platform-plan.md)) |
+| Operator licences | `operator/` | Seat licences stay. Self-hosted service removed |
 | Mantu Intelligence | `intelligence/` | Separate Vite/React bundle the main process opens in its own window |
-| Native macOS | `native-app/`, `native/` | Swift MetisKit and helper; the native app ships separately ([PLATFORM-MAP.md](PLATFORM-MAP.md)) |
+| Native macOS helper | `native/` | Helper shipped inside the Electron app ([PLATFORM-MAP.md](PLATFORM-MAP.md)) |
 | Server intelligence plane | `services/` | Local compose profile only; nothing is deployed until the owner approves a host |
 
 Operational procedures for all of the above are in [`docs/runbooks/`](runbooks/qa.md); the docs map is [`docs/README.md`](README.md).
@@ -1277,14 +1277,24 @@ settings.changed | graph.purged | calendar.read | app.crash | meeting.detect.deg
 | Decrypted temp files unlinked on quit | `app.on('will-quit')` hook in `transcripts.ts → decryptToTemp()` |
 | No OS/security bypass (no `shell.openExternal` to untrusted URLs, no `nodeIntegration: true`) | `BrowserWindow` created with `nodeIntegration: false`, `contextIsolation: true`; only `contextBridge` methods exposed |
 
-### I.12 License gate & phone-home activation (auth, beyond SSO)
+### I.12 License gate (auth, beyond SSO)
 
-B.1 covers Azure AD SSO — but that is not the whole auth story. Métis also has a second, independent gate: a **seat-capped, phone-home license check** against a self-hosted `license-server/` (a standalone Node service at the repo root, with its own README/Dockerfile/tests and design doc, `docs/license-platform-plan.md`).
+B.1 covers Azure AD SSO. Device licensing is a separate client that stays for the
+frozen onboarding scene. The self-hosted license service, the Settings license
+section, and the 12-hour phone-home timer are removed. Operator seat licences stay.
+See `docs/license-platform-plan.md`.
 
-- **Compiled off, not merely defaulted off (MQA-068).** `settings.licenseGateEnabled` defaults `false` (`shared/ipc.ts`), but turning it on — in Settings or via a machine-wide managed-config — changes nothing in a shipped build. Two renderer constants sit above it: `App.tsx`'s `LICENSE_ENFORCEMENT` (the `<LicenseGate>` branch is unreachable and `license:gate` is never even called) and `Settings.tsx`'s `LICENSE_UI_ENABLED` (the only activation form in the app never renders). Since `licenseValid` can only be set by an activation, main's 12h revocation heartbeat — gated on `licenseGateEnabled && licenseValid` — can never run either. The whole subsystem is inert on every shipped build.
-- **If both constants were flipped**, `App.tsx` would render three stacked gates in priority order: **License → SSO → Onboarding**. `<LicenseGate>` outranks the Azure AD `<SignInWall>` deliberately — a revoked or unlicensed device should learn that before it burns an SSO round trip or gets as far as onboarding. They move together, in one change, or not at all: flipping `LICENSE_ENFORCEMENT` alone ships a blocking gate with no way to activate past it.
-- **Mechanics.** `main/license.ts`'s `checkLicenseGrace()` is the boot-time verdict function, called via a `license:gate` IPC handler. It implements a soft grace window (7 days — no network call at all while `licenseValid` and inside it) and a hard cap (30 days — even fully offline, a validated license keeps working this long before the app blocks). A 12-hour background interval re-validates via `heartbeat()` whenever the gate is on and the license is currently valid. Each install gets a stable, hostname-independent machine ID (`getMachineId()`, a random UUID persisted to `userData/machine-id.txt`) so a renamed machine or a different OS login doesn't silently burn a new seat.
-- **Server side** (out of scope for this doc; see `docs/license-platform-plan.md`): seat-capped per-company licenses, an admin dashboard, webhooks, audit log, CSV export, and deploy infra (`fly.toml`, `docker-compose.prod.yml`, `Caddyfile`). None of that is required reading to understand the client-side gate above — the client only ever speaks the server's fixed JSON contract.
+- **Compiled off (MQA-068).** `LICENSE_ENFORCEMENT` in `App.tsx` is false.
+  `settings.licenseGateEnabled` does not turn the gate on, in Settings or in a
+  machine-wide managed-config. The `<LicenseGate>` branch is unreachable and the
+  boot path does not call `license:gate`. Nothing starts a revocation timer.
+- **What stays.** `src/main/license.ts` still speaks the fixed JSON contract the
+  frozen onboarding scene calls (`licenseActivate`, `license:config`).
+  `checkLicenseGrace()` remains the verdict function for a future gate. Each
+  install still has a stable machine id (`getMachineId()`, a random UUID in
+  `userData/machine-id.txt`). Turning `LICENSE_ENFORCEMENT` on without restoring
+  an activation form would block the app with no way through. Do not flip that
+  constant alone.
 
 ---
 
@@ -1320,7 +1330,14 @@ Stay current on Electron (now 39 — Chromium 142, Node 22; minimum macOS 12). K
 
 **Verdict: TypeScript in the Electron main process. No additional server language.**
 
-Métis's "backend" is already the main process (`src/main/`). It handles: streaming to every configured provider in `shared/providers.ts`'s `PROVIDERS` registry (direct HTTP/SSE for most, including `cloudflare` against the operator Worker URL held in `settings.cloudflareBaseUrl`, plus `dust` over REST, plus `local` over the bundled llama.cpp sidecar on an ephemeral loopback port, plus `claude-cli`/`codex-cli` as local subprocess spawns via `main/cli.ts` — distinct from the small strategy shim at `main/llm/cli.ts`), OS keychain reads/writes, filesystem I/O (transcripts, settings, audit log), calendar OAuth, CLI subprocess spawning, brain extraction (C.5), and license-gate phone-home checks (I.12). All of this works today in TypeScript with zero server infrastructure.
+Métis's "backend" is already the main process (`src/main/`). It handles: streaming to every configured
+provider in `shared/providers.ts`'s `PROVIDERS` registry (direct HTTP/SSE for most, including `cloudflare`
+against the operator Worker URL held in `settings.cloudflareBaseUrl`, plus `dust` over REST, plus `local`
+over the bundled llama.cpp sidecar on an ephemeral loopback port, plus `claude-cli`/`codex-cli` as local
+subprocess spawns via `main/cli.ts`, distinct from the small strategy shim at `main/llm/cli.ts`), OS
+keychain reads/writes, filesystem I/O (transcripts, settings, audit log), calendar OAuth, CLI subprocess
+spawning, brain extraction (C.5), and the compiled-off license client (I.12). All of this works today in
+TypeScript with zero server infrastructure.
 
 The only plausible reason to add a server is multi-device transcript sync (e.g., a user wants to access their meeting history from a second machine). That is a future feature, not a v1 blocker. If it lands, the right choice is a minimal Node/TypeScript HTTPS endpoint (sharing the existing `shared/` types and `ipc.ts` schemas) — not a Python or Go service. The team already knows the type system and can reuse `zod` schemas, `TranscriptLine`, and `MeetingSummary` interfaces without translation layers.
 

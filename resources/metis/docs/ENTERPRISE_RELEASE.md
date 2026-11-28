@@ -25,7 +25,9 @@ Verify actual paths and implemented policy keys against this source version; pub
 
 ## Customer Control Proof
 
-MQA-068: `LICENSE_ENFORCEMENT = false` and `LICENSE_UI_ENABLED = false`; the device license gate is compiled off. A setting or separately deployed service does not activate these compiled-out paths. Do not advertise activation, seats or revocation as installed-app controls.
+MQA-068: `LICENSE_ENFORCEMENT` is false. The Settings license section is removed.
+The device license gate is compiled off. A setting does not activate it.
+Do not advertise activation, seats or revocation as installed-app controls.
 
 ## Store Caveat
 

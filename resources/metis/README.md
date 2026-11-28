@@ -128,7 +128,6 @@ Every script in `package.json`, one line each:
 | `dist:win:appx` | ffmpeg + sherpa checks (win), then package a Windows APPX (no publish) |
 | `prepack` | Fetch models (runs automatically before electron-builder packs) |
 | `release` | Build signed/notarized macOS Electron release artifacts (no independent publish; tag CI performs final verification) |
-| `package:native-mac:local` | Build a local-only SwiftUI Mac QA ZIP → `release/Metis-Native-<version>.zip` (needs Xcode + xcodegen; never public) |
 | `release:win` | Build Windows release artifacts after credential/package gates (no independent publish; tag CI verifies the signer) |
 | `release:mas` | Mac App Store build (provisioning profile via `MAS_PROVISIONING_PROFILE`), no publish |
 | `release:win:store` | Windows Store (APPX) build gate, no publish |
@@ -143,7 +142,7 @@ AskToto/
 │   │   ├── index.ts         windows, global hotkeys, IPC handlers (requireAuth + assertMainWindow)
 │   │   ├── store.ts         settings + API keys, encrypted at rest (safeStorage)
 │   │   ├── auth.ts          Azure AD (Entra) SSO, domain-locked; requireAuth() gate
-│   │   ├── license.ts       license-gate phone-home check (off by default; see license-server/)
+│   │   ├── license.ts       license client for frozen onboarding; LICENSE_ENFORCEMENT is off
 │   │   ├── cli.ts           CLI provider spawn/security invariants (Claude Code, Codex CLI)
 │   │   ├── llm/             provider strategies — streaming to Anthropic SDK / OpenAI-compatible
 │   │   │                    (incl. Gemini) / Dust / CLI; llm.ts + llm/cli.ts are the dispatch shims
@@ -167,13 +166,11 @@ AskToto/
 │       └── prompts.ts        default mode prompts
 ├── operator/                 Operator: Cloudflare Worker + D1 fleet control plane (docs/operator/RUNBOOKS.md)
 ├── cloudflare-proxy/         Worker proxy for provider traffic (docs/CLOUDFLARE.md)
-├── native-app/, native/      Swift MetisKit and native macOS helper (docs/PLATFORM-MAP.md)
+├── native/                   native macOS helper (docs/PLATFORM-MAP.md)
 ├── scripts/                  build, packaging, release, QA and gate scripts
 ├── intelligence/             Mantu Intelligence dashboard — separate Vite/React app (its own
 │                             package.json/deps), packaged via electron-builder extraResources,
 │                             opened by src/main/intelligence.ts. Build with `npm run build:intelligence`.
-├── license-server/           self-hosted license/activation service (Node) — dashboard, enforcement
-│                             gate, audit log, CSV export. See docs/license-platform-plan.md.
 ├── resources/graphify_runner.py   graphify pipeline (bundled via extraResources)
 ├── build/                    app icon, entitlements, managed-config example
 ├── electron-builder.yml      packaging (dmg/zip/nsis/appx), signing via env
@@ -182,12 +179,10 @@ AskToto/
 
 ## Platform & dispatch map
 
-This repo ships **three products from one tree**: Métis for Windows (Electron `.exe`), Métis for macOS
-(Electron `.dmg`), and the native macOS Swift app under `native-app/`. The Electron side is **not** forked
-per-OS — Windows and macOS share `src/**` and differ only by runtime checks and packaging overlays
-(`electron-builder.win.yml` vs the mac section of `electron-builder.yml`). For exactly where each
-platform's code lives, and how a fix is dispatched to users (tag → CI → `Metis-Releases` feed →
-`electron-updater`, vs the App Store for the native app), see **[`docs/PLATFORM-MAP.md`](docs/PLATFORM-MAP.md)**.
+This repo ships Métis for Windows (Electron `.exe`) and Métis for macOS (Electron `.dmg`). The Electron
+side is **not** forked per OS. Windows and macOS share `src/**` and differ only by runtime checks and
+packaging overlays (`electron-builder.win.yml` vs the mac section of `electron-builder.yml`). For where
+each platform's code lives, and how a fix is dispatched, see **[`docs/PLATFORM-MAP.md`](docs/PLATFORM-MAP.md)**.
 
 ## Architecture
 
@@ -218,10 +213,9 @@ native-binary provisioning (sherpa-onnx, ffmpeg), and the roadmap: **[`docs/askt
 - **Multilingual.** Transcribes any spoken language, assists in the speaker's language, writes the
   recap in the language you pick (Settings → Personalize → Language).
 - **Azure SSO.** Optional, domain-locked Microsoft sign-in; `requireAuth()` guards every privileged IPC.
-- **License gate (built, currently compiled off).** The client and a self-hosted `license-server/` are
-  both written, but enforcement is switched off in the app itself (`LICENSE_ENFORCEMENT` in `App.tsx` and
-  `LICENSE_UI_ENABLED` in `Settings.tsx`), so `licenseGateEnabled` activates nothing today. See
-  [`docs/license-platform-plan.md`](docs/license-platform-plan.md).
+- **License gate (compiled off).** `LICENSE_ENFORCEMENT` in `App.tsx` is false. The Settings license
+  section and the 12-hour phone-home timer are removed. Frozen onboarding can still open its license
+  scene. Operator licences stay. See [`docs/license-platform-plan.md`](docs/license-platform-plan.md).
 - **Encryption at rest.** Settings/keys always encrypted with an AES-256-GCM master key; transcripts
   envelope-encrypted by default — can be disabled per user or locked on via managed config. Where the master key
   lives: on macOS it is kept in your login Keychain (a copy of the Métis folder cannot be decrypted, but other
