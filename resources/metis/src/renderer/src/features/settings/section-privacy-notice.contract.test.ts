@@ -158,9 +158,17 @@ function resolveDesc(opening: string, fileText: string): string | null {
   const literal = /\bdesc\s*=\s*(["'])((?:\\.|(?!\1)[\s\S])*?)\1/.exec(opening)
   if (literal) return literal[2]
   const member = /\bdesc\s*=\s*\{([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)\}/.exec(opening)
-  if (!member) return null
-  const body = objectBody(fileText, member[1])
-  return body ? propString(body, member[2]) : null
+  if (member) {
+    const body = objectBody(fileText, member[1])
+    return body ? propString(body, member[2]) : null
+  }
+  // Listen to swaps the sentence when no device can be heard. The privacy line is still that desc.
+  if (/\bdesc\s*=\s*\{listenToSectionDesc\(/.test(opening)) {
+    const fn = /function listenToSectionDesc\([\s\S]*?\n\}/.exec(fileText)
+    const phrase = 'Whose audio Métis transcribes during a meeting.'
+    if (fn?.[0].includes(phrase)) return phrase
+  }
+  return null
 }
 
 function classify(file: string, opening: string, fileText: string): Hit | null {

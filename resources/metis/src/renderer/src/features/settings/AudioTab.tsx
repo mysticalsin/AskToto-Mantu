@@ -116,6 +116,12 @@ export function listenToChoicesAbsent(devices: { input: number; output: number }
 
 export const LISTEN_TO_ABSENT = 'No microphone or speaker was found, so there is no audio to choose.'
 
+/** The Listen to card. With nothing to hear, it does not say a meeting is being transcribed. */
+export function listenToSectionDesc(absent: boolean): string {
+  if (absent) return LISTEN_TO_ABSENT
+  return 'Whose audio Métis transcribes during a meeting.'
+}
+
 /** The line under a Listen to choice. A missing device is named. A present device keeps the requirement. */
 export function audioChoiceLine(
   id: PublicSettings['audioSource'],
@@ -203,9 +209,7 @@ function AudioChoices({
 }): JSX.Element {
   const locked = settings.managedKeys.includes('audioSource')
   const devices = useAudioDeviceCounts()
-  if (listenToChoicesAbsent(devices)) {
-    return <p className="m-0 px-1 text-[12px] leading-snug text-[color:var(--cl-muted-foreground)]">{LISTEN_TO_ABSENT}</p>
-  }
+  if (listenToChoicesAbsent(devices)) return <></>
   const missing = (id: PublicSettings['audioSource']): boolean => {
     if (!devices) return false
     if (id === 'mic') return devices.input === 0
@@ -483,7 +487,12 @@ export function AudioTab({
       <VoiceActionsSection settings={settings} patch={patch} />
       <DictationSection settings={settings} patch={patch} />
       <ProactiveControlsSection settings={settings} patch={patch} />
-      <Section title="Listen to" desc="Whose audio Métis transcribes during a meeting." notice="privacy" icon={Mic}>
+      <Section
+        title="Listen to"
+        desc={listenToSectionDesc(listenToChoicesAbsent(audioDevices))}
+        notice="privacy"
+        icon={Mic}
+      >
         <div className="mb-2">
           <ManagedChip keys={settings.managedKeys} k="audioSource" />
         </div>
