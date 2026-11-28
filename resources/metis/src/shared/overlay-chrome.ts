@@ -28,6 +28,12 @@ export const OVERLAY_LAYOUT_COPY: Record<OverlayLayout, { title: string; desc: s
   }
 }
 
+/** Always keep answers open. The sentence follows the switch. */
+export function keepAnswersOpenDesc(on: boolean): string {
+  if (!on) return 'Off. An answer rests when the pointer moves away. Escape still closes it.'
+  return 'An answer stays on screen when the pointer moves away, instead of resting. Escape still closes it.'
+}
+
 /** Settings copy for the selected placement: right-edge chrome is summoned from the right edge, never the top. */
 export function overlayLayoutCopy(placement: OverlayPlacement): Record<OverlayLayout, { title: string; desc: string }> {
   if (placement !== 'right-edge') return OVERLAY_LAYOUT_COPY

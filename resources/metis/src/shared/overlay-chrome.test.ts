@@ -17,6 +17,7 @@ import {
   overlayUsesSafeTop,
   overlayHoverIdle,
   overlayHoverForced,
+  keepAnswersOpenDesc,
   overlayLayoutCopy,
   overlaySurfaceSettingsChanged,
   overlayAllowsHugWidth,
@@ -316,6 +317,12 @@ describe('overlay chrome modes', () => {
       .join(' ')
     expect(all).not.toMatch(/\u2014/)
     expect(all).not.toMatch(/Vibe Island/)
+  })
+
+  it('does not say an answer stays open while that switch is off', () => {
+    expect(keepAnswersOpenDesc(false)).toBe('Off. An answer rests when the pointer moves away. Escape still closes it.')
+    expect(keepAnswersOpenDesc(false)).not.toContain('stays on screen')
+    expect(keepAnswersOpenDesc(true)).toContain('stays on screen')
   })
 
   it('right-edge Settings copy says to move to the right edge, never the top', () => {

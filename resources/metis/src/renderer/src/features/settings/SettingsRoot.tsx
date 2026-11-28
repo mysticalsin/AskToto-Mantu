@@ -38,7 +38,7 @@ import {
   X,
   Search
 } from 'lucide-react'
-import { autoHideOverlayForLayout, overlayLayoutCopy, parseOverlayLayout } from '@shared/overlay-chrome'
+import { autoHideOverlayForLayout, keepAnswersOpenDesc, overlayLayoutCopy, parseOverlayLayout } from '@shared/overlay-chrome'
 import { overlayShowsBarRestPicker } from '@shared/overlay-orb'
 import { parseOverlayPlacement } from '@shared/overlay-placement'
 import { resolveOverlayPresentation } from '@shared/overlay-presentation'
@@ -487,7 +487,7 @@ export function Settings({
                     />
                     <ToggleRow
                       label="Always keep answers open"
-                      desc="An answer stays on screen when the pointer moves away, instead of resting. Escape still closes it."
+                      desc={keepAnswersOpenDesc(settings.keepAnswersOpen)}
                       disabled={settings.managedKeys.includes('keepAnswersOpen')}
                       on={settings.keepAnswersOpen}
                       onChange={(v) => reportedPatch({ keepAnswersOpen: v })}
