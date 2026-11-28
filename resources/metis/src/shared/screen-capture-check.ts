@@ -113,7 +113,7 @@ export function interpretVisionReply(text: string): VisionReplyVerdict {
 }
 
 export function formatProbeMessage(ok: boolean, platform: 'mac' | 'windows' | 'linux' = 'mac'): string {
-  if (ok) return 'Screen capture works. Check again so a model can read one frame.'
+  if (ok) return 'Screen capture works.'
   if (platform === 'windows') {
     return 'Screen capture failed. Turn on screen capture for desktop apps in Settings, then try again.'
   }

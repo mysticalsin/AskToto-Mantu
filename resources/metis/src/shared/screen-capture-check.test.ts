@@ -142,8 +142,9 @@ describe('interpretVisionReply — fail loud if the model cannot see the shot', 
 })
 
 describe('format messages name the backend on success and stay loud on fail', () => {
-  it('probe success tells the user to check again with a model', () => {
-    expect(formatProbeMessage(true)).toMatch(/Check again/i)
+  it('probe success says capture works and does not ask a model to read a frame', () => {
+    expect(formatProbeMessage(true)).toBe('Screen capture works.')
+    expect(formatProbeMessage(true)).not.toMatch(/model|frame|Check again/i)
     expect(formatProbeMessage(true)).not.toMatch(/OS probe/i)
     expect(formatProbeMessage(false)).toMatch(/Screen Recording/)
     expect(formatProbeMessage(false, 'linux')).not.toMatch(/Screen Recording|System Settings/)
