@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import type { VoiceShortcut } from '@shared/voice/voice-turn'
 import {
   AlertCircle,
   AlignLeft,
@@ -26,7 +27,9 @@ import { DEFAULT_VOICE_ACTIONS_SETTINGS } from '@shared/voice-actions-settings'
 import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
 import { displayAccelerator, isWindows } from '../../lib/keys'
 import { SHORTCUT_LABELS } from '../../lib/shortcut-labels'
+import { useAudioDeviceCounts } from '../../components/CaptureRightRow'
 import { ChordChips } from './HoldChordRecorder'
+import { voiceShortcutListNote } from './VoiceActionsSection'
 
 type ShortcutGroup = 'General' | 'Window'
 
@@ -277,6 +280,25 @@ export function Shortcuts({
   const voiceChord = (settings.voiceActions ?? DEFAULT_VOICE_ACTIONS_SETTINGS).holdChord[
     voiceHost === 'mac' ? 'mac' : 'win'
   ]
+  const audioDevices = useAudioDeviceCounts()
+  const noMic = audioDevices != null && audioDevices.input === 0
+  const [voiceShortcut, setVoiceShortcut] = useState<VoiceShortcut | null>(null)
+  useEffect(() => {
+    let cancelled = false
+    const read = window.toto?.voiceActions?.getState
+    if (!read) return
+    void read()
+      .then((snapshot) => {
+        if (!cancelled) setVoiceShortcut(snapshot?.shortcut ?? null)
+      })
+      .catch(() => {
+        if (!cancelled) setVoiceShortcut(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+  const voiceNote = voiceShortcutListNote({ noMic, shortcut: voiceShortcut })
   // Bindings main could NOT register globally (another app or the OS already owns the combo — Electron
   // fails silently, so without this the row looks bound but the key does nothing). Keyed on
   // settings.shortcuts rather than a manual refetch-after-save: patch() only updates settings once the
@@ -412,10 +434,14 @@ export function Shortcuts({
             <Mic size={14} className="shrink-0" />
             Voice actions
           </span>
-          <div className="flex flex-1 items-center gap-2">
-            <ChordChips tokens={voiceChord} platform={voiceHost === 'mac' ? 'darwin' : 'win32'} />
-            <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">Change it in Settings → Speech.</span>
-          </div>
+          {voiceNote ? (
+            <p className="m-0 flex-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">{voiceNote}</p>
+          ) : (
+            <div className="flex flex-1 items-center gap-2">
+              <ChordChips tokens={voiceChord} platform={voiceHost === 'mac' ? 'darwin' : 'win32'} />
+              <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">Change it in Settings → Speech.</span>
+            </div>
+          )}
         </div>
       </div>
     </div>

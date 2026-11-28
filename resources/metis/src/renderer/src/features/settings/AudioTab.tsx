@@ -126,6 +126,11 @@ export function audioChoiceLine(
   return perm
 }
 
+/** The three sound switches share one sentence when this computer has nothing to play them on. */
+export function speakerSoundsAbsent(): string {
+  return 'This computer has no speaker output, so the recording chime, sound cues, and interface sounds cannot play.'
+}
+
 /** Auto-answer. One reason: a missing microphone, otherwise a missing AI, otherwise the real behavior. */
 export function autoAnswerDesc(input: { noMic: boolean; canDraft: boolean }): string {
   if (input.noMic) return 'No microphone was found, so a reply cannot start.'
@@ -416,7 +421,7 @@ export function AudioTab({
   const host = settingsCopyPlatform()
   const audioDevices = useAudioDeviceCounts()
   const noSpeaker = audioDevices != null && audioDevices.output === 0
-  const speakerNote = 'This computer has no speaker output, so this cannot play.'
+  const speakerNote = speakerSoundsAbsent()
   const canDraft = settings.providerReady || settings.localSuggestReady || settings.localFallbackReady
   const noMic = audioDevices != null && audioDevices.input === 0
   const replyWaitLocked = settings.managedKeys.includes('suggestEverySec')

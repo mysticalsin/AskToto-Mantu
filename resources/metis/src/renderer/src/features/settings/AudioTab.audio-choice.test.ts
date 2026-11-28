@@ -6,6 +6,7 @@ import {
   listenToChoicesAbsent,
   liveTranscriptDesc,
   instantSuggestionsNote,
+  speakerSoundsAbsent,
   spokenLanguageHint,
   autoAnswerDesc,
   preloadScreenControl,
@@ -31,6 +32,14 @@ describe('Auto-answer', () => {
     )
     expect(autoAnswerDesc({ noMic: false, canDraft: true })).toBe(
       'Draft a reply the moment they ask a question.'
+    )
+  })
+})
+
+describe('Speaker sounds', () => {
+  it('names the three sounds that cannot play', () => {
+    expect(speakerSoundsAbsent()).toBe(
+      'This computer has no speaker output, so the recording chime, sound cues, and interface sounds cannot play.'
     )
   })
 })

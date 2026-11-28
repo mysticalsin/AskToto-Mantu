@@ -4,7 +4,8 @@ import {
   showDoublePressLatch,
   showVoiceHoldChord,
   voiceConversationReason,
-  voiceLatchDesc
+  voiceLatchDesc,
+  voiceShortcutListNote
 } from './VoiceActionsSection'
 
 describe('Voice actions copy', () => {
@@ -41,6 +42,15 @@ describe('Voice actions copy', () => {
       expect(text).not.toMatch(/Press the shortcut twice/)
       expect(text).not.toMatch(/[\u2013\u2014]/)
     }
+  })
+
+  it('the keyboard list does not point at a chord Speech has hidden', () => {
+    expect(voiceShortcutListNote({ noMic: false, shortcut: 'running' })).toBeNull()
+    expect(voiceShortcutListNote({ noMic: false, shortcut: null })).toBeNull()
+    expect(voiceShortcutListNote({ noMic: true, shortcut: 'unavailable' })).toBe(VOICE_ACTIONS_COPY.unavailable)
+    expect(voiceShortcutListNote({ noMic: true, shortcut: 'running' })).toBe(
+      'No microphone was found, so voice actions cannot hear you.'
+    )
   })
 
   it('does not add a microphone sentence when the card already says hold to talk is unavailable (LISTEN-AC-19)', () => {

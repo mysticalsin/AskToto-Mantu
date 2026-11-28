@@ -61,6 +61,19 @@ export function showVoiceHoldChord(input: { noMic: boolean; shortcutUnavailable:
   return showDoublePressLatch(input)
 }
 
+/**
+ * The keyboard list offers the chord only when Speech can still change it.
+ * Null keeps the read-only chord and the pointer to Speech.
+ */
+export function voiceShortcutListNote(input: {
+  noMic: boolean
+  shortcut: 'running' | 'paused' | 'stopped' | 'unavailable' | null
+}): string | null {
+  if (input.shortcut === 'unavailable') return VOICE_ACTIONS_COPY.unavailable
+  if (input.noMic) return 'No microphone was found, so voice actions cannot hear you.'
+  return null
+}
+
 /** The double-press row only explains the shortcut when that shortcut can hear this computer. */
 export function voiceLatchDesc(input: {
   managed: boolean
