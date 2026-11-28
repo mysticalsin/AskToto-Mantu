@@ -23,6 +23,12 @@ import { Shortcuts } from ${modulePath('features/settings/Shortcuts.tsx')}
 import { DEFAULT_SETTINGS, PublicSettingsSchema } from ${modulePath('../../shared/ipc.ts')}
 
 const config = window.__voiceConfig
+if (navigator.mediaDevices) {
+  navigator.mediaDevices.enumerateDevices = () => Promise.resolve([
+    { kind: 'audioinput', deviceId: 'mic', label: 'Mic', groupId: 'g' },
+    { kind: 'audiooutput', deviceId: 'spk', label: 'Speaker', groupId: 'g' }
+  ])
+}
 const calls = []
 const record = (name, value) => (...args) => {
   calls.push({ name, args })

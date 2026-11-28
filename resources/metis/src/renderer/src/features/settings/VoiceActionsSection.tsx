@@ -51,6 +51,11 @@ export const VOICE_ACTIONS_COPY = {
   conversationNeedsToggle: 'Turn on continuous conversation below to start a spoken conversation.'
 } as const
 
+/** The double-press row is a way to keep listening. It stays hidden when that cannot happen. */
+export function showDoublePressLatch(input: { noMic: boolean; shortcutUnavailable: boolean }): boolean {
+  return !input.noMic && !input.shortcutUnavailable
+}
+
 /** The double-press row only explains the shortcut when that shortcut can hear this computer. */
 export function voiceLatchDesc(input: {
   managed: boolean
@@ -259,6 +264,7 @@ export function VoiceActionsSection({
       </ToggleRow>
       {managed && <Notice icon={<Lock size={12} aria-hidden />}>{VOICE_ACTIONS_COPY.managed}</Notice>}
       {cloudOnly && <Notice icon={<Info size={12} aria-hidden />}>{VOICE_ACTIONS_COPY.cloudOnly}</Notice>}
+      {noMic && !startError ? null : (
       <div
         className="mt-1 flex flex-col gap-1 border-t border-[var(--cl-border)] pt-2 pl-3"
         aria-describedby={conversationReasonId}
@@ -268,17 +274,19 @@ export function VoiceActionsSection({
             {conversationReason}
           </p>
         ) : null}
-        <ToggleRow
-          label={VOICE_ACTIONS_COPY.conversationLabel}
-          desc={noMic ? undefined : VOICE_ACTIONS_COPY.conversationDesc}
-          on={noMic ? false : conversationEnabled}
-          onChange={(enabled) =>
-            void patch({ voiceActions: { ...voice, conversation: { ...voice.conversation, enabled } } })
-          }
-          disabled={!on || settings.managedKeys.includes('voiceActions') || cloudOnly || noMic}
-          describedBy={!on && !managed && !cloudOnly ? conversationReasonId : undefined}
-          managedChip={managed}
-        />
+        {noMic ? null : (
+          <ToggleRow
+            label={VOICE_ACTIONS_COPY.conversationLabel}
+            desc={VOICE_ACTIONS_COPY.conversationDesc}
+            on={conversationEnabled}
+            onChange={(enabled) =>
+              void patch({ voiceActions: { ...voice, conversation: { ...voice.conversation, enabled } } })
+            }
+            disabled={!on || settings.managedKeys.includes('voiceActions') || cloudOnly}
+            describedBy={!on && !managed && !cloudOnly ? conversationReasonId : undefined}
+            managedChip={managed}
+          />
+        )}
         {noMic ? null : (
           <button
             type="button"
@@ -300,6 +308,7 @@ export function VoiceActionsSection({
           </p>
         ) : null}
       </div>
+      )}
       {on && snapshot?.shortcut === 'stopped' && (
         <Notice icon={<AlertCircle size={12} aria-hidden />}>
           {VOICE_ACTIONS_COPY.stopped}{' '}
@@ -333,16 +342,18 @@ export function VoiceActionsSection({
           }
           onRecordingChange={notifyRecorder}
         />
-        <ToggleRow
-          label={VOICE_ACTIONS_COPY.latchLabel}
-          desc={voiceLatchDesc({ managed, noMic, shortcutUnavailable, on })}
-          on={!managed && (noMic || shortcutUnavailable || !on) ? false : voice.doublePressLatch}
-          onChange={(v) => void patch({ voiceActions: { ...voice, doublePressLatch: v } })}
-          disabled={settings.managedKeys.includes('voiceActions') || !on || shortcutUnavailable || noMic}
-          managedChip={false}
-        >
-          {latchNote && <div className={`mt-0.5 ${HINT}`}>{latchNote}</div>}
-        </ToggleRow>
+        {showDoublePressLatch({ noMic, shortcutUnavailable }) ? (
+          <ToggleRow
+            label={VOICE_ACTIONS_COPY.latchLabel}
+            desc={voiceLatchDesc({ managed, noMic, shortcutUnavailable, on })}
+            on={!managed && !on ? false : voice.doublePressLatch}
+            onChange={(v) => void patch({ voiceActions: { ...voice, doublePressLatch: v } })}
+            disabled={settings.managedKeys.includes('voiceActions') || !on}
+            managedChip={false}
+          >
+            {latchNote && <div className={`mt-0.5 ${HINT}`}>{latchNote}</div>}
+          </ToggleRow>
+        ) : null}
       </div>
 
       {needsMic && permissions && (

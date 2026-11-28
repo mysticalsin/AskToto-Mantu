@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { VOICE_ACTIONS_COPY, voiceConversationReason, voiceLatchDesc } from './VoiceActionsSection'
+import { VOICE_ACTIONS_COPY, showDoublePressLatch, voiceConversationReason, voiceLatchDesc } from './VoiceActionsSection'
 
 describe('Voice actions copy', () => {
   it('a paused shortcut is explained in one sentence with the way out, and uses no dash', () => {
@@ -19,6 +19,9 @@ describe('Voice actions copy', () => {
     expect(voiceLatchDesc({ managed: false, noMic: true, shortcutUnavailable: true, on: true })).toBeUndefined()
     expect(voiceLatchDesc({ managed: false, noMic: true, shortcutUnavailable: false, on: true })).toBeUndefined()
     expect(voiceLatchDesc({ managed: false, noMic: false, shortcutUnavailable: true, on: true })).toBeUndefined()
+    expect(showDoublePressLatch({ noMic: true, shortcutUnavailable: false })).toBe(false)
+    expect(showDoublePressLatch({ noMic: false, shortcutUnavailable: true })).toBe(false)
+    expect(showDoublePressLatch({ noMic: false, shortcutUnavailable: false })).toBe(true)
     expect(voiceLatchDesc({ managed: false, noMic: false, shortcutUnavailable: false, on: false })).toMatch(
       /Turn on Use voice actions/
     )
