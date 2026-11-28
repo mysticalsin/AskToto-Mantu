@@ -22,6 +22,11 @@ export const PROACTIVE_CONTROLS_COPY = {
   } satisfies Record<InterruptionMode, { label: string; desc: string }>
 } as const
 
+/** A question in the room needs a microphone. "Only when I ask" stays available. */
+export function questionsChoiceDisabled(noMic: boolean): boolean {
+  return noMic
+}
+
 /** The line under Automatic cards. A mode that cannot run says why, instead of promising cards. */
 export function automaticCardsNote(input: {
   mode: InterruptionMode
@@ -58,12 +63,16 @@ export function ProactiveControlsSection({
         <span>{note}</span>
         <select
           value={settings.interruptionMode}
-          onChange={(e) => patch({ interruptionMode: e.target.value as InterruptionMode })}
+          onChange={(e) => {
+            const next = e.target.value as InterruptionMode
+            if (next === 'questions' && questionsChoiceDisabled(noMic)) return
+            patch({ interruptionMode: next })
+          }}
           disabled={locked}
           className={'w-full ' + ctl}
         >
           {INTERRUPTION_MODES.map((mode) => (
-            <option key={mode} value={mode}>
+            <option key={mode} value={mode} disabled={mode === 'questions' && questionsChoiceDisabled(noMic)}>
               {PROACTIVE_CONTROLS_COPY.modes[mode].label}
             </option>
           ))}

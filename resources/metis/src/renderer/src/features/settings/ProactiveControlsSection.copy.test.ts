@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { PROACTIVE_CONTROLS_COPY, automaticCardsNote } from './ProactiveControlsSection'
+import { PROACTIVE_CONTROLS_COPY, automaticCardsNote, questionsChoiceDisabled } from './ProactiveControlsSection'
 
 describe('When Métis speaks up copy', () => {
   it('has no section description', () => {
     expect(PROACTIVE_CONTROLS_COPY).not.toHaveProperty('desc')
+  })
+
+  it('disables a question in the room when no microphone is connected', () => {
+    expect(questionsChoiceDisabled(true)).toBe(true)
+    expect(questionsChoiceDisabled(false)).toBe(false)
   })
 
   it('keeps the mode labels', () => {
