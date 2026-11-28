@@ -72,6 +72,12 @@ import {
 } from './listen-audio-channels'
 export { playListenChime } from './listen-audio-channels'
 import { acquireLoopback, acquireMic, createListenAudioRecovery } from './listen-audio-recovery'
+import {
+  beginListenPauseEffects,
+  createListenPauseController, resumeListenChannels,
+  type ListenPauseController,
+  type ListenPauseRuntime
+} from './listen-pause-effects'
 export { acquireLoopback } from './listen-audio-recovery'
 import { failBrokerCaptureRecovery, themDeviceChangeAction } from './listen-audio-recovery'
 export { themDeviceChangeAction, themTracksLookDead } from './listen-audio-recovery'
@@ -305,13 +311,24 @@ export function useListen(
   const stopFlushAckRef = useRef<((speaker: Speaker, requestId: string) => void) | null>(null)
   const nextStopRequestRef = useRef(1)
   const sessionEpochRef = useRef(0) // incremented each start(); drain/finishTeardown bails if epoch changed
+  const pauseCtlRef = useRef<ListenPauseController | null>(null)
   function commitSession(action: ListenPhaseAction): ListenSessionState {
+    if (
+      action.type === 'START_REQUEST' ||
+      action.type === 'STOP_BEGIN' ||
+      action.type === 'FAIL_CAPTURE' ||
+      action.type === 'WORKER_CRASH' ||
+      action.type === 'RESUME'
+    )
+      pauseCtlRef.current?.clearHold()
     const previous = sessionRef.current
     const next = listenPhaseReducer(previous, action)
     sessionRef.current = next
     if (next.epoch !== previous.epoch) sessionEpochRef.current = next.epoch
     viewRef.current = projectListenView(viewRef.current, next)
     setReactState(viewRef.current)
+    const mainCapturing = action.type === 'MAIN_PHASE_SYNC' && action.snapshot.phase === 'capturing'
+    pauseCtlRef.current?.afterCommit(previous.phase, next.phase, mainCapturing)
     return next
   }
   function setState(value: typeof state | ((previous: typeof state) => typeof state)): void {
@@ -322,10 +339,13 @@ export function useListen(
     viewRef.current = projectListenView(next, sessionRef.current)
     setReactState(viewRef.current)
   }
-  function notifyMeetingPhase(action: 'pause' | 'resume' | 'stopping'): void {
+  function notifyMeetingPhase(action: 'pause' | 'resume' | 'stopping'): Promise<boolean> {
     const startedAt = sessionStartedAtRef.current
     const stamp = typeof startedAt === 'number' && startedAt > 0 ? startedAt : null
-    void window.toto.transitionMeetingPhase?.({ action, startedAt: stamp })
+    return Promise.resolve(window.toto.transitionMeetingPhase?.({ action, startedAt: stamp })).then(
+      (accepted) => accepted === true,
+      () => false
+    )
   }
   function flushBrokerStopCallbacks(outcome: StopDrainOutcome): void {
     const callbacks = brokerStopCallbacksRef.current
@@ -1220,7 +1240,7 @@ export function useListen(
           isAdmissionOpen: captureAdmissionIsOpen,
           isLive: () => liveNow(),
           isStopping: () => stoppingNow(),
-          isPaused: () => pausedNow(),
+          isPaused: () => pausedNow() || (pauseCtlRef.current?.hold() ?? false),
           isBrokerCapture: () => activeBrokerSpeechRef.current?.transport === 'broker-v1',
           currentEpoch: () => sessionEpochRef.current,
           startedAt: () => sessionStartedAtRef.current,
@@ -2344,91 +2364,71 @@ export function useListen(
   }
 
   // Pause suspends AudioContexts and leaves tracks open so macOS loopback survives.
-  const pause = useCallback((): void => {
-    if (!sessionRef.current.admitted || !liveNow() || pausedNow() || stoppingNow()) return
-    commitSession({ type: 'PAUSE', epoch: sessionEpochRef.current })
-    notifyMeetingPhase('pause')
-    clearNoSpeechWarning()
-    // Pause clears the them watchdog so a quiet pause is not reported as silence.
-    if (themWatchdogRef.current) {
-      clearTimeout(themWatchdogRef.current)
-      themWatchdogRef.current = null
-    }
-    if (activeBrokerSpeechRef.current?.transport === 'broker-v1') {
-      cloudSttFinalizingRef.current = true
-      brokerPausedCompleteRef.current = false
-      const epoch = sessionEpochRef.current
-      const controller = cloudSpeechControllerRef.current
-      let pauseOperation!: Promise<void>
-      pauseOperation = (async () => {
-        let result: Awaited<ReturnType<CloudSpeechController['stop']>> | null = null
-        try {
-          if (controller) result = await controller.stop()
-        } catch {
-          result = null
-        }
-        if (sessionEpochRef.current !== epoch || !captureAdmissionIsOpen(epoch)) return
-        if (!result?.ok || !result.complete) {
-          cloudSttFinalizingRef.current = false
-          failAdmittedCapture('Cloud speech could not finish safely before Pause.')
-          return
-        }
-        for (const speaker of ['you', 'them'] as const) {
-          const channel = channels.current[speaker]
-          if (!channel) continue
-          if (channel.stream.getAudioTracks().some((track) => track.readyState === 'ended')) {
-            cloudSttFinalizingRef.current = false
-            failAdmittedCapture('An audio source ended while cloud speech was paused.')
-            return
+  function pauseRuntime(): ListenPauseRuntime {
+    return {
+      phase: () => sessionRef.current.phase,
+      admitted: () => sessionRef.current.admitted,
+      live: liveNow,
+      paused: pausedNow,
+      stopping: stoppingNow,
+      epoch: () => sessionEpochRef.current,
+      askPause: () => notifyMeetingPhase('pause'),
+      commitPause: (epoch) => commitSession({ type: 'PAUSE', epoch }).phase,
+      resumeOpenChannels: () => {
+        resumeListenChannels(channels.current)
+      },
+      beginEffects: (epoch) =>
+        beginListenPauseEffects({
+          epoch,
+          broker: activeBrokerSpeechRef.current?.transport === 'broker-v1',
+          channels: () => channels.current,
+          queueEmpty: () => queue.current.length === 0,
+          busy: () => busy.current,
+          paused: pausedNow,
+          stillThisEpoch: (value) => sessionEpochRef.current === value,
+          admissionOpen: captureAdmissionIsOpen,
+          controller: () => cloudSpeechControllerRef.current,
+          markFinalizing: (active) => {
+            cloudSttFinalizingRef.current = active
+          },
+          markBrokerComplete: (done) => {
+            brokerPausedCompleteRef.current = done
+          },
+          retain: (speaker, stream, micCapture) => {
+            brokerRetainedStreamsRef.current[speaker] = { stream, micCapture }
+          },
+          closeChannel: (speaker, channel, options) => closeChannel(speaker, channel, options),
+          releaseController: (controller) => {
+            if (controller) controller.dispose()
+            if (cloudSpeechControllerRef.current === controller) cloudSpeechControllerRef.current = null
+            cloudCaptureIdRef.current = null
+          },
+          fail: (message) => failAdmittedCapture(message),
+          setReady: setReadyNow,
+          dropTracks: (value) => commitSession({ type: 'DROP_TRACKS', epoch: value }),
+          setLoadingFalse: () => setState((current) => ({ ...current, loading: false })),
+          armBrokerPause: (operation) => {
+            brokerPausePromiseRef.current = operation
+          },
+          finishBrokerPause: (operation) => {
+            if (brokerPausePromiseRef.current === operation) brokerPausePromiseRef.current = null
+            if (!brokerResumeAfterPauseRef.current) return
+            brokerResumeAfterPauseRef.current = false
+            if (liveNow() && pausedNow() && brokerPausedCompleteRef.current && !stoppingNow())
+              void resumeBrokerSessionRef.current?.()
+          },
+          clearWarning: clearNoSpeechWarning,
+          clearWatchdog: () => {
+            if (!themWatchdogRef.current) return
+            clearTimeout(themWatchdogRef.current)
+            themWatchdogRef.current = null
           }
-          brokerRetainedStreamsRef.current[speaker] = { stream: channel.stream, micCapture: channel.micCapture }
-          closeChannel(speaker, channel, { retainStream: true, retainCaptureState: true })
-        }
-        if (controller) controller.dispose()
-        if (cloudSpeechControllerRef.current === controller) cloudSpeechControllerRef.current = null
-        cloudCaptureIdRef.current = null
-        brokerPausedCompleteRef.current = true
-        setReadyNow(false)
-        commitSession({ type: 'DROP_TRACKS', epoch })
-        cloudSttFinalizingRef.current = false
-        setState((s) => ({ ...s, loading: false }))
-      })().finally(() => {
-        if (brokerPausePromiseRef.current === pauseOperation) brokerPausePromiseRef.current = null
-        if (brokerResumeAfterPauseRef.current) {
-          brokerResumeAfterPauseRef.current = false
-          if (liveNow() && pausedNow() && brokerPausedCompleteRef.current && !stoppingNow())
-            void resumeBrokerSessionRef.current?.()
-        }
-      })
-      brokerPausePromiseRef.current = pauseOperation
-      return
+        })
     }
-    // Flush partial PCM before suspend so resume cannot splice it into the next utterance.
-    const flushAll = (): void => {
-      for (const ch of Object.values(channels.current)) {
-        try {
-          ch?.worklet.port.postMessage('flush')
-        } catch {
-          /* ignore if port is already closed */
-        }
-      }
-    }
-    flushAll()
-    const PAUSE_DRAIN_CEILING_MS = 4000
-    const startedAt = Date.now()
-    const waitThenSuspend = (): void => {
-      if (!pausedNow()) return // resumed before the drain finished — nothing left to suspend
-      if ((queue.current.length === 0 && !busy.current) || Date.now() - startedAt > PAUSE_DRAIN_CEILING_MS) {
-        flushAll()
-        for (const ch of Object.values(channels.current)) {
-          void ch?.ctx.suspend().catch(() => {})
-        }
-        return
-      }
-      setTimeout(waitThenSuspend, 60)
-    }
-    setTimeout(waitThenSuspend, 80)
-  }, [closeChannel, failAdmittedCapture])
+  }
+  const pauseCtl = useMemo(() => createListenPauseController(pauseRuntime), [closeChannel, failAdmittedCapture])
+  pauseCtlRef.current = pauseCtl
+  const pause = pauseCtl.pause
 
   const resume = useCallback((): void => {
     if (!liveNow() || !pausedNow() || stoppingNow()) return
