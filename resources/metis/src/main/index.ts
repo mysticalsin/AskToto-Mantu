@@ -3473,33 +3473,13 @@ function createWindow(targetDisplay?: Electron.Display): void {
         {
           reload: () => reloadOverlay(self),
           quit: () => app.quit(),
-          // Mirrors the openPath IPC handler's requireAuth() gate for the same
-          // shell.openPath(resolveMeetingsFolder(...)) call, so a locked session gets no button rather
+          // Same auth gate and opener as History. A locked session gets no button rather
           // than one whose click silently does nothing.
           openMeetingsFolder: requireAuth()
             ? async () => {
                 const folder = resolveMeetingsFolder(getSettings())
-                const unanswered = 'This could not be opened on this computer.'
-                const openError =
-                  typeof setTimeout === 'function'
-                    ? await new Promise<string>((resolve) => {
-                        let settled = false
-                        const finish = (value: string): void => {
-                          if (settled) return
-                          settled = true
-                          clearTimeout(timer)
-                          resolve(value)
-                        }
-                        const timer = setTimeout(() => finish(unanswered), 4_000)
-                        void shell.openPath(folder).then(
-                          (err) => finish(err || ''),
-                          () => finish(unanswered)
-                        )
-                      })
-                    : await shell.openPath(folder).then(
-                        (err) => err || '',
-                        () => unanswered
-                      )
+                // Same opener as History. On Linux it waits for the hand-off, not for the folder window.
+                const openError = await openUserPath(folder, (target) => shell.openPath(target))
                 if (openError) mainLog.warn('[render-loop-halted] open meetings folder failed:', openError)
               }
             : undefined,

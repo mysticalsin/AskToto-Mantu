@@ -318,13 +318,15 @@ describe('render-process-gone reload budget wiring', () => {
     actualRendererGoneHandler(lockedGlobals)({}, { reason: 'crashed', exitCode: 1 })
     expect(lockedDialog.mock.calls[0][4].openMeetingsFolder).toBeUndefined()
 
-    // Authorized session: the button's action really does shell.openPath(resolveMeetingsFolder(getSettings())).
+    // Authorized session: the button opens the resolved meetings folder through the same opener as History.
+    const openUserPath = vi.fn(async () => '')
     const unlockedDialog = vi.fn().mockResolvedValue(undefined)
     const { globals: unlockedGlobals } = baseGlobals({
       reloadBudget: { onRenderProcessGone: () => 'halt' },
       requireAuth: () => true,
       showRenderLoopHaltedDialog: unlockedDialog,
       shell: { openPath: shellOpenPath },
+      openUserPath,
       getSettings,
       resolveMeetingsFolder
     })
@@ -337,6 +339,10 @@ describe('render-process-gone reload budget wiring', () => {
     await actions.openMeetingsFolder()
     expect(getSettings).toHaveBeenCalled()
     expect(resolveMeetingsFolder).toHaveBeenCalledWith({ meetingsFolder: '/meetings' })
+    expect(openUserPath).toHaveBeenCalledTimes(1)
+    const openedWith = openUserPath.mock.calls[0] as [string, (path: string) => Promise<string>]
+    expect(openedWith[0]).toBe('/meetings/resolved')
+    await openedWith[1]('/meetings/resolved')
     expect(shellOpenPath).toHaveBeenCalledWith('/meetings/resolved')
   })
 })
