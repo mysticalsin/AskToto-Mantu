@@ -6,6 +6,7 @@ import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
 import { hideFromCaptureHint, screenAskHint, screenReaderFromAvailability } from '../../lib/ask-placeholder'
 import { useAudioDeviceCounts } from '../../components/CaptureRightRow'
 import { consentReminderDesc } from './consent-reminder-copy'
+import { followUpMemoryDesc } from './follow-up-memory-copy'
 import { PersonalizeModes } from './PersonalizeModes'
 import { ShowOnDisplay } from './ShowOnDisplay'
 import { IntelligenceTab } from './IntelligenceTab'
@@ -582,7 +583,7 @@ export function Settings({
                     disabled={settings.managedKeys.includes('askFollowUpMemory')}
                   >
                     <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                      On by default. Follow-ups can use this chat's recent answers for 10 minutes. During a live meeting, the meeting context is always kept.
+                      {followUpMemoryDesc(noAudio)}
                     </div>
                   </ToggleRow>
                   <ToggleRow
