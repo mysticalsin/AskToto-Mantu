@@ -4,14 +4,12 @@ import {
   Users,
   TrendingUp,
   MessageSquare,
-  Settings2,
   Handshake,
   Presentation,
   Headset,
   PhoneCall,
   Sparkles
 } from 'lucide-react'
-import { modeLabel } from '@shared/ipc'
 import type { CustomMode } from '@shared/ipc'
 
 const MODES: { id: string; label: string; icon: typeof Users }[] = [
@@ -25,31 +23,6 @@ const MODES: { id: string; label: string; icon: typeof Users }[] = [
   { id: 'presentation', label: 'Presentation', icon: Presentation },
   { id: 'support', label: 'Support', icon: Headset }
 ]
-
-/**
- * Read-only badge of the active mode shown on the overlay. The mode can only be changed in
- * Settings → Personalize (Tony: no mode switching directly on the platform), so this just informs.
- */
-export function ModeIndicator({
-  mode,
-  customModes
-}: {
-  mode: string
-  customModes?: CustomMode[]
-}): JSX.Element {
-  const builtIn = MODES.find((x) => x.id === mode)
-  const Icon = builtIn ? builtIn.icon : Sparkles
-  const label = modeLabel(mode, customModes ?? [])
-  return (
-    <div className="no-drag inline-flex items-center gap-1.5 rounded-full bg-white/[0.05] px-2.5 py-1 text-[11px] font-medium text-[color:var(--color-ink-2)]">
-      <Icon size={13} className="text-[color:var(--color-accent-text)]" />
-      {label}
-      <span className="ml-0.5 inline-flex items-center gap-0.5 text-[11px] text-[color:var(--color-ink-3)]">
-        <Settings2 size={10} /> change in Settings
-      </span>
-    </div>
-  )
-}
 
 export function ModePicker({
   mode,
