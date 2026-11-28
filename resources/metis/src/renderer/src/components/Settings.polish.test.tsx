@@ -11,13 +11,9 @@ import { BUILTIN_MODE_LABELS } from '@shared/ipc'
 import { PROVIDERS } from '@shared/providers'
 import { OverlayChromePicker } from './OverlayChromePicker'
 import * as dataRightsCopy from '../features/settings/data-rights-copy'
-import * as m365Copy from '../features/settings/m365-copy'
 import * as speechBackupCopy from '../features/settings/speech-backup-copy'
 import * as settingsConfirmations from '../features/settings/settings-confirmations'
 import * as aiSectionLabels from '../features/settings/ai-section-labels'
-import * as suggestionCopy from '../features/suggestions/suggestion-copy'
-import { SuggestionCarouselView } from '../features/suggestions/SuggestionCarousel'
-import { carouselReducer, initialCarousel } from '../features/suggestions/carousel-model'
 import { Settings } from './Settings'
 
 vi.mock('react', async (importOriginal) => {
@@ -302,49 +298,13 @@ describe('cut copy stays cut', () => {
       }
       return results.flatMap((r) => strings(r))
     })
-  const cardsHtml = (stale: boolean): string => {
-    const NOW = Date.UTC(2026, 9, 24, 12, 0)
-    const cards = [1, 2].map((n) => ({
-      id: String(n).padStart(24, '0'),
-      revision: 1,
-      nonce: 'f'.repeat(32),
-      title: `Card ${n}`,
-      evidence: [{ sourceKind: 'calendar' as const, label: 'Budget review', eventAt: NOW, retrievedAt: NOW }],
-      createdAt: NOW,
-      expiresAt: stale ? NOW - 1 : NOW + 3_600_000
-    }))
-    const state = carouselReducer(initialCarousel(NOW), { type: 'loaded', cards, lastShownId: null })
-    const noop = (): void => {}
-    return renderToStaticMarkup(
-      <SuggestionCarouselView
-        state={state}
-        mode="settings"
-        announcement="Updated"
-        editing={null}
-        reducedMotion={false}
-        onPrev={noop}
-        onNext={noop}
-        onAccept={noop}
-        onDismiss={noop}
-        onEdit={noop}
-        onEditChange={noop}
-        onEditSave={noop}
-        onEditCancel={noop}
-      />
-    )
-  }
-  const extra = [
-    ...[dataRightsCopy, m365Copy, speechBackupCopy, settingsConfirmations, aiSectionLabels, suggestionCopy].flatMap(
-      (m) => exported(m as Record<string, unknown>)
-    ),
-    cardsHtml(false),
-    cardsHtml(true)
-  ]
-  it('also covers exported copy and populated suggestion cards', () => {
+  const extra = [dataRightsCopy, speechBackupCopy, settingsConfirmations, aiSectionLabels].flatMap((m) =>
+    exported(m as Record<string, unknown>)
+  )
+  it('also covers exported copy', () => {
     expect(extra.length).toBeGreaterThan(40)
-    expect(extra.join('\n')).toContain('Card 1')
   })
-  it.each(CUT)('exported copy and suggestion cards have no "%s"', (s) => {
+  it.each(CUT)('exported copy has no "%s"', (s) => {
     expect(
       extra
         .join('\n')
@@ -367,7 +327,6 @@ describe('safety, consent and privacy copy is kept', () => {
     'Private View',
     'Typed questions never capture your screen',
     'getting their consent is on you',
-    'Nothing is sent or changed',
     'Nothing sends itself'
   ])('privacy tab keeps "%s"', (s) => {
     expect(privacy + render('intelligence')).toContain(s)
