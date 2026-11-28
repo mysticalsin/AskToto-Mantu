@@ -203,7 +203,8 @@ describe('reorganize outcome stays on the status line', () => {
     ['disk-space', 'Could not reorganize the brain.'],
     ['conflict', 'Could not reorganize the brain. The layout may be incomplete.'],
     ['interrupted', 'Could not reorganize the brain. The layout may be incomplete.'],
-    ['backup', 'Could not reorganize the brain. The layout may be incomplete.']
+    ['backup', 'Could not reorganize the brain. The layout may be incomplete.'],
+    ['link', 'Could not reorganize the brain.']
   ])('keeps %s on the status line', async (error, line) => {
     migrateBrain.mockResolvedValue({ ok: false, error })
     const { startReorganize, foundationStatus } = await load()
@@ -246,6 +247,18 @@ describe('reorganize outcome stays on the status line', () => {
     expect(mid.line.includes('\n')).toBe(false)
     releaseUnsafe({ ok: false, error: 'busy' })
     expect((await second).line).toBe('Could not reorganize the brain.')
+  })
+
+  it('says the layout may be incomplete when a link result still names a backup', async () => {
+    migrateBrain.mockResolvedValue({ ok: false, error: 'link', backup: 'brain.backup-1' })
+    const { startReorganize, foundationStatus } = await load()
+    const folder = await tempMeetings()
+    const view = await startReorganize({ meetingsFolder: folder })
+    expect(view.ok).toBe(false)
+    expect(view.error).toBe('link')
+    expect(view.line).toBe('Could not reorganize the brain. The layout may be incomplete.')
+    expect((await foundationStatus({ meetingsFolder: folder })).line).toBe(view.line)
+    expect(JSON.stringify(view)).not.toContain('backup')
   })
 
   it('treats ok: true with an error as a reorganize failure', async () => {
