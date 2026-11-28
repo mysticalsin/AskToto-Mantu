@@ -36,19 +36,19 @@ export function MeetingAudioSection({
       notice="privacy"
       icon={Mic}
     >
+      {noAudio ? null : (
       <ToggleRow
         label={MEETING_AUDIO_COPY.toggle}
-        on={noAudio ? false : settings.keepMeetingAudioForCarefulPass}
+        on={settings.keepMeetingAudioForCarefulPass}
         onChange={(on) => patch({ keepMeetingAudioForCarefulPass: on })}
-        disabled={settings.managedKeys.includes('keepMeetingAudioForCarefulPass') || noAudio}
+        disabled={settings.managedKeys.includes('keepMeetingAudioForCarefulPass')}
         managedChip={settings.managedKeys.includes('keepMeetingAudioForCarefulPass')}
       >
-        {noAudio ? null : (
-          <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-            {MEETING_AUDIO_COPY.detail}
-          </div>
-        )}
+        <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+          {MEETING_AUDIO_COPY.detail}
+        </div>
       </ToggleRow>
+      )}
     </Section>
   )
 }

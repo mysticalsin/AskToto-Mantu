@@ -577,15 +577,21 @@ export function Settings({
                   </ToggleRow>
                 </Section>
                 <Section title="Screen access" icon={Eye}>
+                  {screenReader === 'off' ? (
+                    <p className="m-0 px-1 py-2 text-[12px] leading-snug text-[color:var(--cl-foreground)]">
+                      Let Métis see your screen on request. {screenAskHint('off')}
+                    </p>
+                  ) : (
                   <ToggleRow
                     label="Let Métis see your screen on request"
                     desc={screenAskHint(screenReader)}
-                    on={screenReader === 'off' ? false : settings.screenAsk}
+                    on={settings.screenAsk}
                     onChange={(v) => reportedPatch({ screenAsk: v })}
-                    disabled={settings.managedKeys.includes('screenAsk') || screenReader === 'off'}
+                    disabled={settings.managedKeys.includes('screenAsk')}
                     managedChip={settings.managedKeys.includes('screenAsk')}
                     icon={Eye}
                   />
+                  )}
                 </Section>
                 <PrivacyObservationSections />
                 <MeetingAudioSection settings={settings} patch={reportedPatch} />

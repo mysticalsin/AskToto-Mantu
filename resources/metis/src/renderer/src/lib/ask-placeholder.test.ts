@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { SCREEN_READER_ABSENT } from '@shared/ocr-availability'
 import {
@@ -66,6 +67,10 @@ describe('ask placeholder', () => {
     expect(hideFromCaptureHint('unknown')).toContain('Screen questions still work.')
     expect(screenAskHint('off')).toBe(SCREEN_READER_ABSENT)
     expect(screenAskHint('on')).toContain('Typed questions never capture your screen.')
+    const settings = readFileSync(new URL('../features/settings/SettingsRoot.tsx', import.meta.url), 'utf8')
+    expect(settings).toContain("Let Métis see your screen on request. {screenAskHint('off')}")
+    const meeting = readFileSync(new URL('../features/settings/MeetingAudioSection.tsx', import.meta.url), 'utf8')
+    expect(meeting).toContain('{noAudio ? null : (')
   })
 
   it('says the screen reader is not on this computer when OCR is unavailable, and does not offer Dust instead', () => {
