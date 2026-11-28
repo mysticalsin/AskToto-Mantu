@@ -1,9 +1,42 @@
-/** What Auto record meetings says, given whether Microsoft sign-in can start a recording. */
-export function autoRecordMeetingsDesc(input: { signedIn: boolean | null; savedOn: boolean }): string {
-  if (input.signedIn === true) return 'Starts recording when a calendar meeting begins.'
-  if (input.signedIn === null) {
-    return 'Starts recording when a calendar meeting begins, after Microsoft sign-in.'
+/**
+ * Auto record meetings. A recording needs a microphone or a speaker, and Microsoft sign-in to know
+ * when a calendar meeting begins. The row shows off and does not write the saved choice until both
+ * are true. `managedChip` is only the organisation lock.
+ */
+export function autoRecordMeetingsControl(input: {
+  signedIn: boolean | null
+  savedOn: boolean
+  managed: boolean
+  /** Known only once the device list has arrived, and only when both counts are zero. */
+  noAudio: boolean
+}): { on: boolean; disabled: boolean; managedChip: boolean; writes: boolean; desc: string } {
+  if (input.noAudio) {
+    return {
+      on: false,
+      disabled: true,
+      managedChip: input.managed,
+      writes: false,
+      desc: 'No microphone or speaker was found, so a meeting cannot be recorded.'
+    }
   }
-  if (input.savedOn) return 'This cannot start until Microsoft sign-in is set up below.'
-  return 'This stays off until Microsoft sign-in is set up below.'
+  if (input.signedIn === false) {
+    void input.savedOn
+    return {
+      on: false,
+      disabled: true,
+      managedChip: input.managed,
+      writes: false,
+      desc: 'This stays off until Microsoft sign-in is set up below.'
+    }
+  }
+  return {
+    on: input.savedOn,
+    disabled: input.managed,
+    managedChip: input.managed,
+    writes: !input.managed,
+    desc:
+      input.signedIn === null
+        ? 'Starts recording when a calendar meeting begins, after Microsoft sign-in.'
+        : 'Starts recording when a calendar meeting begins.'
+  }
 }

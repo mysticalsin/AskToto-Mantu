@@ -1,27 +1,52 @@
 import { describe, expect, it } from 'vitest'
-import { autoRecordMeetingsDesc } from './auto-record-copy'
+import { autoRecordMeetingsControl } from './auto-record-copy'
 
-describe('auto record meetings copy', () => {
-  it('says a signed-in calendar can start a recording', () => {
-    expect(autoRecordMeetingsDesc({ signedIn: true, savedOn: false })).toBe(
-      'Starts recording when a calendar meeting begins.'
-    )
+describe('auto record meetings', () => {
+  it('says a signed-in calendar can start a recording when something can be heard', () => {
+    const row = autoRecordMeetingsControl({ signedIn: true, savedOn: true, managed: false, noAudio: false })
+    expect(row.desc).toBe('Starts recording when a calendar meeting begins.')
+    expect(row.on).toBe(true)
+    expect(row.disabled).toBe(false)
+    expect(row.writes).toBe(true)
+    expect(row.managedChip).toBe(false)
   })
 
-  it('does not say a recording starts before Microsoft sign-in is set up', () => {
-    expect(autoRecordMeetingsDesc({ signedIn: false, savedOn: false })).toBe(
-      'This stays off until Microsoft sign-in is set up below.'
-    )
-    expect(autoRecordMeetingsDesc({ signedIn: false, savedOn: true })).toBe(
-      'This cannot start until Microsoft sign-in is set up below.'
-    )
-    for (const text of [
-      autoRecordMeetingsDesc({ signedIn: false, savedOn: false }),
-      autoRecordMeetingsDesc({ signedIn: false, savedOn: true }),
-      autoRecordMeetingsDesc({ signedIn: null, savedOn: false }),
-      autoRecordMeetingsDesc({ signedIn: true, savedOn: true })
+  it('stays off until Microsoft sign-in, without showing a saved on choice', () => {
+    for (const savedOn of [false, true]) {
+      const row = autoRecordMeetingsControl({ signedIn: false, savedOn, managed: false, noAudio: false })
+      expect(row.desc).toBe('This stays off until Microsoft sign-in is set up below.')
+      expect(row.on).toBe(false)
+      expect(row.disabled).toBe(true)
+      expect(row.writes).toBe(false)
+      expect(row.managedChip).toBe(false)
+    }
+  })
+
+  it('does not promise a recording when nothing can be heard', () => {
+    const row = autoRecordMeetingsControl({ signedIn: true, savedOn: true, managed: false, noAudio: true })
+    expect(row.desc).toBe('No microphone or speaker was found, so a meeting cannot be recorded.')
+    expect(row.on).toBe(false)
+    expect(row.writes).toBe(false)
+    expect(row.managedChip).toBe(false)
+    expect(row.desc).not.toMatch(/sign-in/)
+  })
+
+  it('names the organisation lock only when the key is managed', () => {
+    expect(
+      autoRecordMeetingsControl({ signedIn: false, savedOn: true, managed: true, noAudio: true }).managedChip
+    ).toBe(true)
+  })
+
+  it('keeps one sentence, with no dash', () => {
+    for (const row of [
+      autoRecordMeetingsControl({ signedIn: false, savedOn: false, managed: false, noAudio: false }),
+      autoRecordMeetingsControl({ signedIn: false, savedOn: true, managed: false, noAudio: false }),
+      autoRecordMeetingsControl({ signedIn: null, savedOn: false, managed: false, noAudio: false }),
+      autoRecordMeetingsControl({ signedIn: true, savedOn: true, managed: false, noAudio: false }),
+      autoRecordMeetingsControl({ signedIn: true, savedOn: true, managed: false, noAudio: true })
     ]) {
-      expect(text).not.toMatch(/[\u2013\u2014]/)
+      expect(row.desc).not.toMatch(/[\u2013\u2014]/)
+      expect(row.desc.split(/[.!?]+/).filter((part) => part.trim())).toHaveLength(1)
     }
   })
 })

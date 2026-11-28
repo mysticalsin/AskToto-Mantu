@@ -9,7 +9,8 @@ import { ToggleRow } from '../../ui/Toggle'
 import { ctl } from '../../ui/ctl'
 import { patchSettingsChecked } from '../../lib/settings-patch-result'
 import { useConfirm } from '../../ui/confirm-context'
-import { autoRecordMeetingsDesc } from './auto-record-copy'
+import { useAudioDeviceCounts } from '../../components/CaptureRightRow'
+import { autoRecordMeetingsControl } from './auto-record-copy'
 import { meetingAlertsControl } from './meeting-alerts-copy'
 import { notificationsView, useSettingsOsState } from './os-state'
 import { OsSettingsHint } from './OsSettingsHint'
@@ -197,6 +198,13 @@ export function CalendarTab({
   const { osState } = useSettingsOsState()
   const alerts = notificationsView(settings.meetingNotifications ?? false, osState?.notifications)
   const alertsManaged = settings.managedKeys.includes('meetingNotifications')
+  const audioDevices = useAudioDeviceCounts()
+  const autoRecord = autoRecordMeetingsControl({
+    signedIn: authStatus === null ? null : authStatus.signedIn === true,
+    savedOn: settings.meetingAutoRecord === true,
+    managed: settings.managedKeys.includes('meetingAutoRecord'),
+    noAudio: audioDevices != null && audioDevices.input === 0 && audioDevices.output === 0
+  })
   const alertsControl = meetingAlertsControl({
     savedOn: settings.meetingNotifications === true,
     signedIn: authStatus === null ? null : authStatus.signedIn === true,
@@ -227,17 +235,14 @@ export function CalendarTab({
         )}
         <ToggleRow
           label="Auto record meetings"
-          desc={autoRecordMeetingsDesc({
-            signedIn: authStatus === null ? null : authStatus.signedIn === true,
-            savedOn: settings.meetingAutoRecord === true
-          })}
-          on={settings.meetingAutoRecord ?? false}
-          onChange={(v) => void patch({ meetingAutoRecord: v })}
-          disabled={
-            settings.managedKeys.includes('meetingAutoRecord') ||
-            (authStatus !== null && authStatus.signedIn !== true && settings.meetingAutoRecord !== true)
-          }
-          managedChip={settings.managedKeys.includes('meetingAutoRecord')}
+          desc={autoRecord.desc}
+          on={autoRecord.on}
+          onChange={(v) => {
+            if (!autoRecord.writes) return
+            void patch({ meetingAutoRecord: v })
+          }}
+          disabled={autoRecord.disabled}
+          managedChip={autoRecord.managedChip}
           icon={Video}
         />
         <ToggleRow
