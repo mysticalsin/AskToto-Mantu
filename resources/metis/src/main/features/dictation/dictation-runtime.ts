@@ -34,6 +34,7 @@ import { stopWinAxHelper, warmWinAxHelper } from '../../win-ax-helper'
 import type { DictationCaptureHost, DictationCaptureSink } from './dictation-capture-port'
 import { adaptChordEvent } from './dictation-gesture'
 import { standaloneStopApplies } from './dictation-standalone'
+import { noteDictationKeyDown } from './dictation-dictionary'
 import { currentDictationMemory } from './dictation-memory-registry'
 import type { DictationMemory, DictationMemorySink } from './dictation-memory'
 import { UNSUPPORTED_DICTATION_PORTS, type DictationHostPorts } from './dictation-ports'
@@ -182,6 +183,7 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
     capture?.disarm?.()
   }
   const armForKeyDown = (): void => {
+    noteDictationKeyDown()
     if (!capture) return
     capture.arm?.()
     dictationArmed = true

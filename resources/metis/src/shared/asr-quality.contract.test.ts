@@ -64,7 +64,8 @@ describe('ASR quality ship — languages, switch, echo, meaning', () => {
 
   it('echo silence is not an empty-run stall', () => {
     expect(read('src/renderer/src/lib/listen.ts')).toMatch(/if \(feedEmptyIsEcho\(res\)\)/)
-    expect(read('src/main/index.ts')).toMatch(/if \(label\?\.echo\) return \{ text: '', echo: true \}/)
+    // The live feed handlers moved to ipc/asr-feed-ipc.ts. The echo return itself is unchanged.
+    expect(read('src/main/ipc/asr-feed-ipc.ts')).toMatch(/if \(label\?\.echo\) return \{ text: '', echo: true \}/)
   })
 
   it('documents actual packaged models and RAM-based fresh setup, not the development-only quality switch (MQA-311)', () => {
