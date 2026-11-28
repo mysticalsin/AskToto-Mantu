@@ -131,7 +131,6 @@ describe('G20: the lifecycle matrix', () => {
       [
         'auth-session',
         'custom-mcp-secret',
-        'dust-cli-seed',
         'legacy-google-session',
         'msal-cache',
         'speech-auth-lease'
@@ -149,7 +148,6 @@ describe('G20: the lifecycle matrix', () => {
       'operator-reporting-token',
       'operator-ingest-secret',
       'dust-oauth-refresh',
-      'dust-cli-seed',
       'mcp-api-key',
       'custom-mcp-secret',
       'mcp-oauth-refresh',

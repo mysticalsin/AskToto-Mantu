@@ -137,7 +137,7 @@ describe('DustConnectionRow sign-in', () => {
     expect(row.view().text).toMatch(/Sign in to Dust/)
     row.button(/Sign in to Dust/).props.onClick?.({} as never)
     await settle()
-    expect(toto.dustInstallCli).toHaveBeenCalledTimes(1)
+    expect(toto.dustInstallCli).not.toHaveBeenCalled()
     expect(toto.dustLoginBegin).toHaveBeenCalledTimes(1)
     expect(row.view().text).toContain('ABCD-1234')
     expect(row.view().text).toMatch(/Finish signing in to Dust in your browser/)

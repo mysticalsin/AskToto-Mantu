@@ -5,7 +5,7 @@ function src(specifier: string): string {
   return readModuleSource(__dirname, specifier).text
 }
 
-const CALLERS = ['./dust', '../store', '../dust-oauth', '../dust-projects'] as const
+const CALLERS = ['./dust', '../store', '../dust-oauth'] as const
 
 describe('one Dust client', () => {
   it('constructs DustAPI in one module, which Ask and the coach both reach', () => {

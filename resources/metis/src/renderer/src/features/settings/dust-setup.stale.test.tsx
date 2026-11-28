@@ -138,46 +138,11 @@ describe('DustSetup agent list requests', () => {
   })
 })
 
-describe('DustSetup session probe on open', () => {
-  it('does not overwrite a successful Connect when the probe finishes afterwards', async () => {
-    const probe = deferred<{ ok: boolean }>()
-    toto.dustProbeSession.mockReturnValueOnce(probe.promise)
-    const { m } = mountCard(
-      makeSettings({ ...connected('wsA'), dustTokenMintedAt: 1_700_000_000_000, dustSessionOrigin: 'cli' })
-    )
-    await m.settle()
-    expect(toto.dustProbeSession).toHaveBeenCalledTimes(1)
-
-    // The user disconnects, then imports the CLI session again while the first probe is still out.
-    m.update({ settings: makeSettings(disconnected) } as never)
-    await m.settle()
-    button(m, /Import that session/).props.onClick()
-    await m.settle()
-    expect(m.text()).toContain('Connected.')
-
-    probe.resolve({ ok: false })
-    await m.settle()
-
-    expect(m.text()).toContain('Connected.')
-    expect(m.text()).not.toContain('Your Dust CLI session ended')
-  })
-})
-
 describe('DustSetup when an IPC rejects', () => {
-  it('importing the CLI session clears the busy state and shows an error', async () => {
-    toto.dustImportCli.mockRejectedValueOnce(new Error('ipc closed'))
-    const { m } = mountCard(makeSettings(disconnected))
-    button(m, /Import that session/).props.onClick()
-    await m.settle()
-
-    expect(button(m, /Import that session/).props.disabled).toBe(false)
-    expect(m.text()).toMatch(/Could not/)
-  })
-
-  it('the automatic setup leaves "Installing" with an error when the sign-in start rejects', async () => {
+  it('the automatic setup leaves the start with an error when the sign-in start rejects', async () => {
     toto.dustLoginBegin.mockRejectedValueOnce(new Error('ipc closed'))
     const { m } = mountCard(makeSettings(disconnected))
-    button(m, /Set up Dust automatically|Installing Dust CLI/).props.onClick()
+    button(m, /Set up Dust automatically/).props.onClick()
     await m.settle()
 
     expect(button(m, /Set up Dust automatically/).props.disabled).toBe(false)
@@ -204,10 +169,14 @@ describe('DustSetup when an IPC rejects', () => {
 
 describe('DustSetup connect runs that were superseded', () => {
   it('a connect check that finishes after Disconnect does not paint Connected again', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     const list = deferred<{ ok: boolean; agents: DustAgent[] }>()
     toto.dustListAgents.mockReturnValueOnce(list.promise)
+    toto.dustLoginPoll.mockResolvedValueOnce({ status: 'ok', workspaces: [{ sId: 'wsA', name: 'Workspace wsA' }] })
     const { m } = mountCard(makeSettings(disconnected))
-    button(m, /Import that session/).props.onClick()
+    button(m, /Set up Dust automatically/).props.onClick()
+    await m.settle()
+    await vi.advanceTimersByTimeAsync(5000)
     await m.settle()
     m.update({ settings: makeSettings(connected('wsA')) } as never)
     await m.settle()
@@ -236,35 +205,14 @@ describe('DustSetup connect runs that were superseded', () => {
     expect(m.text()).not.toContain('Connected.')
   })
 
-  it('keeps Import unavailable while the automatic setup is starting', async () => {
+  it('keeps automatic setup unavailable while sign-in is starting', async () => {
     const begin = deferred<{ ok: boolean }>()
     toto.dustLoginBegin.mockReturnValueOnce(begin.promise)
     const { m } = mountCard(makeSettings(disconnected))
     button(m, /Set up Dust automatically/).props.onClick()
     await m.settle()
 
-    expect(button(m, /Import that session/).props.disabled).toBe(true)
-  })
-
-  it('keeps the automatic setup unavailable while an import is running', async () => {
-    const imported = deferred<{ ok: boolean; workspaceId: string }>()
-    toto.dustImportCli.mockReturnValueOnce(imported.promise)
-    const { m } = mountCard(makeSettings(disconnected))
-    button(m, /Import that session/).props.onClick()
-    await m.settle()
-
-    expect(button(m, /Set up Dust automatically/).props.disabled).toBe(true)
-  })
-
-  it('keeps the automatic setup unavailable while the import is checking the connection', async () => {
-    const list = deferred<{ ok: boolean; agents: DustAgent[] }>()
-    toto.dustListAgents.mockReturnValueOnce(list.promise)
-    const { m } = mountCard(makeSettings(disconnected))
-    button(m, /Import that session/).props.onClick()
-    await m.settle()
-
-    expect(m.text()).toContain('Checking Dust connection')
-    expect(button(m, /Set up Dust automatically/).props.disabled).toBe(true)
+    expect(button(m, /Starting sign-in/).props.disabled).toBe(true)
   })
 })
 
@@ -326,24 +274,6 @@ describe('DustSetup manual key and Remove after Disconnect', () => {
   })
 })
 
-describe('DustSetup when a newer run takes over from an import', () => {
-  it('the import no longer holds the card busy once Set up took over and ended', async () => {
-    const imported = deferred<{ ok: boolean }>()
-    toto.dustImportCli.mockReturnValueOnce(imported.promise)
-    const { m } = mountCard(makeSettings(disconnected))
-    button(m, /Import that session/).props.onClick()
-    await m.settle()
-    // The newer run (called directly: the button is disabled while the import runs).
-    button(m, /Set up Dust automatically/).props.onClick()
-    await m.settle()
-    button(m, /^\s*Cancel\s*$/).props.onClick()
-    await m.settle()
-
-    expect(button(m, /Set up Dust automatically/).props.disabled).toBe(false)
-    expect(button(m, /Import that session/).props.disabled).toBe(false)
-  })
-})
-
 describe('DustSetup first connect into a workspace', () => {
   it('keeps the agent list a connect is loading when the settings update for that same workspace lands', async () => {
     const lists: Array<ReturnType<typeof deferred<{ ok: boolean; agents: DustAgent[] }>>> = []
@@ -352,10 +282,13 @@ describe('DustSetup first connect into a workspace', () => {
       lists.push(d)
       return d.promise
     })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    toto.dustLoginPoll.mockResolvedValueOnce({ status: 'ok', workspaces: [{ sId: 'wsA', name: 'Workspace wsA' }] })
     const { m } = mountCard(makeSettings(disconnected))
-    button(m, /Import that session/).props.onClick()
+    button(m, /Set up Dust automatically/).props.onClick()
     await m.settle()
-    // The import saved the workspace and the connect check is now loading its agents.
+    await vi.advanceTimersByTimeAsync(5000)
+    await m.settle()
     expect(lists).toHaveLength(1)
 
     m.update({ settings: makeSettings(connected('wsA')) } as never)
@@ -463,7 +396,8 @@ describe('DustSetup Disconnect and Remove finish what they committed', () => {
     expect(m.text()).not.toContain('Connected.')
   })
 
-  it('a newer Import keeps its agents while Remove switches the provider away from Dust', async () => {
+  it('a newer sign-in keeps its agents while Remove switches the provider away from Dust', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     const { m, patch } = mountCard(makeSettings({ ...connected('wsA'), provider: 'dust' }))
     await m.settle()
     button(m, /I already have an API key/).props.onClick()
@@ -474,11 +408,13 @@ describe('DustSetup Disconnect and Remove finish what they committed', () => {
     await m.settle()
     expect(patch).toHaveBeenCalledTimes(1)
 
-    // The key is gone, so the card offers Import again while the provider switch is still being written.
     m.update({ settings: makeSettings({ dustWorkspaceId: 'wsA', provider: 'dust' }) } as never)
     await m.settle()
     toto.dustListAgents.mockResolvedValueOnce({ ok: true, agents: AGENTS_B })
-    button(m, /Import that session/).props.onClick()
+    toto.dustLoginPoll.mockResolvedValueOnce({ status: 'ok', workspaces: [{ sId: 'wsA', name: 'Workspace wsA' }] })
+    button(m, /Set up Dust automatically/).props.onClick()
+    await m.settle()
+    await vi.advanceTimersByTimeAsync(5000)
     await m.settle()
     expect(basePicker(m).props.agents).toEqual(AGENTS_B)
 
@@ -489,7 +425,6 @@ describe('DustSetup Disconnect and Remove finish what they committed', () => {
 })
 
 describe('DustSetup Save after a newer run took over', () => {
-  // Reconnect stays on its held install, so no poll timer runs; any later agent list would return AGENTS_B.
   it('a Save that Reconnect took over while it activates Dust starts no agent load', async () => {
     const { m, patch } = mountCard(makeSettings({ dustWorkspaceId: 'wsA' }))
     await typeKey(m)
@@ -501,7 +436,6 @@ describe('DustSetup Save after a newer run took over', () => {
     m.update({ settings: makeSettings(connected('wsA')) } as never)
     await m.settle()
     expect(basePicker(m).props.agents).toEqual(AGENTS_A)
-    toto.dustInstallCli.mockReturnValueOnce(deferred<{ ok: boolean }>().promise)
     button(m, /Reconnect/).props.onClick()
     await m.settle()
     toto.dustListAgents.mockResolvedValue({ ok: true, agents: AGENTS_B })
@@ -637,8 +571,9 @@ describe('DustSetup Reconnect from a connected card', () => {
 })
 
 describe('DustSetup profile recovery after a newer run took over', () => {
-  // The Save fails with a profile-unlock error, and its recovery is held while an Import connects to wsB.
-  it('a recovery that an Import took over saves nothing and loads no agents for the old workspace', async () => {
+  it('a recovery that sign-in took over saves nothing and loads no agents for the old workspace', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    toto.dustLoginPoll.mockResolvedValueOnce({ status: 'ok', workspaces: [{ sId: 'wsB', name: 'Workspace B' }] })
     const saveKey = vi.fn(async () => {}).mockRejectedValueOnce(new Error('The encrypted profile is locked'))
     const recovery = deferred<{ ok: boolean }>()
     const { m } = mountCard(makeSettings({ dustWorkspaceId: 'wsA' }), {
@@ -652,17 +587,21 @@ describe('DustSetup profile recovery after a newer run took over', () => {
     button(m, /Create new local profile/).props.onClick()
     await m.settle()
 
-    toto.dustImportCli.mockResolvedValueOnce({ ok: true, workspaceId: 'wsB' })
-    button(m, /Import that session/).props.onClick()
+    button(m, /Set up Dust automatically/).props.onClick()
+    await m.settle()
+    await vi.advanceTimersByTimeAsync(5000)
     await m.settle()
     m.update({ settings: makeSettings(connected('wsB')) } as never)
     await m.settle()
+    expect(toto.dustLoginPickWorkspace).toHaveBeenCalledWith('wsB')
     expect(m.text()).toContain('Workspace wsB.')
+    const listsBeforeRecovery = toto.dustListAgents.mock.calls.length
     recovery.resolve({ ok: true })
     await m.settle()
 
     expect(saveKey).toHaveBeenCalledTimes(1)
-    expect(toto.dustListAgents).toHaveBeenCalledTimes(1)
+    expect(toto.dustListAgents.mock.calls.length).toBe(listsBeforeRecovery)
+    expect(listsBeforeRecovery).toBeGreaterThan(0)
     expect(m.text()).not.toContain('Workspace wsA.')
   })
 
@@ -708,17 +647,14 @@ describe('DustSetup two Saves in a row', () => {
   })
 })
 
-describe('DustSetup sign-in while the CLI installs (feature 003 FR-004)', () => {
-  // The install runs in the background, so there is no install step left to take over: a takeover during the
-  // sign-in start is covered by 'sign-in start taken over while main mints the device code' below.
-  it('a failing CLI install does not stop the sign-in', async () => {
-    toto.dustInstallCli.mockRejectedValueOnce(new Error('npm offline'))
+describe('DustSetup sign-in does not install a CLI', () => {
+  it('Reconnect reaches the browser step without installing a CLI', async () => {
     const { m } = mountCard(makeSettings(connected('wsA')))
     await m.settle()
     button(m, /Reconnect/).props.onClick()
     await m.settle()
 
-    expect(toto.dustInstallCli).toHaveBeenCalledTimes(1)
+    expect(toto.dustInstallCli).not.toHaveBeenCalled()
     expect(toto.dustLoginBegin).toHaveBeenCalledTimes(1)
     expect(m.text()).toContain('Waiting for you to finish in your browser')
   })
@@ -777,13 +713,11 @@ describe('DustSetup profile recovery and the runs around it', () => {
   const unlockError = (): ReturnType<typeof vi.fn> =>
     vi.fn(async () => {}).mockRejectedValueOnce(new Error('The encrypted profile is locked'))
 
-  // Save fails (recovery offered); an Import is running; the recovery is clicked and then canceled in main's
-  // confirmation; the import lands. HEAD fails at the first disabled expect: the click took over and ended the
-  // import's busy state before main asked anything.
-  it('clicking the recovery leaves a running Import alone until main confirms', async () => {
+  it('clicking the recovery leaves a running sign-in alone until main confirms', async () => {
     const saveKey = unlockError()
     const recovery = deferred<{ ok: boolean; canceled?: boolean }>()
-    const { m, patch } = mountCard(makeSettings({ dustWorkspaceId: 'wsA' }), {
+    const begin = deferred<{ ok: boolean; userCode?: string }>()
+    const { m } = mountCard(makeSettings({ dustWorkspaceId: 'wsA' }), {
       saveKey,
       recoverEncryptedProfile: () => recovery.promise
     })
@@ -791,31 +725,33 @@ describe('DustSetup profile recovery and the runs around it', () => {
     button(m, /^\s*Save\s*$/).props.onClick()
     await m.settle()
     expect(m.text()).toContain('Create new local profile')
-    const imported = deferred<{ ok: boolean; workspaceId: string }>()
-    toto.dustImportCli.mockReturnValueOnce(imported.promise)
-    button(m, /Import that session/).props.onClick()
+    toto.dustLoginBegin.mockReturnValueOnce(begin.promise)
+    button(m, /Set up Dust automatically/).props.onClick()
     await m.settle()
-    expect(button(m, /Import that session/).props.disabled).toBe(true)
+    expect(toto.dustLoginCancel).not.toHaveBeenCalled()
+    expect(button(m, /Starting sign-in/).props.disabled).toBe(true)
 
     button(m, /Create new local profile/).props.onClick()
     await m.settle()
-    expect(button(m, /Import that session/).props.disabled).toBe(true)
+    expect(toto.dustLoginCancel).not.toHaveBeenCalled()
 
     recovery.resolve({ ok: false, canceled: true })
     await m.settle()
-    imported.resolve({ ok: true, workspaceId: 'wsA' })
+    begin.resolve({
+      ok: true,
+      userCode: 'ABCD-1234',
+      verificationUri: 'https://example.invalid/verify',
+      intervalSec: 5,
+      expiresInSec: 300
+    })
     await m.settle()
 
-    expect(patch).toHaveBeenCalledWith({ provider: 'dust' })
-    expect(m.text()).toContain('Connected.')
+    expect(m.text()).toContain('ABCD-1234')
     expect(m.text()).toContain('Recovery canceled')
     expect(saveKey).toHaveBeenCalledTimes(1)
   })
 
-  // Save fails; the recovery is held; a failing Import takes over (the card stays keyless); the recovery succeeds
-  // in main. HEAD fails at not.toContain: the stale return runs before the offer is cleared, so the card still
-  // offers to recreate a profile main already recreated.
-  it('a recovery that succeeded after an Import took over withdraws its offer and does not retry', async () => {
+  it('a recovery that succeeded after sign-in took over withdraws its offer and does not retry', async () => {
     const saveKey = unlockError()
     const recovery = deferred<{ ok: boolean }>()
     const { m } = mountCard(makeSettings({ dustWorkspaceId: 'wsA' }), {
@@ -827,8 +763,8 @@ describe('DustSetup profile recovery and the runs around it', () => {
     await m.settle()
     button(m, /Create new local profile/).props.onClick()
     await m.settle()
-    toto.dustImportCli.mockResolvedValueOnce({ ok: false, error: 'No Dust CLI session found.' })
-    button(m, /Import that session/).props.onClick()
+    toto.dustLoginBegin.mockResolvedValueOnce({ ok: false, error: 'Could not start Dust sign-in.' })
+    button(m, /Set up Dust automatically/).props.onClick()
     await m.settle()
 
     recovery.resolve({ ok: true })
@@ -836,12 +772,12 @@ describe('DustSetup profile recovery and the runs around it', () => {
 
     expect(m.text()).not.toContain('Create new local profile')
     expect(saveKey).toHaveBeenCalledTimes(1)
-    expect(m.text()).toContain('No Dust CLI session found.')
+    expect(m.text()).toContain('Could not start Dust sign-in.')
   })
 
   // Guard (passes at HEAD): pins the recovery's catch guard. Fails when `if (stale(run)) return` is removed from
   // the catch of recoverProfileAndRetryDustKey.
-  it('a recovery that rejects after an Import took over shows no message', async () => {
+  it('a recovery that rejects after sign-in took over shows no message', async () => {
     const saveKey = unlockError()
     const recovery = deferred<{ ok: boolean }>()
     const { m } = mountCard(makeSettings({ dustWorkspaceId: 'wsA' }), {
@@ -853,8 +789,8 @@ describe('DustSetup profile recovery and the runs around it', () => {
     await m.settle()
     button(m, /Create new local profile/).props.onClick()
     await m.settle()
-    toto.dustImportCli.mockResolvedValueOnce({ ok: false, error: 'No Dust CLI session found.' })
-    button(m, /Import that session/).props.onClick()
+    toto.dustLoginBegin.mockResolvedValueOnce({ ok: false, error: 'Could not start Dust sign-in.' })
+    button(m, /Set up Dust automatically/).props.onClick()
     await m.settle()
 
     recovery.reject(new Error('archive failed'))
@@ -871,8 +807,6 @@ describe('DustSetup key save after a newer run took over', () => {
   it('Set up taking over during a Save gives the Save button back', async () => {
     const test = deferred<{ ok: boolean }>()
     toto.testApiKey.mockReturnValueOnce(test.promise)
-    const install = deferred<{ ok: boolean }>()
-    toto.dustInstallCli.mockReturnValueOnce(install.promise)
     const { m } = mountCard(makeSettings({ dustWorkspaceId: 'wsA' }))
     await typeKey(m)
     button(m, /^\s*Save\s*$/).props.onClick()
