@@ -11,9 +11,29 @@ import { auditLog } from '../logger'
 import { safeMeetingBasename } from '../meeting-path'
 import { resolveMeetingsFolder } from '../transcripts'
 import { meetingOpenTarget } from '../history-actions'
+import { companyRecallLine } from '../features/custom-mcp/company-link'
 import { listMeetings, searchMeetingsLatest } from '../history-read'
 import { openExplicitly } from '../recall'
 import type { HistoryTracer } from '../infra/observability/history-trace'
+
+/** Extra wait for a company line. Stays under History's slow banner (2000ms). */
+export const HISTORY_COMPANY_WAIT_MS = 250
+
+function companyLineWithin(pending: Promise<string>): Promise<string> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(''), HISTORY_COMPANY_WAIT_MS)
+    pending.then(
+      (line) => {
+        clearTimeout(timer)
+        resolve(typeof line === 'string' ? line : '')
+      },
+      () => {
+        clearTimeout(timer)
+        resolve('')
+      }
+    )
+  })
+}
 
 export interface HistoryIpcDependencies {
   ipcMain: Pick<IpcMain, 'handle'>
@@ -31,9 +51,16 @@ export function registerHistoryIpc(deps: HistoryIpcDependencies): void {
     assertMainWindow(e)
     return history.traceList(trace, () => (requireAuth() ? listMeetings() : Promise.resolve([])))
   })
-  ipcMain.handle(IPC.recallSearch, (e, q: string) => {
+  ipcMain.handle(IPC.recallSearch, async (e, q: string) => {
     assertMainWindow(e)
-    return requireAuth() ? searchMeetingsLatest(String(q ?? '')) : { hits: [], total: 0 }
+    if (!requireAuth()) return { hits: [], total: 0 }
+    const query = String(q ?? '')
+    const foundPromise = searchMeetingsLatest(query)
+    const linePromise = companyLineWithin(companyRecallLine(query).catch(() => ''))
+    const found = await foundPromise
+    const line = await linePromise
+    if (!line || /https?:/i.test(line)) return found
+    return { ...found, companyLine: line.slice(0, 240) }
   })
   ipcMain.handle(IPC.recallOpen, async (e, file: string) => {
     assertMainWindow(e)

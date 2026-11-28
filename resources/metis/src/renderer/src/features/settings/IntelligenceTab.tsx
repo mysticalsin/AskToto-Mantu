@@ -26,6 +26,8 @@ import { ToggleRow } from '../../ui/Toggle'
 import { ctl } from '../../ui/ctl'
 import { activePillStyle, ClickupCard, McpConnectionCard, PlaneCard } from './ProductConnections'
 import { AutomationSections } from './AutomationSections'
+import { CompanyKnowledgeRow } from './CompanyKnowledgeRow'
+import { CompanyPageShares } from './CompanyPageShare'
 import { CustomMcpSection } from './CustomMcpSection'
 import { M365ConnectSection } from './M365ConnectSection'
 import { OpenClaudeFolderButton } from './OpenClaudeFolderButton'
@@ -226,6 +228,7 @@ export function IntelligenceTab({
               ))}
             </ul>
           ) : null}
+          <CompanyPageShares items={brainItems} />
           <button
             type="button"
             className={
@@ -437,6 +440,7 @@ export function IntelligenceTab({
 
       <Section title="Connections" icon={Link2}>
         <div className="flex flex-col gap-3">
+          <CompanyKnowledgeRow />
           <DustConnectionRow
             settings={settings}
             patch={patch}

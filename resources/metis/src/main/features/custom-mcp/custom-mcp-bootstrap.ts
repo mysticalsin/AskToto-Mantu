@@ -17,8 +17,16 @@ import { adminManagedContent, managedPolicyAuthority } from '../../store'
 import { isPathAdminOnlyWritableAsync } from '../../win-security'
 import { auditSink } from './audit'
 import { createCustomMcpService, type CustomMcpSecrets, type CustomMcpWire } from './custom-mcp-service'
+import { catalogEntries, createCatalogDraft } from './catalog'
 import { m365Refusal, readCustomMcpPolicy, type CustomMcpPolicy } from './policy'
 import { createCustomMcpRegistry, createFileCustomMcpStore, type CustomMcpStore } from './registry'
+import {
+  adaptCompanyCall,
+  attachCompanyAsk,
+  companyRowFromRegistration,
+  createCompanyLink,
+  installCompanyLink
+} from './company-link'
 import { createResearchSource } from './research-source'
 import { createCustomMcpSecretStore } from './secret-store'
 import { createStdioLauncher, type StdioLauncher } from './stdio-launch'
@@ -52,7 +60,10 @@ export interface CustomMcpBootstrapDeps {
   catalogRevision?(): number
 }
 
-/** The per-user managed file can only restrict; an unreadable or absent file means "no restriction from this source". */
+/**
+ * The per-user managed file can only restrict. An unreadable or absent file means no restriction
+ * from this source.
+ */
 async function readUserManaged(userDataPath: () => string): Promise<string | null> {
   try {
     return await readFile(join(userDataPath(), 'managed-config.json'), 'utf8')
@@ -110,7 +121,8 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
         }
       }),
     stdio: deps.stdio ?? createStdioLauncher({ aclTrusted: isPathAdminOnlyWritableAsync }),
-    // The shared G64 broker: main mints the proposal, draws the card and takes the owner's decision. Never a renderer id.
+    // The shared G64 broker: main mints the proposal, draws the card and takes the owner's decision.
+    // Never a renderer id.
     confirm: deps.confirm ?? connectorConfirmBroker(),
     catalogRevision: deps.catalogRevision ?? (() => connectorCatalog.current().revision),
     scope,
@@ -118,23 +130,53 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
   })
   // G64 asks the custom source how to classify a tool; unknown tools are irreversible writes.
   registerMcpEffectClassifier('custom', (input) => service.classify(input))
+  const draftFromCatalog = createCatalogDraft({
+    policy,
+    draft: (input) => service.draft(input),
+    registry,
+    hasSecret: (id) => secrets.has(id)
+  })
   registerCustomMcpIpc(deps.ipcMain, {
     assertMainWindow: deps.assertMainWindow,
     requireAuth: deps.requireAuth,
     service,
-    registry
+    registry,
+    catalog: { list: () => catalogEntries(policy()), draft: draftFromCatalog }
   })
   deps.ownerSession.onRevoked((ref, reason) => {
     if (reason !== 'sign-out' && reason !== 'auth-changed') return
     void service.onRevoked({ ownerKey: ref.ownerKey, tenantKey: ref.tenantKey })
   })
-  // CAP-30: the Ask research source. Only owner-opted, read-class, single-query tools are ever called (research-source).
+  // CAP-30: the Ask research source. Only owner-opted, read-class, single-query tools are ever called
+  // (research-source).
   // Microsoft 365 is not passed yet: it needs the owner opt-in store, so it stays out of Ask until then.
-  const research = createResearchSource({
-    enabled: () => scope() !== null,
-    registry,
-    service
+  // Company knowledge is opt-in and read on Ask or Recall only. Capture start does not call it.
+  const company = createCompanyLink({
+    list: async () => (await registry.list()).map(companyRowFromRegistration),
+    callTool: adaptCompanyCall((input) => service.callTool(input)),
+    requestEnable: (input) =>
+      service.requestEnable({
+        id: input.id,
+        ...(input.allowedTools ? { allowedTools: input.allowedTools } : {}),
+        ownerWebContentsId: input.ownerWebContentsId
+      }),
+    setCatalogId: (id, catalogId) => registry.setCatalogId(id, catalogId)
   })
-  // The real policy source for the Microsoft 365 Settings card: admin `customMcp.m365.enabled`, off under the kill switch.
-  return { registry, service, research, m365Allowed: (): boolean => m365PolicyAllows(policy) }
+  installCompanyLink(company)
+  const research = attachCompanyAsk(
+    createResearchSource({
+      enabled: () => scope() !== null,
+      registry,
+      service
+    }),
+    company
+  )
+  // The real policy source for the Microsoft 365 Settings card: admin `customMcp.m365.enabled`,
+  // off under the kill switch.
+  return {
+    registry,
+    service,
+    research,
+    m365Allowed: (): boolean => m365PolicyAllows(policy)
+  }
 }

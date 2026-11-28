@@ -7,7 +7,18 @@ import {
   type CompanySharePage
 } from '@shared/brain-structure'
 import type { Settings } from '@shared/ipc'
-import { installedCompanyBrain, previewCompanyShare, shareToCompanyBrain } from '../brain/foundation/company'
+import { CUSTOM_MCP_ID } from '@shared/custom-mcp'
+import { installedCompanyBrain, shareToCompanyBrain } from '../brain/foundation/company'
+import {
+  bindCompanyServer,
+  COMPANY_CONNECTED,
+  COMPANY_SHARE_FAILED,
+  COMPANY_SHARE_REFUSED,
+  COMPANY_SHARED,
+  COMPANY_UNAVAILABLE,
+  companySharePreview,
+  companyStatusLine
+} from '../features/custom-mcp/company-link'
 import { readText } from '../brain/foundation/io'
 import { FOLDER_TYPE } from '../brain/foundation/legacy-map'
 import { foundationStatus, startReorganize, startRestore } from '../brain/foundation/maintain'
@@ -28,10 +39,15 @@ function badPath(value: string): boolean {
   return value.includes('..') || value.includes('\\') || value.startsWith('/') || /^[A-Za-z]:/.test(value)
 }
 
-function readRequest(raw: unknown): { op: string; path?: string } | null {
+function readRequest(raw: unknown): { op: string; path?: string; id?: string } | null {
   if (!raw || typeof raw !== 'object') return null
   const rec = raw as Record<string, unknown>
   const op = rec.op
+  if (op === 'company-status') return { op }
+  if (op === 'bind-server') {
+    if (typeof rec.id !== 'string' || !CUSTOM_MCP_ID.test(rec.id)) return null
+    return { op, id: rec.id }
+  }
   if (op !== 'status' && op !== 'reorganize' && op !== 'restore' && op !== 'share' && op !== 'share-preview') {
     return null
   }
@@ -97,22 +113,44 @@ export function registerBrainStructureIpc(deps: BrainStructureIpcDeps): void {
         progress: 'Restoring the previous layout.'
       }
     }
+    if (request.op === 'company-status') {
+      return { ok: true, line: await companyStatusLine(), items: [], progress: '' }
+    }
+    if (request.op === 'bind-server') {
+      const bound = await bindCompanyServer(request.id ?? '')
+      return bound.ok
+        ? { ok: true, line: COMPANY_CONNECTED, items: [], progress: '' }
+        : { ok: false, error: 'unavailable', line: '', items: [], progress: '' }
+    }
     if (!request.path) return { ...EMPTY, error: 'invalid' }
     const root = foundationRoot(deps.settings())
     if (!root) return { ...EMPTY, error: 'unavailable' }
     const page = await diskPage(root, request.path)
     if (!page) return { ...EMPTY, error: 'invalid' }
+    if (page.transcript || page.confidential) {
+      return { ok: false, error: 'refused', line: COMPANY_SHARE_REFUSED, items: [], progress: '' }
+    }
     if (request.op === 'share-preview') {
-      const preview = previewCompanyShare(page)
+      const preview = await companySharePreview(page)
+      const refused = !preview.ok && preview.error === 'refused' ? COMPANY_SHARE_REFUSED : ''
       return preview.ok
         ? { ok: true, line: preview.preview, items: [], progress: '' }
-        : { ok: false, error: preview.error, line: '', items: [], progress: '' }
+        : { ok: false, error: preview.error, line: refused, items: [], progress: '' }
     }
     const brain = installedCompanyBrain()
-    if (!brain) return { ...EMPTY, error: 'unavailable' }
-    const shared = await shareToCompanyBrain(brain, page)
-    return shared.ok
-      ? { ok: true, line: '', items: [], progress: '' }
-      : { ok: false, error: 'refused', line: '', items: [], progress: '' }
+    if (!brain) {
+      return { ok: false, error: 'unavailable', line: COMPANY_UNAVAILABLE, items: [], progress: '' }
+    }
+    const owner = typeof event.sender?.id === 'number' ? event.sender.id : undefined
+    const shared = await shareToCompanyBrain(
+      brain,
+      page,
+      owner === undefined ? undefined : { ownerWebContentsId: owner }
+    )
+    if (shared.ok) return { ok: true, line: COMPANY_SHARED, items: [], progress: '' }
+    if (!brain.connected()) {
+      return { ok: false, error: 'unavailable', line: COMPANY_UNAVAILABLE, items: [], progress: '' }
+    }
+    return { ok: false, error: 'refused', line: COMPANY_SHARE_FAILED, items: [], progress: '' }
   })
 }

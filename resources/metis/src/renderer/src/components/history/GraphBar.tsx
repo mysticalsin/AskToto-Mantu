@@ -11,6 +11,7 @@ import {
   createStatusSequencer,
   failStatusRead
 } from '../brain-status-refresh'
+import { companyRecallNotice } from './company-recall-notice'
 import { countLabel } from './recall-view-helpers'
 
 /** A failed or unreadable status poll. Short on purpose: the previous counts must not stay up. */
@@ -108,6 +109,11 @@ export function GraphBar(): JSX.Element {
         {lastIndexed && !displayError && !updating && (
           <div className="mt-0.5 text-[10px] text-[color:var(--color-ink-3)]">Last indexed {lastIndexed}</div>
         )}
+        {companyRecallNotice() ? (
+          <div className="mt-0.5 text-[10px] text-[color:var(--color-ink-3)]" role="status">
+            {companyRecallNotice()}
+          </div>
+        ) : null}
         {updating && (
           <div className="mt-1.5 flex items-center gap-2">
             <InlineOrb kind="searching" />

@@ -10,6 +10,8 @@ export const RECALL_SEARCH_RESULT_CAP = 25
 export interface RecallSearchResult {
   hits: RecallHit[]
   total: number
+  /** A short company-knowledge line. Absent when the connection is off or had nothing to say. */
+  companyLine?: string
 }
 
 /** The note under capped search results, or null when every match is shown. */

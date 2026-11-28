@@ -10,17 +10,29 @@ const PAGE_TYPES = new Set([
   'data-source'
 ])
 
+/** `text.slice(0, max)` that never leaves a lone surrogate at the end. */
+function cut(text: string, max: number): string {
+  if (text.length <= max) return text
+  const last = text.charCodeAt(max - 1)
+  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max)
+}
+
+/** The title and body that a preview shows and a share sends. Both stay inside the same caps. */
+export function cappedCompanyPage(page: CompanySharePage): CompanySharePage {
+  return { ...page, title: cut(page.title, 240), body: cut(page.body, 400) }
+}
+
 /** Maps one company-brain record onto the foundation types. Unknown shapes are dropped. */
 export function mapCompanyRecord(raw: unknown): CompanyHit | null {
   if (!raw || typeof raw !== 'object') return null
   const rec = raw as Record<string, unknown>
   const type = typeof rec.type === 'string' ? rec.type : ''
   if (!PAGE_TYPES.has(type)) return null
-  const title = String(rec.title ?? rec.name ?? '').trim().slice(0, 240)
+  const title = cut(String(rec.title ?? rec.name ?? '').trim(), 240)
   if (!title) return null
   const id = typeof rec.id === 'string' && rec.id.trim() ? rec.id.trim() : title
-  const body = String(rec.body ?? rec.description ?? '').slice(0, 400)
-  return { id: id.slice(0, 240), type, title, body }
+  const body = cut(String(rec.body ?? rec.description ?? ''), 400)
+  return { id: cut(id, 240), type, title, body }
 }
 
 export interface CompanyHit {
@@ -39,7 +51,7 @@ export interface CompanyBrain {
   connected(): boolean
   sourceLabel: string
   search(query: string): Promise<CompanyHit[]>
-  share(page: CompanySharePage): Promise<{ ok: boolean }>
+  share(page: CompanySharePage, opts?: { ownerWebContentsId?: number }): Promise<{ ok: boolean }>
 }
 
 export type SharePreview = { ok: true; preview: string } | { ok: false; error: string }
@@ -60,18 +72,34 @@ export function createCompanyBrain(input: {
   }
 }
 
-export function previewCompanyShare(page: CompanySharePage): SharePreview {
+function previewField(page: CompanySharePage, key: string): string {
+  if (key === 'title') return page.title
+  if (key === 'body') return page.body
+  if (key === 'type') return page.type
+  return ''
+}
+
+/** With `fields`, the preview is only those properties. The default is the title and body that a share sends. */
+export function previewCompanyShare(page: CompanySharePage, fields?: readonly string[]): SharePreview {
   if (page.transcript || page.confidential) return { ok: false, error: 'refused' }
-  return { ok: true, preview: `${page.title}\n${page.body}`.slice(0, 400) }
+  const shown = cappedCompanyPage(page)
+  if (!fields) return { ok: true, preview: `${shown.title}\n${shown.body}` }
+  const parts: string[] = []
+  for (const key of fields) {
+    const value = previewField(shown, key)
+    if (value) parts.push(value)
+  }
+  return { ok: true, preview: parts.join('\n') }
 }
 
 export async function shareToCompanyBrain(
   brain: CompanyBrain,
-  page: CompanySharePage
+  page: CompanySharePage,
+  opts?: { ownerWebContentsId?: number }
 ): Promise<{ ok: boolean }> {
   const preview = previewCompanyShare(page)
-  if (!preview.ok || !brain.connected()) return { ok: false }
-  return brain.share(page)
+  if (!preview.ok) return { ok: false }
+  return brain.share(cappedCompanyPage(page), opts)
 }
 
 let slot: CompanyBrain | null = null
