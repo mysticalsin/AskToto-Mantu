@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { meetingAlertsControl } from './meeting-alerts-copy'
 
@@ -40,5 +41,13 @@ describe('meeting alerts copy', () => {
       writes: false,
       desc: null
     })
+  })
+
+  it('shows the sign-in reason on the page, not only in a hint', () => {
+    const src = readFileSync(new URL('./CalendarTab.tsx', import.meta.url), 'utf8')
+    const start = src.indexOf('label="Meeting alerts"')
+    const row = src.slice(start, start + 800)
+    expect(row).toContain('{alertsControl.desc}')
+    expect(row).not.toContain('desc={alertsControl.desc')
   })
 })

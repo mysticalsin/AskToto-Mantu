@@ -219,7 +219,6 @@ export function CalendarTab({
       <Section title="Notifications" icon={Bell}>
         <ToggleRow
           label="Meeting alerts"
-          desc={alertsControl.desc ?? undefined}
           on={alertsControl.on}
           onChange={(v) => {
             if (!alertsControl.writes) return
@@ -229,7 +228,13 @@ export function CalendarTab({
           managedChip={alertsControl.managedChip}
           icon={Bell}
           describedBy={!alertsControl.desc && alerts.hint ? alertsHintId : undefined}
-        />
+        >
+          {alertsControl.desc ? (
+            <p className="m-0 mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+              {alertsControl.desc}
+            </p>
+          ) : null}
+        </ToggleRow>
         {!alertsControl.desc && alerts.hint && (
           <OsSettingsHint id={alertsHintId} text={alerts.hint} pane="notifications" />
         )}
