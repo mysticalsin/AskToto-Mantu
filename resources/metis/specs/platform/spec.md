@@ -103,7 +103,7 @@ live and how they are protected, what IT can enforce, and which network hosts th
 | PLATFORM-AC-11 (Windows) | A standard user planted the machine managed-config | The app reads policy | The file is not trusted | test `src/main/win-security.test.ts` |
 | PLATFORM-AC-12 | Packaged build, no SSO config, `allowNoSso` only in the per-user file | A privileged action is requested | It is blocked and the sign-in wall shows | test `src/main/auth.no-sso-packaged.test.ts` |
 | PLATFORM-AC-13 | Managed-config sets `requireAuth: true`, SSO unconfigured | The user is signed out | Privileged actions are refused | test `src/main/auth.test.ts` |
-| PLATFORM-AC-14 | License enforcement is compiled off | The build is checked | Both switches are off together and the enterprise example policy sets no `licenseGateEnabled` | test `src/renderer/src/license-enforcement-drift.contract.test.ts` |
+| PLATFORM-AC-14 | Enforcement off | Checked | constant false; example omits the key | drift |
 | PLATFORM-AC-15 | A Store (APPX) package or an admin-frozen fleet | The user checks for updates | The release feed is never contacted | test `src/main/updater.test.ts` |
 | PLATFORM-AC-16 | The feed's Latest is a draft or prerelease | The user checks or chooses Update now | No update is offered or downloaded | test `src/main/updater.test.ts` |
 | PLATFORM-AC-17 | An update is offered during a meeting | The meeting ends | It downloads only once the app is idle | test `src/main/updater.lifecycle.test.ts` |
@@ -114,9 +114,9 @@ live and how they are protected, what IT can enforce, and which network hosts th
 ## Out of scope
 
 - Provider routing, keys per provider and model choice (Ask area); speech engines and cloud speech consent (Listen area).
-- The Operator, Cloudflare proxy and license server themselves (Services area).
+- The Operator and Cloudflare proxy (Services area).
 - Build, signing and release mechanics (scripts, CI): this spec only states what each installer does for the user.
-- The legacy native SwiftUI sources under `native-app/` (not a delivery target).
+- The legacy SwiftUI app is removed. `native/` is the helper inside the Electron app.
 
 ## Open questions
 

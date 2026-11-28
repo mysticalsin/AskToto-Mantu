@@ -10,7 +10,6 @@ import { SupportBundleSection } from './SupportBundleSection'
 import { Shortcuts } from './Shortcuts'
 import { ProfileEditor } from './ProfileEditor'
 import { MicrosoftAccountSection } from './MicrosoftAccountSection'
-import { LicenseSection } from './LicenseSection'
 import {
   AlignLeft,
   Camera,
@@ -93,7 +92,6 @@ export {
 } from './CoreAsrAssetsRow'
 export { parseAsrCorrections, sameAsrCorrections, serializeAsrCorrections } from './AudioTab'
 
-export { licenseErrorMessage } from './LicenseSection'
 export { METIS_FEEDBACK_EMAIL } from './AboutTab'
 
 /**
@@ -115,10 +113,6 @@ export function settingsScrollClipsOverflowX(className: string): boolean {
   const allowsX = tokens.some((t) => OVERFLOW_X_ALLOW.has(t))
   return allowsY && clipsX && !allowsX
 }
-
-// Phase 1: license activation is OFF (licenseGateEnabled defaults off, nothing enforces a license), so this
-// only hides the Profile section until licensing ships. Flip to true to bring the UI back unchanged.
-const LICENSE_UI_ENABLED: boolean = false
 
 export function Settings({
   settings,
@@ -654,14 +648,6 @@ export function Settings({
                     disabled={settings.managedKeys.includes('profile')}
                   />
                 </Section>
-                {/* License activation follows the profile — the last setup step once you're set up as you.
-                    OFF for phase 1 (LICENSE_UI_ENABLED); the section + LicenseSection component stay in
-                    source and reappear here the moment the flag flips. */}
-                {LICENSE_UI_ENABLED && (
-                  <Section title="License" icon={ShieldCheck}>
-                    <LicenseSection settings={settings} patch={reportedPatch} />
-                  </Section>
-                )}
                 {/* Keybinds live with Profile: both are "how Métis is set up for you". */}
                 <Section title="Keyboard shortcuts" icon={Settings2}>
                   <Shortcuts settings={settings} patch={reportedPatch} />

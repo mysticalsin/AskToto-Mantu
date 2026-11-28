@@ -88,6 +88,6 @@ describe('MQA-281 — trialStatus: pure derivation of trial state from a start t
 describe('TRIAL_MS mirrors the license server default trial length', () => {
   it('is exactly TRIAL_DAYS days in ms', () => {
     expect(TRIAL_MS).toBe(TRIAL_DAYS * DAY)
-    expect(TRIAL_DAYS).toBe(14) // license-server/lib/app.mjs DEFAULT_TRIAL_DAYS
+    expect(TRIAL_DAYS).toBe(14)
   })
 })

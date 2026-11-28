@@ -22,7 +22,6 @@ const SECTION_MODULES = [
   './DictationSection',
   './DustSetup',
   './IntelligenceTab',
-  './LicenseSection',
   './M365ConnectSection',
   './MeetingAudioSection',
   './MeetingsTab',

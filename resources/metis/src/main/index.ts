@@ -598,7 +598,8 @@ import {
 } from './lifecycle/cloud-stt-window-owner'
 import { installAppQuitLifecycle } from './lifecycle/app-quit-lifecycle'
 import { registerQuitIpc } from './ipc/quit-ipc'
-import { QA_IDENTITY_BUILD, installQaFaultHook } from './qa-hooks'
+import { QA_IDENTITY_BUILD, installQaFaultHook } from './qa-identity'
+import './qa-hooks'
 import { portableShortcutIo, portableToastShortcut, toastAppUserModelId } from './windows-toast-identity'
 import { createCommandMicAvailability, createVoiceActionsRuntime } from './voice/voice-actions-wiring'
 import { createMainVoiceTurns, createOwnerReveal } from './voice/voice-turns-main'
@@ -955,7 +956,6 @@ import {
   checkLicenseGrace,
   deactivateMemberLicense,
   fetchLicenseConfig,
-  heartbeat,
   identitySnapshot,
   importLicenseMetis,
   licenseDisplayStatus,
@@ -3435,13 +3435,16 @@ function createWindow(targetDisplay?: Electron.Display): void {
     () => win,
     (win) =>
       timeBootStage(observability, 'createWindow.navigate', () => {
-        // Bounded launch evidence only. Normal onboarding never serializes renderer state to disk.
-        if (process.env.ASKTOTO_MAC_LAUNCH_GATE === '1') {
-          bindAct1DomProbe(win.webContents, {
-            expectedUrl: rendererUrl,
-            outPath: join(app.getPath('userData'), 'logs', 'act1-dom.json'),
-            audit: (summary) => auditLog('app.act1.dom', summary)
-          })
+        // QA-identity builds only. The launch-gate probe is compiled out of a release bundle.
+        if (QA_IDENTITY_BUILD) {
+          // Bounded launch evidence only. Normal onboarding never serializes renderer state to disk.
+          if (process.env.ASKTOTO_MAC_LAUNCH_GATE === '1') {
+            bindAct1DomProbe(win.webContents, {
+              expectedUrl: rendererUrl,
+              outPath: join(app.getPath('userData'), 'logs', 'act1-dom.json'),
+              audit: (summary) => auditLog('app.act1.dom', summary)
+            })
+          }
         }
         // MQA-318 / M2-0006: unconditional — never gated on ASKTOTO_MAC_LAUNCH_GATE, unlike bindAct1DomProbe
         // above. A session with app.started but no renderer.ready must always be visible in the audit log.
@@ -5255,7 +5258,7 @@ function registerShortcuts(): void {
 
 let notifTimer: ReturnType<typeof setInterval> | null = null
 
-// Long-lived background intervals (Dust token refresh, license heartbeat, brain reconcile, retention
+// Long-lived background intervals (Dust token refresh, brain reconcile, retention
 // sweep) each do network/DNS or disk work on a timer. If one fires exactly as the process is torn down
 // — an OS quit, or an abrupt kill of a dev/driven instance — a resolve-in-flight can trip a SIGTRAP on
 // a blocking-pool thread (the shutdown-race crash class). Tracked here so will-quit cancels them ALL
@@ -6101,7 +6104,7 @@ function registerIpc(): void {
     }
   })
 
-  // --- Licensing (phone-home activation; see main/license.ts) ---
+  // --- Licensing (compiled-off client; see main/license.ts) ---
   ipcMain.handle(IPC.operatorOpen, (e) => {
     assertMainWindow(e)
     const url = resolveOperatorBaseUrl(getSettings())
@@ -6219,9 +6222,8 @@ function registerIpc(): void {
     const verdict = checkLicenseGrace()
     return { gateEnabled: getSettings().licenseGateEnabled, ...verdict }
   })
-  // Informational read of the server's declared license-gate intent (GET /license/config) — used by the
-  // onboarding ActLicense scene. No requireAuth(): reachable before sign-in, like licenseGate above, and
-  // the server route itself is unauthenticated (see license-server/lib/license-gate.mjs's header).
+  // Informational read of GET /license/config, used by the onboarding ActLicense scene. No requireAuth():
+  // reachable before sign-in, like licenseGate above. The route is unauthenticated.
   ipcMain.handle(IPC.licenseConfig, async (e, payload: unknown) => {
     assertMainWindow(e)
     const parsed = LicenseConfigPayloadSchema.safeParse(payload)
@@ -9492,20 +9494,6 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       // its ~1h life, so it never expires mid-meeting and the user never sees a Dust reconnect. The
       // single-flight guard inside refreshDustCliSession makes this safe alongside the on-401 path.
       trackTimer(setInterval(() => refreshAndPersistDust('interval'), 10 * 60 * 1000))
-
-      // License re-validation, same fire-and-forget lifetime interval as the Dust keep-warm above: skips
-      // entirely unless the gate is actually on and this device is currently activated, so an unlicensed
-      // build (the shipped default) never touches the network here. For an always-on machine that's
-      // offline for days, this is what lands a revocation within half a day instead of waiting for the
-      // renderer's own once-per-launch check (which only runs at the next relaunch).
-      trackTimer(
-        setInterval(
-          () => {
-            if (getSettings().licenseGateEnabled && getSettings().licenseValid) void heartbeat()
-          },
-          12 * 60 * 60 * 1000
-        )
-      )
 
       // Catch the case where encryption was already on (managed-config or a previous run) with a stale
       // plaintext graph sitting on disk since before the first settingsGet poll from the renderer.

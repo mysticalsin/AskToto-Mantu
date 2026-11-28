@@ -1321,7 +1321,7 @@ export const BaseSettingsSchema = z.object({
   licenseGateEnabled: z.boolean().default(false),
   // ── Act 5 (License/trial), MQA-281/282 ──────────────────────────────────────────────────────────
   /** Compact Ed25519-signed offline lease from the most recent successful /activate or /heartbeat that
-   *  carried one (license-server's lib/lease.mjs wire format). '' = no lease (an unconfigured server,
+   *  carried one. '' = no lease (an unconfigured server,
    *  or a build that never activated at all) — checkLicenseGrace() (main/license.ts) then falls back to
    *  the wall-clock grace exactly as it did before this existed. Server-authoritative: stripped from
    *  any renderer-supplied settings patch, same as the other license fields above (settings:set's strip

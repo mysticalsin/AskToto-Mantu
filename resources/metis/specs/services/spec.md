@@ -3,14 +3,14 @@
 **Area id**: `SERVICES` · **Status**: Draft · **Last updated**: 2026-11-12
 **Code** (under `resources/metis/`): `operator/` (Worker `src/index.ts`, `src/routes/**`, `src/enroll/`, `src/export/`,
 `src/licenses/`, console SPA `client/`, `schema.sql`, `schema-alter.sql`), `cloudflare-proxy/src/index.ts`,
-`license-server/` (`server.mjs`, `lib/app.mjs`), `meeting-bot/src/**`, `services/compose.yml`;
-`operator/README.md`, `cloudflare-proxy/README.md`, `license-server/README.md`, `services/README.md`,
+`meeting-bot/src/**`, `services/compose.yml`;
+`operator/README.md`, `cloudflare-proxy/README.md`, `services/README.md`,
 `docs/license-v1.openapi.yaml`, `docs/NETWORK-EGRESS.md` · **UI rules**: `resources/metis/DESIGN.md` (Operator)
 
 ## Purpose
 
 The server-side pieces beside the desktop app: the Operator (fleet control plane and admin console), the Cloudflare
-AI proxy that holds the provider account token, the standalone license server, the meeting note-taker bot, and the
+AI proxy that holds the provider account token, the meeting note-taker bot, and the
 local profile for the server intelligence plane.
 
 ## Who uses it
@@ -19,7 +19,7 @@ local profile for the server intelligence plane.
 |---|---|
 | Owner / admin (browser) | Sign in to the Operator console; approve and revoke seats; mint licences and enrolment tokens; pause enrolment; review sessions, events and audit; export tables; set meeting-bot switches |
 | Métis desktop seat | Enrol, heartbeat, report usage metadata, fetch skill packs and integrations, register meetings for the note-taker, stream cloud speech; call the AI proxy |
-| Operator of the proxy / license server | Set secrets, rotate or revoke keys, administer licences |
+| Operator of the proxy | Set secrets, rotate or revoke keys, administer Operator licences |
 | Meeting participant | See the bot's announcement and stop it from the meeting chat |
 
 ## Requirements
@@ -77,19 +77,12 @@ local profile for the server intelligence plane.
 - **SERVICES-FR-16**: Streaming replies MUST pass through as they arrive; upstream error bodies are never relayed
   (429 is kept, upstream 5xx and fetch failures become 502).
 
-### License server
+### License server (removed)
 
-- **SERVICES-FR-17**: `POST /activate` MUST consume one seat for a new machine on a valid licence, re-activate a known
-  machine without consuming a seat, and refuse unknown, revoked or expired licences and a full licence
-  (`seat_limit_reached`); it is rate-limited. When a signing key is configured, activate and heartbeat return a signed
-  Ed25519 lease.
-- **SERVICES-FR-18**: Admin routes MUST require the admin bearer token or a session cookie (HttpOnly, SameSite=Strict,
-  12 hours); without a configured token they answer 503; an IP is locked out after 10 failed attempts. Freeing a seat
-  is admin-only.
-- **SERVICES-FR-19**: `POST /v1/licenses/activate` and `POST /v1/installs/register` MUST validate their body and then
-  answer `activation_unavailable`, never inventing a licence or member number.
-- **SERVICES-FR-20**: A deployed license server MUST refuse plain HTTP except `GET /health` and `GET /metrics`;
-  `/health` never discloses the licence count.
+- **SERVICES-FR-17**: The self-hosted license service is removed. Operator seat licences stay (SERVICES-FR-8).
+- **SERVICES-FR-18**: The Settings license section and the desktop phone-home timer are removed.
+- **SERVICES-FR-19**: Frozen onboarding may still call the desktop license client. `LICENSE_ENFORCEMENT` stays false.
+- **SERVICES-FR-20**: No deploy, admin cookie, or plain-HTTP rule remains for that service.
 
 ### Meeting bot and intelligence plane
 
@@ -122,9 +115,9 @@ local profile for the server intelligence plane.
 | SERVICES-AC-13 | No Authorization header | A completion is requested from the proxy | 401 and upstream is never called | test `cloudflare-proxy/src/index.test.ts` |
 | SERVICES-AC-14 | Per-user key list is malformed | A caller presents the valid shared key | Refused | test `cloudflare-proxy/src/index.test.ts` |
 | SERVICES-AC-15 | Proxy configured | A model outside the allowlist is requested | Refused without calling upstream | test `cloudflare-proxy/src/index.test.ts` |
-| SERVICES-AC-16 | A licence at its seat cap | A new machine activates | `seat_limit_reached` | test `license-server/server.test.mjs` |
-| SERVICES-AC-17 | A licence was revoked | Activate or heartbeat is called | Both refused | test `license-server/server.test.mjs` |
-| SERVICES-AC-18 | Any valid body | `POST /v1/licenses/activate` | `activation_unavailable` | test `license-server/v1.test.mjs` |
+| SERVICES-AC-16 | License service | Directory checked | Absent | rm-legacy contract |
+| SERVICES-AC-17 | Settings license section | Settings checked | Absent | rm-legacy contract |
+| SERVICES-AC-18 | Non-QA build | QA hooks bundled | Compiled out | rm-legacy contract |
 | SERVICES-AC-19 | The bot is recording | A participant types a stop phrase | It stops within one frame and drops its buffers | test `meeting-bot/src/core/bot-runner.test.ts` |
 | SERVICES-AC-20 | The local profile is up | A non-loopback client connects to Postgres or Hindsight | The ports are not reachable | by hand |
 

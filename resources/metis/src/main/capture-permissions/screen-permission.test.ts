@@ -47,7 +47,7 @@ vi.mock('../store', () => ({
   setSettings: () => undefined
 }))
 
-vi.mock('../qa-hooks', () => ({ QA_IDENTITY_BUILD: false }))
+vi.mock('../qa-identity', () => ({ QA_IDENTITY_BUILD: false }))
 
 import { resumeScreenRepairOnBoot } from './screen-permission-runtime'
 

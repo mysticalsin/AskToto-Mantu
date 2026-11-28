@@ -1,6 +1,6 @@
 # Runbook: operations
 
-Day-to-day operation of what Métis ships with: the Operator Worker, the Cloudflare provider Worker and the license service.
+Day-to-day operation of what Métis ships with: the Operator Worker and the Cloudflare provider Worker.
 The desktop app itself has no server to operate; its health is read from its own logs (see
 [diagnostics](diagnostics.md)).
 
@@ -8,7 +8,6 @@ The desktop app itself has no server to operate; its health is read from its own
 |---|---|---|
 | Operator (`operator/`) | Cloudflare Worker + D1 fleet control plane behind Cloudflare Access | [`docs/operator/RUNBOOKS.md`](../operator/RUNBOOKS.md): deploy, migrate, backup and restore, secret rotation, Access policy, incident response |
 | Cloudflare proxy (`cloudflare-proxy/`) | Worker the operator's team deploys so provider account tokens never ship in the app | [`docs/CLOUDFLARE.md`](../CLOUDFLARE.md), [`cloudflare-proxy/README.md`](../../cloudflare-proxy/README.md) |
-| License service (`license-server/`) | Self-hosted activation service; enforcement is compiled off in the app today | [`docs/license-platform-plan.md`](../license-platform-plan.md) |
 | Server intelligence plane (`services/`) | Local compose profile only; nothing is deployed until the owner approves a host | [`services/README.md`](../../services/README.md) |
 
 ## 1. Deploy, migrate, back up
