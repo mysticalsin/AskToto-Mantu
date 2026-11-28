@@ -7,8 +7,6 @@ import { attachScreenshot, type DustFileContentFragment } from './dust-attachmen
 import { createDustApi } from './dust-client'
 import { dustAgentUnavailableMessage } from '@shared/quick-actions'
 import { DUST_SPOTLIGHT_REF_AGENT_ID } from '@shared/ipc'
-import { runManagedDustChat, projectNameForDataAndAiAsk } from '../dust-cli-chat'
-import { fetchDustProjects, matchDataAndAiProjects } from '../dust-projects'
 
 // A Dust OAuth token that has expired surfaces as a 401 before any answer token — but the exact
 // wording drifts across Dust API versions: "expired_oauth_token_error", "…does not have valid
@@ -192,67 +190,15 @@ export function streamDust(opts: StreamOptions): StreamHandle {
     wd?.clear()
     opts.handlers.onError(msg)
   }
+  const stopped = (): boolean => settled || controller.signal.aborted
   const isAuthErr = isDustAuthError
   wd = idleWatchdog(() => {
     fail('Timed out — no response from the agent.')
     controller.abort()
   }, opts.idleMs)
 
-  // Spotlight Ref is a CLI call (managed `dust chat --sId GOr913Zr5V -m …`), not the REST picker.
-  if (opts.model === DUST_SPOTLIGHT_REF_AGENT_ID) {
-    void (async () => {
-      try {
-        const prompt = userText(opts.req)
-        let projectName: string | undefined
-        try {
-          const projects = await fetchDustProjects({
-            apiKey: opts.apiKey,
-            workspaceId: opts.workspaceId || '',
-            baseUrl: opts.baseURL
-          })
-          if (projects.ok) {
-            projectName = projectNameForDataAndAiAsk(
-              prompt,
-              matchDataAndAiProjects(projects.projects).map((p) => p.name)
-            )
-          }
-        } catch {
-          /* --projectName is optional; never invent a name */
-        }
-        if (controller.signal.aborted || settled) return
-        const r = await runManagedDustChat({
-          message: prompt,
-          apiKey: opts.apiKey,
-          workspaceId: opts.workspaceId || '',
-          baseUrl: opts.baseURL,
-          projectName,
-          signal: controller.signal
-        })
-        if (controller.signal.aborted || settled) return
-        if (!r.ok) {
-          fail(r.error)
-          return
-        }
-        gotToken = true
-        wd.ping()
-        opts.handlers.onDelta(r.text)
-        if (!settled) {
-          settled = true
-          wd.clear()
-          opts.handlers.onDone({})
-        }
-      } catch (e) {
-        fail(errMsg(e))
-      }
-    })()
-    return {
-      abort: () => {
-        wd.clear()
-        controller.abort()
-      }
-    }
-  }
-  // Dust agents run with their own instructions and never receive opts.system. So fold EVERYTHING
+  // Spotlight Ref is the locked agent on this same client. Dust agents run with their own instructions
+  // and never receive opts.system. So fold EVERYTHING
   // the user configured (mode prompt, profile, imported context documents, and the anti-injection
   // guard) into the message itself — otherwise the model ignores what they sent.
   const preamble = opts.system ? opts.system.trim() + '\n\n— — — — —\n\n' : ''
@@ -264,6 +210,7 @@ export function streamDust(opts: StreamOptions): StreamHandle {
     creds: { apiKey: string; workspaceId?: string; baseURL?: string },
     allowRetry: boolean
   ): Promise<void> => {
+    if (stopped()) return
     // Snapshot the epoch before this request's creation gate/await — if a meeting-boundary reset bumps it
     // before we finish, we must not repopulate the cache with what is now a stale conversation.
     const epochAtStart = conversationEpoch
@@ -379,6 +326,7 @@ export function streamDust(opts: StreamOptions): StreamHandle {
           message: messageBody,
           signal: controller.signal
         })
+        if (stopped()) return
         if (posted.isErr()) {
           if (controller.signal.aborted) return
           // Auth first, WITHOUT dropping the cached conversation: an expired token says nothing about the
@@ -394,6 +342,7 @@ export function streamDust(opts: StreamOptions): StreamHandle {
           conversationId: reusable.conversationId,
           signal: controller.signal
         })
+        if (stopped()) return
         if (fetched.isErr()) {
           if (controller.signal.aborted) return
           activeConversations.delete(cacheKey)
@@ -412,6 +361,7 @@ export function streamDust(opts: StreamOptions): StreamHandle {
           signal: controller.signal
         })
         releaseGate()
+        if (stopped()) return
         if (created.isErr()) {
           if (await retryIfAuth(created.error)) return
           return fail(created.error.message)
@@ -467,12 +417,14 @@ export function streamDust(opts: StreamOptions): StreamHandle {
       if (streamed.isErr()) return fail(mapDustError(streamed.error, opts.model === DUST_SPOTLIGHT_REF_AGENT_ID))
     }
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    if (stopped()) return
     for await (const event of streamed.value.eventStream as AsyncIterable<any>) {
+      if (stopped()) return
       if (!event) continue
       if (event.type === 'generation_tokens') {
         // Only stream the visible answer tokens, not chain-of-thought / delimiters.
         if (!event.classification || event.classification === 'tokens') {
-          if (typeof event.text === 'string') {
+          if (typeof event.text === 'string' && !stopped()) {
             gotToken = true
             wd.ping()
             opts.handlers.onDelta(event.text)
@@ -485,6 +437,7 @@ export function streamDust(opts: StreamOptions): StreamHandle {
             : event.error?.message || 'Dust returned an error.'
         )
       } else if (event.type === 'agent_message_success') {
+        if (stopped()) return
         if (!settled) {
           settled = true
           wd.clear()

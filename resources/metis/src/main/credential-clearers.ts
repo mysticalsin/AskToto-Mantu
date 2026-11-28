@@ -17,8 +17,6 @@ import { DEFAULT_SETTINGS, type Settings } from '@shared/ipc'
 import type { ProviderId } from '@shared/providers'
 import { invalidateSpeechAuthLease } from './auth'
 import type { CredentialClearOutcome, CredentialClearers } from './credential-cleanup'
-import { lastCredentialReadRefusal } from './credential-read-denial'
-import { clearSeededDustCliSession, seededDustTokenForDisconnect } from './dust-cli-chat'
 import { retireDustOAuthSession } from './dust-oauth'
 import { clearLicenseCache } from './license/secret-store'
 import { resetHeadroom } from './llm/usage-headroom'
@@ -26,22 +24,16 @@ import { resetProviderHealth } from './llm/provider-health'
 import { auditLog } from './logger'
 import { clearMcpApiKey, clearMcpClientSecret, clearMcpRefreshToken } from './mcp/mcpSecrets'
 import { clearOperatorSeat } from './operator-license-service'
-import { clearApiKey, clearDustRefreshToken, clearSonioxApiKey, getApiKey, getSettings, setSettings } from './store'
+import { clearApiKey, clearDustRefreshToken, clearSonioxApiKey, getSettings, setSettings } from './store'
 
 /** Disconnect one provider: remove its key, its health and budget memory, and for Dust the whole credential pair. */
 export async function disconnectProvider(provider: ProviderId): Promise<{ dustRefreshRemoved: boolean }> {
-  // Read the seeded token BEFORE the key is cleared; a session imported from the user's own CLI is never cleaned.
-  const seeded =
-    provider === 'dust' ? seededDustTokenForDisconnect(getSettings().dustSessionOrigin, getApiKey('dust')) : ''
   clearApiKey(provider)
   resetProviderHealth(provider) // the old key's verdict and remaining budget mean nothing for a new key
   resetHeadroom(provider)
-  // Dust's credential is a PAIR (key + refresh token) and Spotlight seeds the key into the shared dust-cli keychain.
+  // Dust's credential is a PAIR (key + refresh token). Disconnect retires the OAuth refresh token too.
   let dustRefreshRemoved = true
-  if (provider === 'dust') {
-    dustRefreshRemoved = retireDustOAuthSession()
-    void clearSeededDustCliSession(seeded)
-  }
+  if (provider === 'dust') dustRefreshRemoved = retireDustOAuthSession()
   auditLog('key.removed', { provider, ...(provider === 'dust' ? { dustRefreshRemoved } : {}) })
   return { dustRefreshRemoved }
 }
@@ -176,11 +168,6 @@ export function productionClearers(options: ProductionClearerOptions = {}): Cred
     'dust-oauth-refresh': async () => {
       if ((await profileFiles('dust-oauth-refresh')).length === 0) return 'nothing'
       return clearDustRefreshToken() ? 'cleared' : 'failed'
-    },
-    'dust-cli-seed': async () => {
-      const token = seededDustTokenForDisconnect(getSettings().dustSessionOrigin, getApiKey('dust'))
-      if (!token) return lastCredentialReadRefusal('provider-api-key', 'dust') ? 'refused' : 'nothing'
-      return (await clearSeededDustCliSession(token)).cleared ? 'cleared' : 'nothing'
     },
     'mcp-api-key': clearMcp('mcp-api-key'),
     'mcp-oauth-refresh': clearMcp('mcp-oauth-refresh'),

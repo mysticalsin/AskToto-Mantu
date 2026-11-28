@@ -93,10 +93,8 @@ export function idleWatchdog(
  *  may have already exited by the time this fires, so failures are swallowed. No-op on non-Windows,
  *  where the plain child.kill() the caller already does is sufficient (no shim indirection).
  *
- *  Exported because dustcli.ts needs exactly this behaviour for the same reason (MQA-019: a timed-out
- *  `dust status` orphaned its grandchild, which then rotated the single-use OAuth refresh token and
- *  invalidated the session). It briefly existed as a copy there; two copies of a process-kill helper
- *  drift, and the one that drifts is the one that stops killing the grandchild.
+ *  Exported so every Windows CLI spawn shares one tree-kill. A second copy drifted once (MQA-019)
+ *  and stopped killing the grandchild.
  */
 export function killWindowsProcessTree(pid: number | undefined): void {
   if (!pid || process.platform !== 'win32') return
@@ -286,7 +284,7 @@ export async function resolveBin(bin: string): Promise<string | null> {
  *  cached, so an install completing mid-session is picked up on the next ask; a system install appearing
  *  later still wins (probed first). */
 function managedBinFallback(bin: string): string | null {
-  const id = bin === 'claude' ? 'claude' : bin === 'codex' ? 'codex' : bin === 'dust' ? 'dust' : null
+  const id = bin === 'claude' ? 'claude' : bin === 'codex' ? 'codex' : null
   if (!id) return null
   try {
     const found = managedCliEntry(id)
@@ -826,8 +824,8 @@ const SESSION_PROBE_TIMEOUT_MS = 8_000
 /**
  * MQA-062: is a CLI provider we recorded as connected actually able to serve an ask RIGHT NOW?
  *
- * `cliConnected` was write-once, so the app asserted a dead CLI was ready until an ask failed. Like Dust (see
- * renderer/lib/dust-live-check.ts), the real session is re-verified when Settings opens.
+ * `cliConnected` was write-once, so the app asserted a dead CLI was ready until an ask failed. The real
+ * session is re-verified when Settings opens.
  *
  * Deliberately NOT `testCli` (a billed one-turn completion). Each CLI instead has a zero-token status command that
  * reads its stored credential (`claude auth status` emits JSON with `loggedIn`; `codex login status` prints a line

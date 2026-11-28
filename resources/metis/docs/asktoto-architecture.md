@@ -1706,7 +1706,7 @@ src/
 │   ├── personas.ts               ← (existing) buildSystem()
 │   ├── metrics.ts                ← (existing) AuditRecord, aggregateMetrics
 │   ├── recall.ts                 ← (existing) listMeetings / searchMeetings / recallRead
-│   ├── dustcli.ts                ← (existing) importDustCliSession / refreshDustCliSession
+│   ├── dust-oauth.ts             ← (existing) native Dust sign-in and OAuth refresh
 │   ├── store.ts                  ← (existing) getSettings / saveSettings
 │   ├── transcripts.ts            ← (existing) saveMeeting / decodeSaved
 │   ├── graphify.ts               ← (existing) graph query
@@ -2205,65 +2205,24 @@ Timing anchored to 0 ms = hotkey pressed.
 
 ---
 
-## L8. Dust CLI Integration Flow
+## L8. Dust (two paths)
 
-Based on `main/dustcli.ts` + `main/llm/dust.ts`.
+Dust is reached two ways. Both stay. Nothing else copies a Dust token into the app or shells out to `dust chat`.
 
-```typescript
-// ONE-TIME CONNECT (Settings → AI → Dust · your agents card)
-// Calls existing IPC channel IPC.dustImportCli → main/dustcli.ts:importDustCliSession()
+| Path | What the user does | Where it lives |
+|---|---|---|
+| API sign-in | Settings → AI → Set up Dust (browser sign-in and a workspace pick), or pastes an API key | `main/dust-oauth.ts`, `main/llm/dust-client.ts` (`createDustApi`), `renderer/features/settings/DustSetup.tsx` |
+| Connect CLI | Settings → CLI Integration → Connect CLI | `main/ipc/ai-clis-ipc.ts` calls `dustCliSignedIn` in `main/dust-secret-store.ts`. The result is a boolean. The token never leaves that module. |
 
-async function connectDust(): Promise<void> {
-  // Step 1: try to read existing Dust CLI session from macOS keychain
-  //   security find-generic-password -s dust-cli -a access_token -w
-  //   security find-generic-password -s dust-cli -a workspace_sid -w
-  //   security find-generic-password -s dust-cli -a region -w
-  const session = await importDustCliSession()
+Set up Dust calls `dustLoginBegin`, `dustLoginPoll`, and `dustLoginPickWorkspace`. It does not install a CLI. On success the access token is stored with `setApiKey('dust', …)` and `dustSessionOrigin` is `'oauth'`. A pasted key uses the same `createDustApi` client. Retiring OAuth, or pasting a key, sets `dustSessionOrigin` to `'cli'`, which means the token is not re-minted.
 
-  if (!session.ok) {
-    // First-time setup: open asktoto-dust-setup.command in Terminal
-    //   → npm i -g @dust-tt/dust-cli && dust login  (browser OAuth)
-    await setupDustCli()
-    return   // user clicks Connect again after Terminal completes
-  }
+The 45-minute keep-warm (`refreshAndPersistDust` in `main/index.ts`) and the brain ingest refresh call `refreshDustOAuthSession` only when `dustSessionOrigin === 'oauth'`. A 401 on an OAuth session does the same. A pasted key returns the original error.
 
-  // Step 2: persist to Métis's own keychain slot via safeStorage
-  //   settings.dustApiKey = session.token  (encrypted at rest)
-  //   settings.dustWorkspaceId = session.workspaceId
-  //   settings.dustBaseUrl = session.baseUrl  (EU or global)
-  await window.toto.setApiKey('dust', session.token!)
-  await window.toto.saveSettings({ dustWorkspaceId: session.workspaceId, dustBaseUrl: session.baseUrl })
+Connect CLI detects a signed-in local `dust` binary. It does not copy that token into the app key store, and it does not run `dust status` (that command rotates a single-use refresh token). When `ASKTOTO_LOCAL_KEYSTORE=1` the check returns signed out and does not touch the OS store.
 
-  // Step 3: list available agents for the Settings dropdown
-  //   IPC: IPC.dustListAgents → main/llm/dust.ts calls GET /api/v1/w/{wid}/assistant/agent_configurations
-  const agents = await window.toto.dustListAgents()
-  //   → rendered as a searchable list in Settings; user picks one → stored as settings.providerModels.dust
-}
+Spotlight Ref asks the locked agent on the same `createDustApi` client as every other Dust agent. There is no separate chat process. If that agent is not in the workspace, the user sees "The past deals agent is not in this workspace."
 
-// TOKEN REFRESH (transparent, on 401 from streamDust)
-// main/llm/dust.ts StreamOptions.refreshDustAuth is wired to:
-async function refreshDustAuth() {
-  // Run `dust status` (CI=1, timeout 25s) so the CLI rotates the OAuth token in the keychain
-  const fresh = await refreshDustCliSession()
-  if (!fresh.ok) return null
-  // Re-persist the new token; the in-flight request retries once automatically
-  await safeStorage.encryptString(fresh.token!)
-  return { apiKey: fresh.token!, workspaceId: fresh.workspaceId, baseURL: fresh.baseUrl }
-}
-
-// AGENT CALL (per-turn, from the normal ask handler when provider === 'dust')
-// main/llm/dust.ts:streamDust()
-//   POST /api/v1/w/{wid}/assistant/conversations
-//   body: { message: { content: userText }, agentConfigurationId: settings.providerModels.dust }
-//   → SSE: event:user_message_new_event / event:agent_message_new_event / event:agent_generation_success_event
-//   → onDelta(chunk.text) → stream:delta IPC → renderer
-//   On 401: call refreshDustAuth() → retry once → else onError('Dust session expired — reconnect')
-
-// DISCONNECT (Settings → AI → Dust card → Disconnect)
-//   → clearApiKey('dust')
-//   → saveSettings({ dustWorkspaceId: '', dustBaseUrl: '' })
-//   → UI resets to "Connect from Dust CLI" button; no keychain items deleted (user's CLI session untouched)
-```
+Disconnect clears the app key (`clearApiKey('dust')`) and retires the OAuth session. The local `dust` binary's own sign-in is left alone.
 
 ---
 

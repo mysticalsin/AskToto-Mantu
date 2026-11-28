@@ -45,10 +45,8 @@ import {
   type StreamMeta,
   type TestKeyResponse,
   type DustAgentsResponse,
-  type DustCliImport,
   type DustDeviceLoginStart,
   type DustDevicePollResult,
-  type DustSessionProbe,
   type CliActionResult,
   type CliInstallResult,
   type GraphStatus,
@@ -258,8 +256,6 @@ const api = {
   testApiKey: (provider: ProviderId, key: string): Promise<TestKeyResponse> =>
     ipcRenderer.invoke(IPC.testApiKey, { provider, key }),
   dustListAgents: (): Promise<DustAgentsResponse> => ipcRenderer.invoke(IPC.dustListAgents),
-  dustImportCli: (): Promise<DustCliImport> => ipcRenderer.invoke(IPC.dustImportCli),
-  dustProbeSession: (): Promise<DustSessionProbe> => ipcRenderer.invoke(IPC.dustProbeSession),
   // Native OAuth sign-in (no CLI, no system Node.js) — begin opens the browser + returns the user code to
   // show; poll is called repeatedly at the returned interval until it resolves 'ok' with a workspace list;
   // pickWorkspace finishes the login with the chosen workspace. Tokens never cross to the renderer, and
@@ -270,15 +266,6 @@ const api = {
   dustLoginPickWorkspace: (workspaceId: string): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke(IPC.dustLoginPickWorkspace, workspaceId),
   dustLoginCancel: (): Promise<void> => ipcRenderer.invoke(IPC.dustLoginCancel),
-  dustInstallCli: (onProgress?: (line: string) => void): Promise<CliInstallResult> => {
-    const listener = (_e: unknown, d: { line: string }): void => {
-      onProgress?.(d.line)
-    }
-    ipcRenderer.on(IPC.dustInstallCliProgress, listener)
-    return ipcRenderer.invoke(IPC.dustInstallCli).finally(() => {
-      ipcRenderer.removeListener(IPC.dustInstallCliProgress, listener)
-    })
-  },
   cliDetect: (provider: ProviderId): Promise<CliActionResult> => ipcRenderer.invoke(IPC.cliDetect, provider),
   cliSetup: (provider: ProviderId): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke(IPC.cliSetup, provider),

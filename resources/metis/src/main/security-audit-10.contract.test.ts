@@ -705,23 +705,24 @@ describe('Q11 — account and credential hygiene in index.ts', () => {
     expect(body.indexOf('setApiKey(parsed.provider, parsed.key)')).toBeLessThan(
       body.indexOf('retireDustOAuthSession()')
     )
-    // refreshDustAuth only re-mints from OAuth while the origin says so: the branch the paste now leaves.
-    const refresh = sliceBetween('function makeRefreshDustAuth', 'const fresh = await refreshDustCliSession()')
-    expect(refresh).toMatch(/dustSessionOrigin === 'oauth'/)
+    // refreshDustAuth only re-mints from OAuth. A pasted key leaves that branch and is not refreshed.
+    const refresh = sliceBetween('function makeRefreshDustAuth', 'function ')
+    expect(refresh).toMatch(/dustSessionOrigin !== 'oauth'/)
+    expect(refresh).toMatch(/refreshDustOAuthSession\(\)/)
+    expect(refresh.indexOf("dustSessionOrigin !== 'oauth'")).toBeLessThan(refresh.indexOf('refreshDustOAuthSession()'))
   })
 
-  it("D9-3: Disconnect removes the seeded dust-cli items, reading Métis's token before it is cleared", () => {
-    // G20: the handler delegates to disconnectProvider (credential-clearers.ts), which the account-switch cleanup shares.
+  it('D9-3: Disconnect retires the OAuth pair and does not read or clear a CLI keychain copy', () => {
     const handler = sliceBetween('ipcMain.handle(IPC.clearApiKey', 'ipcMain.handle(IPC.testApiKey')
     expect(handler).toMatch(/disconnectProvider\(parsed\.provider\)/)
     const { text: clearers } = readModuleSource(__dirname, './credential-clearers')
     const body = clearers.slice(clearers.indexOf('export async function disconnectProvider'))
-    const read = body.indexOf("getApiKey('dust')")
-    expect(read).toBeGreaterThan(-1)
-    expect(read).toBeLessThan(body.indexOf('clearApiKey(provider)'))
-    expect(body).toMatch(/seededDustTokenForDisconnect\(getSettings\(\)\.dustSessionOrigin, getApiKey\('dust'\)\)/)
-    expect(body).toMatch(/clearSeededDustCliSession\(/)
+    expect(body).not.toMatch(/getApiKey\('dust'\)/)
+    expect(body).not.toMatch(/seededDustTokenForDisconnect/)
+    expect(body).not.toMatch(/clearSeededDustCliSession/)
+    expect(body).toMatch(/clearApiKey\(provider\)/)
     expect(body).toMatch(/retireDustOAuthSession\(\)/)
+    expect(body.indexOf('clearApiKey(provider)')).toBeLessThan(body.indexOf('retireDustOAuthSession()'))
   })
 
   it('D9-2: the answer-feedback handler passes the renderer askId through a bounded validator', () => {
