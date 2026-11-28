@@ -3,17 +3,10 @@ import { Radio } from 'lucide-react'
 import type { PublicSettings } from '@shared/ipc'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import { COACH_INTENSITIES } from '@shared/live-coach/types'
+import { GATE_BUTTON } from '../../components/live-coach/CoachConsentGate'
 import { ManagedChip } from '../../ui/ManagedChip'
 import { Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
-
-const ACCEPT_BUTTON =
-  'no-drag cl-focus inline-flex min-w-24 shrink-0 items-center justify-center rounded-full ' +
-  'bg-[var(--cl-primary)] px-4 py-1.5 text-[13px] font-medium text-white hover:opacity-90'
-const REFUSE_BUTTON =
-  'no-drag cl-focus inline-flex min-w-24 shrink-0 items-center justify-center rounded-full border ' +
-  'border-[color:var(--cl-border)] px-4 py-1.5 text-[13px] font-medium text-[color:var(--cl-foreground)] ' +
-  'hover:bg-[color:var(--cl-muted)]'
 
 export function LiveCoachSection({
   settings,
@@ -70,10 +63,10 @@ export function LiveCoachSection({
         <div role="group" aria-label={copy.title} data-coach-consent className="flex flex-col gap-2 px-1 py-2">
           <p className="m-0 text-[13px] text-[color:var(--cl-foreground)]">{gate.settingsText}</p>
           <div className="flex gap-2">
-            <button type="button" onClick={() => onAnswer?.(true)} className={ACCEPT_BUTTON}>
+            <button type="button" onClick={() => onAnswer?.(true)} className={GATE_BUTTON}>
               {gate.accept}
             </button>
-            <button type="button" onClick={() => onAnswer?.(false)} className={REFUSE_BUTTON}>
+            <button type="button" onClick={() => onAnswer?.(false)} className={GATE_BUTTON}>
               {gate.refuse}
             </button>
           </div>

@@ -6,8 +6,9 @@ export interface CoachConsentGateProps {
 }
 
 /** One class string for both buttons: Accept and Refuse look the same, and neither is the primary action. */
-const GATE_BUTTON =
-  'no-drag cl-focus inline-flex min-w-24 items-center justify-center rounded-full bg-white/10 px-4 py-1.5 text-[13px] font-medium text-[color:var(--color-ink)] hover:bg-white/15'
+export const GATE_BUTTON =
+  'no-drag cl-focus inline-flex min-w-24 items-center justify-center rounded-full ' +
+  'bg-white/10 px-4 py-1.5 text-[13px] font-medium text-[color:var(--color-ink)] hover:bg-white/15'
 
 /** The question asked once per meeting. While it shows, the coach shows nothing else and does nothing. */
 export function CoachConsentGate({ onAccept, onRefuse }: CoachConsentGateProps): JSX.Element {
