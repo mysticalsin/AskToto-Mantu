@@ -125,6 +125,33 @@ export function liveTranscriptDesc(noAudio: boolean): string {
   return 'Shows the transcript next to suggested replies. Off leaves only the replies.'
 }
 
+/**
+ * The review transcript row. With nothing to hear, a meeting cannot end in a transcript, so the switch
+ * shows off and does not write the saved choice. `managedChip` is only the organisation lock.
+ */
+export function reviewTranscriptRow(input: {
+  savedOn: boolean
+  noAudio: boolean
+  managed: boolean
+}): { on: boolean; disabled: boolean; managedChip: boolean; writes: boolean; desc: string } {
+  if (input.noAudio) {
+    return {
+      on: false,
+      disabled: true,
+      managedChip: input.managed,
+      writes: false,
+      desc: 'No microphone or speaker was found, so there is no transcript to show when a meeting ends.'
+    }
+  }
+  return {
+    on: input.savedOn,
+    disabled: input.managed,
+    managedChip: input.managed,
+    writes: !input.managed,
+    desc: 'Shows the full transcript when the meeting ends. Off leaves the summary, with the transcript one click away.'
+  }
+}
+
 function AudioChoices({
   settings,
   patch
@@ -362,6 +389,11 @@ export function AudioTab({
   const replyWaitPaused = !canDraft || noMic
   const canPrepare = settings.providerReady || settings.localSuggestReady
   const readerOff = screenReaderFromAvailability(settings.ocrAvailable, host) === 'off'
+  const review = reviewTranscriptRow({
+    savedOn: settings.showFullTranscriptInReview,
+    noAudio: noMic && noSpeaker,
+    managed: settings.managedKeys.includes('showFullTranscriptInReview')
+  })
   const preload = preloadScreenControl({
     savedOn: settings.backgroundScreenContext,
     readerOff,
@@ -502,10 +534,14 @@ export function AudioTab({
         />
         <ToggleRow
           label="Show full transcript in review"
-          desc="Shows the full transcript when the meeting ends. Off leaves the summary, with the transcript one click away."
-          on={settings.showFullTranscriptInReview}
-          onChange={(v) => patch({ showFullTranscriptInReview: v })}
-          disabled={settings.managedKeys.includes('showFullTranscriptInReview')}
+          desc={review.desc}
+          on={review.on}
+          onChange={(v) => {
+            if (!review.writes) return
+            patch({ showFullTranscriptInReview: v })
+          }}
+          disabled={review.disabled || settings.managedKeys.includes('showFullTranscriptInReview')}
+          managedChip={review.managedChip}
         />
         {!isCloudOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive)) && (
           <OnDeviceSpeechSettings settings={settings} patch={patch} bridge={speechPackBridge} bundled={asrBundled} />

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { audioChoiceLine, liveTranscriptDesc, preloadScreenControl, preloadScreenOffHint } from './AudioTab'
+import {
+  audioChoiceLine,
+  liveTranscriptDesc,
+  preloadScreenControl,
+  preloadScreenOffHint,
+  reviewTranscriptRow
+} from './AudioTab'
 
 describe('Listen to choice lines', () => {
   it('names a missing microphone or speaker instead of describing a capture that cannot run', () => {
@@ -19,6 +25,31 @@ describe('Listen to choice lines', () => {
     expect(audioChoiceLine('both', 'Needs Mic + Screen Recording', { input: 1, output: 1 })).toBe(
       'Needs Mic + Screen Recording'
     )
+  })
+
+  it('keeps the review transcript off when nothing can be heard, and does not call that an organisation lock', () => {
+    const held = reviewTranscriptRow({ savedOn: true, noAudio: true, managed: false })
+    expect(held).toEqual({
+      on: false,
+      disabled: true,
+      managedChip: false,
+      writes: false,
+      desc: 'No microphone or speaker was found, so there is no transcript to show when a meeting ends.'
+    })
+    expect(reviewTranscriptRow({ savedOn: true, noAudio: true, managed: true }).managedChip).toBe(true)
+    expect(reviewTranscriptRow({ savedOn: true, noAudio: false, managed: false })).toEqual({
+      on: true,
+      disabled: false,
+      managedChip: false,
+      writes: true,
+      desc: 'Shows the full transcript when the meeting ends. Off leaves the summary, with the transcript one click away.'
+    })
+    expect(reviewTranscriptRow({ savedOn: false, noAudio: false, managed: true })).toMatchObject({
+      on: false,
+      disabled: true,
+      managedChip: true,
+      writes: false
+    })
   })
 
   it('does not offer a live transcript when nothing can be heard', () => {

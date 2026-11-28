@@ -1,6 +1,6 @@
 # Listen
 
-**Area id**: `LISTEN` · **Status**: Draft · **Last updated**: 2026-11-12
+**Area id**: `LISTEN` · **Status**: Draft · **Last updated**: 2026-11-28
 **Code** (under `resources/metis/`): `src/renderer/src/lib/listen*.ts`, `src/renderer/src/lib/cloud-speech-consent.ts`,
 `src/main/listening-state-ipc.ts`, `src/main/meeting-start-*.ts`, `src/main/capture-permissions/`, `src/main/cloud-stt/`,
 `src/main/parakeet*.ts`, `src/main/whisper-asr-host.ts`, `src/main/apple-speech.ts`, `src/main/speaker-*.ts`,
@@ -112,6 +112,11 @@ dictation into other apps and spoken replies.
   MUST NOT promise that a transcript is sent. The coach model check reads live listen lines only, so an imported meeting
   is not that transcript and MUST NOT be described as one. The switch MUST show off and MUST NOT write the saved
   preference. "Managed by your organization" MUST show only when the `liveCoach` key is managed.
+- **LISTEN-FR-28**: Settings → Speech "Show full transcript in review" MUST show off when no microphone and no speaker
+  are listed, with the sentence "No microphone or speaker was found, so there is no transcript to show when a meeting
+  ends." The saved choice MUST be left as it is. "Managed by your organization" MUST show only when
+  `showFullTranscriptInReview` is managed. An imported meeting can still be opened; this row is the end-of-meeting
+  choice, and it MUST NOT offer that choice when this computer cannot hear a meeting.
 
 ## Acceptance criteria
 
@@ -137,6 +142,7 @@ dictation into other apps and spoken replies.
 | LISTEN-AC-18 | Listening, Pause pressed for over 20 s | User resumes | No false "not hearing the other side" note appears during the pause | by hand |
 | LISTEN-AC-19 | No microphone, and hold to talk is unavailable | Settings › Speech › Voice actions | The card says hold to talk is unavailable, and the conversation line does not add a second microphone sentence | test `src/renderer/src/features/settings/VoiceActionsSection.copy.test.ts` |
 | LISTEN-AC-20 | Device list known, zero inputs and zero outputs | Settings → Coach renders | The description is one sentence and does not promise a transcript is sent. The switch shows off, does not save, and shows the managed chip only when `liveCoach` is managed | test `src/renderer/src/features/settings/LiveCoachSection.test.tsx` |
+| LISTEN-AC-21 | No microphone and no speaker, review transcript saved on | The Speech switch is derived | It shows off, does not save, and shows the managed chip only when `showFullTranscriptInReview` is managed | test `src/renderer/src/features/settings/AudioTab.audio-choice.test.ts` |
 
 ## Out of scope
 
@@ -159,3 +165,4 @@ dictation into other apps and spoken replies.
 | 2026-11-12 | Decisions recorded; comment/doc gaps fixed | — |
 | 2026-11-28 | Voice actions conversation line stays quiet when hold to talk is already unavailable (LISTEN-AC-19) | — |
 | 2026-11-28 | Coach settings do not promise a transcript when this computer has no input and no output (LISTEN-FR-27, LISTEN-AC-20) | — |
+| 2026-11-28 | Review transcript stays off when nothing can be heard, and that lock is not an organisation chip (LISTEN-FR-28, LISTEN-AC-21) | — |
