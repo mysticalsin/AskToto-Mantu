@@ -15,6 +15,15 @@ import {
 } from 'lucide-react'
 import type { GraphStatus, MeetingSummary, PublicSettings } from '@shared/ipc'
 import type { BrainStructureView } from '@shared/brain-structure'
+import {
+  brainLineAfterAction,
+  brainLineAfterRead,
+  brainLineAfterReadFailure,
+  brainPollCurrent,
+  layoutRemember,
+  layoutSnapshot,
+  shouldApplyBrainStatus
+} from './brain-layout-status'
 import { timeSavedFromTotals } from '@shared/time-saved'
 import { wikiPublishDisclosure } from '@shared/wiki-publish-disclosure'
 import { MantuMark } from '../../components/MantuMark'
@@ -169,22 +178,74 @@ export function IntelligenceTab({
   onOpenHistory?: () => void
   onOpenMeeting?: (file: string) => void
 }): JSX.Element {
+  const initialLayout = layoutSnapshot()
   const [meetings, setMeetings] = useState<MeetingSummary[] | null>(lastMeetings)
-  const [brainLine, setBrainLine] = useState('Organized')
+  const [brainLine, setBrainLine] = useState(initialLayout.line)
+  const [brainOk, setBrainOk] = useState(initialLayout.ok)
   const [brainItems, setBrainItems] = useState<string[]>([])
   const [restoreArmed, setRestoreArmed] = useState(false)
+  const [brainBusy, setBrainBusy] = useState(initialLayout.busy)
+  const actionPending = useRef(false)
+  const brainPoll = useRef(0)
+  const applyBrain = (next: { line: string; ok: boolean; items: string[] }, busy: boolean): void => {
+    layoutRemember({ line: next.line, ok: next.ok, busy })
+    setBrainLine(next.line)
+    setBrainOk(next.ok)
+    setBrainItems(next.items)
+    setBrainBusy(busy)
+  }
+  const runBrainOp = (op: 'restore' | 'reorganize'): void => {
+    const act = window.toto.brainStructure
+    if (typeof act !== 'function') return
+    if (actionPending.current || layoutSnapshot().busy) return
+    actionPending.current = true
+    const mine = (brainPoll.current += 1)
+    applyBrain(
+      {
+        line: op === 'restore' ? 'Restoring the previous layout.' : 'Reorganizing the brain.',
+        ok: true,
+        items: []
+      },
+      true
+    )
+    void Promise.resolve()
+      .then(() => act({ op }))
+      .then((view: BrainStructureView) => {
+        if (brainPoll.current !== mine) return
+        brainPoll.current += 1
+        applyBrain(brainLineAfterAction(op, view), false)
+      })
+      .catch(() => {
+        if (brainPoll.current !== mine) return
+        brainPoll.current += 1
+        applyBrain(brainLineAfterAction(op, undefined), false)
+      })
+      .finally(() => {
+        if (brainPoll.current !== mine && brainPoll.current !== mine + 1) return
+        if (brainPoll.current === mine) brainPoll.current += 1
+        actionPending.current = false
+      })
+  }
   useEffect(() => {
     const read = window.toto.brainStructure
     if (typeof read !== 'function') return
     let alive = true
     const tick = (): void => {
-      void Promise.resolve(read({ op: 'status' }))
+      const sent = brainPoll.current
+      void Promise.resolve()
+        .then(() => read({ op: 'status' }))
         .then((view: BrainStructureView) => {
-          if (!alive || !view) return
-          setBrainLine(view.line || 'Organized')
-          setBrainItems(view.items ?? [])
+          if (!alive || !brainPollCurrent(sent, brainPoll.current)) return
+          if (!view || !shouldApplyBrainStatus(view, actionPending.current)) return
+          const progress = typeof view.progress === 'string' ? view.progress.trim() : ''
+          const busy = progress.length > 0 || (actionPending.current && layoutSnapshot().busy)
+          applyBrain(brainLineAfterRead(view), busy)
         })
-        .catch(() => undefined)
+        .catch(() => {
+          if (!alive || !brainPollCurrent(sent, brainPoll.current)) return
+          if (layoutSnapshot().busy) return
+          applyBrain(brainLineAfterReadFailure(), false)
+        })
     }
     tick()
     const id = window.setInterval(tick, 2000)
@@ -216,7 +277,12 @@ export function IntelligenceTab({
     <div className="flex flex-col gap-6">
       <Section title="Brain">
         <div className="cl-card flex flex-col gap-2 px-3 py-3">
-          <div aria-live="polite" className="text-[13px] text-[color:var(--cl-foreground)]">
+          <div
+            aria-live="polite"
+            className={
+              'text-[13px] ' + (brainOk ? 'text-[color:var(--cl-foreground)]' : 'text-[color:var(--color-danger)]')
+            }
+          >
             {brainLine}
           </div>
           {brainItems.length > 0 ? (
@@ -228,13 +294,13 @@ export function IntelligenceTab({
           ) : null}
           <button
             type="button"
+            disabled={brainBusy}
             className={
               'no-drag cl-focus w-fit rounded-[10px] bg-[var(--cl-primary)] ' +
-              'px-3 py-2 text-[12px] font-medium text-white'
+              'px-3 py-2 text-[12px] font-medium text-white disabled:opacity-50'
             }
             onClick={() => {
-              const act = window.toto.brainStructure
-              if (typeof act === 'function') void act({ op: 'reorganize' })
+              runBrainOp('reorganize')
             }}
           >
             Reorganize
@@ -245,14 +311,15 @@ export function IntelligenceTab({
               <div className="flex gap-2">
                 <button
                   type="button"
+                  disabled={brainBusy}
                   className={
                     'no-drag cl-focus w-fit rounded-[10px] bg-[var(--cl-primary)] ' +
-                    'px-3 py-2 text-[12px] font-medium text-white'
+                    'px-3 py-2 text-[12px] font-medium text-white disabled:opacity-50'
                   }
                   onClick={() => {
+                    if (actionPending.current || layoutSnapshot().busy) return
                     setRestoreArmed(false)
-                    const act = window.toto.brainStructure
-                    if (typeof act === 'function') void act({ op: 'restore' })
+                    runBrainOp('restore')
                   }}
                 >
                   Restore previous layout
@@ -269,8 +336,15 @@ export function IntelligenceTab({
           ) : (
             <button
               type="button"
-              className="no-drag cl-focus w-fit px-3 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]"
-              onClick={() => setRestoreArmed(true)}
+              disabled={brainBusy}
+              className={
+                'no-drag cl-focus w-fit px-3 py-2 text-[12px] ' +
+                'text-[color:var(--cl-muted-foreground)] disabled:opacity-50'
+              }
+              onClick={() => {
+                if (actionPending.current || layoutSnapshot().busy) return
+                setRestoreArmed(true)
+              }}
             >
               Restore previous layout
             </button>

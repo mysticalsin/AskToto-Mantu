@@ -31,3 +31,9 @@ export function healthStatusLine(itemCount: number): string {
   if (itemCount === 0) return 'Organized'
   return `${itemCount} items need a look`
 }
+
+/** Fixed status sentences. They never include a path or meeting text. */
+export const BRAIN_RESTORE_FAILED = 'Could not restore the previous layout.'
+export const BRAIN_REORGANIZE_FAILED = 'Could not reorganize the brain.'
+export const BRAIN_LAYOUT_INCOMPLETE = 'The layout may be incomplete.'
+export const BRAIN_STATUS_UNREAD = 'Could not read the brain status.'
