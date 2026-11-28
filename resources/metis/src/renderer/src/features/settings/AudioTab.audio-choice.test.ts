@@ -3,10 +3,26 @@ import {
   audioChoiceLine,
   liveTranscriptDesc,
   spokenLanguageHint,
+  autoAnswerDesc,
   preloadScreenControl,
   preloadScreenOffHint,
   reviewTranscriptRow
 } from './AudioTab'
+
+describe('Auto-answer', () => {
+  it('names one blocker, the microphone before the missing AI', () => {
+    expect(autoAnswerDesc({ noMic: true, canDraft: false })).toBe(
+      'No microphone was found, so a reply cannot start.'
+    )
+    expect(autoAnswerDesc({ noMic: true, canDraft: true })).not.toContain('AI')
+    expect(autoAnswerDesc({ noMic: false, canDraft: false })).toBe(
+      'No AI is connected, so this cannot draft a reply.'
+    )
+    expect(autoAnswerDesc({ noMic: false, canDraft: true })).toBe(
+      'Draft a reply the moment they ask a question.'
+    )
+  })
+})
 
 describe('Spoken language hint', () => {
   it('does not describe a meeting when nothing can be heard', () => {

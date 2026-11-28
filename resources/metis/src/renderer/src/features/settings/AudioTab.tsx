@@ -119,6 +119,13 @@ export function audioChoiceLine(
   return perm
 }
 
+/** Auto-answer. One reason: a missing microphone, otherwise a missing AI, otherwise the real behavior. */
+export function autoAnswerDesc(input: { noMic: boolean; canDraft: boolean }): string {
+  if (input.noMic) return 'No microphone was found, so a reply cannot start.'
+  if (!input.canDraft) return 'No AI is connected, so this cannot draft a reply.'
+  return 'Draft a reply the moment they ask a question.'
+}
+
 /** The spoken-language hint. With nothing to hear, it does not describe a meeting. */
 export function spokenLanguageHint(engine: string, noAudio: boolean): string {
   if (noAudio) return 'No microphone or speaker was found, so there is no spoken language to detect.'
@@ -498,24 +505,20 @@ export function AudioTab({
         <LiveTranslationRow settings={settings} patch={patch} />
         <ToggleRow
           label="Auto-answer"
-          desc={
-            canDraft
-              ? 'Draft a reply the moment they ask a question.'
-              : 'No AI is connected, so this cannot draft a reply.'
-          }
-          on={canDraft ? settings.autoSuggest : false}
-          onChange={(v) => patch({ autoSuggest: v })}
-          disabled={settings.managedKeys.includes('autoSuggest') || !canDraft}
+          desc={autoAnswerDesc({ noMic, canDraft })}
+          on={noMic || !canDraft ? false : settings.autoSuggest}
+          onChange={(v) => {
+            if (noMic || !canDraft) return
+            patch({ autoSuggest: v })
+          }}
+          disabled={settings.managedKeys.includes('autoSuggest') || !canDraft || noMic}
           managedChip={settings.managedKeys.includes('autoSuggest')}
           icon={MessageSquare}
         />
+        {noMic || !canDraft ? null : (
         <label className="flex items-center justify-between gap-3 px-1 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
           <span className="flex items-center gap-2">
-            {noMic
-              ? 'No microphone was found, so a reply cannot start.'
-              : !canDraft
-                ? 'Replies wait until an AI is connected.'
-                : `Wait ${settings.suggestEverySec} seconds between replies`}
+            {`Wait ${settings.suggestEverySec} seconds between replies`}
             <ManagedChip keys={settings.managedKeys} k="suggestEverySec" />
           </span>
           <input
@@ -533,6 +536,7 @@ export function AudioTab({
             ].join(' ')}
           />
         </label>
+        )}
         <ToggleRow
           label="Show live transcript"
           desc={liveTranscriptDesc(noMic && noSpeaker)}
