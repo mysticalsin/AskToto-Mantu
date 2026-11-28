@@ -72,19 +72,21 @@ export function SuggestionsSection({
           setTimeout(() => void source.refetch(), 300)
         }}
       />
-      <div className="flex items-center gap-2">
-        <button
-          type="button"
-          className="no-drag cl-focus min-h-[28px] rounded-md px-2.5 text-[12px] text-[color:var(--cl-primary)] hover:bg-white/10 disabled:opacity-40"
-          disabled={!enabled || checking}
-          onClick={checkNow}
-        >
-          Check now
-        </button>
-        <span role="status" aria-live="polite" className="text-[12px] text-[color:var(--cl-muted-foreground)]">
-          {notice || health?.text || ''}
-        </span>
-      </div>
+      {enabled ? (
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            className="no-drag cl-focus min-h-[28px] rounded-md px-2.5 text-[12px] text-[color:var(--cl-primary)] hover:bg-white/10 disabled:opacity-40"
+            disabled={checking}
+            onClick={checkNow}
+          >
+            Check now
+          </button>
+          <span role="status" aria-live="polite" className="text-[12px] text-[color:var(--cl-muted-foreground)]">
+            {notice || health?.text || ''}
+          </span>
+        </div>
+      ) : null}
       {enabled && <SuggestionCarousel mode="settings" source={source} />}
     </div>
   )
