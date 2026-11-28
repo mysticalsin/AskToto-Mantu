@@ -177,9 +177,8 @@ describe('key-exhaustion failover classification (the "Kimi maxed out → next k
   })
 
   it('the pre-token failover seam hands ANY exhausted-retry error to the next provider', () => {
-    // F3 hedge: this call now also forwards the optional race context (undefined outside a hedged ask).
     expect(indexSrc).toMatch(
-      /if \(!gotToken && provider !== 'local' && failover\(attempted\.concat\(provider\), undefined, race\)\) return/
+      /if \(!gotToken && provider !== 'local' && failover\(attempted\.concat\(provider\), undefined\)\) return/
     )
   })
 
@@ -194,7 +193,7 @@ describe('key-exhaustion failover classification (the "Kimi maxed out → next k
     // onDelta — a STRONGER version of the same rule, since paint() early-returns on empty text and the
     // think-stripper (llm/think-strip.ts) yields empty while a model is mid-<think>. Matched structurally
     // so the first-token block can keep carrying its other bookkeeping (the provider-health clear for
-    // MQA-003/MQA-004, the hedge's declareWinner + winner streamMeta re-assert for MQA-143) without this
+    // MQA-003/MQA-004) without this
     // contract going stale. What must not change — and what the length assertion below locks — is that
     // nothing ELSE anywhere in index.ts assigns gotToken = true.
     expect(indexSrc).toMatch(
