@@ -29,7 +29,7 @@ export const INTELLIGENCE_PASS_BOTH_FAILED =
   'The API could not update Intelligence. Check your API provider in Settings → AI.'
 
 export const INTELLIGENCE_PASS_EMPTY =
-  'Save a meeting, then use Update Intelligence to build your knowledge from the transcript.'
+  'Save a meeting first. Intelligence is built from that transcript.'
 
 export const INTELLIGENCE_UPDATE_UNCONFIRMED =
   'Could not confirm the Intelligence update. Check its status before trying again.'

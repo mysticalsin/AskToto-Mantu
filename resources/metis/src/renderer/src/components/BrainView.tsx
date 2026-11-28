@@ -54,7 +54,11 @@ import {
   shouldRefreshAfterBrainStatus
 } from './brain-status-refresh'
 import { createBrainRefresh } from './brain-refresh'
-import { INTELLIGENCE_STATUS_UNAVAILABLE, startIntelligenceUpdateFromClick } from '@shared/intelligence-pass'
+import {
+  INTELLIGENCE_PASS_EMPTY,
+  INTELLIGENCE_STATUS_UNAVAILABLE,
+  startIntelligenceUpdateFromClick
+} from '@shared/intelligence-pass'
 import { describeMeetingIndexProgress } from './work-progress'
 import { IntelligenceUpdateButton } from './IntelligenceUpdateButton'
 import { NO_PROVIDER_INDEX_COPY, runIntelligenceUpdateClick } from '../lib/intelligence-update'
@@ -522,11 +526,13 @@ export function BrainView({
                   : 'Your meeting knowledge, compounding. Grounded in transcripts, never invented.'}
           </div>
         </div>
-        <IntelligenceUpdateButton
-          updating={backfilling || statusWorking}
-          disabled={backfilling || meetings.length === 0}
-          onClick={() => void runIntelligencePass()}
-        />
+        {meetings.length > 0 ? (
+          <IntelligenceUpdateButton
+            updating={backfilling || statusWorking}
+            disabled={backfilling}
+            onClick={() => void runIntelligencePass()}
+          />
+        ) : null}
       </div>
 
       {visibleError && (
@@ -624,14 +630,16 @@ export function BrainView({
           <div className="max-w-[380px] text-[12px] leading-snug text-[color:var(--color-ink-3)]">
             {meetings.length > 0
               ? 'Métis extracts people, accounts, deals, and win/loss signals from every saved transcript. Update Intelligence to run that pass now.'
-              : 'Save a meeting, then use Update Intelligence to build your knowledge from the transcript.'}
+              : INTELLIGENCE_PASS_EMPTY}
           </div>
-          <IntelligenceUpdateButton
-            variant="accent"
-            updating={backfilling || statusWorking}
-            disabled={backfilling || meetings.length === 0}
-            onClick={() => void runIntelligencePass()}
-          />
+          {meetings.length > 0 ? (
+            <IntelligenceUpdateButton
+              variant="accent"
+              updating={backfilling || statusWorking}
+              disabled={backfilling}
+              onClick={() => void runIntelligencePass()}
+            />
+          ) : null}
           {/* canIndex ORs in localFallbackReady — a local-only setup already indexes fine, so this must
               only claim "no provider" when NEITHER a cloud provider NOR the local safety net is live. */}
           {!canIndex && meetings.length > 0 && (
