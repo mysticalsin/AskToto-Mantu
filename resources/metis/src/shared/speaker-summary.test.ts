@@ -11,8 +11,8 @@ describe('MQA-312 truthful Review speaker labels', () => {
     expect(reviewSpeakerLabel([line('them', 'Alice'), line('them', 'Bob'), line('them', 'Alice')])).toBe('2 speakers')
   })
 
-  it('counts distinct diarization clusters in mixed imported audio', () => {
-    expect(reviewSpeakerLabel([line('unknown', 'Speaker 1'), line('unknown', 'Speaker 2')])).toBe('2 speakers')
+  it('counts distinct diarization clusters as unidentified voices', () => {
+    expect(reviewSpeakerLabel([line('unknown', 'Speaker 1'), line('unknown', 'Speaker 2')])).toBe('At least 2 speakers')
   })
 
   it('normalizes display-name whitespace, case and Unicode without duplicating identities across channels', () => {
