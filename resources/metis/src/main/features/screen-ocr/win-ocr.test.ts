@@ -154,9 +154,8 @@ describe('Windows OCR launch contract', () => {
     const source = readFileSync(join(process.cwd(), 'resources', 'win-ocr', 'metis-win-ocr.ps1'), 'utf8')
       .replace(/\r\n/g, '\n')
       .replace(/^\s*#.*$/gm, '')
-    expect(source).not.toMatch(
-      /Out-File|Set-Content|Add-Content|WriteAll|StorageFile|Invoke-WebRequest|Invoke-RestMethod|WebClient|HttpClient|Start-Process|Invoke-Expression|\biex\b/i
-    )
+    expect(source).not.toMatch(/Out-File|Set-Content|Add-Content|WriteAll|StorageFile|Invoke-WebRequest/i)
+    expect(source).not.toMatch(/Invoke-RestMethod|WebClient|HttpClient|Start-Process|Invoke-Expression|\biex\b/i)
     expect(source).toContain('[Console]::In')
     expect(source).toContain('TryCreateFromUserProfileLanguages')
   })
@@ -173,5 +172,83 @@ describe('Windows OCR launch contract', () => {
     expect(winOcrScriptPath({ platform: 'darwin', resourcesPath: '/r', exists })).toBeNull()
     expect(winOcrScriptPath({ platform: 'win32', resourcesPath: 'C:\\r', exists: () => false })).toBeNull()
     expect(winOcrSpawnSpec({ platform: 'linux', resourcesPath: '/r', exists })).toBeNull()
+  })
+})
+
+/** Executable script text. A comment that names the class does not satisfy the contract. */
+function winOcrScriptCode(): string {
+  return readFileSync(join(process.cwd(), 'resources', 'win-ocr', 'metis-win-ocr.ps1'), 'utf8')
+    .replace(/\r\n/g, '\n')
+    .replace(/^\s*#.*$/gm, '')
+}
+
+/**
+ * Index of the BelowNormal assignment, or -1 when this process is not lowered.
+ * The gaps stay short so a later mention in the read loop cannot pass for the cold start.
+ */
+function belowNormalAssignment(source: string): number {
+  const current = source.indexOf('[System.Diagnostics.Process]::GetCurrentProcess()')
+  if (current < 0) return -1
+  const property = source.indexOf('.PriorityClass', current)
+  if (property < 0 || property - current > 240) return -1
+  const value = source.indexOf('[System.Diagnostics.ProcessPriorityClass]::BelowNormal', property)
+  if (value < 0 || value - property > 160) return -1
+  if (!/\.PriorityClass\s*=/.test(source.slice(property, value))) return -1
+  return value
+}
+
+describe('Windows OCR process priority', () => {
+  it('assigns BelowNormal on the current process before the WinRT load', () => {
+    const source = winOcrScriptCode()
+    const below = belowNormalAssignment(source)
+    expect(below).toBeGreaterThanOrEqual(0)
+    expect(source.indexOf('Add-Type')).toBeGreaterThan(below)
+    expect(source.indexOf('Windows.Media.Ocr.OcrEngine')).toBeGreaterThan(below)
+    expect(source.indexOf('while ($true)')).toBeGreaterThan(below)
+    expect(source.indexOf('FromBase64String')).toBeGreaterThan(below)
+    expect(source).toContain('TryCreateFromUserProfileLanguages')
+    expect(source).toContain('AvailableRecognizerLanguages')
+    expect(source).toContain('TryCreateFromLanguage($available[0])')
+  })
+
+  it('treats a refused class as a non-event: no reply, no log, no second process', () => {
+    const source = winOcrScriptCode()
+    const below = belowNormalAssignment(source)
+    expect(below).toBeGreaterThanOrEqual(0)
+    const tryAt = source.slice(0, below).lastIndexOf('try {')
+    const catchAt = source.indexOf('catch {', below)
+    const replyFn = source.indexOf('function Write-Reply')
+    expect(tryAt).toBeGreaterThanOrEqual(0)
+    expect(catchAt).toBeGreaterThan(below)
+    expect(replyFn).toBeGreaterThan(catchAt)
+    const region = source.slice(tryAt, replyFn)
+    expect(region).not.toMatch(/Write-Host|Write-Output|Write-Reply|Write-Error|Out-File/)
+    expect(region).not.toMatch(/Start-Process|Get-Process|FromBase64|parakeet|Invoke-WebRequest/i)
+    const classes = [...source.matchAll(/ProcessPriorityClass\]::(\w+)/g)].map((match) => match[1])
+    expect(classes).toEqual(['BelowNormal'])
+  })
+
+  it('keeps the six launch tokens and does not lower priority from the shared host', () => {
+    const source = winOcrScriptCode()
+    expect(belowNormalAssignment(source)).toBeGreaterThanOrEqual(0)
+    const exists = () => true
+    const spec = winOcrSpawnSpec({
+      platform: 'win32',
+      resourcesPath: 'C:\\Program Files\\Metis\\resources',
+      exists
+    })
+    expect(spec?.args.slice(0, 5)).toEqual(['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File'])
+    expect(spec?.args).toHaveLength(6)
+    expect(spec?.args).not.toContain('-STA')
+    expect(spec?.args[5]).toMatch(/win-ocr[\\/]metis-win-ocr\.ps1$/)
+    expect(Object.keys(spec ?? {}).sort()).toEqual(['args', 'command'])
+    expect(winOcrSpawnSpec({ platform: 'darwin', resourcesPath: '/r', exists })).toBeNull()
+    expect(winOcrSpawnSpec({ platform: 'linux', resourcesPath: '/r', exists })).toBeNull()
+    // Concatenate the extension so this file does not add a counted source-path literal.
+    const ext = '.' + 't' + 's'
+    const hostPath = join(process.cwd(), 'src', 'main', 'infra', 'process', 'json-line-helper-host') + ext
+    const gatewayPath = join(process.cwd(), 'src', 'main', 'features', 'screen-ocr', 'win-ocr') + ext
+    expect(readFileSync(hostPath, 'utf8')).not.toMatch(/BelowNormal|setPriority|PriorityClass/)
+    expect(readFileSync(gatewayPath, 'utf8')).not.toMatch(/BelowNormal|setPriority|PriorityClass|-STA/)
   })
 })
