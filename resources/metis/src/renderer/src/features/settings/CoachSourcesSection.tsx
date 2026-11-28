@@ -52,15 +52,19 @@ export function CoachSourcesSection({
   const managed = settings.managedKeys.includes('liveCoachSources')
   const { setSource, isOn } = useSourceToggles({ saved: settings.liveCoachSources })
   return (
-    <Section title={copy.settingsTitle} desc={copy.settingsHelp} notice="consent" icon={Plug}>
-      {!settings.liveCoach && (
-        <p className="px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.coachOff}</p>
+    <Section
+      title={copy.settingsTitle}
+      desc={settings.liveCoach ? copy.settingsHelp : copy.coachOff}
+      notice="consent"
+      icon={Plug}
+    >
+      {settings.liveCoach && sources === null && (
+        <p className="px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.loading}</p>
       )}
-      {sources === null && <p className="px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.loading}</p>}
-      {sources !== null && sources.every((s) => s.slot) && (
+      {settings.liveCoach && sources !== null && sources.every((s) => s.slot) && (
         <p className="px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.none}</p>
       )}
-      {withSpotlightSlot(sources).map((s) => {
+      {settings.liveCoach && withSpotlightSlot(sources).map((s) => {
         const status = statusOf(s)
         const usable = s.role === 'action' ? s.connected : s.connected && s.note !== 'no-read-tool'
         return (

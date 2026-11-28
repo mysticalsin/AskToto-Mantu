@@ -119,7 +119,9 @@ describe('Coach tab connections', () => {
     const patch = vi.fn()
     const settings = { liveCoach: false, liveCoachSources: {}, managedKeys: [] } as unknown as PublicSettings
     const mounted = mountComponent(CoachSourcesSection as never, { sources: [deals()], settings, patch } as never)
-    expect(mounted.text()).toContain(copy.coachOff)
+    expect(String((mounted.tree() as El).props.desc)).toBe(copy.coachOff)
+    expect(mounted.text()).not.toContain('Spotlight Ref')
+    expect(mounted.byType(ToggleRow)).toHaveLength(0)
     expect(setup([deals()]).text).not.toContain(copy.coachOff)
   })
   it('shows a loading line, then an empty line', () => {

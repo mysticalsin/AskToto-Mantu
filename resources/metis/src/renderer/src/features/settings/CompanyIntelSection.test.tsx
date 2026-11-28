@@ -19,7 +19,7 @@ function setup(sourcesSetting: Record<string, boolean> = {}, over: Partial<Publi
   const patch = vi.fn()
   const settings = { liveCoach: true, companyIntelSources: sourcesSetting, managedKeys: [], ...over } as unknown as PublicSettings
   const mounted = mountComponent(CompanyIntelSection as never, { sources: null, settings, patch } as never)
-  return { patch, toggles: mounted.byType(ToggleRow), text: mounted.text() }
+  return { patch, toggles: mounted.byType(ToggleRow), text: mounted.text(), tree: mounted.tree() as El }
 }
 
 /** The name a switch exposes: the button's aria-label, after the row has handed its props to the control. */
@@ -51,7 +51,8 @@ describe('Coach tab, Company intel', () => {
   })
   it('says the coach is off when it is, and a managed key locks the switches', () => {
     const off = setup({}, { liveCoach: false })
-    expect(off.text).toContain(LIVE_COACH_COPY.intel.coachOff)
+    expect(String(off.tree.props.desc)).toBe(LIVE_COACH_COPY.intel.coachOff)
+    expect(off.text).not.toContain('The coach can use these sources')
     expect(off.text).not.toContain('Company newsroom')
     expect(off.text).not.toContain(LIVE_COACH_COPY.intel.testTitle)
     expect(off.toggles).toHaveLength(0)
