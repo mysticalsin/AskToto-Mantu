@@ -299,6 +299,7 @@ import {
   pointInRect,
   shouldWatchOverlayCursor
 } from './island/cursor-watch'
+import { linuxCursorLatest, linuxCursorPoke, overlayCursorPoint } from './island/x11-cursor'
 import { pinWindowOnAllWorkspaces } from './overlay-workspace-pinning'
 import { installLinkPolicy } from './features/links'
 import { createOverlayReconciler } from './features/overlay-state'
@@ -3866,6 +3867,12 @@ function applyRightEdgeBounds(
   return rect
 }
 
+/** Electron's Linux cursor stays at the first point it read. The display pointer is live; the Electron point is the fallback. */
+function watchCursor(): { x: number; y: number } {
+  linuxCursorPoke()
+  return overlayCursorPoint(screen.getCursorScreenPoint(), linuxCursorLatest())
+}
+
 function overlayCursorWatchWanted(): boolean {
   if (onboardingExclusiveLive()) return false
   try {
@@ -3897,7 +3904,7 @@ function sampleOverlayCursorWatch(): number | null {
   }
   let cursor: { x: number; y: number }
   try {
-    cursor = screen.getCursorScreenPoint()
+    cursor = watchCursor()
   } catch {
     return CURSOR_WATCH_INTERVAL_MS
   }
@@ -3970,7 +3977,7 @@ function tickOverlayCursorWatch(): void {
   const rest = overlayHoverRestRect(layout, display)
   const windowVisible = win.isVisible()
   const bounds = win.getBounds()
-  const cursor = screen.getCursorScreenPoint()
+  const cursor = watchCursor()
   // An explicit Hide parks under the pointer. Reopening from the zone it is still in would undo the Hide.
   if (overlayParkLatched() && islandResting() && pointInRect(cursor, rest)) return
   applyOverlayChrome({ type: 'clear-latch' })
@@ -4076,7 +4083,7 @@ function pointerInIslandOrBar(opts?: { ignoreWindow?: boolean }): boolean {
   const display = screen.getDisplayMatching(win.getBounds())
   const layout = liveOverlayLayout()
   const rest = overlayHoverRestRect(layout, display)
-  const cursor = screen.getCursorScreenPoint()
+  const cursor = watchCursor()
   if (pointInRect(cursor, rest)) return true
   // The pill window is not the bar. Expanding it must not count as "pointer in bar".
   if (opts?.ignoreWindow || isMinimized() || islandResting()) return false
@@ -4153,7 +4160,7 @@ function parkOverlayAfterHideSpring(force = false): boolean {
   rightEdgeUnhoveredRevealAt = null
   applyOverlayChrome({
     type: 'latch-park',
-    latched: force && pointInRect(screen.getCursorScreenPoint(), overlayHoverRestRect(layout, display))
+    latched: force && pointInRect(watchCursor(), overlayHoverRestRect(layout, display))
   })
   applyHideClickThrough()
   // Hide rest is an always-on invisible hairline. Tray hide() must not leave
