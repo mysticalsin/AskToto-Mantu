@@ -87,7 +87,10 @@ export function MyWords({ disabled, noMic = false }: { disabled: boolean; noMic?
           disabled={disabled}
           maxLength={80}
           placeholder={LIBRARY_COPY.wordPlaceholder}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            setText(e.target.value)
+            setProblem(null)
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter') add()
           }}
