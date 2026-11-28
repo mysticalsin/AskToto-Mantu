@@ -6,17 +6,33 @@ import type { PublicSettings } from '@shared/ipc'
 import { Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
 
+/**
+ * A picture is only mentioned when this computer can take one.
+ * A missing reader has no picture to keep or send.
+ */
+export function screenPictureNote(connected: boolean, readerOff = false): string | null {
+  if (readerOff) return null
+  if (connected) {
+    return 'The picture stays on this computer. Only the words read from it can be sent. Private View stops the read.'
+  }
+  return 'The picture stays on this computer and is not sent. Private View stops the read.'
+}
+
 export function SensitiveDataSection({
   settings,
-  patch
+  patch,
+  readerOff = false
 }: {
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => Promise<PublicSettings> | void
+  /** This computer has no on-device screen reader, so there is no picture. */
+  readerOff?: boolean
 }): JSX.Element {
   const anyConnected =
     settings.providerReady ||
     Object.values(settings.cliConnected ?? {}).some(Boolean) ||
     Object.values(settings.hasKeys ?? {}).some(Boolean)
+  const picture = screenPictureNote(!!anyConnected, readerOff)
   return (
     <Section
       title="Sensitive data"
@@ -43,11 +59,9 @@ export function SensitiveDataSection({
         onChange={(v) => patch({ redactSensitive: v })}
         disabled={settings.managedKeys.includes('redactSensitive')}
       >
-        <div className="mt-1.5 text-[11px] leading-snug text-[color:var(--color-danger)]">
-          {anyConnected
-            ? 'The picture stays on this computer. Only the words read from it can be sent. Private View stops the read.'
-            : 'The picture stays on this computer and is not sent. Private View stops the read.'}
-        </div>
+        {picture ? (
+          <div className="mt-1.5 text-[11px] leading-snug text-[color:var(--color-danger)]">{picture}</div>
+        ) : null}
       </ToggleRow>
     </Section>
   )

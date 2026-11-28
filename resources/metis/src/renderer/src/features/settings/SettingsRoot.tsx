@@ -682,7 +682,11 @@ export function Settings({
                     </p>
                   </ToggleRow>
                 </Section>
-                <SensitiveDataSection settings={settings} patch={reportedPatch} />
+                <SensitiveDataSection
+                  settings={settings}
+                  patch={reportedPatch}
+                  readerOff={screenReader === 'off'}
+                />
                 <Section title="Permissions" icon={ShieldCheck}>
                   <PermissionsSection />
                 </Section>

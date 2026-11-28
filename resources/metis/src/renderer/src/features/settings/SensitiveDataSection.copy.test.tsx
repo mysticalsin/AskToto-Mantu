@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS, PublicSettingsSchema, type PublicSettings } from '@shared/ipc'
 import { readModuleSource } from '../../../../test-helpers/module-source'
-import { SensitiveDataSection } from './SensitiveDataSection'
+import { SensitiveDataSection, screenPictureNote } from './SensitiveDataSection'
 
 const TOPICS_NOTE =
   'Sensitive topics (health, legal, financial) are not flagged. Everything spoken is transcribed the same way. The saved transcript is not filtered by topic.'
@@ -58,5 +58,24 @@ describe('sensitive topics stay off the consent reminder', () => {
     const redact = labelAround(html, 'Redact secrets before sending to AI')
     expect(redact).toContain('Only the words read from it can be sent.')
     expect(redact).not.toContain('screen sent')
+  })
+
+  it('does not say a picture stays when the screen cannot be read', () => {
+    expect(screenPictureNote(false, true)).toBeNull()
+    expect(screenPictureNote(true, true)).toBeNull()
+    expect(screenPictureNote(false)).toBe(
+      'The picture stays on this computer and is not sent. Private View stops the read.'
+    )
+    const html = renderToStaticMarkup(
+      <SensitiveDataSection settings={settings()} patch={() => undefined} readerOff />
+    )
+    expect(html).not.toContain('The picture stays')
+    expect(html).not.toContain('words read from it')
+    expect(html).toContain('No AI is connected, so nothing is sent yet.')
+    const connected = renderToStaticMarkup(
+      <SensitiveDataSection settings={settings({ providerReady: true })} patch={() => undefined} readerOff />
+    )
+    expect(connected).not.toContain('The picture stays')
+    expect(connected).not.toContain('words read from it')
   })
 })
