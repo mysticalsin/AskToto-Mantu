@@ -46,7 +46,8 @@ export function createCustomMcpPreloadApi(ipc: Pick<IpcRenderer, 'invoke'>): {
       }
       return (await ipc.invoke(channel, data)) as R
     } catch {
-      return INVALID as unknown as R
+      // The thrown text can name a host or a credential. The card maps this closed code to fixed copy.
+      return { ok: false, error: 'call_failed' } as unknown as R
     }
   }
   return {
