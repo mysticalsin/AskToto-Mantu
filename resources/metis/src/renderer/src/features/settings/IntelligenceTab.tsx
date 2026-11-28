@@ -46,8 +46,9 @@ function dustSignOutUnavailable(): Promise<void> {
 }
 
 /** The schedule row. With nothing to read it names the times and does not say the index is running. */
-export function indexScheduleLabel(noAudio: boolean): string {
-  return noAudio ? 'Index times' : 'Index runs'
+export function indexScheduleLabel(noAudio: boolean | null): string {
+  if (noAudio === false) return 'Index runs'
+  return 'Index times'
 }
 
 /** The extra-extract row. Without an AI, it says the extract waits instead of promising one. */
@@ -55,8 +56,9 @@ export function consolidationExtractDesc(input: {
   enabled: boolean
   maxPasses: number
   canExtract: boolean
-  noAudio?: boolean
+  noAudio?: boolean | null
 }): string {
+  if (input.noAudio === null) return 'Checking whether a microphone or speaker is connected.'
   if (input.noAudio) {
     return 'No microphone or speaker was found, so there is no meeting to save. The 06:00 / 12:00 / 18:00 check has nothing to read.'
   }
@@ -218,7 +220,8 @@ export function IntelligenceTab({
   onOpenMeeting?: (file: string) => void
 }): JSX.Element {
   const audioDevices = useAudioDeviceCounts()
-  const noAudio = audioDevices != null && audioDevices.input === 0 && audioDevices.output === 0
+  const noAudio: boolean | null =
+    audioDevices == null ? null : audioDevices.input === 0 && audioDevices.output === 0
   const canExtract = !!(settings.providerReady || settings.localSuggestReady || settings.localFallbackReady)
   const emptyMeetings = emptyHistoryCopy(
     '',

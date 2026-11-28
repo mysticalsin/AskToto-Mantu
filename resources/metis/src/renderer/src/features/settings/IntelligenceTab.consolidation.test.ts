@@ -16,7 +16,11 @@ describe('brain consolidation copy', () => {
       /Meetings still save/
     )
     expect(indexScheduleLabel(true)).toBe('Index times')
+    expect(indexScheduleLabel(null)).toBe('Index times')
     expect(indexScheduleLabel(false)).toBe('Index runs')
+    expect(
+      consolidationExtractDesc({ enabled: false, maxPasses: 2, canExtract: false, noAudio: null })
+    ).toBe('Checking whether a microphone or speaker is connected.')
   })
 
   it('keeps the schedule when an AI can extract', () => {
