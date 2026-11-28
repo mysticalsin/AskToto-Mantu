@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { END_MEETING_LABEL } from '@shared/meeting-labels'
+import { emptyIntelligenceLines } from '@shared/intelligence-pass'
 import { emptyHistoryCopy, emptyMeetingInvite } from './list-status'
 
 describe('History empty state (PE-9)', () => {
@@ -24,6 +25,22 @@ describe('History empty state (PE-9)', () => {
     expect(emptyHistoryCopy('', false, true)).not.toContain('Connect a microphone')
     expect(emptyHistoryCopy('', null)).toContain('Start listening')
     expect(emptyHistoryCopy('', true)).toContain(END_MEETING_LABEL)
+  })
+})
+
+describe('empty intelligence dashboard', () => {
+  it('keeps the invitation to save a meeting until devices are known', () => {
+    expect(emptyIntelligenceLines().subtitle).toBe('Save a meeting to build this.')
+    expect(emptyIntelligenceLines(null, true).body).toContain('Save a meeting first.')
+    expect(emptyIntelligenceLines(true, true).subtitle).toBe('Save a meeting to build this.')
+  })
+
+  it('does not ask for a meeting when nothing can be heard', () => {
+    const lines = emptyIntelligenceLines(false, true)
+    expect(lines.title).toBe('Nothing to build yet')
+    expect(lines.subtitle).toBe('No microphone or speaker was found.')
+    expect(lines.body).toBe('There is no meeting audio on this computer, so intelligence has nothing to read.')
+    expect(lines.body).not.toMatch(/Save a meeting/)
   })
 })
 

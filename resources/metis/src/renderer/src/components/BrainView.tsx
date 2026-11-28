@@ -55,7 +55,7 @@ import {
 } from './brain-status-refresh'
 import { createBrainRefresh } from './brain-refresh'
 import {
-  INTELLIGENCE_PASS_EMPTY,
+  emptyIntelligenceLines,
   INTELLIGENCE_STATUS_UNAVAILABLE,
   startIntelligenceUpdateFromClick
 } from '@shared/intelligence-pass'
@@ -181,6 +181,11 @@ export function BrainView({
    *  screen space. Never called on failure (the error stays visible in THIS panel for the user to read). */
   onDashboardOpen?: () => void
 }): JSX.Element {
+  const audioDevices = useAudioDeviceCounts()
+  const intelEmpty = emptyIntelligenceLines(
+    audioDevices == null ? null : audioDevices.input > 0,
+    audioDevices != null && audioDevices.output === 0
+  )
   const [data, setData] = useState<BrainRead | null>(null)
   const [status, setStatus] = useState<BrainStatus | null>(null)
   const [meetings, setMeetings] = useState<MeetingSummary[]>([])
@@ -520,7 +525,7 @@ export function BrainView({
             {record
               ? 'Record'
               : meetings.length === 0
-                ? 'Save a meeting to build this.'
+                ? intelEmpty.subtitle
                 : status?.lastIndexedAt
                   ? `Last indexed ${new Date(status.lastIndexedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
                   : 'Your meeting knowledge, compounding. Grounded in transcripts, never invented.'}
@@ -622,15 +627,14 @@ export function BrainView({
         <div className="flex flex-col items-center gap-3 rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] px-6 py-8 text-center">
           <Brain size={28} className="text-[color:var(--color-accent-2)]" />
           <div className="text-[13px] font-semibold text-[color:var(--color-ink)]">
-            Build your intelligence from{' '}
             {meetings.length > 0
-              ? `${meetings.length} saved meeting${meetings.length === 1 ? '' : 's'}`
-              : 'your meetings'}
+              ? `Build your intelligence from ${meetings.length} saved meeting${meetings.length === 1 ? '' : 's'}`
+              : intelEmpty.title}
           </div>
           <div className="max-w-[380px] text-[12px] leading-snug text-[color:var(--color-ink-3)]">
             {meetings.length > 0
               ? 'Métis extracts people, accounts, deals, and win/loss signals from every saved transcript. Update Intelligence to run that pass now.'
-              : INTELLIGENCE_PASS_EMPTY}
+              : intelEmpty.body}
           </div>
           {meetings.length > 0 ? (
             <IntelligenceUpdateButton

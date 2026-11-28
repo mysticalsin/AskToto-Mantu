@@ -31,6 +31,32 @@ export const INTELLIGENCE_PASS_BOTH_FAILED =
 export const INTELLIGENCE_PASS_EMPTY =
   'Save a meeting first. Intelligence is built from that transcript.'
 
+/** The empty dashboard. Unknown devices keep the ordinary invitation to save a meeting. */
+export function emptyIntelligenceLines(
+  canListen: boolean | null = null,
+  noSpeaker = false
+): { title: string; subtitle: string; body: string } {
+  if (canListen === false && noSpeaker) {
+    return {
+      title: 'Nothing to build yet',
+      subtitle: 'No microphone or speaker was found.',
+      body: 'There is no meeting audio on this computer, so intelligence has nothing to read.'
+    }
+  }
+  if (canListen === false) {
+    return {
+      title: 'Build your intelligence from your meetings',
+      subtitle: 'Connect a microphone, then save a meeting to build this.',
+      body: 'Intelligence is built from that transcript.'
+    }
+  }
+  return {
+    title: 'Build your intelligence from your meetings',
+    subtitle: 'Save a meeting to build this.',
+    body: INTELLIGENCE_PASS_EMPTY
+  }
+}
+
 export const INTELLIGENCE_UPDATE_UNCONFIRMED =
   'Could not confirm the Intelligence update. Check its status before trying again.'
 
