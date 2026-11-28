@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { consolidationExtractDesc } from './IntelligenceTab'
+import { consolidationExtractDesc, indexScheduleLabel } from './IntelligenceTab'
 
 describe('brain consolidation copy', () => {
   it('does not promise an extract when no AI is connected', () => {
@@ -15,6 +15,8 @@ describe('brain consolidation copy', () => {
     expect(consolidationExtractDesc({ enabled: false, maxPasses: 2, canExtract: false, noAudio: true })).not.toMatch(
       /Meetings still save/
     )
+    expect(indexScheduleLabel(true)).toBe('Index times')
+    expect(indexScheduleLabel(false)).toBe('Index runs')
   })
 
   it('keeps the schedule when an AI can extract', () => {

@@ -45,6 +45,11 @@ function dustSignOutUnavailable(): Promise<void> {
   return Promise.reject(new Error('Dust sign-out is unavailable.'))
 }
 
+/** The schedule row. With nothing to read it names the times and does not say the index is running. */
+export function indexScheduleLabel(noAudio: boolean): string {
+  return noAudio ? 'Index times' : 'Index runs'
+}
+
 /** The extra-extract row. Without an AI, it says the extract waits instead of promising one. */
 export function consolidationExtractDesc(input: {
   enabled: boolean
@@ -427,7 +432,7 @@ export function IntelligenceTab({
 
       <Section title="Brain consolidation" icon={Cpu}>
         <div className="flex items-center justify-between gap-3 px-1 py-1 text-[12px]">
-          <span className="text-[color:var(--cl-muted-foreground)]">Index runs</span>
+          <span className="text-[color:var(--cl-muted-foreground)]">{indexScheduleLabel(noAudio)}</span>
           <span className="text-[color:var(--cl-foreground)]">06:00 · 12:00 · 18:00 local time</span>
         </div>
         <ToggleRow
