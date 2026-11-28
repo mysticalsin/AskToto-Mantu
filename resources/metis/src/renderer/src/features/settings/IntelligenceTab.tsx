@@ -453,11 +453,15 @@ export function IntelligenceTab({
       <Section title="Published wiki (Dust-readable)" icon={FileText}>
         <ToggleRow
           disabled={settings.managedKeys.includes('publishBrainPages')}
+          managedChip={settings.managedKeys.includes('publishBrainPages')}
           label="Publish meeting intelligence"
-          desc={wikiPublishDisclosure(settings.encryptTranscripts).copy}
           on={settings.publishBrainPages}
           onChange={(v) => patch({ publishBrainPages: v })}
-        />
+        >
+          <p className="m-0 mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+            {wikiPublishDisclosure(settings.encryptTranscripts).copy}
+          </p>
+        </ToggleRow>
         {settings.publishBrainPages && (
           <div className="cl-card mt-2 px-3 py-2.5">
             <div className="flex items-center gap-2">
