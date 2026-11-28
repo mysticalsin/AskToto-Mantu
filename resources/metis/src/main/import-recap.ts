@@ -22,7 +22,8 @@ import { createStream } from './llm'
 import type { StreamCompletion, StreamHandle } from './llm/shared'
 import type { ModelPolicyCapability } from '@shared/model-policy'
 import type { ImportJob } from './import-jobs'
-import { CONVERSATION_MODES, type BuiltinMode } from '@shared/ipc'
+import { CONVERSATION_MODES } from '@shared/ipc'
+import { canonicalizeModeId } from '@shared/meeting-mode'
 import { recapPromptFor } from '@shared/prompts'
 import { localImportRecapProblem } from './import-recap-validation'
 
@@ -56,10 +57,11 @@ export const IMPORT_RECAP_SYSTEM_PREFIX =
  */
 export function importRecapSystemPrefixFor(mode?: string): string {
   // 'meeting' is the default persona and keeps the established import layout.
-  if (!mode || mode === 'meeting' || !(CONVERSATION_MODES as readonly string[]).includes(mode))
+  const id = canonicalizeModeId(mode ?? '')
+  if (!id || id === 'meeting' || !(CONVERSATION_MODES as readonly string[]).includes(id))
     return IMPORT_RECAP_SYSTEM_PREFIX
   const guard = IMPORT_RECAP_SYSTEM_PREFIX.slice(0, IMPORT_RECAP_SYSTEM_PREFIX.indexOf('\n\n') + 2)
-  return guard + recapPromptFor(mode as BuiltinMode)
+  return guard + recapPromptFor(id)
 }
 
 export function importedTranscriptText(lines: ReadonlyArray<Pick<TranscriptLine, 'name' | 'text'>>): string {

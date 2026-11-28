@@ -68,7 +68,7 @@
     "src/renderer/src/components/Review.tsx": 1748,
     "src/renderer/src/features/settings/AiSection.tsx": 1313,
     "src/renderer/src/features/settings/DustSetup.tsx": 910,
-    "src/shared/ipc.ts": 2082
+    "src/shared/ipc.ts": 2080
   },
   "FF-05a": {
     "src/main/apple-speech.ts": 2,

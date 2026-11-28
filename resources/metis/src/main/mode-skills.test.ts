@@ -107,11 +107,11 @@ describe('locked mode skills', () => {
   })
 
   it('verifySkillRaw refuses a modified buffer against the shipped lock', () => {
-    const raw = readFileSync(join(REPO_SKILLS, 'modes', 'support', 'SKILL.md'), 'utf8')
-    const ok = verifySkillRaw('support', raw)
-    expect(ok.id).toBe('support')
-    expect(() => verifySkillRaw('support', `${raw}\n`)).toThrow(/hash mismatch/)
-    expect(sha256Utf8(raw)).toBe(modeSkillLock().skills.support.sha256)
+    const raw = readFileSync(join(REPO_SKILLS, 'modes', 'sales', 'SKILL.md'), 'utf8')
+    const ok = verifySkillRaw('sales', raw)
+    expect(ok.id).toBe('sales')
+    expect(() => verifySkillRaw('sales', `${raw}\n`)).toThrow(/hash mismatch/)
+    expect(sha256Utf8(raw)).toBe(modeSkillLock().skills.sales.sha256)
   })
 
   it('fact-check skips locked skills; recap and summary skip the live playbook', () => {
@@ -130,9 +130,10 @@ describe('locked mode skills', () => {
     expect(countLockedModeSkills(summary)).toBe(0)
   })
 
-  it('recruiting is the interviewer sheet; interview is the candidate', () => {
-    const rec = loadVerifiedSkill('recruiting').body
-    const iv = loadVerifiedSkill('interview').body
+  it('interview keeps the candidate voice and the interviewer sheet in separate halves', () => {
+    const body = loadVerifiedSkill('interview').body
+    const [candidate, interviewer] = body.split('## When you are the interviewer')
+    expect(interviewer).toBeTruthy()
     for (const cell of [
       'Corporate vs Consulting',
       'Cooptation',
@@ -144,15 +145,16 @@ describe('locked mode skills', () => {
       'Asia Pacific',
       'dreamed project'
     ]) {
-      expect(rec).toContain(cell)
+      expect(interviewer).toContain(cell)
+      expect(candidate).not.toContain(cell)
     }
-    expect(rec).toMatch(/one open question/i)
-    expect(rec).toMatch(/Never yes/)
-    expect(rec).not.toMatch(/YOU is the candidate/)
-    expect(iv).toMatch(/YOU is the candidate/)
-    expect(iv).toMatch(/I", not "we/)
-    expect(iv).toMatch(/first sentence/i)
-    expect(iv).not.toContain('Cooptation')
+    expect(interviewer).toMatch(/one open question/i)
+    expect(interviewer).toMatch(/Never yes/)
+    expect(interviewer).not.toMatch(/YOU is the candidate/)
+    expect(candidate).toMatch(/YOU is the candidate/)
+    expect(candidate).toMatch(/I", not "we/)
+    expect(candidate).toMatch(/first sentence/i)
+    expect(candidate).not.toContain('Cooptation')
   })
 
   it('every skill embeds a Humanizer section and has no em dash', () => {

@@ -48,6 +48,7 @@ import { readLegacyTranscript } from './features/meetings/legacy-transcript'
 import { removeMeetingRecordEdits } from './features/meeting-record'
 import { defaultRecordEditsDeps } from './features/meeting-record/default-deps'
 import { measuredDurationMs } from '@shared/meeting-duration'
+import { classifyMeetingMode } from '@shared/meeting-mode'
 import { speechRouteField } from '@shared/speech-route'
 import { readRecapStatus, recapStatusValidationError, type RecapStatus } from '@shared/recap-status'
 import {
@@ -261,7 +262,7 @@ export async function recallRead(
   return {
     ok: true,
     title: fm.title || safeName.replace(/\.md$/, ''),
-    mode: fm.mode || 'general',
+    mode: classifyMeetingMode({ mode: fm.mode, title: fm.title, label: fm.call_type }).mode,
     startedAt,
     durationMs: fm.duration_ms ? measuredDurationMs(Number(fm.duration_ms)) : undefined,
     recap,
@@ -789,7 +790,6 @@ export async function deleteAllMeetings(ownerCurrent: () => boolean = () => true
   if (ownerCurrent()) await removeMeetingFile(folder, 'index.md').catch(() => undefined)
   return { ok: failed.length === 0, deleted, failed, skipped }
 }
-
 export { countExpiredMeetings } from './meeting-retention'
 
 /** Auto-delete meetings past the retention window; see meeting-retention.ts. Reuses deleteMeeting per file. */

@@ -3,24 +3,20 @@ import {
   CircleCheck,
   Compass,
   FileText,
-  Handshake,
-  Headphones,
   MessageSquare,
   MoreHorizontal,
   PenLine,
   PhoneCall,
   Plus,
-  Presentation,
   RotateCcw,
   Trash,
   TrendingUp,
   Upload,
-  Users,
   Video,
   type LucideIcon
 } from 'lucide-react'
 import type { BuiltinMode, ConversationMode, CustomMode, PublicSettings } from '@shared/ipc'
-import { BUILTIN_MODE_LABELS, MODE_GROUPS, modeLabel } from '@shared/ipc'
+import { BUILTIN_MODE_LABELS, CONVERSATION_MODES, MODE_GROUPS, modeLabel } from '@shared/ipc'
 import { DEFAULT_MODE_PROMPTS } from '@shared/prompts'
 import { LazyInput, LazyTextarea } from '../../ui/LazyText'
 import { ManagedChip } from '../../ui/ManagedChip'
@@ -30,14 +26,10 @@ import { ctl } from '../../ui/ctl'
 /** One icon per default mode, so the list tells modes apart at a glance. Custom modes share the pen. */
 export const MODE_ICONS: Record<BuiltinMode, LucideIcon> = {
   general: Compass,
-  interview: MessageSquare,
-  recruiting: Users,
+  meeting: Video,
   sales: TrendingUp,
-  negotiation: Handshake,
-  presentation: Presentation,
-  support: Headphones,
   'cold-call': PhoneCall,
-  meeting: Video
+  interview: MessageSquare
 }
 
 /** Editable, pre-filled system prompt for the selected default mode. Plug-and-play with reset. */
@@ -50,7 +42,7 @@ function ModePromptEditor({
   patch: (p: Partial<PublicSettings>) => void
   mode: ConversationMode
 }): JSX.Element {
-  const isBuiltin = mode in BUILTIN_MODE_LABELS
+  const isBuiltin = (CONVERSATION_MODES as readonly string[]).includes(mode)
   const override = settings.modePrompts[mode]
   const defaultPrompt = isBuiltin ? (DEFAULT_MODE_PROMPTS[mode as keyof typeof DEFAULT_MODE_PROMPTS] ?? '') : ''
   const value = override && override.trim() !== '' ? override : defaultPrompt
@@ -284,7 +276,7 @@ export function PersonalizeModes({
   const allIds = [...MODE_GROUPS.flatMap((g) => g.modes as string[]), ...customModes.map((c) => c.id)]
   const safeSelected = allIds.includes(selected) ? selected : (MODE_GROUPS[0]?.modes[0] ?? 'general')
   const selectedLabel = modeLabel(safeSelected, customModes)
-  const isBuiltinSelected = safeSelected in BUILTIN_MODE_LABELS
+  const isBuiltinSelected = (CONVERSATION_MODES as readonly string[]).includes(safeSelected)
 
   // Drop any pending "are you sure?" state when the menu closes or the viewed mode changes, so a stale
   // confirm from a different mode can never be armed by a later click.

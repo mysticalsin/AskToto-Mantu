@@ -1,4 +1,5 @@
 import type { SaveMeeting } from '@shared/ipc'
+import { classifyMeetingMode, foldedModeId } from '@shared/meeting-mode'
 import { measuredDurationMs } from '@shared/meeting-duration'
 import { MARK_NOTE_MAX, type MeetingMark } from '@shared/meeting-marks'
 import { serializeSpeechRoute, type SpeechRoute } from '@shared/speech-route'
@@ -20,7 +21,14 @@ function offsetFrontmatter(lines: readonly { t: number }[]): string[] {
 
 /** `modesUsed: [a, b]` in order of first use, ids only (non-id characters dropped, deduplicated); absent when none. */
 export function modesUsedFrontmatter(modes: readonly string[] | undefined): string[] {
-  const ids = [...new Set((modes ?? []).map((id) => id.replace(/[^A-Za-z0-9_.-]/g, '')).filter(Boolean))]
+  const ids = [
+    ...new Set(
+      (modes ?? [])
+        .map((id) => foldedModeId(id.trim()))
+        .map((id) => id.replace(/[^A-Za-z0-9_.-]/g, ''))
+        .filter(Boolean)
+    )
+  ]
   return ids.length ? [`modesUsed: [${ids.join(', ')}]`] : []
 }
 
@@ -53,11 +61,12 @@ export function buildMeetingSaveDocument(input: {
   marks?: readonly MeetingMark[]
 }): string {
   const { meeting: m, title, mode, started, durationMin, participants, tags, summaryOnly, transcript } = input
+  const savedMode = classifyMeetingMode({ mode, title }).mode
   const frontmatter = [
     '---',
     summaryOnly ? 'type: meeting-summary' : 'type: meeting-transcript',
     'source: Métis',
-    `mode: "${yamlSafe(mode)}"`,
+    `mode: "${yamlSafe(savedMode)}"`,
     ...modesUsedFrontmatter(m.modesUsed),
     `date: ${new Date(started).toISOString()}`,
     `title: "${yamlSafe(title)}"`,
@@ -78,7 +87,7 @@ export function buildMeetingSaveDocument(input: {
   const recap = m.lines.some((line) => line.speech) ? escapeSpeechMarkers(m.recap) : m.recap
   return (
     frontmatter +
-    `# ${title}\n\n_${new Date(started).toLocaleString()} · ${m.mode} · ${durationMin} min · Métis_\n\n` +
+    `# ${title}\n\n_${new Date(started).toLocaleString()} · ${savedMode} · ${durationMin} min · Métis_\n\n` +
     (recap ? `## Notes & follow-ups\n\n${recap}\n\n` : '') +
     marksSection(input.marks ?? [], summaryOnly) +
     (summaryOnly
