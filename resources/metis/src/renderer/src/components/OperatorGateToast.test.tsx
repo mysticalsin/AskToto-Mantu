@@ -18,6 +18,13 @@ describe('OperatorGateToast', () => {
     expect(markup).toContain('Downloading on-device speech, 400 MB of 670 MB.')
   })
 
+  it('names a missing microphone or speaker as no audio, not a seat refusal', () => {
+    const markup = html('No microphone or speaker was found.')
+    expect(markup).toContain('No audio')
+    expect(markup).toContain('No microphone or speaker was found.')
+    expect(markup).not.toContain('Not available')
+  })
+
   it('renders nothing without a message', () => {
     expect(html(null)).toBe('')
   })
