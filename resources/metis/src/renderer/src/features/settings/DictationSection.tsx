@@ -173,16 +173,18 @@ export function DictationSection({
             {DICTATION_OFF_REASON}
           </p>
         ) : null}
+        {noMic ? null : (
         <HoldChordRecorder
           tokens={chord}
           defaultTokens={DEFAULT_DICTATION_SETTINGS.chord[chordKey]}
           platform={platform}
-          disabled={subDisabled || noMic}
+          disabled={subDisabled}
           label={DICTATION_COPY.chordLabel}
-          idleHint={noMic ? '' : DICTATION_COPY.chordHint}
+          idleHint={DICTATION_COPY.chordHint}
           onCommit={(tokens) => change({ chord: { ...dictation.chord, [chordKey]: tokens } })}
           onRecordingChange={notifyRecorder}
         />
+        )}
         {clash && on && <Notice icon={<AlertCircle size={12} aria-hidden />}>{DICTATION_COPY.clash}</Notice>}
 
         {noMic ? null : (

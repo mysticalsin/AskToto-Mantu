@@ -56,6 +56,11 @@ export function showDoublePressLatch(input: { noMic: boolean; shortcutUnavailabl
   return !input.noMic && !input.shortcutUnavailable
 }
 
+/** The hold shortcut is the same offer. It stays hidden when this computer cannot use it. */
+export function showVoiceHoldChord(input: { noMic: boolean; shortcutUnavailable: boolean }): boolean {
+  return showDoublePressLatch(input)
+}
+
 /** The double-press row only explains the shortcut when that shortcut can hear this computer. */
 export function voiceLatchDesc(input: {
   managed: boolean
@@ -324,6 +329,7 @@ export function VoiceActionsSection({
       {on && snapshot?.shortcut === 'paused' && (
         <Notice icon={<Info size={12} aria-hidden />}>{VOICE_ACTIONS_COPY.paused}</Notice>
       )}
+      {showVoiceHoldChord({ noMic, shortcutUnavailable }) ? (
       <div
         className={[
           'mt-1 flex flex-col border-t border-[var(--cl-border)] pt-1 pl-3 transition-opacity',
@@ -336,25 +342,23 @@ export function VoiceActionsSection({
           defaultTokens={DEFAULT_VOICE_ACTIONS_SETTINGS.holdChord[chordKey]}
           platform={platform}
           disabled={subDisabled}
-          idleHint={noMic || shortcutUnavailable ? '' : undefined}
           onCommit={(tokens) =>
             void patch({ voiceActions: { ...voice, holdChord: { ...voice.holdChord, [chordKey]: tokens } } })
           }
           onRecordingChange={notifyRecorder}
         />
-        {showDoublePressLatch({ noMic, shortcutUnavailable }) ? (
-          <ToggleRow
-            label={VOICE_ACTIONS_COPY.latchLabel}
-            desc={voiceLatchDesc({ managed, noMic, shortcutUnavailable, on })}
-            on={!managed && !on ? false : voice.doublePressLatch}
-            onChange={(v) => void patch({ voiceActions: { ...voice, doublePressLatch: v } })}
-            disabled={settings.managedKeys.includes('voiceActions') || !on}
-            managedChip={false}
-          >
-            {latchNote && <div className={`mt-0.5 ${HINT}`}>{latchNote}</div>}
-          </ToggleRow>
-        ) : null}
+        <ToggleRow
+          label={VOICE_ACTIONS_COPY.latchLabel}
+          desc={voiceLatchDesc({ managed, noMic, shortcutUnavailable, on })}
+          on={!managed && !on ? false : voice.doublePressLatch}
+          onChange={(v) => void patch({ voiceActions: { ...voice, doublePressLatch: v } })}
+          disabled={settings.managedKeys.includes('voiceActions') || !on}
+          managedChip={false}
+        >
+          {latchNote && <div className={`mt-0.5 ${HINT}`}>{latchNote}</div>}
+        </ToggleRow>
       </div>
+      ) : null}
 
       {needsMic && permissions && (
         <div className="mt-2">
