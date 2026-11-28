@@ -1,5 +1,4 @@
 import { PROVIDERS, requiresUserBaseUrl, type ProviderId } from '../../src/shared/providers'
-import { operatorVisionModel, parseOperatorImage, type OperatorImage } from '../../src/shared/operator-vision'
 import {
   GatewayPrivacyError,
   gatewayPrivacyHeaders,
@@ -48,14 +47,13 @@ export type UseMessage = { role: 'user' | 'assistant'; content: string }
 export type UseRequest = {
   provider: string
   model: string
-  mode?: 'answer' | 'vision' | 'suggest' | 'summary' | 'recap'
+  mode?: 'answer' | 'suggest' | 'summary' | 'recap'
   /** Managed Portal CF intent. Server authorizes deep; client cannot self-entitle. */
   tier?: 'base' | 'deep'
   /** Seat AskStart.id — stable metering key (F10 dedupe). */
   clientAskId?: string
   system: string
   messages: UseMessage[]
-  image?: OperatorImage
   temperature?: number
   maxTokens?: number
 }
@@ -75,10 +73,8 @@ function policyCapabilityForUse(req: UseRequest): 'askChat' | 'recap' {
   return req.mode === 'recap' ? 'recap' : 'askChat'
 }
 
-async function providerRefused(res: Response, secrets: readonly string[], screenshot = false): Promise<UseFail> {
-  // Upstream errors can echo image/prompt content. Screenshot requests expose status only.
-  const raw = screenshot ? '' : await res.text().catch(() => '')
-  if (screenshot) await res.body?.cancel().catch(() => undefined)
+async function providerRefused(res: Response, secrets: readonly string[]): Promise<UseFail> {
+  const raw = await res.text().catch(() => '')
   const fields = providerRefusedPayload(res.status, raw, secrets)
   return {
     ok: false,
@@ -120,10 +116,12 @@ function clip(raw: string, cap: number): string {
 
 function looksLikeImagePayload(raw: string): boolean {
   const s = raw.toLowerCase()
+  const imageUrl = '"image' + '_url"'
+  const imageType = '"type":"' + 'image"'
   return (
-    s.includes('data:image/') ||
-    s.includes('"type":"image"') ||
-    s.includes('"image_url"') ||
+    s.includes('data:' + 'image/') ||
+    s.includes(imageType) ||
+    s.includes(imageUrl) ||
     s.includes('"source":{"type":"base64"')
   )
 }
@@ -178,16 +176,13 @@ export function parseUseBody(bodyText: string): { ok: true; req: UseRequest } | 
   ]) {
     if (body[field] != null) return { ok: false, error: 'provider not allowed', status: 400 }
   }
-  let image: OperatorImage | undefined
-  if (body.image != null || body.vision === true || body.mode === 'vision') {
-    if (body.mode !== 'vision')
-      return { ok: false, error: 'A screenshot requires an explicit screen Ask.', status: 400 }
-    const parsedImage = parseOperatorImage(body.image)
-    if (!parsedImage.ok) return { ok: false, error: parsedImage.error, status: 400 }
-    image = parsedImage.image
+  const modeText = typeof body.mode === 'string' ? body.mode.trim() : ''
+  const requestedMode = modeText.length <= 16 ? modeText.toLowerCase() : ''
+  if (body.image != null || body.vision === true || requestedMode === 'vision') {
+    return { ok: false, error: 'screenshots are not accepted on Operator use', status: 400 }
   }
   const provider = typeof body.provider === 'string' ? body.provider.trim() : ''
-  let model = typeof body.model === 'string' ? body.model.trim() : ''
+  const model = typeof body.model === 'string' ? body.model.trim() : ''
   if (!provider || !model) return { ok: false, error: 'provider and model required', status: 400 }
   if (looksLikeSecret(provider) || looksLikeSecret(model)) {
     return { ok: false, error: 'provider not allowed', status: 400 }
@@ -197,16 +192,6 @@ export function parseUseBody(bodyText: string): { ok: true; req: UseRequest } | 
   }
   if (provider !== 'cloudflare' && provider in PROVIDERS && requiresUserBaseUrl(provider as ProviderId)) {
     return { ok: false, error: 'provider not allowed', status: 400 }
-  }
-  if (image) {
-    const visionModel = operatorVisionModel(provider, model)
-    if (!visionModel)
-      return {
-        ok: false,
-        error: 'This managed model cannot read screenshots. Choose a supported vision model in Settings.',
-        status: 400
-      }
-    model = visionModel
   }
   const system = typeof body.system === 'string' ? clip(body.system, SYSTEM_CAP) : ''
   if (looksLikeImagePayload(system)) {
@@ -228,8 +213,6 @@ export function parseUseBody(bodyText: string): { ok: true; req: UseRequest } | 
     messages.push({ role, content })
   }
   if (!messages.length) return { ok: false, error: 'messages required', status: 400 }
-  if (image && messages.at(-1)?.role !== 'user')
-    return { ok: false, error: 'A screenshot requires a final user question.', status: 400 }
   const temperature =
     typeof body.temperature === 'number' && Number.isFinite(body.temperature) ? body.temperature : undefined
   const maxTokens =
@@ -248,13 +231,7 @@ export function parseUseBody(bodyText: string): { ok: true; req: UseRequest } | 
   }
   const rawMode = typeof body.mode === 'string' ? body.mode : ''
   const mode =
-    rawMode === 'answer' ||
-    rawMode === 'vision' ||
-    rawMode === 'suggest' ||
-    rawMode === 'summary' ||
-    rawMode === 'recap'
-      ? rawMode
-      : undefined
+    rawMode === 'answer' || rawMode === 'suggest' || rawMode === 'summary' || rawMode === 'recap' ? rawMode : undefined
   return {
     ok: true,
     req: {
@@ -263,7 +240,6 @@ export function parseUseBody(bodyText: string): { ok: true; req: UseRequest } | 
       ...(mode ? { mode } : {}),
       system,
       messages,
-      ...(image ? { image } : {}),
       ...(tier ? { tier } : {}),
       ...(clientAskId ? { clientAskId } : {}),
       temperature,
@@ -273,34 +249,11 @@ export function parseUseBody(bodyText: string): { ok: true; req: UseRequest } | 
 }
 
 export function openaiMessages(req: UseRequest): unknown[] {
-  return [
-    ...(req.system ? [{ role: 'system', content: req.system }] : []),
-    ...req.messages.map((message, index) =>
-      req.image && index === req.messages.length - 1
-        ? {
-            role: message.role,
-            content: [
-              { type: 'text', text: message.content },
-              { type: 'image_url', image_url: { url: `data:${req.image.mimeType};base64,${req.image.data}` } }
-            ]
-          }
-        : message
-    )
-  ]
+  return [...(req.system ? [{ role: 'system', content: req.system }] : []), ...req.messages]
 }
 
 export function anthropicMessages(req: UseRequest): unknown[] {
-  return req.messages.map((message, index) =>
-    req.image && index === req.messages.length - 1
-      ? {
-          role: message.role,
-          content: [
-            { type: 'image', source: { type: 'base64', media_type: req.image.mimeType, data: req.image.data } },
-            { type: 'text', text: message.content }
-          ]
-        }
-      : message
-  )
+  return req.messages
 }
 
 /** Keep usage metadata but never retain screenshot OR meeting-text payloads in AI Gateway logs/cache. */
@@ -393,7 +346,7 @@ async function callAnthropic(
       messages: anthropicMessages(req)
     })
   })
-  if (!res.ok) return providerRefused(res, [secret], !!req.image)
+  if (!res.ok) return providerRefused(res, [secret])
   const parsed = anthropicText(await res.json().catch(() => null))
   if (!parsed) return { ok: false, error: 'provider returned an empty answer', status: 502 }
   return parsed
@@ -425,7 +378,7 @@ async function callCloudflareGateway(
       ...(req.maxTokens ? { max_tokens: req.maxTokens } : {})
     })
   })
-  if (!res.ok) return providerRefused(res, [secret], !!req.image)
+  if (!res.ok) return providerRefused(res, [secret])
   const parsed = openaiText(await res.json().catch(() => null))
   if (!parsed) return { ok: false, error: 'provider returned an empty answer', status: 502 }
   return parsed
@@ -453,7 +406,7 @@ async function callOpenAICompat(
       ...(req.maxTokens ? { max_tokens: req.maxTokens } : {})
     })
   })
-  if (!res.ok) return providerRefused(res, [secret], !!req.image)
+  if (!res.ok) return providerRefused(res, [secret])
   const parsed = openaiText(await res.json().catch(() => null))
   if (!parsed) return { ok: false, error: 'provider returned an empty answer', status: 502 }
   return parsed

@@ -9,8 +9,8 @@
  * a few idle minutes. One read at a time; a second caller waits its turn.
  *
  * Launch contract: the pinned absolute System32 powershell.exe, `-File` with the shipped script and no argument
- * words. The screenshot goes to stdin. Anything missing, slow or malformed reads as "no OCR" (null), which callers
- * already treat as "fall back to the vision caption". No screen text is ever logged.
+ * words. The screenshot goes to stdin. Anything missing, slow or malformed reads as null (no text). One process
+ * serves every frame. No screen text is ever logged.
  */
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -29,6 +29,8 @@ export const WIN_OCR_COLD_TIMEOUT_MS = 15_000
 export const WIN_OCR_WARM_TIMEOUT_MS = 5_000
 /** The helper holds ~60 MB; it goes away when screen reads stop and comes back on the next one. */
 export const WIN_OCR_IDLE_STOP_MS = 5 * 60_000
+/** The script sets this once, on the one long-lived process. It is never started per frame. */
+export const WIN_OCR_PRIORITY_CLASS = 'BelowNormal'
 
 export interface WinOcrResult {
   lang: string

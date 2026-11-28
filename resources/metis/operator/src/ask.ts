@@ -40,13 +40,8 @@ function policyCapabilityForAsk(req: UseRequest): 'askChat' | 'recap' {
   return req.mode === 'recap' ? 'recap' : 'askChat'
 }
 
-async function providerRefusedResponse(
-  upstream: Response,
-  secrets: readonly string[],
-  screenshot = false
-): Promise<Response> {
-  const raw = screenshot ? '' : await upstream.text().catch(() => '')
-  if (screenshot) await upstream.body?.cancel().catch(() => undefined)
+async function providerRefusedResponse(upstream: Response, secrets: readonly string[]): Promise<Response> {
+  const raw = await upstream.text().catch(() => '')
   const fields = providerRefusedPayload(upstream.status, raw, secrets)
   return fail(fields.error, 502, {
     upstreamStatus: fields.upstreamStatus,
@@ -525,19 +520,17 @@ export async function handleAsk(
   let req = parsed.req
   if (req.provider === 'cloudflare') {
     if (req.model.startsWith('workers-ai/')) return fail('model not allowed', 400)
-    // parseUseBody pins screenshots to Scout; the DeepSeek catalogue is text-only.
-    // Enterprise-live F01: authorized deep → Pro; legacy/default → Flash. Never silently remap Pro→Flash when tier=deep.
-    if (!req.image) {
-      const tier = req.tier === 'deep' ? 'deep' : 'base'
-      if (tier === 'deep') {
-        req = {
-          ...req,
-          tier: 'deep',
-          model: resolvePortalCloudflareModel(PORTAL_CF_DEEPSEEK_PRO, 'deep')
-        }
-      } else {
-        req = { ...req, tier: 'base', model: resolvePortalCloudflareModel(req.model, 'base') }
+    // Screenshots are refused in parseUseBody. The DeepSeek catalogue is text-only.
+    // Enterprise-live F01: authorized deep maps to Pro. Never remap Pro to Flash when tier is deep.
+    const tier = req.tier === 'deep' ? 'deep' : 'base'
+    if (tier === 'deep') {
+      req = {
+        ...req,
+        tier: 'deep',
+        model: resolvePortalCloudflareModel(PORTAL_CF_DEEPSEEK_PRO, 'deep')
       }
+    } else {
+      req = { ...req, tier: 'base', model: resolvePortalCloudflareModel(req.model, 'base') }
     }
   }
   const refusal = await enforceModelPolicy(env.DB, policyCapabilityForAsk(req), req.provider, req.model)
@@ -573,7 +566,7 @@ export async function handleAsk(
     return fail('Operator cannot issue a use', 503)
   }
   if (!upstream.ok) {
-    return providerRefusedResponse(upstream, [unlocked.secret, unlocked.row.cipher, unlocked.row.iv], !!req.image)
+    return providerRefusedResponse(upstream, [unlocked.secret, unlocked.row.cipher, unlocked.row.iv])
   }
   await store.audit(crypto.randomUUID(), now, deviceId, 'ask', null, req.provider)
   await store.insertEvent({

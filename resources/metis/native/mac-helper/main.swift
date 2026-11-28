@@ -9,12 +9,9 @@
 //                     intra-app tab/window switches are covered by screen-preprocess's 6s content
 //                     re-check, so AX permissions are deliberately NOT required here).
 //
-//   ocr [path|-]      One-shot. Reads an image (file path, or stdin with '-'), runs Vision's
-//                     VNRecognizeTextRequest (accurate mode; GA API for years, deterministic), prints
-//                     one JSON object {width, height, lines:[{text, confidence, box:[x,y,w,h]}]} and
-//                     exits. box is Vision-normalized (origin bottom-left, 0..1) — the TS consumer
-//                     sorts top-to-bottom. Spawn-per-call: OCR is throttled upstream (≥2.5s between
-//                     describes), so a ~100ms process start is cheaper than keeping a server alive.
+//   ocr --serve       One long-lived process. Background QoS. A request line is id, tab, base64.
+//                     One JSON reply line, then it waits. It exits after 60s idle. `ocr [path|-]`
+//                     remains the one-shot reader.
 //
 //   transcribe <wav> [locale]  One-shot. Runs Apple's Speech framework (SFSpeechRecognizer) fully
 //                     on-device over a 16kHz mono WAV file and prints the plain-text transcription to
@@ -138,7 +135,6 @@ import CryptoKit
 import Darwin
 import Security
 import Speech
-import Vision
 
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write((message + "\n").data(using: .utf8)!)
@@ -267,72 +263,6 @@ func watchModifiers(_ options: [String]) -> Never {
     timer.setEventHandler { poll() }
     timer.resume()
     RunLoop.main.run()
-    exit(0)
-}
-
-// MARK: - ocr
-
-struct OcrLine: Codable {
-    let text: String
-    let confidence: Double
-    let box: [Double]
-}
-
-struct OcrResult: Codable {
-    let width: Int
-    let height: Int
-    let lines: [OcrLine]
-}
-
-func runOcr(inputPath: String) -> Never {
-    let data: Data
-    if inputPath == "-" {
-        data = FileHandle.standardInput.readDataToEndOfFile()
-    } else {
-        guard let fileData = FileManager.default.contents(atPath: inputPath) else {
-            fail("ocr: could not read \(inputPath)")
-        }
-        data = fileData
-    }
-    guard !data.isEmpty,
-          let source = CGImageSourceCreateWithData(data as CFData, nil),
-          let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
-    else {
-        fail("ocr: input is not a decodable image")
-    }
-
-    let request = VNRecognizeTextRequest()
-    request.recognitionLevel = .accurate
-    request.usesLanguageCorrection = true
-
-    let handler = VNImageRequestHandler(cgImage: image, options: [:])
-    do {
-        try handler.perform([request])
-    } catch {
-        fail("ocr: \(error.localizedDescription)")
-    }
-
-    var lines: [OcrLine] = []
-    for observation in request.results ?? [] {
-        guard let candidate = observation.topCandidates(1).first else { continue }
-        let box = observation.boundingBox
-        lines.append(
-            OcrLine(
-                text: candidate.string,
-                confidence: Double(candidate.confidence),
-                box: [box.origin.x, box.origin.y, box.size.width, box.size.height]
-            )
-        )
-    }
-
-    let result = OcrResult(width: image.width, height: image.height, lines: lines)
-    do {
-        let encoded = try JSONEncoder().encode(result)
-        FileHandle.standardOutput.write(encoded)
-        FileHandle.standardOutput.write("\n".data(using: .utf8)!)
-    } catch {
-        fail("ocr: could not encode result: \(error.localizedDescription)")
-    }
     exit(0)
 }
 
@@ -1715,7 +1645,11 @@ case "ax-control":
 case "watch-modifiers":
     watchModifiers(Array(arguments.dropFirst(2)))
 case "ocr":
-    runOcr(inputPath: arguments.count >= 3 ? arguments[2] : "-")
+    if arguments.count >= 3 && arguments[2] == "--serve" {
+        runOcrServer()
+    } else {
+        runOcr(inputPath: arguments.count >= 3 ? arguments[2] : "-")
+    }
 case "transcribe":
     guard arguments.count >= 3 else {
         fail("usage: metis-mac-helper transcribe <wav-path> [locale]")
