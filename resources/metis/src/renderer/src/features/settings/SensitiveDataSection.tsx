@@ -3,13 +3,19 @@
  */
 import { Lock } from 'lucide-react'
 import type { PublicSettings } from '@shared/ipc'
+import { useAudioDeviceCounts } from '../../components/CaptureRightRow'
 import { Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
 
-/**
- * A picture is only mentioned when this computer can take one.
- * A missing reader has no picture to keep or send.
- */
+/** Topic filtering. With nothing to hear, it does not say speech is transcribed or a transcript is saved. */
+export function sensitiveTopicsNote(noAudio = false): string {
+  if (noAudio) {
+    return 'Sensitive topics (health, legal, financial) are not flagged. No microphone or speaker was found, so there is no transcript to filter.'
+  }
+  return 'Sensitive topics (health, legal, financial) are not flagged. Everything spoken is transcribed the same way. The saved transcript is not filtered by topic.'
+}
+
+/** A picture is only mentioned when this computer can take one. A missing reader has no picture to keep or send. */
 export function screenPictureNote(connected: boolean, readerOff = false): string | null {
   if (readerOff) return null
   if (connected) {
@@ -33,6 +39,8 @@ export function SensitiveDataSection({
     Object.values(settings.cliConnected ?? {}).some(Boolean) ||
     Object.values(settings.hasKeys ?? {}).some(Boolean)
   const picture = screenPictureNote(!!anyConnected, readerOff)
+  const audioDevices = useAudioDeviceCounts()
+  const noAudio = audioDevices != null && audioDevices.input === 0 && audioDevices.output === 0
   return (
     <Section
       title="Sensitive data"
@@ -45,8 +53,7 @@ export function SensitiveDataSection({
       icon={Lock}
     >
       <p className="mb-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-        Sensitive topics (health, legal, financial) are not flagged. Everything spoken is transcribed the same way.
-        The saved transcript is not filtered by topic.
+        {sensitiveTopicsNote(noAudio)}
       </p>
       <ToggleRow
         label="Redact secrets before sending to AI"

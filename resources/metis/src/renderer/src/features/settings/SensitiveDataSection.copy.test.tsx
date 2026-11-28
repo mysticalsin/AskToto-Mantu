@@ -2,10 +2,9 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS, PublicSettingsSchema, type PublicSettings } from '@shared/ipc'
 import { readModuleSource } from '../../../../test-helpers/module-source'
-import { SensitiveDataSection, screenPictureNote } from './SensitiveDataSection'
+import { SensitiveDataSection, screenPictureNote, sensitiveTopicsNote } from './SensitiveDataSection'
 
-const TOPICS_NOTE =
-  'Sensitive topics (health, legal, financial) are not flagged. Everything spoken is transcribed the same way. The saved transcript is not filtered by topic.'
+const TOPICS_NOTE = sensitiveTopicsNote(false)
 
 function settings(over: Partial<PublicSettings> = {}): PublicSettings {
   return PublicSettingsSchema.parse({
@@ -58,6 +57,16 @@ describe('sensitive topics stay off the consent reminder', () => {
     const redact = labelAround(html, 'Redact secrets before sending to AI')
     expect(redact).toContain('Only the words read from it can be sent.')
     expect(redact).not.toContain('screen sent')
+  })
+
+  it('does not say speech is transcribed when there is no audio', () => {
+    const note = sensitiveTopicsNote(true)
+    expect(note).toBe(
+      'Sensitive topics (health, legal, financial) are not flagged. No microphone or speaker was found, so there is no transcript to filter.'
+    )
+    expect(note).not.toMatch(/Everything spoken/)
+    expect(note).not.toMatch(/saved transcript/)
+    expect(sensitiveTopicsNote(false)).toContain('Everything spoken is transcribed the same way.')
   })
 
   it('does not say a picture stays when the screen cannot be read', () => {
