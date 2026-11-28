@@ -468,6 +468,8 @@ export type AuditEvent =
   | 'permission.test'
   // Support diagnosability: the user exported the log trail to a folder (metadata only — file count).
   | 'diagnostics.export'
+  | 'feedback.send'
+  | 'feedback.save'
   | 'llm.call'
   | 'time-saved.event'
   | 'outlook.draft'

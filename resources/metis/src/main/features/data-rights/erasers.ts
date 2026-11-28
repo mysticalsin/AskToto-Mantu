@@ -300,6 +300,7 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
       }
     },
     'operator-outbox': hook(() => host.purgeOperatorQueue()),
+    'feedback-outbox': pathEraser(entry('feedback-outbox'), host),
     'mcp-push-queue': pathEraser(entry('mcp-push-queue'), host),
     'history-cache': hook(() => host.clearHistoryCache()),
     'crash-logs': {
