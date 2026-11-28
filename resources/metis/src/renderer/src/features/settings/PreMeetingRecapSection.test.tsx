@@ -26,6 +26,8 @@ describe('PreMeetingRecapSection', () => {
     expect(toggles[1]!.props.on).toBe(false)
     expect(text).toContain(LIVE_COACH_COPY.recapSettings.externalHint)
     expect(LIVE_COACH_COPY.recapSettings.externalHint).toMatch(/empty/i)
+    expect(LIVE_COACH_COPY.recapSettings.externalHint).toContain('until you save a domain there')
+    expect(LIVE_COACH_COPY.recapSettings.externalHint).not.toContain('every meeting')
     expect(LIVE_COACH_COPY.recapSettings.externalHint).toMatch(/Settings → Meetings/)
     expect(text).not.toMatch(/tenant|client id|@/i)
   })

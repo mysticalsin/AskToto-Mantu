@@ -81,7 +81,7 @@ export function VocabCorrectionsTextarea({
   )
 }
 /**
- * "Suggest names from your meetings" — one-click seeding of the vocabulary-corrections list from the
+ * "Suggest names" — one-click seeding of the vocabulary-corrections list from the
  * brain's known people/account names (brain:entityNames). Fetches lazily on first click (not on every
  * Settings open), then shows names not already covered by an existing correction (same `from`, folded to
  * lowercase) or already present byte-identical as a correction's `to`. Clicking a chip appends
@@ -112,7 +112,7 @@ export function VocabSuggestions({
     return (
       <div className="mt-0.5">
         <TextButton onClick={load} disabled={loading || locked}>
-          {loading ? 'Looking…' : 'Suggest names from your meetings'}
+          {loading ? 'Looking…' : 'Suggest names'}
         </TextButton>
       </div>
     )

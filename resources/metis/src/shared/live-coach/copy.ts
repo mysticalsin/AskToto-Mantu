@@ -220,7 +220,7 @@ export const LIVE_COACH_COPY = {
     title: 'Before a meeting',
     external: 'External meetings',
     externalHint:
-      'On by default. Shows five minutes before a meeting with someone outside your company. Outside means an attendee domain is not the allowed email domain in Settings → Meetings. If that domain is empty, every meeting counts as external until you save one.',
+      'On by default. Shows five minutes before a meeting with someone outside your company. Outside means an attendee domain is not the allowed email domain in Settings → Meetings. If that domain is empty, a meeting is treated as external until you save a domain there.',
     internal: 'Internal meetings',
     internalHint: 'Off until you turn it on. A meeting is internal when every attendee domain is that same domain.'
   },
