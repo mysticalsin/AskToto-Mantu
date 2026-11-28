@@ -7,6 +7,8 @@ import {
   buildTrayInStages,
   createSingleFlight,
   formatTrayAccelerator,
+  traySettingsAccelerator,
+  traySettingsLabel,
   hiDpiSiblingPath,
   loadPresizedTrayIcon,
   loadTrayIcon,
@@ -528,6 +530,18 @@ describe('formatTrayAccelerator (M2-0515)', () => {
   it('gives an empty label for an unbound shortcut on every platform', () => {
     expect(formatTrayAccelerator('', 'win32')).toBe('')
     expect(formatTrayAccelerator('', 'darwin')).toBe('')
+    expect(formatTrayAccelerator('', 'linux')).toBe('')
+  })
+
+  it('names Linux keys with the same words Settings shows', () => {
+    expect(formatTrayAccelerator('CommandOrControl+Shift+Return', 'linux')).toBe('Ctrl+Shift+Enter')
+    expect(formatTrayAccelerator('Alt+Control+L', 'linux')).toBe('Alt+Ctrl+L')
+    expect(formatTrayAccelerator('Super+Space', 'linux')).toBe('Super+Space')
+    expect(formatTrayAccelerator('CommandOrControl+,', 'linux')).toBe('Ctrl+,')
+    expect(traySettingsLabel('linux')).toBe('Settings…  (Ctrl+,)')
+    expect(traySettingsAccelerator('linux')).toBeUndefined()
+    expect(traySettingsLabel('darwin')).toBe('Settings…')
+    expect(traySettingsAccelerator('win32')).toBe('CommandOrControl+,')
   })
 })
 

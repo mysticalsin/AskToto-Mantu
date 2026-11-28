@@ -739,6 +739,8 @@ import {
   createSingleFlight,
   formatTrayAccelerator,
   trayListenBase,
+  traySettingsAccelerator,
+  traySettingsLabel,
   loadPresizedTrayIcon,
   scheduleTrayAfterFirstPaint,
   trayIconPaths,
@@ -5374,9 +5376,10 @@ function buildTrayMenu(): Menu {
     // sendHotkey() already reveals the window itself (non-activating — see showForAsk's doc comment)
     // when it isn't visible, so no separate show call is needed (or wanted) here.
     {
-      label: 'Settings…',
+      label: traySettingsLabel(process.platform),
       // Shown as the platform's Settings shortcut; the overlay itself handles Command-Comma while it has focus.
-      accelerator: 'CommandOrControl+,',
+      // Linux puts the same words in the label. A menu accelerator there asks GTK for a group this window does not have.
+      accelerator: traySettingsAccelerator(process.platform),
       registerAccelerator: false,
       click: () => {
         sendHotkey('settings')
