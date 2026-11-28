@@ -1697,14 +1697,14 @@ export const Review = memo(function Review({
           onCopy={copy}
         />
       )}
-
       {/* Recent meetings list */}
       {recentMeetings.length > 0 && (
         <section className="mt-1">
           <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
             <Clock size={11} /> Recent meetings
           </div>
-          <div className="scroll-thin flex max-h-[220px] flex-col gap-0.5 overflow-y-auto rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] p-1.5">
+          <div
+            className="flex flex-col gap-0.5 rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] p-1.5">
             {groupByDate(recentMeetings).map(([date, items]) => (
               <div key={date}>
                 <div className="px-2 pb-0.5 pt-1 text-[11px] font-semibold uppercase tracking-wider text-[color:var(--color-ink-3)]">
@@ -1721,9 +1721,9 @@ export const Review = memo(function Review({
                     }}
                     className="no-drag focus-ring flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-white/[0.06]"
                   >
-                    <span className="min-w-0 flex-1 truncate text-[12px] text-[color:var(--color-ink)]">
-                      {item.title}
-                    </span>
+                    <span title={item.title}
+                      className="min-w-0 flex-1 truncate text-[12px] text-[color:var(--color-ink)]">
+                      {item.title}</span>
                     <span className="shrink-0 text-[11px] text-[color:var(--color-ink-3)]">
                       {meetingTime(item.date)}
                     </span>
