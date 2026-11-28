@@ -151,6 +151,9 @@ describe('FITO-185-L poster paint contracts', () => {
     const heroSrc = readFileSync(join(__dirname, './onboarding-hero-video.ts'), 'utf8')
     expect(heroSrc).toMatch(/import localPosterUrl from '\.\.\/assets\/onboarding-hero-poster\.jpg'/)
     expect(heroSrc).toMatch(/export const ONBOARDING_HERO_POSTER_SRC = localPosterUrl/)
+    const welcome = readFileSync(join(__dirname, '../components/OnboardingWelcomeScene.tsx'), 'utf8')
+    expect(welcome).toContain("fetchpriority: 'high'")
+    expect(welcome).not.toContain('fetchPriority=')
   })
 })
 
