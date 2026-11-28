@@ -174,7 +174,8 @@ describe('Language and custom instructions', () => {
     expect(html).toContain('Live answers')
     expect(html).toContain('Saved summary')
     expect(html).toContain('Nothing extra is added')
-    expect(html).toContain('No AI is connected, so this is not added to an answer yet.')
+    const unused = 'No AI is connected, so this is not added to an answer yet.'
+    expect(html.split(unused).length - 1).toBe(2)
   })
 })
 

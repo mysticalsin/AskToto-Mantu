@@ -22,6 +22,7 @@ import {
 import type { BuiltinMode, ConversationMode, CustomMode, PublicSettings } from '@shared/ipc'
 import { BUILTIN_MODE_LABELS, MODE_GROUPS, modeLabel } from '@shared/ipc'
 import { DEFAULT_MODE_PROMPTS } from '@shared/prompts'
+import { aiIsConnected, customInstructionsNote } from './AiSection'
 import { LazyInput, LazyTextarea } from '../../ui/LazyText'
 import { ManagedChip } from '../../ui/ManagedChip'
 import { Section } from '../../ui/Section'
@@ -62,6 +63,7 @@ function ModePromptEditor({
     patch({ modePrompts: m })
   }
   return (
+    <>
     <details className="mode-instructions">
       <summary className="cursor-pointer text-[12px] font-medium text-[color:var(--cl-foreground)]">
         Instructions for this mode
@@ -92,6 +94,12 @@ function ModePromptEditor({
         <ManagedChip keys={settings.managedKeys} k="modePrompts" />
       </div>
     </details>
+    {!aiIsConnected(settings) ? (
+      <p className="m-0 mt-1.5 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+        {customInstructionsNote(false)}
+      </p>
+    ) : null}
+    </>
   )
 }
 
