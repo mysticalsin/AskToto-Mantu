@@ -138,10 +138,11 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
       }
     })
     const offReleased = window.toto.onQuietOutputReleased((batch) => {
+      const channels = batch?.channels
+      if (!live || !Array.isArray(channels)) return
       if (
-        live &&
-        batch.channels.includes('toast') &&
-        !batch.channels.some((channel) => channel === 'proactiveSuggestion' || channel === 'autoAnswerCard')
+        channels.includes('toast') &&
+        !channels.some((channel) => channel === 'proactiveSuggestion' || channel === 'autoAnswerCard')
       )
         setDeferredBatch(batch)
     })
@@ -225,7 +226,7 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
           <button
             type="button"
             onClick={() => setRestartNotice(null)}
-            className="ml-3 text-[color:var(--color-accent-2)]"
+            className="no-drag focus-ring ml-3 text-[color:var(--color-accent-2)]"
           >
             Dismiss
           </button>
@@ -237,7 +238,7 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
           <button
             type="button"
             onClick={() => setDeferredBatch(null)}
-            className="ml-3 text-[color:var(--color-accent-2)]"
+            className="no-drag focus-ring ml-3 text-[color:var(--color-accent-2)]"
           >
             Dismiss
           </button>
