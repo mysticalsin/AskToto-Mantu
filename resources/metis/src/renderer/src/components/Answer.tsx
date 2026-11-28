@@ -28,6 +28,18 @@ import { OtherModeNote } from './OtherModeNote'
 import { accelLabel } from '../lib/keys'
 import { isOnboardingDemoActive } from '../lib/onboarding-demo-guard'
 
+/** The empty answer card. A missing screen reader must not invite a capture. */
+export function emptyAnswerInvitation(input: {
+  stopped: boolean
+  captureAccel?: string
+  readerOff?: boolean
+}): string {
+  if (input.stopped) return 'Stopped before an answer.'
+  if (input.readerOff) return 'Ask a question.'
+  if (input.captureAccel) return `Ask a question or press ${accelLabel(input.captureAccel)} to capture your screen.`
+  return 'Ask a question, or use the camera button in the bar to capture your screen.'
+}
+
 /** A fact-check verdict: parse a leading "VERDICT: <X>" line; the rest is the bulleted reasoning. */
 const VERDICTS: Record<string, { label: string; chip: string }> = {
   TRUE: {
@@ -270,6 +282,7 @@ export const Answer = memo(function Answer({
   onSignInDust,
   onGoDeeper,
   captureAccel,
+  readerOff = false,
   askId,
   variant = 'default'
 }: {
@@ -309,6 +322,8 @@ export const Answer = memo(function Answer({
    *  rebinds or clears it in Settings → Shortcuts. Falls back to the shipped default when omitted (demo
    *  seeding / callers that don't thread it through). */
   captureAccel?: string
+  /** The screen reader is not on this computer, so the empty card must not invite a capture. */
+  readerOff?: boolean
   /** This answer's real id (App.tsx's ask.answer.id) — threaded into the rating so Operator attaches it
    *  to the exact answer, not whatever this process last happened to send. */
   askId?: string
@@ -651,9 +666,7 @@ export const Answer = memo(function Answer({
           {/* Capture can be UNBOUND ('' is the unbind sentinel — see the shortcuts schema in shared/ipc.ts),
               so never print a key hint with an empty key in it. Point at the bar's camera button instead,
               which is always there. Same truthfulness rule Bar.tsx:555 already applies to its tooltip. */}
-          {stopped ? 'Stopped before an answer.' : captureAccel
-            ? `Ask a question or press ${accelLabel(captureAccel)} to capture your screen.`
-            : 'Ask a question, or use the camera button in the bar to capture your screen.'}
+          {emptyAnswerInvitation({ stopped, captureAccel, readerOff })}
         </div>
         )}
       </div>

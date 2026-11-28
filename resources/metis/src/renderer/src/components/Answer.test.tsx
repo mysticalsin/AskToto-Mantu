@@ -195,6 +195,20 @@ describe('Answer stopped by the person (PE-2, PE-3)', () => {
     expect(html).not.toContain('capture your screen')
   })
 
+  it('does not invite a screen capture on an empty answer when the reader is off', () => {
+    const html = renderToStaticMarkup(
+      <Answer
+        text=""
+        streaming={false}
+        error={null}
+        captureAccel="CommandOrControl+Shift+S"
+        readerOff
+      />
+    )
+    expect(html).toContain('Ask a question.')
+    expect(html).not.toContain('capture your screen')
+  })
+
   it('shows the ordinary empty card, not a stop line, when the app cancelled before any output', () => {
     const html = renderToStaticMarkup(
       <Answer text="" streaming={false} error={null} label="Second question" completion="incomplete" />
