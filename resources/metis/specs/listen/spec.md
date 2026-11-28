@@ -130,6 +130,7 @@ dictation into other apps and spoken replies.
 | LISTEN-AC-16 | Spoken replies on, a meeting recording | An Ask answer completes | Nothing is spoken; state says muted for `meeting` | test `src/main/features/spoken-replies/spoken-replies-service.test.ts` |
 | LISTEN-AC-17 | Auto-answer on, provider ready, listening | The other side asks a complete question | An answer card is drafted once within the cooldown | by hand |
 | LISTEN-AC-18 | Listening, Pause pressed for over 20 s | User resumes | No false "not hearing the other side" note appears during the pause | by hand |
+| LISTEN-AC-19 | No microphone, and hold to talk is unavailable | Settings › Speech › Voice actions | The card says hold to talk is unavailable, and the conversation line does not add a second microphone sentence | test `src/renderer/src/features/settings/VoiceActionsSection.copy.test.ts` |
 
 ## Out of scope
 
@@ -150,3 +151,4 @@ dictation into other apps and spoken replies.
 |---|---|---|
 | 2026-11-12 | First version (baseline from code) | — |
 | 2026-11-12 | Decisions recorded; comment/doc gaps fixed | — |
+| 2026-11-28 | Voice actions conversation line stays quiet when hold to talk is already unavailable (LISTEN-AC-19) | — |

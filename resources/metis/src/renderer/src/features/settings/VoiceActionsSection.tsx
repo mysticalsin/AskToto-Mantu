@@ -63,6 +63,25 @@ export function voiceLatchDesc(input: {
   return VOICE_ACTIONS_COPY.latchDesc
 }
 
+/**
+ * The conversation line under Voice actions (LISTEN-AC-19).
+ * When the microphone is missing and hold to talk is already unavailable, the card says that.
+ * This line must not add a second microphone sentence.
+ */
+export function voiceConversationReason(input: {
+  managed: boolean
+  cloudOnly: boolean
+  noMic: boolean
+  shortcutUnavailable: boolean
+  on: boolean
+  conversationEnabled: boolean
+}): string | null {
+  if (input.managed || input.cloudOnly || (input.noMic && input.shortcutUnavailable)) return null
+  if (!input.noMic && !input.on) return VOICE_ACTIONS_COPY.conversationNeedsVoice
+  if (!input.noMic && input.on && !input.conversationEnabled) return VOICE_ACTIONS_COPY.conversationNeedsToggle
+  return null
+}
+
 /** Voice actions state from main: the effective on/off (build default, QA, policy) and whether the shortcut runs. */
 function useVoiceSnapshot(): VoiceStateSnapshot | null {
   const [snapshot, setSnapshot] = useState<VoiceStateSnapshot | null>(null)
@@ -169,13 +188,14 @@ export function VoiceActionsSection({
   const canStartConversation = on && conversationEnabled && !managed && !cloudOnly && !noMic
   const shortcutUnavailable = on && snapshot?.shortcut === 'unavailable'
   const subDisabled = managed || !on || shortcutUnavailable
-  let conversationReason: string | null = null
-  if (noMic && shortcutUnavailable && !managed && !cloudOnly) {
-    conversationReason = 'No microphone was found, so a spoken conversation cannot start.'
-  } else if (!noMic && !on && !managed && !cloudOnly) conversationReason = VOICE_ACTIONS_COPY.conversationNeedsVoice
-  else if (!noMic && on && !conversationEnabled && !managed && !cloudOnly) {
-    conversationReason = VOICE_ACTIONS_COPY.conversationNeedsToggle
-  }
+  const conversationReason = voiceConversationReason({
+    managed,
+    cloudOnly,
+    noMic,
+    shortcutUnavailable,
+    on,
+    conversationEnabled
+  })
   const conversationReasonId = conversationReason ? 'voice-actions-conversation-reason' : undefined
   const preview = !chosen && snapshot !== null && !snapshot.enabled && !cloudOnly
 

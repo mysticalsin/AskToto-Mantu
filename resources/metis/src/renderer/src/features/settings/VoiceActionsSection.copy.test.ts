@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { VOICE_ACTIONS_COPY, voiceLatchDesc } from './VoiceActionsSection'
+import { VOICE_ACTIONS_COPY, voiceConversationReason, voiceLatchDesc } from './VoiceActionsSection'
 
 describe('Voice actions copy', () => {
   it('a paused shortcut is explained in one sentence with the way out, and uses no dash', () => {
@@ -29,6 +29,20 @@ describe('Voice actions copy', () => {
       expect(text).not.toMatch(/Press the shortcut twice/)
       expect(text).not.toMatch(/[\u2013\u2014]/)
     }
+  })
+
+  it('does not add a microphone sentence when the card already says hold to talk is unavailable (LISTEN-AC-19)', () => {
+    expect(
+      voiceConversationReason({
+        managed: false,
+        cloudOnly: false,
+        noMic: true,
+        shortcutUnavailable: true,
+        on: true,
+        conversationEnabled: false
+      })
+    ).toBeNull()
+    expect(VOICE_ACTIONS_COPY.unavailable).toBe("Hold to talk isn't available on this computer yet.")
   })
 
   it('does not keep the toggle restatement or the start hint', () => {
