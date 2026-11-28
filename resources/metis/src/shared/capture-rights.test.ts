@@ -385,6 +385,7 @@ describe('F9: app path helpers and pane fallbacks', () => {
     expect(withMicrophoneDevices(by(linux, 'microphone'), 1).hint).toBeNull()
     const audio = by(linux, 'meetingAudio')
     expect(withSpeakerDevices(audio, 0)).toMatchObject({
+      status: 'needs-ok',
       statusText: 'No speaker',
       hint: 'This computer has no speaker output, so meeting audio cannot be tested.',
       buttonLabel: null
@@ -392,7 +393,8 @@ describe('F9: app path helpers and pane fallbacks', () => {
     expect(withSpeakerDevices(audio, null)).toEqual(audio)
     const screen = by(linux, 'screen')
     expect(withScreenReader(screen, true)).toMatchObject({
-      statusText: 'No reader',
+      status: 'needs-ok',
+      statusText: 'No screen reader',
       hint: 'The screen reader is not on this computer, so the screen cannot be read.',
       buttonLabel: null
     })
