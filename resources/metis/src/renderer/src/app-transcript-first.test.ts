@@ -6,6 +6,8 @@ import { describe, expect, it, vi } from 'vitest'
 import type { TranscriptLine, WriteupSpanPayload } from '@shared/ipc'
 import { WriteupSpans } from './lib/writeup-spans'
 import * as meetingSession from './lib/meeting-session'
+import { coldCallSummarySelected } from './lib/mode-summary-gate'
+import { savedRecapMode } from './lib/modes-used'
 
 // M2-0430: executes App's actual maybeFireRecap (the callback that runs once the post-Stop drain completes)
 // without booting App, the same way app-recap-lifecycle.test.ts runs its boundary callbacks. The host only
@@ -80,6 +82,9 @@ function host(settings: Record<string, unknown>) {
     },
     settings,
     mode: 'meeting',
+    meetingRunMode: () => String(settings.meetingMode ?? 'meeting'),
+    coldCallSummarySelected,
+    savedRecapMode,
     isDustReady: () => false,
     setRecapSkipped: vi.fn(),
     setRecapSaveError: vi.fn(),
@@ -130,15 +135,79 @@ describe('M2-0430: the transcript is saved when the drain completes, never gated
     expect(h.events).toEqual([])
   })
 
-  it('fires after-meeting coaching only when cloudCoachOn is true', () => {
+  it('starts cold-call coaching only for a cold-call meeting, and tags the summary with that meeting mode', () => {
     const ready = { localSummaryReady: true, providerReady: false }
-    const off = host({ ...ready, cloudCoachOn: false })
+    const meeting = host({ ...ready, cloudCoachOn: true, meetingMode: 'meeting' })
+    meeting.maybeFireRecap()
+    expect(meeting.context.generateColdCallCoaching).not.toHaveBeenCalled()
+    expect(meeting.context.ask.run.mock.calls[0]?.[0]).toMatchObject({ mode: 'summary', recapMode: 'meeting' })
+
+    const guessed = host({ ...ready, cloudCoachOn: true, meetingMode: 'cold call' })
+    guessed.maybeFireRecap()
+    expect(guessed.context.generateColdCallCoaching).not.toHaveBeenCalled()
+    expect(guessed.context.ask.run.mock.calls[0]?.[0]).toMatchObject({ recapMode: 'general' })
+
+    const off = host({ ...ready, cloudCoachOn: false, meetingMode: 'cold-call' })
     off.maybeFireRecap()
     expect(off.context.generateColdCallCoaching).not.toHaveBeenCalled()
+    expect(off.context.ask.run.mock.calls[0]?.[0]).toMatchObject({ recapMode: 'cold-call' })
 
-    const on = host({ ...ready, cloudCoachOn: true })
+    const on = host({ ...ready, cloudCoachOn: true, meetingMode: 'cold-call' })
     on.maybeFireRecap()
     expect(on.context.generateColdCallCoaching).toHaveBeenCalledTimes(1)
+    expect(on.context.ask.run.mock.calls[0]?.[0]).toMatchObject({ recapMode: 'cold-call' })
+  })
+
+  it('the coaching callback itself never asks the model for another mode, an empty transcript, or a path', () => {
+    const coaching = { run: vi.fn() }
+    const touched: string[] = []
+    const context = vm.createContext({
+      listen: {
+        text: () => {
+          touched.push('text')
+          return 'THEM: Synthetic closing remark.'
+        }
+      },
+      meetingRunMode: () => 'sales',
+      coldCallSummarySelected,
+      isDustReady: () => {
+        touched.push('dust')
+        return false
+      },
+      settings: null,
+      coaching,
+      coldCallCoachingAsk: () => {
+        touched.push('prompt')
+        return { mode: 'answer', prompt: 'synthetic' }
+      }
+    })
+    const run = evaluate<() => unknown>(callbackSource('generateColdCallCoaching'), context)
+    expect(run()).toBeUndefined()
+    expect(coaching.run).not.toHaveBeenCalled()
+    expect(touched).toEqual([])
+
+    for (const mode of ['interview', 'cold call', 'C:\\meetings\\cold-call', 'sales/discovery']) {
+      context.meetingRunMode = () => mode
+      expect(run(), mode).toBeUndefined()
+    }
+    expect(coaching.run).not.toHaveBeenCalled()
+    expect(touched).toEqual([])
+
+    context.meetingRunMode = () => 'cold-call'
+    context.listen = { text: () => '  \n  ' }
+    expect(run()).toBeUndefined()
+    expect(coaching.run).not.toHaveBeenCalled()
+    expect(touched).toEqual([])
+
+    context.listen = {
+      text: () => {
+        touched.push('text')
+        return 'THEM: Synthetic closing remark.'
+      }
+    }
+    run()
+    expect(touched).toEqual(['text', 'dust', 'prompt'])
+    expect(coaching.run).toHaveBeenCalledTimes(1)
   })
 })
 

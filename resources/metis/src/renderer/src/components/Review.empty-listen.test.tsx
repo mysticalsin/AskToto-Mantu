@@ -420,9 +420,11 @@ function review(props: {
     onBookMeetings: () => void
   }
   isPastMeeting?: boolean
+  mode?: string
 }): ReactElement {
   return (
     <Review
+      mode={props.mode ?? (props.coldCall ? 'cold-call' : 'general')}
       recap={props.recap === undefined ? null : props.recap}
       lines={props.lines ?? []}
       savedPath={props.savedPath ?? null}

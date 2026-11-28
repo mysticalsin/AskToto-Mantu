@@ -191,6 +191,7 @@ import { micSpeakerLabel } from '@shared/speaker-names'
 import { useRevokedMeetingSave } from './lib/revoked-meeting-save'
 import { initialSettingsTabFromLaunch, initialViewFromLaunch, type OpenTab } from './lib/app-launch'
 import { afterMeetingCoachEnabled } from './lib/after-meeting-coach'
+import { coldCallSummarySelected, reviewModeFor, useMeetingRunMode } from './lib/mode-summary-gate'
 import { useRecoveredDraftCount } from './lib/recovered-draft-count'
 import { DEMO } from './lib/app-demo'
 import {
@@ -941,6 +942,7 @@ export function App(): JSX.Element {
 
   // Where the meeting on screen is between Start and leaving its Review; see lib/meeting-session.
   const meetingSessionRef = useRef(IDLE_SESSION)
+  const meetingRunMode = useMeetingRunMode(mode, meetingSessionRef.current.phase === 'live')
   // Mirrors Review's own recapDirty (an in-progress, unsaved recap edit) so the global Escape handler can
   // gate on the same check Review's in-panel exits (Resume / New meeting / Recent meetings) already use —
   // Escape used to be the only exit that could silently discard an edit, since its sole guard was
@@ -1000,7 +1002,7 @@ export function App(): JSX.Element {
   useEffect(() => {
     if (!listen.listening) return
     return startDraftAutosave({
-      mode,
+      mode: meetingRunMode(),
       getLines: () => autosaveLinesRef.current,
       getStartedAt: () => meetingStartRef.current,
       title: defaultMeetingTitle,
@@ -1029,7 +1031,7 @@ export function App(): JSX.Element {
     // Save tapped while autosave is mid-IPC) writes the meeting twice under two paths.
     if (meetingSaveIsRedundant(listen.lines.length, id, savedRef.current, claimedSavesRef.current)) return
     if (meetingSaveGateRef.current.isActive(id)) return
-    const title = defaultMeetingTitle(lines, mode)
+    const title = defaultMeetingTitle(lines, meetingRunMode())
     const outcomePromise = meetingSaveGateRef.current.run(
       id,
       () => String(meetingStartRef.current),
@@ -1037,7 +1039,7 @@ export function App(): JSX.Element {
         claimedSavesRef.current.add(id)
         return window.toto.saveTranscript({
           title,
-          mode,
+          mode: meetingRunMode(),
           modesUsed: modesUsedFor(startedAt),
           startedAt,
           durationMs: storedMeetingDurationMs(startedAt, lines, Date.now()),
@@ -1075,7 +1077,7 @@ export function App(): JSX.Element {
     setSaveError(null)
     setSaveAttempts(0)
     setSaveGaveUp(false)
-  }, [ask.answer, listen.lines, mode])
+  }, [ask.answer, listen.lines, meetingRunMode])
 
   // auto-save the meeting to the OneDrive folder once the review notes finish.
   // Depend on primitives, not the answer object, so stream deltas don't re-trigger the effect.
@@ -1139,7 +1141,7 @@ export function App(): JSX.Element {
 
     const startedAt = meetingStartRef.current
     const lines = [...listen.lines]
-    const title = defaultMeetingTitle(lines, mode)
+    const title = defaultMeetingTitle(lines, meetingRunMode())
 
     const doSave = async (): Promise<string | null> => {
       // Acquire the in-flight lock only when the save actually starts — never at effect time. On the
@@ -1159,7 +1161,7 @@ export function App(): JSX.Element {
           claimedSavesRef.current.add(id)
           return window.toto.saveTranscript({
             title,
-            mode,
+            mode: meetingRunMode(),
             modesUsed: modesUsedFor(startedAt),
             startedAt,
             durationMs: storedMeetingDurationMs(startedAt, lines, Date.now()),
@@ -1222,7 +1224,7 @@ export function App(): JSX.Element {
     answerCompletion,
     savedPath,
     listen.lines,
-    mode,
+    meetingRunMode,
     saveAttempts,
     discardPendingOwner
   ])
@@ -1507,15 +1509,11 @@ export function App(): JSX.Element {
     ]
   )
 
-  // Fires the deferred post-meeting recap once listen.stop() reaches its terminal drain state and
-  // listen.listening flips false. Healthy queued windows have committed at that point; a no-progress
-  // expiry may instead leave listen.error reporting an incomplete transcript. Reading listen.text() any
-  // earlier (the old behavior) silently dropped work the drain machinery exists to preserve. Gated on
-  // the meeting session's `stopping` phase, so it is a no-op on every OTHER listen.listening flip.
-  // After-meeting coach. maybeFireRecap fires it when a cloud coach is set up, and Review can replay it.
+  // Recap fires once the post-stop drain settles. Cold-call coaching is a separate ask, only for a
+  // meeting that ran in cold-call mode, so any other mode never spends a second model call.
   const cloudCoachOn = afterMeetingCoachEnabled(settings)
-  // Reads the live transcript fresh each call, so a Retry on this session uses the same text.
   const generateColdCallCoaching = useCallback(() => {
+    if (!coldCallSummarySelected(meetingRunMode())) return undefined
     const tx = listen.text()
     if (!tx.trim()) return undefined
     const dustReady = isDustReady(
@@ -1524,7 +1522,8 @@ export function App(): JSX.Element {
       settings?.providerModels ?? {}
     )
     coaching.run({ ...coldCallCoachingAsk(tx), ...(dustReady ? { providerOverride: 'dust' as const } : {}) })
-  }, [listen.text, coaching.run, settings?.hasKeys, settings?.dustWorkspaceId, settings?.providerModels])
+  }, [listen.text, coaching.run, meetingRunMode, settings?.hasKeys, settings?.dustWorkspaceId,
+    settings?.providerModels])
 
   const maybeFireRecap = useCallback(() => {
     if (listen.listening) return
@@ -1579,6 +1578,7 @@ export function App(): JSX.Element {
     const runId = ask.run({
       mode: preferLocalSummary ? 'summary' : 'recap',
       transcript: tx,
+      recapMode: savedRecapMode(meetingRunMode()),
       // Inert server-side for mode:'recap'/'summary' (the transcript alone builds the request) — but keeps
       // retryAnswer's replay-gate (ask.answer?.prompt) truthy so "Retry summary" works after a failure,
       // same reasoning as the Summarize quick action above.
@@ -1592,9 +1592,8 @@ export function App(): JSX.Element {
       // A fresh meeting never inherits whatever ordinary answer happened to be visible before Stop.
       priorText: ''
     }
-    // The after-meeting coach shares the recap trigger and is its own ask, so a coaching failure
-    // cannot blank the recap. It runs when a cloud coach is configured, not only for a cold call.
-    if (cloudCoachOn) generateColdCallCoaching()
+    // Separate ask so a coaching failure cannot blank the recap. Cold-call mode only, with a cloud coach.
+    if (cloudCoachOn && coldCallSummarySelected(meetingRunMode())) generateColdCallCoaching()
   }, [
     listen.listening,
     listen.text,
@@ -1608,7 +1607,8 @@ export function App(): JSX.Element {
     settings?.dustWorkspaceId,
     settings?.providerModels,
     cloudCoachOn,
-    generateColdCallCoaching
+    generateColdCallCoaching,
+    meetingRunMode
   ])
 
   // listen.listening flips true -> false exactly once (the moment the post-stop drain settles), so this
@@ -1673,10 +1673,10 @@ export function App(): JSX.Element {
       if (discardPendingOwnerRef.current === id || discardedMeetingRef.current === id) return null
       if (meetingSaveIsRedundant(lines.length, id, savedRef.current, claimedSavesRef.current)) return null
       claimedSavesRef.current.add(id) // before the first await; kept if it lands, released if it does not
-      const title = defaultMeetingTitle(lines, mode)
+      const title = defaultMeetingTitle(lines, meetingRunMode())
       const payload = {
         title,
-        mode,
+        mode: meetingRunMode(),
         modesUsed: modesUsedFor(started),
         startedAt: started,
         durationMs: storedMeetingDurationMs(started, lines, Date.now()),
@@ -1714,7 +1714,7 @@ export function App(): JSX.Element {
         return null
       }
     },
-    [mode, modesUsedFor, meetingSaveRetry]
+    [meetingRunMode, modesUsedFor, meetingSaveRetry]
   )
 
   // Same durable save, but for a meeting that is still ON SCREEN in Review rather than being left behind,
@@ -2661,7 +2661,7 @@ export function App(): JSX.Element {
     })
     return (
       <Review
-        mode={mode}
+        mode={reviewModeFor(!!pm, pm?.mode, meetingRunMode())}
         recap={
           generatingThisPm
             ? recapGenDisplay
@@ -2742,7 +2742,7 @@ export function App(): JSX.Element {
             : reset
         }
         coldCall={
-          !pm && cloudCoachOn
+          !pm && cloudCoachOn && coldCallSummarySelected(meetingRunMode())
             ? {
                 coaching: coaching.answer,
                 onRetryCoaching: listen.lines.some((line) => !line.provisional && line.text.trim())
