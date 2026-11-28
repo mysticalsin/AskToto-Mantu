@@ -10,6 +10,7 @@ import { ctl } from '../../ui/ctl'
 import { patchSettingsChecked } from '../../lib/settings-patch-result'
 import { useConfirm } from '../../ui/confirm-context'
 import { autoRecordMeetingsDesc } from './auto-record-copy'
+import { meetingAlertsControl } from './meeting-alerts-copy'
 import { notificationsView, useSettingsOsState } from './os-state'
 import { OsSettingsHint } from './OsSettingsHint'
 import { OUTLOOK_SIGN_OUT_CONFIRMATION } from './settings-confirmations'
@@ -192,8 +193,16 @@ export function CalendarTab({
   const isOutlookConnected = account?.signedIn === true
   const accountSurface = accountSurfaceForMicrosoftAuth(settings.microsoftAuth)
   // Meeting alerts show what the OS allows, with a way to fix it when it refuses (HIG).
+  // Without Microsoft sign-in there is no calendar to alert on, so the row stays off and does not write.
   const { osState } = useSettingsOsState()
   const alerts = notificationsView(settings.meetingNotifications ?? false, osState?.notifications)
+  const alertsManaged = settings.managedKeys.includes('meetingNotifications')
+  const alertsControl = meetingAlertsControl({
+    savedOn: settings.meetingNotifications === true,
+    signedIn: authStatus === null ? null : authStatus.signedIn === true,
+    osOn: alerts.on,
+    managed: alertsManaged
+  })
   const alertsHintId = useId()
 
   return (
@@ -202,13 +211,20 @@ export function CalendarTab({
       <Section title="Notifications" icon={Bell}>
         <ToggleRow
           label="Meeting alerts"
-          on={alerts.on}
-          onChange={(v) => void patch({ meetingNotifications: v })}
-          disabled={settings.managedKeys.includes('meetingNotifications')}
+          desc={alertsControl.desc ?? undefined}
+          on={alertsControl.on}
+          onChange={(v) => {
+            if (!alertsControl.writes) return
+            void patch({ meetingNotifications: v })
+          }}
+          disabled={alertsControl.disabled}
+          managedChip={alertsControl.managedChip}
           icon={Bell}
-          describedBy={alerts.hint ? alertsHintId : undefined}
+          describedBy={!alertsControl.desc && alerts.hint ? alertsHintId : undefined}
         />
-        {alerts.hint && <OsSettingsHint id={alertsHintId} text={alerts.hint} pane="notifications" />}
+        {!alertsControl.desc && alerts.hint && (
+          <OsSettingsHint id={alertsHintId} text={alerts.hint} pane="notifications" />
+        )}
         <ToggleRow
           label="Auto record meetings"
           desc={autoRecordMeetingsDesc({
