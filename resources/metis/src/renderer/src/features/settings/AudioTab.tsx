@@ -326,6 +326,9 @@ export function AudioTab({
   const noSpeaker = audioDevices != null && audioDevices.output === 0
   const speakerNote = 'This computer has no speaker output, so this cannot play.'
   const canDraft = settings.providerReady || settings.localSuggestReady || settings.localFallbackReady
+  const noMic = audioDevices != null && audioDevices.input === 0
+  const replyWaitLocked = settings.managedKeys.includes('suggestEverySec')
+  const replyWaitPaused = !canDraft || noMic
   const canPrepare = settings.providerReady || settings.localSuggestReady
   useEffect(() => {
     void window.toto
@@ -430,7 +433,11 @@ export function AudioTab({
         />
         <label className="flex items-center justify-between gap-3 px-1 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
           <span className="flex items-center gap-2">
-            Wait {settings.suggestEverySec} seconds between replies
+            {noMic
+              ? 'No microphone was found, so a reply cannot start.'
+              : !canDraft
+                ? 'Replies wait until an AI is connected.'
+                : `Wait ${settings.suggestEverySec} seconds between replies`}
             <ManagedChip keys={settings.managedKeys} k="suggestEverySec" />
           </span>
           <input
@@ -439,11 +446,12 @@ export function AudioTab({
             max={120}
             step={5}
             value={settings.suggestEverySec}
-            disabled={settings.managedKeys.includes('suggestEverySec')}
+            disabled={replyWaitLocked || replyWaitPaused}
             onChange={(e) => patch({ suggestEverySec: Number(e.target.value) })}
+            aria-label="Seconds between replies"
             className={[
               'no-drag accent-[var(--cl-primary)]',
-              settings.managedKeys.includes('suggestEverySec') ? 'opacity-60' : ''
+              replyWaitLocked || replyWaitPaused ? 'opacity-60' : ''
             ].join(' ')}
           />
         </label>
