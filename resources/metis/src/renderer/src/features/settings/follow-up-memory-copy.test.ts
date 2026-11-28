@@ -10,7 +10,9 @@ describe('follow-up memory copy', () => {
 
   it('does not mention a live meeting when nothing can be heard', () => {
     const text = followUpMemoryDesc(true)
-    expect(text).toBe("On by default. Follow-ups can use this chat's recent answers for 10 minutes.")
+    expect(text).toBe(
+      "On by default. Follow-ups can use this chat's recent answers for 10 minutes, once an answer exists."
+    )
     expect(text).not.toContain('live meeting')
   })
 
