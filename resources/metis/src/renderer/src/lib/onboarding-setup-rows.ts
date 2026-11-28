@@ -53,6 +53,8 @@ export function setupRowsForSpeechPackPolicy(policy: LocalSpeechPackSetting, win
  *  change — the OS privacy pane is the only way back, exactly as the screen row already offers. */
 export function micRowStatus(status: PermissionStatus | undefined): { state: SetupRowState; detail: string } {
   if (status === 'granted') return { state: 'ready', detail: 'granted' }
+  // Linux and Windows report this when the OS has no per-app microphone consent. Asking would never finish.
+  if (status === 'not-required') return { state: 'ready', detail: 'No permission needed' }
   if (status === 'denied') return { state: 'blocked', detail: 'permission denied' }
   return { state: 'action', detail: 'needs permission' }
 }

@@ -190,6 +190,7 @@ describe('MQA-093 — a DENIED microphone is not the same row state as one that 
 
   it('keeps every other status behaving as it did', () => {
     expect(micRowStatus('granted')).toEqual({ state: 'ready', detail: 'granted' })
+    expect(micRowStatus('not-required')).toEqual({ state: 'ready', detail: 'No permission needed' })
     expect(micRowStatus('unknown')).toEqual({ state: 'action', detail: 'needs permission' })
     expect(micRowStatus(undefined)).toEqual({ state: 'action', detail: 'needs permission' })
   })

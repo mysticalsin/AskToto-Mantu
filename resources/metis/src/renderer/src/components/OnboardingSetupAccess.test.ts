@@ -66,7 +66,8 @@ describe('P1 #5: onboarding permissions step', () => {
 
   it('the microphone row has a request button until it is granted, and the pane link once denied', () => {
     for (const windows of [false, true]) {
-      for (const status of ['unknown', 'not-required', undefined] as const) {
+      expect(micRowStatus('not-required').state).toBe('ready')
+      for (const status of ['unknown', undefined] as const) {
         const row = micRowStatus(status)
         expect(row.state).toBe('action')
         const html = renderToStaticMarkup(
