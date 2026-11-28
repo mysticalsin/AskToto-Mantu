@@ -158,7 +158,15 @@ export async function beginDustDeviceLogin(): Promise<DustDeviceLoginStart> {
     }
     // The only side effect of this step. A begin the renderer dropped, or one a newer begin replaced, stops here.
     if (attempt !== beginEpoch) return { ok: false, error: 'Dust sign-in was canceled.' }
-    await shell.openExternal(data.verification_uri_complete)
+    // The code is still useful when the browser does not open. Do not drop the sign-in for that.
+    try {
+      await Promise.race([
+        shell.openExternal(data.verification_uri_complete),
+        new Promise<void>((resolve) => setTimeout(resolve, 4_000))
+      ])
+    } catch {
+      /* the card shows the address */
+    }
     return {
       ok: true,
       deviceCode: data.device_code,
