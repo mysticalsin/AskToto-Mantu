@@ -6,6 +6,7 @@ import {
   listenToChoicesAbsent,
   liveTranscriptDesc,
   instantSuggestionsNote,
+  quietModeHelp,
   speakerSoundsAbsent,
   spokenLanguageHint,
   autoAnswerDesc,
@@ -42,6 +43,14 @@ describe('Speaker sounds', () => {
     expect(speakerSoundsAbsent()).toBe(
       'This computer has no speaker output, so the recording chime, sound cues, and interface sounds cannot play.'
     )
+  })
+})
+
+describe('Quiet mode help', () => {
+  it('follows the choice', () => {
+    expect(quietModeHelp('off')).toBe('Métis does not stay quiet.')
+    expect(quietModeHelp('always')).toBe('Métis stays quiet all the time.')
+    expect(quietModeHelp('calls-and-screen-sharing')).toBe('Stay quiet during calls and screen sharing')
   })
 })
 

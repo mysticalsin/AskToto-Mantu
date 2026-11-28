@@ -79,6 +79,13 @@ function getAudioChoices(): {
 const AUDIO_SOURCE_LOCK_REASON =
   "Your organization chooses whose audio is transcribed. You can't change it here."
 
+/** The line under Quiet mode follows the choice. The calls choice keeps its own share caveat. */
+export function quietModeHelp(mode: string): string {
+  if (mode === 'off') return 'Métis does not stay quiet.'
+  if (mode === 'always') return 'Métis stays quiet all the time.'
+  return 'Stay quiet during calls and screen sharing'
+}
+
 /** The off-state line for preloading the screen. A missing reader must not promise that turning it on will read. */
 export function preloadScreenOffHint(readerOff: boolean): string {
   if (readerOff) return `This stays off. ${SCREEN_READER_ABSENT}`
@@ -512,7 +519,7 @@ export function AudioTab({
           <span className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
             <span id={quietTitleId}>Quiet mode</span> <ManagedChip keys={settings.managedKeys} k="quietMode" />
           </span>
-          <span id={quietHelpId}>Stay quiet during calls and screen sharing</span>
+          <span id={quietHelpId}>{quietModeHelp(settings.quietMode)}</span>
           <select
             aria-labelledby={quietTitleId}
             aria-describedby={
