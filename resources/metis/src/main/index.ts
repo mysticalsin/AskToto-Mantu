@@ -731,7 +731,7 @@ import { registerBrainIpc } from './ipc/brain-ipc'
 import { OPERATOR_STATUS_SIGNED_OUT, registerOperatorReportingIpc } from './ipc/operator-reporting-ipc'
 import { registerRecallIpc } from './ipc/recall-ipc'
 import { createExportService } from './features/export/export-service'
-import { registerExportIpc } from './ipc/export-ipc'
+import { drainFeedbackOnHeartbeat, noteBootEarlyDeath, registerSupportIpc } from './lifecycle/support-wiring'
 import { registerHistoryIpc } from './ipc/history-ipc'
 import { registerWorkspaceIpc } from './ipc/workspace-ipc'
 import { registerImportAudioIpc } from './ipc/import-audio-ipc'
@@ -1152,6 +1152,7 @@ function privateViewOn(): boolean {
 
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
+let openFeedbackReporter = (): void => {}
 let audioSelfTest = false // the arm is a setup self-test (a tone, nothing recorded), not a meeting
 const speechCaptureGrants = new SpeechCaptureGrantRegistry()
 let speechNavigationEpoch = 1
@@ -5325,6 +5326,7 @@ function buildTrayMenu(): Menu {
           writeText: (text) => clipboard.writeText(text)
         })
     },
+    { label: 'Report a problem…', click: () => openFeedbackReporter() },
     {
       label: 'Restart Métis window',
       enabled: !captureActiveForWindowRestart(),
@@ -5540,7 +5542,10 @@ function operatorRuntimeHooks() {
     onCrmRetry: (ids: string[]) => applyOperatorCrmRetries(ids),
     onReadinessChanged: notifySettingsChanged,
     beforeHeartbeat: () => enrollmentTick('heartbeat'),
-    afterHeartbeat: enrollmentAfterHeartbeat,
+    afterHeartbeat: async (beat: Parameters<typeof enrollmentAfterHeartbeat>[0]) => {
+      await enrollmentAfterHeartbeat(beat)
+      await drainFeedbackOnHeartbeat(beat)
+    },
     beforePolicyRefresh: async () => {
       await speechDesktop?.refresh('policy-refresh')
     }
@@ -7019,24 +7024,16 @@ function registerIpc(): void {
     backfillSpeakerNames
   })
 
-  registerExportIpc({
+  openFeedbackReporter = registerSupportIpc({
     ipcMain,
     assertMainWindow,
     requireAuth,
     exporter,
     receiptLogPath: exportReceiptLogPath,
-    downloadsPath: () => app.getPath('downloads'),
-    userDataPath: () => app.getPath('userData'),
-    appInfo: () => ({
-      version: app.getVersion(),
-      platform: process.platform,
-      arch: process.arch,
-      packaged: app.isPackaged
-    }),
-    openPath: (path) => shell.openPath(path),
-    showItemInFolder: (path) => shell.showItemInFolder(path),
-    audit: auditLog
-  })
+    audit: (event, data) => auditLog(event, data),
+    overlay: () => win,
+    priorShutdown: () => observability?.priorShutdown ?? 'unknown'
+  }).openReporter
 
   registerDiscardSavedTranscriptIpc({
     ipcMain,
@@ -9073,7 +9070,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       // consecutive launches of the shipped 1.5.4 Windows build — unwinds past V8 entirely, so nothing in
       // this process ever runs again: no crash-*.log, no audit line, no window, no dialog. Only the NEXT
       // launch can report it, and only if this one left a mark before doing the dangerous work.
-      const earlyDeath = beginBootWatch(app.getPath('userData'), app.getVersion())
+      const earlyDeath = noteBootEarlyDeath(beginBootWatch(app.getPath('userData'), app.getVersion()))
       // FITO-185-B: keep the process unsuspended until the 15s endBootWatch / will-quit clear runs.
       setBootPowerSaveBlock(true)
       // FITO-185-G-SHOW / G-TIMER: idempotent sentinel clear. Purpose of boot-incomplete is early death

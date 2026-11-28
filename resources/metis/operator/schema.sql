@@ -453,3 +453,15 @@ CREATE TABLE IF NOT EXISTS enrollments (
 CREATE INDEX IF NOT EXISTS enrollments_device ON enrollments(device_id, created_at);
 CREATE INDEX IF NOT EXISTS enrollments_token ON enrollments(token_kid, created_at);
 CREATE INDEX IF NOT EXISTS enrollments_oid ON enrollments(sso_oid_hash);
+
+CREATE TABLE IF NOT EXISTS feedback_reports (
+  id TEXT PRIMARY KEY, device_id TEXT NOT NULL, license_jti TEXT, received_at INTEGER NOT NULL,
+  kind TEXT NOT NULL, text TEXT NOT NULL, app_version TEXT NOT NULL, platform TEXT NOT NULL,
+  arch TEXT NOT NULL, os_version TEXT NOT NULL, crash_json TEXT,
+  status TEXT NOT NULL DEFAULT 'new',            -- new | validated | rejected | ticketed
+  severity INTEGER, owner_title TEXT, owner_note TEXT, decided_at INTEGER,
+  ticket_id INTEGER, ticket_url TEXT, ticket_error TEXT, purge_after INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS feedback_reports_status ON feedback_reports(status, received_at);
+CREATE TABLE IF NOT EXISTS feedback_blobs (
+  report_id TEXT NOT NULL, kind TEXT NOT NULL,   -- diagnostics | screenshot
+  body TEXT NOT NULL, bytes INTEGER NOT NULL, purge_after INTEGER NOT NULL, PRIMARY KEY (report_id, kind));

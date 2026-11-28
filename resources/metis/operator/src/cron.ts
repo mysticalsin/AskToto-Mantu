@@ -1,9 +1,11 @@
 /**
  * The Worker's nightly cron body (G81): retention first, then usage reconciliation for yesterday and
- * today, so a late-ingested Ask (or a restart that missed a run) heals on the next tick. No step may
- * take another down, and no log line carries anything but `{t, ok, day, seats, drift, error}`.
+ * today, so a late-ingested Ask (or a restart that missed a run) heals on the next tick. Feedback
+ * rows past their purge time go next. No step may take another down. Logs carry counts and status
+ * only: never report text, a device id, or meeting content.
  */
 import type { D1DatabaseLike } from './d1'
+import { purgeFeedback } from './feedback/store'
 import { utcMidnight } from './meters'
 import { pruneRetention } from './retention'
 import type { OperatorStore } from './store'
@@ -44,6 +46,19 @@ export async function runNightly(
     } catch {
       reconciled.push({ day, ok: false, error: 'reconcile failed' })
       log({ t: 'reconcile', ok: false, day, error: 'reconcile failed' })
+    }
+  }
+  if (db) {
+    try {
+      const purged = await purgeFeedback(db, now)
+      log({ t: 'feedback-purge', ok: true, reports: purged.reports, blobs: purged.blobs })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      log({
+        t: 'feedback-purge',
+        ok: false,
+        error: /no such table/i.test(message) ? 'not migrated' : 'feedback purge failed'
+      })
     }
   }
   return { retention, reconciled }
