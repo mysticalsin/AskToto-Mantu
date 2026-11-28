@@ -1,10 +1,23 @@
 import { describe, expect, it } from 'vitest'
 import { readModuleSource } from '../../test-helpers/module-source'
 
-const app =
-  readModuleSource(__dirname, './App').text +
-  '\n' +
-  readModuleSource(__dirname, './features/answer/useAskController').text
+function readAppSurface(): string {
+  const parts = [
+    './App',
+    './features/answer/useAskController',
+    './features/answer/useQuickActions',
+    './features/bar/AppGates',
+    './features/bar/useOverlayChrome',
+    './features/bar/useGlobalHotkeys',
+    './features/bar/BarContainer'
+  ]
+  return parts
+    .map((name) => readModuleSource(__dirname, name).text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
+
+const app = readAppSurface()
 const NOTICE = 'Sign in to use your company AI, or connect your AI CLI in Settings.'
 
 /**

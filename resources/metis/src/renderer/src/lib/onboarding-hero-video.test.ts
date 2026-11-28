@@ -10,6 +10,16 @@ import {
   playOnboardingVideo,
   resolveOnboardingHeroVideoSrc
 } from './onboarding-hero-video'
+import { readModuleSource } from '../../../test-helpers/module-source'
+
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `../features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, '../App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
 
 const experience = readFileSync(join(__dirname, '../components/OnboardingExperience.tsx'), 'utf8')
 const css = readAppCss()
@@ -137,7 +147,7 @@ describe('Act 1 welcome video + liquid glass (not a Bloom/Axon page)', () => {
   })
 
   it('does not eager-preload from App boot; Act 1 owns local auto load + poster', () => {
-    const appSrc = readFileSync(join(__dirname, '../App.tsx'), 'utf8')
+    const appSrc = readAppSurface()
     const heroSrc = readFileSync(join(__dirname, './onboarding-hero-video.ts'), 'utf8')
     expect(appSrc).not.toMatch(/preloadOnboardingHeroVideo/)
     expect(heroSrc).toMatch(/document\.head\.appendChild/)

@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { readModuleSource } from '../../../test-helpers/module-source'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { InfrastructureError, withInfraRetry } from '../../../main/features/components/speech-pack/packaged-verifier-harness'
@@ -105,7 +106,11 @@ describe('consent reminder session dismissal', () => {
     const at = overlay.indexOf('onOpenSettings=')
     expect(overlay.slice(at, at + 60)).toContain('onOpenSpeechSettings')
     expect(overlay.slice(at, at + 60)).not.toContain('onOpenShortcuts')
-    const app = readFileSync(join(root, 'src/renderer/src/App.tsx'), 'utf8')
+    const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+    const app = parts
+      .map((name) => readModuleSource(__dirname, `../features/bar/${name}`).text)
+      .concat(readModuleSource(__dirname, '../App').text)
+      .join('\n')
     expect(app).toContain("onOpenSpeechSettings={() => openSettings('audio')}")
   })
 

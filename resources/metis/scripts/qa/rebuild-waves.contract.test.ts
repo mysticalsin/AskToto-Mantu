@@ -440,7 +440,11 @@ describe('QA rebuild contracts — Wave 2 routing + failover notice', () => {
   })
 
   it('App renders a dismissible failover chip', () => {
-    const app = read('src/renderer/src/App.tsx')
+    const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+    const app = parts
+      .map((name) => readModuleSource(join(ROOT, 'src/renderer/src'), `./features/bar/${name}`).text)
+      .concat(readModuleSource(join(ROOT, 'src/renderer/src'), './App').text)
+      .join('\n')
     expect(app).toMatch(/settings\?\.lastFailover/)
     expect(app).toMatch(/dismissFailoverNotice/)
   })

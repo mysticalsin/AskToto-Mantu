@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { IDLE_WALKTHROUGH_VIEW, type WalkthroughView } from '@shared/walkthrough-view'
+import { readModuleSource } from '../../../test-helpers/module-source'
 import { WalkthroughCoachCard } from './WalkthroughCoachCard'
 
 const render = (over: Partial<WalkthroughView>): string =>
@@ -44,7 +45,11 @@ describe('WalkthroughCoachHost mounting (G45)', () => {
     const kind = 'tsx'
     const sidecar = readFileSync(resolve(__dirname, `RightEdgeSidecar.${kind}`), 'utf8')
     const dock = readFileSync(resolve(__dirname, `WalkthroughCoachDock.${kind}`), 'utf8')
-    const app = readFileSync(resolve(__dirname, `../App.${kind}`), 'utf8')
+    const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+    const app = parts
+      .map((name) => readModuleSource(__dirname, `../features/bar/${name}`).text)
+      .concat(readModuleSource(__dirname, '../App').text)
+      .join('\n')
     expect(sidecar).not.toContain('<WalkthroughCoachHost />')
     expect(dock.indexOf('<WalkthroughCoachHost />')).toBeGreaterThan(0)
     expect(dock).toContain('data-coach-dock="right"')

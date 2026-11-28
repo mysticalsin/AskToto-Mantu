@@ -16,7 +16,16 @@ import { readModuleSource } from '../../test-helpers/module-source'
 
 // Normalize CRLF → LF (same rationale as App.capture-permission.test.ts): Windows checkouts would
 // otherwise break any anchor whose newline sits mid-string.
-const app = readFileSync(join(__dirname, 'App.tsx'), 'utf8').replace(/\r\n/g, '\n')
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `./features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, './App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
+
+const app = readAppSurface()
 const listenPath = join(__dirname, 'lib', 'listen.ts')
 const listen = readFileSync(listenPath, 'utf8').replace(/\r\n/g, '\n')
 // The recovery note literals moved out of listen.ts into listen-notes.ts (0a89199f); listen.ts imports them.

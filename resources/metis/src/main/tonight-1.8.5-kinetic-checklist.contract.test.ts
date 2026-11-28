@@ -6,6 +6,16 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { readAppCss } from '../../scripts/lib/read-app-css.mjs'
 import { describe, expect, it } from 'vitest'
+import { readModuleSource } from '../test-helpers/module-source'
+
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `../renderer/src/features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, '../renderer/src/App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
 
 const root = join(__dirname, '../..')
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
@@ -17,7 +27,7 @@ const lock = JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8')) a
   packages: Record<string, { version: string }>
 }
 const experience = readFileSync(join(root, 'src/renderer/src/components/OnboardingExperience.tsx'), 'utf8')
-const app = readFileSync(join(root, 'src/renderer/src/App.tsx'), 'utf8')
+const app = readAppSurface()
 const index = readFileSync(join(root, 'src/main/index.ts'), 'utf8')
 // Settings is being split (M2-0071): connected-state and AI provider proofs live in moved settings sections.
 const settings = [

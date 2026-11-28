@@ -13,8 +13,17 @@ import {
   settingsOpenRejectsPark
 } from '@shared/settings-bounds'
 
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `../renderer/src/features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, '../renderer/src/App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
+
 const index = readFileSync(join(__dirname, 'index.ts'), 'utf8')
-const app = readFileSync(join(__dirname, '../renderer/src/App.tsx'), 'utf8')
+const app = readAppSurface()
 // The Settings window-mode effect moved out of App.tsx into lib/overlay-window-effects.ts (c07eb166).
 const windowEffects = readModuleSource(join(__dirname, '../renderer/src'), './lib/overlay-window-effects').text
 

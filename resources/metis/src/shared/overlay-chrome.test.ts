@@ -40,6 +40,16 @@ import {
   parseOverlayLayout
 } from './overlay-chrome'
 import { OVERLAY_REST_BACKGROUND, SETTINGS_SURFACE_BACKGROUND } from './settings-bounds'
+import { readModuleSource } from '../test-helpers/module-source'
+
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `../renderer/src/features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, '../renderer/src/App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
 
 describe('overlay chrome modes', () => {
   it('keeps the persisted layout vocabulary placement-independent', () => {
@@ -270,7 +280,7 @@ describe('overlay chrome modes', () => {
         buttons: ['Ask', 'Settings']
       })
     ).toBe(false)
-    const app = readFileSync(join(__dirname, '../renderer/src/App.tsx'), 'utf8')
+    const app = readAppSurface()
     const bar = readFileSync(join(__dirname, '../renderer/src/components/Bar.tsx'), 'utf8')
     expect(app).toMatch(/reveal-now/)
     expect(app).toMatch(/overlayRestsHidden\(overlayLayout\)/)
@@ -278,7 +288,7 @@ describe('overlay chrome modes', () => {
   })
 
   it('mouse-away parks Hide without clearing the live Ask answer', () => {
-    const app = readFileSync(join(__dirname, '../renderer/src/App.tsx'), 'utf8')
+    const app = readAppSurface()
     const index = readFileSync(join(__dirname, '../main/index.ts'), 'utf8')
     expect(app).toMatch(/overlayHoverIdle/)
     expect(app).toMatch(/parkAfterHide/)

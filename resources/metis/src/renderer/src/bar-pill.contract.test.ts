@@ -14,9 +14,19 @@ import {
   ORB_STATE,
   orbBoxForMood
 } from './lib/bar-pill-orb'
+import { readModuleSource } from '../../test-helpers/module-source'
+
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `./features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, './App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
 
 const root = join(__dirname)
-const app = readFileSync(join(root, 'App.tsx'), 'utf8').replace(/\r\n/g, '\n')
+const app = readAppSurface()
 const pill = readFileSync(join(root, 'components', 'ControlPill.tsx'), 'utf8').replace(/\r\n/g, '\n')
 const orbBtn = readFileSync(join(root, 'components', 'JarvisOrbButton.tsx'), 'utf8').replace(/\r\n/g, '\n')
 const brandOrb = readFileSync(join(root, 'components', 'BrandThinkingOrb.tsx'), 'utf8').replace(/\r\n/g, '\n')

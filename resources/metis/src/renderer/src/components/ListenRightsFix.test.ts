@@ -1,9 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { readModuleSource } from '../../../test-helpers/module-source'
 import { listenFixLabel, osGrantedRow, readyEdge, TURN_ON_MEETING_AUDIO } from './ListenRightsFix'
 
 const read = (f: string): string => readFileSync(join(__dirname, f), 'utf8')
+
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `../features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, '../features/answer/AnswerContainer').text)
+    .concat(readModuleSource(__dirname, '../App').text)
+    .join('\n')
+}
 
 describe('ListenRightsFix', () => {
   it('is one button: "Turn on Meeting audio" for the ask and the Settings step, the row wording for Reopen', () => {
@@ -27,7 +37,7 @@ describe('ListenRightsFix', () => {
     expect(toast).toContain('<ListenRightsFix')
     expect(toast).toContain('onListenRightsReady?.()')
     expect(toast).toMatch(/isOnDeviceWaitNotice\(message\) \|\| rights/)
-    const app = read('../App.tsx')
+    const app = readAppSurface()
     // The grant runs the refused entry point, and only when nothing is listening (a toggle would END a live one).
     expect(app).toContain('rightsStart.runPending(')
     expect(app).toContain('listen.listening')

@@ -21,6 +21,10 @@ const DIRECTORIES = [
 /** Module specifiers resolved by readModuleSource (FF-07: no `.tsx` path literals in a test that reads files). */
 const MODULES = [
   './App',
+  './features/bar/AppGates',
+  './features/bar/BarContainer',
+  './features/bar/useOverlayChrome',
+  './features/bar/useGlobalHotkeys',
   './components/Bar',
   './components/Settings',
   './components/Review',
