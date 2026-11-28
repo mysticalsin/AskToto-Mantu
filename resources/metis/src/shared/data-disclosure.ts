@@ -518,6 +518,20 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
       'src/main/cli-installer',
       'src/main/infra/process/registry'
     ]
+  },
+  {
+    id: 'feedback-reports',
+    kind: 'personal',
+    title: 'Feedback reports',
+    reads: 'The note, screenshot and diagnostics you choose to send.',
+    storedAt: 'Encrypted in Métis app data on this Mac until you send or erase it.',
+    privacyClass: 'P2',
+    leavesDevice: 'on-your-action',
+    leavesDeviceDetail: 'A report leaves this Mac only when you choose Send.',
+    retention: 'Queued reports: up to 14 days, at most 5.',
+    howToDelete: 'Erase in Settings › Meetings › Your data removes queued reports from this Mac.',
+    userDataEntries: ['feedback-outbox'],
+    evidence: ['src/main/features/feedback/outbox']
   }
 ]
 

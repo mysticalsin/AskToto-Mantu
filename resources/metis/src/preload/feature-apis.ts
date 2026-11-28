@@ -14,6 +14,7 @@ import { createContextGrantsPreloadApi } from './context-grants'
 import { createScreenMarksPreloadApi } from './screen-marks'
 import { createTaskBrowserPreloadApi } from './task-browser'
 import { createExportPreloadApi } from './export-reveal'
+import { createFeedbackPreloadApi } from './feedback'
 import { createWalkthroughPreloadApi } from './walkthrough'
 import { createSpokenRepliesPreloadApi } from './spoken-replies'
 import { createArtifactsPreloadApi } from './artifacts'
@@ -79,6 +80,7 @@ export function createFeaturePreloadApis(ipc: IpcRenderer) {
     ...createScreenMarksPreloadApi(ipc),
     ...createTaskBrowserPreloadApi(ipc),
     ...createExportPreloadApi(ipc),
+    ...createFeedbackPreloadApi(ipc),
     ...createWalkthroughPreloadApi(ipc),
     ...createSpokenRepliesPreloadApi(ipc),
     ...createArtifactsPreloadApi(ipc),
