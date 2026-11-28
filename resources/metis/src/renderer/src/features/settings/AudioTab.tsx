@@ -783,11 +783,16 @@ export function AudioTab({
             managedChip={settings.managedKeys.includes('instantSuggestions')}
           />
         )}
+        {readerOff ? (
+          <p className="m-0 px-1 py-2 text-[12px] leading-snug text-[color:var(--cl-foreground)]">
+            Preload screen context (on-device). {preloadScreenOffHint(true)}
+          </p>
+        ) : (
         <ToggleRow
           label="Preload screen context (on-device)"
           desc={
             !preload.on
-              ? preloadScreenOffHint(readerOff)
+              ? preloadScreenOffHint(false)
               : settings.backgroundScreenReady
               ? // Deliberately does not name the local model as the reader: on macOS the
                 // reader can be the Vision OCR helper, with no model involved at all.
@@ -812,6 +817,7 @@ export function AudioTab({
           disabled={preload.disabled}
           managedChip={preload.managedChip}
         />
+        )}
       </Section>
       <Section
         title="Vocabulary corrections"
