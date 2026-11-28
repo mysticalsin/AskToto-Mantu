@@ -994,7 +994,6 @@ import {
   type ProviderDef
 } from '@shared/providers'
 import { askMetrics, planAsk } from './ask-route'
-import { HedgeRace, HEDGE_DELAY_MS, HEDGE_DELAY_SUGGEST_MS, canHedgePrimary, type HedgeLeg } from './llm/hedge'
 import { ThinkStripper } from './llm/think-strip'
 import { redactSecrets } from '@shared/redact'
 import { isSafeAccelerator } from '@shared/accelerator'
@@ -7519,7 +7518,7 @@ function registerIpc(): void {
       // req.redactPrompt marks a prompt that is itself transcript-derived rather than user-typed (e.g. the fact-check
       // fallback): redact it too. Typed-claim asks never set it, so typed prompts are untouched.
       if (s.redactSensitive && req.redactPrompt) req.prompt = redactSecrets(req.prompt)
-      // Overlap local sidecar start with the brain stamp below — when local will serve (or hedge),
+      // Overlap local sidecar start with the brain stamp below — when local will serve,
       // kicking ensure NOW hides cold-load behind Receipt Mode work instead of serializing after it. This
       // overlap remains optional and defers under import pressure; the later user-requested route is ungated.
       if (
@@ -7573,7 +7572,7 @@ function registerIpc(): void {
       // are governed by their own connect/routing toggles and never narrowed.
       const allowed = narrowAllowedForCapability(s, getAllowedProviders(), 'askChat', [...CLI_PROVIDER_IDS, 'local'])
       // G29: the capability, cost and deadline router picks the tier and whether the on-device model goes first, and
-      // refuses (with copy) what nothing may serve. Hedge, failover order and Private View read its result unchanged.
+      // refuses (with copy) what nothing may serve. Failover order and Private View read its result unchanged.
       const orgAllowed = getAllowedProviders()
       const route = planAsk({ req, settings: s, allowed, orgAllowed, policy: getActiveModelPolicy(s) })
       if (route.unavailable) return askTurns.fail(req.id, route.unavailable)
@@ -7719,21 +7718,9 @@ function registerIpc(): void {
         if (!tried.includes('local') && localAnswerFloorEligibleFor(req, s, allowed)) return 'local'
         return null
       }
-      // F3 hedge: which race (if any) this call is part of, and which of its two legs it is (see hedge.ts's HedgeRace).
-      type AttemptRace = { gate: HedgeRace; leg: HedgeLeg }
-      // MQA-161: every provider the PRIMARY leg has actually reached, in order. A leg that fails over keeps its leg identity, so picking the backup against the id the primary STARTED on would let the hedge
-      // race the provider the primary just moved to — pickFailover is pure, so with identical inputs it
-      // returns exactly that provider: one ask, two byte-identical billed requests (prompt, transcript and,
-      // on a vision ask, the whole screenshot), both sharing a single failure mode. The hedge exists to buy
-      // provider diversity, so it must exclude the whole chain, not one id.
-      const primaryChain: ProviderId[] = []
-
-      // Find the next eligible keyed provider not yet tried and start it — for failover when the primary
-      // can't answer (Dust down → your configured Claude/GPT key takes over). `preferFree` floats free-tier
-      // backups ahead when the just-failed provider ran out of credit/tokens (resilience.preferFreeOnExhaustion).
-      // `race`, when present, is forwarded unchanged — a hedged leg's own failover cascade stays part of the
-      // SAME leg (see AttemptRace's doc comment on attempt() below).
-      const failover = (tried: ProviderId[], preferFree = false, race?: AttemptRace): boolean => {
+      // Next keyed provider when the primary cannot answer. preferFree floats a free-tier
+      // backup ahead after credit or token exhaustion.
+      const failover = (tried: ProviderId[], preferFree = false): boolean => {
         const next = pickFailover(tried, preferFree)
         if (!next) return false
         // Wave 2 — record the hop for the one-shot UI chip (docs/PROVIDER-ROUTING-POLICY.md). Only fire
@@ -7748,7 +7735,7 @@ function registerIpc(): void {
           }
           auditLog('provider.failover', { from, to: next, reason: lastFailoverNotice.reason })
         }
-        attempt(next, tried, 0, race)
+        attempt(next, tried, 0)
         return true
       }
 
@@ -7759,28 +7746,19 @@ function registerIpc(): void {
       // The longest a rate-limit Retry-After we will WAIT OUT in place during a live ask. Beyond this we fail
       // straight over to the backup rather than freezing the answer — the whole point of "always a backup".
       const MAX_ASK_RETRY_WAIT_MS = 12_000
-      // F3 hedge (main/llm/hedge.ts): `race` is set ONLY when this whole request is being hedge-raced (see
-      // the primary dispatch at the bottom of this handler). It rides through every recursive attempt() call
-      // this closure makes — the same-provider retry timer AND every failover() call — so a hedged leg's
-      // entire retry/failover cascade stays gated behind the SAME race the whole way down: once the other
-      // leg wins, every handler below (onDelta/onDone/onError) checks race.gate.isLoser(race.leg) first and
-      // silently returns, so a losing leg's own cascading retries can never reach the renderer.
+      // One provider chain per ask. Failover and same-provider retry stay on this closure.
+      // Revalidate at every dispatch and fail closed when the account, profile, or context changed.
+      // The file proofs are async, so the attempt re-enters itself (`refreshed`) once they settle.
       const attempt = (
         provider: ProviderId,
         attempted: ProviderId[],
         retryCount = 0,
-        race?: AttemptRace,
         refreshed = false
       ): void => {
-        if (race && race.gate.isLoser(race.leg)) return // a loser's pending retry/failover must not dispatch (D5-3)
-        // Recorded on ENTRY, before any eligibility work: a provider the primary merely bounced off is still
-        // one the hedge must not duplicate. It precedes the brain-context refresh so a proof in flight counts.
-        if (race?.leg === 'primary' && !primaryChain.includes(provider)) primaryChain.push(provider)
-        // Retries, failovers and hedged legs may start after an account/profile/context boundary changed.
-        // Revalidate at every provider dispatch and fail closed by omitting anything no longer current. The
-        // file proofs are async, so the attempt re-enters itself (`refreshed`) once they settle.
-        const again = (): void => attempt(provider, attempted, retryCount, race, true)
-        if (!refreshed) return brain.dispatch(race?.gate, again, contextWaitCapMs(PROVIDERS[provider].kind, req.mode))
+        const again = (): void => attempt(provider, attempted, retryCount, true)
+        if (!refreshed) {
+          return brain.dispatch(undefined, again, contextWaitCapMs(PROVIDERS[provider].kind, req.mode))
+        }
         const def = PROVIDERS[provider]
         if (allowed && !allowed.includes(provider)) {
           auditLog('provider.blocked', { provider })
@@ -7796,20 +7774,14 @@ function registerIpc(): void {
               c.def.kind === 'cli' ? !!s.cliConnected[c.id] : getApiKey(c.id).length > 0
             )
             const approvedLabel = (readyApproved ?? approvedCandidates[0])?.def.label
-            // F3 hedge: this leg is out — only actually surface an error once EVERY leg of the race
-            // (including a backup that hasn't started yet) is confirmed dead. See HedgeRace.markDead.
-            if (!race || race.gate.markDead(race.leg) === 'surface') {
-              turn.send(IPC.streamError, {
-                id: req.id,
-                message: approvedLabel
-                  ? `${def.label} is not on your organization's approved provider list. Switch to ${approvedLabel} in Settings.`
-                  : `${def.label} is not on your organization's approved provider list.`
-              })
-            }
-          } else if (!failover(attempted.concat(provider), undefined, race)) {
-            if (!race || race.gate.markDead(race.leg) === 'surface') {
-              turn.send(IPC.streamError, { id: req.id, message: 'No approved provider could answer.' })
-            }
+            turn.send(IPC.streamError, {
+              id: req.id,
+              message: approvedLabel
+                ? `${def.label} is not on your organization's approved provider list. Switch to ${approvedLabel} in Settings.`
+                : `${def.label} is not on your organization's approved provider list.`
+            })
+          } else if (!failover(attempted.concat(provider), undefined)) {
+            turn.send(IPC.streamError, { id: req.id, message: 'No approved provider could answer.' })
           }
           return
         }
@@ -7897,7 +7869,7 @@ function registerIpc(): void {
           // still gets an answer — `failover` only picks a provider that has both a key and a model. Surface
           // the error only when NO vision-capable provider is set up.
           const visionGap = req.mode === 'vision' && !providerVisionOk(provider)
-          if (visionGap && failover(attempted.concat(provider), undefined, race)) return
+          if (visionGap && failover(attempted.concat(provider), undefined)) return
           if (attempted.length === 0) {
             // Zero-config safety net (localLlm.fallback): the very FIRST provider can't even start — no
             // key, CLI not connected, Dust half-configured. Historically this surfaced the setup error
@@ -7915,7 +7887,7 @@ function registerIpc(): void {
               allowCrossProviderFailover(req) &&
               localFallbackEligibleFor(req, s, tier, allowed)
             ) {
-              attempt('local', attempted.concat(provider), 0, race)
+              attempt('local', attempted.concat(provider), 0)
               return
             }
             // Out-of-scope modes (answer, recap) used to stop right here and surface "No API key for X.
@@ -7935,27 +7907,20 @@ function registerIpc(): void {
               provider !== 'local' &&
               allowCrossProviderFailover(req) &&
               localAnswerFloorEligibleFor(req, s, allowed) &&
-              failover(attempted.concat(provider), undefined, race)
+              failover(attempted.concat(provider), undefined)
             ) {
               return
             }
-            if (!race || race.gate.markDead(race.leg) === 'surface') {
-              turn.send(IPC.streamError, { id: req.id, message: ineligible })
-            }
-          } else if (!failover(attempted.concat(provider), undefined, race)) {
-            if (!race || race.gate.markDead(race.leg) === 'surface') {
-              turn.send(IPC.streamError, { id: req.id, message: ineligible })
-            }
+            turn.send(IPC.streamError, { id: req.id, message: ineligible })
+          } else if (!failover(attempted.concat(provider), undefined)) {
+            turn.send(IPC.streamError, { id: req.id, message: ineligible })
           }
           return
         }
         auditLog('provider.request', { provider, model, mode: req.mode, tier, retry: attempted.length > 0 })
         // Tell the waiting UI WHO is answering ("Asking your Dust agent…") — re-sent on retry/failover so
         // the display follows the live attempt. Metadata only (provider id + tier), never the model/agent id.
-        // A leg that has already lost the race says nothing: its announcement would overwrite the winner's.
-        if (!race || !race.gate.isLoser(race.leg)) {
-          turn.send(IPC.streamMeta, { id: req.id, provider, tier, usedScreen: screenGrounded })
-        }
+        turn.send(IPC.streamMeta, { id: req.id, provider, tier, usedScreen: screenGrounded })
         // Per-tier idle budget: a live suggest gives up fast to stay real-time; recaps + deep answers get the
         // full headroom. Bounds time-to-first-token and triggers failover when a provider stalls before a token.
         const baseIdleMs =
@@ -8004,10 +7969,10 @@ function registerIpc(): void {
         // this one onDelta, so the guarantee holds for cloud, CLI, Dust, a custom endpoint and on-device
         // alike, instead of being re-implemented per strategy and drifting.
         const think = new ThinkStripper()
-        // Every visible token goes through here. `gotToken` deliberately tracks VISIBLE output, not raw
-        // deltas: a model part-way through a think block has not answered yet, so it must not win the
-        // hedge race, stop the MQA-020 empty-answer failover, or report a TTFT it hasn't earned. The
-        // provider's own stall watchdog still sees the raw deltas, so a long think can't trip a timeout.
+        // Every visible token goes through here. `gotToken` tracks VISIBLE output, not raw deltas:
+        // a model part-way through a think block has not answered yet, so it must not stop the
+        // empty-answer failover or report a TTFT it has not earned. The provider stall watchdog still
+        // sees the raw deltas, so a long think cannot trip a timeout.
         const paint = (text: string): void => {
           if (!text) return
           if (!gotToken) {
@@ -8016,22 +7981,13 @@ function registerIpc(): void {
             // Tokens are flowing, so these credentials demonstrably work — clear any prior auth
             // verdict (MQA-003/MQA-004) rather than leaving a stale "broken" mark on a live provider.
             recordSuccess(provider)
-            // F3 hedge: this leg's first token is its bid to win — aborts whatever the other leg is doing.
-            if (race) {
-              race.gate.declareWinner(race.leg)
-              // Re-assert WHO actually answered. Both legs announce themselves when they start, so if
-              // the backup started second and the primary then won, the UI's last streamMeta named the
-              // loser — the answer would be attributed to a provider that produced none of it.
-              turn.send(IPC.streamMeta, { id: req.id, provider, tier, usedScreen: screenGrounded })
-            }
           }
           gotToken = true
           turn.send(IPC.streamDelta, { id: req.id, text })
         }
-        // Both transport errors and explicit incomplete terminals share the same retry/hedge policy.
+        // Transport errors and explicit incomplete terminals share the same retry policy.
         const failAttempt = (message: string): void => {
-          if (race && race.gate.isLoser(race.leg)) return
-          if (!race) streams.delete(req.id)
+          streams.delete(req.id)
           auditLog('provider.failed', { provider, gotToken, retry: retryCount })
           // "You ran out" — a rate limit (429), spent credit, or a Claude Pro / Codex subscription
           // usage-cap — is NOT a dead key, and each needs its own cooldown + message. Classify it FIRST
@@ -8103,18 +8059,14 @@ function registerIpc(): void {
           ) {
             const delayMs = nextBackoff(retryCount, { retryAfterMs: rateLimitWaitMs ?? undefined })
             auditLog('provider.retry', { provider, attempt: retryCount + 1, delayMs })
-            const timer = setTimeout(() => attempt(provider, attempted, retryCount + 1, race), delayMs)
-            // Under a race the combined abort registration set up before either leg started already
-            // covers cancellation (see the hedge dispatch below) — track this timer there instead of
-            // overwriting it, so cancelling mid-backoff still clears the pending retry.
-            if (race) race.gate.addCleanup(() => clearTimeout(timer))
-            else streams.set(req.id, { abort: () => clearTimeout(timer) })
+            const timer = setTimeout(() => attempt(provider, attempted, retryCount + 1), delayMs)
+            streams.set(req.id, { abort: () => clearTimeout(timer) })
             return
           }
           // Retries exhausted or non-transient: fall over to another provider (pre-token only). When the
           // just-failed provider ran OUT (credit/tokens/usage-cap), prefer a free-tier backup or local.
           const preferFree = exhaustion != null && s.resilience.preferFreeOnExhaustion
-          if (!gotToken && provider !== 'local' && failover(attempted.concat(provider), preferFree, race)) return
+          if (!gotToken && provider !== 'local' && failover(attempted.concat(provider), preferFree)) return
           // Replace raw client transport strings ("Unexpected network error from DustAPI: fetch failed")
           // with a clean message; keep the Dust-auth one-click reconnect path; else pass the message.
           // Reaching here means failover found NO backup — so an exhaustion message names the limit and
@@ -8156,15 +8108,9 @@ function registerIpc(): void {
                       isAuthFailure(message)
                       ? `${def.label} rejected your API key (it may have been revoked, expired, or disabled). Open Settings → AI to re-enter it.`
                       : message
-          if (!race || race.gate.markDead(race.leg) === 'surface') {
-            // Terminal for the whole race, so release the COMBINED abort registration too. The non-race
-            // path already deleted its entry at the top of onError; without this the map kept the
-            // HedgeRace and both handles alive for every hedged ask that ended in an error.
-            if (race) streams.delete(req.id)
-            // The renderer retains partial deltas on error. Visible length is not proof of
-            // completion: never turn a truncated/error response into a successful result.
-            turn.send(IPC.streamError, { id: req.id, message: friendly })
-          }
+          // The renderer retains partial deltas on error. Visible length is not proof of
+          // completion: never turn a truncated/error response into a successful result.
+          turn.send(IPC.streamError, { id: req.id, message: friendly })
         }
         const systemParts = buildSystemParts(
           req,
@@ -8206,13 +8152,9 @@ function registerIpc(): void {
           req,
           handlers: {
             onDelta: (text) => {
-              // F3 hedge: a leg that already lost the race is aborted, but a chunk already in flight when
-              // abort() fires can still reach here once — swallow it rather than let two legs both paint.
-              if (race && race.gate.isLoser(race.leg)) return
               paint(think.push(text))
             },
             onDone: (u, completion) => {
-              if (race && race.gate.isLoser(race.leg)) return
               // Release whatever the stripper is still holding: a tail that could have been a partial tag,
               // or — only when the answer would otherwise be blank — an unterminated think block. Must run
               // BEFORE the !gotToken check below, or a response that was entirely one unclosed think block
@@ -8225,24 +8167,17 @@ function registerIpc(): void {
                 failAttempt('The provider stopped before completing the response. Try again.')
                 return
               }
-              if (!race) streams.delete(req.id)
+              streams.delete(req.id)
               // MQA-020 (belt-and-braces half): a provider that completes with ZERO content deltas has not
               // answered — the user gets a blank bubble and the waterfall stops, because "done" reads as
               // success. The known instance was claude-cli settling an `is_error: true` terminal line as
               // success (fixed at source in llm/cli.ts), but ANY strategy that reaches onDone pre-token has
               // the same effect, so treat it as a pre-token failure here and let the normal failover run.
               // Only for cloud/CLI: a local no-output must surface rather than silently upload the request.
-              if (!gotToken && provider !== 'local' && failover(attempted.concat(provider), undefined, race)) return
-              // …and when that failover finds NOTHING left to try, this leg is finished without ever having
-              // answered. Falling through to the success path below would be wrong twice over: under a race
-              // it deletes the COMBINED abort registration (see the hedge dispatch) while the other leg is
-              // still streaming — orphaning it past a user cancel, since askCancel then finds no entry — and
-              // it ends the ask with a blank streamDone, the very MQA-020 empty bubble the branch above
-              // exists to prevent. Die quietly if the other leg can still answer; otherwise surface a real
-              // error, exactly as the local branch below does.
+              if (!gotToken && provider !== 'local' && failover(attempted.concat(provider), undefined)) return
+              // Failover found nothing left to try, and this provider never produced a token.
+              // A blank streamDone would be the empty bubble this branch exists to prevent.
               if (!gotToken && provider !== 'local') {
-                if (race && race.gate.markDead(race.leg) !== 'surface') return
-                if (race) streams.delete(req.id)
                 turn.send(IPC.streamError, {
                   id: req.id,
                   message:
@@ -8256,14 +8191,11 @@ function registerIpc(): void {
               // "my key died" end state, where local is what answers). Surface it as an actionable error
               // instead. No failover: a local failure must never silently upload the request to cloud.
               if (!gotToken && provider === 'local') {
-                if (!race || race.gate.markDead(race.leg) === 'surface') {
-                  if (race) streams.delete(req.id) // terminal for the race — same release as the error path
-                  turn.send(IPC.streamError, {
-                    id: req.id,
-                    message:
-                      'Métis Local produced no answer — try again, or add a cloud provider in Settings for longer questions.'
-                  })
-                }
+                turn.send(IPC.streamError, {
+                  id: req.id,
+                  message:
+                    'Métis Local produced no answer — try again, or add a cloud provider in Settings for longer questions.'
+                })
                 return
               }
               // Latency + token telemetry (metadata only) — feeds the p50/p95 latency + cost evals (H/D/F).
@@ -8319,9 +8251,6 @@ function registerIpc(): void {
                 vision: req.mode === 'vision',
                 pathTag: pathTagForSeatProvider(provider, viaOperator)
               })
-              // The winning leg's success is the whole race's terminal outcome — drop the combined abort
-              // registration set up before either leg started (see the hedge dispatch below).
-              if (race) streams.delete(req.id)
               turn.send(IPC.streamDone, { id: req.id, ...u })
               // Act 5 trial hook (MQA-281): the ONE seam that fires on a real, successfully-delivered
               // result (gotToken is guaranteed true above) — never on install/launch. Cheap no-op unless
@@ -8332,8 +8261,7 @@ function registerIpc(): void {
             onError: failAttempt
           }
         })
-        if (race) race.gate.setHandle(race.leg, handle)
-        else streams.set(req.id, handle)
+        streams.set(req.id, handle)
       }
 
       // OPERATOR.md: a connected working CLI wins every user question (last-clicked primary).
@@ -8375,74 +8303,7 @@ function registerIpc(): void {
       const primaryUnavailable = isCoolingDown(primary) || (s.resilience.budgetPreempt && isBudgetExhausted(primary))
       const skipDeadPrimary = primaryUnavailable ? pickFailover([primary]) : null
 
-      // F3 hedge: a fresh, base-tier interactive ask (answer/vision/suggest) races a backup provider
-      // against the primary if the primary hasn't produced a token within HEDGE_DELAY_MS — see
-      // main/llm/hedge.ts's HedgeRace for the full contract. Scoped to a genuinely fresh first attempt
-      // (never a preempted-primary substitution) and to requests that could actually fail over at all
-      // (a pinned Dust-agent ask has nothing valid to race against).
-      const hedgeEligible =
-        s.resilience.hedge &&
-        !skipDeadPrimary &&
-        // MQA-147: never race a LOCAL primary. The hedge leg is a fresh dispatch, not a failover out of the
-        // local leg, so neither `provider !== 'local'` failover guard ever sees it — a screenshot the user
-        // pinned to on-device (localVisionPrivacyRequired) was POSTed to a keyed cloud provider 3s in, and a
-        // local no-output silently uploaded the request instead of surfacing. This one conjunct subsumes the
-        // vision pin (pickPrimaryProvider returns 'local' whenever it is set) and closes the same hole for an
-        // in-scope local suggest. Without a race, the local leg's own terminals run un-suppressed, so the
-        // "Nothing was sent to a cloud provider" message is actually delivered rather than markDead-swallowed.
-        primary !== 'local' &&
-        canHedgePrimary(primary) &&
-        route.tier === 'base' &&
-        (req.mode === 'answer' || req.mode === 'vision' || req.mode === 'suggest') &&
-        allowCrossProviderFailover(req)
-      if (hedgeEligible) {
-        const race = new HedgeRace()
-        // TRUE RACE (Tony's call): ANY cloud provider (never a CLI one, see canHedgePrimary) and the on-device
-        // model start TOGETHER and the fastest answer wins. HEDGE_DELAY_MS exists to stop a merely-slow PAID
-        // primary being billed twice for one ask, but an on-device backup has no per-request cost or quota, so
-        // that head start would be pure latency whenever the cloud is the slower of the two. Quality is kept
-        // because HedgeRace declares the winner on FIRST TOKEN, not on start order: a healthy cloud provider
-        // that answers faster still wins; local only takes the ask when it genuinely gets there first.
-        // This early pick decides the DELAY only: startHedgeLeg re-picks the provider at fire time against
-        // the live primaryChain, so a primary that fails over in the meantime is still excluded correctly.
-        const hedgeDelayMs =
-          pickFailover([primary]) === 'local' ? 0 : req.mode === 'suggest' ? HEDGE_DELAY_SUGGEST_MS : HEDGE_DELAY_MS
-        let hedgeTimer: NodeJS.Timeout | null = setTimeout(() => {
-          hedgeTimer = null
-          startHedgeLeg()
-        }, hedgeDelayMs)
-        // ONE launcher behind both triggers: the HEDGE_DELAY_MS timer (a primary that is merely slow) and
-        // HedgeRace's own early pull-forward (a primary already dead — nothing left to give it time for).
-        // race.markHedgeStarted() makes whichever fires second a no-op.
-        function startHedgeLeg(): void {
-          if (race.isDecided()) return
-          // Snapshot, not the live array: primaryChain keeps growing under the primary leg while the hedge
-          // runs, and `attempted` rides into every recursive attempt() this leg makes. Passing it on means the
-          // hedge's OWN failover cascade also refuses to walk back onto a provider the primary already holds.
-          const tried = primaryChain.slice()
-          const backup = pickFailover(tried)
-          if (!backup) {
-            race.markHedgeUnavailable()
-            return
-          }
-          race.markHedgeStarted()
-          if (hedgeTimer) {
-            clearTimeout(hedgeTimer)
-            hedgeTimer = null
-          }
-          attempt(backup, tried, 0, { gate: race, leg: 'hedge' })
-        }
-        race.setHedgeStarter(startHedgeLeg)
-        streams.set(req.id, {
-          abort: () => {
-            if (hedgeTimer) clearTimeout(hedgeTimer)
-            race.abortAll()
-          }
-        })
-        attempt(primary, [], 0, { gate: race, leg: 'primary' })
-      } else {
-        attempt(skipDeadPrimary ?? primary, skipDeadPrimary ? [primary] : [])
-      }
+      attempt(skipDeadPrimary ?? primary, skipDeadPrimary ? [primary] : [])
     } catch (err) {
       failAskStart(err)
     }

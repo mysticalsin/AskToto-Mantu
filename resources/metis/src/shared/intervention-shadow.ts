@@ -2,8 +2,8 @@ import { z } from 'zod'
 import { INTERVENTION_STATUSES } from './intervention-contract'
 
 /**
- * One shadow-log record per intervention decision (G70). Closed enums, integers and a reason code only:
- * no transcript, card or question text can be expressed in this shape, and main rejects anything else.
+ * In-memory record of one auto-answer or instant-suggestion decision.
+ * Closed enums, integers and a reason code only: no transcript, card or question text fits this shape.
  */
 export const INTERVENTION_PATHS = ['question', 'shadow'] as const
 export const INTERVENTION_OUTCOMES = ['generate', 'adopt', 'hold', 'stale-drop', 'suppressed-quiet'] as const
@@ -24,21 +24,3 @@ export const interventionShadowRecordSchema = z.strictObject({
   contextRevision: z.number().int().nonnegative().safe()
 })
 export type InterventionShadowRecord = z.infer<typeof interventionShadowRecordSchema>
-
-/** The validated record, or null for anything that is not exactly this shape. */
-export function parseInterventionShadowRecord(value: unknown): InterventionShadowRecord | null {
-  const parsed = interventionShadowRecordSchema.safeParse(value)
-  return parsed.success ? parsed.data : null
-}
-
-/** Which of the G70 counters a record moves. Every record is one eligible decision. */
-export function interventionCountersFor(
-  record: InterventionShadowRecord
-): readonly ('intervention_eligible' | 'intervention_generated' | 'intervention_superseded')[] {
-  const counters: ('intervention_eligible' | 'intervention_generated' | 'intervention_superseded')[] = [
-    'intervention_eligible'
-  ]
-  if (record.outcome === 'generate' || record.outcome === 'adopt') counters.push('intervention_generated')
-  if (record.outcome === 'stale-drop') counters.push('intervention_superseded')
-  return counters
-}
