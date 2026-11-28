@@ -7,6 +7,8 @@ import { Settings } from '../../components/Settings'
 import { AboutTab } from './AboutTab'
 import { ratingsPlacement } from './DiagnosticsSection'
 import { IntelligenceTab } from './IntelligenceTab'
+import { ConnectionRow } from './connections/ConnectionRow'
+import type { ConnectionRowModel } from './connections/connections-view-model'
 import { licenseErrorMessage, LicenseSection } from './LicenseSection'
 import { PersonalizeModes } from './PersonalizeModes'
 import { searchSettingsTabs } from './settings-tabs'
@@ -24,6 +26,26 @@ const stub = (): unknown =>
 
 beforeEach(() => vi.stubGlobal('window', { navigator: { platform: 'MacIntel' }, toto: stub() }))
 afterEach(() => vi.unstubAllGlobals())
+
+function connectionRow(id: 'bidstack' | 'plane' | 'clickup'): ConnectionRowModel {
+  return {
+    id,
+    kind: 'builtin',
+    name: id,
+    status: 'Off',
+    rule: null,
+    target: '',
+    tools: [],
+    ask: null,
+    coach: null,
+    removable: true,
+    coachSlot: false,
+    coachSourceId: id,
+    researchableTools: [],
+    catalogId: null,
+    linked: false
+  }
+}
 
 function settings(patch: Partial<PublicSettings> = {}): PublicSettings {
   return PublicSettingsSchema.parse({
@@ -102,28 +124,37 @@ describe('settings copy that should leave the tabs', () => {
     expect(licenseErrorMessage('network')).toContain('license server')
   })
 
-  it('finds the renamed CLI section and the merged Connections section from search', () => {
+  it('finds the renamed CLI section and the Connections tab from search', () => {
     expect(searchSettingsTabs('AI from your CLI').map((tab) => tab.id)).toContain('ai')
-    expect(searchSettingsTabs('Connections').map((tab) => tab.id)).toContain('intelligence')
+    const hits = searchSettingsTabs('Connections').map((tab) => tab.id)
+    expect(hits[0]).toBe('connections')
+    expect(hits).not.toContain('intelligence')
   })
 })
 
 describe('Intelligence connections', () => {
-  it('merges connector cards into one section and gives every row an icon', () => {
+  it('links Brain to Connections and keeps the connector icons on the connection rows', () => {
     const tab = readModuleSource(__dirname, './IntelligenceTab').text
-    const body = tab.slice(tab.indexOf('export function IntelligenceTab'), tab.indexOf('export function OperatorMcp'))
-    expect(body).toContain('title="Connections"')
+    const body = tab.slice(tab.indexOf('export function IntelligenceTab'), tab.indexOf('export function GraphSection'))
+    expect(body).toContain('<ConnectionsLinkRow')
     expect(body).not.toContain('title="Polo Pre-Sales"')
     expect(body).not.toContain('title="Plane"')
     expect(body).not.toContain('title="ClickUp"')
+    expect(body).not.toContain('data-connection-row=')
     const html = renderToStaticMarkup(<IntelligenceTab settings={settings()} patch={() => {}} />)
-    const rows = [...html.matchAll(/data-connection-row="([^"]+)"/g)]
-    expect(rows.map((row) => row[1])).toEqual(['bidstack', 'plane', 'clickup'])
-    for (const row of rows) {
-      const start = row.index ?? 0
-      const next = html.indexOf('data-connection-row=', start + 1)
-      const slice = html.slice(start, next === -1 ? start + 800 : next)
-      expect(slice, row[1]).toMatch(/<svg/)
+    expect(html).toContain('Connections')
+    expect(html).not.toContain('data-connection-row=')
+    for (const id of ['bidstack', 'plane', 'clickup'] as const) {
+      const row = renderToStaticMarkup(
+        <ConnectionRow
+          row={connectionRow(id)}
+          coachOn={false}
+          onAsk={() => {}}
+          onCoach={() => {}}
+          onRemove={() => {}}
+        />
+      )
+      expect(row, id).toMatch(/<svg/)
     }
   })
 })

@@ -362,6 +362,7 @@ describe('BRAIN-CONNECTORS — one-click ClickUp and Plane, Polo form stays', ()
   const product = blockAfter('function ProductConnectCard(', '\nexport function ClickupCard(')
   const polo = blockAfter('function McpConnectionCard(', '\nexport const primaryBtnStyle')
   const intelligence = blockAfter('function IntelligenceTab(', '\nexport function GraphSection(')
+  const sheet = blockAfter('function builtinBody(', '\n// FILE: features/settings/connections/ConnectionRow.tsx')
   const productCopy = product.replace(/^\s*\/\/.*$/gm, '')
 
   it('ClickUp and Plane default cards have no MCP URL field', () => {
@@ -370,8 +371,10 @@ describe('BRAIN-CONNECTORS — one-click ClickUp and Plane, Polo form stays', ()
     expect(productCopy).not.toMatch(/MCP endpoint URL/)
     expect(clickup).toMatch(/<ClickUpMark/)
     expect(plane).toMatch(/<PlaneMark/)
-    expect(intelligence).toMatch(/<ClickupCard /)
-    expect(intelligence).toMatch(/<PlaneCard /)
+    expect(sheet).toMatch(/<ClickupCard /)
+    expect(sheet).toMatch(/<PlaneCard /)
+    expect(intelligence).not.toMatch(/<ClickupCard /)
+    expect(intelligence).not.toMatch(/<PlaneCard /)
   })
 
   it('ClickUp Connect is the default CTA — no endpoint or key input until Advanced opens', () => {
@@ -388,9 +391,23 @@ describe('BRAIN-CONNECTORS — one-click ClickUp and Plane, Polo form stays', ()
     expect(polo).toMatch(/API key/)
     expect(polo).toMatch(/Test connection/)
     expect(polo).toMatch(/Save/)
-    expect(intelligence).toMatch(/kind="bidstack"/)
-    expect(intelligence).toMatch(/defaultLabel="Polo Pre-Sales"/)
-    expect(intelligence).not.toMatch(/kind="plane"/)
+    expect(sheet).toMatch(/kind="bidstack"/)
+    expect(sheet).toMatch(/defaultLabel="Polo Pre-Sales"/)
+    expect(sheet).toMatch(/Sends: meeting recaps\. Nothing sends itself\./)
+    expect(sheet).not.toMatch(/kind="plane"/)
+    expect(intelligence).not.toMatch(/kind="bidstack"/)
+  })
+
+  it('Brain and Coach link to Connections and render no connection control', () => {
+    const coach = blockAfter('function CoachTab(', '\n// FILE: features/settings/CompanyIntelSection.test.tsx')
+    for (const body of [intelligence, coach]) {
+      expect(body).toMatch(/<ConnectionsLinkRow/)
+      expect(body).not.toMatch(/CoachSourcesSection|CustomMcpSection|OperatorMcpServersSection/)
+      expect(body).not.toMatch(/setResearchTools|mcpDisconnect|<M365ConnectSection/)
+    }
+    expect(coach).toMatch(/<LiveCoachSection/)
+    expect(coach).toMatch(/<CompanyIntelSection/)
+    expect(sheet).toMatch(/<M365ConnectSection/)
   })
 
   it('never auto-sends: product-connect cards have no useEffect that connects or pushes', () => {

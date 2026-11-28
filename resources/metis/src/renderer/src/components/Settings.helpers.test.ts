@@ -118,15 +118,13 @@ describe('searchSettingsTabs — settings search must find real section titles, 
     expect(searchSettingsTabs('zzz-not-a-real-setting')).toEqual([])
   })
 
-  // MQA-131: caught by driving the real app — a `<Section title="…">` added without its title landing
-  // in the owning tab's `keywords` is invisible to settings search (the INVARIANT documented above
-  // TABS). Both task-manager connectors and the resilience card shipped that way.
-  it('MQA-131: finds every connector section on the Intelligence tab by its exact title', () => {
+  // MQA-131: a section title must land in the owning tab's keywords. The connector titles now
+  // belong to Connections; Brain must not keep them.
+  it('MQA-131: finds every connector by its exact title on Connections', () => {
     for (const title of ['Polo Pre-Sales', 'Plane', 'ClickUp']) {
-      expect(
-        searchSettingsTabs(title).map((m) => m.id),
-        `search "${title}"`
-      ).toContain('intelligence')
+      const hits = searchSettingsTabs(title).map((m) => m.id)
+      expect(hits, `search "${title}"`).toContain('connections')
+      expect(hits, `search "${title}"`).not.toContain('intelligence')
     }
   })
 

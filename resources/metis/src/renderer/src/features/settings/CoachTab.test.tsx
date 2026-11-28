@@ -4,7 +4,7 @@ import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import { elementsOf, mountComponent, textOf, type El } from '../../test-helpers/hook-runtime'
 import { ToggleRow } from '../../ui/Toggle'
 import { CoachTab } from './CoachTab'
-import { CoachSourcesSection } from './CoachSourcesSection'
+import { ConnectionsLinkRow } from './connections/ConnectionsTab'
 import { CompanyIntelSection } from './CompanyIntelSection'
 import { LiveCoachSection } from './LiveCoachSection'
 
@@ -54,7 +54,6 @@ async function openQuestion(mounted: ReturnType<typeof mountComponent>): Promise
   expect(sectionProps(mounted).props.asking).toBe(true)
   expect(consentOpen(coachView(mounted))).toBe(true)
 }
-vi.mock('../../lib/live-coach/use-coach-sources-list', () => ({ useCoachSourcesList: () => [] }))
 vi.mock('../../lib/live-coach/use-company-intel-sources', () => ({ useCompanyIntelSources: () => [] }))
 
 describe('CoachTab', () => {
@@ -74,21 +73,26 @@ describe('CoachTab', () => {
     await expect(write).rejects.toBe(fail)
     expect(patch).toHaveBeenCalledWith({ companyIntelSources: { wikipedia: true } })
   })
-  it('forwards the settings save promise from coach sources patch', async () => {
-    const fail = new Error('write failed')
-    const patch = vi.fn(() => Promise.reject(fail))
-    const settings = {
-      liveCoach: true,
-      liveCoachSources: {},
-      managedKeys: [],
-    } as unknown as PublicSettings
-    const mounted = mountComponent(CoachTab as never, { settings, patch } as never)
-    const section = mounted.byType(CoachSourcesSection)
-    expect(section).toHaveLength(1)
-    const write = section[0]!.props.patch({ liveCoachSources: { clickup: true } })
-    expect(write).toBeInstanceOf(Promise)
-    await expect(write).rejects.toBe(fail)
-    expect(patch).toHaveBeenCalledWith({ liveCoachSources: { clickup: true } })
+  it('links to Connections and does not own connection switches', () => {
+    const onOpenConnections = vi.fn()
+    const patch = vi.fn(() => Promise.resolve(coachSettings({ liveCoach: true })))
+    const mounted = mountComponent(CoachTab as never, {
+      settings: coachSettings({ liveCoach: true, liveCoachSources: {} }),
+      patch,
+      onOpenConnections
+    } as never)
+    const names = mounted.all().map((el) => (typeof el.type === 'function' ? el.type.name : el.type))
+    expect(names).not.toContain('CoachSourcesSection')
+    expect(names).toContain('ConnectionsLinkRow')
+    expect(names).toContain('LiveCoachSection')
+    expect(names).toContain('CompanyIntelSection')
+    const linkEl = mounted.one((el) => el.type === ConnectionsLinkRow, 'link row')
+    const linkView = mountComponent(ConnectionsLinkRow as never, linkEl.props as never)
+    const link = linkView.one((el) => el.props['data-connections-link'] !== undefined, 'connections link')
+    expect(link.props.disabled).toBe(false)
+    link.props.onClick()
+    expect(onOpenConnections).toHaveBeenCalledTimes(1)
+    expect(mounted.text()).not.toContain('Let the coach use this')
   })
 
   it('hides the consent question when the switch goes off while it is open', async () => {

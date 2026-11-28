@@ -9,6 +9,7 @@ describe('Settings tabs', () => {
       'Speech',
       'Meetings',
       'Brain',
+      'Connections',
       'Coach',
       'Privacy',
       'Identity',
@@ -47,5 +48,18 @@ describe('Settings tabs', () => {
   it('microsoft account search opens Identity, the Settings account surface', () => {
     expect(searchSettingsTabs('microsoft account').map((t) => t.id)).toEqual(['profile'])
     expect(searchSettingsTabs('Account').map((t) => t.id)).toContain('profile')
+  })
+
+  it('connection searches land on Connections and not on Brain or Coach', () => {
+    for (const term of ['spotlight', 'clickup', 'mcp']) {
+      expect(searchSettingsTabs(term).map((t) => t.id), term).toEqual(['connections'])
+    }
+    for (const term of ['polo pre-sales', 'plane', 'microsoft 365', 'custom server', 'spotlight ref', 'dust']) {
+      const hits = searchSettingsTabs(term).map((t) => t.id)
+      expect(hits, term).toContain('connections')
+      expect(hits, term).not.toContain('intelligence')
+      expect(hits, term).not.toContain('coach')
+    }
+    expect(resolveSettingsTab('connections')).toBe('connections')
   })
 })

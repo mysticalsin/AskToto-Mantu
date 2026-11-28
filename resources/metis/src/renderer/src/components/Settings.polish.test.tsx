@@ -19,6 +19,7 @@ import * as suggestionCopy from '../features/suggestions/suggestion-copy'
 import { SuggestionCarouselView } from '../features/suggestions/SuggestionCarousel'
 import { carouselReducer, initialCarousel } from '../features/suggestions/carousel-model'
 import { Settings } from './Settings'
+import { ClickupCard, McpConnectionCard, PlaneCard } from '../features/settings/ProductConnections'
 
 vi.mock('react', async (importOriginal) => {
   const react = await importOriginal<typeof import('react')>()
@@ -63,6 +64,36 @@ beforeEach(() => vi.stubGlobal('window', { navigator: { platform: 'MacIntel' }, 
 afterEach(() => vi.unstubAllGlobals())
 
 const TABS: Tab[] = ['personalize', 'ai', 'audio', 'meetings', 'intelligence', 'coach', 'privacy', 'profile', 'about']
+
+/** The three push cards. They now open from Connections, so the Brain tab no longer renders them. */
+function pushCards(): string {
+  const settings = PublicSettingsSchema.parse({
+    ...DEFAULT_SETTINGS,
+    hasApiKey: false,
+    providerReady: false,
+    visionReady: false,
+    hasKeys: {},
+    hasEncryption: true,
+    resolvedMeetingsFolder: ''
+  })
+  const patch = (): void => {}
+  return [
+    renderToStaticMarkup(
+      <McpConnectionCard
+        settings={settings}
+        patch={patch}
+        kind="bidstack"
+        defaultLabel="Polo Pre-Sales"
+        title="Polo Pre-Sales · your CRM"
+        desc="Sends: meeting recaps. Nothing sends itself."
+        endpointPlaceholder="http://localhost:4001/mcp"
+        apiKeyHint="Bearer token from Polo Pre-Sales → Developer access → API keys (mcp + write scope)"
+      />
+    ),
+    renderToStaticMarkup(<PlaneCard settings={settings} patch={patch} />),
+    renderToStaticMarkup(<ClickupCard settings={settings} patch={patch} />)
+  ].join('\n')
+}
 
 const TAB_SUBTITLES = [
   'How Métis looks, and what each mode says',
@@ -370,7 +401,7 @@ describe('safety, consent and privacy copy is kept', () => {
     'Nothing is sent or changed',
     'Nothing sends itself'
   ])('privacy tab keeps "%s"', (s) => {
-    expect(privacy + render('intelligence')).toContain(s)
+    expect(privacy + render('intelligence') + pushCards()).toContain(s)
   })
 })
 
@@ -396,10 +427,14 @@ describe('restored disclosures (review fixes)', () => {
   })
 
   it('each push card says what it sends', () => {
-    expect(brain).toContain('Sends: meeting recaps.')
-    expect(brain).toContain('Sends: action items as work items.')
-    expect(brain).toContain('Sends: action items as tasks.')
-    expect(brain.match(/Nothing sends itself\./g)?.length).toBe(3)
+    const cards = pushCards()
+    expect(cards).toContain('Sends: meeting recaps.')
+    expect(cards).toContain('Sends: action items as work items.')
+    expect(cards).toContain('Sends: action items as tasks.')
+    expect(cards.match(/Nothing sends itself\./g)?.length).toBe(3)
+    expect(brain).not.toContain('Sends: meeting recaps.')
+    expect(brain).not.toContain('Sends: action items as work items.')
+    expect(brain).not.toContain('Sends: action items as tasks.')
   })
 
   it('Knowledge graph discloses the model call and destination kind before opt-in', () => {
