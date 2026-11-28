@@ -200,20 +200,29 @@ export function CustomMcpSection(): JSX.Element {
             placeholder="Name"
             maxLength={60}
             value={label}
-            onChange={(e) => setLabel(e.target.value)}
+            onChange={(e) => {
+              setLabel(e.target.value)
+              setMessage(null)
+            }}
           />
           <input
             className={ctl}
             aria-label="Server address"
             placeholder="https://example.com/server"
             value={url}
-            onChange={(e) => setUrl(e.target.value)}
+            onChange={(e) => {
+              setUrl(e.target.value)
+              setMessage(null)
+            }}
           />
           <select
             className={ctl}
             aria-label="Sign-in"
             value={auth}
-            onChange={(e) => setAuth(e.target.value === 'bearer' ? 'bearer' : 'none')}
+            onChange={(e) => {
+              setAuth(e.target.value === 'bearer' ? 'bearer' : 'none')
+              setMessage(null)
+            }}
           >
             <option value="none">No sign-in</option>
             <option value="bearer">Needs a token</option>
@@ -226,7 +235,10 @@ export function CustomMcpSection(): JSX.Element {
               aria-label="Token"
               placeholder="Paste the token"
               value={secret}
-              onChange={(e) => setSecret(e.target.value)}
+              onChange={(e) => {
+                setSecret(e.target.value)
+                setMessage(null)
+              }}
             />
           )}
           <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">{LOCAL_PROGRAM_FORM_NOTE}</p>
