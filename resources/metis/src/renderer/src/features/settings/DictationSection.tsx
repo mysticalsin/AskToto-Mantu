@@ -192,7 +192,11 @@ export function DictationSection({
             disabled={subDisabled}
             onChange={(e) => change({ language: e.target.value || DICTATION_LANGUAGE_AUTO })}
             aria-describedby={
-              dictationOffReasonId ? `${dictationOffReasonId} dictation-language-desc` : 'dictation-language-desc'
+              noMic
+                ? undefined
+                : dictationOffReasonId
+                  ? `${dictationOffReasonId} dictation-language-desc`
+                  : 'dictation-language-desc'
             }
             className={'w-full ' + ctl}
           >
@@ -202,9 +206,11 @@ export function DictationSection({
               </option>
             ))}
           </select>
-          <span id="dictation-language-desc" className={HINT}>
-            {DICTATION_COPY.languageDesc}
-          </span>
+          {noMic ? null : (
+            <span id="dictation-language-desc" className={HINT}>
+              {DICTATION_COPY.languageDesc}
+            </span>
+          )}
         </div>
 
         <ToggleRow
