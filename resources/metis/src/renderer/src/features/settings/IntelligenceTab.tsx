@@ -719,23 +719,26 @@ export function GraphSection({
   }
 
   const builderMissing = status != null && !status.installed
+  const builderUnknown = status == null && !statusErr
   const graphManaged = settings.managedKeys.includes('graphifyEnabled')
   return (
     <Section title="Knowledge graph" icon={Network}>
       <ToggleRow
-        disabled={graphManaged || builderMissing}
+        disabled={graphManaged || builderMissing || builderUnknown}
         managedChip={graphManaged}
         label={knowledgeGraphLabel(savedMeetings)}
-        on={builderMissing ? false : settings.graphifyEnabled}
+        on={builderUnknown || builderMissing ? false : settings.graphifyEnabled}
         onChange={(v) => {
-          if (builderMissing) return
+          if (builderUnknown || builderMissing) return
           patch({ graphifyEnabled: v })
         }}
       >
         <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-          {builderMissing
-            ? 'The graph builder is not on this computer, so the graph stays off.'
-            : 'Each rebuild is a model call: Claude Code on this device, or a cloud model with your Claude or OpenAI key.'}
+          {builderUnknown
+            ? 'Checking whether the graph builder is on this computer.'
+            : builderMissing
+              ? 'The graph builder is not on this computer, so the graph stays off.'
+              : 'Each rebuild is a model call: Claude Code on this device, or a cloud model with your Claude or OpenAI key.'}
         </div>
       </ToggleRow>
       {settings.graphifyEnabled && !builderMissing && (
@@ -784,7 +787,7 @@ export function GraphSection({
               </span>
             )}
           </div>
-          {status != null && !status.installed ? null : (
+          {status?.installed ? (
           <ToggleRow
             disabled={settings.managedKeys.includes('graphifyAutoRebuild')}
             managedChip={settings.managedKeys.includes('graphifyAutoRebuild')}
@@ -796,8 +799,8 @@ export function GraphSection({
               Updates the graph shortly after you save a note. Turn this off to update only when you select Rebuild now.
             </div>
           </ToggleRow>
-          )}
-          {status != null && !status.installed ? null : (
+          ) : null}
+          {status?.installed ? (
           <div className="flex items-center gap-2">
             <span className="shrink-0 text-[12px] text-[color:var(--cl-muted-foreground)]">Engine</span>
             <select
@@ -811,8 +814,8 @@ export function GraphSection({
               <option value="openai">OpenAI · uses your OpenAI key</option>
             </select>
           </div>
-          )}
-          {status != null && !status.installed ? null : (
+          ) : null}
+          {status?.installed ? (
           <div className="flex gap-2">
             <button
               type="button"
@@ -832,7 +835,7 @@ export function GraphSection({
               </button>
             )}
           </div>
-          )}
+          ) : null}
           {rebuildErr && (
             <div className="flex items-center gap-1.5 text-[11px] text-[color:var(--color-danger)]">
               <AlertCircle size={12} /> {rebuildErr}
