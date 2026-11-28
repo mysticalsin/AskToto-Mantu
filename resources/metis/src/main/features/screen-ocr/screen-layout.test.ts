@@ -77,7 +77,7 @@ describe('screen layout', () => {
     )
   })
 
-  it('returns null for a screen with too little text (the vision caption reads those better)', () => {
+  it('returns null for a screen with too little text', () => {
     const sparse = { width: 1920, height: 1080, lines: [line('OK', 10, 10, 20), line('Cancel', 40, 10, 50)] }
     expect(formatScreenText(sparse)).toBeNull()
     expect(formatScreenText({ width: 0, height: 0, lines: SCREEN.lines })).toBeNull()

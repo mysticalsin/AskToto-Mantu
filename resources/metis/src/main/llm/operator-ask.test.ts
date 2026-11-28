@@ -41,7 +41,7 @@ describe('streamOperatorAsk', () => {
     expect(h.onDone).not.toHaveBeenCalled()
   })
 
-  it('MQA-301 includes the explicitly requested screenshot in the signed managed vision request', async () => {
+  it('does not put a screenshot or a vision-only model on a managed ask', async () => {
     const h = handlers()
     const fetcher = vi.fn(async (_url: Parameters<typeof fetch>[0], _init?: RequestInit) => new Response('data: {"t":"done"}\n\n', {
       headers: { 'content-type': 'text/event-stream' }
@@ -55,11 +55,10 @@ describe('streamOperatorAsk', () => {
     })
     await vi.waitFor(() => expect(h.onDone).toHaveBeenCalled())
     expect(fetcher).toHaveBeenCalledOnce()
-    const init = fetcher.mock.calls[0]?.[1] as RequestInit
-    expect(JSON.parse(String(init.body))).toMatchObject({
-      mode: 'vision', model: '@cf/meta/llama-4-scout-17b-16e-instruct',
-      image: { mimeType: 'image/png', data: SCREENSHOT_PNG }
-    })
+    const body = JSON.parse(String((fetcher.mock.calls[0]?.[1] as RequestInit).body)) as Record<string, unknown>
+    expect(body).not.toHaveProperty('image')
+    expect(JSON.stringify(body)).not.toContain(SCREENSHOT_PNG)
+    expect(body.model).toBe('@cf/deepseek-ai/deepseek-v4-flash-0731')
   })
 
   it('sends the Ask mode, not a client-selected fleet policy capability', async () => {
@@ -87,11 +86,12 @@ describe('streamOperatorAsk', () => {
     ['A'.repeat(5_500_004), 'vision'],
     [SCREENSHOT_PNG, 'answer'],
     ['', 'vision']
-  ] as const)('refuses an invalid or unrequested screenshot before any network request (%#)', async (image, mode) => {
+  ] as const)('drops a screenshot instead of sending pixels (%#)', async (image, mode) => {
     const h = handlers()
-    const fetcher = vi.fn(async () => new Response('data: {"t":"done"}\n\n', {
-      headers: { 'content-type': 'text/event-stream' }
-    }))
+    const fetcher = vi.fn(async (_url: Parameters<typeof fetch>[0], _init?: RequestInit) => new Response(
+      'data: {"t":"done"}\n\n',
+      { headers: { 'content-type': 'text/event-stream' } }
+    ))
     vi.stubGlobal('fetch', fetcher)
     streamOperatorAsk({
       providerId: 'openai', kind: 'openai', apiKey: '', viaOperator: true,
@@ -99,9 +99,11 @@ describe('streamOperatorAsk', () => {
       model: 'gpt-4o-mini', temperature: 0.2, system: 'sys',
       req: { ...req, mode, image }, handlers: h
     })
-    await vi.waitFor(() => expect(h.onError).toHaveBeenCalled())
-    expect(fetcher).not.toHaveBeenCalled()
-    expect(h.onDone).not.toHaveBeenCalled()
+    await vi.waitFor(() => expect(h.onDone).toHaveBeenCalled())
+    const body = JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body)) as Record<string, unknown>
+    expect(body).not.toHaveProperty('image')
+    if (image.length >= 8) expect(JSON.stringify(body)).not.toContain(image.slice(0, 24))
+    expect(h.onError).not.toHaveBeenCalled()
   })
 
   it('POSTs /v1/ask with HMAC headers and never sends an LLM key', async () => {

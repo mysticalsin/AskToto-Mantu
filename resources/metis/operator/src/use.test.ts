@@ -157,13 +157,12 @@ describe('parseUseBody', () => {
     ).toBe(false)
   })
 
-  it('accepts a bounded explicit PNG screenshot and keeps the latest user question with long history', () => {
+  it('keeps the latest user question when history is longer than the cap', () => {
     const result = parseUseBody(
       JSON.stringify({
         provider: 'openai',
         model: 'gpt-4o-mini',
-        mode: 'vision',
-        image: { mimeType: 'image/png', data: SCREENSHOT_PNG },
+        mode: 'answer',
         messages: [
           ...Array.from({ length: 25 }, (_, i) => ({ role: 'user', content: `old question ${i}` })),
           { role: 'user', content: 'Read this screen, not an old question.' }
@@ -172,7 +171,7 @@ describe('parseUseBody', () => {
     )
     expect(result.ok).toBe(true)
     if (!result.ok) return
-    expect(result.req).toMatchObject({ image: { mimeType: 'image/png', data: SCREENSHOT_PNG } })
+    expect(result.req).not.toHaveProperty('image')
     expect(result.req.messages).toHaveLength(20)
     expect(result.req.messages.at(-1)?.content).toBe('Read this screen, not an old question.')
   })
