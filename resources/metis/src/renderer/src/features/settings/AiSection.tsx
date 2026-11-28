@@ -67,6 +67,11 @@ export function providerTileNeedsKey(id: ProviderId, hasKey: boolean): boolean {
   return !hasKey && id !== 'cloudflare'
 }
 
+/** Cloudflare is not a key tile. Until an account is connected, the tile does not say the company already has one. */
+export function cloudflareTileStatus(connected: boolean): string | null {
+  return connected ? null : 'Not connected'
+}
+
 /** A tile that still needs a key must not switch the provider. The key field detects it. */
 export function providerTileDisabled(locked: boolean, id: ProviderId, hasKey: boolean): boolean {
   return locked || providerTileNeedsKey(id, hasKey)
@@ -90,6 +95,7 @@ function ProviderTile({
   recommended,
   hasKey,
   locked,
+  cloudflareConnected = false,
   onSelect
 }: {
   id: ProviderId
@@ -97,6 +103,7 @@ function ProviderTile({
   recommended: boolean
   hasKey: boolean
   locked: boolean
+  cloudflareConnected?: boolean
   onSelect: () => void
 }): JSX.Element {
   const held = providerTileDisabled(locked, id, hasKey)
@@ -130,6 +137,11 @@ function ProviderTile({
           {hasKey && <Check size={14} className="shrink-0 text-[color:var(--cl-success)]" />}
           {providerTileNeedsKey(id, hasKey) && (
             <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">Needs a key</span>
+          )}
+          {id === 'cloudflare' && cloudflareTileStatus(cloudflareConnected) && (
+            <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">
+              {cloudflareTileStatus(cloudflareConnected)}
+            </span>
           )}
         </span>
       </span>
@@ -863,6 +875,9 @@ export function AiSection({
               recommended={id === recommended}
               hasKey={!!settings.hasKeys[id]}
               locked={providerLocked}
+              cloudflareConnected={
+                id === 'cloudflare' && (!!settings.hasKeys.cloudflare || !!settings.embeddedCloudflareKeyAvailable)
+              }
               onSelect={() => (id === 'cloudflare' ? connectCloudflare() : patch({ provider: id }))}
             />
           ))}

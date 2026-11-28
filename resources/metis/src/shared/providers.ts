@@ -323,7 +323,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
   cloudflare: {
     id: 'cloudflare',
     label: 'Cloudflare · AI Gateway',
-    blurb: "Your company's own Cloudflare Worker: one endpoint reaching Workers AI, OpenAI, Anthropic and Google.",
+    blurb: 'Connect a Cloudflare Worker. One endpoint can reach Workers AI, OpenAI, Anthropic and Google.',
     kind: 'openai',
     // 'featured', and the default provider (ipc.ts DEFAULT_SETTINGS). It was 'more' while it was an
     // expert option; it is now the route this product is configured around, so burying it behind the

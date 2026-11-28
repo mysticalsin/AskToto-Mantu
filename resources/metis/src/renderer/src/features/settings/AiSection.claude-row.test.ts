@@ -1,13 +1,15 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { providerTileDisabled, providerTileNeedsKey } from './AiSection'
+import { cloudflareTileStatus, providerTileDisabled, providerTileNeedsKey } from './AiSection'
 
 describe('provider tiles', () => {
   it('says an API tile needs a key and leaves Cloudflare to its sign-in', () => {
     expect(providerTileNeedsKey('openai', false)).toBe(true)
     expect(providerTileNeedsKey('openai', true)).toBe(false)
     expect(providerTileNeedsKey('cloudflare', false)).toBe(false)
+    expect(cloudflareTileStatus(false)).toBe('Not connected')
+    expect(cloudflareTileStatus(true)).toBeNull()
     expect(providerTileDisabled(false, 'openai', false)).toBe(true)
     expect(providerTileDisabled(false, 'gemini', false)).toBe(true)
     expect(providerTileDisabled(false, 'openai', true)).toBe(false)
