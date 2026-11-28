@@ -79,9 +79,6 @@ export const TABS: SettingsTab[] = [
       'cli integration', // search alias: the card title is now "AI from your CLI"
       'ai from your cli',
       'backups & limits',
-      'failover order',
-      'nvidia',
-      'nim',
       'cloudflare',
       'worker',
       'ai gateway',
@@ -92,7 +89,6 @@ export const TABS: SettingsTab[] = [
       'cloudflare account id',
       'cf ai gateway id',
       'speaker identification',
-      'save voiceprints',
       'api'
     ]
   },

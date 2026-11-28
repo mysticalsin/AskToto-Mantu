@@ -153,14 +153,15 @@ describe('searchSettingsTabs — settings search must find real section titles, 
     }
   })
 
-  it('MQA-131: finds "Backups & limits" (AI tab) and the failover order inside it', () => {
+  it('MQA-131: finds "Backups & limits" on the AI tab', () => {
     expect(searchSettingsTabs('Backups & limits').map((m) => m.id)).toContain('ai')
-    expect(searchSettingsTabs('Failover order').map((m) => m.id)).toContain('ai')
+    expect(searchSettingsTabs('Failover order')).toEqual([])
     expect(searchSettingsTabs('Race a backup provider').map((m) => m.id)).not.toContain('ai')
   })
 
-  it('finds the default NVIDIA NIM provider by name', () => {
-    expect(searchSettingsTabs('NVIDIA').map((m) => m.id)).toContain('ai')
+  it('does not promise NVIDIA when that name is not on the page', () => {
+    expect(searchSettingsTabs('NVIDIA')).toEqual([])
+    expect(searchSettingsTabs('nim')).toEqual([])
   })
 
   it('finds the Identity tab by member pass, serial, and license', () => {
