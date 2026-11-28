@@ -163,6 +163,20 @@ describe('Answer stopped by the person (PE-2, PE-3)', () => {
     expect(html).toContain('Partial answer.')
   })
 
+  it('does not invite another capture when the screen reader is missing', () => {
+    const html = renderToStaticMarkup(
+      <Answer
+        text=""
+        streaming={false}
+        error={null}
+        captureNotice="The screen reader is not on this computer."
+        captureAccel="CommandOrControl+Shift+S"
+      />
+    )
+    expect(html).toContain('The screen reader is not on this computer.')
+    expect(html).not.toContain('capture your screen')
+  })
+
   it('shows the ordinary empty card, not a stop line, when the app cancelled before any output', () => {
     const html = renderToStaticMarkup(
       <Answer text="" streaming={false} error={null} label="Second question" completion="incomplete" />

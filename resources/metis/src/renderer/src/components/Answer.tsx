@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { PROVIDERS, type ProviderId } from '@shared/providers'
 import { isScreenCapturePermissionError, needsAppRelaunchForScreenCapture } from '@shared/screen-capture'
+import { SCREEN_READER_ABSENT } from '@shared/ocr-availability'
 import { isSetupPrompt } from '@shared/quick-actions'
 import { Markdown } from './Markdown'
 import { TextButton } from './ui'
@@ -644,6 +645,7 @@ export const Answer = memo(function Answer({
       <div className={containerClass}>
         {header}
         {notice}
+        {captureNotice === SCREEN_READER_ABSENT ? null : (
         <div className="rounded-lg border border-[var(--color-hair-soft)] bg-white/[0.03] px-3 py-6 text-center text-[13px] text-[color:var(--color-ink-2)]">
           {/* Capture can be UNBOUND ('' is the unbind sentinel — see the shortcuts schema in shared/ipc.ts),
               so never print a key hint with an empty key in it. Point at the bar's camera button instead,
@@ -652,6 +654,7 @@ export const Answer = memo(function Answer({
             ? `Ask a question or press ${accelLabel(captureAccel)} to capture your screen.`
             : 'Ask a question, or use the camera button in the bar to capture your screen.'}
         </div>
+        )}
       </div>
     )
   }
