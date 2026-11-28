@@ -82,8 +82,17 @@ Reference: `tonys-jarvis` / `mysticalsin/jarvis2.0` `frontend/src/orb.ts`. Tree 
 - **States.** `idle` / `listening` / `thinking` / `speaking`.
 - **Host.** 41×41 visible box. Never `window.innerWidth`. Not a fullscreen canvas. Pill density and point size are retuned for that host.
 - **Engine.** Three.js `WebGLRenderer` + `Points` + `LineSegments`. CSS rings / spark / purple halo is a fail.
-- **Reduced-motion.** Slowed cloud (`motionScale`, `lib/orb-motion.ts`), never frozen. Must still read as the particle cloud.
-- **Motion.** Every state moves, idle included, focused or not (round 7: the idle-gated cloud read as broken). One loop capped at 60 fps: the physics steps per frame and was tuned at 60 Hz. Pause only while the overlay is hidden (main's `overlay:visibility` signal; `document.hidden` never flips with background throttling off) and resume on show. The renderer pixel ratio is re-fitted when the window changes display. In the Settings picker only the selected card runs a loop.
+- **Reduced-motion.** One still particle frame, then no further frames, on macOS and Windows.
+  Must still read as the particle cloud. Flipping the OS setting off starts the loop again.
+  Do not pass a motion scale of 0 (the engine treats that as full speed).
+- **Motion.** Every state moves, idle included, focused or not, while the OS allows motion
+  (round 7: the idle-gated cloud read as broken). One loop capped at 60 fps: the physics
+  steps per frame and was tuned at 60 Hz. Pause while the overlay is hidden
+  (main's `overlay:visibility` signal; `document.hidden` never flips with background
+  throttling off) or reduced motion is on, and resume when the overlay is shown and
+  motion is allowed. The renderer pixel ratio is re-fitted when the window changes display.
+  In the Settings picker only the selected card runs a loop, and an unselected card stays
+  frozen even when reduced motion is off.
 - **First paint.** Circular dark disc behind a transparent canvas. Do not flash a white hole or a square gray box. If WebGL is missing, keep that disc.
 - **Captions.** None.
 

@@ -3,13 +3,14 @@ import { currentDevicePixelRatio, orbBackingDpr, sizeOrbCanvas } from './orb-bac
 import { orbClockSeconds, prefersReducedMotion } from './orb-motion'
 
 /** thinking-orbs' own reduced-motion pose (its ThinkingOrb draws t = 0.6 and stops). */
-const PACKAGE_REDUCED_POSE_T = 0.6
+export const PACKAGE_REDUCED_POSE_T = 0.6
 
 /**
  * Whose live loop takes over after the first frame:
  * - `package`: stock ThinkingOrb (AgentStatus). Under OS reduce it holds its
  *   static pose, so the first frame matches it.
- * - `brand`: BrandThinkingOrb (Bar Circle, Settings Circle card). Under OS reduce its clock is slowed, never frozen.
+ * - `brand`: BrandThinkingOrb (Bar Circle, Settings Circle card). Under OS reduce
+ *   it holds the same static pose. The live loop is stopped, not slowed.
  */
 export type OrbFirstFrameClock = 'package' | 'brand'
 
@@ -36,7 +37,7 @@ export function paintOrbFirstFrame(
   const draw = MODE_DRAWS[mode]
   if (!draw) return
   const reduced = prefersReducedMotion()
-  const packageStill = clock === 'package' && reduced
+  const packageStill = reduced
   const t = packageStill ? PACKAGE_REDUCED_POSE_T : orbClockSeconds(performance.now(), speed, reduced)
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   ctx.clearRect(0, 0, size, size)
