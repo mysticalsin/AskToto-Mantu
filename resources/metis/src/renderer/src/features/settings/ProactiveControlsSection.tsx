@@ -40,7 +40,7 @@ export function automaticCardsNote(input: {
   canAnswer: boolean
 }): string {
   if (input.mode === 'questions' && input.noMic) {
-    return 'No microphone was found, so a question in the room cannot start a card.'
+    return `No microphone was found, so a question in the room cannot start a card. The menu shows ${PROACTIVE_CONTROLS_COPY.modes.manual.label} until a microphone is connected.`
   }
   if (input.mode === 'questions' && !input.canAnswer) {
     return 'No AI is connected, so automatic cards stay off.'
