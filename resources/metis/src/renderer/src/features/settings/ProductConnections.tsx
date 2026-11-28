@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Check, AlertCircle, RefreshCw, Link2, CircleCheck, ChevronDown } from 'lucide-react'
 import type { McpConnectionKind, PublicSettings } from '@shared/ipc'
 import { ClickUpMark } from '../../components/brand/ClickUpMark'
@@ -6,6 +6,14 @@ import { PlaneMark } from '../../components/brand/PlaneMark'
 import { InlineOrb } from '../../components/AgentStatus'
 import { Section } from '../../ui/Section'
 import { ctl } from '../../ui/ctl'
+import { applyTestResult, errorText, hasOkFlag, readMcp, runExclusive, toolNames } from './mcp-card-result'
+
+const MCP_SAVE_FAILED = 'Could not save the connection. Try again.'
+const MCP_SAVE_SCREEN = 'Saved, but the screen could not update. Try again.'
+const MCP_CONNECT_SCREEN = 'Connected, but the screen could not update. Try again.'
+const MCP_DISCONNECT_FAILED = 'Could not disconnect. Try again.'
+const MCP_DISCONNECT_SCREEN = 'Disconnected, but the screen could not update. Try again.'
+const MCP_DISCONNECT_KEY = 'Disconnected, but the stored key could not be removed.'
 
 export function McpConnectionCard({
   settings,
@@ -39,10 +47,16 @@ export function McpConnectionCard({
     Object.fromEntries((extraFields ?? []).map((f) => [f.key, conn?.extraHeaders?.[f.key] || '']))
   )
   const [testState, setTestState] = useState<{
-    phase: 'idle' | 'testing' | 'tested' | 'saving' | 'error'
+    phase: 'idle' | 'testing' | 'tested' | 'saving' | 'disconnecting' | 'error'
     error: string | null
     tools: string[] | null
   }>({ phase: 'idle', error: null, tools: null })
+  const testAttempt = useRef(0)
+  const held = useRef(false)
+  const dropInFlightTest = (): void => {
+    testAttempt.current += 1
+    setTestState((s) => (s.phase === 'saving' ? s : { phase: 'idle', error: null, tools: null }))
+  }
 
   const connected = conn?.connected ?? false
   const endpointId = useId()
@@ -52,74 +66,109 @@ export function McpConnectionCard({
     Object.fromEntries(Object.entries(extraValues).filter(([, v]) => v.trim()).map(([k, v]) => [k, v.trim()]))
 
   const testConnection = async (): Promise<void> => {
+    if (held.current) return
+    const id = ++testAttempt.current
     setTestState({ phase: 'testing', error: null, tools: null })
-    const r = await window.toto.mcpTestConnection({
-      connectionId,
-      endpointUrl: endpointUrl.trim(),
-      apiKey: apiKey.trim(),
-      extraHeaders: extraHeaders()
-    })
-    if (r.ok) {
-      setTestState({ phase: 'tested', error: null, tools: r.tools ?? [] })
-    } else {
-      setTestState({ phase: 'error', error: r.error || 'Could not connect.', tools: null })
-    }
+    const raw = await readMcp(() =>
+      window.toto.mcpTestConnection({
+        connectionId,
+        endpointUrl: endpointUrl.trim(),
+        apiKey: apiKey.trim(),
+        extraHeaders: extraHeaders()
+      })
+    )
+    if (testAttempt.current !== id) return
+    applyTestResult(raw, setTestState)
   }
 
-  const saveConnection = async (): Promise<void> => {
-    setTestState((s) => ({ ...s, phase: 'saving' }))
-    const r = await window.toto.mcpSaveConnection({
-      connectionId,
-      endpointUrl: endpointUrl.trim(),
-      apiKey: apiKey.trim(),
-      extraHeaders: extraHeaders(),
-      label: conn?.label || defaultLabel
-    })
-    if (r.ok) {
-      await patch({
-        mcpConnections: [
-          ...settings.mcpConnections.filter((c) => c.id !== connectionId),
-          {
-            id: connectionId,
-            kind,
-            label: conn?.label || defaultLabel,
-            endpointUrl: endpointUrl.trim(),
-            connected: true,
-            tools: r.tools ?? [],
-            extraHeaders: extraHeaders()
-          }
-        ]
-      })
+  const saveConnection = (): Promise<void> =>
+    runExclusive(held, testAttempt, async () => {
+      setTestState((s) => ({ ...s, phase: 'saving' }))
+      const raw = await readMcp(() =>
+        window.toto.mcpSaveConnection({
+          connectionId,
+          endpointUrl: endpointUrl.trim(),
+          apiKey: apiKey.trim(),
+          extraHeaders: extraHeaders(),
+          label: conn?.label || defaultLabel
+        })
+      )
+      const r = hasOkFlag(raw) ? raw : undefined
+      if (!r) {
+        setTestState({ phase: 'error', error: MCP_SAVE_FAILED, tools: null })
+        return
+      }
+      if (!r.ok) {
+        setTestState({ phase: 'error', error: errorText(r.error, 'Could not save the connection.'), tools: null })
+        return
+      }
+      try {
+        await patch({
+          mcpConnections: [
+            ...settings.mcpConnections.filter((c) => c.id !== connectionId),
+            {
+              id: connectionId,
+              kind,
+              label: conn?.label || defaultLabel,
+              endpointUrl: endpointUrl.trim(),
+              connected: true,
+              tools: toolNames(r.tools),
+              extraHeaders: extraHeaders()
+            }
+          ]
+        })
+      } catch {
+        setTestState({ phase: 'error', error: MCP_SAVE_SCREEN, tools: null })
+        return
+      }
       setApiKey('')
       setTestState({ phase: 'idle', error: null, tools: null })
       setOpen(false)
-    } else {
-      setTestState({ phase: 'error', error: r.error || 'Could not save the connection.', tools: null })
-    }
-  }
+    })
 
   const disconnect = async (): Promise<void> => {
     // MQA-091: main returns ok:false + an explanation when the on-disk key file survived the delete (a
     // locked/read-only key file). Discarding it told the user their credential was removed when it was not.
-    const r = await window.toto.mcpDisconnect({ connectionId })
-    await patch({
-      mcpConnections: settings.mcpConnections.map((c) => (c.id === connectionId ? { ...c, connected: false, tools: [] } : c))
+    await runExclusive(held, testAttempt, async () => {
+      setTestState((s) => ({ ...s, phase: 'disconnecting' }))
+      const r = await window.toto.mcpDisconnect({ connectionId }).catch(() => undefined)
+      if (!r || typeof r.ok !== 'boolean') {
+        setTestState({ phase: 'error', error: MCP_DISCONNECT_FAILED, tools: null })
+        setOpen(true)
+        return
+      }
+      try {
+        await patch({
+          mcpConnections: settings.mcpConnections.map((c) =>
+            c.id === connectionId ? { ...c, connected: false, tools: [] } : c
+          )
+        })
+      } catch {
+        setTestState({ phase: 'error', error: MCP_DISCONNECT_SCREEN, tools: null })
+        setOpen(true)
+        return
+      }
+      setEndpointUrl('')
+      setApiKey('')
+      if (!r.ok) {
+        // Keep the panel open so the error strip below is on screen. The connection is off either way,
+        // but the surviving key file needs a manual cleanup the user can only do if they are told.
+        setTestState({
+          phase: 'error', error: r.error ? errorText(r.error, MCP_DISCONNECT_KEY) : MCP_DISCONNECT_KEY,
+          tools: null
+        })
+        setOpen(true)
+        return
+      }
+      setTestState({ phase: 'idle', error: null, tools: null })
+      setOpen(false)
     })
-    setEndpointUrl('')
-    setApiKey('')
-    if (!r.ok) {
-      // Keep the panel open so the error strip below is on screen — the connection is off either way,
-      // but the surviving key file needs a manual cleanup the user can only do if they're told.
-      setTestState({ phase: 'error', error: r.error || 'Disconnected, but the stored key could not be removed.', tools: null })
-      setOpen(true)
-      return
-    }
-    setTestState({ phase: 'idle', error: null, tools: null })
-    setOpen(false)
   }
 
+  const cardBusy = testState.phase === 'testing' || testState.phase === 'saving' || testState.phase === 'disconnecting'
   return (
     <div
+      aria-busy={cardBusy}
       className={[
         'flex flex-col gap-2 rounded-[10px] border p-3',
         connected ? 'border-[var(--cl-primary)] bg-[var(--cl-primary-soft)]/40' : 'border-[var(--cl-border)] bg-white/[0.02]'
@@ -145,10 +194,13 @@ export function McpConnectionCard({
           <button
             type="button"
             onClick={() => {
+              // A same-tick click lands before disabled is painted. The lock is what ignores it.
+              if (held.current) return
               setEndpointUrl(conn?.endpointUrl || '')
               setExtraValues(Object.fromEntries((extraFields ?? []).map((f) => [f.key, conn?.extraHeaders?.[f.key] || ''])))
               setOpen(true)
             }}
+            disabled={testState.phase === 'disconnecting'}
             className="no-drag cl-focus shrink-0 text-[11px] text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]"
           >
             Reconnect
@@ -156,6 +208,7 @@ export function McpConnectionCard({
           <button
             type="button"
             onClick={() => void disconnect()}
+            disabled={testState.phase === 'disconnecting'}
             className="no-drag cl-focus shrink-0 text-[11px] text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-destructive)]"
           >
             Disconnect
@@ -177,7 +230,7 @@ export function McpConnectionCard({
               value={endpointUrl}
               onChange={(e) => {
                 setEndpointUrl(e.target.value)
-                setTestState({ phase: 'idle', error: null, tools: null })
+                dropInFlightTest()
               }}
               placeholder={endpointPlaceholder}
               className={'w-full ' + ctl}
@@ -193,7 +246,7 @@ export function McpConnectionCard({
               value={apiKey}
               onChange={(e) => {
                 setApiKey(e.target.value)
-                setTestState({ phase: 'idle', error: null, tools: null })
+                dropInFlightTest()
               }}
               placeholder={apiKeyHint}
               className={'w-full ' + ctl}
@@ -212,7 +265,7 @@ export function McpConnectionCard({
                   value={extraValues[f.key] || ''}
                   onChange={(e) => {
                     setExtraValues((s) => ({ ...s, [f.key]: e.target.value }))
-                    setTestState({ phase: 'idle', error: null, tools: null })
+                    dropInFlightTest()
                   }}
                   placeholder={f.placeholder}
                   className={'w-full ' + ctl}
@@ -222,7 +275,7 @@ export function McpConnectionCard({
           })}
 
           {testState.phase === 'error' && testState.error && (
-            <div className="flex items-start gap-1.5 text-[11px] text-[color:var(--cl-destructive)]">
+            <div role="alert" className="flex items-start gap-1.5 text-[11px] text-[color:var(--cl-destructive)]">
               <AlertCircle size={13} className="mt-px shrink-0" />
               <span>{testState.error}</span>
             </div>
@@ -264,7 +317,7 @@ export function McpConnectionCard({
               onClick={() => {
                 setOpen(false)
                 setApiKey('')
-                setTestState({ phase: 'idle', error: null, tools: null })
+                dropInFlightTest()
               }}
               className={secondaryBtnStyle}
             >
@@ -330,7 +383,7 @@ function ProductConnectCard({
   const conn = settings.mcpConnections.find((c) => c.id === kind)
   const connected = conn?.connected ?? false
   const [state, setState] = useState<{
-    phase: 'idle' | 'connecting' | 'testing' | 'tested' | 'saving' | 'error'
+    phase: 'idle' | 'connecting' | 'testing' | 'tested' | 'saving' | 'disconnecting' | 'error'
     error: string | null
     tools: string[] | null
   }>({ phase: 'idle', error: null, tools: null })
@@ -340,105 +393,155 @@ function ProductConnectCard({
     Object.fromEntries((extraFields ?? []).map((f) => [f.key, conn?.extraHeaders?.[f.key] || '']))
   )
   const keyId = useId()
+  const testAttempt = useRef(0)
+  const held = useRef(false)
+  const dropInFlightTest = (): void => {
+    testAttempt.current += 1
+    setState((s) => {
+      const writing = s.phase === 'connecting' || s.phase === 'saving' || s.phase === 'disconnecting'
+      return writing ? s : { phase: 'idle', error: null, tools: null }
+    })
+  }
 
   const extraHeaders = (): Record<string, string> =>
     Object.fromEntries(Object.entries(extraValues).filter(([, v]) => v.trim()).map(([k, v]) => [k, v.trim()]))
 
-  const runConnect = async (): Promise<void> => {
-    setState({ phase: 'connecting', error: null, tools: null })
-    const r = await connect()
-    if (r.ok) {
-      await patch({
-        mcpConnections: [
-          ...settings.mcpConnections.filter((c) => c.id !== kind),
-          {
-            id: kind,
-            kind,
-            label: title,
-            endpointUrl: pinnedEndpoint,
-            connected: true,
-            tools: r.tools ?? [],
-            extraHeaders: extraHeaders(),
-            ...(kind === 'clickup' && (r.clickupListId || r.clickupListName)
-              ? { clickupListId: r.clickupListId, clickupListName: r.clickupListName }
-              : {})
-          }
-        ]
-      })
+  const runConnect = (): Promise<void> =>
+    runExclusive(held, testAttempt, async () => {
+      setState({ phase: 'connecting', error: null, tools: null })
+      const raw = await readMcp(() => connect())
+      const r = hasOkFlag(raw) ? raw : undefined
+      if (!r) {
+        setState({ phase: 'error', error: `Could not connect ${title}. Try again.`, tools: null })
+        return
+      }
+      if (!r.ok) {
+        setState({ phase: 'error', error: errorText(r.error, `Could not connect ${title}.`), tools: null })
+        return
+      }
+      try {
+        await patch({
+          mcpConnections: [
+            ...settings.mcpConnections.filter((c) => c.id !== kind),
+            {
+              id: kind,
+              kind,
+              label: title,
+              endpointUrl: pinnedEndpoint,
+              connected: true,
+              tools: toolNames(r.tools),
+              extraHeaders: extraHeaders(),
+              ...(kind === 'clickup' && (r.clickupListId || r.clickupListName)
+                ? { clickupListId: r.clickupListId, clickupListName: r.clickupListName }
+                : {})
+            }
+          ]
+        })
+      } catch {
+        setState({ phase: 'error', error: MCP_CONNECT_SCREEN, tools: null })
+        return
+      }
       setState({ phase: 'idle', error: null, tools: null })
-    } else {
-      setState({ phase: 'error', error: r.error || `Could not connect ${title}.`, tools: null })
-    }
-  }
+    })
 
   const testKey = async (): Promise<void> => {
+    if (held.current) return
+    const id = ++testAttempt.current
     setState({ phase: 'testing', error: null, tools: null })
-    const r = await window.toto.mcpTestConnection({
-      connectionId: kind,
-      endpointUrl: pinnedEndpoint,
-      apiKey: apiKey.trim(),
-      extraHeaders: extraHeaders()
-    })
-    if (r.ok) {
-      setState({ phase: 'tested', error: null, tools: r.tools ?? [] })
-    } else {
-      setState({ phase: 'error', error: r.error || 'Could not connect.', tools: null })
-    }
+    const raw = await readMcp(() =>
+      window.toto.mcpTestConnection({
+        connectionId: kind,
+        endpointUrl: pinnedEndpoint,
+        apiKey: apiKey.trim(),
+        extraHeaders: extraHeaders()
+      })
+    )
+    if (testAttempt.current !== id) return
+    applyTestResult(raw, setState)
   }
 
-  const saveKey = async (): Promise<void> => {
-    setState((s) => ({ ...s, phase: 'saving' }))
-    const r = await window.toto.mcpSaveConnection({
-      connectionId: kind,
-      endpointUrl: pinnedEndpoint,
-      apiKey: apiKey.trim(),
-      extraHeaders: extraHeaders(),
-      label: title
-    })
-    if (r.ok) {
-      await patch({
-        mcpConnections: [
-          ...settings.mcpConnections.filter((c) => c.id !== kind),
-          {
-            id: kind,
-            kind,
-            label: title,
-            endpointUrl: pinnedEndpoint,
-            connected: true,
-            tools: r.tools ?? [],
-            extraHeaders: extraHeaders(),
-            ...(kind === 'clickup' && (r.clickupListId || r.clickupListName)
-              ? { clickupListId: r.clickupListId, clickupListName: r.clickupListName }
-              : {})
-          }
-        ]
-      })
+  const saveKey = (): Promise<void> =>
+    runExclusive(held, testAttempt, async () => {
+      setState((s) => ({ ...s, phase: 'saving' }))
+      const raw = await readMcp(() =>
+        window.toto.mcpSaveConnection({
+          connectionId: kind,
+          endpointUrl: pinnedEndpoint,
+          apiKey: apiKey.trim(),
+          extraHeaders: extraHeaders(),
+          label: title
+        })
+      )
+      const r = hasOkFlag(raw) ? raw : undefined
+      if (!r) {
+        setState({ phase: 'error', error: MCP_SAVE_FAILED, tools: null })
+        return
+      }
+      if (!r.ok) {
+        setState({ phase: 'error', error: errorText(r.error, 'Could not save the connection.'), tools: null })
+        return
+      }
+      try {
+        await patch({
+          mcpConnections: [
+            ...settings.mcpConnections.filter((c) => c.id !== kind),
+            {
+              id: kind,
+              kind,
+              label: title,
+              endpointUrl: pinnedEndpoint,
+              connected: true,
+              tools: toolNames(r.tools),
+              extraHeaders: extraHeaders(),
+              ...(kind === 'clickup' && (r.clickupListId || r.clickupListName)
+                ? { clickupListId: r.clickupListId, clickupListName: r.clickupListName }
+                : {})
+            }
+          ]
+        })
+      } catch {
+        setState({ phase: 'error', error: MCP_SAVE_SCREEN, tools: null })
+        return
+      }
       setApiKey('')
       setAdvanced(false)
       setState({ phase: 'idle', error: null, tools: null })
-    } else {
-      setState({ phase: 'error', error: r.error || 'Could not save the connection.', tools: null })
-    }
-  }
-
-  const disconnect = async (): Promise<void> => {
-    const r = await window.toto.mcpDisconnect({ connectionId: kind })
-    await patch({
-      mcpConnections: settings.mcpConnections.map((c) => (c.id === kind ? { ...c, connected: false, tools: [] } : c))
     })
-    setApiKey('')
-    if (!r.ok) {
-      setState({ phase: 'error', error: r.error || 'Disconnected, but cleanup failed.', tools: null })
-      return
-    }
-    setState({ phase: 'idle', error: null, tools: null })
-  }
+
+  const disconnect = (): Promise<void> =>
+    runExclusive(held, testAttempt, async () => {
+      setState({ phase: 'disconnecting', error: null, tools: null })
+      const raw = await readMcp(() => window.toto.mcpDisconnect({ connectionId: kind }))
+      const r = hasOkFlag(raw) ? raw : undefined
+      if (!r) {
+        setState({ phase: 'error', error: MCP_DISCONNECT_FAILED, tools: null })
+        return
+      }
+      try {
+        await patch({
+          mcpConnections: settings.mcpConnections.map((c) =>
+            c.id === kind ? { ...c, connected: false, tools: [] } : c
+          )
+        })
+      } catch {
+        setState({ phase: 'error', error: MCP_DISCONNECT_SCREEN, tools: null })
+        return
+      }
+      setApiKey('')
+      if (!r.ok) {
+        setState({ phase: 'error', error: errorText(r.error, 'Disconnected, but cleanup failed.'), tools: null })
+        return
+      }
+      setState({ phase: 'idle', error: null, tools: null })
+    })
 
   const connecting = state.phase === 'connecting'
+  const pausing = connecting || state.phase === 'saving' || state.phase === 'disconnecting'
 
   return (
     <div
       data-connector={kind}
+      aria-busy={pausing || state.phase === 'testing'}
       className={[
         'flex flex-col gap-2 rounded-[10px] border p-3',
         connected ? 'border-[var(--cl-primary)] bg-[var(--cl-primary-soft)]/40' : 'border-[var(--cl-border)] bg-white/[0.02]'
@@ -453,7 +556,7 @@ function ProductConnectCard({
           <button
             type="button"
             onClick={() => void runConnect()}
-            disabled={connecting}
+            disabled={pausing}
             aria-label={`Connect ${title}`}
             className="no-drag cl-focus flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-white/[0.06] hover:bg-white/[0.1] disabled:opacity-50"
           >
@@ -473,7 +576,7 @@ function ProductConnectCard({
             <CircleCheck size={12} /> Managed by Operator ({operatorManaged.last4})
           </span>
         ) : (
-          <button type="button" onClick={() => void runConnect()} disabled={connecting} className={primaryBtnStyle}>
+          <button type="button" onClick={() => void runConnect()} disabled={pausing} className={primaryBtnStyle}>
             {connecting ? <InlineOrb kind="connecting" /> : null}
             {connecting ? waitingLabel : 'Connect'}
           </button>
@@ -492,7 +595,7 @@ function ProductConnectCard({
           <button
             type="button"
             onClick={() => void runConnect()}
-            disabled={connecting}
+            disabled={pausing}
             className="no-drag cl-focus shrink-0 text-[11px] text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]"
           >
             {connecting ? <InlineOrb kind="connecting" /> : 'Reconnect'}
@@ -500,6 +603,7 @@ function ProductConnectCard({
           <button
             type="button"
             onClick={() => void disconnect()}
+            disabled={pausing}
             className="no-drag cl-focus shrink-0 text-[11px] text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-destructive)]"
           >
             Disconnect
@@ -508,7 +612,7 @@ function ProductConnectCard({
       ) : null}
 
       {state.phase === 'error' && state.error && (
-        <div className="flex items-start gap-1.5 text-[11px] text-[color:var(--cl-destructive)]">
+        <div role="alert" className="flex items-start gap-1.5 text-[11px] text-[color:var(--cl-destructive)]">
           <AlertCircle size={13} className="mt-px shrink-0" />
           <span>{state.error}</span>
         </div>
@@ -548,7 +652,7 @@ function ProductConnectCard({
                 value={apiKey}
                 onChange={(e) => {
                   setApiKey(e.target.value)
-                  setState((s) => ({ ...s, phase: s.phase === 'tested' ? 'idle' : s.phase, error: null, tools: null }))
+                  dropInFlightTest()
                 }}
                 placeholder={apiKeyHint}
                 className={'w-full ' + ctl}
@@ -566,7 +670,7 @@ function ProductConnectCard({
                     value={extraValues[f.key] || ''}
                     onChange={(e) => {
                       setExtraValues((s) => ({ ...s, [f.key]: e.target.value }))
-                      setState((s) => ({ ...s, phase: s.phase === 'tested' ? 'idle' : s.phase, error: null, tools: null }))
+                      dropInFlightTest()
                     }}
                     placeholder={f.placeholder}
                     className={'w-full ' + ctl}
@@ -578,7 +682,7 @@ function ProductConnectCard({
               <button
                 type="button"
                 onClick={() => void testKey()}
-                disabled={!apiKey.trim() || state.phase === 'testing' || state.phase === 'saving' || connecting}
+                disabled={!apiKey.trim() || state.phase === 'testing' || pausing}
                 className={secondaryBtnStyle}
               >
                 {state.phase === 'testing' ? <InlineOrb kind="connecting" /> : <RefreshCw size={12} />}
@@ -625,11 +729,16 @@ export function PlaneCard({ settings, patch }: { settings: PublicSettings; patch
   const [operatorPlane, setOperatorPlane] = useState<{ last4: string } | null>(null)
   useEffect(() => {
     let cancelled = false
-    void window.toto.operatorStatus().then((status) => {
-      if (cancelled) return
-      const plane = status.integrations.find((i) => i.kind === 'plane' && i.hasCredential)
-      setOperatorPlane(plane ? { last4: plane.last4 } : null)
-    })
+    void window.toto
+      .operatorStatus()
+      .then((status) => {
+        if (cancelled) return
+        const plane = status?.integrations?.find((i) => i.kind === 'plane' && i.hasCredential)
+        setOperatorPlane(plane ? { last4: plane.last4 } : null)
+      })
+      .catch(() => {
+        // The Operator badge is optional. A failed read must not reject this effect.
+      })
     return () => {
       cancelled = true
     }
