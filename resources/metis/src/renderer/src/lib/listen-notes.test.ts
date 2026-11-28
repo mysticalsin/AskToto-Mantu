@@ -10,6 +10,7 @@ import {
   ADMISSION_DENIED_MSG,
   CLOUD_LANGUAGE_NEXT_START_MSG,
   DROPPED_MSG,
+  LINUX_MEETING_AUDIO_OFF_NOTE,
   LOADING_DROPPED_MSG,
   transcriptionBehindNote,
   ON_DEVICE_FALLBACK_NOTE,
@@ -233,6 +234,14 @@ describe('missingSideNote (OA-11)', () => {
   it('Windows, system missing: no banner, whether or not the grant was denied', () => {
     expect(missingSideNote('both', true, false, true, true)).toBeNull()
     expect(missingSideNote('both', true, false, false, true)).toBeNull()
+  })
+
+  it('Linux, system missing: points at the speakers and does not offer the Mac grant', () => {
+    const note = missingSideNote('both', true, false, true, 'linux')
+    expect(note).toBe(LINUX_MEETING_AUDIO_OFF_NOTE)
+    expect(note).toMatch(/this computer's speakers/)
+    expect(note).not.toMatch(/Screen Recording|System Settings|Meeting audio is off/)
+    expect(isMeetingAudioNote(note ?? '')).toBe(false)
   })
 
   it('names the missing microphone on both operating systems', () => {

@@ -227,23 +227,30 @@ export function cloudSpeechStartMessage(code: string | null | undefined, backup?
 /** Mac banner when the far side did not come up. The action is "Turn on Meeting audio", not a settings paragraph. */
 export const MEETING_AUDIO_OFF_NOTE = 'Meeting audio is off. Listening to your microphone only.'
 
+/** Linux has no Screen Recording grant. The far side missed, so the line points at the speakers. */
+export const LINUX_MEETING_AUDIO_OFF_NOTE =
+  "No audio from the other side. Check that the meeting plays through this computer's speakers."
+
 /** Both-source capture where the microphone did not come up and system audio did. */
 export const MIC_UNAVAILABLE_NOTE = 'Microphone unavailable. Listening to system audio only.'
 
 /**
  * Soft note when a both-source capture brings up exactly one side (null otherwise).
- * A missing far side is one short line on Mac and no banner on Windows (OA-11).
+ * A missing far side is one short line on Mac, a speaker check on Linux, and no banner on Windows (OA-11).
  * `sysPermDenied` stays on the signature because listen.ts passes it; the sentence does not use it.
- * A missing microphone keeps its line on both operating systems.
+ * A missing microphone keeps its line on every operating system.
  */
 export function missingSideNote(
   source: 'mic' | 'system' | 'both',
   micCaptured: boolean,
   sysCaptured: boolean,
   sysPermDenied: boolean,
-  windows: boolean
+  windows: boolean | 'linux'
 ): string | null {
-  if (source === 'both' && micCaptured && !sysCaptured) return windows ? null : MEETING_AUDIO_OFF_NOTE
+  if (source === 'both' && micCaptured && !sysCaptured) {
+    if (windows === 'linux') return LINUX_MEETING_AUDIO_OFF_NOTE
+    return windows ? null : MEETING_AUDIO_OFF_NOTE
+  }
   if (source === 'both' && !micCaptured && sysCaptured) return MIC_UNAVAILABLE_NOTE
   return null
 }
@@ -265,7 +272,7 @@ export function missingSideCapture(
   micCaptured: boolean,
   sysCaptured: boolean,
   sysPermDenied: boolean,
-  windows: boolean
+  windows: boolean | 'linux'
 ): MissingSideCapture {
   const banner = missingSideNote(source, micCaptured, sysCaptured, sysPermDenied, windows)
   const systemMissing = source === 'both' && micCaptured && !sysCaptured

@@ -2074,7 +2074,8 @@ export function useListen(
         }
 
         // One side is live. Windows keeps the Mic only chip and sends no Copilot banner.
-        const { note, banner } = missingSideCapture(source, micCaptured, sysCaptured, isSysPermDenied, isWindows)
+        const sideHost = settingsCopyPlatform() === 'linux' ? 'linux' : isWindows
+        const { note, banner } = missingSideCapture(source, micCaptured, sysCaptured, isSysPermDenied, sideHost)
         const captureDegraded: CaptureDegraded | null = note
           ? { side: micCaptured ? 'them' : 'you', note, permission: micCaptured && isSysPermDenied }
           : null
