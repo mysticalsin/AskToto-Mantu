@@ -409,6 +409,7 @@ function review(props: {
   lines?: TranscriptLine[]
   savedPath?: string | null
   onSave?: () => void | Promise<unknown>
+  onOpenFolder?: () => void | Promise<void | string | null | undefined>
   onDiscard?: () => void
   onGenerateFollowup?: () => void
   followupDraft?: AnswerState | null
@@ -427,7 +428,7 @@ function review(props: {
       lines={props.lines ?? []}
       savedPath={props.savedPath ?? null}
       saveError={null}
-      onOpenFolder={() => undefined}
+      onOpenFolder={props.onOpenFolder ?? (() => undefined)}
       navigationGuard={new NavigationGuardService()}
       onSave={props.onSave}
       onDiscard={props.onDiscard}
@@ -439,6 +440,28 @@ function review(props: {
     />
   )
 }
+
+describe('a just-saved meeting folder', () => {
+  it('does not say Dust can read the save, and says when the folder opens', async () => {
+    const onOpenFolder = vi.fn(() => '')
+    const host = await mount(
+      review({
+        lines: [SPEECH],
+        savedPath: '/notes/synthetic.md',
+        onOpenFolder
+      })
+    )
+    expect(host.textContent).toContain('Saved to your meetings folder.')
+    expect(host.textContent).not.toContain('Dust follow-up')
+    const open = buttons(host).find((button) => button.getAttribute('aria-label') === 'Open saved transcript folder')
+    await act(async () => {
+      open?.click()
+      await Promise.resolve()
+    })
+    expect(onOpenFolder).toHaveBeenCalledTimes(1)
+    expect(host.textContent).toContain('Opened the meetings folder.')
+  })
+})
 
 describe('Review after a listen with nothing to generate', () => {
   it('does not offer Generate on an empty listen, and Save explains why it is disabled', async () => {
