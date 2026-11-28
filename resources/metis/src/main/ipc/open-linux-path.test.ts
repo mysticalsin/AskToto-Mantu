@@ -4,10 +4,14 @@ import { OPEN_PATH_UNANSWERED, OPEN_PATH_WAIT_MS } from './open-path-deadline'
 import { openLinuxPath, type LinuxPathChild } from './open-linux-path'
 
 class FakeChild extends EventEmitter implements LinuxPathChild {
+  killed = false
   on(event: 'exit', listener: (code: number | null) => void): this
   on(event: 'error', listener: (err: Error) => void): this
   on(event: string, listener: (...args: never[]) => void): this {
     return super.on(event, listener)
+  }
+  kill(): void {
+    this.killed = true
   }
 }
 
@@ -30,6 +34,7 @@ describe('openLinuxPath', () => {
     const pending = openLinuxPath('/meetings', () => hung)
     await vi.advanceTimersByTimeAsync(OPEN_PATH_WAIT_MS)
     await expect(pending).resolves.toBe(OPEN_PATH_UNANSWERED)
+    expect(hung.killed).toBe(true)
     vi.useRealTimers()
   })
 })

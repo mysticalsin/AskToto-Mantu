@@ -5,6 +5,7 @@ import { OPEN_PATH_UNANSWERED, OPEN_PATH_WAIT_MS, openPathWithDeadline } from '.
 export interface LinuxPathChild {
   on(event: 'exit', listener: (code: number | null) => void): void
   on(event: 'error', listener: (err: Error) => void): void
+  kill?: () => void
 }
 
 export type LinuxPathSpawn = (command: string, args: string[]) => LinuxPathChild
@@ -26,8 +27,15 @@ export function openLinuxPath(
       clearTimeout(timer)
       resolve(value)
     }
-    const timer = setTimeout(() => finish(OPEN_PATH_UNANSWERED), waitMs)
-    let child: LinuxPathChild
+    let child: LinuxPathChild | null = null
+    const timer = setTimeout(() => {
+      try {
+        child?.kill?.()
+      } catch {
+        /* already gone */
+      }
+      finish(OPEN_PATH_UNANSWERED)
+    }, waitMs)
     try {
       child = spawnOpener('xdg-open', [filePath])
     } catch {
