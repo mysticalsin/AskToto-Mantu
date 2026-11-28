@@ -153,9 +153,10 @@ describe('searchSettingsTabs — settings search must find real section titles, 
     }
   })
 
-  it('MQA-131: finds "Backups & limits" (AI tab) and the hedge toggle that lives inside it', () => {
+  it('MQA-131: finds "Backups & limits" (AI tab) and the failover order inside it', () => {
     expect(searchSettingsTabs('Backups & limits').map((m) => m.id)).toContain('ai')
-    expect(searchSettingsTabs('Race a backup provider').map((m) => m.id)).toContain('ai')
+    expect(searchSettingsTabs('Failover order').map((m) => m.id)).toContain('ai')
+    expect(searchSettingsTabs('Race a backup provider').map((m) => m.id)).not.toContain('ai')
   })
 
   it('finds the default NVIDIA NIM provider by name', () => {
