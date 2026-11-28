@@ -116,6 +116,12 @@ export function listenToChoicesAbsent(devices: { input: number; output: number }
 
 export const LISTEN_TO_ABSENT = 'No microphone or speaker was found, so there is no audio to choose.'
 
+/** Vocabulary stays editable. With nothing to hear, it is not applied to a meeting. */
+export function vocabCorrectionsNote(noAudio: boolean): string | null {
+  if (!noAudio) return null
+  return 'No microphone or speaker was found, so these corrections are not applied to a meeting yet.'
+}
+
 /** The Listen to card. With nothing to hear, it does not say a meeting is being transcribed. */
 export function listenToSectionDesc(absent: boolean): string {
   if (absent) return LISTEN_TO_ABSENT
@@ -439,6 +445,7 @@ export function AudioTab({
   const replyWaitPaused = !canDraft || noMic
   const canPrepare = settings.providerReady || settings.localSuggestReady
   const instantNote = instantSuggestionsNote({ canPrepare, noMic })
+  const vocabNote = vocabCorrectionsNote(noMic && noSpeaker)
   const readerOff = screenReaderFromAvailability(settings.ocrAvailable, host) === 'off'
   const review = reviewTranscriptRow({
     savedOn: settings.showFullTranscriptInReview,
@@ -870,6 +877,9 @@ export function AudioTab({
         desc="Words the transcriber keeps getting wrong. Fix them once, applied to every meeting."
         icon={MessageSquareQuote}
       >
+        {vocabNote ? (
+          <p className="m-0 px-1 pb-2 text-[12px] leading-snug text-[color:var(--cl-foreground)]">{vocabNote}</p>
+        ) : null}
         <ToggleRow
           label="Spell known names correctly"
           desc="Uses names from saved meetings in later transcripts. Your own corrections below always win."

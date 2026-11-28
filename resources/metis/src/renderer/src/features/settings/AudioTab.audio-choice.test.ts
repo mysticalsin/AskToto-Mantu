@@ -5,6 +5,7 @@ import {
   audioChoiceLine,
   listenToChoicesAbsent,
   listenToSectionDesc,
+  vocabCorrectionsNote,
   liveTranscriptDesc,
   instantSuggestionsNote,
   quietModeHelp,
@@ -88,6 +89,13 @@ describe('Listen to choices', () => {
     expect(listenToChoicesAbsent({ input: 0, output: 1 })).toBe(false)
     expect(listenToChoicesAbsent({ input: 0, output: 0 })).toBe(true)
     expect(LISTEN_TO_ABSENT).toBe('No microphone or speaker was found, so there is no audio to choose.')
+  })
+
+  it('does not say vocabulary corrections are applied when there is no audio', () => {
+    expect(vocabCorrectionsNote(true)).toBe(
+      'No microphone or speaker was found, so these corrections are not applied to a meeting yet.'
+    )
+    expect(vocabCorrectionsNote(false)).toBeNull()
   })
 
   it('does not say a meeting is transcribed when there is no audio to choose', () => {
