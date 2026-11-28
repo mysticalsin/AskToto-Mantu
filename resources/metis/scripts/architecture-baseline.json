@@ -63,7 +63,7 @@
     "src/main/brain/store.ts": 1061,
     "src/main/cli.ts": 1651,
     "src/main/import-jobs.ts": 999,
-    "src/main/index.ts": 9777,
+    "src/main/index.ts": 9729,
     "src/main/store.ts": 1379,
     "src/main/transcripts.ts": 969,
     "src/renderer/src/App.tsx": 3515,
@@ -353,7 +353,7 @@
     "src/shared/sso-onboarding.profile-name.test.ts": 2
   },
   "FF-09": {
-    "src/main/index.ts": 101
+    "src/main/index.ts": 98
   },
   "FF-10": {
     "src/main/apple-speech.ts": 1,

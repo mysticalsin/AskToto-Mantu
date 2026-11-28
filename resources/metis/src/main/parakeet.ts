@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { utilityProcess, type UtilityProcess } from 'electron'
 import { mainLog } from './logger'
 import { SILENCE_RMS_THRESHOLD, isSilentChunk } from './silence-gate'
-import { resolveAsrVocabulary } from './asr-vocabulary'
+import { peekAsrVocabulary, readAsrVocabularyForDecode } from './asr-vocabulary-snapshot'
 import { assertPackagedParakeetRuntime } from './features/components/speech-pack/package-runtime-state'
 import {
   ASR_ASSETS_MISSING,
@@ -378,7 +378,8 @@ export async function parakeetTranscribe(
     const dir = await modelDir()
     assertCurrentOperation(revision)
     const files = modelFiles(dir)
-    const vocabulary = await resolveAsrVocabulary(options?.vocabulary)
+    const peeked = peekAsrVocabulary(options?.vocabulary)
+    const vocabulary = peeked !== null ? peeked : await readAsrVocabularyForDecode(options?.vocabulary)
     assertCurrentOperation(revision)
     const response = await requestHost(
       { type: 'transcribe', files, pcm, ...(vocabulary.length > 0 ? { vocabulary } : {}) },

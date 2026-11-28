@@ -53,7 +53,13 @@ import {
   bindMeetingPhaseRuntime,
   type MeetingPhaseTransitionDeps
 } from './lifecycle/meeting-phase-wiring'
+import { registerAsrFeedIpc } from './ipc/asr-feed-ipc'
 import { registerMeetingPhaseIpc } from './ipc/meeting-phase-ipc'
+import {
+  installAsrVocabularySnapshot,
+  noteAsrVocabularyInputsChanged,
+  noteMeetingListening
+} from './asr-vocabulary-snapshot'
 import { InputSessionLifecycleController } from './lifecycle/input-session-lifecycle-controller'
 import { loadDotEnv } from './dotenv'
 import { operatorVisionModel } from '@shared/operator-vision'
@@ -531,6 +537,13 @@ function speakerIdProcessingEnabled(): boolean {
 function setSettingsWithSpeakerPolicy(patch: Parameters<typeof setSettings>[0]): ReturnType<typeof setSettings> {
   const settings = setSettings(patch)
   applySpeakerIdPolicy(settings.speakerId.enabled)
+  if (
+    patch &&
+    ('asrCorrections' in patch || 'asrEntityBias' in patch) &&
+    typeof noteAsrVocabularyInputsChanged === 'function'
+  ) {
+    noteAsrVocabularyInputsChanged()
+  }
   return settings
 }
 
@@ -1495,6 +1508,7 @@ conversation.init({
   ensureParakeet: ensureParakeetModel,
   transcribe: parakeetTranscribe
 })
+installAsrVocabularySnapshot()
 voiceActions = createVoiceActionsRuntime({
   spokenReplies: spokenRepliesWiring.runtime,
   qaIdentity: QA_IDENTITY_BUILD,
@@ -6992,6 +7006,7 @@ function registerIpc(): void {
     if (status.ok && status.configured) {
       await handoffAfterSignIn(() => credentialLifecycle.onSignedIn(enrollmentOnSignedIn))
     }
+    if (status.ok && typeof noteAsrVocabularyInputsChanged === 'function') noteAsrVocabularyInputsChanged()
     // MQA-236: no prewarmCapture() here anymore — it takes a REAL frame, and signing in is not screen
     // intent. The warm rides hovering the Capture button (Bar.tsx), the moment intent is signalled.
     prewarmCli() // warm the CLI binary cache so the first CLI ask doesn't stall on a login-shell lookup
@@ -7005,6 +7020,7 @@ function registerIpc(): void {
     speechDesktop?.invalidate('auth-signout')
     authSignOut()
     setSettings({ microsoftAuth: 'signedOut' })
+    if (typeof noteAsrVocabularyInputsChanged === 'function') noteAsrVocabularyInputsChanged()
     await importJobs?.cancelAll()
   })
   // --- Calendar ---
@@ -7134,58 +7150,18 @@ function registerIpc(): void {
     ensureModel: ensureParakeetModel,
     publishProgress: (progress) => win?.webContents.send(IPC.parakeetProgress, progress)
   })
-  ipcMain.handle(IPC.parakeetFeed, async (e, payload: unknown) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return ''
-    if (!takeHotPath('asr-feed')) return ''
-    const p = payload as { samples?: unknown; speaker?: unknown; startedAt?: unknown }
-    if (!(p?.samples instanceof Float32Array)) return ''
-    // Cap a single feed chunk generously above the renderer's real ~6s windows (WINDOW_SEC in listen.ts) at
-    // 16kHz mono — every other renderer-supplied blob in this file is bounded the same way (debriefSave,
-    // openMailDraft, McpArgValueSchema); without this a malicious/malfunctioning renderer could force a
-    // synchronous decode of an arbitrarily large buffer and hang or OOM the whole app.
-    if (p.samples.length > 16_000 * 30) return ''
-    const speakerKey = captureLiveSpeakerKey(p.startedAt)
-    const text = await parakeetTranscribe(p.samples)
-    // Speaker Intelligence (SPEAKER-INTELLIGENCE-PLAN §3): label THEM windows with a voice-derived name
-    // ("Jane Doe" from an enrolled profile, else a stable "Speaker N" session label). Same PCM buffer the
-    // ASR just consumed — no extra capture. Strictly additive and best-effort: any failure or the feature
-    // being off/unprovisioned attaches no name and the line renders exactly as before.
-    if (p.speaker === 'them') {
-      const label = await labelThemAudio(p.samples, speakerKey, 'live')
-      // P2 echo defense: this window is the operator's OWN voice bleeding through the loopback —
-      // drop the transcribed text rather than mislabel the operator's words as THEM.
-      if (label?.echo) return { text: '', echo: true }
-      if (text && label) return { text, name: label.name }
-    } else if (p.speaker === 'you') {
-      await observeOperatorAudio(p.samples, speakerKey)
-    }
-    return { text }
-  })
-
-  // --- Apple Speech ASR engine (on-device via the mac-helper sidecar, opt-in, macOS only) ---
-  // Mirrors the parakeet:feed handler exactly (same auth gate, same Float32 check, same cap, same
-  // Speaker Intelligence ride-along) — appleSpeechTranscribe never throws (resolves '' on any failure),
-  // so unlike parakeetTranscribe this needs no try/catch around the call itself.
-  ipcMain.handle(IPC.appleSpeechFeed, async (e, payload: unknown) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return ''
-    if (!takeHotPath('asr-feed')) return ''
-    const p = payload as { samples?: unknown; speaker?: unknown; startedAt?: unknown }
-    if (!(p?.samples instanceof Float32Array)) return ''
-    // Same defensive cap as parakeetFeed — see its own comment for why.
-    if (p.samples.length > 16_000 * 30) return ''
-    const speakerKey = captureLiveSpeakerKey(p.startedAt)
-    // Spoken-language hint (Settings → Audio) pins the recognizer locale; 'auto' keeps system locale.
-    const text = await appleSpeechTranscribe(p.samples, appleSpeechLocale(getSettings().asrLanguage))
-    if (p.speaker === 'them') {
-      const label = await labelThemAudio(p.samples, speakerKey, 'live')
-      if (label?.echo) return { text: '', echo: true } // see parakeetFeed's identical echo-defense comment above
-      if (text && label) return { text, name: label.name }
-    } else if (p.speaker === 'you') {
-      await observeOperatorAudio(p.samples, speakerKey)
-    }
-    return { text }
+  registerAsrFeedIpc({
+    ipcMain,
+    assertMainWindow,
+    requireAuth,
+    takeHotPath,
+    parakeetTranscribe,
+    appleSpeechTranscribe,
+    appleSpeechLocale,
+    getSettings,
+    captureLiveSpeakerKey,
+    labelThemAudio,
+    observeOperatorAudio
   })
 
   // M2-0412: every on-device readiness decision consults the fleet policy's `localModel` entry.
@@ -7313,30 +7289,6 @@ function registerIpc(): void {
     clearSonioxApiKey()
     auditLog('key.removed', { provider: 'soniox' })
     return { hasKeys: hasKeysMap() }
-  })
-
-  // Speaker Intelligence (SPEAKER-INTELLIGENCE-PLAN §3) — the Whisper engine's speaker-embedding tap.
-  // Whisper runs entirely in a renderer Worker with no main-process round trip of its own (unlike
-  // Parakeet/Apple, which already ride the label along on parakeetFeed/appleSpeechFeed above), so
-  // listen.ts's Whisper commitLine path calls this separately, after the fact, with the SAME window's
-  // audio the worker just transcribed — fire-and-forget, best-effort, never blocking the live decode.
-  ipcMain.handle(IPC.speakerEmbed, async (e, payload: unknown) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return {}
-    const p = payload as { samples?: unknown; speaker?: unknown; startedAt?: unknown }
-    if (!(p?.samples instanceof Float32Array)) return {}
-    // Same defensive cap as parakeetFeed — see its own comment for why.
-    if (p.samples.length > 16_000 * 30) return {}
-    const speakerKey = captureLiveSpeakerKey(p.startedAt)
-    if (p.speaker === 'them') {
-      const label = await labelThemAudio(p.samples, speakerKey, 'live')
-      // Echo bleed: Whisper already committed the line — return echo:true so the renderer can drop it.
-      if (label?.echo) return { echo: true as const }
-      if (label) return { name: label.name }
-    } else if (p.speaker === 'you') {
-      await observeOperatorAudio(p.samples, speakerKey)
-    }
-    return {}
   })
 
   // --- Métis Local (on-device LLM): model readiness metadata ---
@@ -8929,6 +8881,17 @@ function registerIpc(): void {
     setRecordingPowerSaveBlock,
     releaseParakeet: parakeetRelease,
     releaseSpeakerEmbedding: () => releaseSpeakerEmbedding('live'),
+    warmListenPath: () => {
+      try {
+        noteMeetingListening(true)
+        if (speakerIdProcessingEnabled()) void getSpeakerId().available('live').catch(() => undefined)
+      } catch {
+        /* Listen stays up when speaker warmup cannot start */
+      }
+    },
+    noteListeningStopped: () => {
+      noteMeetingListening(false)
+    },
     onMeetingStart: () => {
       if (speakerIdProcessingEnabled()) speakerIdInstance?.resetSession()
       resetDustConversation()
