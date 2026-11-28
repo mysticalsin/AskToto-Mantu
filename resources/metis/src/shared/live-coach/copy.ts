@@ -180,6 +180,8 @@ export const LIVE_COACH_COPY = {
     descriptionOn:
       'During a call you get a short private tip, only for you, never shown to the other people. ' +
       'Every call still asks first. Short parts of the transcript go to your company AI to check things off.',
+    /** Shown only once the device list is known and this computer has no input and no output. */
+    noAudio: 'No microphone or speaker was found, so no transcript is sent to your company AI.',
     toggle: 'Live coach',
     intensityLabel: 'How often',
     calm: 'Gentle: a tip every 15 to 60 seconds.',
@@ -308,6 +310,19 @@ export interface CueDetail {
   /** The ready words of a source cue (reference, context, action). */
   say?: string
   why?: string
+}
+
+/**
+ * The Settings → Coach disclosure. Unknown devices, or any listed input or output, keep the call disclosure.
+ * Zero inputs and zero outputs cannot produce a live listen, and an imported meeting does not feed this check,
+ * so the line must not promise that a transcript is sent.
+ */
+export function coachSettingsDescription(
+  on: boolean,
+  devices: { input: number; output: number } | null | undefined
+): string {
+  if (devices != null && devices.input === 0 && devices.output === 0) return LIVE_COACH_COPY.settings.noAudio
+  return on ? LIVE_COACH_COPY.settings.descriptionOn : LIVE_COACH_COPY.settings.description
 }
 
 export type CoachPriorityLabel = (typeof LIVE_COACH_COPY.priorityLabel)[CueType]

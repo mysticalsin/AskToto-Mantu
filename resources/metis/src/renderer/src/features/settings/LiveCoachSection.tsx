@@ -1,7 +1,7 @@
 import type { ComponentProps } from 'react'
 import { Radio } from 'lucide-react'
 import type { PublicSettings } from '@shared/ipc'
-import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
+import { LIVE_COACH_COPY, coachSettingsDescription } from '@shared/live-coach/copy'
 import { COACH_INTENSITIES } from '@shared/live-coach/types'
 import { ManagedChip } from '../../ui/ManagedChip'
 import { Section } from '../../ui/Section'
@@ -21,7 +21,8 @@ export function LiveCoachSection({
   orgCoachingOff,
   asking = false,
   onAsk,
-  onAnswer
+  onAnswer,
+  audioDevices = null
 }: {
   settings: PublicSettings
   patch(p: Partial<PublicSettings>): void
@@ -30,21 +31,24 @@ export function LiveCoachSection({
   asking?: boolean
   onAsk?(): void
   onAnswer?(accepted: boolean): void
+  /** Null until the device list is read. Zero inputs and zero outputs means this computer cannot hear a call. */
+  audioDevices?: { input: number; output: number } | null
 }): JSX.Element {
   const copy = LIVE_COACH_COPY.settings
   const gate = LIVE_COACH_COPY.consent
+  const noAudio = audioDevices != null && audioDevices.input === 0 && audioDevices.output === 0
+  const managed = settings.managedKeys.includes('liveCoach')
   const desc = settings.liveCoach ? copy.descriptionOn : copy.description
   // Section on this base still shows desc. notice keeps the consent sentence when unmarked text is hidden.
   const section = {
     title: copy.title,
-    desc,
+    desc: noAudio ? coachSettingsDescription(settings.liveCoach, audioDevices) : desc,
     icon: Radio,
     notice: 'consent' as const
   }
   const intensityLocked =
-    orgCoachingOff || !settings.liveCoach || asking || settings.managedKeys.includes('liveCoachIntensity')
-  const showConsent =
-    asking && !settings.liveCoach && !orgCoachingOff && !settings.managedKeys.includes('liveCoach')
+    orgCoachingOff || noAudio || !settings.liveCoach || asking || settings.managedKeys.includes('liveCoachIntensity')
+  const showConsent = asking && !settings.liveCoach && !orgCoachingOff && !managed && !noAudio
   return (
     <Section {...(section as unknown as ComponentProps<typeof Section>)}>
       {orgCoachingOff && (
@@ -52,8 +56,10 @@ export function LiveCoachSection({
       )}
       <ToggleRow
         label={copy.toggle}
-        on={settings.liveCoach}
+        on={noAudio ? false : settings.liveCoach}
         onChange={(on) => {
+          // No devices: show off, and do not write a preference this screen cannot hear.
+          if (noAudio) return
           // A second click while the question is open stays there. Off cancels it. Accept is what turns it on.
           if (on) {
             if (asking) return
@@ -64,7 +70,8 @@ export function LiveCoachSection({
           onAnswer?.(false)
           if (settings.liveCoach) patch({ liveCoach: false })
         }}
-        disabled={orgCoachingOff || settings.managedKeys.includes('liveCoach')}
+        disabled={orgCoachingOff || managed || noAudio}
+        managedChip={managed}
       />
       {showConsent && (
         <div role="group" aria-label={copy.title} data-coach-consent className="flex flex-col gap-2 px-1 py-2">

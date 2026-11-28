@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { PublicSettings } from '@shared/ipc'
+import { useAudioDeviceCounts } from '../../components/CaptureRightRow'
 import { useCoachSourcesList } from '../../lib/live-coach/use-coach-sources-list'
 import { useOrgCoachingOff } from '../../lib/live-coach/use-org-coaching'
 import { useCompanyIntelSources } from '../../lib/live-coach/use-company-intel-sources'
@@ -19,12 +20,15 @@ export function CoachTab({
   const orgCoachingOff = useOrgCoachingOff()
   const sources = useCoachSourcesList()
   const intelSources = useCompanyIntelSources()
+  const audioDevices = useAudioDeviceCounts()
+  const noAudio = audioDevices != null && audioDevices.input === 0 && audioDevices.output === 0
   const [asking, setAsking] = useState(false)
   const [calendarReady, setCalendarReady] = useState<boolean | null>(null)
   useEffect(() => {
     let live = true
-    void window.toto.authStatus
-      ?.()
+    const read = typeof window === 'undefined' ? undefined : window.toto?.authStatus
+    if (typeof read !== 'function') return
+    void read()
       .then((status) => {
         if (live) setCalendarReady(status?.signedIn === true)
       })
@@ -37,13 +41,13 @@ export function CoachTab({
   }, [])
   // The question is only for an unlocked coach that is still off. Anything else drops it.
   useEffect(() => {
-    const locked = orgCoachingOff || settings.liveCoach || settings.managedKeys.includes('liveCoach')
+    const locked = orgCoachingOff || settings.liveCoach || settings.managedKeys.includes('liveCoach') || noAudio
     if (locked) setAsking(false)
-  }, [orgCoachingOff, settings.liveCoach, settings.managedKeys])
+  }, [orgCoachingOff, settings.liveCoach, settings.managedKeys, noAudio])
   // Turning the coach on asks first. Accept saves the switch on; Refuse drops it back to off and saves nothing.
   const answer = (accepted: boolean): void => {
     setAsking(false)
-    if (accepted) void patch({ liveCoach: true })
+    if (accepted && !noAudio) void patch({ liveCoach: true })
   }
   return (
     <>
@@ -57,6 +61,7 @@ export function CoachTab({
         asking={asking}
         onAsk={() => setAsking(true)}
         onAnswer={answer}
+        audioDevices={audioDevices}
       />
       <PreMeetingRecapSection settings={settings} patch={(p) => void patch(p)} calendarReady={calendarReady} />
       {/* Every switch here starts off, and the coach reads from none of them until it is on too. */}

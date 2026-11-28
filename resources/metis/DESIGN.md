@@ -354,6 +354,7 @@ Copy, English in this release:
 | Settings title | Live coach |
 | Settings description, off | During a call you get a short private tip, only for you, never shown to the other people, and only after you allow it. Every call still asks first. Short parts of the transcript go to your company AI to check things off. |
 | Settings description, on | During a call you get a short private tip, only for you, never shown to the other people. Every call still asks first. Short parts of the transcript go to your company AI to check things off. |
+| Settings description, no audio | No microphone or speaker was found, so no transcript is sent to your company AI. The switch shows off. The saved choice is left as it is. "Managed by your organization" shows only when the Live coach key is managed. |
 | Settings toggle | Live coach |
 | Settings intensity label | How often |
 | Gentle | Gentle: a tip every 15 to 60 seconds. |

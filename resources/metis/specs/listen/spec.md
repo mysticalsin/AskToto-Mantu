@@ -107,6 +107,11 @@ dictation into other apps and spoken replies.
   whatever engine meetings use; actions run, ask for confirmation or are refused by reversibility.
 - **LISTEN-FR-26**: Spoken replies MUST be off by default, read only the assistant's answer with an approved installed
   voice (macOS system voices; Windows SAPI), never speak while a meeting records, and stop at once on any new user input.
+- **LISTEN-FR-27**: Settings → Coach MUST keep the live-coach disclosure while the device list is unknown or either an
+  input or an output is listed. When the list is known and both counts are 0, that disclosure MUST be one sentence and
+  MUST NOT promise that a transcript is sent. The coach model check reads live listen lines only, so an imported meeting
+  is not that transcript and MUST NOT be described as one. The switch MUST show off and MUST NOT write the saved
+  preference. "Managed by your organization" MUST show only when the `liveCoach` key is managed.
 
 ## Acceptance criteria
 
@@ -131,6 +136,7 @@ dictation into other apps and spoken replies.
 | LISTEN-AC-17 | Auto-answer on, provider ready, listening | The other side asks a complete question | An answer card is drafted once within the cooldown | by hand |
 | LISTEN-AC-18 | Listening, Pause pressed for over 20 s | User resumes | No false "not hearing the other side" note appears during the pause | by hand |
 | LISTEN-AC-19 | No microphone, and hold to talk is unavailable | Settings › Speech › Voice actions | The card says hold to talk is unavailable, and the conversation line does not add a second microphone sentence | test `src/renderer/src/features/settings/VoiceActionsSection.copy.test.ts` |
+| LISTEN-AC-20 | Device list known, zero inputs and zero outputs | Settings → Coach renders | The description is one sentence and does not promise a transcript is sent. The switch shows off, does not save, and shows the managed chip only when `liveCoach` is managed | test `src/renderer/src/features/settings/LiveCoachSection.test.tsx` |
 
 ## Out of scope
 
@@ -152,3 +158,4 @@ dictation into other apps and spoken replies.
 | 2026-11-12 | First version (baseline from code) | — |
 | 2026-11-12 | Decisions recorded; comment/doc gaps fixed | — |
 | 2026-11-28 | Voice actions conversation line stays quiet when hold to talk is already unavailable (LISTEN-AC-19) | — |
+| 2026-11-28 | Coach settings do not promise a transcript when this computer has no input and no output (LISTEN-FR-27, LISTEN-AC-20) | — |
