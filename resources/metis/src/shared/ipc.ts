@@ -1058,7 +1058,7 @@ export const BaseSettingsSchema = z.object({
   // promises, and while contentProtection defaulted ON, every fresh install had screen-asks dead on
   // arrival ("Couldn't capture your screen") with nothing in the UI explaining why.
   privateView: z.boolean(),
-  audioSource: z.enum(['mic', 'system', 'both']),
+  audioSource: z.enum(['mic', 'system', 'both']).default('both'),
   // Preferred microphone (MediaDevices deviceId). '' = follow the system default input. A specific id
   // (device mic, AirPods, iPhone, a Windows input) is used when present; if it has gone away, capture
   // falls back to the default so a meeting never loses its mic over a disconnected device.
