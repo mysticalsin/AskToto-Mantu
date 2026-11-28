@@ -596,7 +596,11 @@ export function Settings({
                       Off by default. Saves this chat on this computer so it comes back after a restart. Turn it off and nothing from your chats is saved.
                     </div>
                   </ToggleRow>
-                  <UserMemorySection />
+                  <UserMemorySection
+                    canAsk={
+                      settings.providerReady || settings.localSuggestReady || settings.localFallbackReady
+                    }
+                  />
                 </Section>
                 <Section
                   title="Recording consent"

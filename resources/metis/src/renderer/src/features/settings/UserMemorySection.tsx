@@ -18,7 +18,13 @@ const GROUPS = [
   { kind: 'project-context', title: 'Working on now', empty: 'Nothing yet. Say "I\'m working on ..." in a question.' }
 ] as const
 
-export function UserMemorySection(): JSX.Element {
+/** Empty memory. Without an AI, a question cannot be remembered yet. */
+export function userMemoryWaiting(canAsk: boolean): string | null {
+  if (canAsk) return null
+  return 'Nothing is remembered yet. It waits until an AI is connected.'
+}
+
+export function UserMemorySection({ canAsk = true }: { canAsk?: boolean }): JSX.Element {
   const [list, setList] = useState<UserMemoryList | null>(null)
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null)
   const refresh = useCallback((): void => {
@@ -66,6 +72,10 @@ export function UserMemorySection(): JSX.Element {
         What Métis remembers about you appears here once you are signed in.
       </p>
     )
+  const waiting = userMemoryWaiting(canAsk)
+  if (waiting) {
+    return <p className="m-0 px-1 text-[11px] text-[color:var(--cl-muted-foreground)]">{waiting}</p>
+  }
   return (
     <div className="mt-2 flex flex-col gap-3">
       {GROUPS.map((group) => {
