@@ -10,7 +10,8 @@ import {
   releaseRootLock,
   setLockReclaimGapHook,
   setLockReclaimHook,
-  setLockStampHook
+  setLockStampHook,
+  setReplaceStageHook
 } from './io'
 import { foundationStatus, runDueFoundationHealth, scheduleFoundationMigration, startReorganize } from './maintain'
 import { migrateBrain, restoreBrain } from './migrate'
@@ -64,6 +65,10 @@ afterEach(async () => {
 })
 
 const text = (root: string, rel: string) => readFile(join(root, rel), 'utf8')
+
+function absent(path: string): Promise<void> {
+  return expect(readFile(path)).rejects.toThrow()
+}
 
 describe('live store stays readable', () => {
   it('keeps entity json bytes and projects facts onto a page', async () => {
@@ -324,9 +329,8 @@ describe('existing pages are rewritten losslessly', () => {
     await writeFile(join(root, 'people/ada-quarry.md'), page)
     const plain = Buffer.from('# Bea Shore\n\nHarbor finance\n')
     await writeFile(join(root, 'people/bea-shore.md'), plain)
-    const io = (await import('./io')) as { setReplaceStageHook?: (hook: (() => void) | null) => void }
-    expect(typeof io.setReplaceStageHook).toBe('function')
-    io.setReplaceStageHook?.(() => {
+    expect(typeof setReplaceStageHook).toBe('function')
+    setReplaceStageHook(() => {
       throw new Error('crash')
     })
     try {
@@ -341,7 +345,7 @@ describe('existing pages are rewritten losslessly', () => {
       await expect(health).rejects.toThrow('crash')
       expect(Buffer.compare(await readFile(join(root, 'people/bea-shore.md')), plain)).toBe(0)
     } finally {
-      io.setReplaceStageHook?.(null)
+      setReplaceStageHook(null)
     }
     const staged = (await readdir(join(root, 'people'))).filter((name) => name.startsWith('.metis-rewrite-'))
     expect(staged).toEqual([])
