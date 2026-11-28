@@ -3,7 +3,8 @@
  * "Tell the Teams meeting chat" is on. Shared so Settings shows exactly the words that will be posted.
  * The chat message places the Métis logo before this sentence.
  */
-export const TEAMS_NOTICE_TEXT = 'Métis is recording this call.'
+export const TEAMS_NOTICE_TEXT =
+  'This call is being recorded for quality assurance. Please say now if you do not consent.'
 
 const HTML_ESCAPE: Record<string, string> = {
   '&': '&amp;',
@@ -56,7 +57,7 @@ export function teamsNoticeTextMessage(): { body: { contentType: 'text'; content
 
 /** What the person is told about the attempt, one sentence per outcome (the `off` outcome posts and says nothing). */
 export const TEAMS_NOTICE_LINES = {
-  posted: 'Told the Teams meeting chat that Métis is taking notes.',
+  posted: 'Told the Teams meeting chat that this call is being recorded for quality assurance.',
   'already-told': 'The Teams meeting chat was already told for this meeting.',
   'no-token':
     'Sign in with Microsoft in Settings → Meetings before Métis can tell a Teams chat.',

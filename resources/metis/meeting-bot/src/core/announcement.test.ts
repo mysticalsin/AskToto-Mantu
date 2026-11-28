@@ -12,8 +12,9 @@ describe('announcement', () => {
   it('builds the default English text with the host name twice', () => {
     const t = buildAnnouncement('en', 'Ada Example')
     expect(t.startsWith('Métis notes for Ada Example is recording')).toBe(true)
-    expect(t).toContain("Ada Example's team")
-    expect(t).toContain("Type 'stop recording'")
+    expect(t).toContain('quality assurance')
+    expect(t).toContain('do not consent')
+    expect(t).toContain("type 'stop recording'")
   })
 
   const STOP: Record<string, string> = {

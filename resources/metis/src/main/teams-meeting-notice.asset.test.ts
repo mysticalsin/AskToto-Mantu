@@ -13,12 +13,12 @@ vi.mock('./logger', () => ({
 
 import { readModuleSource } from '../test-helpers/module-source'
 import { auditLog } from './logger'
-import { type TeamsNoticeDeps, resetTeamsNoticeMemory, tellTeamsMeetingChat } from './teams-meeting-notice'
+import { type TeamsNoticeDeps, TEAMS_NOTICE_TEXT, resetTeamsNoticeMemory, tellTeamsMeetingChat } from './teams-meeting-notice'
 
 const NOW = Date.parse('2026-11-24T10:05:00Z')
 const TOLD_FILE = 'teams-notice-told.json'
 const THREAD = '19:meeting_abc123@thread.v2'
-const NOTICE = 'Métis is recording this call.'
+const NOTICE = TEAMS_NOTICE_TEXT
 const NOTICE_HTML = '<img src="../hostedContents/1/$value" width="24" height="24" alt="Métis"> ' + NOTICE
 const HERE = fileURLToPath(new URL('.', import.meta.url))
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))
