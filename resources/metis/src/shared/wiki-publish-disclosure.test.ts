@@ -11,6 +11,10 @@ describe('wiki publish disclosure', () => {
     const disclosure = wikiPublishDisclosure(true)
     expect(disclosure.mode).toBe('encrypted')
     expect(disclosure.copy).toMatch(/plaintext wiki copy/i)
+    const empty = wikiPublishDisclosure(true, 0)
+    expect(empty.copy).toContain('no saved meeting to publish')
+    expect(empty.copy).not.toContain('saved transcripts stay encrypted')
+    expect(wikiPublishDisclosure(true, 2).copy).toContain('saved transcripts stay encrypted')
   })
 
   it('labels the plaintext transcript mode before publishing', () => {
@@ -26,7 +30,7 @@ describe('wiki publish disclosure', () => {
     )
     const start = src.indexOf('label="Publish meeting intelligence"')
     const row = src.slice(start, start + 500)
-    expect(row).toContain('wikiPublishDisclosure(settings.encryptTranscripts).copy')
+    expect(row).toContain('wikiPublishDisclosure(settings.encryptTranscripts, meetings == null ? null : meetings.length).copy')
     expect(row).not.toContain('desc={wikiPublishDisclosure')
   })
 })

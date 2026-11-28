@@ -493,7 +493,7 @@ export function IntelligenceTab({
           onChange={(v) => patch({ publishBrainPages: v })}
         >
           <p className="m-0 mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-            {wikiPublishDisclosure(settings.encryptTranscripts).copy}
+            {wikiPublishDisclosure(settings.encryptTranscripts, meetings == null ? null : meetings.length).copy}
           </p>
         </ToggleRow>
         {settings.publishBrainPages && (

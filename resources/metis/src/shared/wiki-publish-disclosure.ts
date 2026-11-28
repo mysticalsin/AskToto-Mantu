@@ -10,7 +10,16 @@ export interface WikiPublishDisclosure {
  * ASSUMED default: encrypted transcript mode until the owner chooses otherwise. Publishing remains a plaintext
  * markdown mirror in either mode, so the disclosure always says that before the publish toggle can be enabled.
  */
-export function wikiPublishDisclosure(encryptTranscripts = true): WikiPublishDisclosure {
+export function wikiPublishDisclosure(
+  encryptTranscripts = true,
+  savedMeetings?: number | null
+): WikiPublishDisclosure {
+  if (encryptTranscripts && savedMeetings === 0) {
+    return {
+      mode: 'encrypted',
+      copy: 'You are in encrypted mode. There is no saved meeting to publish. Turning this on would write a plaintext wiki copy under your meetings folder for Dust to read.'
+    }
+  }
   if (encryptTranscripts) {
     return {
       mode: 'encrypted',
