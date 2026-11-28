@@ -335,7 +335,8 @@ describe('an unconfigured endpoint is a routing decision, never a silent redirec
 describe('Settings offers Cloudflare connect, not a paste happy path', () => {
   it('opens Operator /cloudflare/connect from the provider tile and a Log in button', () => {
     expect(settingsSource).toMatch(/connectCloudflare/)
-    expect(settingsSource).toMatch(/window\.toto\.cloudflareConnect/)
+    // 5bc3c5093f moved window.toto.cloudflareConnect into useCloudflareConnect.
+    expect(settingsSource).toMatch(/useCloudflareConnect/)
     expect(settingsSource).toMatch(/data-cf-aig-connect/)
     expect(settingsSource).toMatch(/Log in to Cloudflare/)
     expect(settingsSource).toMatch(/id === 'cloudflare' \? connectCloudflare/)

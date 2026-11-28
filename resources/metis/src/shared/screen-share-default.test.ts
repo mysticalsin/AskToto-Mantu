@@ -39,6 +39,8 @@ describe('t1171u screen-share default', () => {
     const app = readAppSurface()
     expect(app).not.toMatch(/contentProtection \?\? true/)
     expect(app).toMatch(/hiddenFromScreenShare\(settings\?\.contentProtection\)/)
+    const coach = app.slice(app.indexOf('<CoachEdgePublisher'), app.indexOf('/>', app.indexOf('<CoachEdgePublisher')))
+    expect(coach).toMatch(/contentProtection=\{hiddenFromScreenShare\(settings\?\.contentProtection\)\}/)
   })
 
   it('presses the eye only while hide-from-share is on', () => {
