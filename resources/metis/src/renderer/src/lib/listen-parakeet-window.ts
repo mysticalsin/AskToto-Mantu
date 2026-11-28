@@ -1,7 +1,12 @@
 /**
- * Per-window Parakeet feed. A failing or slow window is retried, and if it still fails only that window is
- * lost: one bad decode never switches the whole session to the weaker Whisper path.
+ * Per-window Parakeet feed. A failing window is retried, then Whisper may decode that window only.
+ * The next window tries Parakeet first. One bad window never switches the session engine.
  */
+
+import {
+  transcribeParakeetWindowWithFallback,
+  type WhisperWindowFn
+} from './listen-parakeet-fallback'
 
 export const PARAKEET_WINDOW_RETRIES = 1
 
@@ -46,6 +51,29 @@ export function withParakeetStallNote<S extends { error: string | null }>(state:
 
 /** The level below which a window carries no speech (the same floor the main process uses before it decodes). */
 const SPEECH_RMS_FLOOR = 0.001
+
+/**
+ * Retry one Parakeet window, then Whisper for that PCM only. The next call tries Parakeet first again.
+ * A missing or failed Whisper decode is an empty failure, not a thrown error and not a session engine change.
+ */
+export async function feedParakeetWindowWithFallback<T>(
+  feed: () => Promise<T>,
+  timeoutMs: number,
+  pcm: Float32Array,
+  whisper: WhisperWindowFn | null
+): Promise<ParakeetWindowOutcome<T | { text: string; engine: 'whisper-window-fallback' }>> {
+  const out = await transcribeParakeetWindowWithFallback({
+    pcm,
+    transcribeParakeet: feed,
+    transcribeWhisper: whisper,
+    timeoutMs
+  })
+  if (!out.ok) return { ok: false, error: new Error('parakeet window failed') }
+  if (out.engine === 'whisper-window-fallback') {
+    return { ok: true, value: { text: out.text, engine: 'whisper-window-fallback' } }
+  }
+  return { ok: true, value: out.value }
+}
 
 /**
  * Whether a window held anything to recognise. A window that is silent, or was emptied by echo cancellation, lost no

@@ -22,6 +22,7 @@ import { VoiceActionsSection } from './VoiceActionsSection'
 import { DictationSection } from './DictationSection'
 import { LiveTranslationRow } from './LiveTranslationRow'
 import { VocabCorrectionsTextarea, VocabSuggestions } from './AudioVocab'
+import { SpokenLanguagesPicker } from './SpokenLanguagesPicker'
 import { SpokenRepliesSection } from './SpokenRepliesSection'
 import { ProactiveControlsSection } from './ProactiveControlsSection'
 import { parseAsrCorrections, sameAsrCorrections, serializeAsrCorrections } from '../../lib/asr-corrections'
@@ -610,6 +611,7 @@ export function AudioTab({
             ))}
           </select>
         </div>
+        <SpokenLanguagesPicker settings={settings} patch={patch} />
         {/* Engine broken in this build (native addon failed to load) — distinct from missing
                       packaged assets, which require a complete installer. */}
         {parakeetAddonError != null && (

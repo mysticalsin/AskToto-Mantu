@@ -1,3 +1,5 @@
+import { detectLanguages, type DetectedLanguages } from '@shared/lang-id'
+
 // ── Whisper 'auto' language probe (PROVEN FACT 2026-08-05, direct probe): transformers.js's whisper NEVER
 // auto-detects on an un-pinned decode — it logs "No language specified - defaulting to English" and
 // decodes ENGLISH regardless of what was actually spoken. So asrLanguage:'auto' needs a language-agnostic
@@ -64,6 +66,8 @@ export function advanceLanguageProbe(args: {
   switchAfter?: number
   /** Window itself contains the new language alongside another — counts as stronger switch evidence. */
   mixed?: boolean
+  /** When non-empty, detections outside this set are ignored and do not move the switch run. */
+  spokenLanguages?: readonly string[]
 }): {
   pinnedLang: string | null
   switchRun: SwitchRun | null
@@ -71,6 +75,10 @@ export function advanceLanguageProbe(args: {
 } {
   const switchAfter = args.switchAfter ?? SWITCH_AFTER
   const pinned = args.pinnedLang
+  const spoken = args.spokenLanguages?.map((lang) => lang.trim().toLowerCase()).filter(Boolean)
+  if (spoken && spoken.length > 0 && !spoken.includes(args.detected.trim().toLowerCase())) {
+    return { pinnedLang: pinned, switchRun: args.switchRun, shouldPin: false }
+  }
   // Mixed evidence can confirm a mid-meeting switch in one window. A single probe cannot: a pin
   // already held needs two consecutive readings, so a quoted foreign sentence does not flip it.
   const step = args.mixed && pinned !== null && args.detected !== pinned ? 2 : 1
@@ -114,4 +122,10 @@ export function probeResultIsStale(
   language: string
 ): boolean {
   return dispatchEpoch !== currentEpoch || !live || engine !== 'whisper' || language !== 'auto'
+}
+
+/** Probe text through lang-id, restricted to the user's spoken languages when that list is non-empty. */
+export function detectProbeLanguages(text: string, spokenLanguages: readonly string[] = []): DetectedLanguages {
+  const candidates = spokenLanguages.map((lang) => lang.trim()).filter(Boolean)
+  return detectLanguages(text, candidates.length > 0 ? { candidates } : undefined)
 }

@@ -6,6 +6,16 @@ import { AttachmentSendFieldsSchema } from './attachments'
 import { McpConnectionSchema } from './mcp-connections'
 import { TranscriptLineSchema, type TranscriptLine } from './transcript-line'
 import { CloudSpeechSettingsSchema, DEFAULT_CLOUD_SPEECH_SETTINGS } from './broker-speech-settings'
+import {
+  ASR_CORRECTIONS_SHAPE,
+  ASR_LANGUAGE_SHAPE,
+  ASR_QUALITY_SHAPE,
+  AsrCorrectionPairSchema,
+  DEFAULT_ASR_CORRECTIONS,
+  DEFAULT_ASR_LANGUAGE,
+  DEFAULT_ASR_QUALITY
+} from './asr-settings'
+export { AsrCorrectionPairSchema }
 import type { ProviderId } from './providers'
 import { LocalVisionEvidenceSchema } from './local-ai'
 import { AskContextRequestSchema } from './session-context-request'
@@ -722,8 +732,7 @@ export type BrainAttentionResult = z.infer<typeof BrainAttentionResultSchema>
  *  capped at 100) so a single pair can be validated on its own BEFORE it joins the array: store.ts's
  *  validKeysOnly drops the ENTIRE asrCorrections array when any one element fails validation, so a
  *  handler that blindly appends an oversized pair wouldn't just lose that pair — it would silently
- *  wipe every correction the user already had. */
-export const AsrCorrectionPairSchema = z.object({ from: z.string().min(1).max(80), to: z.string().max(80) })
+ *  wipe every correction the user already had. AsrCorrectionPairSchema lives in asr-settings.ts. */
 
 /** brain:entityRename's `alsoFixAsr` composition (reviewer IMPORTANT 3) — pure so both paths are unit-
  *  testable. Validates the pair per-element FIRST (see AsrCorrectionPairSchema above for why), dedupes,
@@ -1130,14 +1139,7 @@ export const BaseSettingsSchema = z.object({
   overlayRightEdgeYByDisplay: z.record(z.string(), z.number().finite().min(0).max(1)).default({}), // legacy sidecar Y: migrated once per display, then read-only
   overlayRightEdgeAnchorByDisplay: z.record(z.string(), z.number().finite().min(0).max(1)).default({}), // handle centre (default 0.15); a lock on either key locks it
   showFullTranscriptInReview: z.boolean().default(false), // review = summary-first; transcript opt-in
-  asrQuality: z.enum(['best', 'fast']).default('best'), // Best is default; Fast is a Settings power option (docs/asr/QUALITY.md)
-  // parakeet = conservative schema/legacy fallback. Fresh incomplete profiles with >8 GiB physical RAM
-  // prefer Whisper in main/store.ts; <=8 GiB or unknown RAM stays Parakeet. This is only a preference,
-  // not a runtime/language availability guarantee. apple = on-device Apple Speech
-  // (SFSpeechRecognizer via the mac-helper sidecar), macOS 13+ only — see main/apple-speech.ts.
-  // Completed sparse legacy profiles keep Parakeet; every explicit or managed engine remains authoritative.
-  // NOTE: this zod default is effectively dead (store.ts layers DEFAULT_SETTINGS first); keep both declarations identical.
-  asrEngine: z.enum(['whisper', 'parakeet', 'apple']).default('parakeet'),
+  ...ASR_QUALITY_SHAPE,
   ...CloudSpeechSettingsSchema.shape,
   ...VOICE_SETTINGS_SHAPE,
   /** Cloudflare AI Gateway id for Nova-3 live WS (verifyDefaultGatewayPrivacy uses `default`); blank falls through env then `default`. Not a secret. */
@@ -1151,30 +1153,7 @@ export const BaseSettingsSchema = z.object({
     .max(64)
     .default('')
     .refine((v) => v === '' || /^[a-f0-9]{32}$/i.test(v.trim()), 'Cloudflare account id must be 32 hex characters'),
-  // Spoken-language hint for transcription: 'auto' (per-window detect) or a language display name from
-  // Settings' LANGUAGE_OPTIONS ('Portuguese', …). Pins Whisper's decoder and Apple Speech's recognizer
-  // locale; Parakeet always auto-detects. Exists because per-window auto-detect on the compact bundled
-  // Whisper model routinely misreads short non-English windows and emits English-ish hallucinations.
-  asrLanguage: z.string().max(40).default('auto'),
-  // A mid-session Parakeet→Whisper fallback (repeated failures) used to surface as a live error banner
-  // during the meeting — distracting for something that's really just a background engine swap. Tracked
-  // here instead so it's checkable in Settings after the fact, never shown live. Persists until the user
-  // dismisses it (Settings → Speech) — auto-clearing on the next meeting risks it vanishing unseen.
-  asrLastFallbackAt: z.number().nullable().default(null),
-  // Same tracking as asrLastFallbackAt, for a WebGPU→CPU (or other backend) ASR fallback — set by the
-  // renderer, surfaced as a Settings → Speech note. Optional: absent on older persisted settings.
-  asrWebgpuFallbackAt: z.number().nullable().optional(),
-  // MQA-246: an IMPORT that ran on the floor transcription model (the high tier is not in the package,
-  // so whisper-asr-host's tier probe always degrades). Same checkable-in-Settings contract as the two
-  // notes above — imports previously gave no signal at all, so the weakest model was indistinguishable
-  // from the best on a durable transcript the user may act on. Optional: absent on older settings.
-  asrImportTierFallbackAt: z.number().nullable().optional(),
-  // Same checkable-in-Settings contract as the two ASR notes above, for a CAPTURE degradation: a session
-  // that requested system audio ran (in whole or in part) with the microphone only — most commonly the
-  // macOS Screen Recording permission being off. Set by the renderer the moment the degraded stretch
-  // starts (App.tsx's micOnlyNotifiedRef effect); surfaced in Settings → Audio until dismissed. Optional:
-  // absent on older persisted settings.
-  micOnlyFallbackAt: z.number().nullable().optional(),
+  ...ASR_LANGUAGE_SHAPE,
   // On by default: this reminder is the ONLY consent mechanism Métis has today — it shows the
   // operator, never the other participants, and is not a substitute for actually telling people
   // they're being recorded. See the Settings copy near this toggle for the honest scope of what it does.
@@ -1183,12 +1162,7 @@ export const BaseSettingsSchema = z.object({
   // before it's sent to a cloud model. On by default; never touches the typed question or the saved file.
   redactSensitive: z.boolean().default(true),
   lastConsentReminderAt: z.number().default(0),
-  // Words the ASR engine consistently mishears, always corrected in the live transcript (commitLine).
-  asrCorrections: z.array(AsrCorrectionPairSchema).max(100).default([]),
-  // Entity-casing bias (SAFE — exact-match only, never phonetic/fuzzy): spell people/account names the
-  // brain already knows with their canonical casing in the live transcript. Names come from
-  // brain:entityNames; see main/index.ts and lib/entity-casing.ts. On by default.
-  asrEntityBias: z.boolean().default(true),
+  ...ASR_CORRECTIONS_SHAPE,
   // CLI provider connection state, keyed by CLI ProviderId. lastClickedCli: the CLI Ask uses first (not a secret).
   cliConnected: z.record(z.string(), z.boolean()).default({}),
   lastClickedCli: z.enum(['claude-cli', 'codex-cli', 'gemini-cli']).nullable().default(null),
@@ -1647,21 +1621,16 @@ export const DEFAULT_SETTINGS: Settings = {
   overlayRightEdgeYByDisplay: {},
   overlayRightEdgeAnchorByDisplay: {},
   showFullTranscriptInReview: false,
-  asrQuality: 'best',
-  asrEngine: 'parakeet',
+  ...DEFAULT_ASR_QUALITY,
   ...DEFAULT_CLOUD_SPEECH_SETTINGS,
   ...DEFAULT_VOICE_SETTINGS,
   cfAiGatewayId: '',
   cloudflareAccountId: '',
-  asrLanguage: 'auto',
-  asrLastFallbackAt: null,
-  asrWebgpuFallbackAt: null,
-  micOnlyFallbackAt: null,
+  ...DEFAULT_ASR_LANGUAGE,
   requireConsentIndicator: true,
   redactSensitive: true,
   lastConsentReminderAt: 0,
-  asrCorrections: [],
-  asrEntityBias: true,
+  ...DEFAULT_ASR_CORRECTIONS,
   cliConnected: {},
   lastClickedCli: null,
   dustTokenMintedAt: 0,

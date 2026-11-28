@@ -5,7 +5,7 @@ import { afterFirstPaint } from './after-first-paint'
 import { mayDispatchCompanionAsrHost } from './asr-companion-host'
 import { ensureWhisperWorkerProfile } from './whisper-profile-admission'
 import { collapseRepeatedPhrase, isNonSpeechLine, repeatKey } from '@shared/transcript-filter'
-import { detectLanguage, detectLanguages } from '@shared/lang-id'
+import { detectLanguage } from '@shared/lang-id'
 import type { EnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { effectiveCloudSttProvider } from '@shared/cloud-stt-provider'
 import {
@@ -93,6 +93,7 @@ import {
   PROBE_WINDOW_BUDGET,
   SWITCH_AFTER,
   advanceLanguageProbe,
+  detectProbeLanguages,
   probeMinWords,
   probeResultIsStale,
   shouldProbeLanguageWindow
@@ -118,7 +119,12 @@ import { cloudTrackListeners, isCloudTrackNote, withoutCloudTrackNotes } from '.
 import { gateStartEngine, loadParakeet, noteAfterCapture, whisperFallbackGate } from './listen-engine-fallback'
 import { createOnDeviceSwitch, legacyStartRefusal } from './listen-on-device-switch'
 import { liveEngineForLanguage } from '@shared/parakeet-languages'
-import { feedParakeetWindow, windowHadSpeech, withParakeetStallNote } from './listen-parakeet-window'
+import { feedParakeetWindowWithFallback, windowHadSpeech, withParakeetStallNote } from './listen-parakeet-window'
+import {
+  consumeWhisperWindowFallback,
+  resetParakeetWindowFallbackSession,
+  whisperWindowTranscriber
+} from './listen-parakeet-fallback'
 import { applyTermCorrector, compileTermCorrector } from './asr-term-corrector'
 import type { MeetingPhase } from '@shared/meeting-phase'
 import type { AudioSource, BrokerStartInput, ListenApi } from './listen-api-types'
@@ -242,10 +248,8 @@ export function useListen(
   // e.g. mid-Parakeet/Apple session). fallBackToWhisper and armNetworkRetry's retry() read this so a
   // mid-session engine swap or a network-recovery reload honors the original choice instead of 'fast'.
   const requestedQualityRef = useRef<'best' | 'fast'>('best')
-  // Spoken-language hint from settings ('auto' or a language display name, e.g. 'Portuguese'). Read
-  // through a ref for the same reason as requestedQualityRef: fallback/retry re-inits fire long after
-  // start() returned and must re-send the language the session was started with.
   const asrLanguageRef = useRef<string>('auto')
+  const spokenLangsRef = useRef<readonly string[]>([])
   // Cloud STT (Nova-3 / Soniox) language query derived from Settings — never leave Deepgram on en default.
   const cloudSttNovaLangRef = useRef<Nova3LanguageQuery>(resolveNova3LanguageQuery('auto'))
   const cloudSttSonioxLangRef = useRef<SonioxLanguageConfig>(resolveSonioxLanguageConfig('auto'))
@@ -622,7 +626,7 @@ export function useListen(
       // the single chokepoint — so Parakeet and Apple Speech lines get tagged exactly like Whisper's.
       const lang = options?.preserveProviderText
         ? options.providerLanguage
-        : (detectLanguage(corrected).lang ?? undefined)
+        : (detectLanguage(corrected, { candidates: spokenLangsRef.current }).lang ?? undefined)
       const existingSegmentAt = options?.segmentId ? cloudSegmentLinesRef.current.get(options.segmentId) : undefined
       const line: TranscriptLine = {
         speaker: speaker || 'you',
@@ -671,38 +675,37 @@ export function useListen(
     const epoch = sessionEpochRef.current
     window.toto
       .parakeetFeed(audio, speaker, startedAt)
-      .then((res) => {
-        // Epoch, not liveness, rejects a stale probe (MQA-157).
-        if (
-          probeResultIsStale(epoch, sessionEpochRef.current, liveNow(), engineRef.current, asrLanguageRef.current)
-        )
-          return
+      .then(async (res) => {
         const text = typeof res === 'string' ? res : res.text
-        // A near-empty window ("Hello") can only mislead — wait for a window with real substance. The bar
-        // itself relaxes (once) if the opening probe burst spent PROBE_WINDOW_BUDGET windows without ever
-        // pinning — see probeMinWords/PROBE_MIN_WORDS_AGGRESSIVE's block comment above.
+        // A short window can only mislead; the bar relaxes once after PROBE_WINDOW_BUDGET (see probeMinWords).
         if (
           text.trim().split(/\s+/).filter(Boolean).length <
           probeMinWords(probePinnedRef.current, probeWindowCountRef.current)
         )
           return
-        const found = detectLanguages(text)
+        const spokenNow = await Promise.resolve(window.toto.getSettings?.()).catch(() => null)
+        // Epoch, not liveness, rejects a stale probe (MQA-157). Settings are read above, so re-check after.
+        if (
+          probeResultIsStale(epoch, sessionEpochRef.current, liveNow(), engineRef.current, asrLanguageRef.current)
+        )
+          return
+        if (Array.isArray(spokenNow?.asrSpokenLanguages)) spokenLangsRef.current = spokenNow.asrSpokenLanguages
+        const found = detectProbeLanguages(text, spokenLangsRef.current)
         const detected = found.primary
         if (!detected) return
-        // One confident reading is enough to unblock the held opening window; the confirmed pin below still decides the session.
         if (!probePinnedRef.current) workerRef.current?.postMessage({ type: 'pinLanguage', language: detected, tentative: true })
         // Mid-sentence switch: if the window itself is mixed, prefer the language that is NOT the pin.
         const switchTo =
           found.mixed && pinnedLangRef.current
             ? (found.langs.find((l) => l !== pinnedLangRef.current) ?? detected)
             : detected
-        // MQA-235: SWITCH_AFTER confirmations before the first pin, so a greeting cannot latch the meeting.
-        // A held pin needs a second consecutive probe; one strong window must not flip it.
+        // MQA-235: SWITCH_AFTER hits before the first pin, and a held pin needs a second probe.
         const next = advanceLanguageProbe({
           detected: switchTo,
           pinnedLang: probePinnedRef.current ? pinnedLangRef.current : null,
           switchRun: probeSwitchRunRef.current,
-          mixed: found.mixed
+          mixed: found.mixed,
+          spokenLanguages: spokenLangsRef.current
         })
         probeSwitchRunRef.current = next.switchRun
         if (next.shouldPin && next.pinnedLang) {
@@ -788,13 +791,11 @@ export function useListen(
     // it sat behind a backlog.
     beginProvisional(job.speaker)
     if (engineRef.current === 'parakeet') {
-      // Parakeet runs in the MAIN process (native addon): hand the window over IPC, get text back. Each window
-      // is retried once; if it still fails only that window is lost and the session stays on Parakeet (the
-      // weaker Whisper path is never entered mid-session). An empty string is genuine silence (phantom-filtered
-      // in commitLine), never a failure.
-      void feedParakeetWindow(
+      void feedParakeetWindowWithFallback(
         () => window.toto.parakeetFeed(job.audio, job.speaker, job.startedAt),
-        PARAKEET_FEED_TIMEOUT_MS
+        PARAKEET_FEED_TIMEOUT_MS,
+        job.audio,
+        workerRef.current ? whisperWindowTranscriber(workerRef.current) : null
       )
         .then((out) => {
           if (sessionEpochRef.current !== jobEpoch) return // meeting moved on — drop stale text
@@ -809,7 +810,7 @@ export function useListen(
           // Intelligence labels THEM windows main-side — see SPEAKER-INTELLIGENCE-PLAN §3).
           const res = out.value
           const text = typeof res === 'string' ? res : res.text
-          const speakerName = typeof res === 'string' ? undefined : res.name
+          const speakerName = typeof res === 'string' || !('name' in res) ? undefined : res.name
           parakeetFailures.current = 0
           setState((s) => withParakeetStallNote(s, 0))
           if (text !== '') commitLine(text, job.speaker, speakerName, !!job.partial)
@@ -957,7 +958,7 @@ export function useListen(
           error: s.error === OFFLINE_MSG || s.error === RECONNECTING_MSG ? null : s.error
         }))
         pump() // drain windows captured while the model loaded
-      } else if (m.type === 'error') {
+      } else if (m.type === 'error' && !consumeWhisperWindowFallback('') && engineRef.current !== 'parakeet') {
         // armNetworkRetry is initialized before this handler fires; its forward reference is omitted from deps.
         // An unready worker's load error belongs to its current holder; ready-worker errors belong to a window.
         if (readyNow() && pendingWhisperEpochRef.current !== sessionEpochRef.current) {
@@ -976,7 +977,7 @@ export function useListen(
         lastThemEmbedRef.current = null
         busy.current = false
         pump()
-      } else if (m.type === 'text') {
+      } else if (m.type === 'text' && !consumeWhisperWindowFallback(m.text || '') && engineRef.current !== 'parakeet') {
         if (pendingWhisperEpochRef.current !== sessionEpochRef.current) {
           return // replacement session owns the placeholder, embed slot, busy flag and queue
         }
@@ -1625,13 +1626,12 @@ export function useListen(
         wantsMicRef.current = source === 'mic' || source === 'both'
         audioRecovery.resetSystemRetry() // fresh session → no carried-over loopback-retry backoff
         disarmNetworkRetry() // a fresh session supersedes any retry armed for the previous one
-        parakeetFailures.current = 0 // reset the failure streak so a new session gets a clean shot at Parakeet
-        parakeetEmptyRunRef.current = 0 // clear the empty-window run counter for a fresh session
+        parakeetFailures.current = parakeetEmptyRunRef.current = 0
+        resetParakeetWindowFallbackSession()
         engineRef.current = engine
         themRunRef.current = '' // fresh session → no carried-over 'them' question turn
         repeatRunRef.current = { key: '', speaker: '', count: 0 } // fresh session → no carried-over dupe run
-        // Fresh session → no carried-over Parakeet language pin (mirrors whisper.worker.ts's own
-        // resetFollow, sent further below as part of the 'init' message for the exact same reason).
+        // Fresh session: drop a carried-over Parakeet pin (worker resetFollow is sent on init).
         probePinnedRef.current = false
         pinnedLangRef.current = null
         probeWindowCountRef.current = 0

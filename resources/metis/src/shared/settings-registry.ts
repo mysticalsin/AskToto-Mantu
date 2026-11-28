@@ -8,6 +8,7 @@
  */
 import { z } from 'zod'
 import { BaseSettingsSchema, DEFAULT_SETTINGS } from './ipc'
+import { ASR_SETTINGS_FEATURE } from './asr-settings'
 import { CLOUD_SPEECH_FEATURE } from './broker-speech-settings'
 import { BRAIN_RETENTION_FEATURE } from './brain-retention-settings'
 import { HOME_WINDOW_FEATURE } from './home-window-settings'
@@ -45,6 +46,7 @@ export interface SettingEntry {
 
 /** Every feature module spread into BaseSettingsSchema. A new `*-settings.ts` module is added here. */
 export const SETTINGS_FEATURE_MODULES: readonly SettingsFeatureModule[] = [
+  ASR_SETTINGS_FEATURE,
   CLOUD_SPEECH_FEATURE,
   OPERATOR_REPORTING_FEATURE,
   PROACTIVE_CONTROLS_FEATURE,

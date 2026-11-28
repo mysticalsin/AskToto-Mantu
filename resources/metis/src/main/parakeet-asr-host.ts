@@ -6,7 +6,8 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import { cpus, totalmem } from 'node:os'
+import { cpus, freemem, totalmem } from 'node:os'
+import { createHotwordController, type HotwordRecognizer } from './parakeet-hotwords-gate'
 import { isFaintAudioHallucination } from '../shared/faint-transcript-filter'
 import { applyTermCorrector, compileTermCorrector, type TermCorrector } from '../shared/asr-term-corrector'
 import { asrThreadsForCpu, listeningAsrThreads, marketedRamGB } from '../shared/device-budget'
@@ -66,6 +67,11 @@ export interface ParakeetHostPort {
 interface HostDependencies {
   loadSherpa?: () => any
   logError?: (...args: unknown[]) => void
+  ram?: { totalmem: () => number; freemem: () => number }
+  createHotwordRecognizer?: (files: ModelFiles, lines: string) => HotwordRecognizer
+  idleMs?: number
+  scheduleIdle?: (fn: () => void, ms: number) => unknown
+  clearIdle?: (timer: unknown) => void
 }
 
 function defaultLoadSherpa(): any {
@@ -90,9 +96,24 @@ function validFiles(value: unknown): value is ModelFiles {
 export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDependencies = {}): void {
   const loadSherpa = dependencies.loadSherpa ?? defaultLoadSherpa
   const logError = dependencies.logError ?? console.error
+  const ram =
+    dependencies.ram ??
+    (dependencies.loadSherpa ? { totalmem: () => 0, freemem: () => 0 } : { totalmem, freemem })
   let sherpa: any | undefined
   let recognizer: any | null = null
   let recognizerKey: string | null = null
+  let hotwordFiles: ModelFiles | null = null
+  const hotwords = createHotwordController({
+    ram,
+    idleMs: dependencies.idleMs,
+    schedule: dependencies.scheduleIdle,
+    clearTimer: dependencies.clearIdle,
+    createRecognizer: (lines) => {
+      if (!hotwordFiles) throw new Error('Parakeet hotword files are not loaded.')
+      if (dependencies.createHotwordRecognizer) return dependencies.createHotwordRecognizer(hotwordFiles, lines)
+      return new (addon().OfflineRecognizer)(hotwordConfig(hotwordFiles, lines))
+    }
+  })
   let correctorKey = ''
   let corrector: TermCorrector | null = null
   let queue = Promise.resolve()
@@ -108,6 +129,24 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
   function addon(): any {
     if (sherpa === undefined) sherpa = loadSherpa()
     return sherpa
+  }
+
+  function hotwordConfig(files: ModelFiles, lines: string): Record<string, unknown> {
+    return {
+      featConfig: { sampleRate: SAMPLE_RATE, featureDim: 80 },
+      modelConfig: {
+        transducer: { encoder: files.encoder, decoder: files.decoder, joiner: files.joiner },
+        tokens: files.tokens,
+        numThreads: parakeetThreadCount(),
+        provider: 'cpu',
+        modelType: 'nemo_transducer',
+        debug: 0
+      },
+      decodingMethod: 'modified_beam_search',
+      maxActivePaths: 4,
+      hotwordsScore: 1.5,
+      hotwordsBuf: lines
+    }
   }
 
   function getRecognizer(files: ModelFiles): any {
@@ -170,12 +209,14 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
       const level = rmsOf(samples)
       const withTail = new Float32Array(samples.length + TAIL_PAD_SAMPLES)
       withTail.set(samples)
+      let decoded = withTail
       let text = await decode(withTail)
       if (text === '' && level >= AUDIBLE_RMS && samples.length >= RETRY_MIN_SAMPLES) {
         // Audible but empty: the decoder can lose the last word at a hard edge. One padded retry, never a loop.
         const padded = new Float32Array(samples.length + RETRY_PAD_SAMPLES)
         padded.set(samples)
         text = await decode(padded)
+        if (text !== '') decoded = padded
       }
       if (text === '' && level >= AUDIBLE_RMS && samples.length >= HEAD_TRIM_MIN_SAMPLES) {
         for (const seconds of HEAD_TRIMS_SEC) {
@@ -183,7 +224,10 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
           const padded = new Float32Array(trimmed.length + TAIL_PAD_SAMPLES)
           padded.set(trimmed)
           text = await decode(padded)
-          if (text !== '') break
+          if (text !== '') {
+            decoded = padded
+            break
+          }
         }
       }
       const rawVocab = (request as Partial<{ vocabulary?: unknown }>).vocabulary
@@ -192,7 +236,10 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
         : []
       if (isFaintAudioHallucination(text, level, vocabulary)) text = ''
       if (text !== '' && vocabulary.length > 0) {
-        text = applyTermCorrector(getTermCorrector(vocabulary), text)
+        hotwordFiles = request.files
+        const redone = await hotwords.maybeRedecode(text, decoded, vocabulary)
+        // The gate may keep the greedy text or an accepted beam line. Correct either one.
+        text = applyTermCorrector(getTermCorrector(vocabulary), redone)
       }
       port.postMessage({ type: 'result', id: request.id, text })
     } catch (error) {
