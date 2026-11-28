@@ -260,12 +260,14 @@ describe('askScreen', () => {
   })
 
   it('does not capture when this computer has no screen reader, and does not ask Dust to look', async () => {
-    const { api, ask, setCaptureError } = render({
+    const { api, ask, setCaptureError, setView, setCollapsed } = render({
       settings: { providerReady: true, visionAvailable: true, screenAsk: true, ocrAvailable: false }
     })
     await expect(api.askScreen('Look')).resolves.toBeNull()
     expect(window.toto.capture).not.toHaveBeenCalled()
     expect(ask.run).not.toHaveBeenCalled()
+    expect(setView).toHaveBeenCalledWith('answer')
+    expect(setCollapsed).toHaveBeenCalledWith(false)
     expect(setCaptureError).toHaveBeenCalledWith('The screen reader is not on this computer.')
   })
 

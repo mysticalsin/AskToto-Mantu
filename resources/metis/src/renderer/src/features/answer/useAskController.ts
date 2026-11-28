@@ -216,6 +216,9 @@ export function useAskController(deps: AskControllerDeps) {
     ): Promise<string | null> => {
       // No on-device reader: do not capture and do not hand the screen to Dust or another model.
       if (settings?.ocrAvailable === false) {
+        // The notice lives in the answer panel. Leaving the bar collapsed hides it.
+        setView('answer')
+        setCollapsed(false)
         setCaptureError(SCREEN_READER_ABSENT)
         return null
       }
