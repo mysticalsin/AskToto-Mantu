@@ -6,6 +6,8 @@ describe('speaker identification copy', () => {
   it('names the missing microphone and does not mention voice data', () => {
     expect(speakerIdDesc(true)).toBe('No microphone was found, so speakers cannot be labeled.')
     expect(speakerIdDesc(true)).not.toContain('Voice data')
+    expect(speakerIdDesc(null)).toBe('Checking whether a microphone is connected.')
+    expect(speakerIdDesc(null)).not.toContain('Voice data')
     expect(speakerIdDesc(false)).toContain('Voice data never leaves this device.')
   })
 

@@ -1239,7 +1239,8 @@ function FallbackOrderEditor({
 export { AsrModelRow, WhisperQualityRow, asrImportModelDescription } from './WhisperQualityRow'
 
 /** One reason. A missing microphone does not also talk about voice data. */
-export function speakerIdDesc(noMic: boolean): string {
+export function speakerIdDesc(noMic: boolean | null): string {
+  if (noMic == null) return 'Checking whether a microphone is connected.'
   if (noMic) return 'No microphone was found, so speakers cannot be labeled.'
   return "Label who's speaking in meetings using on-device voice recognition. Voice data never leaves this device."
 }
@@ -1253,18 +1254,18 @@ function SpeakerIdSection({
   patch: (p: Partial<PublicSettings>) => void
 }): JSX.Element {
   const audioDevices = useAudioDeviceCounts()
-  const noMic = audioDevices != null && audioDevices.input === 0
+  const noMic = audioDevices == null ? null : audioDevices.input === 0
   return (
     <Section title="Speaker identification" icon={Cpu}>
       <div className="flex flex-col gap-3">
         <div className="flex flex-col gap-0.5">
           <ToggleRow
-            disabled={settings.managedKeys.includes('speakerId') || noMic}
+            disabled={settings.managedKeys.includes('speakerId') || noMic !== false}
             managedChip={settings.managedKeys.includes('speakerId')}
             label="Speaker identification (beta)"
-            on={noMic ? false : settings.speakerId.enabled}
+            on={noMic === false && settings.speakerId.enabled}
             onChange={(v) => {
-              if (noMic) return
+              if (noMic !== false) return
               patch({ speakerId: { ...settings.speakerId, enabled: v } })
             }}
           >
@@ -1272,7 +1273,7 @@ function SpeakerIdSection({
               {speakerIdDesc(noMic)}
             </p>
           </ToggleRow>
-          {settings.speakerId.enabled && !noMic && (
+          {settings.speakerId.enabled && noMic === false && (
             <>
               <ToggleRow
                 disabled={settings.managedKeys.includes('speakerId')}
