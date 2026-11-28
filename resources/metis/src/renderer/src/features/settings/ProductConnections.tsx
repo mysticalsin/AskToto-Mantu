@@ -7,6 +7,12 @@ import { InlineOrb } from '../../components/AgentStatus'
 import { Section } from '../../ui/Section'
 import { ctl } from '../../ui/ctl'
 
+/** Polo is named as this person's CRM only after they connect it. */
+export function poloConnectionTitle(connected: boolean): string {
+  if (!connected) return 'Polo Pre-Sales'
+  return 'Polo Pre-Sales · your CRM'
+}
+
 /** Odoo sends only after a server is added. An empty card does not say that server already exists. */
 export function odooConnectionDesc(connected: boolean): string {
   if (!connected) return 'Nothing is sent until you add an Odoo server. Nothing sends itself.'

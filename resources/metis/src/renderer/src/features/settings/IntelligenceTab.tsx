@@ -27,7 +27,14 @@ import { AgentStatus, InlineOrb } from '../../components/AgentStatus'
 import { Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
 import { ctl } from '../../ui/ctl'
-import { activePillStyle, ClickupCard, McpConnectionCard, odooConnectionDesc, PlaneCard } from './ProductConnections'
+import {
+  activePillStyle,
+  ClickupCard,
+  McpConnectionCard,
+  odooConnectionDesc,
+  PlaneCard,
+  poloConnectionTitle
+} from './ProductConnections'
 import { AutomationSections } from './AutomationSections'
 import { CustomMcpSection } from './CustomMcpSection'
 import { OpenClaudeFolderButton } from './OpenClaudeFolderButton'
@@ -530,7 +537,7 @@ export function IntelligenceTab({
                 patch={patch}
                 kind="bidstack"
                 defaultLabel="Polo Pre-Sales"
-                title="Polo Pre-Sales · your CRM"
+                title={poloConnectionTitle(settings.mcpConnections.some((c) => c.id === 'bidstack' && c.connected))}
                 desc="Sends: meeting recaps. Nothing sends itself."
                 endpointPlaceholder="http://localhost:4001/mcp"
                 apiKeyHint="Bearer token from Polo Pre-Sales → Developer access → API keys (mcp + write scope)"
