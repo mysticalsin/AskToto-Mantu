@@ -18,6 +18,10 @@ import { RIGHT_EDGE_DRAWER_WIDTH, RIGHT_EDGE_TAB_WIDTH } from '@shared/right-edg
 import { RIGHT_EDGE_STRINGS, type RightEdgeStrings } from '../lib/right-edge/strings'
 import { ElapsedClock } from './Bar'
 import { useAudioDeviceCounts } from './CaptureRightRow'
+import { LiveCoachMount } from './live-coach/LiveCoachMount'
+import { CoachBriefView } from './live-coach/CoachBriefCard'
+import { useCoachBrief } from '../lib/live-coach/use-coach-brief'
+import type { LiveCoachApi } from '../lib/live-coach/use-live-coach'
 import { listenNeedsAMicrophone } from '../lib/listen-tool-hint'
 import { AttachButton, AttachmentChips, composerDropProps, onComposerPaste } from './ComposerAttachments'
 import { MantuMark } from './MantuMark'
@@ -304,6 +308,12 @@ export interface RightEdgeDockActions {
   noAudio?: boolean
   /** The screen reader is not on this computer. */
   readerOff?: boolean
+  /** The right-edge dock is the Coach. When this is set, the dock shows the coach instead of an ask prompt. */
+  coach?: LiveCoachApi
+  /** Hide from screen capture, for the coach privacy line. */
+  coachContentProtection?: boolean
+  coachStopping?: boolean
+  onCoachPrivacy?: () => void
   onCapture?: () => void
   /** Opens the existing standalone Intelligence dashboard and reports an honest failure to the dock. */
   onOpenIntelligence?: () => Promise<{ ok: boolean; error?: string }>
@@ -351,6 +361,10 @@ export function RightEdgeSidecar({
   captureWaiting,
   noAudio = false,
   readerOff = false,
+  coach,
+  coachContentProtection = true,
+  coachStopping = false,
+  onCoachPrivacy,
   onCapture,
   onOpenIntelligence,
   onSpotlightRef,
@@ -376,6 +390,7 @@ export function RightEdgeSidecar({
   commandState?: MetisCommandState
 } & SidecarChatProps &
   RightEdgeDockActions): JSX.Element {
+  const coachBrief = useCoachBrief()
   const pendingCancel = usePendingCommandCancel(commandState)
   const audioDevices = useAudioDeviceCounts()
   const noMicrophone = listenNeedsAMicrophone(audioDevices == null ? null : audioDevices.input)
@@ -475,7 +490,7 @@ export function RightEdgeSidecar({
                 </button>
               ) : null}
               <span className="right-edge-sidecar__identity">
-                <span>Métis</span>
+                <span>{coach ? 'Coach' : 'Métis'}</span>
               </span>
             </span>
             <span className="right-edge-sidecar__header-leading">
@@ -533,7 +548,23 @@ export function RightEdgeSidecar({
             className="right-edge-sidecar__body"
             tabIndex={body !== undefined && body !== null ? 0 : undefined}
           >
-            {body !== undefined && body !== null ? (
+            {coach ? (
+              <div data-coach-dock="true" aria-label="Coach">
+                {coachBrief.shown && !listening ? (
+                  <CoachBriefView brief={coachBrief} />
+                ) : (
+                  <LiveCoachMount
+                    coach={coach}
+                    brief={coachBrief}
+                    listening={!!listening}
+                    stopping={coachStopping}
+                    minimized={false}
+                    contentProtection={coachContentProtection}
+                    onOpenPrivacySettings={() => onCoachPrivacy?.()}
+                  />
+                )}
+              </div>
+            ) : body !== undefined && body !== null ? (
               <div className="right-edge-sidecar__answer">{body}</div>
             ) : (
               <div className="right-edge-sidecar__empty">

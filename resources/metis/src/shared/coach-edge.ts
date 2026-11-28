@@ -1,6 +1,6 @@
 /**
- * The Métis Coach lives in its own window on the display's right edge. The overlay window keeps the chat at top
- * center. While the switch is off, that same window shows one quiet sentence and does not listen. A live view is a
+ * The Métis Coach is the right-edge dock. The overlay window keeps the chat at top
+ * center. While the switch is off, the dock shows no card and does not listen. A live view is a
  * different payload: the coach engine runs where the transcript is (the overlay's renderer) and publishes what the
  * panel shows; the edge window renders it and sends the person's taps back. This module is the contract between the two.
  */

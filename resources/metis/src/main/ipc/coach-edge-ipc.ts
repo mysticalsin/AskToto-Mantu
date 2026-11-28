@@ -1,12 +1,8 @@
 /**
- * The Métis Coach edge window. The overlay publishes the coach's view. A live view is the coach switched on. The
- * quiet payload is the same window with one sentence, and it does not listen. Anything else closes the window. The
- * edge window may open or shut itself and send back the fixed set of taps, nothing else. Bounds come from the
- * display's right edge, and screen-capture protection follows the same setting as every other window. Show is
- * inactive: the panel never takes focus.
+ * The Métis Coach is the right-edge dock in the overlay. This channel still accepts the published view and taps.
+ * It does not open a second window.
  */
 import { BrowserWindow, screen, type IpcMain, type IpcMainInvokeEvent, type WebContents } from 'electron'
-import { join } from 'node:path'
 import {
   COACH_EDGE_ACT,
   COACH_EDGE_IPC,
@@ -19,12 +15,9 @@ import {
   isCoachEdgeQuiet,
   isCoachEdgeRecap
 } from '@shared/coach-edge'
-import { devEnv } from '../dev-env'
 import { getSettings } from '../store'
 import { clampToDisplays } from '@shared/display-target'
 import { placeWindowOn } from '../display-target'
-import { scheduleFirstShow } from '../lifecycle/first-show'
-import { createCoachWindow } from '../windows/coach-window'
 import type { AuthorizeSender, SenderEventLike } from './sender-auth'
 
 let coachWin: BrowserWindow | null = null
@@ -106,57 +99,7 @@ export function registerCoachEdgeIpc(deps: {
     if (firstShown && !coachWin.isVisible()) coachWin.showInactive()
   }
 
-  const ensure = (): BrowserWindow | null => {
-    if (sessionBlocked()) return null
-    if (coachWin && !coachWin.isDestroyed()) return coachWin
-    const devServer = devEnv('ELECTRON_RENDERER_URL')
-    const display = deps.display?.current() ?? screen.getPrimaryDisplay()
-    const rect = clampToDisplays(coachEdgeRect(display.workArea, false), screen.getAllDisplays(), display)
-    const win = createCoachWindow({
-      bounds: rect,
-      preload: join(__dirname, '../preload/coach.js'),
-      devUrl: devServer ? new URL('/coach.html', devServer).toString() : null,
-      file: join(__dirname, '../renderer/coach.html'),
-      contentProtection: coachCpOn()
-    })
-    // Click-through until the pointer is inside the coach chrome. The page still receives the move.
-    win.setIgnoreMouseEvents(true, { forward: true })
-    win.webContents.on('did-finish-load', () => {
-      if (latest !== null && !win.isDestroyed()) win.webContents.send(COACH_EDGE_STATE, latest)
-    })
-    win.on('closed', () => {
-      if (coachWin === win) {
-        coachWin = null
-        stopWatchingScreen?.()
-      }
-    })
-    coachWin = win
-    firstShown = false
-    // Shown once, on ready-to-show (or its fallback), after its bounds are final; never before.
-    scheduleFirstShow(
-      win,
-      () => {
-        if (coachWin !== win) return
-        firstShown = true
-        win.showInactive()
-      },
-      { settleBounds: () => coachWin === win && place(lastOpen) }
-    )
-    // A display added, removed or resized under the coach (the pointer-mode case has no target change to follow).
-    if (!stopWatchingScreen) {
-      const follow = (): void => place(lastOpen)
-      screen.on('display-added', follow)
-      screen.on('display-removed', follow)
-      screen.on('display-metrics-changed', follow)
-      stopWatchingScreen = () => {
-        screen.removeListener('display-added', follow)
-        screen.removeListener('display-removed', follow)
-        screen.removeListener('display-metrics-changed', follow)
-        stopWatchingScreen = null
-      }
-    }
-    return win
-  }
+  const ensure = (): BrowserWindow | null => null
   // "Show Métis on" changed, or the chosen display came or went: the edge handle follows to that display's right edge.
   deps.display?.onChange(() => place(lastOpen))
 

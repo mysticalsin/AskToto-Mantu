@@ -3268,6 +3268,10 @@ export function App(): JSX.Element {
                 noAudio={audioDevices != null && audioDevices.input === 0 && audioDevices.output === 0}
                 readerOff={screenReader === 'off'}
                 onCapture={capture}
+                coach={coach}
+                coachStopping={stopInProgress(meetingSessionRef.current)}
+                coachContentProtection={settings?.contentProtection ?? true}
+                onCoachPrivacy={() => void patch({ contentProtection: true })}
                 onOpenIntelligence={openIntelligenceDashboard}
                 onSpotlightRef={spotlightRef}
                 spotlightReady={spotlightRefReady}
