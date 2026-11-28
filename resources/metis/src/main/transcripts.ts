@@ -94,7 +94,8 @@ import {
   formatIndexRow,
   indexDateString,
   INDEX_HEADER,
-  README
+  README,
+  readmeIsStale
 } from './transcript-markdown-documents'
 import { draftCleanupCandidates } from './transcript-draft-cleanup'
 import { parseRecapMarkdown } from './transcripts-recap'
@@ -602,7 +603,7 @@ export function ensureMeetingsFolder(settings: Settings): string {
   try {
     if (!existsSync(folder)) mkdirSync(folder, { recursive: true })
     const readme = join(folder, 'README.md')
-    if (!existsSync(readme)) writeFileSync(readme, README, 'utf8')
+    if (!existsSync(readme) || readmeIsStale(readFileSync(readme, 'utf8'))) writeFileSync(readme, README, 'utf8')
     const index = join(folder, 'index.md')
     if (!existsSync(index)) writeFileSync(index, INDEX_HEADER, 'utf8')
   } catch {
