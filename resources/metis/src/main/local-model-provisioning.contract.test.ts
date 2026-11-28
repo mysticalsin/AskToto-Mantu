@@ -28,7 +28,9 @@ function sliceBetween(text: string, start: string, end: string): string {
 
 describe('MQA-186 — optional weights require an explicit request', () => {
   it('boot never provisions weights or upgrades the selected model', () => {
-    const boot = sliceBetween(src, 'app.whenReady().then(async () => {', 'app.setAppUserModelId')
+    // The toast id is set on the first lines of whenReady. End at the cwd move that still
+    // follows this local-model boot block, so the assertions below keep the same region.
+    const boot = sliceBetween(src, 'app.whenReady().then(async () => {', "process.chdir(app.getPath('userData'))")
     expect(boot).not.toMatch(/provisionLocalModel|ensureLocalModel\(/)
     expect(boot).not.toMatch(/bestModelForMachine|setSettings\(\{ localLlm/)
     expect(boot).toContain('localModelDownloaded(cur.localLlm.modelId)')
