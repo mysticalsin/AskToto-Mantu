@@ -30,7 +30,6 @@ import { useConfirm } from '../../ui/confirm-context'
 import {
   DUST_OAUTH_IDLE,
   type DustOAuthState,
-  useDustLiveSessionCheck,
   useDustOAuthPolling,
   useAutoPickDustWorkspace
 } from './dust-setup-effects'
@@ -39,8 +38,6 @@ import { PROFILE_CREDENTIAL_STORE, isProfileUnlockError } from './credential-sto
 import {
   beginDustSignIn,
   dustAgentsOutcome,
-  dustImportFailureState,
-  dustImportPatch,
   dustRemoveFallbackProvider,
   listDustAgentsSafe
 } from './dust-setup-calls'
@@ -77,7 +74,7 @@ export function DustSetup({
     msg: null,
     ok: false
   })
-  // Native OAuth sign-in after the managed Dust CLI is installed (phases: see DustOAuthState).
+  // Native OAuth sign-in (phases: see DustOAuthState).
   const [oauth, setOauth] = useState<DustOAuthState>(DUST_OAUTH_IDLE)
   // The run that owns the card. A connect, save, refresh, remove or disconnect takes over: earlier runs stop painting,
   // and an import's busy state, a key save, or a sign-in that is starting or finishing ends. After each await a run
@@ -101,8 +98,6 @@ export function DustSetup({
   const [showKeyPath, setShowKeyPath] = useState(false)
 
   const isEu = /eu\.dust\.tt/i.test(settings.dustBaseUrl)
-  // The one-click CLI setup (dustImportCli/dustSetupCli) is cross-platform now (dust-secret-store reads
-  // the session on macOS/Windows/Linux), so it's the primary path on every OS — no per-platform gating.
   const locked = settings.managedKeys.includes('provider')
   // Same independent-key gap as the provider tiles: allowedProviders can restrict Dust without also
   // locking the 'provider' managed key — badge those controls "Restricted" rather than letting a save
@@ -146,7 +141,7 @@ export function DustSetup({
     setErr(verdict.ok ? null : verdict.message)
   }
 
-  // Live-ping after OAuth finish / CLI import (key already persisted in main). testApiKey + listDustAgents
+  // Live-ping after OAuth finish (key already persisted in main). testApiKey + listDustAgents
   // (view:'list'); empty/restricted/401/dead session is not Connected. Never auto-sends a chat.
   const proveAfterConnect = async (
     workspaceId: string,
@@ -161,33 +156,6 @@ export function DustSetup({
     })
     if (!stale(run)) applyDustValidate(verdict)
     return verdict
-  }
-
-  // Import an existing `dust login` CLI session (token + workspace + region) from the keychain — the
-  // migration path for a user who already has the CLI installed. The primary path is startDustOAuth below,
-  // which installs the managed Dust CLI then signs in (native OAuth). No system Node.js.
-  const connectCli = async (): Promise<void> => {
-    const run = takeOver()
-    setCli({ busy: true, msg: null, ok: false })
-    try {
-      await importCliSession(run)
-    } catch {
-      if (!stale(run)) setCli({ busy: false, ok: false, msg: 'Could not import the Dust CLI session. Try again.' })
-    }
-  }
-  const importCliSession = async (run: number): Promise<void> => {
-    const r = await window.toto.dustImportCli()
-    if (stale(run)) return
-    if (!r.ok) {
-      setCli(dustImportFailureState(r))
-      return
-    }
-    // Import set key/workspace/region in main; make Dust active + refresh.
-    const { wsChanged, patch: next } = dustImportPatch(settings, r.workspaceId)
-    await patch(next)
-    if (stale(run)) return
-    setCli({ busy: true, ok: false, msg: 'Checking Dust connection…' })
-    await proveAfterConnect(r.workspaceId || settings.dustWorkspaceId, run, wsChanged ? DUST_BASE_AGENT_ID : agent)
   }
 
   const oauthIdle = DUST_OAUTH_IDLE
@@ -386,9 +354,6 @@ export function DustSetup({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [keySaved, hasWs])
 
-  // Live session probe on open, for CLI-origin connections only (see useDustLiveSessionCheck).
-  useDustLiveSessionCheck({ keySaved, hasWs, settings, setCli, setErr, connectEpoch })
-
   const setThinkAgent = (sId: string): void =>
     patch({ providerModelsThinking: { ...settings.providerModelsThinking, dust: sId.trim() } })
 
@@ -410,8 +375,7 @@ export function DustSetup({
   return (
     <Section title={active ? 'Dust CLI · Your agents (active)' : 'Dust CLI · Your agents'} icon={Link2}>
       <div className="flex flex-col gap-4">
-        {/* PRIMARY — install the managed Dust CLI, then native OAuth (main/dust-oauth.ts). One
-            click installs @dust-tt/dust-cli into userData and opens the browser for consent. */}
+        {/* PRIMARY — native OAuth (main/dust-oauth.ts). One click opens the browser for consent. */}
         <div className="flex flex-col gap-2 rounded-[12px] border border-[var(--cl-primary)]/40 bg-[var(--cl-primary-soft)]/50 p-3.5">
           {oauth.phase === 'waiting' ? (
             // Browser consent step: the code in case the browser needs it re-typed, and a way out if the tab was closed.
@@ -537,21 +501,12 @@ export function DustSetup({
                 className="no-drag cl-focus flex w-full items-center justify-center gap-2 rounded-[10px] bg-[var(--cl-primary)] px-4 py-3 text-[15px] font-semibold text-white hover:opacity-90 disabled:opacity-50"
               >
                 {oauth.phase === 'starting' ? <InlineOrb kind="connecting" /> : <Wand2 size={16} />}
-                {oauth.phase === 'starting' ? 'Installing Dust CLI…' : 'Set up Dust automatically'}
+                {oauth.phase === 'starting' ? 'Starting sign-in…' : 'Set up Dust automatically'}
               </button>
               <span className="text-center text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                Installs the Dust CLI, then opens your browser to sign in and pick your workspace.
+                Opens your browser to sign in and pick your workspace.
                 {locked && <span className={'ml-1 ' + managedChipCls}>Managed by your organization</span>}
               </span>
-              <button
-                type="button"
-                onClick={() => void connectCli()}
-                disabled={cli.busy || oauth.phase === 'starting' || locked}
-                className="no-drag cl-focus mx-auto flex items-center gap-1.5 text-[11px] text-[color:var(--cl-muted-foreground)] underline disabled:opacity-50"
-              >
-                {cli.busy && <InlineOrb kind="connecting" />}
-                Already signed in with the Dust CLI? Import that session
-              </button>
             </>
           )}
           {oauth.error && (

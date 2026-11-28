@@ -61,9 +61,9 @@
     "src/main/brain/ingest.ts": 2716,
     "src/main/brain/publish.ts": 953,
     "src/main/brain/store.ts": 1061,
-    "src/main/cli.ts": 1651,
+    "src/main/cli.ts": 1649,
     "src/main/import-jobs.ts": 999,
-    "src/main/index.ts": 9777,
+    "src/main/index.ts": 9663,
     "src/main/store.ts": 1379,
     "src/main/transcripts.ts": 969,
     "src/renderer/src/App.tsx": 3515,
@@ -74,9 +74,9 @@
     "src/renderer/src/components/RecallView.tsx": 929,
     "src/renderer/src/components/Review.tsx": 1748,
     "src/renderer/src/features/settings/AiSection.tsx": 1321,
-    "src/renderer/src/features/settings/DustSetup.tsx": 910,
+    "src/renderer/src/features/settings/DustSetup.tsx": 865,
     "src/renderer/src/lib/listen.ts": 2919,
-    "src/shared/ipc.ts": 2136
+    "src/shared/ipc.ts": 2118
   },
   "FF-05a": {
     "src/main/apple-speech.ts": 2,
@@ -92,9 +92,8 @@
     "src/main/brain/match-key-cache.ts": 4,
     "src/main/brain/publish.ts": 20,
     "src/main/brain/store.ts": 59,
-    "src/main/cli-installer.ts": 17,
+    "src/main/cli-installer.ts": 15,
     "src/main/cli.ts": 4,
-    "src/main/dust-cli-chat.ts": 3,
     "src/main/embedded-cloudflare-key.ts": 6,
     "src/main/features/export/export-destination.ts": 3,
     "src/main/features/meetings/meeting-audio-quit.ts": 1,
@@ -187,7 +186,6 @@
     "src/main/crash-capture.test.ts": 2,
     "src/main/dev-env-gates.contract.test.ts": 1,
     "src/main/diagnostics-export.contract.test.ts": 7,
-    "src/main/dust-cli-chat.test.ts": 1,
     "src/main/dust-oauth.test.ts": 1,
     "src/main/embedded-cloudflare-account.contract.test.ts": 1,
     "src/main/embedded-cloudflare-key-restore.contract.test.ts": 4,
@@ -353,15 +351,13 @@
     "src/shared/sso-onboarding.profile-name.test.ts": 2
   },
   "FF-09": {
-    "src/main/index.ts": 101
+    "src/main/index.ts": 98
   },
   "FF-10": {
     "src/main/apple-speech.ts": 1,
     "src/main/cli-installer.ts": 1,
     "src/main/cli.ts": 1,
-    "src/main/dust-cli-chat.ts": 1,
     "src/main/dust-secret-store.ts": 1,
-    "src/main/dustcli.ts": 1,
     "src/main/ffmpeg-decoder.ts": 1,
     "src/main/foreground-watcher.ts": 1,
     "src/main/graphify.ts": 1,

@@ -21,11 +21,8 @@ import { createDustApi, scrubDustLogText } from './llm/dust-client'
  *     `{ workspaces: [{ sId, name, role }] }` — `'me'` is the CLI's own sentinel for "no workspace chosen
  *     yet", not a placeholder we invented.
  *
- * Tokens land in Métis's OWN encrypted store (`setApiKey('dust', ...)` + `setDustRefreshToken`), never in
- * the `dust-cli` keytar namespace — `dustcli.ts`'s `importDustCliSession`/`refreshDustCliSession` stay as
- * a separate, READ-ONLY migration path for users who already ran `dust login` themselves. Writing both
- * namespaces from two processes would recreate the exact single-use-rotating-refresh-token race that
- * `dustcli.ts`'s own `refreshInflight` guard exists to prevent.
+ * Tokens land in Métis's OWN encrypted store (`setApiKey('dust', ...)` + `setDustRefreshToken`). This
+ * flow never writes the Dust CLI keychain. A pasted key is not an OAuth session and is not refreshed here.
  */
 
 const WORKOS_DOMAIN = 'api.workos.com'
@@ -253,9 +250,8 @@ export async function listDustWorkspacesForToken(
   }
 }
 
-// Single-flight + short result cache — same discipline as dustcli.ts's refreshDustCliSession, and for the
-// same reason: WorkOS refresh tokens are single-use and rotate on every call, so two concurrent refreshes
-// (e.g. a startup check racing a 401-triggered one) would burn one token and invalidate the session.
+// Single-flight + short result cache. WorkOS refresh tokens are single-use and rotate on every call, so two
+// concurrent refreshes (a startup check racing a 401) would burn one token and invalidate the session.
 export interface DustOAuthRefreshResult {
   ok: boolean
   token?: string
@@ -296,8 +292,8 @@ export function completeDustOAuthLogin(opts: {
  * Dust AND when they paste a Dust key by hand (D9-1). refreshAndPersistDust only re-mints while
  * dustSessionOrigin === 'oauth', so leaving the origin there lets a later 401 silently overwrite a pasted key
  * with a token minted from the account the user just replaced or removed. Whichever way the user connects
- * next sets the origin itself (OAuth at completeDustOAuthLogin, CLI at dustImportCli), so 'cli' is inert
- * until then. Returns false when the refresh-token file could not be deleted, so the caller can say so
+ * next sets the origin itself (OAuth at completeDustOAuthLogin). A pasted key stays on 'cli' until then.
+ * Returns false when the refresh-token file could not be deleted, so the caller can say so
  * instead of claiming a clean removal while the secret survives.
  */
 export function retireDustOAuthSession(): boolean {

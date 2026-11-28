@@ -215,7 +215,7 @@ workspace.
 
 - **Heaviest coverage:** `src/shared/**` (pure logic — `routing`, `redact`, `prompts`, `providers`,
   `quick-actions`, `wrapup`, `talkstats`, `transcript-filter`, `mars`, `perception`, `silence`, `ipc`)
-  and `src/main/**` (`store`, `auth`, `transcripts`, `recall`, `graphify`, `dustcli`,
+  and `src/main/**` (`store`, `auth`, `transcripts`, `recall`, `graphify`, `dust-oauth`,
   `license`, `metrics`, `ffmpeg-decoder`, `import-jobs`, `import-audio`, `cli`/`cli-win`, `llm/*`,
   `brain/*`, `mcp/*`).
 - **Renderer coverage is thin:** only `state.test.ts`, `components/RecallView.test.ts`, and a handful of

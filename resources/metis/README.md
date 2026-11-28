@@ -153,7 +153,7 @@ AskToto/
 │   │   ├── transcripts.ts   meeting/note markdown, optional at-rest encryption
 │   │   ├── recall.ts        list/search saved meetings (decrypt-aware)
 │   │   ├── graphify.ts      knowledge-graph bridge (spawns the runner)
-│   │   ├── dustcli.ts       import the local Dust CLI keychain session (macOS)
+│   │   ├── dust-oauth.ts    native Dust sign-in (browser) and OAuth refresh
 │   │   └── ffmpeg-decoder.ts on-device decode of imported audio files (LGPL ffmpeg sidecar)
 │   ├── preload/index.ts     contextBridge `window.toto` API (contextIsolation on)
 │   ├── renderer/src/        glass UI (React + Tailwind v4)
