@@ -43,7 +43,8 @@ export async function runSampleCli(argv, io) {
     seconds,
     listProcesses: io.listProcesses,
     sleep: io.sleep,
-    now: io.now
+    now: io.now,
+    qaExecutable: flag(argv, '--exe')
   })
   if (!collected.ok) {
     io.write(`${JSON.stringify(collected)}\n`)
@@ -129,41 +130,101 @@ export async function listDarwinProcesses() {
   return rowsFromDarwinPs(stdout, Date.now(), darwinCpu)
 }
 
-export async function listWindowsProcesses() {
-  const script = [
-    "$cpu = @{}",
-    'Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | ForEach-Object {',
-    '  $cpu[[int]$_.IDProcess] = [double]$_.PercentProcessorTime',
-    '}',
-    'Get-CimInstance Win32_Process | ForEach-Object {',
-    '  $id = [int]$_.ProcessId',
-    '  $pct = 0',
-    '  if ($cpu.ContainsKey($id)) { $pct = $cpu[$id] }',
-    "  '{0}`t{1}`t{2}`t{3}`t{4}' -f $id, [int]$_.ParentProcessId, $pct, [int64]$_.WorkingSetSize, $_.CommandLine",
-    '}'
-  ].join('\n')
-  const { stdout } = await execFileAsync(
-    'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-Command', script],
-    { maxBuffer: 16 * 1024 * 1024, env: sampleProcessEnv(process.env) }
-  )
-  return stdout
-    .split('\n')
-    .map((line) => {
-      const parts = line.trim().split('\t')
-      if (parts.length < 5) return null
-      const cpuPercent = Number(parts[2])
-      const rssBytes = Number(parts[3])
-      if (!Number.isFinite(cpuPercent) || !Number.isFinite(rssBytes)) return null
-      return {
-        pid: Number(parts[0]),
-        ppid: Number(parts[1]),
-        cpuPercent,
-        rssBytes,
-        command: parts.slice(4).join('\t')
-      }
+const WINDOWS_ROOT = /^([A-Za-z]):\\Windows$/i
+
+function windowsRoot(value) {
+  if (typeof value !== 'string') return ''
+  const match = WINDOWS_ROOT.exec(value.trim().replace(/\//g, '\\'))
+  if (!match) return ''
+  return `${match[1].toUpperCase()}:\\Windows`
+}
+
+/** System32 Windows PowerShell. A bare `powershell.exe` would follow PATH, including the current directory. */
+export function windowsPowerShellPath(env) {
+  const source = env && typeof env === 'object' ? env : {}
+  const root = windowsRoot(source.SystemRoot) || windowsRoot(source.windir) || 'C:\\Windows'
+  return `${root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`
+}
+
+export const WINDOWS_SAMPLE_TIMEOUT_MS = 15_000
+
+const WINDOWS_PROCESS_SCRIPT = [
+  "$env:PSModulePath = $PSHOME + '\\Modules'",
+  // No BOM. Redirected Windows PowerShell 5.1 otherwise writes UTF-16 and every row is dropped.
+  '[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)',
+  '$OutputEncoding = [Console]::OutputEncoding',
+  "$cpu = @{}",
+  'Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | ForEach-Object {',
+  '  $cpu[[int]$_.IDProcess] = [double]$_.PercentProcessorTime',
+  '}',
+  'Get-CimInstance Win32_Process | ForEach-Object {',
+  '  $id = [int]$_.ProcessId',
+  '  $pct = 0',
+  '  if ($cpu.ContainsKey($id)) { $pct = $cpu[$id] }',
+  '  $inv = [Globalization.CultureInfo]::InvariantCulture',
+  '  $cpuText = $pct.ToString($inv)',
+  '  $rssText = ([int64]$_.WorkingSetSize).ToString($inv)',
+  '  $cmd = [string]$_.CommandLine',
+  '  $cmd = $cmd.Replace("`r", " ").Replace("`n", " ")',
+  // Real tabs. PowerShell single quotes do not treat `t as a tab.
+  "  '{0}\t{1}\t{2}\t{3}\t{4}' -f $id, [int]$_.ParentProcessId, $cpuText, $rssText, $cmd",
+  '}'
+].join('\n')
+
+/**
+ * @param {NodeJS.ProcessEnv} [env]
+ * @returns {{ file: string, args: string[] }}
+ */
+export function windowsSampleCommand(env) {
+  return {
+    file: windowsPowerShellPath(env),
+    args: ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_PROCESS_SCRIPT]
+  }
+}
+
+/**
+ * @param {unknown} stdout
+ * @returns {{ pid: number, ppid: number, cpuPercent: number, rssBytes: number, command: string }[]}
+ */
+export function rowsFromWindowsProcessTable(stdout) {
+  if (typeof stdout !== 'string' || stdout.length === 0) return []
+  const rows = []
+  for (const line of stdout.split('\n')) {
+    const parts = line.trim().split('\t')
+    if (parts.length < 5) continue
+    const pid = Number(parts[0])
+    const ppid = Number(parts[1])
+    const cpuPercent = Number(parts[2])
+    const rssBytes = Number(parts[3])
+    if (!Number.isInteger(pid) || !Number.isInteger(ppid)) continue
+    if (!Number.isFinite(cpuPercent) || !Number.isFinite(rssBytes)) continue
+    rows.push({
+      pid,
+      ppid,
+      cpuPercent,
+      rssBytes,
+      command: parts.slice(4).join('\t')
     })
-    .filter(Boolean)
+  }
+  return rows
+}
+
+/**
+ * @param {NodeJS.ProcessEnv} [env]
+ * @param {(file: string, args: string[], options: object) => Promise<{ stdout: string }>} [execFileImpl]
+ */
+export async function listWindowsProcesses(env = process.env, execFileImpl = execFileAsync) {
+  const source = env && typeof env === 'object' ? env : process.env
+  const command = windowsSampleCommand(source)
+  const run = typeof execFileImpl === 'function' ? execFileImpl : execFileAsync
+  const { stdout } = await run(command.file, command.args, {
+    maxBuffer: 16 * 1024 * 1024,
+    timeout: WINDOWS_SAMPLE_TIMEOUT_MS,
+    windowsHide: true,
+    encoding: 'utf8',
+    env: sampleProcessEnv(source)
+  })
+  return rowsFromWindowsProcessTable(stdout)
 }
 
 async function main() {

@@ -21,9 +21,12 @@ export const BUDGET = {
 }
 
 const WINDOWS_LISTENING_CHECK = [
-  'node scripts/perf/sample-metis.mjs --scenario listening --seconds 3600 --host win32',
+  'node scripts/perf/sample-metis.mjs --scenario listening --seconds 3600 --host win32 --exe <qa-exe>',
   'node scripts/perf/check-budget.mjs listening.json'
 ].join(' && ')
+
+const WINDOWS_IDLE_CHECK =
+  'node scripts/perf/sample-metis.mjs --scenario idle --seconds 300 --host win32 --exe <qa-exe>'
 
 export function percentile(values, p) {
   if (!Array.isArray(values) || values.length === 0) return null
@@ -37,12 +40,93 @@ function commandOf(row) {
   return typeof row?.command === 'string' ? row.command : ''
 }
 
-function isProductionIdentity(command) {
-  return command.includes('com.mantu.asktoto') && !command.includes('com.mantu.asktoto.qa')
+function qaExecutableOf(options) {
+  if (!options || typeof options !== 'object') return ''
+  const value = options.qaExecutable
+  return typeof value === 'string' ? value.trim() : ''
 }
 
-function isQaCommand(command) {
+/** First executable on a Win32 command line. Quoted paths keep their spaces. Darwin rows have no `.exe`. */
+function windowsExeOf(command) {
+  const text = String(command ?? '').trim()
+  if (text.startsWith('"')) {
+    const end = text.indexOf('"', 1)
+    if (end > 1) return text.slice(1, end)
+  }
+  const at = text.toLowerCase().indexOf('.exe')
+  if (at >= 0) return text.slice(0, at + 4)
+  return ''
+}
+
+function normalizeWinExe(path) {
+  let text = String(path ?? '').trim()
+  if (text.length >= 2 && text.startsWith('"') && text.endsWith('"')) text = text.slice(1, -1).trim()
+  text = text.replace(/\//g, '\\')
+  const lower = text.toLowerCase()
+  if (lower.startsWith('\\\\?\\unc\\')) text = `\\\\${text.slice(8)}`
+  else if (lower.startsWith('\\\\?\\')) text = text.slice(4)
+  return text.toLowerCase()
+}
+
+function sameWinExe(command, qaExecutable) {
+  const exe = normalizeWinExe(windowsExeOf(command))
+  const wanted = normalizeWinExe(windowsExeOf(qaExecutable) || qaExecutable)
+  if (!exe.endsWith('.exe') || !wanted.endsWith('.exe')) return false
+  return exe === wanted
+}
+
+function hasQaMarker(command) {
   return command.includes(QA_BUNDLE_ID) || command.includes('Metis QA') || command.includes('asktoto-qa')
+}
+
+/** Shipping install layouts. A QA copy launched from somewhere else is not one of these. */
+function isShippingMetisExe(command) {
+  const exe = normalizeWinExe(windowsExeOf(command))
+  if (!exe.endsWith('\\metis.exe')) return false
+  return (
+    /\\program files\\metis\\metis\.exe$/.test(exe) ||
+    /\\program files\\métis\\metis\.exe$/.test(exe) ||
+    /\\program files \(x86\)\\metis\\metis\.exe$/.test(exe) ||
+    /\\program files \(x86\)\\métis\\metis\.exe$/.test(exe) ||
+    /\\appdata\\local\\programs\\metis\\metis\.exe$/.test(exe) ||
+    /\\appdata\\local\\programs\\métis\\metis\.exe$/.test(exe)
+  )
+}
+
+function isShippingBundle(command) {
+  return command.includes('com.mantu.asktoto') && !command.includes(QA_BUNDLE_ID)
+}
+
+function isBareShippingExe(command) {
+  return isShippingMetisExe(command) && !hasQaMarker(command)
+}
+
+/** A shipping child counts only when it is the same exe as a QA ancestor (its renderer), not a second install. */
+function ancestorHasSameExe(row, byPid, included) {
+  const exe = normalizeWinExe(windowsExeOf(commandOf(row)))
+  if (!exe.endsWith('.exe')) return false
+  let parentId = row.ppid
+  const seen = new Set()
+  while (included.has(parentId) && !seen.has(parentId)) {
+    seen.add(parentId)
+    const parent = byPid.get(parentId)
+    if (!parent) return false
+    if (normalizeWinExe(windowsExeOf(commandOf(parent))) === exe) return true
+    parentId = parent.ppid
+  }
+  return false
+}
+
+/**
+ * Darwin QA puts the bundle id, "Metis QA", or asktoto-qa on argv. Windows QA is Metis.exe, and
+ * those strings are not on CommandLine. Match the exe the harness launched, or one of those markers.
+ * A Program Files or per-user install without a marker is shipping, even when `--exe` names it.
+ * ASKTOTO_USERDATA is an environment variable and is not on CommandLine.
+ */
+function isQaCommand(command, qaExecutable) {
+  if (hasQaMarker(command)) return true
+  if (isShippingMetisExe(command)) return false
+  return sameWinExe(command, qaExecutable)
 }
 
 function isSampleRow(row) {
@@ -50,10 +134,11 @@ function isSampleRow(row) {
 }
 
 function roleFor(row, included) {
+  const command = commandOf(row)
   if (!included.has(row.ppid)) return 'main'
-  if (row.command.includes('--type=renderer')) return 'renderer'
-  if (row.command.includes('--type=utility')) return 'utility'
-  if (row.command.includes('--type=worker')) return 'worker'
+  if (command.includes('--type=renderer')) return 'renderer'
+  if (command.includes('--type=utility')) return 'utility'
+  if (command.includes('--type=worker')) return 'worker'
   return 'helper'
 }
 
@@ -70,23 +155,30 @@ function roleFor(row, included) {
 
 /**
  * @param {ProcessRow[]} rows
+ * @param {{ qaExecutable?: string } | null} [options] Exe the harness launched. Not an environment variable.
  * @returns {SelectResult}
  */
-export function selectMetisTree(rows) {
+export function selectMetisTree(rows, options) {
+  const qaExecutable = qaExecutableOf(options)
   const list = Array.isArray(rows) ? rows : []
-  if (list.some((row) => isProductionIdentity(commandOf(row)))) {
+  if (list.some((row) => isShippingBundle(commandOf(row)))) {
     return { ok: false, reason: 'production-identity' }
   }
   const valid = list.filter(isSampleRow)
-  const included = new Set(valid.filter((row) => isQaCommand(row.command)).map((row) => row.pid))
+  const byPid = new Map(valid.map((row) => [row.pid, row]))
+  const included = new Set(valid.filter((row) => isQaCommand(commandOf(row), qaExecutable)).map((row) => row.pid))
   let grew = true
   while (grew) {
     grew = false
     for (const row of valid) {
       if (included.has(row.pid) || !included.has(row.ppid)) continue
+      if (isBareShippingExe(commandOf(row)) && !ancestorHasSameExe(row, byPid, included)) continue
       included.add(row.pid)
       grew = true
     }
+  }
+  if (list.some((row) => !included.has(row.pid) && isBareShippingExe(commandOf(row)))) {
+    return { ok: false, reason: 'production-identity' }
   }
   const processes = []
   for (const row of valid) {
@@ -195,13 +287,18 @@ function sawProcess(samples) {
   return samples.some((sample) => Array.isArray(sample.processes) && sample.processes.length > 0)
 }
 
-function idleLines(samples) {
-  const check = 'node scripts/perf/sample-metis.mjs --scenario idle --seconds 300'
-  if (!sawProcess(samples) || observedWindowMs(samples) < FIVE_MIN_MS) {
-    return [
-      line('idle-cpu', 'unknown', 'need a 5 min sample of the QA build', check),
-      line('idle-rss', 'unknown', 'need a 5 min sample of the QA build', check)
-    ]
+function idleLines(samples, host = 'darwin') {
+  const check =
+    host === 'win32'
+      ? WINDOWS_IDLE_CHECK
+      : 'node scripts/perf/sample-metis.mjs --scenario idle --seconds 300'
+  const saw = sawProcess(samples)
+  const windowMs = observedWindowMs(samples)
+  if (!saw || windowMs < FIVE_MIN_MS) {
+    const missing = host === 'win32' && !saw && windowMs >= FIVE_MIN_MS
+    const status = missing ? 'fail' : 'unknown'
+    const detail = missing ? 'QA process was not in the sample' : 'need a 5 min sample of the QA build'
+    return [line('idle-cpu', status, detail, check), line('idle-rss', status, detail, check)]
   }
   const summary = summarizeSeries(samples)
   return [
@@ -217,15 +314,21 @@ function idleLines(samples) {
 
 function listeningLines(report, samples) {
   const host = report.host === 'win32' ? 'win32' : 'darwin'
-  const check = `node scripts/perf/sample-metis.mjs --scenario listening --seconds 3600 --host ${host}`
+  const check =
+    host === 'win32'
+      ? 'node scripts/perf/sample-metis.mjs --scenario listening --seconds 3600 --host win32 --exe <qa-exe>'
+      : `node scripts/perf/sample-metis.mjs --scenario listening --seconds 3600 --host ${host}`
   const cap = host === 'win32' ? BUDGET.listeningCpuAvgMaxWindows : BUDGET.listeningCpuAvgMaxApple
   const lines = []
   const saw = sawProcess(samples)
   const summary = saw ? summarizeSeries(samples) : null
   const windowMs = observedWindowMs(samples)
   if (!saw || windowMs < FIVE_MIN_MS || !summary) {
-    lines.push(line('listening-cpu', 'unknown', 'need a 5 min sample of the QA build', check))
-    lines.push(line('listening-rss', 'unknown', 'need a 5 min sample of the QA build', check))
+    const missing = host === 'win32' && !saw && windowMs >= FIVE_MIN_MS
+    const status = missing ? 'fail' : 'unknown'
+    const detail = missing ? 'QA process was not in the sample' : 'need a 5 min sample of the QA build'
+    lines.push(line('listening-cpu', status, detail, check))
+    lines.push(line('listening-rss', status, detail, check))
   } else {
     lines.push(line('listening-cpu', summary.cpu.avg < cap ? 'pass' : 'fail', `avg ${summary.cpu.avg}`, check))
     lines.push(
@@ -239,11 +342,12 @@ function listeningLines(report, samples) {
   }
   const growth = summary ? summary.rssBytes.growthPerHour : null
   const leakReady = saw && windowMs >= HOUR_MS && growth !== null
+  const leakMissing = host === 'win32' && !saw && windowMs >= HOUR_MS
   lines.push(
     line(
       'listening-leak',
-      !leakReady ? 'unknown' : growth > BUDGET.leakBytesPerHourMax ? 'fail' : 'pass',
-      leakReady ? `growth ${growth}` : 'need a 60 min sample',
+      leakReady ? (growth > BUDGET.leakBytesPerHourMax ? 'fail' : 'pass') : leakMissing ? 'fail' : 'unknown',
+      leakReady ? `growth ${growth}` : leakMissing ? 'QA process was not in the sample' : 'need a 60 min sample',
       check
     )
   )
@@ -306,8 +410,9 @@ function launchLines(report) {
 export function checkBudget(report) {
   const samples = Array.isArray(report?.samples) ? report.samples : []
   const scenario = report?.scenario
+  const host = report?.host === 'win32' ? 'win32' : 'darwin'
   let lines
-  if (scenario === 'idle') lines = idleLines(samples)
+  if (scenario === 'idle') lines = idleLines(samples, host)
   else if (scenario === 'listening') lines = listeningLines(report ?? {}, samples)
   else if (scenario === 'dictation') lines = dictationLines(report ?? {})
   else if (scenario === 'launch') lines = launchLines(report ?? {})
@@ -315,12 +420,12 @@ export function checkBudget(report) {
   return { status: overall(lines), lines }
 }
 
-export async function collectSamples({ seconds, listProcesses, sleep, now }) {
+export async function collectSamples({ seconds, listProcesses, sleep, now, qaExecutable = '' }) {
   if (!Number.isInteger(seconds) || seconds < 1) throw new Error('seconds must be a positive integer')
   const samples = []
   for (let index = 0; index < seconds; index += 1) {
     if (index > 0) await sleep(SAMPLE_INTERVAL_MS)
-    const selected = selectMetisTree(await listProcesses())
+    const selected = selectMetisTree(await listProcesses(), { qaExecutable })
     if (!selected.ok) return selected
     samples.push({ atMs: now(), processes: selected.processes })
   }
