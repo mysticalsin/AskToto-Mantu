@@ -187,7 +187,6 @@ export const TABS: SettingsTab[] = [
       'recording consent',
       'sensitive data',
       'redact',
-      'your data',
       'permissions',
       'usage',
       'organisation reporting',
@@ -195,7 +194,6 @@ export const TABS: SettingsTab[] = [
       'operator',
       'Operator',
       'operator url',
-      'skill improvement',
       'ingest secret'
     ]
   },

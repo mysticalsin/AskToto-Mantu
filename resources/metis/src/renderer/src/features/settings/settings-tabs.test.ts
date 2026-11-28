@@ -47,6 +47,9 @@ describe('Settings tabs', () => {
     expect(searchSettingsTabs('talk share').map((t) => t.id)).not.toContain('coach')
     expect(searchSettingsTabs('context documents').map((t) => t.id)).toContain('personalize')
     expect(searchSettingsTabs('tap control').map((t) => t.id)).not.toContain('profile')
+    expect(searchSettingsTabs('skill improvement').map((t) => t.id)).not.toContain('privacy')
+    expect(searchSettingsTabs('your data').map((t) => t.id)).not.toContain('privacy')
+    expect(searchSettingsTabs('Export or erase').map((t) => t.id)).toContain('meetings')
   })
 
   it('microsoft account search opens Identity, the Settings account surface', () => {
