@@ -3,6 +3,7 @@
  * parakeet-asr-host.ts so model construction and decode cannot stall Electron's
  * main loop or collide with another native ONNX runtime on Windows.
  */
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { utilityProcess, type UtilityProcess } from 'electron'
@@ -24,6 +25,8 @@ const MAX_SAMPLES = SAMPLE_RATE * 30
 // The child serializes decode, so bound audio admitted across both its message queue and the parent.
 // Two worst-case windows leave one queued behind one active without allowing an unbounded PCM backlog.
 const MAX_QUEUED_PCM_BYTES = MAX_SAMPLES * Float32Array.BYTES_PER_ELEMENT * 2
+/** Live windows cannot spend this. One dictation of a full 30s window still fits while they are full. */
+const DICTATION_RESERVE_BYTES = MAX_SAMPLES * Float32Array.BYTES_PER_ELEMENT
 const MAX_PENDING_REQUESTS = 16
 const DEFAULT_REQUEST_TIMEOUT_MS = 120_000
 const DEFAULT_EXIT_TIMEOUT_MS = 5_000
@@ -76,7 +79,9 @@ let nextGeneration = 1
 let nextRequest = 1
 let admittedPcmBytes = 0
 let admittedRequests = 0
+let dictationReserveBytes = 0
 let operationRevision = 0
+const priorityScope = new AsyncLocalStorage<'dictation' | 'live'>()
 
 function modelDir(): Promise<string> {
   return resolveParakeetDir()
@@ -95,17 +100,25 @@ function assertCurrentOperation(revision: number): void {
   if (revision !== operationRevision) throw new Error('Parakeet processing was cancelled.')
 }
 
-async function admitted<T>(bytes: number, run: (revision: number) => Promise<T>): Promise<T> {
-  if (admittedRequests >= MAX_PENDING_REQUESTS || admittedPcmBytes + bytes > MAX_QUEUED_PCM_BYTES) {
-    throw new ParakeetBusyError()
-  }
+async function admitted<T>(
+  bytes: number,
+  run: (revision: number) => Promise<T>,
+  priority: 'dictation' | 'live' = 'live'
+): Promise<T> {
+  if (admittedRequests >= MAX_PENDING_REQUESTS) throw new ParakeetBusyError()
+  const sharedFits = admittedPcmBytes + bytes <= MAX_QUEUED_PCM_BYTES
+  const useReserve = !sharedFits && priority === 'dictation'
+  if (useReserve && dictationReserveBytes + bytes > DICTATION_RESERVE_BYTES) throw new ParakeetBusyError()
+  if (!sharedFits && !useReserve) throw new ParakeetBusyError()
   const revision = operationRevision
   admittedRequests++
-  admittedPcmBytes += bytes
+  if (useReserve) dictationReserveBytes += bytes
+  else admittedPcmBytes += bytes
   try {
-    return await run(revision)
+    return await priorityScope.run(priority, () => run(revision))
   } finally {
-    admittedPcmBytes -= bytes
+    if (useReserve) dictationReserveBytes -= bytes
+    else admittedPcmBytes -= bytes
     admittedRequests--
   }
 }
@@ -271,7 +284,12 @@ async function requestHost(
     }, DEFAULT_REQUEST_TIMEOUT_MS)
     generation.pending.set(id, { resolve, reject, timer })
     try {
-      generation.child.postMessage({ ...requestForHost, id })
+      const priority = priorityScope.getStore()
+      generation.child.postMessage({
+        ...requestForHost,
+        id,
+        ...(priority === 'dictation' ? { priority: 'dictation' } : {})
+      })
     } catch (error) {
       generation.pending.delete(id)
       clearTimeout(timer)
@@ -354,7 +372,7 @@ export async function ensureParakeetModel(onProgress?: (pct: number) => void): P
 /** Transcribe one mono 16kHz Float32 PCM window. Empty text means genuine silence. */
 export async function parakeetTranscribe(
   samples: Float32Array,
-  options?: { vocabulary?: readonly string[] }
+  options?: { vocabulary?: readonly string[]; priority?: 'dictation' | 'live' }
 ): Promise<string> {
   // Validation and bounded reservation precede authority so the caller cannot mutate an awaited view.
   // Malformed/busy inputs take precedence over a simultaneous runtime refusal; valid work still gates host use.
@@ -369,6 +387,7 @@ export async function parakeetTranscribe(
   // The caller still owns this view and may detach or resize its buffer while decode is pending.
   // Capture the admitted amount once; accounting must never reread mutable caller-owned metadata.
   const admittedBytes = samples.byteLength
+  const priority = options?.priority === 'dictation' ? 'dictation' : 'live'
   return admitted(admittedBytes, async (revision) => {
     // Reserve first, then clone. Rejected callers never allocate a second PCM buffer and are never
     // parked in an await queue that would retain their original audio indefinitely.
@@ -385,7 +404,7 @@ export async function parakeetTranscribe(
       revision
     )
     return String(response.text ?? '').trim()
-  })
+  }, priority)
 }
 
 /** Kill the exact helper generation and resolve only after Electron reports its exit. */

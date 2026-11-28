@@ -3,10 +3,11 @@
  * key works anywhere, with the Métis window hidden and no meeting or Listen running.
  *
  * It owns, for one turn at a time: the microphone (opened in the small HUD window, never in the main window), the
- * turn's audio (in memory only, zeroed when the turn ends), recognition (once, after the key is released), the Escape
- * key (taken only while a dictation is starting, listening or being recognized) and a watch on the focused app (a
- * change abandons the turn). It reports back through the session's sink and never touches a meeting, the coach, the
- * brain, the transcripts or the disk: a dictation's audio does not exist outside this object.
+ * turn's audio (in memory only, zeroed when the turn ends), recognition (after release, or earlier only when
+ * pre-decode is on), the Escape key (taken only while a dictation is starting, listening or being recognized)
+ * and a watch on the focused app (a change abandons the turn). It reports back through the session's sink and
+ * never touches a meeting, the coach, the brain, the transcripts or the disk: a dictation's audio does not
+ * exist outside this object.
  *
  * Everything outside this file is injected (the HUD, the recognizer, the permission probe, the Escape key, the focus
  * watch, the clock), so the state machine below runs the same in a test as in the app.
@@ -32,6 +33,11 @@ import type {
   DictationCaptureSink
 } from '../dictation'
 import { PcmTurnBuffer } from './pcm-turn'
+import {
+  DICTATION_PRE_DECODE_ENABLED,
+  createPreDecodeCursor,
+  joinDictationSegments
+} from './pre-decode'
 
 /** The HUD window as the host sees it. */
 export interface HudPort {
@@ -81,6 +87,11 @@ export interface DictationCaptureHostDeps {
   /** How long to wait for the HUD to confirm a seal before sealing with what arrived. */
   sealTimeoutMs?: number
   openDeadlineMs?: number
+  /**
+   * Decode a paused segment while the key is held. Absent uses `DICTATION_PRE_DECODE_ENABLED`, which stays
+   * off until fixture text matches a whole-utterance decode.
+   */
+  preDecode?: boolean
 }
 
 type Phase = 'opening' | 'recording' | 'sealing' | 'recognizing'
@@ -100,6 +111,9 @@ interface Turn {
   sealRequested: boolean
   /** Stops the permission-wait arm renewal. Called before any cancel, so a late tick cannot reopen the microphone. */
   stopArmRenew: (() => void) | null
+  readonly cursor: ReturnType<typeof createPreDecodeCursor> | null
+  readonly segments: Promise<string>[]
+  decodedUntil: number
 }
 
 const SEAL_TIMEOUT_MS = 1_500
@@ -122,6 +136,7 @@ const ESCAPE_STATES: ReadonlySet<DictationStatus['state']> = new Set(['starting'
 export function createDictationCaptureHost(deps: DictationCaptureHostDeps): DictationCaptureHost {
   const sealTimeoutMs = deps.sealTimeoutMs ?? SEAL_TIMEOUT_MS
   const openDeadlineMs = deps.openDeadlineMs ?? HUD_OPEN_DEADLINE_MS
+  const preDecode = deps.preDecode ?? DICTATION_PRE_DECODE_ENABLED
   let sink: DictationCaptureSink | null = null
   let turn: Turn | null = null
   let warmMs = 0
@@ -159,6 +174,7 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
     clearTimers(t)
     t.stopFocus?.()
     t.stopFocus = null
+    t.segments.length = 0
     t.buffer.dispose()
     turn = null
   }
@@ -175,6 +191,34 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
     sink?.failed(t.id, reason)
   }
 
+  /** A pause cut, decoded now so key-up only has the tail left. A replaced turn drops the promise in `finish`. */
+  const scheduleSegment = (t: Turn, start: number, end: number): void => {
+    if (end <= t.decodedUntil) return
+    const pcm = t.buffer.copy(start, end)
+    if (pcm.length === 0) return
+    t.decodedUntil = end
+    let job: Promise<string>
+    try {
+      job = Promise.resolve(deps.transcribe(pcm))
+    } catch (error) {
+      job = Promise.reject(error)
+    }
+    job = job.then((text) => text ?? '')
+    t.segments.push(job)
+    void job.catch(() => undefined)
+  }
+
+  const transcribeTurn = async (t: Turn, pcm: Float32Array): Promise<string | null> => {
+    if (t.segments.length === 0) return deps.transcribe(pcm)
+    const parts = await Promise.all(t.segments)
+    if (turn !== t) return null
+    const tailAt = Math.min(t.decodedUntil, pcm.length)
+    const tail = tailAt < pcm.length ? pcm.subarray(tailAt) : new Float32Array(0)
+    const tailText = tail.length > 0 ? await deps.transcribe(tail) : ''
+    if (turn !== t) return null
+    return joinDictationSegments([...parts, tailText ?? ''])
+  }
+
   const recognize = async (t: Turn): Promise<void> => {
     if (turn !== t) return
     clearTimers(t)
@@ -189,7 +233,7 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       text = await Promise.race([
-        deps.transcribe(sealed.pcm),
+        transcribeTurn(t, sealed.pcm),
         new Promise<null>((resolve) => {
           timer = setTimeout(() => resolve(null), RECOGNIZE_TIMEOUT_MS)
         })
@@ -224,11 +268,20 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
         t.openTimer = null
         sink?.capturing(t.id)
         return
-      case 'frame':
+      case 'frame': {
         if (t.phase !== 'opening' && t.phase !== 'recording' && t.phase !== 'sealing') return
         if (event.samples.length > HUD_FRAME_MAX_SAMPLES) return
-        if (t.buffer.push(event.sequence, event.samples) !== 'invalid') t.frames = event.sequence + 1
+        const before = t.buffer.samples
+        if (t.buffer.push(event.sequence, event.samples) === 'invalid') return
+        t.frames = event.sequence + 1
+        if (!t.cursor || (t.phase !== 'opening' && t.phase !== 'recording')) return
+        const stored = t.buffer.samples - before
+        if (stored <= 0) return
+        const noted = stored === event.samples.length ? event.samples : event.samples.subarray(0, Math.max(0, stored))
+        const cut = t.cursor.note(noted)
+        if (cut && cut.end > t.decodedUntil) scheduleSegment(t, cut.start, cut.end)
         return
+      }
       case 'sealed':
         if (t.phase !== 'sealing') return
         // Recognize the frames that arrived. Using the HUD's count here used to fail the seal as incomplete, and
@@ -301,7 +354,10 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
         frames: 0,
         openSent: false,
         sealRequested: false,
-        stopArmRenew: null
+        stopArmRenew: null,
+        cursor: preDecode ? createPreDecodeCursor() : null,
+        segments: [],
+        decodedUntil: 0
       }
       turn = t
       if (renewArm) {

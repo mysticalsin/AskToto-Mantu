@@ -107,7 +107,7 @@ export function createStandaloneDictationCapture(
         hudWindow.dispose()
       }
     },
-    transcribe: parakeetTranscribe,
+    transcribe: (samples) => parakeetTranscribe(samples, { priority: 'dictation' }),
     warm: () => recognizer.warm(),
     micAccess: () => micAccess(platform),
     micGranted: () => {
