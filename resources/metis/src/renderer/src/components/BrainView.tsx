@@ -24,6 +24,8 @@ import {
   type TimeSavedAssumptions
 } from '@shared/time-saved'
 import { MantuMark } from './MantuMark'
+import { useAudioDeviceCounts } from './CaptureRightRow'
+import { emptyMeetingInvite } from './history/list-status'
 import { TextButton } from './ui'
 import { DealRow, MIXED_COLOR } from './BrainDealRow'
 import { currentDecisionFor } from '../lib/deal-decision-form'
@@ -84,13 +86,20 @@ function TimeSavedCard({
   nextSteps: number
   onAdjust: () => void
 }): JSX.Element | null {
+  const audioDevices = useAudioDeviceCounts()
   const saved = timeSavedFromTotals(usageStats, assumptions)
   if (saved.meetings === 0) {
     return (
       <div className="rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] px-3.5 py-3">
         <div className="flex items-center gap-2 text-[color:var(--color-ink-3)]">
           <Timer size={14} />
-          <span className="text-[12px]">Summarize your first meeting to see the time you save.</span>
+          <span className="text-[12px]">
+            {emptyMeetingInvite(
+              'saved',
+              audioDevices == null ? null : audioDevices.input > 0,
+              audioDevices != null && audioDevices.output === 0
+            )}
+          </span>
         </div>
       </div>
     )

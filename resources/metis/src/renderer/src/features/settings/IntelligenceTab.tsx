@@ -19,7 +19,7 @@ import { timeSavedFromTotals } from '@shared/time-saved'
 import { wikiPublishDisclosure } from '@shared/wiki-publish-disclosure'
 import { MantuMark } from '../../components/MantuMark'
 import { useAudioDeviceCounts } from '../../components/CaptureRightRow'
-import { emptyHistoryCopy } from '../../components/history/list-status'
+import { emptyHistoryCopy, emptyMeetingInvite } from '../../components/history/list-status'
 import { openGraphMessage } from '../../lib/open-outcome-copy'
 import { TimeSavedView } from '../../components/TimeSavedView'
 import { AgentStatus, InlineOrb } from '../../components/AgentStatus'
@@ -76,6 +76,12 @@ export function TimeSavedSettings({
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => void
 }): JSX.Element {
+  const audioDevices = useAudioDeviceCounts()
+  const writeupEmpty = emptyMeetingInvite(
+    'writeup',
+    audioDevices == null ? null : audioDevices.input > 0,
+    audioDevices != null && audioDevices.output === 0
+  )
   const a = settings.timeSaved
   const saved = timeSavedFromTotals(settings.usageStats, a)
   const locked = settings.managedKeys?.includes('timeSaved') ?? false
@@ -126,7 +132,7 @@ export function TimeSavedSettings({
         </div>
         {saved.meetings === 0 ? (
           <div className="text-[12px] text-[color:var(--cl-muted-foreground)]">
-            Summarize your first meeting and the write-up estimate shows up here.
+            {writeupEmpty}
           </div>
         ) : (
           <>

@@ -45,6 +45,27 @@ export function emptyHistoryCopy(query: string, canListen: boolean | null = null
   return `No meetings saved yet. Start listening, then choose ${END_MEETING_LABEL}.`
 }
 
+/** An empty time-saved or write-up card. Unknown devices keep the ordinary invitation. */
+export function emptyMeetingInvite(
+  surface: 'writeup' | 'saved',
+  canListen: boolean | null = null,
+  noSpeaker = false
+): string {
+  if (canListen === false && noSpeaker) {
+    return surface === 'writeup'
+      ? 'No microphone or speaker was found, so there is no meeting write-up to estimate.'
+      : 'No microphone or speaker was found, so there is no time saved to show.'
+  }
+  if (canListen === false) {
+    return surface === 'writeup'
+      ? 'Connect a microphone, then summarize a meeting. The write-up estimate shows up here.'
+      : 'Connect a microphone, then summarize a meeting to see the time you save.'
+  }
+  return surface === 'writeup'
+    ? 'Summarize your first meeting and the write-up estimate shows up here.'
+    : 'Summarize your first meeting to see the time you save.'
+}
+
 /** What the list area shows: 'blank' leaves it to the banner rather than claim there are no meetings. */
 export type ListBody = 'spinner' | 'rows' | 'empty' | 'blank'
 
