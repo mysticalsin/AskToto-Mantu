@@ -3,7 +3,6 @@ import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DATA_STORES } from '@shared/data-store-inventory'
 import type { DataExportDeps, ErasureHost } from '../features/data-rights'
-import type { ExtraRecord } from '../features/data-rights/data-export'
 import type { AssistantService } from '../features/assistants'
 import type { ArtifactRegistry } from '../features/artifacts'
 import type { DictationMemory } from '../features/dictation'
@@ -24,32 +23,11 @@ import { clearMainLogFile, mainLogRotatedPresent } from '../logger'
 import { isOwnedMeetingFile } from '../meeting-privacy'
 import { memoryAccess } from '../memory-partition/memory-access'
 import { purgeOperatorQueue } from '../operator-queue'
-import { getMeetingParticipantService } from '../features/meeting-participant/runtime'
 import { deleteAllMeetings } from '../recall'
 import { getSettings } from '../store'
 import { taskBrowserRuntime } from '../task-browser/task-browser-runtime'
 import { resolveMeetingsFolder } from '../transcripts'
 import { collectExtraRecords, type ExportedEntity } from './data-rights-export-records'
-
-/** What the Operator holds about this person in the meeting tables (metadata only), as one export record; none when unreachable. */
-async function operatorMeetingRecords(): Promise<ExtraRecord[]> {
-  try {
-    const data = await getMeetingParticipantService().exportServerData()
-    if (!data) return []
-    return [
-      {
-        store: 'participant-notes',
-        name: 'operator-meeting-data',
-        sourceId: 'operator-meeting-data',
-        origin: 'derived',
-        modifiedAt: Date.now(),
-        text: JSON.stringify(data, null, 2)
-      }
-    ]
-  } catch {
-    return []
-  }
-}
 
 export interface ProductionDataRightsParts {
   artifacts: Pick<ArtifactRegistry, 'clear'>
@@ -152,7 +130,6 @@ export function createProductionDataRights(parts: ProductionDataRightsParts): {
     clearHistoryCache: () => clearHistoryReadCache(),
     clearTaskBrowserProfile: () => taskBrowserRuntime().clearProfile(),
     purgeOperatorQueue: () => purgeOperatorQueue(app.getPath('userData')),
-    eraseOperatorMeetingData: () => getMeetingParticipantService().eraseServerData(),
     clearMainLog: () => clearMainLogFile(),
     rotatedMainLogPresent: () => mainLogRotatedPresent(),
     async runCredentialCleanup() {
@@ -183,8 +160,7 @@ export function createProductionDataRights(parts: ProductionDataRightsParts): {
         dictionary: () => parts.dictionary.dictionaryList(),
         dictationHistory: () => parts.dictionary.historyList(),
         brainEntities: exportedEntities
-      })),
-      ...(await operatorMeetingRecords())
+      }))
     ],
     exportDirectory: (request) => exportService.exportDirectory(request),
     appVersion: () => app.getVersion()

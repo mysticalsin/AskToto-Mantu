@@ -47,7 +47,6 @@ import { parseOperatorHeartbeatEntitlements } from '@shared/operator-entitlement
 import { getActiveModelPolicy, refreshModelPolicyChecked } from './model-policy-client'
 import { refreshBrainPolicy } from './brain-policy-client'
 import { encodeFilterEvent, type BrainFilterEvent } from '@shared/brain-filter-event'
-import { startMeetingParticipantRuntime, stopMeetingParticipantRuntime } from './features/meeting-participant/runtime'
 import { lateBoundFetch } from './net/late-fetch'
 
 export const HEARTBEAT_MS = 60_000
@@ -107,7 +106,6 @@ export function stopOperatorRuntime(): void {
   resetDecisionProvidersState()
   resetOperatorIntegrationsState()
   resetOperatorEntitlementsState()
-  stopMeetingParticipantRuntime()
   if (heartbeatTimer) {
     clearInterval(heartbeatTimer)
     heartbeatTimer = null
@@ -535,8 +533,6 @@ export function startOperatorRuntime(getSettings: () => OperatorRuntimeSettings,
   // without one behaves exactly as it did before zero-config reporting existed.
   if (!resolveUrl(settings) || !operatorReportingAllowed()) return
   const managedRuntime = operatorManaged(settings)
-  // CAP-41: status polling for meeting-participant intents; idle (no network) unless the user opted in.
-  startMeetingParticipantRuntime(getSettings)
   const tick = async (): Promise<void> => {
     const generation = runtimeGeneration
     await hooks?.beforeHeartbeat?.().catch((e) => mainLog.warn('[operator] enrolment step failed:', e))

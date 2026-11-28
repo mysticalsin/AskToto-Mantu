@@ -101,11 +101,6 @@ const RBAC_MATRIX: Row[] = [
   { method: 'GET', path: '/v1/admin/brain-policy.json', role: 'admin' },
   { method: 'PUT', path: '/v1/admin/brain-policy.json', role: 'owner', body: {} },
   { method: 'GET', path: '/v1/admin/brain-privacy.json', role: 'admin' },
-  // CAP-41 meeting bot: settings read is any-admin, the audit trail and every mutation (switches, quotas, kill switch) are owner-only
-  { method: 'GET', path: '/v1/admin/meeting-bot/settings.json', role: 'admin' },
-  { method: 'PUT', path: '/v1/admin/meeting-bot/settings.json', role: 'owner', body: {} },
-  { method: 'POST', path: '/v1/admin/meeting-bot/kill-switch', role: 'owner', body: { on: true } },
-  { method: 'GET', path: '/v1/admin/meeting-bot/audit.json', role: 'owner' },
   // enrolment: reads are any-admin, every mutation is owner-only
   { method: 'GET', path: '/v1/admin/enroll-tokens', role: 'admin' },
   { method: 'POST', path: '/v1/admin/enroll-tokens', role: 'owner', body: {} },

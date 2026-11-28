@@ -11,7 +11,6 @@ const links = [
   { to: '/stats', label: 'Stats' },
   { to: '/graph', label: 'Relationships' },
   { to: '/connections', label: 'Connections' },
-  { to: '/recruiting', label: 'Recruiting' },
   { to: '/meetings', label: 'Meetings' },
 ]
 

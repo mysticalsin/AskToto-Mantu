@@ -411,8 +411,8 @@ export async function mergeExtraction(
     // `preparedText ?? ''` — an omitted preparedText fails closed to AMBIGUOUS/'extracted' rather than
     // silently trusting an unverified figure. state 'verified' + confidence EXTRACTED only when the
     // grounding check actually passes; otherwise state stays 'extracted' + confidence AMBIGUOUS — the
-    // money-card render gate (BrainRecordPage's moneyFieldMode / Mars's pipeline-value line /
-    // context.ts's formatDeal) never shows a bare figure for that latter case.
+    // money-card render gate (BrainRecordPage's moneyFieldMode / context.ts's formatDeal) never shows a
+    // bare figure for that latter case.
     if (x.deal.amount) {
       const verified = verifyDealAmount(x.deal.amount, preparedText ?? '')
       deal.amount = mergeProv(

@@ -168,7 +168,7 @@ describe('removed connectors stay gone', () => {
       const plan = planSettingsMigration(raw)
       expect(plan.status, JSON.stringify(suggestionsEnabled)).toBe('migrate')
       if (plan.status !== 'migrate') continue
-      expect(plan.applied).toEqual(['drop-suggestions-enabled'])
+      expect(plan.applied).toEqual(['drop-suggestions-enabled', 'drop-meeting-participant'])
       expect(plan.to).toBe(CURRENT_SETTINGS_SCHEMA_VERSION)
       expect(plan.changesData).toBe(true)
       expect(plan.raw.suggestionsEnabled).toBeUndefined()
