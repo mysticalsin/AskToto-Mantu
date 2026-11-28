@@ -23,6 +23,7 @@ import {
 import { parseRecapMarkdown, resolveMeetingsFolder } from '../transcripts'
 import { graphifyStatus, buildGraph, relatedNotes, graphHtml } from '../graphify'
 import { wikiDir } from '../brain/publish'
+import { openPathWithDeadline } from './open-path-deadline'
 import { probeFolderWritable } from '../infra/storage/folder-writable'
 import { checkTeamFolder, teamFolderRefusal } from '../infra/storage/team-folder-check'
 
@@ -193,7 +194,8 @@ export function registerWorkspaceIpc(deps: WorkspaceIpcDependencies): void {
 
   ipcMain.handle(IPC.openPath, (e) => {
     assertMainWindow(e)
-    return requireAuth() ? openPath(resolveMeetingsFolder(getSettings())) : ''
+    if (!requireAuth()) return ''
+    return openPathWithDeadline(openPath, resolveMeetingsFolder(getSettings()))
   })
 
   // "Open brain folder for Claude" (the handshake): reveal the published wiki — a plaintext, self-describing
@@ -206,7 +208,8 @@ export function registerWorkspaceIpc(deps: WorkspaceIpcDependencies): void {
     const s = getSettings()
     const dir = wikiDir(s)
     if (!s.publishBrainPages || !pathExists(dir)) return { ok: false, path: dir }
-    await openPath(dir)
+    const failed = await openPathWithDeadline(openPath, dir)
+    if (failed) return { ok: false, path: dir }
     return { ok: true, path: dir }
   })
 }

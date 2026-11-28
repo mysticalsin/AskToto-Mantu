@@ -13,6 +13,7 @@ import { resolveMeetingsFolder } from '../transcripts'
 import { meetingOpenTarget } from '../history-actions'
 import { listMeetings, searchMeetingsLatest } from '../history-read'
 import { openExplicitly } from '../recall'
+import { openPathWithDeadline } from './open-path-deadline'
 import type { HistoryTracer } from '../infra/observability/history-trace'
 
 export interface HistoryIpcDependencies {
@@ -52,6 +53,6 @@ export function registerHistoryIpc(deps: HistoryIpcDependencies): void {
     )
     if (!target.ok) return target.error
     auditLog('recall.open', { encrypted: target.encrypted })
-    return openPath(target.path)
+    return openPathWithDeadline(openPath, target.path)
   })
 }

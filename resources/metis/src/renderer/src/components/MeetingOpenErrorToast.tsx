@@ -32,7 +32,7 @@ export function MeetingOpenErrorToast({ message, onDismiss }: MeetingOpenErrorTo
         </div>
         <div className="min-w-0 flex-1">
           <div className="truncate text-[13px] font-medium text-[color:var(--color-ink)]">
-            Couldn’t open this meeting
+            Couldn’t open it
           </div>
           <div className="truncate text-[11px] leading-snug text-[color:var(--color-ink-2)]">{message}</div>
         </div>
