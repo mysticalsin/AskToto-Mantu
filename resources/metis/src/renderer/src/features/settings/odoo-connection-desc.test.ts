@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { odooConnectionDesc, poloConnectionTitle } from './ProductConnections'
+import { odooConnectionDesc, poloConnectionTitle, pushSendsDesc } from './ProductConnections'
 
 describe('Odoo connection card', () => {
   it('does not say a server is already there before one is added', () => {
@@ -13,6 +13,19 @@ describe('Odoo connection card', () => {
     expect(odooConnectionDesc(true)).toBe(
       'Sends through your Odoo MCP server. Nothing sends itself.'
     )
+  })
+})
+
+describe('push connection cards', () => {
+  it('does not say a recap is sent before the connection exists', () => {
+    expect(pushSendsDesc('meeting recaps', false)).toBe(
+      'Nothing is sent until you connect it. It can send meeting recaps. Nothing sends itself.'
+    )
+    expect(pushSendsDesc('meeting recaps', false)).not.toMatch(/^Sends:/)
+  })
+
+  it('says what it sends once the connection exists', () => {
+    expect(pushSendsDesc('meeting recaps', true)).toBe('Sends: meeting recaps. Nothing sends itself.')
   })
 })
 

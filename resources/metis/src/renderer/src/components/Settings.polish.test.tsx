@@ -409,9 +409,10 @@ describe('restored disclosures (review fixes)', () => {
   })
 
   it('each push card says what it sends', () => {
-    expect(brain).toContain('Sends: meeting recaps.')
-    expect(brain).toContain('Sends: action items as work items.')
-    expect(brain).toContain('Sends: action items as tasks.')
+    expect(brain).toContain('Nothing is sent until you connect it. It can send meeting recaps.')
+    expect(brain).toContain('Nothing is sent until you connect it. It can send action items as work items.')
+    expect(brain).toContain('Nothing is sent until you connect it. It can send action items as tasks.')
+    expect(brain).not.toContain('Sends: meeting recaps.')
     expect(brain).toContain('Nothing is sent until you add an Odoo server.')
     expect(brain).not.toContain('Sends through your Odoo MCP server.')
     expect(brain.match(/Nothing sends itself\./g)?.length).toBe(4)

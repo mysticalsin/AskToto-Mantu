@@ -33,7 +33,8 @@ import {
   McpConnectionCard,
   odooConnectionDesc,
   PlaneCard,
-  poloConnectionTitle
+  poloConnectionTitle,
+  pushSendsDesc
 } from './ProductConnections'
 import { AutomationSections } from './AutomationSections'
 import { CustomMcpSection } from './CustomMcpSection'
@@ -538,7 +539,10 @@ export function IntelligenceTab({
                 kind="bidstack"
                 defaultLabel="Polo Pre-Sales"
                 title={poloConnectionTitle(settings.mcpConnections.some((c) => c.id === 'bidstack' && c.connected))}
-                desc="Sends: meeting recaps. Nothing sends itself."
+                desc={pushSendsDesc(
+                  'meeting recaps',
+                  settings.mcpConnections.some((c) => c.id === 'bidstack' && c.connected)
+                )}
                 endpointPlaceholder="http://localhost:4001/mcp"
                 apiKeyHint="Bearer token from Polo Pre-Sales → Developer access → API keys (mcp + write scope)"
               />

@@ -7,6 +7,12 @@ import { InlineOrb } from '../../components/AgentStatus'
 import { Section } from '../../ui/Section'
 import { ctl } from '../../ui/ctl'
 
+/** What a connection can send. Nothing goes out before it is connected. */
+export function pushSendsDesc(what: string, connected: boolean): string {
+  if (!connected) return `Nothing is sent until you connect it. It can send ${what}. Nothing sends itself.`
+  return `Sends: ${what}. Nothing sends itself.`
+}
+
 /** Polo is named as this person's CRM only after they connect it. */
 export function poloConnectionTitle(connected: boolean): string {
   if (!connected) return 'Polo Pre-Sales'
@@ -621,7 +627,10 @@ export function ClickupCard({ settings, patch }: { settings: PublicSettings; pat
       patch={patch}
       kind="clickup"
       title="ClickUp"
-      desc="Sends: action items as tasks. Nothing sends itself."
+      desc={pushSendsDesc(
+        'action items as tasks',
+        settings.mcpConnections.some((c) => c.id === 'clickup' && c.connected)
+      )}
       waitingLabel="Waiting for ClickUp…"
       mark={<ClickUpMark size={28} />}
       connect={() => window.toto.mcpClickupConnect()}
@@ -653,7 +662,10 @@ export function PlaneCard({ settings, patch }: { settings: PublicSettings; patch
       patch={patch}
       kind="plane"
       title="Plane"
-      desc="Sends: action items as work items. Nothing sends itself."
+      desc={pushSendsDesc(
+        'action items as work items',
+        settings.mcpConnections.some((c) => c.id === 'plane' && c.connected)
+      )}
       waitingLabel="Waiting for Plane…"
       mark={<PlaneMark size={28} />}
       connect={() => window.toto.mcpPlaneConnect()}
