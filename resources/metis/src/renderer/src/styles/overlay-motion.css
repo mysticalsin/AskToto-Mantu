@@ -8,8 +8,8 @@
     transform: translateY(0);
   }
 }
-/* One-surface hide/reveal transition: a short translate plus an opacity fade (0 → 1 in, 1 → 0 out), never
-   a scale, which made the onboarding placement step and right-edge dock visibly zoom in and out. A fully
+/* Top-edge hide/reveal fades opacity from 0 to 1. The live bar also rises 8px from scale 0.92.
+   The onboarding placement preview and the right-edge dock do not take that scale. A fully
    opaque spring turned every reveal and park into a hard cut (M2-0431). Reduced motion skips the spring. */
 .overlay-spring {
   transform-origin: top center;
@@ -51,24 +51,32 @@
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
+/* Ask glass blurs only once the spring has settled. .aw-widget keeps its own filter at rest. */
+.overlay-spring--in .aw-widget,
+.overlay-spring--out .aw-widget,
+.circle-rest-spring--expand .aw-widget,
+.circle-rest-spring--collapse .aw-widget {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
 @keyframes overlay-spring-in {
   from {
     opacity: 0;
-    transform: translateY(-5px);
+    transform: scale(0.92) translateY(-8px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: scale(1) translateY(0);
   }
 }
 @keyframes overlay-spring-out {
   from {
     opacity: 1;
-    transform: translateY(0);
+    transform: scale(1) translateY(0);
   }
   to {
     opacity: 0;
-    transform: translateY(-5px);
+    transform: scale(0.92) translateY(-8px);
   }
 }
 @keyframes overlay-spring-in-right {
@@ -91,13 +99,41 @@
     transform: translateX(10px);
   }
 }
+/* Placement preview reuses overlay-spring--in/out. Its 28px mock keeps the 5px fade.
+   The live bar scale zoomed that preview, so these names replace it. */
+.onboard-appearance-preview__bar.overlay-spring--in {
+  animation-name: overlay-placement-preview-in;
+}
+.onboard-appearance-preview__bar.overlay-spring--out {
+  animation-name: overlay-placement-preview-out;
+}
+@keyframes overlay-placement-preview-in {
+  from {
+    opacity: 0;
+    transform: translateY(-5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes overlay-placement-preview-out {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-5px);
+  }
+}
 /* Circle/Jarvis rest → Ask bar. Same spring family. Not a hard cut. */
 .circle-rest-spring {
   transform-origin: top center;
   will-change: transform, opacity;
 }
 .circle-rest-spring--expand {
-  animation: circle-rest-expand 420ms var(--ease-spring) both;
+  animation: circle-rest-expand 380ms var(--ease-spring) both;
 }
 .circle-rest-spring--collapse {
   animation: circle-rest-collapse 340ms var(--ease-spring) both;
