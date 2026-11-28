@@ -32,6 +32,11 @@ export async function detectAiClis(deps: DetectDeps): Promise<AiCliFound[]> {
         const verdict = await deps.probe(t.askProvider)
         if (verdict === 'missing') return { ...base, installed: false, signedIn: false }
         if (verdict === 'signed-out') return { ...base, installed: true, signedIn: false }
+        // Gemini has no session probe while it is held, so 'unknown' is not evidence it is installed.
+        if (verdict === 'unknown' && t.key === 'gemini-cli') {
+          const installed = !!(await deps.resolveBin(t.bin))
+          return { ...base, installed, signedIn: null }
+        }
         return { ...base, installed: true, signedIn: verdict === 'unknown' ? null : true }
       } catch {
         return { ...base, installed: false, signedIn: null }
