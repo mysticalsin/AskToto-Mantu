@@ -145,9 +145,11 @@ export function CompanyIntelSection({
   const { setSource, isOn } = useSourceToggles({ saved: settings.companyIntelSources })
   return (
     <Section title={copy.title} desc={copy.help} notice="privacy" icon={Newspaper}>
-      {sources === null && <p className="px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.loading}</p>}
+      {sources === null && settings.liveCoach && (
+        <p className="px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.loading}</p>
+      )}
       {!settings.liveCoach && <p className="px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.coachOff}</p>}
-      {withCatalogue(sources).map((s) => (
+      {settings.liveCoach && withCatalogue(sources).map((s) => (
         <div key={s.id} data-intel-source={s.id} data-intel-tier={s.tier} className="flex flex-col gap-0.5 pt-2">
           <span className="flex items-center gap-2 px-1 text-[13px] font-medium text-[color:var(--cl-foreground)]">
             {s.label}
@@ -171,9 +173,9 @@ export function CompanyIntelSection({
           />
         </div>
       ))}
-      <CompanyIntelTest
-        blocked={!settings.liveCoach || !withCatalogue(sources).some((s) => isOn(s.id) && !s.slot)}
-      />
+      {settings.liveCoach ? (
+        <CompanyIntelTest blocked={!withCatalogue(sources).some((s) => isOn(s.id) && !s.slot)} />
+      ) : null}
     </Section>
   )
 }
