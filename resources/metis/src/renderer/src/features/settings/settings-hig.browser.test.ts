@@ -192,8 +192,8 @@ describe('Settings HIG behaviour (C25)', () => {
 
   beforeAll(async () => {
     bundle = await bundleHarness()
-    const { chromium } = await import('playwright')
-    browser = await chromium.launch({ headless: true })
+    const { launchChromium } = await import('../../../../test-helpers/launch-chromium')
+    browser = await launchChromium()
   }, 120_000)
 
   beforeEach(async () => {
@@ -205,7 +205,8 @@ describe('Settings HIG behaviour (C25)', () => {
   })
 
   afterAll(async () => {
-    await browser?.close()
+    const { closeChromium } = await import('../../../../test-helpers/launch-chromium')
+    await closeChromium(browser)
   })
 
   async function mount(config: Record<string, unknown>): Promise<void> {

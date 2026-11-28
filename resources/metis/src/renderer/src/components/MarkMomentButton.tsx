@@ -41,11 +41,12 @@ export function MarkMomentButton({ startedAt }: { startedAt: number | null | und
     close()
   }
   return (
-    <span className="relative inline-flex" data-bar-mark>
+    <span className="relative inline-flex">
       <button
         type="button"
         title="Mark this moment"
         aria-label="Mark this moment"
+        data-bar-moment
         onClick={mark}
         className={[
           'no-drag focus-ring grid place-items-center rounded-[10px] p-1',
