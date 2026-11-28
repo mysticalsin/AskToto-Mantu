@@ -7,7 +7,8 @@ import {
   sameAsrCorrections,
   serializeAsrCorrections,
   splitAsrCorrections,
-  suggestedAsrNames
+  suggestedAsrNames,
+  vocabSuggestionEmptyCopy
 } from '../../lib/asr-corrections'
 
 type AsrCorrection = PublicSettings['asrCorrections'][number]
@@ -123,7 +124,7 @@ export function VocabSuggestions({
   if (suggestions.length === 0) {
     return (
       <div className="mt-0.5 text-[11px] text-[color:var(--cl-muted-foreground)]">
-        No new names to suggest from your meetings.
+        {vocabSuggestionEmptyCopy(names.length)}
       </div>
     )
   }

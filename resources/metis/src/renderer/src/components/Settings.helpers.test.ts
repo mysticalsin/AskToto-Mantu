@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { serializeAsrCorrections, parseAsrCorrections, sameAsrCorrections, searchSettingsTabs } from './Settings'
-import { splitAsrCorrections, suggestedAsrNames } from '../lib/asr-corrections'
+import { splitAsrCorrections, suggestedAsrNames, vocabSuggestionEmptyCopy } from '../lib/asr-corrections'
 import { AsrCorrectionPairSchema, BaseSettingsSchema } from '@shared/ipc'
 
 describe('vocabulary-corrections helpers', () => {
@@ -87,6 +87,8 @@ describe('vocabulary-corrections helpers', () => {
     const names = ['Acme', long, edge, 'Mantu']
     const out = suggestedAsrNames(names, [{ from: 'mantu', to: 'Mantu' }])
     expect(out).toEqual(['Acme', edge])
+    expect(vocabSuggestionEmptyCopy(0)).toBe('No meeting names to suggest.')
+    expect(vocabSuggestionEmptyCopy(2)).toBe('No new names to suggest from your meetings.')
     for (const n of out) expect(AsrCorrectionPairSchema.safeParse({ from: n.toLowerCase(), to: n }).success).toBe(true)
   })
 })
