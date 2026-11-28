@@ -195,9 +195,18 @@ export function liveTranscriptDesc(noAudio: boolean): string {
  */
 export function reviewTranscriptRow(input: {
   savedOn: boolean
-  noAudio: boolean
+  noAudio: boolean | null
   managed: boolean
 }): { on: boolean; disabled: boolean; managedChip: boolean; writes: boolean; desc: string } {
+  if (input.noAudio == null) {
+    return {
+      on: false,
+      disabled: true,
+      managedChip: input.managed,
+      writes: false,
+      desc: 'Checking whether a microphone or speaker is connected.'
+    }
+  }
   if (input.noAudio) {
     return {
       on: false,
@@ -457,9 +466,10 @@ export function AudioTab({
   const instantNote = instantSuggestionsNote({ canPrepare, noMic })
   const vocabNote = vocabCorrectionsNote(noMic && noSpeaker)
   const readerOff = screenReaderFromAvailability(settings.ocrAvailable, host) === 'off'
+  const audioUnknown = audioDevices == null
   const review = reviewTranscriptRow({
     savedOn: settings.showFullTranscriptInReview,
-    noAudio: noMic && noSpeaker,
+    noAudio: audioUnknown ? null : noMic && noSpeaker,
     managed: settings.managedKeys.includes('showFullTranscriptInReview')
   })
   const preload = preloadScreenControl({
@@ -605,7 +615,11 @@ export function AudioTab({
           />
         </label>
         )}
-        {noMic && noSpeaker ? (
+        {audioUnknown ? (
+          <p className="m-0 px-1 py-2 text-[12px] leading-snug text-[color:var(--cl-foreground)]">
+            Show live transcript. Checking whether a microphone or speaker is connected.
+          </p>
+        ) : noMic && noSpeaker ? (
           <p className="m-0 px-1 py-2 text-[12px] leading-snug text-[color:var(--cl-foreground)]">
             Show live transcript. {liveTranscriptDesc(true)}
           </p>
@@ -619,7 +633,7 @@ export function AudioTab({
           managedChip={settings.managedKeys.includes('showLiveTranscript')}
         />
         )}
-        {noMic && noSpeaker ? (
+        {audioUnknown || (noMic && noSpeaker) ? (
           <p className="m-0 px-1 py-2 text-[12px] leading-snug text-[color:var(--cl-foreground)]">
             Show full transcript in review. {review.desc}
           </p>
@@ -710,7 +724,7 @@ export function AudioTab({
         <div className="flex flex-col gap-1.5 px-1 py-1">
           <label className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
             Spoken language
-            {noMic && noSpeaker ? null : (
+            {audioUnknown || (noMic && noSpeaker) ? null : (
               <FieldHint text={spokenLanguageHint(settings.asrEngine, false)}>
                 <Info
                   size={12}
@@ -720,7 +734,11 @@ export function AudioTab({
             )}
             <ManagedChip keys={settings.managedKeys} k="asrLanguage" />
           </label>
-          {noMic && noSpeaker ? (
+          {audioUnknown ? (
+            <p className="m-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+              Checking whether a microphone or speaker is connected.
+            </p>
+          ) : noMic && noSpeaker ? (
             <p className="m-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
               {spokenLanguageHint(settings.asrEngine, true)}
             </p>

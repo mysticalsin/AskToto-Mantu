@@ -143,6 +143,10 @@ describe('Listen to choice lines', () => {
       desc: 'No microphone or speaker was found, so there is no transcript to show when a meeting ends.'
     })
     expect(reviewTranscriptRow({ savedOn: true, noAudio: true, managed: true }).managedChip).toBe(true)
+    expect(reviewTranscriptRow({ savedOn: true, noAudio: null, managed: false }).desc).toBe(
+      'Checking whether a microphone or speaker is connected.'
+    )
+    expect(reviewTranscriptRow({ savedOn: true, noAudio: null, managed: false }).on).toBe(false)
     expect(reviewTranscriptRow({ savedOn: true, noAudio: false, managed: false })).toEqual({
       on: true,
       disabled: false,
