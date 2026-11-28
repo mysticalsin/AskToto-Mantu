@@ -25,18 +25,15 @@ export function MeetingAudioSection({
 }): JSX.Element {
   const devices = useAudioDeviceCounts()
   const noAudio = devices != null && devices.input === 0 && devices.output === 0
+  const desc =
+    devices == null
+      ? 'Checking whether a microphone or speaker is connected.'
+      : noAudio
+        ? 'No microphone or speaker was found, so no meeting audio can be kept.'
+        : MEETING_AUDIO_COPY.desc
   return (
-    <Section
-      title={MEETING_AUDIO_COPY.title}
-      desc={
-        noAudio
-          ? 'No microphone or speaker was found, so no meeting audio can be kept.'
-          : MEETING_AUDIO_COPY.desc
-      }
-      notice="privacy"
-      icon={Mic}
-    >
-      {noAudio ? null : (
+    <Section title={MEETING_AUDIO_COPY.title} desc={desc} notice="privacy" icon={Mic}>
+      {devices == null || noAudio ? null : (
       <ToggleRow
         label={MEETING_AUDIO_COPY.toggle}
         on={settings.keepMeetingAudioForCarefulPass}
