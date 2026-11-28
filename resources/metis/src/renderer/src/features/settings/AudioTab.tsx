@@ -754,13 +754,15 @@ export function AudioTab({
             />
           </>
         )}
-        <ToggleRow
-          label="Rainbow ring on quick actions"
-          desc="Show the spinning rainbow border on the quick-action chips."
-          on={settings.quickActionsRainbow}
-          onChange={(v) => patch({ quickActionsRainbow: v })}
-          disabled={settings.managedKeys.includes('quickActionsRainbow')}
-        />
+        {noMic ? null : (
+          <ToggleRow
+            label="Rainbow ring on quick actions"
+            desc="Show the spinning rainbow border on the quick-action chips."
+            on={settings.quickActionsRainbow}
+            onChange={(v) => patch({ quickActionsRainbow: v })}
+            disabled={settings.managedKeys.includes('quickActionsRainbow')}
+          />
+        )}
         <ToggleRow
           label="Instant suggestions"
           desc={
