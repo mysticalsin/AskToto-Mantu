@@ -609,14 +609,23 @@ export function useCommandMic(options: CommandMicOptions = {}): CommandMicSnapsh
   cancel: () => Promise<void>
 } {
   const [snapshot, setSnapshot] = useState<CommandMicSnapshot>({ status: 'idle' })
+  const optionsRef = useRef(options)
+  optionsRef.current = options
+  // The controller is created in an effect. Strict Mode runs that cleanup on mount, and a controller
+  // created during render stays disposed while the ref still points at it, so Start then does nothing.
   const controllerRef = useRef<CommandMicController | null>(null)
-  if (!controllerRef.current) controllerRef.current = new CommandMicController({ ...options, onSnapshot: setSnapshot })
-  const controller = controllerRef.current
-  useEffect(() => () => controller.dispose(), [controller])
+  useEffect(() => {
+    const controller = new CommandMicController({ ...optionsRef.current, onSnapshot: setSnapshot })
+    controllerRef.current = controller
+    return () => {
+      controller.dispose()
+      if (controllerRef.current === controller) controllerRef.current = null
+    }
+  }, [])
   return {
     ...snapshot,
-    start: useCallback(() => controller.start(), [controller]),
-    finish: useCallback(() => controller.finish(), [controller]),
-    cancel: useCallback(() => controller.cancel(), [controller])
+    start: useCallback(() => controllerRef.current?.start() ?? Promise.resolve(), []),
+    finish: useCallback(() => controllerRef.current?.finish() ?? Promise.resolve(), []),
+    cancel: useCallback(() => controllerRef.current?.cancel() ?? Promise.resolve(), [])
   }
 }
