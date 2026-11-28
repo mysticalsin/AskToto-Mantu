@@ -3,7 +3,7 @@ import { clearOnboardingResumeSetup } from '../../components/OnboardingScreenSet
 import { confirmAction, type NavigationGuardService } from '../../lib/navigation-guard'
 import { isLinux, isWindows } from '../../lib/keys'
 import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
-import { hideFromCaptureHint, screenAskHint, screenReaderFromAvailability } from '../../lib/ask-placeholder'
+import { hideFromCaptureHint, privateViewDesc, screenAskHint, screenReaderFromAvailability } from '../../lib/ask-placeholder'
 import {
   privateViewEyeNote,
   SCREEN_SHARE_HIDE_UNAVAILABLE,
@@ -627,7 +627,7 @@ export function Settings({
                     // MQA-036: the bar's eye button toggles contentProtection (whether OTHERS can see the
                     // overlay), not this setting (whether MÉTIS can see your screen). Claiming they are
                     // the same switch is what made the eye button read as a privacy control.
-                    desc="Métis won't look at your screen while this is on. Screen questions answer from context only."
+                    desc={privateViewDesc(screenReader)}
                     on={settings.privateView}
                     onChange={(v) => reportedPatch({ privateView: v })}
                     disabled={settings.managedKeys.includes('privateView')}

@@ -9,6 +9,7 @@ import {
   captureControlHint,
   captureReaderHint,
   hideFromCaptureHint,
+  privateViewDesc,
   screenAskHint,
   captureWaitingStatus,
   screenReaderFromAvailability,
@@ -59,6 +60,14 @@ describe('ask placeholder', () => {
     expect(captureWaitingStatus('ready', true)).toBe('Private View is on')
   })
 
+  it('does not say screen questions answer from context when the reader is off', () => {
+    expect(privateViewDesc('off')).toBe(
+      'The screen reader is not on this computer, so this does not change what a question can see.'
+    )
+    expect(privateViewDesc('off')).not.toContain('answer from context')
+    expect(privateViewDesc('on')).toContain('Screen questions answer from context only.')
+  })
+
   it('does not promise that screen questions work when this computer has no reader', () => {
     expect(hideFromCaptureHint('off')).toBe(
       'Hides the Métis window from screen capture and sharing so people you share with never see it.'
@@ -76,7 +85,7 @@ describe('ask placeholder', () => {
     const settings = readFileSync(new URL('../features/settings/SettingsRoot.tsx', import.meta.url), 'utf8')
     expect(settings).toContain("Let Métis see your screen on request. {screenAskHint('off')}")
     const meeting = readFileSync(new URL('../features/settings/MeetingAudioSection.tsx', import.meta.url), 'utf8')
-    expect(meeting).toContain('{noAudio ? null : (')
+    expect(meeting).toContain('{devices == null || noAudio ? null : (')
   })
 
   it('says the screen reader is not on this computer when OCR is unavailable, and does not offer Dust instead', () => {

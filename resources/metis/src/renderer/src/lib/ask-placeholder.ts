@@ -41,6 +41,14 @@ export function screenAskHint(screenReader: ScreenReader = 'unknown'): string {
   return 'Capture and its shortcut can look at your screen. Typed questions never capture your screen.'
 }
 
+/** Private View. With no screen reader, the switch does not change what a question can see. */
+export function privateViewDesc(screenReader: ScreenReader = 'unknown'): string {
+  if (screenReader === 'off') {
+    return 'The screen reader is not on this computer, so this does not change what a question can see.'
+  }
+  return "Métis won't look at your screen while this is on. Screen questions answer from context only."
+}
+
 /** The capture control keeps its name. A missing reader is the hover hint, not the button name. */
 export function captureControlHint(input: {
   accelLabel: string
