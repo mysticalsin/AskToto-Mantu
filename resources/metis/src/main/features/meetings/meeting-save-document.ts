@@ -2,6 +2,7 @@ import type { SaveMeeting } from '@shared/ipc'
 import { measuredDurationMs } from '@shared/meeting-duration'
 import { MARK_NOTE_MAX, type MeetingMark } from '@shared/meeting-marks'
 import { serializeSpeechRoute, type SpeechRoute } from '@shared/speech-route'
+import { localSpeakerNotes } from './speaker-notes'
 import { escapeSpeechMarkers } from './speech-provenance'
 import { savedRevisionFrontmatter } from './transcript-checkpoint-binding'
 
@@ -75,11 +76,13 @@ export function buildMeetingSaveDocument(input: {
     '---',
     ''
   ].join('\n')
-  const recap = m.lines.some((line) => line.speech) ? escapeSpeechMarkers(m.recap) : m.recap
+  const modelNotes = (m.lines.some((line) => line.speech) ? escapeSpeechMarkers(m.recap) : m.recap).trim()
+  // No model summary: keep who said what from the voices already labeled on the lines.
+  const notes = modelNotes || localSpeakerNotes(m.lines)
   return (
     frontmatter +
     `# ${title}\n\n_${new Date(started).toLocaleString()} · ${m.mode} · ${durationMin} min · Métis_\n\n` +
-    (recap ? `## Notes & follow-ups\n\n${recap}\n\n` : '') +
+    (notes ? `## Notes & follow-ups\n\n${notes}\n\n` : '') +
     marksSection(input.marks ?? [], summaryOnly) +
     (summaryOnly
       ? '## Retention\n\n_Summary/action record — full transcript not retained under managed enterprise profile._\n'

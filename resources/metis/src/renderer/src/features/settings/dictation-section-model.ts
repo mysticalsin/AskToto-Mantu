@@ -16,7 +16,7 @@ export const DICTATION_COPY = {
   toggleDesc:
     'Hold the shortcut, speak, and let go. Your words are recognized with cloud speech and typed into the field you were in.',
   handyDesc:
-    'Hold the shortcut, speak, and let go. Handy writes the words on this computer, then Métis types them where your cursor is.',
+    'Hold the shortcut, speak, and let go. The words are written on this computer, then typed where your cursor is.',
   brokerMissing: 'Cloud speech is not set up, so dictation cannot hear you.',
   preview: 'Off until you turn it on.',
   managed: "Your organization sets this. You can't change it here.",
