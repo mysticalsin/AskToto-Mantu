@@ -7,7 +7,8 @@ import {
   statusChip,
   researchDisclosure,
   toggleResearchTool,
-  toServerRow
+  toServerRow,
+  LOCAL_PROGRAM_FORM_NOTE
 } from './custom-mcp-view-model'
 
 const ID = `cmcp-${'a'.repeat(24)}`
@@ -172,6 +173,15 @@ describe('buildHttpsDraft', () => {
     expect(buildHttpsDraft({ label: 'x', url: 'http://mcp.example.test/', auth: 'none', secret: '' }).ok).toBe(false)
     expect(buildHttpsDraft({ label: '', url: 'https://a.example.test/', auth: 'none', secret: '' }).ok).toBe(false)
     expect(buildHttpsDraft({ label: 'x', url: 'https://a.example.test/', auth: 'bearer', secret: '' }).ok).toBe(false)
+  })
+})
+
+describe('the add-server form note', () => {
+  it('does not say an organisation has to set up the web address', () => {
+    expect(LOCAL_PROGRAM_FORM_NOTE).toBe(
+      'Add a web address here. A program on this computer is not added from this form.'
+    )
+    expect(LOCAL_PROGRAM_FORM_NOTE).not.toMatch(/organisation/)
   })
 })
 

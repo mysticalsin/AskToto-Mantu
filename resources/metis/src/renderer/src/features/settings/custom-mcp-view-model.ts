@@ -169,6 +169,10 @@ export function buildHttpsDraft(
   }
 }
 
+/** Shown on the add-a-server form. The form accepts a web address. A local program is not added here. */
+export const LOCAL_PROGRAM_FORM_NOTE =
+  'Add a web address here. A program on this computer is not added from this form.'
+
 type Failure = Extract<CustomMcpResponse, { ok: false }>
 
 const ERROR_COPY: Record<CustomMcpRefusal, string> = {

@@ -10,6 +10,7 @@ import {
   researchDisclosure,
   toggleResearchTool,
   toServerRow,
+  LOCAL_PROGRAM_FORM_NOTE,
   type ChipTone
 } from './custom-mcp-view-model'
 
@@ -228,9 +229,7 @@ export function CustomMcpSection(): JSX.Element {
               onChange={(e) => setSecret(e.target.value)}
             />
           )}
-          <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-            A program on this computer can only be set up by your organisation.
-          </p>
+          <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">{LOCAL_PROGRAM_FORM_NOTE}</p>
           <div>
             <button type="button" className={btn} disabled={busy} onClick={() => void add()}>
               Add server
