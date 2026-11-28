@@ -196,7 +196,7 @@ describe('LiveCoachSection', () => {
     const sentence = String(saved.tree.props.desc)
     expect(sentence).toBe(LIVE_COACH_COPY.settings.noAudio)
     expect(sentence.split(/[.!?]+/).filter((part) => part.trim())).toEqual([
-      'No microphone or speaker was found, so no transcript is sent to your company AI'
+      'No microphone or speaker was found, so no transcript is sent'
     ])
     expect(sentence).not.toContain('Short parts of the transcript')
     expect(sentence).not.toContain('Managed by your organization')

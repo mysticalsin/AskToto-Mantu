@@ -185,7 +185,7 @@ export const LIVE_COACH_COPY = {
       'During a call you get a short private tip, only for you, never shown to the other people. ' +
       'Every call still asks first. Short parts of the transcript go to your company AI to check things off.',
     /** Shown only once the device list is known and this computer has no input and no output. */
-    noAudio: 'No microphone or speaker was found, so no transcript is sent to your company AI.',
+    noAudio: 'No microphone or speaker was found, so no transcript is sent.',
     toggle: 'Live coach',
     intensityLabel: 'How often',
     calm: 'Gentle: a tip every 15 to 60 seconds.',
