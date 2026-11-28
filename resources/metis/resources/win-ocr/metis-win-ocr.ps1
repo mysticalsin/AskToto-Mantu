@@ -11,9 +11,19 @@
 #   out: {"id":<id>,"ok":false,"error":"<code or message>"}
 # Line boxes are in image pixels with a top-left origin. Stdin closing ends the script. Nothing is written to disk
 # and no screen text is ever logged.
+# This process sets its PriorityClass to BelowNormal before WinRT loads. That choice is not written to stdout.
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
+
+# Current process only, before Add-Type, so the WinRT cold start is already BelowNormal.
+# BelowNormal needs no elevation. A refusal leaves the default class and writes nothing.
+try {
+  $currentProcess = [System.Diagnostics.Process]::GetCurrentProcess()
+  $currentProcess.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal
+} catch {
+  # Leave the default class. The read loop still writes one JSON line per request.
+}
 
 $utf8 = New-Object System.Text.UTF8Encoding $false
 [Console]::OutputEncoding = $utf8
