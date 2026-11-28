@@ -6,23 +6,28 @@ const brand = readFileSync(join(__dirname, './BrandThinkingOrb.tsx'), 'utf8')
 const obsidian = readFileSync(join(__dirname, './ObsidianOrb.tsx'), 'utf8')
 const button = readFileSync(join(__dirname, './JarvisOrbButton.tsx'), 'utf8')
 
-describe('ObsidianOrb / Circle always animate; OS reduce slows them, never freezes them', () => {
-  it('Jarvis live Bar forces reducedMotion:false; picker may freeze via animate=false', () => {
+describe('OS reduced motion stops the Circle and Jarvis loops', () => {
+  it('Jarvis holds still when animate is false or the OS asks for reduced motion', () => {
     const src = obsidian
-    expect(src).toMatch(/reducedMotion:\s*!animate/)
-    expect(src).not.toMatch(/reducedMotion:\s*reduced/)
+    expect(src).toMatch(/shouldAnimateOrb\(/)
+    expect(src).toMatch(/!animate \|\| !shouldAnimateOrb\(/)
+    expect(src).not.toMatch(/reducedMotion:\s*!animate[,}]/)
+    expect(src).not.toMatch(/motionScale:\s*orbMotionScale\(prefersReducedMotion\(\)\)/)
+    expect(src).not.toMatch(/motionScale:\s*0/)
     expect(src).not.toMatch(/matchMedia\?\.\('\(prefers-reduced-motion: reduce\)'\)/)
   })
 
-  it('Circle uses BrandThinkingOrb, which never reads the media query itself (orb-motion owns it)', () => {
+  it('Circle uses BrandThinkingOrb and stops its clock under reduced motion', () => {
     const btn = button
     expect(btn).toMatch(/BrandThinkingOrb/)
     expect(btn).not.toMatch(/from 'thinking-orbs'/)
-    expect(brand).toMatch(/Always animates/)
+    expect(brand).toMatch(/shouldAnimateOrb\(/)
     expect(brand).toMatch(/MODE_DRAWS/)
     expect(brand).toMatch(/resolvePreset/)
     expect(brand).toMatch(/visibilitychange|visibilityState/)
     expect(brand).not.toMatch(/prefers-reduced-motion/)
+    expect(brand).not.toMatch(/clock\.setReduced\(/)
+    expect(brand).not.toMatch(/Always animates/)
   })
 })
 
@@ -50,22 +55,26 @@ describe('Orbs are not frozen by the decorative idle gate (round-7 QA)', () => {
     expect(brand).not.toMatch(/decorative-motion/)
     expect(brand).not.toMatch(/subscribeDecorativeMotion|decorativeLoopRuns/)
     expect(brand).not.toMatch(/quietRest/)
-    expect(brand).toMatch(/createOrbLoopController\(loop, \{/)
+    expect(brand).toMatch(/createOrbLoopController\(loop, policy\)/)
     expect(brand).toMatch(/documentHidden: \(\) => document\.visibilityState === 'hidden'/)
   })
 
-  it('Circle honours OS reduce as a slower clock, live; the Bar first frame uses the same clock', () => {
-    expect(brand).toMatch(/createOrbClock\(rate, prefersReducedMotion\(\), performance\.now\(\)\)/)
-    expect(brand).toMatch(/clock\.setReduced\(next, performance\.now\(\)\)/)
+  it('Circle stops under OS reduce and paints one still frame on the brand clock', () => {
+    expect(brand).toMatch(/shouldAnimateOrb\(prefersReducedMotion\(\)\)|shouldAnimateOrb\(next\)/)
+    expect(brand).toMatch(/loop\.stop\(\)/)
+    expect(brand).toMatch(/PACKAGE_REDUCED_POSE_T/)
     expect(brand).toMatch(/subscribeReducedMotion\(/)
+    expect(brand).not.toMatch(/clock\.setReduced\(/)
     expect(button).toMatch(/paintOrbFirstFrame\([^)]*'brand'\)/)
   })
 
-  it('Jarvis honours OS reduce as a slower clock and follows live changes', () => {
-    expect(obsidian).toMatch(/motionScale: orbMotionScale\(/)
+  it('Jarvis stops under OS reduce and mounts a live loop again when motion is allowed', () => {
+    expect(obsidian).toMatch(/shouldAnimateOrb\(/)
     expect(obsidian).toMatch(/subscribeReducedMotion\(/)
-    expect(obsidian).toMatch(/setMotionScale\(/)
-    expect(obsidian).toMatch(/reducedMotion:\s*!animate/)
+    expect(obsidian).toMatch(/createJarvisOrb/)
+    expect(obsidian).not.toMatch(/setMotionScale\(/)
+    expect(obsidian).not.toMatch(/motionScale:\s*orbMotionScale/)
+    expect(obsidian).not.toMatch(/reducedMotion:\s*!animate[,}]/)
   })
 })
 
