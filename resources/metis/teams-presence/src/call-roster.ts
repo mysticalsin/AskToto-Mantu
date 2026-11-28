@@ -125,15 +125,15 @@ export function createRosterTable(log: (entry: RosterLog) => void, now: () => nu
     },
     apply(callId, notification, nowMs) {
       if (closed(callId, now())) return
-      const record = asRecord(notification)
-      if (record && Array.isArray(record.value)) {
-        for (const item of record.value) this.apply(callId, item, nowMs)
+      const parsed = asRecord(notification)
+      if (parsed && Array.isArray(parsed.value)) {
+        for (const item of parsed.value) this.apply(callId, item, nowMs)
         return
       }
       const state = ensure(callId, now())
       if (state.ended) return
       state.touchedAt = now()
-      const dropped = record ? ingest(state, callId, record, nowMs) : 1
+      const dropped = parsed ? ingest(state, callId, parsed, nowMs) : 1
       writeLog(state, dropped)
     },
     end(callId) {
@@ -230,10 +230,10 @@ function listedArray(data: unknown[]): { people: unknown[]; snapshot: boolean } 
   const inner: unknown[] = []
   let wrapped = false
   for (const item of data) {
-    const record = asRecord(item)
-    if (!record || !Array.isArray(record.participants)) continue
+    const parsed = asRecord(item)
+    if (!parsed || !Array.isArray(parsed.participants)) continue
     wrapped = true
-    inner.push(...record.participants)
+    inner.push(...parsed.participants)
   }
   if (wrapped) return { people: inner, snapshot: false }
   return { people: data, snapshot: true }
@@ -298,9 +298,9 @@ function partyOf(raw: Record<string, unknown>): { name: string; bot: boolean } |
 }
 
 function identityName(value: unknown): string | null {
-  const record = asRecord(value)
-  if (!record || typeof record.displayName !== 'string') return null
-  return cleanRosterDisplayName(record.displayName)
+  const parsed = asRecord(value)
+  if (!parsed || typeof parsed.displayName !== 'string') return null
+  return cleanRosterDisplayName(parsed.displayName)
 }
 
 function cleanId(value: unknown): string | null {
