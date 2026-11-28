@@ -800,7 +800,7 @@ export function AiSection({
 
       {provider === 'anthropic' && keyEntrySection}
 
-      <CodingLevelSetting settings={settings} patch={patch} />
+      {aiIsConnected(settings) ? <CodingLevelSetting settings={settings} patch={patch} /> : null}
       <SpeakerIdSection settings={settings} patch={patch} />
 
       {/* Backups & limits — what happens when a provider runs out of tokens/credit (the resilience layer). */}
@@ -999,6 +999,21 @@ export function AiSection({
   )
 }
 
+/** An AI can take a coding-level instruction or a backup only once one is connected. */
+export function aiIsConnected(settings: {
+  providerReady?: boolean
+  localFallbackReady?: boolean
+  cliConnected?: Record<string, boolean | undefined> | null
+  hasKeys?: Record<string, boolean | undefined> | null
+}): boolean {
+  return !!(
+    settings.providerReady ||
+    settings.localFallbackReady ||
+    Object.values(settings.cliConnected ?? {}).some(Boolean) ||
+    Object.values(settings.hasKeys ?? {}).some(Boolean)
+  )
+}
+
 /**
  * Backups & limits: the resilience layer (main/llm/exhaustion.ts + provider-health.ts). Shows any provider
  * currently demoted because it ran out (rate limit / credit / usage-cap) with its reset, and exposes the
@@ -1012,10 +1027,7 @@ function ResilienceSection({
   patch: (p: Partial<PublicSettings>) => void
 }): JSX.Element {
   const limited = settings.unhealthyProviders ?? []
-  const anyConnected =
-    settings.providerReady ||
-    Object.values(settings.cliConnected ?? {}).some(Boolean) ||
-    Object.values(settings.hasKeys ?? {}).some(Boolean)
+  const anyConnected = aiIsConnected(settings)
   return (
     <Section
       title="Backups & limits"
