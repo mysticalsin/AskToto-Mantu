@@ -92,6 +92,7 @@ export function useAnswerContainer(deps: AnswerContainerProps) {
         autosaveWarning={autosaveWarn}
         showTranscript={transcriptShown}
         youLabel={micSpeakerLabel(settings?.profile)}
+        audioSource={settings?.audioSource}
         onEnd={endReview}
       />
     ),
@@ -111,6 +112,7 @@ export function useAnswerContainer(deps: AnswerContainerProps) {
       autosaveWarn,
       settings?.showLiveTranscript,
       settings?.profile,
+      settings?.audioSource,
       endReview,
       transcriptShown
     ]

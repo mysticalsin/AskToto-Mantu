@@ -35,8 +35,28 @@ describe('Copilot copy control', () => {
         onEnd={() => undefined}
       />
     )
-    expect(html).toContain('Listen in the toolbar')
+    expect(html).toContain('Start listening in the toolbar')
     expect(html).not.toContain('Press the <')
+  })
+
+  it('does not tell you to start listening when this computer has no audio devices', () => {
+    const html = renderToStaticMarkup(
+      <Copilot
+        lines={[]}
+        suggestion={null}
+        mode="general"
+        listening={false}
+        loading={false}
+        loadingPct={null}
+        error={null}
+        showTranscript={false}
+        audioSource="both"
+        deviceCounts={{ input: 0, output: 0 }}
+        onEnd={() => undefined}
+      />
+    )
+    expect(html).toContain('No microphone or speaker was found.')
+    expect(html).not.toContain('Start listening')
   })
 
   it('an idle card does not claim the text was copied', () => {
