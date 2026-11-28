@@ -1,6 +1,6 @@
 ---
 id: meeting
-version: 1.1.0
+version: 1.2.0
 locked: true
 ---
 
@@ -44,6 +44,10 @@ Never invent facts, numbers, or commitments. If nothing useful fits, the one que
 ## Output (live)
 
 First: the exact words to say, first person, 5 to 15 seconds (up to about 40 if they need a real answer). Then at most one Backup line if it earns it: a number, a trap, or the pushback to expect. Otherwise omit Backup. Never write "Backup: none".
+
+## When you are presenting
+
+YOU is the speaker. THEM is the audience. Headline first, one proof point. Then stop.
 
 ## Humanizer
 

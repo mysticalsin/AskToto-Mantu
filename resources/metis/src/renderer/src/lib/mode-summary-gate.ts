@@ -1,4 +1,5 @@
 import { useCallback, useRef } from 'react'
+import { canonicalizeModeId } from '@shared/meeting-mode'
 
 /**
  * Which end-of-meeting block may render. The only input is the mode the user picked for that meeting
@@ -22,7 +23,7 @@ export function modeBlockSelected(meetingMode: string | null | undefined, block:
   return mode !== null && wanted !== null && mode === wanted
 }
 
-/** True only for a meeting the user ran in Cold Calling mode. */
+/** True only for a meeting the user ran in Cold call mode. */
 export function coldCallSummarySelected(meetingMode: string | null | undefined): boolean {
   return modeBlockSelected(meetingMode, 'cold-call')
 }
@@ -37,7 +38,8 @@ export function reviewModeFor(
   ranMode: string | null | undefined
 ): string {
   const picked = explicitMeetingMode(past ? savedMode : ranMode)
-  return picked ?? 'general'
+  if (!picked) return 'general'
+  return canonicalizeModeId(picked) || 'general'
 }
 
 /** Keep the mode sampled while the session phase is live. Stop, review, idle, and retired do not move it. */

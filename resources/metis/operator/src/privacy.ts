@@ -1,3 +1,4 @@
+import { foldedModeId } from '../../src/shared/meeting-mode'
 import { projectOperatorIngestMetadata } from '../../src/shared/operator'
 import { normalizeQuestionType, QUESTION_TYPE_LABELS } from '../../src/shared/question-type'
 import type { AskRow, EventRow } from './store'
@@ -5,11 +6,13 @@ import type { AskRow, EventRow } from './store'
 const ASK_PATH_TAGS = new Set(['portal-cf', 'portal-direct', 'cli', 'seat-local'])
 const ASK_MODES = new Set([
   'answer', 'vision', 'suggest', 'summary', 'recap', 'operator',
-  'interview', 'recruiting', 'meeting', 'sales', 'negotiation', 'presentation', 'support', 'general', 'cold-call'
+  'general', 'meeting', 'sales', 'cold-call', 'interview'
 ])
 
 export function projectAskMode(raw: unknown): string | null {
-  return typeof raw === 'string' && ASK_MODES.has(raw) ? raw : null
+  if (typeof raw !== 'string') return null
+  const id = foldedModeId(raw)
+  return ASK_MODES.has(id) ? id : null
 }
 
 export function projectAskModel(raw: unknown): string | null {
