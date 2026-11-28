@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS, PublicSettingsSchema, type PublicSettings } from '@shared/ipc'
 import { readModuleSource } from '../../../../test-helpers/module-source'
-import { SensitiveDataSection, screenPictureNote, sensitiveTopicsNote } from './SensitiveDataSection'
+import { SensitiveDataSection, redactSecretsDesc, screenPictureNote, sensitiveTopicsNote } from './SensitiveDataSection'
 
 const TOPICS_NOTE = sensitiveTopicsNote(false)
 
@@ -66,6 +66,9 @@ describe('sensitive topics stay off the consent reminder', () => {
     )
     expect(note).not.toMatch(/Everything spoken/)
     expect(note).not.toMatch(/saved transcript/)
+    expect(redactSecretsDesc(false, true)).toContain('No AI is connected, so nothing is sent yet.')
+    expect(redactSecretsDesc(false, true)).not.toMatch(/saved transcript/)
+    expect(redactSecretsDesc(false, false)).toContain('saved transcript stay as they are')
     expect(sensitiveTopicsNote(false)).toContain('Everything spoken is transcribed the same way.')
   })
 

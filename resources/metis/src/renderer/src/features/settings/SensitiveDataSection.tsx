@@ -15,6 +15,20 @@ export function sensitiveTopicsNote(noAudio = false): string {
   return 'Sensitive topics (health, legal, financial) are not flagged. Everything spoken is transcribed the same way. The saved transcript is not filtered by topic.'
 }
 
+/** Secret redaction. With nothing saved, it does not say a transcript stays as it is. */
+export function redactSecretsDesc(connected: boolean, noAudio: boolean): string {
+  const later =
+    'When one is, this strips card numbers, keys and ID numbers from text sent to it.'
+  if (!connected && noAudio) return `No AI is connected, so nothing is sent yet. ${later}`
+  if (!connected) {
+    return `No AI is connected, so nothing is sent yet. ${later} Your questions and the saved transcript stay as they are.`
+  }
+  if (noAudio) {
+    return 'Strips card numbers, keys and ID numbers from text sent to a cloud model. There is no saved transcript to leave unchanged.'
+  }
+  return 'Strips card numbers, keys and ID numbers from text sent to a cloud model. Your questions and the saved transcript stay as they are.'
+}
+
 /** A picture is only mentioned when this computer can take one. A missing reader has no picture to keep or send. */
 export function screenPictureNote(connected: boolean, readerOff = false): string | null {
   if (readerOff) return null
@@ -57,11 +71,7 @@ export function SensitiveDataSection({
       </p>
       <ToggleRow
         label="Redact secrets before sending to AI"
-        desc={
-          anyConnected
-            ? 'Strips card numbers, keys and ID numbers from text sent to a cloud model. Your questions and the saved transcript stay as they are.'
-            : 'No AI is connected, so nothing is sent yet. When one is, this strips card numbers, keys and ID numbers from text sent to it. Your questions and the saved transcript stay as they are.'
-        }
+        desc={redactSecretsDesc(!!anyConnected, noAudio)}
         on={settings.redactSensitive}
         onChange={(v) => patch({ redactSensitive: v })}
         disabled={settings.managedKeys.includes('redactSensitive')}
