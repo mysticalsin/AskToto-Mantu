@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PublicSettings } from '@shared/ipc'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
+import { CoachConsentGate, GATE_BUTTON } from '../../components/live-coach/CoachConsentGate'
 import { elementsOf, mountComponent, textOf, type El } from '../../test-helpers/hook-runtime'
 import { ToggleRow } from '../../ui/Toggle'
 import { CoachTab } from './CoachTab'
@@ -175,6 +176,15 @@ describe('CoachTab', () => {
     await mounted.settle()
     expect(sectionProps(mounted).props.asking).toBe(true)
     expect(consentOpen(coachView(mounted))).toBe(true)
+    const buttons = elementsOf(coachView(mounted)).filter((e) => e.type === 'button')
+    const gate = elementsOf(CoachConsentGate({ onAccept: () => undefined, onRefuse: () => undefined })).filter(
+      (entry) => entry.type === 'button'
+    )
+    expect(buttons.map((button) => button.props.className)).toEqual([
+      gate[0]?.props.className,
+      gate[0]?.props.className
+    ])
+    expect(gate[0]?.props.className).toBe(GATE_BUTTON)
     sectionProps(mounted).props.patch({ liveCoachIntensity: 'calm' })
     await mounted.settle()
     expect(sectionProps(mounted).props.asking).toBe(true)
