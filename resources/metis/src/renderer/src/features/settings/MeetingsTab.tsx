@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { AlertCircle, Check, CircleCheck, FolderCog, FolderOpen, X } from 'lucide-react'
 import type { MeetingsFolderPickResult, TeamFolderRefusal } from '@shared/contracts/settings-os-state'
 import { encryptionAtRestCopy, settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
@@ -49,10 +49,15 @@ export const NEW_MEETINGS_ENCRYPTED =
   'New meetings are encrypted at rest. Meetings saved before you turned this on stay as they were.'
 
 /** The success line under encryption. A check means a new meeting can be written. */
-export function encryptionCoverageNote(noAudio: boolean): { text: string; marked: boolean } {
+export function encryptionCoverageNote(
+  noAudio: boolean,
+  savedMeetings?: number | null
+): { text: string; marked: boolean } {
   if (noAudio) {
+    const none = 'No microphone or speaker was found, so there is no new meeting to encrypt.'
+    if (savedMeetings === 0) return { text: none, marked: false }
     return {
-      text: 'No microphone or speaker was found, so there is no new meeting to encrypt. Meetings saved before you turned this on stay as they were.',
+      text: `${none} Meetings saved before you turned this on stay as they were.`,
       marked: false
     }
   }
@@ -122,7 +127,23 @@ export function MeetingsTab({
   const audioDevices = useAudioDeviceCounts()
   const noAudio = audioDevices != null && audioDevices.input === 0 && audioDevices.output === 0
   const alwaysSaved = meetingsAlwaysSaved(noAudio)
-  const encryptionNote = encryptionCoverageNote(noAudio)
+  const [savedMeetings, setSavedMeetings] = useState<number | null>(null)
+  useEffect(() => {
+    let alive = true
+    const read = window.toto?.recallList
+    if (typeof read !== 'function') return
+    void Promise.resolve(read())
+      .then((list) => {
+        if (alive) setSavedMeetings(Array.isArray(list) ? list.length : null)
+      })
+      .catch(() => {
+        if (alive) setSavedMeetings(null)
+      })
+    return () => {
+      alive = false
+    }
+  }, [])
+  const encryptionNote = encryptionCoverageNote(noAudio, savedMeetings)
   const loginItem = loginItemView(settings.launchAtLogin, settings.loginItemOpenAtLogin, osState?.loginItem)
   return (
     <>
