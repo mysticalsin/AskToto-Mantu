@@ -62,8 +62,10 @@ function ModePromptEditor({
     patch({ modePrompts: m })
   }
   return (
-    <div className="flex flex-col gap-1.5">
-      <p className="text-[12px] font-medium text-[color:var(--cl-foreground)]">Instructions for this mode</p>
+    <details className="flex flex-col gap-1.5">
+      <summary className="cursor-pointer text-[12px] font-medium text-[color:var(--cl-foreground)]">
+        Instructions for this mode
+      </summary>
       <LazyTextarea
         value={value}
         disabled={locked}
@@ -89,7 +91,7 @@ function ModePromptEditor({
         )}
         <ManagedChip keys={settings.managedKeys} k="modePrompts" />
       </div>
-    </div>
+    </details>
   )
 }
 
