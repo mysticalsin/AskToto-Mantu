@@ -1,4 +1,5 @@
 import { clipboard, nativeImage, shell, type IpcMain } from 'electron'
+import { openUserPath } from '../../ipc/open-linux-path'
 import { currentPartitionId, onMemoryPartitionChange } from '../../memory-partition/memory-access'
 import { closeArtifactPreviewWindow, openArtifactPreviewWindow } from '../../windows/artifact-preview-window'
 import { registerArtifactsIpc } from '../../ipc/artifacts-ipc'
@@ -27,7 +28,7 @@ export function composeArtifacts(deps: ComposeArtifactsDeps): { registry: Artifa
   const service = createArtifactService({
     registry,
     fs: nodeArtifactFs,
-    openPath: (path) => shell.openPath(path),
+    openPath: (path) => openUserPath(path, (target) => shell.openPath(target)),
     showItemInFolder: (path) => shell.showItemInFolder(path),
     now: Date.now
   })

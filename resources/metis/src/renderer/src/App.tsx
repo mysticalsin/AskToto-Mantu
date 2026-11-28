@@ -2618,9 +2618,11 @@ export function App(): JSX.Element {
         onOpenFolder={async () => {
           // openMeetingsFolder resolves to a non-empty error string on failure (folder missing/moved,
           // couldn't launch the OS file browser) instead of throwing — surface it instead of discarding
-          // it, which the old fire-and-forget `void` call used to do silently.
+          // it, which the old fire-and-forget `void` call used to do silently. An empty string is success,
+          // and History says so because the folder window can open behind this one.
           const err = await window.toto.openMeetingsFolder()
           if (err) setOpenMeetingError(err)
+          return err ?? ''
         }}
         onBack={() => setView('answer')}
         onConnectCalendar={() => {
@@ -2726,11 +2728,10 @@ export function App(): JSX.Element {
         coach={{ enabled: coachOn, snapshot: pm ? null : coachSnapshotRef.current }}
         finishingTranscript={listen.listening}
         onOpenFolder={async () => {
-          // openMeetingsFolder resolves to a non-empty error string on failure (folder missing/moved,
-          // couldn't launch the OS file browser) instead of throwing — surface it instead of discarding
-          // it, which the old fire-and-forget `void` call used to do silently.
+          // Same opener as History. A failure is the toast. An empty string is success.
           const err = await window.toto.openMeetingsFolder()
           if (err) setOpenMeetingError(err)
+          return err ?? ''
         }}
         onSave={pm ? undefined : manualSave}
         onDiscard={pm ? undefined : discardMeeting}

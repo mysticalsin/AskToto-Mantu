@@ -775,6 +775,7 @@ import { registerRecallIpc } from './ipc/recall-ipc'
 import { createExportService } from './features/export/export-service'
 import { registerExportIpc } from './ipc/export-ipc'
 import { registerHistoryIpc } from './ipc/history-ipc'
+import { openUserPath } from './ipc/open-linux-path'
 import { registerWorkspaceIpc } from './ipc/workspace-ipc'
 import { registerImportAudioIpc } from './ipc/import-audio-ipc'
 import { RecoveredDraftCount } from './recovered-draft-count'
@@ -7209,7 +7210,7 @@ function registerIpc(): void {
       arch: process.arch,
       packaged: app.isPackaged
     }),
-    openPath: (path) => shell.openPath(path),
+    openPath: (path) => openUserPath(path, (target) => shell.openPath(target)),
     showItemInFolder: (path) => shell.showItemInFolder(path),
     audit: auditLog
   })
@@ -8980,7 +8981,7 @@ function registerIpc(): void {
     requireAuth,
     publicSettings,
     showOpenDialog: (options) => (win ? dialog.showOpenDialog(win, options) : dialog.showOpenDialog(options)),
-    openPath: (path) => shell.openPath(path),
+    openPath: (path) => openUserPath(path, (target) => shell.openPath(target)),
     pathExists: existsSync
   })
 
@@ -9030,7 +9031,7 @@ function registerIpc(): void {
 
   // --- Recall (meeting history): list/search/open ---
   const history = createHistoryTracer({ audit: auditLog })
-  registerHistoryIpc({ ipcMain, assertMainWindow, requireAuth, history, openPath: (path) => shell.openPath(path) })
+  registerHistoryIpc({ ipcMain, assertMainWindow, requireAuth, history, openPath: (path) => openUserPath(path, (target) => shell.openPath(target)) })
   registerHistoryTraceIpc(assertMainWindow, requireAuth, history)
 
   // --- Listening state (tray icon + Dust conversation reset + power-save block) ---

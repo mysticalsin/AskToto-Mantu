@@ -34,6 +34,7 @@ import { useRowKeyboard } from './history/use-row-keyboard'
 import {
   armSlowNotice, degradedBanner, emptyHistoryCopy, listBody, nextListPhase, type ListPhase
 } from './history/list-status'
+import { historyFolderOpenedNote } from '../features/settings/meetings-folder'
 import { RECALL_SEARCH_MAX_CHARS, searchCapNotice } from '@shared/recall-search'
 import type { MeetingSummary, RecallHit } from '@shared/ipc'
 import { useExportNotice } from '../features/export/ExportReceiptNotice'
@@ -347,7 +348,7 @@ export function RecallView({
   onOpenMeeting,
   onIntelligence
 }: {
-  onOpenFolder: () => void
+  onOpenFolder: () => void | Promise<void | string | null>
   /** Optional: ← back button in the header. */
   onBack?: () => void
   /** Optional: called when the user clicks "Connect your calendar". */
@@ -368,6 +369,7 @@ export function RecallView({
   onDashboardOpen?: () => void
 }): JSX.Element {
   const [q, setQ] = useState('')
+  const [folderOpenedNote, setFolderOpenedNote] = useState<string | null>(null)
   const audioDevices = useAudioDeviceCounts()
   const canListen = audioDevices == null ? null : audioDevices.input > 0
   const noSpeaker = audioDevices != null && audioDevices.output === 0
@@ -492,6 +494,13 @@ export function RecallView({
     [clearRowError, flagRowError, openMeeting]
   )
   const selectFile = useCallback((file: string): void => setSelectedFile(file), [])
+  const openFolder = useCallback((): void => {
+    void Promise.resolve(onOpenFolder()).then((result) => {
+      const opened = historyFolderOpenedNote(result)
+      if (opened) setFolderOpenedNote(opened)
+      else if (typeof result === 'string' && result) setFolderOpenedNote(null)
+    })
+  }, [onOpenFolder])
   const { rowKeyDown, focusAfterRemoval } = useRowKeyboard(listRef, selectFile, (file, notDownloaded) =>
     (notDownloaded ? downloadMeeting : openMeeting)(file)
   )
@@ -895,7 +904,8 @@ export function RecallView({
       </div>
 
       {/* ── BOTTOM ACTION BAR ───────────────────────────────────────────── */}
-      <div className="mt-2 flex items-center justify-between border-t border-[var(--color-hair-soft)] pt-2">
+      <div className="mt-2 flex flex-col gap-1 border-t border-[var(--color-hair-soft)] pt-2">
+        <div className="flex items-center justify-between">
         <div className="flex items-center gap-1.5">
           {items.length > 0 ? (
             <TextButton onClick={openSelected}>
@@ -905,7 +915,7 @@ export function RecallView({
               </kbd>
             </TextButton>
           ) : null}
-          <TextButton icon={FolderOpen} onClick={onOpenFolder}>
+          <TextButton icon={FolderOpen} onClick={openFolder}>
             Open folder
           </TextButton>
           {onIntelligence && (
@@ -925,6 +935,12 @@ export function RecallView({
             ) : null}
           </TextButton>
         )}
+        </div>
+        {folderOpenedNote ? (
+          <p role="status" className="m-0 text-[11px] leading-snug text-[color:var(--color-ink-2)]">
+            {folderOpenedNote}
+          </p>
+        ) : null}
       </div>
     </div>
   )
