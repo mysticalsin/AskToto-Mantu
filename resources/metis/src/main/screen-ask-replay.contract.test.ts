@@ -96,10 +96,9 @@ describe('MQA-180 — main reports whether the answer actually saw the screen', 
     expect(run({ mode: 'vision', wantsScreenContext: true }, 'An editor')).toBeUndefined()
   })
 
-  it('every stream:meta announcement carries the verdict, including the hedge re-assert', () => {
+  it('every stream:meta announcement carries the verdict', () => {
     const sends = indexSrc.match(/send\(IPC\.streamMeta, \{[^}]*\}\)/g) ?? []
-    expect(sends.length).toBeGreaterThanOrEqual(2)
-    for (const send of sends) expect(send).toMatch(/usedScreen: screenGrounded/)
+    expect(sends).toEqual([expect.stringMatching(/usedScreen: screenGrounded/)])
   })
 
   it('StreamMeta carries the verdict as an optional field — absent means "no verdict"', () => {
