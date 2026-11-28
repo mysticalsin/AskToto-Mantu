@@ -19,16 +19,14 @@ import { InlineOrb } from './AgentStatus'
 import { MeetingTimeline } from './history/MeetingTimeline'
 import { MergeBanner } from './MergeBanner'
 import { VelocityOptions } from './VelocityOptions'
+import { BrainRecordShare } from './BrainRecordShare'
 import { ForgetPerson } from './ForgetPerson'
 
-/** Which entity the record page is currently showing — BrainView owns this as in-component navigation
- *  state (no router), matching how it already handles internal sections. */
+/** Which entity the record page is currently showing. BrainView owns this navigation state. */
 export interface BrainRecordRef {
   kind: EntityKind
   id: string
 }
-
-// ─── Pure decision helpers (TDD'd in BrainRecordPage.test.ts) ────────────────────────────────────────
 
 /** The React `key` BrainView stamps on this component's element. Its ONLY job: change whenever the
  *  displayed record changes, so React genuinely remounts the page (clearing every FieldCard's
@@ -546,6 +544,7 @@ export function BrainRecordPage({
             </span>
           ))}
         </div>
+        <BrainRecordShare kind={kind} id={id} />
       </div>
 
       {/* Field cards */}

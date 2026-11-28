@@ -50,7 +50,8 @@ export function Chip({
   onClick,
   variant = 'neutral',
   title,
-  disabled
+  disabled,
+  autoFocus
 }: {
   icon?: LucideIcon
   children: ReactNode
@@ -58,6 +59,7 @@ export function Chip({
   variant?: 'neutral' | 'accent'
   title?: string
   disabled?: boolean
+  autoFocus?: boolean
 }): JSX.Element {
   return (
     <button
@@ -65,6 +67,7 @@ export function Chip({
       title={title}
       onClick={onClick}
       disabled={disabled}
+      autoFocus={autoFocus}
       className={[
         'no-drag focus-ring flex min-w-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] font-semibold transition-colors duration-[var(--duration-hover)]',
         'disabled:opacity-60 disabled:pointer-events-none',
