@@ -1014,6 +1014,12 @@ export function aiIsConnected(settings: {
   )
 }
 
+/** Custom instructions are saved either way. They are added to an answer only once an AI is connected. */
+export function customInstructionsNote(connected: boolean): string {
+  if (!connected) return 'No AI is connected, so this is not added to an answer yet.'
+  return 'Added in front of every answer. Clear the box to add nothing extra.'
+}
+
 /**
  * Backups & limits: the resilience layer (main/llm/exhaustion.ts + provider-health.ts). Shows any provider
  * currently demoted because it ran out (rate limit / credit / usage-cap) with its reset, and exposes the

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { aiIsConnected } from './AiSection'
+import { aiIsConnected, customInstructionsNote } from './AiSection'
 
 describe('an AI is connected', () => {
   it('is false until a provider, a local model, a CLI, or a key exists', () => {
@@ -9,5 +9,10 @@ describe('an AI is connected', () => {
     expect(aiIsConnected({ cliConnected: { dust: true } })).toBe(true)
     expect(aiIsConnected({ hasKeys: { anthropic: true } })).toBe(true)
     expect(aiIsConnected({ cliConnected: { dust: false }, hasKeys: {} })).toBe(false)
+  })
+
+  it('does not say custom instructions are added until an AI is connected', () => {
+    expect(customInstructionsNote(false)).toBe('No AI is connected, so this is not added to an answer yet.')
+    expect(customInstructionsNote(true)).toBe('Added in front of every answer. Clear the box to add nothing extra.')
   })
 })

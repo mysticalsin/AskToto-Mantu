@@ -79,7 +79,7 @@ import { LOG_OUT_CONFIRMATION, REPLAY_ONBOARDING_CONFIRMATION } from './settings
 import { PermissionsSection, screenRecordingJustGranted } from './PermissionsSection'
 import { AudioTab } from './AudioTab'
 import { SAVED_PANE_IDS, TABS, resolveSettingsTab, searchSettingsTabs, type TabId } from './settings-tabs'
-import { AiSection } from './AiSection'
+import { AiSection, aiIsConnected, customInstructionsNote } from './AiSection'
 import { PROFILE_CREDENTIAL_STORE, isProfileUnlockError } from './credential-store'
 import { pickReadyProvider } from './provider-readiness'
 import { searchInput } from './settings-search'
@@ -539,7 +539,7 @@ export function Settings({
                     className={'w-full resize-y ' + ctl}
                   />
                   <p className="mt-1.5 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                    Added in front of every answer. Clear the box to add nothing extra.
+                    {customInstructionsNote(aiIsConnected(settings))}
                   </p>
                 </Section>
                 {/* ProfileEditor moved to the Profile tab */}
