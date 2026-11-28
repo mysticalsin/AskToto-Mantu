@@ -203,7 +203,13 @@ function ContextDocs({
           type="file"
           multiple
           className="hidden"
-          onChange={(e) => e.target.files && void ingest(e.target.files)}
+          onChange={(e) => {
+            // Copy first. Clearing the input empties its FileList, and leaving the name set makes
+            // choosing that same file again do nothing.
+            const files = e.target.files ? Array.from(e.target.files) : []
+            e.target.value = ''
+            if (files.length) void ingest(files)
+          }}
         />
       </label>
 
