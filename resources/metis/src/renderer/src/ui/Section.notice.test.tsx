@@ -25,6 +25,24 @@ describe('Section description lines', () => {
     expect(html).toContain('data-section-notice="consent"')
   })
 
+  it('keeps an expandable body closed until it is opened or the saved choice is inside it', () => {
+    const closed = renderToStaticMarkup(
+      <ExpandableSection title="Other providers">
+        <span>GPT · OpenAI</span>
+      </ExpandableSection>
+    )
+    expect(closed).toContain('Other providers')
+    expect(closed).toContain('aria-expanded="false"')
+    expect(closed).not.toContain('GPT · OpenAI')
+    const open = renderToStaticMarkup(
+      <ExpandableSection title="Other providers" defaultOpen>
+        <span>GPT · OpenAI</span>
+      </ExpandableSection>
+    )
+    expect(open).toContain('aria-expanded="true"')
+    expect(open).toContain('GPT · OpenAI')
+  })
+
   it('hides an expandable description unless the same notice flag is set', () => {
     const hidden = renderToStaticMarkup(
       <ExpandableSection title="More" desc="Developer explanation.">

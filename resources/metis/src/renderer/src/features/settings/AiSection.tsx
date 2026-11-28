@@ -12,7 +12,6 @@ import {
   Link2,
   Lightbulb,
   Lock,
-  Network,
   RotateCcw,
   ShieldCheck,
   Sparkles,
@@ -841,8 +840,8 @@ export function AiSection({
         ) : null}
       </Section>
 
-      {/* Featured API providers that are not detected from a pasted key. */}
-      <Section title="Other providers" icon={Network}>
+      {/* A pasted key already selects the detected providers. These four stay available, closed until opened. */}
+      <ExpandableSection title="Other providers" defaultOpen={tileProviders.includes(provider)}>
         <div className="grid min-w-0 grid-cols-2 gap-2">
           {tileProviders.map((id) => (
             <ProviderTile
@@ -861,7 +860,7 @@ export function AiSection({
             <span className={managedChipCls}>Managed by your organization</span>
           </div>
         )}
-      </Section>
+      </ExpandableSection>
 
       {provider === 'cloudflare' && (
         <Section title="Cloudflare · AI Gateway" icon={ExternalLink}>

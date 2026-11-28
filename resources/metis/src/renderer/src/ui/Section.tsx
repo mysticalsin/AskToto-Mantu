@@ -70,15 +70,18 @@ export function ExpandableSection({
   title,
   desc,
   notice,
+  defaultOpen = false,
   children
 }: {
   title: string
   desc?: string
   /** Show `desc`. Only for safety, consent, privacy, data-loss, or error copy. */
   notice?: SectionNotice
+  /** Open on first paint when the saved choice lives in this section. */
+  defaultOpen?: boolean
   children: ReactNode
 }): JSX.Element {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(defaultOpen)
   return (
     <section className="flex min-w-0 max-w-full flex-col rounded-[14px] border border-dashed border-[var(--cl-border)] px-4 py-3 transition-colors hover:border-[var(--cl-input)]">
       <button
