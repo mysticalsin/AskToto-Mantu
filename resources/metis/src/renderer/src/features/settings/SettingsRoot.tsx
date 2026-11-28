@@ -191,6 +191,10 @@ export function Settings({
   const [microsoftConfigured, setMicrosoftConfigured] = useState<boolean | null>(null)
   const [signInNote, setSignInNote] = useState<string | null>(null)
   const screenReader = screenReaderFromAvailability(settings.ocrAvailable, settingsCopyPlatform())
+  const reportingView = {
+    signedIn,
+    online: typeof navigator === 'undefined' ? null : navigator.onLine
+  }
   useEffect(() => {
     const read = window.toto.authStatus
     if (typeof read !== 'function') return
@@ -725,7 +729,7 @@ export function Settings({
                 <SupportBundleSection />
                 <Section
                   title="Organisation reporting"
-                  desc={organisationReportingDesc(settings.operatorReporting)}
+                  desc={organisationReportingDesc(settings.operatorReporting, reportingView)}
                   notice="privacy"
                   icon={Settings2}
                 >
@@ -734,6 +738,7 @@ export function Settings({
                     patch={patch}
                     reportedPatch={reportedPatch}
                     refreshSettings={refreshSettings}
+                    reportingView={reportingView}
                   />
                 </Section>
               </div>

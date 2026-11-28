@@ -550,7 +550,7 @@ describe('Operator control plane lives on Cloudflare, not in Settings', () => {
     expect(source).toMatch(/title="Organisation reporting"/)
     expect(source).toMatch(/\{OPERATOR_REPORTING_DISCLOSURE\}/)
     expect(source).toMatch(/\{OPERATOR_REPORTING_DETAIL\}/)
-    expect(source).toMatch(/operatorReportingStatusLine\(settings\.operatorReporting\)/)
+    expect(source).toMatch(/operatorReportingStatusLine\(settings\.operatorReporting, reportingView\)/)
     expect(source).not.toMatch(/reportingOptOut|Turn off reporting|Stop reporting/i)
     expect(source).toMatch(/Advanced: use a licence from IT/)
     expect(source).toMatch(/Operator URL/)

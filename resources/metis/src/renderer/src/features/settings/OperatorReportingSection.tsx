@@ -18,27 +18,71 @@ import { primaryBtnStyle } from './ProductConnections'
 export type OperatorReportingState = NonNullable<PublicSettings['operatorReporting']>
 export type OperatorReportingOrigin = 'admin' | 'sso' | 'token' | null
 
-/** The section line. Pending does not say this computer is already reporting. */
-export function organisationReportingDesc(status: PublicSettings['operatorReporting']): string {
+/** What Settings can already see about a pending seat. Omitted facts keep the ordinary online sentence. */
+export interface ReportingView {
+  signedIn?: boolean | null
+  online?: boolean | null
+}
+
+/**
+ * Pending is not the same as offline. A known signed-out seat waits for sign-in.
+ * A signed-in seat that is already online is still connecting. An unknown seat keeps the online sentence.
+ */
+export function pendingReportingReason(
+  view?: ReportingView
+): 'unknown' | 'checking' | 'sign-in' | 'offline' | 'connecting' {
+  if (!view || (view.signedIn == null && view.online == null)) return 'unknown'
+  if (view.signedIn == null) return 'checking'
+  if (view.signedIn === false) return 'sign-in'
+  if (view.online === false) return 'offline'
+  if (view.online == null) return 'checking'
+  return 'connecting'
+}
+
+/** The section line. Pending does not say this computer is already reporting, or that it is offline when it is not. */
+export function organisationReportingDesc(
+  status: PublicSettings['operatorReporting'],
+  view?: ReportingView
+): string {
   if (status === 'enrolled' || status === 'revoked') return 'What this device reports to your organisation.'
   if (status === 'off-by-policy') return 'Reporting is turned off for this computer.'
   if (status === 'not-configured') return 'Reporting is not set up on this computer.'
+  const reason = pendingReportingReason(view)
+  if (reason === 'checking') return 'Checking whether reporting can start.'
+  if (reason === 'sign-in') return 'Reporting waits until you sign in.'
+  if (reason === 'connecting') return 'Reporting has not finished connecting.'
   return 'Reporting waits until this computer is online.'
 }
 
 /** The reporting sentence in Settings. Pending has not reported yet. Enrolled keeps the approved disclosure. */
-export function operatorSettingsLead(status: PublicSettings['operatorReporting']): string | null {
+export function operatorSettingsLead(
+  status: PublicSettings['operatorReporting'],
+  view?: ReportingView
+): string | null {
   if (status === 'not-configured' || status === 'off-by-policy') return null
   if (status === 'enrolled' || status === 'revoked') return OPERATOR_REPORTING_DISCLOSURE
+  const reason = pendingReportingReason(view)
+  if (reason === 'checking') return 'Checking whether you are signed in.'
+  if (reason === 'sign-in')
+    return 'Nothing is reported until you sign in. Then Métis reports usage and health, never meeting content.'
+  if (reason === 'connecting')
+    return 'Nothing has been reported yet. Métis reports usage and health, never meeting content, once the connection finishes.'
   return 'Nothing is reported until this computer is online. Then Métis reports usage and health, never meeting content.'
 }
 
 /** The one status line under the disclosure. An unknown state reads as "pending": enrolment retries on its own. */
-export function operatorReportingStatusLine(status: PublicSettings['operatorReporting']): string {
+export function operatorReportingStatusLine(
+  status: PublicSettings['operatorReporting'],
+  view?: ReportingView
+): string {
   if (status === 'enrolled') return 'Connected'
   if (status === 'off-by-policy') return 'Turned off by your IT administrator'
   if (status === 'not-configured') return 'No Operator connected'
   if (status === 'revoked') return 'This device was removed by your administrator'
+  const reason = pendingReportingReason(view)
+  if (reason === 'checking') return 'Checking'
+  if (reason === 'sign-in') return 'Connects after you sign in'
+  if (reason === 'connecting') return 'Still connecting'
   return 'Connects automatically when online'
 }
 
@@ -93,12 +137,14 @@ export function OperatorReportingSection({
   settings,
   patch,
   reportedPatch,
-  refreshSettings
+  refreshSettings,
+  reportingView
 }: {
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => Promise<PublicSettings>
   reportedPatch: (p: Partial<PublicSettings>) => Promise<PublicSettings> | void
   refreshSettings: () => Promise<void>
+  reportingView?: ReportingView
 }): JSX.Element {
   const [secretDraft, setSecretDraft] = useState('')
   const [secretSaving, setSecretSaving] = useState(false)
@@ -119,7 +165,7 @@ export function OperatorReportingSection({
   const off = settings.operatorReporting === 'off-by-policy'
   // Address cleared to empty: nothing reports, so the reporting disclosure would be untrue.
   const none = settings.operatorReporting === 'not-configured'
-  const lead = operatorSettingsLead(settings.operatorReporting)
+  const lead = operatorSettingsLead(settings.operatorReporting, reportingView)
   const reporting = settings.operatorReporting === 'enrolled' || settings.operatorReporting === 'revoked'
 
   return (
@@ -132,7 +178,7 @@ export function OperatorReportingSection({
         <p className="m-0 px-1 text-[12px] leading-relaxed text-[color:var(--cl-foreground)]">{lead}</p>
       ) : null}
       <p role="status" className="m-0 px-1 text-[12px] font-medium text-[color:var(--cl-foreground)]">
-        {operatorReportingStatusLine(settings.operatorReporting)}
+        {operatorReportingStatusLine(settings.operatorReporting, reportingView)}
       </p>
       {reporting && !off && !none && (
         <p className="m-0 px-1 text-[11px] leading-relaxed text-[color:var(--cl-muted-foreground)]">

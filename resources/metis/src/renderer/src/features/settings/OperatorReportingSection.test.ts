@@ -46,6 +46,18 @@ describe('Organisation reporting copy (O12)', () => {
     expect(organisationReportingDesc('pending')).toBe('Reporting waits until this computer is online.')
     expect(organisationReportingDesc('pending')).not.toContain('reports to your organisation')
     expect(organisationReportingDesc('enrolled')).toBe('What this device reports to your organisation.')
+    const signedOut = { signedIn: false, online: true }
+    expect(organisationReportingDesc('pending', signedOut)).toBe('Reporting waits until you sign in.')
+    expect(organisationReportingDesc('pending', signedOut)).not.toContain('online')
+    expect(operatorSettingsLead('pending', signedOut)).toBe(
+      'Nothing is reported until you sign in. Then Métis reports usage and health, never meeting content.'
+    )
+    expect(operatorReportingStatusLine('pending', signedOut)).toBe('Connects after you sign in')
+    const connecting = { signedIn: true, online: true }
+    expect(operatorReportingStatusLine('pending', connecting)).toBe('Still connecting')
+    expect(operatorReportingStatusLine('pending', { signedIn: true, online: false })).toBe(
+      'Connects automatically when online'
+    )
   })
 
   it('labels where the seat came from, and shows nothing before enrolment', () => {
