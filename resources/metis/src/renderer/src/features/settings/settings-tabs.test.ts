@@ -30,7 +30,7 @@ describe('Settings tabs', () => {
   })
 
   it('calendar search terms land on Meetings', () => {
-    for (const term of ['outlook', 'microsoft', "today's agenda", 'calendar', 'notifications']) {
+    for (const term of ['outlook', 'microsoft', "today's agenda", 'calendar', 'notifications', 'login']) {
       expect(searchSettingsTabs(term)[0]?.id, term).toBe('meetings')
     }
   })
