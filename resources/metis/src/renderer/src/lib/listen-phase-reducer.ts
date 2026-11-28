@@ -223,8 +223,7 @@ export function listenPhaseReducer(state: ListenSessionState, action: ListenPhas
       return { ...state, phase, capturedTracks: action.tracks }
     }
     case 'PAUSE':
-      if (!sameEpoch(state, action.epoch) || !state.admitted) return state
-      if (state.phase !== 'capturing' && state.phase !== 'admitting') return state
+      if (!sameEpoch(state, action.epoch) || !state.admitted || state.phase !== 'capturing') return state
       return { ...state, phase: 'paused', noSpeechWarning: false }
     case 'RESUME': {
       if (state.phase !== 'paused') return state
@@ -311,6 +310,8 @@ function syncMainPhase(state: ListenSessionState, snapshot: MeetingPhaseSnapshot
     }
   }
   if (state.startedAt !== undefined && snapshot.startedAt !== state.startedAt) return state
+  // Admission publishes capturing when the mic opens. That snapshot must not undo a committed pause.
+  if (state.phase === 'paused' && snapshot.phase === 'capturing') return state
   if (snapshot.phase !== state.phase && !canTransitionMeetingPhase(state.phase, snapshot.phase)) return state
   const endedBy = endedByFromSnapshot(state, snapshot)
   if (snapshot.phase === state.phase && endedBy === state.endedBy) return state
