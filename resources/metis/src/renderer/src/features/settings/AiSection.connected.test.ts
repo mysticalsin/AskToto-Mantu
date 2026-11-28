@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { aiIsConnected, customInstructionsNote, thinkingModeHeldNote } from './AiSection'
+import { aiIsConnected, customInstructionsNote, thinkingModeHeldNote, unrecognizedKeyNote } from './AiSection'
 import { profileAnswersNote } from './ProfileEditor'
 
 describe('an AI is connected', () => {
@@ -19,6 +19,15 @@ describe('an AI is connected', () => {
 
   it('does not describe thinking mode as routing answers until an AI is connected', () => {
     expect(thinkingModeHeldNote()).toBe('No AI is connected, so thinking mode is not used yet.')
+  })
+
+  it('does not call an ordinary word a shared key shape', () => {
+    expect(unrecognizedKeyNote('hello')).toBe(
+      'This does not look like a key Métis recognizes, so it was not saved.'
+    )
+    expect(unrecognizedKeyNote('sk-abc123')).toBe(
+      'This key shape is shared by several providers, so it was not saved.'
+    )
   })
 
   it('does not promise interview answers until an AI is connected', () => {

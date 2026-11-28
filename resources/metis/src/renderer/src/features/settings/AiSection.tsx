@@ -157,6 +157,14 @@ export function detectHint(
   return null
 }
 
+/** Why a pasted key was not saved. A bare sk- is shared. Anything else is simply not a key Métis knows. */
+export function unrecognizedKeyNote(value: string): string {
+  if (/^sk-/.test(value.trim())) {
+    return 'This key shape is shared by several providers, so it was not saved.'
+  }
+  return 'This does not look like a key Métis recognizes, so it was not saved.'
+}
+
 export function AiSection({
   settings,
   patch,
@@ -236,11 +244,7 @@ export function AiSection({
     const trimmed = detectedKey.trim()
     const id = detectProvider(trimmed)
     if (!id || !AUTO_DETECTED_PROVIDERS.has(id)) {
-      setDetectNote(
-        id
-          ? `${PROVIDERS[id].label} has its own setup above.`
-          : 'This key shape is shared by several providers, so it was not saved.'
-      )
+      setDetectNote(id ? `${PROVIDERS[id].label} has its own setup above.` : unrecognizedKeyNote(trimmed))
       return
     }
     const allowed = settings.allowedProviders
