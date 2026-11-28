@@ -12,6 +12,7 @@ import { startForegroundWatcher, type ForegroundWatcher } from '../../foreground
 import { devEnv } from '../../dev-env'
 import { mainLog } from '../../logger'
 import { ensureParakeetModel, parakeetModelReady, parakeetTranscribeDictation } from '../../parakeet'
+import { resolveHandyDictation, transcribeDictationWithHandy } from './handy-dictation'
 import { getSettings } from '../../store'
 import { getDurableMachineId } from '../../license'
 import { resolveSpeechPolicyIdentity } from '../../speech-policy-authority'
@@ -113,7 +114,10 @@ export function createStandaloneDictationCapture(
         hudWindow.dispose()
       }
     },
-    transcribe: parakeetTranscribeDictation,
+    transcribe: (samples) => {
+      const handy = resolveHandyDictation()
+      return handy ? transcribeDictationWithHandy(samples, handy) : parakeetTranscribeDictation(samples)
+    },
     broker: createDictationBroker({
       readBroker: () => {
         try {

@@ -116,6 +116,8 @@ export interface DictationRuntimeDeps {
   audit?(phase: DictationAuditPhase, detail?: { reason?: string }): void
   /** Loads the custom dictionary before a key goes down. Absent in tests. */
   warmDictionary?(): void
+  /** True when Handy is installed. The status then says so, and the broker is not required to dictate. */
+  handyReady?(): boolean
 }
 
 export interface DictationRuntime {
@@ -339,7 +341,7 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
       const keyDownIdle = snapshot.state === 'idle' && !holdEngaged
       const keepArm = snapshot.state === 'starting' || snapshot.state === 'listening' || keyDownIdle
       if (dictationArmed && !keepArm) releaseArm()
-      const status = toDictationStatus(snapshot)
+      const status = toDictationStatus(snapshot, deps.handyReady?.() === true)
       send(DICTATION_STATUS_IPC.state, status)
       capture?.show(status)
       // With a standalone indicator the failure is shown there. A notification stands in only when it cannot be.
@@ -465,7 +467,7 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
     },
     active: () => session.active(),
     snapshot: () => session.snapshot(),
-    status: () => toDictationStatus(session.snapshot()),
+    status: () => toDictationStatus(session.snapshot(), deps.handyReady?.() === true),
     dispose() {
       modelTicket += 1
       warmed = false

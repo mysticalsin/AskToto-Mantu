@@ -87,6 +87,15 @@ describe('shared capture host: one window, two sessions', () => {
     expect(host.clouds).toEqual([true, false])
   })
 
+  it('keeps a dictation turn local when Handy is the push-to-talk engine', () => {
+    const host = fakeHost()
+    const { dictation, voice } = shareCaptureHost(host, { localDictation: () => true })
+    dictation.begin({ turnId: 'd1', maxMs: 1000 })
+    host.state.busy = false
+    voice.begin({ turnId: 'v1', maxMs: 1000 })
+    expect(host.clouds).toEqual([false, false])
+  })
+
   it('routes every sink event to the session that began that turn', () => {
     const host = fakeHost()
     const { dictation, voice } = shareCaptureHost(host)

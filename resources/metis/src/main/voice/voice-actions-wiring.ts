@@ -10,6 +10,7 @@ import {
   createStandaloneDictationCapture,
   shareCaptureHost
 } from '../features/dictation-capture'
+import { handyDictationReady } from '../features/dictation-capture/handy-dictation'
 import { createDictationTermCache } from '../features/dictation-capture/dictation-term-cache'
 import type { DictationVocabularyEntry } from '../features/dictation-capture/term-source'
 import {
@@ -35,7 +36,7 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
   // in the renderer as before unless it brought a voice host too.
   const dictionary = createDictationTermCache(loadDictionary)
   const own = deps.dictation?.capture ? null : createStandaloneDictationCapture(deps.platform)
-  const shared = own ? shareCaptureHost(own) : null
+  const shared = own ? shareCaptureHost(own, { localDictation: handyDictationReady }) : null
   const capture = deps.dictation?.capture ?? shared?.dictation ?? undefined
   return createRuntime({
     ...deps,
@@ -45,6 +46,7 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
       capture,
       refine: deps.dictation?.refine ?? createDictationRefiner(() => dictionary.terms()),
       rescue: deps.dictation?.rescue ?? createDictationRescue(),
+      handyReady: handyDictationReady,
       warmDictionary: () => {
         void dictionary.warm()
       }

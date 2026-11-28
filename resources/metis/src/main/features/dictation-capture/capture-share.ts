@@ -24,7 +24,10 @@ export interface SharedCapture {
 type Client = 'dictation' | 'voice'
 type Options = Parameters<DictationCaptureHost['configure']>[0]
 
-export function shareCaptureHost(host: DictationCaptureHost): SharedCapture {
+export function shareCaptureHost(
+  host: DictationCaptureHost,
+  options?: { localDictation?: () => boolean }
+): SharedCapture {
   const sinks: Record<Client, DictationCaptureSink | null> = { dictation: null, voice: null }
   const owners = new Map<string, Client>()
   const configured: Record<Client, Options> = {
@@ -91,7 +94,10 @@ export function shareCaptureHost(host: DictationCaptureHost): SharedCapture {
       owners.set(turn.turnId, client)
       current = { turnId: turn.turnId, client }
       armedBy = null // the turn takes an early arm over
-      host.begin(client === 'dictation' ? { ...turn, cloud: true } : turn)
+      // Handy is a hold-and-release transcription, so a dictation turn stays local when it is installed.
+      // Otherwise dictation still streams to the existing broker. Voice turns never do.
+      const cloud = client === 'dictation' && options?.localDictation?.() !== true
+      host.begin(cloud ? { ...turn, cloud: true } : turn)
     },
     end(turn) {
       if (owners.get(turn.turnId) !== client) return

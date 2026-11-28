@@ -80,6 +80,7 @@ export function DictationSection({
   const inputs = audioInputs ?? audioDevices?.input
   const noMic = inputs === 0
   const brokerReady = dictationBrokerConfigured(settings.brokerSpeech)
+  const handy = status?.handy === true
   const outputs = audioOutputs ?? audioDevices?.output
   const noSpeaker = outputs === 0
   const testRef = useRef<HTMLTextAreaElement>(null)
@@ -96,7 +97,7 @@ export function DictationSection({
   const clash = chordsClash(chord, holdChord)
   const testBlock: DictationTestBlock = noMic
     ? 'microphone'
-    : !brokerReady
+    : !brokerReady && !handy
       ? 'broker'
       : cloudOnly
         ? 'cloud'
@@ -105,7 +106,7 @@ export function DictationSection({
           : !on
             ? 'off'
             : null
-  const testDisabled = subDisabled || noMic || !brokerReady
+  const testDisabled = subDisabled || noMic || (!brokerReady && !handy)
   const notice = on ? dictationShortcutNotice(status?.shortcut) : null
   const live = on ? dictationLiveLine(status?.state, status?.message) : null
   const micStatus = permissions?.microphone
@@ -134,7 +135,7 @@ export function DictationSection({
     <>
       <ToggleRow
         label={DICTATION_COPY.toggleLabel}
-        desc={noMic ? undefined : DICTATION_COPY.toggleDesc}
+        desc={noMic ? undefined : handy ? DICTATION_COPY.handyDesc : DICTATION_COPY.toggleDesc}
         on={noMic ? false : on}
         onChange={(v) => void patch({ voiceActions: { ...voice, dictation: { ...dictation, enabled: v } } })}
         disabled={settings.managedKeys.includes('voiceActions') || cloudOnly || noMic}
@@ -149,7 +150,7 @@ export function DictationSection({
       </ToggleRow>
       {managed && <Notice icon={<Lock size={12} aria-hidden />}>{DICTATION_COPY.managed}</Notice>}
       {cloudOnly && <Notice icon={<Info size={12} aria-hidden />}>{DICTATION_COPY.cloudOnly}</Notice>}
-      {!brokerReady && !noMic && (
+      {!brokerReady && !noMic && !handy && (
         <div data-dictation-broker="missing">
           <Notice icon={<Info size={12} aria-hidden />}>{DICTATION_COPY.brokerMissing}</Notice>
         </div>

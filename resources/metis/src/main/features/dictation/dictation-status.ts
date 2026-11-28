@@ -42,13 +42,14 @@ export const DICTATION_REASON_COPY: Readonly<Record<DictationReason, string>> = 
 }
 
 /** The renderer-facing status for a session snapshot. The turn id and the raw reason stay in main. */
-export function toDictationStatus(snapshot: DictationSnapshot): DictationStatus {
+export function toDictationStatus(snapshot: DictationSnapshot, handy = false): DictationStatus {
   const copy = snapshot.reason === null ? null : (DICTATION_REASON_COPY[snapshot.reason] ?? null)
   return {
     revision: snapshot.revision,
     state: snapshot.state,
     message: copy !== null && copy.length <= DICTATION_STATUS_MESSAGE_MAX ? copy : null,
     enabled: snapshot.enabled,
-    shortcut: snapshot.shortcut
+    shortcut: snapshot.shortcut,
+    ...(handy ? { handy: true } : {})
   }
 }
