@@ -363,7 +363,7 @@ export function MeetingsTab({
         </div>
       </Section>
       <DangerZoneSection settings={settings} patch={patch} savedMeetings={savedMeetings} />
-      <DataRightsSection />
+      <DataRightsSection savedMeetings={savedMeetings} />
     </>
   )
 }
