@@ -29,7 +29,7 @@ import {
 } from './lib/recap-write-coordinator'
 import { resolveReviewRecap } from './lib/review-recap'
 import { coldCallSummarySelected } from './lib/mode-summary-gate'
-import { savedRecapMode } from './lib/modes-used'
+import { classifiedLiveMode, savedRecapMode } from './lib/modes-used'
 
 // Execute the application's actual boundary callbacks without importing App (which boots many hooks).
 // Only React refs/setters and IPC storage are supplied by the host; ordering/ownership logic is real.
@@ -2161,6 +2161,8 @@ function stopHost(settings: Record<string, unknown> = { providerReady: true, onb
     cloudCoachOn: settings.cloudCoachOn === true,
     meetingRunMode: () => String(settings.meetingMode ?? 'meeting'),
     coldCallSummarySelected,
+    classifiedLiveMode,
+    liveTitle: () => ctx.defaultMeetingTitle(ctx.listen.lines, ctx.meetingRunMode()),
     savedRecapMode,
     setRecapSkipped: vi.fn(),
     setRecapSaveError: vi.fn(),

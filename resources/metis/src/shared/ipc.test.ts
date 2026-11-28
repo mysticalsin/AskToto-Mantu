@@ -50,7 +50,7 @@ describe('modeLabel (MQA-325)', () => {
   it.each([
     ['meeting', 'Meeting'],
     ['general', 'General'],
-    ['cold-call', 'Cold Calling']
+    ['cold-call', 'Cold call']
   ])('preserves the built-in label for %s', (id, label) => {
     expect(modeLabel(id, [{ id, label: 'Custom override' }])).toBe(label)
   })

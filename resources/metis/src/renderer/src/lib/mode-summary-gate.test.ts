@@ -63,6 +63,10 @@ describe('review mode is the meeting mode that was saved', () => {
     expect(reviewModeFor(true, 'cold-call', 'meeting')).toBe('cold-call')
     expect(reviewModeFor(true, 'sales', 'cold-call')).toBe('sales')
     expect(reviewModeFor(true, 'interview', 'general')).toBe('interview')
+    expect(reviewModeFor(true, 'recruiting', 'sales')).toBe('interview')
+    expect(reviewModeFor(true, 'negotiation', 'general')).toBe('sales')
+    expect(reviewModeFor(true, 'presentation', 'sales')).toBe('meeting')
+    expect(reviewModeFor(true, 'support', 'sales')).toBe('general')
   })
 
   it('does not borrow the live mode when a past meeting recorded none', () => {
