@@ -328,7 +328,7 @@ export function CalendarTab({
               <div className="flex items-start gap-2">
                 <ShieldCheck size={14} className="mt-0.5 shrink-0 text-[color:var(--cl-primary)]" />
                 <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                  Paste the three public IDs from your organization’s{' '}
+                  Paste the application ID, the directory ID, and the allowed email domain from your organization’s{' '}
                   <a
                     href="https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade"
                     target="_blank"
@@ -370,7 +370,7 @@ export function CalendarTab({
               )}
               {!azureLocked && (!clientId.trim() || !tenantId.trim() || !domain.trim()) && (
                 <p className="m-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                  Fill in all three IDs first.
+                  Fill in all three first.
                 </p>
               )}
               <div className="flex gap-2">
@@ -386,7 +386,7 @@ export function CalendarTab({
                   }
                   title={
                     !clientId.trim() || !tenantId.trim() || !domain.trim()
-                      ? 'Fill in all three IDs first.'
+                      ? 'Fill in all three first.'
                       : undefined
                   }
                   className="no-drag cl-focus flex items-center gap-1.5 rounded-[8px] bg-[var(--cl-primary)] px-3 py-1.5 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-50"

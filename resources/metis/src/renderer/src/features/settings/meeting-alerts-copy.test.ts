@@ -50,4 +50,11 @@ describe('meeting alerts copy', () => {
     expect(row).toContain('{alertsControl.desc}')
     expect(row).not.toContain('desc={alertsControl.desc')
   })
+
+  it('does not call the allowed email domain an ID', () => {
+    const src = readFileSync(new URL('./CalendarTab.tsx', import.meta.url), 'utf8')
+    expect(src).toContain('allowed email domain')
+    expect(src).not.toContain('three public IDs')
+    expect(src).not.toContain('three IDs')
+  })
 })
