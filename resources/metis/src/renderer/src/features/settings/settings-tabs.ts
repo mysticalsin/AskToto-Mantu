@@ -56,7 +56,8 @@ export const TABS: SettingsTab[] = [
       'keep métis above other windows',
       'above other windows',
       'taskbar',
-      'always on top'
+      'always on top',
+      'always keep answers open'
     ]
   },
   {
@@ -91,6 +92,7 @@ export const TABS: SettingsTab[] = [
       'cloudflare account id',
       'cf ai gateway id',
       'speaker identification',
+      'save voiceprints',
       'api'
     ]
   },
@@ -117,6 +119,9 @@ export const TABS: SettingsTab[] = [
       'sign in',
       'launch at login',
       'encrypt transcripts at rest',
+      'meeting alerts',
+      'auto record meetings',
+      'tell the teams meeting chat',
       'meetings & transcripts',
       'folder',
       'retention',
@@ -158,6 +163,7 @@ export const TABS: SettingsTab[] = [
       'batch index',
       'brain consolidation',
       'batch index (1–2× / day)',
+      'suggestions',
       'extra batch extracts between slots',
       '06:00',
       '12:00',
@@ -188,6 +194,10 @@ export const TABS: SettingsTab[] = [
       'screen capture',
       'screen reader',
       'private view',
+      'keep my chats on this computer',
+      'require consent reminder',
+      'i will inform participants before recording',
+      'background observation',
       'screen access',
       'conversation memory',
       'follow-up',

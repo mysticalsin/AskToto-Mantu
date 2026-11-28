@@ -58,6 +58,17 @@ describe('Settings tabs', () => {
     expect(searchSettingsTabs('encrypt').map((t) => t.id)).toEqual(['meetings'])
     expect(searchSettingsTabs('private view').map((t) => t.id)).toEqual(['privacy'])
     expect(searchSettingsTabs('screen reader').map((t) => t.id)).toEqual(['privacy'])
+    expect(searchSettingsTabs('meeting alerts').map((t) => t.id)).toEqual(['meetings'])
+    expect(searchSettingsTabs('auto record').map((t) => t.id)).toEqual(['meetings'])
+    expect(searchSettingsTabs('teams').map((t) => t.id)).toEqual(['meetings'])
+    expect(searchSettingsTabs('live transcript').map((t) => t.id)).toEqual(['audio'])
+    expect(searchSettingsTabs('preload').map((t) => t.id)).toEqual(['audio'])
+    expect(searchSettingsTabs('keep my chats').map((t) => t.id)).toEqual(['privacy'])
+    expect(searchSettingsTabs('consent reminder').map((t) => t.id)).toEqual(['privacy'])
+    expect(searchSettingsTabs('background').map((t) => t.id)).toEqual(['privacy'])
+    expect(searchSettingsTabs('always keep').map((t) => t.id)).toEqual(['personalize'])
+    expect(searchSettingsTabs('voiceprints').map((t) => t.id)).toEqual(['ai'])
+    expect(searchSettingsTabs('suggestions').map((t) => t.id)).toEqual(expect.arrayContaining(['audio', 'intelligence']))
   })
 
   it('microsoft account search opens Identity, the Settings account surface', () => {
