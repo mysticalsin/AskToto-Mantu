@@ -4,6 +4,7 @@ import {
   AI_CLI_TOOLS,
   AI_CLIS_IPC,
   aiCliStatusText,
+  aiConnectEmptyNote,
   classifyStatusLogin,
   isUsableAiCli,
   pickBestAiCli,
@@ -63,6 +64,26 @@ describe('pickBestAiCli', () => {
     expect(pickBestAiCli(all, ['codex-cli'])?.key).toBe('codex-cli')
     expect(pickBestAiCli(all, ['gemini-cli'])).toBeNull()
     expect(isUsableAiCli(found('claude-cli'), ['claude-cli'])).toBe(true)
+  })
+})
+
+describe('aiConnectEmptyNote', () => {
+  it('does not ask for a sign-in when no tool is installed', () => {
+    const none = [
+      found('claude-cli', { installed: false, signedIn: false }),
+      found('codex-cli', { installed: false, signedIn: false })
+    ]
+    expect(aiConnectEmptyNote(none)).toBe('No AI tool is installed on this computer.')
+    expect(aiConnectEmptyNote(none)).not.toMatch(/Sign in/)
+  })
+
+  it('asks for a sign-in only after a tool is installed', () => {
+    expect(aiConnectEmptyNote([found('claude-cli', { signedIn: false })])).toBe(
+      'No signed-in AI tool found. Sign in to one, then press again.'
+    )
+    expect(
+      aiConnectEmptyNote([found('gemini-cli', { installed: true, signedIn: true })], true)
+    ).toBe('No AI tool is installed on this computer.')
   })
 })
 

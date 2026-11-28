@@ -6,7 +6,7 @@
  * action. Nothing is ever installed from here: a missing tool only offers "How to install".
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { aiCliStatusText, isUsableAiCli, type AiCliFound, type AiCliKey } from '@shared/ai-clis'
+import { aiCliStatusText, aiConnectEmptyNote, isUsableAiCli, type AiCliFound, type AiCliKey } from '@shared/ai-clis'
 import { GEMINI_CLI_UNAVAILABLE, geminiCliAskState, geminiCliHeld } from '@shared/cli-extra-providers'
 import type { CliProviderId } from '@shared/ask-routing'
 import type { PublicSettings } from '@shared/ipc'
@@ -175,7 +175,7 @@ export function AiConnectCard({
             : notice
               ? notice
               : found && !anyUsable
-                ? 'No signed-in AI tool found. Sign in to one, then press again.'
+                ? aiConnectEmptyNote(found, geminiHeld)
                 : null}
         </span>
       </div>
