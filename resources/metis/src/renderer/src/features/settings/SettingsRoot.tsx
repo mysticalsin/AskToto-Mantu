@@ -85,7 +85,7 @@ import { LOG_OUT_CONFIRMATION, REPLAY_ONBOARDING_CONFIRMATION } from './settings
 import { PermissionsSection, screenRecordingJustGranted } from './PermissionsSection'
 import { AudioTab } from './AudioTab'
 import { SAVED_PANE_IDS, TABS, resolveSettingsTab, searchSettingsTabs, type TabId } from './settings-tabs'
-import { AiSection, aiIsConnected, customInstructionsNote } from './AiSection'
+import { AiSection, aiIsConnected, answerLanguageNote, customInstructionsNote } from './AiSection'
 import { PROFILE_CREDENTIAL_STORE, isProfileUnlockError } from './credential-store'
 import { pickReadyProvider } from './provider-readiness'
 import { searchInput } from './settings-search'
@@ -512,6 +512,11 @@ export function Settings({
                   </div>
                 </Section>
                 <Section title="Language" icon={MessageSquare}>
+                  {answerLanguageNote(aiIsConnected(settings)) ? (
+                    <p className="m-0 mb-2 px-1 text-[12px] leading-snug text-[color:var(--cl-foreground)]">
+                      {answerLanguageNote(aiIsConnected(settings))}
+                    </p>
+                  ) : null}
                   <label className="mb-1 block text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
                     Live answers
                   </label>

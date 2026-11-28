@@ -1030,6 +1030,12 @@ export function thinkingModeHeldNote(): string {
   return 'No AI is connected, so thinking mode is not used yet.'
 }
 
+/** Answer and summary languages are saved either way. They are used only once an AI is connected. */
+export function answerLanguageNote(connected: boolean): string | null {
+  if (connected) return null
+  return 'No AI is connected, so these languages are not used in an answer yet.'
+}
+
 /** Custom instructions are saved either way. They are added to an answer only once an AI is connected. */
 export function customInstructionsNote(connected: boolean): string {
   if (!connected) return 'No AI is connected, so this is not added to an answer yet.'

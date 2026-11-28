@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { aiIsConnected, customInstructionsNote, thinkingModeHeldNote, unrecognizedKeyNote } from './AiSection'
+import {
+  aiIsConnected,
+  answerLanguageNote,
+  customInstructionsNote,
+  thinkingModeHeldNote,
+  unrecognizedKeyNote
+} from './AiSection'
 import { profileAnswersNote } from './ProfileEditor'
 
 describe('an AI is connected', () => {
@@ -28,6 +34,11 @@ describe('an AI is connected', () => {
     expect(unrecognizedKeyNote('sk-abc123')).toBe(
       'This key shape is shared by several providers, so it was not saved.'
     )
+  })
+
+  it('does not say the answer languages are in use until an AI is connected', () => {
+    expect(answerLanguageNote(false)).toBe('No AI is connected, so these languages are not used in an answer yet.')
+    expect(answerLanguageNote(true)).toBeNull()
   })
 
   it('does not promise interview answers until an AI is connected', () => {
