@@ -247,6 +247,7 @@ export function Settings({
     })
     seenTabRequest.current = next.seen
     if (next.tab !== tab) setTab(next.tab)
+    if (next.clearSearch) setQuery('')
     // `tab` is the pane at the moment of the request. Listing it would jump back on every local click.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialTarget, tabRequest])
@@ -737,7 +738,7 @@ export function Settings({
                     type="button"
                     onClick={() => {
                       if (signedIn === false && microsoftConfigured === false) {
-                        setTab('meetings')
+                        jumpTo('meetings')
                         return
                       }
                       if (signedIn === false) {
@@ -799,7 +800,7 @@ export function Settings({
               </div>
             )}
 
-            {tab === 'about' && <AboutTab onOpenPrivacy={() => setTab('privacy')} />}
+            {tab === 'about' && <AboutTab onOpenPrivacy={() => jumpTo('privacy')} />}
           </div>
         </TabIconContext.Provider>
       </main>

@@ -11,12 +11,16 @@ export function settingsTabAfterRequest(input: {
   requested: TabId | null
   request: number
   seen: number
-}): { tab: TabId; seen: number } {
+}): { tab: TabId; seen: number; clearSearch: boolean } {
   if (input.request !== input.seen) {
-    return { tab: input.requested ?? input.current, seen: input.request }
+    return {
+      tab: input.requested ?? input.current,
+      seen: input.request,
+      clearSearch: input.requested != null
+    }
   }
   if (input.requested && input.requested !== input.current) {
-    return { tab: input.requested, seen: input.seen }
+    return { tab: input.requested, seen: input.seen, clearSearch: true }
   }
-  return { tab: input.current, seen: input.seen }
+  return { tab: input.current, seen: input.seen, clearSearch: false }
 }
