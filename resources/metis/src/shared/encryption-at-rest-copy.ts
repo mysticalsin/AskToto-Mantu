@@ -21,12 +21,22 @@ export function settingsCopyPlatform(platform = typeof navigator === 'undefined'
 const SAVED_TRANSCRIPTS = 'Encrypts your saved transcripts and notes. '
 
 export function encryptionAtRestCopy(platform: CopyPlatform, keyInKeychain = false, noAudio = false): string {
-  if (noAudio && platform === 'windows') {
-    return "The key is in the Windows credential store, so copies of your files can't be read."
+  if (noAudio) return encryptionAtRestWithoutMeetings(platform, keyInKeychain)
+  return encryptionAtRestBody(platform, keyInKeychain)
+}
+
+/** The key's location when this computer has no meeting to protect. Does not say those files already exist. */
+function encryptionAtRestWithoutMeetings(platform: CopyPlatform, keyInKeychain: boolean): string {
+  if (platform === 'windows') {
+    return 'The key is in the Windows credential store. Copying the meetings folder does not copy the key.'
   }
-  const full = encryptionAtRestBody(platform, keyInKeychain)
-  if (!noAudio || !full.startsWith(SAVED_TRANSCRIPTS)) return full
-  return full.slice(SAVED_TRANSCRIPTS.length)
+  if (platform === 'linux') {
+    return "The key stays in Métis's data on this computer, not in the meetings folder, and any app running as you can read it. Copying the meetings folder does not copy the key."
+  }
+  if (keyInKeychain) {
+    return "The key is in your login Keychain, so a copy of the Métis folder cannot be decrypted. Other apps running as you could still ask the Keychain for it."
+  }
+  return 'The key is stored on this Mac, and any app running as you can read it. Copying the meetings folder does not copy the key.'
 }
 
 function encryptionAtRestBody(platform: CopyPlatform, keyInKeychain: boolean): string {

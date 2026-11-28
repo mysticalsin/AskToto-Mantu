@@ -47,7 +47,9 @@ describe('encryption at rest copy', () => {
       expect(copy.split(/\s+/).length).toBeLessThan(50)
     }
     expect(encryptionAtRestCopy('linux', false, true)).toMatch(/any app running as you can read it/)
+    expect(encryptionAtRestCopy('linux', false, true)).not.toMatch(/your meeting files/)
     expect(encryptionAtRestCopy('windows', false, true)).toMatch(/Windows credential store/)
+    expect(encryptionAtRestCopy('windows', false, true)).not.toMatch(/your files/)
   })
 
   it('Linux names this computer and does not claim a Mac or a Keychain', () => {
