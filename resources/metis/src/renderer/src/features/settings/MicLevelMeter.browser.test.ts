@@ -183,13 +183,14 @@ describe('C26 — MicLevelMeter opens the microphone only at the moment of need'
     microphone: MicStatus,
     answer: MicStatus = 'granted',
     refuse = 0,
-    refusal: MicState['refusal'] = null
+    refusal: MicState['refusal'] = null,
+    platform = 'MacIntel'
   ): Promise<void> {
     await page.setContent('<!doctype html><html><body><div id="root"></div></body></html>')
     // Pin a non-Windows platform: the Windows branch is covered by the pure micMeterMode table.
     await page.evaluate(
-      ({ mic, ans, refuse: refusals, refusal: refused }) => {
-        Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' })
+      ({ mic, ans, refuse: refusals, refusal: refused, platform: host }) => {
+        Object.defineProperty(navigator, 'platform', { get: () => host })
         window.__micState = {
           microphone: mic,
           answer: ans,
@@ -205,7 +206,7 @@ describe('C26 — MicLevelMeter opens the microphone only at the moment of need'
           refusal: refused
         }
       },
-      { mic: microphone, ans: answer, refuse, refusal }
+      { mic: microphone, ans: answer, refuse, refusal, platform }
     )
     await page.addScriptTag({ content: bundle })
     await page.waitForFunction(() => window.__micState.reads > 0)
@@ -287,6 +288,13 @@ describe('C26 — MicLevelMeter opens the microphone only at the moment of need'
     await page.getByRole('button', { name: /Open (System )?Settings/ }).click()
     await page.waitForFunction(() => window.__micState.opened.length === 1)
     expect(await state()).toMatchObject({ opens: [], requests: [], opened: ['microphone'] })
+  })
+
+  it('denied on Linux shows the missing settings page and does not offer to open one', async () => {
+    await mount('denied', 'granted', 0, null, 'Linux x86_64')
+    await page.getByText('There is no settings page for this on this computer.').waitFor()
+    expect(await page.getByRole('button', { name: /Open (System )?Settings/ }).count()).toBe(0)
+    expect(await state()).toMatchObject({ opens: [], requests: [], opened: [] })
   })
 
   it('a grant made in System Settings is picked up when Métis becomes active again', async () => {
