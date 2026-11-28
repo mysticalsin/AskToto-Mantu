@@ -630,11 +630,15 @@ export function Settings({
                 >
                   <ToggleRow
                     label="I will inform participants before recording"
-                    desc="Your acknowledgement that you follow company policy and the law when recording."
                     on={settings.recordingConsent}
                     onChange={(v) => reportedPatch({ recordingConsent: v })}
                     disabled={settings.managedKeys.includes('recordingConsent')}
-                  />
+                    managedChip={settings.managedKeys.includes('recordingConsent')}
+                  >
+                    <p className="m-0 mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                      Your acknowledgement that you follow company policy and the law when recording.
+                    </p>
+                  </ToggleRow>
                   <ToggleRow
                     label="Require consent reminder"
                     on={settings.requireConsentIndicator}

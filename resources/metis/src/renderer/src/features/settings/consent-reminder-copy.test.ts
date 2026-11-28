@@ -23,4 +23,12 @@ describe('consent reminder copy', () => {
     expect(row).toContain('{consentReminderDesc(noAudio)}')
     expect(row).not.toContain('desc={consentReminderDesc')
   })
+
+  it('shows the recording acknowledgement on the page, not only in a hint', () => {
+    const src = readFileSync(new URL('./SettingsRoot.tsx', import.meta.url), 'utf8')
+    const start = src.indexOf('label="I will inform participants before recording"')
+    const row = src.slice(start, start + 700)
+    expect(row).toContain('Your acknowledgement that you follow company policy and the law when recording.')
+    expect(row).toContain('<p className="m-0 mt-1 text-[11px] leading-snug')
+  })
 })
