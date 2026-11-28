@@ -412,17 +412,31 @@ export function IntelligenceTab({
           disabled={settings.managedKeys.includes('brainConsolidation') || !canExtract}
           managedChip={settings.managedKeys.includes('brainConsolidation')}
           label="Extra batch extracts between slots"
-          desc={consolidationExtractDesc({
-            enabled: canExtract && settings.brainConsolidation.enabled,
-            maxPasses: settings.brainConsolidation.maxPassesPerDay,
+          desc={
             canExtract
-          })}
+              ? consolidationExtractDesc({
+                  enabled: settings.brainConsolidation.enabled,
+                  maxPasses: settings.brainConsolidation.maxPassesPerDay,
+                  canExtract: true
+                })
+              : undefined
+          }
           on={canExtract ? settings.brainConsolidation.enabled : false}
           onChange={(v) => {
             if (!canExtract) return
             patch({ brainConsolidation: { ...settings.brainConsolidation, enabled: v } })
           }}
-        />
+        >
+          {!canExtract ? (
+            <p className="m-0 mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+              {consolidationExtractDesc({
+                enabled: false,
+                maxPasses: settings.brainConsolidation.maxPassesPerDay,
+                canExtract: false
+              })}
+            </p>
+          ) : null}
+        </ToggleRow>
         {canExtract && settings.brainConsolidation.enabled && (
           <>
             <div className="mt-2 flex items-center justify-between gap-3">
