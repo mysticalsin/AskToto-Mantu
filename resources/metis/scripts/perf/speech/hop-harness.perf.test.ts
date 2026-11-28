@@ -12,7 +12,6 @@ import { performance } from 'node:perf_hooks'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import type { Settings } from '@shared/ipc'
 import type { AccountEntity, PersonEntity } from '@shared/brain'
-import type { DictationHudCommand, DictationHudEvent } from '@shared/dictation-hud'
 import {
   clearAsrVocabularyProviders,
   registerAsrVocabularyProvider,
@@ -20,8 +19,6 @@ import {
 } from '../../../src/main/asr-vocabulary'
 import { collectLocalAsrVocabulary, ON_DEVICE_ASR_VOCABULARY_ID } from '../../../src/main/asr-vocabulary-sources'
 import { loadEntityDisplayNames, writeAccount, writePerson } from '../../../src/main/brain/store'
-import { createDictationCaptureHost, type HudPort } from '../../../src/main/features/dictation-capture/capture-host'
-import { createModelWarmer } from '../../../src/main/features/dictation-capture/model-warmer'
 import { createDictationMemory } from '../../../src/main/features/dictation/dictation-memory'
 import { syntheticKeys } from '../../../src/main/features/dictation/__fixtures__/dictation-memory-fixtures'
 import { installDictationMemory } from '../../../src/main/features/dictation/dictation-memory-registry'
@@ -30,6 +27,12 @@ import { attachParakeetHost, type ParakeetHostPort } from '../../../src/main/par
 import { attachSpeakerEmbeddingHost, type SpeakerEmbeddingHostPort } from '../../../src/main/speaker-embedding-host'
 import { WHISPER_WORKLET_SRC } from '../../../src/renderer/src/lib/whisper-worklet-src'
 import { readWavPcm16, steadyNonSpeechBed } from './build-fixtures.mjs'
+import {
+  DICTATION_CLIP_NAMES,
+  dictationMeasurePlan,
+  makeDictation,
+  requireDictationFixtures
+} from './dictation-measure'
 import { finalLatencyMs, firstPartialMs, percentile, queueWaits } from './report.mjs'
 import { translationWaits } from './translation-waits'
 
@@ -591,139 +594,41 @@ async function measureDictation(
   record: (row: Record<string, unknown>) => void,
   outDir: string
 ): Promise<void> {
-  const clips = ['dictation-2s.wav', 'dictation-5s.wav', 'dictation-12s.wav']
-  for (const name of clips) {
-    if (!manifestFiles.some((file) => file.name === name)) throw new Error(`missing fixture ${name}`)
-    const samples = readWavPcm16(join(fixtureDir, name)).samples
-    for (const thermal of ['warm', 'cold'] as const) {
-      for (const concurrent of [false, true]) {
-        for (let repeat = 1; repeat <= REPEATS; repeat++) {
-          const port = thermal === 'warm' ? shared : new HostPort()
-          if (thermal === 'cold') attachParakeetHost(port, { loadSherpa })
-          const run = makeDictation(port, files, samples, thermal === 'warm')
-          if (thermal === 'warm' && repeat === 1 && !concurrent) await run(0, false)
-          stats.capture = !concurrent
-          let live: Promise<Record<string, unknown>> | null = null
-          const timing = await run(samples.length / RATE * 1000, true, async () => {
-            if (!concurrent) return
-            live = port.request({
-              type: 'transcribe',
-              files,
-              pcm: pcmBuffer(samples.subarray(0, Math.min(samples.length, RATE * 2)))
-            })
-            await new Promise((resolveWait) => setImmediate(resolveWait))
-          })
-          if (live) await live
-          record({
-            kind: 'dictation',
-            clip: name.replace(/\.wav$/, ''),
-            thermal,
-            concurrent_live: concurrent,
-            repeat,
-            release_to_text_ms: timing.releaseMs,
-            key_down_to_text_ms: timing.downMs,
-            release_to_text_cpu_ms: timing.cpuMs,
-            host_cpu_ms: timing.hostCpuMs
-          })
-          const parityName = `parity-${name.replace(/\.wav$/, '')}-${thermal}-${concurrent ? 'queued' : 'alone'}.json`
-          writeFileSync(
-            join(outDir, parityName),
-            `${JSON.stringify({ fixture: name, thermal, concurrent, text: timing.text })}\n`
-          )
-          console.log(`${name} ${thermal} concurrent ${concurrent} release ${Math.round(timing.releaseMs)}`)
-          if (thermal === 'cold') (globalThis as { gc?: () => void }).gc?.()
-        }
-      }
-    }
+  requireDictationFixtures(manifestFiles.map((file) => file.name))
+  const samplesByClip = new Map<string, Float32Array>()
+  for (const name of DICTATION_CLIP_NAMES) {
+    samplesByClip.set(name, readWavPcm16(join(fixtureDir, name)).samples)
   }
-}
-
-function makeDictation(port: HostPort, files: ReturnType<typeof modelFiles>, clip: Float32Array, warmOn: boolean) {
-  const cpuBox = { hostCpuMs: 0 }
-  const transcribe = async (samples: Float32Array): Promise<string> => {
-    const cpu0 = process.cpuUsage()
-    const response = await port.request({ type: 'transcribe', files, pcm: pcmBuffer(samples) })
-    const cpu = process.cpuUsage(cpu0)
-    cpuBox.hostCpuMs = (cpu.user + cpu.system) / 1000
-    if (response.type === 'error') throw new Error(String(response.message))
-    return String(response.text ?? '')
-  }
-  const warmer = createModelWarmer({
-    ready: async () => true,
-    warmup: async () => void (await port.request({ type: 'warmup', files })),
-    now: Date.now
-  })
-  let listener: ((event: DictationHudEvent) => void) | null = null
-  const frame = 1024
-  const frames = Math.ceil(clip.length / frame)
-  const hud: HudPort = {
-    ready: () => true,
-    send(command: DictationHudCommand) {
-      if (command.type === 'open') {
-        queueMicrotask(() => {
-          listener?.({ type: 'opened', turnId: command.turnId, warm: false })
-          for (let i = 0; i < frames; i++) {
-            listener?.({
-              type: 'frame',
-              turnId: command.turnId,
-              sequence: i,
-              samples: clip.slice(i * frame, (i + 1) * frame)
-            })
-          }
-        })
-      }
-      if (command.type === 'seal') {
-        queueMicrotask(() => listener?.({ type: 'sealed', turnId: command.turnId, frameCount: frames }))
-      }
-    },
-    show: () => undefined,
-    hide: () => undefined,
-    onEvent: (next) => {
-      listener = next
-      return () => undefined
-    },
-    dispose: () => undefined
-  }
-  let resolveText: ((text: string) => void) | null = null
-  const host = createDictationCaptureHost({
-    hud,
-    transcribe,
-    micAccess: async () => 'granted',
-    micGranted: () => true,
-    escape: { register: () => true, unregister: () => undefined },
-    focus: { current: () => 'app', onChange: () => () => undefined },
-    now: Date.now,
-    warm: warmOn ? () => warmer.warm() : undefined
-  })
-  host.attach({
-    capturing: () => undefined,
-    failed: () => resolveText?.(''),
-    transcript: (_id, text) => resolveText?.(text),
-    nothing: () => resolveText?.(''),
-    abandon: () => undefined
-  })
-  let turn = 0
-  return async (holdMs: number, measure: boolean, beforeEnd?: () => Promise<void>) => {
-    const id = `d${++turn}`
-    host.begin?.({ turnId: id, maxMs: 15_000 })
-    const down = performance.now()
-    if (holdMs > 0) await new Promise((resolveWait) => setTimeout(resolveWait, holdMs))
-    const up = performance.now()
-    const cpu0 = process.cpuUsage()
-    if (beforeEnd) await beforeEnd()
-    const done = new Promise<string>((resolveWait) => {
-      resolveText = resolveWait
+  for (const cell of dictationMeasurePlan(REPEATS)) {
+    const samples = samplesByClip.get(cell.clip)
+    if (!samples) throw new Error(`missing fixture ${cell.clip}`)
+    const port = cell.thermal === 'warm' ? shared : new HostPort()
+    if (cell.thermal === 'cold') attachParakeetHost(port, { loadSherpa })
+    const run = makeDictation(port, files, samples, cell.thermal === 'warm')
+    const prime = cell.thermal === 'warm' && cell.repeat === 1 && !cell.concurrent
+    if (prime) await run(0, false)
+    stats.capture = !cell.concurrent
+    const holdMs = (samples.length / RATE) * 1000
+    const timing = await run(holdMs, true, cell.concurrent)
+    const clipId = cell.clip.replace(/\.wav$/, '')
+    record({
+      kind: 'dictation',
+      clip: clipId,
+      thermal: cell.thermal,
+      concurrent_live: cell.concurrent,
+      repeat: cell.repeat,
+      release_to_text_ms: timing.releaseMs,
+      key_down_to_text_ms: timing.downMs,
+      release_to_text_cpu_ms: timing.cpuMs,
+      host_cpu_ms: timing.hostCpuMs
     })
-    host.end?.({ turnId: id, cancelled: false })
-    const text = await done
-    const cpu = process.cpuUsage(cpu0)
-    return {
-      text: measure ? text : '',
-      releaseMs: performance.now() - up,
-      downMs: performance.now() - down,
-      hostCpuMs: cpuBox.hostCpuMs,
-      cpuMs: (cpu.user + cpu.system) / 1000
-    }
+    if (timing.live) await timing.live
+    const queued = cell.concurrent ? 'queued' : 'alone'
+    const parity = { fixture: cell.clip, thermal: cell.thermal, concurrent: cell.concurrent, text: timing.text }
+    writeFileSync(join(outDir, `parity-${clipId}-${cell.thermal}-${queued}.json`), `${JSON.stringify(parity)}\n`)
+    const release = Math.round(timing.releaseMs)
+    console.log(`${cell.clip} ${cell.thermal} concurrent ${cell.concurrent} release ${release}`)
+    if (cell.thermal === 'cold') (globalThis as { gc?: () => void }).gc?.()
   }
 }
 
