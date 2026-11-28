@@ -54,6 +54,15 @@ describe('actual preload live-identity transport', () => {
     expect((invoke.mock.calls[0]![1] as { samples: Float32Array }).samples).toBe(samples)
     await feed(samples, 'you')
     expect(invoke).toHaveBeenLastCalledWith(IPC[name], { samples, speaker: 'you', startedAt: undefined })
+    if (name !== 'speakerEmbed') {
+      await feed(samples, 'them', 123, true)
+      expect(invoke).toHaveBeenLastCalledWith(IPC[name], {
+        samples,
+        speaker: 'them',
+        startedAt: 123,
+        partial: true
+      })
+    }
   })
 
   it('sends exact start identity after activation and stops without requiring activation, including legacy stops', async () => {

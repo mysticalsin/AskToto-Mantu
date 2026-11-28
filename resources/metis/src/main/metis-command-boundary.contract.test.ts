@@ -5,6 +5,7 @@ import { sourceIndexOf } from '../../scripts/lib/source-layout'
 import { readModuleSource } from '../test-helpers/module-source'
 
 const main = readFileSync(join(__dirname, 'index.ts'), 'utf8')
+const asrFeed = readModuleSource(__dirname, './ipc/asr-feed-ipc').text
 const preload = readFileSync(join(__dirname, '../preload/index.ts'), 'utf8')
 const ipc = readFileSync(join(__dirname, '../shared/ipc.ts'), 'utf8')
 const app = readFileSync(join(__dirname, '../renderer/src/App.tsx'), 'utf8')
@@ -135,10 +136,10 @@ describe('Cap2 command authority boundary', () => {
   })
 
   it('keeps native ASR transcript-only so delayed local decodes cannot command-execute', () => {
-    const para = between(main, 'ipcMain.handle(IPC.parakeetFeed', 'ipcMain.handle(IPC.appleSpeechFeed')
+    const para = between(asrFeed, 'ipcMain.handle(IPC.parakeetFeed', 'ipcMain.handle(IPC.appleSpeechFeed')
     expect(para).toMatch(/p\.speaker === 'you'/)
     expect(para).not.toContain('ingestMetisCommandFromAsr')
-    const apple = between(main, 'ipcMain.handle(IPC.appleSpeechFeed', 'ipcMain.handle(IPC.cloudSttStart')
+    const apple = between(asrFeed, 'ipcMain.handle(IPC.appleSpeechFeed', 'ipcMain.handle(IPC.speakerEmbed')
     expect(apple).toMatch(/p\.speaker === 'you'/)
     expect(apple).not.toContain('ingestMetisCommandFromAsr')
   })

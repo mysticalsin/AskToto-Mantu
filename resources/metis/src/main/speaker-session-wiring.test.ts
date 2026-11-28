@@ -32,13 +32,12 @@ import { createImportMeetingWriteAdapters } from './import-meeting-write-adapter
 import { readModuleSource } from '../test-helpers/module-source'
 const indexText = readFileSync(join(__dirname, 'index.ts'), 'utf8')
 const indexSource = ts.createSourceFile('index.ts', indexText, ts.ScriptTarget.Latest, true)
-const meetingPhaseIpcText = readModuleSource(__dirname, './ipc/meeting-phase-ipc').text
-const meetingPhaseIpcSource = ts.createSourceFile(
-  'meeting-phase-ipc',
-  meetingPhaseIpcText,
-  ts.ScriptTarget.Latest,
-  true
-)
+function ipcSource(name: string): ts.SourceFile {
+  const text = readModuleSource(__dirname, `./ipc/${name}`).text
+  return ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true)
+}
+const meetingPhaseIpcSource = ipcSource('meeting-phase-ipc')
+const asrFeedIpcSource = ipcSource('asr-feed-ipc')
 
 function runSource(sourceText: string, globals: Record<string, unknown>): any {
   const compiled = ts.transpileModule(sourceText, {
@@ -104,7 +103,7 @@ function actualFunction(name: string, globals: Record<string, unknown>): (...arg
 function actualIpcHandler(channel: string, globals: Record<string, unknown>): (...args: any[]) => any {
   let callback: ts.Expression | undefined
   let owner: ts.SourceFile = indexSource
-  for (const source of [indexSource, meetingPhaseIpcSource]) {
+  for (const source of [indexSource, meetingPhaseIpcSource, asrFeedIpcSource]) {
     const visit = (node: ts.Node): void => {
       if (
         ts.isCallExpression(node) &&

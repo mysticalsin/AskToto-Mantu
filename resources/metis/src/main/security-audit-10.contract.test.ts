@@ -18,6 +18,7 @@ const importSnapshotSrc = readFileSync(join(__dirname, 'import-jobs-snapshot-ipc
 const importAudioIpcSrc = ipcModuleSource('import-audio-ipc')
 const historyIpcSrc = ipcModuleSource('history-ipc')
 const recallIpcSrc = ipcModuleSource('recall-ipc')
+const asrFeedSrc = ipcModuleSource('asr-feed-ipc')
 
 function onlySourceNode<T>(nodes: T[], label: string): T {
   if (nodes.length !== 1) throw new Error(`Expected one ${label}, found ${nodes.length}`)
@@ -356,7 +357,11 @@ describe('AUDIT-10 — outbound IPC caps sit in front of the network', () => {
   it('the capture path does not call denyIfLimited', () => {
     const save = sliceBetween('ipcMain.handle(IPC.saveTranscript', 'registerBrainIpc(')
     expect(save).not.toMatch(/denyIfLimited/)
-    const feed = sliceBetween('ipcMain.handle(IPC.parakeetFeed', 'ipcMain.handle(IPC.appleSpeechFeed')
+    const feed = sliceBetween(
+      'ipcMain.handle(IPC.parakeetFeed',
+      'ipcMain.handle(IPC.appleSpeechFeed',
+      asrFeedSrc
+    )
     expect(feed).not.toMatch(/denyIfLimited/)
     const arm = sliceBetween('ipcMain.handle(IPC.armAudio', 'ipcMain.handle(IPC.saveTranscript')
     expect(arm).not.toMatch(/denyIfLimited/)
@@ -367,13 +372,19 @@ describe('AUDIT-10 — outbound IPC caps sit in front of the network', () => {
     expect(save).toMatch(/takeHotPath\('save-transcript'\)/)
     expect(save.indexOf("takeHotPath('save-transcript')")).toBeLessThan(save.indexOf('saveMeeting'))
 
-    const feed = sliceBetween('ipcMain.handle(IPC.parakeetFeed', 'ipcMain.handle(IPC.appleSpeechFeed')
+    const feed = sliceBetween(
+      'ipcMain.handle(IPC.parakeetFeed',
+      'ipcMain.handle(IPC.appleSpeechFeed',
+      asrFeedSrc
+    )
     expect(feed).toMatch(/takeHotPath\('asr-feed'\)/)
     expect(feed.indexOf("takeHotPath('asr-feed')")).toBeLessThan(feed.indexOf('parakeetTranscribe'))
 
-    const apple = sliceBetween('ipcMain.handle(IPC.appleSpeechFeed', 'ipcMain.handle(IPC.localModelsList')
+    const apple = sliceBetween('ipcMain.handle(IPC.appleSpeechFeed', 'ipcMain.handle(IPC.speakerEmbed', asrFeedSrc)
     expect(apple).toMatch(/takeHotPath\('asr-feed'\)/)
     expect(apple).not.toMatch(/denyIfLimited/)
+    const cloud = sliceBetween('ipcMain.handle(IPC.cloudSttStart', 'ipcMain.handle(IPC.localModelsList')
+    expect(cloud).not.toMatch(/denyIfLimited/)
 
     const arm = sliceBetween('ipcMain.handle(IPC.armAudio', 'ipcMain.handle(IPC.saveTranscript')
     expect(arm).toMatch(/takeHotPath\('arm-audio'\)/)
