@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { consentReminderDesc, recordingAcknowledgement } from './consent-reminder-copy'
+import { consentReminderDesc, recordingAcknowledgement, recordingConsentSectionDesc } from './consent-reminder-copy'
 
 describe('consent reminder copy', () => {
   it('keeps the Listen reminder when something can be heard', () => {
@@ -37,5 +37,10 @@ describe('consent reminder copy', () => {
       'No microphone or speaker was found, so there is no recording to acknowledge.'
     )
     expect(recordingAcknowledgement(true)).not.toContain('when recording')
+    expect(recordingConsentSectionDesc(false)).toContain('getting their consent is on you')
+    expect(recordingConsentSectionDesc(true)).toBe(
+      'No microphone or speaker was found, so there is no consent reminder to show.'
+    )
+    expect(recordingConsentSectionDesc(true)).not.toContain('getting their consent')
   })
 })

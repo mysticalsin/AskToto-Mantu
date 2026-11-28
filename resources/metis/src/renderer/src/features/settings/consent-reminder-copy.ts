@@ -4,6 +4,12 @@ export function recordingAcknowledgement(noAudio: boolean): string {
   return 'Your acknowledgement that you follow company policy and the law when recording.'
 }
 
+/** The consent section. With nothing to hear, it does not describe a reminder that is being shown. */
+export function recordingConsentSectionDesc(noAudio: boolean): string {
+  if (noAudio) return 'No microphone or speaker was found, so there is no consent reminder to show.'
+  return 'This reminder is for you. It does not notify other participants, and getting their consent is on you.'
+}
+
 /** The recording reminder. With nothing to hear, Listen cannot start, so the reminder cannot show. */
 export function consentReminderDesc(noAudio: boolean): string {
   if (noAudio) return 'No microphone or speaker was found, so the recording reminder cannot show.'

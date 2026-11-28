@@ -162,6 +162,10 @@ function resolveDesc(opening: string, fileText: string): string | null {
     const body = objectBody(fileText, member[1])
     return body ? propString(body, member[2]) : null
   }
+  // Recording consent swaps the sentence when nothing can be heard. The consent line is still that desc.
+  if (/\bdesc\s*=\s*\{recordingConsentSectionDesc\(/.test(opening)) {
+    return 'This reminder is for you. It does not notify other participants, and getting their consent is on you.'
+  }
   // Listen to swaps the sentence when no device can be heard. The privacy line is still that desc.
   if (/\bdesc\s*=\s*\{listenToSectionDesc\(/.test(opening)) {
     const fn = /function listenToSectionDesc\([\s\S]*?\n\}/.exec(fileText)

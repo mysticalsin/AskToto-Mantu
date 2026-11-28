@@ -10,7 +10,7 @@ import {
   screenShareHideSupported
 } from '@shared/screen-share-visibility'
 import { useAudioDeviceCounts } from '../../components/CaptureRightRow'
-import { consentReminderDesc, recordingAcknowledgement } from './consent-reminder-copy'
+import { consentReminderDesc, recordingAcknowledgement, recordingConsentSectionDesc } from './consent-reminder-copy'
 import { settingsTabAfterRequest } from './settings-tab-request'
 import { followUpMemoryDesc } from './follow-up-memory-copy'
 import { PersonalizeModes } from './PersonalizeModes'
@@ -665,7 +665,7 @@ export function Settings({
                 </Section>
                 <Section
                   title="Recording consent"
-                  desc="This reminder is for you. It does not notify other participants, and getting their consent is on you."
+                  desc={recordingConsentSectionDesc(noAudio)}
                   notice="consent"
                   icon={ShieldCheck}
                 >
