@@ -1,5 +1,21 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
+vi.mock('electron', () => ({
+  app: { isPackaged: false, getPath: () => '/tmp/u7r-calendar' },
+  safeStorage: { isEncryptionAvailable: () => false }
+}))
+const getSettings = vi.hoisted(() => vi.fn(() => ({ asrEntityBias: false })))
+const requireAuth = vi.hoisted(() => vi.fn(() => true))
+const authSessionGeneration = vi.hoisted(() => vi.fn(() => 1))
+const registeredProviders = vi.hoisted(() => [] as { getTerms: () => string[] | Promise<string[]> }[])
+const registerAsrVocabularyProvider = vi.hoisted(() =>
+  vi.fn((_id: string, provider: { getTerms: () => string[] | Promise<string[]> }) => {
+    registeredProviders.push(provider)
+  })
+)
+vi.mock('./store', () => ({ getSettings }))
+vi.mock('./asr-vocabulary', () => ({ registerAsrVocabularyProvider }))
+
 const getGraphTokenOutcome = vi.hoisted(() =>
   vi.fn<
     () => Promise<
@@ -8,10 +24,23 @@ const getGraphTokenOutcome = vi.hoisted(() =>
     >
   >(async () => ({ ok: true, token: 'graph-token' }))
 )
-vi.mock('./auth', () => ({ getGraphToken: vi.fn(async () => 'graph-token'), getGraphTokenOutcome }))
+vi.mock('./auth', () => ({
+  getGraphToken: vi.fn(async () => 'graph-token'),
+  getGraphTokenOutcome,
+  requireAuth,
+  authSessionGeneration
+}))
 vi.mock('./logger', () => ({ auditLog: vi.fn() }))
 
 import { calendarToday, calendarTodayForConnector, calendarUpcomingForCoach, safeTimeZone } from './calendar'
+import { getGraphToken } from './auth'
+import { auditLog } from './logger'
+import {
+  calendarVocabularyTerms,
+  clearCalendarVocabulary,
+  configureCalendarVocabulary,
+  updateCalendarVocabulary
+} from './features/calendar/calendar-vocabulary'
 
 // MQA-026 — "today's agenda" must be the user's LOCAL day. Graph interprets calendarView's
 // startDateTime/endDateTime by the offset carried in the value and ignores Prefer: outlook.timezone for
@@ -197,16 +226,17 @@ describe('calendarUpcomingForCoach', () => {
     expect(events?.map((e) => e.subject)).toEqual(['Accepted', 'Organiser', 'Tentative', 'Unanswered'])
   })
 
-  it('the agenda read asks for neither field and returns the same shape', async () => {
+  it('the agenda read asks for cancellation and response, and still returns the agenda shape', async () => {
     const fetchMock = stubFetch({ value: [{ ...GRAPH_EVENT, isCancelled: true }] })
     const result = await calendarToday('UTC')
     const [url] = fetchMock.mock.calls[0] as unknown as [string]
     const select = new URL(url).searchParams.get('$select') ?? ''
-    expect(select).not.toContain('isCancelled')
-    expect(select).not.toContain('responseStatus')
+    expect(select).toContain('isCancelled')
+    expect(select).toContain('responseStatus')
     expect(result.events).toHaveLength(1)
     expect(result.events?.[0]).not.toHaveProperty('isCancelled')
     expect(result.events?.[0]).not.toHaveProperty('responseStatus')
+    expect(JSON.stringify(result.events)).not.toMatch(/Dana|Reyes|@/i)
   })
 
   it('an event with no usable times is left out', async () => {
@@ -342,5 +372,423 @@ describe('calendarToday — renderer-supplied zone never reaches the Prefer head
   it('a valid zone still goes through untouched', async () => {
     const { prefer } = await boundsAt('2026-08-08T19:15:00Z', 'Asia/Tokyo')
     expect(prefer).toBe('outlook.timezone="Asia/Tokyo"')
+  })
+})
+
+/** Offset of `zone` at `at`, in ms east of UTC. Same probe the agenda uses for its request bounds. */
+function agendaZoneOffsetMs(zone: string, at: number): number {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: zone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit'
+  }).formatToParts(new Date(at))
+  const num = (type: string): number => Number(parts.find((part) => part.type === type)?.value)
+  const wall = Date.UTC(num('year'), num('month') - 1, num('day'), num('hour'), num('minute'), num('second'))
+  return Math.round((wall - at) / 60_000) * 60_000
+}
+
+/** UTC ISO with the Z removed and Graph's 7-digit fraction. This is not civil time outside UTC. */
+function graphNaiveUtc(ms: number): string {
+  return new Date(ms).toISOString().replace(/\.\d{3}Z$/, '.0000000')
+}
+
+/** Civil time in `zone`, written the way Graph does when Prefer names that zone. */
+function graphWall(ms: number, zone: string): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: zone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit'
+  }).formatToParts(new Date(ms))
+  const pick = (type: string): string => parts.find((part) => part.type === type)?.value ?? '00'
+  const date = `${pick('year')}-${pick('month')}-${pick('day')}`
+  const time = `${pick('hour')}:${pick('minute')}:${pick('second')}.0000000`
+  return `${date}T${time}`
+}
+
+/** Absolute ISO instant with an explicit numeric offset. */
+function graphWithOffset(ms: number, offsetMs: number): string {
+  const sign = offsetMs >= 0 ? '+' : '-'
+  const abs = Math.abs(offsetMs)
+  const hh = String(Math.floor(abs / 3_600_000)).padStart(2, '0')
+  const mm = String(Math.floor((abs % 3_600_000) / 60_000)).padStart(2, '0')
+  return new Date(ms + offsetMs).toISOString().replace(/Z$/, `${sign}${hh}:${mm}`)
+}
+
+function graphEvent(start: string, end: string, name: string): Record<string, unknown> {
+  return {
+    subject: 'Sync',
+    start: { dateTime: start },
+    end: { dateTime: end },
+    sensitivity: 'normal',
+    isCancelled: false,
+    responseStatus: { response: 'accepted' },
+    attendees: [{ emailAddress: { name } }]
+  }
+}
+
+function enableAttendeeNames(): void {
+  getSettings.mockReturnValue({ asrEntityBias: true })
+  requireAuth.mockReturnValue(true)
+  authSessionGeneration.mockReturnValue(4)
+  expect(requireAuth()).toBe(true)
+  expect(Number.isFinite(authSessionGeneration())).toBe(true)
+  clearCalendarVocabulary()
+  vi.mocked(auditLog).mockClear()
+}
+
+function stubAgenda(value: unknown[]): ReturnType<typeof vi.fn> {
+  const fetchMock = vi.fn(async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ value })
+  }))
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+function expectNamesStayOffTheWire(names: readonly string[], payload: unknown): void {
+  const blob = JSON.stringify(payload)
+  const logged = vi
+    .mocked(auditLog)
+    .mock.calls.map((call) => JSON.stringify(call))
+    .join('\n')
+  for (const name of names) {
+    expect(blob).not.toContain(name)
+    expect(logged).not.toContain(name)
+  }
+}
+
+describe('calendar attendee vocabulary', () => {
+  afterEach(() => {
+    getSettings.mockReturnValue({ asrEntityBias: false })
+    requireAuth.mockReturnValue(true)
+    authSessionGeneration.mockReturnValue(1)
+    clearCalendarVocabulary()
+  })
+
+  it('a declined or cancelled Today event adds no attendee name', async () => {
+    const now = Date.now()
+    getSettings.mockReturnValue({ asrEntityBias: true })
+    requireAuth.mockReturnValue(true)
+    authSessionGeneration.mockReturnValue(1)
+    clearCalendarVocabulary()
+    const start = new Date(now).toISOString()
+    const end = new Date(now + 30 * 60_000).toISOString()
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        value: [
+          {
+            subject: 'Live',
+            start: { dateTime: start },
+            end: { dateTime: end },
+            sensitivity: 'normal',
+            isCancelled: false,
+            responseStatus: { response: 'accepted' },
+            attendees: [{ emailAddress: { name: 'Visible Person' } }]
+          },
+          {
+            subject: 'Cancelled',
+            start: { dateTime: start },
+            end: { dateTime: end },
+            sensitivity: 'normal',
+            isCancelled: true,
+            responseStatus: { response: 'accepted' },
+            attendees: [{ emailAddress: { name: 'Cancelled Person' } }]
+          },
+          {
+            subject: 'Declined',
+            start: { dateTime: start },
+            end: { dateTime: end },
+            sensitivity: 'normal',
+            isCancelled: false,
+            responseStatus: { response: 'declined' },
+            attendees: [{ emailAddress: { name: 'Declined Person' } }]
+          }
+        ]
+      })
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+    const result = await calendarToday('UTC')
+    const [url] = fetchMock.mock.calls[0] as unknown as [string]
+    const select = new URL(url).searchParams.get('$select') ?? ''
+    expect(select).toContain('isCancelled')
+    expect(select).toContain('responseStatus')
+    expect(result.events?.map((event) => event.subject)).toEqual(['Live', 'Cancelled', 'Declined'])
+    expect(JSON.stringify(result.events)).not.toMatch(/Visible Person|Cancelled Person|Declined Person/)
+    expect(calendarVocabularyTerms(now)).toEqual(['Visible Person'])
+  })
+
+  it('sign-out and an account change drop Today names before the next read', async () => {
+    const now = Date.now()
+    getSettings.mockReturnValue({ asrEntityBias: true })
+    requireAuth.mockReturnValue(true)
+    authSessionGeneration.mockReturnValue(1)
+    clearCalendarVocabulary()
+    const start = new Date(now).toISOString()
+    const end = new Date(now + 30 * 60_000).toISOString()
+    const body = (name: string) => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        value: [
+          {
+            subject: 'Live',
+            start: { dateTime: start },
+            end: { dateTime: end },
+            sensitivity: 'normal',
+            isCancelled: false,
+            responseStatus: { response: 'accepted' },
+            attendees: [{ emailAddress: { name } }]
+          }
+        ]
+      })
+    })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => body('Visible Person'))
+    )
+    await calendarToday('UTC')
+    expect(calendarVocabularyTerms(now)).toEqual(['Visible Person'])
+    const provider = registeredProviders.at(-1)
+    if (!provider) throw new Error('calendar vocabulary provider was not registered')
+    requireAuth.mockReturnValue(false)
+    expect(await provider.getTerms()).toEqual([])
+    expect(calendarVocabularyTerms(now)).toEqual([])
+    requireAuth.mockReturnValue(true)
+    authSessionGeneration.mockReturnValue(2)
+    expect(await provider.getTerms()).toEqual([])
+    expect(calendarVocabularyTerms(now)).toEqual([])
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => body('Next Person'))
+    )
+    await calendarToday('UTC')
+    expect(calendarVocabularyTerms(now)).toEqual(['Next Person'])
+  })
+
+  it('drops in-memory attendee names when Graph access is gone', async () => {
+    const now = Date.now()
+    configureCalendarVocabulary({
+      requireAuth: () => true,
+      getSettings: () => ({ asrEntityBias: true }),
+      now: () => now
+    })
+    updateCalendarVocabulary(
+      [
+        {
+          startMs: now,
+          endMs: now + 60_000,
+          sensitivity: 'normal',
+          attendees: [{ emailAddress: { name: 'Priya Nair' } }]
+        }
+      ],
+      now
+    )
+    expect(calendarVocabularyTerms(now)).toEqual(['Priya Nair'])
+    vi.mocked(getGraphToken).mockResolvedValueOnce(null as unknown as string)
+    const missing = await calendarToday('UTC')
+    expect(missing).toEqual({ ok: false, needsConsent: true })
+    expect(calendarVocabularyTerms(now)).toEqual([])
+  })
+
+  it('keeps Today names inside the agenda zone window and drops the offset-less clock', async () => {
+    const now = Date.now()
+    const zone = 'America/Toronto'
+    enableAttendeeNames()
+    expect(Math.abs(agendaZoneOffsetMs(zone, now))).toBeGreaterThan(75 * 60_000)
+    const end = now + 30 * 60_000
+    const outsideStart = graphNaiveUtc(now)
+    const insideStart = new Date(now).toISOString()
+    const fetchMock = stubAgenda([
+      graphEvent(outsideStart, graphNaiveUtc(end), 'Outside Person'),
+      graphEvent(insideStart, new Date(end).toISOString(), 'Inside Person')
+    ])
+    const result = await calendarToday(zone)
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, { headers: Record<string, string> }]
+    expect(init.headers.Prefer).toBe('outlook.timezone="America/Toronto"')
+    expect(result.ok).toBe(true)
+    expect(result.events?.map((event) => event.start)).toEqual([outsideStart, insideStart])
+    expect(result.events?.map((event) => event.attendees)).toEqual([1, 1])
+    expectNamesStayOffTheWire(['Outside Person', 'Inside Person'], result.events)
+    const terms = calendarVocabularyTerms(Date.now())
+    expect(terms).toContain('Inside Person')
+    expect(terms).not.toContain('Outside Person')
+    expect(terms).toEqual(['Inside Person'])
+  })
+
+  it('keeps connector Today names inside the agenda zone window', async () => {
+    const now = Date.now()
+    const zone = 'America/Toronto'
+    enableAttendeeNames()
+    expect(Math.abs(agendaZoneOffsetMs(zone, now))).toBeGreaterThan(75 * 60_000)
+    const end = now + 30 * 60_000
+    stubAgenda([
+      graphEvent(graphNaiveUtc(now), graphNaiveUtc(end), 'Outside Person'),
+      graphEvent(new Date(now).toISOString(), new Date(end).toISOString(), 'Inside Person')
+    ])
+    const result = await calendarTodayForConnector(zone)
+    expect(result.ok).toBe(true)
+    expectNamesStayOffTheWire(['Outside Person', 'Inside Person'], result.events)
+    const terms = calendarVocabularyTerms(Date.now())
+    expect(terms).toContain('Inside Person')
+    expect(terms).not.toContain('Outside Person')
+  })
+
+  it('keeps Toronto wall clocks that are actually in the agenda zone window', async () => {
+    const now = Date.now()
+    const zone = 'America/Toronto'
+    enableAttendeeNames()
+    const soon = now + 40 * 60_000
+    const later = now + 70 * 60_000
+    const recentStart = now - 40 * 60_000
+    const recentEnd = now - 10 * 60_000
+    const offset = agendaZoneOffsetMs(zone, now)
+    stubAgenda([
+      graphEvent(graphWall(soon, zone), graphWall(soon + 30 * 60_000, zone), 'Soon Person'),
+      graphEvent(graphWall(later, zone), graphWall(later + 30 * 60_000, zone), 'Later Person'),
+      graphEvent(graphWall(recentStart, zone), graphWall(recentEnd, zone), 'Recent Person'),
+      graphEvent(graphWithOffset(now, offset), graphWithOffset(now + 30 * 60_000, offset), 'Offset Person'),
+      graphEvent('not-a-clock', graphWall(now + 30 * 60_000, zone), 'Broken Person'),
+      graphEvent('', '', 'Blank Person'),
+      {
+        ...graphEvent(graphWall(now, zone), graphWall(now + 30 * 60_000, zone), 'Zone Field Person'),
+        start: { dateTime: graphWall(now, zone), timeZone: 'UTC' },
+        end: { dateTime: graphWall(now + 30 * 60_000, zone), timeZone: 'UTC' }
+      }
+    ])
+    const result = await calendarToday(zone)
+    expect(result.ok).toBe(true)
+    expect(JSON.stringify(result.events)).not.toMatch(/Person/)
+    expect(JSON.stringify(vi.mocked(auditLog).mock.calls)).not.toMatch(/Person/)
+    expect(calendarVocabularyTerms(Date.now())).toEqual([
+      'Soon Person',
+      'Recent Person',
+      'Offset Person',
+      'Zone Field Person'
+    ])
+  })
+
+  it('keeps a half-hour agenda zone wall clock that is actually in the window', async () => {
+    const now = Date.now()
+    const zone = 'America/St_Johns'
+    enableAttendeeNames()
+    expect(Math.abs(agendaZoneOffsetMs(zone, now))).toBeGreaterThan(75 * 60_000)
+    const near = now + 20 * 60_000
+    const far = now + 70 * 60_000
+    stubAgenda([
+      graphEvent(graphWall(near, zone), graphWall(near + 20 * 60_000, zone), 'Harbour Person'),
+      graphEvent(graphWall(far, zone), graphWall(far + 20 * 60_000, zone), 'Later Person')
+    ])
+    const result = await calendarToday(zone)
+    expect(result.ok).toBe(true)
+    expectNamesStayOffTheWire(['Harbour Person', 'Later Person'], result.events)
+    const terms = calendarVocabularyTerms(Date.now())
+    expect(terms).toContain('Harbour Person')
+    expect(terms).not.toContain('Later Person')
+  })
+
+  it('keeps a wall clock just after the spring-forward gap in the agenda zone window', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date('2027-03-14T07:30:00.000Z'))
+      const now = Date.now()
+      const zone = 'America/Toronto'
+      enableAttendeeNames()
+      stubAgenda([
+        graphEvent('2027-03-14T03:10:00.0000000', '2027-03-14T03:40:00.0000000', 'Gap Person'),
+        graphEvent(graphNaiveUtc(now), graphNaiveUtc(now + 30 * 60_000), 'Outside Person')
+      ])
+      const result = await calendarToday(zone)
+      expect(result.ok).toBe(true)
+      expectNamesStayOffTheWire(['Gap Person', 'Outside Person'], result.events)
+      const terms = calendarVocabularyTerms(now)
+      expect(terms).toContain('Gap Person')
+      expect(terms).not.toContain('Outside Person')
+    } finally {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('coach vocabulary still reads an offset-less clock as UTC', async () => {
+    enableAttendeeNames()
+    const now = Date.now()
+    const end = now + 30 * 60_000
+    const later = now + 3 * 60 * 60_000
+    const fetchMock = stubAgenda([
+      graphEvent(graphNaiveUtc(now), graphNaiveUtc(end), 'Utc Person'),
+      graphEvent(
+        graphWall(later, 'America/Toronto'),
+        graphWall(later + 30 * 60_000, 'America/Toronto'),
+        'Wall Person'
+      )
+    ])
+    const events = await calendarUpcomingForCoach(now)
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, { headers: Record<string, string> }]
+    expect(init.headers.Prefer).toBe('outlook.timezone="UTC"')
+    expectNamesStayOffTheWire(['Utc Person', 'Wall Person'], events)
+    const terms = calendarVocabularyTerms(now)
+    expect(terms).toContain('Utc Person')
+    expect(terms).not.toContain('Wall Person')
+  })
+
+  it('keeps an all-day agenda zone event whose civil day still contains now', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date('2026-11-28T02:00:00.000Z'))
+      enableAttendeeNames()
+      stubAgenda([
+        graphEvent('2026-11-27T00:00:00.0000000', '2026-11-28T00:00:00.0000000', 'All Day Person')
+      ])
+      const result = await calendarToday('America/Toronto')
+      expect(result.ok).toBe(true)
+      expectNamesStayOffTheWire(['All Day Person'], result.events)
+      expect(calendarVocabularyTerms(Date.now())).toEqual(['All Day Person'])
+    } finally {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('keeps a positive half-hour agenda zone wall clock that is in the window', async () => {
+    const now = Date.now()
+    const zone = 'Asia/Kolkata'
+    enableAttendeeNames()
+    expect(Math.abs(agendaZoneOffsetMs(zone, now))).toBeGreaterThan(75 * 60_000)
+    const near = now + 20 * 60_000
+    const far = now + 70 * 60_000
+    stubAgenda([
+      graphEvent(graphWall(near, zone), graphWall(near + 15 * 60_000, zone), 'Mumbai Person'),
+      graphEvent(graphWall(far, zone), graphWall(far + 15 * 60_000, zone), 'Later Person')
+    ])
+    const result = await calendarToday(zone)
+    expect(result.ok).toBe(true)
+    expectNamesStayOffTheWire(['Mumbai Person', 'Later Person'], result.events)
+    const terms = calendarVocabularyTerms(Date.now())
+    expect(terms).toContain('Mumbai Person')
+    expect(terms).not.toContain('Later Person')
+  })
+
+  it('reads an offset-less Today clock as UTC when the agenda zone is UTC', async () => {
+    enableAttendeeNames()
+    const now = Date.now()
+    const end = now + 30 * 60_000
+    const fetchMock = stubAgenda([graphEvent(graphNaiveUtc(now), graphNaiveUtc(end), 'Utc Person')])
+    await calendarToday('UTC')
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, { headers: Record<string, string> }]
+    expect(init.headers.Prefer).toBe('outlook.timezone="UTC"')
+    expect(calendarVocabularyTerms(Date.now())).toEqual(['Utc Person'])
   })
 })

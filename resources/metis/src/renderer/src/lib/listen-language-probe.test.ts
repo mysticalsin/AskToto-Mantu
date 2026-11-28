@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { advanceLanguageProbe, shouldProbeLanguageWindow, type SwitchRun } from './listen-language-probe'
+import {
+  advanceLanguageProbe,
+  detectProbeLanguages,
+  shouldProbeLanguageWindow,
+  type SwitchRun
+} from './listen-language-probe'
+
+const FRENCH = "alors nous allons voir ça avec vous, mais pas pour aujourd'hui"
+const GERMAN = 'wir haben das nicht mit der neuen Version gemacht, aber das ist gut'
+const ENGLISH = 'so we are going to look at this with you, but not for today'
 
 describe('advanceLanguageProbe — a misread language does not reset a confirming run', () => {
   it('keeps the confirming run when one stray detection interrupts it (first pin)', () => {
@@ -41,6 +50,29 @@ describe('advanceLanguageProbe — a misread language does not reset a confirmin
       expect(next.shouldPin).toBe(false)
       run = next.switchRun
     }
+  })
+})
+
+describe('asrSpokenLanguages restricts probe detection', () => {
+  it('prefers the spoken set and ignores an unrelated language flip', () => {
+    expect(detectProbeLanguages(FRENCH, ['English', 'French']).primary).toBe('French')
+    expect(detectProbeLanguages(GERMAN, ['English', 'French']).primary).toBeNull()
+    expect(detectProbeLanguages(ENGLISH, []).primary).toBe('English')
+    const ignored = advanceLanguageProbe({
+      detected: 'German',
+      pinnedLang: 'English',
+      switchRun: null,
+      spokenLanguages: ['English', 'French']
+    })
+    expect(ignored).toEqual({ pinnedLang: 'English', switchRun: null, shouldPin: false })
+    const allowed = advanceLanguageProbe({
+      detected: 'French',
+      pinnedLang: 'English',
+      switchRun: null,
+      spokenLanguages: ['English', 'French']
+    })
+    expect(allowed.shouldPin).toBe(false)
+    expect(allowed.switchRun).toMatchObject({ lang: 'French', count: 1 })
   })
 })
 

@@ -332,6 +332,30 @@ describe('probeResultIsStale — a probe must not outlive its session (MQA-157)'
       )
     )
   })
+
+  it('re-checks the epoch after the spoken-language settings read, not only before it', () => {
+    const start = listenSrc.indexOf('const probeLanguageWindow = useCallback')
+    const end = listenSrc.indexOf('.catch(() => {', start)
+    const body = listenSrc.slice(start, end)
+    const settingsAt = body.indexOf('getSettings')
+    const staleAt = body.lastIndexOf('probeResultIsStale')
+    expect(settingsAt).toBeGreaterThan(-1)
+    expect(staleAt).toBeGreaterThan(settingsAt)
+  })
+
+  it('clears the per-window Whisper fallback cap when a new session starts', () => {
+    const start = listenSrc.indexOf('const myEpoch = ++sessionEpochRef.current')
+    const end = listenSrc.indexOf('const meetingAdmitted', start)
+    const body = listenSrc.slice(start, end)
+    expect(body).toMatch(/resetParakeetWindowFallbackSession\(\)/)
+  })
+
+  it('asks the live Whisper worker for a window fallback and does not read a removed readyRef', () => {
+    expect(listenSrc).not.toMatch(/\breadyRef\b/)
+    expect(listenSrc).toMatch(
+      /workerRef\.current \? whisperWindowTranscriber\(workerRef\.current\) : null/
+    )
+  })
 })
 
 // MQA-163 — the Windows half of the system-audio watcher retried a FULL display-capture acquisition every

@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
-import { feedParakeetWindow, PARAKEET_STALLED_MSG, parakeetStallNote, windowHadSpeech, withParakeetStallNote } from './listen-parakeet-window'
+import {
+  feedParakeetWindow,
+  feedParakeetWindowWithFallback,
+  PARAKEET_STALLED_MSG,
+  parakeetStallNote,
+  windowHadSpeech,
+  withParakeetStallNote
+} from './listen-parakeet-window'
 
 describe('feedParakeetWindow', () => {
   it('returns the first successful result without retrying', async () => {
@@ -47,12 +54,30 @@ describe('withParakeetStallNote', () => {
 })
 
 describe('windowHadSpeech', () => {
-  it('is false for silence, an empty window and an echo-cancelled (near zero) window, so a lost decode there is not a failure', () => {
+  it('is false for silence, an empty window, and an echo-cancelled window, so a lost decode is not a failure', () => {
     expect(windowHadSpeech(new Float32Array(16_000))).toBe(false)
     expect(windowHadSpeech(new Float32Array(0))).toBe(false)
     expect(windowHadSpeech(new Float32Array(16_000).fill(0.0002))).toBe(false)
   })
   it('is true for a window with real speech level', () => {
     expect(windowHadSpeech(new Float32Array(16_000).fill(0.05))).toBe(true)
+  })
+})
+
+describe('feedParakeetWindowWithFallback', () => {
+  it('keeps Parakeet for the next window after one Whisper window', async () => {
+    let calls = 0
+    const feed = async () => {
+      calls += 1
+      if (calls <= 2) throw new Error('window failed')
+      return 'second window'
+    }
+    const whisper = vi.fn(async () => ({ text: 'one window' }))
+    const first = await feedParakeetWindowWithFallback(feed, 20, Float32Array.from([1]), whisper)
+    expect(first).toMatchObject({ ok: true, value: { text: 'one window', engine: 'whisper-window-fallback' } })
+    expect(whisper).toHaveBeenCalledTimes(1)
+    const second = await feedParakeetWindowWithFallback(feed, 20, Float32Array.from([2]), whisper)
+    expect(second).toEqual({ ok: true, value: 'second window' })
+    expect(whisper).toHaveBeenCalledTimes(1)
   })
 })

@@ -96,6 +96,11 @@ function mainSources(): string[] {
 // Speech-engine `createStream()` calls (sherpa recognizer / extractor streams) are audio decoders, not model calls.
 const SPEECH_ENGINE_FILES = ['src/main/parakeet-asr-host.ts', 'src/main/speaker-embedding-host.ts']
 
+/** Local sherpa recognizer stream. Not an LLM `createStream({...})` call. */
+function isLocalRecognizerStream(file: string): boolean {
+  return src(file).includes('recognizer.createStream(')
+}
+
 interface EnclosingFunction {
   name: string
   body: string
@@ -350,7 +355,7 @@ function actualIndexFunction(name: string, globals: Record<string, unknown>): (.
 
 describe('M2-0412 — every createStream( call site in src/main resolves through the fleet policy', () => {
   const sites = mainSources()
-    .filter((f) => f !== LLM_ENTRYPOINT && !SPEECH_ENGINE_FILES.includes(f))
+    .filter((f) => f !== LLM_ENTRYPOINT && !SPEECH_ENGINE_FILES.includes(f) && !isLocalRecognizerStream(f))
     .flatMap(createStreamSites)
 
   it('finds the known call sites (a scan that finds nothing must not pass vacuously)', () => {

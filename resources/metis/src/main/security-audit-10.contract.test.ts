@@ -10,7 +10,11 @@ import { auditLog } from './logger'
 import { ipcModuleSource } from '../../scripts/lib/ipc-module-source'
 import { readModuleSource } from '../test-helpers/module-source'
 
-vi.mock('./auth', () => ({ getGraphToken: vi.fn(async () => 'synthetic-calendar-security-token') }))
+vi.mock('./auth', () => ({
+  getGraphToken: vi.fn(async () => 'synthetic-calendar-security-token'),
+  requireAuth: vi.fn(() => true),
+  authSessionGeneration: vi.fn(() => 1)
+}))
 vi.mock('./logger', () => ({ auditLog: vi.fn() }))
 
 const indexSrc = readFileSync(join(__dirname, 'index.ts'), 'utf8')

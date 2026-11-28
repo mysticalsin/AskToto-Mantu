@@ -222,3 +222,223 @@ describe('parakeet-asr-host native boundary', () => {
     expect(gated.sent[0]).toEqual({ type: 'result', id: 'gated', text: 'No' })
   })
 })
+
+const GIB = 1024 ** 3
+
+function hotwordHost(opts: {
+  total: number
+  free: number
+  greedy: string[]
+  beam?: string[]
+  onCreate?: (lines: string) => void
+  scheduleIdle?: (fn: () => void, ms: number) => unknown
+  clearIdle?: (timer: unknown) => void
+  onWaveform?: (samples: Float32Array) => void
+}): { port: FakePort; factory: ReturnType<typeof vi.fn>; greedyConstruct: ReturnType<typeof vi.fn> } {
+  const port = new FakePort()
+  let greedyAt = 0
+  let beamAt = 0
+  class Greedy {
+    createStream() {
+      return { acceptWaveform: () => {} }
+    }
+    async decodeAsync() {}
+    getResult() {
+      return { text: opts.greedy[greedyAt++] ?? '' }
+    }
+  }
+  const greedyConstruct = vi.fn(function GreedyFactory() {
+    return new Greedy()
+  })
+  const factory = vi.fn((_files: unknown, lines: string) => {
+    opts.onCreate?.(lines)
+    return {
+      createStream: () => ({
+        acceptWaveform: (payload?: unknown) => {
+          const samples = (payload as { samples?: Float32Array } | undefined)?.samples
+          if (samples) opts.onWaveform?.(samples)
+        }
+      }),
+      decodeAsync: async () => {},
+      getResult: () => ({ text: opts.beam?.[beamAt++] ?? '' })
+    }
+  })
+  attachParakeetHost(port, {
+    loadSherpa: () => ({ OfflineRecognizer: greedyConstruct }),
+    logError: vi.fn(),
+    ram: { totalmem: () => opts.total, freemem: () => opts.free },
+    createHotwordRecognizer: factory,
+    idleMs: 120_000,
+    scheduleIdle: opts.scheduleIdle,
+    clearIdle: opts.clearIdle
+  })
+  return { port, factory, greedyConstruct }
+}
+
+async function transcribe(port: FakePort, id: string, vocabulary: string[]): Promise<void> {
+  const pcm = new Float32Array(1600).fill(0.1)
+  port.emit('message', { data: { type: 'transcribe', id, files, pcm: pcm.buffer, vocabulary } })
+  await waitForCount(port, port.sent.length + 1)
+}
+
+describe('parakeet hotword second pass', () => {
+  it('never builds a hotword recognizer on 8 GiB or when under 4 GiB is free', async () => {
+    const lowTotal = hotwordHost({ total: 8 * GIB, free: 6 * GIB, greedy: ['see Mantue'] })
+    await transcribe(lowTotal.port, 'low-total', ['Mantu'])
+    expect(lowTotal.factory).not.toHaveBeenCalled()
+    expect(lowTotal.port.sent[0]).toEqual({ type: 'result', id: 'low-total', text: 'see Mantu' })
+
+    const lowFree = hotwordHost({ total: 16 * GIB, free: 2 * GIB, greedy: ['see Mantue'] })
+    await transcribe(lowFree.port, 'low-free', ['Mantu'])
+    expect(lowFree.factory).not.toHaveBeenCalled()
+    expect(lowFree.port.sent[0]).toEqual({ type: 'result', id: 'low-free', text: 'see Mantu' })
+  })
+
+  it('runs greedy first, redecodes only a near-miss, and unloads after idle', async () => {
+    const idle: { fn: (() => void) | null } = { fn: null }
+    const host = hotwordHost({
+      total: 16 * GIB,
+      free: 6 * GIB,
+      greedy: ['hello there friend', 'see Mantue', 'see Mantue', 'alpha Mantue beta', 'see Mantue'],
+      beam: ['see Mantu please', 'see Mantu please', 'one two three four five six Mantu', 'see Mantu please'],
+      scheduleIdle: (fn) => {
+        idle.fn = fn
+        return 1
+      },
+      clearIdle: () => {
+        idle.fn = null
+      }
+    })
+    await transcribe(host.port, 'plain', ['Mantu'])
+    expect(host.factory).not.toHaveBeenCalled()
+    expect(host.port.sent[0]).toEqual({ type: 'result', id: 'plain', text: 'hello there friend' })
+    expect(host.greedyConstruct.mock.calls[0]?.[0]).toMatchObject({ decodingMethod: 'greedy_search' })
+
+    await transcribe(host.port, 'near', ['Mantu'])
+    expect(host.factory).toHaveBeenCalledTimes(1)
+    expect(String(host.factory.mock.calls[0]?.[1])).toContain('Mantu -1')
+    expect(host.port.sent[1]).toEqual({ type: 'result', id: 'near', text: 'see Mantu please' })
+
+    await transcribe(host.port, 'reuse', ['Mantu'])
+    expect(host.factory).toHaveBeenCalledTimes(1)
+    expect(host.port.sent[2]).toEqual({ type: 'result', id: 'reuse', text: 'see Mantu please' })
+
+    await transcribe(host.port, 'reject', ['Mantu'])
+    expect(host.port.sent[3]).toEqual({ type: 'result', id: 'reject', text: 'alpha Mantu beta' })
+
+    idle.fn?.()
+    await transcribe(host.port, 'again', ['Mantu'])
+    expect(host.factory).toHaveBeenCalledTimes(2)
+    expect(host.greedyConstruct).toHaveBeenCalledTimes(1)
+  })
+
+  it('redecodes the window that produced the greedy text, including tail pad and head trim', async () => {
+    const tailSeen: number[] = []
+    const tail = hotwordHost({
+      total: 16 * GIB,
+      free: 6 * GIB,
+      greedy: ['see Mantue'],
+      beam: ['see Mantu'],
+      onWaveform: (samples) => tailSeen.push(samples.length)
+    })
+    const tailPcm = new Float32Array(1_600).fill(0.1)
+    tail.port.emit('message', {
+      data: { type: 'transcribe', id: 'tail', files, pcm: tailPcm.buffer, vocabulary: ['Mantu'] }
+    })
+    await waitForCount(tail.port, 1)
+    expect(tailSeen).toEqual([tailPcm.length + Math.round(16_000 * 0.5)])
+
+    const retrySeen: number[] = []
+    const retry = hotwordHost({
+      total: 16 * GIB,
+      free: 6 * GIB,
+      greedy: ['', 'see Mantue'],
+      beam: ['see Mantu'],
+      onWaveform: (samples) => retrySeen.push(samples.length)
+    })
+    const retryPcm = new Float32Array(4_800).fill(0.1)
+    retry.port.emit('message', {
+      data: { type: 'transcribe', id: 'retry', files, pcm: retryPcm.buffer, vocabulary: ['Mantu'] }
+    })
+    await waitForCount(retry.port, 1)
+    expect(retrySeen).toEqual([retryPcm.length + Math.round(16_000 * 0.6)])
+
+    const trimSeen: number[] = []
+    const trim = hotwordHost({
+      total: 16 * GIB,
+      free: 6 * GIB,
+      greedy: ['', '', 'see Mantue'],
+      beam: ['see Mantu'],
+      onWaveform: (samples) => trimSeen.push(samples.length)
+    })
+    const trimPcm = new Float32Array(40_000).fill(0.1)
+    trim.port.emit('message', {
+      data: { type: 'transcribe', id: 'trim', files, pcm: trimPcm.buffer, vocabulary: ['Mantu'] }
+    })
+    await waitForCount(trim.port, 1)
+    const trimmed = trimPcm.length - Math.round(16_000 * 0.1)
+    expect(trimSeen).toEqual([trimmed + Math.round(16_000 * 0.5)])
+  })
+
+  it('repairs a second near-miss after the beam accepts the first', async () => {
+    const host = hotwordHost({
+      total: 16 * GIB,
+      free: 6 * GIB,
+      greedy: ['see Mantue about Azure Dev OPS'],
+      beam: ['see Mantu about Azure Dev OPS']
+    })
+    await transcribe(host.port, 'both', ['Mantu', 'Azure DevOps'])
+    expect(host.port.sent[0]).toEqual({
+      type: 'result',
+      id: 'both',
+      text: 'see Mantu about Azure DevOps'
+    })
+  })
+
+  it('keeps a word the beam added while repairing the remaining near-miss', async () => {
+    const host = hotwordHost({
+      total: 16 * GIB,
+      free: 6 * GIB,
+      greedy: ['see Mantue about Azure Dev OPS'],
+      beam: ['see Mantu about Azure Dev OPS please']
+    })
+    await transcribe(host.port, 'kept', ['Mantu', 'Azure DevOps'])
+    expect(host.factory).toHaveBeenCalledTimes(1)
+    expect(host.port.sent[0]).toEqual({
+      type: 'result',
+      id: 'kept',
+      text: 'see Mantu about Azure DevOps please'
+    })
+  })
+
+  it('repairs a builtin miss on an accepted beam when the vocabulary is only a calendar name', async () => {
+    const host = hotwordHost({
+      total: 16 * GIB,
+      free: 6 * GIB,
+      greedy: ['ask Priya Naire about Azure Dev OPS'],
+      beam: ['ask Priya Nair about Azure Dev OPS now.']
+    })
+    await transcribe(host.port, 'calendar', ['Priya Nair'])
+    expect(host.port.sent[0]).toEqual({
+      type: 'result',
+      id: 'calendar',
+      text: 'ask Priya Nair about Azure DevOps now.'
+    })
+  })
+
+  it('canonicalises an accepted beam and still repairs the second near-miss', async () => {
+    const host = hotwordHost({
+      total: 16 * GIB,
+      free: 6 * GIB,
+      greedy: ['see Mantue about Azure Dev OPS'],
+      beam: ['see mantu about Azure Dev OPS.']
+    })
+    await transcribe(host.port, 'case', ['Mantu'])
+    expect(host.port.sent[0]).toEqual({
+      type: 'result',
+      id: 'case',
+      text: 'see Mantu about Azure DevOps.'
+    })
+  })
+})
+
