@@ -56,8 +56,8 @@ export function unsetDealShortcutNote(action: HotkeyAction, dustReady: boolean, 
 }
 
 /**
- * A shortcut that already has a chord still names why it cannot finish.
- * An unknown device list stays quiet. Explain and the other unset rows stay editable.
+ * A shortcut names why it cannot finish. Explain and What to say next stay editable.
+ * An unknown device list stays quiet. Open settings stays a normal shortcut.
  */
 export function shortcutRunNote(
   action: HotkeyAction,
@@ -75,7 +75,15 @@ export function shortcutRunNote(
   }
   if (action === 'spotlight-ref' && input.dustReady === false) return spotlightRefUnavailableMessage()
   if (!input.readerOff) return null
-  if (action === 'capture' || action === 'factcheck' || action === 'summarize') return SCREEN_READER_ABSENT
+  if (
+    action === 'capture' ||
+    action === 'factcheck' ||
+    action === 'summarize' ||
+    action === 'explain' ||
+    action === 'whatnext'
+  ) {
+    return SCREEN_READER_ABSENT
+  }
   return null
 }
 
