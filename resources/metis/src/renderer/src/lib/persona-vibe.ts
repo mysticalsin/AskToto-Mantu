@@ -2,10 +2,19 @@
  * Act 4 (Vibe) — onboarding mode picker. One entry per built-in mode
  * (`BUILTIN_MODE_LABELS` / `CONVERSATION_MODES`). Each "changes" line is grounded
  * in `DEFAULT_MODE_PROMPTS` (persona-vibe.test.ts).
+ *
+ * OnboardingPersonaId still names the four retired ids. The frozen persona card's
+ * icon map is a record of that union, and that file cannot change.
  */
 import type { BuiltinMode } from '@shared/ipc'
+import { foldedModeId } from '@shared/meeting-mode'
 
-export type OnboardingPersonaId = BuiltinMode
+export type OnboardingPersonaId =
+  | BuiltinMode
+  | 'recruiting'
+  | 'negotiation'
+  | 'presentation'
+  | 'support'
 
 export interface PersonaVibe {
   id: OnboardingPersonaId
@@ -34,43 +43,20 @@ export const ONBOARDING_PERSONAS: readonly PersonaVibe[] = [
     changes: 'Names the objection as it lands and pushes every call toward a concrete next step.'
   },
   {
-    id: 'recruiting',
-    label: 'Recruiting',
-    vibe: "The interviewer's edge",
-    changes: 'Feeds you one STAR probe at a time and challenges answers that stay vague.'
+    id: 'cold-call',
+    label: 'Cold call',
+    vibe: 'Open, then earn the next',
+    changes: 'Earn the next 10 seconds, handle the objection, ask for a booked meeting.'
   },
   {
     id: 'interview',
     label: 'Interview',
     vibe: 'Your side of the table',
     changes: 'Writes the spoken answer in the first sentence, first person.'
-  },
-  {
-    id: 'negotiation',
-    label: 'Negotiation',
-    vibe: 'Calm and firm',
-    changes: 'One move: anchor, counter, trade, hold, or close. Never concede for free.'
-  },
-  {
-    id: 'presentation',
-    label: 'Presentation',
-    vibe: 'Own the room',
-    changes: 'Answer the floor, headline first, then one proof point.'
-  },
-  {
-    id: 'support',
-    label: 'Support',
-    vibe: 'Fix it, then follow up',
-    changes: 'Resolve the issue: empathy first, then what you will do and by when.'
-  },
-  {
-    id: 'cold-call',
-    label: 'Cold Calling',
-    vibe: 'Open, then earn the next',
-    changes: 'Earn the next 10 seconds, handle the objection, ask for a booked meeting.'
   }
 ] as const
 
-export function personaVibe(id: OnboardingPersonaId): PersonaVibe {
-  return ONBOARDING_PERSONAS.find((p) => p.id === id) ?? ONBOARDING_PERSONAS[0]
+export function personaVibe(id: string): PersonaVibe {
+  const key = foldedModeId(typeof id === 'string' ? id.trim() : '')
+  return ONBOARDING_PERSONAS.find((p) => p.id === key) ?? ONBOARDING_PERSONAS[0]
 }

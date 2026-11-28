@@ -6,6 +6,7 @@
 import type { ListResult as AssistantListResult } from '@shared/assistants'
 import type { GetResult } from '@shared/conversation-workspace'
 import { HomeSnapshotSchema, type HomeAssistant, type HomeCues, type HomeSnapshot } from '@shared/home'
+import { canonicalizeModeId } from '@shared/meeting-mode'
 import type { QuietMode, QuietPolicy } from '@shared/quiet-mode-settings'
 
 export interface HomeReadModelDeps {
@@ -31,11 +32,12 @@ export function readHomeCues(deps: HomeReadModelDeps, assistants: readonly HomeA
   } catch {
     mode = null
   }
+  const canonical = mode && SYSTEM_ID.test(mode) ? canonicalizeModeId(mode) : ''
   const role =
-    mode && SYSTEM_ID.test(mode)
+    canonical && SYSTEM_ID.test(canonical)
       ? {
-          assistantId: `sys-${mode}`,
-          name: assistants?.find((a) => a.assistantId === `sys-${mode}`)?.name ?? null
+          assistantId: `sys-${canonical}`,
+          name: assistants?.find((a) => a.assistantId === `sys-${canonical}`)?.name ?? null
         }
       : null
   let meeting: HomeCues['meeting'] = 'idle'

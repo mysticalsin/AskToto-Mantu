@@ -1,9 +1,10 @@
 /**
- * Mode-specific recap layout. Sales / recruiting / meeting (and the other six) render as
- * distinct section cards, not one markdown blob. Used by Review and Act 2.
+ * Mode-specific recap layout. Each kept mode renders its own section cards.
+ * A retired id uses the kept mode it folded into. Used by Review and Act 2.
  */
 import { recapLayoutFor, type RecapSectionDef } from '@shared/mode-recap'
 import { BUILTIN_MODE_LABELS, type BuiltinMode } from '@shared/ipc'
+import { canonicalizeModeId } from '@shared/meeting-mode'
 
 export interface ModeRecapSectionView {
   heading: string
@@ -39,8 +40,11 @@ export function ModeRecapView({
   sections: ModeRecapSectionView[]
   title?: string
 }): JSX.Element {
-  const label = Object.prototype.hasOwnProperty.call(BUILTIN_MODE_LABELS, mode) ? BUILTIN_MODE_LABELS[mode as BuiltinMode] : 'Métis'
-  const layout: readonly RecapSectionDef[] = recapLayoutFor(mode)
+  const shown = canonicalizeModeId(mode) || 'general'
+  const label = Object.prototype.hasOwnProperty.call(BUILTIN_MODE_LABELS, shown)
+    ? BUILTIN_MODE_LABELS[shown as BuiltinMode]
+    : 'Métis'
+  const layout: readonly RecapSectionDef[] = recapLayoutFor(shown)
   const ranks = new Map(layout.map((section, index) => [section.heading.toLowerCase(), index]))
   // Known sections keep the mode's usual order. Everything else follows in source order, including
   // repeated headings: a Map keyed by heading used to overwrite their earlier bodies silently.
@@ -49,7 +53,7 @@ export function ModeRecapView({
     .sort((a, b) => a.rank - b.rank || a.index - b.index)
 
   return (
-    <div className="mode-recap flex w-full flex-col gap-2.5 text-left" data-mode={mode}>
+    <div className="mode-recap flex w-full flex-col gap-2.5 text-left" data-mode={shown}>
       <div className="text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
         {title ?? `${label} summary`}
       </div>

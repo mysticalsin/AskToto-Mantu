@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type MutableRefObject } from 'react'
 import type { ChatTurn } from '@shared/ipc'
+import { foldedModeId } from '@shared/meeting-mode'
 import type { AppendResult, DraftGetResult, EmptyResult, HistoryResult, OpenResult } from '@shared/conversations'
 
 /** The slice of `window.toto.conversations` this surface uses. */
@@ -50,7 +51,7 @@ export interface ConversationPersistence {
 }
 
 /** The persisted-thread assistant for a conversation mode: one thread per mode. */
-export const assistantIdForMode = (mode: string): string => `sys-${mode}`
+export const assistantIdForMode = (mode: string): string => `sys-${foldedModeId(mode)}`
 
 const SIGNED_OUT = new Set(['signed-out', 'stale'])
 /** A chat open that never answers must not leave the thread pending. */
