@@ -89,6 +89,14 @@ export function withSpeakerDevices(row: CaptureRightRow, deviceCount: number | n
   if (row.kind !== 'meetingAudio' || deviceCount !== 0) return row
   return { ...row, statusText: 'No speaker', hint: SPEAKER_MISSING_HINT, fix: 'none', buttonLabel: null }
 }
+
+/** A screen row cannot be read when this computer has no screen reader. Unknown keeps the test. */
+export const SCREEN_READER_MISSING_HINT = 'The screen reader is not on this computer, so the screen cannot be read.'
+
+export function withScreenReader(row: CaptureRightRow, readerOff: boolean): CaptureRightRow {
+  if (row.kind !== 'screen' || !readerOff) return row
+  return { ...row, statusText: 'No reader', hint: SCREEN_READER_MISSING_HINT, fix: 'none', buttonLabel: null }
+}
 const WAITING_TEXT = 'Waiting for you in System Settings'
 const WAITING_HINT = 'Switch on Métis in the list. This page updates by itself.'
 const REOPEN_HINT = 'Métis needs to reopen to finish.'

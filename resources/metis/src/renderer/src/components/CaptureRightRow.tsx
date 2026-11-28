@@ -10,6 +10,7 @@ import {
   deriveCaptureRights,
   MICROPHONE_MISSING_HINT,
   withMicrophoneDevices,
+  withScreenReader,
   withSpeakerDevices,
   type CaptureRightKind,
   type CaptureRightRow,
@@ -17,6 +18,8 @@ import {
   type CaptureTestState
 } from '@shared/capture-rights'
 import type { PlatformPermissions } from '@shared/screen-permission'
+import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
+import { screenReaderFromAvailability } from '../lib/ask-placeholder'
 import { isLinux, isWindows } from '../lib/keys'
 import {
   MEETING_LIVE_POLL_MS,
@@ -380,8 +383,18 @@ export function useCaptureRights(opts: { resumeOnboarding?: boolean; autoTest?: 
   const alive = useRef(true)
   const inflight = useRef<{ meetingAudio?: boolean; screen?: boolean }>({})
   const [meetingLive, setMeetingLiveState] = useState(meetingIsLive)
+  const [readerOff, setReaderOff] = useState(false)
   useEffect(() => {
     alive.current = true
+    const read = window.toto?.getSettings
+    if (typeof read === 'function') {
+      void read()
+        .then((settings) => {
+          if (!alive.current) return
+          setReaderOff(screenReaderFromAvailability(settings.ocrAvailable, settingsCopyPlatform()) === 'off')
+        })
+        .catch(() => undefined)
+    }
     return () => {
       alive.current = false
     }
@@ -500,10 +513,13 @@ export function useCaptureRights(opts: { resumeOnboarding?: boolean; autoTest?: 
     () =>
       perms
         ? derive(perms, tests, blocked, waiting).map((row) =>
-            withSpeakerDevices(withMicrophoneDevices(row, audioDevices?.input ?? null), audioDevices?.output ?? null)
+            withScreenReader(
+              withSpeakerDevices(withMicrophoneDevices(row, audioDevices?.input ?? null), audioDevices?.output ?? null),
+              readerOff
+            )
           )
         : [],
-    [perms, tests, blocked, waiting, derive, audioDevices]
+    [perms, tests, blocked, waiting, derive, audioDevices, readerOff]
   )
 
   // Onboarding: once the OS says yes, the 3 s self-tests run by themselves, one after the other.

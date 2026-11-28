@@ -9,6 +9,7 @@ import {
   deriveCaptureRights,
   macAtLeast,
   withMicrophoneDevices,
+  withScreenReader,
   withSpeakerDevices,
   type CaptureRightRow,
   type RightsInput
@@ -385,6 +386,13 @@ describe('F9: app path helpers and pane fallbacks', () => {
       buttonLabel: null
     })
     expect(withSpeakerDevices(audio, null)).toEqual(audio)
+    const screen = by(linux, 'screen')
+    expect(withScreenReader(screen, true)).toMatchObject({
+      statusText: 'No reader',
+      hint: 'The screen reader is not on this computer, so the screen cannot be read.',
+      buttonLabel: null
+    })
+    expect(withScreenReader(screen, false)).toEqual(screen)
   })
 
   it('an unrun capture test says it has not been tested', () => {
