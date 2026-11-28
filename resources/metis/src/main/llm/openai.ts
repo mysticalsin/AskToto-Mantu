@@ -2,7 +2,7 @@ import OpenAI from 'openai'
 import type { AskStart } from '@shared/ipc'
 import { isOpenAICloudCacheEligible, mapOpenAIUsage, unsupportedCacheUsage } from '@shared/operator'
 import { PROVIDERS, requiresUserBaseUrl, type ProviderId } from '@shared/providers'
-import { type StreamCompletion, type StreamOptions, type StreamHandle, errMsg, idleWatchdog, userText, imageMime, VISION_GUARD } from './shared'
+import { type StreamCompletion, type StreamOptions, type StreamHandle, errMsg, idleWatchdog, userText } from './shared'
 import { noteHeadroomFromHeaders, type HeaderBag } from './usage-headroom'
 
 /** Endpoints that 400'd on prompt-cache fields. Retry without them and stay stripped. */
@@ -31,18 +31,7 @@ function openaiMessages(req: AskStart, system: string, breakpoint = false, cache
       : system
   const msgs: any[] = [{ role: 'system', content: systemContent }]
   for (const t of req.history) msgs.push({ role: t.role, content: t.content })
-  const text = userText(req)
-  if (req.mode === 'vision' && req.image) {
-    msgs.push({
-      role: 'user',
-      content: [
-        { type: 'text', text: text + VISION_GUARD },
-        { type: 'image_url', image_url: { url: `data:${imageMime(req.image)};base64,${req.image}` } }
-      ]
-    })
-  } else {
-    msgs.push({ role: 'user', content: text })
-  }
+  msgs.push({ role: 'user', content: userText(req) })
   return msgs
 }
 

@@ -26,12 +26,10 @@ export function listeningAsrThreads(cpuCount: number, ramGB: number): number {
 
 /**
  * How long an unchanged description stays fresh after a matching frame hash.
- * The wait doubles, and every machine stops at 30s. A changed frame is hashed on the
- * 6s tick, so this wait does not hide it. `ramGB` is the class the caller measured;
- * it does not raise the cap, including when the figure is missing.
+ * The wait doubles, and every machine stops at 30s. A changed frame is hashed
+ * within 6s, so this wait does not hide it.
  */
-export function staticScreenHoldMs(passes: number, ramGB: number): number {
+export function staticScreenHoldMs(passes: number): number {
   const count = Number.isFinite(passes) ? Math.max(0, Math.floor(passes)) : 0
-  const cap = ramGB > 8 ? 30_000 : 30_000
-  return Math.min(cap, 6_000 * 2 ** Math.min(count, 6))
+  return Math.min(30_000, 6_000 * 2 ** Math.min(count, 6))
 }

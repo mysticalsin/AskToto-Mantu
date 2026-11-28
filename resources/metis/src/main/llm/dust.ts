@@ -3,7 +3,6 @@ import { authStatus } from '../auth'
 import { auditLog } from '../logger'
 import { type StreamOptions, type StreamHandle, errMsg, idleWatchdog, userText } from './shared'
 import { registerDustConversationState } from './dust-conversation-state'
-import { attachScreenshot, type DustFileContentFragment } from './dust-attachments'
 import { createDustApi } from './dust-client'
 import { dustAgentUnavailableMessage } from '@shared/quick-actions'
 import { DUST_SPOTLIGHT_REF_AGENT_ID } from '@shared/ipc'
@@ -202,10 +201,6 @@ export function streamDust(opts: StreamOptions): StreamHandle {
   // the user configured (mode prompt, profile, imported context documents, and the anti-injection
   // guard) into the message itself — otherwise the model ignores what they sent.
   const preamble = opts.system ? opts.system.trim() + '\n\n— — — — —\n\n' : ''
-  // Screen questions: Dust messages are text-only, so the screenshot rides along as a content fragment
-  // (an uploaded file the agent's model reads). Uploaded once and reused across an auth-refresh replay.
-  const wantsScreenshot = opts.req.mode === 'vision' && !!opts.req.image
-  let screenshotFragment: DustFileContentFragment | null = null
   const run = async (
     creds: { apiKey: string; workspaceId?: string; baseURL?: string },
     allowRetry: boolean
@@ -231,17 +226,6 @@ export function streamDust(opts: StreamOptions): StreamHandle {
       if (!fresh) return false
       await run(fresh, false)
       return true
-    }
-    // Upload the screenshot before touching the conversation so a vision-capable Dust agent can see the
-    // screen. Cached across an auth replay (the fileId is workspace-scoped, valid under the fresh token).
-    // A non-auth upload failure is a pre-token error: return it so the ask fails over to a vision provider.
-    if (wantsScreenshot && !screenshotFragment) {
-      const attached = await attachScreenshot(api, opts.req.image as string)
-      if (!attached.ok) {
-        if (await retryIfAuth(attached.error)) return
-        return fail(errMsg(attached.error))
-      }
-      screenshotFragment = attached.contentFragment
     }
     const workspaceId = creds.workspaceId || ''
     const cacheKey = conversationKey(workspaceId, opts.model, opts.systemParts?.mode)
@@ -303,23 +287,6 @@ export function streamDust(opts: StreamOptions): StreamHandle {
       if (reusable) {
         // This ask claimed a conversation created elsewhere (e.g. the prewarm), so nobody must wait on it.
         releaseGate()
-        // Screen question on an ongoing conversation: postUserMessage takes no attachment, so the screenshot
-        // is attached to the conversation via its own content fragment first, then the message follows.
-        if (screenshotFragment) {
-          const frag = await api.postContentFragment({
-            conversationId: reusable.conversationId,
-            contentFragment: screenshotFragment,
-            signal: controller.signal
-          })
-          if (frag.isErr()) {
-            // A cancelled ask says nothing about the conversation, so the meeting thread stays cached.
-            if (controller.signal.aborted) return
-            if (await retryIfAuth(frag.error)) return
-            // Stale/deleted conversation — fall back to a fresh one (which attaches the fragment at create).
-            activeConversations.delete(cacheKey)
-            return run(creds, allowRetry)
-          }
-        }
         // Same meeting, same agent — continue the existing conversation instead of starting cold.
         const posted = await api.postUserMessage({
           conversationId: reusable.conversationId,
@@ -356,8 +323,6 @@ export function streamDust(opts: StreamOptions): StreamHandle {
           title: null,
           visibility: 'unlisted',
           message: messageBody,
-          // Attach the screenshot at creation so it lands with the first user message.
-          ...(screenshotFragment ? { contentFragment: screenshotFragment } : {}),
           signal: controller.signal
         })
         releaseGate()

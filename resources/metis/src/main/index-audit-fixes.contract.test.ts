@@ -363,7 +363,7 @@ describe('MQA-081 — a wrong-monitor capture is flagged and keyed to the displa
     disp: { id: number }
   ) => { displayMismatch: boolean; dispId: number }
   const resolveCapture = (): ResolveCapture => {
-    const block = sliceBetween("const capturedId = String(src.display_id ?? '')", 'return { image: jpeg.toString')
+    const block = sliceBetween("const capturedId = String(src.display_id ?? '')", 'return {')
     return new Function('src', 'matched', 'disp', `${block}\nreturn { displayMismatch, dispId }`) as ResolveCapture
   }
 

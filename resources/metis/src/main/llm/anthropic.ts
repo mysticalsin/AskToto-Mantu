@@ -1,22 +1,11 @@
 import Anthropic from '@anthropic-ai/sdk'
 import type { AskStart } from '@shared/ipc'
 import { mapAnthropicUsage, type CacheTtl } from '@shared/operator'
-import { type StreamCompletion, type StreamOptions, type StreamHandle, errMsg, idleWatchdog, userText, imageMime, VISION_GUARD } from './shared'
+import { type StreamCompletion, type StreamOptions, type StreamHandle, errMsg, idleWatchdog, userText } from './shared'
 
 function anthropicMessages(req: AskStart): Anthropic.MessageParam[] {
   const msgs: Anthropic.MessageParam[] = req.history.map((t) => ({ role: t.role, content: t.content }))
-  const text = userText(req)
-  if (req.mode === 'vision' && req.image) {
-    msgs.push({
-      role: 'user',
-      content: [
-        { type: 'image', source: { type: 'base64', media_type: imageMime(req.image), data: req.image } },
-        { type: 'text', text: text + VISION_GUARD }
-      ]
-    })
-  } else {
-    msgs.push({ role: 'user', content: text })
-  }
+  msgs.push({ role: 'user', content: userText(req) })
   return msgs
 }
 

@@ -1,0 +1,215 @@
+/**
+ * Off-main screen frames. Decode, resize, fingerprint and OCR run in one long-lived utility process.
+ * Main receives text and a luma print, not pixels to keep.
+ */
+import { join } from 'node:path'
+
+/** Local copies of the screen-ocr shapes. Infrastructure does not import a feature. */
+interface TilePrint {
+  bits: bigint
+  level: number
+}
+
+interface FramePrint {
+  tiles: TilePrint[]
+}
+
+interface NormalizedBox {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+interface ScreenTextLine {
+  text: string
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+interface ScreenText {
+  width: number
+  height: number
+  lines: ScreenTextLine[]
+}
+
+interface ScreenReading {
+  text: ScreenText
+  pictures: NormalizedBox[]
+}
+
+export interface EncodedFrame {
+  image: string
+  width: number
+  height: number
+  ocrImage?: string
+  print: FramePrint | null
+}
+
+interface WirePrint {
+  tiles: Array<{ bits: string; level: number }>
+}
+
+interface FrameReply {
+  id?: string
+  print?: WirePrint | null
+  image?: string
+  width?: number
+  height?: number
+  ocrImage?: string
+  text?: ScreenReading['text'] | null
+  pictures?: NormalizedBox[]
+  flat?: string | null
+}
+
+type FrameChild = {
+  postMessage(message: unknown): void
+  on(event: 'message' | 'exit', listener: (payload: unknown) => void): unknown
+  kill(): void
+}
+
+export interface OcrFrameParent {
+  fingerprint(image: string): Promise<FramePrint | null>
+  encode(bitmap: Uint8Array, width: number, height: number, visionMaxEdge: number): Promise<EncodedFrame | null>
+  readText(image: string): Promise<string | null>
+  readLines(image: string): Promise<ScreenReading | null>
+  stop(): void
+}
+
+export interface OcrFrameParentOptions {
+  fork?: () => FrameChild
+}
+
+function restorePrint(wire: WirePrint | null | undefined): FramePrint | null {
+  if (!wire || !Array.isArray(wire.tiles) || wire.tiles.length === 0) return null
+  const tiles: FramePrint['tiles'] = []
+  for (const tile of wire.tiles) {
+    if (!tile || typeof tile.bits !== 'string' || typeof tile.level !== 'number') return null
+    try {
+      tiles.push({ bits: BigInt(tile.bits), level: tile.level })
+    } catch {
+      return null
+    }
+  }
+  return { tiles }
+}
+
+function defaultFork(): FrameChild {
+  // Loaded here so a unit test can pass its own fork and never boot Electron.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { utilityProcess } = require('electron') as typeof import('electron')
+  return utilityProcess.fork(join(__dirname, 'ocr-frame-host.js'), [], {
+    serviceName: 'metis-ocr-frame',
+    stdio: 'pipe'
+  })
+}
+
+export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFrameParent {
+  const fork = options.fork ?? defaultFork
+  let child: FrameChild | null = null
+  let nextId = 1
+  const pending = new Map<string, (reply: FrameReply | null) => void>()
+
+  const failPending = (): void => {
+    for (const done of pending.values()) done(null)
+    pending.clear()
+  }
+
+  const ensureChild = (): FrameChild | null => {
+    if (child) return child
+    try {
+      child = fork()
+    } catch {
+      return null
+    }
+    const current = child
+    current.on('message', (message: unknown) => {
+      const reply = message as FrameReply
+      if (!reply || typeof reply.id !== 'string') return
+      const done = pending.get(reply.id)
+      if (!done) return
+      pending.delete(reply.id)
+      done(reply)
+    })
+    current.on('exit', () => {
+      if (child === current) child = null
+      failPending()
+    })
+    return current
+  }
+
+  const ask = (body: Record<string, unknown>): Promise<FrameReply | null> => {
+    const target = ensureChild()
+    if (!target) return Promise.resolve(null)
+    const id = String(nextId++)
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        pending.delete(id)
+        resolve(null)
+      }, 15_000)
+      pending.set(id, (reply) => {
+        clearTimeout(timer)
+        resolve(reply)
+      })
+      try {
+        target.postMessage({ ...body, id })
+      } catch {
+        clearTimeout(timer)
+        pending.delete(id)
+        resolve(null)
+      }
+    })
+  }
+
+  return {
+    async fingerprint(image) {
+      const reply = await ask({ type: 'fingerprint', image })
+      return restorePrint(reply?.print)
+    },
+    async encode(bitmap, width, height, visionMaxEdge) {
+      const reply = await ask({ type: 'encode', bitmap, width, height, visionMaxEdge })
+      if (!reply?.image || !reply.width || !reply.height) return null
+      return {
+        image: reply.image,
+        width: reply.width,
+        height: reply.height,
+        ...(reply.ocrImage ? { ocrImage: reply.ocrImage } : {}),
+        print: restorePrint(reply.print)
+      }
+    },
+    async readText(image) {
+      const reply = await ask({ type: 'read', image })
+      return typeof reply?.flat === 'string' ? reply.flat : null
+    },
+    async readLines(image) {
+      const reply = await ask({ type: 'read', image })
+      if (!reply?.text || !(reply.text.width > 0 && reply.text.height > 0)) return null
+      return { text: reply.text, pictures: reply.pictures ?? [] }
+    },
+    stop() {
+      failPending()
+      try {
+        child?.kill()
+      } catch {
+        // Already gone.
+      }
+      child = null
+    }
+  }
+}
+
+let shared: OcrFrameParent | null = null
+
+/** The one frame helper. Tests replace the fork before the first read. */
+export function ocrFrames(): OcrFrameParent {
+  if (!shared) shared = createOcrFrameParent()
+  return shared
+}
+
+/** Install a fake utility process, or clear the singleton so the next read uses the real fork. */
+export function installOcrFrameParentForTest(fork: (() => FrameChild) | null): void {
+  shared?.stop()
+  shared = fork ? createOcrFrameParent({ fork }) : null
+}

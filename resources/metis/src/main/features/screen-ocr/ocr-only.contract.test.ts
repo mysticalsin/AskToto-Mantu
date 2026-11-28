@@ -1,0 +1,55 @@
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { readModuleSource } from '../../../test-helpers/module-source'
+import { WIN_OCR_PRIORITY_CLASS } from './win-ocr'
+
+describe('on-device OCR is the only screen reader', () => {
+  it('the background reader never posts a frame to a model', () => {
+    const src = readModuleSource(__dirname, '../../screen-preprocess').text
+    expect(src).not.toContain('image_url')
+    expect(src).not.toContain('describeOnce')
+    expect(src).not.toContain('chat/completions')
+  })
+
+  it('a vision ask is grounded from on-device text and the frame is released', () => {
+    const host = readModuleSource(__dirname, './host').text
+    expect(host).toContain('groundScreenAsk')
+    expect(host).not.toContain('nativeImage')
+    expect(host).not.toContain('findPictureRegions')
+    expect(host).toContain('ocrFrames')
+    expect(host).not.toContain('captureFollowUp.record')
+    expect(host).toContain('screenTextMemory.remember')
+    expect(host).toContain('ocrCopies.forget')
+    expect(host).toContain("export { screenTerms } from './screen-terms'")
+    const follow = host.slice(host.indexOf('followUp:'), host.indexOf('\n  forget:'))
+    expect(follow).toContain('ocrCopies.peek')
+    expect(follow).toContain('screenTextMemory.apply')
+  })
+
+  it('sends at most a 1280 px copy and the helper takes a fast 960 pass first', () => {
+    const host = readModuleSource(__dirname, './host').text
+    const frameHost = readModuleSource(__dirname, '../../ocr-frame-host').text
+    const parent = readModuleSource(__dirname, '../../infra/process/ocr-frame-parent').text
+    expect(host).toContain('export const OCR_MAX_EDGE = 1280')
+    expect(frameHost).toContain('const OCR_MAX_EDGE = 1280')
+    expect(parent).not.toContain('ocr-scan-worker')
+    expect(parent).not.toContain('scan(')
+    const swift = readFileSync(
+      join(dirname(readModuleSource(__dirname, './host').path), '../../../../native/mac-helper/OcrEngine.swift'),
+      'utf8'
+    )
+    expect(swift).toContain('recognitionLevel = .fast')
+    expect(swift).toContain('usesLanguageCorrection = false')
+    expect(swift).toContain('private let firstPassEdge = 960')
+    expect(swift).toContain('private let secondPassEdge = 1280')
+    expect(swift).not.toContain('.accurate')
+  })
+
+  it('the Windows helper stays one long-lived process at below-normal priority', () => {
+    expect(WIN_OCR_PRIORITY_CLASS).toBe('BelowNormal')
+    const src = readModuleSource(__dirname, './win-ocr').text
+    expect(src).toContain('WIN_OCR_PRIORITY_CLASS')
+    expect(src).not.toContain('new PowerShell')
+  })
+})
