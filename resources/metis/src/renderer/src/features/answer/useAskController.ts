@@ -356,8 +356,13 @@ export function useAskController(deps: AskControllerDeps) {
   }, [suggest.run, settings?.screenAsk, settings?.visionAvailable, requireProvider])
 
   const submit = useCallback(() => {
-    if (!requireProvider()) return
     const typed = input.trim()
+    const screenCanLook = Boolean(
+      (settings?.screenAsk ?? true) && settings?.visionAvailable && settings?.ocrAvailable !== false
+    )
+    // An empty ask with nothing to look at is not a sign-in. A typed question still needs an AI.
+    if (!listen.listening && !typed && !screenCanLook) return
+    if (!requireProvider()) return
     const caveman = applyCaveman(typed, settings?.askCaveman ?? DEFAULT_ASK_CAVEMAN)
     if (caveman.changed) void patch({ askCaveman: caveman.next })
     const q = caveman.visiblePrompt
@@ -411,6 +416,7 @@ export function useAskController(deps: AskControllerDeps) {
     listen.listening,
     settings?.screenAsk,
     settings?.visionAvailable,
+    settings?.ocrAvailable,
     settings?.askFollowUpMemory,
     settings?.askCaveman,
     askScreen,

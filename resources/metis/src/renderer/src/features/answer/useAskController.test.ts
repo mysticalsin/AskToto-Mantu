@@ -650,6 +650,25 @@ describe('focus dedupe, speculative races, and a provider change mid-stream', ()
     expect(ask.run).not.toHaveBeenCalled()
   })
 
+  it('does not open Dust sign-in for a blank ask when the screen cannot be read', () => {
+    const onNeedDustSignIn = vi.fn()
+    const quiet = render({
+      input: '   ',
+      settings: { provider: 'dust', visionAvailable: false, ocrAvailable: false },
+      onNeedDustSignIn
+    })
+    quiet.api.submit()
+    expect(onNeedDustSignIn).not.toHaveBeenCalled()
+    expect(quiet.ask.run).not.toHaveBeenCalled()
+    const typed = render({
+      input: 'What changed?',
+      settings: { provider: 'dust', visionAvailable: false, ocrAvailable: false },
+      onNeedDustSignIn
+    })
+    typed.api.submit()
+    expect(onNeedDustSignIn).toHaveBeenCalledTimes(1)
+  })
+
   it('does not send a blank ask when the screen cannot be used', () => {
     const quiet = render({
       input: '   ',
