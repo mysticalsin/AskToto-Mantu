@@ -188,7 +188,7 @@ function sseUpstream(text = 'hello from CF'): typeof fetch {
 }
 
 describe('MQA-301 managed screenshot Ask', () => {
-  it('accepts a real JPEG at the full 5.5 MB base64 boundary through the HTTP upload cap', async () => {
+  it('refuses a real JPEG at the full 5.5 MB base64 boundary and never forwards it', async () => {
     const original = readFileSync(new URL('../../src/renderer/src/assets/mantu-mark.jpg', import.meta.url))
     // JPEG comment segments preserve the genuine image while exercising the production size limit.
     const segments: Buffer[] = [original.subarray(0, 2)]
@@ -209,17 +209,7 @@ describe('MQA-301 managed screenshot Ask', () => {
     const store = memoryStore()
     await approveDevice(store)
     await addProviderKey(store, 'openai', OPENAI_SECRET)
-    let forwarded = ''
-    const providerFetch: typeof fetch = async (_url, init) => {
-      const body = JSON.parse(String(init?.body))
-      forwarded = body.messages.at(-1).content[1].image_url.url
-      return new Response(
-        JSON.stringify({ choices: [{ message: { content: 'image received' }, finish_reason: 'stop' }] }),
-        {
-          headers: { 'content-type': 'application/json' }
-        }
-      )
-    }
+    const providerFetch = vi.fn(async () => new Response('should not be reached'))
     const response = await handleRequest(
       await signedRequest(
         '/v1/ask',
@@ -235,9 +225,11 @@ describe('MQA-301 managed screenshot Ask', () => {
       {},
       { store, now: NOW, providerFetch }
     )
-    expect(response.status).toBe(200)
-    expect(events(await response.text())).toContainEqual(expect.objectContaining({ t: 'done', status: 'complete' }))
-    expect(forwarded).toBe(`data:image/jpeg;base64,${screenshot}`)
+    expect(response.status).toBe(400)
+    const diagnostic = await response.text()
+    expect(diagnostic).toMatch(/screenshot/i)
+    expect(diagnostic).not.toContain(screenshot.slice(0, 80))
+    expect(providerFetch).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -276,7 +268,7 @@ describe('MQA-301 managed screenshot Ask', () => {
     ['/v1/use', 'openai'],
     ['/v1/use', 'anthropic'],
     ['/v1/use', 'cloudflare']
-  ] as const)('%s forwards a real PNG only to %s inference and keeps it out of metering', async (path, provider) => {
+  ] as const)('%s refuses a real PNG for %s before any provider call', async (path, provider) => {
     const store = memoryStore()
     await approveDevice(store)
     if (provider === 'cloudflare') await addCloudflareKey(store)
@@ -319,41 +311,15 @@ describe('MQA-301 managed screenshot Ask', () => {
       ]
     })
     const response = await handleRequest(await signedRequest(path, body), env(), {}, { store, now: NOW, providerFetch })
-    expect(response.status).toBe(200)
-    if (path === '/v1/ask')
-      expect(events(await response.text())).toContainEqual(expect.objectContaining({ t: 'done', status: 'complete' }))
-    else expect(await response.json()).toMatchObject({ ok: true, text: 'The supplied pixel is visible.' })
-    const inference = seen.find((call) => !call.url.includes('/ai-gateway/gateways'))
-    expect(inference).toBeDefined()
-    expect(inference?.init?.redirect).toBe('manual')
-    const upstreamBody = JSON.parse(String(inference?.init?.body))
-    expect(upstreamBody.messages.at(-1)).toEqual({
-      role: 'user',
-      content:
-        provider === 'anthropic'
-          ? [
-              { type: 'image', source: { type: 'base64', media_type: 'image/png', data: SCREENSHOT_PNG } },
-              { type: 'text', text: 'Read the supplied pixel.' }
-            ]
-          : [
-              { type: 'text', text: 'Read the supplied pixel.' },
-              { type: 'image_url', image_url: { url: `data:image/png;base64,${SCREENSHOT_PNG}` } }
-            ]
-    })
-    expect(JSON.stringify(upstreamBody.messages.slice(0, -1))).not.toContain(SCREENSHOT_PNG)
-    if (provider === 'cloudflare') {
-      expect(upstreamBody.model).toBe('@cf/meta/llama-4-scout-17b-16e-instruct')
-      expect(new Headers(inference?.init?.headers).get('cf-aig-collect-log')).toBe('true')
-      expect(new Headers(inference?.init?.headers).get('cf-aig-collect-log-payload')).toBe('false')
-      expect(new Headers(inference?.init?.headers).get('cf-aig-skip-cache')).toBe('true')
-      expect(JSON.stringify(seen.filter((call) => call.url.includes('/ai-gateway/gateways')))).not.toContain(
-        SCREENSHOT_PNG
-      )
-    }
+    expect(response.status).toBe(400)
+    const diagnostic = await response.text()
+    expect(diagnostic).toMatch(/screenshot/i)
+    expect(diagnostic).not.toContain(SCREENSHOT_PNG)
+    expect(diagnostic).not.toContain('Read the supplied pixel.')
+    expect(seen).toEqual([])
     const telemetry = JSON.stringify([await store.listAsks(10), await store.listEvents(10), await store.listAudit(10)])
     expect(telemetry).not.toContain(SCREENSHOT_PNG)
     expect(telemetry).not.toContain('Read the supplied pixel.')
-    expect(await store.listAsks(10)).toContainEqual(expect.objectContaining({ input_tokens: 9, output_tokens: 4 }))
   })
 
   it('rejects unsupported vision models before upstream access instead of silently answering text-only', async () => {
@@ -377,7 +343,7 @@ describe('MQA-301 managed screenshot Ask', () => {
       { store, now: NOW, providerFetch: providerFetch as typeof fetch }
     )
     expect(response.status).toBe(400)
-    expect(((await response.json()) as { error: string }).error).toMatch(/model.*screenshot|screenshot.*model/i)
+    expect(((await response.json()) as { error: string }).error).toMatch(/screenshot/i)
     expect(providerFetch).not.toHaveBeenCalled()
   })
 
@@ -407,7 +373,7 @@ describe('MQA-301 managed screenshot Ask', () => {
         providerFetch: async () => new Response(`Rejected screenshot private pixels ${SCREENSHOT_PNG}`, { status: 400 })
       }
     )
-    expect(response.status).toBe(502)
+    expect(response.status).toBe(400)
     const diagnostic = await response.text()
     expect(diagnostic).not.toContain(SCREENSHOT_PNG)
     expect(diagnostic).not.toContain('private pixels')

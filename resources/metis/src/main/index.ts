@@ -62,7 +62,6 @@ import {
 } from './asr-vocabulary-snapshot'
 import { InputSessionLifecycleController } from './lifecycle/input-session-lifecycle-controller'
 import { loadDotEnv } from './dotenv'
-import { operatorVisionModel } from '@shared/operator-vision'
 import { createMainTranscriptSaveReceipts, type TranscriptSaveSideEffect } from './features/meetings/main-save-receipts'
 import { installInputMicPermissionHandlers } from './input-mic-permissions'
 import { MeetingMicCaptureAuthority } from './meeting-mic-capture-authority'
@@ -138,7 +137,6 @@ import {
   hasKeysMap,
   archiveEncryptedProfile,
   listDustAgents,
-  dustSelectedAgentVision,
   recordMeetingSummarized,
   getAdminLocalSpeechPackPolicy,
   getLocalModelProvisioningIdentity,
@@ -214,6 +212,7 @@ import { registerDustLoginCancelIpc } from './ipc/dust-login-cancel-ipc'
 import * as fmRuntime from './llm/fm-runtime'
 import { macStallWatchCommand } from './mac-helper'
 import { diagnosticsIdentity, ocrCapture, screenOcr, type OcrCopy } from './features/screen-ocr/host'
+import { screenCheckFromOcr } from './features/screen-ocr/screen-check-ocr'
 import * as screenPerm from './capture-permissions/screen-permission-runtime'
 import { isOrphanScreenSourcesRejection } from './capture-permissions/loopback-grant'
 import { registerScreenPermissionIpc } from './ipc/screen-permission-ipc'
@@ -888,8 +887,7 @@ import {
   noteScreenCaptureOutcome,
   windowsScreenStatus
 } from './platform-perms'
-import { collectVisionStream, runScreenCaptureCheck } from './screen-capture-check'
-import { VISION_CHECK_PROMPT, VISION_CHECK_SYSTEM } from '@shared/screen-capture-check'
+import { runScreenCaptureCheck } from './screen-capture-check'
 import { visionCheckContextFromSettings } from './screen-check-context'
 import {
   listMeetingsNeedingRecap,
@@ -2420,19 +2418,13 @@ function publicSettings(): PublicSettings {
   // every ask).
   const allowed = narrowAllowedForCapability(s, getAllowedProviders(), 'askChat', [...CLI_PROVIDER_IDS, 'local'])
   const funded = operatorFundedProviders()
-  const managedVisionReady = (p: ProviderId): boolean =>
-    !hasApiKey(p) &&
-    funded.includes(p) &&
-    !!operatorVisionModel(
-      p,
-      resolveModelTier(p, s.providerModels, s.providerModelsThinking, 'base', s.providerModelsDeep)
-    )
-  const providerVisionReady = (p: ProviderId): boolean =>
-    p === 'dust'
-      ? dustSelectedAgentVision(s.providerModels.dust)
-      : hasApiKey(p) || PROVIDERS[p].kind === 'cli'
-        ? PROVIDERS[p].vision
-        : managedVisionReady(p)
+  // No provider receives pixels. A screen ask is available when some provider can take the OCR text.
+  const screenAnswerReady = (p: ProviderId): boolean => {
+    if (p === 'local') return false
+    const connected = PROVIDERS[p].kind === 'cli' ? !!s.cliConnected[p] : hasApiKey(p) || funded.includes(p)
+    if (!connected) return false
+    return !requiresUserBaseUrl(p) || !!providerBaseUrl(p, s)
+  }
   const providerReady =
     ((!allowed || allowed.includes(s.provider)) &&
       (activeDef.kind === 'cli'
@@ -2488,29 +2480,12 @@ function publicSettings(): PublicSettings {
     // hasKeys.cloudflare to decide whether to offer a restore — available AND not currently stored.
     embeddedCloudflareKeyAvailable: embeddedCloudflareKeyAvailable(),
     providerReady,
-    // gates screen-ask so shots never hit a non-vision model — ORs localVisionReady so a local-only setup
-    // (no cloud provider configured at all) still counts as vision-ready. localFallbackReady counts too:
-    // askStart's zero-config safety net routes a keyless vision ask to the on-device model.
-    visionReady: (providerReady && providerVisionReady(s.provider)) || localVisionReady || localFallbackReady,
-    // "Some configured provider can read images" — not necessarily the ACTIVE one. Mirrors the failover
-    // candidate test (~1287): a keyed/CLI-connected provider with vision. Lets the renderer route a
-    // screen-ask/quick-action to capture even when the active provider (e.g. Dust) is text-only, because
-    // the main process transparently fails the vision turn over to this provider instead of dead-ending.
-    // ORs localVisionReady for the same local-only-setup reason as visionReady above.
-    // Dust's vision capability depends on the selected agent's underlying model, not the static
-    // PROVIDERS.dust.vision flag (same distinction askStart's providerVisionOk makes) — consult
-    // dustSelectedAgentVision for Dust so a vision-capable Dust agent isn't hidden behind a stale flag.
+    // Screen ask is OCR text sent to a reachable provider. No provider is vision-capable. A missing
+    // endpoint still hides the control, so the app does not capture a screen it cannot send.
+    visionReady: providerReady || localVisionReady || localFallbackReady,
     visionAvailable:
       (Object.keys(PROVIDERS) as ProviderId[]).some(
-        (p) =>
-          providerVisionReady(p) &&
-          (!allowed || allowed.includes(p)) &&
-          (PROVIDERS[p].kind === 'cli' ? !!s.cliConnected[p] : hasApiKey(p) || operatorFundedProviders().includes(p)) &&
-          // A key alone is not reachability. Cloudflare (and custom) answer at an endpoint the operator
-          // supplies, so a stored METIS_PROXY_KEY with no Worker URL yet is a provider that can never be
-          // reached — and advertising vision on it makes the app CAPTURE THE USER'S SCREEN, and prewarm
-          // more captures, for a request that cannot be sent. Same gate providerReady already applies.
-          (managedVisionReady(p) || !requiresUserBaseUrl(p) || !!providerBaseUrl(p, s))
+        (p) => screenAnswerReady(p) && (!allowed || allowed.includes(p))
       ) ||
       localVisionReady ||
       localFallbackReady,
@@ -4631,7 +4606,6 @@ async function captureScreenshotOnce(displayId: number, region?: ScreenRegion): 
   const sf = disp.scaleFactor || 1
   // Vision copy: 1280px q72 JPEG (faster upload, less prefill). On-device OCR reads a sharper copy (ocrCapture).
   const VISION_MAX_EDGE = 1280
-  const VISION_JPEG_Q = 72
   const CAPTURE_EDGE = ocrCapture.maxEdge(VISION_MAX_EDGE)
   const fullW = Math.round(disp.size.width * sf)
   const fullH = Math.round(disp.size.height * sf)
@@ -4682,16 +4656,9 @@ async function captureScreenshotOnce(displayId: number, region?: ScreenRegion): 
   }
   let img = src.thumbnail
   if (region) img = cropNormalizedRegion(img, region)
-  const ocrImage = ocrCapture.copyOf(img, VISION_MAX_EDGE)
   const sz = img.getSize()
-  const maxEdge = Math.max(sz.width, sz.height)
-  if (maxEdge > VISION_MAX_EDGE) {
-    const scale = VISION_MAX_EDGE / maxEdge
-    img = img.resize({ width: Math.round(sz.width * scale), height: Math.round(sz.height * scale) })
-  }
-  const jpeg = img.toJPEG(VISION_JPEG_Q)
-  const size = img.getSize()
-  if (size.width < 1 || size.height < 1 || jpeg.length < 1) {
+  const encoded = await ocrCapture.encodeFrame(img.toBitmap(), sz.width, sz.height, VISION_MAX_EDGE)
+  if (!encoded || encoded.width < 1 || encoded.height < 1 || !encoded.image) {
     throw new Error('Screen capture returned an empty image. Try again in a moment.')
   }
   // MQA-081: a single source is NOT proof it is the requested display — getScreenSourcesWithRetry drops zero-pixel
@@ -4703,7 +4670,15 @@ async function captureScreenshotOnce(displayId: number, region?: ScreenRegion): 
   // Report the display actually captured, not the one requested: that makes getScreenshot's "captured a different
   // display" guard a real check, and keeps a wrong-monitor frame from being cached under the cursor's display.
   const dispId = /^\d+$/.test(capturedId) ? Number(capturedId) : disp.id
-  return { image: jpeg.toString('base64'), width: size.width, height: size.height, dispId, displayMismatch, ocrImage }
+  return {
+    image: encoded.image,
+    width: encoded.width,
+    height: encoded.height,
+    dispId,
+    displayMismatch,
+    ocrImage: encoded.ocrImage,
+    print: encoded.print ?? undefined
+  }
 }
 
 /** The one wording for the one promise. getScreenshot() throws it when Private View blocks a LIVE capture;
@@ -4755,84 +4730,12 @@ function prewarmCapture(): void {
   })
 }
 
-/** Isolated vision ask for the Settings self-check. Never askStart, never overlay chat, never a teammate push. */
-function askVisionForScreenCheck(backend: 'local' | 'api', image: string): Promise<{ text: string; label: string }> {
-  const s = getSettings()
-  const req: AskStart = {
-    id: `screen-check-${Date.now()}`,
-    mode: 'vision',
-    prompt: VISION_CHECK_PROMPT,
-    image,
-    history: []
-  }
-  if (backend === 'local') {
-    if (!localModelAllowedByPolicy(getActiveModelPolicy(s), s.localLlm.modelId)) {
-      return Promise.reject(new Error('The selected provider is not allowed by the fleet model policy.'))
-    }
-    return collectVisionStream((handlers) =>
-      createStream({
-        providerId: 'local',
-        kind: 'local',
-        apiKey: '',
-        model: s.localLlm.modelId,
-        temperature: 0,
-        idleMs: 90_000,
-        maxOutputTokens: 80,
-        system: VISION_CHECK_SYSTEM,
-        req,
-        handlers: {
-          onDelta: handlers.onDelta,
-          onDone: () => handlers.onDone(),
-          onError: handlers.onError
-        }
-      })
-    ).then((text) => ({ text, label: PROVIDERS.local.label }))
-  }
-  const provider = s.provider
-  if (provider === 'local') {
-    return Promise.reject(new Error('No API provider is selected.'))
-  }
-  const def = PROVIDERS[provider]
-  const key = def.kind === 'cli' ? '' : getApiKey(provider)
-  const allowed = narrowAllowedForCapability(s, getAllowedProviders(), 'askChat', [...CLI_PROVIDER_IDS, 'local'])
-  if (allowed && !allowed.includes(provider)) {
-    return Promise.reject(new Error('The selected provider is not allowed by the fleet model policy.'))
-  }
-  const preManagedModel =
-    provider === 'dust'
-      ? (s.providerModels['dust'] || '').trim() || def.defaultModel
-      : applyInteractiveGuardrail(
-          provider,
-          'base',
-          resolveModelTier(provider, s.providerModels, s.providerModelsThinking, 'base', s.providerModelsDeep) ||
-            def.fastModel
-        )
-  const model =
-    def.kind === 'cli'
-      ? preManagedModel
-      : holdTierClass(provider, 'base', preManagedModel, resolveManagedModel(s, 'askChat', provider, preManagedModel))
-  return collectVisionStream((handlers) =>
-    createStream({
-      providerId: provider,
-      kind: def.kind,
-      apiKey: key,
-      baseURL: providerBaseUrl(provider, s),
-      workspaceId: s.dustWorkspaceId,
-      refreshDustAuth: provider === 'dust' ? makeRefreshDustAuth(s) : undefined,
-      model,
-      temperature: 0,
-      idleMs: 45_000,
-      maxOutputTokens: 80,
-      freshConversation: true,
-      system: VISION_CHECK_SYSTEM,
-      req,
-      handlers: {
-        onDelta: handlers.onDelta,
-        onDone: () => handlers.onDone(),
-        onError: handlers.onError
-      }
-    })
-  ).then((text) => ({ text, label: def.label }))
+/** Settings self-check. On-device OCR of the test frame. No model sees the pixels. */
+function askVisionForScreenCheck(
+  _backend: 'local' | 'api',
+  image: string
+): Promise<{ text: string; label: string }> {
+  return screenCheckFromOcr(image, (frame) => screenOcr.read?.(frame) ?? Promise.resolve(null))
 }
 
 // --- Background screen preprocessing (M13) ---------------------------------------------------------------
@@ -7447,7 +7350,7 @@ function registerIpc(): void {
         speculativeLocalWorkAllowed() &&
         localPrewarmEligible(s, getAllowedProviders(), publicSettings().providerReady)
       ) {
-        void ensureLocalRuntimeStarted(s.localLlm.modelId, req.mode === 'vision', speculativeLocalWorkAllowed).catch(
+        void ensureLocalRuntimeStarted(s.localLlm.modelId, false, speculativeLocalWorkAllowed).catch(
           (err) => mainLog.warn('[local] early ensure failed', err instanceof Error ? err.message : String(err))
         )
       }
@@ -7490,6 +7393,9 @@ function registerIpc(): void {
         imageSourceId: sent?.ok ? sent.identity?.sourceId : undefined
       })
       if (await brain.held(prepared)) return // a cancel or sign-out during the preparation still stops this ask
+      // A pasted, attached or captured frame is read on device for every provider, then the pixels are dropped.
+      if (req.mode === 'vision' && req.image)
+        screenTextEmpty = !(await ocrCapture.textOnlyAsk(req, s.redactSensitive).then((ok) => (screenGrounded ||= ok)))
       // M2-0412: the fleet model policy narrows the org allowlist for ask/chat; CLI providers and 'local'
       // are governed by their own connect/routing toggles and never narrowed.
       const allowed = narrowAllowedForCapability(s, getAllowedProviders(), 'askChat', [...CLI_PROVIDER_IDS, 'local'])
@@ -7498,17 +7404,8 @@ function registerIpc(): void {
       const orgAllowed = getAllowedProviders()
       const route = planAsk({ req, settings: s, allowed, orgAllowed, policy: getActiveModelPolicy(s) })
       if (route.unavailable) return askTurns.fail(req.id, route.unavailable)
-      // Screen-vision capability: static per provider (PROVIDERS[p].vision), except Dust, whose selected agent decides.
-      const providerVisionOk = (p: ProviderId): boolean => {
-        if (p === 'dust') return dustSelectedAgentVision(s.providerModels['dust'])
-        if (!getApiKey(p) && operatorFundedProviders().includes(p)) {
-          return !!operatorVisionModel(
-            p,
-            resolveModelTier(p, s.providerModels, s.providerModelsThinking, route.tier, s.providerModelsDeep)
-          )
-        }
-        return PROVIDERS[p].vision
-      }
+      // No provider receives image bytes. Failover and the vision-gap copy share this one predicate.
+      const providerVisionOk = (_p: ProviderId): boolean => false
 
       // MQA-228: advice names only an allowed, ready (connected or funded) vision-capable provider; with none, company AI. See vision-advice.ts.
       const visionSwitchAdvice = (blocked: ProviderId): string =>
@@ -7727,7 +7624,6 @@ function registerIpc(): void {
         if (viaOperator && provider === 'cloudflare') {
           model = portalFundedCloudflareModel(tier)
         }
-        if (viaOperator && req.image) model = operatorVisionModel(provider, model) ?? model
         // Guardrail (per Tony): base is the fastest model, think and deep one tier up, never Opus here. The fleet
         // policy picks the model but the tier class holds (holdTierClass); Operator-funded asks keep the policy pick.
         model = applyInteractiveGuardrail(provider, tier, model)
@@ -8219,9 +8115,6 @@ function registerIpc(): void {
       // on every ask (measured 6.5–9.3s wasted against a 15s live-suggest budget). It stays in `attempted` so
       // the walk never circles back to it. pickFailover returns null for a pinned Dust-agent request, so a
       // pinned ask is never silently substituted.
-      // A screenshot ask for a primary that cannot read images is answered from the frame's on-device text instead.
-      if (req.mode === 'vision' && primary !== 'local' && !providerVisionOk(primary))
-        screenTextEmpty = !(await ocrCapture.textOnlyAsk(req, s.redactSensitive).then((ok) => (screenGrounded ||= ok)))
       const primaryUnavailable = isCoolingDown(primary) || (s.resilience.budgetPreempt && isBudgetExhausted(primary))
       const skipDeadPrimary = primaryUnavailable ? pickFailover([primary]) : null
 

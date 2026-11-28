@@ -298,16 +298,19 @@ describe('an unconfigured endpoint is a routing decision, never a silent redirec
     expect(eligible).toMatch(/!allowed \|\| allowed\.includes\(p\)/)
   })
 
-  it('MQA-214: visionAvailable refuses to advertise vision on a provider with no endpoint, so no screen is captured for a request that cannot be sent', () => {
+  it('MQA-214: visionAvailable refuses a provider with no endpoint, and no provider is vision-capable', () => {
     // Without this gate a stored METIS_PROXY_KEY and no Worker URL — the ordinary state between the
     // operator sending the key and sending the URL — lights up the screen-ask affordances and prewarms
     // REAL captures (App.tsx canPrewarm → Bar.tsx onFocus → prewarmCapture) for an unsendable request.
-    expect(sliceFrom('visionAvailable:', '|| localVisionReady')).toMatch(
-      /\(managedVisionReady\(p\) \|\| !requiresUserBaseUrl\(p\) \|\| !!providerBaseUrl\(p, s\)\)/
-    )
-    const managed = sliceFrom('const managedVisionReady =', 'const providerVisionReady =')
-    expect(managed).toMatch(/!hasApiKey\(p\) &&\s*funded\.includes\(p\) &&\s*!!operatorVisionModel\(\s*p,/)
-    expect(sliceFrom('function publicSettings()', 'const managedVisionReady =')).toMatch(
+    expect(sliceFrom('visionAvailable:', '|| localVisionReady')).toMatch(/screenAnswerReady\(p\)/)
+    const ready = sliceFrom('const screenAnswerReady =', 'const providerReady =')
+    expect(ready).toMatch(/!requiresUserBaseUrl\(p\) \|\| !!providerBaseUrl\(p, s\)/)
+    expect(ready).toMatch(/hasApiKey\(p\) \|\| funded\.includes\(p\)/)
+    expect(ready).not.toMatch(/operatorVisionModel|PROVIDERS\[p\]\.vision/)
+    expect(indexSource).not.toMatch(/OPERATOR_VISION_MODEL|operatorVisionModel/)
+    expect(Object.values(PROVIDERS).filter((def) => def.vision).map((def) => def.id)).toEqual([])
+    expect(indexSource).toMatch(/const providerVisionOk = \(_p: ProviderId\): boolean => false/)
+    expect(sliceFrom('function publicSettings()', 'const screenAnswerReady =')).toMatch(
       /const funded = operatorFundedProviders\(\)/
     )
   })

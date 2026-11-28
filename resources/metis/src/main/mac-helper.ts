@@ -7,9 +7,8 @@
  *     foreground-watcher.ts already parses from the Windows PowerShell watcher — this module only
  *     supplies the spawn spec; lifecycle/restart/parsing stay in foreground-watcher.ts, one code path
  *     for both platforms.
- *   - `ocr -`: Vision-framework text recognition over an image piped on stdin, JSON out. Spawn-per-call
- *     by design: upstream throttles describes to >=2.5s apart, so a ~100ms process start beats another
- *     long-lived server to babysit.
+ *   - `ocr --serve`: one long-lived Vision process. Request lines are id, tab, base64. It exits after
+ *     60s idle. `ocr [path|-]` remains the one-shot reader.
  *   - `screen-metrics`: one-shot per-display notch/menu-bar geometry (island/metrics.ts caches + joins
  *     this to Electron's `Display.id`, which IS the `CGDirectDisplayID` NSScreen reports — see that
  *     module's header for the coordinate-space caveat this raw payload carries).
@@ -48,11 +47,11 @@ import { dirname, join } from 'node:path'
 import { app } from 'electron'
 import { z } from 'zod'
 import { clampSpeechRate } from '@shared/spoken-replies-settings'
+import { createMacOcrSession, MAC_OCR_SERVE_ARGS, type MacOcrPayload } from './features/screen-ocr/mac-ocr-session'
 import { formatScreenText, type ScreenText } from './features/screen-ocr/screen-layout'
 import { mainLog } from './logger'
 import { isHelperQuarantined } from './update/helper-quarantine'
 
-const OCR_TIMEOUT_MS = 8_000
 /** Skip lines Vision itself doubts — low-confidence fragments add noise, not context. */
 const OCR_MIN_CONFIDENCE = 0.3
 /** screen-metrics is a single NSScreen.screens enumeration with no I/O — generous but bounded so a
@@ -541,74 +540,36 @@ export function buildOcrContext(result: OcrResult): string | null {
   return formatScreenText(ocrResultToScreenText(result))
 }
 
+function openMacOcrSession(): ReturnType<typeof createMacOcrSession> {
+  return createMacOcrSession({
+    spec: () => (macHelperPresent() ? { command: macHelperPath(), args: [...MAC_OCR_SERVE_ARGS] } : null),
+    log: (message) => mainLog.warn(message)
+  })
+}
+
+let macOcrSession = openMacOcrSession()
+
+/** Drops the helper so the next read starts a fresh one. Tests use this between cases. */
+export function resetMacOcrSessionForTests(): void {
+  macOcrSession.stop()
+  macOcrSession = openMacOcrSession()
+}
+
+function asOcrResult(payload: MacOcrPayload): OcrResult {
+  return payload
+}
+
 /**
- * OCR a screenshot (base64 JPEG/PNG) through the helper and return the ready-to-cache context string.
- * Null on ANY failure — missing helper, spawn error, timeout, bad JSON, text-poor screen — the caller's
- * contract is "OCR when it helps, silently fall back when it can't".
+ * OCR a screenshot (base64 JPEG/PNG) through the one long-lived helper.
+ * Null on any failure: missing helper, timeout, bad reply, or a text-poor screen.
  */
 export async function extractScreenText(imageB64: string): Promise<string | null> {
-  const result = await runOcrHelper(imageB64)
-  return result ? buildOcrContext(result) : null
+  const result = await macOcrSession.read(imageB64)
+  return result ? buildOcrContext(asOcrResult(result)) : null
 }
 
 /** The same read as positioned lines, for callers that add picture regions before laying the text out. */
 export async function extractScreenLines(imageB64: string): Promise<ScreenText | null> {
-  const result = await runOcrHelper(imageB64)
-  return result ? ocrResultToScreenText(result) : null
-}
-
-function runOcrHelper(imageB64: string): Promise<OcrResult | null> {
-  return new Promise((resolve) => {
-    if (!macHelperPresent()) {
-      resolve(null)
-      return
-    }
-    let proc: ReturnType<typeof spawn>
-    try {
-      proc = spawn(macHelperPath(), ['ocr', '-'], { stdio: ['pipe', 'pipe', 'pipe'] })
-    } catch (e) {
-      mainLog.warn('[mac-helper] ocr spawn failed', e instanceof Error ? e.message : String(e))
-      resolve(null)
-      return
-    }
-    let settled = false
-    const settle = (value: OcrResult | null): void => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      resolve(value)
-    }
-    const timer = setTimeout(() => {
-      proc.kill('SIGKILL')
-      settle(null)
-    }, OCR_TIMEOUT_MS)
-    let stdout = ''
-    let stderr = ''
-    proc.stdout?.on('data', (chunk: Buffer) => (stdout += chunk.toString('utf8')))
-    proc.stderr?.on('data', (chunk: Buffer) => (stderr += chunk.toString('utf8')))
-    proc.once('error', (e) => {
-      mainLog.warn('[mac-helper] ocr error', e instanceof Error ? e.message : String(e))
-      settle(null)
-    })
-    // 'close', never 'exit' (review finding): 'exit' can fire while piped stdout still has undelivered
-    // chunks in flight, so a dense screen's tens-of-KB JSON gets truncated and JSON.parse kills the OCR
-    // path on exactly the screens it exists for. 'close' guarantees all stdio has drained.
-    proc.once('close', (code) => {
-      if (code !== 0) {
-        if (stderr.trim()) mainLog.warn(`[mac-helper] ocr exited ${code}: ${stderr.trim().slice(0, 300)}`)
-        settle(null)
-        return
-      }
-      try {
-        const parsed = JSON.parse(stdout) as OcrResult
-        settle(parsed && Array.isArray(parsed.lines) ? parsed : null)
-      } catch {
-        settle(null)
-      }
-    })
-    proc.stdin?.on('error', () => {
-      /* helper died before reading all input — 'exit' settles */
-    })
-    proc.stdin?.end(Buffer.from(imageB64, 'base64'))
-  })
+  const result = await macOcrSession.read(imageB64)
+  return result ? ocrResultToScreenText(asOcrResult(result)) : null
 }

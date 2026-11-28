@@ -15,6 +15,7 @@
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
+try { (Get-Process -Id $PID).PriorityClass = 'BelowNormal' } catch { }
 
 # Current process only, before Add-Type, so the WinRT cold start is already BelowNormal.
 # BelowNormal needs no elevation. A refusal leaves the default class and writes nothing.

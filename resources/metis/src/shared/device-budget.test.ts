@@ -36,22 +36,21 @@ describe('listeningAsrThreads', () => {
 
 describe('staticScreenHoldMs', () => {
   it('doubles the wait while a screen is unchanged and never holds longer than 30s', () => {
-    expect(staticScreenHoldMs(0, 16)).toBe(6_000)
-    expect(staticScreenHoldMs(1, 16)).toBe(12_000)
-    expect(staticScreenHoldMs(2, 32)).toBe(24_000)
-    expect(staticScreenHoldMs(3, 16)).toBe(30_000)
-    expect(staticScreenHoldMs(4, 16)).toBe(30_000)
-    expect(staticScreenHoldMs(5, 16)).toBe(30_000)
-    expect(staticScreenHoldMs(4, 8)).toBe(30_000)
-    expect(staticScreenHoldMs(5, 8)).toBe(30_000)
-    expect(staticScreenHoldMs(9, 8)).toBe(30_000)
-    expect(staticScreenHoldMs(-3, 16)).toBe(6_000)
-    expect(staticScreenHoldMs(Number.NaN, 16)).toBe(6_000)
-    expect(staticScreenHoldMs(4, Number.NaN)).toBe(30_000)
-    for (const ram of [0, 8, 8.1, 16, Number.NaN]) {
-      for (const pass of [0, 1, 2, 3, 4, 8, 20]) {
-        expect(staticScreenHoldMs(pass, ram)).toBeLessThanOrEqual(30_000)
-      }
+    expect(staticScreenHoldMs(0)).toBe(6_000)
+    expect(staticScreenHoldMs(1)).toBe(12_000)
+    expect(staticScreenHoldMs(2)).toBe(24_000)
+    expect(staticScreenHoldMs(3)).toBe(30_000)
+    expect(staticScreenHoldMs(4)).toBe(30_000)
+    expect(staticScreenHoldMs(5)).toBe(30_000)
+    expect(staticScreenHoldMs(9)).toBe(30_000)
+    expect(staticScreenHoldMs(-3)).toBe(6_000)
+    expect(staticScreenHoldMs(Number.NaN)).toBe(6_000)
+    for (const pass of [0, 1, 2, 3, 4, 8, 20]) {
+      expect(staticScreenHoldMs(pass)).toBeLessThanOrEqual(30_000)
     }
+    const hold = readModuleSource(__dirname, './device-budget').text
+    const body = hold.slice(hold.indexOf('function staticScreenHoldMs'))
+    expect(body).not.toMatch(/ramGB/)
+    expect(body).not.toMatch(/\? 30_000 : 30_000/)
   })
 })
