@@ -366,6 +366,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
     props.audioSource ?? 'both',
     audioDevices
   )
+  const listenBlocked = !props.listening && listenHint !== START_LISTENING_LABEL
 
   useEffect(() => {
     if (props.focusSignal > 0) inputRef.current?.focus()
@@ -757,6 +758,8 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
             title={props.listening ? END_MEETING_LABEL : START_LISTENING_LABEL}
             hint={listenHint}
             onClick={props.onToggleListen}
+            onBlocked={listenBlocked ? () => setBlockedNote(listenHint) : undefined}
+            disabled={listenBlocked}
             active={props.listening}
             danger
             cyanIdle
@@ -910,6 +913,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
       props.stealthLocked,
       props.onToggleListen,
       listenHint,
+      listenBlocked,
       props.paused,
       props.startedAt,
       props.pausedMs,
