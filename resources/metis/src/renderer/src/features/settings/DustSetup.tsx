@@ -54,6 +54,11 @@ export function dustSectionTitle(active: boolean, connected: boolean): string {
   return active ? 'Dust CLI · Your agents (active)' : 'Dust CLI · Your agents'
 }
 
+/** Import is for a Dust CLI that is already on this computer. Unknown stays offered. */
+export function dustCliImportVisible(installed: boolean | null): boolean {
+  return installed !== false
+}
+
 export function DustSetup({
   settings,
   patch,
@@ -105,6 +110,24 @@ export function DustSetup({
   const thinkSel = useId()
   // The manual API-key path is collapsed by default: "Set up Dust automatically" is the obvious choice.
   const [showKeyPath, setShowKeyPath] = useState(false)
+  const [dustCliInstalled, setDustCliInstalled] = useState<boolean | null>(null)
+  useEffect(() => {
+    let live = true
+    const read = typeof window === 'undefined' ? undefined : window.toto?.aiClisDetect
+    if (typeof read !== 'function') return
+    void read()
+      .then((found) => {
+        if (!live) return
+        const dust = found.find((tool) => tool.key === 'dust-cli')
+        setDustCliInstalled(dust ? dust.installed : false)
+      })
+      .catch(() => {
+        if (live) setDustCliInstalled(null)
+      })
+    return () => {
+      live = false
+    }
+  }, [])
 
   const isEu = /eu\.dust\.tt/i.test(settings.dustBaseUrl)
   // The one-click CLI setup (dustImportCli/dustSetupCli) is cross-platform now (dust-secret-store reads
@@ -544,6 +567,7 @@ export function DustSetup({
                 Installs the Dust CLI, then opens your browser to sign in and pick your workspace.
                 {locked && <span className={'ml-1 ' + managedChipCls}>Managed by your organization</span>}
               </span>
+              {dustCliImportVisible(dustCliInstalled) ? (
               <button
                 type="button"
                 onClick={() => void connectCli()}
@@ -553,6 +577,7 @@ export function DustSetup({
                 {cli.busy && <InlineOrb kind="connecting" />}
                 Already signed in with the Dust CLI? Import that session
               </button>
+              ) : null}
             </>
           )}
           {oauth.error && (
