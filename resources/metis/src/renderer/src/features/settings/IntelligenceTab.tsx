@@ -254,26 +254,30 @@ export function IntelligenceTab({
             {brainLine}
           </div>
           {brainItems.length > 0 ? (
-            <ul className="m-0 flex list-disc flex-col gap-1 pl-4 text-[12px] text-[color:var(--cl-muted-foreground)]">
-              {brainItems.map((item) => (
-                <li key={item}>{item}</li>
-              ))}
-            </ul>
+            <>
+              <ul className="m-0 flex list-disc flex-col gap-1 pl-4 text-[12px] text-[color:var(--cl-muted-foreground)]">
+                {brainItems.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+              <button
+                type="button"
+                className={
+                  'no-drag cl-focus w-fit rounded-[10px] bg-[var(--cl-primary)] ' +
+                  'px-3 py-2 text-[12px] font-medium text-white'
+                }
+                onClick={() => {
+                  const act = window.toto.brainStructure
+                  if (typeof act === 'function') void act({ op: 'reorganize' })
+                }}
+              >
+                Reorganize
+              </button>
+              <p className="m-0 text-[11px] text-[color:var(--cl-muted-foreground)]">
+                Copies the folder before moving files.
+              </p>
+            </>
           ) : null}
-          <button
-            type="button"
-            disabled={brainItems.length === 0}
-            className={
-              'no-drag cl-focus w-fit rounded-[10px] bg-[var(--cl-primary)] ' +
-              'px-3 py-2 text-[12px] font-medium text-white disabled:opacity-50'
-            }
-            onClick={() => {
-              const act = window.toto.brainStructure
-              if (typeof act === 'function') void act({ op: 'reorganize' })
-            }}
-          >
-            Reorganize
-          </button>
           {restoreArmed ? (
             <div className="flex flex-col gap-2">
               <p className="m-0 text-[12px] text-[color:var(--cl-foreground)]">Restore the previous layout?</p>
@@ -301,20 +305,14 @@ export function IntelligenceTab({
                 </button>
               </div>
             </div>
-          ) : (
+          ) : canRestore ? (
             <button
               type="button"
-              disabled={!canRestore}
-              className="no-drag cl-focus w-fit px-3 py-2 text-[12px] text-[color:var(--cl-muted-foreground)] disabled:opacity-50"
+              className="no-drag cl-focus w-fit px-3 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]"
               onClick={() => setRestoreArmed(true)}
             >
               Restore previous layout
             </button>
-          )}
-          {brainItems.length > 0 ? (
-            <p className="m-0 text-[11px] text-[color:var(--cl-muted-foreground)]">
-              Copies the folder before moving files.
-            </p>
           ) : null}
         </div>
       </Section>
