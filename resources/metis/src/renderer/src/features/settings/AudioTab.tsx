@@ -811,7 +811,11 @@ export function AudioTab({
             </TextButton>
           </div>
         )}
-        {noSpeaker ? (
+        {audioUnknown ? (
+          <p className="m-0 px-1 py-2 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+            Checking whether a microphone or speaker is connected.
+          </p>
+        ) : noSpeaker ? (
           <p className="m-0 px-1 py-2 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">{speakerNote}</p>
         ) : (
           <>
