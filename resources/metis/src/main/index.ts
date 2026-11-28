@@ -3098,17 +3098,20 @@ function armCompletedOnboardingExitFallback(overlay: BrowserWindow): void {
   timer.unref?.()
 }
 
-/** Windows: an ordinary app window unless Settings keeps it on top; macOS: overlay chrome (windows/overlay-app-window). */
+/** Windows and Linux: an ordinary app window unless Settings keeps it on top; macOS: overlay chrome. */
 function currentOverlayAppWindow(transparent = overlayWindowTransparent): ReturnType<typeof overlayAppWindow> {
   const keepOnTop = getSettings().keepOnTop === true
   return overlayAppWindow({ platform: process.platform, onboardingLive: onboardingExclusiveLive(), transparent, keepOnTop })
 }
 
 function applyOverlayAlwaysOnTop(w: BrowserWindow): void {
-  if (!currentOverlayAppWindow().pinnedOnTop) return void w.setAlwaysOnTop(false)
+  const pinned = currentOverlayAppWindow().pinnedOnTop
   try {
-    w.setAlwaysOnTop(true, 'screen-saver')
-    pinWindowOnAllWorkspaces(w)
+    if (pinned) w.setAlwaysOnTop(true, 'screen-saver')
+    else w.setAlwaysOnTop(false)
+    // Linux can turn the pin off again. Leaving the window on every workspace would keep it stuck there.
+    if (process.platform === 'linux') w.setVisibleOnAllWorkspaces(pinned, { visibleOnFullScreen: pinned })
+    else if (pinned) pinWindowOnAllWorkspaces(w)
   } catch {
     /* headless / already destroyed */
   }
@@ -3267,8 +3270,8 @@ function createWindow(targetDisplay?: Electron.Display): void {
     win.setContentProtection(contentProtectionOn())
     // Island/bar overlay stays out of Mission Control; exclusive Act 1 must remain findable.
     win.setHiddenInMissionControl?.(!onboardingLive)
-    // Windows re-evaluates skipTaskbar on show. Keep the taskbar button; restoring a parked overlay reveals the bar.
-    if (process.platform === 'win32') {
+    // Windows re-evaluates skipTaskbar on show. Linux uses the same ordinary window, so keep its taskbar button too.
+    if (process.platform === 'win32' || process.platform === 'linux') {
       const overlay = win // capture THIS instance — the module-level `win` binding is reassignable
       const reassertSkipTaskbar = (): void => overlay.setSkipTaskbar(currentOverlayAppWindow().skipTaskbar)
       overlay.on('restore', () => islandResting() && overlay === win && reveal('activate', { focus: true }))
@@ -4212,8 +4215,11 @@ function restoreBarWidth(): void {
   cancelOverlayLeavePark()
   applyOverlayChrome({ type: 'reveal' })
   applyHideClickThrough()
+  // macOS stays pinned. Windows and Linux float only when Settings asks, so a reveal does not cover other apps.
+  const pinReveal = process.platform === 'darwin' || getSettings().keepOnTop === true
   try {
-    win.setAlwaysOnTop(true, 'screen-saver')
+    if (pinReveal) win.setAlwaysOnTop(true, 'screen-saver')
+    else win.setAlwaysOnTop(false)
   } catch {
     /* headless */
   }

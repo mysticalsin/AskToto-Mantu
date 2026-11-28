@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { clearOnboardingResumeSetup } from '../../components/OnboardingScreenSetup'
 import { confirmAction, type NavigationGuardService } from '../../lib/navigation-guard'
-import { isWindows } from '../../lib/keys'
+import { isLinux, isWindows } from '../../lib/keys'
 import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
 import { hideFromCaptureHint, screenAskHint, screenReaderFromAvailability } from '../../lib/ask-placeholder'
 import { SCREEN_SHARE_HIDE_UNAVAILABLE, screenShareHideSupported } from '@shared/screen-share-visibility'
@@ -480,7 +480,7 @@ export function Settings({
                         />
                       </>
                     ) : null}
-                    {isWindows ? (
+                    {isWindows || isLinux ? (
                       <ToggleRow
                         label="Keep Métis above other windows"
                         desc="On: Métis floats over every app, like a copilot during calls. Off: an ordinary window you can minimize from the taskbar."

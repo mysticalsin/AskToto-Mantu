@@ -1039,7 +1039,7 @@ export const BaseSettingsSchema = z.object({
   meetingNotifications: z.boolean().default(false),
   meetingAutoRecord: z.boolean().default(false),
   teamsChatNotice: z.boolean().default(true), // On Listen, one line in the Teams meeting chat, as the user
-  keepOnTop: z.boolean().default(false), // Windows only: float above other apps; off = an ordinary window (owner 2026-11-18)
+  keepOnTop: z.boolean().default(false), // Windows and Linux: float above other apps; off = an ordinary window. macOS stays pinned.
   temperature: z.number().min(0).max(1),
   // Hide the Métis window from screen capture and sharing. Opt-in: the default is off, so
   // onboarding and the bar stay in a screen share until the user turns the eye on. Never blocks
