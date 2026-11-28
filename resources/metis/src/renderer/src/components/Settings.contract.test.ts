@@ -330,6 +330,7 @@ describe('MQA-164 — a failed update download leaves the Settings row with a wa
     expect(handler).toMatch(/setDownloadError\(/)
     expect(body).not.toMatch(/setPhase\(/)
     expect(body).toMatch(/updateRowView\(lifecycle, result, refused\)/)
+    expect(body).toMatch(/\{noFeed \? null : \(/)
     expect(body).toMatch(/view\.link === 'fallback'/)
   })
 

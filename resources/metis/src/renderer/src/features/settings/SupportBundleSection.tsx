@@ -249,9 +249,11 @@ export function UpdatesSection(): JSX.Element {
             {result.error}
           </span>
         )}
-        <TextButton onClick={check} disabled={checking || noFeed}>
-          {checking ? <AgentStatus kind="searching" size="inline" caption /> : 'Check for updates'}
-        </TextButton>
+        {noFeed ? null : (
+          <TextButton onClick={check} disabled={checking}>
+            {checking ? <AgentStatus kind="searching" size="inline" caption /> : 'Check for updates'}
+          </TextButton>
+        )}
       </div>
     </Section>
   )
