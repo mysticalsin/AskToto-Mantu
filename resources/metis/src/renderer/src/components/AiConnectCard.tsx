@@ -213,11 +213,9 @@ export function AiConnectCard({
                         ? GEMINI_CLI_UNAVAILABLE
                         : blocked
                           ? 'Restricted by your organization'
-                          : isSel
-                            ? limitRow
-                              ? 'Limit reached'
-                              : 'Ready'
-                            : aiCliStatusText(f, false)}
+                          : isSel && limitRow
+                            ? 'Limit reached'
+                            : aiCliStatusText(f, isSel)}
                     </span>
                     {held ? null : !f.installed ? (
                       <button

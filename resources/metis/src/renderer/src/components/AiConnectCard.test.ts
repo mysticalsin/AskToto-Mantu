@@ -634,6 +634,21 @@ describe('Gemini CLI row while the lockdown check is unrecorded', () => {
     expect(html).not.toContain('Not installed')
   })
 
+  it('does not call a missing tool Ready because it was selected before', () => {
+    const html = renderToStaticMarkup(
+      createElement(AiConnectCard, {
+        settings: { ...settings, lastClickedCli: 'claude-cli', cliConnected: { 'claude-cli': true } },
+        patch: async () => ({}) as never,
+        variant: 'settings',
+        initialFound: [f('claude-cli', { label: 'Claude Code', installed: false, signedIn: false })]
+      })
+    )
+    const row = html.slice(html.indexOf('data-ai-cli="claude-cli"'))
+    expect(row).toContain('Not installed')
+    expect(row).toContain('How to install')
+    expect(row).not.toContain('Ready')
+  })
+
   it('stays Not available yet when Gemini was already selected', () => {
     const html = renderToStaticMarkup(
       createElement(AiConnectCard, {
