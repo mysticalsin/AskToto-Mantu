@@ -190,7 +190,7 @@ describe('research in the brain context dispatch (CAP-30)', () => {
     expect(gather.mock.calls[0][0]).toBe('Find the synthetic roadmap')
   })
 
-  it('runs the fan-out once per ask: retries, failovers and hedged legs reuse it (REVIEW-S1419-P2-2)', async () => {
+  it('runs the fan-out once per ask: retries and failovers reuse it (REVIEW-S1419-P2-2)', async () => {
     const b = block('synthetic hit')
     const gather = vi.fn(async () => ({ blocks: [b], sources: [entry('mcp-a-b', b.length, 'Fake')] }))
     const t = setup({ gather })

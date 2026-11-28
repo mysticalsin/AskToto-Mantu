@@ -87,8 +87,7 @@ describe('the user-facing message names the limit, not a misleading network erro
 describe('the backup chain: free-first ordering + the on-device answer floor', () => {
   it('fails over preferring a free-tier backup when the primary ran OUT (not just any failure)', () => {
     expect(indexSrc).toMatch(/const preferFree = exhaustion != null && s\.resilience\.preferFreeOnExhaustion/)
-    // F3 hedge: this call now also forwards the optional race context (undefined outside a hedged ask).
-    expect(indexSrc).toMatch(/failover\(attempted\.concat\(provider\), preferFree, race\)/)
+    expect(indexSrc).toMatch(/failover\(attempted\.concat\(provider\), preferFree\)/)
   })
 
   it('pickFailover floats free-tier providers ahead only when preferFree is set', () => {
@@ -126,7 +125,7 @@ describe('the backup chain: free-first ordering + the on-device answer floor', (
     const seam = firstAttempt.slice(0, sourceIndexOf(firstAttempt, '} else if'))
     expect(seam).toMatch(
       sourceSnippet(
-        'localAnswerFloorEligibleFor(req, s, allowed) && failover(attempted.concat(provider), undefined, race)'
+        'localAnswerFloorEligibleFor(req, s, allowed) && failover(attempted.concat(provider), undefined)'
       )
     )
     // Still gated on the same pinned-agent rule as the in-scope net beside it.

@@ -30,52 +30,13 @@ describe('local processing privacy boundary', () => {
     // and the retry-window handling were inserted ahead of the failover line, pushing it further down. The
     // invariant is unchanged — local never fails over to cloud. `preferFree` is the free-first backup flag.
     const body = source.slice(start, start + 7_400)
-    // F3 hedge: this call now also forwards the optional race context (undefined outside a hedged ask).
-    expect(body).toMatch(/provider !== 'local' && failover\(attempted\.concat\(provider\), preferFree, race\)/)
+    expect(body).toMatch(/provider !== 'local' && failover\(attempted\.concat\(provider\), preferFree\)/)
   })
 
-  // MQA-147: the F3 hedge leg is a FRESH dispatch, not a failover out of the local leg, so neither
-  // `provider !== 'local'` guard above ever sees it. With the primary pinned on-device — a screenshot under
-  // localVisionPrivacyRequired, or an in-scope local suggest — the HEDGE_DELAY_MS timer used to run
-  // pickFailover([primary]) and start a keyed cloud provider carrying the unmodified req, base64 image
-  // included. Aborting the loser afterwards does not un-send it. `primary !== 'local'` is the one conjunct
-  // that closes both cases: with no race at all, the local leg's own terminal paths run un-suppressed and
-  // the "Nothing was sent to a cloud provider" message is actually delivered instead of markDead-swallowed.
-  it('MQA-147 — never hedge-races a local primary against a cloud provider', () => {
-    const start = source.indexOf('const hedgeEligible =')
-    expect(start).toBeGreaterThan(-1)
-    const end = source.indexOf('if (hedgeEligible) {', start)
-    expect(end).toBeGreaterThan(start)
-    const gate = source.slice(start, end)
-    expect(gate).toMatch(/primary !== 'local'/)
-  })
-
-  // TRUE RACE: whatever API is primary (Cloudflare or any other) starts TOGETHER with the on-device
-  // model, and the fastest answer wins. The zero delay is keyed on the BACKUP being local — never on the
-  // primary's identity — so it holds for every provider rather than being special-cased to one.
-  // Quality is safe because HedgeRace declares the winner on FIRST TOKEN, not on start order.
-  // Suggest uses a shorter paid-backup delay (HEDGE_DELAY_SUGGEST_MS) so live turns still fit the budget.
-  it('races the on-device model from t=0 against ANY api primary, not just one provider', () => {
-    const at = source.indexOf('const hedgeDelayMs')
-    expect(at).toBeGreaterThan(-1)
-    const decl = source.slice(at, at + 280)
-    // Keyed on the BACKUP, so no provider name appears in the condition.
-    expect(decl).toMatch(/pickFailover\(\[primary\]\) === 'local'/)
-    expect(decl).toMatch(/\? 0/)
-    expect(decl).toMatch(/HEDGE_DELAY_SUGGEST_MS/)
-    expect(decl).toMatch(/HEDGE_DELAY_MS/)
-    expect(decl).not.toMatch(/cloudflare|anthropic|openai/)
-    const timerAt = source.indexOf('startHedgeLeg()', at)
-    expect(timerAt).toBeGreaterThan(at)
-    expect(source.slice(timerAt, timerAt + 120)).toMatch(/\}, hedgeDelayMs\)/)
-  })
-
-  it('MQA-147 — a local primary therefore dispatches with no race, so its own guards still apply', () => {
-    // The else branch of the hedge dispatch passes no AttemptRace, which is what makes index.ts's
-    // `if (!race || race.gate.markDead(race.leg) === 'surface')` terminals actually surface for local.
-    expect(source).toMatch(
-      /\} else \{\s*[\s\S]{0,120}attempt\(skipDeadPrimary \?\? primary, skipDeadPrimary \? \[primary\] : \[\]\)/
-    )
+  it('does not start a second provider beside the primary', () => {
+    expect(source).not.toContain('hedgeEligible')
+    expect(source).not.toContain('HEDGE_DELAY')
+    expect(source).toMatch(/attempt\(skipDeadPrimary \?\? primary, skipDeadPrimary \? \[primary\] : \[\]\)/)
   })
 
   it('redacts the screen description before it crosses to a cloud provider (redactSensitive)', () => {

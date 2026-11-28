@@ -991,7 +991,6 @@ describe('localPrewarmEligible under the QA host-floor gate', () => {
     expect(localPrewarmEligible(warmable, ['anthropic'], true, 3.9)).toBe(false)
     const unwanted = {
       ...warmable,
-      resilience: { ...warmable.resilience, hedge: false },
       localLlm: { ...warmable.localLlm, fallback: false, useFor: { suggest: false, summary: false, vision: false } }
     }
     expect(localPrewarmEligible(unwanted, null, false, 3.9)).toBe(false)
