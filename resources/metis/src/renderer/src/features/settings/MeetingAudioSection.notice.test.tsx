@@ -8,7 +8,8 @@ import {
   encryptionCoverageNote,
   meetingsAlwaysSaved,
   meetingsFolderNotice,
-  NEW_MEETINGS_ENCRYPTED
+  NEW_MEETINGS_ENCRYPTED,
+  teamFolderIntro
 } from './MeetingsTab'
 
 const DUST_AGENTS = meetingsFolderNotice(true, false)
@@ -50,6 +51,15 @@ describe('privacy disclosures stay on the section', () => {
     expect(absent.text).toContain('no new meeting to encrypt')
     expect(absent.text).not.toContain('New meetings are encrypted')
     expect(encryptionCoverageNote(false)).toEqual({ text: NEW_MEETINGS_ENCRYPTED, marked: true })
+  })
+
+  it('does not say your own meetings stay above when none can be saved', () => {
+    const note = teamFolderIntro(true)
+    expect(note).toBe(
+      "Add a folder of someone else's meetings. Métis reads those transcripts and labels them with the folder name."
+    )
+    expect(note).not.toContain('Your own meetings stay')
+    expect(teamFolderIntro(false)).toContain('Your own meetings stay in the folder above.')
   })
 
   it('does not say meetings are saved here when this computer has no audio', () => {

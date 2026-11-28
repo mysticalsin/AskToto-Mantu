@@ -79,6 +79,13 @@ export function meetingsFolderNotice(encrypted: boolean, published: boolean, noA
   return 'Meetings are saved here as notes. Dust cannot read them until you publish a copy in Settings → Brain.'
 }
 
+/** The team-folder card. It does not say your own meetings are in the folder above when none can be saved. */
+export function teamFolderIntro(noAudio: boolean): string {
+  const reads = "Add a folder of someone else's meetings. Métis reads those transcripts and labels them with the folder name."
+  if (noAudio) return reads
+  return `${reads} Your own meetings stay in the folder above.`
+}
+
 export const FOLDER_CHANGED_NOTE =
   'Meetings already in the previous folder stay there. Métis now saves, lists and cleans up only this folder.'
 
@@ -213,8 +220,7 @@ export function MeetingsTab({
             <ManagedChip keys={settings.managedKeys} k="teamTranscriptFolders" />
           </div>
           <p className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-            Add a folder of someone else&apos;s meetings. Métis reads those transcripts and labels them with the folder
-            name. Your own meetings stay in the folder above.
+            {teamFolderIntro(noAudio)}
           </p>
           {(settings.teamTranscriptFolders ?? []).length > 0 && (
             <div className="mt-2 flex flex-col gap-1">
