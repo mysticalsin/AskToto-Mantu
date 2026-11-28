@@ -272,6 +272,8 @@ export const Copilot = memo(function Copilot({
           <div className="text-center text-[13px] leading-snug text-[color:var(--color-ink-2)]">
             {listening ? (
               'Pick an action below, or type a question.'
+            ) : devices == null ? (
+              'Checking whether a microphone or speaker is connected.'
             ) : listenBlock ? (
               listenBlock
             ) : (

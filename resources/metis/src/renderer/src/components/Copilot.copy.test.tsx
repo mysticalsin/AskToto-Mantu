@@ -32,11 +32,32 @@ describe('Copilot copy control', () => {
         loadingPct={null}
         error={null}
         showTranscript={false}
+        audioSource="both"
+        deviceCounts={{ input: 1, output: 1 }}
         onEnd={() => undefined}
       />
     )
     expect(html).toContain('Start listening in the toolbar')
     expect(html).not.toContain('Press the <')
+  })
+
+  it('does not tell you to start listening before the device list is read', () => {
+    const html = renderToStaticMarkup(
+      <Copilot
+        lines={[]}
+        suggestion={null}
+        mode="general"
+        listening={false}
+        loading={false}
+        loadingPct={null}
+        error={null}
+        showTranscript={false}
+        deviceCounts={null}
+        onEnd={() => undefined}
+      />
+    )
+    expect(html).toContain('Checking whether a microphone or speaker is connected.')
+    expect(html).not.toContain('Start listening')
   })
 
   it('does not tell you to start listening when this computer has no audio devices', () => {
