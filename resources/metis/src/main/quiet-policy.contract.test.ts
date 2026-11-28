@@ -54,6 +54,7 @@ describe('G68 unsolicited output wiring', () => {
 
   it('exposes one quiet setting with the agreed copy and all three choices', () => {
     expect(audioSettings).toContain('Stay quiet during calls and screen sharing')
+    expect(audioSettings).toContain('This computer cannot tell when a screen is being shared')
     for (const value of ['off', 'calls-and-screen-sharing', 'always'])
       expect(audioSettings).toContain(`value="${value}"`)
   })

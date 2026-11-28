@@ -515,7 +515,9 @@ export function AudioTab({
           <span id={quietHelpId}>Stay quiet during calls and screen sharing</span>
           <select
             aria-labelledby={quietTitleId}
-            aria-describedby={quietHelpId}
+            aria-describedby={
+              settings.quietMode === 'calls-and-screen-sharing' ? `${quietHelpId} quiet-share-unknown` : quietHelpId
+            }
             value={settings.quietMode}
             onChange={(e) => patch({ quietMode: e.target.value as PublicSettings['quietMode'] })}
             disabled={settings.managedKeys.includes('quietMode')}
@@ -525,6 +527,12 @@ export function AudioTab({
             <option value="calls-and-screen-sharing">During calls and screen sharing</option>
             <option value="always">Always</option>
           </select>
+          {settings.quietMode === 'calls-and-screen-sharing' ? (
+            <p id="quiet-share-unknown" className="m-0 text-[11px] leading-snug text-[color:var(--cl-foreground)]">
+              This computer cannot tell when a screen is being shared, so this choice stays quiet until a share can be
+              ruled out.
+            </p>
+          ) : null}
         </label>
         <LiveTranslationRow settings={settings} patch={patch} />
         {noMic || !canDraft ? (
