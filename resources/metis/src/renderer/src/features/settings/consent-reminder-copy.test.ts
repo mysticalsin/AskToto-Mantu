@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { consentReminderDesc } from './consent-reminder-copy'
+import { consentReminderDesc, recordingAcknowledgement } from './consent-reminder-copy'
 
 describe('consent reminder copy', () => {
   it('keeps the Listen reminder when something can be heard', () => {
@@ -28,7 +28,14 @@ describe('consent reminder copy', () => {
     const src = readFileSync(new URL('./SettingsRoot.tsx', import.meta.url), 'utf8')
     const start = src.indexOf('label="I will inform participants before recording"')
     const row = src.slice(start, start + 700)
-    expect(row).toContain('Your acknowledgement that you follow company policy and the law when recording.')
+    expect(row).toContain('{recordingAcknowledgement(noAudio)}')
     expect(row).toContain('<p className="m-0 mt-1 text-[11px] leading-snug')
+    expect(recordingAcknowledgement(false)).toBe(
+      'Your acknowledgement that you follow company policy and the law when recording.'
+    )
+    expect(recordingAcknowledgement(true)).toBe(
+      'No microphone or speaker was found, so there is no recording to acknowledge.'
+    )
+    expect(recordingAcknowledgement(true)).not.toContain('when recording')
   })
 })

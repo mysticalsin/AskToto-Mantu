@@ -10,7 +10,7 @@ import {
   screenShareHideSupported
 } from '@shared/screen-share-visibility'
 import { useAudioDeviceCounts } from '../../components/CaptureRightRow'
-import { consentReminderDesc } from './consent-reminder-copy'
+import { consentReminderDesc, recordingAcknowledgement } from './consent-reminder-copy'
 import { settingsTabAfterRequest } from './settings-tab-request'
 import { followUpMemoryDesc } from './follow-up-memory-copy'
 import { PersonalizeModes } from './PersonalizeModes'
@@ -677,7 +677,7 @@ export function Settings({
                     managedChip={settings.managedKeys.includes('recordingConsent')}
                   >
                     <p className="m-0 mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                      Your acknowledgement that you follow company policy and the law when recording.
+                      {recordingAcknowledgement(noAudio)}
                     </p>
                   </ToggleRow>
                   <ToggleRow
