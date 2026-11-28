@@ -63,13 +63,15 @@ export function showVoiceHoldChord(input: { noMic: boolean; shortcutUnavailable:
 
 /**
  * The keyboard list offers the chord only when Speech can still change it.
- * Null keeps the read-only chord and the pointer to Speech.
+ * An unknown microphone does not show the chord. A null shortcut, once a microphone is confirmed, keeps the
+ * read-only chord and the pointer to Speech.
  */
 export function voiceShortcutListNote(input: {
-  noMic: boolean
+  noMic: boolean | null
   shortcut: 'running' | 'paused' | 'stopped' | 'unavailable' | null
 }): string | null {
   if (input.shortcut === 'unavailable') return VOICE_ACTIONS_COPY.unavailable
+  if (input.noMic == null) return 'Checking whether a microphone is connected.'
   if (input.noMic) return 'No microphone was found, so voice actions cannot hear you.'
   return null
 }

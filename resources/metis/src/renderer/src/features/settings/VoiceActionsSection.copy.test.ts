@@ -56,6 +56,10 @@ describe('Voice actions copy', () => {
   })
 
   it('the keyboard list does not point at a chord Speech has hidden', () => {
+    expect(voiceShortcutListNote({ noMic: null, shortcut: 'running' })).toBe(
+      'Checking whether a microphone is connected.'
+    )
+    expect(voiceShortcutListNote({ noMic: null, shortcut: null })).not.toBeNull()
     expect(voiceShortcutListNote({ noMic: false, shortcut: 'running' })).toBeNull()
     expect(voiceShortcutListNote({ noMic: false, shortcut: null })).toBeNull()
     expect(voiceShortcutListNote({ noMic: true, shortcut: 'unavailable' })).toBe(VOICE_ACTIONS_COPY.unavailable)

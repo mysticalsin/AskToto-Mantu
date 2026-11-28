@@ -281,7 +281,7 @@ export function Shortcuts({
     voiceHost === 'mac' ? 'mac' : 'win'
   ]
   const audioDevices = useAudioDeviceCounts()
-  const noMic = audioDevices != null && audioDevices.input === 0
+  const noMic: boolean | null = audioDevices == null ? null : audioDevices.input === 0
   const [voiceShortcut, setVoiceShortcut] = useState<VoiceShortcut | null>(null)
   useEffect(() => {
     let cancelled = false
