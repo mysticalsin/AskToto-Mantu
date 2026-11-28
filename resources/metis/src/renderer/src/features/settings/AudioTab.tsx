@@ -724,30 +724,36 @@ export function AudioTab({
             </TextButton>
           </div>
         )}
-        <ToggleRow
-          label="Start-of-recording chime"
-          desc={noSpeaker ? speakerNote : 'Plays a short tone so everyone knows the moment Métis starts listening.'}
-          on={noSpeaker ? false : settings.playListenChime}
-          onChange={(v) => patch({ playListenChime: v })}
-          disabled={settings.managedKeys.includes('playListenChime') || noSpeaker}
-          managedChip={settings.managedKeys.includes('playListenChime')}
-        />
-        <ToggleRow
-          label="Sound cues"
-          desc={noSpeaker ? speakerNote : 'A subtle tone when an answer is ready, and a gentle one if it fails.'}
-          on={noSpeaker ? false : settings.soundCues}
-          onChange={(v) => patch({ soundCues: v })}
-          disabled={settings.managedKeys.includes('soundCues') || noSpeaker}
-          managedChip={settings.managedKeys.includes('soundCues')}
-        />
-        <ToggleRow
-          label="Interface sounds"
-          desc={noSpeaker ? speakerNote : 'A soft click when you tap buttons. Turn off for fully silent interaction.'}
-          on={noSpeaker ? false : settings.uiSounds}
-          onChange={(v) => patch({ uiSounds: v })}
-          disabled={settings.managedKeys.includes('uiSounds') || noSpeaker}
-          managedChip={settings.managedKeys.includes('uiSounds')}
-        />
+        {noSpeaker ? (
+          <p className="m-0 px-1 py-2 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">{speakerNote}</p>
+        ) : (
+          <>
+            <ToggleRow
+              label="Start-of-recording chime"
+              desc="Plays a short tone so everyone knows the moment Métis starts listening."
+              on={settings.playListenChime}
+              onChange={(v) => patch({ playListenChime: v })}
+              disabled={settings.managedKeys.includes('playListenChime')}
+              managedChip={settings.managedKeys.includes('playListenChime')}
+            />
+            <ToggleRow
+              label="Sound cues"
+              desc="A subtle tone when an answer is ready, and a gentle one if it fails."
+              on={settings.soundCues}
+              onChange={(v) => patch({ soundCues: v })}
+              disabled={settings.managedKeys.includes('soundCues')}
+              managedChip={settings.managedKeys.includes('soundCues')}
+            />
+            <ToggleRow
+              label="Interface sounds"
+              desc="A soft click when you tap buttons. Turn off for fully silent interaction."
+              on={settings.uiSounds}
+              onChange={(v) => patch({ uiSounds: v })}
+              disabled={settings.managedKeys.includes('uiSounds')}
+              managedChip={settings.managedKeys.includes('uiSounds')}
+            />
+          </>
+        )}
         <ToggleRow
           label="Rainbow ring on quick actions"
           desc="Show the spinning rainbow border on the quick-action chips."
