@@ -559,7 +559,14 @@ describe('workerd fixture initialization', () => {
     'initializes every real schema object in one ordered D1 batch before seeding',
     currentFixture.run(async () => {
       const fixture = currentFixture.get()
-      expect(statements).toHaveLength(60)
+      expect(statements).toHaveLength(63)
+      for (const sql of [
+        'CREATE TABLE IF NOT EXISTS feedback_reports',
+        'CREATE INDEX IF NOT EXISTS feedback_reports_status',
+        'CREATE TABLE IF NOT EXISTS feedback_blobs'
+      ]) {
+        expect(statements.some((item) => item.includes(sql))).toBe(true)
+      }
       expect(batches).toEqual([statements])
       expect(preparedBeforeBatchSettled).toEqual(statements)
       expect(batchResults).toHaveLength(statements.length)
