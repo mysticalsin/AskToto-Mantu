@@ -53,7 +53,7 @@ export function consolidationExtractDesc(input: {
   noAudio?: boolean
 }): string {
   if (input.noAudio) {
-    return 'No microphone or speaker was found, so there is no meeting to save. The named 06:00 / 12:00 / 18:00 local-time index still runs.'
+    return 'No microphone or speaker was found, so there is no meeting to save. The 06:00 / 12:00 / 18:00 check has nothing to read.'
   }
   if (!input.canExtract) {
     return input.enabled

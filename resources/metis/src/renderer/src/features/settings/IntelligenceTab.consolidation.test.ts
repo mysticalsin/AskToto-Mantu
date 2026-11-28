@@ -10,7 +10,7 @@ describe('brain consolidation copy', () => {
     expect(consolidationExtractDesc({ enabled: false, maxPasses: 2, canExtract: false })).toMatch(/an extract waits/)
     expect(consolidationExtractDesc({ enabled: false, maxPasses: 2, canExtract: false })).not.toMatch(/as soon as it lands/)
     expect(consolidationExtractDesc({ enabled: false, maxPasses: 2, canExtract: false, noAudio: true })).toBe(
-      'No microphone or speaker was found, so there is no meeting to save. The named 06:00 / 12:00 / 18:00 local-time index still runs.'
+      'No microphone or speaker was found, so there is no meeting to save. The 06:00 / 12:00 / 18:00 check has nothing to read.'
     )
     expect(consolidationExtractDesc({ enabled: false, maxPasses: 2, canExtract: false, noAudio: true })).not.toMatch(
       /Meetings still save/
