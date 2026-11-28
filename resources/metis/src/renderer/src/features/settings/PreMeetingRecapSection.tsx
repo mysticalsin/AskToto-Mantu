@@ -17,7 +17,7 @@ export function internalRecapHint(domain: string | null | undefined): string {
 export function externalRecapHint(calendarReady: boolean | null): string {
   if (calendarReady !== false) return copy.externalHint
   return (
-    'On by default. It shows five minutes before an external meeting once Microsoft sign-in can read your calendar. ' +
+    'On by default. It can show five minutes before an external meeting once Microsoft sign-in can read your calendar. ' +
     'Outside means an attendee domain is not the allowed email domain in Settings → Meetings. ' +
     'If that domain is empty, a meeting is treated as external until you save a domain there.'
   )
