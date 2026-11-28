@@ -138,10 +138,12 @@ export function TimeSavedView({
         </div>
       ) : null}
 
-      <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-        Estimates, not a stopwatch. Notes: words / 180 wpm. Second brain: 2 min per captured opportunity,
-        cap 15. Email + next steps: 4 min. A confirmed push: 3 min. Nothing is sent unless you confirm.
-      </p>
+      {!empty && (
+        <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+          Estimates, not a stopwatch. Notes: words / 180 wpm. Second brain: 2 min per captured opportunity,
+          cap 15. Email + next steps: 4 min. A confirmed push: 3 min. Nothing is sent unless you confirm.
+        </p>
+      )}
     </div>
   )
 }
