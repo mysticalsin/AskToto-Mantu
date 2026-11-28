@@ -82,11 +82,13 @@ export function TimeSavedSettings({
   patch: (p: Partial<PublicSettings>) => void
 }): JSX.Element {
   const audioDevices = useAudioDeviceCounts()
-  const writeupEmpty = emptyMeetingInvite(
-    'writeup',
-    audioDevices == null ? null : audioDevices.input > 0,
-    audioDevices != null && audioDevices.output === 0
-  )
+  const canListen = audioDevices == null ? null : audioDevices.input > 0
+  const noSpeaker = audioDevices != null && audioDevices.output === 0
+  const writeupEmpty = emptyMeetingInvite('writeup', canListen, noSpeaker)
+  const savedEmpty =
+    audioDevices != null && audioDevices.input === 0 && audioDevices.output === 0
+      ? emptyMeetingInvite('saved', false, true)
+      : undefined
   const a = settings.timeSaved
   const saved = timeSavedFromTotals(settings.usageStats, a)
   const locked = settings.managedKeys?.includes('timeSaved') ?? false
@@ -130,7 +132,11 @@ export function TimeSavedSettings({
   )
   return (
     <Section title="Time saved" icon={Timer}>
-      <TimeSavedView meetingWriteupMinutes={saved.savedMinutes} meetingCount={saved.meetings} />
+      <TimeSavedView
+        meetingWriteupMinutes={saved.savedMinutes}
+        meetingCount={saved.meetings}
+        emptyCopy={savedEmpty}
+      />
       <div className="cl-card px-3.5 py-3">
         <div className="mb-2 text-[12px] font-medium text-[color:var(--cl-foreground)]">
           Write-up estimate

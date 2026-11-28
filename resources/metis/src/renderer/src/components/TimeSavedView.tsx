@@ -40,12 +40,17 @@ function relativeTime(ts: number, now: number): string {
   return `${days}d ago`
 }
 
+const TIME_SAVED_EMPTY = 'Time saved appears when Métis finishes a note, a recap, or a push you confirm.'
+
 export function TimeSavedView({
   meetingWriteupMinutes,
-  meetingCount
+  meetingCount,
+  emptyCopy = TIME_SAVED_EMPTY
 }: {
   meetingWriteupMinutes?: number
   meetingCount?: number
+  /** Replaces the empty line when this computer cannot produce the events it describes. */
+  emptyCopy?: string
 }): JSX.Element {
   const [snap, setSnap] = useState<TimeSavedSnapshot | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -81,7 +86,7 @@ export function TimeSavedView({
           <div className="text-[12px] text-[color:var(--cl-destructive)]">{err}</div>
         ) : empty ? (
           <div className="text-[12px] leading-snug text-[color:var(--cl-muted-foreground)]">
-            Time saved appears when Métis finishes a note, a recap, or a push you confirm.
+            {emptyCopy}
           </div>
         ) : (
           <>
