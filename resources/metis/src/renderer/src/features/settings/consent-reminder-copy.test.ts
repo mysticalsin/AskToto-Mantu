@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { consentReminderDesc } from './consent-reminder-copy'
 
@@ -13,5 +14,13 @@ describe('consent reminder copy', () => {
     expect(text).toBe('No microphone or speaker was found, so the recording reminder cannot show.')
     expect(text).not.toContain('Listen starts')
     expect(text.split(/[.!?]+/).filter((part) => part.trim())).toHaveLength(1)
+  })
+
+  it('shows the sentence on the page, not only in a hint', () => {
+    const src = readFileSync(new URL('./SettingsRoot.tsx', import.meta.url), 'utf8')
+    const start = src.indexOf('label="Require consent reminder"')
+    const row = src.slice(start, start + 600)
+    expect(row).toContain('{consentReminderDesc(noAudio)}')
+    expect(row).not.toContain('desc={consentReminderDesc')
   })
 })

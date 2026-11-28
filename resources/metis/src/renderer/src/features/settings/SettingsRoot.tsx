@@ -637,11 +637,15 @@ export function Settings({
                   />
                   <ToggleRow
                     label="Require consent reminder"
-                    desc={consentReminderDesc(noAudio)}
                     on={settings.requireConsentIndicator}
                     onChange={(v) => reportedPatch({ requireConsentIndicator: v })}
                     disabled={settings.managedKeys.includes('requireConsentIndicator')}
-                  />
+                    managedChip={settings.managedKeys.includes('requireConsentIndicator')}
+                  >
+                    <p className="m-0 mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                      {consentReminderDesc(noAudio)}
+                    </p>
+                  </ToggleRow>
                 </Section>
                 <SensitiveDataSection settings={settings} patch={reportedPatch} />
                 <Section title="Permissions" icon={ShieldCheck}>
