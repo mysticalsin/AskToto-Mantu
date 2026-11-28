@@ -383,7 +383,7 @@ function MicPicker({
 
   const locked = settings.managedKeys.includes('micDeviceId')
   const noMic = devicesKnown && devices.length === 0
-  if (noMic) return <></>
+  if (!devicesKnown || noMic) return <></>
   return (
     <div className="mt-3 flex min-w-0 flex-col gap-1.5">
       <div className="flex min-w-0 items-center gap-2">
