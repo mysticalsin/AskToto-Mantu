@@ -41,20 +41,24 @@ export function withSpotlightSlot(sources: readonly CoachSourceStatus[] | null):
 export function CoachSourcesSection({
   sources,
   settings,
-  patch
+  patch,
+  noAudio = false
 }: {
   /** Null while main has not answered yet. */
   sources: readonly CoachSourceStatus[] | null
   settings: PublicSettings
   patch(p: Partial<PublicSettings>): void | Promise<unknown>
+  /** True when this computer has no microphone and no speaker, so the coach switch cannot move. */
+  noAudio?: boolean
 }): JSX.Element {
   const copy = LIVE_COACH_COPY.sources
   const managed = settings.managedKeys.includes('liveCoachSources')
   const { setSource, isOn } = useSourceToggles({ saved: settings.liveCoachSources })
+  const offLine = noAudio ? copy.coachOffNoAudio : copy.coachOff
   return (
     <Section
       title={copy.settingsTitle}
-      desc={settings.liveCoach ? copy.settingsHelp : copy.coachOff}
+      desc={settings.liveCoach ? copy.settingsHelp : offLine}
       notice="consent"
       icon={Plug}
     >

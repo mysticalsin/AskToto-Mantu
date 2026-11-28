@@ -107,6 +107,8 @@ export const LIVE_COACH_COPY = {
     settingsHelp:
       'Each connection stays off until you switch it on. The coach can read it and suggest a next step. A search sends the company name and up to three short topics, never the transcript. Nothing is written until you confirm.',
     coachOff: 'The coach is off. A connection you switch on here is not read until the coach is on.',
+    coachOffNoAudio:
+      'The coach is off. No microphone or speaker was found, so it cannot be turned on, and these connections are not read.',
     switchLabel: 'Let the coach use this',
     notConnected: 'Not connected yet',
     noReadTool: 'Connected, but it has no read-only search the coach can use',
