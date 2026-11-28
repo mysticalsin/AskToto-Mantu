@@ -105,6 +105,12 @@ function ModePromptEditor({
 
 const TEXT_FILE_RE = /\.(txt|md|markdown|csv|tsv|json|log|ya?ml|xml|html?|css|tsx?|jsx?|py|rb|go|rs|java|sql|sh)$/i
 
+/** A short file must not read as 0.0k. Thousands keep the compact form. */
+export function contextDocSize(chars: number): string {
+  if (chars < 1000) return `${chars} ${chars === 1 ? 'character' : 'characters'}`
+  return `${(chars / 1000).toFixed(1)}k chars`
+}
+
 /** Cluely-style "add files for context" — reads text on-device and folds it into every answer. */
 function ContextDocs({
   settings,
@@ -231,7 +237,7 @@ function ContextDocs({
                 {d.name}
               </span>
               <span className="shrink-0 text-[11px] text-[color:var(--cl-muted-foreground)]">
-                {(d.text.length / 1000).toFixed(1)}k chars
+                {contextDocSize(d.text.length)}
               </span>
               <button
                 type="button"
