@@ -97,7 +97,23 @@ export function VocabSuggestions({
 }): JSX.Element {
   const [names, setNames] = useState<string[] | null>(null)
   const [loading, setLoading] = useState(false)
+  const [savedMeetings, setSavedMeetings] = useState<number | null>(null)
   const locked = settings.managedKeys.includes('asrCorrections')
+  useEffect(() => {
+    let alive = true
+    const read = typeof window === 'undefined' ? undefined : window.toto?.recallList
+    if (typeof read !== 'function') return
+    void Promise.resolve(read())
+      .then((list) => {
+        if (alive) setSavedMeetings(Array.isArray(list) ? list.length : null)
+      })
+      .catch(() => {
+        if (alive) setSavedMeetings(null)
+      })
+    return () => {
+      alive = false
+    }
+  }, [])
 
   const load = useCallback((): void => {
     setLoading(true)
@@ -109,6 +125,13 @@ export function VocabSuggestions({
   }, [])
 
   if (names === null) {
+    if (savedMeetings === 0) {
+      return (
+        <div className="mt-0.5 text-[11px] text-[color:var(--cl-muted-foreground)]">
+          {vocabSuggestionEmptyCopy(0)}
+        </div>
+      )
+    }
     return (
       <div className="mt-0.5">
         <TextButton onClick={load} disabled={loading || locked}>
