@@ -27,7 +27,7 @@ import { AgentStatus, InlineOrb } from '../../components/AgentStatus'
 import { Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
 import { ctl } from '../../ui/ctl'
-import { activePillStyle, ClickupCard, McpConnectionCard, PlaneCard } from './ProductConnections'
+import { activePillStyle, ClickupCard, McpConnectionCard, odooConnectionDesc, PlaneCard } from './ProductConnections'
 import { AutomationSections } from './AutomationSections'
 import { CustomMcpSection } from './CustomMcpSection'
 import { OpenClaudeFolderButton } from './OpenClaudeFolderButton'
@@ -552,7 +552,7 @@ export function IntelligenceTab({
                 kind="odoo"
                 defaultLabel="Odoo"
                 title="Odoo"
-                desc="Sends through your Odoo MCP server. Nothing sends itself."
+                desc={odooConnectionDesc(settings.mcpConnections.some((c) => c.id === 'odoo' && c.connected))}
                 endpointPlaceholder="https://your-company.example.com/mcp"
                 apiKeyHint="API key from Odoo. The server address is the MCP endpoint your company gave you."
               />

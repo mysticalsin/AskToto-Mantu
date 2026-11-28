@@ -7,6 +7,12 @@ import { InlineOrb } from '../../components/AgentStatus'
 import { Section } from '../../ui/Section'
 import { ctl } from '../../ui/ctl'
 
+/** Odoo sends only after a server is added. An empty card does not say that server already exists. */
+export function odooConnectionDesc(connected: boolean): string {
+  if (!connected) return 'Nothing is sent until you add an Odoo server. Nothing sends itself.'
+  return 'Sends through your Odoo MCP server. Nothing sends itself.'
+}
+
 export function McpConnectionCard({
   settings,
   patch,

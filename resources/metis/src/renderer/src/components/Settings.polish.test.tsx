@@ -412,7 +412,8 @@ describe('restored disclosures (review fixes)', () => {
     expect(brain).toContain('Sends: meeting recaps.')
     expect(brain).toContain('Sends: action items as work items.')
     expect(brain).toContain('Sends: action items as tasks.')
-    expect(brain).toContain('Sends through your Odoo MCP server.')
+    expect(brain).toContain('Nothing is sent until you add an Odoo server.')
+    expect(brain).not.toContain('Sends through your Odoo MCP server.')
     expect(brain.match(/Nothing sends itself\./g)?.length).toBe(4)
   })
 
