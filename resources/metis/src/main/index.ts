@@ -116,6 +116,7 @@ import {
   SIGN_IN_TO_ENABLE,
   skippedSeatOnboardingCompletionPatch
 } from '@shared/sso-onboarding'
+import { publishIntelligenceFolderMessage } from '@shared/meetings-folder-open'
 import {
   getSettings,
   leaseSettingsMtimes,
@@ -5957,7 +5958,7 @@ function registerIpc(): void {
       const dialogOpts = {
         type: 'warning' as const,
         title: 'Publish meeting intelligence?',
-        message: 'This publishes readable meeting intelligence to your OneDrive folder.',
+        message: publishIntelligenceFolderMessage(resolveMeetingsFolder(cur)),
         detail:
           'Plain-text account/people/deal pages and meeting note cards will be written to your meetings folder (wiki/) so Dust and other tools can read them, even though transcript encryption stays on. Meetings flagged confidential are excluded.',
         buttons: ['Publish', 'Cancel'],

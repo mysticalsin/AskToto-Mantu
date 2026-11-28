@@ -11,3 +11,15 @@ export const MEETING_FILE_CANNOT_OPEN = 'That meeting file cannot be opened.'
 export function graphOpenRefusal(reason: string): string {
   return `open-failed:${reason}`
 }
+
+/** True when the resolved meetings folder is a OneDrive root. An empty or other path is not. */
+export function meetingsFolderIsOneDrive(folder: string | null | undefined): boolean {
+  if (!folder) return false
+  return /(?:^|[\\/])OneDrive(?:Commercial|[\\/.\- ]|$)/i.test(folder)
+}
+
+/** The native confirm before publishing a readable wiki. Names OneDrive only when that is the folder. */
+export function publishIntelligenceFolderMessage(folder: string | null | undefined): string {
+  const place = meetingsFolderIsOneDrive(folder) ? 'OneDrive folder' : 'meetings folder'
+  return `This publishes readable meeting intelligence to your ${place}.`
+}

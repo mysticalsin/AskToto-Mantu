@@ -10,6 +10,7 @@
  */
 import type { MeetingSummary } from '@shared/ipc'
 import { END_MEETING_LABEL } from '@shared/meeting-labels'
+import { meetingsFolderIsOneDrive } from '@shared/meetings-folder-open'
 
 export const HISTORY_DEGRADED_MS = 2000
 
@@ -33,12 +34,6 @@ export function nextListPhase(phase: ListPhase, event: ListEvent): ListPhase {
 export function armSlowNotice(onSlow: () => void, ms = HISTORY_DEGRADED_MS): () => void {
   const timer = setTimeout(onSlow, ms)
   return () => clearTimeout(timer)
-}
-
-/** True when the resolved meetings folder is a OneDrive root. Any other path, including an unknown one, is not. */
-export function meetingsFolderIsOneDrive(folder: string | null | undefined): boolean {
-  if (!folder) return false
-  return /(?:^|[\\/])OneDrive(?:Commercial|[\\/.\- ]|$)/i.test(folder)
 }
 
 /** The slow-list sentence. Names OneDrive only when that is the folder being read. */
