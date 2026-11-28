@@ -149,6 +149,7 @@ describe('Bar deep thinking control', () => {
     const tag = html.slice(html.indexOf('Deep thinking waits until you sign in to Dust'), html.indexOf('Deep thinking waits until you sign in to Dust') + 500)
     expect(tag.startsWith('Deep thinking waits until you sign in to Dust')).toBe(true)
     expect(tag).toContain('disabled')
+    expect(html).toContain('data-blocked-control="Deep thinking waits until you sign in to Dust"')
     expect(tag).not.toContain('rainbow-ring')
   })
 })
@@ -400,6 +401,9 @@ describe('Bar eye hide-from-share is opt-in (t1171u)', () => {
     expect(html).toContain('Hiding Métis from a screen share is not available on this computer.')
     expect(html).not.toContain('Click to hide Métis')
     expect(html).toContain('disabled')
+    expect(html).toContain(
+      'data-blocked-control="Hiding Métis from a screen share is not available on this computer."'
+    )
     expect(html).not.toContain('aw-hidden-rainbow')
   })
 

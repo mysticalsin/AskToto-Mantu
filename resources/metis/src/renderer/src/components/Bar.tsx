@@ -257,6 +257,7 @@ function IconTool({
   edgeRight,
   edgeLeft,
   disabled,
+  onBlocked,
   meetingStart,
   ariaPressed,
   children
@@ -287,10 +288,10 @@ function IconTool({
   // can run long), so the tooltip anchors from its left side and grows rightward instead of centering
   // off the trigger and getting clipped by the widget's overflow:hidden on the opposite side.
   edgeLeft?: boolean
-  // Locked by managed config (e.g. IT-enforced Private view) — native `disabled` makes the click an inert
-  // no-op; the tooltip (on the surrounding .group div, not the button itself) still shows on hover so the
-  // "managed" reason stays visible instead of the control just silently doing nothing.
+  // Locked or unavailable. Native `disabled` keeps the control from doing the action. `onBlocked` is a
+  // click on top of that control so the reason is a visible sentence, not only the hover tooltip.
   disabled?: boolean
+  onBlocked?: () => void
   meetingStart?: boolean
   /** Pressed state for a two-state control. The screen-share eye uses this: off stays in the share. */
   ariaPressed?: boolean
@@ -327,6 +328,16 @@ function IconTool({
       >
         {children}
       </button>
+      {disabled && onBlocked ? (
+        <button
+          type="button"
+          data-blocked-control={title}
+          aria-hidden="true"
+          tabIndex={-1}
+          className="absolute inset-0 z-10 cursor-not-allowed"
+          onClick={onBlocked}
+        />
+      ) : null}
       {/* Toolbar row sits directly under the input row with only a hairline border between them (no
           reserved gap) — a negative offset large enough to clear the input row's placeholder text would
           push the tooltip above the widget's own top edge, where the window (hugged tight to content)
@@ -640,7 +651,23 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
     ]
   )
 
+  const [blockedNote, setBlockedNote] = useState<string | null>(null)
+  useEffect(() => {
+    if (!blockedNote) return
+    const timer = setTimeout(() => setBlockedNote(null), 4200)
+    return () => clearTimeout(timer)
+  }, [blockedNote])
   const shareHidden = props.screenShareHideSupported !== false && props.stealth
+  const thinkingBlocked = props.askReadiness === 'dust' || props.askReadiness === 'connect'
+  const thinkingTitle = thinkingControlHint(props.thinkingOn === true, props.askReadiness ?? 'ready')
+  const shareHideTitle =
+    props.screenShareHideSupported === false
+      ? SCREEN_SHARE_HIDE_UNAVAILABLE
+      : props.stealthLocked
+        ? 'Hidden from screen share: managed by your organization'
+        : shareHidden
+          ? 'Hidden from screen share. Click to make Métis visible.'
+          : 'Visible in screen share. Click to hide Métis.'
   const toolbarRow = useMemo(
     () => (
       <div
@@ -710,18 +737,15 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
           </div>
           {/* Deep thinking: every answer uses the strongest model; the rainbow ring marks "on". */}
           <IconTool
-            title={thinkingControlHint(props.thinkingOn === true, props.askReadiness ?? 'ready')}
+            title={thinkingTitle}
             onClick={() => {
-              if (props.askReadiness === 'dust' || props.askReadiness === 'connect') return
+              if (thinkingBlocked) return
               props.onToggleThinking?.()
             }}
-            active={
-              props.thinkingOn === true && props.askReadiness !== 'dust' && props.askReadiness !== 'connect'
-            }
-            rainbow={
-              props.thinkingOn === true && props.askReadiness !== 'dust' && props.askReadiness !== 'connect'
-            }
-            disabled={props.askReadiness === 'dust' || props.askReadiness === 'connect'}
+            onBlocked={thinkingBlocked ? () => setBlockedNote(thinkingTitle) : undefined}
+            active={props.thinkingOn === true && !thinkingBlocked}
+            rainbow={props.thinkingOn === true && !thinkingBlocked}
+            disabled={thinkingBlocked}
           >
             <Brain size={19} strokeWidth={ICON_STROKE} />
           </IconTool>
@@ -736,16 +760,13 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
                 screen share clicked it believing it hid something and instead REVEALED the overlay to
                 everyone on the call. The label now states what it actually does. */}
           <IconTool
-            title={
-              props.screenShareHideSupported === false
-                ? SCREEN_SHARE_HIDE_UNAVAILABLE
-                : props.stealthLocked
-                  ? 'Hidden from screen share: managed by your organization'
-                  : shareHidden
-                    ? 'Hidden from screen share. Click to make Métis visible.'
-                    : 'Visible in screen share. Click to hide Métis.'
-            }
+            title={shareHideTitle}
             onClick={props.screenShareHideSupported === false ? undefined : props.onToggleStealth}
+            onBlocked={
+              props.screenShareHideSupported === false || props.stealthLocked
+                ? () => setBlockedNote(shareHideTitle)
+                : undefined
+            }
             active={shareHidden}
             ariaPressed={shareHidden}
             disabled={props.stealthLocked || props.screenShareHideSupported === false}
@@ -905,6 +926,9 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
       modeOpen,
       props.thinkingOn,
       props.onToggleThinking,
+      thinkingBlocked,
+      thinkingTitle,
+      shareHideTitle,
       shareHidden,
       props.screenShareHideSupported,
       props.onToggleStealth,
@@ -969,6 +993,22 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
         {/* Row 2 — toolbar (memoized element above, same rationale as Row 1). */}
         {toolbarRow}
       </div>
+      {blockedNote ? (
+        <p
+          role="status"
+          className="m-0 flex items-start gap-2 px-2 text-[12px] leading-snug text-[color:var(--color-ink-2)]"
+        >
+          <span className="min-w-0 flex-1">{blockedNote}</span>
+          <button
+            type="button"
+            aria-label="Dismiss"
+            onClick={() => setBlockedNote(null)}
+            className="no-drag focus-ring shrink-0 rounded-full p-1 text-[color:var(--color-ink-3)] hover:text-[color:var(--color-ink)]"
+          >
+            <X size={13} aria-hidden="true" />
+          </button>
+        </p>
+      ) : null}
 
       {/* Mode popover — deliberately a SIBLING of .aw-widget (not nested inside it), because .aw-widget
           has overflow:hidden for its rounded-corner blur backdrop, which would otherwise clip this.
