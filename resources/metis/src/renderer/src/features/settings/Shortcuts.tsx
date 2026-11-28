@@ -23,6 +23,8 @@ import {
 } from 'lucide-react'
 import type { HotkeyAction, PublicSettings, ShortcutFailure } from '@shared/ipc'
 import { DEFAULT_SHORTCUTS, HOTKEY_ACTIONS } from '@shared/ipc'
+import { SCREEN_READER_ABSENT } from '@shared/ocr-availability'
+import { screenReaderFromAvailability } from '../../lib/ask-placeholder'
 import { DEFAULT_VOICE_ACTIONS_SETTINGS } from '@shared/voice-actions-settings'
 import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
 import { displayAccelerator, isWindows } from '../../lib/keys'
@@ -32,6 +34,16 @@ import { ChordChips } from './HoldChordRecorder'
 import { voiceShortcutListNote } from './VoiceActionsSection'
 
 type ShortcutGroup = 'General' | 'Window'
+
+/** An unset Summarize screen shortcut must not invite a binding when the screen cannot be read. */
+export function unsetScreenShortcutNote(
+  action: HotkeyAction,
+  readerOff: boolean,
+  hasBinding: boolean
+): string | null {
+  if (action !== 'summarize' || !readerOff || hasBinding) return null
+  return SCREEN_READER_ABSENT
+}
 
 const SHORTCUT_GROUPS: Record<HotkeyAction, ShortcutGroup> = {
   ask: 'General',
@@ -299,6 +311,7 @@ export function Shortcuts({
     }
   }, [])
   const voiceNote = voiceShortcutListNote({ noMic, shortcut: voiceShortcut })
+  const readerOff = screenReaderFromAvailability(settings.ocrAvailable, settingsCopyPlatform()) === 'off'
   // Bindings main could NOT register globally (another app or the OS already owns the combo — Electron
   // fails silently, so without this the row looks bound but the key does nothing). Keyed on
   // settings.shortcuts rather than a manual refetch-after-save: patch() only updates settings once the
@@ -376,6 +389,7 @@ export function Shortcuts({
               const current = user[action] ?? DEFAULT_SHORTCUTS[action] ?? ''
               const isDefault = current === (DEFAULT_SHORTCUTS[action] ?? '')
               const Icon = SHORTCUT_ICONS[action]
+              const heldNote = unsetScreenShortcutNote(action, readerOff, current.trim().length > 0)
               return (
                 <div key={action}>
                   <div className="flex items-center justify-between gap-3 px-1 py-1.5 text-[13px]">
@@ -384,6 +398,9 @@ export function Shortcuts({
                       {SHORTCUT_LABELS[action]}
                     </span>
                     <div className="flex flex-1 items-center gap-2">
+                      {heldNote ? (
+                        <p className="m-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">{heldNote}</p>
+                      ) : (
                       <KeyRecorder
                         value={current}
                         label={SHORTCUT_LABELS[action]}
@@ -392,6 +409,8 @@ export function Shortcuts({
                           return set(action, v)
                         }}
                       />
+                      )}
+                      {heldNote ? null : (
                       <button
                         type="button"
                         onClick={() => set(action, '')}
@@ -400,7 +419,8 @@ export function Shortcuts({
                       >
                         Clear
                       </button>
-                      {!isDefault && (
+                      )}
+                      {!heldNote && !isDefault && (
                         <button
                           type="button"
                           onClick={() => reset(action)}
