@@ -83,6 +83,9 @@ describe('aiConnectEmptyNote', () => {
     )
     expect(
       aiConnectEmptyNote([found('gemini-cli', { installed: true, signedIn: true })], true)
+    ).toBe('Gemini CLI is on this computer. It is not available yet.')
+    expect(
+      aiConnectEmptyNote([found('gemini-cli', { installed: false, signedIn: false })], true)
     ).toBe('No AI tool is installed on this computer.')
   })
 })

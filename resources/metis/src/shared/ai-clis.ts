@@ -83,13 +83,16 @@ export function isUsableAiCli(f: AiCliFound, allowed: readonly string[] | null =
 /**
  * The line under Connect your AI when nothing found can answer.
  * Not installed is not the same as installed and waiting for a sign-in.
+ * A held Gemini that is actually on this computer is not "not installed".
  */
 export function aiConnectEmptyNote(found: readonly AiCliFound[], geminiBlocked = false): string {
   const installed = found.some(
     (f) => f.installed && !!f.askProvider && !(geminiBlocked && f.key === 'gemini-cli')
   )
-  if (!installed) return 'No AI tool is installed on this computer.'
-  return 'No signed-in AI tool found. Sign in to one, then press again.'
+  if (installed) return 'No signed-in AI tool found. Sign in to one, then press again.'
+  const heldGemini = geminiBlocked && found.some((f) => f.key === 'gemini-cli' && f.installed)
+  if (heldGemini) return 'Gemini CLI is on this computer. It is not available yet.'
+  return 'No AI tool is installed on this computer.'
 }
 
 /** The best usable tool in preference order, or null. */
