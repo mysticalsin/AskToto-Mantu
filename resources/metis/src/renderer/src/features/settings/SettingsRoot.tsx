@@ -12,7 +12,7 @@ import {
 import { useAudioDeviceCounts } from '../../components/CaptureRightRow'
 import { consentReminderDesc, recordingAcknowledgement, recordingConsentSectionDesc } from './consent-reminder-copy'
 import { settingsTabAfterRequest } from './settings-tab-request'
-import { followUpMemoryDesc } from './follow-up-memory-copy'
+import { followUpMemoryDesc, keepChatsDesc } from './follow-up-memory-copy'
 import { PersonalizeModes } from './PersonalizeModes'
 import { ShowOnDisplay } from './ShowOnDisplay'
 import { IntelligenceTab } from './IntelligenceTab'
@@ -654,7 +654,7 @@ export function Settings({
                     disabled={settings.managedKeys.includes('askSaveConversations')}
                   >
                     <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                      Off by default. Saves this chat on this computer so it comes back after a restart. Turn it off and nothing from your chats is saved.
+                      {keepChatsDesc(settings.askSaveConversations)}
                     </div>
                   </ToggleRow>
                   <UserMemorySection

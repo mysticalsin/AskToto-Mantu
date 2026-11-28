@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { followUpMemoryDesc } from './follow-up-memory-copy'
+import { followUpMemoryDesc, keepChatsDesc } from './follow-up-memory-copy'
 
 describe('follow-up memory copy', () => {
   it('keeps the meeting sentence when something can be heard', () => {
@@ -12,5 +12,11 @@ describe('follow-up memory copy', () => {
     const text = followUpMemoryDesc(true)
     expect(text).toBe("On by default. Follow-ups can use this chat's recent answers for 10 minutes.")
     expect(text).not.toContain('live meeting')
+  })
+
+  it('does not say a chat is saved while the switch is off', () => {
+    expect(keepChatsDesc(false)).toBe('This chat is not saved on this computer.')
+    expect(keepChatsDesc(false)).not.toContain('comes back')
+    expect(keepChatsDesc(true)).toBe('This chat is saved on this computer and comes back after a restart.')
   })
 })

@@ -1,3 +1,9 @@
+/** Saved chats. The sentence follows the switch, so an off switch does not say the chat is being saved. */
+export function keepChatsDesc(on: boolean): string {
+  if (!on) return 'This chat is not saved on this computer.'
+  return 'This chat is saved on this computer and comes back after a restart.'
+}
+
 /** Follow-up memory. A meeting's context is named only when this computer can hear one. */
 export function followUpMemoryDesc(noAudio: boolean): string {
   if (noAudio) return "On by default. Follow-ups can use this chat's recent answers for 10 minutes."
