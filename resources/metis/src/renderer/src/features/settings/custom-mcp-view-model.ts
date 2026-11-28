@@ -98,6 +98,16 @@ export function toServerRow(v: CustomMcpView): ServerRow {
   }
 }
 
+/** A list entry the panel can render. Anything else is refused so a bad row cannot blank the section. */
+export function showableServer(value: unknown): value is CustomMcpView {
+  try {
+    const row = toServerRow(value as CustomMcpView)
+    return typeof row.chip?.tone === 'string'
+  } catch {
+    return false
+  }
+}
+
 export interface ServerActions {
   enable: boolean
   disable: boolean
