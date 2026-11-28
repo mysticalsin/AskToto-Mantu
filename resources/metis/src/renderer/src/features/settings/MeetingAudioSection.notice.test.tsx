@@ -52,6 +52,15 @@ describe('privacy disclosures stay on the section', () => {
     expect(encryptionCoverageNote(false)).toEqual({ text: NEW_MEETINGS_ENCRYPTED, marked: true })
   })
 
+  it('does not say meetings are saved here when this computer has no audio', () => {
+    const note = meetingsFolderNotice(true, false, true)
+    expect(note).toBe(
+      'No microphone or speaker was found, so there is no meeting to save here. Dust cannot read this folder until you publish a copy in Settings → Brain.'
+    )
+    expect(note).not.toContain('Meetings are saved here')
+    expect(meetingsFolderNotice(true, false)).toBe(DUST_AGENTS)
+  })
+
   it('says encrypted meetings stay unreadable until a copy is published', () => {
     const html = renderToStaticMarkup(<MeetingsTab settings={settings()} patch={() => Promise.resolve(settings())} />)
     expect(html).toContain(DUST_AGENTS)

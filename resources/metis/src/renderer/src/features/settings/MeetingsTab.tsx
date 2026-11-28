@@ -60,7 +60,13 @@ export function encryptionCoverageNote(noAudio: boolean): { text: string; marked
 }
 
 /** Dust reads the published copy, not the saved files while they are encrypted or unpublished. */
-export function meetingsFolderNotice(encrypted: boolean, published: boolean): string {
+export function meetingsFolderNotice(encrypted: boolean, published: boolean, noAudio = false): string {
+  if (noAudio) {
+    const dust = published
+      ? 'Dust reads the published copy from Settings → Brain.'
+      : 'Dust cannot read this folder until you publish a copy in Settings → Brain.'
+    return `No microphone or speaker was found, so there is no meeting to save here. ${dust}`
+  }
   if (published && encrypted) {
     return 'Meetings are saved here and stay encrypted. Dust reads the published copy from Settings → Brain.'
   }
@@ -116,7 +122,7 @@ export function MeetingsTab({
       <CalendarTab settings={settings} patch={patch} onSignOut={onSignOut} />
       <Section
         title="Meetings & transcripts"
-        desc={meetingsFolderNotice(settings.encryptTranscripts, settings.publishBrainPages)}
+        desc={meetingsFolderNotice(settings.encryptTranscripts, settings.publishBrainPages, noAudio)}
         notice="privacy"
         icon={FolderOpen}
       >

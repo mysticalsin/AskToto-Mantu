@@ -221,7 +221,9 @@ describe('section privacy notices', () => {
       'Keeps a short-lived copy of the meeting audio so the transcript can be improved after you stop.'
     )
     const meetings = readModuleSource(__dirname, './MeetingsTab').text
-    expect(meetings).toContain('desc={meetingsFolderNotice(settings.encryptTranscripts, settings.publishBrainPages)}')
+    expect(meetings).toContain(
+      'desc={meetingsFolderNotice(settings.encryptTranscripts, settings.publishBrainPages, noAudio)}'
+    )
     expect(meetings).toContain(
       'Meetings are saved here and stay encrypted. Dust cannot read them until you publish a copy in Settings → Brain.'
     )
