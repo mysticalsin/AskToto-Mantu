@@ -97,8 +97,8 @@ function redactCarried(req: AskStart, deps: AskContextDeps): null {
 }
 
 /**
- * One ask's freshness gate. `refusal()` is asked at every provider dispatch (the first attempt, a retry, a failover,
- * a hedged leg): it is null while the snapshot the prompt was built from is still the one in force, or only the
+ * One ask's freshness gate. `refusal()` is asked at every provider dispatch (the first attempt, a retry, or a
+ * failover): it is null while the snapshot the prompt was built from is still the one in force, or only the
  * transcript has moved on (the answer is for the moment the user asked), and a message once the session stopped, the
  * meeting changed, or permissions changed since.
  */

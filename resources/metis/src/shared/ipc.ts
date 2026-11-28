@@ -1245,15 +1245,9 @@ export const BaseSettingsSchema = z.object({
       preferFreeOnExhaustion: z.boolean().default(true),
       // Pre-empt a provider BEFORE it 429s, from the live x-ratelimit-remaining headers it returns on
       // successful responses (main/llm/usage-headroom.ts). Fail-open: no data = the provider stays eligible.
-      budgetPreempt: z.boolean().default(true),
-      // Hedge (main/llm/hedge.ts): for a fresh, base-tier interactive ask (answer/vision/suggest), start
-      // a second, backup provider racing the primary if the primary hasn't produced a token within
-      // HEDGE_DELAY_MS — whichever answers first wins and the other is cancelled. A true concurrent race,
-      // not a timeout-then-switch: a primary that DOES answer just slowly still "wins" if it beats the
-      // backup, at the cost of occasionally paying for both when both happen to succeed.
-      hedge: z.boolean().default(true)
+      budgetPreempt: z.boolean().default(true)
     })
-    .default({ preferFreeOnExhaustion: true, budgetPreempt: true, hedge: true }),
+    .default({ preferFreeOnExhaustion: true, budgetPreempt: true }),
   // Wave 3: batch the brain's LLM extraction into 1-2 passes/day (docs/qa/QUALITY-SCORECARD.md's "Brain
   // LLM consolidations / active day ≤ 2") instead of a network round trip after every single meeting.
   // main/brain/consolidate.ts owns the pass counting and the timer that drives runConsolidationIfDue;
@@ -1536,7 +1530,7 @@ export const DEFAULT_SETTINGS: Settings = {
   providerModelsDeep: {},
   providerModelsSpotlightRef: DUST_SPOTLIGHT_REF_AGENT_ID ? { dust: DUST_SPOTLIGHT_REF_AGENT_ID } : {},
   routingMode: 'api',
-  resilience: { preferFreeOnExhaustion: true, budgetPreempt: true, hedge: true },
+  resilience: { preferFreeOnExhaustion: true, budgetPreempt: true },
   thinkingMode: 'auto',
   askFollowUpMemory: true,
   askSaveConversations: false,

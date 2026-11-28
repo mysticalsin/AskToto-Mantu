@@ -76,8 +76,6 @@ export const TABS: SettingsTab[] = [
       'backups & limits',
       'nvidia',
       'nim',
-      'race a backup provider',
-      'hedge',
       'cloudflare',
       'worker',
       'ai gateway',
