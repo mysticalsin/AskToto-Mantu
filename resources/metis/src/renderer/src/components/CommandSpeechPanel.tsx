@@ -37,6 +37,7 @@ export function CommandSpeechPanel({
     <section
       role="region"
       aria-label="Local voice command"
+      data-overlay
       className="no-drag fixed right-3 top-3 z-[80] w-[min(320px,calc(100vw-24px))] rounded-2xl border border-white/15 bg-[var(--color-surface)] p-3 text-[var(--color-ink)] shadow-2xl backdrop-blur-xl"
     >
       <div className="flex items-center justify-between gap-3">
