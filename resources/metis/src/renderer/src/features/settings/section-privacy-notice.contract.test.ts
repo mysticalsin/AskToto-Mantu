@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { readModuleSource } from '../../../../test-helpers/module-source'
 import { DICTATION_COPY } from './dictation-section-model'
@@ -15,7 +17,6 @@ const SECTION_MODULES = [
   './CompanyIntelSection',
   './CustomMcpSection',
   './DangerZoneSection',
-  './DataDisclosureSection',
   './DataRightsSection',
   './DiagnosticsSection',
   './DictationSection',
@@ -33,7 +34,6 @@ const SECTION_MODULES = [
   './SettingsRoot',
   './SpokenRepliesSection',
   './SupportBundleSection',
-  './TaskBrowserSection',
   './VoiceActionsSection'
 ] as const
 
@@ -206,9 +206,10 @@ describe('section privacy notices', () => {
     expect(DISCLOSURE.test(DICTATION_COPY.desc)).toBe(false)
     expect(DISCLOSURE.test(TASK_BROWSER_COPY.desc)).toBe(false)
     expect(DISCLOSURE.test(VOCAB_HELPER)).toBe(false)
-    const task = readModuleSource(__dirname, './TaskBrowserSection').text
-    expect(task).toContain('<p className={HINT}>{TASK_BROWSER_COPY.disclosure}</p>')
-    expect(task).not.toContain('notice=')
+    // dbf3fa1f2 removed the Your-data and task-browser sections from Settings.
+    expect(existsSync(join(__dirname, 'DataDisclosureSection.tsx'))).toBe(false)
+    expect(existsSync(join(__dirname, 'TaskBrowserSection.tsx'))).toBe(false)
+    expect(TASK_BROWSER_COPY.disclosure).toContain('separate from your browser')
     const audio = readModuleSource(__dirname, './AudioTab').text
     const vocab = sectionOpenings(audio).find((opening) => opening.includes('Vocabulary corrections'))
     expect(vocab).toBeTruthy()
@@ -220,6 +221,7 @@ describe('section privacy notices', () => {
     expect(coach).not.toContain('settings.liveCoach ? copy.descriptionOn : copy.description')
     expect(coach).toContain('desc: copy.description,')
     expect(coach).toContain('chip: settings.liveCoach ? copy.descriptionOn : undefined')
+    expect(coach).toContain("notice: 'consent'")
     expect(coach).not.toMatch(/<p[^>]*>[^<]*descriptionOn/)
   })
 })

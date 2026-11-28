@@ -36,6 +36,7 @@ describe('useCloudflareConnect', () => {
     const m = mountComponent(Harness, {})
     m.one((e) => e.type === 'button', 'button').props.onClick()
     await m.settle()
+    expect(connect).toHaveBeenCalledTimes(1)
     expect(patch).toHaveBeenCalledWith({ provider: 'cloudflare' })
     expect(textOf(m.tree())).toContain('Operator URL is not set.')
   })
@@ -45,6 +46,7 @@ describe('useCloudflareConnect', () => {
     const m = mountComponent(Harness, {})
     m.one((e) => e.type === 'button', 'button').props.onClick()
     await m.settle()
+    expect(connect).toHaveBeenCalledTimes(1)
     expect(textOf(m.tree())).toMatch(/try again/i)
   })
 
@@ -53,6 +55,7 @@ describe('useCloudflareConnect', () => {
     const m = mountComponent(Harness, {})
     m.one((e) => e.type === 'button', 'button').props.onClick()
     await m.settle()
+    expect(connect).toHaveBeenCalledTimes(1)
     expect(textOf(m.tree())).toBe('go')
   })
 })
