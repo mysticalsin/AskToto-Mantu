@@ -251,7 +251,11 @@ export function UpdatesSection(): JSX.Element {
         )}
         {noFeed ? null : (
           <TextButton onClick={check} disabled={checking}>
-            {checking ? <AgentStatus kind="searching" size="inline" caption /> : 'Check for updates'}
+            {checking ? (
+              <AgentStatus kind="searching" size="inline" caption="Checking for an update." />
+            ) : (
+              'Check for updates'
+            )}
           </TextButton>
         )}
       </div>
