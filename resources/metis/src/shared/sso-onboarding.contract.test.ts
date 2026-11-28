@@ -14,6 +14,16 @@ import {
   signInSkipAction,
   signInWallRequired
 } from './sso-onboarding'
+import { readModuleSource } from '../test-helpers/module-source'
+
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `../renderer/src/features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, '../renderer/src/App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
 
 const ROOT = join(__dirname, '../..')
 const src = (rel: string): string => readFileSync(join(ROOT, rel), 'utf8')
@@ -43,7 +53,7 @@ function exclusiveRendererUrl(senderUrl: string): boolean {
 describe('exclusive sign-in layout', () => {
   it('fills the viewport like welcome, with no short card and no empty root band', () => {
     const wall = src('src/renderer/src/components/SignInWall.tsx')
-    const app = src('src/renderer/src/App.tsx')
+    const app = readAppSurface()
     const css = src('src/renderer/src/styles/onboarding-stage.css')
     const gateStart = app.indexOf('const signInGate')
     const gate = app.slice(gateStart, app.indexOf('if (signInRequired', gateStart))
@@ -68,7 +78,7 @@ describe('Close on exclusive SSO', () => {
     expect(button).not.toMatch(/showSkip/)
     expect(button).toMatch(/onDismiss\?\.\(\)/)
     expect(signInCloseAction()).toEqual({ leaveWall: true, microsoftAuth: 'signedOut' })
-    const app = src('src/renderer/src/App.tsx')
+    const app = readAppSurface()
     expect(app).toMatch(/onDismiss=\{\(\) => setSsoDismissed\(true\)\}/)
     expect(app).toMatch(/!ssoDismissed/)
   })
@@ -88,8 +98,8 @@ describe('Skip on exclusive SSO', () => {
     expect(wall).not.toContain('Skip for now')
     expect(wall).not.toContain('onSkip')
     expect(wall).not.toContain('skipMicrosoftSignIn')
-    expect(src('src/renderer/src/App.tsx')).not.toMatch(/skipMicrosoftSignIn/)
-    expect(src('src/renderer/src/App.tsx')).not.toMatch(/onSkip=/)
+    expect(readAppSurface()).not.toMatch(/skipMicrosoftSignIn/)
+    expect(readAppSurface()).not.toMatch(/onSkip=/)
     expect(src('src/preload/index.ts')).not.toMatch(/skipMicrosoftSignIn/)
     expect(src('src/preload/index.ts')).not.toMatch(/authSkip/)
     expect(src('src/main/index.ts')).not.toMatch(/registerSsoSkipIpc/)

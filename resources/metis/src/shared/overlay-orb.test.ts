@@ -29,6 +29,16 @@ import {
   overlayHugWidthFloor,
   WINDOW_RESIZE_HUG_FLOOR_PX
 } from './overlay-chrome'
+import { readModuleSource } from '../test-helpers/module-source'
+
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `../renderer/src/features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, '../renderer/src/App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
 
 describe('orb selection persist + Bar-only law', () => {
   it('default Circle rest is jakub thinking-orb; garbage parses to jakub', () => {
@@ -164,7 +174,7 @@ describe('orb selection persist + Bar-only law', () => {
       })
     ).toBe('stay')
 
-    const app = readFileSync(join(__dirname, '../renderer/src/App.tsx'), 'utf8')
+    const app = readAppSurface()
     const orb = readFileSync(join(__dirname, '../renderer/src/components/ObsidianOrb.tsx'), 'utf8')
     const pill = readFileSync(join(__dirname, '../renderer/src/components/ControlPill.tsx'), 'utf8')
     const settings = readFileSync(join(__dirname, '../renderer/src/features/settings/SettingsRoot.tsx'), 'utf8')

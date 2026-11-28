@@ -4,11 +4,20 @@ import { describe, expect, it } from 'vitest'
 import { sourceIndexOf } from '../../scripts/lib/source-layout'
 import { readModuleSource } from '../test-helpers/module-source'
 
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `../renderer/src/features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, '../renderer/src/App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
+
 const main = readFileSync(join(__dirname, 'index.ts'), 'utf8')
 const asrFeed = readModuleSource(__dirname, './ipc/asr-feed-ipc').text
 const preload = readFileSync(join(__dirname, '../preload/index.ts'), 'utf8')
 const ipc = readFileSync(join(__dirname, '../shared/ipc.ts'), 'utf8')
-const app = readFileSync(join(__dirname, '../renderer/src/App.tsx'), 'utf8')
+const app = readAppSurface()
 
 function between(source: string, start: string, end: string): string {
   const from = sourceIndexOf(source, start)

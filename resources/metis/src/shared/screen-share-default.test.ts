@@ -3,6 +3,16 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS } from './ipc'
 import { CONTENT_PROTECTION_DEFAULT, hiddenFromScreenShare } from './screen-share-visibility'
+import { readModuleSource } from '../test-helpers/module-source'
+
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `../renderer/src/features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, '../renderer/src/App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
 
 /**
  * t1171u — onboarding and the bar are drawn in the overlay window. That window calls
@@ -26,7 +36,7 @@ describe('t1171u screen-share default', () => {
   })
 
   it('does not fall back to hidden while renderer settings are still missing', () => {
-    const app = read('../renderer/src/App.tsx')
+    const app = readAppSurface()
     expect(app).not.toMatch(/contentProtection \?\? true/)
     expect(app).toMatch(/hiddenFromScreenShare\(settings\?\.contentProtection\)/)
   })

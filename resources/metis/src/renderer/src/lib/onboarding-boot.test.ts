@@ -8,6 +8,16 @@ import {
   provisionalOnboardingSettings,
   ONBOARDING_BOOT_POSTER_HREF
 } from './onboarding-boot'
+import { readModuleSource } from '../../../test-helpers/module-source'
+
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `../features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, '../App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
 
 describe('isOnboardingBoot', () => {
   it('treats missing settings as onboarding (exclusive fail-closed, matches main)', () => {
@@ -37,12 +47,14 @@ describe('provisionalOnboardingSettings', () => {
 })
 
 describe('FITO-185-I App boot gate (source contract)', () => {
-  const app = readFileSync(join(__dirname, '../App.tsx'), 'utf8').replace(/\r\n/g, '\n')
+  const app = readAppSurface()
   const indexHtml = readFileSync(join(__dirname, '../../index.html'), 'utf8')
 
   it('sync-imports OnboardingV2 so exclusive Act 1 does not wait on a lazy chunk', () => {
-    expect(app).toMatch(/import\s*\{\s*OnboardingV2\s*\}\s*from\s*'\.\/components\/OnboardingExperience'/)
-    expect(app).not.toMatch(/lazy\(\(\)\s*=>\s*import\('\.\/components\/OnboardingExperience'/)
+    expect(app).toMatch(
+      /import\s*\{\s*OnboardingV2\s*\}\s*from\s*'\.\.\/\.\.\/components\/OnboardingExperience'/
+    )
+    expect(app).not.toMatch(/lazy\(\(\)\s*=>\s*import\([^)]*OnboardingExperience/)
   })
 
   it('bypasses the settings/auth loading strip while isOnboardingBoot', () => {
@@ -218,7 +230,7 @@ describe('FITO-185-T exclusive Act 1 music after interactive', () => {
 })
 
 describe('FITO-185-X post-boot Loading never forever', () => {
-  const app = readFileSync(join(__dirname, '../App.tsx'), 'utf8').replace(/\r\n/g, '\n')
+  const app = readAppSurface()
   const main = readFileSync(join(__dirname, '../../../main/index.ts'), 'utf8')
   const state = readFileSync(join(__dirname, '../state.ts'), 'utf8')
 

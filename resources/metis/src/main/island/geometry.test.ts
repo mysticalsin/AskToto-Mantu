@@ -58,6 +58,16 @@ import {
 import { resolveOverlayPresentation } from '@shared/overlay-presentation'
 import { anchorY, islandMaxHeight, islandSlotMax, legacyTabRect, revealBand } from '@shared/right-edge-geometry'
 import { RE_REVEAL_DWELL_MS, RE_UNHOVERED_REVEAL_GRACE_MS } from '@shared/right-edge-timing'
+import { readModuleSource } from '../../test-helpers/module-source'
+
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `../../renderer/src/features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, '../../renderer/src/App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
 
 /**
  * geometry.test.ts — MQA-275. Pins the pure positioning math extracted from src/main/index.ts (the
@@ -848,7 +858,7 @@ describe('exclusive onboarding stage (never a mid-flow card)', () => {
   })
 
   it('App fills the stage — OnboardingV2 is not wrapped in the overlapping Panel card', () => {
-    const app = readFileSync(join(__dirname, '../../renderer/src/App.tsx'), 'utf8')
+    const app = readAppSurface()
     const gateStart = app.indexOf('onboardingBoot && DEMO == null')
     const block = app.slice(gateStart, app.indexOf('Post-onboarding only:', gateStart))
     expect(block).toMatch(/<OnboardingV2/)
@@ -937,7 +947,6 @@ describe('exclusive onboarding stage (never a mid-flow card)', () => {
     expect(index).toMatch(/backgroundColor: chrome\.backgroundColor/)
     expect(index).not.toMatch(/transparent:\s*true/)
   })
-
   it('rejects a disconnected welcome, unsafe byline or disconnected Next action', () => {
     const mutations = [
       ['experience', "from './OnboardingWelcomeScene'", "from './UnusedWelcomeScene'"],
@@ -977,13 +986,12 @@ describe('exclusive onboarding stage (never a mid-flow card)', () => {
     expect(connectedWelcome(experience, welcome.replace('Metis Maintainers', 'Other') + decoy)).toBe(false)
   })
 })
-
 describe('overlay chrome modes resolve through placement', () => {
   it('default is hide; top-center supports Bar while right-edge normalizes it to Island', () => {
     const ipc = readFileSync(join(__dirname, '../../shared/ipc.ts'), 'utf8')
     const settings = readFileSync(join(__dirname, '../../renderer/src/features/settings/SettingsRoot.tsx'), 'utf8')
     const picker = readFileSync(join(__dirname, '../../renderer/src/components/OverlayChromePicker.tsx'), 'utf8')
-    const app = readFileSync(join(__dirname, '../../renderer/src/App.tsx'), 'utf8')
+    const app = readAppSurface()
     const peek = readFileSync(join(__dirname, '../../renderer/src/components/OverlayPeek.tsx'), 'utf8')
     const css = readAppCss()
     const autohide = readFileSync(join(__dirname, '../../renderer/src/lib/overlay-autohide.ts'), 'utf8')
@@ -1020,7 +1028,6 @@ describe('overlay chrome modes resolve through placement', () => {
     expect(resolveOverlayPresentation({ placement: 'right-edge', layout: 'bar' }).layout).toBe('island')
   })
 })
-
 /**
  * Invariant (issue #124 class): every park transition lands where its placement parks it. Top-center parks at
  * the display top (y = bounds.y, y = 0 on a display at the origin). At the right edge (M2-0202 DEV-RE-5) the
@@ -1044,7 +1051,6 @@ describe('M2-0202 park invariant', () => {
     }),
     metrics({ workArea: LAPTOP_RIGHT_WORK_AREA })
   ]
-
   it('top-center Hide and Island parks land at the display top', () => {
     for (const m of displays) {
       for (const layout of ['hide', 'island'] as const) {
@@ -1054,7 +1060,6 @@ describe('M2-0202 park invariant', () => {
       }
     }
   })
-
   it('right-edge parks land inside the work area at the stored anchor, on every path', () => {
     for (const m of displays) {
       const wa = m.workArea
@@ -1088,7 +1093,6 @@ describe('M2-0202 park invariant', () => {
     }
   })
 })
-
 describe('M2-0202 S2 — the IPC.rightEdgeSurface main resolves', () => {
   const display = (width: number, height: number, x = 0, y = 0): DisplayMetrics => ({
     bounds: { x, y: 0, width, height: height + y },
@@ -1114,7 +1118,6 @@ describe('M2-0202 S2 — the IPC.rightEdgeSurface main resolves', () => {
       metrics: m,
       otherDisplays: input.others ?? []
     })
-
   it('RE-G09: under 432 tall or 384 wide resolves to top-center in main; 853x432 stays right-edge', () => {
     // 1280x720 at Windows 150% with a 48 px taskbar leaves 853x432.
     for (const [width, height] of [
@@ -1147,7 +1150,6 @@ describe('M2-0202 S2 — the IPC.rightEdgeSurface main resolves', () => {
       expect(hoverWatchRestRect('hide', m, 'right-edge')).toEqual(hoverWatchRestRect('hide', m, 'top-center'))
     }
   })
-
   it('reports the rest while parked and the island while revealed, with H_max and the slot from the authority', () => {
     const m = display(853, 432)
     expect(surface(m, { resting: true })).toEqual({
@@ -1162,7 +1164,6 @@ describe('M2-0202 S2 — the IPC.rightEdgeSurface main resolves', () => {
     expect(surface(m, { layout: 'island' }).restKind).toBe('tab')
     expect(surface(m, { placement: 'top-center' }).surface).toBe('top-center')
   })
-
   it('classifies the edge: W at the display edge, D with a Dock or taskbar on it, S where a display continues', () => {
     const plain = display(1440, 875, 0, 25)
     expect(rightEdgeClass(plain, [])).toBe('W')
@@ -1173,7 +1174,6 @@ describe('M2-0202 S2 — the IPC.rightEdgeSurface main resolves', () => {
     // Where a display continues, Hide parks as the Island rail (rightEdgeParkLayout), so the rest is the tab.
     expect(surface(plain, { others: [neighbour] })).toMatchObject({ edgeClass: 'S', restKind: 'tab' })
   })
-
   it('RE-T01: the right-edge watch timings come from the timing module; the top-center ones are unchanged', () => {
     expect(CURSOR_REVEAL_DWELL_MS).toBe(RE_REVEAL_DWELL_MS)
     expect(RIGHT_EDGE_UNHOVERED_REVEAL_GRACE_MS).toBe(RE_UNHOVERED_REVEAL_GRACE_MS)
