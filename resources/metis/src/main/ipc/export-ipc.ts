@@ -10,6 +10,7 @@ import type { DiagnosticsPreviewResult } from '@shared/export-types'
 import { IPC, type DiagnosticsExportResult, type ExportRevealResult } from '@shared/ipc'
 import { collectDiagnosticsBundle, previewDiagnosticsBundle } from '../features/export/diagnostics-bundle'
 import { readReceipt } from '../features/export/export-receipts'
+import { openPathWithDeadline } from './open-path-deadline'
 import type { ExportService } from '../features/export/export-service'
 
 export interface ExportIpcDependencies {
@@ -81,7 +82,7 @@ export function registerExportIpc(deps: ExportIpcDependencies): void {
       deps.showItemInFolder(receipt.destination)
       return { ok: true }
     }
-    const failed = await deps.openPath(receipt.destination)
+    const failed = await openPathWithDeadline(deps.openPath, receipt.destination)
     return failed ? { ok: false, error: 'Could not open the exported file.' } : { ok: true }
   })
 }
