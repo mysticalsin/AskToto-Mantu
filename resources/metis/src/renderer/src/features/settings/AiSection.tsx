@@ -731,8 +731,7 @@ export function AiSection({
         <div className="flex items-center gap-2 rounded-[10px] border border-[var(--cl-border)] bg-white/[0.02] p-3 text-[12px] text-[color:var(--cl-muted-foreground)]">
           <ShieldCheck size={14} className="shrink-0" />
           <span>
-            Models: not managed. This device uses its own model settings until the owner sets a policy on the Operator
-            portal.
+            {unmanagedModelsNote(aiIsConnected(settings))}
           </span>
         </div>
       )}
@@ -1008,6 +1007,14 @@ export function AiSection({
       </Section>
     </div>
   )
+}
+
+/** Operator has not set a model policy. With no AI connected, the line must not say a model is in use. */
+export function unmanagedModelsNote(connected: boolean): string {
+  if (!connected) {
+    return 'Models: not managed. No AI is connected, so no model is in use. An owner can still set a policy on the Operator portal.'
+  }
+  return 'Models: not managed. This device uses its own model settings until the owner sets a policy on the Operator portal.'
 }
 
 /** An AI can take a coding-level instruction or a backup only once one is connected. */
