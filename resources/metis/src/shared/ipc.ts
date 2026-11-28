@@ -1445,12 +1445,10 @@ export const PublicSettingsSchema = BaseSettingsSchema.extend({
    *  where there is nothing to restore. */
   embeddedCloudflareKeyAvailable: z.boolean().default(false),
   providerReady: z.boolean(),
-  /** Active provider is usable AND vision-capable — gates screen-ask so screenshots never route to a
-   *  non-vision model. Derived in publicSettings() from providerReady && PROVIDERS[provider].vision. */
+  /** A reachable provider can answer a screen ask from on-device OCR text. No provider receives pixels. */
   visionReady: z.boolean(),
-  /** SOME configured provider can read images (not necessarily the active one). A screen-ask / quick
-   *  action routes to capture when this is true even if the active provider is text-only (e.g. Dust) —
-   *  the main process fails over to the vision provider. Prevents the Dust-active screenshot dead-end. */
+  /** Some reachable provider, or the on-device fallback, can take OCR text. The screen control stays
+   *  hidden when nothing can receive that text, including a bring-your-own endpoint with no URL. */
   visionAvailable: z.boolean().default(false),
   /** Métis Local is enabled, the runtime binary and installer-owned model are present,
    *  and the org allowlist (if any) permits 'local' — independent of any specific task. Derived by

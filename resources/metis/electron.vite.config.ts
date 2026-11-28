@@ -90,6 +90,8 @@ export default defineConfig({
           // MQA-234: the whisper utilityProcess child. Its own entry so it never shares a chunk with
           // main — the whole point is that transformers/onnxruntime-node load ONLY in the child.
           'whisper-asr-host': resolve(__dirname, 'src/main/whisper-asr-host.ts'),
+          // Screen OCR decode, resize and region scan stay off the main and audio paths.
+          'ocr-frame-host': resolve(__dirname, 'src/main/ocr-frame-host.ts'),
           // Large bounded meeting speech codec/AES work runs in this dedicated worker thread.
           'meeting-speech-worker': resolve(__dirname, 'src/main/meeting-speech-worker.ts')
         }

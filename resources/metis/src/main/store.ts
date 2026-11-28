@@ -17,7 +17,6 @@ import {
 import {
   PROVIDERS,
   PROVIDER_IDS,
-  dustAgentVision,
   migrateRetiredModelMap,
   providerBaseUrl,
   requiresUserBaseUrl,
@@ -1110,10 +1109,6 @@ async function fetchDustAgentList(apiKey: string, settings: Settings): Promise<D
     if (!anyOk) return { ok: false, error: lastError || 'Could not load your Dust agents.' }
     const agents = [...bySid.values()].sort((x, y) => x.name.localeCompare(y.name))
     if (agents.length === 0) return { ok: false, error: DUST_EMPTY_AGENTS_ERROR }
-    // Cache each agent's vision capability by sId so the ask path can route a Dust screen question
-    // natively (upload the screenshot) only when the SELECTED agent's model can actually read it — no
-    // extra Dust round-trip at ask time (see dustSelectedAgentVision).
-    for (const a of agents) _dustAgentVision.set(a.sId, dustAgentVision(a))
     return { ok: true, agents }
   } catch (e) {
     return { ok: false, error: scrubDustLogText(e instanceof Error ? e.message : String(e), apiKey) }
@@ -1123,20 +1118,6 @@ async function fetchDustAgentList(apiKey: string, settings: Settings): Promise<D
 /** List the user's Dust agents (for the dummy-proof agent picker). Uses the saved Dust key. */
 export async function listDustAgents(): Promise<DustAgentsResponse> {
   return fetchDustAgentList(getApiKey('dust'), getSettings())
-}
-
-// Vision capability per Dust agent sId, populated on every agent list (listDustAgents above).
-const _dustAgentVision = new Map<string, boolean>()
-
-/**
- * Vision capability of the currently-selected Dust base agent, from the last agent list. Unknown (cache
- * cold, or the agent was never listed this session) → true: try Dust natively rather than dead-end a
- * screen question. The native path fails over on any real upload/stream error, so an optimistic default
- * degrades gracefully in both directions.
- */
-export function dustSelectedAgentVision(sId: string | undefined): boolean {
-  if (!sId) return true
-  return _dustAgentVision.get(sId) ?? true
 }
 
 export function getApiKey(provider: ProviderId): string {

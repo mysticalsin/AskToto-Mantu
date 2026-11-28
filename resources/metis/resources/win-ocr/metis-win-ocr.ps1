@@ -14,6 +14,7 @@
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
+try { (Get-Process -Id $PID).PriorityClass = 'BelowNormal' } catch { }
 
 $utf8 = New-Object System.Text.UTF8Encoding $false
 [Console]::OutputEncoding = $utf8
