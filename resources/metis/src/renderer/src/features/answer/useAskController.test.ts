@@ -662,6 +662,9 @@ describe('focus dedupe, speculative races, and a provider change mid-stream', ()
     quiet.api.submit()
     expect(onNeedDustSignIn).not.toHaveBeenCalled()
     expect(quiet.ask.run).not.toHaveBeenCalled()
+    expect(quiet.setCaptureError).toHaveBeenCalledWith('The screen reader is not on this computer.')
+    expect(quiet.setView).toHaveBeenCalledWith('answer')
+    expect(quiet.setCollapsed).toHaveBeenCalledWith(false)
     const typed = render({
       input: 'What changed?',
       settings: { provider: 'dust', visionAvailable: false, ocrAvailable: false },
@@ -680,6 +683,8 @@ describe('focus dedupe, speculative races, and a provider change mid-stream', ()
     expect(quiet.ask.run).not.toHaveBeenCalled()
     expect(quiet.suggest.run).not.toHaveBeenCalled()
     expect(window.toto.capture).not.toHaveBeenCalled()
+    expect(quiet.setCaptureError).toHaveBeenCalledWith('Type a question. Looking at the screen is turned off.')
+    expect(quiet.setView).toHaveBeenCalledWith('answer')
   })
 
   it('drops an assist when the meeting changes during the capture', async () => {

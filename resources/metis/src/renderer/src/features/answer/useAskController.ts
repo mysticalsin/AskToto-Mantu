@@ -12,6 +12,7 @@ import type { OpenTab } from '../../lib/app-launch'
 import { applyCaveman, DEFAULT_ASK_CAVEMAN } from '@shared/caveman-ask'
 import { PROVIDERS, providerBaseUrl, requiresUserBaseUrl } from '@shared/providers'
 import { SCREEN_READER_ABSENT } from '@shared/ocr-availability'
+import { blankAskNotice } from '../../lib/ask-placeholder'
 import { isScreenCapturePermissionError, withCaptureTimeout } from '@shared/screen-capture'
 import { detectNoDecisionEnding } from '@shared/wrapup'
 import { transcriptStateKey } from '@shared/hash'
@@ -363,8 +364,19 @@ export function useAskController(deps: AskControllerDeps) {
     const screenCanLook = Boolean(
       (settings?.screenAsk ?? true) && settings?.visionAvailable && settings?.ocrAvailable !== false
     )
-    // An empty ask with nothing to look at is not a sign-in. A typed question still needs an AI.
-    if (!listen.listening && !typed && !screenCanLook) return
+    // An empty ask with nothing to look at is not a sign-in. Say why, then stop. A typed question still needs an AI.
+    if (!listen.listening && !typed && !screenCanLook) {
+      setView('answer')
+      setCollapsed(false)
+      setCaptureError(
+        blankAskNotice({
+          ocrAvailable: settings?.ocrAvailable,
+          screenAsk: settings?.screenAsk,
+          visionAvailable: settings?.visionAvailable
+        })
+      )
+      return
+    }
     if (!requireProvider()) return
     const caveman = applyCaveman(typed, settings?.askCaveman ?? DEFAULT_ASK_CAVEMAN)
     if (caveman.changed) void patch({ askCaveman: caveman.next })

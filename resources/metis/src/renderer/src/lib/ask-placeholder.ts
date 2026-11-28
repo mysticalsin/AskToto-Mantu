@@ -76,6 +76,20 @@ export function thinkingControlHint(on: boolean, readiness: AskReadiness = 'read
   return on ? 'Deep thinking on: slower, more careful answers' : 'Deep thinking off: quicker answers'
 }
 
+/**
+ * An empty Ask click that cannot look at the screen. One reason, and never a sign-in.
+ * A missing reader is the same sentence Capture uses. A turned-off screen look says to type.
+ */
+export function blankAskNotice(input: {
+  ocrAvailable?: boolean | null
+  screenAsk?: boolean
+  visionAvailable?: boolean
+}): string {
+  if (input.ocrAvailable === false) return SCREEN_READER_ABSENT
+  if (input.screenAsk === false) return 'Type a question. Looking at the screen is turned off.'
+  return 'Type a question.'
+}
+
 /** The invitation in the visible bar when nothing is being heard and no answer is open. */
 export const ASK_BAR_INVITATION = 'Ask me anything!'
 

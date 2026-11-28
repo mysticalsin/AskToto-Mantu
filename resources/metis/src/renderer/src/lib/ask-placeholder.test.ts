@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { SCREEN_READER_ABSENT } from '@shared/ocr-availability'
 import {
   ASK_BAR_INVITATION,
+  blankAskNotice,
   askPlaceholder,
   askReadinessFromSettings,
   captureControlHint,
@@ -66,6 +67,11 @@ describe('ask placeholder', () => {
     expect(hideFromCaptureHint('on')).toContain('Screen questions still work.')
     expect(hideFromCaptureHint('unknown')).toContain('Screen questions still work.')
     expect(screenAskHint('off')).toBe(SCREEN_READER_ABSENT)
+    expect(blankAskNotice({ ocrAvailable: false, screenAsk: true, visionAvailable: true })).toBe(SCREEN_READER_ABSENT)
+    expect(blankAskNotice({ ocrAvailable: true, screenAsk: false, visionAvailable: true })).toBe(
+      'Type a question. Looking at the screen is turned off.'
+    )
+    expect(blankAskNotice({ ocrAvailable: true, screenAsk: true, visionAvailable: false })).toBe('Type a question.')
     expect(screenAskHint('on')).toContain('Typed questions never capture your screen.')
     const settings = readFileSync(new URL('../features/settings/SettingsRoot.tsx', import.meta.url), 'utf8')
     expect(settings).toContain("Let Métis see your screen on request. {screenAskHint('off')}")
