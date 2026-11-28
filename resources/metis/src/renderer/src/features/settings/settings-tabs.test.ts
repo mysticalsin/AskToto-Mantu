@@ -36,12 +36,17 @@ describe('Settings tabs', () => {
   })
 
   it('coach search terms land on Coach', () => {
-    for (const term of ['coach', 'live tips', 'right edge', 'talk share']) {
+    for (const term of ['coach', 'live tips', 'how often', 'gentle']) {
       expect(
         searchSettingsTabs(term).map((t) => t.id),
         term
       ).toContain('coach')
     }
+    expect(searchSettingsTabs('right edge').map((t) => t.id)).toContain('personalize')
+    expect(searchSettingsTabs('right edge').map((t) => t.id)).not.toContain('coach')
+    expect(searchSettingsTabs('talk share').map((t) => t.id)).not.toContain('coach')
+    expect(searchSettingsTabs('context documents').map((t) => t.id)).toContain('personalize')
+    expect(searchSettingsTabs('tap control').map((t) => t.id)).not.toContain('profile')
   })
 
   it('microsoft account search opens Identity, the Settings account surface', () => {

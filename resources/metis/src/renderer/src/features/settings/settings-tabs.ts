@@ -49,7 +49,10 @@ export const TABS: SettingsTab[] = [
       'modes',
       'language',
       'custom instructions',
-      'prompt'
+      'prompt',
+      'context documents',
+      'where métis sits',
+      'right edge'
     ]
   },
   {
@@ -165,9 +168,7 @@ export const TABS: SettingsTab[] = [
       'métis coach',
       'coach',
       'live tips',
-      'right edge',
-      'talk share',
-      'cadence',
+      'how often',
       'gentle',
       'standard',
       'strict'
@@ -219,7 +220,6 @@ export const TABS: SettingsTab[] = [
       'license',
       'keyboard shortcuts',
       'hotkeys',
-      'tap control',
       'sign out',
       'quit'
     ]
