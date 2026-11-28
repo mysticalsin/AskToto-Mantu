@@ -36,6 +36,20 @@ describe('encryption at rest copy', () => {
     }
   })
 
+  it('does not say transcripts are encrypted when there is no audio', () => {
+    for (const copy of [
+      encryptionAtRestCopy('linux', false, true),
+      encryptionAtRestCopy('mac', false, true),
+      encryptionAtRestCopy('mac', true, true),
+      encryptionAtRestCopy('windows', false, true)
+    ]) {
+      expect(copy).not.toMatch(/Encrypts your saved transcripts/)
+      expect(copy.split(/\s+/).length).toBeLessThan(50)
+    }
+    expect(encryptionAtRestCopy('linux', false, true)).toMatch(/any app running as you can read it/)
+    expect(encryptionAtRestCopy('windows', false, true)).toMatch(/Windows credential store/)
+  })
+
   it('Linux names this computer and does not claim a Mac or a Keychain', () => {
     const linux = encryptionAtRestCopy('linux', true)
     expect(linux).toMatch(/this computer/)
@@ -86,7 +100,7 @@ describe('encryption at rest copy', () => {
     )
     const start = src.indexOf('label="Encrypt transcripts at rest"')
     const row = src.slice(start, start + 700)
-    expect(row).toContain('{encryptionAtRestCopy(settingsCopyPlatform(), settings.masterKeyInKeychain)}')
+    expect(row).toContain('{encryptionAtRestCopy(settingsCopyPlatform(), settings.masterKeyInKeychain, noAudio)}')
     expect(row).toContain('<p className="m-0 mt-1 text-[11px] leading-snug')
     expect(row).not.toContain('desc={encryptionAtRestCopy')
   })

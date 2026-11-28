@@ -18,17 +18,28 @@ export function settingsCopyPlatform(platform = typeof navigator === 'undefined'
   return 'linux'
 }
 
-export function encryptionAtRestCopy(platform: CopyPlatform, keyInKeychain = false): string {
+const SAVED_TRANSCRIPTS = 'Encrypts your saved transcripts and notes. '
+
+export function encryptionAtRestCopy(platform: CopyPlatform, keyInKeychain = false, noAudio = false): string {
+  if (noAudio && platform === 'windows') {
+    return "The key is in the Windows credential store, so copies of your files can't be read."
+  }
+  const full = encryptionAtRestBody(platform, keyInKeychain)
+  if (!noAudio || !full.startsWith(SAVED_TRANSCRIPTS)) return full
+  return full.slice(SAVED_TRANSCRIPTS.length)
+}
+
+function encryptionAtRestBody(platform: CopyPlatform, keyInKeychain: boolean): string {
   if (platform === 'windows') {
     return "Encrypts your saved transcripts and notes with the Windows credential store, so copies of your files can't be read."
   }
   if (platform === 'linux') {
-    return "Encrypts your saved transcripts and notes. The key stays in Métis's data on this computer, not in the meetings folder, and any app running as you can read it, so this protects against copies of your meeting files, not against other software on this computer."
+    return `${SAVED_TRANSCRIPTS}The key stays in Métis's data on this computer, not in the meetings folder, and any app running as you can read it, so this protects against copies of your meeting files, not against other software on this computer.`
   }
   if (keyInKeychain) {
-    return "Encrypts your saved transcripts and notes. The key is in your login Keychain, so copies of the Métis folder (backups, sync) can't be decrypted. Other apps running as you could still ask the Keychain for it."
+    return `${SAVED_TRANSCRIPTS}The key is in your login Keychain, so copies of the Métis folder (backups, sync) can't be decrypted. Other apps running as you could still ask the Keychain for it.`
   }
-  return 'Encrypts your saved transcripts and notes. The key is stored next to them on this Mac, and any app running as you can read it, so this protects against copies of your meeting files, not against other software on this Mac.'
+  return `${SAVED_TRANSCRIPTS}The key is stored next to them on this Mac, and any app running as you can read it, so this protects against copies of your meeting files, not against other software on this Mac.`
 }
 
 export function apiKeyStorageCopy(platform: CopyPlatform, hasEncryption: boolean, keyInKeychain = false): string {

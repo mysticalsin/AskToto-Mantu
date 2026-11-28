@@ -302,7 +302,7 @@ export function MeetingsTab({
             managedChip={settings.managedKeys.includes('encryptTranscripts')}
           >
             <p className="m-0 mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-              {encryptionAtRestCopy(settingsCopyPlatform(), settings.masterKeyInKeychain)}
+              {encryptionAtRestCopy(settingsCopyPlatform(), settings.masterKeyInKeychain, noAudio)}
             </p>
             {settings.encryptTranscripts && (
               <div
