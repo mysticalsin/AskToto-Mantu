@@ -1,6 +1,6 @@
 /**
  * app-audit-fixes.contract.test.ts — regression cover for the App.tsx defects in docs/qa/BUG-LEDGER.md:
- * MQA-053, MQA-059, MQA-066, MQA-068, MQA-071, MQA-072, MQA-082, MQA-083, MQA-099.
+ * MQA-053, MQA-059, MQA-066, MQA-068, MQA-071, MQA-072, MQA-082, MQA-099.
  *
  * Two kinds of assertion live here, deliberately:
  *
@@ -18,7 +18,6 @@ import { describe, it, expect } from 'vitest'
 import { sourceIndexOf, sourceSnippet } from '../../../scripts/lib/source-layout'
 import { readModuleSource } from '../../test-helpers/module-source'
 import { meetingSaveIsRedundant } from './App'
-import { tapProfileMismatch } from './lib/tap/tap-profile'
 
 // Normalize CRLF → LF: this is a Windows checkout, so any anchor whose newline sits mid-string would
 // never match against \r\n. Ask and quick-action slices moved out of App; the same anchors are read
@@ -183,7 +182,7 @@ describe('MQA-072 — a refused recap write is never treated as a successful one
   })
 })
 
-describe("MQA-082 — a desk-tap zone bound to 'Hide / show Métis' can show again", () => {
+describe("MQA-082 — the renderer 'hide' action toggles the window", () => {
   const block = blockBetween("} else if (a === 'hide') {", "} else if (a === 'reset')")
 
   it('the renderer hotkey router toggles the window rather than one-way hiding it', () => {
@@ -192,53 +191,9 @@ describe("MQA-082 — a desk-tap zone bound to 'Hide / show Métis' can show aga
   })
 
   it('leaves the deliberate one-way dismissals (Escape, minimized pill) on hide()', () => {
-    // Escape's own precedence ladder ends in a dismissal, and the pill's onHide is a dismissal too —
-    // scoping the fix to the tap-dispatch branch is the point.
+    // Escape's own precedence ladder ends in a dismissal, and the pill's onHide is a dismissal too.
     expect(source).toMatch(/escapeRef\.current = \(\): void => \{/)
     expect(source.match(/window\.toto\.hide\(\)/g)?.length).toBeGreaterThanOrEqual(2)
-  })
-})
-
-// MQA-083 closed the silent half (the hook's refusal to arm was reported at all). MQA-158 is what that
-// first fix left behind: the report was latched in React state and cleared by an effect keyed on
-// `tapCfg?.profile`, a nested object that arrives as a brand-new identity from EVERY settings read — the
-// same IPC churn tap-control.ts absorbs with its string profileKey. So a window focus, the streaming→idle
-// refresh, or any of the patches a live meeting writes on its own (asrLastFallbackAt, micOnlyFallbackAt)
-// cleared the flag, while the hook — keyed on that stable string — never re-raised it. The amber banner
-// vanished within seconds, Settings still said "Calibrated and ready.", and no desk tap ever worked again:
-// the exact silently-dead-feature state MQA-083 exists to prevent. The banner's own comment already calls
-// it "a standing state, not an event", so it is now DERIVED from the settings snapshot the hook reads,
-// which cannot desynchronize from it.
-describe('MQA-083 / MQA-158 — a mic change no longer kills Desk Tap Control silently', () => {
-  const calibratedOn = (micDeviceId: string): { enabled: boolean; profile: { micDeviceId: string } } => ({
-    enabled: true,
-    profile: { micDeviceId }
-  })
-
-  it('MQA-158 — reports the mismatch whenever the selected mic is not the calibrated one', () => {
-    expect(tapProfileMismatch(calibratedOn('default'), 'usb-headset')).toBe(true)
-  })
-
-  it('MQA-158 — survives a settings re-fetch that changes nothing but object identity', () => {
-    const overIpc = JSON.parse(JSON.stringify(calibratedOn('default')))
-    expect(tapProfileMismatch(overIpc, 'usb-headset')).toBe(true)
-  })
-
-  it('MQA-158 — is false in every state that genuinely resolves it', () => {
-    expect(tapProfileMismatch(calibratedOn('usb-headset'), 'usb-headset')).toBe(false) // switched back
-    expect(tapProfileMismatch(calibratedOn('usb-headset'), '')).toBe(false) // following the system default
-    expect(tapProfileMismatch(calibratedOn('usb-headset'), undefined)).toBe(false)
-    expect(tapProfileMismatch({ enabled: false, profile: { micDeviceId: 'default' } }, 'usb')).toBe(false)
-    expect(tapProfileMismatch({ enabled: true, profile: null }, 'usb')).toBe(false) // never calibrated
-    expect(tapProfileMismatch(undefined, 'usb')).toBe(false)
-  })
-
-  it('MQA-158 — Desk Tap Control is no longer armed from the overlay', () => {
-    expect(source).not.toMatch(/useTapControl\(/)
-    expect(source).not.toMatch(/Desk Tap Control is paused/)
-    expect(source).not.toMatch(/const tapMismatch = tapProfileMismatch/)
-    expect(source).not.toMatch(/setTapMismatch/)
-    expect(source).not.toMatch(/onProfileMismatch/)
   })
 })
 

@@ -69,14 +69,14 @@ describe('settings file migration through the real store', () => {
 
     const result = await migrateSettingsFileOnBoot(DATA)
 
-    expect(result).toMatchObject({ status: 'migrated', from: 0, to: CURRENT_SETTINGS_SCHEMA_VERSION })
+    expect(result).toMatchObject({ status: 'migrated', from: 0, to: DATA.plan.current })
     const backup = `${settingsFile()}.pre-v0.bak`
     expect(readFileSync(backup).equals(original)).toBe(true)
     const persisted = readEncrypted(settingsFile())
     expect(persisted).toMatchObject({
       temperature: 0.37,
       retiredLegacyKey: { keep: 'me' },
-      [SETTINGS_VERSION_KEY]: CURRENT_SETTINGS_SCHEMA_VERSION
+      [SETTINGS_VERSION_KEY]: DATA.plan.current
     })
     expect(readFileSync(settingsFile()).includes(NOTE)).toBe(false)
     expect(getSettings()).toEqual(before) // the loaded Settings are unchanged: no default moved
@@ -208,6 +208,83 @@ describe('settings file migration through the real store', () => {
     expect(readEncrypted(settingsFile()).addedByMigration).toBeUndefined()
     expect(getSettings().temperature).toBe(0.66)
     expect(existsSync(`${settingsFile()}.pre-v0.bak`)).toBe(false) // the aborted attempt leaves no stale backup
+  })
+
+  it('drops a stored tapControl key on boot and keeps every other key', async () => {
+    const original = writeEncrypted({
+      temperature: 0.37,
+      retiredLegacyKey: { keep: 'me' },
+      tapControl: { enabled: true, profile: null }
+    })
+    const before = getSettings()
+
+    const result = await migrateSettingsFileOnBoot()
+
+    expect(result).toMatchObject({ status: 'migrated', from: 0, to: CURRENT_SETTINGS_SCHEMA_VERSION })
+    const persisted = readEncrypted(settingsFile())
+    expect(persisted.tapControl).toBeUndefined()
+    expect(persisted.temperature).toBe(0.37)
+    expect(persisted.retiredLegacyKey).toEqual({ keep: 'me' })
+    expect(persisted[SETTINGS_VERSION_KEY]).toBe(CURRENT_SETTINGS_SCHEMA_VERSION)
+    expect(getSettings()).toEqual(before)
+    expect(Object.hasOwn(getSettings(), 'tapControl')).toBe(false)
+    expect(readFileSync(`${settingsFile()}.pre-v0.bak`).equals(original)).toBe(true)
+  })
+
+  it('a version 1 file loses tapControl on boot, including a broken value, and keeps the rest', async () => {
+    writeEncrypted({
+      [SETTINGS_VERSION_KEY]: 1,
+      temperature: 0.41,
+      retiredLegacyKey: 'keep',
+      tapControl: null
+    })
+
+    const result = await migrateSettingsFileOnBoot()
+
+    expect(result).toMatchObject({ status: 'migrated', from: 1, to: CURRENT_SETTINGS_SCHEMA_VERSION })
+    const persisted = readEncrypted(settingsFile())
+    expect(persisted.tapControl).toBeUndefined()
+    expect(persisted.temperature).toBe(0.41)
+    expect(persisted.retiredLegacyKey).toBe('keep')
+    expect(getSettings().temperature).toBe(0.41)
+  })
+
+  it('a version 1 file that never had tapControl is not rewritten at boot', async () => {
+    const original = writeEncrypted({ [SETTINGS_VERSION_KEY]: 1, temperature: 0.41, retiredLegacyKey: 'keep' })
+    expect(await migrateSettingsFileOnBoot()).toEqual({ status: 'deferred' })
+    expect(readFileSync(settingsFile()).equals(original)).toBe(true)
+  })
+
+  it('a save while version 1 still holds a broken tapControl keeps the other keys', async () => {
+    writeEncrypted({
+      [SETTINGS_VERSION_KEY]: 1,
+      temperature: 0.41,
+      retiredLegacyKey: 'keep',
+      micDeviceId: String.raw`\\.\usb#vid_046d`,
+      tapControl: null
+    })
+
+    expect(() => setSettings({ overlayOpacity: 0.4 })).not.toThrow()
+    const saved = readEncrypted(settingsFile())
+    expect(saved.temperature).toBe(0.41)
+    expect(saved.retiredLegacyKey).toBe('keep')
+    expect(saved.micDeviceId).toBe(String.raw`\\.\usb#vid_046d`)
+    expect(saved.overlayOpacity).toBe(0.4)
+    expect(saved[SETTINGS_VERSION_KEY]).toBe(1)
+    expect(Object.hasOwn(saved, 'tapControl')).toBe(true)
+    expect(getSettings().overlayOpacity).toBe(0.4)
+    expect(getSettings().micDeviceId).toBe(String.raw`\\.\usb#vid_046d`)
+    expect(Object.hasOwn(getSettings(), 'tapControl')).toBe(false)
+
+    const result = await migrateSettingsFileOnBoot()
+    expect(result).toMatchObject({ status: 'migrated', from: 1, to: CURRENT_SETTINGS_SCHEMA_VERSION })
+    const persisted = readEncrypted(settingsFile())
+    expect(persisted.tapControl).toBeUndefined()
+    expect(persisted.temperature).toBe(0.41)
+    expect(persisted.retiredLegacyKey).toBe('keep')
+    expect(persisted.micDeviceId).toBe(String.raw`\\.\usb#vid_046d`)
+    expect(persisted.overlayOpacity).toBe(0.4)
+    expect(persisted[SETTINGS_VERSION_KEY]).toBe(CURRENT_SETTINGS_SCHEMA_VERSION)
   })
 
   it('does nothing on a fresh profile, and the first save creates it with the version stamp', async () => {
