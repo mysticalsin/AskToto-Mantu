@@ -955,6 +955,8 @@ export function AiSection({
 
       {/* Thinking mode — applies to whatever's active (raw model tiers, or your two Dust agents) */}
       <Section title="Thinking mode" icon={Lightbulb}>
+        {aiIsConnected(settings) ? (
+        <>
         <div className="flex min-w-0 flex-wrap gap-1.5">
           {(
             [
@@ -994,6 +996,12 @@ export function AiSection({
               ? `Every answer uses ${prettyModel(guardedDeepModelName, provider, 'deep')} (deep mode).`
               : `Every answer uses ${prettyModel(guardedBaseModelName, provider, 'base')} (fastest & cheapest).`}
         </span>
+        </>
+        ) : (
+          <p className="m-0 px-1 py-2 text-[12px] leading-snug text-[color:var(--cl-foreground)]">
+            {thinkingModeHeldNote()}
+          </p>
+        )}
       </Section>
     </div>
   )
@@ -1012,6 +1020,11 @@ export function aiIsConnected(settings: {
     Object.values(settings.cliConnected ?? {}).some(Boolean) ||
     Object.values(settings.hasKeys ?? {}).some(Boolean)
   )
+}
+
+/** Thinking mode only changes an answer after an AI is connected. The saved choice is kept. */
+export function thinkingModeHeldNote(): string {
+  return 'No AI is connected, so thinking mode is not used yet.'
 }
 
 /** Custom instructions are saved either way. They are added to an answer only once an AI is connected. */
