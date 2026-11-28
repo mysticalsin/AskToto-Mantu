@@ -193,10 +193,9 @@ export const MeetingRow = memo(function MeetingRow({
                   }`}
                 />
               )}
-              <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-[color:var(--color-ink)]">
-                {m.title}
-              </span>
-
+              <span title={m.title}
+                className="min-w-0 flex-1 truncate text-[12px] font-medium text-[color:var(--color-ink)]">
+                {m.title}</span>
               {m.recovered && (
                 <span
                   role="img"
@@ -304,7 +303,8 @@ export const MeetingRow = memo(function MeetingRow({
 
       {/* Search snippet (RecallHit only) */}
       {hit?.snippet && (
-        <div className="line-clamp-2 px-7 pb-1 text-[11px] text-[color:var(--color-ink-2)]">…{hit.snippet}…</div>
+        <div title={hit.snippet}
+          className="line-clamp-2 px-7 pb-1 text-[11px] text-[color:var(--color-ink-2)]">…{hit.snippet}…</div>
       )}
 
       {/* Topic chips — up to 3, derived from the recap's "## Tags" section (see saveMeeting). */}
@@ -312,7 +312,7 @@ export const MeetingRow = memo(function MeetingRow({
         <div className="flex flex-wrap gap-1 px-7 pb-1.5">
           {m.topics.slice(0, 3).map((t, i) => (
             <span
-              key={`${t}-${i}`}
+              key={`${t}-${i}`} title={t}
               className="truncate max-w-full rounded-full bg-[var(--color-accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--color-accent-text)]"
             >
               {t}
