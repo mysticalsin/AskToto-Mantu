@@ -218,7 +218,7 @@ export function PermissionsSection(): JSX.Element {
           <button
             type="button"
             onClick={runScreenCheck}
-            disabled={checkBusy}
+            disabled={checkBusy || readerOff}
             className="no-drag cl-focus rounded-full bg-[var(--cl-primary)]/15 px-2.5 py-1 text-[11px] font-semibold text-[color:var(--cl-primary)] hover:bg-[var(--cl-primary)]/25 disabled:opacity-60"
           >
             {checkBusy ? 'Checking…' : 'Check screen capture'}
