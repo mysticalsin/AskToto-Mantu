@@ -32,7 +32,7 @@ import { tabStopFile } from './history/list-keyboard'
 import { useRelistOnFocus } from './history/relist'
 import { useRowKeyboard } from './history/use-row-keyboard'
 import {
-  armSlowNotice, degradedBanner, emptyHistoryCopy, listBody, nextListPhase, type ListPhase
+  armSlowNotice, degradedBanner, emptyHistoryCopy, historyListWait, listBody, nextListPhase, type ListPhase
 } from './history/list-status'
 import { historyFolderOpenedNote } from '../features/settings/meetings-folder'
 import { RECALL_SEARCH_MAX_CHARS, searchCapNotice } from '@shared/recall-search'
@@ -847,7 +847,7 @@ export function RecallView({
       >
         {body === 'spinner' ? (
           <div className="py-2">
-            <AgentStatus kind="searching" size="inline" caption />
+            <AgentStatus kind="searching" size="inline" caption={historyListWait(q)} />
           </div>
         ) : body === 'blank' ? null : body === 'empty' ? (
           <div className="py-2 text-[13px] text-[color:var(--color-ink-2)]">{emptyHistoryCopy(q, canListen, noSpeaker)}</div>

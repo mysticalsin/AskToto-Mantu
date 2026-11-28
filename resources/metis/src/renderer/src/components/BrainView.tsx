@@ -599,7 +599,7 @@ export function BrainView({
 
       {loading && !data ? (
         <div className="flex items-center justify-center py-10">
-          <AgentStatus kind="searching" size="hero" />
+          <AgentStatus kind="searching" size="hero" caption="Checking whether there is anything to build." />
         </div>
       ) : record && data ? (
         <BrainRecordPage

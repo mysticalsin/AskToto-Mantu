@@ -20,7 +20,7 @@ import { timeSavedFromTotals } from '@shared/time-saved'
 import { wikiPublishDisclosure } from '@shared/wiki-publish-disclosure'
 import { MantuMark } from '../../components/MantuMark'
 import { useAudioDeviceCounts } from '../../components/CaptureRightRow'
-import { emptyHistoryCopy, emptyMeetingInvite } from '../../components/history/list-status'
+import { emptyHistoryCopy, emptyMeetingInvite, historyListWait } from '../../components/history/list-status'
 import { openGraphMessage } from '../../lib/open-outcome-copy'
 import { TimeSavedView } from '../../components/TimeSavedView'
 import { AgentStatus, InlineOrb } from '../../components/AgentStatus'
@@ -381,7 +381,9 @@ export function IntelligenceTab({
         <div className="flex flex-col gap-1.5">
           {meetings === null ? (
             <div className="cl-card px-3 py-2.5">
-              <AgentStatus kind="searching" size="inline" caption />
+              <p className="m-0 text-[12px] text-[color:var(--cl-muted-foreground)]" role="status">
+              {historyListWait('')}
+            </p>
             </div>
           ) : recent.length === 0 ? (
             <div className="cl-card px-3 py-2.5 text-[12px] text-[color:var(--cl-muted-foreground)]">

@@ -69,6 +69,11 @@ export function emptyMeetingInvite(
 /** What the list area shows: 'blank' leaves it to the banner rather than claim there are no meetings. */
 export type ListBody = 'spinner' | 'rows' | 'empty' | 'blank'
 
+/** The wait under History. A typed query is a search. The first load is not. */
+export function historyListWait(query: string): string {
+  return query.trim() ? 'Searching' : 'Checking whether any meeting is saved.'
+}
+
 export function listBody(phase: ListPhase, rowCount: number): ListBody {
   if (phase === 'loading') return 'spinner'
   if (rowCount > 0) return 'rows'

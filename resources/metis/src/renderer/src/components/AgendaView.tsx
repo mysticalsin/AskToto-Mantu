@@ -138,7 +138,7 @@ export function AgendaView({ heading = true }: { heading?: boolean } = {}): JSX.
   if (loading) {
     body = (
       <div className="flex items-center gap-2 px-1 py-6 text-[12px] text-[color:var(--color-ink-2)]">
-        <AgentStatus kind="searching" size="inline" caption />
+        <AgentStatus kind="searching" size="inline" caption="Checking today's agenda." />
       </div>
     )
   } else if (res?.ok && res.events && res.events.length > 0) {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { END_MEETING_LABEL } from '@shared/meeting-labels'
 import { emptyIntelligenceLines } from '@shared/intelligence-pass'
-import { emptyHistoryCopy, emptyMeetingInvite } from './list-status'
+import { emptyHistoryCopy, emptyMeetingInvite, historyListWait } from './list-status'
 
 describe('History empty state (PE-9)', () => {
   it('points at the real button label, from the shared constant', () => {
@@ -9,6 +9,12 @@ describe('History empty state (PE-9)', () => {
     expect(emptyHistoryCopy('')).toContain(END_MEETING_LABEL)
     expect(emptyHistoryCopy('  ')).toContain(END_MEETING_LABEL)
     expect(emptyHistoryCopy('')).not.toContain('End & review')
+  })
+
+  it('does not call the first load a search', () => {
+    expect(historyListWait('')).toBe('Checking whether any meeting is saved.')
+    expect(historyListWait('  ')).toBe('Checking whether any meeting is saved.')
+    expect(historyListWait('acme')).toBe('Searching')
   })
 
   it('keeps the search wording for a query with no hits', () => {
