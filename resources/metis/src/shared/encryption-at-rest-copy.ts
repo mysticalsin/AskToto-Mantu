@@ -20,7 +20,12 @@ export function settingsCopyPlatform(platform = typeof navigator === 'undefined'
 
 const SAVED_TRANSCRIPTS = 'Encrypts your saved transcripts and notes. '
 
-export function encryptionAtRestCopy(platform: CopyPlatform, keyInKeychain = false, noAudio = false): string {
+export function encryptionAtRestCopy(
+  platform: CopyPlatform,
+  keyInKeychain = false,
+  noAudio: boolean | null = false
+): string {
+  if (noAudio == null) return 'Checking whether a microphone or speaker is connected.'
   if (noAudio) return encryptionAtRestWithoutMeetings(platform, keyInKeychain)
   return encryptionAtRestBody(platform, keyInKeychain)
 }

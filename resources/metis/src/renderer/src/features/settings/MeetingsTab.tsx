@@ -30,7 +30,14 @@ export function teamFolderAddError(result: PublicSettings | TeamFolderRefusal): 
 }
 
 /** The always-saved card. A check means a meeting can be written. With no audio, there is nothing to write. */
-export function meetingsAlwaysSaved(noAudio: boolean): { title: string; body: string; marked: boolean } {
+export function meetingsAlwaysSaved(noAudio: boolean | null): { title: string; body: string; marked: boolean } {
+  if (noAudio == null) {
+    return {
+      title: 'Meetings',
+      body: 'Checking whether a microphone or speaker is connected.',
+      marked: false
+    }
+  }
   if (noAudio) {
     return {
       title: 'No meeting to save',
@@ -50,9 +57,12 @@ export const NEW_MEETINGS_ENCRYPTED =
 
 /** The success line under encryption. A check means a new meeting can be written. */
 export function encryptionCoverageNote(
-  noAudio: boolean,
+  noAudio: boolean | null,
   savedMeetings?: number | null
 ): { text: string; marked: boolean } {
+  if (noAudio == null) {
+    return { text: 'Checking whether a microphone or speaker is connected.', marked: false }
+  }
   if (noAudio) {
     const none = 'No microphone or speaker was found, so there is no new meeting to encrypt.'
     if (savedMeetings === 0) return { text: none, marked: false }
@@ -65,7 +75,12 @@ export function encryptionCoverageNote(
 }
 
 /** Dust reads the published copy, not the saved files while they are encrypted or unpublished. */
-export function meetingsFolderNotice(encrypted: boolean, published: boolean, noAudio = false): string {
+export function meetingsFolderNotice(
+  encrypted: boolean,
+  published: boolean,
+  noAudio: boolean | null = false
+): string {
+  if (noAudio == null) return 'Checking whether a microphone or speaker is connected.'
   if (noAudio) {
     const dust = published
       ? 'Dust reads the published copy from Settings → Brain.'
@@ -85,12 +100,12 @@ export function meetingsFolderNotice(encrypted: boolean, published: boolean, noA
 }
 
 /** The team-folder card. It does not say your own meetings are in the folder above when none can be saved. */
-export function teamFolderIntro(noAudio: boolean, folderCount?: number | null): string {
+export function teamFolderIntro(noAudio: boolean | null, folderCount?: number | null): string {
   const reads =
     folderCount === 0
       ? "Add a folder of someone else's meetings. Nothing is read until a folder is added."
       : "Add a folder of someone else's meetings. Métis reads those transcripts and labels them with the folder name."
-  if (noAudio) return reads
+  if (noAudio !== false) return reads
   return `${reads} Your own meetings stay in the folder above.`
 }
 
@@ -128,7 +143,8 @@ export function MeetingsTab({
   const refreshSettings = (): void => void unreportedPatch(patch)({}).catch(() => undefined)
   const { osState, refreshOsState } = useSettingsOsState()
   const audioDevices = useAudioDeviceCounts()
-  const noAudio = audioDevices != null && audioDevices.input === 0 && audioDevices.output === 0
+  const noAudio: boolean | null =
+    audioDevices == null ? null : audioDevices.input === 0 && audioDevices.output === 0
   const alwaysSaved = meetingsAlwaysSaved(noAudio)
   const [savedMeetings, setSavedMeetings] = useState<number | null>(null)
   useEffect(() => {

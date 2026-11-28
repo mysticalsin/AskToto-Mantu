@@ -70,7 +70,8 @@ export function deleteMeetingsDesc(savedMeetings?: number | null): string {
 }
 
 /** The danger-zone notice. With no audio, it does not say a recording is capturing anyone. */
-export function dangerZoneNotice(noAudio: boolean, savedMeetings?: number | null): string {
+export function dangerZoneNotice(noAudio: boolean | null, savedMeetings?: number | null): string {
+  if (noAudio == null) return 'Checking whether a microphone or speaker is connected.'
   if (noAudio && savedMeetings === 0) {
     return 'No microphone or speaker was found, so this computer has no new recording. There is no saved meeting for these controls to erase.'
   }
@@ -114,7 +115,8 @@ export function DangerZoneSection({
   const [preservedCopies, setPreservedCopies] = useState<PreservedBrainIndexCopy[]>([])
   const askToConfirm = useConfirm()
   const audioDevices = useAudioDeviceCounts()
-  const noAudio = audioDevices != null && audioDevices.input === 0 && audioDevices.output === 0
+  const noAudio: boolean | null =
+    audioDevices == null ? null : audioDevices.input === 0 && audioDevices.output === 0
   // A shorter window deletes saved meetings at the next sweep: say how many and ask first. Cancel leaves the
   // controlled select on the current window.
   const changeRetention = async (days: number): Promise<void> => {

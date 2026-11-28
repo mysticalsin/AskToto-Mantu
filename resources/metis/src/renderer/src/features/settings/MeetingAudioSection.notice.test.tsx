@@ -42,6 +42,8 @@ describe('privacy disclosures stay on the section', () => {
       marked: false
     })
     expect(meetingsAlwaysSaved(true).title).not.toContain('always saved')
+    expect(meetingsAlwaysSaved(null).body).toBe('Checking whether a microphone or speaker is connected.')
+    expect(meetingsAlwaysSaved(null).title).not.toContain('always saved')
     expect(meetingsAlwaysSaved(false).marked).toBe(true)
     expect(meetingsAlwaysSaved(false).body).toContain('written to the folder above')
   })
@@ -78,7 +80,9 @@ describe('privacy disclosures stay on the section', () => {
 
   it('says encrypted meetings stay unreadable until a copy is published', () => {
     const html = renderToStaticMarkup(<MeetingsTab settings={settings()} patch={() => Promise.resolve(settings())} />)
-    expect(html).toContain(DUST_AGENTS)
+    const known = html.includes(DUST_AGENTS)
+    const checking = html.includes('Checking whether a microphone or speaker is connected.')
+    expect(known || checking).toBe(true)
     expect(html).toContain('data-section-notice="privacy"')
   })
 
