@@ -9,6 +9,8 @@ import { Bar, type BarProps } from './Bar'
 /**
  * UX-10. DESIGN.md anti-slop: no drop shadow on text. The scrim on .aw-widget
  * is the contrast. These assertions fail while either text-shadow is present.
+ * UX-15 owns the ask size: aw-ask-input is 14px at weight 500, and the expanded
+ * class is 16px. The old 15px, 18px, and weight 450 tokens stay off this input.
  */
 
 const SHEET = join(__dirname, '../styles/ask-widget.css')
@@ -118,33 +120,42 @@ describe('ask widget text has no shadow (UX-10)', () => {
       const input = askInputSource(source)
       expect(input).not.toMatch(/\btext-shadow\b/)
       expect(input).not.toMatch(/textShadow/)
+      expect(input).toContain('The .aw-widget scrim is what keeps this text readable.')
       expect(input).toContain('placeholder:text-[color:var(--color-ink-2)]')
       expect(input).toContain('caret-[var(--color-accent-2)]')
-      expect(input).toContain("expanded ? 'text-[18px] font-[450]' : 'text-[15px] font-[450]'")
+      expect(input).toContain("expanded ? 'aw-ask-input aw-ask-input--expanded' : 'aw-ask-input'")
+      expect(input).not.toContain('text-[15px]')
+      expect(input).not.toContain('text-[18px]')
+      expect(input).not.toContain('font-[450]')
     }
   })
 
   it.each([
-    ['empty idle', {}, 'Ask anything about your screen', 'text-[15px]'],
-    ['blank value', { value: '   ' }, 'Ask anything about your screen', 'text-[15px]'],
-    ['long value', { value: 'q'.repeat(400) }, 'Ask anything about your screen', 'text-[15px]'],
-    ['markup value', { value: '<&"\'' }, 'Ask anything about your screen', 'text-[15px]'],
-    ['listening', { listening: true }, 'Ask anything about the meeting', 'text-[15px]'],
+    ['empty idle', {}, 'Ask anything about your screen', false],
+    ['blank value', { value: '   ' }, 'Ask anything about your screen', false],
+    ['long value', { value: 'q'.repeat(400) }, 'Ask anything about your screen', false],
+    ['markup value', { value: '<&"\'' }, 'Ask anything about your screen', false],
+    ['listening', { listening: true }, 'Ask anything about the meeting', false],
     [
       'listening follow-up',
       { listening: true, hasAnswer: true },
       'Ask a follow-up about the meeting…',
-      'text-[15px]'
+      false
     ],
-    ['follow-up', { hasAnswer: true }, 'Ask a follow-up…', 'text-[15px]'],
-    ['expanded answer', { body: 'Noted.', hasAnswer: true }, 'Ask a follow-up…', 'text-[18px]'],
-    ['busy', { busy: true, value: '' }, 'Ask anything about your screen', 'text-[15px]'],
-    ['read only', { readOnlyInput: true }, 'Ask anything about your screen', 'text-[15px]'],
-    ['paused', { listening: true, paused: true }, 'Ask anything about the meeting', 'text-[15px]']
-  ] as const)('rendered ask input (%s) has no text-shadow', (_name, overrides, placeholder, size) => {
+    ['follow-up', { hasAnswer: true }, 'Ask a follow-up…', false],
+    ['expanded answer', { body: 'Noted.', hasAnswer: true }, 'Ask a follow-up…', true],
+    ['busy', { busy: true, value: '' }, 'Ask anything about your screen', false],
+    ['read only', { readOnlyInput: true }, 'Ask anything about your screen', false],
+    ['paused', { listening: true, paused: true }, 'Ask anything about the meeting', false]
+  ] as const)('rendered ask input (%s) has no text-shadow', (_name, overrides, placeholder, expanded) => {
     const input = renderedAskInput(overrides)
+    const tokens = (input.match(/class="([^"]*)"/)?.[1] ?? '').split(/\s+/).filter(Boolean)
     expect(input).toContain(`placeholder="${placeholder}"`)
-    expect(input).toContain(size)
+    expect(tokens).toContain('aw-ask-input')
+    if (expanded) expect(tokens).toContain('aw-ask-input--expanded')
+    else expect(tokens).not.toContain('aw-ask-input--expanded')
+    expect(input).not.toMatch(/text-\[(?:15|18)px\]/)
+    expect(input).not.toMatch(/font-\[450\]/)
     expect(input).not.toMatch(/\bglass/)
     expect(input).not.toMatch(/\btext-shadow\b/)
     expect(input).not.toMatch(/textShadow/)

@@ -165,7 +165,7 @@
 
 /* markdown surface inside the answer panel */
 .md {
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.62;
   color: var(--color-ink);
   overflow-wrap: anywhere;
@@ -201,12 +201,12 @@
 .md pre {
   border-radius: 12px !important;
   border: 1px solid var(--color-hair-soft);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .md :where(table) {
   border-collapse: collapse;
   width: 100%;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .md :where(th, td) {
   border: 1px solid var(--color-hair-soft);
