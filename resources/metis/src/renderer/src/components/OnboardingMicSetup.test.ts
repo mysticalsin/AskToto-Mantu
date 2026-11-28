@@ -7,7 +7,8 @@ import { MicSetupActions } from './OnboardingMicSetup'
 // runner isWindows would be true and the rows would render their Windows variants instead.
 vi.mock('../lib/keys', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/keys')>()),
-  isWindows: false
+  isWindows: false,
+  isLinux: false
 }))
 
 /**
@@ -34,6 +35,15 @@ describe('C26 — onboarding microphone row', () => {
     expect(html).toContain('macOS won&#x27;t ask again once you&#x27;ve said no.')
     expect(buttons(html)).toEqual(['Open System Settings'])
     expect(html).toContain('Turn on Métis in System Settings › Privacy &amp; Security › Microphone.')
+  })
+
+  it('Linux denied: no Mac pane and no System Settings button', () => {
+    const html = renderToStaticMarkup(
+      createElement(MicSetupActions, { state: 'blocked', onContinue: noop, linux: true })
+    )
+    expect(html).toContain('There is no settings page for this on this computer.')
+    expect(html).not.toMatch(/macOS|System Settings/)
+    expect(buttons(html)).toEqual([])
   })
 
   it('granted (or still checking): nothing to ask, so no actions', () => {

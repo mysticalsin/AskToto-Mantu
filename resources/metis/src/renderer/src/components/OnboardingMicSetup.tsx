@@ -9,7 +9,7 @@
 import { useId, type MutableRefObject } from 'react'
 import type { PlatformPermissions } from '@shared/screen-permission'
 import { acquireInteractiveMic } from '../lib/input-mic-admission'
-import { isWindows } from '../lib/keys'
+import { isLinux, isWindows } from '../lib/keys'
 import { openSettingsTitle, osSettingsWhere } from '../lib/os-settings-copy'
 import type { SetupRowState } from '../lib/onboarding-setup-rows'
 
@@ -20,12 +20,15 @@ const SOFT_BUTTON =
 export function MicSetupActions({
   state,
   onContinue,
-  windows = isWindows
+  windows = isWindows,
+  linux = isLinux
 }: {
   state: SetupRowState
   onContinue: () => void
   /** The platform the copy and the action title are for (tests render both on any host). */
   windows?: boolean
+  /** Linux has no microphone privacy pane. Tests pass this so a Linux runner can still render Mac copy. */
+  linux?: boolean
 }): JSX.Element | null {
   const whyId = useId()
   if (state === 'action') {
@@ -41,6 +44,13 @@ export function MicSetupActions({
     )
   }
   if (state !== 'blocked') return null
+  if (linux && !windows) {
+    return (
+      <div className="mt-1.5 flex flex-wrap items-center gap-2">
+        <span className={NOTE}>There is no settings page for this on this computer.</span>
+      </div>
+    )
+  }
   return (
     <div className="mt-1.5 flex flex-wrap items-center gap-2">
       <span className={NOTE}>
