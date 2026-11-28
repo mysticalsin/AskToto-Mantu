@@ -8,7 +8,7 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import { combineCaptureRows, type CaptureRightRow } from '@shared/capture-rights'
-import { isWindows } from '../lib/keys'
+import { isLinux, isWindows } from '../lib/keys'
 import { CaptureRightRowView, useCaptureRights } from './CaptureRightRow'
 
 export const TURN_ON_MEETING_AUDIO = 'Turn on Meeting audio'
@@ -28,9 +28,9 @@ export function osGrantedRow(row: Pick<CaptureRightRow, 'status' | 'fix'> | null
   return !!row && (row.status === 'ready' || row.fix === 'test')
 }
 
-/** Windows loopback needs no grant, so the hook (and its rights polling) is never mounted there. */
+/** Windows loopback and Linux need no Mac grant, so the hook (and its rights polling) is never mounted there. */
 export function ListenRightsFix({ onReady }: { onReady?: () => void }): JSX.Element | null {
-  return isWindows ? null : <ListenRightsFixMac onReady={onReady} />
+  return isWindows || isLinux ? null : <ListenRightsFixMac onReady={onReady} />
 }
 
 function ListenRightsFixMac({ onReady }: { onReady?: () => void }): JSX.Element | null {

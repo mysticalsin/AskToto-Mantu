@@ -3,11 +3,11 @@
  * When the source includes the other side of the call (system audio) and macOS has not given this build Screen
  * Recording, Listen does not start as a microphone-only meeting with a red banner: it says so once, with one
  * action ("Turn on Meeting audio", the same flow as onboarding), and starts by itself once the right is Ready.
- * Windows loopback needs no grant, and a microphone-only source never needs one, so both always start.
+ * Windows loopback and Linux need no Screen Recording grant, and a microphone-only source never needs one, so those always start.
  * An unreadable permission answer starts Listen: the real capture then decides, as before.
  */
 import type { PlatformPermissions } from '@shared/screen-permission'
-import { isWindows } from './keys'
+import { isLinux, isWindows } from './keys'
 import { MEETING_AUDIO_OFF_NOTE, MIC_UNAVAILABLE_NOTE } from './listen-notes'
 
 /** The one message the start toast shows; the toast recognises it by this exact text. */
@@ -22,9 +22,11 @@ export type ListenPreflightResult = 'start' | 'fix'
 export async function listenPreflight(input: {
   source: string
   windows: boolean
+  /** Linux has no Screen Recording grant. Omitted means the caller is not on Linux. */
+  linux?: boolean
   getPermissions: () => Promise<PlatformPermissions>
 }): Promise<ListenPreflightResult> {
-  if (input.windows || input.source === 'mic') return 'start'
+  if (input.windows || input.linux || input.source === 'mic') return 'start'
   try {
     const perms = await input.getPermissions()
     const state = perms.screenDiagnosis?.state ?? (perms.screenRecording === 'granted' ? 'granted' : 'not-asked')
@@ -98,6 +100,7 @@ export function defaultListenPreflight(source: string | undefined): Promise<List
   return listenPreflight({
     source: source ?? 'both',
     windows: isWindows,
+    linux: isLinux,
     getPermissions: () => window.toto.getPermissions()
   })
 }
