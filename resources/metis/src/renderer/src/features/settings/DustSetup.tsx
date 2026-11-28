@@ -729,7 +729,8 @@ export function DustSetup({
           </div>
         )}
 
-        {/* Step 4 — pick the agent from a live list (no ids to copy) */}
+        {/* Step 4 — pick the agent from a live list once Dust can be asked. */}
+        {(keySaved && hasWs) || agents !== null ? (
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-[12px] font-medium text-[color:var(--cl-foreground)]">
@@ -852,6 +853,7 @@ export function DustSetup({
             </div>
           </div>
         </div>
+        ) : null}
 
         {/* Live status + activation */}
         <div

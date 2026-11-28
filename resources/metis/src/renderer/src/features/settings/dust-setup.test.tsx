@@ -244,6 +244,9 @@ describe('DustSetup', () => {
     const { card } = setup()
     const { text } = card.view()
     expect(text).toContain('Set up Dust automatically')
+    expect(text).toContain('Not connected yet. Select Set up Dust automatically above.')
+    expect(text).not.toContain('answers everyday questions')
+    expect(text).not.toContain('Load my agents')
     expect(card.view().all.some((e) => e.type === 'input')).toBe(false)
     card.button(/I already have an API key/).props.onClick()
     expect(
