@@ -54,7 +54,7 @@ export function dustSectionTitle(active: boolean, connected: boolean): string {
   return active ? 'Dust CLI · Your agents (active)' : 'Dust CLI · Your agents'
 }
 
-/** Import is for a Dust CLI that is already on this computer. Unknown stays offered. */
+/** Import is for a Dust CLI that is already on this computer. Unknown stays offered. A check starts hidden. */
 export function dustCliImportVisible(installed: boolean | null): boolean {
   return installed !== false
 }
@@ -110,7 +110,9 @@ export function DustSetup({
   const thinkSel = useId()
   // The manual API-key path is collapsed by default: "Set up Dust automatically" is the obvious choice.
   const [showKeyPath, setShowKeyPath] = useState(false)
-  const [dustCliInstalled, setDustCliInstalled] = useState<boolean | null>(null)
+  const [dustCliInstalled, setDustCliInstalled] = useState<boolean | null>(() =>
+    typeof window !== 'undefined' && typeof window.toto?.aiClisDetect === 'function' ? false : null
+  )
   useEffect(() => {
     let live = true
     const read = typeof window === 'undefined' ? undefined : window.toto?.aiClisDetect
