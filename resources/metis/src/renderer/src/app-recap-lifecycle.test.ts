@@ -28,6 +28,8 @@ import {
   retireRecapWriteKeys
 } from './lib/recap-write-coordinator'
 import { resolveReviewRecap } from './lib/review-recap'
+import { coldCallSummarySelected } from './lib/mode-summary-gate'
+import { savedRecapMode } from './lib/modes-used'
 
 // Execute the application's actual boundary callbacks without importing App (which boots many hooks).
 // Only React refs/setters and IPC storage are supplied by the host; ordering/ownership logic is real.
@@ -379,6 +381,8 @@ function lifecycleHost(save: (payload: SaveMeeting) => Promise<{ path: string }>
     IPC_INVOKE_WRAPPER: /^Error invoking remote method '[^']*':\s*(?:Error:\s*)?/,
     ...ui,
     mode: 'meeting',
+    // The live save reads the mode frozen for this meeting, which this host keeps at its own mode.
+    meetingRunMode: () => context.mode,
     modesUsedFor: () => ['meeting'],
     savedPath: null,
     saveAttempts: 0,
@@ -1684,7 +1688,7 @@ describe('actual App periodic draft autosave ownership', () => {
     })
     const context = vm.createContext({
       TITLE_BUDGET: 50,
-      mode: 'meeting',
+      mode: 'meeting', meetingRunMode: () => context.mode,
       listen: { listening },
       startDraftAutosave,
       meetingStartRef: ref(100),
@@ -2155,6 +2159,9 @@ function stopHost(settings: Record<string, unknown> = { providerReady: true, onb
     generateColdCallCoaching: vi.fn(),
     // Closed over by maybeFireRecap. Default off so existing stops do not coach.
     cloudCoachOn: settings.cloudCoachOn === true,
+    meetingRunMode: () => String(settings.meetingMode ?? 'meeting'),
+    coldCallSummarySelected,
+    savedRecapMode,
     setRecapSkipped: vi.fn(),
     setRecapSaveError: vi.fn(),
     setInput: vi.fn(),
@@ -2372,18 +2379,26 @@ describe('leaving Review while Stop drains', () => {
     expect((s.h.saveTranscript.mock.calls[0]![0] as SaveMeeting).lines).toEqual([...lines, drainTail])
   })
 
-  it('fires after-meeting coaching only when the cloud coach gate is on', async () => {
-    const off = stopHost({ providerReady: true, cloudCoachOn: false })
+  it('fires cold-call coaching only when that meeting ran in cold-call mode and a cloud coach is on', async () => {
+    const meeting = stopHost({ providerReady: true, cloudCoachOn: true, meetingMode: 'meeting' })
+    meeting.endReview()
+    meeting.finishDrain(drainTail)
+    await settle()
+    expect(meeting.ctx.generateColdCallCoaching).not.toHaveBeenCalled()
+    expect(meeting.askRun.mock.calls.at(-1)?.[0]).toMatchObject({ mode: 'recap', recapMode: 'meeting' })
+
+    const off = stopHost({ providerReady: true, cloudCoachOn: false, meetingMode: 'cold-call' })
     off.endReview()
     off.finishDrain(drainTail)
     await settle()
     expect(off.ctx.generateColdCallCoaching).not.toHaveBeenCalled()
 
-    const on = stopHost({ providerReady: true, cloudCoachOn: true })
+    const on = stopHost({ providerReady: true, cloudCoachOn: true, meetingMode: 'cold-call' })
     on.endReview()
     on.finishDrain(drainTail)
     await settle()
     expect(on.ctx.generateColdCallCoaching).toHaveBeenCalledTimes(1)
+    expect(on.askRun.mock.calls.at(-1)?.[0]).toMatchObject({ mode: 'recap', recapMode: 'cold-call' })
   })
 })
 
