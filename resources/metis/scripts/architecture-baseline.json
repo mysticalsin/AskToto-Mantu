@@ -68,7 +68,6 @@
     "src/renderer/src/components/Review.tsx": 1748,
     "src/renderer/src/features/settings/AiSection.tsx": 1321,
     "src/renderer/src/features/settings/DustSetup.tsx": 910,
-    "src/renderer/src/lib/listen.ts": 2919,
     "src/shared/ipc.ts": 2088
   },
   "FF-05a": {
