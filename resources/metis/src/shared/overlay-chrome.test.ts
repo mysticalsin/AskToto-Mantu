@@ -18,6 +18,7 @@ import {
   overlayHoverIdle,
   overlayHoverForced,
   keepAnswersOpenDesc,
+  keepOnTopDesc,
   overlayLayoutCopy,
   overlaySurfaceSettingsChanged,
   overlayAllowsHugWidth,
@@ -323,6 +324,9 @@ describe('overlay chrome modes', () => {
     expect(keepAnswersOpenDesc(false)).toBe('Off. An answer rests when the pointer moves away. Escape still closes it.')
     expect(keepAnswersOpenDesc(false)).not.toContain('stays on screen')
     expect(keepAnswersOpenDesc(true)).toContain('stays on screen')
+    expect(keepOnTopDesc(false)).toContain('during calls')
+    expect(keepOnTopDesc(true)).not.toContain('during calls')
+    expect(keepOnTopDesc(true)).toContain('floats over every app')
   })
 
   it('right-edge Settings copy says to move to the right edge, never the top', () => {

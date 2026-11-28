@@ -38,7 +38,7 @@ import {
   X,
   Search
 } from 'lucide-react'
-import { autoHideOverlayForLayout, keepAnswersOpenDesc, overlayLayoutCopy, parseOverlayLayout } from '@shared/overlay-chrome'
+import { autoHideOverlayForLayout, keepAnswersOpenDesc, keepOnTopDesc, overlayLayoutCopy, parseOverlayLayout } from '@shared/overlay-chrome'
 import { overlayShowsBarRestPicker } from '@shared/overlay-orb'
 import { parseOverlayPlacement } from '@shared/overlay-placement'
 import { resolveOverlayPresentation } from '@shared/overlay-presentation'
@@ -512,7 +512,7 @@ export function Settings({
                     {isWindows || isLinux ? (
                       <ToggleRow
                         label="Keep Métis above other windows"
-                        desc="On: Métis floats over every app, like a copilot during calls. Off: an ordinary window you can minimize from the taskbar."
+                        desc={keepOnTopDesc(noAudio)}
                         on={settings.keepOnTop === true}
                         onChange={(v) => reportedPatch({ keepOnTop: v })}
                         disabled={settings.managedKeys.includes('keepOnTop')}
