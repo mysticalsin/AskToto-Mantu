@@ -17,7 +17,7 @@ import { OsSettingsHint } from './OsSettingsHint'
 import { OUTLOOK_SIGN_OUT_CONFIRMATION } from './settings-confirmations'
 import { SIGN_IN_TO_ENABLE, accountSurfaceForMicrosoftAuth } from '@shared/sso-onboarding'
 import { microsoftAccountFromStatus } from '../../lib/microsoft-account'
-import { TEAMS_NOTICE_TEXT } from '@shared/teams-chat-notice'
+import { teamsChatNoticeDesc } from './teams-notice-copy'
 
 // ---------------------------------------------------------------------------
 // Calendar tab
@@ -247,11 +247,10 @@ export function CalendarTab({
         />
         <ToggleRow
           label="Tell the Teams meeting chat"
-          desc={
-            authStatus !== null && authStatus.signedIn !== true
-              ? `On by default. Posts this once, as you, when Listen starts in a Teams meeting, after Microsoft sign-in: "${TEAMS_NOTICE_TEXT}"`
-              : `On by default. Posts this once, as you, when Listen starts in a Teams meeting: "${TEAMS_NOTICE_TEXT}"`
-          }
+          desc={teamsChatNoticeDesc({
+            signedIn: authStatus === null ? null : authStatus.signedIn === true,
+            noAudio: audioDevices != null && audioDevices.input === 0 && audioDevices.output === 0
+          })}
           on={settings.teamsChatNotice === true}
           onChange={(v) => void patch({ teamsChatNotice: v })}
           disabled={settings.managedKeys.includes('teamsChatNotice')}
