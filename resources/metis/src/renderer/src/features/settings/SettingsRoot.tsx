@@ -5,6 +5,7 @@ import { isWindows } from '../../lib/keys'
 import { PersonalizeModes } from './PersonalizeModes'
 import { ShowOnDisplay } from './ShowOnDisplay'
 import { IntelligenceTab } from './IntelligenceTab'
+import { ConnectionsTab } from './connections/ConnectionsTab'
 import { OperatorLicenseCard } from './OperatorLicenseCard'
 import { SupportBundleSection } from './SupportBundleSection'
 import { Shortcuts } from './Shortcuts'
@@ -632,15 +633,25 @@ export function Settings({
               <IntelligenceTab
                 settings={settings}
                 patch={reportedPatch}
-                clearKey={clearKey}
-                refreshSettings={refreshSettings}
                 onOpenIntelligence={onOpenIntelligence}
                 onOpenHistory={onOpenHistory}
                 onOpenMeeting={onOpenMeeting}
+                onOpenConnections={() => jumpTo('connections')}
               />
             )}
 
-            {tab === 'coach' && <CoachTab settings={settings} patch={reportedPatch} />}
+            {tab === 'connections' && (
+              <ConnectionsTab
+                settings={settings}
+                patch={reportedPatch}
+                clearKey={clearKey}
+                refresh={refreshSettings}
+              />
+            )}
+
+            {tab === 'coach' && (
+              <CoachTab settings={settings} patch={reportedPatch} onOpenConnections={() => jumpTo('connections')} />
+            )}
 
             {tab === 'profile' && (
               <div className="flex flex-col gap-6">

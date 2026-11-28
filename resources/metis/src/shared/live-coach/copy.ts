@@ -82,16 +82,7 @@ export const LIVE_COACH_COPY = {
     actionWhy: 'You promised it on this call. Nothing is added until you confirm.',
     actionButton: 'Add to {label}',
     actionAsked: 'Waiting for your confirm.',
-    actionFailed: 'That did not go through. Nothing was added.',
-    settingsTitle: 'Connections',
-    settingsHelp:
-      'Let the coach read from a connection and suggest what to do next. Everything is off until you switch it on. Nothing is written or sent without your confirm.',
-    switchLabel: 'Let the coach use this',
-    notConnected: 'Not connected yet',
-    noReadTool: 'Connected, but it has no read-only search the coach can use',
-    actionOnly: 'The coach may suggest adding a task here. You confirm each one.',
-    none: 'No other connections yet. Connect one in Settings, under Brain, then switch it on here.',
-    loading: 'Loading connections.'
+    actionFailed: 'That did not go through. Nothing was added.'
   },
   intel: {
     title: 'Company intel',

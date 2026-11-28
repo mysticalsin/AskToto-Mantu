@@ -1,5 +1,5 @@
 import type { ComponentType } from 'react'
-import { Cpu, FolderOpen, IdCard, Info, Mic, Radio, ShieldCheck, Wand2, type LucideIcon } from 'lucide-react'
+import { Cpu, FolderOpen, IdCard, Info, Mic, Plug, Radio, ShieldCheck, Wand2, type LucideIcon } from 'lucide-react'
 import { MantuMark } from '../../components/MantuMark'
 import { AUDIO_TAB_KEYWORDS } from './audio-tab-keywords'
 
@@ -10,6 +10,7 @@ export type TabId =
   | 'privacy'
   | 'meetings'
   | 'intelligence'
+  | 'connections'
   | 'coach'
   | 'about'
   | 'profile'
@@ -124,8 +125,7 @@ export const TABS: SettingsTab[] = [
     ]
   },
   {
-    // Wave 5: label "Brain" — CRM/MCP push lives here as Integrations content under the same tab
-    // (overlay width cannot afford a tenth tab). Keywords keep old "Intelligence" / CRM search hits.
+    // Wave 5: label "Brain". Connection setup lives on the Connections tab.
     id: 'intelligence',
     label: 'Brain',
     icon: MantuMark,
@@ -135,17 +135,7 @@ export const TABS: SettingsTab[] = [
       'brain',
       'meetings & follow-up',
       'published wiki',
-      'polo pre-sales',
-      'connections',
-      'dust',
-      'crm',
-      'integrations',
       'knowledge graph',
-      'plane',
-      'clickup',
-      'task management',
-      'book next steps',
-      'action items',
       'time saved',
       'estimate',
       'consolidation',
@@ -159,6 +149,23 @@ export const TABS: SettingsTab[] = [
       '18:00',
       'local time',
       'intelligence index'
+    ]
+  },
+  {
+    id: 'connections',
+    label: 'Connections',
+    icon: Plug,
+    keywords: [
+      'connections',
+      'mcp',
+      'dust',
+      'polo pre-sales',
+      'plane',
+      'clickup',
+      'microsoft 365',
+      'spotlight ref',
+      'custom server',
+      'operator'
     ]
   },
   {
@@ -203,7 +210,7 @@ export const TABS: SettingsTab[] = [
     ]
   },
   // Identity + About you + Keybinds: the member pass is the hero; who you are and how you
-  // drive Métis stay on the same tab so we do not add a tenth pill. Tab id stays `profile`.
+  // drive Métis stay on the same tab. Tab id stays `profile`.
   {
     id: 'profile',
     label: 'Identity',

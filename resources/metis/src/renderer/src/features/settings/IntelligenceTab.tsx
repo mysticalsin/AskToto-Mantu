@@ -1,14 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   AlertCircle,
-  CircleCheck,
   Cpu,
   ExternalLink,
   FileText,
   FolderOpen,
-  Link2,
   Lock,
-  MessageSquare,
   Network,
   RefreshCw,
   Timer
@@ -24,16 +21,9 @@ import { AgentStatus, InlineOrb } from '../../components/AgentStatus'
 import { Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
 import { ctl } from '../../ui/ctl'
-import { activePillStyle, ClickupCard, McpConnectionCard, PlaneCard } from './ProductConnections'
 import { AutomationSections } from './AutomationSections'
-import { CustomMcpSection } from './CustomMcpSection'
-import { M365ConnectSection } from './M365ConnectSection'
+import { ConnectionsLinkRow } from './connections/ConnectionsTab'
 import { OpenClaudeFolderButton } from './OpenClaudeFolderButton'
-import { DustConnectionRow } from './connections/DustConnectionRow'
-
-function dustSignOutUnavailable(): Promise<void> {
-  return Promise.reject(new Error('Dust sign-out is unavailable.'))
-}
 
 // Last recent-meetings list fetched this session — reused on remount so revisiting this tab shows the
 // prior list instantly instead of flashing "Loading…" again, while the effect below still refreshes it.
@@ -155,19 +145,17 @@ export function TimeSavedSettings({
 export function IntelligenceTab({
   settings,
   patch,
-  clearKey = dustSignOutUnavailable,
-  refreshSettings = async () => {},
   onOpenIntelligence,
   onOpenHistory,
-  onOpenMeeting
+  onOpenMeeting,
+  onOpenConnections
 }: {
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => void
-  clearKey?: (provider: 'dust') => Promise<void>
-  refreshSettings?: () => Promise<void>
   onOpenIntelligence?: () => void
   onOpenHistory?: () => void
   onOpenMeeting?: (file: string) => void
+  onOpenConnections?: () => void
 }): JSX.Element {
   const [meetings, setMeetings] = useState<MeetingSummary[] | null>(lastMeetings)
   const [brainLine, setBrainLine] = useState('Organized')
@@ -435,102 +423,8 @@ export function IntelligenceTab({
         )}
       </Section>
 
-      <Section title="Connections" icon={Link2}>
-        <div className="flex flex-col gap-3">
-          <DustConnectionRow
-            settings={settings}
-            patch={patch}
-            clearKey={clearKey}
-            refresh={refreshSettings}
-          />
-          <div data-connection-row="bidstack" className="flex items-start gap-2.5">
-            <MessageSquare
-              size={16}
-              className="mt-3 shrink-0 text-[color:var(--cl-primary)]"
-              aria-hidden
-            />
-            <div className="min-w-0 flex-1">
-              <McpConnectionCard
-                settings={settings}
-                patch={patch}
-                kind="bidstack"
-                defaultLabel="Polo Pre-Sales"
-                title="Polo Pre-Sales · your CRM"
-                desc="Sends: meeting recaps. Nothing sends itself."
-                endpointPlaceholder="http://localhost:4001/mcp"
-                apiKeyHint="Bearer token from Polo Pre-Sales → Developer access → API keys (mcp + write scope)"
-              />
-            </div>
-          </div>
-          <div data-connection-row="plane">
-            <PlaneCard settings={settings} patch={patch} />
-          </div>
-          <div data-connection-row="clickup">
-            <ClickupCard settings={settings} patch={patch} />
-          </div>
-        </div>
-      </Section>
-
-      <M365ConnectSection />
-
-      <CustomMcpSection />
-
-      <OperatorMcpServersSection />
+      <ConnectionsLinkRow onOpen={onOpenConnections} />
     </div>
-  )
-}
-
-/**
- * Read-only list of MCP connections Operator has registered on this seat (coordinator addition to
- * PLAN.md P2.2b #3: hubspot/salesforce/pipedrive/notion/custom-mcp — anything beyond the three kinds
- * the cards above manage locally). Renders nothing when the Operator hasn't delivered any. Rows are
- * informational only: there is nothing to configure here, Operator owns the credential and endpoint.
- */
-export function OperatorMcpServersSection(): JSX.Element | null {
-  const [servers, setServers] = useState<Array<{ id: string; kind: string; label: string; tools: string[] }>>([])
-  useEffect(() => {
-    let cancelled = false
-    const refresh = (): void => {
-      void window.toto.operatorStatus().then((status) => {
-        if (!cancelled) setServers(status.mcpServers)
-      })
-    }
-    refresh()
-    const t = setInterval(refresh, 15_000)
-    return () => {
-      cancelled = true
-      clearInterval(t)
-    }
-  }, [])
-
-  if (servers.length === 0) return null
-
-  return (
-    <Section
-      title="Operator-managed connections"
-      desc="Delivered by Métis Operator. Credential and endpoint are managed there, not on this device."
-      notice="privacy"
-      icon={Link2}
-    >
-      <div className="flex flex-col gap-2">
-        {servers.map((s) => (
-          <div
-            key={s.id}
-            className="flex flex-col gap-1 rounded-[10px] border border-[var(--cl-border)] bg-white/[0.02] p-3"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[12px] font-medium text-[color:var(--cl-foreground)]">{s.label}</span>
-              <span className={activePillStyle}>
-                <CircleCheck size={12} /> Managed by Operator
-              </span>
-            </div>
-            <span className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-              {s.tools.length > 0 ? `Tools: ${s.tools.join(', ')}` : 'Tools not listed yet.'}
-            </span>
-          </div>
-        ))}
-      </div>
-    </Section>
   )
 }
 

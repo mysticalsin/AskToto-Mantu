@@ -1,22 +1,22 @@
 import { useEffect, useState } from 'react'
 import type { PublicSettings } from '@shared/ipc'
-import { useCoachSourcesList } from '../../lib/live-coach/use-coach-sources-list'
 import { useOrgCoachingOff } from '../../lib/live-coach/use-org-coaching'
 import { useCompanyIntelSources } from '../../lib/live-coach/use-company-intel-sources'
-import { CoachSourcesSection } from './CoachSourcesSection'
+import { ConnectionsLinkRow } from './connections/ConnectionsTab'
 import { CompanyIntelSection } from './CompanyIntelSection'
 import { LiveCoachSection } from './LiveCoachSection'
 
 /** Settings → Coach: every coach control in one place. The coach is off until the owner turns it on here. */
 export function CoachTab({
   settings,
-  patch
+  patch,
+  onOpenConnections
 }: {
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => Promise<PublicSettings>
+  onOpenConnections?: () => void
 }): JSX.Element {
   const orgCoachingOff = useOrgCoachingOff()
-  const sources = useCoachSourcesList()
   const intelSources = useCompanyIntelSources()
   const [asking, setAsking] = useState(false)
   // The question is only for an unlocked coach that is still off. Anything else drops it.
@@ -42,8 +42,7 @@ export function CoachTab({
         onAsk={() => setAsking(true)}
         onAnswer={answer}
       />
-      {/* Every switch here starts off, and the coach reads from none of them until it is on too. */}
-      <CoachSourcesSection sources={sources} settings={settings} patch={patch} />
+      <ConnectionsLinkRow onOpen={onOpenConnections} />
       {/* Company intel: its own switch per source, every one off, and none read while the coach is off. */}
       <CompanyIntelSection sources={intelSources} settings={settings} patch={patch} />
     </>
