@@ -17,6 +17,18 @@ const RETENTION_OPTIONS: { days: number; label: string }[] = [
   { days: 365, label: '1 year' }
 ]
 
+/** The off choice. An empty list does not say meetings are kept forever. */
+export function retentionZeroLabel(savedMeetings?: number | null): string {
+  if (savedMeetings === 0) return 'Off. There is no saved meeting yet.'
+  return 'Keep forever (default)'
+}
+
+/** The field name. An empty list does not talk about meetings that are not saved. */
+export function retentionFieldLabel(savedMeetings?: number | null): string {
+  if (savedMeetings === 0) return 'Auto-delete'
+  return 'Auto-delete meetings older than'
+}
+
 /** The label for a window: one of the five by name, any other value main can enforce by its day count. */
 export function retentionLabel(days: number): string {
   return RETENTION_OPTIONS.find((o) => o.days === days)?.label ?? `${days} day${days === 1 ? '' : 's'}`
@@ -183,7 +195,7 @@ export function DangerZoneSection({
       icon={AlertCircle}
     >
       <label className="mb-1 flex items-center gap-2 text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
-        Auto-delete meetings older than
+        {retentionFieldLabel(savedMeetings)}
         <ManagedChip keys={settings.managedKeys} k="transcriptRetentionDays" />
       </label>
       <select
@@ -195,7 +207,7 @@ export function DangerZoneSection({
       >
         {retentionOptions(settings.transcriptRetentionDays).map((o) => (
           <option key={o.days} value={o.days}>
-            {o.label}
+            {o.days === 0 ? retentionZeroLabel(savedMeetings) : o.label}
           </option>
         ))}
       </select>
