@@ -723,6 +723,7 @@ export function RightEdgeSidecar({
                   label="Find similar past deals"
                   status={spotlightReady ? undefined : 'Connect Dust in AI'}
                   onClick={onSpotlightRef}
+                  disabled={!spotlightReady}
                 >
                   <FileSearch size={17} strokeWidth={1.9} />
                 </DockAction>

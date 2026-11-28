@@ -731,6 +731,12 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
               props.spotlightReady ? 'Find similar past deals' : 'Find similar past deals · Connect Dust in Settings → AI'
             }
             onClick={() => props.onSpotlightRef?.()}
+            disabled={!props.spotlightReady}
+            onBlocked={
+              props.spotlightReady
+                ? undefined
+                : () => setBlockedNote('Find similar past deals · Connect Dust in Settings → AI')
+            }
           >
             <FileSearch size={19} strokeWidth={ICON_STROKE} />
           </IconTool>
