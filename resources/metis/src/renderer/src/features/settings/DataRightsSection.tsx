@@ -28,6 +28,7 @@ export function exportDataNote(signedIn: boolean | null): string | null {
 
 /** What Erase would remove. An empty meeting list does not say meetings are removed. */
 export function eraseDataDesc(savedMeetings?: number | null): string {
+  if (savedMeetings === null) return 'Checking whether any meeting is saved.'
   if (savedMeetings === 0) {
     return 'There is no saved meeting. This still removes notes, memory, assistants and caches from this device and gives you a receipt.'
   }

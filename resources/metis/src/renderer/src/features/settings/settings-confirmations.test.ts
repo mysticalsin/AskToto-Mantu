@@ -107,6 +107,10 @@ describe('danger zone notice', () => {
       'No microphone or speaker was found, so this computer has no new recording. These controls still erase meetings, notes, and the knowledge graph already stored on this device.'
     )
     expect(note).not.toMatch(/other people's speech/)
+    expect(dangerZoneNotice(true, null)).toBe('Checking whether any meeting is saved.')
+    expect(dangerZoneNotice(true, null)).not.toContain('already stored')
+    expect(deleteMeetingsDesc(null)).toBe('Checking whether any meeting is saved.')
+    expect(deleteMeetingsDesc(null)).not.toContain('Permanently removes')
     expect(dangerZoneNotice(true, 0)).toContain('no saved meeting')
     expect(dangerZoneNotice(true, 0)).not.toContain('already stored')
     expect(dangerZoneNotice(true, 2)).toContain('already stored')

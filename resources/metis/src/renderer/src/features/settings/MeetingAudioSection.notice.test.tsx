@@ -54,6 +54,7 @@ describe('privacy disclosures stay on the section', () => {
     expect(absent.marked).toBe(false)
     expect(absent.text).toContain('no new meeting to encrypt')
     expect(absent.text).not.toContain('New meetings are encrypted')
+    expect(encryptionCoverageNote(true, null).text).not.toContain('saved before')
     expect(encryptionCoverageNote(true, 0).text).not.toContain('saved before')
     expect(encryptionCoverageNote(true, 2).text).toContain('saved before')
     expect(encryptionCoverageNote(false)).toEqual({ text: NEW_MEETINGS_ENCRYPTED, marked: true })

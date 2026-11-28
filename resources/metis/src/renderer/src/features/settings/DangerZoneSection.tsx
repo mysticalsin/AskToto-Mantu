@@ -19,13 +19,14 @@ const RETENTION_OPTIONS: { days: number; label: string }[] = [
 
 /** The off choice. An empty list does not say meetings are kept forever. */
 export function retentionZeroLabel(savedMeetings?: number | null): string {
+  if (savedMeetings === null) return 'Checking whether any meeting is saved.'
   if (savedMeetings === 0) return 'Off. There is no saved meeting yet.'
   return 'Keep forever (default)'
 }
 
 /** The field name. An empty list does not talk about meetings that are not saved. */
 export function retentionFieldLabel(savedMeetings?: number | null): string {
-  if (savedMeetings === 0) return 'Auto-delete'
+  if (savedMeetings === 0 || savedMeetings === null) return 'Auto-delete'
   return 'Auto-delete meetings older than'
 }
 
@@ -65,6 +66,7 @@ const RECORDINGS_CAPTURE_OTHERS =
 
 /** The delete-meetings line. An empty list does not say meetings are removed. */
 export function deleteMeetingsDesc(savedMeetings?: number | null): string {
+  if (savedMeetings === null) return 'Checking whether any meeting is saved.'
   if (savedMeetings === 0) return 'There is no saved meeting to delete.'
   return 'Permanently removes every saved meeting, note, and the knowledge graph from this device. Cannot be undone.'
 }
@@ -72,6 +74,7 @@ export function deleteMeetingsDesc(savedMeetings?: number | null): string {
 /** The danger-zone notice. With no audio, it does not say a recording is capturing anyone. */
 export function dangerZoneNotice(noAudio: boolean | null, savedMeetings?: number | null): string {
   if (noAudio == null) return 'Checking whether a microphone or speaker is connected.'
+  if (noAudio && savedMeetings === null) return 'Checking whether any meeting is saved.'
   if (noAudio && savedMeetings === 0) {
     return 'No microphone or speaker was found, so this computer has no new recording. There is no saved meeting for these controls to erase.'
   }

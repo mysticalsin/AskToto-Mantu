@@ -65,7 +65,7 @@ export function encryptionCoverageNote(
   }
   if (noAudio) {
     const none = 'No microphone or speaker was found, so there is no new meeting to encrypt.'
-    if (savedMeetings === 0) return { text: none, marked: false }
+    if (savedMeetings === 0 || savedMeetings === null) return { text: none, marked: false }
     return {
       text: `${none} Meetings saved before you turned this on stay as they were.`,
       marked: false
