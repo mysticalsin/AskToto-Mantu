@@ -20,7 +20,7 @@ describe('mayDispatchCompanionAsrHost', () => {
 })
 
 describe('listen hot path', () => {
-  const listen = readFileSync(join(__dirname, './listen.ts'), 'utf8')
+  const listen = readFileSync(join(__dirname, './listen-decode-pump.ts'), 'utf8')
 
   it('both companion call sites go through the gate', () => {
     const calls = listen.match(/mayDispatchCompanionAsrHost\(/g) ?? []

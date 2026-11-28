@@ -5,7 +5,7 @@ import { buildSpawnArgs, inferenceThreads } from './local-runtime'
 import { GPU_OFFLOAD_MIN_FREE_RAM_GB, spawnProfileFor, LOCAL_MODELS } from './local-models'
 
 const RUNTIME = readFileSync(join(__dirname, 'local-runtime.ts'), 'utf8')
-const LISTEN = readFileSync(join(__dirname, '..', '..', 'renderer', 'src', 'lib', 'listen.ts'), 'utf8')
+const LISTEN = readFileSync(join(__dirname, '..', '..', 'renderer', 'src', 'lib', 'listen-worker-host.ts'), 'utf8')
 const TOAST = readFileSync(join(__dirname, '..', '..', 'renderer', 'src', 'components', 'UpdateReadyToast.tsx'), 'utf8')
 const CODEBLOCK = readFileSync(join(__dirname, '..', '..', 'renderer', 'src', 'components', 'CodeBlock.tsx'), 'utf8')
 const BUILDER = readFileSync(join(__dirname, '..', '..', '..', 'electron-builder.yml'), 'utf8')

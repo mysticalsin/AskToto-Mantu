@@ -25,7 +25,16 @@ import type { TranscriptLine } from '@shared/ipc'
 
 // Normalize CRLF → LF (same rationale as App.mic-only-visibility.test.ts): Windows checkouts would
 // otherwise break any anchor whose newline sits mid-string.
-const listenSrc = readFileSync(join(__dirname, 'listen.ts'), 'utf8').replace(/\r\n/g, '\n')
+const listenSrc = [
+  readFileSync(join(__dirname, 'listen.ts'), 'utf8'),
+  readModuleSource(__dirname, './listen-transcript-pipeline').text,
+  readModuleSource(__dirname, './listen-decode-pump').text,
+  readModuleSource(__dirname, './listen-worker-host').text,
+  readModuleSource(__dirname, './listen-broker-transport').text,
+  readModuleSource(__dirname, './listen-stop-controller').text
+]
+  .join('\n')
+  .replace(/\r\n/g, '\n')
 
 // Guards the auto-answer trigger. The live VAD endpoint is a snappy 0.6s (vad.ts), which can split a
 // hesitated question across two transcription windows. isQuestion must NOT fire on the truncated first
@@ -323,7 +332,7 @@ describe('probeResultIsStale — a probe must not outlive its session (MQA-157)'
     // The stamp must be taken when the probe is FIRED (synchronously inside the session that owns it),
     // not read back out of the ref after the round trip — which is what made liveRef useless here.
     expect(listenSrc).toMatch(
-      /const probeLanguageWindow = useCallback\(\(audio: Float32Array, speaker: Speaker, startedAt\?: number\): void => \{\n\s*const epoch = sessionEpochRef\.current/
+      /const probeLanguageWindow = \(audio: Float32Array, speaker: Speaker, startedAt\?: number\): void => \{\n\s*const epoch = sessionEpochRef\.current/
     )
     expect(listenSrc).toMatch(
       new RegExp(
@@ -688,7 +697,7 @@ describe('isQuestion — multilingual delegation (G72)', () => {
 })
 
 describe('Windows mic-only keeps captureDegraded and drops only the Copilot banner', () => {
-  const listenWiring = readModuleSource(__dirname, './listen').text.replace(/\r\n/g, '\n')
+  const listenWiring = readModuleSource(__dirname, './listen-decode-pump').text.replace(/\r\n/g, '\n')
 
   it('builds the chip from the missing side and passes the banner, not the chip note, to the error', () => {
     expect(listenWiring).toMatch(

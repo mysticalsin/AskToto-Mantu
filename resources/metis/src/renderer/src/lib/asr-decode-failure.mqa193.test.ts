@@ -126,7 +126,7 @@ describe('MQA-193 — a decoded window retracts the transient decode note and no
 })
 
 describe('MQA-193 — wiring', () => {
-  const source = readFileSync(join(__dirname, 'listen.ts'), 'utf8').replace(/\r\n/g, '\n')
+  const source = readFileSync(join(__dirname, 'listen-worker-host.ts'), 'utf8').replace(/\r\n/g, '\n')
 
   function blockBetween(start: string, end: string): string {
     const from = sourceIndexOf(source, start)
