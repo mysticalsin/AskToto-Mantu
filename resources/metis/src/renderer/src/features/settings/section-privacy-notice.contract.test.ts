@@ -113,7 +113,10 @@ function sectionOpenings(text: string): string[] {
 
 function noticeKind(opening: string): string | null {
   const found = opening.match(new RegExp(`\\bnotice\\s*=\\s*["'](${NOTICE_KIND})["']`))
-  return found?.[1] ?? null
+  if (found) return found[1]
+  // notice={condition ? 'error' : 'consent'} still shows the line. It is not a hidden description.
+  const expr = opening.match(new RegExp(`\\bnotice\\s*=\\s*\\{[^}]*["'](${NOTICE_KIND})["']`))
+  return expr?.[1] ?? null
 }
 
 function objectBody(fileText: string, name: string): string | null {
