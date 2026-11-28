@@ -27,6 +27,8 @@ export function commandSpeechPanelView(input: {
   status: CommandMicStatus
   reason?: CommandMicStopReason
   windows?: boolean
+  /** Known zero inputs. Null device lists must not be passed as true. */
+  noMicrophone?: boolean
 }): CommandPanelView {
   const { availability, status, reason } = input
   const policyBlocked =
@@ -35,7 +37,7 @@ export function commandSpeechPanelView(input: {
     !input.engineSelected ||
     (availability?.ok === false && availability.reason === 'unsupported_engine') ||
     reason === 'unsupported_engine'
-  const unavailable = policyBlocked || unsupported || !availability?.ok
+  const unavailable = policyBlocked || unsupported || !availability?.ok || input.noMicrophone === true
   const view = (message: string, recovery: CommandPanelRecovery | null = null): CommandPanelView => ({
     message,
     recovery,
@@ -49,6 +51,14 @@ export function commandSpeechPanelView(input: {
       "On-device voice commands need the speech backup, which isn't available right now. Métis retries automatically."
     )
   if (unsupported) return view('Local voice commands require Parakeet. Select Parakeet in Speech settings.')
+  if (
+    input.noMicrophone &&
+    status !== 'listening' &&
+    status !== 'starting' &&
+    status !== 'finalizing'
+  ) {
+    return view(voiceReasonCopy('device_missing'))
+  }
   if (availability === null) return view('Checking voice command policy…')
   if (availability.ok === false && availability.reason === 'unauthorized') return view('Sign in to use voice commands.')
   if (status === 'starting') return view('Opening the microphone…')

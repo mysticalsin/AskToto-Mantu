@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { CommandMicAvailabilityResult } from '@shared/ipc'
+import { useAudioDeviceCounts } from './CaptureRightRow'
 import { useCommandMic } from '../lib/use-command-mic'
 import { commandSpeechPanelView } from './command-speech-panel-model'
 
@@ -11,6 +12,8 @@ export function CommandSpeechPanel({
   onClose: () => void
 }): JSX.Element {
   const mic = useCommandMic()
+  const devices = useAudioDeviceCounts()
+  const noMicrophone = devices != null && devices.input === 0
   const [availability, setAvailability] = useState<CommandMicAvailabilityResult | null>(null)
   const refreshAvailability = useCallback(() => {
     return window.toto
@@ -30,7 +33,8 @@ export function CommandSpeechPanel({
     engineSelected,
     availability,
     status: mic.status,
-    reason: mic.reason
+    reason: mic.reason,
+    noMicrophone
   })
 
   return (
