@@ -23,6 +23,7 @@ import {
   type CoachDockSettings
 } from '@shared/live-coach/coach-dock-rest'
 import { ToggleRow } from '../ui/Toggle'
+import { SCREEN_READER_ABSENT } from '@shared/ocr-availability'
 import { RIGHT_EDGE_DRAWER_WIDTH, RIGHT_EDGE_TAB_WIDTH } from '@shared/right-edge-geometry'
 import { RIGHT_EDGE_STRINGS, type RightEdgeStrings } from '../lib/right-edge/strings'
 import { ElapsedClock } from './Bar'
@@ -707,9 +708,12 @@ export function RightEdgeSidecar({
               {onCapture ? (
                 <DockAction
                   label="Capture screen"
-                  status={capturing ? 'Capturing' : captureWaiting}
-                  onClick={onCapture}
-                  disabled={capturing || !!captureWaiting}
+                  status={capturing ? 'Capturing' : captureWaiting ?? (readerOff ? SCREEN_READER_ABSENT : undefined)}
+                  onClick={() => {
+                    if (readerOff) return
+                    onCapture()
+                  }}
+                  disabled={capturing || !!captureWaiting || readerOff}
                   active={capturing}
                 >
                   {capturing ? (

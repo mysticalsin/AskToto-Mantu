@@ -46,6 +46,20 @@ describe('right-edge empty line', () => {
     expect(html).not.toContain('start a meeting')
   })
 
+  it('does not offer screen capture when the reader is off', () => {
+    const html = renderToStaticMarkup(
+      createElement(RightEdgeSidecar, {
+        open: true,
+        onOpen: () => undefined,
+        onClose: () => undefined,
+        onCapture: () => undefined,
+        readerOff: true
+      })
+    )
+    expect(html).toMatch(/aria-label="Capture screen"[^>]*disabled/)
+    expect(html).toContain('The screen reader is not on this computer.')
+  })
+
   it('says the answer will appear while work is in progress', () => {
     expect(sidecarReadyLine({ busy: true, noAudio: true, readerOff: true })).toBe('The answer will appear here.')
   })
