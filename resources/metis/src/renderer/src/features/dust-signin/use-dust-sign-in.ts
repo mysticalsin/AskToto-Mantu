@@ -24,7 +24,6 @@ export function useDustSignIn(opts: {
       begin: () => window.toto.dustLoginBegin(),
       poll: () => window.toto.dustLoginPoll(),
       pick: (id) => window.toto.dustLoginPickWorkspace(id),
-      installCli: () => window.toto.dustInstallCli(),
       useDust: async () => {
         const current = latest.current
         const list = current.settings.allowedProviders

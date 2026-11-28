@@ -391,16 +391,11 @@ Settings → CLI Integration Connect is a zero-token session probe (`missing` / 
 
 Connect / Install must install in-flow (managed tarball, no system Node) when the CLI is missing, then prove that session. Windows must reuse a licensed Claude Code / Codex native install (`%USERPROFILE%\.local\bin`, `%LOCALAPPDATA%\Programs\...`) and must never treat Claude Desktop's `WindowsApps` alias as the CLI. Login scripts invoke that resolved binary (or the managed entry), not a PATH-only `call claude`. No fake Connected.
 
-### Managed Dust CLI (not web-only)
+### Dust (two paths)
 
-Spotlight Ref is a CLI call. The web REST picker (`listDustAgents` / view merge) must not be the only path and must not dead-end on reconnect copy.
+Dust has two paths. Set up Dust does not install a CLI.
 
-- **Install.** `MANAGED_CLIS.dust` is `@dust-tt/dust-cli` (verified 0.4.5: `bin.dust` = `dist/index.js`). Same `installManagedCli` pattern as claude/codex: fetch the npm tarball, sha512 integrity, zip-slip-safe unpack into `userData/managed-cli/dust`. No system `npm i -g`. The published tarball is not a single-file bundle: after unpack, install production deps with the **managed Node** binary plus `npm-cli.js` (never the `bin/npm` shebang: Electron PATH has no `node`, and that was exit 127). Fail loud if Node is missing. Never leave a half tmp package as Connected.
-- **Runtime.** `@dust-tt/dust-cli` statically imports `keytar` (native). `ELECTRON_RUN_AS_NODE` does not load a Node-ABI addon. Spawn the managed `dust` entry with a **vendored portable Node** (`userData/managed-node` or `resources/managed-node`), never a user-installed Node/Git/VC++ homework step. If the pack omitted the binary (dev checkout), Set up Dust fetches official Node 22.22.3 into userData after a sha256 check.
-- **Windows.** Ship portable Node (pinned `22.22.3` win-x64) under `resources/managed-node/win-x64` so the next pack includes it. If keytar cannot load without the VC++ runtime, ship `vc_redist.x64.exe` under `resources/vcredist` and run it from the Set up Dust / installer path (`/quiet /norestart`). One-click Set up Dust. No browser-only Windows path.
-- **Set up Dust.** Settings → AI → Set up Dust installs this CLI, then signs in (native OAuth or an existing CLI session). Copy must not say "No CLI".
-- **Invoke.** `dust chat --sId GOr913Zr5V -m <prompt>`. Also `-a "Spotlight Ref"`: 0.4.5 non-interactive chat (`-m`) selects by agent **name**, not `--sId` (confirmed in the published `dist/index.js`). Headless auth from the saved Métis Dust session: `--key` + `--workspaceId` (help also says `--wId` / `--api-key`) or `DUST_API_KEY` + `DUST_WORKSPACE_ID`. Seed keytar with that session before chat so 0.4.5 `getDustClient()` (keytar-only) works. Never `--with-tools` / `-t` (auto-approves every tool). Never auto-send.
-- **`--projectName`.** The CLI supports it (exact space name). Pass it only when `fetchDustProjects` / `matchDataAndAiProjects` returns a real name. Do not invent project names.
-- **Fail loud, correctly.** Missing CLI → install (or one-click Install), not "reconnect Dust to the workspace that has it". Agent truly absent from the CLI session → "The Spotlight Ref agent is not in this workspace." A `view:list` omission is not proof the agent is gone.
-
-Spotlight Ref is locked to Dust agent `GOr913Zr5V`. READY TO MERGE stays no until Devon Mac-shows Spotlight Ref returning Data and AI projects through the installed Dust CLI (not the REST-only picker).
+- **API sign-in.** Settings → AI → Set up Dust opens the browser (native OAuth) and the user picks a workspace. A pasted API key is the same client. Both go through `createDustApi` (`src/main/llm/dust-client.ts`). Only an OAuth session is re-minted. A pasted key is left as typed. Copy must not say "No CLI" or "Installing Dust CLI".
+- **Connect CLI.** Settings → CLI Integration → Connect CLI checks whether a `dust` binary is already on the machine and signed in. The check returns a boolean. It does not copy a token into the app and it does not run `dust status`.
+- **Spotlight Ref.** The locked agent `GOr913Zr5V` is asked on the same signed-in API client. If that agent is absent, say "The past deals agent is not in this workspace." Do not ask the user to reconnect because a list omitted the agent.
+- **Managed installs.** `MANAGED_CLIS` is Claude and Codex only. Dust is not fetched, unpacked, or seeded into a keychain.

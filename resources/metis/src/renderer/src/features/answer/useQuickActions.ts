@@ -196,8 +196,8 @@ export function useQuickActions(deps: QuickActionDeps) {
         return
       }
       // Do not gate on the REST agent picker / view:list — a managed agent omitted from
-      // that list is not a workspace-mismatch dead-end. Main spawns the managed Dust CLI;
-      // missing CLI installs, missing agent says the agent is not in this workspace.
+      // that list is not a workspace-mismatch dead-end. The locked agent is asked through
+      // the signed-in Dust API; a missing agent says it is not in this workspace.
       const typed = input.trim()
       const fromTranscript = !typed && !!listen.text().trim() // main fills the slot from its ledger, redacted
       const prompt = buildSpotlightRefPrompt(fromTranscript ? TRANSCRIPT_SLOT : '', typed)

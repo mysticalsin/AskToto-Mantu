@@ -25,14 +25,13 @@
  * only, no GNU longname or PAX extended records. The full note is in that module's header.
  */
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { delimiter, dirname, isAbsolute, join, parse, relative } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { delimiter, dirname, isAbsolute, join, relative } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { createHash, randomBytes } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { app } from 'electron'
 import { ensureManagedNode, resolveManagedNode } from './managed-node'
-import dustLockfile from './dust-cli-lock.generated.json'
 import { readTarEntries } from './cli-installer-tar'
 import {
   placeKeytarNative,
@@ -59,10 +58,10 @@ export interface CliInstallProgress {
 }
 
 export interface ManagedCliSpec {
-  id: 'claude' | 'codex' | 'dust'
+  id: 'claude' | 'codex'
   npmPackage: string
   binRelPath: string
-  /** Dust CLI is ESM + node_modules (keytar). Claude/Codex ship a self-contained JS entry. */
+  /** When set, production dependencies are installed after the tarball is unpacked. */
   needsNpmInstall?: boolean
   /**
    * Exact reviewed release. When set, the registry is asked for this version (never `latest`), must answer with this
@@ -72,8 +71,8 @@ export interface ManagedCliSpec {
    */
   pin?: { version: string; integrity: string }
   /**
-   * Hash-pinned dependency tree for a package that needs `npm ci` (Dust). Install scripts never run: the lockfile
-   * fixes every package by sha512 and the one native module (keytar) comes from a sha256-pinned archive.
+   * Hash-pinned dependency tree for a package that needs `npm ci`. Install scripts never run: the lockfile
+   * fixes every package by sha512 and a native module comes from a sha256-pinned archive.
    */
   pinnedDeps?: PinnedNativeDeps
 }
@@ -82,8 +81,6 @@ export { assertReviewedLockfile } from './cli-installer-pinned-deps'
 export type { NpmLockfile, PinnedNativeDeps }
 
 export type ManagedCliId = ManagedCliSpec['id']
-
-const KEYTAR_RELEASE = 'https://github.com/atom/node-keytar/releases/download/v7.9.0'
 
 export const MANAGED_CLIS: Record<ManagedCliId, ManagedCliSpec> = {
   claude: {
@@ -98,44 +95,6 @@ export const MANAGED_CLIS: Record<ManagedCliId, ManagedCliSpec> = {
     // tarball once it's available — this mirrors claude's single-JS-entry layout but codex's bin
     // layout hasn't been verified directly.
     binRelPath: 'bin/codex.js'
-  },
-  dust: {
-    id: 'dust',
-    npmPackage: '@dust-tt/dust-cli',
-    binRelPath: 'dist/index.js',
-    needsNpmInstall: true,
-    // OBSERVED 2026-11-25: registry.npmjs.org/@dust-tt%2fdust-cli/0.4.6 dist.integrity. Bump both together after review.
-    pin: {
-      version: '0.4.6',
-      integrity: 'sha512-lqbjyx0p5Nm4dB3+0HSipTWHczjX3kcu2xzJbJx69wTkPkAk+8VUGcXnAi3IyU0gJ8xUQQIIvtFWZ1nHoc9BqQ=='
-    },
-    // SEC-06 follow-up, OBSERVED 2026-11-25. dist/index.js statically imports keytar with no file-based fallback, so
-    // keytar.node is required. Its install script downloads from GitHub unhashed, so scripts are off and the module is
-    // supplied from the archives below instead.
-    // lockfile: `npm install --package-lock-only --ignore-scripts --omit=dev --registry=https://registry.npmjs.org/`
-    //   (npm 11.6.2) over the 0.4.6 package.json without devDependencies. Regenerate with the pin, then review.
-    // keytar archives: sha256 of the files served at the URLs below (keytar 7.9.0, N-API v3, so Node-ABI independent).
-    pinnedDeps: {
-      lockfile: dustLockfile as NpmLockfile,
-      lockfileSha256: '84015aaab7fe423162a063ab9d833885d16b7d5c968d71771ed3f26db9456f1d',
-      keytar: {
-        version: '7.9.0',
-        archives: {
-          'darwin-arm64': {
-            url: `${KEYTAR_RELEASE}/keytar-v7.9.0-napi-v3-darwin-arm64.tar.gz`,
-            sha256: '195f0855e26f83e0d61e228d1b61c7769baa993244518dc9879d9d57104c7cec'
-          },
-          'darwin-x64': {
-            url: `${KEYTAR_RELEASE}/keytar-v7.9.0-napi-v3-darwin-x64.tar.gz`,
-            sha256: '4ce56e3896e76a2deaef13f8a36207efa6d94d96678d30200952d83d327eb5f9'
-          },
-          'win32-x64': {
-            url: `${KEYTAR_RELEASE}/keytar-v7.9.0-napi-v3-win32-x64.tar.gz`,
-            sha256: 'f00156103976f77847f9ff96ca96c3facac2b4527edf41dfee5d50be39736459'
-          }
-        }
-      }
-    }
   }
 }
 
@@ -152,13 +111,6 @@ class CliInstallAbortError extends Error {
   }
 }
 
-/** Keep unpromoted files intact if the OS has not yet confirmed a killed child's exit. */
-class CliInstallTerminationPendingError extends Error {
-  constructor(readonly afterExit: (cleanup: () => void) => void) {
-    super('Dust CLI startup check could not confirm process termination')
-    this.name = 'CliInstallTerminationPendingError'
-  }
-}
 
 /** True for our own cancellation sentinel, a fetch/stream AbortError, or a signal already flagged
  *  aborted by the time the error surfaced — any of these means the caller asked to stop, not a real
@@ -408,7 +360,7 @@ export async function installManagedCli(
     if (spec.needsNpmInstall) {
       throwIfAborted()
       onProgress({ phase: 'extracting' })
-      // Dust CLI's production deps include keytar — need official Node, not Electron-as-node.
+      // A package with pinned native deps needs official Node, not Electron-as-node.
       await ensureManagedNode()
       throwIfAborted()
       const packageDir = join(tmpDir, 'package')
@@ -416,7 +368,6 @@ export async function installManagedCli(
       if (native) await writeLockedManifest(packageDir, native.lockText)
       await npmInstallProduction(packageDir, signal)
       if (native) await placeKeytarNative(packageDir, native.keytarNode)
-      if (id === 'dust') await verifyManagedDustReady(entryInTmp, meta.version, signal)
     }
 
     throwIfAborted()
@@ -439,8 +390,7 @@ export async function installManagedCli(
           /* best-effort cleanup — the outer error is what matters to the caller */
         }
       }
-      if (err instanceof CliInstallTerminationPendingError) err.afterExit(cleanup)
-      else cleanup()
+      cleanup()
     }
     const cancelled = isCancellation(err, signal)
     const message = cancelled ? 'cancelled' : humanizeNpmInstallError(err)
@@ -497,7 +447,7 @@ export function requireManagedNodePath(): string {
 }
 
 /** The { command, args, env } to spawn `id`'s managed CLI, or null if it isn't installed. Always runs the
- *  vendored managed Node (also what lets Dust's keytar native addon load); throws if that Node is missing. */
+ *  vendored managed Node; throws if that Node is missing. */
 export function managedCliCommand(
   id: ManagedCliId
 ): { command: string; args: string[]; env: Record<string, string> } | null {
@@ -562,135 +512,6 @@ export function prepareManagedPackageForProduction(packageDir: string): void {
   if (!duplicates.length) return
   for (const key of duplicates) delete dev[key]
   writeFileSync(path, JSON.stringify(pkg, null, 2) + '\n', 'utf8')
-}
-
-/** A staged Dust package is not ready until its actual entry loads under the portable runtime. */
-export async function verifyManagedDustReady(entry: string, version: string, signal?: AbortSignal): Promise<void> {
-  if (signal?.aborted) throw new CliInstallAbortError()
-  const portable = resolveManagedNode()
-  if (!portable) throw new Error('Dust CLI startup check requires the managed Node runtime')
-  const home = mkdtempSync(join(dirname(entry), '.metis-readiness-'))
-  const homeDrive = process.platform === 'win32' ? parse(home).root.replace(/[\\/]$/, '') : ''
-  const env = withNodeOnPath(
-    {
-      ...sanitizedSpawnEnv(),
-      HOME: home,
-      USERPROFILE: home,
-      HOMEDRIVE: homeDrive,
-      HOMEPATH: home.slice(homeDrive.length),
-      APPDATA: join(home, 'appdata'),
-      LOCALAPPDATA: join(home, 'localappdata'),
-      XDG_CONFIG_HOME: join(home, 'config'),
-      XDG_DATA_HOME: join(home, 'data'),
-      XDG_CACHE_HOME: join(home, 'cache'),
-      CI: '1',
-      NO_UPDATE_NOTIFIER: '1'
-    },
-    portable.node
-  )
-  let cleanupDeferred = false
-  const cleanupHome = (): void => {
-    try {
-      rmSync(home, { recursive: true, force: true })
-    } catch {
-      /* temporary, credential-free profile */
-    }
-  }
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const child = spawn(portable.node, [entry, '--version'], {
-        cwd: dirname(entry),
-        env,
-        windowsHide: true,
-        stdio: ['ignore', 'pipe', 'ignore']
-      })
-      let output = ''
-      let settled = false
-      let exitConfirmed = false
-      let terminationError: Error | undefined
-      let killTimer: ReturnType<typeof setTimeout> | undefined
-      let terminationTimer: ReturnType<typeof setTimeout> | undefined
-      const finish = (error?: Error): void => {
-        if (settled) return
-        settled = true
-        clearTimeout(timer)
-        clearTimeout(killTimer)
-        clearTimeout(terminationTimer)
-        signal?.removeEventListener('abort', onAbort)
-        if (error) reject(error)
-        else resolve()
-      }
-      const afterExit = (cleanup: () => void): void => {
-        if (exitConfirmed) {
-          cleanup()
-          return
-        }
-        const run = (): void => {
-          child.removeListener('exit', run)
-          child.removeListener('close', run)
-          cleanup()
-        }
-        child.once('exit', run)
-        child.once('close', run)
-      }
-      const kill = (signal: NodeJS.Signals): void => {
-        try {
-          child.kill(signal)
-        } catch {
-          /* escalation still runs; never assume kill means exited */
-        }
-      }
-      const stop = (error: Error): void => {
-        if (settled || terminationError) return
-        terminationError = error
-        if (exitConfirmed) {
-          finish(error)
-          return
-        }
-        clearTimeout(timer)
-        kill('SIGTERM')
-        killTimer = setTimeout(() => {
-          kill('SIGKILL')
-          terminationTimer = setTimeout(() => {
-            cleanupDeferred = true
-            afterExit(cleanupHome)
-            finish(new CliInstallTerminationPendingError(afterExit))
-          }, 1000)
-        }, 1000)
-      }
-      const onAbort = (): void => stop(new CliInstallAbortError())
-      const timer = setTimeout(() => stop(new Error('Dust CLI startup check timed out after 30 seconds')), 30_000)
-      child.stdout?.on('data', (chunk: Buffer) => {
-        if (settled || terminationError) return
-        if (chunk.byteLength > 1024 - output.length) {
-          stop(new Error('Dust CLI startup check returned unexpected output'))
-          return
-        }
-        output += chunk.toString('utf8')
-      })
-      child.once('error', (error) => {
-        const failure = new Error(`Dust CLI startup check failed: ${error.message}`)
-        if (child.pid && !exitConfirmed) stop(failure)
-        else finish(failure)
-      })
-      child.once('exit', () => {
-        exitConfirmed = true
-        if (terminationError) finish(terminationError)
-      })
-      child.once('close', (code) => {
-        exitConfirmed = true
-        if (terminationError) finish(terminationError)
-        else if (code !== 0) finish(new Error(`Dust CLI startup check failed (exit ${code ?? 'unknown'})`))
-        else if (output.trim() !== `Dust CLI v${version}`)
-          finish(new Error('Dust CLI startup check returned the wrong version'))
-        else finish()
-      })
-      signal?.addEventListener('abort', onAbort, { once: true })
-      if (signal?.aborted) onAbort()
-    })
-  } finally {
-    if (!cleanupDeferred) cleanupHome()
-  }
 }
 
 /** Official Node: win32 `node.exe` sits next to `node_modules/npm`; darwin/linux `bin/node` uses `../lib`. */

@@ -193,11 +193,11 @@ If Claude Code or Codex is installed and the session probe is live, every user q
 
 ### 4.4 CLI install never fakes Connected
 
-`installManagedCli` fetches a pinned npm tarball, checks sha512, unpacks zip-slip-safe into `userData/managed-cli`. Dust then installs production deps with **managed Node + `npm-cli.js`**, never `bin/npm` (Electron PATH has no `node`; that was exit 127, MQA-287).
+`installManagedCli` fetches a pinned npm tarball, checks sha512, unpacks zip-slip-safe into `userData/managed-cli`. Managed installs are Claude and Codex. A package that needs production deps uses **managed Node + `npm-cli.js`**, never `bin/npm` (Electron PATH has no `node`; that was exit 127, MQA-287). Dust is not one of those installs.
 
 Fail loud. Human message. Half a tmp package is not Connected. `ManagedNpmMissingError` stays an error. Spawn env drops secrets.
 
-Spotlight Ref invoke: `dust chat --sId GOr913Zr5V -m <prompt>` (or `-a "Spotlight Ref"`). Never `--with-tools`. Agent absent: "The Spotlight Ref agent is not in this workspace." A `view:list` omission is not proof the agent is gone.
+Spotlight Ref asks locked agent `GOr913Zr5V` on the signed-in Dust API client (`createDustApi`). It does not shell out to `dust chat`. Agent absent: "The past deals agent is not in this workspace." A `view:list` omission is not proof the agent is gone.
 
 ### 4.5 Cloudflare is a Worker, not a token on the seat
 
