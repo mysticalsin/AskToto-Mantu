@@ -233,7 +233,7 @@ describe('temporary meeting audio spool', () => {
     expect(spool.activeMeetings()).toEqual([])
   })
 
-  it('sweeps spools older than 24 hours and orphans, keeps a recent one, and clears a previous process at launch', async () => {
+  it('keeps a recent spool at launch so the careful pass can still run', async () => {
     const first = make()
     await first.begin(STARTED)
     await first.append(STARTED, 'you', STARTED, tone(SR))
@@ -250,8 +250,8 @@ describe('temporary meeting audio spool', () => {
     expect(folders()).toEqual([String(STARTED + 5)])
     expect(audit).toHaveBeenCalledWith({ phase: 'purged', reason: 'expired', files: expect.any(Number) })
     expect(audit).toHaveBeenCalledWith({ phase: 'purged', reason: 'orphan', files: expect.any(Number) })
-    expect(await later.sweep({ previousProcess: true })).toBe(1) // launch: nothing resumes without a job
-    expect(folders()).toEqual([])
+    expect(await later.sweep({ previousProcess: true })).toBe(0) // launch keeps a ready spool for the careful pass
+    expect(folders()).toEqual([String(STARTED + 5)])
   })
 
   it('removes an unreadable manifest folder, and never follows or deletes outside its root', async () => {
