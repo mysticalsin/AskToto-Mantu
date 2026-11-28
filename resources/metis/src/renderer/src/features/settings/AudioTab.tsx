@@ -116,6 +116,14 @@ export function listenToChoicesAbsent(devices: { input: number; output: number }
 
 export const LISTEN_TO_ABSENT = 'No microphone or speaker was found, so there is no audio to choose.'
 
+/** Spell known names. With nothing to hear, it does not say meeting names are being used. */
+export function spellKnownNamesDesc(noAudio: boolean): string {
+  if (noAudio) {
+    return 'No meeting is being transcribed, so names from saved meetings are not used yet. Your own corrections below always win.'
+  }
+  return 'Uses names from saved meetings in later transcripts. Your own corrections below always win.'
+}
+
 /** Vocabulary stays editable. With nothing to hear, it is not applied to a meeting. */
 export function vocabCorrectionsNote(noAudio: boolean): string | null {
   if (!noAudio) return null
@@ -882,7 +890,7 @@ export function AudioTab({
         ) : null}
         <ToggleRow
           label="Spell known names correctly"
-          desc="Uses names from saved meetings in later transcripts. Your own corrections below always win."
+          desc={spellKnownNamesDesc(noMic && noSpeaker)}
           on={settings.asrEntityBias}
           onChange={(v) => patch({ asrEntityBias: v })}
           disabled={settings.managedKeys.includes('asrEntityBias')}

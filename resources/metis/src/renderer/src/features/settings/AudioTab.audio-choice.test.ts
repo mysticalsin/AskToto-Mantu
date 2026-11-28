@@ -5,6 +5,7 @@ import {
   audioChoiceLine,
   listenToChoicesAbsent,
   listenToSectionDesc,
+  spellKnownNamesDesc,
   vocabCorrectionsNote,
   liveTranscriptDesc,
   instantSuggestionsNote,
@@ -96,6 +97,9 @@ describe('Listen to choices', () => {
       'No microphone or speaker was found, so these corrections are not applied to a meeting yet.'
     )
     expect(vocabCorrectionsNote(false)).toBeNull()
+    expect(spellKnownNamesDesc(true)).not.toContain('Uses names from saved meetings')
+    expect(spellKnownNamesDesc(true)).toContain('not used yet')
+    expect(spellKnownNamesDesc(false)).toContain('Uses names from saved meetings')
   })
 
   it('does not say a meeting is transcribed when there is no audio to choose', () => {
