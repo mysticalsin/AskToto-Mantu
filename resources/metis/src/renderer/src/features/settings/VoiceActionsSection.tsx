@@ -58,9 +58,7 @@ export function voiceLatchDesc(input: {
   shortcutUnavailable: boolean
   on: boolean
 }): string | undefined {
-  if (input.managed) return undefined
-  if (input.noMic) return 'No microphone was found, so this cannot keep listening.'
-  if (input.shortcutUnavailable) return 'Hold to talk is not available on this computer, so this stays off.'
+  if (input.managed || input.noMic || input.shortcutUnavailable) return undefined
   if (!input.on) return 'Turn on Use voice actions above. This stays off until then.'
   return VOICE_ACTIONS_COPY.latchDesc
 }

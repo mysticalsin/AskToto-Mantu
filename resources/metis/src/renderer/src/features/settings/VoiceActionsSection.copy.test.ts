@@ -16,19 +16,14 @@ describe('Voice actions copy', () => {
     expect(voiceLatchDesc({ managed: false, noMic: false, shortcutUnavailable: false, on: true })).toBe(
       VOICE_ACTIONS_COPY.latchDesc
     )
-    expect(voiceLatchDesc({ managed: false, noMic: true, shortcutUnavailable: true, on: true })).toBe(
-      'No microphone was found, so this cannot keep listening.'
-    )
-    expect(voiceLatchDesc({ managed: false, noMic: false, shortcutUnavailable: true, on: true })).toMatch(
-      /not available on this computer/
-    )
+    expect(voiceLatchDesc({ managed: false, noMic: true, shortcutUnavailable: true, on: true })).toBeUndefined()
+    expect(voiceLatchDesc({ managed: false, noMic: true, shortcutUnavailable: false, on: true })).toBeUndefined()
+    expect(voiceLatchDesc({ managed: false, noMic: false, shortcutUnavailable: true, on: true })).toBeUndefined()
     expect(voiceLatchDesc({ managed: false, noMic: false, shortcutUnavailable: false, on: false })).toMatch(
       /Turn on Use voice actions/
     )
     expect(voiceLatchDesc({ managed: true, noMic: true, shortcutUnavailable: true, on: false })).toBeUndefined()
     for (const text of [
-      voiceLatchDesc({ managed: false, noMic: true, shortcutUnavailable: false, on: true }),
-      voiceLatchDesc({ managed: false, noMic: false, shortcutUnavailable: true, on: true }),
       voiceLatchDesc({ managed: false, noMic: false, shortcutUnavailable: false, on: false })
     ]) {
       expect(text).not.toMatch(/Press the shortcut twice/)
