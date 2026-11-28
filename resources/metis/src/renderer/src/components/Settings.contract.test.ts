@@ -139,26 +139,53 @@ describe('About footer version', () => {
   })
 })
 
+function aboutTabSource(): string {
+  const start = source.indexOf('// FILE: features/settings/AboutTab.tsx\n')
+  if (start < 0) throw new Error('AboutTab.tsx missing from the settings contract source')
+  const end = source.indexOf('\n// FILE: ', start + 1)
+  return source.slice(start, end < 0 ? source.length : end)
+}
+
 describe('About footer Support / Send feedback address', () => {
   it('reads the mailbox from a build-time constant', () => {
-    expect(source).toMatch(/declare const __METIS_FEEDBACK_EMAIL__:\s*string/)
-    expect(source).toMatch(/typeof __METIS_FEEDBACK_EMAIL__ === 'string'/)
-    expect(source).toMatch(/__METIS_FEEDBACK_EMAIL__\.trim\(\) : ''/)
+    const about = aboutTabSource()
+    expect(about).toMatch(/declare const __METIS_FEEDBACK_EMAIL__:\s*string/)
+    expect(about).toMatch(/typeof __METIS_FEEDBACK_EMAIL__ === 'string'/)
+    expect(about).toMatch(/typeof raw === 'string' \? raw\.trim\(\) : ''/)
+    expect(about).toMatch(/feedbackAddress\(\s*typeof __METIS_FEEDBACK_EMAIL__/)
   })
 
-  it('hides both feedback links when the build-time constant is unset', () => {
-    const block = blockAfter('METIS_FEEDBACK_EMAIL ? (', ') : null')
-    expect(block).toContain('Support')
-    expect(block).toContain('Send feedback')
+  it('shows one status when the build-time address is empty', () => {
+    const about = aboutTabSource()
+    expect(about).toContain('No feedback address in this build.')
+    expect(about).toMatch(/role="status"/)
+    expect(about).not.toMatch(/\) : null/)
+    expect(about).not.toMatch(/<form/)
+  })
+
+  it('gives Privacy, Data handling, Support, and Send feedback a focus ring', () => {
+    const about = aboutTabSource()
+    const linkClass = about.match(/const FOOTER_LINK_CLASS =\s*'([^']*)'/)
+    expect(linkClass?.[1]).toContain('focus-ring')
+    expect(linkClass?.[1]).toContain('no-drag')
+    for (const label of ['Privacy', 'Data handling', 'Support', 'Send feedback']) {
+      const at = about.lastIndexOf(label)
+      expect(at).toBeGreaterThan(-1)
+      const tag = about.slice(about.lastIndexOf('<a', at), at)
+      expect(tag).toContain('FOOTER_LINK_CLASS')
+    }
   })
 
   it('preserves the feedback subject on the configured mailto link', () => {
-    expect(source).toMatch(/href=\{`mailto:\$\{METIS_FEEDBACK_EMAIL\}`\}/)
-    expect(source).toMatch(/href=\{`mailto:\$\{METIS_FEEDBACK_EMAIL\}\?subject=M%C3%A9tis%20feedback`\}/)
+    const about = aboutTabSource()
+    expect(about).toMatch(/href=\{`mailto:\$\{email\}`\}/)
+    expect(about).toMatch(/href=\{`mailto:\$\{email\}\?subject=M%C3%A9tis%20feedback`\}/)
+    expect(about).toMatch(/address=\{METIS_FEEDBACK_EMAIL\}/)
   })
 
   it('contains no literal mailbox in the footer', () => {
     expect(source).not.toMatch(/mailto:[^`$"]/)
+    expect(aboutTabSource()).not.toMatch(/mailto:[^`$"{]/)
   })
 })
 
