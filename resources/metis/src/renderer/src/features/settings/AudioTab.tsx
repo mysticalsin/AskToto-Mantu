@@ -119,6 +119,15 @@ export function audioChoiceLine(
   return perm
 }
 
+/** The spoken-language hint. With nothing to hear, it does not describe a meeting. */
+export function spokenLanguageHint(engine: string, noAudio: boolean): string {
+  if (noAudio) return 'No microphone or speaker was found, so there is no spoken language to detect.'
+  if (engine === 'parakeet') {
+    return 'Parakeet detects the language itself. Choose a language it does not cover, such as Japanese, and that meeting uses Whisper.'
+  }
+  return 'The language meetings usually start in. Auto follows the conversation. A change applies immediately, including during a meeting.'
+}
+
 /** A live transcript needs something to hear. The row stays off when this computer has neither device. */
 export function liveTranscriptDesc(noAudio: boolean): string {
   if (noAudio) return 'No microphone or speaker was found, so there is no live transcript to show.'
@@ -618,11 +627,7 @@ export function AudioTab({
           <label className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
             Spoken language
             <FieldHint
-              text={
-                settings.asrEngine === 'parakeet'
-                  ? 'Parakeet detects the language itself. Choose a language it does not cover, such as Japanese, and that meeting uses Whisper.'
-                  : 'The language meetings usually start in. Auto follows the conversation. A change applies immediately, including during a meeting.'
-              }
+              text={spokenLanguageHint(settings.asrEngine, noMic && noSpeaker)}
             >
               <Info
                 size={12}

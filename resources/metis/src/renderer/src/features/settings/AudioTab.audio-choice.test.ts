@@ -2,10 +2,25 @@ import { describe, expect, it } from 'vitest'
 import {
   audioChoiceLine,
   liveTranscriptDesc,
+  spokenLanguageHint,
   preloadScreenControl,
   preloadScreenOffHint,
   reviewTranscriptRow
 } from './AudioTab'
+
+describe('Spoken language hint', () => {
+  it('does not describe a meeting when nothing can be heard', () => {
+    expect(spokenLanguageHint('parakeet', true)).toBe(
+      'No microphone or speaker was found, so there is no spoken language to detect.'
+    )
+    expect(spokenLanguageHint('whisper', true)).not.toContain('meeting')
+  })
+
+  it('keeps the engine explanation when something can be heard', () => {
+    expect(spokenLanguageHint('parakeet', false)).toContain('that meeting uses Whisper')
+    expect(spokenLanguageHint('whisper', false)).toContain('including during a meeting')
+  })
+})
 
 describe('Listen to choice lines', () => {
   it('names a missing microphone or speaker instead of describing a capture that cannot run', () => {
