@@ -563,19 +563,36 @@ export function Settings({
                   </select>
                 </Section>
                 <Section title="Custom instructions" icon={AlignLeft}>
-                  <LazyTextarea
-                    value={settings.systemPrompt}
-                    onCommit={(v) => reportedPatch({ systemPrompt: v })}
-                    disabled={settings.managedKeys.includes('systemPrompt')}
-                    rows={3}
-                    spellCheck={false}
-                    aria-label="Custom instructions"
-                    placeholder="Nothing extra is added"
-                    className={'w-full resize-y ' + ctl}
-                  />
-                  <p className="mt-1.5 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                  <p className="m-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
                     {customInstructionsNote(aiIsConnected(settings))}
                   </p>
+                  {aiIsConnected(settings) || settings.managedKeys.includes('systemPrompt') ? (
+                    <LazyTextarea
+                      value={settings.systemPrompt}
+                      onCommit={(v) => reportedPatch({ systemPrompt: v })}
+                      disabled={settings.managedKeys.includes('systemPrompt')}
+                      rows={3}
+                      spellCheck={false}
+                      aria-label="Custom instructions"
+                      placeholder="Nothing extra is added"
+                      className={'mt-1.5 w-full resize-y ' + ctl}
+                    />
+                  ) : (
+                    <details className="mode-instructions mt-1.5">
+                      <summary className="cursor-pointer text-[12px] text-[color:var(--cl-muted-foreground)]">
+                        Edit the instructions
+                      </summary>
+                      <LazyTextarea
+                        value={settings.systemPrompt}
+                        onCommit={(v) => reportedPatch({ systemPrompt: v })}
+                        rows={3}
+                        spellCheck={false}
+                        aria-label="Custom instructions"
+                        placeholder="Nothing extra is added"
+                        className={'mt-1.5 w-full resize-y ' + ctl}
+                      />
+                    </details>
+                  )}
                 </Section>
                 {/* ProfileEditor moved to the Profile tab */}
               </div>
