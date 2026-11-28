@@ -25,7 +25,9 @@ function render(enabled: boolean): string {
 const MIC = 'No microphone was found, so dictation cannot hear you.'
 const BROKER = 'Cloud speech is not set up, so dictation cannot hear you.'
 
-function renderWith(options: { enabled?: boolean; audioInputs?: number; broker?: boolean } = {}): string {
+function renderWith(
+  options: { enabled?: boolean; audioInputs?: number; audioOutputs?: number; broker?: boolean } = {}
+): string {
   const settings = {
     managedKeys: [] as string[],
     enterpriseLive: { managed: false, inferenceMode: 'legacy', summaryOnly: false },
@@ -42,14 +44,15 @@ function renderWith(options: { enabled?: boolean; audioInputs?: number; broker?:
       settings,
       patch: () => undefined,
       windows: false,
-      audioInputs: options.audioInputs
+      audioInputs: options.audioInputs,
+      audioOutputs: options.audioOutputs
     })
   )
 }
 
 describe('Dictation hears only through a real microphone and the broker', () => {
   it('keeps the missing microphone sentence as an error and does not claim the test heard anyone', () => {
-    const html = renderWith({ enabled: true, audioInputs: 0 })
+    const html = renderWith({ enabled: true, audioInputs: 0, audioOutputs: 0 })
     expect(html).toContain(MIC)
     expect(html).toContain('data-section-notice="error"')
     expect(html).not.toContain('Try it here')
@@ -66,6 +69,7 @@ describe('Dictation hears only through a real microphone and the broker', () => 
     expect(html).not.toContain('id="dictation-language"')
     expect(html).not.toContain('id="dictation-insert-mode"')
     expect(html).not.toContain('dictation-paste-apps')
+    expect(html).not.toContain('Play a sound when dictation starts and stops')
     expect(html).toContain('No microphone was found, so nothing new can be dictated.')
     expect(html).toMatch(/aria-checked="false"[^>]*aria-label="Remember what I dictate on this computer"[^>]*disabled=""/)
     expect(html).not.toContain('Press once to start, again to stop')

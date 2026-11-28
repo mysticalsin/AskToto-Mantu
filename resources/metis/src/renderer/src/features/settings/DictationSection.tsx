@@ -52,13 +52,15 @@ export function DictationSection({
   settings,
   patch,
   windows,
-  audioInputs
+  audioInputs,
+  audioOutputs
 }: {
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => Promise<unknown> | void
   windows?: boolean
   /** Set in tests. The live app counts devices itself. */
   audioInputs?: number
+  audioOutputs?: number
 }): JSX.Element {
   const voice: VoiceActionsSettings = settings.voiceActions ?? DEFAULT_VOICE_ACTIONS_SETTINGS
   const dictation: DictationSettings = voice.dictation ?? DEFAULT_DICTATION_SETTINGS
@@ -78,7 +80,8 @@ export function DictationSection({
   const inputs = audioInputs ?? audioDevices?.input
   const noMic = inputs === 0
   const brokerReady = dictationBrokerConfigured(settings.brokerSpeech)
-  const noSpeaker = audioDevices != null && audioDevices.output === 0
+  const outputs = audioOutputs ?? audioDevices?.output
+  const noSpeaker = outputs === 0
   const testRef = useRef<HTMLTextAreaElement>(null)
   const [testing, setTesting] = useState(false)
 
@@ -231,19 +234,17 @@ export function DictationSection({
             managedChip={managed}
           />
         )}
+        {noSpeaker ? null : (
         <ToggleRow
           label={DICTATION_COPY.soundsLabel}
-          desc={
-            noSpeaker
-              ? 'This computer has no speaker output, so this cannot play.'
-              : DICTATION_COPY.soundsDesc
-          }
-          on={noSpeaker ? false : dictation.sounds !== false}
+          desc={DICTATION_COPY.soundsDesc}
+          on={dictation.sounds !== false}
           onChange={(v) => void patch({ voiceActions: { ...voice, dictation: { ...dictation, sounds: v } } })}
-          disabled={settings.managedKeys.includes('voiceActions') || !on || noSpeaker}
+          disabled={settings.managedKeys.includes('voiceActions') || !on}
           describedBy={dictationOffReasonId}
           managedChip={managed}
         />
+        )}
         <ToggleRow
           label={DICTATION_COPY.rememberLabel}
           desc={noMic ? 'No microphone was found, so nothing new can be dictated.' : DICTATION_COPY.rememberDesc}
