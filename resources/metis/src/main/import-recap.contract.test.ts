@@ -40,7 +40,7 @@ describe('ASR echo defense returns echo:true so the renderer can act (Parakeet /
 })
 
 // Live partial-output preservation and non-success outcomes are executed in live-completion.test.ts
-// (including >200 characters, Dust EOF, network failure, CLI timeout and real hedge ownership), with
+// (including >200 characters, Dust EOF, network failure and CLI timeout), with
 // renderer composition in components/live-completion.test.tsx and state.useAsk.test.ts. The old source
 // assertion requiring a >=200-character error to emit streamDone encoded the false-success defect.
 
