@@ -5,6 +5,7 @@ import { totoMembers } from '../../components/voice/use-bridge-state'
 import { ctl } from '../../ui/ctl'
 import {
   LIBRARY_COPY,
+  myWordsDesc,
   historyNotice,
   historyWhen,
   pasteAppsFromText,
@@ -41,7 +42,7 @@ const EMPTY_WORDS: DictionaryList = { status: 'unavailable', entries: [] }
 const EMPTY_HISTORY: DictationHistoryList = { status: 'unavailable', entries: [] }
 
 /** "My words": add, list and remove the terms Métis should spell your way. */
-export function MyWords({ disabled }: { disabled: boolean }): JSX.Element {
+export function MyWords({ disabled, noMic = false }: { disabled: boolean; noMic?: boolean }): JSX.Element {
   const [words, setWords] = useState<DictionaryList>(EMPTY_WORDS)
   const [text, setText] = useState('')
   const [problem, setProblem] = useState<string | null>(null)
@@ -76,7 +77,7 @@ export function MyWords({ disabled }: { disabled: boolean }): JSX.Element {
       <label htmlFor="dictation-word" className="text-[13px] text-[color:var(--cl-foreground)]">
         {LIBRARY_COPY.wordsTitle}
       </label>
-      <span className={HINT}>{LIBRARY_COPY.wordsDesc}</span>
+      <span className={HINT}>{myWordsDesc(noMic)}</span>
       <div className="flex items-center gap-2">
         <input
           id="dictation-word"

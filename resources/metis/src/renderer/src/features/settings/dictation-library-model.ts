@@ -6,9 +6,15 @@
 import { DICTATION_WORD_MAX_CHARS, type DictationHistoryList } from '@shared/dictation-library'
 import { normalizePasteApps } from '@shared/dictation-app-rules'
 
+/** The word list is still editable. Without a microphone it must not say Métis is listening. */
+export function myWordsDesc(noMic: boolean): string {
+  if (noMic) return 'Names and terms you want spelled your way. They wait until a microphone is connected.'
+  return 'Names and terms you want spelled your way. Métis uses them when it listens and when it types.'
+}
+
 export const LIBRARY_COPY = {
   wordsTitle: 'My words',
-  wordsDesc: 'Names and terms you want spelled your way. Métis uses them when it listens and when it types.',
+  wordsDesc: myWordsDesc(false),
   wordPlaceholder: 'Add a word or name',
   wordAdd: 'Add',
   wordRemove: 'Remove',

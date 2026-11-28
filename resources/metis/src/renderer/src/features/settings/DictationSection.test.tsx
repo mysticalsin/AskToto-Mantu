@@ -63,6 +63,8 @@ describe('Dictation hears only through a real microphone and the broker', () => 
     expect(html).not.toContain('gets your words right')
     expect(html).not.toContain('Off until you turn it on.')
     expect(html).not.toContain('Your words appear')
+    expect(html).toContain('They wait until a microphone is connected.')
+    expect(html).not.toContain('when it listens and when it types')
   })
 
   it('says when cloud speech is not set up, and the test does not invite a sentence', () => {

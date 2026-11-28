@@ -254,7 +254,7 @@ export function DictationSection({
           managedChip={managed}
         />
 
-        <MyWords disabled={false} />
+        <MyWords disabled={false} noMic={noMic} />
         <DictationHistory
           remember={dictation.rememberText === true}
           refreshKey={status?.state ?? ''}
