@@ -229,7 +229,7 @@ export function DangerZoneSection({
           disabled={busy}
           className="no-drag cl-focus flex shrink-0 items-center gap-1.5 rounded-[10px] border border-[var(--cl-destructive)]/40 bg-[var(--cl-destructive)]/15 px-3 py-2 text-[12px] font-medium text-[color:var(--cl-destructive)] hover:bg-[var(--cl-destructive)]/25 disabled:opacity-50"
         >
-          <Trash2 size={13} /> {busy ? 'Deleting…' : 'Delete meetings'}
+          <Trash2 size={13} /> {busy ? 'Deleting…' : savedMeetings === 0 ? 'Delete notes and graph' : 'Delete meetings'}
         </button>
       </div>
       {preservedCopies.length > 0 && (
