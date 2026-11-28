@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { contextRecord, ownerCommand } from '@shared/context-authority'
+import { CONVERSATION_MODES } from '@shared/ipc'
 import { ASSISTANT_LIMIT_PER_OWNER, ASSISTANT_PROPOSAL_TTL_MS } from '@shared/assistants'
 import { createAssistantService } from './assistant-service'
 import type { AssistantScope, AssistantStore, StoreView, TxOutcome, TxResult } from './assistant-store'
@@ -255,7 +256,7 @@ describe('assistant service: update and archive (G48)', () => {
     const renamed = await service.update({ assistantId: id, expectedRevision: 1, name: ' Closer ', base: 'support' })
     expect(renamed).toMatchObject({
       ok: true,
-      assistant: { name: 'Closer', base: 'support', revision: 2, updatedAt: h.clock.now }
+      assistant: { name: 'Closer', base: 'general', revision: 2, updatedAt: h.clock.now }
     })
     const stale = await service.update({ assistantId: id, expectedRevision: 1, instructions: 'old view' })
     expect(stale).toMatchObject({ ok: false, reason: 'stale-revision', current: { revision: 2, name: 'Closer' } })
@@ -339,7 +340,7 @@ describe('assistant service: history migration (G48, R049)', () => {
     expect(h.io.writes).toBe(written)
     expect([...h.io.files.values()][0]).toBe(bytes)
     const doc = JSON.parse(open(bytes)) as { migration: { version: number; systemAssistants: number } }
-    expect(doc.migration).toMatchObject({ version: 1, systemAssistants: 10 })
+    expect(doc.migration).toMatchObject({ version: 1, systemAssistants: CONVERSATION_MODES.length + 1 })
     expect(await h.newService().historyMap()).toMatchObject({ ok: true, migrated: false })
   })
 
@@ -357,7 +358,7 @@ describe('assistant service: history migration (G48, R049)', () => {
     const h = harness()
     const listed = await h.newService().list()
     expect(listed.ok && listed.assistants.every((a) => a.system)).toBe(true)
-    expect(listed.ok && listed.assistants).toHaveLength(9)
+    expect(listed.ok && listed.assistants).toHaveLength(CONVERSATION_MODES.length)
     expect(h.io.writes).toBe(0)
     h.current.scope = scopeOf(KEY_B, TENANT_2)
     expect(await h.newService().list()).toMatchObject({ ok: true })

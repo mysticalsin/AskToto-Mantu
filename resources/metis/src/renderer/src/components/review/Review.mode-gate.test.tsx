@@ -54,7 +54,7 @@ describe('Review shows one summary, and only that meeting mode block', () => {
       expect(html.match(/data-review-summary=/g)?.length, mode).toBe(1)
       expect(html, mode).toContain('Summary')
       expect(html, mode).not.toContain('Cold call coaching')
-      expect(html, mode).not.toContain('Cold Calling summary')
+      expect(html, mode).not.toContain('Cold call summary')
       expect(html, mode).not.toContain('Be more direct')
       expect(html, mode).toContain('The pilot starts Friday.')
     }
@@ -63,15 +63,15 @@ describe('Review shows one summary, and only that meeting mode block', () => {
   it('keeps the cold-call coaching block when the meeting ran in cold-call mode', () => {
     const html = renderReview('cold-call', { cold: true, recap: COLD_RECAP })
     expect(html.match(/data-review-summary=/g)?.length).toBe(1)
-    expect(html).toContain('Cold Calling summary')
+    expect(html).toContain('Cold call summary')
     expect(html).toContain('Cold call coaching')
     expect(html).toContain('Be more direct')
-    expect(html.indexOf('Cold Calling summary')).toBeLessThan(html.indexOf('Cold call coaching'))
+    expect(html.indexOf('Cold call summary')).toBeLessThan(html.indexOf('Cold call coaching'))
   })
 
   it('reopens a cold-call meeting on its own summary and does not invent a second coaching block', () => {
     const html = renderReview('cold-call', { past: true, recap: COLD_RECAP })
-    expect(html).toContain('Cold Calling summary')
+    expect(html).toContain('Cold call summary')
     expect(html).toContain('They asked for a follow-up.')
     expect(html).not.toContain('Cold call coaching')
   })
@@ -80,7 +80,7 @@ describe('Review shows one summary, and only that meeting mode block', () => {
     const html = renderReview('meeting', { past: true, cold: true })
     expect(html).toContain('Meeting summary')
     expect(html).not.toContain('Cold call coaching')
-    expect(html).not.toContain('Cold Calling summary')
+    expect(html).not.toContain('Cold call summary')
   })
 
   it('does not announce a cold-call region to assistive tech for any other mode', () => {

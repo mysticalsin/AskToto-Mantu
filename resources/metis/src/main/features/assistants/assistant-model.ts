@@ -9,6 +9,7 @@ import {
   type AssistantView
 } from '@shared/assistants'
 import { BUILTIN_MODE_LABELS, CONVERSATION_MODES } from '@shared/ipc'
+import { foldedModeId, isFoldedModeId, settingsMode } from '@shared/meeting-mode'
 
 const KEY = z.string().regex(/^[0-9a-f]{64}$/)
 
@@ -65,7 +66,15 @@ export function normalizeDraft(draft: {
 }): AssistantPreviewItem {
   const name = draft.name.normalize('NFC').replace(CONTROL, ' ').replace(/\s+/g, ' ').trim()
   const instructions = (draft.instructions ?? '').normalize('NFC').replace(/\r\n?/g, '\n').replace(CONTROL, '').trim()
-  return { name, base: draft.base, instructions }
+  return { name, base: keptBase(draft.base), instructions }
+}
+
+/** Retired built-ins store as the kept mode. Anything else the enum rejects becomes General. */
+function keptBase(base: string): AssistantPreviewItem['base'] {
+  const folded = settingsMode(base)
+  return (CONVERSATION_MODES as readonly string[]).includes(folded)
+    ? (folded as AssistantPreviewItem['base'])
+    : 'general'
 }
 
 const sha256 = (parts: readonly unknown[]): string => createHash('sha256').update(JSON.stringify(parts)).digest('hex')
@@ -94,7 +103,7 @@ export function viewOf(entity: AssistantEntity): AssistantView {
   return {
     assistantId: entity.assistantId,
     name: entity.name,
-    base: entity.base,
+    base: keptBase(entity.base),
     instructions: entity.instructions,
     createdAt: entity.createdAt,
     updatedAt: entity.updatedAt,
@@ -108,9 +117,12 @@ const MODE_ID = /^[A-Za-z0-9_-]{1,64}$/
 const BUILTIN: ReadonlySet<string> = new Set(CONVERSATION_MODES)
 
 const usableCustom = (custom: readonly CustomMode[]): CustomMode[] =>
-  custom.filter((mode) => MODE_ID.test(mode.id) && !BUILTIN.has(mode.id) && mode.label.trim().length > 0)
+  custom.filter(
+    (mode) =>
+      MODE_ID.test(mode.id) && !BUILTIN.has(mode.id) && !isFoldedModeId(mode.id) && mode.label.trim().length > 0
+  )
 
-/** The nine built-in modes, then the person's custom modes, as read-only assistants. Derived, never stored. */
+/** The built-in modes, then the person's custom modes, as read-only assistants. Derived, never stored. */
 export function systemAssistants(custom: readonly CustomMode[] = []): AssistantView[] {
   const system = (id: string, name: string): AssistantView => ({
     assistantId: `sys-${id}`,
@@ -145,9 +157,10 @@ export function mapMeetingsToAssistants(
   custom: readonly CustomMode[] = []
 ): HistoryMapping[] {
   const known = new Set<string>([...CONVERSATION_MODES, ...usableCustom(custom).map((mode) => mode.id)])
-  return meetings.map((meeting) =>
-    known.has(meeting.mode)
-      ? { meetingId: meeting.file, assistantId: `sys-${meeting.mode}`, exact: true }
+  return meetings.map((meeting) => {
+    const mode = foldedModeId(meeting.mode.trim())
+    return known.has(mode)
+      ? { meetingId: meeting.file, assistantId: `sys-${mode}`, exact: true }
       : { meetingId: meeting.file, assistantId: 'sys-general', exact: false }
-  )
+  })
 }

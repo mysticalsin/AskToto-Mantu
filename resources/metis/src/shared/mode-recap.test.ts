@@ -7,17 +7,19 @@ describe('MODE_RECAP_LAYOUTS', () => {
     expect(Object.keys(MODE_RECAP_LAYOUTS).sort()).toEqual([...CONVERSATION_MODES].sort())
   })
 
-  it('sales vs recruiting vs meeting have different heading sets', () => {
+  it('sales vs interview vs meeting have different heading sets', () => {
     const sales = recapLayoutHeadings('sales')
-    const recruiting = recapLayoutHeadings('recruiting')
+    const interview = recapLayoutHeadings('interview')
     const meeting = recapLayoutHeadings('meeting')
     expect(sales).toContain('## What the seller must know:')
     expect(sales).toContain('## Next steps:')
-    expect(recruiting).toContain('## Ratings:')
+    expect(interview).toContain('## Questions and answers:')
+    expect(interview).not.toContain('## Ratings:')
     expect(meeting).toContain('## Decisions:')
-    expect(sales.join()).not.toBe(recruiting.join())
+    expect(recapLayoutHeadings('recruiting').join()).toBe(interview.join())
+    expect(sales.join()).not.toBe(interview.join())
     expect(sales.join()).not.toBe(meeting.join())
-    expect(recruiting.join()).not.toBe(meeting.join())
+    expect(interview.join()).not.toBe(meeting.join())
   })
 
   it('unknown modes fall back to general, not sales', () => {

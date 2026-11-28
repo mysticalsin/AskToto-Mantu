@@ -76,7 +76,7 @@ import { type RetiringMeeting, retiringMeeting } from './lib/retiring-meeting'
 import { IDLE_SESSION, advanceMeetingSession, canStop, drainAction, stopInProgress } from './lib/meeting-session'
 import { QUIT_DRAIN_CAP_MS, drainWithCap } from './lib/quit-flush'
 import { fetchSpotlightWinsFrom } from './lib/spotlight-wins'
-import { savedRecapMode, useModesUsed } from './lib/modes-used'
+import { classifiedLiveMode, savedRecapMode, useModesUsed } from './lib/modes-used'
 import { useAppSoundCues } from './lib/app-sound-cues'
 import { useAddKeyNudgeExpired } from './lib/add-key-nudge'
 import { resolveReviewRecap } from './lib/review-recap'
@@ -1056,11 +1056,11 @@ export function App(): JSX.Element {
     ]
   )
 
-  // Recap fires once the post-stop drain settles. Cold-call coaching is a separate ask, only for a
-  // meeting that ran in cold-call mode, so any other mode never spends a second model call.
+  // Recap fires after the drain. Coaching follows the classified mode and is a second ask.
+  const liveTitle = (): string => defaultMeetingTitle(listen.lines, meetingRunMode())
   const cloudCoachOn = afterMeetingCoachEnabled(settings)
   const generateColdCallCoaching = useCallback(() => {
-    if (!coldCallSummarySelected(meetingRunMode())) return undefined
+    if (!coldCallSummarySelected(classifiedLiveMode(meetingRunMode(), liveTitle()))) return undefined
     const tx = listen.text()
     if (!tx.trim()) return undefined
     const dustReady = isDustReady(
@@ -1069,7 +1069,7 @@ export function App(): JSX.Element {
       settings?.providerModels ?? {}
     )
     coaching.run({ ...coldCallCoachingAsk(tx), ...(dustReady ? { providerOverride: 'dust' as const } : {}) })
-  }, [listen.text, coaching.run, meetingRunMode, settings?.hasKeys, settings?.dustWorkspaceId,
+  }, [listen.lines, listen.text, coaching.run, meetingRunMode, settings?.hasKeys, settings?.dustWorkspaceId,
     settings?.providerModels])
 
   const maybeFireRecap = useCallback(() => {
@@ -1125,7 +1125,7 @@ export function App(): JSX.Element {
     const runId = ask.run({
       mode: preferLocalSummary ? 'summary' : 'recap',
       transcript: tx,
-      recapMode: savedRecapMode(meetingRunMode()),
+      recapMode: savedRecapMode(meetingRunMode(), defaultMeetingTitle(listen.lines, meetingRunMode())),
       // Inert server-side for mode:'recap'/'summary' (the transcript alone builds the request) — but keeps
       // retryAnswer's replay-gate (ask.answer?.prompt) truthy so "Retry summary" works after a failure,
       // same reasoning as the Summarize quick action above.
@@ -1139,8 +1139,8 @@ export function App(): JSX.Element {
       // A fresh meeting never inherits whatever ordinary answer happened to be visible before Stop.
       priorText: ''
     }
-    // Separate ask so a coaching failure cannot blank the recap. Cold-call mode only, with a cloud coach.
-    if (cloudCoachOn && coldCallSummarySelected(meetingRunMode())) generateColdCallCoaching()
+    if (cloudCoachOn && coldCallSummarySelected(classifiedLiveMode(meetingRunMode(), liveTitle())))
+      generateColdCallCoaching()
   }, [
     listen.listening,
     listen.text,
@@ -2011,7 +2011,7 @@ export function App(): JSX.Element {
     })
     return (
       <Review
-        mode={reviewModeFor(!!pm, pm?.mode, meetingRunMode())}
+        mode={reviewModeFor(!!pm, pm?.mode, classifiedLiveMode(meetingRunMode(), liveTitle()))}
         recap={
           generatingThisPm
             ? recapGenDisplay
@@ -2092,7 +2092,7 @@ export function App(): JSX.Element {
             : reset
         }
         coldCall={
-          !pm && cloudCoachOn && coldCallSummarySelected(meetingRunMode())
+          !pm && cloudCoachOn && coldCallSummarySelected(classifiedLiveMode(meetingRunMode(), liveTitle()))
             ? {
                 coaching: coaching.answer,
                 onRetryCoaching: listen.lines.some((line) => !line.provisional && line.text.trim())

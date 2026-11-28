@@ -1,4 +1,13 @@
 import { z } from 'zod'
+import {
+  coerceBuiltinMode,
+  FOLDED_MODE_TO,
+  foldContextDocs,
+  foldCustomModes,
+  foldModePrompts,
+  foldedModeId,
+  settingsMode
+} from './meeting-mode'
 import { ConversationReplySchema } from './conversation/conversation-session'
 export { MetisCommandCancellationSchema, MetisCommandConfirmationSchema } from './metis-command-contract'
 export type { MetisCommandCancellation, MetisCommandConfirmation, MetisCommandState } from './metis-command-contract'
@@ -424,34 +433,23 @@ export interface EvalMetrics {
 
 export type AskMode = 'answer' | 'vision' | 'suggest' | 'summary' | 'recap'
 
-export const CONVERSATION_MODES = [
-  'interview',
-  'recruiting',
-  'meeting',
-  'sales',
-  'negotiation',
-  'presentation',
-  'support',
-  'general',
-  'cold-call'
-] as const
-/** The 9 built-in modes. */
+export const CONVERSATION_MODES = ['general', 'meeting', 'sales', 'cold-call', 'interview'] as const
+/** The five built-in modes. Custom modes stay. Retired ids fold in meeting-mode.ts. */
 export type BuiltinMode = (typeof CONVERSATION_MODES)[number]
 /** Active mode id: a built-in id OR a user-created custom mode id. The `(string & {})` keeps literal
  *  autocomplete for built-ins while accepting any custom id, so existing consumers compile unchanged. */
 export type ConversationMode = BuiltinMode | (string & {})
 
-/** Display labels for the 9 built-in modes (single source of truth, shared by ModePicker + Settings + bar). */
-export const BUILTIN_MODE_LABELS: Record<BuiltinMode, string> = {
+/** Display labels for the five built-in modes. Retired ids resolve too, and are not enumerable. */
+export const BUILTIN_MODE_LABELS: { [mode: string]: string } = {
   general: 'General',
-  interview: 'Interview',
-  recruiting: 'Recruiting',
   meeting: 'Meeting',
   sales: 'Sales',
-  negotiation: 'Negotiation',
-  presentation: 'Presentation',
-  support: 'Support',
-  'cold-call': 'Cold Calling'
+  'cold-call': 'Cold call',
+  interview: 'Interview'
+}
+for (const [from, to] of Object.entries(FOLDED_MODE_TO)) {
+  Object.defineProperty(BUILTIN_MODE_LABELS, from, { value: BUILTIN_MODE_LABELS[to], enumerable: false })
 }
 
 /** A user-created custom mode (id + label). Prompt: settings.modePrompts[id]; context files: settings.contextDocs[id]. Never built-ins. */
@@ -463,16 +461,14 @@ export interface CustomMode {
 /** Cluely-style ordered groups for the modes list (built-ins). Custom modes render under their own group in the UI. */
 export const MODE_GROUPS: { label: string; modes: BuiltinMode[] }[] = [
   { label: 'General', modes: ['general'] },
-  {
-    label: 'Live assist',
-    modes: ['interview', 'recruiting', 'sales', 'negotiation', 'presentation', 'support', 'cold-call']
-  },
+  { label: 'Live assist', modes: ['sales', 'cold-call', 'interview'] },
   { label: 'Meetings', modes: ['meeting'] }
 ]
 
 /** Resolve a mode id (built-in or custom) to its display label. */
 export function modeLabel(id: string, customModes: CustomMode[] = []): string {
-  if (Object.prototype.hasOwnProperty.call(BUILTIN_MODE_LABELS, id)) return BUILTIN_MODE_LABELS[id as BuiltinMode]
+  const key = foldedModeId(id)
+  if (Object.prototype.hasOwnProperty.call(BUILTIN_MODE_LABELS, key)) return BUILTIN_MODE_LABELS[key]
   return customModes.find((m) => m.id === id)?.label ?? id
 }
 
@@ -510,21 +506,21 @@ function validateRecapStatus(value: { recap: string; recapStatus?: RecapStatus }
 export const SaveMeetingSchema = z
   .object({
     title: z.string().default(''),
-    mode: z.string().default('general'),
+    mode: z.string().default('general').transform(settingsMode),
     startedAt: z.number(),
     /** Actual elapsed recording length, when measured by the capture/import pipeline. */
     durationMs: z.number().finite().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
     lines: z.array(TranscriptLineSchema),
     recap: z.string().default(''),
     recapStatus: z.enum(RECAP_STATUSES).optional(),
-    modesUsed: z.array(z.string().min(1).max(64)).max(16).optional()
+    modesUsed: z.array(z.string().min(1).max(64).transform(foldedModeId)).max(16).optional()
   })
   .superRefine(validateRecapStatus)
 export type SaveMeeting = z.infer<typeof SaveMeetingSchema>
 
 export const SaveNoteSchema = z.object({
   title: z.string().default(''),
-  mode: z.string().default('general'),
+  mode: z.string().default('general').transform(settingsMode),
   question: z.string().default(''),
   answer: z.string().min(1)
 })
@@ -812,7 +808,7 @@ const AskStartBaseSchema = z.object({
   visionEvidence: LocalVisionEvidenceSchema.optional(),
   /** Saved-meeting transcript for summary and recap only. Live context is main-derived: see `context`. */
   transcript: z.string().optional(),
-  recapMode: z.enum(CONVERSATION_MODES).optional(), // saved-meeting recap layout: a built-in id only
+  recapMode: z.preprocess(coerceBuiltinMode, z.enum(CONVERSATION_MODES).optional()),
   /** Which conversation context main derives from its own ledger for this ask (suggest, screen, follow-up). */
   context: AskContextRequestSchema.optional(),
   /** 'deeper' = the user tapped "Go deeper" → re-ask for a fuller answer (injected per-turn, never cached) */
@@ -1033,17 +1029,19 @@ export const BaseSettingsSchema = z.object({
   transcriptRetentionDays: z.number().int().min(0).max(3650).default(0),
   systemPrompt: z.string(),
   // Per-mode system prompts (pre-filled from DEFAULT_MODE_PROMPTS; user edits override). Plug-and-play.
-  modePrompts: z.record(z.string(), z.string()).default({}),
+  modePrompts: z.record(z.string(), z.string()).default({}).transform(foldModePrompts),
   // Imported reference documents (Cluely-style "add files for context"), keyed PER MODE so a doc
   // attached for Interview never leaks into Sales/Meeting/General. Text-extracted client-side.
   contextDocs: z
     .record(z.string(), z.array(z.object({ name: z.string().max(200), text: z.string().max(120000) })).max(25))
-    .default({}),
+    .default({})
+    .transform(foldContextDocs),
   // User-created custom modes (id + label). Their prompt lives in modePrompts[id], files in contextDocs[id].
   customModes: z
     .array(z.object({ id: z.string().min(1).max(60), label: z.string().min(1).max(60) }))
     .max(40)
-    .default([]),
+    .default([])
+    .transform(foldCustomModes),
   // Fire a native notification 1 minute before each calendar meeting starts (gated; off by default).
   meetingNotifications: z.boolean().default(false),
   teamsChatNotice: z.boolean().default(false), // Opt-in: posts one line in the Teams meeting chat, as the user, on Listen
@@ -1064,7 +1062,7 @@ export const BaseSettingsSchema = z.object({
   // falls back to the default so a meeting never loses its mic over a disconnected device.
   micDeviceId: z.string().default(''),
   suggestEverySec: z.number().min(5).max(120),
-  mode: z.string().min(1).max(60).default('general'),
+  mode: z.string().min(1).max(60).default('general').transform(settingsMode),
   profile: ProfileSchema.prefault({}), // not .default(): zod 4 returns a default unparsed, skipping the profile's own defaults
   // Values may be EMPTY: '' is the codebase's unbind sentinel, not a malformed entry. resolveShortcut
   // (main/index.ts) resolves with `??` so a stored '' survives instead of falling back to the shipped

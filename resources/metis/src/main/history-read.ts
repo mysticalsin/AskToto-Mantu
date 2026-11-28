@@ -25,6 +25,7 @@ import {
 } from '@shared/recall-search'
 import { ByteBudgetCache, READ_CACHE_MAX_BYTES } from './history-read-cache'
 import { measuredDurationMs } from '@shared/meeting-duration'
+import { classifyMeetingMode } from '@shared/meeting-mode'
 import { readMeetingFields as frontmatter, stripMeetingFrontmatter } from './features/meetings/meeting-document'
 
 // `meeting-summary` is a first-class saved meeting under managed summary-only retention. Keep the accepted
@@ -281,7 +282,7 @@ async function readMeetingUncached(
         file,
         title: fm.title || file.replace(/\.md$/, ''),
         date: fm.date || '',
-        mode: fm.mode || 'general',
+        mode: classifyMeetingMode({ mode: fm.mode, title: fm.title, label: fm.call_type }).mode,
         durationMin: Number(fm.duration_min || 0),
         ...(measuredDurationMs(fm.duration_ms === undefined ? undefined : Number(fm.duration_ms)) !== undefined
           ? { durationMs: measuredDurationMs(Number(fm.duration_ms)) }
